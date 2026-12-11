@@ -87,7 +87,6 @@ export function createMissionRecoveryEnvelope({ compiledPlan, task, executionBin
 
 export function verifyMissionRecoveryEnvelope(envelope, expected = {}) {
   if (!isRecord(envelope) || envelope.schema !== 'nyaninja/mission-recovery-envelope/v1' ||
-      envelope.identitySchema !== undefined ||
       typeof envelope.missionId !== 'string' || typeof envelope.projectId !== 'string' ||
       !/^[a-f0-9]{64}$/.test(envelope.planDigest ?? '') ||
       typeof envelope.taskId !== 'string' || !isRecord(envelope.capability) ||
@@ -95,6 +94,14 @@ export function verifyMissionRecoveryEnvelope(envelope, expected = {}) {
       !(envelope.worker === null || (isRecord(envelope.worker) &&
         typeof envelope.worker.id === 'string' && typeof envelope.worker.version === 'string')) ||
       !isRecord(envelope.executionBinding) ||
+      envelope.executionBinding.schema !== 'nyaninja/executor-binding/v1' ||
+      typeof envelope.executionBinding.kind !== 'string' || !envelope.executionBinding.kind.trim() ||
+      typeof envelope.executionBinding.id !== 'string' || !envelope.executionBinding.id.trim() ||
+      typeof envelope.executionBinding.version !== 'string' || !envelope.executionBinding.version.trim() ||
+      (envelope.executionBinding.capability != null &&
+        canonicalJson(envelope.executionBinding.capability) !== canonicalJson(envelope.capability)) ||
+      (Object.hasOwn(envelope.executionBinding, 'worker') &&
+        canonicalJson(envelope.executionBinding.worker) !== canonicalJson(envelope.worker)) ||
       digest(canonicalJson(envelope.executionBinding)) !== envelope.executionBindingDigest ||
       !/^task_[a-f0-9]{40}$/.test(envelope.idempotencyKey ?? '') ||
       !/^[a-f0-9]{64}$/.test(envelope.digest ?? '')) return false;
@@ -207,7 +214,7 @@ export async function runMissionTaskGraph({
         (task.requiresApproval === true && authorization?.allowed === true && authorization?.approved !== true);
       if (!authorization?.allowed || (task.requiresApproval && authorization.approved !== true)) {
         const reason = awaitingApproval ? 'OWNER_APPROVAL_REQUIRED' : (authorization?.reason || 'TASK_POLICY_DENIED');
-        await emit({ type: awaitingApproval ? 'mission.task_approval_required' : 'mission.task_authorization_blocked', taskId, reason, worker: task.worker ?? null, capability: task.capability });
+        await emit({ type: awaitingApproval ? 'mission.task_approval_required' : 'mission.task_authorization_blocked', taskId, reason, recoveryEnvelopeDigest, idempotencyKey: recoveryEnvelope.idempotencyKey, worker: task.worker ?? null, capability: task.capability });
         return { taskId, claimed: false, status: awaitingApproval ? 'awaiting_approval' : 'blocked', reason };
       }
       let executionBinding;
@@ -220,6 +227,7 @@ export async function runMissionTaskGraph({
         return { taskId, claimed: false, status: 'blocked', reason: 'MISSION_RECOVERY_EXECUTOR_BINDING_UNAVAILABLE' };
       }
       const recoveryEnvelope = createMissionRecoveryEnvelope({ compiledPlan, task, executionBinding });
+      const recoveryEnvelopeDigest = recoveryEnvelope.digest;
       const effectiveTaskTimeoutMs = Math.min(taskTimeoutMs, task.workerLimits?.maxExecutionMs ?? taskTimeoutMs);
       const taskStartedAtMs = now();
       const taskDeadlineMs = taskStartedAtMs + effectiveTaskTimeoutMs;
@@ -235,7 +243,7 @@ export async function runMissionTaskGraph({
         await emit({ type: 'mission.task_claim_unavailable', taskId, reason: claim?.reason || 'CLAIM_UNAVAILABLE', worker: task.worker ?? null, capability: task.capability });
         return { taskId, claimed: false };
       }
-      await emit({ type: 'mission.task_started', taskId, claimId, worker: task.worker ?? null, capability: task.capability });
+      await emit({ type: 'mission.task_started', taskId, claimId, recoveryEnvelopeDigest, idempotencyKey: recoveryEnvelope.idempotencyKey, worker: task.worker ?? null, capability: task.capability });
       if (requiredDependencyIds.length) {
         const handoffProjection = await emit({
           type: 'mission.task_handoff', taskId, claimId, worker: task.worker ?? null, capability: task.capability,
@@ -280,7 +288,7 @@ export async function runMissionTaskGraph({
             planDigest: compiledPlan.planDigest, taskId, claimId,
             leaseExpiresAt: new Date(deferredLeaseExpiresAtMs).toISOString(), now: now()
           });
-          await emit({ type: 'mission.task_deferred', taskId, claimId, runnerJobId: rawResult.runnerJobId, worker: task.worker ?? null, capability: task.capability });
+          await emit({ type: 'mission.task_deferred', taskId, claimId, runnerJobId: rawResult.runnerJobId, recoveryEnvelopeDigest, idempotencyKey: recoveryEnvelope.idempotencyKey, worker: task.worker ?? null, capability: task.capability });
           return { taskId, claimed: true, deferred: true, runnerJobId: rawResult.runnerJobId, status: 'in_progress' };
         }
         const result = boundedRecord(rawResult, 'MISSION_TASK_RESULT_INVALID', task.workerLimits?.maxOutputBytes ?? MAX_RESULT_BYTES);
@@ -307,7 +315,7 @@ export async function runMissionTaskGraph({
           planDigest: compiledPlan.planDigest, taskId, claimId,
           state: { status: 'completed', result, resultDigest, verification, recoveryEnvelope: clone(recoveryEnvelope), completedAt: new Date(now()).toISOString() }, now: now()
         });
-        await emit({ type: 'mission.task_completed', taskId, verification: verification.status, resultDigest, worker: task.worker ?? null, capability: task.capability });
+        await emit({ type: 'mission.task_completed', taskId, verification: verification.status, resultDigest, recoveryEnvelopeDigest, idempotencyKey: recoveryEnvelope.idempotencyKey, worker: task.worker ?? null, capability: task.capability });
         return { taskId, claimed: true, status: 'completed', verification: verification.status };
       } catch (error) {
         // A definitive permit rejection happens before the bound tool is called:
