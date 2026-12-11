@@ -2669,7 +2669,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         goal, snapshotFiles: workspaceFiles, inspectPaths,
         workspacePaths: workspaceFiles.map(file => file.path), writablePaths,
         model: proposalModel, executor, evaluator: { id: evaluator.id, sha256: evaluator.sha256 },
-        maxCandidates: 2, signal, repairContext, projectId: requestedProjectId, missionId,
+        maxCandidates: 2, signal, repairContext: { ...repairContext, includeBaselineComparison: true }, projectId: requestedProjectId, missionId,
         workspaceRevision: snapshot.revision, agentVersion: 'cloudflare-repair-agent-v1',
         onEvent: event => emit(event)
       }, { maxAttempts: 2, onEvent: event => emit(event) });

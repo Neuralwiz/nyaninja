@@ -680,3 +680,60 @@ test('repair agent evaluates candidate patches concurrently in isolated workspac
     assert.equal(result.candidates.every(item => item.evaluation.evaluatorTrusted), true);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+
+test('Project Rescue runs the unchanged baseline with the same frozen evaluator even when a candidate is selected', async () => {
+  const source = 'export const value = 1;\\n';
+  const evaluatorSha = sha('project-rescue-baseline-parity-v1');
+  const executions = [];
+  const result = await runRepairAgent({
+    goal: 'Repair the failing value contract',
+    snapshotFiles: [{ path: 'src/value.mjs', content: source, sha256: sha(source) }],
+    inspectPaths: ['src/value.mjs'],
+    workspacePaths: ['src/value.mjs'],
+    writablePaths: ['src'],
+    repairContext: { includeBaselineComparison: true },
+    evaluator: { id: 'frozen-project-rescue-evaluator', sha256: evaluatorSha },
+    model: {
+      propose: async ({ files }) => ({
+        candidates: [{
+          id: 'candidate-fix',
+          hypothesis: 'Correct the value contract',
+          edits: [{
+            path: 'src/value.mjs',
+            expectedSha256: files[0].sha256,
+            find: 'value = 1',
+            replace: 'value = 2'
+          }]
+        }]
+      })
+    },
+    executor: {
+      evaluate: async ({ candidateId, evaluator, workspaceFiles }) => {
+        executions.push({ candidateId, evaluatorSha256: evaluator.sha256, source: workspaceFiles[0].content });
+        const baseline = candidateId === 'baseline-diagnostic';
+        return {
+          status: 'completed',
+          exitCode: baseline ? 1 : 0,
+          testsPassed: !baseline,
+          evaluatorSha256: evaluator.sha256,
+          logsDigest: sha(candidateId + '-logs')
+        };
+      }
+    }
+  });
+
+  assert.equal(result.status, 'candidate_selected_pending_review');
+  assert.deepEqual(executions.map(item => item.candidateId).sort(), ['baseline-diagnostic', 'candidate-fix']);
+  assert.equal(executions.every(item => item.evaluatorSha256 === evaluatorSha), true);
+  assert.equal(executions.find(item => item.candidateId === 'baseline-diagnostic').source, source);
+  assert.equal(executions.find(item => item.candidateId === 'candidate-fix').source, 'export const value = 2;\\n');
+  assert.equal(result.baselineDiagnostic.status, 'completed');
+  assert.equal(result.baselineDiagnostic.testsPassed, false);
+  assert.equal(result.baselineDiagnostic.evaluatorTrusted, true);
+  const baselineEvidence = result.evidenceGraph.observations.find(item => item.kind === 'baseline_evaluation');
+  assert.equal(baselineEvidence.status, 'failed');
+  assert.equal(baselineEvidence.evaluatorDigest, evaluatorSha);
+  assert.equal(baselineEvidence.bindingStatus, 'unbound');
+  assert.equal(result.capsule.environment.baselineDiagnostic.status, 'completed');
+});
