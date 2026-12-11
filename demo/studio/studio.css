@@ -1796,7 +1796,7 @@ a.rail-action { text-decoration: none; }
   .rail-confirm button { height: var(--control-touch); min-height:var(--control-touch); padding: 0 16px; }
   .mission-library-close { width: var(--control-touch); height: var(--control-touch); }
   .credits-chip, .credits-stop { height: var(--control-touch); }
-  .preview-inspect { height: var(--control-touch); min-height:var(--control-touch); }
+  .preview-inspect, .preview-expand, .preview-exit { height:var(--control-touch); min-height:var(--control-touch); }
   #commandInput { height: var(--control-touch); min-height: var(--control-touch); padding: 11px 0; }
   .send { width: var(--control-touch); min-width: var(--control-touch); height: var(--control-touch); }
 }
