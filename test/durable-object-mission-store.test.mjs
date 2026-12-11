@@ -640,6 +640,17 @@ test('durable Mission commits an exact read-only Runner binding digest and expos
     changed.getCurrentProfileDigests({ compiledPlan: committed.mission.compiledPlan }).missionRunnerBindingDigest,
     committed.mission.missionRunnerBindingDigest
   );
+  const withUnrelatedRunner = createDurableObjectMissionStore({
+    storage: fakeStorage(), capabilityProfiles, missionRunnerBindings: [
+      ...missionRunnerBindings,
+      { capabilityId: 'other', capabilityVersion: '1', id: 'other-runner', version: '1',
+        permissions: ['other.read'], maxRisk: 'read', requireApproval: false }
+    ]
+  });
+  assert.equal(
+    withUnrelatedRunner.getCurrentProfileDigests({ compiledPlan: committed.mission.compiledPlan }).missionRunnerBindingDigest,
+    committed.mission.missionRunnerBindingDigest
+  );
 });
 
 test('durable Mission rejects unsafe or ambiguous Runner binding configuration', async () => {
