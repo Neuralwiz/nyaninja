@@ -28,7 +28,18 @@ export function createNyaNinjaRuntime({
   const patternEngine = createPatternEngine({
     journal: sharedJournal,
     verifyProof: verifyPatternProof,
-    now
+    now,
+    persistPattern: projectMemoryStore?.remember && projectId ? async ({ pattern, outcome, receipt }) => {
+      await projectMemoryStore.remember({
+        projectId, kind: 'lesson',
+        text: ('Pattern ' + pattern.patternId + ': ' + pattern.title).slice(0, 390),
+        by: 'agent', source: { missionId, runId },
+        metadata: {
+          schema: 'nyaninja/pattern-memory/v1', projectId, pattern, outcome,
+          sourceReceipt: { runId, receiptId: receipt?.id, receiptHash: receipt?.hash }
+        }
+      });
+    } : null
   });
   const subNinja = createSubNinjaBridge({ patternEngine, specialists });
   let missionWriteReviewCount = 0;

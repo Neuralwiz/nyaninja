@@ -10,6 +10,7 @@ import { createSubNinjaBridge } from '../src/patterns/subninja-bridge.mjs';
 import { runAgent } from '../src/core/agent-loop.mjs';
 import { runRepairAgent } from '../src/repair/repair-agent.mjs';
 import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
+import { createProjectNyaNinjaRuntime } from '../src/runner/runtime-factory.mjs';
 
 const journal = runId => new RunJournal({ runId, store: memoryJournalStore() });
 const cardInput = overrides => ({
@@ -525,4 +526,82 @@ test('SubNinja deadlines quarantine timed-out specialist results as unknown', as
   assert.equal(result.results[0].timedOut, true);
   assert.equal(engine.listChallenges(pattern.patternId)[0].status, 'unknown');
   assert.equal(await runJournal.verify(), true);
+});
+
+
+test('proven and supported patterns survive a new project run; falsified patterns do not become trusted context', async () => {
+  const journalRows = new Map();
+  const memories = [];
+  const coordinator = {
+    async appendJournalEntry({ key, value }) {
+      if (journalRows.has(key)) throw new Error('JOURNAL_APPEND_ONLY');
+      journalRows.set(key, structuredClone(value));
+    },
+    async listJournalEntries({ prefix }) {
+      return [...journalRows.entries()].filter(([key]) => key.startsWith(prefix))
+        .sort(([a], [b]) => a.localeCompare(b)).map(([, value]) => structuredClone(value));
+    },
+    async getAgentIdempotency() { return null; },
+    async createAgentIdempotency() {},
+    async updateAgentIdempotency() {},
+    async listProjectMemory({ projectId }) {
+      return structuredClone(memories.filter(record => record.projectId === projectId && record.status === 'active'));
+    },
+    async rememberProjectMemory(input) {
+      const normalized = input.text.toLocaleLowerCase('sv').replace(/[^\\p{L}\\p{N}]+/gu, ' ').trim();
+      const existing = memories.find(record => record.projectId === input.projectId &&
+        record.kind === input.kind && record.status === 'active' &&
+        record.text.toLocaleLowerCase('sv').replace(/[^\\p{L}\\p{N}]+/gu, ' ').trim() === normalized);
+      if (existing) {
+        existing.metadata = structuredClone(input.metadata);
+        existing.updatedAt = new Date().toISOString();
+        return { created: false, record: structuredClone(existing) };
+      }
+      const record = {
+        id: 'mem_' + String(memories.length + 1).padStart(12, '0'),
+        projectId: input.projectId, kind: input.kind, text: input.text,
+        status: 'active', metadata: structuredClone(input.metadata), source: input.source
+      };
+      memories.push(record);
+      return { created: true, record: structuredClone(record) };
+    }
+  };
+  const first = await createProjectNyaNinjaRuntime({
+    runId: 'pattern-project-run-one', coordinator, projectId: 'project-patterns', missionId: 'mission-one'
+  });
+  const supported = await first.patternEngine.createPattern(cardInput());
+  await first.patternEngine.recordOutcome({
+    patternId: supported.patternId, outcome: 'supported', evidenceRefs: ['receipt-supported'],
+    verificationStatus: 'passed', conclusion: 'Repeated in-scope observations support the mechanism'
+  });
+  const proven = await first.patternEngine.createPattern(cardInput({
+    title: 'Independent proof survives project boundaries',
+    purpose: 'Reuse only a strategy whose exact scope has independent evidence',
+    mechanism: 'Persist a scoped pattern together with its verifier-bound outcome',
+    invariants: ['proof is scoped', 'candidate cannot self-promote']
+  }));
+  await first.patternEngine.recordOutcome({
+    patternId: proven.patternId, outcome: 'proven_in_scope', evidenceRefs: ['receipt-proof'],
+    scope: 'source-repair', baselineDigest: 'a'.repeat(64), candidateDigest: 'b'.repeat(64),
+    conclusion: 'Independent holdout passed in source-repair scope'
+  });
+  const falsified = await first.patternEngine.createPattern(cardInput({
+    title: 'A deliberately false strategy',
+    purpose: 'This pattern must never be reused after falsification'
+  }));
+  await first.patternEngine.recordOutcome({
+    patternId: falsified.patternId, outcome: 'falsified', evidenceRefs: ['counterexample'],
+    verificationStatus: 'failed', conclusion: 'A counterexample disproved the invariant'
+  });
+  assert.equal(memories.length, 3);
+
+  const second = await createProjectNyaNinjaRuntime({
+    runId: 'pattern-project-run-two', coordinator, projectId: 'project-patterns', missionId: 'mission-two'
+  });
+  const retrieved = await second.patternEngine.retrieve({ query: 'evidence repair strategy' });
+  assert.ok(retrieved.some(item => item.patternId === supported.patternId && item.maturity === 'supported'));
+  assert.ok(retrieved.some(item => item.patternId === proven.patternId && item.maturity === 'proven_in_scope'));
+  assert.equal(retrieved.some(item => item.patternId === falsified.patternId), false);
+  assert.equal(second.patternEngine.getPattern(falsified.patternId)?.patternId, falsified.patternId,
+    'falsified history remains inspectable, but it is not trusted retrieval context');
 });

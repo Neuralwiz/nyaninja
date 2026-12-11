@@ -69,6 +69,32 @@ function validateMetadata({ projectId, kind, by, metadata }) {
       !/^r[1-9][0-9]*$/.test(receipt?.receiptId ?? '') || !digest(receipt?.receiptHash)) {
     fail('PROJECT_MEMORY_CAUSAL_METADATA_INVALID');
   }
+  if (metadata?.schema === 'nyaninja/pattern-memory/v1') {
+    const pattern = metadata.pattern;
+    const outcome = metadata.outcome;
+    const receipt = metadata.sourceReceipt;
+    const validOutcome = ['supported', 'proven_in_scope', 'falsified', 'inconclusive', 'superseded', 'deprecated'].includes(outcome?.outcome);
+    const validPattern = pattern?.schema === 'nyaninja/pattern-card/v1' &&
+      /^pat_[a-f0-9-]{36}$/.test(pattern.patternId ?? '') &&
+      validMemoryText(pattern.title, 180) && validMemoryText(pattern.purpose, 1200) &&
+      validMemoryText(pattern.mechanism, 2400) && validMemoryText(pattern.targetEngine, 120) &&
+      Array.isArray(pattern.invariants) && Array.isArray(pattern.applicability) &&
+      pattern.tenantScope === 'internal:nyaninja-studio';
+    if (kind !== 'lesson' || by !== 'agent' || metadata.projectId !== projectId ||
+        !validPattern || outcome?.patternId !== pattern.patternId || !validOutcome ||
+        !validMemoryText(outcome.conclusion, 1200) ||
+        (outcome.outcome === 'proven_in_scope' &&
+          (outcome.verificationStatus !== 'passed' || outcome.independentVerifier !== true ||
+           !/^[a-f0-9]{64}$/.test(outcome.proofDigest ?? '') || !validMemoryText(outcome.scope, 240))) ||
+        receipt?.runId == null || !RUN_ID.test(receipt.runId) ||
+        !/^r[1-9][0-9]*$/.test(receipt?.receiptId ?? '') ||
+        !/^[a-f0-9]{64}$/.test(receipt?.receiptHash ?? '')) {
+      fail('PROJECT_MEMORY_PATTERN_METADATA_INVALID');
+    }
+    const serialized = JSON.stringify(metadata);
+    if (serialized.length > 24_000 || SECRET.test(serialized)) fail('PROJECT_MEMORY_PATTERN_METADATA_INVALID');
+    return clone(metadata);
+  }
   const serialized = JSON.stringify(metadata);
   if (serialized.length > 24_000 || SECRET.test(serialized)) fail('PROJECT_MEMORY_CAUSAL_METADATA_INVALID');
   return clone(metadata);

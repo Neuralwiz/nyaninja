@@ -45,3 +45,12 @@ This is an integration seam, not a claim that a live SubNinja model/provider is 
 ## Runtime composition
 
 The core runtime factory composes Operator, Pattern Engine, repair observation capture and SubNinja challenge adapters around one RunJournal. The factory makes the shared-journal boundary explicit; callers provide real model, executor, specialist and independent proof-verification adapters. The default journal store remains in-memory until the durable Operator storage adapter is connected.
+
+
+## Cross-mission Pattern Twin (Sovereign-derived, integrated)
+
+Sovereign's diary, shadow-evolution and golden-scorecard discipline is applied to the existing Pattern Engine without importing its chess-specific motor model. Project runtimes now restore scoped pattern cards and their latest outcomes from the existing Durable Object Project Memory. When a pattern receives a new outcome, the trusted runtime refreshes its typed memory record with the exact source RunJournal receipt identity.
+
+Only supported or independently proven patterns are eligible for normal retrieval. Falsified, inconclusive, superseded and deprecated outcomes remain inspectable but are not injected as trusted reference context. A new project run must restore the exact tenant/project-scoped card; a digest or a candidate's own assertion is never enough to claim proof. The project-memory metadata is written only through the trusted runtime path; the ordinary agent memory tool cannot forge it.
+
+This is the durable knowledge half of the Twin: the current run's journal remains the detailed event ledger, while Project Memory is the cross-run index. Candidate creation and specialist challenges remain per-run unless independently promoted by an outcome. No second journal, scheduler or memory database is introduced.

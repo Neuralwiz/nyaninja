@@ -56,7 +56,7 @@ export async function createProjectNyaNinjaRuntime({
     attemptId: runtimeOptions.attemptId ?? null
   });
   await journal.hydrate();
-  return createNyaNinjaRuntime({
+  const runtime = createNyaNinjaRuntime({
     ...runtimeOptions,
     runId,
     journal,
@@ -66,4 +66,12 @@ export async function createProjectNyaNinjaRuntime({
     projectWorkspaceStore,
     projectMemoryStore
   });
+  // Sovereign's diary/scorecard pattern becomes project continuity: only scoped,
+  // typed pattern outcomes are restored; candidate cards never become trusted memory.
+  if (projectMemoryStore && runtimeOptions.projectId) {
+    await runtime.patternEngine.hydrate();
+    const records = await projectMemoryStore.list({ projectId: runtimeOptions.projectId });
+    await runtime.patternEngine.hydrateProjectMemory(records, { projectId: runtimeOptions.projectId });
+  }
+  return runtime;
 }
