@@ -72,3 +72,39 @@ test('Mission Replay rejects invalid scope and limits', async () => {
   await assert.rejects(runtime.getMissionReplaySnapshot({ missionId: 'mission-alpha', limit: 601 }),
     /MISSION_REPLAY_LIMIT_INVALID/);
 });
+
+test('Mission Replay includes evidence records scoped by the nested evidence mission identity', async () => {
+  const runtime = createNyaNinjaRuntime({
+    runId: 'replay-evidence-run',
+    projectId: 'project-alpha'
+  });
+  await runtime.journal.append({
+    kind: 'evidence',
+    name: 'observation',
+    status: 'not_run',
+    input: {
+      evidence: {
+        schema: 'nyaninja/evidence/v1',
+        evidenceId: 'ev_capture_1',
+        runId: 'replay-evidence-run',
+        projectId: 'project-alpha',
+        missionId: 'mission-alpha',
+        kind: 'observation',
+        status: 'not_run',
+        subject: { type: 'runtime_capture', id: 'capture-1' },
+        digests: { source: null, artifact: 'a'.repeat(64), evaluator: null, environment: null },
+        references: [],
+        createdAt: '2026-12-11T15:00:00.000Z'
+      }
+    },
+    output: { signature: null, signatureStatus: 'unsigned' }
+  });
+  const snapshot = await createMissionReplaySnapshot({
+    journal: runtime.journal,
+    missionId: 'mission-alpha'
+  });
+  assert.equal(snapshot.journalEntryCount, 1);
+  assert.equal(snapshot.items[0].name, 'observation');
+  assert.equal(snapshot.items[0].status, 'not_run');
+  assert.equal(snapshot.items[0].outcomeVerification, 'not_asserted');
+});
