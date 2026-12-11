@@ -591,3 +591,19 @@ test("Chat activity styling inherits the Studio design tokens", () => {
     "chat components must not reintroduce the retired hard-coded palette");
   assert.match(chatCssSource, /@media \(prefers-reduced-motion: reduce\)/);
 });
+
+
+test("Atlas chat-first experience keeps the conversation calm, readable and preview-on-demand", () => {
+  const atlas = await readFile(new URL("../demo/studio/experience.css", import.meta.url), "utf8");
+  assert.match(markup, /href="\\.\\/experience\\.css"/, "the focused experience layer is loaded");
+  assert.ok(markup.indexOf('href="./experience.css"') > markup.indexOf('href="./chat/chat.css"'), "Atlas is applied after the base chat skin");
+  assert.match(atlas, /--chat-max: 860px/);
+  assert.match(atlas, /--studio-panel-width: clamp\\(440px, 52vw, 960px\\)/);
+  assert.match(atlas, /\.studio \.chat-message\\.assistant \\{[\\s\\S]*?padding-left:0/);
+  assert.match(atlas, /\.chat-log \\{[\\s\\S]*?scroll-padding-bottom:36px/);
+  assert.match(atlas, /\.prompt-row:focus-within \\{[\\s\\S]*?rgba\\(139,156,255/);
+  assert.match(atlas, /\.tool-card \\{[\\s\\S]*?background:transparent/);
+  assert.match(atlas, /@media \\(max-width:700px\\)/);
+  assert.match(atlas, /@media \\(prefers-reduced-motion:reduce\\)/);
+  assert.doesNotMatch(atlas, /!important/);
+});
