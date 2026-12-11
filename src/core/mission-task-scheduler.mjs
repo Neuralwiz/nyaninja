@@ -77,8 +77,8 @@ export function createMissionRecoveryEnvelope({ compiledPlan, task, executionBin
   };
   const idempotencyKey = 'task_' + digest(canonicalJson(identity)).slice(0, 40);
   const envelope = {
-    schema: 'nyaninja/mission-recovery-envelope/v1',
     ...identity,
+    schema: 'nyaninja/mission-recovery-envelope/v1',
     executionBinding: binding,
     idempotencyKey
   };
@@ -382,7 +382,7 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
       const taskRow = storage.kv.get(index.taskKey);
       if (taskRow?.state?.status === 'running' && taskRow.claimId === index.claimId) {
         storage.kv.put(index.taskKey, { ...taskRow, state: {
-          status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN', observedAt: new Date(now).toISOString()
+          ...taskRow.state, status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN', observedAt: new Date(now).toISOString()
         } });
       }
     }
@@ -399,7 +399,8 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
     },
     async claimTask(input) {
       const key = rowKey(input);
-      if (typeof input.claimId !== 'string' || !input.claimId.trim() || input.claimId.length > 160 ||
+      if ((input.recoveryEnvelope !== undefined && !verifyMissionRecoveryEnvelope(input.recoveryEnvelope, { missionId: input.missionId, projectId: input.projectId, planDigest: input.planDigest, taskId: input.taskId })) ||
+          typeof input.claimId !== 'string' || !input.claimId.trim() || input.claimId.length > 160 ||
           typeof input.ownerId !== 'string' || !input.ownerId.trim() || !Number.isInteger(input.maxParallelism) || input.maxParallelism < 1 || input.maxParallelism > 4 ||
           ((input.workerId === undefined) !== (input.workerVersion === undefined)) ||
           (input.workerId !== undefined && (typeof input.workerId !== 'string' || !/^[a-z][a-z0-9_-]{1,63}$/.test(input.workerId) || typeof input.workerVersion !== 'string' || !input.workerVersion.trim() || input.workerVersion.length > 64 || !Number.isInteger(input.maxWorkerParallelism) || input.maxWorkerParallelism < 1 || input.maxWorkerParallelism > 4)) ||
@@ -410,7 +411,7 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
         const prior = storage.kv.get(key);
         if (prior !== undefined) {
           if (prior.state?.status === 'running' && Date.parse(prior.state.leaseExpiresAt) <= input.now) {
-            storage.kv.put(key, { ...prior, state: { status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN', observedAt: new Date(input.now).toISOString() } });
+            storage.kv.put(key, { ...prior, state: { ...prior.state, status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN', observedAt: new Date(input.now).toISOString() } });
             const priorWorkerKey = workerClaimKeyForRow(prior);
             if (priorWorkerKey) storage.kv.delete(priorWorkerKey);
             result = { claimed: false, reason: 'UNKNOWN' };
@@ -421,7 +422,7 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
         for (const [activeKey, row] of storage.kv.list({ prefix: identityPrefix(input) })) {
           if (activeKey === key || row?.state?.status !== 'running') continue;
           if (Date.parse(row.state.leaseExpiresAt) <= input.now) {
-            storage.kv.put(activeKey, { ...row, state: { status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN', observedAt: new Date(input.now).toISOString() } });
+            storage.kv.put(activeKey, { ...row, state: { ...row.state, status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN', observedAt: new Date(input.now).toISOString() } });
             const expiredWorkerKey = workerClaimKeyForRow(row);
             if (expiredWorkerKey) storage.kv.delete(expiredWorkerKey);
           } else active += 1;
@@ -449,7 +450,7 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
           projectId: input.projectId, missionId: input.missionId, planDigest: input.planDigest,
           taskId: input.taskId, claimId: input.claimId,
           ...(input.workerId ? { worker: { id: input.workerId, version: input.workerVersion, maxParallelTasks: input.maxWorkerParallelism } } : {}),
-          state: { status: 'running', claimId: input.claimId, ownerId: input.ownerId, leaseExpiresAt: input.leaseExpiresAt }
+          state: { status: 'running', claimId: input.claimId, ownerId: input.ownerId, leaseExpiresAt: input.leaseExpiresAt, ...(input.recoveryEnvelope ? { recoveryEnvelope: clone(input.recoveryEnvelope) } : {}) }
         };
         storage.kv.put(key, row);
         if (input.workerId) storage.kv.put(workerClaimKey(input), {
@@ -471,7 +472,7 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
         const current = storage.kv.get(key);
         if (!current || current.state?.status !== 'running' || current.claimId !== input.claimId) fail('MISSION_TASK_CLAIM_MISMATCH');
         if (Date.parse(current.state.leaseExpiresAt) <= input.now) {
-          storage.kv.put(key, { ...current, state: { status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN', observedAt: new Date(input.now).toISOString() } });
+          storage.kv.put(key, { ...current, state: { ...current.state, status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN', observedAt: new Date(input.now).toISOString() } });
           const workerKey = workerClaimKeyForRow(current);
           if (workerKey) storage.kv.delete(workerKey);
           leaseExpired = true;
@@ -598,7 +599,7 @@ export function createMemoryMissionTaskStore() {
       const prior = rows.get(key);
       if (prior) {
         if (prior.state.status === 'running' && Date.parse(prior.state.leaseExpiresAt) <= input.now) {
-          prior.state = { status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN' };
+          prior.state = { ...prior.state, status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN' };
         }
         return { claimed: false, reason: prior.state.status.toUpperCase() };
       }
@@ -609,7 +610,7 @@ export function createMemoryMissionTaskStore() {
       let workerLimit = input.maxWorkerParallelism ?? 1;
       for (const [existingKey, row] of rows) {
         if (!existingKey.startsWith(projectPrefix) || row.state.status !== 'running') continue;
-        if (Date.parse(row.state.leaseExpiresAt) <= input.now) row.state = { status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN' };
+        if (Date.parse(row.state.leaseExpiresAt) <= input.now) row.state = { ...row.state, status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN' };
         else {
           if (existingKey.startsWith(missionPrefix)) active += 1;
           if (input.workerId && row.worker?.id === input.workerId && row.worker?.version === input.workerVersion) {
@@ -645,7 +646,7 @@ export function createMemoryMissionTaskStore() {
         row.state = { status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN' };
         fail('MISSION_TASK_LEASE_EXPIRED');
       }
-      row.state = clone(input.state);
+      row.state = { ...row.state, ...clone(input.state), ...(row.state.recoveryEnvelope ? { recoveryEnvelope: row.state.recoveryEnvelope } : {}) };
       row.claimId = input.claimId;
       return { settled: true };
     }
