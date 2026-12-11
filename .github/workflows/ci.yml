@@ -10,8 +10,8 @@ permissions:
 
 concurrency:
   group: nyaninja-ci-${{ github.ref }}
-  # A newer main commit contains the earlier changes; verify the newest tree, not stale queued snapshots.
-  cancel-in-progress: true
+  # Keep a running verification alive; rapid pushes must not cancel the only full test run.
+  cancel-in-progress: false
 
 jobs:
   verify:
@@ -78,5 +78,3 @@ jobs:
 
       # Cloudflare Workers Builds on `main` wait for this exact `verify` check before deploying;
       # the build does not repeat the full test suite (see AGENTS.md).
-
-
