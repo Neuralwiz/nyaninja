@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { classifySonicEvent, createSonicSynth } from "../demo/studio/sonic.js";
-import { buildReplaySequence, normalizeReplayEvent, MAX_REPLAY_EVENTS } from "../demo/studio/mission-replay.js";
+import { buildReplaySequence, mergeReplayEvent, normalizeReplayEvent, MAX_REPLAY_EVENTS } from "../demo/studio/mission-replay.js";
 
 test("Sonic is wired into the live Studio event path without exposing prompt or tool payloads", async () => {
   const html = await readFile(new URL("../demo/studio/index.html", import.meta.url), "utf8");
@@ -74,6 +74,18 @@ test("Mission Replay normalizes bounded event metadata and keeps mission/receipt
   assert.equal("fileContents" in event, false);
   assert.equal(normalizeReplayEvent({ phase: "tool" }), null);
   assert.equal(MAX_REPLAY_EVENTS, 600);
+});
+
+test("Mission Replay refreshes detached navigation targets when a receipt is seen again", () => {
+  const events = [];
+  const oldTarget = { scrollIntoView() {} };
+  const freshTarget = { scrollIntoView() {} };
+  const first = normalizeReplayEvent({ missionId: "mission-reopen", epoch: "e1", seq: 9, phase: "tool", turnElement: oldTarget });
+  const reopened = normalizeReplayEvent({ missionId: "mission-reopen", epoch: "e1", seq: 9, phase: "tool", turnElement: freshTarget });
+  assert.equal(mergeReplayEvent(events, first), true);
+  assert.equal(mergeReplayEvent(events, reopened), false);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].turnElement, freshTarget);
 });
 
 test("Mission Replay compresses event time and preserves semantic audio classification", () => {
