@@ -2497,6 +2497,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     : null;
   const subNinjaSpecialists = createSubNinjaSpecialists({ model: subNinjaModel });
   const subNinjaEnabled = subNinjaSpecialists.length > 0;
+  const MAX_SUBNINJA_REVIEW_CALLS_PER_RUN = 2;
+  let subNinjaReviewCalls = 0;
+  const executeSubNinjaReview = async input => {
+    if (subNinjaReviewCalls >= MAX_SUBNINJA_REVIEW_CALLS_PER_RUN) throw new Error('SUBNINJA_REVIEW_RUN_LIMIT');
+    subNinjaReviewCalls++;
+    emit({ type: 'subninja.review_budget_consumed', used: subNinjaReviewCalls, limit: MAX_SUBNINJA_REVIEW_CALLS_PER_RUN });
+    return runSubNinjaReview(input);
+  };
   const runtime = durableProjectReady
     ? await createProjectNyaNinjaRuntime({ runId, coordinator: projectCoordinator, projectId, missionId, attemptId, specialists: subNinjaSpecialists })
     : createNyaNinjaRuntime({ runId, projectId, missionId, attemptId, specialists: subNinjaSpecialists });
@@ -2519,7 +2527,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       },
       execute: async ({ goal, context = {}, specialistIds }, toolContext = {}) => {
         emit({ type: 'subninja.review_started', specialistCount: specialistIds?.length ?? 3 });
-        const review = await runSubNinjaReview({
+        const review = await executeSubNinjaReview({
           patternEngine: runtime.patternEngine, subNinja: runtime.subNinja,
           runId, goal, context, specialistIds, signal: toolContext.signal ?? signal
         });
@@ -4974,7 +4982,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               const committedMission = await projectCoordinator.getMission({ projectId, missionId });
               const committedPlan = committedMission?.compiledPlan;
               if (Array.isArray(committedPlan?.tasks) && committedPlan.tasks.length > 1) {
-                subninjaReview = await runSubNinjaReview({
+                subninjaReview = await executeSubNinjaReview({
                   patternEngine: runtime.patternEngine, subNinja: runtime.subNinja, runId,
                   goal: 'Independently challenge the committed mission plan before execution. Find unsafe assumptions, missing dependencies, race conditions and verification gaps. This review is advisory and must never grant authorization.',
                   context: {
@@ -4999,7 +5007,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               } else subninjaReview = { status: 'not_run', reason: 'MISSION_PLAN_HAS_NO_PARALLEL_WORK' };
             } catch (error) {
               subninjaReview = {
-                status: 'unknown',
+                status: error?.message === 'SUBNINJA_REVIEW_RUN_LIMIT' ? 'not_run' : 'unknown',
                 reason: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? ''))
                   ? String(error.message) : 'SUBNINJA_PREFLIGHT_FAILED'
               };
@@ -5158,6 +5166,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     missionIdentity: projectCoordinator && missionId ? { projectId, missionId } : null,
     missionExecutionCatalog,
     toolCapabilities: [
+      ...(subNinjaEnabled ? ['agent.review'] : []),
       'web.search',
       'web.read',
       ...(projectCoordinator && projectOwned ? WORKSPACE_TOOL_CAPABILITIES : []),

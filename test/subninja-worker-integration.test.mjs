@@ -10,6 +10,8 @@ test('chat runtime wires SubNinja model specialists into the shared Pattern Engi
   assert.match(source, /name: 'subninja_review'/);
   assert.match(source, /patternEngine: runtime\.patternEngine, subNinja: runtime\.subNinja/);
   assert.match(source, /tool\.name === 'subninja_review'/);
+  assert.match(source, /\.\.\.\(subNinjaEnabled \? \['agent\.review'\] : \[\]\)/);
+  assert.match(source, /MAX_SUBNINJA_REVIEW_CALLS_PER_RUN = 2/);
   assert.match(source, /mission\.subninja_review_completed/);
 });
 
