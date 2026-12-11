@@ -40,6 +40,10 @@ export function projectRunnerJobToMissionTaskState(job) {
     return {
       status: 'completed',
       result: identity,
+      // Mission dependency handoffs validate digest(canonicalJson(result)).
+      // Keep the Runner's own result digest inside the identity, and separately
+      // bind the exact projected result object for the Mission task graph.
+      resultDigest: sha256(canonicalJson(identity)),
       verification: {
         status: 'passed', verifierId: verification.verifierId,
         evaluatorSha256: verification.evaluatorSha256,
@@ -55,6 +59,7 @@ export function projectRunnerJobToMissionTaskState(job) {
     return {
       status: 'completed',
       result: identity,
+      resultDigest: sha256(canonicalJson(identity)),
       verification: {
         status: 'failed', verifierId: verification.verifierId,
         evaluatorSha256: verification.evaluatorSha256,
