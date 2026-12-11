@@ -33,7 +33,9 @@ function validatePair(pair, ids, inputDigests, intervention, conditions, label) 
         !Number.isFinite(arm.metric)) fail('CAUSAL_EXPERIMENT_ARM_INVALID:' + label + ':' + armName);
     if (arm.environmentDigest !== conditions.environmentDigest ||
         arm.evaluatorDigest !== conditions.evaluatorDigest ||
-        arm.toolchainDigest !== conditions.toolchainDigest) {
+        arm.toolchainDigest !== conditions.toolchainDigest ||
+        arm.randomizationDigest !== conditions.randomizationDigest ||
+        arm.controlSetDigest !== conditions.controlSetDigest) {
       fail('CAUSAL_EXPERIMENT_CONDITIONS_MISMATCH:' + label + ':' + armName);
     }
   }
@@ -59,6 +61,9 @@ function summarize(pairs, direction, minEffect) {
 function experimentPayload(input) {
   return {
     schema: input.schema,
+    projectId: input.projectId,
+    runId: input.runId,
+    createdAt: input.createdAt,
     hypothesis: input.hypothesis,
     intervention: input.intervention,
     conditions: input.conditions,

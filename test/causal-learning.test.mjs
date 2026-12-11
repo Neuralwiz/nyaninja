@@ -120,3 +120,20 @@ test('NyaNinja runtime exposes causal learning through its one authoritative jou
   assert.equal(lessons[0].lessonId, recorded.lesson.lessonId);
   assert.equal(await app.journal.verify(), true);
 });
+
+test('binds verifier attestation to project and run identity', () => {
+  const input = experiment();
+  input.projectId = 'different-project';
+  const result = evaluateCausalExperiment(input);
+  assert.equal(result.status, 'rejected');
+  assert.equal(result.reason, 'INDEPENDENT_VERIFIER_ATTESTATION_MISSING_OR_MISMATCHED');
+});
+
+test('rejects arms that do not preserve randomization and control-set conditions', () => {
+  const input = experiment();
+  input.discovery[0].treatment.randomizationDigest = d('different-randomization');
+  assert.throws(() => evaluateCausalExperiment(input), /CAUSAL_EXPERIMENT_CONDITIONS_MISMATCH/);
+  const controlMismatch = experiment();
+  controlMismatch.holdout[0].baseline.controlSetDigest = d('different-controls');
+  assert.throws(() => evaluateCausalExperiment(controlMismatch), /CAUSAL_EXPERIMENT_CONDITIONS_MISMATCH/);
+});
