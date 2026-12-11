@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { modelCallCost } from '../core/xai-credits.mjs';
 function parseSseFrame(frame) {
   let data = '';
@@ -153,33 +154,78 @@ function modelTelemetry(result, model) {
     reasoningTokens: count(usage.output_tokens_details?.reasoning_tokens)
   };
 }
-export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl = globalThis.fetch, maxOutputTokens = 2048, reasoningEffort = null } = {}) {
+export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl = globalThis.fetch, maxOutputTokens = 2048, reasoningEffort = null, costBudget = null, costReservationMicroUsd = 150_000 } = {}) {
   if (typeof apiKey !== 'string' || !apiKey.trim()) throw new Error('XAI_API_KEY_REQUIRED');
   if (typeof fetchImpl !== 'function') throw new Error('XAI_FETCH_REQUIRED');
   if (!Number.isInteger(maxOutputTokens) || maxOutputTokens < 64 || maxOutputTokens > 8192) throw new Error('XAI_OUTPUT_LIMIT_INVALID');
   if (reasoningEffort !== null && !['low', 'medium', 'high'].includes(reasoningEffort)) throw new Error('XAI_REASONING_EFFORT_INVALID');
+  if (costBudget !== null && (typeof costBudget.reserve !== 'function' || typeof costBudget.settle !== 'function')) throw new Error('XAI_COST_BUDGET_ADAPTER_INVALID');
+  if (!Number.isSafeInteger(costReservationMicroUsd) || costReservationMicroUsd < 1 || costReservationMicroUsd > 1_000_000_000) throw new Error('XAI_COST_RESERVATION_INVALID');
+  const reserveCall = async () => {
+    if (!costBudget) return null;
+    const reservationId = randomUUID();
+    const reservation = await costBudget.reserve({ reservationId, amountMicroUsd: costReservationMicroUsd });
+    if (reservation?.reserved !== true) {
+      const error = new Error('COST_CEILING_EXCEEDED');
+      error.code = 'COST_CEILING_EXCEEDED';
+      error.budget = reservation?.budget ?? null;
+      throw error;
+    }
+    return reservationId;
+  };
+  const settleCall = async (reservationId, actualMicroUsd, costSource, outcome = 'completed') => {
+    if (!costBudget || !reservationId) return;
+    try {
+      const settled = await costBudget.settle({ reservationId, actualMicroUsd, costSource, outcome });
+      if (settled?.settled !== true && settled?.duplicate !== true) throw new Error('COST_RESERVATION_NOT_SETTLED');
+    } catch {
+      const error = new Error('COST_SETTLEMENT_UNAVAILABLE');
+      error.code = 'COST_SETTLEMENT_UNAVAILABLE';
+      throw error;
+    }
+  };
   // Dropped for the rest of this model's life if the provider rejects the parameter.
   let effort = reasoningEffort;
   return Object.freeze({
     provider: 'xai-responses', model,
     async complete({ messages, tools = [], signal, onEvent } = {}) {
       const definitions = responseTools(tools);
-      const send = () => fetchImpl('https://api.x.ai/v1/responses', {
-        method: 'POST',
-        headers: { authorization: 'Bearer ' + apiKey, 'content-type': 'application/json' },
-        body: JSON.stringify({
-          model, input: responseInput(messages), max_output_tokens: maxOutputTokens,
-          ...(effort ? { reasoning: { effort } } : {}),
-          store: false, stream: true, ...(definitions.length ? { tools: definitions, tool_choice: 'auto' } : {})
-        }),
-        signal
-      });
-      let response;
+      const send = async () => {
+        const reservationId = await reserveCall();
+        try {
+          const response = await fetchImpl('https://api.x.ai/v1/responses', {
+            method: 'POST',
+            headers: { authorization: 'Bearer ' + apiKey, 'content-type': 'application/json' },
+            body: JSON.stringify({
+              model, input: responseInput(messages), max_output_tokens: maxOutputTokens,
+              ...(effort ? { reasoning: { effort } } : {}),
+              store: false, stream: true, ...(definitions.length ? { tools: definitions, tool_choice: 'auto' } : {})
+            }),
+            signal
+          });
+          return { response, reservationId };
+        } catch (cause) {
+          // A request may have reached the provider even when the transport failed.
+          // Keep the reservation open; expiry charges it conservatively as unknown.
+          if (signal?.aborted) throw cause;
+          const error = new Error('XAI_NETWORK_ERROR');
+          error.code = 'XAI_NETWORK_ERROR';
+          error.retryable = true;
+          throw error;
+        }
+      };
+      let response, reservationId;
       try {
-        response = await send();
-        if (response.status === 400 && effort) { effort = null; response = await send(); }
+        ({ response, reservationId } = await send());
+        if (response.status === 400 && effort) {
+          // The rejected request is still conservatively accounted before retrying.
+          await settleCall(reservationId, costReservationMicroUsd, 'conservative_estimate', 'failed');
+          effort = null;
+          ({ response, reservationId } = await send());
+        }
       } catch (cause) {
-        if (signal?.aborted) throw cause;
+        if (signal?.aborted || cause?.code === 'COST_CEILING_EXCEEDED' || cause?.code === 'COST_SETTLEMENT_UNAVAILABLE') throw cause;
+        if (cause?.code === 'XAI_NETWORK_ERROR') throw cause;
         const error = new Error('XAI_NETWORK_ERROR');
         error.code = 'XAI_NETWORK_ERROR';
         error.retryable = true;
@@ -191,12 +237,18 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
         throw providerError(response, payload);
       }
       const result = await readResponseStream(response, onEvent, signal);
+      const baseTelemetry = modelTelemetry(result, model);
+      const actualMicroUsd = baseTelemetry.costUsd == null
+        ? costReservationMicroUsd : Math.max(0, Math.round(baseTelemetry.costUsd * 1_000_000));
+      const costSource = baseTelemetry.costSource === 'provider' ? 'provider'
+        : baseTelemetry.costSource === 'estimate' ? 'estimate' : 'conservative_estimate';
+      await settleCall(reservationId, actualMicroUsd, costSource);
       const calls = (result.output ?? []).filter(item => item.type === 'function_call').map(item => {
         let args;
         try { args = JSON.parse(item.arguments ?? '{}'); } catch { throw new Error('XAI_FUNCTION_ARGUMENTS_INVALID'); }
         return { id: item.call_id, name: item.name, arguments: args };
       });
-      const telemetry = { ...modelTelemetry(result, model), reasoningEffort: effort ?? 'default' };
+      const telemetry = { ...baseTelemetry, reasoningEffort: effort ?? 'default' };
       if (calls.length) return { kind: 'tool_calls', calls, usage: result.usage ?? null, telemetry };
       const text = outputText(result);
       return text.trim() ? { kind: 'final', text, usage: result.usage ?? null, telemetry } : { kind: 'final', text: 'Jag fick inget textinnehåll från modellen.', telemetry };
