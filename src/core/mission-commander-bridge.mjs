@@ -118,7 +118,9 @@ export function createRegistryMissionVerifier({ registry, verifierBindings, exec
     if (!validation.ok) return notRun('MISSION_VERIFIER_INPUT_CONTRACT_INVALID');
     const output = await tool.execute(input, {
       signal,
-      idempotencyKey: 'verify_' + resultDigest.slice(0, 40),
+      idempotencyKey: 'verify_' + createHash('sha256').update(canonicalJson({
+        projectId, missionId, planDigest, taskId: task.id, resultDigest
+      })).digest('hex').slice(0, 40),
       missionId, projectId, planDigest,
       taskId: task.id,
       capability: structuredClone(task.capability)
