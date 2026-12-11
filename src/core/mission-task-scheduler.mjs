@@ -32,6 +32,45 @@ function boundedRecord(value, code, maxBytes = MAX_RESULT_BYTES) {
   return JSON.parse(encoded);
 }
 
+function validateTaskReconciliation(input, envelope) {
+  const proof = input.reconciliation;
+  if (!isRecord(proof) || proof.schema !== 'nyaninja/task-reconciliation/v1' ||
+      !['completed', 'not_executed', 'unknown'].includes(proof.outcome) ||
+      proof.recoveryEnvelopeDigest !== envelope.digest ||
+      proof.idempotencyKey !== envelope.idempotencyKey ||
+      !isRecord(proof.verifier) ||
+      typeof proof.verifier.id !== 'string' || !proof.verifier.id.trim() || proof.verifier.id.length > 64 ||
+      typeof proof.verifier.version !== 'string' || !proof.verifier.version.trim() || proof.verifier.version.length > 64 ||
+      !/^[a-f0-9]{64}$/.test(proof.verifier.evaluatorDigest ?? '') ||
+      !isRecord(proof.evidence) ||
+      typeof proof.evidence.source !== 'string' || !proof.evidence.source.trim() || proof.evidence.source.length > 120 ||
+      proof.evidence.operationKey !== envelope.idempotencyKey ||
+      !['committed', 'absent', 'indeterminate'].includes(proof.evidence.observedStatus) ||
+      !/^[a-f0-9]{64}$/.test(proof.evidence.sourceDigest ?? '') ||
+      !Number.isFinite(Date.parse(proof.observedAt ?? '')) ||
+      !/^[a-f0-9]{64}$/.test(proof.evidenceDigest ?? '')) {
+    fail('MISSION_TASK_RECONCILIATION_PROOF_INVALID');
+  }
+  const { evidenceDigest, ...body } = proof;
+  if (digest(canonicalJson(body)) !== evidenceDigest ||
+      (proof.outcome === 'completed' && proof.evidence.observedStatus !== 'committed') ||
+      (proof.outcome === 'not_executed' && proof.evidence.observedStatus !== 'absent') ||
+      (proof.outcome === 'unknown' && proof.evidence.observedStatus !== 'indeterminate')) {
+    fail('MISSION_TASK_RECONCILIATION_PROOF_INVALID');
+  }
+  if (proof.outcome === 'completed') {
+    if (!isRecord(input.result) || digest(canonicalJson(input.result)) !== input.resultDigest ||
+        !isRecord(input.verification) || input.verification.status !== 'passed' ||
+        input.verification.resultDigest !== input.resultDigest ||
+        !/^[a-f0-9]{64}$/.test(input.verification.evaluatorDigest ?? '')) {
+      fail('MISSION_TASK_RECONCILIATION_RESULT_UNVERIFIED');
+    }
+  } else if (input.result !== undefined || input.verification !== undefined || input.resultDigest !== undefined) {
+    fail('MISSION_TASK_RECONCILIATION_RESULT_UNEXPECTED');
+  }
+  return clone(proof);
+}
+
 function validateStore(store) {
   for (const method of ['getTaskStates', 'claimTask', 'settleTask']) {
     if (typeof store?.[method] !== 'function') fail('MISSION_TASK_STORE_INVALID');
@@ -417,7 +456,13 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
       let result;
       storage.transactionSync(() => {
         const prior = storage.kv.get(key);
-        if (prior !== undefined) {
+        const reconciledRetry = prior?.state?.status === 'pending' &&
+          prior.state.reconciliation?.outcome === 'not_executed' &&
+          verifyMissionRecoveryEnvelope(prior.state.recoveryEnvelope, {
+            missionId: input.missionId, projectId: input.projectId,
+            planDigest: input.planDigest, taskId: input.taskId
+          }) && input.recoveryEnvelope?.digest === prior.state.recoveryEnvelope.digest;
+        if (prior !== undefined && !reconciledRetry) {
           if (prior.state?.status === 'running' && Date.parse(prior.state.leaseExpiresAt) <= input.now) {
             storage.kv.put(key, { ...prior, state: { ...prior.state, status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN', observedAt: new Date(input.now).toISOString() } });
             const priorWorkerKey = workerClaimKeyForRow(prior);
@@ -425,6 +470,12 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
             result = { claimed: false, reason: 'UNKNOWN' };
           } else result = { claimed: false, reason: String(prior.state?.status || 'EXISTS').toUpperCase() };
           return;
+        }
+        if (reconciledRetry && (prior.projectId !== input.projectId ||
+            prior.missionId !== input.missionId || prior.planDigest !== input.planDigest ||
+            (prior.worker?.id ?? null) !== (input.workerId ?? null) ||
+            (prior.worker?.version ?? null) !== (input.workerVersion ?? null))) {
+          fail('MISSION_TASK_RECONCILIATION_IDENTITY_MISMATCH');
         }
         let active = 0;
         for (const [activeKey, row] of storage.kv.list({ prefix: identityPrefix(input) })) {
@@ -455,10 +506,17 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
           if (workerActive >= workerLimit) { result = { claimed: false, reason: 'BOT_PARALLELISM_LIMIT' }; return; }
         }
         const row = {
+          ...(reconciledRetry ? prior : {}),
           projectId: input.projectId, missionId: input.missionId, planDigest: input.planDigest,
           taskId: input.taskId, claimId: input.claimId,
           ...(input.workerId ? { worker: { id: input.workerId, version: input.workerVersion, maxParallelTasks: input.maxWorkerParallelism } } : {}),
-          state: { status: 'running', claimId: input.claimId, ownerId: input.ownerId, leaseExpiresAt: input.leaseExpiresAt, ...(input.recoveryEnvelope ? { recoveryEnvelope: clone(input.recoveryEnvelope) } : {}) }
+          state: {
+            ...(reconciledRetry ? prior.state : {}),
+            status: 'running', claimId: input.claimId, ownerId: input.ownerId,
+            leaseExpiresAt: input.leaseExpiresAt,
+            recoveryAttempt: (prior?.state?.recoveryAttempt ?? 0) + (reconciledRetry ? 1 : 0),
+            ...(input.recoveryEnvelope ? { recoveryEnvelope: clone(input.recoveryEnvelope) } : {})
+          }
         };
         storage.kv.put(key, row);
         if (input.workerId) storage.kv.put(workerClaimKey(input), {
@@ -526,6 +584,46 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
       if (leaseExpired) fail('MISSION_TASK_LEASE_EXPIRED');
       return { settled };
     },
+    /** Atomically resolve an UNKNOWN task only against its exact immutable recovery identity. */
+    async reconcileTask(input) {
+      const key = rowKey(input);
+      if (!Number.isFinite(input.now) || typeof input.recoveryEnvelopeDigest !== 'string' ||
+          !/^[a-f0-9]{64}$/.test(input.recoveryEnvelopeDigest)) fail('MISSION_TASK_RECONCILIATION_INPUT_INVALID');
+      let outcome = null;
+      storage.transactionSync(() => {
+        const current = storage.kv.get(key);
+        const envelope = current?.state?.recoveryEnvelope;
+        if (!current || current.state?.status !== 'unknown' ||
+            !verifyMissionRecoveryEnvelope(envelope, {
+              missionId: input.missionId, projectId: input.projectId,
+              planDigest: input.planDigest, taskId: input.taskId
+            }) || envelope.digest !== input.recoveryEnvelopeDigest) {
+          fail('MISSION_TASK_RECONCILIATION_IDENTITY_MISMATCH');
+        }
+        const proof = validateTaskReconciliation(input, envelope);
+        if (current.state.reconciliation?.evidenceDigest === proof.evidenceDigest) {
+          outcome = { reconciled: false, reason: 'ALREADY_RECONCILED', status: current.state.status };
+          return;
+        }
+        const base = { ...current.state, reconciliation: proof, reconciledAt: new Date(input.now).toISOString() };
+        if (proof.outcome === 'completed') {
+          storage.kv.put(key, {
+            ...current,
+            state: {
+              ...base, status: 'completed', result: boundedRecord(input.result, 'MISSION_TASK_RECONCILIATION_RESULT_INVALID'),
+              resultDigest: input.resultDigest, verification: boundedRecord(input.verification, 'MISSION_TASK_RECONCILIATION_VERIFICATION_INVALID'),
+              completedAt: new Date(input.now).toISOString(), reason: null
+            }
+          });
+        } else if (proof.outcome === 'not_executed') {
+          storage.kv.put(key, { ...current, state: { ...base, status: 'pending', reason: 'RECONCILED_SIDE_EFFECT_ABSENT' } });
+        } else {
+          storage.kv.put(key, { ...current, state: { ...base, status: 'unknown', reason: 'RECONCILIATION_INCONCLUSIVE' } });
+        }
+        outcome = { reconciled: true, status: proof.outcome === 'not_executed' ? 'pending' : proof.outcome };
+      });
+      return outcome;
+    },
     /**
      * Alarm-driven lease reconciliation. Expired claims become UNKNOWN, never queued
      * for replay: the task may have committed an external side effect before its worker died.
@@ -580,13 +678,14 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
 
 /** Remote adapter to the same project's existing RepairCoordinator Durable Object. */
 export function createRemoteDurableObjectMissionTaskStore({ coordinator } = {}) {
-  for (const method of ['getMissionTaskStates', 'claimMissionTask', 'settleMissionTask', 'renewMissionTaskLease']) {
+  for (const method of ['getMissionTaskStates', 'claimMissionTask', 'settleMissionTask', 'reconcileMissionTask', 'renewMissionTaskLease']) {
     if (typeof coordinator?.[method] !== 'function') fail('MISSION_TASK_COORDINATOR_INVALID');
   }
   return Object.freeze({
     async getTaskStates(input) { return coordinator.getMissionTaskStates(input); },
     async claimTask(input) { return coordinator.claimMissionTask(input); },
     async settleTask(input) { return coordinator.settleMissionTask(input); },
+    async reconcileTask(input) { return coordinator.reconcileMissionTask(input); },
     async renewTaskLease(input) { return coordinator.renewMissionTaskLease(input); }
   });
 }
@@ -606,12 +705,20 @@ export function createMemoryMissionTaskStore() {
       const key = keyOf(input);
       if (input.recoveryEnvelope !== undefined && !verifyMissionRecoveryEnvelope(input.recoveryEnvelope, { missionId: input.missionId, projectId: input.projectId, planDigest: input.planDigest, taskId: input.taskId })) fail('MISSION_TASK_RECOVERY_ENVELOPE_INVALID');
       const prior = rows.get(key);
-      if (prior) {
+      const reconciledRetry = prior?.state?.status === 'pending' &&
+        prior.state.reconciliation?.outcome === 'not_executed' &&
+        verifyMissionRecoveryEnvelope(prior.state.recoveryEnvelope, {
+          missionId: input.missionId, projectId: input.projectId,
+          planDigest: input.planDigest, taskId: input.taskId
+        }) && input.recoveryEnvelope?.digest === prior.state.recoveryEnvelope.digest;
+      if (prior && !reconciledRetry) {
         if (prior.state.status === 'running' && Date.parse(prior.state.leaseExpiresAt) <= input.now) {
           prior.state = { ...prior.state, status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN' };
         }
         return { claimed: false, reason: prior.state.status.toUpperCase() };
       }
+      if (reconciledRetry && ((prior.worker?.id ?? null) !== (input.workerId ?? null) ||
+          (prior.worker?.version ?? null) !== (input.workerVersion ?? null))) fail('MISSION_TASK_RECONCILIATION_IDENTITY_MISMATCH');
       const missionPrefix = [input.projectId, input.missionId, input.planDigest].join(':') + ':';
       const projectPrefix = input.projectId + ':';
       let active = 0;
@@ -631,10 +738,16 @@ export function createMemoryMissionTaskStore() {
       if (active >= input.maxParallelism) return { claimed: false, reason: 'PARALLELISM_LIMIT' };
       if (input.workerId && workerActive >= workerLimit) return { claimed: false, reason: 'BOT_PARALLELISM_LIMIT' };
       rows.set(key, {
+        ...(reconciledRetry ? prior : {}),
         projectId: input.projectId, missionId: input.missionId, planDigest: input.planDigest,
         taskId: input.taskId, claimId: input.claimId,
         ...(input.workerId ? { worker: { id: input.workerId, version: input.workerVersion, maxParallelTasks: input.maxWorkerParallelism } } : {}),
-        state: { status: 'running', claimId: input.claimId, ownerId: input.ownerId, leaseExpiresAt: input.leaseExpiresAt, ...(input.recoveryEnvelope ? { recoveryEnvelope: clone(input.recoveryEnvelope) } : {}) }
+        state: {
+          ...(reconciledRetry ? prior.state : {}),
+          status: 'running', claimId: input.claimId, ownerId: input.ownerId, leaseExpiresAt: input.leaseExpiresAt,
+          recoveryAttempt: (prior?.state?.recoveryAttempt ?? 0) + (reconciledRetry ? 1 : 0),
+          ...(input.recoveryEnvelope ? { recoveryEnvelope: clone(input.recoveryEnvelope) } : {})
+        }
       });
       return { claimed: true };
     },
@@ -647,6 +760,33 @@ export function createMemoryMissionTaskStore() {
       }
       row.state.leaseExpiresAt = input.leaseExpiresAt;
       return { renewed: true };
+    },
+    async reconcileTask(input) {
+      const row = rows.get(keyOf(input));
+      if (!Number.isFinite(input.now) || row?.state?.status !== 'unknown' ||
+          !verifyMissionRecoveryEnvelope(row.state.recoveryEnvelope, {
+            missionId: input.missionId, projectId: input.projectId,
+            planDigest: input.planDigest, taskId: input.taskId
+          }) || row.state.recoveryEnvelope.digest !== input.recoveryEnvelopeDigest) {
+        fail('MISSION_TASK_RECONCILIATION_IDENTITY_MISMATCH');
+      }
+      const proof = validateTaskReconciliation(input, row.state.recoveryEnvelope);
+      if (row.state.reconciliation?.evidenceDigest === proof.evidenceDigest) {
+        return { reconciled: false, reason: 'ALREADY_RECONCILED', status: row.state.status };
+      }
+      const base = { ...row.state, reconciliation: proof, reconciledAt: new Date(input.now).toISOString() };
+      if (proof.outcome === 'completed') {
+        row.state = {
+          ...base, status: 'completed', result: boundedRecord(input.result, 'MISSION_TASK_RECONCILIATION_RESULT_INVALID'),
+          resultDigest: input.resultDigest, verification: boundedRecord(input.verification, 'MISSION_TASK_RECONCILIATION_VERIFICATION_INVALID'),
+          completedAt: new Date(input.now).toISOString(), reason: null
+        };
+      } else if (proof.outcome === 'not_executed') {
+        row.state = { ...base, status: 'pending', reason: 'RECONCILED_SIDE_EFFECT_ABSENT' };
+      } else {
+        row.state = { ...base, status: 'unknown', reason: 'RECONCILIATION_INCONCLUSIVE' };
+      }
+      return { reconciled: true, status: row.state.status };
     },
     async settleTask(input) {
       const row = rows.get(keyOf(input));
