@@ -227,6 +227,7 @@ try {
   const reviewCard = page.locator('.workspace-review-card');
   await reviewCard.waitFor({ state: 'visible', timeout: 5000 });
   assert.equal(await reviewCard.locator('.workspace-review-file').count(), 2, 'review capsule did not render each file');
+  assert.equal(await page.evaluate(() => [...document.styleSheets].some(sheet => sheet.href?.endsWith('/chat/chat.css'))), true, 'chat review styles were not loaded');
   const applyReview = reviewCard.locator('.workspace-review-apply');
   assert.equal(await applyReview.isDisabled(), true, 'review can be approved while the proposal run is still active');
   await page.waitForFunction(() => !document.querySelector('#commandForm').classList.contains('busy'));
