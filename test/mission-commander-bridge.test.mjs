@@ -33,11 +33,11 @@ const bindings = [{
   capabilityId: 'research', capabilityVersion: '1', toolName: 'read_probe',
   toolVersion: '1.0.0', permissions: ['web.read'], toolCapabilities: ['web.read']
 }];
-function fixture({ state = 'planned', plan = compiledPlan, result = { status: 'completed' }, botProfileDigest = null, capabilityProfileDigest = null, currentProfileDigests = null } = {}) {
+function fixture({ state = 'planned', plan = compiledPlan, result = { status: 'completed' }, botProfileDigest = null, capabilityProfileDigest = null, missionExecutionBindingDigest = null, currentProfileDigests = null } = {}) {
   const events = [];
   let mission = {
     projectId: 'project-1', missionId: 'mission-1', state,
-    compiledPlan: plan, planDigest: plan?.planDigest, botProfileDigest, capabilityProfileDigest
+    compiledPlan: plan, planDigest: plan?.planDigest, botProfileDigest, capabilityProfileDigest, missionExecutionBindingDigest
   };
   const permits = new Map();
   const coordinator = {
@@ -783,9 +783,11 @@ test('Commander rejects a committed bot task when its assigned profile changed u
   const committedDigest = botProfileAssignmentsDigest(botProfiles, [{ id: 'researcher', version: '1.0.0' }]);
   const changedProfiles = [{ ...botProfiles[0], description: 'Changed without a version bump.' }];
   const capabilityDigest = 'c'.repeat(64);
-  const f = fixture({ plan: workerPlan, botProfileDigest: committedDigest, capabilityProfileDigest: capabilityDigest,
+  const executionBindingDigest = 'd'.repeat(64);
+  const f = fixture({ plan: workerPlan, botProfileDigest: committedDigest, capabilityProfileDigest: capabilityDigest, missionExecutionBindingDigest: executionBindingDigest,
     currentProfileDigests: {
       capabilityProfileDigest: capabilityDigest,
+      missionExecutionBindingDigest: executionBindingDigest,
       botProfileDigest: botProfileAssignmentsDigest(changedProfiles, [{ id: 'researcher', version: '1.0.0' }])
     }
   });
@@ -817,8 +819,9 @@ test('Commander executes a bot task when the exact committed profile snapshot is
   });
   const committedDigest = botProfileAssignmentsDigest(botProfiles, [{ id: 'researcher', version: '1.0.0' }]);
   const capabilityDigest = 'c'.repeat(64);
-  const f = fixture({ plan: workerPlan, botProfileDigest: committedDigest, capabilityProfileDigest: capabilityDigest,
-    currentProfileDigests: { capabilityProfileDigest: capabilityDigest, botProfileDigest: committedDigest }
+  const executionBindingDigest = 'd'.repeat(64);
+  const f = fixture({ plan: workerPlan, botProfileDigest: committedDigest, capabilityProfileDigest: capabilityDigest, missionExecutionBindingDigest: executionBindingDigest,
+    currentProfileDigests: { capabilityProfileDigest: capabilityDigest, missionExecutionBindingDigest: executionBindingDigest, botProfileDigest: committedDigest }
   });
   const bridge = createCommanderMissionBridge({ ...f, registry, bindings, ...adapters });
   const result = await bridge.executeCommitted({ projectId: 'project-1', missionId: 'mission-1' });
