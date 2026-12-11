@@ -286,7 +286,7 @@ test('invalid asset sets do not write or restyle the project art bible', async (
 });
 
 test('asset set input schema bounds the batch and forbids untrusted extra fields', () => {
-  assert.equal(GAME_ASSET_SET_INPUT_SCHEMA.properties.assets.maxItems, 3);
+  assert.equal(GAME_ASSET_SET_INPUT_SCHEMA.properties.assets.maxItems, 6);
   assert.equal(GAME_ASSET_SET_INPUT_SCHEMA.properties.assets.minItems, 2);
   assert.equal(GAME_ASSET_SET_INPUT_SCHEMA.additionalProperties, false);
 });
@@ -309,10 +309,11 @@ test('asset set locks a style bible, keys sprites on magenta, makes tiles seamle
     artDirection: 'Painterly dark fantasy, muted iron and ember palette, dramatic rim light',
     styleBible,
     assets: [asset('hero01'), asset('ghoul01', { kind: 'enemy', binding: { gameObjectId: 'ghoul' }, pathBase: 'public/assets/enemies/ghoul' }),
-      asset('ashfloor', { kind: 'tileset', role: 'floor tile', binding: { gameObjectId: 'floor' }, pathBase: 'public/assets/tiles/ashfloor', prompt: 'Cracked ash stone floor texture' })]
+      asset('ashfloor', { kind: 'tileset', role: 'floor tile', binding: { gameObjectId: 'floor' }, pathBase: 'public/assets/tiles/ashfloor', prompt: 'Cracked ash stone floor texture' }),
+      asset('sword01', { kind: 'prop', role: 'loot sword', binding: { gameObjectId: 'sword' }, pathBase: 'public/assets/items/sword' })]
   });
   assert.equal(result.status, 'completed');
-  assert.equal(result.created, 3);
+  assert.equal(result.created, 4);
   assert.equal(maxActive, 3);
   assert.deepEqual(result.styleBible, styleBible);
   for (const call of calls) assert.match(call.prompt, /STYLE BIBLE ashen-v1[\s\S]*#8a3b1f[\s\S]*3\/4 top-down/);
@@ -321,7 +322,7 @@ test('asset set locks a style bible, keys sprites on magenta, makes tiles seamle
   assert.match(tile, /SEAMLESS TILE/);
   assert.doesNotMatch(tile, /magenta/);
   const done = events.filter(event => event.type === 'workspace.asset_set_item_completed');
-  assert.equal(done.length, 3);
+  assert.equal(done.length, 4);
   assert.ok(done.every(event => Number.isFinite(event.elapsedMs) && event.path));
 });
 
