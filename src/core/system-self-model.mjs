@@ -156,8 +156,7 @@ export function buildSystemSelfModel({
           .map(item => ({ id: safeText(item.id, 96), version: safeText(item.version, 64) })) : [],
         permissions: safeList(profile?.permissions, 32),
         workspaceScope: ['none', 'task_snapshot'].includes(profile?.workspaceScope) ? profile.workspaceScope : 'unknown',
-        independentReviewRequired: profile?.independentReviewRequired !== false,
-        writeAuthority: profile?.maxRisk === 'write' || profile?.maxRisk === 'external'
+        independentReviewRequired: profile?.independentReviewRequired !== false
       }))
     },
     budgets: {
