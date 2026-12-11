@@ -30,6 +30,7 @@ function validateTrial(trial, label) {
         typeof item.sourceId !== 'string' || !item.sourceId.trim() || !isDigest(item.digest)) {
       fail('MISSION_TWIN_EVIDENCE_INVALID:' + label);
     }
+    if (item.kind === 'synthetic') fail('MISSION_TWIN_SYNTHETIC_EVIDENCE_FORBIDDEN:' + label);
     if (item.kind === 'observed') observed++;
   }
   if (observed === 0) fail('MISSION_TWIN_OBSERVED_EVIDENCE_REQUIRED:' + label);
@@ -114,6 +115,9 @@ export async function evaluateMissionTwin({
   const holdCandidate = validateTrial(holdout.candidate, 'holdout.candidate');
   assertPairedProtocol(devBaseline, devCandidate, 'development');
   assertPairedProtocol(holdBaseline, holdCandidate, 'holdout');
+  if (new Set([devBaseline.trialId, devCandidate.trialId, holdBaseline.trialId, holdCandidate.trialId]).size !== 4) {
+    fail('MISSION_TWIN_TRIAL_ID_REUSED');
+  }
 
   if (devBaseline.protocol.snapshotDigest === holdBaseline.protocol.snapshotDigest ||
       devBaseline.protocol.fixtureDigest === holdBaseline.protocol.fixtureDigest) {
