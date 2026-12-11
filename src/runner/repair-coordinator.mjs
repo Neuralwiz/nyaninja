@@ -109,7 +109,8 @@ export class RepairCoordinator extends DurableObject {
       capabilityProfiles: missionCapabilityProfilesFromEnvironment(env),
       botProfiles: missionBotProfilesFromEnvironment(env),
       executionBindings: missionBindingsFromEnvironment(env, 'MISSION_TOOL_BINDINGS_JSON'),
-      verifierBindings: missionBindingsFromEnvironment(env, 'MISSION_TASK_VERIFIER_BINDINGS_JSON')
+      verifierBindings: missionBindingsFromEnvironment(env, 'MISSION_TASK_VERIFIER_BINDINGS_JSON'),
+      missionRunnerBindings: missionBindingsFromEnvironment(env, 'MISSION_RUNNER_BINDINGS_JSON')
     });
     this.projectMemoryStore = createDurableObjectProjectMemoryStore({ storage: ctx.storage, prefix: 'nyaninja:project-memory:' });
     this.missionTaskStore = createDurableObjectMissionTaskStore({ storage: ctx.storage, prefix: 'nyaninja:mission-tasks:' });
