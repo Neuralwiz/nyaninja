@@ -30,20 +30,20 @@
   color-scheme: dark;
 
   /* Surfaces: midnight blue-black, lightest last. */
-  --ink-0: #07080b;
-  --ink-1: #0c0e13;
-  --ink-2: #12151c;
-  --ink-3: #1a1e27;
-  --ink-4: #252b37;
-  --line-1: rgba(220, 229, 244, .065);
-  --line-2: rgba(220, 229, 244, .105);
-  --line-3: rgba(220, 229, 244, .17);
+  --ink-0: #080a0f;
+  --ink-1: #0d1016;
+  --ink-2: #131720;
+  --ink-3: #1b202b;
+  --ink-4: #262e3b;
+  --line-1: rgba(220, 229, 244, .055);
+  --line-2: rgba(220, 229, 244, .09);
+  --line-3: rgba(220, 229, 244, .15);
 
   /* Text: every step passes WCAG AA (4.5:1) on --ink-2. */
   --text-1: #f3f5f8;
   --text-2: #c6ceda;
-  --text-3: #929eaf;
-  --text-4: #758194;
+  --text-3: #9aa5b5;
+  --text-4: #7f8a9b;
 
   /* Primary action: moonlight on night. */
   --primary: #f3f5f8;
@@ -51,11 +51,11 @@
   --on-primary: #090b10;
 
   /* The one accent: lantern light. Brand, live state and links only. */
-  --accent: #d98b52;
-  --accent-strong: #f0b27d;
-  --accent-soft: rgba(217, 139, 82, .12);
-  --accent-line: rgba(217, 139, 82, .34);
-  --accent-glow: rgba(217, 139, 82, .2);
+  --accent: #c98d67;
+  --accent-strong: #e2ad87;
+  --accent-soft: rgba(201, 141, 103, .11);
+  --accent-line: rgba(201, 141, 103, .3);
+  --accent-glow: rgba(201, 141, 103, .16);
 
   /* Semantic state: never decoration. */
   --ok: #4fd6a0;
@@ -110,16 +110,16 @@
 
   /* Layout contract (also read by the browser smoke test). */
   --safe-top: env(safe-area-inset-top, 0px);
-  --studio-header-base: 60px;
+  --studio-header-base: 62px;
   --studio-header-height: calc(var(--studio-header-base) + var(--safe-top));
   --studio-panel-width: clamp(420px, 48vw, 900px);
-  --chat-max: 820px;
+  --chat-max: 780px;
   /* The chat column sits between the menu and Studio; these move with what is open. */
   --rail-offset: 0px;
   --studio-offset: 0px;
   --studio-gutter: clamp(14px, 2vw, 24px);
   --studio-safe-bottom: env(safe-area-inset-bottom, 0px);
-  --panel-pad: 20px;
+  --panel-pad: 24px;
   --rail-width: 260px;
   /* Set from visualViewport: keyboard height and visible height (iOS does not resize the page). */
   --kb: 0px;
@@ -166,7 +166,7 @@ svg { display: block; }
   min-height: 100svh;
   overflow: hidden;
   isolation: isolate;
-  background: radial-gradient(1100px 560px at 58% -14%, rgba(217, 139, 82, .16), transparent 64%),
+  background: radial-gradient(1100px 560px at 58% -14%, rgba(201, 141, 103, .105), transparent 64%),
     radial-gradient(900px 600px at 100% 110%, rgba(217, 139, 82, .025), transparent 60%),
     var(--ink-0);
 }
@@ -181,9 +181,9 @@ svg { display: block; }
   gap: 10px;
   padding: var(--safe-top) max(var(--studio-gutter), env(safe-area-inset-right, 0px)) 0 max(calc(var(--studio-gutter) - 8px), env(safe-area-inset-left, 0px));
   border-bottom: 1px solid var(--line-1);
-  background: rgba(7, 8, 11, .78);
-  backdrop-filter: blur(18px) saturate(150%);
-  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  background: rgba(8, 10, 15, .82);
+  backdrop-filter: blur(22px) saturate(135%);
+  -webkit-backdrop-filter: blur(22px) saturate(135%);
   border-bottom-color: rgba(220, 229, 244, .085);
 }
 .studio-brand { flex: 0 1 auto; display: flex; align-items: center; gap: 9px; min-width: 0; overflow: hidden; color: var(--text-1); }
@@ -677,7 +677,7 @@ svg { display: block; }
   max-width: 100%;
   color: var(--text-1);
   font-size: 15px;
-  line-height: 1.72;
+  line-height: 1.76;
   overflow-wrap: anywhere;
   text-wrap: pretty;
   animation: rise .24s var(--ease) both;
@@ -701,10 +701,10 @@ svg { display: block; }
 .chat-message.user {
   position: relative;
   align-self: flex-end;
-  max-width: min(78%, 640px);
+  max-width: min(76%, 620px);
   padding: 10px 16px;
   border: 1px solid var(--line-2);
-  border-radius: 20px 20px 6px 20px;
+  border-radius: 18px 18px 5px 18px;
   background: linear-gradient(180deg, #1c212b, #171b24);
   box-shadow: 0 10px 28px -18px rgba(0, 0, 0, .9), inset 0 1px 0 rgba(255, 255, 255, .04);
 }
@@ -803,7 +803,7 @@ svg { display: block; }
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 58px;
+  min-height: 60px;
   padding: 11px 14px;
   border-bottom: 1px solid rgba(255, 255, 255, .065);
 }
@@ -1227,7 +1227,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   max-width: 100%;
   min-height: 58px;
   margin: auto var(--chat-gutter) 0;
-  padding: 9px 9px 9px 18px;
+  padding: 10px 10px 10px 18px;
   border: 1px solid var(--line-2);
   border-radius: 16px;
   background: rgba(15, 17, 22, .96);
