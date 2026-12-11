@@ -354,7 +354,7 @@ export function createNyaNinjaRuntime({
         repository: input?.repository ?? repository,
         sourceCommitSha: input?.sourceCommitSha ?? sourceCommitSha,
         workspaceRevision: input?.workspaceRevision ?? workspaceRevision,
-        specialistRoster: specialists.map(specialist => ({ id: specialist.id }))
+        specialistRoster: specialists.map(specialist => ({ id: specialist.id, role: specialist.role, focus: specialist.focus, mode: specialist.mode }))
       });
       await evaluateJournalAttention();
       await consolidateMissionExperience();
