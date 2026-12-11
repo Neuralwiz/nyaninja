@@ -16,7 +16,7 @@ import { createDurableObjectGameAssetBudgetStore } from '../core/durable-object-
 import { createDurableObjectMissionCostBudgetStore } from '../core/durable-object-mission-cost-budget-store.mjs';
 import { createDurableObjectMissionAttachmentStore } from '../core/durable-object-mission-attachment-store.mjs';
 import { createDurableObjectProjectMemoryStore } from '../core/project-memory.mjs';
-import { createRunnerBridge, projectRunnerJobToMissionTaskState } from './runner-bridge.mjs';
+import { createRunnerBridge, projectRunnerJobToMissionTaskState, buildRunnerMissionTaskSettlementEvent } from './runner-bridge.mjs';
 import { createProjectOwnerAccessStore } from './project-access.mjs';
 import { createProjectConnectionVault } from './project-connection-vault.mjs';
 import { createGitHubOAuthStateStore } from './github-oauth-state.mjs';
@@ -116,41 +116,17 @@ export class RepairCoordinator extends DurableObject {
   }
 
   async appendRunnerTaskSettlementEvidence(job, link, state, taskState) {
-    if (!taskState || taskState.status !== 'completed' ||
-        taskState.claimId !== link.claimId ||
-        taskState.result?.runnerJobId !== job.jobId ||
-        taskState.result?.resultDigest !== job.resultDigest ||
-        taskState.result?.receiptDigest !== job.receiptDigest ||
-        taskState.verification?.status !== state.verification?.status ||
-        taskState.verification?.verifierId !== state.verification?.verifierId ||
-        taskState.verification?.evaluatorSha256 !== state.verification?.evaluatorSha256 ||
-        taskState.verification?.evidenceDigest !== state.verification?.evidenceDigest) return false;
-    const evidence = {
-      activity: 'task_completed',
-      taskId: link.taskId,
-      planDigest: link.planDigest,
-      claimId: link.claimId,
-      runnerJobId: job.jobId,
-      resultDigest: job.resultDigest,
-      receiptDigest: job.receiptDigest,
-      verificationStatus: state.verification.status,
-      verifierId: state.verification.verifierId,
-      evaluatorSha256: state.verification.evaluatorSha256,
-      evidenceDigest: state.verification.evidenceDigest
-    };
-    const idempotencyKey = 'mission-runner-settlement:' + createHash('sha256')
-      .update(canonicalJson({ projectId: job.projectId, missionId: job.missionId,
-        planDigest: link.planDigest, taskId: link.taskId, claimId: link.claimId }))
-      .digest('hex');
+    const event = buildRunnerMissionTaskSettlementEvent({ job, link, state, taskState });
+    if (!event) return false;
     await this.missionStore.append({
       projectId: job.projectId,
       missionId: job.missionId,
-      type: 'mission.task_activity',
+      type: event.type,
       actor: { kind: 'system', id: 'runner-bridge' },
       correlationId: job.missionId,
       causationId: job.jobId,
-      idempotencyKey,
-      payload: evidence
+      idempotencyKey: event.idempotencyKey,
+      payload: event.payload
     });
     return true;
   }
