@@ -236,6 +236,7 @@ export function createMissionTaskDispatcher({
       planDigest: input.planDigest,
       taskId: input.taskId,
       claimId: input.claimId,
+      recoveryEnvelope: structuredClone(input.recoveryEnvelope),
       capability: structuredClone(task.capability),
       ...(worker ? { workerProfile: {
         id: worker.id, version: worker.version, role: worker.role, description: worker.description,
@@ -326,6 +327,28 @@ export function createMissionTaskDispatcher({
         executeTask,
         verifyTask,
         authorizeTask: authorize,
+        resolveExecutionBinding: ({ task }) => {
+          const { binding, tool, worker } = resolveTool(task);
+          return {
+            schema: 'nyaninja/executor-binding/v1',
+            kind: 'tool-registry-binding',
+            id: tool.name,
+            version: tool.version,
+            capability: { id: binding.capabilityId, version: binding.capabilityVersion },
+            worker: worker ? { id: worker.id, version: worker.version } : null,
+            binding: {
+              permissions: [...binding.permissions].sort(),
+              toolCapabilities: [...binding.toolCapabilities].sort()
+            },
+            toolContractDigest: digest({
+              inputSchema: tool.inputSchema ?? null,
+              outputSchema: tool.outputSchema ?? null,
+              risk: tool.risk,
+              effects: [...tool.effects].sort(),
+              capabilities: [...tool.capabilities].sort()
+            })
+          };
+        },
         ...(now ? { now } : {}),
         ownerId: input.ownerId ?? ownerId
       });
