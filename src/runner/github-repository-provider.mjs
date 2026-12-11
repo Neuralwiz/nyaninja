@@ -65,6 +65,16 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch 
     catch { fail('GITHUB_API_RESPONSE_INVALID'); }
   }
 
+  async function verifyConnection() {
+    const profile = await api('/user');
+    if (!Number.isSafeInteger(profile?.id) || profile.id < 1 ||
+        typeof profile.login !== 'string' || !/^[A-Za-z0-9-]{1,39}$/.test(profile.login)) {
+      fail('GITHUB_PROFILE_RESPONSE_INVALID');
+    }
+    const result = await api('/user/installations?per_page=100&page=1');
+    const installations = Array.isArray(result?.installations) ? result.installations : [];
+    return { accountId: String(profile.id), login: profile.login, installationCount: installations.length };
+  }
   async function listAccessibleRepositories() {
     const installations = [];
     for (let page = 1; page <= 5; page += 1) {
@@ -174,7 +184,7 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch 
     });
   }
 
-  return Object.freeze({ listAccessibleRepositories, createSnapshot });
+  return Object.freeze({ verifyConnection, listAccessibleRepositories, createSnapshot });
 }
 
 async function tokenRequest({ clientId, clientSecret, body, fetchImpl = fetch } = {}) {

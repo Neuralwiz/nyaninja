@@ -120,3 +120,14 @@ test('GitHub provider maps revoked and rate-limited credentials to actionable er
     fetchImpl: async () => response(403, {}, { 'x-ratelimit-remaining': '0' }) });
   await assert.rejects(limited.listAccessibleRepositories(), /GITHUB_RATE_LIMITED/);
 });
+
+test('GitHub provider health-check verifies account identity and installed app visibility', async () => {
+  const provider = createGitHubRepositoryProvider({ accessToken: 'ghu_test_token_123456',
+    fetchImpl: fixtureFetch({
+      '/user': { id: 42, login: 'Neuralwiz' },
+      '/user/installations?per_page=100&page=1': { installations: [{ id: 7 }, { id: 8 }] }
+    }) });
+  assert.deepEqual(await provider.verifyConnection(), {
+    accountId: '42', login: 'Neuralwiz', installationCount: 2
+  });
+});

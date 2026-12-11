@@ -33,6 +33,8 @@ function explain(code) {
     PROJECT_CONNECTION_VAULT_KEY_UNAVAILABLE: 'Krypteringsnyckeln för anslutningar är inte konfigurerad.',
     GITHUB_OAUTH_NOT_CONFIGURED: 'GitHub App-klienten är inte konfigurerad på Worker.',
     GITHUB_TOKEN_REAUTH_REQUIRED: 'GitHub-sessionen har gått ut. Anslut kontot igen.',
+    GITHUB_ACCOUNT_IDENTITY_MISMATCH: 'GitHub-identiteten matchar inte den sparade anslutningen. Anslut kontot igen.',
+    GITHUB_CONNECTION_HEALTH_CHECK_FAILED: 'GitHub kunde inte verifiera anslutningen just nu. Försök igen.',
     GITHUB_REPOSITORY_NOT_GRANTED: 'Det här repot ingår inte i GitHub App-installationens åtkomst.',
     GITHUB_PERMISSION_DENIED: 'GitHub App saknar läsbehörighet till repository-innehåll.',
     GITHUB_RATE_LIMITED: 'GitHub API har tillfälligt begränsat anropen. Försök igen senare.',
@@ -127,18 +129,22 @@ async function loadConnections() {
   }
   try {
     const result = await api();
-    connections = result.connections || [];
+    const allConnections = result.connections || [];
+    connections = allConnections.filter(item => item.status === 'verified');
+    const needsReconnect = allConnections.length - connections.length;
     if (!connections.length) {
       workspace.hidden = true;
       connectButton.disabled = false;
-      connectButton.textContent = 'Anslut GitHub';
-      setStatus('Inte ansluten', 'idle');
+      connectButton.textContent = allConnections.length ? 'Återanslut GitHub' : 'Anslut GitHub';
+      setStatus(allConnections.length ? 'Verifiering krävs' : 'Inte ansluten', allConnections.length ? 'error' : 'idle');
+      if (allConnections.length) setFeedback(explain(allConnections[0].error), 'error');
       return;
     }
     workspace.hidden = false;
     connectButton.disabled = false;
     connectButton.textContent = 'Lägg till konto';
-    setStatus(connections.length + ' konto' + (connections.length === 1 ? '' : 'n') + ' anslutet', 'connected');
+    setStatus(connections.length + ' konto' + (connections.length === 1 ? '' : 'n') + ' verifierat', 'connected');
+    if (needsReconnect) setFeedback(needsReconnect + ' konto behöver återanslutas innan det kan användas.', 'error');
     fillSelect(accountSelect, connections, item => item.accountId,
       item => (item.subject || item.accountId) + ' · GitHub', 'Välj konto');
     await loadRepositories();

@@ -6132,8 +6132,32 @@ async function handleGitHubProjectRoutes(request, env, url, parts, projectId) {
     return response(503, { ok: false, error: 'PROJECT_CONNECTION_VAULT_KEY_UNAVAILABLE' });
   }
   if (parts.length === 5 && request.method === 'GET') {
-    const connections = await project.listProjectConnections({ projectId });
-    return response(200, { ok: true, connections: connections.filter(item => item.provider === 'github') });
+    const stored = (await project.listProjectConnections({ projectId }))
+      .filter(item => item.provider === 'github');
+    const connections = await Promise.all(stored.map(async item => {
+      try {
+        const loaded = await loadGitHubConnection(project, projectId, item.accountId, env);
+        const identity = await createGitHubRepositoryProvider({
+          accessToken: loaded.credentials.accessToken
+        }).verifyConnection();
+        if (identity.accountId !== item.accountId) return {
+          ...item, status: 'identity_mismatch', error: 'GITHUB_ACCOUNT_IDENTITY_MISMATCH'
+        };
+        return {
+          ...item, subject: identity.login, status: 'verified',
+          installationCount: identity.installationCount,
+          repositoryAccess: identity.installationCount > 0
+        };
+      } catch (error) {
+        const code = String(error?.message ?? '').startsWith('GITHUB_')
+          ? String(error.message) : 'GITHUB_CONNECTION_HEALTH_CHECK_FAILED';
+        return {
+          ...item, status: code === 'GITHUB_TOKEN_REAUTH_REQUIRED' ? 'reauth_required' : 'unavailable',
+          error: code
+        };
+      }
+    }));
+    return response(200, { ok: true, connections });
   }
   if (parts.length === 6 && parts[5] === 'authorize' && request.method === 'POST') {
     const origin = request.headers.get('origin');
