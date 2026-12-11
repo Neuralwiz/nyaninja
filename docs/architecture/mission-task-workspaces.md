@@ -28,3 +28,20 @@ The runtime must be constructed with the existing `projectWorkspaceStore` adapte
 This establishes the safe snapshot and integration boundary; it does not yet make every Mission executor automatically materialize and use a separate writable directory. The caller must materialize the returned immutable snapshot using the existing runner snapshot materializer, execute inside the isolated runner directory, collect a complete bounded diff, and pass that diff through the review-and-CAS gate. Tasks that do not use this path must not be described as having isolated writable workspaces.
 
 A stale result is returned as `status: stale`; it is not automatically rebased or replayed. The Mission must create a new task attempt against a fresh snapshot and re-run its checks and review.
+
+
+## Mission dispatcher enforcement
+
+The trusted ToolRegistry dispatcher now classifies a bound tool as a workspace writer when its registered effects include `workspace.write` or `workspace.delete`, or its capability set includes `workspace.write`.
+
+Such a tool is never executed through the ordinary shared-workspace path. The dispatcher requires all three trusted runtime adapters:
+
+1. Create a task snapshot using the committed mission ID, task ID and plan digest.
+2. Execute through `executeWorkspaceTask`, which must use a private writable materialization and return a bounded output, the complete candidate edit set and a reviewer callback bound to that candidate.
+3. Integrate through the runtime-owned review + atomic revision-CAS function. The executor cannot supply or override the integration function.
+
+If the isolated executor is not configured, the task fails closed with `MISSION_ISOLATED_WORKSPACE_EXECUTOR_UNAVAILABLE`; it does not fall back to a shared project writer. Read-only and non-workspace tools retain their existing dispatcher path.
+
+The project runtime factory now binds the existing RepairCoordinator's project Durable Object snapshot/read/apply methods to the task workspace store adapter. This reuses the same project revision history and blob store; it does not create another registry or task database.
+
+The production sandbox executor remains an explicit adapter boundary: this change does not claim that every deployed Worker currently has a configured `executeWorkspaceTask` materializer. Until that adapter is supplied, workspace-writing Mission tasks are deliberately blocked rather than run unsafely. The existing runner snapshot materializer is the required building block for that adapter.
