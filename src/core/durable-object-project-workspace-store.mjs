@@ -231,8 +231,9 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
      * file-count, revision and blob limits are checked inside one storage transaction before
      * anything is written; any failure rolls the whole batch back.
      */
-    async applyEdits({ batchId, edits, allowedWritePaths = DEFAULT_WRITE_PATHS } = {}) {
+    async applyEdits({ batchId, edits, expectedRevision = null, allowedWritePaths = DEFAULT_WRITE_PATHS } = {}) {
       if (typeof batchId !== 'string' || !/^[a-f0-9]{32}$/.test(batchId)) fail('PROJECT_WORKSPACE_EDIT_BATCH_ID_INVALID');
+      if (expectedRevision !== null && (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0)) fail('PROJECT_WORKSPACE_EXPECTED_REVISION_INVALID');
       if (!Array.isArray(edits) || edits.length < 1 || edits.length > MAX_EDIT_BATCH) fail('PROJECT_WORKSPACE_EDIT_BATCH_INVALID');
       const seen = new Set();
       const normalized = edits.map(edit => {
@@ -259,6 +260,7 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
           return;
         }
         const meta = storage.kv.get(metaKey) ?? { revision: 0, fileCount: 0, blobBytes: 0 };
+        if (expectedRevision !== null && meta.revision !== expectedRevision) fail('PROJECT_WORKSPACE_CONCURRENT_MODIFICATION');
         const currents = normalized.map(edit => {
           const current = storage.kv.get(fileKey(edit.path));
           const exists = Boolean(current && !current.deleted);
