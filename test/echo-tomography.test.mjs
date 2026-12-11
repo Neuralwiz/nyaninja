@@ -35,6 +35,7 @@ test('Echo tomography finds motifs enriched in a caller-labelled failure cohort'
   assert.equal(motif.failedSupport, 3);
   assert.equal(motif.controlSupport, 0);
   assert.equal(motif.enrichedInFailed, true);
+  assert.equal(result.cohortEvidence.length, 6);
   assert.equal(result.causalConclusion, 'not_asserted');
   assert.equal(result.repairAuthority, 'none');
   assert.equal(result.resonanceMemoryAdmission, 'not_authorized');
@@ -61,4 +62,11 @@ test('Echo tomography requires exact context input and does not infer a context 
     await makeRun(23, false, false), await makeRun(24, false, false)
   ];
   assert.throws(() => analyzeEchoTomography({ runs }), /ECHO_TOMOGRAPHY_CONTEXT_REQUIRED/);
+});
+
+test('Echo tomography rejects duplicated run evidence to prevent cohort inflation', async () => {
+  const first = await makeRun(31, true);
+  const runs = [first, structuredClone(first), await makeRun(32, false, false), await makeRun(33, false, false)];
+  assert.throws(() => analyzeEchoTomography({ runs, context: { runtimeFamily: 'browser' } }),
+    /ECHO_TOMOGRAPHY_DUPLICATE_SNAPSHOT/);
 });
