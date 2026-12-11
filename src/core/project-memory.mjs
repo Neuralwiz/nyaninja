@@ -48,11 +48,37 @@ function validateSource({ missionId = null, runId = null } = {}) {
 // Machine-readable causal evidence is written only by the trusted runtime, never by the agent tool.
 function validateMetadata({ projectId, kind, by, metadata }) {
   if (metadata == null) return null;
+  const receipt = metadata?.sourceReceipt;
+  const validReceipt = receipt?.runId != null && RUN_ID.test(receipt.runId) &&
+    /^r[1-9][0-9]*$/.test(receipt?.receiptId ?? '') &&
+    /^[a-f0-9]{64}$/.test(receipt?.receiptHash ?? '');
+  const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+  if (metadata?.schema === 'nyaninja/pattern-memory/v1') {
+    const pattern = metadata.pattern;
+    const outcome = metadata.outcome;
+    const validOutcome = ['supported', 'proven_in_scope', 'falsified', 'inconclusive', 'superseded', 'deprecated'].includes(outcome?.outcome);
+    const validPattern = pattern?.schema === 'nyaninja/pattern-card/v1' &&
+      /^pat_[a-f0-9-]{36}$/.test(pattern.patternId ?? '') &&
+      validMemoryText(pattern.title, 180) && validMemoryText(pattern.purpose, 1200) &&
+      validMemoryText(pattern.mechanism, 2400) && validMemoryText(pattern.targetEngine, 120) &&
+      Array.isArray(pattern.invariants) && Array.isArray(pattern.applicability) &&
+      pattern.tenantScope === 'internal:nyaninja-studio';
+    if (kind !== 'lesson' || by !== 'agent' || metadata.projectId !== projectId ||
+        !validPattern || outcome?.patternId !== pattern.patternId || !validOutcome ||
+        !validMemoryText(outcome.conclusion, 1200) || !validReceipt ||
+        (outcome.outcome === 'proven_in_scope' &&
+          (outcome.verificationStatus !== 'passed' || outcome.independentVerifier !== true ||
+           !digest(outcome.proofDigest) || !validMemoryText(outcome.scope, 240))) {
+      fail('PROJECT_MEMORY_PATTERN_METADATA_INVALID');
+    }
+    const serialized = JSON.stringify(metadata);
+    if (serialized.length > 24_000 || SECRET.test(serialized)) fail('PROJECT_MEMORY_PATTERN_METADATA_INVALID');
+    return clone(metadata);
+  }
+
   const lesson = metadata?.lesson;
   const scope = lesson?.scope;
   const provenance = lesson?.provenance;
-  const receipt = metadata?.sourceReceipt;
-  const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
   if (kind !== 'lesson' || by !== 'agent' ||
       metadata?.schema !== 'nyaninja/causal-lesson-memory/v1' ||
       lesson?.schema !== 'nyaninja/causal-lesson/v1' ||
@@ -65,35 +91,8 @@ function validateMetadata({ projectId, kind, by, metadata }) {
       !digest(provenance?.experimentDigest) || !digest(provenance?.verifierEvidenceDigest) ||
       !validMemoryText(provenance?.verifierId, 120) ||
       !Number.isFinite(Date.parse(provenance?.verifiedAt ?? '')) ||
-      receipt?.runId == null || !RUN_ID.test(receipt.runId) ||
-      !/^r[1-9][0-9]*$/.test(receipt?.receiptId ?? '') || !digest(receipt?.receiptHash)) {
+      !validReceipt) {
     fail('PROJECT_MEMORY_CAUSAL_METADATA_INVALID');
-  }
-  if (metadata?.schema === 'nyaninja/pattern-memory/v1') {
-    const pattern = metadata.pattern;
-    const outcome = metadata.outcome;
-    const receipt = metadata.sourceReceipt;
-    const validOutcome = ['supported', 'proven_in_scope', 'falsified', 'inconclusive', 'superseded', 'deprecated'].includes(outcome?.outcome);
-    const validPattern = pattern?.schema === 'nyaninja/pattern-card/v1' &&
-      /^pat_[a-f0-9-]{36}$/.test(pattern.patternId ?? '') &&
-      validMemoryText(pattern.title, 180) && validMemoryText(pattern.purpose, 1200) &&
-      validMemoryText(pattern.mechanism, 2400) && validMemoryText(pattern.targetEngine, 120) &&
-      Array.isArray(pattern.invariants) && Array.isArray(pattern.applicability) &&
-      pattern.tenantScope === 'internal:nyaninja-studio';
-    if (kind !== 'lesson' || by !== 'agent' || metadata.projectId !== projectId ||
-        !validPattern || outcome?.patternId !== pattern.patternId || !validOutcome ||
-        !validMemoryText(outcome.conclusion, 1200) ||
-        (outcome.outcome === 'proven_in_scope' &&
-          (outcome.verificationStatus !== 'passed' || outcome.independentVerifier !== true ||
-           !/^[a-f0-9]{64}$/.test(outcome.proofDigest ?? '') || !validMemoryText(outcome.scope, 240))) ||
-        receipt?.runId == null || !RUN_ID.test(receipt.runId) ||
-        !/^r[1-9][0-9]*$/.test(receipt?.receiptId ?? '') ||
-        !/^[a-f0-9]{64}$/.test(receipt?.receiptHash ?? '')) {
-      fail('PROJECT_MEMORY_PATTERN_METADATA_INVALID');
-    }
-    const serialized = JSON.stringify(metadata);
-    if (serialized.length > 24_000 || SECRET.test(serialized)) fail('PROJECT_MEMORY_PATTERN_METADATA_INVALID');
-    return clone(metadata);
   }
   const serialized = JSON.stringify(metadata);
   if (serialized.length > 24_000 || SECRET.test(serialized)) fail('PROJECT_MEMORY_CAUSAL_METADATA_INVALID');

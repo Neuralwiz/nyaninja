@@ -548,10 +548,10 @@ test('proven and supported patterns survive a new project run; falsified pattern
       return structuredClone(memories.filter(record => record.projectId === projectId && record.status === 'active'));
     },
     async rememberProjectMemory(input) {
-      const normalized = input.text.toLocaleLowerCase('sv').replace(/[^\\p{L}\\p{N}]+/gu, ' ').trim();
+      const normalized = input.text.toLocaleLowerCase('sv');
       const existing = memories.find(record => record.projectId === input.projectId &&
         record.kind === input.kind && record.status === 'active' &&
-        record.text.toLocaleLowerCase('sv').replace(/[^\\p{L}\\p{N}]+/gu, ' ').trim() === normalized);
+        record.text.toLocaleLowerCase('sv') === normalized);
       if (existing) {
         existing.metadata = structuredClone(input.metadata);
         existing.updatedAt = new Date().toISOString();
@@ -567,7 +567,10 @@ test('proven and supported patterns survive a new project run; falsified pattern
     }
   };
   const first = await createProjectNyaNinjaRuntime({
-    runId: 'pattern-project-run-one', coordinator, projectId: 'project-patterns', missionId: 'mission-one'
+    runId: 'pattern-project-run-one', coordinator, projectId: 'project-patterns', missionId: 'mission-one',
+    verifyPatternProof: async ({ scope }) => ({
+      verified: true, independent: true, status: 'passed', scope, verifierId: 'project-pattern-holdout-v1'
+    })
   });
   const supported = await first.patternEngine.createPattern(cardInput());
   await first.patternEngine.recordOutcome({
