@@ -47,9 +47,15 @@ export function createNyaNinjaRuntime({
           task: input.task, changedFiles: input.changedFiles
         }
       });
+      const complete = review.status === 'completed' &&
+        Array.isArray(review.results) && review.results.length > 0 &&
+        review.results.every(item => item.status === 'completed' &&
+          item.findings && Array.isArray(item.findings.counterexamples) &&
+          item.findings.counterexamples.length === 0 &&
+          Array.isArray(item.findings.weaknesses) && item.findings.weaknesses.length === 0);
       return {
-        status: review.status === 'passed' ? 'passed' : 'not_run',
-        reviewer: 'subninja',
+        status: complete ? 'passed' : 'not_run',
+        reviewer: 'subninja-consensus-gate',
         reviewStatus: review.status,
         reviewDigest: createHash('sha256').update(canonicalJson(review)).digest('hex')
       };
