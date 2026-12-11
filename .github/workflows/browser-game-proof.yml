@@ -54,6 +54,56 @@ on:
       - '.github/workflows/browser-game-proof.yml'
   push:
     branches: [main]
+    paths:
+      - 'src/verification/wallet-*.mjs'
+      - 'src/adapters/slots/**'
+      - 'scripts/run-slot-floor.mjs'
+      - 'scripts/run-slot-webagent-proof.mjs'
+      - 'fixtures/slot-floor/**'
+      - 'scripts/run-browser-game-proof.mjs'
+      - 'src/core/gameplay-contract.mjs'
+      - 'src/adapters/game/artifact-gameplay-probe.mjs'
+      - 'test/gameplay-contract.test.mjs'
+      - 'src/runner/worker-api.mjs'
+      - 'test/worker-api.test.mjs'
+      - 'src/reality/runtime-capture.mjs'
+      - 'src/reality/runtime-state-gate.mjs'
+      - 'src/reality/engine-xray.mjs'
+      - 'src/reality/evidence-packet.mjs'
+      - 'src/reality/runtime-capture-ledger.mjs'
+      - 'src/reality/runtime-capture-verifier.mjs'
+      - 'src/adapters/game/playwright-canvas-capture.mjs'
+      - 'src/adapters/game/playwright-engine-xray.mjs'
+      - 'test/playwright-engine-xray.test.mjs'
+      - 'test/evidence-packet.test.mjs'
+      - 'test/runtime-capture-ledger.test.mjs'
+      - 'fixtures/browser-game/**'
+      - 'demo/studio/**'
+      - 'scripts/run-studio-browser-smoke.mjs'
+      - 'scripts/run-studio-chat-state-smoke.mjs'
+      - 'scripts/run-studio-no-autospend-smoke.mjs'
+      - 'src/core/chat-live-run.mjs'
+      - 'src/core/xai-credits.mjs'
+      - 'scripts/run-asset-readability-proof.mjs'
+      - 'scripts/run-moments-proof.mjs'
+      - 'scripts/run-studio-build-board-smoke.mjs'
+      - 'scripts/run-studio-mobile-keyboard-smoke.mjs'
+      - 'scripts/run-studio-chats-menu-smoke.mjs'
+      - 'scripts/run-slot-rounds-proof.mjs'
+      - 'scripts/run-web-design-proof.mjs'
+      - 'src/core/web-design-system.mjs'
+      - 'src/core/web-design-audit.mjs'
+      - 'src/core/game-slot-engine.mjs'
+      - 'src/core/game-slot-math.mjs'
+      - 'fixtures/nyaslot/**'
+      - 'src/core/game-moments.mjs'
+      - 'src/core/game-runtime-kit.mjs'
+      - 'src/core/game-claim-ledger.mjs'
+      - 'src/adapters/game/artifact-playtest.mjs'
+      - 'test/studio-layout.test.mjs'
+      - 'test/studio-inline-script.test.mjs'
+      - 'package.json'
+      - '.github/workflows/browser-game-proof.yml'
   workflow_dispatch:
 
 permissions:
@@ -61,7 +111,8 @@ permissions:
 
 concurrency:
   group: nyaninja-browser-game-proof-${{ github.ref }}
-  cancel-in-progress: false
+  # A newer main commit includes earlier commits; don't spend minutes proving stale snapshots.
+  cancel-in-progress: true
 
 jobs:
   browser-game-proof:
@@ -75,9 +126,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22.16.0'
+      - name: Cache npm and Playwright browser downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.npm
+            ~/.cache/ms-playwright
+          key: ${{ runner.os }}-browser-proof-playwright-1.65.2-${{ hashFiles('package.json') }}
+          restore-keys: |
+            ${{ runner.os }}-browser-proof-playwright-1.65.2-
       - name: Install pinned Playwright
-        run: npm install --no-save --package-lock=false playwright@1.65.2
-      - name: Install Chromium
+        run: npm install --prefer-offline --no-save --package-lock=false playwright@1.65.2
+      - name: Install Chromium and required system libraries
         run: npx playwright install --with-deps chromium
       - name: Verify Studio layouts at desktop, tablet, phone and landscape sizes
         run: npm run studio:browser-smoke
