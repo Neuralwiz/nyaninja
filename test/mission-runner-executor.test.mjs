@@ -62,7 +62,7 @@ test('Mission Runner executor binds enqueue to the exact durable task claim and 
   const result = await execute({
     task, missionId: compiled.missionId, projectId: compiled.projectId,
     planDigest: compiled.planDigest, taskId: task.id, claimId: 'claim_1234567890123456',
-    idempotencyKey: envelope.idempotencyKey, recoveryEnvelope, dependencyResults: {}
+    idempotencyKey: envelope.idempotencyKey, recoveryEnvelope: envelope, dependencyResults: {}
   });
   assert.deepEqual(result, { deferred: true, runnerJobId: 'd'.repeat(32), leaseMs: 5 * 60_000 });
   assert.equal(calls.length, 1);
