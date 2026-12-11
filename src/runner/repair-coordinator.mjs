@@ -19,6 +19,7 @@ import { createRunnerBridge } from './runner-bridge.mjs';
 import { createProjectOwnerAccessStore } from './project-access.mjs';
 import { createProjectConnectionVault } from './project-connection-vault.mjs';
 import { createGitHubOAuthStateStore } from './github-oauth-state.mjs';
+import { createGitHubRepositorySnapshotStore } from './github-repository-snapshot-store.mjs';
 import { createWorldSessionStore } from './world-session-store.mjs';
 
 function missionCapabilityProfilesFromEnvironment(env) {
@@ -74,6 +75,7 @@ export class RepairCoordinator extends DurableObject {
       encryptionKey: env.CONNECTION_VAULT_ENCRYPTION_KEY
     });
     this.githubOAuthStateStore = createGitHubOAuthStateStore({ storage: ctx.storage });
+    this.githubRepositorySnapshotStore = createGitHubRepositorySnapshotStore({ storage: ctx.storage });
     this.missionStore = createDurableObjectMissionStore({
       storage: ctx.storage,
       prefix: 'nyaninja:missions:',
@@ -226,6 +228,9 @@ export class RepairCoordinator extends DurableObject {
   closeWorldSession(input) { return this.worldSessionStore.close(input); }
   createGitHubOAuthState(input) { return this.githubOAuthStateStore.create(input); }
   consumeGitHubOAuthState(input) { return this.githubOAuthStateStore.consume(input); }
+  putGitHubRepositorySnapshot(input) { return this.githubRepositorySnapshotStore.put(input); }
+  getGitHubRepositorySnapshot(input) { return this.githubRepositorySnapshotStore.get(input); }
+  listGitHubRepositorySnapshots(input) { return this.githubRepositorySnapshotStore.list(input); }
   listProjectConnections(input) { return this.projectConnectionVault.list(input); }
   getProjectConnectionCredential(input) { return this.projectConnectionVault.get(input); }
   putProjectConnectionCredential(input) { return this.projectConnectionVault.put(input); }
