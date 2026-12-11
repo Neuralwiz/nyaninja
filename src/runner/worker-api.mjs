@@ -7021,12 +7021,13 @@ export async function handleRepairControlRequest(request, env) {
         return response(503, { ok: false, error: 'MISSION_ERASE_FAILED' });
       }
     }
-    const missionReplayRoute = /^\\/v1\\/projects\\/[^/]+\\/missions\\/([^/]+)\\/replay$/.exec(url.pathname);
+    const missionReplayRoute = parts.length === 6 && parts[3] === 'missions' && parts[5] === 'replay'
+      ? parts[4] : null;
     if (missionReplayRoute && request.method === 'GET') {
       const access = await authorizeProjectPreview(request, projectId, env);
       if (access.response) return access.response;
       let missionId;
-      try { missionId = decodeURIComponent(missionReplayRoute[1]); }
+      try { missionId = decodeURIComponent(missionReplayRoute); }
       catch { return response(400, { ok: false, error: 'CHAT_MISSION_ID_INVALID' }); }
       if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(missionId)) {
         return response(400, { ok: false, error: 'CHAT_MISSION_ID_INVALID' });
