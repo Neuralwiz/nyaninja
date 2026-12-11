@@ -91,6 +91,8 @@ html, body { background:#090a0b; }
   max-width:min(100%,84ch);
   padding-left:0;
 }
+/* The role label repeats the product name on every turn; the conversation hierarchy is enough. */
+.chat-message .speaker { display:none; }
 .chat-message.assistant::before { display:none; }
 .chat-message.assistant:has(.turn-work[data-state="working"])::before,
 .chat-message.assistant:has(.message-body.is-draft)::before { display:none; }
