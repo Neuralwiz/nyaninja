@@ -109,7 +109,7 @@ export const GAME_ASSET_SET_INPUT_SCHEMA = Object.freeze({
 });
 
 /** Compose a bounded asset-set tool from the existing single-asset generators. */
-export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, readArtBible = null, writeArtBible = null, emit = null } = {}) {
+export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, readArtBible = null, writeArtBible = null, preflightAssets = null, emit = null } = {}) {
   if (typeof generateAsset !== 'function' || typeof editAsset !== 'function' || typeof getAsset !== 'function') {
     throw new Error('GAME_ASSET_SET_ADAPTERS_REQUIRED');
   }
@@ -199,8 +199,11 @@ export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, rea
       send({ type: 'workspace.asset_set_started', count: prepared.length });
       // Stable IDs are idempotent identities, not permission to spend again. Reuse an
       // exact existing asset; refuse conflicting metadata before any provider call.
-      const existingRows = await Promise.all(prepared.map(async item =>
-        [item.assetId, await getAsset({ assetId: item.assetId })]));
+      const preflight = typeof preflightAssets === 'function' ? await preflightAssets(prepared) : null;
+      const inventory = Array.isArray(preflight?.existingAssets) ? preflight.existingAssets : null;
+      const existingRows = inventory
+        ? prepared.map(item => [item.assetId, inventory.find(asset => asset?.assetId === item.assetId) ?? null])
+        : await Promise.all(prepared.map(async item => [item.assetId, await getAsset({ assetId: item.assetId })]));
       const existingById = new Map(existingRows.filter(([, value]) => value).map(([id, value]) => [id, value]));
       const resultsById = new Map();
       for (const item of prepared) {
@@ -252,7 +255,8 @@ export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, rea
               assetId: item.assetId, kind: item.kind, role: item.role,
               binding: item.binding, pathBase: item.pathBase, prompt: item.prompt,
               aspectRatio: item.aspectRatio ?? 'auto', resolution: item.resolution ?? '1k',
-              quality: item.quality ?? 'medium', expectedSha256: null
+              quality: item.quality ?? 'medium', expectedSha256: null,
+              prevalidated: Boolean(preflight)
             }, context);
           }
           const output = {
