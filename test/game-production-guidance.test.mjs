@@ -44,6 +44,18 @@ test('game production treats runtime helpers as optional capabilities, never uni
   ]) assert.ok(guidance.includes(phrase), 'missing adaptive-design rule: ' + phrase);
 });
 
+test('sprite production derives world scale and requires exact alpha provenance', () => {
+  const guidance = gameProductionGuidance();
+  for (const phrase of [
+    'SPRITE WORLD-SCALE AND VISUAL PROOF',
+    'explicit height derived from this project’s camera and world-coordinate scale',
+    'exact returned assetId and SHA-256 as assetEvidence',
+    'never draw the original keyed image directly',
+    'runtime now fails closed',
+    'exact sprite provenance plus clean alpha/background QA'
+  ]) assert.ok(guidance.includes(phrase), 'missing sprite integrity rule: ' + phrase);
+});
+
 test('game production guidance defines a playable slice and honest verification boundary', () => {
   const guidance = gameProductionGuidance();
   for (const phrase of [
