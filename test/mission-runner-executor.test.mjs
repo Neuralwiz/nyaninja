@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { compileMissionPlan } from '../core/mission-task-graph.mjs';
-import { createMissionRecoveryEnvelope } from '../core/mission-task-scheduler.mjs';
-import { createMissionRunnerExecutor } from './mission-runner-executor.mjs';
+import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
+import { createMissionRecoveryEnvelope } from '../src/core/mission-task-scheduler.mjs';
+import { createMissionRunnerExecutor } from '../src/runner/mission-runner-executor.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
 const profiles = [{ id: 'code', version: '1', permissions: ['workspace.write'], maxRisk: 'write' }];
