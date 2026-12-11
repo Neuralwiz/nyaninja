@@ -35,6 +35,7 @@ The Operator runtime exposes `getMissionReplaySnapshot({ missionId, limit })`, b
 - Prompts, tool arguments, file contents and raw input/output payloads are never copied into the projection.
 - `chainIntegrity: verified` means the journal hash chain validates. It does **not** mean the recorded action or claimed outcome was independently verified; `outcomeVerification` remains `not_asserted`.
 - A corrupt chain fails closed. Truncation is explicit and the snapshot reports both total matching entries and returned entries.
+- If a Mission event names a run whose journal is empty, the merged API reports `chainIntegrity: incomplete`; a valid empty chain is not presented as complete mission history.
 - The authenticated project route `/v1/projects/{projectId}/missions/{missionId}/replay` discovers the mission's run IDs from its durable Mission events, hydrates each RunJournal, verifies every hash chain, and returns a merged bounded timeline. It is capped at 32 runs, 12,000 journal entries and 600 returned timeline items. The Studio requests it through its existing project-key boundary and blends durable records with live browser events. Durable journal sequence numbers are kept separate from live stream sequence numbers, so the UI never jumps to a coincidentally matching but unrelated chat row. Browser-local events remain useful for immediate navigation while the durable journal is the source for historical replay.
 
 ## Next steps
