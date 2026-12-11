@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
+import { normalizeBotProfiles, resolveBotProfile } from './bot-profiles.mjs';
 
 const MAX_TASKS = 24;
 const MAX_PARALLELISM = 4;
@@ -88,7 +89,7 @@ function assertStringList(value, code, maxItems = 16) {
  * Compile an untrusted Commander plan into a bounded, deterministic DAG.
  * Capability profiles are trusted runtime configuration; the plan cannot grant itself permissions.
  */
-export function compileMissionPlan({ plan, capabilityProfiles, maxTasks = MAX_TASKS } = {}) {
+export function compileMissionPlan({ plan, capabilityProfiles, botProfiles = [], maxTasks = MAX_TASKS } = {}) {
   if (!isRecord(plan) || plan.schema !== 'nyaninja/mission-plan/v1') fail('MISSION_PLAN_SCHEMA_INVALID');
   assertString(plan.missionId, 'MISSION_PLAN_ID_INVALID', 128);
   assertString(plan.projectId, 'MISSION_PLAN_PROJECT_INVALID', 128);
@@ -99,6 +100,7 @@ export function compileMissionPlan({ plan, capabilityProfiles, maxTasks = MAX_TA
   if (!Array.isArray(plan.tasks) || plan.tasks.length < 1 || plan.tasks.length > maxTasks) fail('MISSION_PLAN_TASK_COUNT_INVALID');
   if (!Array.isArray(capabilityProfiles) || capabilityProfiles.length < 1) fail('MISSION_CAPABILITY_PROFILES_REQUIRED');
 
+  const trustedBotProfiles = normalizeBotProfiles(botProfiles);
   const profiles = new Map();
   for (const profile of capabilityProfiles) {
     if (!isRecord(profile) || !CAPABILITY_ID.test(profile.id || '') ||
@@ -131,6 +133,9 @@ export function compileMissionPlan({ plan, capabilityProfiles, maxTasks = MAX_TA
     if (!Object.hasOwn(RISK, task.risk) || RISK[task.risk] > RISK[profile.maxRisk]) fail('MISSION_TASK_RISK_EXCEEDS_PROFILE');
     const permissions = assertStringList(task.permissions ?? [], 'MISSION_TASK_PERMISSIONS_INVALID', 32);
     if (permissions.some(permission => !profile.permissions.has(permission))) fail('MISSION_TASK_PERMISSION_ESCALATION');
+    const worker = task.worker === undefined ? null : resolveBotProfile(trustedBotProfiles, task.worker, {
+      capability: { id: capabilityId, version: capabilityVersion }, risk: task.risk, permissions
+    });
     const dependsOn = assertStringList(task.dependsOn ?? [], 'MISSION_TASK_DEPENDENCIES_INVALID', 8);
     if (dependsOn.includes(task.id)) fail('MISSION_TASK_SELF_DEPENDENCY');
     const context = boundedJson(task.context ?? {}, 8192, 'MISSION_TASK_CONTEXT_INVALID');
@@ -140,7 +145,7 @@ export function compileMissionPlan({ plan, capabilityProfiles, maxTasks = MAX_TA
     assertString(task.resultSchema, 'MISSION_TASK_RESULT_SCHEMA_INVALID', 160);
     const requirementIds = task.requirementIds === undefined ? [] : assertStringList(task.requirementIds, 'MISSION_TASK_REQUIREMENTS_INVALID', 24);
     if (requirementIds.some(id => !/^[a-z][a-z0-9._-]{1,63}$/.test(id))) fail('MISSION_TASK_REQUIREMENTS_INVALID');
-    return {
+    const normalizedTask = {
       id: task.id,
       goal: task.goal,
       requirementIds,
@@ -152,6 +157,8 @@ export function compileMissionPlan({ plan, capabilityProfiles, maxTasks = MAX_TA
       context,
       resultSchema: task.resultSchema
     };
+    if (worker) normalizedTask.worker = { id: worker.id, version: worker.version };
+    return normalizedTask;
   });
 
   for (const task of normalized) {
