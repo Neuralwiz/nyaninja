@@ -193,3 +193,70 @@ test('causal lesson metadata is accepted only as trusted, scoped lesson evidence
     projectId, kind: 'lesson', text: 'Fel projekt', by: 'agent', source, metadata: corrupted
   }), /PROJECT_MEMORY_CAUSAL_METADATA_INVALID/);
 });
+
+
+test('typed pattern memory accepts only scoped runtime outcomes with a source receipt', async () => {
+  const memory = store();
+  const digest = 'c'.repeat(64);
+  const metadata = {
+    schema: 'nyaninja/pattern-memory/v1',
+    projectId,
+    pattern: {
+      schema: 'nyaninja/pattern-card/v1',
+      patternId: 'pat_12345678-1234-1234-1234-123456789abc',
+      type: 'pattern',
+      title: 'Evidence-bound recovery',
+      purpose: 'Reuse a verified recovery approach',
+      mechanism: 'Compare the candidate with the baseline and challenge the result',
+      invariants: ['candidate cannot verify itself'],
+      preconditions: ['baseline snapshot is fixed'],
+      targetEngine: 'repair',
+      applicability: ['source-repair'],
+      falsificationTest: 'Run the same holdout against baseline and candidate',
+      blastRadius: 'isolated candidate',
+      tradeoffs: [],
+      composition: [],
+      sourceObservationIds: [],
+      createdAt: '2026-12-11T00:00:00.000Z',
+      state: 'candidate',
+      tenantScope: 'internal:nyaninja-studio',
+      promotionEligibility: 'private_only'
+    },
+    outcome: {
+      id: 'out_1',
+      patternId: 'pat_12345678-1234-1234-1234-123456789abc',
+      outcome: 'supported',
+      scope: 'source-repair',
+      verificationStatus: 'passed',
+      independentVerifier: false,
+      verifierId: null,
+      proofDigest: null,
+      evidenceRefs: ['receipt-1'],
+      baselineDigest: null,
+      candidateDigest: null,
+      metricSummary: null,
+      conclusion: 'Repeated observations support this scoped mechanism',
+      createdAt: '2026-12-11T00:00:00.000Z',
+      tenantScope: 'internal:nyaninja-studio',
+      promotionEligibility: 'private_only'
+    },
+    sourceReceipt: { runId: 'pattern-run-1', receiptId: 'r1', receiptHash: digest }
+  };
+  const stored = await memory.remember({
+    projectId, kind: 'lesson', text: 'Pattern evidence-bound recovery', by: 'agent',
+    source: { missionId: 'mission-1', runId: 'pattern-run-1' }, metadata
+  });
+  assert.equal(stored.record.metadata.pattern.patternId, metadata.pattern.patternId);
+  const wrongProject = structuredClone(metadata);
+  wrongProject.projectId = 'another-project';
+  await assert.rejects(() => memory.remember({
+    projectId, kind: 'lesson', text: 'Wrong project pattern', by: 'agent', source, metadata: wrongProject
+  }), /PROJECT_MEMORY_PATTERN_METADATA_INVALID/);
+  const forgedProof = structuredClone(metadata);
+  forgedProof.outcome.outcome = 'proven_in_scope';
+  forgedProof.outcome.independentVerifier = false;
+  forgedProof.outcome.proofDigest = null;
+  await assert.rejects(() => memory.remember({
+    projectId, kind: 'lesson', text: 'Forged proof pattern', by: 'agent', source, metadata: forgedProof
+  }), /PROJECT_MEMORY_PATTERN_METADATA_INVALID/);
+});
