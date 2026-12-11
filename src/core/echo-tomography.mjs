@@ -102,12 +102,12 @@ export function analyzeEchoTomography({ runs, context, maxN = 3, window = 24, mi
       cohort: run.cohort,
       missionId: run.snapshot.missionId,
       dnaDigest: run.snapshot.dnaDigest,
-      anchor: Object.freeze({ kind: anchor.kind, name: anchor.name, status: anchor.status }),
+      anchor: Object.freeze({ kind: anchor.kind, name: anchor.name }),
       tokens: Object.freeze(sameRun.map(token)),
       motifSet: combinations(sameRun.map(token), maxN)
     });
   });
-  const anchorKeys = new Set(prepared.map(run => canonicalJson(run.anchor)));
+  const anchorKeys = new Set(prepared.map(run => canonicalJson({ kind: run.anchor.kind, name: run.anchor.name })));
   if (anchorKeys.size !== 1) fail('ECHO_TOMOGRAPHY_ANCHOR_CONTEXT_MISMATCH');
   const failed = prepared.filter(run => run.cohort === 'failed');
   const controls = prepared.filter(run => run.cohort === 'control');
