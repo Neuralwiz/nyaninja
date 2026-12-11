@@ -411,7 +411,8 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
         ['mission.task_blocked', 'task_blocked'],
         ['mission.task_approval_required', 'task_approval_required'],
         ['mission.task_authorization_blocked', 'task_authorization_blocked'],
-        ['mission.task_claim_unavailable', 'task_claim_unavailable']
+        ['mission.task_claim_unavailable', 'task_claim_unavailable'],
+        ['mission.task_handoff', 'task_handoff']
       ]);
       const forwardTaskEvent = async event => {
         const activity = taskActivityTypes.get(event?.type);
@@ -424,10 +425,19 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
             ...(event.runnerJobId ? { runnerJobId: event.runnerJobId } : {}),
             ...(event.resultDigest ? { resultDigest: event.resultDigest } : {}),
             ...(event.verification ? { verificationStatus: event.verification } : {}),
-            ...(event.reason ? { reason: String(event.reason).slice(0, 240) } : {})
+            ...(event.reason ? { reason: String(event.reason).slice(0, 240) } : {}),
+            ...(event.worker?.id ? { workerProfileId: event.worker.id, workerProfileVersion: event.worker.version } : {}),
+            ...(event.capability?.id ? { capabilityId: event.capability.id, capabilityVersion: event.capability.version } : {}),
+            ...(Array.isArray(event.handoffs) ? { handoffs: event.handoffs.map(item => ({
+              taskId: item.taskId,
+              ...(item.worker?.id ? { workerProfileId: item.worker.id, workerProfileVersion: item.worker.version } : {}),
+              ...(item.capability?.id ? { capabilityId: item.capability.id, capabilityVersion: item.capability.version } : {}),
+              resultDigest: item.resultDigest,
+              verificationDigest: item.verificationDigest
+            })) } : {})
           };
           const claimKey = payload.claimId ?? 'unclaimed';
-          const detailKey = payload.reason ?? payload.runnerJobId ?? payload.resultDigest ?? 'state';
+          const detailKey = payload.handoffs ? createHash('sha256').update(canonicalJson(payload.handoffs)).digest('hex') : payload.reason ?? payload.runnerJobId ?? payload.resultDigest ?? 'state';
           await append({
             projectId, missionId, type: 'mission.task_activity', payload,
             idempotencyKey: 'mission-task:' + createHash('sha256')

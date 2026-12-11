@@ -383,7 +383,7 @@ export function reduceMission(current, event) {
       const allowedActivities = new Set([
         'task_started', 'task_deferred', 'task_completed', 'task_unknown',
         'task_blocked', 'task_approval_required', 'task_authorization_blocked',
-        'task_claim_unavailable'
+        'task_claim_unavailable', 'task_handoff'
       ]);
       if (!/^[a-z][a-z0-9_-]{0,63}$/.test(taskId) ||
           !allowedActivities.has(activity) ||
@@ -391,7 +391,8 @@ export function reduceMission(current, event) {
           planDigestValue !== planDigest) fail('MISSION_TASK_ACTIVITY_IDENTITY_INVALID');
       const allowedKeys = new Set([
         'taskId', 'activity', 'planDigest', 'claimId', 'runnerJobId',
-        'resultDigest', 'verificationStatus', 'reason'
+        'resultDigest', 'verificationStatus', 'reason', 'workerProfileId', 'workerProfileVersion',
+        'capabilityId', 'capabilityVersion', 'handoffs'
       ]);
       if (Object.keys(payload).some(key => !allowedKeys.has(key))) fail('MISSION_TASK_ACTIVITY_FIELD_UNSUPPORTED');
       if (payload.claimId != null &&
@@ -412,6 +413,35 @@ export function reduceMission(current, event) {
           (typeof payload.reason !== 'string' || !payload.reason.trim() || payload.reason.length > 240)) {
         fail('MISSION_TASK_ACTIVITY_REASON_INVALID');
       }
+      if ((payload.workerProfileId == null) !== (payload.workerProfileVersion == null) ||
+          (payload.workerProfileId != null && (!/^[a-z][a-z0-9_-]{1,63}$/.test(payload.workerProfileId) ||
+            typeof payload.workerProfileVersion !== 'string' || !payload.workerProfileVersion.trim() || payload.workerProfileVersion.length > 64))) {
+        fail('MISSION_TASK_ACTIVITY_WORKER_INVALID');
+      }
+      if ((payload.capabilityId == null) !== (payload.capabilityVersion == null) ||
+          (payload.capabilityId != null && (!/^[a-z][a-z0-9._-]{1,63}$/.test(payload.capabilityId) ||
+            typeof payload.capabilityVersion !== 'string' || !payload.capabilityVersion.trim() || payload.capabilityVersion.length > 64))) {
+        fail('MISSION_TASK_ACTIVITY_CAPABILITY_INVALID');
+      }
+      if (activity === 'task_handoff') {
+        if (!Array.isArray(payload.handoffs) || payload.handoffs.length < 1 || payload.handoffs.length > 16) fail('MISSION_TASK_ACTIVITY_HANDOFF_INVALID');
+        for (const handoff of payload.handoffs) {
+          if (!handoff || typeof handoff !== 'object' || Array.isArray(handoff) ||
+              Object.keys(handoff).some(key => !['taskId', 'workerProfileId', 'workerProfileVersion', 'capabilityId', 'capabilityVersion', 'resultDigest', 'verificationDigest'].includes(key)) ||
+              typeof handoff.taskId !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(handoff.taskId) ||
+              !/^[a-f0-9]{64}$/.test(handoff.resultDigest || '') ||
+              !/^[a-f0-9]{64}$/.test(handoff.verificationDigest || '') ||
+              (handoff.workerProfileId == null) !== (handoff.workerProfileVersion == null) ||
+              (handoff.workerProfileId != null && (!/^[a-z][a-z0-9_-]{1,63}$/.test(handoff.workerProfileId) ||
+                typeof handoff.workerProfileVersion !== 'string' || !handoff.workerProfileVersion.trim() || handoff.workerProfileVersion.length > 64)) ||
+              (handoff.capabilityId == null) !== (handoff.capabilityVersion == null) ||
+              (handoff.capabilityId != null && (!/^[a-z][a-z0-9._-]{1,63}$/.test(handoff.capabilityId) ||
+                typeof handoff.capabilityVersion !== 'string' || !handoff.capabilityVersion.trim() || handoff.capabilityVersion.length > 64))) {
+            fail('MISSION_TASK_ACTIVITY_HANDOFF_INVALID');
+          }
+        }
+      } else if (payload.handoffs !== undefined) fail('MISSION_TASK_ACTIVITY_HANDOFF_UNEXPECTED');
+
       if (activity === 'task_started' && !payload.claimId) fail('MISSION_TASK_ACTIVITY_CLAIM_REQUIRED');
       if (activity === 'task_deferred' && (!payload.claimId || !payload.runnerJobId)) fail('MISSION_TASK_ACTIVITY_DEFERRED_INVALID');
       if (activity === 'task_completed' &&

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
+import { resolveBotProfileLimits } from './bot-profiles.mjs';
 
 const SCHEMA = 'nyaninja/system-self-model/v1';
 const MAX_TOOLS = 96;
@@ -140,6 +141,8 @@ export function buildSystemSelfModel({
       capabilitiesTruncated: capabilities.length > 8,
       permissions: safeList(profile?.permissions, 16),
       workspaceScope: ['none', 'task_snapshot'].includes(profile?.workspaceScope) ? profile.workspaceScope : 'unknown',
+      limits: profile ? resolveBotProfileLimits(profile) : null,
+      assignmentPolicy: 'automatic_exact_capability_least_privilege',
       independentReviewRequired: profile?.independentReviewRequired === true,
       executionStatus: blockers.length ? 'blocked' : 'ready',
       blockers,
@@ -200,6 +203,8 @@ export function buildSystemSelfModel({
       'A listed tool is only registered and capability-eligible. The trusted authorizer rechecks every call and may still deny it.',
       'A specialist listed here can only perform its declared read-only challenge; it is not an independent write-capable bot.',
       'A bot profile is a trusted task-worker contract, not a free-standing tool or permission grant; the dispatcher rechecks its exact version, capability, risk and permission scope.',
+      'When a task omits a worker, the trusted compiler may select the least-privileged active profile with the exact capability version; the selected identity and effective limits are pinned into the plan digest.',
+      'Per-bot parallelism, execution time, output size and model-spend reservations are bounded by the compiled worker limits; model-using worker tools must reserve through workerCostBudget.',
       'Bot assignments are valid only when their exact profile ID and version are configured; never invent or upgrade a profile.',
       'A plan is intent, a tool receipt records execution, and independent verification is a separate state.',
       'Never describe unavailable, unconfigured, blocked, unknown or not_run capabilities as working.',
