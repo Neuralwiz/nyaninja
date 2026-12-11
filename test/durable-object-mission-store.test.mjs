@@ -258,6 +258,7 @@ test('plan commit is compiled against trusted profiles and execution is digest-b
   assert.match(committed.mission.planDigest, /^[a-f0-9]{64}$/);
   assert.equal(committed.event.payload.compiledPlan.planDigest, committed.mission.planDigest);
   assert.match(committed.mission.capabilityProfileDigest, /^[a-f0-9]{64}$/);
+  assert.match(committed.mission.botProfileDigest, /^[a-f0-9]{64}$/);
 
   await assert.rejects(() => store.append(command({
     type: 'mission.execution_started',
@@ -289,6 +290,30 @@ test('plan commit fails closed when trusted capability profiles are not configur
     payload: { plan: missionPlan() }
   })), /MISSION_CAPABILITY_PROFILES_NOT_CONFIGURED/);
   assert.equal((await store.listEvents({ projectId: 'project-1', missionId: 'mission-1' })).length, 2);
+});
+
+test('durable Mission commits exact worker profile assignments and profile configuration digest', async () => {
+  const botProfiles = [{
+    id: 'researcher', version: '1.0.0', role: 'Research specialist',
+    description: 'Collects source-bound facts.',
+    mode: 'mission_worker', maxRisk: 'read',
+    capabilities: [{ id: 'research', version: '1.0.0' }],
+    permissions: ['web.read'], workspaceScope: 'none'
+  }];
+  const store = createDurableObjectMissionStore({
+    storage: fakeStorage(), capabilityProfiles, botProfiles
+  });
+  await store.append(command());
+  await store.append(command({ type: 'mission.understanding_started', idempotencyKey: 'understanding-1', payload: {} }));
+  const plan = missionPlan();
+  plan.tasks[0].worker = { id: 'researcher', version: '1.0.0' };
+  const committed = await store.append(command({
+    type: 'mission.plan_committed', idempotencyKey: 'plan-worker',
+    payload: { plan }
+  }));
+  assert.deepEqual(committed.mission.compiledPlan.tasks[0].worker, { id: 'researcher', version: '1.0.0' });
+  assert.match(committed.mission.botProfileDigest, /^[a-f0-9]{64}$/);
+  assert.equal(committed.event.payload.botProfileDigest, committed.mission.botProfileDigest);
 });
 
 test('plan commit rejects caller-supplied identity and capability escalation', async () => {
