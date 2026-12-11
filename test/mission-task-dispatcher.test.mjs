@@ -330,7 +330,11 @@ test('Operator dispatches a task through its exact configured bot profile and ex
   assert.equal(calls[0].context.workerProfile.id, 'researcher');
   assert.equal(calls[0].context.workerProfile.version, '1.0.0');
   assert.equal(calls[0].context.workerProfile.role, 'Research specialist');
-  assert.equal(calls[0].context.workerProfile.writeAuthority, undefined);
+  assert.equal(calls[0].context.workerProfile.workspaceScope, 'none');
+  assert.equal(calls[0].context.workerProfile.independentReviewRequired, true);
+  const taskStarted = app.journal.entries.find(entry => entry.name === 'mission.task_started');
+  assert.equal(taskStarted.input.workerProfileId, 'researcher');
+  assert.equal(taskStarted.input.workerProfileVersion, '1.0.0');
   const missing = await runtime().runMissionTaskGraph({
     compiledPlan, toolRegistry: registry(), missionToolBindings: bindings
   });
