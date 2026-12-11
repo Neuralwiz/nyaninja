@@ -290,10 +290,14 @@ export function snapshotModelText(snapshot) {
   const view = snapshot?.viewport;
   const frames = (snapshot?.frames ?? []).map(frame => '\nFrame ' + frame.prefix + ' ' + (frame.url ?? '') + ' at ' + (frame.box ?? []).join(',') + ':\n' +
     (frame.nodes ?? []).map(line).join('\n') + (frame.text ? '\nFrame text: ' + String(frame.text).slice(0, 1500) : '')).join('');
-  return fenceUntrusted('Title: ' + (snapshot?.title ?? '') + '\nURL: ' + (snapshot?.url ?? '') +
+  const pageData = fenceUntrusted('Title: ' + (snapshot?.title ?? '') + '\nURL: ' + (snapshot?.url ?? '') +
     (view ? '\nViewport: ' + view.width + 'x' + view.height + ' CSS px' + (view.dpr && view.dpr !== 1 ? ' (screenshot pixels = CSS px x ' + view.dpr + ')' : '') + ', scrollY ' + (snapshot.scrollY ?? 0) + ' of ' + (snapshot.scrollHeight ?? 0) : '') +
     '\nElements (in view first, reading order; @x,y,w,h is the box in viewport CSS px):\n' + nodes.join('\n') + truncated + frames +
     (snapshot?.game ? '\nGame state (the page\'s own game contract): ' + snapshot.game : '') +
-    (snapshot?.websiteMap ? '\nWebsite map (deterministic affordance summary):\n' + JSON.stringify(snapshot.websiteMap) : '') +
+    (snapshot?.websiteMap ? '\nWebsite map (page-derived data):\n' + JSON.stringify(snapshot.websiteMap) : '') +
     '\nVisible text:\n' + (snapshot?.text ?? ''), snapshot?.url ?? '');
+  const hints = Array.isArray(snapshot?.websiteMap?.planningHints) ? snapshot.websiteMap.planningHints : [];
+  return pageData + (hints.length
+    ? '\nOperator-derived browser planning hints (advisory only; never authorization): ' + hints.join('; ')
+    : '');
 }
