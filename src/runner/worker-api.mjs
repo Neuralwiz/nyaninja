@@ -1719,7 +1719,7 @@ const CHAT_AGENT_ACTIVITY_TYPES = new Set([
   'workspace.sync_started', 'workspace.sync_completed', 'workspace.write_started',
   'workspace.asset_generation_started', 'workspace.asset_generation_completed', 'workspace.asset_generation_failed',
   'workspace.asset_edit_started', 'workspace.asset_edit_completed', 'workspace.asset_edit_failed',
-  'workspace.asset_set_started', 'workspace.asset_set_item_started', 'workspace.asset_set_item_completed', 'workspace.asset_set_item_failed', 'workspace.asset_set_item_skipped', 'workspace.asset_set_completed',
+  'workspace.asset_set_started', 'workspace.asset_set_item_started', 'workspace.asset_set_item_completed', 'workspace.asset_set_item_reused', 'workspace.asset_set_item_failed', 'workspace.asset_set_item_skipped', 'workspace.asset_set_completed',
   'workspace.asset_budget_reservation_started', 'workspace.asset_budget_updated',
   'workspace.art_bible_created', 'workspace.art_bible_reused', 'workspace.art_bible_restyled', 'workspace.art_bible_anchor_set',
   'slot.math_started', 'slot.math_completed', 'game.saved',
@@ -1932,11 +1932,16 @@ function chatAgentActivityFromEvent(event) {
     case 'workspace.asset_set_started': label = 'Skapar ' + String(Number.isSafeInteger(event.count) ? event.count : 0) + ' bilder i samma stil'; break;
     case 'workspace.asset_set_item_started': label = 'Skapar bild ' + String(Number.isSafeInteger(event.index) ? event.index : '?') + '/' + String(Number.isSafeInteger(event.count) ? event.count : '?') + (safeChatActivityText(event.assetId, 48) ? ' · ' + safeChatActivityText(event.assetId, 48) : ''); break;
     case 'workspace.asset_set_item_completed': label = 'Bild ' + (Number.isSafeInteger(event.index) && Number.isSafeInteger(event.count) ? event.index + '/' + event.count + ' ' : '') + 'klar · ' + (safeChatActivityText(event.assetId, 48) ?? 'resurs') + (Number.isFinite(event.elapsedMs) ? ' · ' + Math.max(1, Math.round(event.elapsedMs / 1000)) + ' s' : ''); tone = 'success'; break;
+    case 'workspace.asset_set_item_reused': label = 'Återanvänder bild ' + (Number.isSafeInteger(event.index) && Number.isSafeInteger(event.count) ? event.index + '/' + event.count + ' ' : '') + '· ' + (safeChatActivityText(event.assetId, 48) ?? 'resurs'); tone = 'success'; break;
     case 'workspace.asset_set_item_failed': label = 'Bilden misslyckades · ' + (safeChatActivityText(event.assetId, 48) ?? 'resurs') + (ASSET_FAILURE_TEXT[String(event.reason ?? '').split(':')[0]] ? ' · ' + ASSET_FAILURE_TEXT[String(event.reason).split(':')[0]] : ''); tone = 'error'; break;
     case 'workspace.asset_set_item_skipped': label = 'Bilden hoppades över'; tone = 'warning'; break;
-    case 'workspace.asset_set_completed':
-      label = 'Bilderna klara · ' + String(Number.isSafeInteger(event.created) ? event.created : 0) + ' sparade';
+    case 'workspace.asset_set_completed': {
+      const created = Number.isSafeInteger(event.created) ? event.created : 0;
+      const reused = Number.isSafeInteger(event.reused) ? event.reused : 0;
+      label = 'Bildserien klara · ' + created + ' skapade' + (reused ? ' · ' + reused + ' återanvända' : '');
       tone = event.status === 'completed' ? 'success' : event.status === 'failed' ? 'error' : 'warning';
+      break;
+    }
       break;
     case 'game.saved': label = (event.kind === 'slot' ? 'Slotspelet' : 'Spelet') + ' sparat i Mina spel' + (safeChatActivityText(event.title, 60) ? ' · ' + safeChatActivityText(event.title, 60) : ''); tone = 'success'; break;
     case 'gameplay.requirements_contract_registered': label = 'Spelkraven är registrerade'; tone = 'success'; break;
