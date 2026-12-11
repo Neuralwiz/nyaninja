@@ -99,6 +99,21 @@ test('slot_asset_plan reads the generated slot-math.json and existing project in
   assert.deepEqual(calls, [['read', 'slot-math.json'], ['assets', 'project-1']]);
 });
 
+test('slot_asset_plan refuses to treat an unavailable asset inventory as empty', async () => {
+  const tool = createSlotAssetPlanTool({
+    projectId: 'p',
+    projectCoordinator: {
+      listWorkspaceFiles: async () => [{ path: 'slot-math.json' }],
+      readWorkspaceFile: async () => ({ content: JSON.stringify({ spec }), nextOffset: null }),
+      listProjectAssets: async () => null
+    }
+  });
+  await assert.rejects(() => tool.execute({
+    artDirection: 'Clockwork fantasy with antique gold and deep plum enamel.',
+    styleBible
+  }), /SLOT_ASSET_INVENTORY_UNAVAILABLE/);
+});
+
 test('slot_asset_plan refuses ambiguous, missing and incomplete slot specs', async () => {
   const base = {
     listWorkspaceFiles: async () => [{ path: 'one/slot-math.json' }, { path: 'two/slot-math.json' }],
