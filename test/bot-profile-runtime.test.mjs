@@ -6,7 +6,7 @@ import {
 } from '../src/core/bot-profile-runtime.mjs';
 
 function fixture() {
-  let registry = new ToolRegistry();
+  const registry = new ToolRegistry();
   const capabilityProfiles = [{
     id: 'research', version: '1.2.0', permissions: ['web.read', 'web.search'],
     maxRisk: 'read', approvalRequired: false
@@ -16,9 +16,6 @@ function fixture() {
     toolName: 'research_pages', toolVersion: '2.1.0',
     permissions: ['web.read'], toolCapabilities: ['web.read']
   }];
-  // Tool capabilities are an exact registry contract; use a distinct matching
-  // registry capability in the test fixture.
-  registry = new ToolRegistry();
   registry.register({
     name: 'research_pages', version: '2.1.0', description: 'Read public research pages',
     risk: 'read', capabilities: ['web.read'], effects: [], approvalPolicy: 'never',
