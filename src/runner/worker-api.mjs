@@ -6027,7 +6027,7 @@ async function handleCredits(request, env) {
 const GITHUB_OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 const GITHUB_ACCOUNT_ID = /^\\d{1,20}$/;
 function githubRedirect(origin, projectId, status, reason = null) {
-  const target = new URL('/', origin);
+  const target = new URL('/connections.html', origin);
   target.searchParams.set('github', status);
   if (projectId) target.searchParams.set('projectId', projectId);
   if (reason) target.searchParams.set('reason', reason);
