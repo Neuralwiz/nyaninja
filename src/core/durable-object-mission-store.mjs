@@ -188,8 +188,14 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
     return normalized;
   };
   const trustedRunnerBindings = normalizeRunnerBindings(missionRunnerBindings);
-  const currentMissionRunnerBindingDigest = () => trustedRunnerBindings
-    ? sha256(canonicalJson(trustedRunnerBindings)) : null;
+  const currentMissionRunnerBindingDigest = compiledPlan => {
+    if (!trustedRunnerBindings) return null;
+    const assigned = new Set((compiledPlan?.tasks ?? []).map(task =>
+      task?.capability?.id + '@' + task?.capability?.version));
+    const selected = trustedRunnerBindings.filter(binding =>
+      assigned.has(binding.capabilityId + '@' + binding.capabilityVersion));
+    return selected.length ? sha256(canonicalJson(selected)) : null;
+  };
   const currentMissionExecutionBindingDigest = compiledPlan => {
     const tasks = compiledPlan?.tasks?.filter(task => task?.worker) ?? [];
     if (!tasks.length) return null;
