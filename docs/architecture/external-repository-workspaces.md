@@ -6,6 +6,32 @@ Let NyaNinja inspect and repair an unfamiliar Git repository without changing it
 
 The repository workspace belongs to one Mission and has a pinned source identity. The existing Linux execution container is the interactive project computer; the existing offline RepairSandbox evaluates candidates; the existing Browser Run observes the exact artifact; the existing Mission journal records the evidence.
 
+## Current implementation status
+
+The first provider-control slice is implemented on the existing project Durable Object:
+
+- GitHub App user authorization uses a project-bound, single-use OAuth state with a ten-minute expiry.
+- Access and refresh tokens are encrypted by the existing project connection vault; only connection metadata is returned to the browser.
+- The provider lists repositories visible through the user's installations of the GitHub App. A repository must appear in that grant list before it can be snapshotted.
+- A repository snapshot resolves the requested ref to an immutable commit SHA, records the upstream tree SHA, validates tree entries, excludes secret-like paths, and stores a bounded, content-addressed manifest record in the same project Durable Object.
+- Snapshot responses explicitly report `materialization: not_run`. This is a pinned repository manifest, not yet a full source checkout, build, repair, or verification.
+
+Required Worker secrets are `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, and the existing `CONNECTION_VAULT_ENCRYPTION_KEY`. The GitHub App should request only read access to repository metadata and contents, and should be installed only on repositories the user intends NyaNinja to access. Its user authorization callback must be configured as:
+
+`https://nyaninja.cryptchat.chat/api/connections/github/callback`
+
+The first implemented endpoints are project-owner authenticated:
+
+- `POST /v1/projects/:projectId/connections/github/authorize`
+- `GET /v1/projects/:projectId/connections/github`
+- `GET /v1/projects/:projectId/connections/github/repositories`
+- `POST /v1/projects/:projectId/connections/github/snapshot`
+- `GET /v1/projects/:projectId/connections/github/snapshots`
+- `GET /v1/projects/:projectId/connections/github/snapshots/:snapshotId`
+- `DELETE /v1/projects/:projectId/connections/github/:accountId`
+
+The next integration step is to materialize the pinned manifest's blobs into a dedicated repository snapshot store and bind that generation to a Mission and the existing execution container. No project workspace files are modified by the manifest endpoint.
+
 ## Source identity
 
 Every checkout must bind:
