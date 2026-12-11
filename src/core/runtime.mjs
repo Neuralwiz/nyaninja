@@ -115,6 +115,7 @@ export function createNyaNinjaRuntime({
     const verifier = input.verifyTask ?? verifyMissionTask;
     const authorizer = input.authorizeTask ?? authorizeMissionTask;
     const pendingJournalWrites = [];
+    const taskReceiptTips = new Map();
     let journalWriteError = null;
     const onEvent = event => {
       const type = typeof event?.type === 'string' && event.type.startsWith('mission.') && /^[a-z_]{1,80}$/.test(event.type.slice(8))
@@ -123,6 +124,13 @@ export function createNyaNinjaRuntime({
       for (const key of ['missionId', 'projectId', 'planDigest', 'taskId', 'taskIds', 'permitId', 'toolName', 'actionDigest', 'expiresAt', 'status']) {
         if (event?.[key] !== undefined) allowed[key] = event[key];
       }
+      // Mint a stable task-scoped correlation ID when the scheduler emits the event.
+      if (typeof event?.taskId === 'string' && typeof event?.planDigest === 'string') {
+        allowed.correlationId = 'task:' + createHash('sha256')
+          .update(String(event.missionId) + ':' + event.planDigest + ':' + event.taskId).digest('hex').slice(0, 48);
+        const parentReceiptHash = taskReceiptTips.get(allowed.correlationId);
+        if (parentReceiptHash) allowed.parentReceiptHash = parentReceiptHash;
+      }
       const output = {};
       for (const key of ['reason', 'verification', 'resultDigest', 'permitId', 'toolName', 'actionDigest', 'expiresAt', 'status']) {
         if (event?.[key] !== undefined) output[key] = event[key];
@@ -130,10 +138,14 @@ export function createNyaNinjaRuntime({
       const status = type.endsWith('_completed') ? 'completed'
         : type.endsWith('_unknown') ? 'unknown'
         : type.endsWith('_blocked') || type.endsWith('_unavailable') ? 'blocked' : 'running';
-      pendingJournalWrites.push(sharedJournal.append({
+      const write = sharedJournal.append({
         kind: 'mission', name: type, status, input: allowed, output
-      }).catch(error => { journalWriteError ??= error; }));
+      }).then(receipt => {
+        if (allowed.correlationId) taskReceiptTips.set(allowed.correlationId, receipt.hash);
+      }).catch(error => { journalWriteError ??= error; });
+      pendingJournalWrites.push(write);
       try { input.onEvent?.(event); } catch {}
+      return write;
     };
     let result;
     if (input.toolRegistry) {
