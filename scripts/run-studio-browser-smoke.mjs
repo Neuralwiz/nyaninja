@@ -19,10 +19,34 @@ const assets = new Map([
   ['/fonts/geist-mono.woff2', ['fonts/geist-mono.woff2', 'font/woff2']]
 ]);
 
+const chatRequests = [];
+let reviewMode = false;
+let reviewCapsule = null;
+let releaseReviewCompletion = null;
+
 const server = createServer(async (request, response) => {
   let pathname;
   try { pathname = new URL(request.url || '/', 'http://127.0.0.1').pathname; }
   catch { response.writeHead(400).end(); return; }
+  if (pathname === '/api/chat' && request.method === 'POST') {
+    if (!reviewMode) { response.writeHead(404, { 'cache-control': 'no-store' }).end('Not found'); return; }
+    let raw = '';
+    for await (const chunk of request) raw += chunk;
+    try { chatRequests.push(JSON.parse(raw)); }
+    catch { response.writeHead(400).end('Invalid JSON'); return; }
+    response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store' });
+    if (chatRequests.length === 1) {
+      response.write('event: review_capsule\\ndata: ' + JSON.stringify({ capsule: reviewCapsule }) + '\\n\\n');
+      releaseReviewCompletion = () => {
+        response.write('event: done\\ndata: ' + JSON.stringify({ missionId: 'review-smoke-mission', status: 'completed', answer: 'Review ready', receipts: [], suggestions: [] }) + '\\n\\n');
+        response.end();
+        releaseReviewCompletion = null;
+      };
+    } else {
+      response.end('event: done\\ndata: ' + JSON.stringify({ missionId: 'review-smoke-mission', status: 'completed', answer: 'Review approved', receipts: [], suggestions: [] }) + '\\n\\n');
+    }
+    return;
+  }
   const asset = assets.get(pathname);
   if (!asset) { response.writeHead(404, { 'cache-control': 'no-store' }).end('Not found'); return; }
   try {
@@ -201,7 +225,7 @@ try {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(baseUrl, { waitUntil: 'load' });
   const reviewDigest = 'a'.repeat(64);
-  const reviewCapsule = {
+  reviewCapsule = {
     schema: 'nyaninja/workspace-review-capsule/v1',
     digest: reviewDigest,
     base_revision: 7,
@@ -213,15 +237,7 @@ try {
         lines_added: 0, lines_removed: 0, preview: { before: 'const unused = 1;', after: 'const unused = 2;', truncated: false } }
     ]
   };
-  const chatRequests = [];
-  await page.route('**/api/chat', async route => {
-    chatRequests.push(route.request().postDataJSON());
-    const body = chatRequests.length === 1
-      ? 'event: review_capsule\ndata: ' + JSON.stringify({ capsule: reviewCapsule }) + '\n\n' +
-        'event: done\ndata: ' + JSON.stringify({ missionId: 'review-smoke-mission', status: 'completed', answer: 'Review ready', receipts: [], suggestions: [] }) + '\n\n'
-      : 'event: done\ndata: ' + JSON.stringify({ missionId: 'review-smoke-mission', status: 'completed', answer: 'Review approved', receipts: [], suggestions: [] }) + '\n\n';
-    await route.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store' }, body });
-  });
+  reviewMode = true;
   await page.locator('#commandInput').fill('Visa ett granskningsförslag');
   await page.locator('#commandForm').evaluate(form => form.requestSubmit());
   const reviewCard = page.locator('.workspace-review-card');
@@ -230,6 +246,8 @@ try {
   assert.equal(await page.evaluate(() => [...document.styleSheets].some(sheet => sheet.href?.endsWith('/chat/chat.css'))), true, 'chat review styles were not loaded');
   const applyReview = reviewCard.locator('.workspace-review-apply');
   assert.equal(await applyReview.isDisabled(), true, 'review can be approved while the proposal run is still active');
+  assert.equal(typeof releaseReviewCompletion, 'function', 'the simulated proposal stream is still open');
+  releaseReviewCompletion();
   await page.waitForFunction(() => !document.querySelector('#commandForm').classList.contains('busy'));
   assert.equal(await applyReview.isDisabled(), false, 'review approval did not unlock after the run completed');
   await reviewCard.locator('.workspace-review-file').nth(1).locator('input[type=checkbox]').uncheck();
@@ -250,6 +268,7 @@ try {
   await writeFile(resolve(OUTPUT, 'studio-layout-proof.json'), JSON.stringify(report, null, 2) + '\n', 'utf8');
   process.stdout.write(JSON.stringify(report, null, 2) + '\n');
 } finally {
+  if (releaseReviewCompletion) releaseReviewCompletion();
   if (browser) await browser.close();
   await new Promise(resolveClose => server.close(resolveClose));
 }
