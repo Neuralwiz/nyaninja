@@ -62,6 +62,21 @@ test('SubNinja specialist errors remain partial and never become a pass', async 
   assert.equal(review.results.find(item => item.specialist === 'available').status, 'completed');
 });
 
+test('SubNinja review redacts secrets in the review goal before persisting its Pattern Engine record', async () => {
+  const { journal, engine } = makeEngine('subninja-goal-redaction');
+  const bridge = createSubNinjaBridge({
+    patternEngine: engine,
+    specialists: [{ id: 'observer', challenge: async () => ({ summary: 'checked' }) }]
+  });
+  await runSubNinjaReview({
+    patternEngine: engine, subNinja: bridge, runId: 'subninja-goal-redaction',
+    goal: 'Review the configuration token=do-not-store-this-value',
+    context: { scope: 'safe' }
+  });
+  assert.equal(JSON.stringify(journal.entries).includes('do-not-store-this-value'), false);
+  assert.equal(engine.listObservations()[0].statement.includes('do-not-store-this-value'), false);
+});
+
 test('SubNinja review rejects oversized contexts and redacts sensitive fields before delegation', async () => {
   const { engine } = makeEngine('subninja-redact');
   let received;

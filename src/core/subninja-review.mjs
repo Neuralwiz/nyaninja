@@ -1,9 +1,9 @@
 const SENSITIVE_KEY = /(?:api.?key|token|password|passwd|secret|authorization|cookie|private.?key|credential)/i;
-const SECRET_TEXT = /(?:Bearer\s+)[A-Za-z0-9._~+\/-]+=*|(?:xai-|sk-)[A-Za-z0-9_-]{12,}|([?&](?:token|key|secret|signature)=)[^&\s]+/gi;
+const SECRET_TEXT = /Bearer\s+[A-Za-z0-9._~+\/-]+=*|(?:xai-|sk-)[A-Za-z0-9_-]{12,}|[?&](?:token|key|secret|signature)=[^&\s]+|(?:api[_-]?key|token|secret|password|authorization|cookie)\s*[:=]\s*["']?[^,\s;"']+/gi;
 
 function boundedContext(value, depth = 0) {
   if (depth > 8) return '[depth-limited]';
-  if (typeof value === 'string') return value.replace(SECRET_TEXT, '$1[redacted]').slice(0, 2000);
+  if (typeof value === 'string') return value.replace(SECRET_TEXT, '[redacted]').slice(0, 2000);
   if (value === null || typeof value === 'boolean' || typeof value === 'number') return value;
   if (Array.isArray(value)) return value.slice(0, 30).map(item => boundedContext(item, depth + 1));
   if (value && typeof value === 'object') {
@@ -70,18 +70,19 @@ export async function runSubNinjaReview({
   if (typeof runId !== 'string' || !runId.trim() || typeof goal !== 'string' || !goal.trim() || goal.length > 4000) {
     throw new Error('SUBNINJA_REVIEW_INPUT_INVALID');
   }
+  const safeGoal = boundedContext(goal);
   const safe = boundedContext(context);
   const serialized = JSON.stringify(safe);
   if (serialized.length > 7000) throw new Error('SUBNINJA_REVIEW_CONTEXT_TOO_LARGE');
   const observation = await patternEngine.recordObservation({
     domain: 'nyaninja-agent-review',
-    statement: goal.slice(0, 2000),
+    statement: safeGoal.slice(0, 2000),
     source: { kind: 'agent_review', id: runId },
     payload: safe
   });
   const pattern = await patternEngine.createPattern({
-    title: ('SubNinja: ' + goal).slice(0, 180),
-    purpose: goal.slice(0, 1200),
+    title: ('SubNinja: ' + safeGoal).slice(0, 180),
+    purpose: safeGoal.slice(0, 1200),
     mechanism: 'Three independent read-only specialist perspectives challenge the same bounded evidence snapshot in parallel.',
     invariants: [
       'Specialist findings are advisory and never grant execution permission.',
