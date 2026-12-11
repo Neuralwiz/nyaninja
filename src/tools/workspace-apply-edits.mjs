@@ -367,7 +367,7 @@ export function createWorkspaceApplyEditsTool({ coordinator, emit = () => {}, al
       'Each edit: {path, expected_sha256, and exactly one of unified_diff | replace | new_content | delete:true}. expected_sha256 is the exact sha256 from your latest workspace_read_file or edit receipt; use null for a new file. ' +
       'Prefer unified_diff (standard "@@ -a,b +c,d @@" hunks with unchanged context) for multi-line changes, replace:{old_string,new_string} for exact unique edits, and new_content for new or tiny files. ' +
       'All paths, policies, hashes and diffs are validated first; any problem rejects the whole batch with a per-edit error (e.g. HASH_MISMATCH with the current sha256, DIFF_CONTEXT_MISMATCH) so you can re-read and retry. ' +
-      'dry_run:true validates and returns the would-be hashes without writing. Returns per-file old/new sha256, bytes and line counts plus a batch_id.',
+      'Before any repair write, call with dry_run:true and show the returned review_capsule to the owner. Do not apply until the owner explicitly approves; apply only the files they selected, using the exact expected hashes from the review. dry_run validates and returns bounded before/after excerpts, old/new hashes, a workspace revision and a SHA-256 review digest without writing. The digest is review identity, not an authorization token.',
     risk: 'write',
     version: '1.0.0',
     capabilities: ['workspace.read', 'workspace.write', 'workspace.delete'],
@@ -377,8 +377,10 @@ export function createWorkspaceApplyEditsTool({ coordinator, emit = () => {}, al
       applyWorkspaceEdits({ coordinator, edits, dryRun, emit, ...(allowedWritePaths ? { allowedWritePaths } : {}) }),
     toModelOutput: ({ output, receipt }) => ({
       receipt: receipt?.id ?? null, status: output?.status, applied: output?.applied, dry_run: output?.dry_run,
-      batch_id: output?.batch_id, revision: output?.revision ?? null, errors: output?.errors ?? [], files: output?.files ?? [],
-      next: output?.status === 'rejected' ? 'Nothing was written. Re-read the listed files, fix the edits and send the whole batch again.' : undefined
+      batch_id: output?.batch_id, revision: output?.revision ?? null, base_revision: output?.base_revision ?? null,
+      review_capsule: output?.review_capsule ?? null, errors: output?.errors ?? [], files: output?.files ?? [],
+      next: output?.status === 'rejected' ? 'Nothing was written. Re-read the listed files, fix the edits and send the whole batch again.'
+        : output?.dry_run === true ? 'Review the capsule with the owner. Wait for explicit approval, then apply only selected files with their exact old hashes.' : undefined
     })
   };
 }
