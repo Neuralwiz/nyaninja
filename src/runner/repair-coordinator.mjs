@@ -119,7 +119,12 @@ export class RepairCoordinator extends DurableObject {
     if (!taskState || taskState.status !== 'completed' ||
         taskState.claimId !== link.claimId ||
         taskState.result?.runnerJobId !== job.jobId ||
-        taskState.verification?.status !== state.verification?.status) return false;
+        taskState.result?.resultDigest !== job.resultDigest ||
+        taskState.result?.receiptDigest !== job.receiptDigest ||
+        taskState.verification?.status !== state.verification?.status ||
+        taskState.verification?.verifierId !== state.verification?.verifierId ||
+        taskState.verification?.evaluatorSha256 !== state.verification?.evaluatorSha256 ||
+        taskState.verification?.evidenceDigest !== state.verification?.evidenceDigest) return false;
     const evidence = {
       activity: 'task_completed',
       taskId: link.taskId,
