@@ -221,10 +221,12 @@ test('GitHub snapshot materialization refuses binary source files in the text-on
   await assert.rejects(provider.materializeSnapshot({ manifest, manifestSha256 }), /GITHUB_REPOSITORY_BINARY_FILE_UNSUPPORTED/);
 });
 
-test('GitHub snapshot materialization rejects a manifest whose stored digest does not match', async () => {
+test('GitHub snapshot materialization rejects a manifest whose stored digest does not match before network access', async () => {
   const fixture = materializationFixture();
-  const provider = createGitHubRepositoryProvider({ accessToken: 'ghu_test_token_123456', fetchImpl: fixtureFetch(fixture.routes) });
+  const seen = [];
+  const provider = createGitHubRepositoryProvider({ accessToken: 'ghu_test_token_123456', fetchImpl: fixtureFetch(fixture.routes, seen) });
   await assert.rejects(provider.materializeSnapshot({ manifest: fixture.manifest, manifestSha256: 'f'.repeat(64) }), /GITHUB_REPOSITORY_MANIFEST_HASH_MISMATCH/);
+  assert.equal(seen.length, 0);
 });
 
 
