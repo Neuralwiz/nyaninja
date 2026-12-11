@@ -1,6 +1,7 @@
 import { handleRepairControlRequest, publicRepairControlEnvironment } from './worker-api.mjs';
 import { enforceRateLimit } from './request-rate-limit.mjs';
 import { serveAssetStudioStaticRequest } from './asset-studio-host.mjs';
+export { AgentModelGateway } from './agent-model-gateway.mjs';
 
 export { RepairCoordinator } from './repair-coordinator.mjs';
 export { NyaNinjaExecutionAgent } from './nyaninja-execution-agent.mjs';
