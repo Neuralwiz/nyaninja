@@ -300,8 +300,18 @@ test('durable Mission commits exact worker profile assignments and profile confi
     capabilities: [{ id: 'research', version: '1.0.0' }],
     permissions: ['web.read'], workspaceScope: 'none'
   }];
+  const executionBindings = [{
+    capabilityId: 'research', capabilityVersion: '1.0.0',
+    toolName: 'read_probe', toolVersion: '1.0.0',
+    permissions: ['web.read'], toolCapabilities: ['web.read']
+  }];
+  const verifierBindings = [{
+    capabilityId: 'research', capabilityVersion: '1.0.0',
+    toolName: 'verify_probe', toolVersion: '1.0.0',
+    toolCapabilities: ['evidence.verify']
+  }];
   const store = createDurableObjectMissionStore({
-    storage: fakeStorage(), capabilityProfiles, botProfiles
+    storage: fakeStorage(), capabilityProfiles, botProfiles, executionBindings, verifierBindings
   });
   await store.append(command());
   await store.append(command({ type: 'mission.understanding_started', idempotencyKey: 'understanding-1', payload: {} }));
@@ -317,6 +327,8 @@ test('durable Mission commits exact worker profile assignments and profile confi
   const currentDigests = store.getCurrentProfileDigests({ workerAssignments: committed.mission.compiledPlan.tasks.filter(task => task.worker).map(task => task.worker) });
   assert.equal(currentDigests.botProfileDigest, committed.mission.botProfileDigest);
   assert.equal(currentDigests.capabilityProfileDigest, committed.mission.capabilityProfileDigest);
+  assert.equal(currentDigests.missionExecutionBindingDigest, committed.mission.missionExecutionBindingDigest);
+  assert.match(committed.mission.missionExecutionBindingDigest, /^[a-f0-9]{64}$/);
 });
 
 test('plan commit rejects caller-supplied identity and capability escalation', async () => {
