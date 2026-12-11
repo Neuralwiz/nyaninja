@@ -583,11 +583,11 @@ test("The active assistant stream has a restrained visual rail instead of anothe
 
 
 test("Chat activity styling inherits the Studio design tokens", () => {
-  assert.match(markup, /href="\\.\\/chat\\/chat\\.css"/, "the chat skin is loaded by the Studio shell");
+  assert.match(markup, /href="\.\/chat\/chat\.css"/, "the chat skin is loaded by the Studio shell");
   for (const token of ["--ink-2", "--ink-3", "--accent-soft", "--accent-line", "--text-2", "--text-3", "--line-1", "--line-2"]) {
     assert.ok(chatCssSource.includes("var(" + token + ")"), "chat styling should inherit " + token);
   }
-  assert.doesNotMatch(chatCssSource, /rgba\\((?:217,\\s*139,\\s*82|26,\\s*30,\\s*39|20,\\s*24,\\s*32|16,\\s*20,\\s*27)/,
+  assert.doesNotMatch(chatCssSource, /rgba\((?:217,\s*139,\s*82|26,\s*30,\s*39|20,\s*24,\s*32|16,\s*20,\s*27)/,
     "chat components must not reintroduce the retired hard-coded palette");
   assert.match(chatCssSource, /@media \\(prefers-reduced-motion: reduce\\)/);
 });
