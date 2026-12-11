@@ -17,7 +17,7 @@ async function makeRun(index, failed, motif = true) {
   }
   const anchor = await add('verification', 'verification.result', failed ? 'failed' : 'completed');
   const snapshot = await runtime.getMissionDnaSnapshot({ missionId: 'mission-' + index });
-  return { snapshot, anchorReceiptHash: anchor.hash, cohort: failed ? 'failed' : 'control' };
+  return { snapshot, anchorReceiptHash: anchor.hash, cohort: failed ? 'failed' : 'control', runtime };
 }
 
 test('Echo tomography finds motifs enriched in a caller-labelled failure cohort', async () => {
@@ -30,6 +30,7 @@ test('Echo tomography finds motifs enriched in a caller-labelled failure cohort'
     maxN: 2, minSupport: 2
   });
   assert.equal(result.schema, 'nyaninja/echo-tomography/v1');
+  assert.equal(typeof runs[0].runtime.analyzeMissionEchoTomography, 'function');
   const motif = result.motifs.find(item => item.motif.includes('tool.browser_navigation'));
   assert.ok(motif);
   assert.equal(motif.failedSupport, 3);
