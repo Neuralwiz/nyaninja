@@ -36,14 +36,14 @@ const server = createServer(async (request, response) => {
     catch { response.writeHead(400).end('Invalid JSON'); return; }
     response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store' });
     if (chatRequests.length === 1) {
-      response.write('event: review_capsule\\ndata: ' + JSON.stringify({ capsule: reviewCapsule }) + '\\n\\n');
+      response.write('event: review_capsule\ndata: ' + JSON.stringify({ capsule: reviewCapsule }) + '\n\n');
       releaseReviewCompletion = () => {
-        response.write('event: done\\ndata: ' + JSON.stringify({ missionId: 'review-smoke-mission', status: 'completed', answer: 'Review ready', receipts: [], suggestions: [] }) + '\\n\\n');
+        response.write('event: done\ndata: ' + JSON.stringify({ missionId: 'review-smoke-mission', status: 'completed', answer: 'Review ready', receipts: [], suggestions: [] }) + '\n\n');
         response.end();
         releaseReviewCompletion = null;
       };
     } else {
-      response.end('event: done\\ndata: ' + JSON.stringify({ missionId: 'review-smoke-mission', status: 'completed', answer: 'Review approved', receipts: [], suggestions: [] }) + '\\n\\n');
+      response.end('event: done\ndata: ' + JSON.stringify({ missionId: 'review-smoke-mission', status: 'completed', answer: 'Review approved', receipts: [], suggestions: [] }) + '\n\n');
     }
     return;
   }
