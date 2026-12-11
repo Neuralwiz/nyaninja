@@ -181,4 +181,6 @@ This implements the durable lifecycle contract, not an assertion that all Comman
 
 Runner terminal state and Mission task settlement are separate durable writes. The project Durable Object now reconciles that boundary from the Runner job's immutable task link. Its alarm scans terminal Runner jobs, confirms the exact task is still running under the same claim, and idempotently settles it from the stored independent-verifier result and signed receipt digests. If the Runner outcome is unresolved or requires a human, the task is quarantined as `unknown`; expired or replaced claims are never overwritten.
 
+The projection is deliberately strict: only `completed + passed` and `failed + failed` Runner/verifier pairs are definitive, and both require a valid result digest, signed receipt digest, verifier identity, evaluator digest, evidence digest and terminal timestamp. Cancelled, needs-human, not-run, missing or contradictory evidence remains `unknown`; it cannot unlock dependent tasks.
+
 The alarm is armed before Runner lifecycle mutations, so a crash after the Runner verification commit but before task settlement leaves a durable retry. This closes the previously documented crash window without adding a second queue or evidence store.
