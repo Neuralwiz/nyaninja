@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { botProfileAssignmentsDigest, normalizeBotProfiles, parseBotProfilesConfig, resolveBotProfile } from '../src/core/bot-profiles.mjs';
+import { botProfileAssignmentsDigest, normalizeBotProfiles, parseBotProfilesConfig, resolveBotProfile, resolveBotProfileLimits, selectBotProfileForTask } from '../src/core/bot-profiles.mjs';
 
 const profile = {
   id: 'researcher',
@@ -71,4 +71,30 @@ test('mission bot digest pins assigned profile versions without coupling unrelat
     botProfileAssignmentsDigest([profile], []),
     botProfileAssignmentsDigest([{ ...profile, description: 'No task uses this profile.' }], [])
   );
+});
+
+
+test('bot limits are bounded, versioned profile data with conservative legacy defaults', () => {
+  const limits = { maxParallelTasks: 2, maxModelCostMicroUsd: 400_000, maxExecutionMs: 240_000, maxSteps: 18, maxOutputBytes: 32 * 1024 };
+  const [configured] = normalizeBotProfiles([{ ...profile, limits }]);
+  assert.deepEqual(configured.limits, limits);
+  assert.deepEqual(resolveBotProfileLimits(configured), limits);
+  assert.deepEqual(resolveBotProfileLimits(normalizeBotProfiles([profile])[0]), {
+    maxParallelTasks: 1, maxModelCostMicroUsd: 250_000, maxExecutionMs: 180_000, maxSteps: 12, maxOutputBytes: 64 * 1024
+  });
+  assert.throws(() => normalizeBotProfiles([{ ...profile, limits: { ...limits, maxParallelTasks: 5 } }]), /MISSION_BOT_PROFILE_LIMITS_INVALID/);
+  assert.throws(() => normalizeBotProfiles([{ ...profile, limits: { ...limits, maxModelCostMicroUsd: 0 } }]), /MISSION_BOT_PROFILE_LIMITS_INVALID/);
+});
+
+test('automatic profile selection is deterministic and prefers the least-privileged exact capability match', () => {
+  const generalist = {
+    ...profile, id: 'generalist', maxRisk: 'write',
+    capabilities: [{ id: 'research', version: '1' }, { id: 'code', version: '1' }],
+    permissions: ['web.read', 'workspace.write'], workspaceScope: 'task_snapshot'
+  };
+  const specialist = { ...profile, id: 'researcher' };
+  const task = { capability: { id: 'research', version: '1' }, risk: 'read', permissions: ['web.read'] };
+  assert.equal(selectBotProfileForTask([generalist, specialist], task).id, 'researcher');
+  assert.equal(selectBotProfileForTask([specialist, generalist], task).id, 'researcher');
+  assert.equal(selectBotProfileForTask([specialist], { ...task, risk: 'write' }), null);
 });

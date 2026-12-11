@@ -832,3 +832,24 @@ test('durable Mission preserves owner game design and binds it into the requirem
     }]
   }), /MISSION_ACTIVITY_DETAIL_INVALID/);
 });
+
+
+test('Mission journal accepts provenance-complete bot-to-bot handoff receipts and rejects altered digests', () => {
+  let mission = apply(planned(), 'mission.execution_started');
+  const payload = {
+    taskId: 'analysis', activity: 'task_handoff', planDigest: mission.planDigest,
+    workerProfileId: 'analyst', workerProfileVersion: '1.0.0',
+    capabilityId: 'analysis', capabilityVersion: '1',
+    handoffs: [{
+      taskId: 'research', workerProfileId: 'researcher', workerProfileVersion: '1.0.0',
+      capabilityId: 'research', capabilityVersion: '1',
+      resultDigest: 'a'.repeat(64), verificationDigest: 'b'.repeat(64)
+    }]
+  };
+  mission = apply(mission, 'mission.task_activity', payload);
+  assert.equal(mission.lastEventType, 'mission.task_activity');
+  assert.throws(() => apply(mission, 'mission.task_activity', {
+    ...payload, taskId: 'analysis-2',
+    handoffs: [{ ...payload.handoffs[0], verificationDigest: 'not-a-digest' }]
+  }), /MISSION_TASK_ACTIVITY_HANDOFF_INVALID/);
+});

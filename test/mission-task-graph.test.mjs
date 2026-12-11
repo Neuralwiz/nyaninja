@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compileMissionPlan, deriveTaskReadiness, selectReadyTasks } from '../src/core/mission-task-graph.mjs';
+import { compileMissionPlan, deriveTaskReadiness, selectReadyTasks, verifyCompiledMissionPlan } from '../src/core/mission-task-graph.mjs';
 
 const profiles = [
   { id: 'research', version: '1.0.0', permissions: ['web.read'], maxRisk: 'read' },
@@ -172,4 +172,30 @@ test('mission plans bind worker assignments to trusted bot profile versions and 
     })]),
     capabilityProfiles: [...profiles, writeCapability], botProfiles: [readOnlyBot]
   }), /MISSION_BOT_RISK_EXCEEDS_PROFILE/);
+});
+
+
+test('Operator automatically assigns an eligible least-privilege bot and pins its execution limits', () => {
+  const botProfiles = [
+    {
+      id: 'generalist', version: '1.0.0', role: 'Generalist', description: 'Broad fallback.',
+      mode: 'mission_worker', maxRisk: 'write',
+      capabilities: [{ id: 'research', version: '1.0.0' }, { id: 'code', version: '1.0.0' }],
+      permissions: ['web.read', 'workspace.write'], workspaceScope: 'task_snapshot'
+    },
+    {
+      id: 'researcher', version: '2.0.0', role: 'Researcher', description: 'Read-only specialist.',
+      mode: 'mission_worker', maxRisk: 'read', capabilities: [{ id: 'research', version: '1.0.0' }],
+      permissions: ['web.read'], workspaceScope: 'none',
+      limits: { maxParallelTasks: 2, maxModelCostMicroUsd: 300_000, maxExecutionMs: 120_000, maxSteps: 10, maxOutputBytes: 16 * 1024 }
+    }
+  ];
+  const compiled = compileMissionPlan({ plan: plan([task('research')]), capabilityProfiles: profiles, botProfiles });
+  assert.deepEqual(compiled.tasks[0].worker, { id: 'researcher', version: '2.0.0' });
+  assert.deepEqual(compiled.tasks[0].workerLimits, {
+    maxParallelTasks: 2, maxModelCostMicroUsd: 300_000, maxExecutionMs: 120_000, maxSteps: 10, maxOutputBytes: 16 * 1024
+  });
+  assert.equal(verifyCompiledMissionPlan(compiled), true);
+  const optedOut = compileMissionPlan({ plan: plan([task('research', { worker: null })]), capabilityProfiles: profiles, botProfiles });
+  assert.equal(optedOut.tasks[0].worker, undefined);
 });

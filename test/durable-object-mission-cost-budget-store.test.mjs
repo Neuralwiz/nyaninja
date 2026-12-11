@@ -65,3 +65,32 @@ test('late settlement after reservation expiry is rejected and concurrent missio
   assert.equal(result.budget.spentMicroUsd, 150_000);
   assert.equal(store.reserve({ missionId: 'mission-a', reservationId: id(7) }).reserved, false);
 });
+
+
+test('per-bot model reservations share the Mission ceiling and enforce each immutable bot budget', () => {
+  const store = createDurableObjectMissionCostBudgetStore({ storage: storage(), budgetMicroUsd: 900_000, reservationMicroUsd: 100_000 });
+  const bot = { workerId: 'researcher', workerVersion: '1.0.0', workerBudgetMicroUsd: 250_000 };
+  assert.equal(store.reserve({ missionId: 'mission-a', reservationId: id(10), amountMicroUsd: 150_000, ...bot }).reserved, true);
+  assert.equal(store.reserve({ missionId: 'mission-a', reservationId: id(11), amountMicroUsd: 150_000, ...bot }).reason, 'MISSION_COST_BOT_CEILING_EXCEEDED');
+  assert.equal(store.reserve({ missionId: 'mission-a', reservationId: id(12), amountMicroUsd: 150_000,
+    workerId: 'architect', workerVersion: '1.0.0', workerBudgetMicroUsd: 250_000 }).reserved, true);
+  const settled = store.settle({ missionId: 'mission-a', reservationId: id(10), actualMicroUsd: 120_000, ...bot });
+  assert.equal(settled.settled, true);
+  const budget = store.get({ missionId: 'mission-a', ...bot });
+  assert.equal(budget.selectedBotBudget.spentMicroUsd, 120_000);
+  assert.equal(budget.selectedBotBudget.remainingMicroUsd, 130_000);
+  assert.equal(budget.botBudgets['architect@1.0.0'].reservedMicroUsd, 150_000);
+  assert.throws(() => store.settle({ missionId: 'mission-a', reservationId: id(12), actualMicroUsd: 10_000, ...bot }), /MISSION_COST_RESERVATION_WORKER_MISMATCH/);
+});
+
+test('expired bot reservations conservatively consume that bot budget after a crash', () => {
+  let now = 1_000;
+  const store = createDurableObjectMissionCostBudgetStore({ storage: storage(), budgetMicroUsd: 500_000, reservationMicroUsd: 100_000, reservationTtlMs: 30_000, now: () => now });
+  const bot = { workerId: 'engineer', workerVersion: '2.0.0', workerBudgetMicroUsd: 180_000 };
+  store.reserve({ missionId: 'mission-a', reservationId: id(13), amountMicroUsd: 150_000, ...bot });
+  now += 30_001;
+  const budget = store.get({ missionId: 'mission-a', ...bot });
+  assert.equal(budget.selectedBotBudget.spentMicroUsd, 150_000);
+  assert.equal(budget.selectedBotBudget.remainingMicroUsd, 30_000);
+  assert.equal(budget.selectedBotBudget.exceeded, false);
+});

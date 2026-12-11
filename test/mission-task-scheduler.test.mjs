@@ -92,6 +92,10 @@ test('dependent tasks receive only digest-verified results from completed direct
   assert.equal(received.length, 1);
   assert.deepEqual(received[0].inspect.result, { summary: 'observed project structure' });
   assert.match(received[0].inspect.resultDigest, /^[a-f0-9]{64}$/);
+  assert.equal(received[0].inspect.provenance.schema, 'nyaninja/knowledge-handoff/v1');
+  assert.equal(received[0].inspect.provenance.taskId, 'inspect');
+  assert.equal(received[0].inspect.provenance.verificationStatus, 'passed');
+  assert.match(received[0].inspect.provenance.verificationDigest, /^[a-f0-9]{64}$/);
 });
 
 test('scheduler blocks a dependent task when a passed dependency result no longer matches its digest', async () => {
@@ -398,4 +402,38 @@ test('scheduler awaits Mission activity persistence before execution and return'
   assert.equal(result.status, 'completed');
   assert.ok(persisted.includes('mission.task_started'));
   assert.ok(persisted.includes('mission.task_completed'));
+});
+
+
+test('bot-specific parallelism is enforced when the Mission allows more concurrency', async () => {
+  const botProfiles = [{
+    id: 'builder', version: '1.0.0', role: 'Builder', description: 'Builds in isolated snapshots.',
+    mode: 'mission_worker', maxRisk: 'write', capabilities: [{ id: 'code', version: '1' }],
+    permissions: ['workspace.write'], workspaceScope: 'task_snapshot',
+    limits: { maxParallelTasks: 1, maxModelCostMicroUsd: 300_000, maxExecutionMs: 120_000, maxSteps: 12, maxOutputBytes: 64 * 1024 }
+  }];
+  const compiled = compileMissionPlan({
+    plan: { schema: 'nyaninja/mission-plan/v1', missionId: 'm-bots', projectId: 'p1', maxParallelism: 2, tasks: [task('a'), task('b')] },
+    capabilityProfiles: profiles, botProfiles
+  });
+  let active = 0, maxActive = 0;
+  const result = await runMissionTaskGraph({
+    compiledPlan: compiled, store: createMemoryMissionTaskStore(), authorizeTask: allow,
+    executeTask: async ({ task }) => { active++; maxActive = Math.max(maxActive, active); await new Promise(resolve => setTimeout(resolve, 5)); active--; return { taskId: task.id }; },
+    verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest })
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(maxActive, 1);
+});
+
+test('durable task claims atomically enforce the assigned bot concurrency ceiling', async () => {
+  const store = createDurableObjectMissionTaskStore({ storage: fakeStorage() });
+  const base = { projectId: 'p1', missionId: 'm-bot-limit', planDigest: 'c'.repeat(64), ownerId: 'operator',
+    maxParallelism: 2, workerId: 'builder', workerVersion: '1.0.0', maxWorkerParallelism: 1 };
+  const first = { ...base, taskId: 'first', claimId: 'claim-first', leaseExpiresAt: new Date(5000).toISOString(), now: 1000 };
+  const second = { ...base, taskId: 'second', claimId: 'claim-second', leaseExpiresAt: new Date(5000).toISOString(), now: 1000 };
+  assert.deepEqual(await store.claimTask(first), { claimed: true });
+  assert.deepEqual(await store.claimTask(second), { claimed: false, reason: 'BOT_PARALLELISM_LIMIT' });
+  await store.settleTask({ ...first, now: 2000, state: { status: 'completed', result: { ok: true }, resultDigest: 'd'.repeat(64), verification: { status: 'passed' } } });
+  assert.deepEqual(await store.claimTask({ ...second, now: 2001 }), { claimed: true });
 });

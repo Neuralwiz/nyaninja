@@ -375,6 +375,11 @@ test('two configured bots hand off only an independently verified Mission result
   ];
   const tools = new ToolRegistry();
   const calls = [];
+  const budgetCalls = [];
+  const missionModelCostBudget = {
+    reserve: async input => { budgetCalls.push({ kind: 'reserve', ...input }); return { reserved: true }; },
+    settle: async input => { budgetCalls.push({ kind: 'settle', ...input }); return { settled: true }; }
+  };
   for (const [name, capability] of [['read_probe', 'web.read'], ['analysis_probe', 'evidence.read']]) {
     tools.register({
       name, version: '1.0.0', description: 'Bounded bot handoff test tool',
@@ -384,7 +389,10 @@ test('two configured bots hand off only an independently verified Mission result
         required: ['query'], additionalProperties: false
       },
       execute: async (args, context) => {
-        calls.push({ name, args, workerProfile: context.workerProfile });
+        calls.push({ name, args, workerProfile: context.workerProfile, knowledgeHandoffs: context.knowledgeHandoffs });
+        const reservationId = name === 'read_probe' ? '00000000-0000-4000-8000-000000000021' : '00000000-0000-4000-8000-000000000022';
+        await context.workerCostBudget.reserve({ reservationId, amountMicroUsd: 100_000 });
+        await context.workerCostBudget.settle({ reservationId, actualMicroUsd: 45_000, costSource: 'provider', outcome: 'completed' });
         return { answer: name === 'read_probe' ? 'verified source finding' : 'analysis:' + args.query };
       }
     });
@@ -417,16 +425,23 @@ test('two configured bots hand off only an independently verified Mission result
     },
     capabilityProfiles, botProfiles
   });
-  const result = await runtime({ botProfiles }).runMissionTaskGraph({
-    compiledPlan, toolRegistry: tools, missionToolBindings
-  });
+  const app = runtime({ botProfiles, missionModelCostBudget });
+  const result = await app.runMissionTaskGraph({ compiledPlan, toolRegistry: tools, missionToolBindings });
   assert.equal(result.status, 'completed');
   assert.equal(result.taskStates.research.verification.status, 'passed');
   assert.equal(result.taskStates.analyze.verification.status, 'passed');
   assert.equal(calls.length, 2);
   assert.equal(calls[0].workerProfile.id, 'researcher');
   assert.equal(calls[1].workerProfile.id, 'analyst');
+  assert.equal(calls[1].workerProfile.limits.maxModelCostMicroUsd, 250_000);
   assert.deepEqual(calls[1].args, { query: 'verified source finding' });
+  assert.equal(calls[1].knowledgeHandoffs[0].provenance.schema, 'nyaninja/knowledge-handoff/v1');
+  assert.equal(calls[1].knowledgeHandoffs[0].provenance.taskId, 'research');
+  assert.equal(calls[1].knowledgeHandoffs[0].provenance.verificationStatus, 'passed');
+  assert.match(calls[1].knowledgeHandoffs[0].provenance.resultDigest, /^[a-f0-9]{64}$/);
+  assert.ok(budgetCalls.some(item => item.workerId === 'researcher' && item.workerBudgetMicroUsd === 250_000));
+  assert.ok(budgetCalls.some(item => item.workerId === 'analyst' && item.workerBudgetMicroUsd === 250_000));
+  assert.ok(app.journal.entries.some(entry => entry.name === 'mission.task_handoff'));
 });
 
 test('write-capable bots cannot bypass the isolated task-snapshot workspace executor', async () => {
