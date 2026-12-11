@@ -30,7 +30,10 @@ export function projectRunnerJobToMissionTaskState(job) {
     resultDigest: typeof job?.resultDigest === 'string' ? job.resultDigest : null,
     receiptDigest: typeof job?.receiptDigest === 'string' ? job.receiptDigest : null
   };
-  if (job?.state === 'completed' && verification?.status === 'passed' &&
+  const signedResultBound = typeof identity.runnerJobId === 'string' &&
+    DIGEST.test(identity.resultDigest ?? '') && DIGEST.test(identity.receiptDigest ?? '') &&
+    validTime(job?.updatedAt);
+  if (signedResultBound && job?.state === 'completed' && verification?.status === 'passed' &&
       typeof verification.verifierId === 'string' &&
       typeof verification.evaluatorSha256 === 'string' &&
       typeof verification.evidenceDigest === 'string') {
@@ -45,7 +48,7 @@ export function projectRunnerJobToMissionTaskState(job) {
       completedAt: job.updatedAt
     };
   }
-  if (job?.state === 'failed' && verification?.status === 'failed' &&
+  if (signedResultBound && job?.state === 'failed' && verification?.status === 'failed' &&
       typeof verification.verifierId === 'string' &&
       typeof verification.evaluatorSha256 === 'string' &&
       typeof verification.evidenceDigest === 'string') {
