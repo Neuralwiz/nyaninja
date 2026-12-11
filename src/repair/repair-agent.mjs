@@ -18,6 +18,19 @@ const MAX_WORKSPACE_BYTES = 12 * 1024 * 1024;
 const MAX_WORKSPACE_FILES = 500;
 const MAX_INSPECT_FILES = 80;
 const MAX_CANDIDATES = 6;
+async function mapWithConcurrency(items, limit, worker) {
+  const output = new Array(items.length);
+  let nextIndex = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (true) {
+      const index = nextIndex++;
+      if (index >= items.length) return;
+      output[index] = await worker(items[index], index);
+    }
+  }));
+  return output;
+}
+
 const GENERATED_PATH = /(^|\/)(?:node_modules|\.git|\.wrangler|\.next|coverage|dist|build|\.cache)(?:\/|$)/i;
 
 async function readProjectFile(root, projectPath) {
@@ -220,7 +233,7 @@ async function appendChangeCapsule(journal, capsule) {
 
 export async function runRepairAgent({
   goal, projectRoot = null, snapshotFiles = null, inspectPaths, workspacePaths = inspectPaths, writablePaths,
-  model, executor, evaluator, maxCandidates = 3, signal, patternEngine = null, journal = null, repairContext = null, holdoutVerifier = null,
+  model, executor, evaluator, maxCandidates = 3, maxCandidateParallelism = 2, signal, patternEngine = null, journal = null, repairContext = null, holdoutVerifier = null,
   projectId = null, missionId = null, repository = null, sourceCommitSha = null, workspaceRevision = null,
   agentVersion = null, onEvent = null
 } = {}) {
@@ -229,7 +242,8 @@ export async function runRepairAgent({
       (!projectRoot && !Array.isArray(snapshotFiles)) ||
       typeof model?.propose !== 'function' || typeof executor?.evaluate !== 'function' ||
       !evaluator?.id || !/^[a-f0-9]{64}$/.test(evaluator.sha256 ?? '') ||
-      !Number.isInteger(maxCandidates) || maxCandidates < 1 || maxCandidates > MAX_CANDIDATES) {
+      !Number.isInteger(maxCandidates) || maxCandidates < 1 || maxCandidates > MAX_CANDIDATES ||
+      !Number.isInteger(maxCandidateParallelism) || maxCandidateParallelism < 1 || maxCandidateParallelism > MAX_CANDIDATES) {
     throw new Error('REPAIR_AGENT_ADAPTERS_REQUIRED');
   }
 
@@ -430,22 +444,22 @@ export async function runRepairAgent({
   const candidateIds = new Set();
   const evaluatedPatchDigests = new Map();
   try {
-    for (const candidate of candidates) {
+    await mapWithConcurrency(candidates, maxCandidateParallelism, async (candidate, candidateIndex) => {
       if (signal?.aborted) throw new Error('REPAIR_AGENT_ABORTED');
       const id = candidate?.id == null ? randomUUID() : String(candidate.id);
       if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(id)) throw new Error('REPAIR_CANDIDATE_ID_INVALID');
       if (candidateIds.has(id)) throw new Error('REPAIR_CANDIDATE_ID_DUPLICATE');
       candidateIds.add(id);
 
-      emit({ type: 'repair.candidate_started', candidateId: id, index: results.length + 1, total: candidates.length });
+      emit({ type: 'repair.candidate_started', candidateId: id, index: candidateIndex + 1, total: candidates.length });
       const applied = applyExactEdits(baselineFiles, candidate?.edits, policy);
       if (!applied.accepted) {
-        results.push({
+        results[candidateIndex] = ({
           id, hypothesis: String(candidate?.hypothesis ?? ''), eligible: false,
           reason: applied.reason, writeAuthorization: applied.authorization
         });
         emit({ type: 'repair.candidate_rejected', candidateId: id, reason: applied.reason });
-        continue;
+        return;
       }
 
       // Identical exact-edit patches cannot provide independent evidence.
@@ -456,7 +470,7 @@ export async function runRepairAgent({
       const patchSha256 = sha256(canonicalJson(patch));
       const integrity = inspectRepairPatchIntegrity(patch);
       if (!integrity.passed) {
-        results.push({
+        results[candidateIndex] = ({
           id, hypothesis: String(candidate?.hypothesis ?? ''), patch, patchSha256,
           files: applied.files.map(({ path, sha256 }) => ({ path, sha256 })),
           writeAuthorization: applied.authorization, integrity,
@@ -469,11 +483,11 @@ export async function runRepairAgent({
           eligible: false, reason: 'PATCH_INTEGRITY_REJECTED'
         });
         emit({ type: 'repair.candidate_rejected', candidateId: id, reason: 'PATCH_INTEGRITY_REJECTED', findings: integrity.findings });
-        continue;
+        return;
       }
       const duplicateOf = evaluatedPatchDigests.get(patchSha256);
       if (duplicateOf) {
-        results.push({
+        results[candidateIndex] = ({
           id,
           hypothesis: String(candidate?.hypothesis ?? ''),
           patch,
@@ -491,7 +505,7 @@ export async function runRepairAgent({
           duplicateOf
         });
         emit({ type: 'repair.candidate_skipped', candidateId: id, reason: 'DUPLICATE_PATCH', duplicateOf });
-        continue;
+        return;
       }
       evaluatedPatchDigests.set(patchSha256, id);
 
@@ -559,7 +573,7 @@ export async function runRepairAgent({
           planDigest: freshHoldout.planDigest ?? null });
       }
       const passed = basePassed && (repairContext?.requireFreshHoldout !== true || freshHoldout.passed === true);
-      results.push({
+      results[candidateIndex] = ({
         id,
         hypothesis: String(candidate?.hypothesis ?? ''),
         patch,
@@ -581,7 +595,7 @@ export async function runRepairAgent({
         eligible: passed
       });
       emit({ type: 'repair.candidate_finished', candidateId: id, eligible: passed, evaluationStatus: evaluation?.status ?? 'not_run', errorCode: evaluation?.errorCode ?? null });
-    }
+    });
 
     const selection = selectRepairCandidate(results, { expectedEvaluatorSha256: evaluator.sha256 });
     emit({ type: 'repair.selection_completed', selectedCandidateId: selection.selectedCandidate?.id ?? null, candidateCount: results.length, eligibleCount: results.filter(candidate => candidate.eligible === true).length });
