@@ -742,7 +742,7 @@ export function buildArtifactStreamEvents(event) {
         ? event.auditSummary.spriteQualityFailureCount : 0;
       const spriteProvenanceMismatch = Number.isSafeInteger(event.auditSummary?.spriteProvenanceMismatchCount)
         ? event.auditSummary.spriteProvenanceMismatchCount : 0;
-      const label = event.status === 'verified' ? 'All grafik och spritebakgrunder verifierade'
+      const label = event.status === 'verified' ? 'Grafik och eventuella spritebakgrunder verifierade'
         : event.status === 'failed' ? spriteQualityFailure > 0 ? 'En sprite behöll sin bakgrund eller hade ogiltig beskärning'
           : spriteProvenanceMismatch > 0 ? 'Spritegrafikens hash stämmer inte med projektets asset'
           : 'Viss grafik eller animationsidentitet stämmer inte'
@@ -3434,6 +3434,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         let playtestFrames = [];
         let renderedAnimationAssets = [];
         let renderedSpriteAssets = [];
+        let renderEvidenceStatus = 'not_run';
         const gameClaims = extractGameClaims(ownerGoal, { hasGeneratedArt, usesMoments, usesNyaSlot: Boolean(slotSpec) });
         if ((gameClaims.length || gameRequirementContract?.objectives?.length) && artifactPreview && browserEvidence.status !== 'failed') {
           try {
@@ -3446,6 +3447,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             claimLedger = playtest.ledger;
             renderedAnimationAssets = collectRenderedAnimationAssetEvidence(playtest.run);
             renderedSpriteAssets = collectRenderedSpriteAssetEvidence(playtest.run);
+            renderEvidenceStatus = playtest.run?.contract === true ? 'inspected' : 'not_run';
             playtestFrames = playtest.frames;
             emit({ type: 'gameplay.ledger', ledger: compactLedger(playtest.ledger),
               frames: playtest.frames.map(frame => ({ label: frame.label, mediaType: frame.mediaType, data: frame.data, sha256: frame.sha256 })) });
@@ -3484,8 +3486,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             workspaceFiles: snapshot.files,
             artifactFiles: artifactCapture.status === 'captured' ? artifactCapture.manifest?.files ?? [] : null,
             browserEvidence: { ...browserEvidence, animationAssets: renderedAnimationAssets,
-              animationEvidenceStatus: claimLedger ? 'inspected' : 'not_run',
-              spriteAssets: renderedSpriteAssets, spriteEvidenceStatus: claimLedger ? 'inspected' : 'not_run' }
+              animationEvidenceStatus: renderEvidenceStatus,
+              spriteAssets: renderedSpriteAssets, spriteEvidenceStatus: renderEvidenceStatus }
           });
         } catch (error) {
           assetAudit = {
@@ -3516,9 +3518,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             browserLoadFailureCount: (assetAudit.items ?? []).filter(item => item.status === 'browser_load_failed').length,
             animationNotObservedCount: (assetAudit.items ?? []).filter(item => item.status === 'animation_not_observed').length,
             animationProvenanceMismatchCount: (assetAudit.items ?? []).filter(item => item.status === 'animation_provenance_mismatch').length,
-            spriteNotObservedCount: (assetAudit.items ?? []).filter(item => item.status === 'sprite_not_observed').length,
-            spriteQualityFailureCount: (assetAudit.items ?? []).filter(item => item.status === 'sprite_quality_failed').length,
-            spriteProvenanceMismatchCount: (assetAudit.items ?? []).filter(item => item.status === 'sprite_provenance_mismatch').length
+            spriteNotObservedCount: (assetAudit.items ?? []).filter(item => item.spriteUse === 'not_observed').length,
+            spriteQualityFailureCount: (assetAudit.items ?? []).filter(item => item.spriteUse === 'quality_failed').length,
+            spriteProvenanceMismatchCount: (assetAudit.items ?? []).filter(item => item.spriteUse === 'provenance_mismatch').length
           }
         });
         // Every game that built and rendered is kept in "Mina spel": its artifact is pinned against pruning,
