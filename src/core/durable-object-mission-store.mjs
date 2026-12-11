@@ -54,7 +54,7 @@ function validateCommand(command) {
  * Atomic mission event log + projection store for the existing per-project SQLite DO.
  * Sequence allocation, idempotency and reduction happen in one transaction.
  */
-export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:missions:', capabilityProfiles = null, botProfiles = [] } = {}) {
+export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:missions:', capabilityProfiles = null, botProfiles = [], executionBindings = null, verifierBindings = null } = {}) {
   validateStorage(storage);
   const trustedBotProfiles = normalizeBotProfiles(botProfiles);
   if (typeof prefix !== 'string' || !prefix.trim() || prefix.length > 160) fail('MISSION_DURABLE_OBJECT_PREFIX_INVALID');
@@ -87,12 +87,31 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
       String(left.version).localeCompare(String(right.version)));
     return sha256(canonicalJson(snapshot));
   };
+  const normalizeBindings = (bindings, verifier = false) => {
+    if (!Array.isArray(bindings) || bindings.length === 0 || bindings.length > 64) return null;
+    return bindings.map(binding => ({
+      capabilityId: binding?.capabilityId,
+      capabilityVersion: binding?.capabilityVersion,
+      toolName: binding?.toolName,
+      toolVersion: binding?.toolVersion,
+      ...(verifier ? {} : { permissions: Array.isArray(binding?.permissions) ? [...binding.permissions].sort() : binding?.permissions }),
+      toolCapabilities: Array.isArray(binding?.toolCapabilities) ? [...binding.toolCapabilities].sort() : binding?.toolCapabilities
+    })).sort((left, right) => String(left.capabilityId).localeCompare(String(right.capabilityId)) ||
+      String(left.capabilityVersion).localeCompare(String(right.capabilityVersion)));
+  };
+  const currentMissionExecutionBindingDigest = () => {
+    const executors = normalizeBindings(executionBindings);
+    const verifiers = normalizeBindings(verifierBindings, true);
+    if (!executors || !verifiers) return null;
+    return sha256(canonicalJson({ executionBindings: executors, verifierBindings: verifiers }));
+  };
 
   return Object.freeze({
     getCurrentProfileDigests({ workerAssignments = [] } = {}) {
       return {
         capabilityProfileDigest: currentCapabilityProfileDigest(),
-        botProfileDigest: botProfileAssignmentsDigest(trustedBotProfiles, workerAssignments)
+        botProfileDigest: botProfileAssignmentsDigest(trustedBotProfiles, workerAssignments),
+        missionExecutionBindingDigest: currentMissionExecutionBindingDigest()
       };
     },
     async append(input) {
@@ -119,11 +138,14 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
         })).sort((left, right) => String(left.id).localeCompare(String(right.id)) ||
           String(left.version).localeCompare(String(right.version)));
         const botAssignments = compiledPlan.tasks.filter(task => task.worker).map(task => task.worker);
+        const missionExecutionBindingDigest = currentMissionExecutionBindingDigest();
+        if (botAssignments.length && !missionExecutionBindingDigest) fail('MISSION_EXECUTION_BINDINGS_NOT_CONFIGURED');
         eventPayload = {
           compiledPlan,
           planDigest: compiledPlan.planDigest,
           capabilityProfileDigest: sha256(canonicalJson(profileSnapshot)),
-          botProfileDigest: botProfileAssignmentsDigest(trustedBotProfiles, botAssignments)
+          botProfileDigest: botProfileAssignmentsDigest(trustedBotProfiles, botAssignments),
+          missionExecutionBindingDigest
         };
       }
       const commandIdentity = canonicalJson({
