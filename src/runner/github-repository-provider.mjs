@@ -228,6 +228,9 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch 
     if (!grant || (manifest.repositoryId !== undefined && grant.id !== manifest.repositoryId)) {
       fail('GITHUB_REPOSITORY_NOT_GRANTED');
     }
+    if (!['read', 'write', 'admin'].includes(grant.permissions?.contents)) {
+      fail('GITHUB_REPOSITORY_CONTENTS_READ_REQUIRED');
+    }
     const [owner, name] = grant.fullName.split('/');
     const base = '/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(name);
     const commit = await api(base + '/commits/' + encodeURIComponent(manifest.resolvedCommitSha));
