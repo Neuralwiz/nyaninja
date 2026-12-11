@@ -228,8 +228,7 @@ function ensureActiveMissionId(){
 function announceMissionReplayContext(){
  window.dispatchEvent(new CustomEvent("nyaninja:mission-replay-context",{detail:{missionId:activeMissionId||null}}));
 }
-if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",announceMissionReplayContext,{once:true});
-else announceMissionReplayContext();
+document.addEventListener("DOMContentLoaded",announceMissionReplayContext,{once:true});
 window.addEventListener("nyaninja:mission-replay-request",async event=>{
  const missionId=event.detail?.missionId;
  if(typeof missionId!=="string"||missionId!==activeMissionId||!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(missionId))return;
