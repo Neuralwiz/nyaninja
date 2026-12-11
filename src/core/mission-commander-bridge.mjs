@@ -94,7 +94,7 @@ export function createRegistryMissionVerifier({ registry, verifierBindings, exec
     }));
   }
 
-  return async ({ task, result, resultDigest, missionId, projectId, planDigest, recoveryEnvelope, signal }) => {
+  const verifyTask = async ({ task, result, resultDigest, missionId, projectId, planDigest, recoveryEnvelope, signal }) => {
     const key = task?.capability?.id + '@' + task?.capability?.version;
     const binding = verifiers.get(key);
     const notRun = reason => ({ status: 'not_run', resultDigest, reason });
@@ -136,6 +136,41 @@ export function createRegistryMissionVerifier({ registry, verifierBindings, exec
     })).digest('hex');
     return { ...output, evaluatorDigest };
   };
+  verifyTask.reconcile = async ({ task, missionId, projectId, planDigest, recoveryEnvelope, idempotencyKey, signal }) => {
+    const key = task?.capability?.id + '@' + task?.capability?.version;
+    const binding = verifiers.get(key);
+    if (!binding || executors.get(key) === binding.toolName) return null;
+    const tool = registry.get(binding.toolName);
+    if (!tool || tool.availability !== true || tool.version !== binding.toolVersion ||
+        tool.risk !== 'read' || tool.approvalPolicy === 'always' ||
+        typeof tool.reconcile !== 'function' ||
+        tool.capabilities.length !== binding.toolCapabilities.size ||
+        tool.capabilities.some(capability => !binding.toolCapabilities.has(capability))) return null;
+    const output = await tool.reconcile({
+      task: structuredClone(task), missionId, projectId, planDigest,
+      recoveryEnvelope: structuredClone(recoveryEnvelope), idempotencyKey
+    }, {
+      signal,
+      idempotencyKey: 'reconcile_' + createHash('sha256')
+        .update(canonicalJson({ recoveryEnvelopeDigest: recoveryEnvelope?.digest ?? null }))
+        .digest('hex').slice(0, 40),
+      missionId, projectId, planDigest, recoveryEnvelope: structuredClone(recoveryEnvelope),
+      taskId: task.id, capability: structuredClone(task.capability)
+    });
+    if (!isRecord(output) || !['completed', 'not_executed', 'unknown'].includes(output.outcome) ||
+        !isRecord(output.evidence)) return null;
+    const evaluatorDigest = createHash('sha256').update(canonicalJson({
+      toolName: binding.toolName, toolVersion: binding.toolVersion,
+      toolCapabilities: [...binding.toolCapabilities].sort()
+    })).digest('hex');
+    return {
+      outcome: output.outcome,
+      evidence: structuredClone(output.evidence),
+      ...(output.result !== undefined ? { result: structuredClone(output.result) } : {}),
+      verifier: { id: binding.toolName, version: binding.toolVersion, evaluatorDigest }
+    };
+  };
+  return verifyTask;
 }
 
 function commanderApprovalAction({ task, toolName, toolVersion, arguments: args, missionId, projectId, planDigest } = {}) {
@@ -412,7 +447,9 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
         ['mission.task_approval_required', 'task_approval_required'],
         ['mission.task_authorization_blocked', 'task_authorization_blocked'],
         ['mission.task_claim_unavailable', 'task_claim_unavailable'],
-        ['mission.task_handoff', 'task_handoff']
+        ['mission.task_handoff', 'task_handoff'],
+        ['mission.task_reconciled', 'task_reconciled'],
+        ['mission.task_reconciliation_unresolved', 'task_reconciliation_unresolved']
       ]);
       const forwardTaskEvent = async event => {
         const activity = taskActivityTypes.get(event?.type);
@@ -427,6 +464,9 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
             ...(event.recoveryEnvelopeDigest ? { recoveryEnvelopeDigest: event.recoveryEnvelopeDigest } : {}),
             ...(event.idempotencyKey ? { idempotencyKey: event.idempotencyKey } : {}),
             ...(event.verification ? { verificationStatus: event.verification } : {}),
+            ...(event.reconciliationOutcome ? { reconciliationOutcome: event.reconciliationOutcome } : {}),
+            ...(event.reconciliationEvidenceDigest ? { reconciliationEvidenceDigest: event.reconciliationEvidenceDigest } : {}),
+            ...(event.verifier?.id ? { reconciliationVerifierId: event.verifier.id, reconciliationVerifierVersion: event.verifier.version } : {}),
             ...(event.reason ? { reason: String(event.reason).slice(0, 240) } : {}),
             ...(event.worker?.id ? { workerProfileId: event.worker.id, workerProfileVersion: event.worker.version } : {}),
             ...(event.capability?.id ? { capabilityId: event.capability.id, capabilityVersion: event.capability.version } : {}),
@@ -442,7 +482,7 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
             })) } : {})
           };
           const claimKey = payload.claimId ?? 'unclaimed';
-          const detailKey = payload.handoffs ? createHash('sha256').update(canonicalJson(payload.handoffs)).digest('hex') : payload.recoveryEnvelopeDigest ?? payload.idempotencyKey ?? payload.reason ?? payload.runnerJobId ?? payload.resultDigest ?? 'state';
+          const detailKey = payload.handoffs ? createHash('sha256').update(canonicalJson(payload.handoffs)).digest('hex') : payload.reconciliationEvidenceDigest ?? payload.recoveryEnvelopeDigest ?? payload.idempotencyKey ?? payload.reason ?? payload.runnerJobId ?? payload.resultDigest ?? 'state';
           await append({
             projectId, missionId, type: 'mission.task_activity', payload,
             idempotencyKey: 'mission-task:' + createHash('sha256')
