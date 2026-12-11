@@ -25,6 +25,13 @@ test('Echo signal projection is deterministic and labels diagnostic features hon
   assert.equal(first.signals.length, 3);
   assert.equal(first.signals[2].channel, 'verification');
   assert.equal(first.signals[2].statusSeverity, 1);
+  const failedToolSnapshot = {
+    ...snapshot,
+    events: snapshot.events.map((event, index) => index === 2
+      ? { ...event, kind: 'tool', name: 'browser.crashed', status: 'failed' }
+      : event)
+  };
+  assert.equal(projectMissionSignals(failedToolSnapshot).signals[2].channel, 'error');
   assert.equal(first.interpretation, 'diagnostic_features_not_physical_energy');
   assert.equal(first.causalConclusion, 'not_asserted');
   assert.equal(JSON.stringify(first).includes('prompt'), false);
