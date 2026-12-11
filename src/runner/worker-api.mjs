@@ -4132,13 +4132,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             budget: {
               ...budget,
               imagesLeftThisRun: Math.max(0, MAX_GAME_ASSET_GENERATIONS_PER_RUN - gameAssetGenerationCalls),
-              imagesPerRunLimit: MAX_GAME_ASSET_GENERATIONS_PER_RUN
-            },
-            run: {
-              generationCalls: gameAssetGenerationCalls,
-              generationLimit: MAX_GAME_ASSET_GENERATIONS_PER_RUN,
-              generationRemaining: Math.max(0, MAX_GAME_ASSET_GENERATIONS_PER_RUN - gameAssetGenerationCalls),
-              failedCalls: gameAssetFailedCalls,
+              imagesPerRunLimit: MAX_GAME_ASSET_GENERATIONS_PER_RUN,
+              failedCallsThisRun: gameAssetFailedCalls,
               failedCallLimit: MAX_GAME_ASSET_FAILED_CALLS_PER_RUN
             }
           };
