@@ -203,6 +203,7 @@ export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, rea
       for (const item of prepared) {
         const existing = existingById.get(item.assetId);
         if (!existing) continue;
+        if (artBibleAction === 'restyled') throw new Error('GAME_ASSET_SET_RESTYLE_REQUIRES_NEW_ASSET_IDS');
         const pathMatches = typeof existing.path === 'string' &&
           existing.path.startsWith(item.pathBase + '.') && /\.(?:png|jpe?g|webp|avif)$/i.test(existing.path);
         if (existing.scope === 'product' || existing.kind !== item.kind || existing.role !== item.role ||
