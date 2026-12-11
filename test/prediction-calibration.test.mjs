@@ -3,19 +3,10 @@ import assert from 'node:assert/strict';
 import { RunJournal } from '../src/core/journal.mjs';
 import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
 import {
-  PREDICTION_SCHEMA, predictionDigest, recordPrediction, resolvePrediction,
+  PREDICTION_SCHEMA, recordPrediction, resolvePrediction,
   summarizePredictionCalibration
 } from '../src/reality/prediction-calibration.mjs';
 
-const d = value => predictionDigest({
-  schema: PREDICTION_SCHEMA, id: 'digest-only', projectId: 'p',
-  proposition: 'Will it happen?', outcomes: [{ id: 'yes', probability: 0.5 }, { id: 'no', probability: 0.5 }],
-  contextDigest: 'a'.repeat(64), createdAt: '2026-12-11T00:00:00.000Z',
-  expiresAt: '2026-12-12T00:00:00.000Z'
-}) && (awaitlessHash(value));
-function awaitlessHash(value) {
-  return import('node:crypto').then(({ createHash }) => createHash('sha256').update(value).digest('hex'));
-}
 function forecast(id = 'forecast-1') {
   return {
     schema: PREDICTION_SCHEMA, id, projectId: 'project-a',
