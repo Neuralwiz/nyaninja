@@ -33,10 +33,10 @@ test('credential guidance routes sensitive dashboard setup through owner handoff
 
 test('page perception bounds text copied during snapshots, action verification and settle polls', () => {
   const pageSource = nyaninjaPage.toString();
-  assert.match(pageSource, /const deepText = \\(maxChars = 12000\\)/);
-  assert.match(pageSource, /deepText\\(6000\\)/, 'settle polls must not repeatedly copy an unbounded page');
-  assert.match(pageSource, /deepText\\(input\\.maxText\\)/, 'snapshots use their requested text budget');
-  assert.match(pageSource, /deepText\\(12000\\)/, 'action verification has a fixed text budget');
+  assert.match(pageSource, /const deepText = \(maxChars = 12000\)/);
+  assert.match(pageSource, /deepText\(6000\)/, 'settle polls must not repeatedly copy an unbounded page');
+  assert.match(pageSource, /deepText\(input\.maxText\)/, 'snapshots use their requested text budget');
+  assert.match(pageSource, /deepText\(12000\)/, 'action verification has a fixed text budget');
 });
 
 test('action contract accepts only typed actions with refs and http(s) navigation', () => {
