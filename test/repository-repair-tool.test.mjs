@@ -61,3 +61,17 @@ test('existing owner-review candidate is returned instead of duplicated', async 
 test('tool requires the existing coordinator adapters', () => {
   assert.throws(() => createRepositoryRepairTool({}), /REPOSITORY_REPAIR_TOOL_ADAPTERS_REQUIRED/);
 });
+
+
+test('repository repair forwards the Operator-scoped model budget and bot step guard', async () => {
+  const calls = [];
+  const modelCostBudget = { reserve() {}, settle() {} };
+  const consumeWorkerStep = () => ({ used: 1, remaining: 11 });
+  const tool = createRepositoryRepairTool({
+    getSnapshot: async () => snapshot, getFailurePacket: async () => packet(),
+    runRepair: async input => { calls.push(input); return { status: 'no_candidate', reviewStatus: 'no_candidate' }; }
+  });
+  await tool.execute({ goal: 'fix regression' }, { modelCostBudget, consumeWorkerStep });
+  assert.equal(calls[0].modelCostBudget, modelCostBudget);
+  assert.equal(calls[0].consumeWorkerStep, consumeWorkerStep);
+});

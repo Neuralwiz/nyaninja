@@ -2573,7 +2573,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       costUsd: actualCostUsd, costSource: hasProviderCost ? 'provider' : 'conservative_estimate' });
     return result;
   };
-  const runIntegratedRepair = async ({ snapshot, repairContext }) => {
+  const runIntegratedRepair = async ({ snapshot, repairContext, modelCostBudget = null, consumeWorkerStep = null }) => {
     const skip = reason => {
       emit({ type: 'repair.agent_skipped', reason });
       return { status: 'not_run', reason, reviewStatus: 'not_available' };
@@ -2661,7 +2661,21 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           diagnose: browserDiagnosticAdapter.diagnose
         } : {})
       });
-      const proposalModel = createXaiRepairProposalModel({ model, maxCandidates: 2 });
+      const repairModel = modelCostBudget
+        ? createXaiResponsesModel({
+            apiKey: env.XAI_API_KEY, maxOutputTokens: 8192,
+            reasoningEffort: chatReasoningEffort({ message: repairContext.goal ?? '' }),
+            costBudget: modelCostBudget
+          })
+        : model;
+      const budgetedRepairModel = Object.freeze({
+        provider: repairModel.provider, model: repairModel.model,
+        complete: args => {
+          consumeWorkerStep?.();
+          return repairModel.complete(args);
+        }
+      });
+      const proposalModel = createXaiRepairProposalModel({ model: budgetedRepairModel, maxCandidates: 2 });
       const originalGoal = typeof repairContext.goal === 'string' && repairContext.goal.trim()
         ? repairContext.goal.trim().slice(0, 2000) : 'Preserve the project owner’s existing product intent and behavior.';
       const goal = [

@@ -30,7 +30,7 @@ export function createRepositoryRepairTool({ getSnapshot, getFailurePacket, runR
       properties: { goal: { type: 'string', minLength: 1, maxLength: 2000 } },
       additionalProperties: false
     },
-    execute: async ({ goal } = {}) => {
+    execute: async ({ goal } = {}, executionContext = {}) => {
       const packet = await getFailurePacket();
       if (!packet) return blocked('REPOSITORY_FAILURE_EVIDENCE_REQUIRED');
       if (packet.priorRepair?.reviewStatus === 'pending_review' ||
@@ -52,7 +52,10 @@ export function createRepositoryRepairTool({ getSnapshot, getFailurePacket, runR
         ...packet.repairContext,
         ...(typeof goal === 'string' && goal.trim() ? { goal: goal.trim().slice(0, 2000) } : {})
       };
-      const result = await runRepair({ snapshot, repairContext });
+      const result = await runRepair({ snapshot, repairContext,
+        modelCostBudget: executionContext.modelCostBudget ?? null,
+        consumeWorkerStep: typeof executionContext.consumeWorkerStep === 'function' ? executionContext.consumeWorkerStep : null
+      });
       if (rememberResult) await rememberResult(packet, result);
       return Object.freeze({
         ...result, target: 'active_project_workspace',
