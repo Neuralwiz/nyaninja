@@ -11,9 +11,9 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { Buffer } from 'node:buffer';
 import { generateXaiGameImage, editXaiGameImage } from './xai-image-generation.mjs';
 import { decodeCanonicalBase64 } from '../core/base64-validation.mjs';
-import { auditProjectAssetUsage, collectRenderedAnimationAssetEvidence, referencedProjectAssetPaths } from '../core/project-asset-audit.mjs';
+import { auditProjectAssetUsage, collectRenderedAnimationAssetEvidence, collectRenderedSpriteAssetEvidence, referencedProjectAssetPaths } from '../core/project-asset-audit.mjs';
 import { inspectRasterImage, buildGameAssetAnimationSequence } from '../core/game-asset-animation-sequence.mjs';
-import { createGameAssetSetTool } from '../core/game-asset-set.mjs';
+import { createGameAssetSetTool, composeAssetPrompt, backgroundDirective } from '../core/game-asset-set.mjs';
 import { createGameAssetRasterTool } from '../core/game-asset-raster-tool.mjs';
 import { createGameAssetProceduralSpriteTool } from '../core/game-asset-procedural-sprite-tool.mjs';
 import { ART_BIBLE_PATH, parseArtBible, serializeArtBible, styleBibleText as artBibleStyleText } from '../core/game-art-bible.mjs';
@@ -736,9 +736,18 @@ export function buildArtifactStreamEvents(event) {
         ? event.auditSummary.animationNotObservedCount : 0;
       const animationProvenanceMismatch = Number.isSafeInteger(event.auditSummary?.animationProvenanceMismatchCount)
         ? event.auditSummary.animationProvenanceMismatchCount : 0;
-      const label = event.status === 'verified' ? 'All grafik och animerade bildrutor verifierade'
-        : event.status === 'failed' ? 'Viss grafik eller animationsidentitet stämmer inte'
+      const spriteNotObserved = Number.isSafeInteger(event.auditSummary?.spriteNotObservedCount)
+        ? event.auditSummary.spriteNotObservedCount : 0;
+      const spriteQualityFailure = Number.isSafeInteger(event.auditSummary?.spriteQualityFailureCount)
+        ? event.auditSummary.spriteQualityFailureCount : 0;
+      const spriteProvenanceMismatch = Number.isSafeInteger(event.auditSummary?.spriteProvenanceMismatchCount)
+        ? event.auditSummary.spriteProvenanceMismatchCount : 0;
+      const label = event.status === 'verified' ? 'All grafik och spritebakgrunder verifierade'
+        : event.status === 'failed' ? spriteQualityFailure > 0 ? 'En sprite behöll sin bakgrund eller hade ogiltig beskärning'
+          : spriteProvenanceMismatch > 0 ? 'Spritegrafikens hash stämmer inte med projektets asset'
+          : 'Viss grafik eller animationsidentitet stämmer inte'
         : event.status === 'not_applicable' ? 'Ingen grafik att kontrollera'
+        : spriteNotObserved > 0 ? 'Spritebakgrund och skala kunde inte bekräftas i speltestet'
         : animationProvenanceMismatch > 0 ? 'Animationsgrafikens hash stämmer inte med projektets asset'
         : animationNotObserved > 0 ? 'Animationsbildrutor kunde inte bekräftas i speltestet'
         : 'Grafikkontrollen blev inte klar';
@@ -749,6 +758,9 @@ export function buildArtifactStreamEvents(event) {
         failed: Number.isSafeInteger(event.failed) ? event.failed : 0,
         animationNotObservedCount: animationNotObserved,
         animationProvenanceMismatchCount: animationProvenanceMismatch,
+        spriteNotObservedCount: spriteNotObserved,
+        spriteQualityFailureCount: spriteQualityFailure,
+        spriteProvenanceMismatchCount: spriteProvenanceMismatch,
         items: Array.isArray(event.items) ? event.items.slice(0, 12) : []
       })];
     }
@@ -3421,6 +3433,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         } catch { slotSpec = null; }
         let playtestFrames = [];
         let renderedAnimationAssets = [];
+        let renderedSpriteAssets = [];
         const gameClaims = extractGameClaims(ownerGoal, { hasGeneratedArt, usesMoments, usesNyaSlot: Boolean(slotSpec) });
         if ((gameClaims.length || gameRequirementContract?.objectives?.length) && artifactPreview && browserEvidence.status !== 'failed') {
           try {
@@ -3432,6 +3445,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             });
             claimLedger = playtest.ledger;
             renderedAnimationAssets = collectRenderedAnimationAssetEvidence(playtest.run);
+            renderedSpriteAssets = collectRenderedSpriteAssetEvidence(playtest.run);
             playtestFrames = playtest.frames;
             emit({ type: 'gameplay.ledger', ledger: compactLedger(playtest.ledger),
               frames: playtest.frames.map(frame => ({ label: frame.label, mediaType: frame.mediaType, data: frame.data, sha256: frame.sha256 })) });
@@ -3470,7 +3484,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             workspaceFiles: snapshot.files,
             artifactFiles: artifactCapture.status === 'captured' ? artifactCapture.manifest?.files ?? [] : null,
             browserEvidence: { ...browserEvidence, animationAssets: renderedAnimationAssets,
-              animationEvidenceStatus: claimLedger ? 'inspected' : 'not_run' }
+              animationEvidenceStatus: claimLedger ? 'inspected' : 'not_run',
+              spriteAssets: renderedSpriteAssets, spriteEvidenceStatus: claimLedger ? 'inspected' : 'not_run' }
           });
         } catch (error) {
           assetAudit = {
@@ -3488,7 +3503,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           omittedCount: Number.isSafeInteger(assetAudit.omittedCount) ? assetAudit.omittedCount : 0,
           items: Array.isArray(assetAudit.items) ? assetAudit.items.slice(0, 20).map(item => ({
             assetId: item.assetId, path: item.path, status: item.status,
-            sourceReference: item.sourceReference, buildArtifact: item.buildArtifact, browserLoad: item.browserLoad, animationUse: item.animationUse
+            sourceReference: item.sourceReference, buildArtifact: item.buildArtifact, browserLoad: item.browserLoad,
+            animationUse: item.animationUse, spriteUse: item.spriteUse
           })) : [],
           missingReferenceCount: assetAudit.missingReferences?.length ?? 0,
           auditSummary: {
@@ -3499,7 +3515,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             missingFromBuildCount: (assetAudit.items ?? []).filter(item => item.status === 'missing_from_build').length,
             browserLoadFailureCount: (assetAudit.items ?? []).filter(item => item.status === 'browser_load_failed').length,
             animationNotObservedCount: (assetAudit.items ?? []).filter(item => item.status === 'animation_not_observed').length,
-            animationProvenanceMismatchCount: (assetAudit.items ?? []).filter(item => item.status === 'animation_provenance_mismatch').length
+            animationProvenanceMismatchCount: (assetAudit.items ?? []).filter(item => item.status === 'animation_provenance_mismatch').length,
+            spriteNotObservedCount: (assetAudit.items ?? []).filter(item => item.status === 'sprite_not_observed').length,
+            spriteQualityFailureCount: (assetAudit.items ?? []).filter(item => item.status === 'sprite_quality_failed').length,
+            spriteProvenanceMismatchCount: (assetAudit.items ?? []).filter(item => item.status === 'sprite_provenance_mismatch').length
           }
         });
         // Every game that built and rendered is kept in "Mina spel": its artifact is pinned against pruning,
@@ -4328,7 +4347,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             required: ['assetId','kind','role','pathBase','prompt','expectedSha256'],
             additionalProperties: false
           },
-          execute: async ({ assetId, scope = 'game', kind, role, binding, pathBase, prompt, aspectRatio = '1:1', resolution = '1k', quality = 'medium', expectedSha256 }, context) => {
+          execute: async ({ assetId, scope = 'game', kind, role, binding, pathBase, prompt, aspectRatio = 'auto', resolution = '1k', quality = 'medium', expectedSha256 }, context) => {
             if (!['game','product'].includes(scope)) throw new Error('PROJECT_ASSET_SCOPE_INVALID');
             if (scope === 'game' && (!binding || typeof binding.gameObjectId !== 'string')) throw new Error('PROJECT_ASSET_BINDING_INVALID');
             if (scope === 'product' && (binding !== undefined || !['ui','icon','background'].includes(kind))) throw new Error('PROJECT_PRODUCT_ASSET_BINDING_INVALID');
@@ -4373,11 +4392,16 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               generationNumber, generationLimit: MAX_GAME_ASSET_GENERATIONS_PER_RUN,
               budgetReservationUsd: budgetReservation.amountUsd
             });
-            // A single game asset inherits the project's locked art bible, the same as a set does.
+            // Single-asset generation receives the same cut-out/tile contract as an asset set.
+            // This prevents one-off character calls from silently skipping the matte directive.
             let styledPrompt = prompt;
-            if (scope === 'game' && !/STYLE BIBLE /.test(prompt)) {
-              const stored = await readProjectArtBible().catch(() => null);
-              if (stored?.bible) styledPrompt = (artBibleStyleText(stored.bible.styleBible) + '\n\n' + prompt).slice(0, 3000);
+            if (scope === 'game') {
+              const hasStyle = /STYLE BIBLE /.test(prompt);
+              const stored = hasStyle ? null : await readProjectArtBible().catch(() => null);
+              const styleText = !hasStyle && stored?.bible ? artBibleStyleText(stored.bible.styleBible) : '';
+              const hasImageDirective = /ISOLATED GAME SPRITE|SEAMLESS TILE/.test(prompt);
+              const directive = hasImageDirective ? '' : backgroundDirective(kind);
+              styledPrompt = composeAssetPrompt({ styleText, assetPrompt: prompt, directive });
             }
             try {
               const generated = await generateXaiGameImage({
@@ -4518,8 +4542,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               budgetReservation = await reserveGameAssetSpend(MAX_GAME_ASSET_EDIT_RESERVATION_USD);
               emit({ type: 'workspace.asset_budget_reservation_started',
                 budgetReservationUsd: budgetReservation.amountUsd, generationNumber });
+              const editKind = createVariant ? (outputKind ?? existing.kind) : existing.kind;
+              const hasImageDirective = /ISOLATED GAME SPRITE|SEAMLESS TILE/.test(prompt);
+              const editPrompt = hasImageDirective ? prompt : composeAssetPrompt({
+                assetPrompt: prompt, directive: backgroundDirective(editKind)
+              });
               const edited = await editXaiGameImage({
-                apiKey: env.XAI_API_KEY, prompt, sourceBytes,
+                apiKey: env.XAI_API_KEY, prompt: editPrompt, sourceBytes,
                 sourceContentType: existing.contentType, aspectRatio, resolution, quality, signal: context?.signal
               });
               providerReturnedImage = true;
