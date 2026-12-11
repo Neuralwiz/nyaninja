@@ -84,7 +84,7 @@ test('game workflow explicitly uses project mapping and targeted source search b
 test('game continuation reuses persisted binary assets and builds a playable slice before more paid art', () => {
   const guidance = gameProductionGuidance();
   for (const phrase of [
-    'call game_asset_list before generating anything',
+    'game_asset_inventory once before general game-asset work',
     'zero text files does not mean the project has no saved art',
     'publish a 4–6 step plain-language update_plan',
     'mark a step done only when its corresponding tool receipts exist',
