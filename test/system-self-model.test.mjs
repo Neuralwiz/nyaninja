@@ -75,6 +75,8 @@ test('self-model reports actual tool availability separately from authorization'
   assert.equal(model.bots.profiles[0].id, 'researcher');
   assert.equal(model.bots.profiles[0].maxRisk, 'read');
   assert.equal(model.bots.profiles[0].workspaceScope, 'none');
+  assert.equal(model.bots.profiles[0].executionStatus, 'blocked');
+  assert.ok(model.bots.profiles[0].blockers.includes('no_verified_executor_verifier_bindings'));
   assert.equal(model.journal.statusCounts.blocked, 1);
   assert.equal(model.journal.statusCounts.unknown, 1);
   assert.equal(model.budgets.maxSteps, 7);
@@ -99,10 +101,19 @@ test('mission DAG is described only when the exact executor path is available', 
       verifierToolName: 'verify_project',
       verifierToolVersion: '1.0.0',
       inputSchema: { type: 'object' }
+    }],
+    workerProfiles: [{
+      id: 'researcher', version: '1.0.0', role: 'Research specialist',
+      description: 'Collects source-bound facts.', mode: 'mission_worker',
+      maxRisk: 'read', capabilities: [{ id: 'project.inspect', version: '1.0.0' }],
+      permissions: ['project.read'], workspaceScope: 'none', independentReviewRequired: true
     }]
   });
   assert.equal(model.missionExecution.enabled, true);
   assert.equal(model.missionExecution.verifiedBindings[0].capability.id, 'project.inspect');
+  assert.equal(model.bots.profiles[0].executionStatus, 'ready');
+  assert.equal(model.bots.profiles[0].toolBindings[0].executor.name, 'inspect_project');
+  assert.equal(model.bots.profiles[0].toolBindings[0].verifier.name, 'verify_project');
 });
 
 test('agent receives a refreshed self-model in its actual first model context', async () => {
