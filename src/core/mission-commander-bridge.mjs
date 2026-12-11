@@ -94,10 +94,15 @@ export function createRegistryMissionVerifier({ registry, verifierBindings, exec
     }));
   }
 
-  const evaluatorDigestFor = binding => createHash('sha256').update(canonicalJson({
-    toolName: binding.toolName, toolVersion: binding.toolVersion,
-    toolCapabilities: [...binding.toolCapabilities].sort()
-  })).digest('hex');
+  const evaluatorDigestFor = binding => {
+    const tool = registry.get(binding.toolName);
+    return createHash('sha256').update(canonicalJson({
+      toolName: binding.toolName, toolVersion: binding.toolVersion,
+      toolCapabilities: [...binding.toolCapabilities].sort(),
+      inputSchema: tool?.inputSchema ?? null, outputSchema: tool?.outputSchema ?? null,
+      risk: tool?.risk ?? null, effects: [...(tool?.effects ?? [])].sort()
+    })).digest('hex');
+  };
   const bindingFor = task => {
     const key = task?.capability?.id + '@' + task?.capability?.version;
     const binding = verifiers.get(key);
