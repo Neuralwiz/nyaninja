@@ -401,11 +401,90 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
       });
       return { schema: record.schema, snapshotId, revision: record.revision, manifestSha256, fileCount: record.files.length, totalBytes };
     },
+    async createExecutionSnapshotFromFiles({ files, source } = {}) {
+      if (!Array.isArray(files) || files.length < 1 || files.length > MAX_FILES ||
+          !source || typeof source !== 'object' || Array.isArray(source) ||
+          source.provider !== 'github' ||
+          typeof source.repository !== 'string' || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(source.repository) ||
+          typeof source.snapshotId !== 'string' || !/^[a-f0-9-]{36}$/.test(source.snapshotId) ||
+          typeof source.commitSha !== 'string' || !/^[a-f0-9]{40,64}$/i.test(source.commitSha) ||
+          typeof source.treeSha !== 'string' || !/^[a-f0-9]{40,64}$/i.test(source.treeSha) ||
+          typeof source.manifestSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(source.manifestSha256) ||
+          typeof source.contentDigest !== 'string' || !/^[a-f0-9]{64}$/.test(source.contentDigest)) {
+        fail('PROJECT_WORKSPACE_SOURCE_SNAPSHOT_INVALID');
+      }
+      const normalizedSource = {
+        provider: 'github', snapshotId: source.snapshotId, repository: source.repository,
+        commitSha: source.commitSha.toLowerCase(), treeSha: source.treeSha.toLowerCase(),
+        manifestSha256: source.manifestSha256, contentDigest: source.contentDigest
+      };
+      const seen = new Set();
+      const prepared = [];
+      let totalBytes = 0;
+      for (const file of files) {
+        if (!file || typeof file !== 'object' || Array.isArray(file) || typeof file.content !== 'string') {
+          fail('PROJECT_WORKSPACE_SOURCE_FILE_INVALID');
+        }
+        const path = validatePath(file.path);
+        const foldedPath = path.toLowerCase();
+        if (seen.has(foldedPath)) fail('PROJECT_WORKSPACE_SOURCE_PATH_COLLISION');
+        seen.add(foldedPath);
+        const size = validateContent(file.content);
+        const digest = sha256(file.content);
+        if ((file.size !== undefined && file.size !== size) ||
+            (file.sha256 !== undefined && file.sha256 !== digest) ||
+            (file.sha !== undefined && (typeof file.sha !== 'string' || !/^[a-f0-9]{40,64}$/i.test(file.sha)))) {
+          fail('PROJECT_WORKSPACE_SOURCE_FILE_DIGEST_MISMATCH');
+        }
+        if (size < 1) fail('PROJECT_WORKSPACE_SOURCE_FILE_EMPTY');
+        totalBytes += size;
+        if (totalBytes > MAX_EXECUTION_SNAPSHOT_BYTES) fail('PROJECT_WORKSPACE_EXECUTION_SNAPSHOT_TOO_LARGE');
+        prepared.push({
+          path, sha256: digest, size, version: 1,
+          ...(file.sha ? { sourceSha: file.sha.toLowerCase() } : {})
+        });
+      }
+      prepared.sort((a, b) => a.path.localeCompare(b.path));
+      const manifest = {
+        schema: 'nyaninja/project-execution-snapshot/v1',
+        revision: 0,
+        source: normalizedSource,
+        files: prepared
+      };
+      const manifestSha256 = sha256(JSON.stringify(manifest));
+      const snapshotId = sha256('nyaninja:project-execution-snapshot:v1:' + manifestSha256).slice(0, 32);
+      const record = {
+        ...manifest, snapshotId, manifestSha256, totalBytes,
+        createdAt: new Date().toISOString()
+      };
+      storage.transactionSync(() => {
+        for (const file of files) {
+          const digest = sha256(file.content);
+          const existingBlob = storage.kv.get(blobKey(digest));
+          if (existingBlob !== undefined && existingBlob !== file.content) fail('PROJECT_WORKSPACE_BLOB_DIGEST_CONFLICT');
+          if (existingBlob === undefined) storage.kv.put(blobKey(digest), file.content);
+        }
+        const storageKey = snapshotKey(snapshotId);
+        const existing = storage.kv.get(storageKey);
+        if (existing !== undefined && existing.manifestSha256 !== manifestSha256) {
+          fail('PROJECT_WORKSPACE_EXECUTION_SNAPSHOT_ID_CONFLICT');
+        }
+        if (existing === undefined) storage.kv.put(storageKey, record);
+      });
+      return {
+        schema: record.schema, snapshotId, revision: record.revision, manifestSha256,
+        fileCount: record.files.length, totalBytes, source: clone(normalizedSource)
+      };
+    },
     async readExecutionSnapshot({ snapshotId } = {}) {
       if (typeof snapshotId !== 'string' || !/^[a-f0-9]{32}$/.test(snapshotId)) fail('PROJECT_WORKSPACE_EXECUTION_SNAPSHOT_ID_INVALID');
       const record = storage.kv.get(snapshotKey(snapshotId));
       if (!record || record.schema !== 'nyaninja/project-execution-snapshot/v1') return null;
-      const manifest = { schema: record.schema, revision: record.revision, files: record.files };
+      const manifest = {
+        schema: record.schema, revision: record.revision,
+        ...(record.source ? { source: record.source } : {}),
+        files: record.files
+      };
       if (sha256(JSON.stringify(manifest)) !== record.manifestSha256 ||
           sha256('nyaninja:project-execution-snapshot:v1:' + record.manifestSha256).slice(0, 32) !== snapshotId) fail('PROJECT_WORKSPACE_EXECUTION_SNAPSHOT_CORRUPT');
       let totalBytes = 0;
@@ -416,7 +495,12 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
         return { ...file, content };
       });
       if (totalBytes !== record.totalBytes || totalBytes > MAX_EXECUTION_SNAPSHOT_BYTES) fail('PROJECT_WORKSPACE_EXECUTION_SNAPSHOT_SIZE_MISMATCH');
-      return { schema: record.schema, snapshotId, revision: record.revision, manifestSha256: record.manifestSha256, totalBytes, files: filesWithContent };
+      return {
+        schema: record.schema, snapshotId, revision: record.revision,
+        manifestSha256: record.manifestSha256, totalBytes,
+        ...(record.source ? { source: clone(record.source) } : {}),
+        files: filesWithContent
+      };
     },
     async getSnapshot() {
       const files = await this.listFiles();
