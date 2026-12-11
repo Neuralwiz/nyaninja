@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { evaluateMissionTwin, missionTwinDigest } from '../src/core/mission-twin.mjs';
+import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
 
 const h = value => missionTwinDigest(value);
 const protocol = (suffix = 'dev') => ({
@@ -105,4 +106,23 @@ test('quality gains with safety or cost regressions are tradeoffs, not dominance
   const result = await evaluateMissionTwin({ ...input, verifyTrial });
   assert.equal(result.comparisons.development, 'tradeoff');
   assert.equal(result.decision, 'no_learning_promotion');
+});
+
+
+test('Operator runtime journals Mission Twin decisions through its existing RunJournal', async () => {
+  const runtime = createNyaNinjaRuntime({
+    runId: 'mission-twin-runtime-test',
+    verifyMissionTwinTrial: verifyTrial
+  });
+  const result = await runtime.evaluateMissionTwin(structuredClone(good));
+  assert.equal(result.status, 'candidate_supported_on_holdout');
+  assert.match(result.journalReceipt.id, /.+/);
+  assert.match(result.journalReceipt.hash, /^[a-f0-9]{64}$/);
+  assert.equal(runtime.journal.entries.some(entry => entry.name === 'mission.twin_evaluated'), true);
+});
+
+test('Operator runtime refuses Mission Twin evaluation without a trusted independent verifier', async () => {
+  const runtime = createNyaNinjaRuntime({ runId: 'mission-twin-no-verifier' });
+  await assert.rejects(runtime.evaluateMissionTwin(structuredClone(good)),
+    /MISSION_TWIN_VERIFIER_UNAVAILABLE/);
 });
