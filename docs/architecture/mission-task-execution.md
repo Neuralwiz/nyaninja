@@ -135,6 +135,22 @@ another message, the Worker does not independently start this chat-runtime
 orchestration. The project Durable Object alarm currently reconciles Runner
 settlements and outbox delivery; it does not yet wake this repair verifier.
 
+## Immutable recovery envelope
+
+The scheduler now creates one `nyaninja/mission-recovery-envelope/v1` for every authorized task before it claims the durable lease. The envelope binds:
+
+- project, Mission, immutable compiled-plan digest and task ID;
+- exact worker ID/version (or an explicit unassigned worker);
+- exact capability ID/version;
+- the trusted executor binding: tool name/version, capability binding, worker assignment and a digest of the tool input/output contracts, risk, effects and capabilities;
+- a deterministic idempotency key derived from the complete identity.
+
+The per-claim `claimId` remains separate: it identifies one lease/attempt, while the envelope and idempotency key identify the logical operation across process restarts. A tool/executor version or contract change produces a new identity and cannot silently inherit the old operation key.
+
+The same envelope is passed to the executor and independent verifier, persisted in the existing task row, and preserved when a lease expires or a settlement is rejected. Unknown outcomes therefore retain the exact plan/worker/capability/executor identity needed for later reconciliation. Existing task rows without an envelope remain readable for backwards compatibility; newly scheduled work always carries one.
+
+This is identity and provenance plumbing, not permission to replay. Expired leases and ambiguous external side effects remain `unknown`; the envelope is evidence for reconciliation, never authorization to execute again. The current task store still requires an explicit reconciliation outcome before any future design may safely settle an unknown task.
+
 ## Current maturity boundary
 
 Implemented and locally tested:
