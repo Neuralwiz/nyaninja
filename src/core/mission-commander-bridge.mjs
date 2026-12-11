@@ -424,6 +424,8 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
             ...(event.claimId ? { claimId: event.claimId } : {}),
             ...(event.runnerJobId ? { runnerJobId: event.runnerJobId } : {}),
             ...(event.resultDigest ? { resultDigest: event.resultDigest } : {}),
+            ...(event.recoveryEnvelopeDigest ? { recoveryEnvelopeDigest: event.recoveryEnvelopeDigest } : {}),
+            ...(event.idempotencyKey ? { idempotencyKey: event.idempotencyKey } : {}),
             ...(event.verification ? { verificationStatus: event.verification } : {}),
             ...(event.reason ? { reason: String(event.reason).slice(0, 240) } : {}),
             ...(event.worker?.id ? { workerProfileId: event.worker.id, workerProfileVersion: event.worker.version } : {}),
