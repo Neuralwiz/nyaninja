@@ -642,7 +642,7 @@ test('repair agent evaluates candidate patches concurrently in isolated workspac
   const root = await mkdtemp(join(tmpdir(), 'nyaninja-repair-parallel-test-'));
   try {
     await mkdir(join(root, 'src'), { recursive: true });
-    const source = 'export const alpha = 1; export const beta = 2; export const gamma = 3;\\n';
+    const source = 'export const alpha = 1; export const beta = 2; export const gamma = 3;\n';
     await writeFile(join(root, 'src', 'values.mjs'), source);
     const evaluatorSha = sha('parallel-evaluator-v1');
     let active = 0;
