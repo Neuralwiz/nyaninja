@@ -144,6 +144,67 @@ export function createGitHubRepositorySnapshotStore({ storage, now = () => Date.
         materialization: structuredClone(record.materialization)
       };
     },
+    materialize({ projectId, snapshotId, materialization } = {}) {
+      if (!PROJECT_ID.test(projectId ?? '') || !SNAPSHOT_ID.test(snapshotId ?? '')) {
+        throw new Error('GITHUB_SNAPSHOT_INPUT_INVALID');
+      }
+      const key = recordKey(projectId, snapshotId);
+      const record = storage.kv.get(key);
+      if (!record || record.schema !== 'nyaninja/github-repository-snapshot-record/v1' ||
+          record.projectId !== projectId || record.snapshotId !== snapshotId) {
+        throw new Error('GITHUB_SNAPSHOT_NOT_FOUND');
+      }
+      if (['materialized', 'materialized_with_protected_exclusions'].includes(record.materialization?.status)) {
+        if (record.materialization.contentDigest === materialization?.contentDigest) {
+          return {
+            materialized: false, idempotent: true, snapshotId,
+            contentDigest: record.materialization.contentDigest,
+            materialization: structuredClone(record.materialization)
+          };
+        }
+        throw new Error('GITHUB_SNAPSHOT_MATERIALIZATION_CONFLICT');
+      }
+      const prepared = validateMaterialization({
+        manifest: record.manifest, manifestSha256: record.manifestSha256, materialization
+      });
+      const materializedAt = now();
+      const nextRecord = {
+        ...record,
+        materialization: {
+          status: materialization.status, contentDigest: prepared.contentDigest,
+          fileCount: prepared.files.length, totalBytes: prepared.totalBytes,
+          blobCount: new Set(prepared.files.map(file => file.sha)).size,
+          materializedAt
+        }
+      };
+      storage.transactionSync(() => {
+        const current = storage.kv.get(key);
+        if (!current || current.schema !== 'nyaninja/github-repository-snapshot-record/v1' ||
+            current.projectId !== projectId || current.snapshotId !== snapshotId) {
+          throw new Error('GITHUB_SNAPSHOT_NOT_FOUND');
+        }
+        if (current.materialization?.status !== 'not_materialized') {
+          if (current.materialization?.contentDigest === prepared.contentDigest) return;
+          throw new Error('GITHUB_SNAPSHOT_MATERIALIZATION_CONFLICT');
+        }
+        const seen = new Set();
+        for (const file of prepared.files) {
+          if (seen.has(file.sha)) continue;
+          seen.add(file.sha);
+          storage.kv.put(blobKey(projectId, snapshotId, file.sha), {
+            schema: 'nyaninja/github-repository-snapshot-blob/v1',
+            projectId, snapshotId, sha: file.sha, sha256: file.sha256,
+            size: file.size, content: file.content
+          });
+        }
+        storage.kv.put(key, nextRecord);
+      });
+      return {
+        materialized: true, idempotent: false, snapshotId,
+        contentDigest: prepared.contentDigest,
+        materialization: structuredClone(nextRecord.materialization)
+      };
+    },
     get({ projectId, snapshotId } = {}) {
       if (!PROJECT_ID.test(projectId ?? '') || !SNAPSHOT_ID.test(snapshotId ?? '')) return null;
       const record = storage.kv.get(recordKey(projectId, snapshotId));
