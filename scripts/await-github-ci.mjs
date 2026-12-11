@@ -2,6 +2,7 @@ import { pathToFileURL } from "node:url";
 
 const REPOSITORY = "Neuralwiz/nyaninja";
 const CHECK_NAME = "verify";
+const OPTIONAL_CHECK_NAMES = ["Playwright Red → Blue → Skeptic ratchet"];
 const DEFAULT_MAX_WAIT_MS = 20 * 60 * 1000;
 const DEFAULT_POLL_MS = 60 * 1000;
 const sleepDefault = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -50,21 +51,30 @@ export async function waitForGitHubCheck({
       } else {
         const body = await response.json();
         if (!Array.isArray(body?.check_runs)) throw new Error("GITHUB_CI_CHECK_RUNS_INVALID");
-        const matches = body.check_runs
-          .filter(run => run?.name === CHECK_NAME && run?.app?.slug === "github-actions")
+        const checks = body.check_runs
+          .filter(run => run?.app?.slug === "github-actions")
           .sort((a, b) => String(b.started_at ?? "").localeCompare(String(a.started_at ?? "")));
-        const check = matches[0];
-
-        if (check?.status === "completed") {
-          if (check.conclusion === "success") {
-            log(`GitHub Actions ${CHECK_NAME} passed for ${sha.slice(0, 7)} (check ${check.id}).`);
-            return { sha, checkRunId: check.id, conclusion: check.conclusion };
-          }
+        const check = checks.find(run => run.name === CHECK_NAME);
+        const optionalChecks = OPTIONAL_CHECK_NAMES.map(name => checks.find(run => run.name === name)).filter(Boolean);
+        if (check?.status === "completed" && check.conclusion !== "success") {
           throw new Error("GITHUB_CI_NOT_GREEN:" + String(check.conclusion ?? "unknown"));
         }
-        lastState = check
-          ? "GitHub Actions verify is " + String(check.status)
-          : "waiting for GitHub Actions verify to appear";
+        const failedOptional = optionalChecks.find(run => run.status === "completed" && run.conclusion !== "success");
+        if (failedOptional) {
+          throw new Error("GITHUB_CI_OPTIONAL_CHECK_NOT_GREEN:" + failedOptional.name + ":" + String(failedOptional.conclusion ?? "unknown"));
+        }
+        const requiredPassed = check?.status === "completed" && check.conclusion === "success";
+        const optionalPassed = optionalChecks.every(run => run.status === "completed" && run.conclusion === "success");
+        if (requiredPassed && optionalPassed) {
+          const ids = [check.id, ...optionalChecks.map(run => run.id)].join(",");
+          log(`GitHub Actions verify and ${optionalChecks.length} triggered browser proof check(s) passed for ${sha.slice(0, 7)} (checks ${ids}).`);
+          return { sha, checkRunId: check.id, optionalCheckRunIds: optionalChecks.map(run => run.id), conclusion: "success" };
+        }
+        const pending = [
+          !check ? "waiting for GitHub Actions verify to appear" : "GitHub Actions verify is " + String(check.status),
+          ...optionalChecks.filter(run => run.status !== "completed").map(run => run.name + " is " + String(run.status))
+        ];
+        lastState = pending.join("; ");
       }
     } catch (error) {
       if (String(error?.message ?? error).startsWith("GITHUB_CI_")) throw error;
