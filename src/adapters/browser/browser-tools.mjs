@@ -470,7 +470,7 @@ export async function authorizeBrowserAct({ args, runBrowser, permits, projectId
   const evidence = evidenceOf(await runBrowser(buildTargetProgram(spec)))?.nyaninja;
   // Fail closed: if the target cannot be inspected its risk is unknown, so it does not run.
   if (!evidence) return { decision: { allowed: false, reason: 'BROWSER_TARGET_UNVERIFIABLE' } };
-  if (focusedActivation && (!evidence.target || evidence.target.found === false)) return { decision: { allowed: true } }; // nothing focused: nothing to submit
+  if (focusedActivation && (!evidence.target || evidence.target.found !== true)) return { decision: { allowed: false, reason: 'FOCUSED_TARGET_UNREADABLE' } };
   if (!evidence.target) return { decision: { allowed: false, reason: 'BROWSER_TARGET_UNVERIFIABLE' } };
   if (evidence.target.found === false) return { decision: { allowed: true } }; // execution reports stale_ref honestly
   const risk = classifyBrowserActionRisk({ action, target: evidence.target, pageUrl: evidence.url });
