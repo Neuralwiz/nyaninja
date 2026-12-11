@@ -238,13 +238,13 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch 
           typeof blob?.content !== 'string') {
         fail('GITHUB_REPOSITORY_BLOB_RESPONSE_INVALID');
       }
-      const encoded = blob.content.replace(/\\s+/g, '');
+      const encoded = blob.content.replace(/\s+/g, '');
       const decoded = file.size === 0
         ? { ok: encoded === '', bytes: new Uint8Array() }
         : decodeCanonicalBase64(encoded, MAX_MATERIALIZED_FILE_BYTES);
       if (!decoded.ok || decoded.bytes.byteLength !== file.size) fail('GITHUB_REPOSITORY_BLOB_ENCODING_INVALID');
       const objectHash = createHash(file.sha.length === 64 ? 'sha256' : 'sha1')
-        .update('blob ' + decoded.bytes.byteLength + '\\0')
+        .update('blob ' + decoded.bytes.byteLength + '\0')
         .update(decoded.bytes)
         .digest('hex');
       if (objectHash !== file.sha.toLowerCase()) fail('GITHUB_REPOSITORY_BLOB_HASH_MISMATCH');
