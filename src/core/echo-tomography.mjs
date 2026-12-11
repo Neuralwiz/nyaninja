@@ -131,7 +131,6 @@ export function analyzeEchoTomography({ runs, context, maxN = 3, window = 24, mi
     const b = failed.length - a;
     const c = controls.filter(run => run.motifSet.has(motif)).length;
     const d = controls.length - c;
-    if (a < minSupport) continue;
     const failedRate = a / failed.length;
     const controlRate = c / controls.length;
     const pValue = fisherExactTwoSided(a, b, c, d);
@@ -151,6 +150,14 @@ export function analyzeEchoTomography({ runs, context, maxN = 3, window = 24, mi
       enrichedInFailed: failedRate > controlRate
     }));
   }
+  // Benjamini-Hochberg correction across every observed motif tested above.
+  const byPValue = results.slice().sort((left, right) => left.fisherExactTwoSidedP - right.fisherExactTwoSidedP);
+  let runningQ = 1;
+  for (let index = byPValue.length - 1; index >= 0; index -= 1) {
+    const adjusted = Math.min(1, byPValue[index].fisherExactTwoSidedP * byPValue.length / (index + 1));
+    runningQ = Math.min(runningQ, adjusted);
+    byPValue[index].fdrQValue = Number(runningQ.toFixed(8));
+  }
   results.sort((left, right) =>
     right.riskDifference - left.riskDifference ||
     left.fisherExactTwoSidedP - right.fisherExactTwoSidedP ||
@@ -169,11 +176,12 @@ export function analyzeEchoTomography({ runs, context, maxN = 3, window = 24, mi
     }))),
     windowEvents: window,
     maxNgramLength: maxN,
-    motifs: Object.freeze(results.slice(0, 200)),
+    motifs: Object.freeze(results.filter(item => item.failedSupport >= minSupport).slice(0, 200)
+      .map(item => Object.freeze(item))),
     cohortLabelSemantics: 'caller_asserted_not_independently_verified',
     confidenceSemantics: 'wilson_95_percent_intervals_for_descriptive_support_rates',
-    pValueSemantics: 'exploratory_unadjusted_two_sided_fisher_exact_no_causal_claim',
-    multipleTestingCorrection: 'not_applied',
+    pValueSemantics: 'exploratory_two_sided_fisher_exact_no_causal_claim',
+    multipleTestingCorrection: 'benjamini_hochberg_fdr_over_all_observed_motifs',
     causalConclusion: 'not_asserted',
     outcomeConclusion: 'not_asserted',
     repairAuthority: 'none',
