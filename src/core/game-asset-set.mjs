@@ -138,12 +138,7 @@ export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, rea
         const resolved = resolveArtBible({ stored: stored?.bible ?? null, requested: requestedStyle, restyle, reason: restyleReason });
         if (resolved.action === 'none') throw new Error('GAME_ASSET_STYLE_BIBLE_REQUIRED');
         if (resolved.action === 'restyled' && restylesThisRun >= 1) throw new Error('ART_BIBLE_RESTYLE_LIMIT');
-        if (resolved.action === 'restyled') restylesThisRun++;
         artBible = resolved.bible; artBibleAction = resolved.action; artBibleSha256 = stored?.sha256 ?? null;
-        if (resolved.action === 'created' || resolved.action === 'restyled') {
-          artBibleSha256 = (await writeArtBible({ bible: artBible, expectedSha256: artBibleSha256 })).sha256;
-        }
-        send({ type: 'workspace.art_bible_' + resolved.action, styleId: artBible.styleBible.styleId });
       }
       const styleBible = artBible ? artBible.styleBible : requestedStyle;
       // The anchor is used as it is now: if it was edited since, the current version is the reference.
@@ -196,7 +191,6 @@ export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, rea
         if (referenceId === prepared[index].assetId) throw new Error('GAME_ASSET_SET_SELF_REFERENCE');
       }
 
-      send({ type: 'workspace.asset_set_started', count: prepared.length });
       // Stable IDs are idempotent identities, not permission to spend again. Reuse an
       // exact existing asset; refuse conflicting metadata before any provider call.
       const preflight = typeof preflightAssets === 'function' ? await preflightAssets(prepared) : null;
@@ -226,6 +220,14 @@ export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, rea
           index: indexById.get(item.assetId) + 1, count: prepared.length, path: existing.path, sha256: existing.sha256 });
       }
       const remaining = prepared.filter(item => !resultsById.has(item.assetId));
+      if (artBibleAction === 'created' || artBibleAction === 'restyled') {
+        artBibleSha256 = (await writeArtBible({ bible: artBible, expectedSha256: artBibleSha256 })).sha256;
+        if (artBibleAction === 'restyled') restylesThisRun++;
+      }
+      if (artBibleAction !== 'none') {
+        send({ type: 'workspace.art_bible_' + artBibleAction, styleId: artBible.styleBible.styleId });
+      }
+      send({ type: 'workspace.asset_set_started', count: prepared.length });
       const executeItem = async (item, index) => {
         const itemStarted = Date.now();
         send({ type: 'workspace.asset_set_item_started', assetId: item.assetId, kind: item.kind, role: item.role.slice(0, 80), index: index + 1, count: prepared.length });
