@@ -429,3 +429,50 @@ test('two configured bots hand off only an independently verified Mission result
   assert.deepEqual(calls[1].args, { query: 'verified source finding' });
 });
 
+test('write-capable bots cannot bypass the isolated task-snapshot workspace executor', async () => {
+  const botProfiles = [{
+    id: 'builder', version: '1.0.0', role: 'Isolated builder',
+    description: 'Creates bounded project-local changes.',
+    mode: 'mission_worker', maxRisk: 'write',
+    capabilities: [{ id: 'project-write', version: '1' }],
+    permissions: ['project.write'], workspaceScope: 'task_snapshot'
+  }];
+  const capabilityProfiles = [{
+    id: 'project-write', version: '1', permissions: ['project.write'], maxRisk: 'write'
+  }];
+  const tools = new ToolRegistry();
+  let calls = 0;
+  tools.register({
+    name: 'write_project', version: '1.0.0', description: 'A non-isolated project write',
+    risk: 'write', capabilities: ['project.write'], effects: ['project.write'],
+    inputSchema: { type: 'object', properties: { target: { type: 'string' } }, required: ['target'], additionalProperties: false },
+    execute: async () => { calls++; return { changed: true }; }
+  });
+  const compiledPlan = compileMissionPlan({
+    plan: {
+      schema: 'nyaninja/mission-plan/v1', missionId: 'mission-write-boundary', projectId: 'project-1',
+      maxParallelism: 1,
+      tasks: [{
+        id: 'change', goal: 'Change a project file',
+        capability: { id: 'project-write', version: '1' }, risk: 'write',
+        permissions: ['project.write'], dependsOn: [],
+        context: { toolArguments: { target: 'src/example.mjs' } },
+        resultSchema: 'nyaninja/task-result/v1',
+        worker: { id: 'builder', version: '1.0.0' }
+      }]
+    },
+    capabilityProfiles, botProfiles
+  });
+  const result = await runtime({ botProfiles }).runMissionTaskGraph({
+    compiledPlan, toolRegistry: tools,
+    missionToolBindings: [{
+      capabilityId: 'project-write', capabilityVersion: '1',
+      toolName: 'write_project', toolVersion: '1.0.0',
+      permissions: ['project.write'], toolCapabilities: ['project.write']
+    }]
+  });
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.reason, 'MISSION_BOT_WRITE_TOOL_REQUIRES_TASK_SNAPSHOT');
+  assert.equal(calls, 0);
+});
+
