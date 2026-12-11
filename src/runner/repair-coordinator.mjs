@@ -115,10 +115,46 @@ export class RepairCoordinator extends DurableObject {
     }
   }
 
+  async appendRunnerTaskSettlementEvidence(job, link, state, taskState) {
+    if (!taskState || taskState.status !== 'completed' ||
+        taskState.claimId !== link.claimId ||
+        taskState.result?.runnerJobId !== job.jobId ||
+        taskState.verification?.status !== state.verification?.status) return false;
+    const evidence = {
+      activity: 'task_completed',
+      taskId: link.taskId,
+      planDigest: link.planDigest,
+      claimId: link.claimId,
+      runnerJobId: job.jobId,
+      resultDigest: job.resultDigest,
+      receiptDigest: job.receiptDigest,
+      verificationStatus: state.verification.status,
+      verifierId: state.verification.verifierId,
+      evaluatorSha256: state.verification.evaluatorSha256,
+      evidenceDigest: state.verification.evidenceDigest
+    };
+    const idempotencyKey = 'mission-runner-settlement:' + createHash('sha256')
+      .update(canonicalJson({ projectId: job.projectId, missionId: job.missionId,
+        planDigest: link.planDigest, taskId: link.taskId, claimId: link.claimId }))
+      .digest('hex');
+    await this.missionStore.append({
+      projectId: job.projectId,
+      missionId: job.missionId,
+      type: 'mission.task_activity',
+      actor: { kind: 'system', id: 'runner-bridge' },
+      correlationId: job.missionId,
+      causationId: job.jobId,
+      idempotencyKey,
+      payload: evidence
+    });
+    return true;
+  }
+
   async reconcileRunnerTaskSettlements() {
     const candidates = await this.bridge.listMissionTaskSettlements({ limit: 1000 });
     let settled = 0;
     let pending = 0;
+    let projected = 0;
     for (const job of candidates) {
       const link = job.missionTask;
       const identity = {
@@ -127,23 +163,33 @@ export class RepairCoordinator extends DurableObject {
       };
       const states = await this.missionTaskStore.getTaskStates(identity);
       const current = states?.[link.taskId];
+      // Re-project the Mission event even if the task settlement committed before
+      // a previous alarm crashed. The event idempotency key closes that write gap.
+      const state = projectRunnerJobToMissionTaskState(job);
+      if (current?.status === 'completed' && current.claimId === link.claimId &&
+          current.result?.runnerJobId === job.jobId) {
+        if (await this.appendRunnerTaskSettlementEvidence(job, link, state, current)) projected++;
+        continue;
+      }
       // A settled, expired, erased or otherwise terminal claim is never replayed.
       if (!current || current.status !== 'running' || current.claimId !== link.claimId) continue;
-      const state = projectRunnerJobToMissionTaskState(job);
       try {
         const result = await this.missionTaskStore.settleTask({
           ...identity, claimId: link.claimId, state, now: Date.now()
         });
         if (result?.settled) settled++;
+        const after = await this.missionTaskStore.getTaskStates(identity);
+        if (await this.appendRunnerTaskSettlementEvidence(job, link, state, after?.[link.taskId])) projected++;
       } catch {
         // Keep retrying only while the same claim is still live. Expiry or a
         // competing terminal transition is quarantined by the task store.
         const after = await this.missionTaskStore.getTaskStates(identity);
         if (after?.[link.taskId]?.status === 'running' &&
             after[link.taskId]?.claimId === link.claimId) pending++;
+        else if (await this.appendRunnerTaskSettlementEvidence(job, link, state, after?.[link.taskId])) projected++;
       }
     }
-    return { settled, pending };
+    return { settled, pending, projected };
   }
 
   async reconcileRunnerLifecycle() {
