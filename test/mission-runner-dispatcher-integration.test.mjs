@@ -66,7 +66,15 @@ test('runtime routes an exact operator-bound Mission capability to Runner and re
   assert.equal(calls[0].recoveryEnvelope.executionBinding.id, 'mission-runner-bridge');
   assert.equal(calls[0].recoveryEnvelope.executionBinding.version, '1');
   assert.equal(calls[0].idempotencyKey, calls[0].recoveryEnvelope.idempotencyKey);
-  assert.ok(events.some(event => event.type === 'mission.task_deferred' && event.runnerJobId === 'a'.repeat(32)));
+  const deferredEvent = events.find(event => event.type === 'mission.task_deferred');
+  assert.ok(deferredEvent);
+  assert.equal(deferredEvent.runnerJobId, 'a'.repeat(32));
+  assert.equal(typeof deferredEvent.claimId, 'string');
+  const deferredReceipt = runtime.journal.entries.find(entry => entry.name === 'mission.task_deferred');
+  assert.ok(deferredReceipt);
+  assert.equal(deferredReceipt.input.runnerJobId, 'a'.repeat(32));
+  assert.equal(deferredReceipt.input.claimId, deferredEvent.claimId);
+  assert.equal(deferredReceipt.output.runnerJobId, 'a'.repeat(32));
   assert.equal(await runtime.journal.verify(), true);
 });
 
