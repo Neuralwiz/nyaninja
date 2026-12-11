@@ -240,3 +240,42 @@ test('approval-gated tool never executes if permit consumption fails', async () 
   assert.equal(result.reason, 'OWNER_PERMIT_NOT_APPROVED');
   assert.equal(calls, 0);
 });
+
+
+test('Mission write tools fail closed instead of mutating the shared workspace without isolation', async () => {
+  const writeProfile = [{ id: 'implement', version: '1', permissions: ['workspace.write'], maxRisk: 'write' }];
+  const writeBindings = [{
+    capabilityId: 'implement', capabilityVersion: '1',
+    toolName: 'write_probe', toolVersion: '1.0.0',
+    permissions: ['workspace.write'], toolCapabilities: ['workspace.write']
+  }];
+  const writeTools = new ToolRegistry();
+  let writes = 0;
+  writeTools.register({
+    name: 'write_probe', version: '1.0.0', description: 'Workspace write probe',
+    risk: 'write', approvalPolicy: 'never', capabilities: ['workspace.write'],
+    effects: ['workspace.write'],
+    inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'], additionalProperties: false },
+    execute: async () => { writes++; return { changed: true }; }
+  });
+  const compiled = compileMissionPlan({
+    plan: {
+      schema: 'nyaninja/mission-plan/v1', missionId: 'mission-write-1', projectId: 'project-1',
+      maxParallelism: 1,
+      tasks: [{
+        id: 'change-file', goal: 'Change one project file',
+        capability: { id: 'implement', version: '1' }, risk: 'write',
+        permissions: ['workspace.write'], dependsOn: [],
+        context: { toolArguments: { path: 'src/app.js' } },
+        resultSchema: 'nyaninja/task-result/v1'
+      }]
+    },
+    capabilityProfiles: writeProfile
+  });
+  const result = await runtime().runMissionTaskGraph({
+    compiledPlan: compiled, toolRegistry: writeTools, missionToolBindings: writeBindings
+  });
+  assert.notEqual(result.status, 'completed');
+  assert.equal(writes, 0);
+  assert.match(JSON.stringify(result), /MISSION_ISOLATED_WORKSPACE_EXECUTOR_UNAVAILABLE/);
+});
