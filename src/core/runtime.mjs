@@ -133,7 +133,7 @@ export function createNyaNinjaRuntime({
       const type = typeof event?.type === 'string' && event.type.startsWith('mission.') && /^[a-z_]{1,80}$/.test(event.type.slice(8))
         ? event.type : 'mission.event';
       const allowed = {};
-      for (const key of ['missionId', 'projectId', 'planDigest', 'taskId', 'taskIds', 'permitId', 'toolName', 'actionDigest', 'expiresAt', 'status', 'workerProfileId', 'workerProfileVersion', 'capabilityId', 'capabilityVersion', 'recoveryEnvelopeDigest', 'idempotencyKey', 'reconciliationOutcome', 'reconciliationEvidenceDigest', 'verifier']) {
+      for (const key of ['missionId', 'projectId', 'planDigest', 'taskId', 'taskIds', 'claimId', 'runnerJobId', 'permitId', 'toolName', 'actionDigest', 'expiresAt', 'status', 'workerProfileId', 'workerProfileVersion', 'capabilityId', 'capabilityVersion', 'recoveryEnvelopeDigest', 'idempotencyKey', 'reconciliationOutcome', 'reconciliationEvidenceDigest', 'verifier']) {
         if (event?.[key] !== undefined) allowed[key] = event[key];
       }
       // Resolve the bot identity from the immutable compiled plan, never from model-authored event text.
