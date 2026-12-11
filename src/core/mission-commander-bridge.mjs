@@ -433,7 +433,9 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
               ...(item.worker?.id ? { workerProfileId: item.worker.id, workerProfileVersion: item.worker.version } : {}),
               ...(item.capability?.id ? { capabilityId: item.capability.id, capabilityVersion: item.capability.version } : {}),
               resultDigest: item.resultDigest,
-              verificationDigest: item.verificationDigest
+              verificationDigest: item.verificationDigest,
+              verificationStatus: item.verificationStatus,
+              sourceReceiptHash: item.sourceReceiptHash
             })) } : {})
           };
           const claimKey = payload.claimId ?? 'unclaimed';

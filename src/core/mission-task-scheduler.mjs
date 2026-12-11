@@ -59,8 +59,8 @@ export async function runMissionTaskGraph({
   const startedAt = now();
   // Await async Mission observers so task transitions are persisted before execution advances.
   const emit = async event => {
-    try { await onEvent?.({ missionId: compiledPlan.missionId, projectId: compiledPlan.projectId, planDigest: compiledPlan.planDigest, ...event }); }
-    catch { /* Observability failure must never replay or invalidate a settled side effect. */ }
+    try { return await onEvent?.({ missionId: compiledPlan.missionId, projectId: compiledPlan.projectId, planDigest: compiledPlan.planDigest, ...event }); }
+    catch (error) { if (event?.type === 'mission.task_handoff') throw error; /* Other evidence projections cannot replay a settled side effect. */ return null; }
   };
   const remaining = () => Math.max(0, maxRunMs - (now() - startedAt));
   let states = await store.getTaskStates({ missionId: compiledPlan.missionId, projectId: compiledPlan.projectId, planDigest: compiledPlan.planDigest });
@@ -131,10 +131,16 @@ export async function runMissionTaskGraph({
         return { taskId, claimed: false, status: awaitingApproval ? 'awaiting_approval' : 'blocked', reason };
       }
       if (requiredDependencyIds.length) {
-        await emit({
+        const handoffProjection = await emit({
           type: 'mission.task_handoff', taskId, worker: task.worker ?? null, capability: task.capability,
           handoffs: requiredDependencyIds.map(dependencyId => ({ taskId: dependencyId, ...dependencyResults[dependencyId].provenance }))
         });
+        for (const dependencyId of requiredDependencyIds) {
+          const receiptHash = handoffProjection?.sourceReceiptHashes?.[dependencyId];
+          if (typeof receiptHash === 'string' && /^[a-f0-9]{64}$/.test(receiptHash)) {
+            dependencyResults[dependencyId].provenance.sourceReceiptHash = receiptHash;
+          }
+        }
       }
       const claim = await store.claimTask({
         missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,

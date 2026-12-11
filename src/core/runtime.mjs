@@ -125,7 +125,7 @@ export function createNyaNinjaRuntime({
       const type = typeof event?.type === 'string' && event.type.startsWith('mission.') && /^[a-z_]{1,80}$/.test(event.type.slice(8))
         ? event.type : 'mission.event';
       const allowed = {};
-      for (const key of ['missionId', 'projectId', 'planDigest', 'taskId', 'taskIds', 'permitId', 'toolName', 'actionDigest', 'expiresAt', 'status', 'workerProfileId', 'workerProfileVersion']) {
+      for (const key of ['missionId', 'projectId', 'planDigest', 'taskId', 'taskIds', 'permitId', 'toolName', 'actionDigest', 'expiresAt', 'status', 'workerProfileId', 'workerProfileVersion', 'capabilityId', 'capabilityVersion']) {
         if (event?.[key] !== undefined) allowed[key] = event[key];
       }
       // Resolve the bot identity from the immutable compiled plan, never from model-authored event text.
@@ -133,6 +133,25 @@ export function createNyaNinjaRuntime({
       if (assignedTask?.worker) {
         allowed.workerProfileId = assignedTask.worker.id;
         allowed.workerProfileVersion = assignedTask.worker.version;
+      }
+      if (assignedTask?.capability) {
+        allowed.capabilityId = assignedTask.capability.id;
+        allowed.capabilityVersion = assignedTask.capability.version;
+      }
+      if (Array.isArray(event?.handoffs)) {
+        allowed.handoffs = event.handoffs.map(item => {
+          const sourceCorrelationId = 'task:' + createHash('sha256')
+            .update(String(event.missionId) + ':' + event.planDigest + ':' + item.taskId).digest('hex').slice(0, 48);
+          return {
+            taskId: item.taskId,
+            ...(item.worker?.id ? { workerProfileId: item.worker.id, workerProfileVersion: item.worker.version } : {}),
+            ...(item.capability?.id ? { capabilityId: item.capability.id, capabilityVersion: item.capability.version } : {}),
+            resultDigest: item.resultDigest,
+            verificationDigest: item.verificationDigest,
+            verificationStatus: item.verificationStatus,
+            sourceReceiptHash: taskReceiptTips.get(sourceCorrelationId) ?? null
+          };
+        });
       }
       // Mint a stable task-scoped correlation ID when the scheduler emits the event.
       if (typeof event?.taskId === 'string' && typeof event?.planDigest === 'string') {
@@ -142,7 +161,7 @@ export function createNyaNinjaRuntime({
         if (parentReceiptHash) allowed.parentReceiptHash = parentReceiptHash;
       }
       const output = {};
-      for (const key of ['reason', 'verification', 'resultDigest', 'permitId', 'toolName', 'actionDigest', 'expiresAt', 'status', 'workerProfileId', 'workerProfileVersion']) {
+      for (const key of ['reason', 'verification', 'resultDigest', 'permitId', 'toolName', 'actionDigest', 'expiresAt', 'status', 'workerProfileId', 'workerProfileVersion', 'capabilityId', 'capabilityVersion', 'handoffs']) {
         if (event?.[key] !== undefined) output[key] = event[key];
       }
       const status = type.endsWith('_completed') ? 'completed'
@@ -155,8 +174,16 @@ export function createNyaNinjaRuntime({
       }).catch(error => { journalWriteError ??= error; });
       pendingJournalWrites.push(write);
       await write;
-      try { await input.onEvent?.(event); } catch {}
-      return write;
+      const projectedEvent = Array.isArray(allowed.handoffs)
+        ? { ...event, handoffs: event.handoffs.map((item, index) => ({ ...item, sourceReceiptHash: allowed.handoffs[index].sourceReceiptHash })) }
+        : event;
+      try { await input.onEvent?.(projectedEvent); }
+      catch (error) { if (event?.type === 'mission.task_handoff') throw error; }
+      return {
+        sourceReceiptHashes: Object.fromEntries((allowed.handoffs ?? [])
+          .filter(item => typeof item.sourceReceiptHash === 'string')
+          .map(item => [item.taskId, item.sourceReceiptHash]))
+      };
     };
     let result;
     if (input.toolRegistry) {
