@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
-import { createMissionDnaSnapshot, compareMissionDna } from '../src/core/mission-dna.mjs';
+import { createMissionDnaSnapshot, compareMissionDna, buildMissionCausalGraph } from '../src/core/mission-dna.mjs';
 
 async function makeRuntime(runId, missionId) {
   const runtime = createNyaNinjaRuntime({ runId, missionId });
@@ -63,4 +63,26 @@ test('Mission DNA enforces bounded event windows and explicit truncation', async
   assert.equal(snapshot.eventCount, 2);
   assert.equal(snapshot.returnedEventCount, 1);
   assert.equal(snapshot.truncated, true);
+});
+
+test('Mission causal graph links only explicit causation and parent-receipt references', async () => {
+  const runtime = await makeRuntime('dna-run-graph', 'mission-graph');
+  const snapshot = await createMissionDnaSnapshot({ journal: runtime.journal, missionId: 'mission-graph' });
+  const graph = buildMissionCausalGraph(snapshot);
+  assert.equal(graph.schema, 'nyaninja/mission-causal-graph/v1');
+  assert.equal(graph.nodes.length, 2);
+  assert.equal(graph.edges.length, 2);
+  assert.deepEqual(new Set(graph.edges.map(edge => edge.relation)),
+    new Set(['explicit_causation', 'parent_receipt']));
+  assert.equal(graph.edgeSemantics, 'explicit_references_only');
+  assert.equal(graph.unresolvedReferences.length, 0);
+  assert.equal(graph.causalConclusion, 'not_asserted');
+});
+
+test('Mission causal graph keeps references outside a bounded window unresolved', async () => {
+  const runtime = await makeRuntime('dna-run-graph-truncated', 'mission-graph-truncated');
+  const snapshot = await createMissionDnaSnapshot({ journal: runtime.journal, missionId: 'mission-graph-truncated', limit: 1 });
+  const graph = buildMissionCausalGraph(snapshot);
+  assert.equal(graph.edges.length, 0);
+  assert.equal(graph.unresolvedReferences.length, 2);
 });
