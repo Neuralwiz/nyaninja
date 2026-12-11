@@ -152,8 +152,10 @@ export function createGitHubRepositorySnapshotStore({ storage, now = () => Date.
       return structuredClone(record);
     },
     readMaterializedSnapshot({ projectId, snapshotId } = {}) {
-      const record = this.get({ projectId, snapshotId });
-      if (!record) return null;
+      if (!PROJECT_ID.test(projectId ?? '') || !SNAPSHOT_ID.test(snapshotId ?? '')) return null;
+      const record = storage.kv.get(recordKey(projectId, snapshotId));
+      if (!record || record.schema !== 'nyaninja/github-repository-snapshot-record/v1' ||
+          record.projectId !== projectId || record.snapshotId !== snapshotId) return null;
       if (!['materialized', 'materialized_with_protected_exclusions'].includes(record.materialization?.status)) {
         throw new Error('GITHUB_SNAPSHOT_NOT_MATERIALIZED');
       }
