@@ -619,7 +619,7 @@ test('memory task store mirrors project-wide bot concurrency across Missions', a
   assert.deepEqual(await store.claimTask({ ...second, now: 2001 }), { claimed: true });
 });
 
-function reconciliationProof(envelope, outcome, observedStatus) {
+function reconciliationProof(envelope, outcome, observedStatus, completed = {}) {
   const body = {
     schema: 'nyaninja/task-reconciliation/v1',
     outcome,
@@ -633,7 +633,8 @@ function reconciliationProof(envelope, outcome, observedStatus) {
       authoritative: true,
       sourceDigest: 'f'.repeat(64)
     },
-    observedAt: '2026-12-11T12:00:00.000Z'
+    observedAt: '2026-12-11T12:00:00.000Z',
+    ...(outcome === 'completed' ? { resultDigest: completed.resultDigest, verificationDigest: completed.verificationDigest } : {})
   };
   return {
     ...body,
@@ -661,12 +662,12 @@ test('Durable Object atomically reconciles an unknown task to completed only wit
   assert.equal((await store.reconcileExpiredLeases({ now: 2000 })).expired, 1);
   const result = { committed: true, operationId: 'provider-op-1' };
   const resultDigest = createHash('sha256').update(canonicalJson(result)).digest('hex');
+  const verification = { status: 'passed', resultDigest, evaluatorDigest: 'e'.repeat(64) };
+  const verificationDigest = createHash('sha256').update(canonicalJson(verification)).digest('hex');
   const input = {
     ...base, recoveryEnvelopeDigest: recoveryEnvelope.digest,
-    reconciliation: reconciliationProof(recoveryEnvelope, 'completed', 'committed'),
-    result, resultDigest,
-    verification: { status: 'passed', resultDigest, evaluatorDigest: 'e'.repeat(64) },
-    now: 3000
+    reconciliation: reconciliationProof(recoveryEnvelope, 'completed', 'committed', { resultDigest, verificationDigest }),
+    result, resultDigest, verification, now: 3000
   };
   assert.deepEqual(await store.reconcileTask(input), { reconciled: true, status: 'completed' });
   const state = (await store.getTaskStates(base)).mutate;
