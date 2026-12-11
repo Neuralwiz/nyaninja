@@ -109,6 +109,10 @@ test('sprite QA is collected from rendered NyaKit snapshots and bound to exact a
   assert.equal(evidence[0].assetId, 'hero-main');
   assert.equal(evidence[0].sha256, 'a'.repeat(64));
   assert.equal(evidence[0].url, '/assets/hero-main.png');
+  const multiUrlEvidence = collectRenderedSpriteAssetEvidence({ scenarios: { boot: { snaps: [
+    { state: { render: { assets: [spriteRow, { ...spriteRow, url: '/assets/other-image.png' }] } } }
+  ] } } });
+  assert.equal(multiUrlEvidence.length, 2, 'distinct loaded URLs must not be collapsed into one provenance row');
 
   const result = auditProjectAssetUsage({
     assets, workspaceFiles, artifactFiles,
