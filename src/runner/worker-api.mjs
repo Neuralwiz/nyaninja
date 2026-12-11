@@ -2493,8 +2493,20 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   };
 
   const durableProjectReady = Boolean(durableJournalReady && projectCoordinator);
+  const missionModelCostBudget = projectCoordinator && missionId &&
+    typeof projectCoordinator.reserveMissionModelCost === 'function' &&
+    typeof projectCoordinator.settleMissionModelCost === 'function'
+    ? Object.freeze({
+        reserve: ({ reservationId, amountMicroUsd }) => projectCoordinator.reserveMissionModelCost({
+          missionId, reservationId, amountMicroUsd
+        }),
+        settle: ({ reservationId, actualMicroUsd, costSource, outcome }) => projectCoordinator.settleMissionModelCost({
+          missionId, reservationId, actualMicroUsd, costSource, outcome
+        })
+      })
+    : null;
   const subNinjaModel = typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim()
-    ? createXaiResponsesModel({ apiKey: env.XAI_API_KEY, maxOutputTokens: 1200, reasoningEffort: 'low' })
+    ? createXaiResponsesModel({ apiKey: env.XAI_API_KEY, maxOutputTokens: 1200, reasoningEffort: 'low', costBudget: missionModelCostBudget })
     : null;
   const subNinjaSpecialists = createSubNinjaSpecialists({ model: subNinjaModel });
   const subNinjaEnabled = subNinjaSpecialists.length > 0;
@@ -5077,7 +5089,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       })
     });
   }
-  const model = createXaiResponsesModel({ apiKey: env.XAI_API_KEY, maxOutputTokens: 8192, reasoningEffort: chatReasoningEffort({ message: body.message }) });
+  const model = createXaiResponsesModel({ apiKey: env.XAI_API_KEY, maxOutputTokens: 8192, reasoningEffort: chatReasoningEffort({ message: body.message }), costBudget: missionModelCostBudget });
   const history = [
     { role: 'system', content: [
       'You are NyaNinja, an autonomous engineering and game-creation agent.',
