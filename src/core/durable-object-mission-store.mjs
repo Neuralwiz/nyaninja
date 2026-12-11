@@ -99,11 +99,42 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
     })).sort((left, right) => String(left.capabilityId).localeCompare(String(right.capabilityId)) ||
       String(left.capabilityVersion).localeCompare(String(right.capabilityVersion)));
   };
-  const currentMissionExecutionBindingDigest = () => {
+  const currentMissionExecutionBindingDigest = compiledPlan => {
+    const tasks = compiledPlan?.tasks?.filter(task => task?.worker) ?? [];
+    if (!tasks.length) return null;
     const executors = normalizeBindings(executionBindings);
     const verifiers = normalizeBindings(verifierBindings, true);
     if (!executors || !verifiers) return null;
-    return sha256(canonicalJson({ executionBindings: executors, verifierBindings: verifiers }));
+    const assigned = new Map();
+    for (const task of tasks) {
+      const capabilityId = task.capability?.id;
+      const capabilityVersion = task.capability?.version;
+      const key = capabilityId + '@' + capabilityVersion;
+      if (assigned.has(key)) continue;
+      const matchingExecutors = executors.filter(binding =>
+        binding.capabilityId === capabilityId && binding.capabilityVersion === capabilityVersion);
+      const matchingVerifiers = verifiers.filter(binding =>
+        binding.capabilityId === capabilityId && binding.capabilityVersion === capabilityVersion);
+      if (matchingExecutors.length !== 1 || matchingVerifiers.length !== 1) return null;
+      const executor = matchingExecutors[0];
+      const verifier = matchingVerifiers[0];
+      if (typeof executor.toolName !== 'string' || !executor.toolName ||
+          typeof executor.toolVersion !== 'string' || !executor.toolVersion ||
+          typeof verifier.toolName !== 'string' || !verifier.toolName ||
+          typeof verifier.toolVersion !== 'string' || !verifier.toolVersion ||
+          executor.toolName === verifier.toolName ||
+          !Array.isArray(executor.permissions) || !Array.isArray(executor.toolCapabilities) ||
+          !Array.isArray(verifier.toolCapabilities)) return null;
+      assigned.set(key, {
+        capability: { id: capabilityId, version: capabilityVersion },
+        executor,
+        verifier
+      });
+    }
+    const snapshot = [...assigned.values()].sort((left, right) =>
+      left.capability.id.localeCompare(right.capability.id) ||
+      left.capability.version.localeCompare(right.capability.version));
+    return sha256(canonicalJson(snapshot));
   };
 
   return Object.freeze({
@@ -111,7 +142,7 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
       return {
         capabilityProfileDigest: currentCapabilityProfileDigest(),
         botProfileDigest: botProfileAssignmentsDigest(trustedBotProfiles, workerAssignments),
-        missionExecutionBindingDigest: currentMissionExecutionBindingDigest()
+        missionExecutionBindingDigest: currentMissionExecutionBindingDigest(compiledPlan)
       };
     },
     async append(input) {
@@ -138,7 +169,7 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
         })).sort((left, right) => String(left.id).localeCompare(String(right.id)) ||
           String(left.version).localeCompare(String(right.version)));
         const botAssignments = compiledPlan.tasks.filter(task => task.worker).map(task => task.worker);
-        const missionExecutionBindingDigest = currentMissionExecutionBindingDigest();
+        const missionExecutionBindingDigest = currentMissionExecutionBindingDigest(compiledPlan);
         if (botAssignments.length && !missionExecutionBindingDigest) fail('MISSION_EXECUTION_BINDINGS_NOT_CONFIGURED');
         eventPayload = {
           compiledPlan,
