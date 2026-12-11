@@ -32,7 +32,7 @@ test("CI gate waits for the exact commit check and proceeds only after success",
     pollMs: 45_000,
     log: () => {}
   });
-  assert.deepEqual(result, { sha: "a".repeat(40), checkRunId: 17, conclusion: "success" });
+  assert.deepEqual(result, { sha: "a".repeat(40), checkRunId: 17, checkRunIds: [17], conclusion: "success" });
   assert.deepEqual(waits, [45_000]);
 });
 
@@ -51,7 +51,7 @@ test("CI gate also waits for the Browser Proof workflow when its path filter tri
     pollMs: 45_000,
     log: () => {}
   });
-  assert.deepEqual(result.optionalCheckRunIds, [18]);
+  assert.deepEqual(result.checkRunIds, [18, 17]);
   assert.deepEqual(waits, [45_000]);
 });
 
@@ -66,7 +66,7 @@ test("CI gate fails closed when a triggered Browser Proof check fails", async ()
       pollMs: 1,
       log: () => {}
     }),
-    /GITHUB_CI_OPTIONAL_CHECK_NOT_GREEN/
+    /GITHUB_CI_NOT_GREEN:Playwright Red.*failure/
   );
 });
 
