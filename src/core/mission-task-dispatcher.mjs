@@ -347,9 +347,18 @@ export function createMissionTaskDispatcher({
       if (!isRecord(inspection) || !isRecord(inspection.evidence) || !isRecord(inspection.verifier)) continue;
       let outcome = ['completed', 'not_executed', 'unknown'].includes(inspection.outcome)
         ? inspection.outcome : 'unknown';
-      const evidence = structuredClone(inspection.evidence);
-      if (new TextEncoder().encode(canonicalJson(evidence)).byteLength > 8192 ||
-          typeof evidence.source !== 'string' || !evidence.source.trim() || evidence.source.length > 120 ||
+      let evidenceBytes;
+      try { evidenceBytes = new TextEncoder().encode(canonicalJson(inspection.evidence)).byteLength; }
+      catch { continue; }
+      if (evidenceBytes > 8192) continue;
+      const evidence = {
+        source: inspection.evidence.source,
+        operationKey: inspection.evidence.operationKey,
+        observedStatus: inspection.evidence.observedStatus,
+        authoritative: inspection.evidence.authoritative === true,
+        sourceDigest: inspection.evidence.sourceDigest
+      };
+      if (typeof evidence.source !== 'string' || !evidence.source.trim() || evidence.source.length > 120 ||
           evidence.operationKey !== envelope.idempotencyKey ||
           !['committed', 'absent', 'indeterminate'].includes(evidence.observedStatus) ||
           !/^[a-f0-9]{64}$/.test(evidence.sourceDigest ?? '') ||
