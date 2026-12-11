@@ -3,7 +3,6 @@ import { canonicalJson } from './journal.mjs';
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const fail = code => { throw new Error(code); };
-const clamp = value => Math.max(0, Math.min(100, value));
 const digest = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
 const KINDS = new Set(['blocker', 'safety', 'deadline', 'goal_progress', 'knowledge_gap', 'opportunity']);
 const STATUSES = new Set(['active', 'resolved', 'stale']);
@@ -83,8 +82,23 @@ export function rankCognitiveAttention({ signals, currentFocusId = null, maxFocu
   const interrupt = ranked.find(item => item.interruptEligible) ?? null;
   const focus = interrupt ?? ranked.find(item => item.id === currentFocusId) ??
     ranked.find(item => item.score >= 45) ?? null;
-  const selected = focus ? ranked.filter(item => item.id !== focus.id).slice(0, maxFocus - 1) : ranked.slice(0, maxFocus);
-  const deferred = ranked.filter(item => !selected.some(chosen => chosen.id === item.id) && item.id !== focus?.id)
+  const remaining = ranked.filter(item => item.id !== focus?.id);
+  if (focus && !interrupt) {
+    // When the current focus wins, keep it visibly ahead of unrelated work.
+    remaining.sort((a, b) =>
+      Number(b.id === currentFocusId) - Number(a.id === currentFocusId) ||
+      b.score - a.score || a.id.localeCompare(b.id)
+    );
+  } else if (focus && interrupt) {
+    // A verified interrupt takes focus, but preserve the previous focus as the
+    // first follow-up so the executive can resume it after handling the interrupt.
+    remaining.sort((a, b) =>
+      Number(b.id === currentFocusId) - Number(a.id === currentFocusId) ||
+      b.score - a.score || a.id.localeCompare(b.id)
+    );
+  }
+  const selected = remaining.slice(0, Math.max(0, maxFocus - (focus ? 1 : 0)));
+  const deferred = remaining.filter(item => !selected.some(chosen => chosen.id === item.id))
     .map(item => ({ id: item.id, score: item.score, kind: item.kind }));
   return Object.freeze({
     schema: 'nyaninja/cognitive-attention/v1',

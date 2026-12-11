@@ -99,3 +99,16 @@ test('unknown journal outcomes become knowledge gaps, never blockers or success'
   assert.equal(result.focus.id, 'r1');
   assert.equal(result.policy.actionTaken, false);
 });
+
+test('verified interrupt keeps the previous mission focus first in the resume queue', () => {
+  const result = rankCognitiveAttention({
+    currentFocusId: 'current',
+    signals: [
+      signal('later', { severity: 55, urgency: 45, impact: 60 }),
+      signal('current', { severity: 35, urgency: 25, impact: 45 }),
+      signal('urgent', { kind: 'safety', severity: 92, urgency: 95, confidence: 99 })
+    ]
+  });
+  assert.equal(result.focus.id, 'urgent');
+  assert.deepEqual(result.ranked.map(item => item.id), ['urgent', 'current', 'later']);
+});

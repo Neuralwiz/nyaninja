@@ -83,6 +83,9 @@ test('holdout must be a distinct snapshot and fixture cohort', async () => {
   const input = structuredClone(good);
   input.holdout = pair('dev', { quality: 68, safetyViolations: 0, regressions: 1, costUnits: 10 },
     { quality: 73, safetyViolations: 0, regressions: 0, costUnits: 9 });
+  // Keep trial identities unique so this case reaches the cohort-independence guard.
+  input.holdout.baseline.trialId = 'same-cohort-holdout-baseline';
+  input.holdout.candidate.trialId = 'same-cohort-holdout-candidate';
   await assert.rejects(evaluateMissionTwin({ ...input, verifyTrial }),
     /MISSION_TWIN_HOLDOUT_NOT_INDEPENDENT/);
 });
