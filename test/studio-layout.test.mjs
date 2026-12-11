@@ -518,10 +518,11 @@ test("The project WebView is directly interactive and supports common login flow
   assert.match(appScript, /setPreviewExpanded\(false\);\$\("#projectPreview"\)\.classList\.remove\("active"\)/);
 });
 
-test("The project stage is substantially larger and can expand over the chat without hiding the global header", () => {
+test("The project stage can take over the full viewport and keeps its own return controls", () => {
   assert.equal(decl(":root", "--studio-panel-width"), "clamp(440px, 50vw, 920px)");
-  assert.ok(cssSource.includes(".studio.preview-expanded .scene { z-index: 35; inset: var(--studio-header-height) 0 0; width: auto;"));
+  assert.ok(cssSource.includes(".studio.preview-expanded .scene { z-index: 35; inset: 0; width: auto; border: 0;"));
   assert.match(html, /id="expandProjectPreview" aria-pressed="false"/);
+  assert.match(html, /id="closeProjectPreview"/);
 });
 
 
