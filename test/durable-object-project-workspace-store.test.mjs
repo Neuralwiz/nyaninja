@@ -1,6 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { createDurableObjectProjectWorkspaceStore } from '../src/core/durable-object-project-workspace-store.mjs';
+
+
+const canonicalJson = value => Array.isArray(value) ? '[' + value.map(canonicalJson).join(',') + ']'
+  : value && typeof value === 'object'
+    ? '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + canonicalJson(value[key])).join(',') + '}'
+    : JSON.stringify(value);
+function sourceFile(path, content, mode = '100644') {
+  const bytes = new TextEncoder().encode(content);
+  return {
+    path, content, mode, size: bytes.byteLength,
+    sha: createHash('sha1').update('blob ' + bytes.byteLength + String.fromCharCode(0)).update(bytes).digest('hex'),
+    sha256: createHash('sha256').update(bytes).digest('hex')
+  };
+}
 
 function fakeStorage() {
   let rows = new Map();
@@ -155,4 +170,64 @@ test('shared project path policy allows ordinary app code and assets but denies 
   for (const path of ['tests/app.test.ts', 'src/game.test.js', 'package-lock.json', '.env.local', 'wrangler.jsonc', '../escape', '.git/config']) {
     assert.equal(isProjectWorkspacePath(path), false, path);
   }
+});
+
+
+test('GitHub materialization becomes an immutable Runner workspace snapshot without mutating live project files', async () => {
+  const storage = fakeStorage();
+  const store = createDurableObjectProjectWorkspaceStore({ storage });
+  const files = [
+    sourceFile('package.json', '{"name":"snapshot-project"}'),
+    sourceFile('src/app.ts', 'export const ready = true;')
+  ];
+  const inventory = files.map(file => ({
+    path: file.path, sha: file.sha, sha256: file.sha256, size: file.size, mode: file.mode
+  }));
+  const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
+  const source = {
+    provider: 'github', snapshotId: '12345678-1234-4234-8234-123456789abc',
+    repository: 'Neuralwiz/nyaninja', commitSha: 'a'.repeat(40), treeSha: 'b'.repeat(40),
+    manifestSha256: 'c'.repeat(64),
+    contentDigest: createHash('sha256').update(canonicalJson(inventory)).digest('hex'),
+    fileCount: files.length, totalBytes
+  };
+  const created = await store.createExecutionSnapshotFromFiles({ files, source });
+  assert.equal(created.fileCount, 2);
+  assert.equal(created.totalBytes, totalBytes);
+  assert.equal(created.source.commitSha, source.commitSha);
+  assert.equal((await store.listFiles()).length, 0, 'source snapshot must not mutate the writable workspace');
+  const snapshot = await store.readExecutionSnapshot({ snapshotId: created.snapshotId });
+  assert.equal(snapshot.source.repository, source.repository);
+  assert.equal(snapshot.source.snapshotId, source.snapshotId);
+  assert.equal(snapshot.files[0].sourceSha, files[0].sha);
+  assert.equal(snapshot.files[0].sourceMode, '100644');
+  assert.equal(snapshot.files.find(file => file.path === 'src/app.ts').content, 'export const ready = true;');
+  const repeated = await store.createExecutionSnapshotFromFiles({ files, source });
+  assert.equal(repeated.snapshotId, created.snapshotId);
+  assert.equal(repeated.manifestSha256, created.manifestSha256);
+});
+
+test('GitHub source workspace snapshot rejects altered Git blobs, source digests and case-colliding paths', async () => {
+  const store = createDurableObjectProjectWorkspaceStore({ storage: fakeStorage() });
+  const files = [sourceFile('src/app.ts', 'export const ready = true;')];
+  const inventory = files.map(file => ({
+    path: file.path, sha: file.sha, sha256: file.sha256, size: file.size, mode: file.mode
+  }));
+  const source = {
+    provider: 'github', snapshotId: '12345678-1234-4234-8234-123456789abc',
+    repository: 'Neuralwiz/nyaninja', commitSha: 'a'.repeat(40), treeSha: 'b'.repeat(40),
+    manifestSha256: 'c'.repeat(64),
+    contentDigest: createHash('sha256').update(canonicalJson(inventory)).digest('hex'),
+    fileCount: 1, totalBytes: files[0].size
+  };
+  await assert.rejects(() => store.createExecutionSnapshotFromFiles({
+    files: [{ ...files[0], sha: 'd'.repeat(40) }], source
+  }), /PROJECT_WORKSPACE_SOURCE_FILE_DIGEST_MISMATCH/);
+  await assert.rejects(() => store.createExecutionSnapshotFromFiles({
+    files, source: { ...source, contentDigest: 'e'.repeat(64) }
+  }), /PROJECT_WORKSPACE_SOURCE_CONTENT_DIGEST_MISMATCH/);
+  const collisions = [sourceFile('src/App.ts', 'a'), sourceFile('src/app.ts', 'b')];
+  await assert.rejects(() => store.createExecutionSnapshotFromFiles({
+    files: collisions, source: { ...source, fileCount: 2, totalBytes: 2 }
+  }), /PROJECT_WORKSPACE_SOURCE_PATH_COLLISION/);
 });
