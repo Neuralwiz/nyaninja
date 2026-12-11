@@ -72,6 +72,7 @@ import { readMissionRequirementControl, evaluateMissionExecutionGate } from '../
 import { commitCommanderMissionPlan, createCommanderMissionBridge, createCommanderMissionTaskAdapters, createRegistryMissionVerifier } from '../core/mission-commander-bridge.mjs';
 import { createRepairVerificationOrchestrator } from '../core/repair-verification-orchestrator.mjs';
 import { createSubNinjaSpecialists, runSubNinjaReview } from '../core/subninja-review.mjs';
+import { parseBotProfilesConfig } from '../core/bot-profiles.mjs';
 
 const encoder = new TextEncoder();
 const MAX_BODY_BYTES = 64 * 1024;
@@ -2519,9 +2520,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     emit({ type: 'subninja.review_budget_consumed', used: subNinjaReviewCalls, limit: MAX_SUBNINJA_REVIEW_CALLS_PER_RUN });
     return runSubNinjaReview(input);
   };
+  const botProfiles = parseBotProfilesConfig(env.MISSION_BOT_PROFILES_JSON);
   const runtime = durableProjectReady
-    ? await createProjectNyaNinjaRuntime({ runId, coordinator: projectCoordinator, projectId, missionId, attemptId, specialists: subNinjaSpecialists })
-    : createNyaNinjaRuntime({ runId, projectId, missionId, attemptId, specialists: subNinjaSpecialists });
+    ? await createProjectNyaNinjaRuntime({ runId, coordinator: projectCoordinator, projectId, missionId, attemptId, specialists: subNinjaSpecialists, botProfiles })
+    : createNyaNinjaRuntime({ runId, projectId, missionId, attemptId, specialists: subNinjaSpecialists, botProfiles });
   emit({ type: 'agent.persistence', mode: durableProjectReady ? 'durable' : 'ephemeral' });
   const registry = new ToolRegistry();
   let gameRequirementContract = null;
