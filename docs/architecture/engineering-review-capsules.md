@@ -31,7 +31,7 @@ The tool's model-facing contract explicitly says to show the capsule, wait for o
 6. The owner receives the resulting revision and per-file hash receipts.
 7. NyaNinja runs the required build/tests and a separate verifier. A patch being applied is not a successful repair.
 
-The current change provides the bounded, digest-bound review data contract and stale-revision protection. The dedicated interactive chat review card, per-file selection controls and copy buttons are a frontend integration task; do not describe those controls as shipped until they are implemented and browser-tested.
+The current change provides the bounded, digest-bound review data contract, stale-revision protection and an interactive Studio chat card. The card renders each file's bounded before/after excerpt, allows per-file selection, copies review excerpts, and sends an explicit owner-approval instruction only after the proposal run has finished. The approval message carries the selected paths and old/new hash contract. NyaNinja must recreate the selected patch, dry-run it and compare the resulting hashes exactly before writing; if a hash or revision differs, it must stop and prepare a fresh review. The card does not copy full source files or apply patches directly from the browser.
 
 ## Safety and cost rules
 
