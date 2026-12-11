@@ -967,3 +967,23 @@ test('Commander passes an explicitly bound Runner executor and authorizes Runner
     permissions: ['web.read'], maxRisk: 'read', requireApproval: false
   });
 });
+
+
+test('Commander refuses Runner write or approval-gated bindings until permit consumption is implemented', async () => {
+  const f = fixture();
+  const runnerExecutor = async () => ({ deferred: true, runnerJobId: 'c'.repeat(32), leaseMs: 60_000 });
+  assert.throws(() => createCommanderMissionBridge({
+    coordinator: f.coordinator,
+    runtime: f.runtime,
+    registry: null,
+    bindings: [],
+    verifyTask: adapters.verifyTask,
+    missionRunnerExecutor: runnerExecutor,
+    missionRunnerBindings: [{
+      capabilityId: 'research', capabilityVersion: '1',
+      id: 'mission-runner-bridge', version: '1',
+      permissions: ['web.read'], maxRisk: 'write', requireApproval: true
+    }],
+    authorizeRunnerTask: async () => ({ allowed: true, approved: true })
+  }), /COMMANDER_RUNNER_BINDING_INVALID/);
+});
