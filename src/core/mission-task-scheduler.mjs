@@ -504,7 +504,7 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
         const current = storage.kv.get(key);
         if (!current || current.state?.status !== 'running' || current.claimId !== input.claimId) fail('MISSION_TASK_CLAIM_MISMATCH');
         if (Date.parse(current.state.leaseExpiresAt) <= input.now) {
-          storage.kv.put(key, { ...current, state: { status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN', observedAt: new Date(input.now).toISOString() } });
+          storage.kv.put(key, { ...current, state: { ...current.state, status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN', observedAt: new Date(input.now).toISOString() } });
           const workerKey = workerClaimKeyForRow(current);
           if (workerKey) storage.kv.delete(workerKey);
           leaseExpired = true;
@@ -596,6 +596,7 @@ export function createMemoryMissionTaskStore() {
     },
     async claimTask(input) {
       const key = keyOf(input);
+      if (input.recoveryEnvelope !== undefined && !verifyMissionRecoveryEnvelope(input.recoveryEnvelope, { missionId: input.missionId, projectId: input.projectId, planDigest: input.planDigest, taskId: input.taskId })) fail('MISSION_TASK_RECOVERY_ENVELOPE_INVALID');
       const prior = rows.get(key);
       if (prior) {
         if (prior.state.status === 'running' && Date.parse(prior.state.leaseExpiresAt) <= input.now) {
@@ -625,7 +626,7 @@ export function createMemoryMissionTaskStore() {
         projectId: input.projectId, missionId: input.missionId, planDigest: input.planDigest,
         taskId: input.taskId, claimId: input.claimId,
         ...(input.workerId ? { worker: { id: input.workerId, version: input.workerVersion, maxParallelTasks: input.maxWorkerParallelism } } : {}),
-        state: { status: 'running', claimId: input.claimId, ownerId: input.ownerId, leaseExpiresAt: input.leaseExpiresAt }
+        state: { status: 'running', claimId: input.claimId, ownerId: input.ownerId, leaseExpiresAt: input.leaseExpiresAt, ...(input.recoveryEnvelope ? { recoveryEnvelope: clone(input.recoveryEnvelope) } : {}) }
       });
       return { claimed: true };
     },
@@ -633,7 +634,7 @@ export function createMemoryMissionTaskStore() {
       const row = rows.get(keyOf(input));
       if (!row || row.state.status !== 'running' || row.claimId !== input.claimId) fail('MISSION_TASK_CLAIM_MISMATCH');
       if (Date.parse(row.state.leaseExpiresAt) <= input.now) {
-        row.state = { status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN' };
+        row.state = { ...row.state, status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN' };
         fail('MISSION_TASK_LEASE_EXPIRED');
       }
       row.state.leaseExpiresAt = input.leaseExpiresAt;
