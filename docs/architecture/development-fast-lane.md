@@ -1,0 +1,76 @@
+# Fast, safe development and verification
+
+## Goal
+
+Keep direct-to-main development fast without weakening the release boundary. Verification should be proportional to the changed contract, stale runs should not occupy runner capacity, and Cloudflare must still deploy only the exact main commit whose authoritative checks passed.
+
+## Default integration model
+
+- Work in small, coherent commits directly on `main` for this repository's current single-maintainer workflow. Do not create a PR solely to merge routine implementation work.
+- Use a PR when an external contributor needs review, a change is intentionally held for review, or a risky migration needs a separately reviewable proposal. A PR is not a substitute for tests.
+- Never force-push `main`, rewrite published history, or push while a production migration is only partially applied.
+- Keep commits narrow enough to revert independently. Prefer one behavior change plus its tests and documentation over a broad mixed commit.
+- After every code commit, inspect the exact SHA, CI run, changed-path-triggered checks and Cloudflare deployment status. Do not infer success from a previous SHA.
+
+## Verification tiers
+
+| Change surface | Required verification |
+|---|---|
+| Documentation only | Markdown/link review; no test or deployment run |
+| Pure module / business logic | Full `npm test`, syntax and CI integration checks |
+| Mission, Runner, journal, policy, approvals, persistence or evidence | Full CI plus focused adversarial, replay, lease and migration tests |
+| Browser, Studio, gameplay, assets or visual/runtime evidence | Full Browser Game Proof, including the relevant desktop/mobile paths |
+| Worker routing / HTTP environment boundary | Full CI and focused Worker API contract tests; run the full Browser Proof when the browser-facing contract or browser executor changes |
+| Wrangler config, DO bindings/migrations, deployment or secrets | Full CI, dry-run bundle inspection, deployment gate, then live `/health` and representative production smoke |
+
+The comprehensive Browser Game Proof is deliberately not a generic test for every Worker API refactor. It is path-triggered for browser/game/Studio/runtime surfaces and remains manually runnable with `workflow_dispatch`. Worker API unit/contract tests remain in the required CI suite. If a Worker API change alters a browser-exposed contract, include the relevant browser proof explicitly before declaring it release-ready.
+
+## Queue and runner efficiency
+
+- CI and Browser Proof use per-ref concurrency with `cancel-in-progress: true`: a newer commit supersedes an obsolete run on the same ref. Never cancel a run merely to hide a failure; the newer SHA must receive its own required checks.
+- Documentation-only changes are ignored by the CI workflow. Cloudflare's build policy already skips docs/test-only changes, so they should not wait in the production build queue.
+- Browser Proof is the expensive, end-to-end tier. It runs for relevant browser/game/Studio paths, not broad changes to the monolithic Worker API or its unit tests. Run it manually for cross-cutting changes that warrant it.
+- Do not add a second full `npm test` run to Cloudflare Builds. GitHub's exact-SHA `verify` check is the authoritative test gate; Cloudflare performs the bundle/deploy work after the gate.
+- Do not start overlapping manual deploys or rerun a stale commit. The deploy verifier must confirm HEAD equals latest `origin/main` and production cannot move backwards.
+- Prefer cached, pinned dependencies and existing CI artifacts. Do not add new workflows or external services unless they reduce total queue time or materially improve isolation/evidence.
+
+## Safe modularization of `worker-api.mjs`
+
+Refactor by stable responsibility boundaries, not arbitrary line counts:
+
+1. HTTP edge and request parsing.
+2. Route dispatch and response/SSE protocol.
+3. Runtime composition and dependency wiring.
+4. Tool registry and capability binding.
+5. Mission/Commander bridge.
+6. Browser and web-agent adapters.
+7. Game/asset adapters.
+8. Repair and verification orchestration.
+
+Each extraction must preserve public exports, route behavior, authorization order, request limits, SSE event shape, idempotency keys and error semantics. Move one seam at a time; keep compatibility re-exports only while callers migrate. Add contract tests at the seam before moving implementation. Avoid a new router, registry, journal, Mission engine or second executor.
+
+## Mission / Runner / Verification convergence
+
+The intended lifecycle remains one Mission and one evidence lineage:
+
+`Mission plan -> Policy authorization -> durable task claim -> Runner execution -> immutable result/receipt -> independent verification -> Mission settlement`
+
+- Mission owns plan identity, dependencies, approvals and task lifecycle.
+- Runner executes only the exact authorized task under its immutable plan/task/claim identity.
+- The journal records bounded lifecycle transitions; it is not a second result store.
+- Verification evaluates the exact artifact/result digest and records the verifier identity.
+- Unknown, stale, expired or unbound outcomes remain unknown/blocked; never replay side effects blindly.
+- Runner Bridge remains an adapter to the same Mission contract, not another task engine.
+
+## Release reporting
+
+Every implementation update should report:
+
+- exact commit SHA and files changed;
+- checks passed, failed, skipped and still running;
+- whether the full Browser Proof was required and run;
+- whether Cloudflare built/deployed that exact SHA;
+- live `/health` tag and smoke result;
+- known maturity boundaries and next concrete step.
+
+A green unit suite is not a browser proof. A successful build is not a production deployment. A deployment is not proof that the product behavior is correct.

@@ -21,3 +21,10 @@
 - **`node scripts/deploy.mjs`** is the verifier (and the emergency direct path). It refuses a dirty tree, anything but the latest `origin/main`, failing tests (Bubblewrap sandbox tests tolerated outside CI), and a production that already runs a commit HEAD does not contain (no going backwards, no deploy fights). It then waits for Workers Builds and checks that `https://nyaninja.cryptchat.chat/health` reports the HEAD commit and the page loads. `--direct` deploys with wrangler itself instead of waiting for Builds (same guards). Never run `wrangler deploy` by hand otherwise; concurrent manual deploys from stale checkouts have overwritten newer production versions.
 - Every version is tagged with its commit; `GET /health` returns `version.tag`. Roll back with `npx wrangler rollback <version-id>` (list: `npx wrangler deployments list`) and report it; afterwards move `production` back only via a new fast-forward fix commit.
 - `POST /api/chat` is limited to 10 requests/min per IP and other `POST /v1/*` to 120/min per IP (Workers rate-limiting bindings).
+
+## Development speed and verification tiers
+
+- Follow [Fast, safe development and verification](docs/architecture/development-fast-lane.md) for the direct-to-main workflow, path-scoped Browser Proof, queue behavior and proportional verification.
+- Routine implementation commits go directly to `main` in small, independently revertible units; use PRs for external review, held changes or risky migrations, not as a mandatory merge ceremony.
+- Do not weaken the exact-SHA `verify` deploy gate. Do not run comprehensive Browser Proof for unrelated Worker API changes; the full unit suite and focused Worker API contract tests remain required, and browser-facing contract changes must explicitly run the relevant browser proof.
+- Documentation-only changes should not consume CI or production build capacity. Keep workflow path filters and this policy synchronized.

@@ -4,6 +4,8 @@ The next-generation foundation for an autonomous creation and engineering system
 
 The repository now includes a Worker-backed xAI chat path, optional web search and screenshot input, a Durable Object-backed project workspace when configured, and a sandboxed HTML preview. The wider mission, runner, repair, browser-proof and reality modules are at different maturity levels; this README keeps those boundaries explicit rather than presenting the whole roadmap as finished.
 
+**Engineering workflow:** [Fast, safe development and verification](docs/architecture/development-fast-lane.md) explains the direct-to-main workflow, proportional test tiers, CI queue controls and the staged `worker-api.mjs` modularization plan.
+
 
 ## Mission, research and collaboration direction
 

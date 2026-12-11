@@ -12,8 +12,6 @@ on:
       - 'src/core/gameplay-contract.mjs'
       - 'src/adapters/game/artifact-gameplay-probe.mjs'
       - 'test/gameplay-contract.test.mjs'
-      - 'src/runner/worker-api.mjs'
-      - 'test/worker-api.test.mjs'
       - 'src/reality/runtime-capture.mjs'
       - 'src/reality/runtime-state-gate.mjs'
       - 'src/reality/engine-xray.mjs'
@@ -51,7 +49,6 @@ on:
       - 'test/studio-layout.test.mjs'
       - 'test/studio-inline-script.test.mjs'
       - 'package.json'
-      - '.github/workflows/browser-game-proof.yml'
   push:
     branches: [main]
     paths:
@@ -64,8 +61,6 @@ on:
       - 'src/core/gameplay-contract.mjs'
       - 'src/adapters/game/artifact-gameplay-probe.mjs'
       - 'test/gameplay-contract.test.mjs'
-      - 'src/runner/worker-api.mjs'
-      - 'test/worker-api.test.mjs'
       - 'src/reality/runtime-capture.mjs'
       - 'src/reality/runtime-state-gate.mjs'
       - 'src/reality/engine-xray.mjs'
@@ -103,7 +98,6 @@ on:
       - 'test/studio-layout.test.mjs'
       - 'test/studio-inline-script.test.mjs'
       - 'package.json'
-      - '.github/workflows/browser-game-proof.yml'
   workflow_dispatch:
 
 permissions:
