@@ -26,7 +26,7 @@ const VOLATILE_KEYS = new Set([
  'durationMs', 'elapsedMs', 'latencyMs', 'tookMs', 'ms', 'leaseExpiresAt', 'expiresAt', 'nonce'
 ]);
 const MAX_ACTIONS = 400;
-const sha = value => createHash('sha256').update(value).digest('hex').slice(0, 24);
+const sha = value => createHash('sha256').update(value).digest('hex');
 
 /** Canonical, volatile-free form of a tool payload, bounded in depth and size. */
 function stable(value, depth = 0, strip = true) {
