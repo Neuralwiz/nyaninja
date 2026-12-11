@@ -449,7 +449,6 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
             !['100644', '100755'].includes(file.mode ?? '100644')) {
           fail('PROJECT_WORKSPACE_SOURCE_FILE_DIGEST_MISMATCH');
         }
-        if (size < 1) fail('PROJECT_WORKSPACE_SOURCE_FILE_EMPTY');
         totalBytes += size;
         if (totalBytes > MAX_EXECUTION_SNAPSHOT_BYTES) fail('PROJECT_WORKSPACE_EXECUTION_SNAPSHOT_TOO_LARGE');
         prepared.push({
