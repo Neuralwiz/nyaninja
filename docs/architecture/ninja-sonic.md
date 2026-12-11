@@ -17,9 +17,17 @@ The Studio emits a local `nyaninja:sonic-event` browser event with a bounded pro
 
 `classifySonicEvent` is deterministic and side-effect free. `createSonicSynth` is a browser audio adapter. The sound toggle is opt-in; unsupported or suspended audio contexts fail closed without affecting the active mission.
 
+## Mission Replay (first session-local slice)
+
+- mission-replay.js captures bounded metadata from the same Studio event contract: mission ID, epoch, sequence, phase and tone, plus an in-memory reference to the owning turn.
+- The event list is held in browser memory only (up to 600 events per mission and 12 mission buckets); it is not a durable journal or cross-device history.
+- Replayed history is collected for navigation but remains silent in the live Sonic listener. Replay audio is explicitly user-started and time-compressed.
+- Selecting an event scrolls to the owning chat turn and, when available, the exact timeline row identified by its stream sequence.
+- Prompts, tool arguments, file contents, credentials and raw journal payloads are not copied into the replay store.
+
 ## Next steps
 
-1. Bind event identities and journal receipt references into a navigable mission replay.
+1. Bind replay items to independently verified durable journal receipt references, not only SSE sequence numbers.
 2. Add a low-noise activity mixer with per-agent identity only where the event stream exposes trustworthy agent identity.
 3. Add explicit verification sonification only when a verifier receipt and its status are present in the event contract.
 4. Consider microphone/music control only as a separate, permissioned intent adapter with confirmation before consequential actions.

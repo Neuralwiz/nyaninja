@@ -551,6 +551,7 @@ function addTurnStep(turn,{text,state="working",group=null,toolName=null,subject
  // A row of 0:00 says nothing: offsets show once the turn has been going for a second.
  if(turn.startedAt&&at-turn.startedAt<1000)time.hidden=true;
  li.append(label,time);Object.assign(li,{_text:text,_group:group,_toolName:toolName,_subject:subject});
+ if(Number.isSafeInteger(turn._sonicCurrentSeq))li.dataset.eventSeq=String(turn._sonicCurrentSeq);
  turn.steps.append(li);noteStepUsed(li);turn.count++;if(state==="working"||state==="waiting")turn.open.push(li);followChat();
  while(turn.steps.children.length>80)turn.steps.firstElementChild.remove();
  return li;
@@ -559,7 +560,9 @@ function closeTurnSteps(turn,match,state,limit=Infinity){
  let closed=0;
  for(const li of [...turn.open]){
   if(closed>=limit)break;if(!match(li))continue;
-  li.dataset.state=state;turn.open.splice(turn.open.indexOf(li),1);closed++;
+  li.dataset.state=state;
+  if(Number.isSafeInteger(turn._sonicCurrentSeq))li.dataset.lastEventSeq=String(turn._sonicCurrentSeq);
+  turn.open.splice(turn.open.indexOf(li),1);closed++;
  }
  return closed;
 }
@@ -617,10 +620,13 @@ function turnEvent(item,payload,{replay=false}={}){
  const tone=["success","warning","error"].includes(payload.tone)?payload.tone:"working";
  const label=typeof payload.label==="string"?payload.label:"";
  const at=Date.parse(payload.occurredAt||"")||Date.now();
- if(!replay){
-  turn.signalAt=Date.now();
-  window.dispatchEvent(new CustomEvent("nyaninja:sonic-event",{detail:{phase,tone,toolName,label,occurredAt:payload.occurredAt||null,replay:false}}));
- }
+ if(!replay)turn.signalAt=Date.now();
+ turn._sonicCurrentSeq=Number.isSafeInteger(payload.seq)?payload.seq:null;
+ window.dispatchEvent(new CustomEvent("nyaninja:sonic-event",{detail:{
+  phase,tone,toolName,label,occurredAt:payload.occurredAt||null,replay,
+  missionId:activeMissionId||null,epoch:payload.epoch||(liveCursor?.missionId===activeMissionId?liveCursor.epoch:null)||"mission",
+  seq:turn._sonicCurrentSeq,turnElement:item
+ }}));
  const live=text=>{if(!replay)setTurnLive(turn,text);};
  const finishState=tone==="error"?"failed":tone==="warning"?"warning":"done";
  const hasOpenTool=()=>turn.open.some(li=>li._group==="tool");

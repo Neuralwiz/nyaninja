@@ -2500,3 +2500,22 @@ a.rail-action { text-decoration: none; }
   .sonic-toggle { width: 44px; min-width: 44px; min-height: 44px; padding: 0; gap: 0; }
   .sonic-toggle span { display: none; }
 }
+
+/* Mission Replay: a compact, session-local event sonifier and navigator. */
+.mission-replay-toggle { min-height: 34px; padding: 0 11px; border: 1px solid var(--line-2); border-radius: 999px; background: transparent; color: var(--text-3); font: inherit; font-size: var(--fs-xs); font-weight: 550; }
+.mission-replay-toggle:disabled { opacity: .38; cursor: default; }
+.mission-replay-toggle:not(:disabled):hover { color: var(--text-1); border-color: var(--line-3); }
+.mission-replay-dialog { width: min(460px, calc(100vw - 28px)); max-width: 460px; max-height: min(76dvh, 680px); margin: auto 18px 18px auto; padding: 18px; overflow: hidden; color: var(--text-1); background: var(--ink-1); border: 1px solid var(--line-3); border-radius: 18px; box-shadow: var(--shadow-pop); }
+.mission-replay-dialog::backdrop { background: rgba(0,0,0,.58); backdrop-filter: blur(5px); }
+.mission-replay-head,.mission-replay-controls { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.mission-replay-head h2 { font-size: 16px; font-weight: 650; }
+.mission-replay-close { border: 0; background: transparent; color: var(--text-3); padding: 8px; }
+.mission-replay-description { margin: 10px 0 14px; color: var(--text-3); font-size: var(--fs-xs); line-height: 1.5; }
+.mission-replay-play { min-height: 38px; padding: 0 14px; border: 1px solid var(--accent-line); border-radius: 999px; background: var(--accent-soft); color: var(--accent-strong); }
+.mission-replay-status { color: var(--text-3); font: 11px var(--font-mono); text-align: right; }
+.mission-replay-list { display: grid; gap: 3px; max-height: min(48dvh, 430px); overflow: auto; margin: 14px -6px 0; padding: 0 6px; list-style: none; }
+.mission-replay-event { display: flex; width: 100%; flex-direction: column; align-items: flex-start; gap: 2px; padding: 9px 10px; border: 1px solid transparent; border-radius: 9px; background: transparent; color: var(--text-2); text-align: left; }
+.mission-replay-event:hover { background: var(--ink-2); border-color: var(--line-1); }
+.mission-replay-event small { color: var(--text-4); font: 10px var(--font-mono); }
+.mission-replay-focus { outline: 2px solid var(--accent-strong) !important; outline-offset: 4px; border-radius: 5px; }
+@media (max-width: 560px) { .mission-replay-toggle { min-width: 44px; min-height: 44px; padding: 0 8px; } .mission-replay-dialog { width: 100%; max-width: none; max-height: 78dvh; margin: auto 0 0; border-radius: 18px 18px 0 0; } }

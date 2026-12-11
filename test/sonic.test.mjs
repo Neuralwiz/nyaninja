@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { classifySonicEvent, createSonicSynth } from "../demo/studio/sonic.js";
+import { buildReplaySequence, normalizeReplayEvent, MAX_REPLAY_EVENTS } from "../demo/studio/mission-replay.js";
 
 test("Sonic is wired into the live Studio event path without exposing prompt or tool payloads", async () => {
   const html = await readFile(new URL("../demo/studio/index.html", import.meta.url), "utf8");
@@ -57,4 +58,32 @@ test("Sonic synth emits bounded oscillator envelopes only for known semantic ton
   assert.equal(synth.play("unknown"), false);
   assert.equal(calls.filter(call => call[0] === "start").length, 2);
   assert.ok(calls.some(call => call[0] === "ramp" && call[1] <= 0.026));
+});
+
+test("Mission Replay normalizes bounded event metadata and keeps mission/receipt identity", () => {
+  const turnElement = { scrollIntoView() {} };
+  const event = normalizeReplayEvent({
+    missionId: "mission-7", epoch: "epoch-a", seq: 42, phase: "tool_complete",
+    tone: "success", occurredAt: "2026-12-11T05:00:00.000Z", turnElement,
+    prompt: "must not be copied", fileContents: "must not be copied"
+  });
+  assert.equal(event.id, "mission-7:epoch-a:42");
+  assert.equal(event.seq, 42);
+  assert.equal(event.turnElement, turnElement);
+  assert.equal("prompt" in event, false);
+  assert.equal("fileContents" in event, false);
+  assert.equal(normalizeReplayEvent({ phase: "tool" }), null);
+  assert.equal(MAX_REPLAY_EVENTS, 600);
+});
+
+test("Mission Replay compresses event time and preserves semantic audio classification", () => {
+  const sequence = buildReplaySequence([
+    { phase: "tool", tone: "working" },
+    { phase: "build_stage_completed", tone: "success" },
+    { phase: "model_progress", tone: "working" },
+    { phase: "tool_issue", tone: "error" }
+  ], 90);
+  assert.deepEqual(sequence.map(item => item.offsetMs), [0, 90, 180, 270]);
+  assert.deepEqual(sequence.map(item => item.kind), ["activity", "checkpoint", null, "error"]);
+  assert.equal(buildReplaySequence([], 90).length, 0);
 });
