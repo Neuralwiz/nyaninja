@@ -2510,47 +2510,6 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     : createNyaNinjaRuntime({ runId, projectId, missionId, attemptId, specialists: subNinjaSpecialists });
   emit({ type: 'agent.persistence', mode: durableProjectReady ? 'durable' : 'ephemeral' });
   const registry = new ToolRegistry();
-  if (subNinjaEnabled) {
-    registry.register({
-      name: 'subninja_review',
-      description: 'Ask three independent read-only SubNinja specialists to challenge a bounded engineering or mission decision in parallel: Skeptic, Architect and Failure Hunter. They use separate model calls, share the same Pattern Engine and append evidence receipts to the current run journal. Findings are advisory, not authorization or verification; check concrete findings against source and tests.',
-      risk: 'read', version: '1.0.0', capabilities: ['agent.review'], effects: ['model.inference', 'journal.write'],
-      inputSchema: {
-        type: 'object',
-        properties: {
-          goal: { type: 'string', minLength: 8, maxLength: 4000 },
-          context: { type: 'object' },
-          specialistIds: { type: 'array', minItems: 1, maxItems: 3, uniqueItems: true,
-            items: { type: 'string', enum: ['skeptic', 'architect', 'failure-hunter'] } }
-        },
-        required: ['goal'], additionalProperties: false
-      },
-      execute: async ({ goal, context = {}, specialistIds }, toolContext = {}) => {
-        emit({ type: 'subninja.review_started', specialistCount: specialistIds?.length ?? 3 });
-        const review = await executeSubNinjaReview({
-          patternEngine: runtime.patternEngine, subNinja: runtime.subNinja,
-          runId, goal, context, specialistIds, signal: toolContext.signal ?? signal
-        });
-        emit({ type: 'subninja.review_completed', status: review.status, patternId: review.patternId,
-          specialists: review.results.map(item => ({ specialist: item.specialist, status: item.status })) });
-        return review;
-      },
-      toModelOutput: ({ output }) => [{
-        type: 'input_text',
-        text: 'SubNinja review ' + (output?.status ?? 'unknown') + '. Findings are advisory only, not a pass or permission. Verify them against current source and independent tests.\n' +
-          JSON.stringify(output ?? {}).slice(0, 14_000)
-      }],
-      toReceiptOutput: ({ output }) => ({
-        schema: output?.schema ?? 'nyaninja/subninja-review/v1',
-        status: output?.status ?? 'unknown', patternId: output?.patternId ?? null,
-        observationId: output?.observationId ?? null,
-        results: (output?.results ?? []).map(item => ({
-          specialist: item.specialist, status: item.status, receiptId: item.receiptId ?? null,
-          findings: item.findings ?? null, timedOut: item.timedOut === true
-        }))
-      })
-    });
-  }
   let gameRequirementContract = null;
   const priorRequirementActivity = (missionContext?.events ?? []).flatMap(event =>
     event?.type === 'mission.agent_activity' ? (event.payload?.items ?? []) : []
@@ -5076,6 +5035,47 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     }
   }
 
+  if (subNinjaEnabled) {
+    registry.register({
+      name: 'subninja_review',
+      description: 'Ask three independent read-only SubNinja specialists to challenge a bounded engineering or mission decision in parallel: Skeptic, Architect and Failure Hunter. They use separate model calls, share the same Pattern Engine and append evidence receipts to the current run journal. Findings are advisory, not authorization or verification; check concrete findings against source and tests.',
+      risk: 'read', version: '1.0.0', capabilities: ['agent.review'], effects: ['model.inference', 'journal.write'],
+      inputSchema: {
+        type: 'object',
+        properties: {
+          goal: { type: 'string', minLength: 8, maxLength: 4000 },
+          context: { type: 'object' },
+          specialistIds: { type: 'array', minItems: 1, maxItems: 3, uniqueItems: true,
+            items: { type: 'string', enum: ['skeptic', 'architect', 'failure-hunter'] } }
+        },
+        required: ['goal'], additionalProperties: false
+      },
+      execute: async ({ goal, context = {}, specialistIds }, toolContext = {}) => {
+        emit({ type: 'subninja.review_started', specialistCount: specialistIds?.length ?? 3 });
+        const review = await executeSubNinjaReview({
+          patternEngine: runtime.patternEngine, subNinja: runtime.subNinja,
+          runId, goal, context, specialistIds, signal: toolContext.signal ?? signal
+        });
+        emit({ type: 'subninja.review_completed', status: review.status, patternId: review.patternId,
+          specialists: review.results.map(item => ({ specialist: item.specialist, status: item.status })) });
+        return review;
+      },
+      toModelOutput: ({ output }) => [{
+        type: 'input_text',
+        text: 'SubNinja review ' + (output?.status ?? 'unknown') + '. Findings are advisory only, not a pass or permission. Verify them against current source and independent tests.\n' +
+          JSON.stringify(output ?? {}).slice(0, 14_000)
+      }],
+      toReceiptOutput: ({ output }) => ({
+        schema: output?.schema ?? 'nyaninja/subninja-review/v1',
+        status: output?.status ?? 'unknown', patternId: output?.patternId ?? null,
+        observationId: output?.observationId ?? null,
+        results: (output?.results ?? []).map(item => ({
+          specialist: item.specialist, status: item.status, receiptId: item.receiptId ?? null,
+          findings: item.findings ?? null, timedOut: item.timedOut === true
+        }))
+      })
+    });
+  }
   const model = createXaiResponsesModel({ apiKey: env.XAI_API_KEY, maxOutputTokens: 8192, reasoningEffort: chatReasoningEffort({ message: body.message }) });
   const history = [
     { role: 'system', content: [
