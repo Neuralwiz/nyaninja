@@ -41,6 +41,16 @@ function missionBotProfilesFromEnvironment(env) {
   catch { throw new Error('MISSION_BOT_PROFILES_CONFIG_INVALID'); }
 }
 
+function missionBindingsFromEnvironment(env, key) {
+  const encoded = env[key];
+  if (encoded == null || encoded === '') return null;
+  if (typeof encoded !== 'string' || encoded.length > 64 * 1024) throw new Error(key + '_INVALID');
+  let bindings;
+  try { bindings = JSON.parse(encoded); } catch { throw new Error(key + '_INVALID'); }
+  if (!Array.isArray(bindings) || bindings.length < 1 || bindings.length > 64) throw new Error(key + '_INVALID');
+  return bindings;
+}
+
 /**
  * One strongly consistent coordinator per project.
  * All job transitions and lease CAS operations remain inside this DO's SQLite storage.
@@ -97,7 +107,9 @@ export class RepairCoordinator extends DurableObject {
       storage: ctx.storage,
       prefix: 'nyaninja:missions:',
       capabilityProfiles: missionCapabilityProfilesFromEnvironment(env),
-      botProfiles: missionBotProfilesFromEnvironment(env)
+      botProfiles: missionBotProfilesFromEnvironment(env),
+      executionBindings: missionBindingsFromEnvironment(env, 'MISSION_TOOL_BINDINGS_JSON'),
+      verifierBindings: missionBindingsFromEnvironment(env, 'MISSION_TASK_VERIFIER_BINDINGS_JSON')
     });
     this.projectMemoryStore = createDurableObjectProjectMemoryStore({ storage: ctx.storage, prefix: 'nyaninja:project-memory:' });
     this.missionTaskStore = createDurableObjectMissionTaskStore({ storage: ctx.storage, prefix: 'nyaninja:mission-tasks:' });
