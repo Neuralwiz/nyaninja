@@ -21,6 +21,7 @@ const chatRequestIdentities = [];
 let scenario = 'research';
 let releaseResearch = null;
 let chatCalls = 0, historyCalls = 0;
+let liveResearch = null;
 const ANSWER = '## Resultat\n\nWikipedia anger **8 849 meter**. Läs mer på [Wikipedia](https://sv.wikipedia.org/wiki/Mount_Everest).\n\n- Första punkten\n- Andra med `kod`\n\n| Källa | Värde |\n| --- | --- |\n| Wikipedia | 8 849 m |\n\n[farlig](javascript:alert(1)) och [Merkurius](https://sv.wikipedia.org/wiki/Merkurius_(planet))';
 
 function sse(res, events, { close = true, dropAfter = false } = {}) {
@@ -31,17 +32,33 @@ function sse(res, events, { close = true, dropAfter = false } = {}) {
   if (close) res.end();
 }
 // A research run as the Worker really streams it, plumbing included, paused halfway for inspection.
-async function researchRun(res) {
+async function researchRun(res, missionId) {
   log.push('research:started');
   res.on('close', () => log.push('research:response-closed'));
-  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
-  let seq = 0;
-  const write = (event, data) => { log.push('research:event:' + event + ':' + (data.phase || data.toolName || '')); res.write('event: ' + event + '\ndata: ' + JSON.stringify({ ...data, seq: ++seq, occurredAt: new Date().toISOString() }) + '\n\n'); };
+  liveResearch = { missionId, epoch: 'smoke-research-epoch', frames: [], subscribers: new Set(), seq: 0, closed: false };
+  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-nyaninja-live-epoch': liveResearch.epoch });
+  const write = (event, data) => {
+    log.push('research:event:' + event + ':' + (data.phase || data.toolName || ''));
+    const seq = ++liveResearch.seq;
+    const frame = 'id: ' + seq + '\nevent: ' + event + '\ndata: ' + JSON.stringify({ ...data, seq, epoch: liveResearch.epoch, occurredAt: new Date().toISOString() }) + '\n\n';
+    liveResearch.frames.push({ seq, frame });
+    res.write(frame);
+    for (const subscriber of [...liveResearch.subscribers]) {
+      try { subscriber.write(frame); } catch { liveResearch.subscribers.delete(subscriber); }
+    }
+    if (event === 'done') {
+      liveResearch.closed = true;
+      for (const subscriber of [...liveResearch.subscribers]) {
+        try { subscriber.end('event: live_end\ndata: ' + JSON.stringify({ status: 'completed', epoch: liveResearch.epoch }) + '\n\n'); } catch {}
+      }
+      liveResearch.subscribers.clear();
+    }
+  };
   const plan = done => ({ plan: [
     { title: 'Sök efter höjden', status: done > 0 ? 'done' : 'in_progress' },
     { title: 'Läs två oberoende källor', status: done > 1 ? 'done' : done === 1 ? 'in_progress' : 'pending' },
     { title: 'Jämför och svara', status: done > 2 ? 'done' : 'pending' }], nextStep: done < 3 ? 'Läs Wikipedia och Britannica' : '' });
-  write('session', { missionId: 'm-research' });
+  write('session', { missionId });
   write('status', { phase: 'agent_start', label: 'NyaNinja startar agentkörningen' });
   write('status', { phase: 'project_memory', tone: 'success', label: 'Projektminne laddat · 1 tidigare sessioner · 2 meddelanden' });
   write('status', { phase: 'mission_run_started', label: 'Agentkörningen registrerad i projektjournalen' });
@@ -54,7 +71,17 @@ async function researchRun(res) {
   write('status', { phase: 'tool', toolName: 'web_read', subject: 'sv.wikipedia.org/wiki/Mount_Everest', label: 'Läser en webbsida' });
   write('delta', { text: 'Jag läser **Wikipedia** först.' });
   write('delta', { text: '\n\n[[förslag: Läck inte' });
+  // Match the production live-run host: a quiet but healthy run keeps its SSE connection alive.
+  // Without heartbeats this deliberately paused fixture trips the client's dead-stream watchdog.
+  const heartbeat = setInterval(() => {
+    const frame = 'event: heartbeat\ndata: ' + JSON.stringify({ alive: true, live: true, epoch: liveResearch.epoch }) + '\n\n';
+    res.write(frame);
+    for (const subscriber of [...liveResearch.subscribers]) {
+      try { subscriber.write(frame); } catch { liveResearch.subscribers.delete(subscriber); }
+    }
+  }, 1000);
   await new Promise(resolveRelease => { releaseResearch = resolveRelease; });
+  clearInterval(heartbeat);
   write('status', { phase: 'tool_complete', tone: 'success', toolName: 'web_read', subject: 'sv.wikipedia.org/wiki/Mount_Everest', label: 'Verktyget klart' });
   write('status', { phase: 'tool', toolName: 'web_read', subject: 'britannica.com/place/Mount-Everest', label: 'Läser en webbsida' });
   write('status', { phase: 'tool_complete', tone: 'success', toolName: 'web_read', subject: 'britannica.com/place/Mount-Everest', label: 'Verktyget klart' });
@@ -80,7 +107,7 @@ const server = createServer(async (req, res) => {
     const payload = JSON.parse(body || '{}');
     chatRequestIdentities.push({ projectId: payload.projectId ?? null, missionId: payload.missionId ?? null, clientMessageId: payload.clientMessageId ?? null, message: payload.message ?? null });
     log.push('chat:' + chatCalls + ':' + payload.message);
-    if (scenario === 'research') return researchRun(res);
+    if (scenario === 'research') return researchRun(res, payload.missionId);
     if (scenario === 'framing') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
       res.write(': keepalive\r\n\r\n');
@@ -116,6 +143,23 @@ const server = createServer(async (req, res) => {
     }
   }
   if (path.startsWith('/v1/')) {
+    if (liveResearch && path.endsWith('/missions/' + encodeURIComponent(liveResearch.missionId) + '/live')) {
+      const after = Number(url.searchParams.get('after') || 0);
+      const epoch = url.searchParams.get('epoch') || '';
+      if (!liveResearch || epoch !== liveResearch.epoch || !Number.isSafeInteger(after) || after < 0) {
+        res.writeHead(404, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ ok: false, error: 'LIVE_RUN_NOT_FOUND' }));
+      }
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-nyaninja-live-epoch': liveResearch.epoch });
+      for (const item of liveResearch.frames) if (item.seq > after) res.write(item.frame);
+      if (liveResearch.closed) {
+        res.end('event: live_end\ndata: ' + JSON.stringify({ status: 'completed', epoch: liveResearch.epoch }) + '\n\n');
+      } else {
+        liveResearch.subscribers.add(res);
+        res.on('close', () => liveResearch?.subscribers.delete(res));
+      }
+      return;
+    }
     res.writeHead(200, { 'content-type': 'application/json' });
     if (path.endsWith('/games')) return res.end(JSON.stringify({ ok: true, games: [] }));
     if (path.endsWith('/missions')) return res.end(JSON.stringify({ ok: true, missions: [] }));
@@ -225,6 +269,7 @@ check('the draft renders Markdown live and hides the suggestion line', /<strong>
 check('the send button is the stop button while working', mid.mode === 'stop' && mid.send === 'Stoppa', mid.mode + ' / ' + mid.send);
 await page.screenshot({ path: resolve(OUTPUT, 'research-live.png') });
 releaseResearch();
+check('one owner message starts only one research run', chatCalls === 1, 'chat POSTs ' + chatCalls);
 await page.waitForFunction(() => document.querySelector('.chat-message.assistant .turn-work:last-of-type')?.dataset.state === 'success', null, { timeout: 10000 });
 const done = await page.evaluate(() => {
   const item = document.querySelector('.chat-message.assistant'), groups = [...item.querySelectorAll('.turn-work')];
