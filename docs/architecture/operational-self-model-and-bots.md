@@ -95,6 +95,13 @@ The trusted Bot Profile contract is implemented in `src/core/bot-profiles.mjs` a
 - The runtime-derived self-model now reports each Bot Profile as `ready` or `blocked`, lists its exact executor/verifier bindings and versions, and explains missing bindings or disabled Mission execution. It distinguishes configured profiles from executable ones and from read-only SubNinja challenge specialists.
 - The Durable Object stores a digest of only the exact bot-profile versions assigned to that Mission. Unassigned profile edits do not invalidate unrelated missions; changing an assigned profile without a version bump blocks dispatch.
 
+The existing Mission Durable Object now owns a versioned Bot Registry. Deployment configuration seeds previously unseen trusted profile versions; it never overwrites an existing version or silently reactivates a retired profile. Owner-authorized project routes expose:
+- `GET /v1/projects/{projectId}/bots?includeRetired=true` to inspect active profiles and history.
+- `POST /v1/projects/{projectId}/bots` with `{ profile, expectedCurrentVersion }` to register a new immutable version. The expected version is a compare-and-swap guard; use `null` only when no version is currently active.
+- `DELETE /v1/projects/{projectId}/bots/{id}` with `{ expectedCurrentVersion }` to retire the active version without deleting its history.
+
+The existing project-access cookie/key authorization is required for every route. The Worker stamps the owner actor from the authorized project identity; callers cannot self-assert an owner actor. The runtime reads active profiles from this durable registry before constructing the Operator, so a newly registered version becomes eligible for subsequent Missions without introducing a second registry or job engine. Already committed Missions remain pinned to their original profile and tool digests.
+
 Operator profile configuration is currently supplied as a trusted Worker setting, not created through a durable Bot Studio CRUD API. The profile shape is:
 
 ```json
