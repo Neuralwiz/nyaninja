@@ -21,6 +21,7 @@ import { createProjectOwnerAccessStore } from './project-access.mjs';
 import { createProjectConnectionVault } from './project-connection-vault.mjs';
 import { createGitHubOAuthStateStore } from './github-oauth-state.mjs';
 import { createGitHubRepositorySnapshotStore } from './github-repository-snapshot-store.mjs';
+import { createGitHubRepositoryWorkspaceSnapshot } from './github-repository-workspace-snapshot.mjs';
 import { createWorldSessionStore } from './world-session-store.mjs';
 import { parseBotProfilesConfig } from '../core/bot-profiles.mjs';
 
@@ -279,22 +280,11 @@ export class RepairCoordinator extends DurableObject {
   materializeGitHubRepositorySnapshot(input) { return this.githubRepositorySnapshotStore.materialize(input); }
   getGitHubRepositorySnapshot(input) { return this.githubRepositorySnapshotStore.get(input); }
   readMaterializedGitHubRepositorySnapshot(input) { return this.githubRepositorySnapshotStore.readMaterializedSnapshot(input); }
-  createGitHubSnapshotWorkspaceExecutionSnapshot({ projectId, snapshotId, expectedManifestSha256 } = {}) {
-    if (typeof expectedManifestSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(expectedManifestSha256)) {
-      throw new Error('GITHUB_SNAPSHOT_EXPECTED_MANIFEST_DIGEST_REQUIRED');
-    }
-    const source = this.githubRepositorySnapshotStore.readMaterializedSnapshot({ projectId, snapshotId });
-    if (!source || source.manifestSha256 !== expectedManifestSha256) {
-      throw new Error('GITHUB_SNAPSHOT_SOURCE_BINDING_MISMATCH');
-    }
-    return this.projectWorkspaceStore.createExecutionSnapshotFromFiles({
-      files: source.files,
-      source: {
-        provider: 'github', snapshotId, repository: source.repository,
-        commitSha: source.resolvedCommitSha, treeSha: source.upstreamTreeSha,
-        manifestSha256: source.manifestSha256, contentDigest: source.contentDigest,
-        fileCount: source.fileCount, totalBytes: source.totalBytes
-      }
+  createGitHubSnapshotWorkspaceExecutionSnapshot(input) {
+    return createGitHubRepositoryWorkspaceSnapshot({
+      ...input,
+      repositorySnapshotStore: this.githubRepositorySnapshotStore,
+      projectWorkspaceStore: this.projectWorkspaceStore
     });
   }
   listGitHubRepositorySnapshots(input) { return this.githubRepositorySnapshotStore.list(input); }
