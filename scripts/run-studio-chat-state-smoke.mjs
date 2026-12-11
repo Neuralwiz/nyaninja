@@ -143,7 +143,6 @@ const server = createServer(async (req, res) => {
     }
   }
   if (path.startsWith('/v1/')) {
-    res.writeHead(200, { 'content-type': 'application/json' });
     if (path.endsWith('/missions/m-research/live')) {
       const after = Number(url.searchParams.get('after') || 0);
       const epoch = url.searchParams.get('epoch') || '';
@@ -161,6 +160,7 @@ const server = createServer(async (req, res) => {
       }
       return;
     }
+    res.writeHead(200, { 'content-type': 'application/json' });
     if (path.endsWith('/games')) return res.end(JSON.stringify({ ok: true, games: [] }));
     if (path.endsWith('/missions')) return res.end(JSON.stringify({ ok: true, missions: [] }));
     if (path.endsWith('/chat') && scenario === 'restore') {
