@@ -2663,7 +2663,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       });
       const repairModel = modelCostBudget
         ? createXaiResponsesModel({
-            apiKey: env.XAI_API_KEY, maxOutputTokens: 8192,
+            apiKey: env.XAI_API_KEY, model: model.model, maxOutputTokens: 8192,
             reasoningEffort: chatReasoningEffort({ message: repairContext.goal ?? '' }),
             costBudget: modelCostBudget
           })
