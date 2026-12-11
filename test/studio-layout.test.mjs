@@ -396,7 +396,7 @@ test("Mission checklist is Cursor-quiet, accessible and never counts skipped wor
 
 test("Chat and composer use restrained workbench surfaces without losing the mobile send target", () => {
   assert.equal(decl(".studio .prompt-row", "border-radius"), "16px");
-  assert.match(decl(".prompt-row:focus-within", "box-shadow"), /rgba\(220,229,244/);
+  assert.match(decl(".prompt-row:focus-within", "box-shadow"), /var\(--accent-soft\)/);
   assert.equal(decl(".studio .chat-message.user", "box-shadow"), "none");
   assert.equal(decl(".chat-message.assistant .message-body", "max-width"), "78ch");
   assert.equal(decl(".studio .send", "border-radius"), "12px");
