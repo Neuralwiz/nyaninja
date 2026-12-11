@@ -161,7 +161,7 @@ test('agent refreshes operational context with current Mission state and new rec
         item.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL'));
       assert.ok(message);
       const start = message.content.indexOf('{');
-      const end = message.content.indexOf('\\nUse this');
+      const end = message.content.indexOf('\nUse this');
       snapshots.push(JSON.parse(message.content.slice(start, end)));
       turn++;
       return turn === 1
