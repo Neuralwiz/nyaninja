@@ -218,6 +218,14 @@ test('plan commit requires a digest-bound compiled plan for this exact mission a
     capabilityProfileDigest: 'a'.repeat(64)
   });
   assert.equal(committed.planDigest, compiledPlan.planDigest);
+  assert.equal(committed.botProfileDigest, null, 'legacy commits without bot profiles remain readable');
+  const botBound = apply(m, 'mission.plan_committed', {
+    compiledPlan,
+    planDigest: compiledPlan.planDigest,
+    capabilityProfileDigest: 'a'.repeat(64),
+    botProfileDigest: 'b'.repeat(64)
+  });
+  assert.equal(botBound.botProfileDigest, 'b'.repeat(64));
   assert.equal(committed.state, 'planned');
 });
 
