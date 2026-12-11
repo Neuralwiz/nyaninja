@@ -134,7 +134,13 @@ export function buildSystemSelfModel({
       count: Math.min(Array.isArray(specialists) ? specialists.length : 0, MAX_SPECIALISTS),
       entries: (Array.isArray(specialists) ? specialists : []).slice(0, MAX_SPECIALISTS)
         .filter(item => typeof item?.id === 'string' && item.id.trim())
-        .map(item => ({ id: safeText(item.id, 64), mode: 'read_only_challenge', writeAuthority: false }))
+        .map(item => ({
+          id: safeText(item.id, 64),
+          role: safeText(item.role, 64),
+          focus: safeText(item.focus, 400),
+          mode: item.mode === 'read_only_challenge' ? item.mode : 'read_only_challenge',
+          writeAuthority: false
+        }))
     },
     budgets: {
       maxSteps: Number.isSafeInteger(policy.maxSteps) ? policy.maxSteps : null,
