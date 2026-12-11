@@ -37,6 +37,8 @@ test('page perception bounds text copied during snapshots, action verification a
   assert.match(pageSource, /deepText\(6000\)/, 'settle polls must not repeatedly copy an unbounded page');
   assert.match(pageSource, /deepText\(input\.maxText\)/, 'snapshots use their requested text budget');
   assert.match(pageSource, /deepText\(12000\)/, 'action verification has a fixed text budget');
+  assert.match(pageSource, /const deepIncludesText = query =>/, 'explicit text expectations search beyond the bounded context excerpt');
+  assert.match(pageSource, /containsText: input\.expectText \? deepIncludesText\(input\.expectText\)/);
 });
 
 test('action contract accepts only typed actions with refs and http(s) navigation', () => {
