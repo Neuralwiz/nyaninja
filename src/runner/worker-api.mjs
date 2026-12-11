@@ -65,6 +65,7 @@ import { UNBACKED_NOTE, checkAnswerSources, linksIn, sourceCheckSummary, sourceV
 import { readerReceipt } from '../adapters/browser/browser-tools.mjs';
 import { deriveTaskReadiness } from '../core/mission-task-graph.mjs';
 import { canonicalJson, RunJournal } from '../core/journal.mjs';
+import { createMissionReplaySnapshot } from '../core/mission-replay-projection.mjs';
 import { collectMissionEvidenceEntries, projectRequirementCoverage } from '../core/requirement-coverage.mjs';
 import { readMissionRequirementControl, evaluateMissionExecutionGate } from '../core/mission-requirement-control.mjs';
 import { commitCommanderMissionPlan, createCommanderMissionBridge, createCommanderMissionTaskAdapters, createRegistryMissionVerifier } from '../core/mission-commander-bridge.mjs';
@@ -7018,6 +7019,76 @@ export async function handleRepairControlRequest(request, env) {
         return response(error === 'MISSION_NOT_FOUND' ? 404 : error === 'MISSION_RUN_ALREADY_ACTIVE' ? 409 : 503, { ok: false, error });
       } catch {
         return response(503, { ok: false, error: 'MISSION_ERASE_FAILED' });
+      }
+    }
+    const missionReplayRoute = /^\\/v1\\/projects\\/[^/]+\\/missions\\/([^/]+)\\/replay$/.exec(url.pathname);
+    if (missionReplayRoute && request.method === 'GET') {
+      const access = await authorizeProjectPreview(request, projectId, env);
+      if (access.response) return access.response;
+      let missionId;
+      try { missionId = decodeURIComponent(missionReplayRoute[1]); }
+      catch { return response(400, { ok: false, error: 'CHAT_MISSION_ID_INVALID' }); }
+      if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(missionId)) {
+        return response(400, { ok: false, error: 'CHAT_MISSION_ID_INVALID' });
+      }
+      const limit = Number(url.searchParams.get('limit') ?? 180);
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 600) {
+        return response(400, { ok: false, error: 'MISSION_REPLAY_LIMIT_INVALID' });
+      }
+      if (typeof access.project.getMission !== 'function' ||
+          typeof access.project.listMissionEvents !== 'function' ||
+          typeof access.project.listJournalEntries !== 'function') {
+        return response(503, { ok: false, error: 'MISSION_REPLAY_JOURNAL_UNAVAILABLE' });
+      }
+      try {
+        const query = { projectId, missionId };
+        const mission = await access.project.getMission(query);
+        if (!mission) return response(404, { ok: false, error: 'MISSION_NOT_FOUND' });
+        const events = await access.project.listMissionEvents(query);
+        if (!Array.isArray(events)) throw new Error('MISSION_REPLAY_EVENT_HISTORY_INVALID');
+        const runIds = [...new Set(events
+          .filter(event => event?.type === 'mission.agent_run_started')
+          .map(event => event?.payload?.runId)
+          .filter(runId => typeof runId === 'string' && /^[A-Za-z0-9_-]{1,160}$/.test(runId)))];
+        if (runIds.length > 64) return response(413, { ok: false, error: 'MISSION_REPLAY_RUN_LIMIT_EXCEEDED' });
+        const store = { list: prefix => access.project.listJournalEntries({ prefix }) };
+        const runSnapshots = [];
+        for (const runId of runIds) {
+          const journal = new RunJournal({ runId, store, projectId, missionId });
+          await journal.hydrate();
+          runSnapshots.push(await createMissionReplaySnapshot({ journal, missionId, limit: 600 }));
+        }
+        const allItems = runSnapshots.flatMap(snapshot => snapshot.items)
+          .sort((left, right) => {
+            const leftTime = Date.parse(left.occurredAt ?? '');
+            const rightTime = Date.parse(right.occurredAt ?? '');
+            if (Number.isFinite(leftTime) && Number.isFinite(rightTime) && leftTime !== rightTime) return leftTime - rightTime;
+            return left.runId.localeCompare(right.runId) || left.seq - right.seq;
+          });
+        const items = allItems.slice(-limit);
+        return response(200, {
+          ok: true, schema: 'nyaninja/mission-replay/v1', missionId,
+          source: 'durable_run_journal',
+          chainIntegrity: runSnapshots.length > 0 ? 'verified' : 'not_available',
+          outcomeVerification: 'not_asserted',
+          runCount: runSnapshots.length,
+          journalEntryCount: runSnapshots.reduce((sum, snapshot) => sum + snapshot.journalEntryCount, 0),
+          returnedEntryCount: items.length,
+          truncated: runSnapshots.some(snapshot => snapshot.truncated) || allItems.length > items.length,
+          runs: runSnapshots.map((snapshot, index) => ({
+            runId: runIds[index],
+            headHash: snapshot.headHash,
+            journalEntryCount: snapshot.journalEntryCount,
+            chainIntegrity: snapshot.chainIntegrity
+          })),
+          items
+        });
+      } catch (error) {
+        const code = String(error?.message ?? '');
+        if (code === 'MISSION_REPLAY_JOURNAL_INTEGRITY_FAILED' || code === 'JOURNAL_CORRUPT') {
+          return response(409, { ok: false, error: 'MISSION_REPLAY_JOURNAL_CORRUPT' });
+        }
+        return response(503, { ok: false, error: 'MISSION_REPLAY_UNAVAILABLE' });
       }
     }
     const chatHistoryRoute = /^\/v1\/projects\/[^/]+\/missions\/([^/]+)\/chat$/.exec(url.pathname);
