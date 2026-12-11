@@ -46,3 +46,20 @@ test('the ledger survives a checkpoint round trip', () => {
  assert.equal(resumed.observeStep([tool('search', {q: 'x'}, {hits: [1]})]).progressed, false);
  assert.equal(resumed.observeStep([tool('search', {q: 'y'}, {hits: [2]})]).progressed, true);
 });
+
+
+test('long results with the same prefix and length remain distinct evidence', () => {
+ const ledger = createProgressLedger();
+ const prefix = 'x'.repeat(4000);
+ assert.equal(ledger.observeStep([tool('read', {}, {text: prefix + 'a'})]).progressed, true);
+ assert.equal(ledger.observeStep([tool('read', {}, {text: prefix + 'b'})]).progressed, true);
+ assert.equal(ledger.snapshot().outcomes[0].length, 64, 'evidence digests use the full SHA-256 output');
+});
+
+test('prototype-named JSON keys remain part of the evidence fingerprint', () => {
+ const ledger = createProgressLedger();
+ const first = JSON.parse('{"__proto__":"alpha"}');
+ const second = JSON.parse('{"__proto__":"bravo"}');
+ assert.equal(ledger.observeStep([tool('inspect', {}, first)]).progressed, true);
+ assert.equal(ledger.observeStep([tool('inspect', {}, second)]).progressed, true);
+});
