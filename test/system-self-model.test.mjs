@@ -56,6 +56,7 @@ test('self-model reports actual tool availability separately from authorization'
     ]
   });
   assert.equal(model.identity.name, 'NyaNinja');
+  assert.equal(model.run.workspaceRevision, null, 'an unobserved workspace revision stays explicitly unknown');
   assert.equal(model.tools.available.length, 1);
   assert.equal(model.tools.available[0].name, 'read_project');
   assert.equal(model.tools.unavailable.find(item => item.name === 'publish_site').reasons[0], 'capability_not_enabled_for_run');
