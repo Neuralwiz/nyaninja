@@ -170,7 +170,7 @@ export function createNyaNinjaRuntime({
         if (parentReceiptHash) allowed.parentReceiptHash = parentReceiptHash;
       }
       const output = {};
-      for (const key of ['reason', 'verification', 'resultDigest', 'permitId', 'toolName', 'actionDigest', 'expiresAt', 'status', 'workerProfileId', 'workerProfileVersion', 'capabilityId', 'capabilityVersion', 'recoveryEnvelopeDigest', 'idempotencyKey', 'handoffs', 'reconciliationOutcome', 'reconciliationEvidenceDigest', 'verifier']) {
+      for (const key of ['reason', 'verification', 'resultDigest', 'runnerJobId', 'permitId', 'toolName', 'actionDigest', 'expiresAt', 'status', 'workerProfileId', 'workerProfileVersion', 'capabilityId', 'capabilityVersion', 'recoveryEnvelopeDigest', 'idempotencyKey', 'handoffs', 'reconciliationOutcome', 'reconciliationEvidenceDigest', 'verifier']) {
         if (event?.[key] !== undefined) output[key] = event[key];
       }
       const status = type.endsWith('_completed') ? 'completed'
