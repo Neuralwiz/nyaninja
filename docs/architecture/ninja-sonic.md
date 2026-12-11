@@ -44,3 +44,17 @@ The Operator runtime exposes `getMissionReplaySnapshot({ missionId, limit })`, b
 2. Add a low-noise activity mixer with per-agent identity only where the event stream exposes trustworthy agent identity.
 3. Add explicit verification sonification only when a verifier receipt and its status are present in the event contract.
 4. Consider microphone/music control only as a separate, permissioned intent adapter with confirmation before consequential actions.
+
+
+## Mission DNA and Living Mirrors foundation
+
+Mission DNA is a deterministic structural fingerprint derived from the verified RunJournal, exposed by the unified runtime as `getMissionDnaSnapshot({ missionId, limit })`.
+
+- The snapshot binds the selected mission's bounded event sequence to the source receipt hashes and a canonical SHA-256 digest.
+- It exposes only a narrow identity vocabulary (task, plan, action, candidate, result and verification digests) plus explicit correlation, causation and parent-receipt references when those fields were actually recorded.
+- A parent receipt is marked resolved only when its hash exists in the same selected mission journal. Missing references remain visible as unresolved; no edge is inferred from timestamps, neighboring events or matching labels.
+- `compareMissionDnaSnapshots(left, right)` compares recorded event structure across two verified snapshots. It reports shared and distinct event counts and a structural similarity ratio.
+- Structural similarity is not causal evidence, execution equivalence, quality, correctness or a recommendation to promote one run. Both causal and outcome conclusions remain `not_asserted`.
+- Prompts, tool arguments, file contents, credentials and raw journal payloads are excluded. The projection is bounded to 600 events and fails closed if journal integrity cannot be verified.
+
+This is the foundation for Living Mirrors: future synchronized views can align explicitly linked receipts, show unmatched events and expose divergence without manufacturing a shared timeline. A later schema revision can add stronger cross-run identity only when the runtime records stable correlation IDs at the moment work is created.
