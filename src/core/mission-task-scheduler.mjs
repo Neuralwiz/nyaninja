@@ -510,7 +510,7 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
           leaseExpired = true;
           return;
         }
-        storage.kv.put(key, { ...current, state: clone(input.state) });
+        storage.kv.put(key, { ...current, state: { ...current.state, ...clone(input.state), ...(current.state.recoveryEnvelope ? { recoveryEnvelope: current.state.recoveryEnvelope } : {}) } });
         const workerKey = workerClaimKeyForRow(current);
         if (workerKey) storage.kv.delete(workerKey);
         settled = true;
@@ -539,7 +539,7 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
           const expiresAt = Date.parse(row.state.leaseExpiresAt);
           if (!Number.isFinite(expiresAt) || expiresAt <= now) {
             storage.kv.put(key, { ...row, state: {
-              status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN',
+              ...row.state, status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN',
               observedAt: new Date(now).toISOString()
             } });
             const workerKey = workerClaimKeyForRow(row);
@@ -644,7 +644,7 @@ export function createMemoryMissionTaskStore() {
       const row = rows.get(keyOf(input));
       if (!row || row.state.status !== 'running' || row.claimId !== input.claimId) fail('MISSION_TASK_CLAIM_MISMATCH');
       if (Date.parse(row.state.leaseExpiresAt) <= input.now) {
-        row.state = { status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN' };
+        row.state = { ...row.state, status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN' };
         fail('MISSION_TASK_LEASE_EXPIRED');
       }
       row.state = { ...row.state, ...clone(input.state), ...(row.state.recoveryEnvelope ? { recoveryEnvelope: row.state.recoveryEnvelope } : {}) };
