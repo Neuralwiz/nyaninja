@@ -6,6 +6,8 @@ import { runRepairAgent, runRepairAgentLoop } from '../repair/repair-agent.mjs';
 import { createPatternEngine } from '../patterns/pattern-engine.mjs';
 import { createSubNinjaBridge } from '../patterns/subninja-bridge.mjs';
 import { createMissionTaskWorkspace, integrateMissionTaskWorkspaceResult } from './mission-task-workspace.mjs';
+import { createMissionWorkspaceEditExecutor } from './mission-workspace-edit-executor.mjs';
+import { runSubNinjaReview } from './subninja-review.mjs';
 
 /**
  * Compose one NyaNinja runtime around one authoritative run journal.
@@ -27,6 +29,32 @@ export function createNyaNinjaRuntime({
     now
   });
   const subNinja = createSubNinjaBridge({ patternEngine, specialists });
+  let missionWriteReviewCount = 0;
+  const missionWorkspaceEditExecutor = createMissionWorkspaceEditExecutor({
+    reviewCandidate: async input => {
+      if (missionWriteReviewCount >= 2) return {
+        status: 'not_run', reviewer: 'subninja-review-budget', reason: 'MISSION_WRITE_REVIEW_BUDGET_EXHAUSTED'
+      };
+      missionWriteReviewCount++;
+      const review = await runSubNinjaReview({
+        patternEngine, subNinja, runId,
+        goal: 'Independently review this exact Mission workspace edit candidate before integration.',
+        context: {
+          missionId: input.missionId, taskId: input.taskId, planDigest: input.planDigest,
+          candidateDigest: input.candidateDigest, baseRevision: input.baseRevision,
+          baseSnapshotDigest: input.baseSnapshotDigest,
+          task: input.task, changedFiles: input.changedFiles
+        }
+      });
+      return {
+        status: review.status === 'passed' ? 'passed' : 'not_run',
+        reviewer: 'subninja',
+        reviewStatus: review.status,
+        reviewDigest: createHash('sha256').update(canonicalJson(review)).digest('hex')
+      };
+    }
+  });
+  const workspaceTaskExecutor = executeWorkspaceTask ?? missionWorkspaceEditExecutor;
   const createTaskWorkspaceForRun = async input => {
     const workspace = await createMissionTaskWorkspace({ ...input, workspaceStore: input?.workspaceStore ?? projectWorkspaceStore });
     await sharedJournal.append({
@@ -92,7 +120,7 @@ export function createNyaNinjaRuntime({
         consumeApproval: input.consumeApproval,
         now: input.now,
         ownerId: input.ownerId ?? 'commander',
-        executeWorkspaceTask: input.executeWorkspaceTask ?? executeWorkspaceTask,
+        executeWorkspaceTask: input.executeWorkspaceTask ?? workspaceTaskExecutor,
         createTaskWorkspace: createTaskWorkspaceForRun,
         integrateTaskWorkspaceResult: integrateTaskWorkspaceForRun
       });
