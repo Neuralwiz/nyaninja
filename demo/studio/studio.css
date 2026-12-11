@@ -2497,6 +2497,6 @@ a.rail-action { text-decoration: none; }
 .sonic-toggle:hover { color: var(--text-1); border-color: var(--line-3); }
 .sonic-toggle.is-active { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 38%, transparent); background: color-mix(in srgb, var(--ok) 8%, transparent); }
 @media (max-width: 560px) {
-  .sonic-toggle { width: 36px; min-width: 36px; padding: 0; gap: 0; }
+  .sonic-toggle { width: 44px; min-width: 44px; min-height: 44px; padding: 0; gap: 0; }
   .sonic-toggle span { display: none; }
 }
