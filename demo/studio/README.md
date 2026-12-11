@@ -1,6 +1,6 @@
 # NyaNinja Studio
 
-The Studio is the dependency-free web app served by the `nyaninja-repair-control` Worker at `nyaninja.cryptchat.chat` (Workers static assets, this folder). The shell and visual system live here; focused chat modules keep streaming, rendering and mission presentation separate:
+The Studio is the dependency-free web app served by the `nyaninja-repair-control` Worker at `nyaninja.cryptchat.chat` (Workers static assets, this folder). The shell and visual system live here. `studio.js` owns the current conversation and streaming lifecycle; `chat/chat.css` contains the conversation-specific presentation layer:
 
 | File | Role |
 | --- | --- |
