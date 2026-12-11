@@ -151,6 +151,48 @@ function lineDelta(before, after) {
   return { added: endB - start, removed: endA - start };
 }
 
+const REVIEW_PREVIEW_CHARS = 2400;
+
+/** Bounded side-by-side source excerpts for a review surface; never a write authority. */
+function reviewPreview(before, after, limit = REVIEW_PREVIEW_CHARS) {
+  const oldLines = String(before ?? '').split('\n');
+  const newLines = String(after ?? '').split('\n');
+  let start = 0;
+  while (start < oldLines.length && start < newLines.length && oldLines[start] === newLines[start]) start++;
+  let oldEnd = oldLines.length, newEnd = newLines.length;
+  while (oldEnd > start && newEnd > start && oldLines[oldEnd - 1] === newLines[newEnd - 1]) {
+    oldEnd--; newEnd--;
+  }
+  const contextStart = Math.max(0, start - 3);
+  const contextOldEnd = Math.min(oldLines.length, oldEnd + 3);
+  const contextNewEnd = Math.min(newLines.length, newEnd + 3);
+  const beforeText = oldLines.slice(contextStart, contextOldEnd).join('\n');
+  const afterText = newLines.slice(contextStart, contextNewEnd).join('\n');
+  return {
+    before: beforeText.length > limit ? beforeText.slice(0, limit) + '\n…[preview truncated]' : beforeText,
+    after: afterText.length > limit ? afterText.slice(0, limit) + '\n…[preview truncated]' : afterText,
+    before_start_line: contextStart + 1,
+    after_start_line: contextStart + 1,
+    truncated: beforeText.length > limit || afterText.length > limit ||
+      contextStart > 0 || contextOldEnd < oldLines.length || contextNewEnd < newLines.length
+  };
+}
+
+function buildReviewCapsule({ batchId, baseRevision, plan }) {
+  const files = plan.map(item => ({
+    path: item.path,
+    operation: item.op,
+    old_sha256: item.oldSha256,
+    new_sha256: item.newSha256,
+    lines_added: item.linesAdded,
+    lines_removed: item.linesRemoved,
+    preview: reviewPreview(item.beforeContent ?? '', item.content ?? '')
+  }));
+  const body = { schema: 'nyaninja/workspace-review-capsule/v1', batch_id: batchId,
+    base_revision: Number.isSafeInteger(baseRevision) ? baseRevision : null, files };
+  return Object.freeze({ ...body, digest: sha256(JSON.stringify(body)) });
+}
+
 /** Read the whole current file through the bounded read API and verify it against its hash. */
 async function readWholeFile(coordinator, path) {
   let first = await coordinator.readWorkspaceFile({ path, offset: 0, maxChars: WORKSPACE_APPLY_EDITS_LIMITS.readChunkChars });
@@ -217,7 +259,7 @@ export async function planWorkspaceEdits({ coordinator, edits, allowedWritePaths
     }
     if (mode === 'delete') {
       const removed = current.content ? current.content.split('\n').length - (current.content.endsWith('\n') ? 1 : 0) : 0;
-      planned.push({ index, path, op: 'delete', oldSha256: currentSha, newSha256: null, content: null, bytes: 0, linesAdded: 0, linesRemoved: removed });
+      planned.push({ index, path, op: 'delete', oldSha256: currentSha, newSha256: null, beforeContent: current.content, content: null, bytes: 0, linesAdded: 0, linesRemoved: removed });
       continue;
     }
     let content, added, removed;
@@ -244,7 +286,7 @@ export async function planWorkspaceEdits({ coordinator, edits, allowedWritePaths
     const newSha = sha256(content);
     if (newSha === currentSha) { errors.push(editError(index, path, 'EDIT_NOOP')); continue; }
     batchBytes += bytes;
-    planned.push({ index, path, op: currentSha === null ? 'create' : 'replace', oldSha256: currentSha, newSha256: newSha, content, bytes, linesAdded: added, linesRemoved: removed, ...(matches === null ? {} : { matches }) });
+    planned.push({ index, path, op: currentSha === null ? 'create' : 'replace', oldSha256: currentSha, newSha256: newSha, beforeContent: current?.content ?? '', content, bytes, linesAdded: added, linesRemoved: removed, ...(matches === null ? {} : { matches }) });
   }
   if (batchBytes > WORKSPACE_APPLY_EDITS_LIMITS.maxBatchBytes) errors.push(editError(null, null, 'BATCH_TOO_LARGE', batchBytes + ' bytes'));
   if (errors.length) return { ok: false, errors: errors.sort((a, b) => (a.index ?? -1) - (b.index ?? -1)) };
@@ -260,13 +302,26 @@ const receiptFile = (p, stored) => ({
 /** Plan, then commit atomically through the coordinator. Always returns a structured result. */
 export async function applyWorkspaceEdits({ coordinator, edits, dryRun = false, allowedWritePaths, emit = () => {}, newBatchId = () => randomUUID().replace(/-/g, '') }) {
   const batchId = newBatchId();
+  const beforeSnapshot = typeof coordinator?.getWorkspaceSnapshot === 'function'
+    ? await coordinator.getWorkspaceSnapshot() : null;
   const planned = await planWorkspaceEdits({ coordinator, edits, allowedWritePaths });
   if (!planned.ok) {
     emit({ type: 'workspace.edits_rejected', batchId, errorCount: planned.errors.length });
     return { status: 'rejected', applied: false, dry_run: dryRun === true, batch_id: batchId, errors: planned.errors, files: [] };
   }
   if (dryRun === true) {
-    return { status: 'validated', applied: false, dry_run: true, batch_id: batchId, errors: [], files: planned.plan.map(p => receiptFile(p)) };
+    const afterSnapshot = typeof coordinator?.getWorkspaceSnapshot === 'function'
+      ? await coordinator.getWorkspaceSnapshot() : null;
+    if (beforeSnapshot && afterSnapshot && beforeSnapshot.revision !== afterSnapshot.revision) {
+      return { status: 'rejected', applied: false, dry_run: true, batch_id: batchId,
+        errors: [editError(null, null, 'WORKSPACE_REVISION_CHANGED_DURING_REVIEW')], files: [] };
+    }
+    const baseRevision = Number.isSafeInteger(afterSnapshot?.revision) ? afterSnapshot.revision : null;
+    return {
+      status: 'validated', applied: false, dry_run: true, batch_id: batchId,
+      base_revision: baseRevision, review_capsule: buildReviewCapsule({ batchId, baseRevision, plan: planned.plan }),
+      errors: [], files: planned.plan.map(p => receiptFile(p))
+    };
   }
   emit({ type: 'workspace.edits_started', batchId, paths: planned.plan.map(p => p.path) });
   let stored;
