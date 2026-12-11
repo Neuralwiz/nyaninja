@@ -82,7 +82,7 @@ test("CI gate fails closed when the check is cancelled or fails", async () => {
         pollMs: 1,
         log: () => {}
       }),
-      new RegExp("GITHUB_CI_NOT_GREEN:" + conclusion)
+      new RegExp("GITHUB_CI_NOT_GREEN:verify:" + conclusion)
     );
   }
 });
