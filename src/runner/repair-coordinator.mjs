@@ -279,6 +279,24 @@ export class RepairCoordinator extends DurableObject {
   materializeGitHubRepositorySnapshot(input) { return this.githubRepositorySnapshotStore.materialize(input); }
   getGitHubRepositorySnapshot(input) { return this.githubRepositorySnapshotStore.get(input); }
   readMaterializedGitHubRepositorySnapshot(input) { return this.githubRepositorySnapshotStore.readMaterializedSnapshot(input); }
+  createGitHubSnapshotWorkspaceExecutionSnapshot({ projectId, snapshotId, expectedManifestSha256 } = {}) {
+    if (typeof expectedManifestSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(expectedManifestSha256)) {
+      throw new Error('GITHUB_SNAPSHOT_EXPECTED_MANIFEST_DIGEST_REQUIRED');
+    }
+    const source = this.githubRepositorySnapshotStore.readMaterializedSnapshot({ projectId, snapshotId });
+    if (!source || source.manifestSha256 !== expectedManifestSha256) {
+      throw new Error('GITHUB_SNAPSHOT_SOURCE_BINDING_MISMATCH');
+    }
+    return this.projectWorkspaceStore.createExecutionSnapshotFromFiles({
+      files: source.files,
+      source: {
+        provider: 'github', snapshotId, repository: source.repository,
+        commitSha: source.resolvedCommitSha, treeSha: source.upstreamTreeSha,
+        manifestSha256: source.manifestSha256, contentDigest: source.contentDigest,
+        fileCount: source.fileCount, totalBytes: source.totalBytes
+      }
+    });
+  }
   listGitHubRepositorySnapshots(input) { return this.githubRepositorySnapshotStore.list(input); }
   projectConnectionVaultAvailable() { return this.projectConnectionVault.available; }
   listProjectConnections(input) { return this.projectConnectionVault.list(input); }
@@ -293,6 +311,11 @@ export class RepairCoordinator extends DurableObject {
     const binding = await this.bridge.authorizeWorkspaceSnapshot(input);
     const snapshot = await this.projectWorkspaceStore.readExecutionSnapshot({ snapshotId: binding.snapshotId });
     if (!snapshot || snapshot.revision !== binding.revision || snapshot.manifestSha256 !== binding.manifestSha256) throw new Error('RUNNER_WORKSPACE_SNAPSHOT_BINDING_MISMATCH');
+    if (snapshot.source && (
+      snapshot.source.provider !== 'github' ||
+      snapshot.source.repository !== binding.source?.repository ||
+      snapshot.source.commitSha !== binding.source?.commitSha
+    )) throw new Error('RUNNER_WORKSPACE_SOURCE_BINDING_MISMATCH');
     return snapshot;
   }
 
