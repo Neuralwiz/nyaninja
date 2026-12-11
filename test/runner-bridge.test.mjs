@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { canonicalJson } from '../src/core/journal.mjs';
 import { createRunnerBridge, memoryRunnerStore, projectRunnerJobToMissionTaskState, buildRunnerMissionTaskSettlementEvent } from '../src/runner/runner-bridge.mjs';
 import { createDurableObjectRunnerStore } from '../src/runner/durable-object-store.mjs';
 import { createDurableObjectMissionStore } from '../src/core/durable-object-mission-store.mjs';
@@ -410,12 +411,15 @@ test('Runner-to-Mission projection accepts only matching terminal verification p
   assert.equal(passed.status, 'completed');
   assert.equal(passed.verification.status, 'passed');
   assert.equal(passed.result.runnerJobId, 'runner-job-1');
+  assert.equal(passed.resultDigest, digest(canonicalJson(passed.result)),
+    'the Mission task digest must bind the projected result object, not the nested Runner result digest');
 
   const failed = projectRunnerJobToMissionTaskState({
     ...base, state: 'failed', verification: { ...base.verification, status: 'failed' }
   });
   assert.equal(failed.status, 'completed');
   assert.equal(failed.verification.status, 'failed');
+  assert.equal(failed.resultDigest, digest(canonicalJson(failed.result)));
 
   for (const inconsistent of [
     { ...base, state: 'completed', verification: { ...base.verification, status: 'failed' } },
