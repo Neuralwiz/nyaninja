@@ -141,7 +141,7 @@ test('parallel terminal batches accept only bounded shell-free read diagnostics'
   }), /TERMINAL_BATCH_COMMAND_INVALID/);
   assert.throws(() => validateTerminalBatchInput({
     commands: [{ id: 'a', command: 'node -e process.exit(1)' }, { id: 'b', command: 'pwd' }]
-  }), /TERMINAL_BATCH_COMMAND_NOT_READ_ONLY/);
+  }), /TERMINAL_BATCH_COMMAND_INVALID/);
   assert.throws(() => validateTerminalBatchInput({
     commands: [{ id: 'same', command: 'pwd' }, { id: 'same', command: 'ls' }]
   }), /TERMINAL_BATCH_COMMAND_INVALID/);
