@@ -5,6 +5,7 @@ import { createMissionTaskDispatcher } from './mission-task-dispatcher.mjs';
 import { runRepairAgent, runRepairAgentLoop } from '../repair/repair-agent.mjs';
 import { createPatternEngine } from '../patterns/pattern-engine.mjs';
 import { createSubNinjaBridge } from '../patterns/subninja-bridge.mjs';
+import { createMissionTaskWorkspace, integrateMissionTaskWorkspaceResult } from './mission-task-workspace.mjs';
 
 /**
  * Compose one NyaNinja runtime around one authoritative run journal.
@@ -14,7 +15,7 @@ export function createNyaNinjaRuntime({
   runId, journal = null, store = memoryJournalStore(), idempotency = null, verifyPatternProof = null,
   specialists = [], projectId = null, missionId = null, attemptId = null, repository = null,
   sourceCommitSha = null, workspaceRevision = null, now = () => new Date(),
-  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null
+  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null
 } = {}) {
   if (typeof runId !== 'string' || !runId.trim()) throw new Error('RUNTIME_RUN_ID_REQUIRED');
   const sharedJournal = journal ?? new RunJournal({ runId, store, now, projectId, missionId, attemptId });
@@ -85,6 +86,8 @@ export function createNyaNinjaRuntime({
     patternEngine,
     subNinja,
     runMissionTaskGraph: runMissionGraph,
+    createMissionTaskWorkspace: input => createMissionTaskWorkspace({ ...input, workspaceStore: input?.workspaceStore ?? projectWorkspaceStore }),
+    integrateMissionTaskWorkspaceResult: input => integrateMissionTaskWorkspaceResult({ ...input, workspaceStore: input?.workspaceStore ?? projectWorkspaceStore }),
     runAgent: input => runAgent({
       ...input,
       runId: input?.runId ?? runId,
