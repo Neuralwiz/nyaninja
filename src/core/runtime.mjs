@@ -28,7 +28,8 @@ export function createNyaNinjaRuntime({
   runId, journal = null, store = memoryJournalStore(), idempotency = null, verifyPatternProof = null,
   specialists = [], botProfiles = [], projectId = null, missionId = null, attemptId = null, repository = null,
   sourceCommitSha = null, workspaceRevision = null, now = () => new Date(),
-  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null, executeWorkspaceTask = null, projectMemoryStore = null, verifyMissionTwinTrial = null, missionModelCostBudget = null
+  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null, executeWorkspaceTask = null, projectMemoryStore = null, verifyMissionTwinTrial = null, missionModelCostBudget = null,
+  missionRunnerExecutor = null, missionRunnerBindings = []
 } = {}) {
   if (typeof runId !== 'string' || !runId.trim()) throw new Error('RUNTIME_RUN_ID_REQUIRED');
   const trustedBotProfiles = normalizeBotProfiles(botProfiles);
@@ -194,10 +195,12 @@ export function createNyaNinjaRuntime({
       };
     };
     let result;
-    if (input.toolRegistry) {
+    if (input.toolRegistry || input.missionRunnerExecutor || missionRunnerExecutor) {
       const dispatcher = createMissionTaskDispatcher({
         registry: input.toolRegistry,
-        bindings: input.missionToolBindings,
+        bindings: input.missionToolBindings ?? [],
+        runnerExecutor: input.missionRunnerExecutor ?? missionRunnerExecutor,
+        runnerBindings: input.missionRunnerBindings ?? missionRunnerBindings,
         botProfiles: trustedBotProfiles,
         costBudget: missionModelCostBudget,
         authorizeTask: authorizer,
