@@ -6480,7 +6480,8 @@ export async function handleRepairControlRequest(request, env) {
           return response(201, { ok: true, profile });
         } catch (error) {
           const code = typeof error?.message === 'string' ? error.message : 'BOT_REGISTRY_WRITE_FAILED';
-          const status = code === 'MISSION_BOT_REGISTRY_VERSION_CONFLICT' ? 409 :
+          const status = code === 'MISSION_BOT_REGISTRY_VERSION_CONFLICT' ||
+            code === 'MISSION_BOT_REGISTRY_HISTORY_LIMIT' || code === 'MISSION_BOT_REGISTRY_ACTIVE_LIMIT' ||
             code === 'MISSION_BOT_PROFILE_VERSION_ALREADY_EXISTS' || code === 'MISSION_BOT_PROFILE_VERSION_CONFLICT' ? 409 :
             code === 'MISSION_BOT_PROFILE_INVALID' || code.startsWith('MISSION_BOT_PROFILE_') ? 400 : 503;
           return response(status, { ok: false, error: code });
