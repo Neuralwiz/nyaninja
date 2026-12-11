@@ -106,7 +106,8 @@ export function createMissionRecoveryEnvelope({ compiledPlan, task, executionBin
   }
   const worker = task.worker ? { id: task.worker.id, version: task.worker.version } : null;
   const capability = { id: task.capability.id, version: task.capability.version };
-  const executionBindingDigest = digest(canonicalJson(binding));
+  const { verifierBinding: _verifierBinding, ...executorBinding } = binding;
+  const executionBindingDigest = digest(canonicalJson(executorBinding));
   const identity = {
     schema: 'nyaninja/mission-recovery-identity/v1',
     missionId: compiledPlan.missionId,
@@ -144,7 +145,12 @@ export function verifyMissionRecoveryEnvelope(envelope, expected = {}) {
         canonicalJson(envelope.executionBinding.capability) !== canonicalJson(envelope.capability)) ||
       (Object.hasOwn(envelope.executionBinding, 'worker') &&
         canonicalJson(envelope.executionBinding.worker) !== canonicalJson(envelope.worker)) ||
-      digest(canonicalJson(envelope.executionBinding)) !== envelope.executionBindingDigest ||
+      (envelope.executionBinding.verifierBinding !== undefined &&
+        (!isRecord(envelope.executionBinding.verifierBinding) ||
+          typeof envelope.executionBinding.verifierBinding.id !== 'string' ||
+          typeof envelope.executionBinding.verifierBinding.version !== 'string' ||
+          !/^[a-f0-9]{64}$/.test(envelope.executionBinding.verifierBinding.evaluatorDigest ?? ''))) ||
+      digest(canonicalJson(Object.fromEntries(Object.entries(envelope.executionBinding).filter(([key]) => key !== 'verifierBinding')))) !== envelope.executionBindingDigest ||
       !/^task_[a-f0-9]{40}$/.test(envelope.idempotencyKey ?? '') ||
       !/^[a-f0-9]{64}$/.test(envelope.digest ?? '')) return false;
   const { digest: suppliedDigest, ...body } = envelope;
@@ -478,7 +484,8 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
         if (reconciledRetry && (prior.projectId !== input.projectId ||
             prior.missionId !== input.missionId || prior.planDigest !== input.planDigest ||
             (prior.worker?.id ?? null) !== (input.workerId ?? null) ||
-            (prior.worker?.version ?? null) !== (input.workerVersion ?? null))) {
+            (prior.worker?.version ?? null) !== (input.workerVersion ?? null) ||
+            prior.state.ownerId !== input.ownerId || prior.claimId === input.claimId)) {
           fail('MISSION_TASK_RECONCILIATION_IDENTITY_MISMATCH');
         }
         let active = 0;
@@ -729,7 +736,8 @@ export function createMemoryMissionTaskStore() {
         return { claimed: false, reason: prior.state.status.toUpperCase() };
       }
       if (reconciledRetry && ((prior.worker?.id ?? null) !== (input.workerId ?? null) ||
-          (prior.worker?.version ?? null) !== (input.workerVersion ?? null))) fail('MISSION_TASK_RECONCILIATION_IDENTITY_MISMATCH');
+          (prior.worker?.version ?? null) !== (input.workerVersion ?? null) ||
+          prior.state.ownerId !== input.ownerId || prior.claimId === input.claimId)) fail('MISSION_TASK_RECONCILIATION_IDENTITY_MISMATCH');
       const missionPrefix = [input.projectId, input.missionId, input.planDigest].join(':') + ':';
       const projectPrefix = input.projectId + ':';
       let active = 0;
