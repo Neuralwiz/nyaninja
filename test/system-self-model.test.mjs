@@ -1,0 +1,116 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { buildSystemSelfModel, formatSystemSelfModel } from '../src/core/system-self-model.mjs';
+import { runAgent, runPolicy } from '../src/core/agent-loop.mjs';
+import { ToolRegistry } from '../src/core/tool-registry.mjs';
+
+const answerPolicy = { validate: async () => ({ ok: true }), strip: async text => text };
+const allow = async () => ({ allowed: true });
+
+function registryFixture() {
+  return new ToolRegistry()
+    .register({
+      name: 'read_project',
+      version: '2.1.0',
+      description: 'Read project files.',
+      risk: 'read',
+      capabilities: ['project.read'],
+      effects: ['workspace.read'],
+      execute: async () => ({ ok: true })
+    })
+    .register({
+      name: 'publish_site',
+      description: 'Publish an external site.',
+      risk: 'external',
+      capabilities: ['site.publish'],
+      effects: ['network.write'],
+      approvalPolicy: 'always',
+      execute: async () => ({ ok: true })
+    })
+    .register({
+      name: 'disabled_probe',
+      description: 'Disabled probe.',
+      risk: 'read',
+      availability: false,
+      execute: async () => ({ ok: true })
+    });
+}
+
+test('self-model reports actual tool availability separately from authorization', () => {
+  const registry = registryFixture();
+  const model = buildSystemSelfModel({
+    runId: 'run-self-model',
+    registry,
+    toolCapabilities: ['project.read'],
+    missionMemory: true,
+    missionIdentity: { projectId: 'project-1', missionId: 'mission-1' },
+    journal: { runId: 'run-self-model', entries: [
+      { kind: 'tool', name: 'read_project', status: 'ok' },
+      { kind: 'tool', name: 'publish_site', status: 'blocked' },
+      { kind: 'tool', name: 'browser_run', status: 'unknown' }
+    ] },
+    policy: runPolicy({ maxSteps: 7, maxToolCalls: 9, maxRunMs: 12000 }),
+    specialists: [{ id: 'skeptic' }, { id: 'architect' }]
+  });
+  assert.equal(model.identity.name, 'NyaNinja');
+  assert.equal(model.tools.available.length, 1);
+  assert.equal(model.tools.available[0].name, 'read_project');
+  assert.equal(model.tools.unavailable.find(item => item.name === 'publish_site').reasons[0], 'capability_not_enabled_for_run');
+  assert.equal(model.tools.unavailable.find(item => item.name === 'disabled_probe').reasons[0], 'registry_unavailable');
+  assert.equal(model.tools.available[0].approval, 'trusted_policy_decides');
+  assert.equal(model.missionExecution.enabled, false);
+  assert.equal(model.specialists.entries[0].writeAuthority, false);
+  assert.equal(model.journal.statusCounts.blocked, 1);
+  assert.equal(model.journal.statusCounts.unknown, 1);
+  assert.equal(model.budgets.maxSteps, 7);
+  assert.match(formatSystemSelfModel(model), /trusted authorizer rechecks every call/);
+});
+
+test('mission DAG is described only when the exact executor path is available', () => {
+  const registry = new ToolRegistry()
+    .register({ name: 'mission_commit_plan', description: 'Commit plan', risk: 'write', capabilities: ['mission.plan.commit'], execute: async () => ({}) })
+    .register({ name: 'mission_execute_committed', description: 'Execute plan', risk: 'write', capabilities: ['mission.execute'], execute: async () => ({}) });
+  const model = buildSystemSelfModel({
+    runId: 'mission-self-model',
+    registry,
+    toolCapabilities: ['mission.plan.commit', 'mission.execute'],
+    missionMemory: true,
+    missionIdentity: { projectId: 'project-1', missionId: 'mission-1' },
+    missionExecutionCatalog: [{
+      capabilityId: 'project.inspect',
+      capabilityVersion: '1.0.0',
+      toolName: 'inspect_project',
+      toolVersion: '1.0.0',
+      verifierToolName: 'verify_project',
+      verifierToolVersion: '1.0.0',
+      inputSchema: { type: 'object' }
+    }]
+  });
+  assert.equal(model.missionExecution.enabled, true);
+  assert.equal(model.missionExecution.verifiedBindings[0].capability.id, 'project.inspect');
+});
+
+test('agent receives a refreshed self-model in its actual first model context', async () => {
+  let received = null;
+  const registry = registryFixture();
+  const result = await runAgent({
+    runId: 'self-model-agent-run',
+    goal: 'Explain what tools are available.',
+    model: { complete: async input => {
+      received = input.messages;
+      return { kind: 'final', text: 'I can read project files when the trusted policy authorizes it.' };
+    } },
+    registry,
+    toolCapabilities: ['project.read'],
+    authorizeTool: allow,
+    answerPolicy
+  });
+  assert.equal(result.status, 'completed');
+  const message = received.find(item => item.role === 'system' &&
+    typeof item.content === 'string' &&
+    item.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL'));
+  assert.ok(message);
+  assert.match(message.content, /read_project/);
+  assert.match(message.content, /trusted authorizer/);
+  assert.equal(received.at(-1).role, 'user');
+});
