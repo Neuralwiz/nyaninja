@@ -18,7 +18,7 @@ function eventIdentity(item) {
     taskId: item.identity.taskId, planDigest: item.identity.planDigest,
     actionDigest: item.identity.actionDigest, candidateDigest: item.identity.candidateDigest,
     resultDigest: item.identity.resultDigest, correlationId: item.lineage.correlationId,
-    causationId: item.lineage.causationId, parentReceiptHash: item.lineage.parentReceiptHash,
+    causationId: item.lineage.causationId, parentReceiptResolved: item.lineage.parentReceiptResolved,
     verificationId: item.identity.verificationId
   });
 }
