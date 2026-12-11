@@ -179,6 +179,9 @@ export function createMissionTaskDispatcher({
     };
     const writesWorkspace = tool.effects.includes('workspace.write') ||
       tool.effects.includes('workspace.delete') || tool.capabilities.includes('workspace.write');
+    if (worker && task.risk === 'write' && !writesWorkspace) {
+      fail('MISSION_BOT_WRITE_TOOL_REQUIRES_TASK_SNAPSHOT');
+    }
     let output;
     if (writesWorkspace) {
       // Never let a Mission write tool fall through to a shared project coordinator.
