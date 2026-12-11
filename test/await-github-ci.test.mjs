@@ -20,7 +20,7 @@ const check = (status, conclusion = null) => ({
 test("CI gate waits for the exact commit check and proceeds only after success", async () => {
   const replies = [
     response({ check_runs: [check("in_progress"), { ...check("completed", "success"), id: 16, name: "other" }] }),
-    response({ check_runs: [check("completed", "success")] })
+    response({ check_runs: [check("completed", "success"), { ...check("completed", "success"), id: 16, name: "other" }] })
   ];
   const waits = [];
   const result = await waitForGitHubCheck({

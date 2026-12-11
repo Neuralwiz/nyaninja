@@ -10,9 +10,8 @@ permissions:
 
 concurrency:
   group: nyaninja-ci-${{ github.ref }}
-  # Newer commits supersede older PR runs. The deploy gate checks the exact main commit SHA,
-  # so cancelling stale runs is safe and prevents an obsolete/hung test run blocking the latest one.
-  cancel-in-progress: true
+  # Keep a running verification alive; rapid pushes must not cancel the only full test run.
+  cancel-in-progress: false
 
 jobs:
   verify:
