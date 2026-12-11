@@ -829,3 +829,37 @@ test('Commander executes a bot task when the exact committed profile snapshot is
   assert.equal(f.calls.length, 1);
 });
 
+test('Commander refuses bot execution when the trusted executor or verifier binding changed', async () => {
+  const botProfiles = [{
+    id: 'researcher', version: '1.0.0', role: 'Research specialist',
+    description: 'Collects source-bound facts.', mode: 'mission_worker',
+    maxRisk: 'read', capabilities: [{ id: 'research', version: '1' }],
+    permissions: ['web.read'], workspaceScope: 'none'
+  }];
+  const workerPlan = compileMissionPlan({
+    plan: {
+      schema: 'nyaninja/mission-plan/v1', projectId: 'project-1', missionId: 'mission-1',
+      maxParallelism: 1,
+      tasks: [{ ...compiledPlan.tasks[0], worker: { id: 'researcher', version: '1.0.0' } }]
+    },
+    capabilityProfiles: profiles, botProfiles
+  });
+  const botDigest = botProfileAssignmentsDigest(botProfiles, [{ id: 'researcher', version: '1.0.0' }]);
+  const capabilityDigest = 'c'.repeat(64);
+  const committedBindingDigest = 'd'.repeat(64);
+  const f = fixture({
+    plan: workerPlan, botProfileDigest: botDigest,
+    capabilityProfileDigest: capabilityDigest,
+    missionExecutionBindingDigest: committedBindingDigest,
+    currentProfileDigests: {
+      botProfileDigest: botDigest, capabilityProfileDigest: capabilityDigest,
+      missionExecutionBindingDigest: 'e'.repeat(64)
+    }
+  });
+  const bridge = createCommanderMissionBridge({ ...f, registry, bindings, ...adapters });
+  const result = await bridge.executeCommitted({ projectId: 'project-1', missionId: 'mission-1' });
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.reason, 'COMMANDER_EXECUTION_BINDINGS_CHANGED');
+  assert.equal(f.calls.length, 0);
+});
+
