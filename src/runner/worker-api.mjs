@@ -984,7 +984,8 @@ function statusFor(code) {
   if (code === 'GITHUB_REPOSITORY_NOT_GRANTED' || code === 'GITHUB_PERMISSION_DENIED' ||
       code === 'GITHUB_OAUTH_ORIGIN_REJECTED' || code === 'GITHUB_REPOSITORY_ORIGIN_REJECTED') return 403;
   if (code === 'GITHUB_RESOURCE_NOT_FOUND' || code === 'GITHUB_CONNECTION_NOT_FOUND' ||
-      code === 'GITHUB_REPOSITORY_SNAPSHOT_NOT_FOUND' || code === 'GITHUB_CONNECTION_ROUTE_NOT_FOUND') return 404;
+      code === 'GITHUB_REPOSITORY_SNAPSHOT_NOT_FOUND' || code === 'GITHUB_SNAPSHOT_NOT_FOUND' ||
+      code === 'GITHUB_CONNECTION_ROUTE_NOT_FOUND') return 404;
   if (code === 'GITHUB_OAUTH_NOT_CONFIGURED' || code === 'GITHUB_REPOSITORY_SNAPSHOT_STORAGE_UNAVAILABLE' ||
       code === 'PROJECT_CONNECTION_VAULT_KEY_UNAVAILABLE') return 503;
   if (code.startsWith('GITHUB_')) return 400;
@@ -6389,6 +6390,47 @@ async function handleGitHubProjectRoutes(request, env, url, parts, projectId) {
     return response(201, { ok: true, snapshot: stored, manifest: snapshot.manifest,
       materialization: 'not_run',
       materializationPreflight: assessRepositoryWorkspaceManifest(snapshot.manifest) });
+  }
+  if (parts.length === 8 && parts[5] === 'snapshots' && parts[7] === 'materialize' && request.method === 'POST') {
+    const origin = request.headers.get('origin');
+    if (origin && origin !== url.origin) return response(403, { ok: false, error: 'GITHUB_REPOSITORY_ORIGIN_REJECTED' });
+    const body = await readJson(request, 4 * 1024);
+    if (Object.keys(body ?? {}).some(key => key !== 'accountId') || typeof body?.accountId !== 'string') {
+      return response(400, { ok: false, error: 'GITHUB_REPOSITORY_MATERIALIZATION_INPUT_INVALID' });
+    }
+    const snapshotId = parts[6];
+    const record = await project.getGitHubRepositorySnapshot({ projectId, snapshotId });
+    if (!record) return response(404, { ok: false, error: 'GITHUB_REPOSITORY_SNAPSHOT_NOT_FOUND' });
+    if (['materialized', 'materialized_with_protected_exclusions'].includes(record.materialization?.status)) {
+      const verified = await project.readMaterializedGitHubRepositorySnapshot({ projectId, snapshotId });
+      if (!verified || verified.contentDigest !== record.materialization.contentDigest) {
+        throw new Error('GITHUB_SNAPSHOT_MATERIALIZATION_DIGEST_MISMATCH');
+      }
+      return response(200, { ok: true, snapshotId, idempotent: true, verified: true,
+        contentDigest: verified.contentDigest, materialization: record.materialization,
+        materializationPreflight: assessRepositoryWorkspaceManifest(record.manifest) });
+    }
+    const loaded = await loadGitHubConnection(project, projectId, body.accountId, env);
+    const provider = createGitHubRepositoryProvider({ accessToken: loaded.credentials.accessToken });
+    const materialization = await provider.materializeSnapshot({
+      manifest: record.manifest, manifestSha256: record.manifestSha256
+    });
+    let stored;
+    try {
+      stored = await project.materializeGitHubRepositorySnapshot({ projectId, snapshotId, materialization });
+    } catch (error) {
+      if (String(error?.message ?? '').startsWith('GITHUB_')) throw error;
+      throw new Error('GITHUB_REPOSITORY_SNAPSHOT_STORAGE_UNAVAILABLE');
+    }
+    const verified = await project.readMaterializedGitHubRepositorySnapshot({ projectId, snapshotId });
+    if (!verified || verified.contentDigest !== stored.contentDigest) {
+      throw new Error('GITHUB_SNAPSHOT_MATERIALIZATION_DIGEST_MISMATCH');
+    }
+    return response(stored.idempotent ? 200 : 201, {
+      ok: true, snapshotId, idempotent: stored.idempotent, verified: true,
+      contentDigest: verified.contentDigest, materialization: stored.materialization,
+      materializationPreflight: assessRepositoryWorkspaceManifest(record.manifest)
+    });
   }
   if (parts.length === 6 && parts[5] === 'snapshots' && request.method === 'GET') {
     const rawLimit = url.searchParams.get('limit');
