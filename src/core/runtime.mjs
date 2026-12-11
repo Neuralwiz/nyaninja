@@ -9,6 +9,7 @@ import { createSubNinjaBridge } from '../patterns/subninja-bridge.mjs';
 import { createMissionTaskWorkspace, integrateMissionTaskWorkspaceResult } from './mission-task-workspace.mjs';
 import { createMissionWorkspaceEditExecutor } from './mission-workspace-edit-executor.mjs';
 import { runSubNinjaReview } from './subninja-review.mjs';
+import { findCausalLessons as findCausalLessonsInJournal, recordCausalExperiment as recordCausalExperimentInJournal } from '../reality/causal-learning.mjs';
 
 /**
  * Compose one NyaNinja runtime around one authoritative run journal.
@@ -150,6 +151,8 @@ export function createNyaNinjaRuntime({
   return Object.freeze({
     runId,
     journal: sharedJournal,
+    recordCausalExperiment: experiment => recordCausalExperimentInJournal({ journal: sharedJournal, experiment }),
+    findCausalLessons: query => findCausalLessonsInJournal({ journal: sharedJournal, ...query }),
     patternEngine,
     subNinja,
     runMissionTaskGraph: runMissionGraph,

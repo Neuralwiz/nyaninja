@@ -106,3 +106,16 @@ test('rejects a verifier that is not independent or does not attest the exact ex
   assert.equal(result.status, 'rejected');
   assert.equal(result.reason, 'INDEPENDENT_VERIFIER_ATTESTATION_MISSING_OR_MISMATCHED');
 });
+
+test('NyaNinja runtime exposes causal learning through its one authoritative journal', async () => {
+  const app = createNyaNinjaRuntime({ runId: 'runtime-causal-test', projectId: 'project-a' });
+  const recorded = await app.recordCausalExperiment(experiment());
+  assert.equal(recorded.status, 'admitted');
+  const lessons = await app.findCausalLessons({
+    projectId: 'project-a', taskType: 'performance-repair',
+    failureSignature: 'repeated-parse', ...conditions
+  });
+  assert.equal(lessons.length, 1);
+  assert.equal(lessons[0].lessonId, recorded.lesson.lessonId);
+  assert.equal(await app.journal.verify(), true);
+});
