@@ -231,3 +231,27 @@ test('GitHub source workspace snapshot rejects altered Git blobs, source digests
     files: collisions, source: { ...source, fileCount: 2, totalBytes: 2 }
   }), /PROJECT_WORKSPACE_SOURCE_PATH_COLLISION/);
 });
+
+
+test('GitHub source snapshots share and cannot bypass the durable workspace blob storage budget', async () => {
+  const storage = fakeStorage();
+  storage.kv.put('nyaninja:workspace:meta', {
+    revision: 0, fileCount: 0, blobBytes: 16 * 1024 * 1024
+  });
+  const store = createDurableObjectProjectWorkspaceStore({ storage });
+  const files = [sourceFile('src/app.ts', 'export const ok = true;')];
+  const inventory = files.map(file => ({
+    path: file.path, sha: file.sha, sha256: file.sha256, size: file.size, mode: file.mode
+  }));
+  const source = {
+    provider: 'github', snapshotId: '12345678-1234-4234-8234-123456789abc',
+    repository: 'Neuralwiz/nyaninja', commitSha: 'a'.repeat(40), treeSha: 'b'.repeat(40),
+    manifestSha256: 'c'.repeat(64),
+    contentDigest: createHash('sha256').update(canonicalJson(inventory)).digest('hex'),
+    fileCount: 1, totalBytes: files[0].size
+  };
+  await assert.rejects(() => store.createExecutionSnapshotFromFiles({ files, source }),
+    /PROJECT_WORKSPACE_BLOB_STORAGE_LIMIT_EXCEEDED/);
+  assert.equal([...storage.kv.list({ prefix: 'nyaninja:workspace:blob:' })].length, 0);
+  assert.equal(storage.kv.get('nyaninja:workspace:meta').blobBytes, 16 * 1024 * 1024);
+});
