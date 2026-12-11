@@ -65,6 +65,7 @@ function validateTaskReconciliation(input, envelope) {
     if (!isRecord(input.result) || digest(canonicalJson(input.result)) !== input.resultDigest ||
         !isRecord(input.verification) || input.verification.status !== 'passed' ||
         input.verification.resultDigest !== input.resultDigest ||
+        input.verification.evaluatorDigest !== proof.verifier.evaluatorDigest ||
         !/^[a-f0-9]{64}$/.test(input.verification.evaluatorDigest ?? '')) {
       fail('MISSION_TASK_RECONCILIATION_RESULT_UNVERIFIED');
     }
