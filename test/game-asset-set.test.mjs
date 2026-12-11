@@ -103,6 +103,54 @@ test('asset set reports partial success without discarding successful generated 
   assert.equal(calls, 2);
 });
 
+test('asset set reuses exact stable identities without another paid image call', async () => {
+  const calls = [];
+  const existing = {
+    assetId: 'hero01', path: 'public/assets/characters/hero01.png', sha256: hash('hero01'),
+    version: 2, size: 900, scope: 'game', kind: 'character', role: 'hero base sprite',
+    binding: { gameObjectId: 'hero' }, contentType: 'image/png'
+  };
+  const tool = createGameAssetSetTool({
+    async generateAsset(input) {
+      calls.push(input.assetId);
+      return { path: input.pathBase + '.png', sha256: hash(input.assetId), version: 1, size: 800 };
+    },
+    async editAsset() { throw new Error('UNEXPECTED_EDIT'); },
+    async getAsset({ assetId }) { return assetId === 'hero01' ? existing : null; }
+  });
+  const result = await tool.execute({
+    artDirection: 'Painterly dark fantasy with a restrained iron and ember palette',
+    assets: [
+      asset('hero01'),
+      asset('enemy01', { kind: 'enemy', role: 'undead enemy', binding: { gameObjectId: 'undead' }, pathBase: 'public/assets/enemies/undead' })
+    ]
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(result.created, 1);
+  assert.equal(result.reused, 1);
+  assert.equal(result.assets[0].status, 'reused');
+  assert.deepEqual(calls, ['enemy01']);
+});
+
+test('asset set rejects an existing stable ID with conflicting metadata before spending', async () => {
+  let generated = 0;
+  const tool = createGameAssetSetTool({
+    async generateAsset() { generated++; return {}; },
+    async editAsset() { throw new Error('UNEXPECTED_EDIT'); },
+    async getAsset({ assetId }) {
+      return assetId === 'hero01' ? {
+        assetId: 'hero01', path: 'public/assets/characters/hero01.png', sha256: hash('hero01'),
+        scope: 'game', kind: 'enemy', role: 'different role', binding: { gameObjectId: 'other' }
+      } : null;
+    }
+  });
+  await assert.rejects(() => tool.execute({
+    artDirection: 'Painterly dark fantasy with a restrained iron and ember palette',
+    assets: [asset('hero01'), asset('enemy01', { kind: 'enemy', binding: { gameObjectId: 'enemy' }, pathBase: 'public/assets/enemies/enemy01' })]
+  }), /GAME_ASSET_SET_ASSET_ID_CONFLICT/);
+  assert.equal(generated, 0);
+});
+
 test('asset variants never run when their reference generation failed', async () => {
   const calls = [];
   const tool = createGameAssetSetTool({
