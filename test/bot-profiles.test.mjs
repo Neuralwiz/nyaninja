@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeBotProfiles, parseBotProfilesConfig, resolveBotProfile } from '../src/core/bot-profiles.mjs';
+import { botProfileAssignmentsDigest, normalizeBotProfiles, parseBotProfilesConfig, resolveBotProfile } from '../src/core/bot-profiles.mjs';
 
 const profile = {
   id: 'researcher',
@@ -56,4 +56,19 @@ test('bot profile configuration fails closed on malformed or duplicate profiles'
   assert.throws(() => normalizeBotProfiles([profile, profile]), /MISSION_BOT_PROFILE_DUPLICATE/);
   assert.throws(() => normalizeBotProfiles([{ ...profile, mode: 'autonomous-root' }]), /MISSION_BOT_PROFILE_INVALID/);
   assert.throws(() => normalizeBotProfiles([{ ...profile, independentReviewRequired: false }]), /MISSION_BOT_PROFILE_INVALID/);
+});
+
+
+test('mission bot digest pins assigned profile versions without coupling unrelated profiles', () => {
+  const unrelated = { ...profile, id: 'writer', version: '1.0.0', role: 'Writer' };
+  const assignment = [{ id: 'researcher', version: '1.0.0' }];
+  const first = botProfileAssignmentsDigest([profile, unrelated], assignment);
+  const unrelatedChanged = botProfileAssignmentsDigest([profile, { ...unrelated, description: 'Unrelated profile changed.' }], assignment);
+  const assignedChanged = botProfileAssignmentsDigest([{ ...profile, description: 'Assigned profile changed.' }, unrelated], assignment);
+  assert.equal(first, unrelatedChanged);
+  assert.notEqual(first, assignedChanged);
+  assert.equal(
+    botProfileAssignmentsDigest([profile], []),
+    botProfileAssignmentsDigest([{ ...profile, description: 'No task uses this profile.' }], [])
+  );
 });
