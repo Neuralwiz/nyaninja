@@ -31,6 +31,17 @@ export function normalizeReplayEvent(detail = {}, fallbackIndex = 0) {
   };
 }
 
+export function mergeReplayEvent(events, normalized) {
+  const existing = events.find(item => item.id === normalized.id);
+  if (existing) {
+    // Reopened missions produce the same receipt identity but a fresh DOM tree.
+    if (normalized.turnElement) existing.turnElement = normalized.turnElement;
+    return false;
+  }
+  events.push(normalized);
+  return true;
+}
+
 export function buildReplaySequence(events = [], intervalMs = 115) {
   return events.map((event, index) => ({
     ...event,
@@ -137,12 +148,10 @@ function installMissionReplay() {
       missions.set(activeMissionId, events);
       while (missions.size > MAX_MISSIONS) missions.delete(missions.keys().next().value);
     }
-    const existing = events.find(item => item.id === normalized.id);
-    if (existing) {
-      if (!existing.turnElement && normalized.turnElement) existing.turnElement = normalized.turnElement;
+    if (!mergeReplayEvent(events, normalized)) {
+      if (dialog.open) render();
       return;
     }
-    events.push(normalized);
     if (events.length > MAX_REPLAY_EVENTS) events.splice(0, events.length - MAX_REPLAY_EVENTS);
     if (dialog.open) render();
     toggle.disabled = false;
@@ -180,6 +189,7 @@ function installMissionReplay() {
     };
     tick();
   });
+  dialog.addEventListener("cancel", stopPlayback);
   close.addEventListener("click", () => { stopPlayback(); dialog.close(); });
   dialog.addEventListener("click", event => {
     if (event.target === dialog) { stopPlayback(); dialog.close(); }
