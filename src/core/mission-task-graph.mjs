@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
-import { normalizeBotProfiles, resolveBotProfile } from './bot-profiles.mjs';
+import { normalizeBotProfiles, resolveBotProfile, resolveBotProfileLimits, selectBotProfileForTask } from './bot-profiles.mjs';
 
 const MAX_TASKS = 24;
 const MAX_PARALLELISM = 4;
@@ -133,9 +133,12 @@ export function compileMissionPlan({ plan, capabilityProfiles, botProfiles = [],
     if (!Object.hasOwn(RISK, task.risk) || RISK[task.risk] > RISK[profile.maxRisk]) fail('MISSION_TASK_RISK_EXCEEDS_PROFILE');
     const permissions = assertStringList(task.permissions ?? [], 'MISSION_TASK_PERMISSIONS_INVALID', 32);
     if (permissions.some(permission => !profile.permissions.has(permission))) fail('MISSION_TASK_PERMISSION_ESCALATION');
-    const worker = task.worker === undefined ? null : resolveBotProfile(trustedBotProfiles, task.worker, {
-      capability: { id: capabilityId, version: capabilityVersion }, risk: task.risk, permissions
-    });
+    const workerTask = { capability: { id: capabilityId, version: capabilityVersion }, risk: task.risk, permissions };
+    const worker = task.worker === null ? null
+      : task.worker === undefined || task.worker === 'auto'
+        ? selectBotProfileForTask(trustedBotProfiles, workerTask)
+        : resolveBotProfile(trustedBotProfiles, task.worker, workerTask);
+    const workerLimits = worker ? resolveBotProfileLimits(worker) : null;
     const dependsOn = assertStringList(task.dependsOn ?? [], 'MISSION_TASK_DEPENDENCIES_INVALID', 8);
     if (dependsOn.includes(task.id)) fail('MISSION_TASK_SELF_DEPENDENCY');
     const context = boundedJson(task.context ?? {}, 8192, 'MISSION_TASK_CONTEXT_INVALID');
@@ -157,7 +160,10 @@ export function compileMissionPlan({ plan, capabilityProfiles, botProfiles = [],
       context,
       resultSchema: task.resultSchema
     };
-    if (worker) normalizedTask.worker = { id: worker.id, version: worker.version };
+    if (worker) {
+      normalizedTask.worker = { id: worker.id, version: worker.version };
+      normalizedTask.workerLimits = { ...workerLimits };
+    }
     return normalizedTask;
   });
 
@@ -202,7 +208,7 @@ export function compileMissionPlan({ plan, capabilityProfiles, botProfiles = [],
     tasks: Object.freeze(tasks.map(task => Object.freeze({
       ...task,
       capability: Object.freeze(task.capability),
-      ...(task.worker ? { worker: Object.freeze({ ...task.worker }) } : {}),
+      ...(task.worker ? { worker: Object.freeze({ ...task.worker }), workerLimits: Object.freeze({ ...task.workerLimits }) } : {}),
       permissions: Object.freeze(task.permissions),
       dependsOn: Object.freeze(task.dependsOn),
       context: deepFreeze(task.context)
@@ -229,6 +235,16 @@ export function verifyCompiledMissionPlan(compiledPlan, { missionId, projectId }
       !Array.isArray(compiledPlan.topologicalOrder) ||
       compiledPlan.topologicalOrder.length !== compiledPlan.tasks.length ||
       !/^[a-f0-9]{64}$/.test(compiledPlan.planDigest || '')) return false;
+  for (const task of compiledPlan.tasks) {
+    if (task?.worker && task.workerLimits !== undefined) {
+      const limits = task.workerLimits;
+      if (!isRecord(limits) || !Number.isInteger(limits.maxParallelTasks) || limits.maxParallelTasks < 1 || limits.maxParallelTasks > 4 ||
+          !Number.isSafeInteger(limits.maxModelCostMicroUsd) || limits.maxModelCostMicroUsd < 1 || limits.maxModelCostMicroUsd > 5_000_000 ||
+          !Number.isInteger(limits.maxExecutionMs) || limits.maxExecutionMs < 1_000 || limits.maxExecutionMs > 900_000 ||
+          !Number.isInteger(limits.maxSteps) || limits.maxSteps < 1 || limits.maxSteps > 64 ||
+          !Number.isInteger(limits.maxOutputBytes) || limits.maxOutputBytes < 1_024 || limits.maxOutputBytes > 64 * 1024) return false;
+    } else if (!task?.worker && task?.workerLimits !== undefined) return false;
+  }
   const taskIds = compiledPlan.tasks.map(task => task?.id);
   if (taskIds.some(id => typeof id !== 'string') ||
       new Set(taskIds).size !== taskIds.length ||
@@ -287,5 +303,27 @@ export function selectReadyTasks(compiledPlan, taskStates = {}, activeCount = 0)
   if (!Number.isInteger(activeCount) || activeCount < 0) fail('MISSION_ACTIVE_COUNT_INVALID');
   const readiness = deriveTaskReadiness(compiledPlan, taskStates);
   const slots = Math.max(0, compiledPlan.maxParallelism - activeCount);
-  return readiness.filter(item => item.status === 'ready').slice(0, slots).map(item => item.taskId);
+  if (!slots) return [];
+  const tasks = new Map(compiledPlan.tasks.map(task => [task.id, task]));
+  const activeByWorker = new Map();
+  for (const [taskId, state] of Object.entries(taskStates)) {
+    if (state?.status !== 'running') continue;
+    const worker = tasks.get(taskId)?.worker;
+    if (!worker) continue;
+    const key = worker.id + '@' + worker.version;
+    activeByWorker.set(key, (activeByWorker.get(key) ?? 0) + 1);
+  }
+  const selected = [];
+  for (const item of readiness) {
+    if (item.status !== 'ready' || selected.length >= slots) continue;
+    const task = tasks.get(item.taskId);
+    if (!task?.worker) { selected.push(item.taskId); continue; }
+    const key = task.worker.id + '@' + task.worker.version;
+    const limit = task.workerLimits?.maxParallelTasks ?? 1;
+    const active = activeByWorker.get(key) ?? 0;
+    if (active >= limit) continue;
+    selected.push(item.taskId);
+    activeByWorker.set(key, active + 1);
+  }
+  return selected;
 }

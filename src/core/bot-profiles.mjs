@@ -6,6 +6,17 @@ const fail = code => { throw new Error(code); };
 const PROFILE_ID = /^[a-z][a-z0-9_-]{1,63}$/;
 const CAPABILITY_ID = /^[a-z][a-z0-9._-]{1,63}$/;
 const PERMISSION_ID = /^[a-z][a-z0-9._:-]{1,95}$/;
+const DEFAULT_BOT_LIMITS = Object.freeze({ maxParallelTasks: 1, maxModelCostMicroUsd: 250_000, maxExecutionMs: 180_000, maxSteps: 12, maxOutputBytes: 64 * 1024 });
+function normalizeBotLimits(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+      !Number.isInteger(value.maxParallelTasks) || value.maxParallelTasks < 1 || value.maxParallelTasks > 4 ||
+      !Number.isSafeInteger(value.maxModelCostMicroUsd) || value.maxModelCostMicroUsd < 1 || value.maxModelCostMicroUsd > 5_000_000 ||
+      !Number.isInteger(value.maxExecutionMs) || value.maxExecutionMs < 1_000 || value.maxExecutionMs > 900_000 ||
+      !Number.isInteger(value.maxSteps) || value.maxSteps < 1 || value.maxSteps > 64 ||
+      !Number.isInteger(value.maxOutputBytes) || value.maxOutputBytes < 1_024 || value.maxOutputBytes > 64 * 1024) fail('MISSION_BOT_PROFILE_LIMITS_INVALID');
+  return Object.freeze({ maxParallelTasks: value.maxParallelTasks, maxModelCostMicroUsd: value.maxModelCostMicroUsd,
+    maxExecutionMs: value.maxExecutionMs, maxSteps: value.maxSteps, maxOutputBytes: value.maxOutputBytes });
+}
 
 /** Parse the one trusted Worker configuration shared by the Mission DO and Operator. */
 export function parseBotProfilesConfig(encoded) {
@@ -38,6 +49,7 @@ export function normalizeBotProfiles(profiles = []) {
         profile.permissions.some(value => typeof value !== 'string' || !PERMISSION_ID.test(value)) ||
         new Set(profile.permissions).size !== profile.permissions.length ||
         (profile.workspaceScope !== undefined && !['none', 'task_snapshot'].includes(profile.workspaceScope)) ||
+        (profile.limits !== undefined && (!profile.limits || typeof profile.limits !== 'object' || Array.isArray(profile.limits))) ||
         (profile.independentReviewRequired !== undefined && profile.independentReviewRequired !== true)) {
       fail('MISSION_BOT_PROFILE_INVALID');
     }
@@ -69,6 +81,7 @@ export function normalizeBotProfiles(profiles = []) {
       capabilities: Object.freeze(capabilities),
       permissions: Object.freeze([...profile.permissions].sort()),
       workspaceScope,
+      ...(profile.limits !== undefined ? { limits: normalizeBotLimits(profile.limits) } : {}),
       independentReviewRequired: true
     });
   });
@@ -127,4 +140,27 @@ export function resolveBotProfile(profiles, assignment, task) {
     fail('MISSION_BOT_WORKSPACE_SCOPE_INVALID');
   }
   return profile;
+}
+
+
+/** Conservative defaults for legacy profiles; explicit limits are immutable profile data. */
+export function resolveBotProfileLimits(profile) {
+  if (!profile || typeof profile !== 'object') fail('MISSION_BOT_PROFILE_LIMITS_INVALID');
+  return profile.limits ? normalizeBotLimits(profile.limits) : DEFAULT_BOT_LIMITS;
+}
+
+/** Deterministic least-privilege assignment using exact trusted capability versions. */
+export function selectBotProfileForTask(profiles = [], task) {
+  const trusted = normalizeBotProfiles(profiles);
+  const candidates = [];
+  for (const profile of trusted) {
+    try { resolveBotProfile(trusted, { id: profile.id, version: profile.version }, task); candidates.push(profile); }
+    catch {}
+  }
+  candidates.sort((left, right) =>
+    RISK[left.maxRisk] - RISK[right.maxRisk] ||
+    left.permissions.length - right.permissions.length ||
+    left.capabilities.length - right.capabilities.length ||
+    left.id.localeCompare(right.id) || left.version.localeCompare(right.version));
+  return candidates[0] ?? null;
 }
