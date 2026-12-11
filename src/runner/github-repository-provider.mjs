@@ -194,8 +194,8 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch 
     if (!manifest || manifest.schema !== 'nyaninja/github-repository-manifest/v1' ||
         manifest.provider !== 'github' || manifest.complete !== true ||
         !validRepository(manifest.repository) ||
-        !/^[a-f0-9]{40,64}$/i.test(manifest.resolvedCommitSha ?? '') ||
-        !/^[a-f0-9]{40,64}$/i.test(manifest.upstreamTreeSha ?? '') ||
+        !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(manifest.resolvedCommitSha ?? '') ||
+        !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(manifest.upstreamTreeSha ?? '') ||
         !/^[a-f0-9]{64}$/.test(manifestSha256 ?? '') ||
         !Array.isArray(manifest.files) || manifest.files.length !== manifest.fileCount) {
       fail('GITHUB_REPOSITORY_MANIFEST_INVALID');
@@ -209,7 +209,7 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch 
     const seenPaths = new Set();
     const seenFoldedPaths = new Set();
     for (const file of files) {
-      if (!safePath(file?.path) || !/^[a-f0-9]{40,64}$/i.test(file?.sha ?? '') ||
+      if (!safePath(file?.path) || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(file?.sha ?? '') ||
           !Number.isSafeInteger(file?.size) || file.size < 0 ||
           !['100644', '100755'].includes(file.mode ?? '100644')) {
         fail('GITHUB_REPOSITORY_MANIFEST_FILE_INVALID');
