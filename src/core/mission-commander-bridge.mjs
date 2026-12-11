@@ -421,12 +421,13 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry = 
         if (!/^[a-f0-9]{64}$/.test(mission.missionRunnerBindingDigest)) {
           return { status: 'blocked', reason: 'COMMANDER_RUNNER_BINDING_DIGEST_MISSING', missionId, projectId, planDigest: compiledPlan.planDigest };
         }
-        let currentRunnerDigest = null;
+        let currentRunnerProfile = null;
         try {
-          const current = await coordinator.getMissionExecutionProfileDigests?.({ compiledPlan });
-          currentRunnerDigest = current?.missionRunnerBindingDigest ?? null;
+          currentRunnerProfile = await coordinator.getMissionExecutionProfileDigests?.({ compiledPlan });
         } catch {}
-        if (currentRunnerDigest !== null && !/^[a-f0-9]{64}$/.test(currentRunnerDigest)) {
+        const currentRunnerDigest = currentRunnerProfile?.missionRunnerBindingDigest ?? null;
+        if (!isRecord(currentRunnerProfile) ||
+            (currentRunnerDigest !== null && !/^[a-f0-9]{64}$/.test(currentRunnerDigest))) {
           return { status: 'blocked', reason: 'COMMANDER_RUNNER_BINDING_DIGEST_CHECK_UNAVAILABLE', missionId, projectId, planDigest: compiledPlan.planDigest };
         }
         if (currentRunnerDigest !== (mission.missionRunnerBindingDigest ?? null)) {
