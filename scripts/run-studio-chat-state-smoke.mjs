@@ -34,7 +34,7 @@ function sse(res, events, { close = true, dropAfter = false } = {}) {
 // A research run as the Worker really streams it, plumbing included, paused halfway for inspection.
 async function researchRun(res, missionId) {
   log.push('research:started');
-  res.on('close', () => log.push('research:response-closed'));
+  res.on('close', () => log.push('research:response-closed:closed=' + Boolean(liveResearch?.closed) + ':subscribers=' + (liveResearch?.subscribers.size ?? 0)));
   liveResearch = { missionId, epoch: 'smoke-research-epoch', frames: [], subscribers: new Set(), seq: 0, closed: false };
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-nyaninja-live-epoch': liveResearch.epoch });
   const write = (event, data) => {
@@ -146,6 +146,7 @@ const server = createServer(async (req, res) => {
     if (liveResearch && path.endsWith('/missions/' + encodeURIComponent(liveResearch.missionId) + '/live')) {
       const after = Number(url.searchParams.get('after') || 0);
       const epoch = url.searchParams.get('epoch') || '';
+      log.push('live:attach:' + after + ':' + epoch + ':closed=' + liveResearch.closed);
       if (!liveResearch || epoch !== liveResearch.epoch || !Number.isSafeInteger(after) || after < 0) {
         res.writeHead(404, { 'content-type': 'application/json' });
         return res.end(JSON.stringify({ ok: false, error: 'LIVE_RUN_NOT_FOUND' }));
@@ -282,6 +283,7 @@ const done = await page.evaluate(() => {
     suggestions: [...item.querySelectorAll('.suggestion')].map(button => button.textContent), actions: [...item.querySelectorAll('.turn-action')].map(button => button.getAttribute('aria-label')),
     mode: document.querySelector('#commandForm').dataset.mode };
 });
+console.log('CHAT_STATE_RESEARCH_DIAGNOSTIC', JSON.stringify({ serverLog: log, chatCalls, historyCalls, liveResearch: liveResearch ? { missionId: liveResearch.missionId, seq: liveResearch.seq, closed: liveResearch.closed, subscribers: liveResearch.subscribers.size } : null }));
 check('what NyaNinja wrote while working stays in the turn, between its step groups', done.order === 'steps > text:Jag läser Wikipedia först. > steps > answer', done.order);
 check('finished groups fold into plain summaries', done.summaries.join(' | ') === 'Sökte efter mount everest höjd, läste sv.wikipedia.org/wiki/Mount_Everest | Läste britannica.com/place/Mount-Everest' && done.closed && done.open === 0, done.summaries.join(' | '));
 check('…with the time it took', /^\d+ s$/.test(done.meta), done.meta);
