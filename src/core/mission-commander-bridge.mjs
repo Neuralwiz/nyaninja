@@ -415,6 +415,25 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry = 
         }
       }
 
+      // Runner bindings are a separate execution plane from ToolRegistry bindings.
+      // If they were configured at commit time, they must still match before any task dispatch.
+      if (mission.missionRunnerBindingDigest != null) {
+        if (!/^[a-f0-9]{64}$/.test(mission.missionRunnerBindingDigest)) {
+          return { status: 'blocked', reason: 'COMMANDER_RUNNER_BINDING_DIGEST_MISSING', missionId, projectId, planDigest: compiledPlan.planDigest };
+        }
+        let currentRunnerDigest = null;
+        try {
+          const current = await coordinator.getMissionExecutionProfileDigests?.({ compiledPlan });
+          currentRunnerDigest = current?.missionRunnerBindingDigest ?? null;
+        } catch {}
+        if (!/^[a-f0-9]{64}$/.test(currentRunnerDigest ?? '')) {
+          return { status: 'blocked', reason: 'COMMANDER_RUNNER_BINDING_DIGEST_CHECK_UNAVAILABLE', missionId, projectId, planDigest: compiledPlan.planDigest };
+        }
+        if (currentRunnerDigest !== mission.missionRunnerBindingDigest) {
+          return { status: 'blocked', reason: 'COMMANDER_RUNNER_BINDINGS_CHANGED', missionId, projectId, planDigest: compiledPlan.planDigest };
+        }
+      }
+
       // Approval is a Mission state transition, not merely a transient chat card.
       // Re-entry reads the exact permit recorded for this immutable plan before
       // allowing the same task graph to continue.
