@@ -881,6 +881,7 @@ test('registry verifier exposes a version-bound read-only reconciliation adapter
           source: 'provider-operation-lookup',
           operationKey: input.idempotencyKey,
           observedStatus: 'absent',
+          authoritative: true,
           sourceDigest: 'f'.repeat(64)
         }
       };
