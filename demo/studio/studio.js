@@ -1303,7 +1303,7 @@ async function streamChat({message,history,image,webSearch,clientMessageId,signa
   else if(event==="session"){
    if(typeof payload.missionId==="string"&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(payload.missionId)){
     const changed=activeMissionId!==payload.missionId;
-    activeMissionId=payload.missionId;try{localStorage.setItem(missionStorageKey,activeMissionId);localStorage.setItem(missionConfirmationKey,activeMissionId);}catch{}
+    activeMissionId=payload.missionId;announceMissionReplayContext();try{localStorage.setItem(missionStorageKey,activeMissionId);localStorage.setItem(missionConfirmationKey,activeMissionId);}catch{}
     if(changed)renderMissionLibrary();
    }
   }
@@ -1316,7 +1316,7 @@ async function streamChat({message,history,image,webSearch,clientMessageId,signa
   else if(event==="terminal_output")onTerminalOutput?.(payload);
   else if(event==="done"){
    if(typeof payload.missionId==="string"&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(payload.missionId)){
-    activeMissionId=payload.missionId;try{localStorage.setItem(missionStorageKey,activeMissionId);}catch{}
+    activeMissionId=payload.missionId;announceMissionReplayContext();try{localStorage.setItem(missionStorageKey,activeMissionId);}catch{}
    }
    liveCursor=null;finished=true;onDone(payload);
   }
@@ -2118,7 +2118,7 @@ async function openSavedMission(missionId){
   renderMissionLibrary();afterMenuChoice();
   if(!window.matchMedia("(hover: none)").matches)$("#commandInput").focus();
  }else{
-  activeMissionId=previousMissionId;try{if(activeMissionId){localStorage.setItem(missionStorageKey,activeMissionId);localStorage.setItem(missionConfirmationKey,activeMissionId);}else{localStorage.removeItem(missionStorageKey);localStorage.removeItem(missionConfirmationKey);}}catch{}
+  activeMissionId=previousMissionId;announceMissionReplayContext();try{if(activeMissionId){localStorage.setItem(missionStorageKey,activeMissionId);localStorage.setItem(missionConfirmationKey,activeMissionId);}else{localStorage.removeItem(missionStorageKey);localStorage.removeItem(missionConfirmationKey);}}catch{}
   chatHistory.length=0;$("#chatLog").replaceChildren();$("#chatLog").classList.remove("active");
   await restoreChatSession();
  }
@@ -2127,6 +2127,7 @@ function startNewMission({quiet=false}={}){
  if($("#commandForm").classList.contains("busy")){toast("Vänta tills den aktiva körningen är klar.");return;}
  const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);
  activeMissionId=crypto.randomUUID?crypto.randomUUID():[...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");
+ announceMissionReplayContext();
  try{localStorage.setItem(missionStorageKey,activeMissionId);localStorage.removeItem(missionConfirmationKey);}catch{}
  chatHistory.length=0;$("#chatLog").replaceChildren();$("#chatLog").classList.remove("active");activeTurn=null;clearInterval(turnTicker);turnTicker=null;setOperatorState("Redo","success");
  setGameLibraryOpen(false);setMemoryOpen(false);setChatTitle("");resetProgress();buildBoard.clear();studioDismissed=false;if(!studioHasContent())setStudioOpen(false,{auto:true});renderMissionLibrary();
