@@ -57,9 +57,18 @@ function failureOf(receipt) {
 }
 
 export function createProgressLedger(state = null) {
- // actionKey -> {outcome, failure}; outcomes is every outcome digest seen in this run.
- const actions = new Map(Array.isArray(state?.actions) ? state.actions.filter(entry => Array.isArray(entry) && entry.length === 2) : []);
- const outcomes = new Set(Array.isArray(state?.outcomes) ? state.outcomes : []);
+ // Checkpoint data is persisted across resumes and must never be trusted merely because it
+ // has the right shape. A missing/unknown schema or malformed digest resets the ledger rather
+ // than allowing stale or forged observations to suppress real progress.
+ const compatibleState = state?.schema === 'nyaninja/progress-ledger/v1';
+ const actionEntries = compatibleState && Array.isArray(state.actions) ? state.actions.slice(-MAX_ACTIONS) : [];
+ const actions = new Map(actionEntries.filter(entry => Array.isArray(entry) && entry.length === 2 &&
+  typeof entry[0] === 'string' && entry[0].length > 0 && entry[0].length <= 8192 &&
+  entry[1] && typeof entry[1] === 'object' && !Array.isArray(entry[1]) &&
+  typeof entry[1].outcome === 'string' && /^[a-f0-9]{64}$/.test(entry[1].outcome) &&
+  (entry[1].failure === null || (typeof entry[1].failure === 'string' && entry[1].failure.length <= 100))));
+ const outcomeEntries = compatibleState && Array.isArray(state.outcomes) ? state.outcomes.slice(-MAX_ACTIONS * 2) : [];
+ const outcomes = new Set(outcomeEntries.filter(value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)));
  return {
   /**
    * Classify one step from its tool receipts. Non-tool receipts (model, plan, notices) and
