@@ -8,7 +8,7 @@ import { isUserProjectWorkspacePath } from "../policy/project-workspace-paths.mj
 import { assertWorkspaceSnapshotPaths } from "./repository-workspace-preflight.mjs";
 import { MAX_BROWSER_PROGRAM_CHARS } from "../adapters/browser/page-agent.mjs";
 import {
-  CONTAINER_FILE_SCRIPT, MAX_DOWNLOAD_BYTES, MAX_RUNNING_JOBS, MAX_UPLOAD_BYTES, TERMINAL_JOB_SCRIPT, TERMINAL_JOB_WRAPPER,
+  CONTAINER_FILE_SCRIPT, EXECUTION_CAPACITY_SCRIPT, MAX_DOWNLOAD_BYTES, MAX_RUNNING_JOBS, MAX_UPLOAD_BYTES, TERMINAL_JOB_SCRIPT, TERMINAL_JOB_WRAPPER,
   TERMINAL_SESSION_WRAPPER, readHeadTail, terminalText, validateJobInput, validateTerminalBatchInput
 } from "./terminal-session.mjs";
 import { standaloneArtifactBundle, validateNinjaBuildArtifactBundle } from "../build/ninja-build-plan.mjs";
@@ -283,6 +283,20 @@ export class NyaNinjaExecutionAgent extends Agent {
     if (ctx.container?.running) {
       void ctx.blockConcurrencyWhile(() => ctx.container.setInactivityTimeout(TERMINAL_IDLE_TIMEOUT_MS));
     }
+  }
+
+  /** Live resource view used by Mission scheduling; measurements come from this project's Linux cgroup. */
+  async getMissionConcurrencyTelemetry() {
+    const container = await this.ensureContainer();
+    const telemetry = JSON.parse(await runPython(container, EXECUTION_CAPACITY_SCRIPT, {}));
+    if (!Number.isInteger(telemetry.cpuSlots) || telemetry.cpuSlots < 1 ||
+        !Number.isSafeInteger(telemetry.availableMemoryBytes) || telemetry.availableMemoryBytes < 1 ||
+        !Number.isSafeInteger(telemetry.memoryPerTaskBytes) || telemetry.memoryPerTaskBytes < 1 ||
+        !Number.isInteger(telemetry.runnerSlots) || telemetry.runnerSlots < 0 ||
+        !Number.isInteger(telemetry.activeCpuProcesses) || telemetry.activeCpuProcesses < 0) {
+      throw new Error("EXECUTION_CAPACITY_TELEMETRY_INVALID");
+    }
+    return telemetry;
   }
 
   executeTerminal(input = {}, workspaceSnapshot = null, binaryAssets = []) {
