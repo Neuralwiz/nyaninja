@@ -504,9 +504,33 @@ export class NyaNinjaExecutionAgent extends Agent {
   manageJob(input = {}, workspaceSnapshot = null, binaryAssets = []) {
     const request = validateJobInput(input);
     if (request.op !== "start" && request.op !== "stop") return this.manageJobSerial(request, null, []);
-    const execution = this.terminalQueue.then(() => this.manageJobSerial(request, workspaceSnapshot, binaryAssets));
-    this.terminalQueue = execution.catch(() => undefined);
-    return execution;
+
+    // Workspace import + process creation are serialized because they touch the shared container.
+    // Readiness waiting is deliberately outside the queue: a slow dev-server boot must not block
+    // unrelated terminal work, job inspection, or another independent process launch.
+    const launch = this.terminalQueue.then(() => this.manageJobSerial(
+      request.op === "start" ? { ...request, waitSeconds: 0 } : request,
+      workspaceSnapshot,
+      binaryAssets
+    ));
+    this.terminalQueue = launch.catch(() => undefined);
+    if (request.op !== "start") return launch;
+
+    return launch.then(async started => {
+      if (started?.status !== "ok") return started;
+      const readiness = await this.manageJobSerial({
+        op: "wait",
+        id: request.id,
+        ...(request.port !== undefined ? { port: request.port } : {}),
+        waitSeconds: request.waitSeconds ?? (request.port ? 20 : 3),
+        ...(request.waitFor !== undefined ? { waitFor: request.waitFor } : {}),
+        ...(request.tailChars !== undefined ? { tailChars: request.tailChars } : {})
+      }, null, []);
+      return {
+        ...readiness,
+        workspaceImport: started.workspaceImport ?? readiness.workspaceImport
+      };
+    });
   }
 
   async manageJobSerial(request, workspaceSnapshot = null, binaryAssets = []) {
