@@ -1798,6 +1798,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const ownerApprovalRequests = [];
   if (missionContext?.runId) runId = missionContext.runId;
   let missionLeaseGeneration = missionContext?.leaseGeneration ?? null;
+  const currentMissionRunFence = () => projectCoordinator && missionId && Number.isSafeInteger(missionLeaseGeneration)
+    ? { missionId, runId, attemptId, generation: missionLeaseGeneration } : null;
   let missionRunStarted = false;
   if (projectCoordinator && missionId) {
     try {
@@ -4235,7 +4237,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       },
       execute: async ({ path, content, mode, expectedSha256 }) => {
         emit({ type: 'workspace.write_started', path, mode });
-        const result = await projectCoordinator.writeWorkspaceFile({ path, content, mode, expectedSha256 });
+        const result = await projectCoordinator.writeWorkspaceFile({ path, content, mode, expectedSha256, missionRunFence: currentMissionRunFence() });
         emit({ type: 'workspace.write_completed', path, sha256: result.sha256, version: result.version });
         return result;
       }
@@ -4258,7 +4260,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       },
       execute: async ({ path, content, expectedSha256 }) => {
         emit({ type: 'workspace.append_started', path });
-        const result = await projectCoordinator.appendWorkspaceFile({ path, content, expectedSha256 });
+        const result = await projectCoordinator.appendWorkspaceFile({ path, content, expectedSha256, missionRunFence: currentMissionRunFence() });
         emit({ type: 'workspace.write_completed', path, sha256: result.sha256, version: result.version });
         return result;
       }
@@ -4281,7 +4283,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       },
       execute: async ({ path, version, expectedSha256 }) => {
         emit({ type: 'workspace.restore_started', path, version });
-        const result = await projectCoordinator.restoreWorkspaceFile({ path, version, expectedSha256 });
+        const result = await projectCoordinator.restoreWorkspaceFile({ path, version, expectedSha256, missionRunFence: currentMissionRunFence() });
         emit({ type: 'workspace.write_completed', path, sha256: result.sha256, version: result.version });
         return result;
       }
@@ -4301,9 +4303,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         },
         required: ['path', 'expectedSha256'], additionalProperties: false
       },
-      execute: async ({ path, expectedSha256 }) => projectCoordinator.deleteWorkspaceFile({ path, expectedSha256 })
+      execute: async ({ path, expectedSha256 }) => projectCoordinator.deleteWorkspaceFile({ path, expectedSha256, missionRunFence: currentMissionRunFence() })
     });
-    registry.register(createWorkspaceApplyEditsTool({ coordinator: projectCoordinator, emit }));
+    registry.register(createWorkspaceApplyEditsTool({ coordinator: projectCoordinator, emit, getMissionRunFence: currentMissionRunFence }));
   }
 
 
