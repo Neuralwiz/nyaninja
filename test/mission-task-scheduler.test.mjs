@@ -399,3 +399,72 @@ test('scheduler awaits Mission activity persistence before execution and return'
   assert.ok(persisted.includes('mission.task_started'));
   assert.ok(persisted.includes('mission.task_completed'));
 });
+
+test('scheduler adapts concurrency to trusted live capacity and respects the plan ceiling', async () => {
+  const compiled = plan([task('a'), task('b'), task('c'), task('d')]);
+  const active = new Set();
+  let peak = 0;
+  let budgetCalls = 0;
+  const result = await runMissionTaskGraph({
+    compiledPlan: compiled, store: createMemoryMissionTaskStore(), authorizeTask: allow,
+    getConcurrencyBudget: async input => {
+      budgetCalls++;
+      assert.equal(input.planMaxParallelism, 2);
+      return { maxParallelism: input.activeTaskCount === 0 ? 1 : 2, source: 'test-capacity' };
+    },
+    executeTask: async ({ task }) => {
+      active.add(task.id);
+      peak = Math.max(peak, active.size);
+      await new Promise(resolve => setTimeout(resolve, 3));
+      active.delete(task.id);
+      return { taskId: task.id };
+    },
+    verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest })
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(peak, 1);
+  assert.ok(budgetCalls >= 1);
+});
+
+test('scheduler clamps live concurrency to the immutable plan ceiling', async () => {
+  const compiled = plan([task('a'), task('b'), task('c')]);
+  const active = new Set();
+  let peak = 0;
+  const result = await runMissionTaskGraph({
+    compiledPlan: compiled, store: createMemoryMissionTaskStore(), authorizeTask: allow,
+    getConcurrencyBudget: async () => 4,
+    executeTask: async ({ task }) => {
+      active.add(task.id);
+      peak = Math.max(peak, active.size);
+      await new Promise(resolve => setTimeout(resolve, 4));
+      active.delete(task.id);
+      return { taskId: task.id };
+    },
+    verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest })
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(peak, 2);
+});
+
+test('scheduler falls back to one worker when live capacity telemetry is unavailable', async () => {
+  const compiled = plan([task('a'), task('b'), task('c')]);
+  const active = new Set();
+  let peak = 0;
+  const events = [];
+  const result = await runMissionTaskGraph({
+    compiledPlan: compiled, store: createMemoryMissionTaskStore(), authorizeTask: allow,
+    onEvent: event => events.push(event),
+    getConcurrencyBudget: async () => { throw new Error('capacity service offline'); },
+    executeTask: async ({ task }) => {
+      active.add(task.id);
+      peak = Math.max(peak, active.size);
+      await new Promise(resolve => setTimeout(resolve, 3));
+      active.delete(task.id);
+      return { taskId: task.id };
+    },
+    verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest })
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(peak, 1);
+  assert.ok(events.some(event => event.type === 'mission.concurrency_budget_unavailable'));
+});
