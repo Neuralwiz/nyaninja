@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import {
-  CONTAINER_FILE_SCRIPT, TERMINAL_JOB_SCRIPT, TERMINAL_JOB_WRAPPER, TERMINAL_SESSION_WRAPPER,
+  CONTAINER_FILE_SCRIPT, EXECUTION_CAPACITY_SCRIPT, TERMINAL_JOB_SCRIPT, TERMINAL_JOB_WRAPPER, TERMINAL_SESSION_WRAPPER,
   readHeadTail, terminalText, validateJobInput, validateTerminalBatchInput
 } from '../src/runner/terminal-session.mjs';
 
@@ -118,6 +118,21 @@ test('stale terminal job metadata never signals a recycled process identity', { 
     if (pid) spawnSync('python3', ['-c', 'import os,signal,sys; os.killpg(int(sys.argv[1]), signal.SIGKILL)', String(pid)], { env, stdio: 'ignore' });
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('execution capacity telemetry reads cgroup CPU, memory pressure and real background runner occupancy', { skip: !hasPython }, () => {
+  const { root, env } = sandbox();
+  try {
+    const result = python(env, EXECUTION_CAPACITY_SCRIPT, {});
+    assert.ok(Number.isInteger(result.cpuSlots) && result.cpuSlots >= 1);
+    assert.ok(Number.isSafeInteger(result.availableMemoryBytes) && result.availableMemoryBytes >= 1);
+    assert.equal(result.memoryPerTaskBytes, 536870912);
+    assert.equal(result.runnerSlots, 6);
+    assert.equal(result.activeRunnerJobs, 0);
+    assert.ok(Number.isInteger(result.activeCpuProcesses) && result.activeCpuProcesses >= 0);
+    assert.ok(result.cpuPressure === null || (result.cpuPressure >= 0 && result.cpuPressure <= 1));
+    assert.ok(result.memoryPressure === null || (result.memoryPressure >= 0 && result.memoryPressure <= 1));
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 test('container file moves write only to downloads or /tmp and read bounded files', { skip: !hasPython }, () => {
