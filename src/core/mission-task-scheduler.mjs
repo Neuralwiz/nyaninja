@@ -91,7 +91,7 @@ export async function runMissionTaskGraph({
           activeTaskCount: activeCount, taskCount: compiledPlan.tasks.length
         });
         const requested = Number.isInteger(observed) ? observed : observed?.maxParallelism;
-        if (!Number.isInteger(requested) || requested < 1 || requested > 4) {
+        if (!Number.isInteger(requested) || requested < 0 || requested > 4) {
           throw new Error('MISSION_CONCURRENCY_BUDGET_INVALID');
         }
         effectiveParallelism = Math.min(compiledPlan.maxParallelism, requested);
@@ -110,6 +110,7 @@ export async function runMissionTaskGraph({
     });
     const ready = selectReadyTasks({ ...compiledPlan, maxParallelism: effectiveParallelism }, states, activeCount);
     if (!ready.length) {
+      if (effectiveParallelism === 0) return { status: 'in_progress', reason: 'NO_EXECUTION_CAPACITY', taskStates: states, readiness };
       if (readiness.some(item => item.status === 'running')) return { status: 'in_progress', reason: 'TASKS_OWNED_BY_ACTIVE_WORKER', taskStates: states, readiness };
       return { status: 'blocked', reason: 'MISSION_TASK_GRAPH_STALLED', taskStates: states, readiness };
     }
