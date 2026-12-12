@@ -1803,10 +1803,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     try {
       await appendChatMissionEvent(projectCoordinator, {
         projectId, missionId, runId, attemptId, type: 'mission.agent_run_started',
-        payload: { runId, attemptId }
+        payload: { runId, attemptId, generation: missionLeaseGeneration }
       });
       missionRunStarted = true;
-      liveEmit({ type: 'mission.agent_run_started', missionId, runId });
+      liveEmit({ type: 'mission.agent_run_started', missionId, runId, generation: missionLeaseGeneration });
     } catch (error) {
       liveEmit({ type: 'mission.audit_persist_failed', event: 'agent_run_started', reason: String(error?.message ?? 'unknown').slice(0, 120) });
     }
@@ -1819,7 +1819,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     throw new Error('MISSION_RUN_START_NOT_PERSISTED');
   }
   if (missionId) liveEmit({ type: 'mission.session_ready', missionId, runId, resumed: missionContext?.resumed === true });
-  if (missionContext?.resumed) liveEmit({ type: 'mission.agent_run_resumed', missionId, runId });
+  if (missionContext?.resumed) liveEmit({ type: 'mission.agent_run_resumed', missionId, runId, generation: missionLeaseGeneration });
   const MAX_CHAT_AGENT_ACTIVITY = 128;
   const CHAT_AGENT_ACTIVITY_BATCH_SIZE = 4;
   let activityIndex = 0;
@@ -4767,8 +4767,15 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   });
     // Close the loop deterministically: never stop a game mission on source the playtester never saw.
     const buildTool = executionAgent && projectCoordinator ? registry.get('project_build') : null;
+    if (buildTool && projectCoordinator && missionId && !missionLeaseLost) {
+      try {
+        await projectCoordinator.assertMissionRunFence({
+          missionId, runId, attemptId, generation: missionLeaseGeneration, now: Date.now()
+        });
+      } catch { missionLeaseLost = true; }
+    }
     // A failed model (e.g. spent xAI credits) needs no model for this: build + playtest are deterministic.
-    if (buildTool && !signal?.aborted && ['completed', 'completed_with_caveat', 'blocked', 'failed'].includes(result?.status) &&
+    if (buildTool && !missionLeaseLost && !signal?.aborted && ['completed', 'completed_with_caveat', 'blocked', 'failed'].includes(result?.status) &&
         needsClosingRetest(result.receipts, body.message)) {
       emit({ type: 'build.closing_retest_started' });
       closingRetestRequested = true;
