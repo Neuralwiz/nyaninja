@@ -306,6 +306,57 @@ export class NyaNinjaExecutionAgent extends Agent {
     return execution;
   }
 
+  async assertMissionRunFence(fence) {
+    if (!fence || typeof fence.projectId !== "string" || !/^[a-f0-9]{32}$/.test(fence.projectId) ||
+        typeof fence.missionId !== "string" || typeof fence.runId !== "string" ||
+        typeof fence.attemptId !== "string" || !Number.isSafeInteger(fence.generation) || fence.generation < 1) {
+      throw new Error("MISSION_RUN_FENCE_REQUIRED");
+    }
+    const coordinator = this.env.REPAIR_COORDINATOR?.getByName(fence.projectId);
+    if (!coordinator || typeof coordinator.assertMissionRunFence !== "function") {
+      throw new Error("MISSION_RUN_FENCE_COORDINATOR_UNAVAILABLE");
+    }
+    await coordinator.assertMissionRunFence({
+      missionId: fence.missionId, runId: fence.runId, attemptId: fence.attemptId,
+      generation: fence.generation, now: Date.now()
+    });
+    return true;
+  }
+
+  async createMissionFenceGuard(fence, pollMs = 1000) {
+    await this.assertMissionRunFence(fence);
+    const controller = new AbortController();
+    let closed = false;
+    let checking = false;
+    let failure = null;
+    const timer = setInterval(async () => {
+      if (closed || checking || controller.signal.aborted) return;
+      checking = true;
+      try { await this.assertMissionRunFence(fence); }
+      catch (error) {
+        failure = error;
+        controller.abort(new Error("MISSION_RUN_FENCE_REJECTED"));
+      } finally { checking = false; }
+    }, pollMs);
+    return {
+      signal: controller.signal,
+      assertCurrent: async () => {
+        if (controller.signal.aborted) throw failure ?? new Error("MISSION_RUN_FENCE_REJECTED");
+        await this.assertMissionRunFence(fence);
+      },
+      close: () => { closed = true; clearInterval(timer); }
+    };
+  }
+
+  async terminateProcessGroup(container, pid) {
+    if (!Number.isSafeInteger(pid) || pid < 1) return;
+    // Commands are launched in a dedicated session; signal the whole process group,
+    // not only the timeout/bash parent returned by container.exec().
+    try { await container.exec(["kill", "-TERM", "--", "-" + pid], { cwd: "/workspace" }); } catch {}
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    try { await container.exec(["kill", "-KILL", "--", "-" + pid], { cwd: "/workspace" }); } catch {}
+  }
+
   async ensureContainer() {
     const container = this.ctx.container;
     if (!container) throw new Error("NYANINJA_LINUX_CONTAINER_NOT_CONFIGURED");
