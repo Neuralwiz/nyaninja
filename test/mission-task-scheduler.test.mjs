@@ -224,6 +224,40 @@ test('Durable Object task store enforces claim ownership and refuses expired-lea
   assert.equal(states.build.reason, 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN');
 });
 
+test('durable task claims reject expired and unbounded leases before writing state', async () => {
+  const store = createDurableObjectMissionTaskStore({ storage: fakeStorage() });
+  const base = {
+    projectId: 'p1', missionId: 'm1', planDigest: 'c'.repeat(64), taskId: 'bounded',
+    ownerId: 'operator', maxParallelism: 1, claimId: 'claim-bounded', now: 1000
+  };
+  await assert.rejects(store.claimTask({
+    ...base, leaseExpiresAt: new Date(1000).toISOString()
+  }), /MISSION_TASK_CLAIM_INVALID/);
+  await assert.rejects(store.claimTask({
+    ...base, leaseExpiresAt: new Date(1000 + 20 * 60_000 + 1).toISOString()
+  }), /MISSION_TASK_CLAIM_INVALID/);
+  assert.deepEqual(await store.getTaskStates(base), {});
+});
+
+test('durable task lease renewal rejects expired and excessive extensions without changing the claim', async () => {
+  const store = createDurableObjectMissionTaskStore({ storage: fakeStorage() });
+  const base = {
+    projectId: 'p1', missionId: 'm1', planDigest: 'd'.repeat(64), taskId: 'renew',
+    ownerId: 'operator', maxParallelism: 1, claimId: 'claim-renew',
+    leaseExpiresAt: new Date(10_000).toISOString(), now: 1000
+  };
+  assert.deepEqual(await store.claimTask(base), { claimed: true });
+  await assert.rejects(store.renewTaskLease({
+    ...base, now: 2000, leaseExpiresAt: new Date(2000).toISOString()
+  }), /MISSION_TASK_LEASE_RENEWAL_INVALID/);
+  await assert.rejects(store.renewTaskLease({
+    ...base, now: 2000, leaseExpiresAt: new Date(2000 + 20 * 60_000 + 1).toISOString()
+  }), /MISSION_TASK_LEASE_RENEWAL_INVALID/);
+  const states = await store.getTaskStates(base);
+  assert.equal(states.renew.status, 'running');
+  assert.equal(states.renew.leaseExpiresAt, new Date(10_000).toISOString());
+});
+
 test('alarm reconciliation quarantines expired task leases and never replays their work', async () => {
   const storage = fakeStorage();
   const store = createDurableObjectMissionTaskStore({ storage });
