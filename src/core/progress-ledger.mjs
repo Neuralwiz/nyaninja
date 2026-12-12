@@ -102,7 +102,14 @@ export function createProgressLedger(state = null) {
    return {progressed, transitions, counts};
   },
   /** Plain data for the agent checkpoint. */
-  snapshot() { return {schema: PROGRESS_LEDGER_SCHEMA, actions: [...actions.entries()], outcomes: [...outcomes]}; }
+  snapshot() {
+   // Checkpoints are exported across trust boundaries; never leak mutable Map values.
+   return {
+    schema: PROGRESS_LEDGER_SCHEMA,
+    actions: [...actions.entries()].map(([key, value]) => [key, {outcome: value.outcome, failure: value.failure}]),
+    outcomes: [...outcomes]
+   };
+  }
  };
 }
 
