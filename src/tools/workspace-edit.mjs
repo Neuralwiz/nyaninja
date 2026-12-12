@@ -5,7 +5,7 @@ import { applyWorkspaceEdits } from './workspace-apply-edits.mjs';
  * all path policy, SHA checks, bounded reads, immutable history and transaction semantics
  * are shared with workspace_apply_edits.
  */
-export function createWorkspaceEditTools({ projectCoordinator, emit = () => {} } = {}) {
+export function createWorkspaceEditTools({ projectCoordinator, emit = () => {}, getMissionRunFence = null } = {}) {
   if (!projectCoordinator || typeof projectCoordinator.applyWorkspaceEdits !== 'function') return [];
   return [{
     name: 'workspace_edit_file',
@@ -32,7 +32,8 @@ export function createWorkspaceEditTools({ projectCoordinator, emit = () => {} }
         edits: [{ path, expected_sha256: expectedSha256, replace: {
           old_string: oldString, new_string: newString, replace_all: replaceAll
         } }],
-        emit
+        emit,
+        ...(typeof getMissionRunFence === 'function' ? { missionRunFence: getMissionRunFence() } : {})
       })
   }];
 }
