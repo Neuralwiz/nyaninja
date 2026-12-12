@@ -94,12 +94,19 @@ export function createDurableObjectRunnerDeviceStore({
     async authenticate({ runnerId, credential } = {}) {
       if (typeof runnerId !== 'string' || typeof credential !== 'string' ||
           !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/.test(runnerId)) return null;
-      const device = storage.kv.get(key('device:' + runnerId));
-      if (!device || device.status !== 'active' || typeof device.credentialDigest !== 'string') return null;
       const actual = Buffer.from(sha256(credential), 'hex');
-      const expected = Buffer.from(device.credentialDigest, 'hex');
-      if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return null;
-      return safeDevice(device);
+      let authenticated = null;
+      storage.transactionSync(() => {
+        const storageKey = key('device:' + runnerId);
+        const device = storage.kv.get(storageKey);
+        if (!device || device.status !== 'active' || typeof device.credentialDigest !== 'string') return;
+        const expected = Buffer.from(device.credentialDigest, 'hex');
+        if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return;
+        const updated = { ...device, lastSeenAt: time() };
+        storage.kv.put(storageKey, updated);
+        authenticated = safeDevice(updated);
+      });
+      return authenticated;
     },
 
     async rotateCredential({ runnerId } = {}) {
