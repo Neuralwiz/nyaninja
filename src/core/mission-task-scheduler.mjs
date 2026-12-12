@@ -45,7 +45,7 @@ function validateStore(store) {
  */
 export async function runMissionTaskGraph({
   compiledPlan, store, executeTask, verifyTask, signal = null, onEvent = null,
-  authorizeTask, now = () => Date.now(), maxRunMs = 15 * 60_000, taskTimeoutMs = 3 * 60_000,
+  authorizeTask, getConcurrencyBudget = null, now = () => Date.now(), maxRunMs = 15 * 60_000, taskTimeoutMs = 3 * 60_000,
   leaseGraceMs = 15_000, ownerId = 'operator'
 } = {}) {
   if (!verifyCompiledMissionPlan(compiledPlan)) fail('MISSION_COMPILED_PLAN_INVALID');
@@ -78,7 +78,37 @@ export async function runMissionTaskGraph({
     if (readiness.every(item => item.status === 'verified')) return { status: 'completed', taskStates: states, readiness };
 
     const activeCount = readiness.filter(item => item.status === 'running').length;
-    const ready = selectReadyTasks(compiledPlan, states, activeCount);
+    // The compiled plan is the hard ceiling. A trusted runtime adapter may lower
+    // the live budget as CPU, memory, runner slots or external model capacity change.
+    // If telemetry is unavailable or malformed, fail conservatively.
+    let effectiveParallelism = compiledPlan.maxParallelism;
+    let budgetSource = 'compiled-plan';
+    if (typeof getConcurrencyBudget === 'function') {
+      try {
+        const observed = await getConcurrencyBudget({
+          missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
+          planDigest: compiledPlan.planDigest, planMaxParallelism: compiledPlan.maxParallelism,
+          activeTaskCount: activeCount, taskCount: compiledPlan.tasks.length
+        });
+        const requested = Number.isInteger(observed) ? observed : observed?.maxParallelism;
+        if (!Number.isInteger(requested) || requested < 1 || requested > 4) {
+          throw new Error('MISSION_CONCURRENCY_BUDGET_INVALID');
+        }
+        effectiveParallelism = Math.min(compiledPlan.maxParallelism, requested);
+        budgetSource = isRecord(observed) && typeof observed.source === 'string'
+          ? observed.source.slice(0, 64) : 'runtime-budget';
+      } catch {
+        effectiveParallelism = 1;
+        budgetSource = 'conservative-fallback';
+        await emit({ type: 'mission.concurrency_budget_unavailable', planMaxParallelism: compiledPlan.maxParallelism, effectiveParallelism });
+      }
+    }
+    await emit({
+      type: 'mission.concurrency_budget',
+      planMaxParallelism: compiledPlan.maxParallelism,
+      effectiveParallelism, activeTaskCount: activeCount, source: budgetSource
+    });
+    const ready = selectReadyTasks({ ...compiledPlan, maxParallelism: effectiveParallelism }, states, activeCount);
     if (!ready.length) {
       if (readiness.some(item => item.status === 'running')) return { status: 'in_progress', reason: 'TASKS_OWNED_BY_ACTIVE_WORKER', taskStates: states, readiness };
       return { status: 'blocked', reason: 'MISSION_TASK_GRAPH_STALLED', taskStates: states, readiness };
@@ -119,7 +149,7 @@ export async function runMissionTaskGraph({
       }
       const claim = await store.claimTask({
         missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
-        planDigest: compiledPlan.planDigest, taskId, claimId, ownerId, maxParallelism: compiledPlan.maxParallelism,
+        planDigest: compiledPlan.planDigest, taskId, claimId, ownerId, maxParallelism: effectiveParallelism,
         leaseExpiresAt: new Date(now() + taskTimeoutMs + leaseGraceMs).toISOString(), now: now()
       });
       if (!claim?.claimed) {
