@@ -1491,7 +1491,7 @@ test('chat writes generated source into the durable workspace with a live saved 
     }, {
       path: 'index.html', content: '<canvas id="game"></canvas>', mode: 'create', expectedSha256: null
     });
-    assert.deepEqual(Object.keys(write[1].missionRunFence).sort(), ['attemptId', 'generation', 'missionId', 'runId']);
+    assert.deepEqual(Object.keys(write[1].missionRunFence).sort(), ['attemptId', 'generation', 'missionId', 'projectId', 'runId']);
     assert.equal(write[1].missionRunFence.missionId, 'guard-mission-0001');
     assert.equal(write[1].missionRunFence.generation, 1);
     assert.match(stream, /Källkod sparad/);
