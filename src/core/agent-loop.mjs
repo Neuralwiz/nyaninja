@@ -584,11 +584,11 @@ export async function runAgent({
      let reconciliation=null;
      try { reconciliation=await tool.reconcile(call.arguments,{runId,operationId:prior.operationId??key,executionId:prior.executionId??null,idempotencyKey:key,signal}); }
      catch { reconciliation=null; }
-     if(reconciliation?.status==='completed'&&reconciliation.evidence&&typeof reconciliation.evidence==='object'&&!Array.isArray(reconciliation.evidence)&&Object.keys(reconciliation.evidence).length>0&&reconciliation.output!==undefined) {
+     if(reconciliation?.status==='completed'&&reconciliation.evidence&&typeof reconciliation.evidence==='object'&&!Array.isArray(reconciliation.evidence)&&Object.keys(reconciliation.evidence).length>0&&JSON.stringify(reconciliation.evidence).length<=4000&&reconciliation.output!==undefined) {
       const validation=tool.outputSchema?validateToolArguments(tool.outputSchema,reconciliation.output):{ok:true};
       if(validation.ok) {
        const receiptOutput=typeof tool.toReceiptOutput==='function'?(()=>{try{return tool.toReceiptOutput({output:reconciliation.output,reconciled:true});}catch{return {status:'output_redacted',reason:'RECEIPT_TRANSFORM_FAILED'};}})():reconciliation.output;
-       await idempotency.update(key,{...prior,status:'completed',output:receiptOutput,reconciliation:{status:'completed',evidence:bounded(reconciliation.evidence,4000),observedAt:new Date(now()).toISOString()}});
+       await idempotency.update(key,{...prior,status:'completed',output:receiptOutput,reconciliation:{status:'completed',evidence:structuredClone(reconciliation.evidence),observedAt:new Date(now()).toISOString()}});
        prior=await idempotency.get(key)??{...prior,status:'unknown'};
        emit({type:'agent.tool_reconciled',name:tool.name,operationId:key,status:prior.status});
       }
