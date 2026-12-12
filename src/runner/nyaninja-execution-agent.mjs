@@ -510,6 +510,7 @@ export class NyaNinjaExecutionAgent extends Agent {
 
   async executeTerminalSerial(input = {}, workspaceSnapshot = null, binaryAssets = [], missionFence = null) {
     const { command, cwd, timeoutSeconds, session } = validateTerminalInput(input);
+    await this.assertMissionRunFence(missionFence);
     const container = await this.ensureContainer();
     const workspaceImport = await this.importWorkspace(container, workspaceSnapshot, binaryAssets);
     const guard = await this.createMissionFenceGuard(missionFence);
@@ -573,6 +574,11 @@ export class NyaNinjaExecutionAgent extends Agent {
       snapshotSize = snapshot.size;
     } catch {
       workspacePersistence = "snapshot_failed";
+    }
+    try { await guard.assertCurrent(); }
+    finally {
+      guard.signal.removeEventListener("abort", onFenceAbort);
+      guard.close();
     }
     return {
       success: exitCode === 0,
