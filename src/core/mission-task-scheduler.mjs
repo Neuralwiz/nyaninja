@@ -176,7 +176,9 @@ export async function runMissionTaskGraph({
         }, Math.min(taskTimeoutMs, remaining()));
       });
       try {
-        const execution = Promise.resolve().then(() => executeTask({
+        const execution = Promise.resolve().then(() => {
+          if (controller.signal.aborted) throw new Error('MISSION_TASK_CANCELLED_BEFORE_EXECUTION');
+          return executeTask({
           task: clone(task), missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
           planDigest: compiledPlan.planDigest,
           taskId,
@@ -184,7 +186,8 @@ export async function runMissionTaskGraph({
           dependencyResults,
           idempotencyKey: 'task_' + digest(compiledPlan.missionId + ':' + compiledPlan.planDigest + ':' + taskId).slice(0, 40),
           signal: controller.signal
-        }));
+          });
+        });
         const rawResult = await Promise.race([execution, timeout, aborted]);
         if (controller.signal.aborted) throw new Error('MISSION_TASK_ABORTED');
         if (isRecord(rawResult) && rawResult.deferred === true) {
@@ -233,22 +236,26 @@ export async function runMissionTaskGraph({
         // Transport/storage failures remain unknown because consumption may have committed.
         const permitRejected = DEFINITIVE_OWNER_PERMIT_REJECTIONS.has(error?.message);
         const preExecutionRejected = DEFINITIVE_PRE_EXECUTION_FAILURES.has(error?.message);
+        const cancelledBeforeExecution = error?.message === 'MISSION_TASK_CANCELLED_BEFORE_EXECUTION';
         const definitiveRejection = permitRejected || preExecutionRejected;
-        const reason = definitiveRejection ? error.message
+        const reason = cancelledBeforeExecution ? 'OWNER_CANCELLED_BEFORE_TASK_DISPATCH'
+          : definitiveRejection ? error.message
           : error?.message === 'MISSION_TASK_TIMEOUT' ? 'TASK_TIMEOUT_OUTCOME_UNKNOWN'
           : error?.message === 'MISSION_TASK_ABORTED' ? 'TASK_CANCELLED_OUTCOME_UNKNOWN' : 'TASK_EXECUTION_OUTCOME_UNKNOWN';
         try {
           await store.settleTask({
             missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
             planDigest: compiledPlan.planDigest, taskId, claimId,
-            state: definitiveRejection
-              ? { status: 'failed', reason, observedAt: new Date(now()).toISOString() }
-              : { status: 'unknown', reason, observedError: String(error?.message || 'TASK_FAILED').slice(0, 240), observedAt: new Date(now()).toISOString() },
+            state: cancelledBeforeExecution
+              ? { status: 'cancelled', reason, observedAt: new Date(now()).toISOString() }
+              : definitiveRejection
+                ? { status: 'failed', reason, observedAt: new Date(now()).toISOString() }
+                : { status: 'unknown', reason, observedError: String(error?.message || 'TASK_FAILED').slice(0, 240), observedAt: new Date(now()).toISOString() },
             now: now()
           });
         } catch {}
-        await emit({ type: definitiveRejection ? 'mission.task_blocked' : 'mission.task_unknown', taskId, reason });
-        return { taskId, claimed: true, status: definitiveRejection ? 'blocked' : 'unknown', reason };
+        await emit({ type: cancelledBeforeExecution ? 'mission.task_cancelled' : definitiveRejection ? 'mission.task_blocked' : 'mission.task_unknown', taskId, reason });
+        return { taskId, claimed: true, status: cancelledBeforeExecution ? 'cancelled' : definitiveRejection ? 'blocked' : 'unknown', reason };
       } finally {
         clearTimeout(timer);
         signal?.removeEventListener('abort', abortFromParent);
