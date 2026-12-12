@@ -4,6 +4,7 @@ import {isPlainObject,validateToolArguments} from './tool-registry.mjs';
 import {toolCallSubject} from './tool-subject.mjs';
 import {buildSystemSelfModel,formatSystemSelfModel} from './system-self-model.mjs';
 import {createProgressLedger,describeNoProgress} from './progress-ledger.mjs';
+import {AGENT_CHECKPOINT_ENVELOPE_SCHEMA,sealAgentCheckpoint,verifyAgentCheckpoint} from './checkpoint-integrity.mjs';
 import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const bounded=(value,limit=12000)=>{
@@ -133,7 +134,22 @@ export async function runAgent({
   const earlyEmit=event=>{try{onEvent?.(event);}catch{}};
   if(stored) {
    checkpointVersion=stored.version;
-   checkpoint=stored.checkpoint;
+   const persisted=stored.checkpoint;
+   if(persisted?.schema===AGENT_CHECKPOINT_ENVELOPE_SCHEMA) {
+    const verified=verifyAgentCheckpoint(persisted,{runId:checkpointKey,goalDigest});
+    if(!verified.ok)throw new Error('AGENT_CHECKPOINT_INTEGRITY_'+verified.reason);
+    checkpoint=verified.checkpoint;
+   } else {
+    // One-time migration: bind the legacy row to a digest and persist it with CAS
+    // before restoring any model context or allowing the run to continue.
+    if(!persisted||persisted.runId!==checkpointKey||persisted.goalDigest!==goalDigest)throw new Error('AGENT_CHECKPOINT_CONTEXT_MISMATCH');
+    const envelope=sealAgentCheckpoint(persisted);
+    const migrated=await checkpointStore.save({runId:checkpointKey,expectedVersion:checkpointVersion,checkpoint:envelope});
+    if(migrated?.saved!==true)throw new Error(migrated?.reason||'AGENT_CHECKPOINT_MIGRATION_CONFLICT');
+    checkpointVersion=migrated.version;
+    checkpoint=envelope.checkpoint;
+    earlyEmit({type:'agent.checkpoint_migrated',sequence:checkpoint.sequence});
+   }
    if(Number.isFinite(checkpoint.remainingActiveMs)) activeBudgetMs=Math.max(0,Math.min(policy.maxRunMs,checkpoint.remainingActiveMs));
    activeStartedAt=now();
    if(checkpoint.runId!==checkpointKey||checkpoint.goalDigest!==goalDigest)throw new Error('AGENT_CHECKPOINT_CONTEXT_MISMATCH');
@@ -290,7 +306,7 @@ export async function runAgent({
   };
   let saved=null;
   for(let level=0;level<=2;level++) {
-   try { saved=await checkpointStore.save({runId:checkpointKey,expectedVersion:checkpointVersion,checkpoint:valueAt(level)}); break; }
+   try { saved=await checkpointStore.save({runId:checkpointKey,expectedVersion:checkpointVersion,checkpoint:sealAgentCheckpoint(valueAt(level))}); break; }
    catch(error) { if(error?.message!=='AGENT_CHECKPOINT_VALUE_TOO_LARGE'||level===2)throw error; }
   }
   if(saved?.saved!==true)throw new Error(saved?.reason||'AGENT_CHECKPOINT_PERSIST_FAILED');
