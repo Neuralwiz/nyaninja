@@ -97,3 +97,19 @@ test('malformed checkpoint entries and digests are discarded safely', () => {
  assert.equal(savedOutcomes.length, 2);
  assert.ok(savedOutcomes.every(value => /^[a-f0-9]{64}$/.test(value)));
 });
+
+test('snapshot data is detached from the live ledger and later snapshots', () => {
+ const ledger = createProgressLedger();
+ ledger.observeStep([tool('inspect', {target: 'stable'}, {value: 'original'})]);
+ const first = ledger.snapshot();
+ first.actions[0][1].outcome = 'f'.repeat(64);
+ first.actions[0][1].failure = 'FORGED';
+ first.outcomes[0] = 'e'.repeat(64);
+ first.actions.push(['forged', {outcome: 'd'.repeat(64), failure: null}]);
+ const next = ledger.snapshot();
+ assert.notEqual(next.actions[0][1].outcome, 'f'.repeat(64));
+ assert.equal(next.actions[0][1].failure, null);
+ assert.notEqual(next.outcomes[0], 'e'.repeat(64));
+ assert.equal(next.actions.length, 1);
+ assert.equal(ledger.observeStep([tool('inspect', {target: 'stable'}, {value: 'original'})]).progressed, false);
+});
