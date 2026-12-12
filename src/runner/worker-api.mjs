@@ -2431,7 +2431,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           if (result.workspaceExportComplete === true) for (const [path, file] of prior) {
             if (current.has(path) || !isUserProjectWorkspacePath(path)) continue;
             try {
-              await projectCoordinator.deleteWorkspaceFile({ path, expectedSha256: file.sha256 });
+              await projectCoordinator.deleteWorkspaceFile({ path, expectedSha256: file.sha256, missionRunFence: currentMissionRunFence() });
               sync.deleted.push(path);
             } catch (error) { sync.rejected.push({ path, reason: String(error?.message ?? 'DELETE_REJECTED').slice(0, 100) }); }
           }
@@ -2442,7 +2442,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               const saved = await projectCoordinator.writeWorkspaceFile({
                 path, content: file.content,
                 mode: previous ? 'replace' : 'create',
-                expectedSha256: previous?.sha256 ?? null
+                expectedSha256: previous?.sha256 ?? null,
+                missionRunFence: currentMissionRunFence()
               });
               sync.saved.push({ path, sha256: saved.sha256, version: saved.version });
               emit({ type: 'workspace.write_completed', path, sha256: saved.sha256, version: saved.version });
@@ -4118,7 +4119,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           readArtBible: readProjectArtBible,
           writeArtBible: async ({ bible, expectedSha256 }) => {
             const saved = await projectCoordinator.writeWorkspaceFile({
-              path: ART_BIBLE_PATH, content: serializeArtBible(bible), mode: expectedSha256 ? 'replace' : 'create', expectedSha256: expectedSha256 ?? null
+              path: ART_BIBLE_PATH, content: serializeArtBible(bible), mode: expectedSha256 ? 'replace' : 'create', expectedSha256: expectedSha256 ?? null,
+              missionRunFence: currentMissionRunFence()
             });
             emit({ type: 'workspace.write_completed', path: ART_BIBLE_PATH, sha256: saved.sha256, version: saved.version });
             return { sha256: saved.sha256 };
@@ -4216,7 +4218,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       execute: async ({ path, version, offset = 0, maxChars = 12000 }) =>
         projectCoordinator.readWorkspaceFileVersion({ path, version, offset, maxChars })
     });
-    for (const tool of createWorkspaceEditTools({ projectCoordinator, emit })) registry.register(tool);
+    for (const tool of createWorkspaceEditTools({ projectCoordinator, emit, getMissionRunFence: currentMissionRunFence })) registry.register(tool);
     if (missionId) for (const tool of createProjectMemoryTools({ projectCoordinator, projectId, missionId, getRunId: () => runId, emit })) registry.register(tool);
     registry.register({
       name: 'workspace_write_file',
