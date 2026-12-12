@@ -4312,6 +4312,16 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const authorizeChatTool = async ({ tool, arguments: args }) => {
     await missionLeaseTail;
     if (missionLeaseLost) return { allowed: false, reason: 'MISSION_RUN_LEASE_LOST' };
+    if (projectCoordinator && missionId) {
+      try {
+        await projectCoordinator.assertMissionRunFence({
+          missionId, runId, attemptId, generation: missionLeaseGeneration, now: Date.now()
+        });
+      } catch {
+        missionLeaseLost = true;
+        return { allowed: false, reason: 'MISSION_RUN_FENCE_REJECTED' };
+      }
+    }
     if (tool.name === 'subninja_review') return subNinjaEnabled ? { allowed: true } : { allowed: false, reason: 'SUBNINJA_SPECIALISTS_UNAVAILABLE' };
     if (tool.name === 'browser_act' || tool.name === 'browser_upload') {
       if (!executionAgent || !projectCoordinator) return { allowed: false, reason: 'TOOL_CAPABILITY_NOT_ENABLED_OR_PERSISTENCE_UNAVAILABLE' };
