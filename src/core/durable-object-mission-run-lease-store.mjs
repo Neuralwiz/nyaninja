@@ -113,8 +113,9 @@ export function createDurableObjectMissionRunLeaseStore({
       storage.transactionSync(() => {
         const key = keyOf(missionId);
         const prior = storage.kv.get(key);
-        if (prior?.status === 'running' && Date.parse(prior.leaseExpiresAt) > now) {
-          result = { erasing: false, reason: 'MISSION_RUN_ALREADY_ACTIVE' };
+        if (prior?.status === 'running') {
+          result = { erasing: false, reason: Date.parse(prior.leaseExpiresAt) > now
+            ? 'MISSION_RUN_ALREADY_ACTIVE' : 'MISSION_RUN_TERMINATION_UNPROVEN' };
           return;
         }
         if (prior?.status === 'erasing') {
@@ -135,8 +136,9 @@ export function createDurableObjectMissionRunLeaseStore({
       storage.transactionSync(() => {
         const key = keyOf(missionId);
         const prior = storage.kv.get(key);
-        if (prior?.status === 'running' && Date.parse(prior.leaseExpiresAt) > now) {
-          result = { erased: false, reason: 'MISSION_RUN_ALREADY_ACTIVE' };
+        if (prior?.status === 'running') {
+          result = { erased: false, reason: Date.parse(prior.leaseExpiresAt) > now
+            ? 'MISSION_RUN_ALREADY_ACTIVE' : 'MISSION_RUN_TERMINATION_UNPROVEN' };
           return;
         }
         if (prior !== undefined) storage.kv.delete(key);
