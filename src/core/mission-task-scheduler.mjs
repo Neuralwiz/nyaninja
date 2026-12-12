@@ -186,6 +186,7 @@ export async function runMissionTaskGraph({
           signal: controller.signal
         }));
         const rawResult = await Promise.race([execution, timeout, aborted]);
+        if (controller.signal.aborted) throw new Error('MISSION_TASK_ABORTED');
         if (isRecord(rawResult) && rawResult.deferred === true) {
           if (typeof rawResult.runnerJobId !== 'string' || !/^[a-f0-9]{32}$/.test(rawResult.runnerJobId) ||
               typeof store.renewTaskLease !== 'function') fail('MISSION_TASK_DEFERRED_EXECUTION_INVALID');
@@ -199,6 +200,7 @@ export async function runMissionTaskGraph({
           await emit({ type: 'mission.task_deferred', taskId, claimId, runnerJobId: rawResult.runnerJobId });
           return { taskId, claimed: true, deferred: true, runnerJobId: rawResult.runnerJobId, status: 'in_progress' };
         }
+        if (controller.signal.aborted) throw new Error('MISSION_TASK_ABORTED');
         const result = boundedRecord(rawResult, 'MISSION_TASK_RESULT_INVALID');
         const resultDigest = digest(canonicalJson(result));
         let verification;
