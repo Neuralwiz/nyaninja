@@ -202,6 +202,42 @@ test('a duplicate POST after a host reset marks the old run paused instead of la
   assert.equal((await storage.get(LIVE_RUN_RECORD_KEY)).status, 'paused');
 });
 
+test('a new owner message receives a host-issued proof only after the previous live pump is idle', async () => {
+  const storage = memoryStorage();
+  const firstRun = fakeRun();
+  const secondRun = fakeRun();
+  const calls = [];
+  let clock = 2_000;
+  const host = createChatLiveRunHost({
+    storage,
+    runChat: async input => {
+      calls.push(input);
+      return (calls.length === 1 ? firstRun : secondRun).response();
+    },
+    setAlarm: () => {}, waitUntil: () => {}, now: () => clock,
+    randomId: (() => { let i = 0; return () => 'host-epoch-' + (++i); })()
+  });
+  const first = await start(host, 'Fortsätt bygget');
+  await first.body.cancel();
+  firstRun.end();
+  await settle();
+  assert.equal((await storage.get(LIVE_RUN_RECORD_KEY)).status, 'paused');
+  clock += 1_000;
+  const second = await start(host, 'Fortsätt bygget', { clientMessageId: 'client-message-0002' });
+  assert.equal(second.status, 200);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1].recoveryProof, {
+    schema: 'nyaninja/live-run-termination-proof/v1',
+    missionId: 'm-1',
+    previousHostEpoch: 'host-epoch-1',
+    observedStatus: 'idle',
+    hostObservedIdle: true,
+    observedAt: 3_000,
+    nonce: 'host-epoch-2'
+  });
+  await second.body.cancel();
+});
+
 test('the same message again attaches to the running run; another message is refused', async () => {
   const run = fakeRun();
   const { host, calls } = harness({ runs: [run] });
