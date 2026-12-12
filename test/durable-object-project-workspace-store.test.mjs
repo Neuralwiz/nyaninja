@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { createDurableObjectProjectWorkspaceStore } from '../src/core/durable-object-project-workspace-store.mjs';
 
 function fakeStorage() {
@@ -38,6 +39,33 @@ test('project files persist as content-addressed blobs with monotonic revisions'
   assert.equal(snapshot.fileCount, 1);
   assert.equal(snapshot.files.length, 1);
   assert.deepEqual((await store.listRevisions()).map(row => row.seq), [1, 2]);
+});
+
+test('mission generation is checked atomically with workspace writes and stale attempts are fenced', async () => {
+  const storage = fakeStorage();
+  const missionId = 'mission-fence-test';
+  const leaseKey = 'nyaninja:mission-run-lease:' + createHash('sha256').update(missionId).digest('hex');
+  const fence = { missionId, runId: 'run-new', attemptId: 'attempt-new', generation: 2 };
+  storage.kv.put(leaseKey, {
+    missionId, runId: 'run-new', attemptId: 'attempt-new', generation: 2,
+    status: 'running', leaseExpiresAt: new Date(Date.now() + 60_000).toISOString()
+  });
+  const store = createDurableObjectProjectWorkspaceStore({ storage });
+  const created = await store.writeFile({
+    path: 'src/fenced.js', content: 'export const current = true;',
+    mode: 'create', expectedSha256: null, missionRunFence: fence
+  });
+  await assert.rejects(() => store.writeFile({
+    path: 'src/fenced.js', content: 'export const stale = true;',
+    mode: 'replace', expectedSha256: created.sha256,
+    missionRunFence: { ...fence, generation: 1 }
+  }), /MISSION_RUN_LEASE_LOST/);
+  await assert.rejects(() => store.applyEdits({
+    batchId: 'a'.repeat(32),
+    edits: [{ path: 'src/fenced.js', op: 'replace', expectedSha256: created.sha256, content: 'export const stale = true;' }],
+    missionRunFence: { ...fence, generation: 1 }
+  }), /MISSION_RUN_LEASE_LOST/);
+  assert.equal((await store.readFile({ path: 'src/fenced.js' })).content, 'export const current = true;');
 });
 
 test('workspace compare-and-swap prevents stale writes and never overwrites code silently', async () => {
