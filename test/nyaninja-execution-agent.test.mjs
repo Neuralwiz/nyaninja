@@ -136,7 +136,8 @@ test('remote execution revalidates Mission lease and kills terminal process grou
   assert.match(source, /"setsid", "timeout"/);
   assert.match(source, /terminateProcessGroup\(container, process\.pid\)/);
   assert.match(source, /signal: guard\.signal/);
-  assert.match(source, /await this\.assertMissionRunFence\(missionFence\)/);
+  assert.match(source, /createMissionFenceGuard\(missionFence\)/);
+  assert.match(source, /abortSignal: guard\.signal/);
   assert.match(api, /generation: missionLeaseGeneration/);
   assert.match(api, /executeTerminalBatch\(\{ commands \}, snapshot, binaryAssets, currentMissionRunFence\(\)\)/);
   assert.match(api, /manageJob\(request, snapshot, binaryAssets, currentMissionRunFence\(\)\)/);
