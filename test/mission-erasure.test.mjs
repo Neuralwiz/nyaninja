@@ -124,10 +124,14 @@ test('erasing a conversation removes everything it owns and nothing that belongs
 test('a conversation with a running attempt is not erased', async () => {
   const { coordinator } = await coordinatorWithTwoConversations();
   const now = Date.now();
-  await coordinator.claimMissionRun({ missionId: 'mission-2', runId: 'chat-run-2', attemptId: 'attempt-2', now });
+  const lease = await coordinator.claimMissionRun({ missionId: 'mission-2', runId: 'chat-run-2', attemptId: 'attempt-2', now });
+  assert.equal(lease.claimed, true);
   assert.deepEqual(await coordinator.eraseMission({ projectId, missionId: 'mission-2', now }), { ok: false, error: 'MISSION_RUN_ALREADY_ACTIVE' });
   assert.ok(await coordinator.getMission({ projectId, missionId: 'mission-2' }));
-  await coordinator.settleMissionRun({ missionId: 'mission-2', runId: 'chat-run-2', attemptId: 'attempt-2', status: 'completed', now });
+  await coordinator.settleMissionRun({
+    missionId: 'mission-2', runId: 'chat-run-2', attemptId: 'attempt-2',
+    generation: lease.generation, status: 'completed', now
+  });
   assert.equal((await coordinator.eraseMission({ projectId, missionId: 'mission-2', now })).ok, true);
 });
 
