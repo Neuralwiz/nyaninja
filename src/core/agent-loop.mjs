@@ -47,7 +47,7 @@ export function memoryIdempotencyStore() {
  return {
   async get(key){return rows.has(key)?structuredClone(rows.get(key)):null;},
   async create(key,value){if(rows.has(key))throw new Error('IDEMPOTENCY_ALREADY_EXISTS');rows.set(key,structuredClone(value));},
-  async update(key,value){if(!rows.has(key))throw new Error('IDEMPOTENCY_NOT_FOUND');rows.set(key,structuredClone(value));}
+  async update(key,value){if(!rows.has(key))throw new Error('IDEMPOTENCY_NOT_FOUND');const prior=rows.get(key);if(prior.status==='unknown'&&value.status==='completed'&&(!value.reconciliation||value.reconciliation.status!=='completed'||!value.reconciliation.evidence))throw new Error('IDEMPOTENCY_RECONCILIATION_EVIDENCE_REQUIRED');rows.set(key,structuredClone(value));}
  };
 }
 export function runPolicy({maxSteps=12,maxToolCalls=24,maxCallsPerStep=6,maxRunMs=180000,modelTimeoutMs=120000,modelIdleTimeoutMs=null,toolTimeoutMs=30000,maxToolInputChars=16000,maxModelRetries=2,maxModelTimeoutRetries=1,retryBaseDelayMs=250,
@@ -578,6 +578,22 @@ export async function runAgent({
    const key='act_'+digest(idempotencyMaterialScoped).slice(0,32);
    let prior=await idempotency.get(key);
    if(prior) {
+    // A provider-backed, read-only reconciliation may prove that an interrupted effect completed.
+    // It may never authorize replay; ambiguous or absent evidence leaves the operation unknown.
+    if(prior.status==='unknown'&&typeof tool.reconcile==='function') {
+     let reconciliation=null;
+     try { reconciliation=await tool.reconcile(call.arguments,{runId,operationId:prior.operationId??key,executionId:prior.executionId??null,idempotencyKey:key,signal}); }
+     catch { reconciliation=null; }
+     if(reconciliation?.status==='completed'&&reconciliation.evidence&&typeof reconciliation.evidence==='object'&&!Array.isArray(reconciliation.evidence)&&Object.keys(reconciliation.evidence).length>0&&reconciliation.output!==undefined) {
+      const validation=tool.outputSchema?validateToolArguments(tool.outputSchema,reconciliation.output):{ok:true};
+      if(validation.ok) {
+       const receiptOutput=typeof tool.toReceiptOutput==='function'?(()=>{try{return tool.toReceiptOutput({output:reconciliation.output,reconciled:true});}catch{return {status:'output_redacted',reason:'RECEIPT_TRANSFORM_FAILED'};}})():reconciliation.output;
+       await idempotency.update(key,{...prior,status:'completed',output:receiptOutput,reconciliation:{status:'completed',evidence:bounded(reconciliation.evidence,4000),observedAt:new Date(now()).toISOString()}});
+       prior=await idempotency.get(key)??{...prior,status:'unknown'};
+       emit({type:'agent.tool_reconciled',name:tool.name,operationId:key,status:prior.status});
+      }
+     }
+    }
     if(prior.status==='started') {
      const leaseExpiry=Date.parse(prior.leaseExpiresAt??'');
      if(Number.isFinite(leaseExpiry)&&leaseExpiry>now()) {
