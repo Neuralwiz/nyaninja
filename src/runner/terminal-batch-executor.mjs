@@ -31,6 +31,7 @@ export async function executeReadOnlyTerminalBatch({
         void terminateProcessGroup(process.pid);
       };
       signal?.addEventListener('abort', stopGroup, { once: true });
+      if (signal?.aborted) stopGroup();
       let stdoutCaptured, stderrCaptured, exitCode;
       try {
         [stdoutCaptured, stderrCaptured, exitCode] = await Promise.all([
