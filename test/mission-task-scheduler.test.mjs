@@ -157,6 +157,30 @@ test('ambiguous execution is persisted as unknown and is never replayed', async 
   assert.equal(executions, 1);
 });
 
+test('owner cancellation between task claim and dispatch prevents the executor from starting', async () => {
+  const controller = new AbortController();
+  const compiled = plan([task('mutate')]);
+  const baseStore = createMemoryMissionTaskStore();
+  const store = {
+    getTaskStates: input => baseStore.getTaskStates(input),
+    claimTask: async input => {
+      const claim = await baseStore.claimTask(input);
+      controller.abort();
+      return claim;
+    },
+    settleTask: input => baseStore.settleTask(input)
+  };
+  let executions = 0;
+  const result = await runMissionTaskGraph({
+    compiledPlan: compiled, store, authorizeTask: allow, signal: controller.signal,
+    executeTask: async () => { executions++; return { changed: true }; },
+    verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest })
+  });
+  assert.equal(result.status, 'cancelled');
+  assert.equal(executions, 0);
+  assert.equal(result.taskStates.mutate.status, 'cancelled');
+  assert.equal(result.taskStates.mutate.reason, 'OWNER_CANCELLED_BEFORE_TASK_DISPATCH');
+});
 test('owner cancellation promptly fences an in-flight task as unknown without running its verifier', async () => {
   const controller = new AbortController();
   const compiled = plan([task('mutate')]);
