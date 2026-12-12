@@ -90,6 +90,24 @@ test('provider evidence reconciles an unknown external effect without executing 
  assert.ok(resumed.receipts.some(receipt=>receipt.status==='duplicate'));
 });
 
+test('reconciliation refuses a completed claim when the receipt adapter returns no durable output',async()=>{
+ const controller=new AbortController(),store=memoryIdempotencyStore();
+ let executions=0,operationId=null;
+ const registry=new ToolRegistry().register({
+  name:'external_write',description:'Perform an external write',risk:'write',
+  execute:async(_args,context)=>{executions++;operationId=context.operationId;controller.abort();await new Promise(resolve=>setTimeout(resolve,10));return {committed:true};},
+  reconcile:async()=>({status:'completed',output:{committed:true},evidence:{provider:'test-provider',state:'committed'}}),
+  toReceiptOutput:()=>undefined
+ });
+ const model={complete:async()=>({kind:'tool_calls',calls:[{name:'external_write',arguments:{record:'r-8'}}]})};
+ const first=await runAgent({runId:'reconcile-invalid-receipt',goal:'Perform one external write',model,registry,authorizeTool:allow,answerPolicy,idempotency:store,signal:controller.signal,policy:runPolicy({maxSteps:1})});
+ assert.equal(first.status,'cancelled');
+ const resumed=await runAgent({runId:'reconcile-invalid-receipt',goal:'Perform one external write',model,registry,authorizeTool:allow,answerPolicy,idempotency:store,policy:runPolicy({maxSteps:1})});
+ assert.equal(executions,1);
+ assert.equal((await store.get(operationId)).status,'unknown');
+ assert.ok(resumed.receipts.some(receipt=>receipt.status==='unknown'));
+});
+
 test('answer-policy repair timeout falls back to a receipt-grounded safe answer instead of failing the run',async()=>{
  let calls=0;const events=[];
  const model={complete:async()=>{calls++;if(calls===1)return {kind:'final',text:'I built and tested the project.'};throw Object.assign(new Error('MODEL_TIMEOUT'),{code:'MODEL_TIMEOUT'});}};
