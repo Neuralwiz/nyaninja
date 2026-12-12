@@ -5099,6 +5099,18 @@ export async function handleXaiChat(request, env, { hostedRun = false } = {}) {
             });
             else if (event.type === 'agent.cancelled') send('status', { phase: 'cancelled', tone: 'error', label: 'Körningen avbröts' });
             else if (event.type === 'agent.persistence') send('status', { phase: 'persistence', label: event.mode === 'durable' ? 'Projektfiler + körningsjournal · beständig lagring' : 'Session memory · durable journal saknas' });
+            else if (event.type === 'agent.checkpoint_untrusted') send('status', {
+              phase: 'checkpoint_untrusted', tone: 'warning',
+              label: 'Äldre återupptagningsdata saknade integritetsstämpel · tidigare resonemang kasserades och säkra kvitton kontrolleras'
+            });
+            else if (event.type === 'agent.checkpoint_stale') send('status', {
+              phase: 'checkpoint_stale', tone: 'warning',
+              label: 'Projektet har ändrats sedan senaste checkpoint · agenten börjar om från aktuell projektstatus'
+            });
+            else if (event.type === 'agent.checkpoint_cleanup_deferred') send('status', {
+              phase: 'checkpoint_cleanup_deferred', tone: 'warning',
+              label: 'Gammal checkpoint kunde inte rensas · fortsatt återupptagning kräver kontroll'
+            });
             else if (event.type === 'mission.approval_required') send('approval_required', { missionId: event.missionId, taskId: event.taskId, permitId: event.permitId, actionDigest: event.actionDigest, toolName: event.toolName, expiresAt: event.expiresAt, status: event.status, summary: typeof event.summary === 'string' ? event.summary.slice(0, 200) : null });
             else if (event.type === 'mission.session_ready') send('session', { missionId: event.missionId, runId: event.runId, resumed: event.resumed === true });
             else if (event.type === 'mission.agent_run_started') send('status', {
