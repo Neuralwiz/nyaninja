@@ -192,6 +192,266 @@ else:
 print(json.dumps(result))
 `;
 
+/** Read real Linux cgroup/process capacity from the isolated project computer. */
+export const EXECUTION_CAPACITY_SCRIPT = String.raw\`
+import json, os, re
+def read(path):
+    try:
+        with open(path) as f: return f.read().strip()
+    except Exception: return None
+cpu_count = os.cpu_count() or 1
+cpu_max = read('/sys/fs/cgroup/cpu.max')
+if cpu_max:
+    parts = cpu_max.split()
+    if len(parts) == 2 and parts[0] != 'max':
+        try: cpu_count = max(1, min(64, int(int(parts[0]) / int(parts[1]))))
+        except Exception: pass
+mem_limit = read('/sys/fs/cgroup/memory.max')
+mem_current = read('/sys/fs/cgroup/memory.current')
+available = None
+try:
+    if mem_limit and mem_limit != 'max':
+        available = max(1, int(mem_limit) - int(mem_current or '0'))
+except Exception: available = None
+if available is None:
+    meminfo = read('/proc/meminfo') or ''
+    match = re.search(r'^MemAvailable:\\s+(\\d+)\\s+kB
+export const CONTAINER_FILE_SCRIPT = String.raw`
+import json, os, sys, base64, hashlib
+data = json.load(sys.stdin)
+target = os.path.realpath(data['path'])
+# Binary files inside /workspace would make the text workspace export incomplete, so writes go to downloads or /tmp.
+allowed = ('/root/downloads/', '/tmp/') if data['op'] == 'write' else ('/root/downloads/', '/workspace/', '/tmp/')
+if not any(target.startswith(prefix) for prefix in allowed):
+    print(json.dumps({'error': 'CONTAINER_PATH_NOT_ALLOWED'})); sys.exit(0)
+if data['op'] == 'write':
+    raw = base64.b64decode(data['contentBase64'])
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    mode = 'ab' if data.get('append') else 'wb'
+    with open(target, mode) as f: f.write(raw)
+    with open(target, 'rb') as f: whole = f.read()
+    print(json.dumps({'path': target, 'size': len(whole), 'sha256': hashlib.sha256(whole).hexdigest()}))
+elif data['op'] == 'read':
+    if not os.path.isfile(target):
+        print(json.dumps({'error': 'CONTAINER_FILE_NOT_FOUND'})); sys.exit(0)
+    size = os.path.getsize(target)
+    if size > data['maxBytes']:
+        print(json.dumps({'error': 'CONTAINER_FILE_TOO_LARGE', 'size': size})); sys.exit(0)
+    with open(target, 'rb') as f: raw = f.read()
+    print(json.dumps({'path': target, 'size': size, 'sha256': hashlib.sha256(raw).hexdigest(), 'contentBase64': base64.b64encode(raw).decode('ascii')}))
+`;
+
+/**
+ * Read a whole output stream without ever cancelling it (a cancelled pipe can kill the command), keeping the
+ * first `headBytes` and the last `tailBytes`. The end of a long run is where the result and the error are.
+ */
+export async function readHeadTail(stream, headBytes, tailBytes) {
+  if (!stream) return { head: "", tail: "", totalBytes: 0, truncated: false };
+  const reader = stream.getReader();
+  const head = [];
+  let headSize = 0, total = 0;
+  let tail = [], tailSize = 0;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (!value?.byteLength) continue;
+      total += value.byteLength;
+      let chunk = value;
+      if (headSize < headBytes) {
+        const take = Math.min(headBytes - headSize, chunk.byteLength);
+        head.push(chunk.subarray(0, take)); headSize += take;
+        chunk = chunk.subarray(take);
+      }
+      if (chunk.byteLength) {
+        tail.push(chunk); tailSize += chunk.byteLength;
+        while (tailSize - tail[0].byteLength >= tailBytes) { tailSize -= tail[0].byteLength; tail.shift(); }
+      }
+    }
+  } finally { try { reader.releaseLock(); } catch {} }
+  const join = (parts, size) => { const bytes = new Uint8Array(size); let offset = 0; for (const part of parts) { bytes.set(part, offset); offset += part.byteLength; } return bytes; };
+  let tailJoined = join(tail, tailSize);
+  if (tailJoined.byteLength > tailBytes) tailJoined = tailJoined.subarray(tailJoined.byteLength - tailBytes);
+  return { head: decoder.decode(join(head, headSize)), tail: decoder.decode(tailJoined), totalBytes: total, truncated: total > headSize + tailJoined.byteLength };
+}
+
+/** The head and tail of an output stream as one bounded text, marking what was left out. */
+export function terminalText(captured, maxChars = MAX_TERMINAL_OUTPUT_CHARS) {
+  const whole = captured.head + captured.tail;
+  if (!captured.truncated && whole.length <= maxChars) return whole;
+  const head = captured.head.slice(0, TERMINAL_HEAD_CHARS);
+  const omitted = Math.max(0, captured.totalBytes - encoder.encode(head).byteLength - encoder.encode(captured.tail.slice(-TERMINAL_TAIL_CHARS)).byteLength);
+  return head + "\n…[" + omitted + " bytes of output omitted; the end of the output follows]…\n" + captured.tail.slice(-TERMINAL_TAIL_CHARS);
+}
+
+/** The terminal's working-directory rule: inside /workspace, no parent segments. */
+export function validateTerminalCwd(cwd) {
+  if (typeof cwd !== "string" || !(cwd === "/workspace" || cwd.startsWith("/workspace/")) || cwd.split(/[\\/]+/).includes("..")) {
+    throw new Error("TERMINAL_CWD_OUTSIDE_WORKSPACE");
+  }
+  return cwd;
+}
+
+/** Validate a small batch of shell-free, read-only diagnostics for parallel execution. */
+export function validateTerminalBatchInput(input = {}) {
+  if (!input || typeof input !== 'object' || Array.isArray(input) ||
+      !Array.isArray(input.commands) || input.commands.length < 2 || input.commands.length > MAX_TERMINAL_BATCH_COMMANDS) {
+    throw new Error('TERMINAL_BATCH_COMMANDS_INVALID');
+  }
+  const ids = new Set();
+  const allowed = new Set(['pwd', 'ls', 'find', 'rg', 'grep', 'cat', 'head', 'tail', 'wc', 'git', 'node', 'npm', 'python3', 'du', 'file', 'stat']);
+  const gitSubcommands = new Set(['status', 'diff', 'log', 'branch', 'rev-parse', 'ls-files', 'remote', 'tag']);
+  return {
+    commands: input.commands.map(item => {
+      if (!item || typeof item !== 'object' || Array.isArray(item) ||
+          typeof item.id !== 'string' || !/^[a-z][a-z0-9_-]{0,31}$/.test(item.id) || ids.has(item.id) ||
+          typeof item.command !== 'string' || !item.command.trim() || item.command.length > 2000 ||
+          /[\u0000-\u001f;&|<>\x60$\\'"(){}\[\]*?!]/.test(item.command)) {
+        throw new Error('TERMINAL_BATCH_COMMAND_INVALID');
+      }
+      ids.add(item.id);
+      const tokens = item.command.trim().split(/\s+/);
+      const executable = tokens[0];
+      if (!allowed.has(executable) || tokens.length > 32 ||
+          tokens.some(token => token === '..' || token.split('/').includes('..') ||
+            /^-(?:exec|execdir|delete|ok|okdir|fprint|fprintf|fls|pre|command)(?:$|=)/i.test(token))) {
+        throw new Error('TERMINAL_BATCH_COMMAND_NOT_READ_ONLY');
+      }
+      const pathArguments = tokens.slice(1).filter(token => !token.startsWith('-'));
+      if (pathArguments.some(token =>
+        (token.startsWith('/') && token !== '/workspace' && !token.startsWith('/workspace/')) ||
+        token.split('/').some(part => part.startsWith('.') && part !== '.'))) {
+        throw new Error('TERMINAL_BATCH_PATH_OUTSIDE_PROJECT');
+      }
+      if (['node', 'npm', 'python3'].includes(executable) &&
+          !(tokens.length === 2 && ['--version', '-v'].includes(tokens[1]))) {
+        throw new Error('TERMINAL_BATCH_COMMAND_NOT_READ_ONLY');
+      }
+      if (executable === 'git') {
+        if (!gitSubcommands.has(tokens[1])) throw new Error('TERMINAL_BATCH_GIT_OPERATION_NOT_READ_ONLY');
+        const args = tokens.slice(2);
+        const permitted = {
+          status: new Set(['--short', '--branch', '--porcelain', '--untracked-files=no']),
+          diff: new Set(['--stat', '--name-only', '--check', '--cached', '--no-ext-diff', '--no-textconv']),
+          log: new Set(['--oneline', '--decorate', '-n']),
+          branch: new Set(['--show-current', '-a', '--all']),
+          'rev-parse': new Set(['--show-toplevel', '--is-inside-work-tree', 'HEAD', '--short']),
+          'ls-files': new Set(['--cached', '--others', '--exclude-standard', '--stage']),
+          remote: new Set(['-v', '--verbose']),
+          tag: new Set(['--list'])
+        }[tokens[1]];
+        for (let i = 0; i < args.length; i++) {
+          const arg = args[i];
+          if (permitted.has(arg)) continue;
+          if (tokens[1] === 'log' && arg === '-n' && /^\d{1,3}$/.test(args[i + 1] ?? '')) { i++; continue; }
+          if (tokens[1] === 'log' && /^\d{1,3}$/.test(arg) && args[i - 1] === '-n') continue;
+          if (tokens[1] === 'ls-files' && !arg.startsWith('-')) continue;
+          throw new Error('TERMINAL_BATCH_GIT_ARGUMENT_NOT_READ_ONLY');
+        }
+      }
+      if (executable === 'find' && tokens.some(token => /^-(?:exec|execdir|delete|ok|okdir|fprint|fprintf|fls)$/i.test(token))) {
+        throw new Error('TERMINAL_BATCH_FIND_ACTION_FORBIDDEN');
+      }
+      if (executable === 'rg' && tokens.some(token => /^--(?:pre|command|engine|hidden|no-ignore|follow)(?:$|=)/i.test(token))) {
+        throw new Error('TERMINAL_BATCH_RG_EXECUTION_FLAG_FORBIDDEN');
+      }
+      if (executable === 'grep' && tokens.some(token => /^-(?:r|R)$/.test(token))) {
+        throw new Error('TERMINAL_BATCH_GREP_RECURSION_FORBIDDEN');
+      }
+      const cwd = item.cwd === undefined ? '/workspace' : validateTerminalCwd(item.cwd);
+      const timeoutSeconds = item.timeoutSeconds === undefined ? 30 : item.timeoutSeconds;
+      if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 120) {
+        throw new Error('TERMINAL_BATCH_TIMEOUT_INVALID');
+      }
+      const argv = executable === 'git'
+        ? ['--no-pager', ...(tokens.slice(1, 2).concat(tokens.slice(2)))]
+        : tokens.slice(1);
+      if (executable === 'git' && tokens[1] === 'diff') argv.push('--no-ext-diff', '--no-textconv');
+      return { id: item.id, command: item.command.trim(), executable, argv, cwd, timeoutSeconds };
+    })
+  };
+}
+
+/** One typed background-job request; the command is the only free text and runs only in the container. */
+export function validateJobInput(input = {}) {
+  const op = input.op;
+  if (!["start", "status", "logs", "wait", "stop", "list", "preview"].includes(op)) throw new Error("JOB_OP_INVALID");
+  const request = { op };
+  if (op === "preview" || input.port !== undefined) {
+    if (!Number.isInteger(input.port) || input.port < 1 || input.port > 65535 || RESERVED_PREVIEW_PORTS.has(input.port)) throw new Error("JOB_PORT_INVALID");
+    request.port = input.port;
+  }
+  if (op === "preview") return request;
+  if (op === "list") return request;
+  if (typeof input.id !== "string" || !/^j[a-f0-9]{8}$/.test(input.id)) throw new Error("JOB_ID_INVALID");
+  request.id = input.id;
+  if (op === "start") {
+    if (typeof input.command !== "string" || !input.command.trim() || input.command.length > 20_000) throw new Error("JOB_COMMAND_INVALID");
+    request.command = input.command;
+    if (input.cwd !== undefined) request.cwd = validateTerminalCwd(input.cwd);
+    if (input.name !== undefined) request.name = String(input.name).replace(/[\u0000-\u001f]/g, " ").slice(0, 60);
+  }
+  if (input.waitSeconds !== undefined) {
+    if (!Number.isInteger(input.waitSeconds) || input.waitSeconds < 0 || input.waitSeconds > MAX_JOB_WAIT_SECONDS) throw new Error("JOB_WAIT_INVALID");
+    request.waitSeconds = input.waitSeconds;
+  }
+  if (input.waitFor !== undefined) {
+    if (typeof input.waitFor !== "string" || !input.waitFor || input.waitFor.length > 200) throw new Error("JOB_WAIT_FOR_INVALID");
+    request.waitFor = input.waitFor;
+  }
+  if (input.since !== undefined) {
+    if (!Number.isSafeInteger(input.since) || input.since < 0) throw new Error("JOB_SINCE_INVALID");
+    request.since = input.since;
+  }
+  if (input.tailChars !== undefined) {
+    if (!Number.isInteger(input.tailChars) || input.tailChars < 500 || input.tailChars > 12_000) throw new Error("JOB_TAIL_INVALID");
+    request.tailChars = input.tailChars;
+  }
+  return request;
+}
+, meminfo, re.M)
+    available = max(1, int(match.group(1)) * 1024) if match else 1
+def pressure(path):
+    value = read(path)
+    if not value: return None
+    match = re.search(r'^some\\s+.*?avg10=([0-9.]+)', value, re.M)
+    if not match: return None
+    try: return max(0.0, min(1.0, float(match.group(1)) / 100.0))
+    except Exception: return None
+def process_start_ticks(pid):
+    try:
+        with open('/proc/%d/stat' % pid) as f: fields = f.read().rsplit(')', 1)[1].strip().split()
+        return fields[19] if len(fields) > 19 else None
+    except Exception: return None
+def alive(meta):
+    try:
+        pid = int(meta['pid'])
+        with open('/proc/%d/stat' % pid) as f: fields = f.read().rsplit(')', 1)[1].strip().split()
+        return bool(fields) and fields[0] != 'Z' and (meta.get('pidStartTicks') is None or fields[19] == meta['pidStartTicks'])
+    except Exception: return False
+jobs_root = os.environ.get('NYANINJA_STATE', '/root/.nyaninja') + '/jobs'
+running_jobs = 0
+try:
+    for name in os.listdir(jobs_root):
+        if name.endswith('.json'):
+            try:
+                with open(os.path.join(jobs_root, name)) as f: meta = json.load(f)
+                if alive(meta): running_jobs += 1
+            except Exception: pass
+except Exception: pass
+result = {
+    'cpuSlots': cpu_count,
+    'activeCpuProcesses': max(0, sum(1 for name in os.listdir('/proc') if name.isdigit() and (read('/proc/' + name + '/stat') or '').rsplit(')', 1)[-1].strip().startswith(('R ', 'R\\t'))) - 1),
+    'availableMemoryBytes': available,
+    'memoryPerTaskBytes': int(os.environ.get('NYANINJA_MEMORY_PER_TASK_BYTES', '536870912')),
+    'runnerSlots': max(0, int(os.environ.get('NYANINJA_MAX_RUNNING_JOBS', '6')) - running_jobs),
+    'activeRunnerJobs': running_jobs,
+    'cpuPressure': pressure('/proc/pressure/cpu'),
+    'memoryPressure': pressure('/proc/pressure/memory')
+}
+print(json.dumps(result, separators=(',', ':')))
+\`;
+
 /** Bounded files moved between the browser and the container live outside the project workspace. */
 export const CONTAINER_FILE_SCRIPT = String.raw`
 import json, os, sys, base64, hashlib
