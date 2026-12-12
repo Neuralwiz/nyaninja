@@ -40,7 +40,7 @@ test('terminal batch runs independent allowlisted diagnostics concurrently on on
   assert.equal(result.status, 'completed');
   assert.equal(result.commandCount, 6);
   assert.deepEqual(result.commands.map(item => item.id), ['status', 'search', 'version', 'python', 'files', 'root']);
-  assert.ok(calls.every(call => call.argv[0] === 'timeout' && !call.argv.includes('bash')));
+  assert.ok(calls.every(call => call.argv[0] === 'setsid' && call.argv[1] === 'timeout' && !call.argv.includes('bash')));
   assert.equal(result.commands[0].success, true);
 });
 
