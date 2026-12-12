@@ -17,6 +17,7 @@ import { createDurableObjectMissionCostBudgetStore } from '../core/durable-objec
 import { createDurableObjectMissionAttachmentStore } from '../core/durable-object-mission-attachment-store.mjs';
 import { createDurableObjectProjectMemoryStore } from '../core/project-memory.mjs';
 import { createRunnerBridge, projectRunnerJobToMissionTaskState, buildRunnerMissionTaskSettlementEvent } from './runner-bridge.mjs';
+import { createDurableObjectRunnerDeviceStore } from './durable-object-runner-device-store.mjs';
 import { createProjectOwnerAccessStore } from './project-access.mjs';
 import { createProjectConnectionVault } from './project-connection-vault.mjs';
 import { createGitHubOAuthStateStore } from './github-oauth-state.mjs';
@@ -77,6 +78,7 @@ export class RepairCoordinator extends DurableObject {
     this.ownerPermitStore = createDurableObjectOwnerPermitStore({ storage: ctx.storage, prefix: 'nyaninja:owner-permits:' });
     this.projectWorkspaceStore = createDurableObjectProjectWorkspaceStore({ storage: ctx.storage, prefix: 'nyaninja:workspace:' });
     this.storage = ctx.storage;
+    this.runnerDeviceStore = createDurableObjectRunnerDeviceStore({ storage: ctx.storage, prefix: 'nyaninja:runner-devices:' });
     this.assetBucket = env.GAME_ASSETS;
     const configuredAssetBudget = env.GAME_ASSET_BUDGET_USD == null
       ? 5 : Number(env.GAME_ASSET_BUDGET_USD);
@@ -121,6 +123,13 @@ export class RepairCoordinator extends DurableObject {
       keyId: env.RUNNER_RECEIPT_KEY_ID || 'runner-bridge-v1'
     });
   }
+
+  createRunnerPairing(input) { return this.runnerDeviceStore.createPairing(input); }
+  completeRunnerPairing(input) { return this.runnerDeviceStore.completePairing(input); }
+  authenticateRunnerDevice(input) { return this.runnerDeviceStore.authenticate(input); }
+  listRunnerDevices() { return this.runnerDeviceStore.list(); }
+  rotateRunnerDeviceCredential(input) { return this.runnerDeviceStore.rotateCredential(input); }
+  revokeRunnerDevice(input) { return this.runnerDeviceStore.revoke(input); }
 
   async syncRunnerMissionOutbox() {
     try {
