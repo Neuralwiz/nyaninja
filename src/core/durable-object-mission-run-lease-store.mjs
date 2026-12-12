@@ -11,7 +11,7 @@ const TERMINAL = new Set(['completed', 'failed', 'cancelled', 'unknown']);
 function validTakeoverProof(proof, prior, missionId, now) {
   return Boolean(proof && typeof proof === 'object' && !Array.isArray(proof) &&
     proof.schema === 'nyaninja/live-run-termination-proof/v1' &&
-    proof.missionId === missionId && proof.previousHostEpoch === prior.hostEpoch &&
+    proof.missionId === missionId && (prior.hostEpoch == null || proof.previousHostEpoch === prior.hostEpoch) &&
     proof.previousRunId === prior.runId && proof.previousAttemptId === prior.attemptId &&
     proof.observedStatus === 'idle' && proof.hostObservedIdle === true &&
     typeof proof.nonce === 'string' && HOST_EPOCH.test(proof.nonce) &&
