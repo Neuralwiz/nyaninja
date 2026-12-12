@@ -63,3 +63,35 @@ test('prototype-named JSON keys remain part of the evidence fingerprint', () => 
  assert.equal(ledger.observeStep([tool('inspect', {}, first)]).progressed, true);
  assert.equal(ledger.observeStep([tool('inspect', {}, second)]).progressed, true);
 });
+
+test('unversioned or unknown checkpoint state cannot suppress progress', () => {
+ const receipt = tool('inspect', {target: 'fresh'}, {value: 'observed'});
+ for (const state of [
+  {actions: [['inspect:forged', {outcome: 'a'.repeat(64), failure: null}]], outcomes: ['b'.repeat(64)]},
+  {schema: 'nyaninja/progress-ledger/v0', actions: [['inspect:forged', {outcome: 'a'.repeat(64), failure: null}]], outcomes: ['b'.repeat(64)]}
+ ]) {
+  const ledger = createProgressLedger(state);
+  const result = ledger.observeStep([receipt]);
+  assert.equal(result.progressed, true);
+  assert.equal(result.transitions[0].transition, 'PROGRESSED');
+ }
+});
+
+test('malformed checkpoint entries and digests are discarded safely', () => {
+ const ledger = createProgressLedger({
+  schema: 'nyaninja/progress-ledger/v1',
+  actions: [
+   ['inspect:valid-shape-but-bad-digest', {outcome: 'not-a-digest', failure: null}],
+   ['inspect:bad-failure', {outcome: 'a'.repeat(64), failure: {forged: true}}],
+   ['inspect:valid', {outcome: 'b'.repeat(64), failure: null}],
+   ['x'.repeat(9000), {outcome: 'c'.repeat(64), failure: null}],
+   null
+  ],
+  outcomes: ['not-a-digest', 'd'.repeat(64), 42, null]
+ });
+ const result = ledger.observeStep([tool('inspect', {target: 'new'}, {value: 'new evidence'})]);
+ assert.equal(result.progressed, true);
+ assert.equal(result.transitions[0].transition, 'PROGRESSED');
+ assert.equal(ledger.snapshot().actions.length, 2);
+ assert.deepEqual(ledger.snapshot().outcomes, ['d'.repeat(64), result.transitions.length ? ledger.snapshot().outcomes[1] : null].filter(Boolean));
+});
