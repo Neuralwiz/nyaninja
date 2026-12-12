@@ -26,6 +26,7 @@ const VOLATILE_KEYS = new Set([
  'durationMs', 'elapsedMs', 'latencyMs', 'tookMs', 'ms', 'leaseExpiresAt', 'expiresAt', 'nonce'
 ]);
 const MAX_ACTIONS = 400;
+const PROGRESS_LEDGER_SCHEMA = 'nyaninja/progress-ledger/v1';
 const sha = value => createHash('sha256').update(value).digest('hex');
 
 /** Canonical, volatile-free form of a tool payload, bounded in depth and size. */
@@ -60,7 +61,7 @@ export function createProgressLedger(state = null) {
  // Checkpoint data is persisted across resumes and must never be trusted merely because it
  // has the right shape. A missing/unknown schema or malformed digest resets the ledger rather
  // than allowing stale or forged observations to suppress real progress.
- const compatibleState = state?.schema === 'nyaninja/progress-ledger/v1';
+ const compatibleState = state?.schema === PROGRESS_LEDGER_SCHEMA;
  const actionEntries = compatibleState && Array.isArray(state.actions) ? state.actions.slice(-MAX_ACTIONS) : [];
  const actions = new Map(actionEntries.filter(entry => Array.isArray(entry) && entry.length === 2 &&
   typeof entry[0] === 'string' && entry[0].length > 0 && entry[0].length <= 8192 &&
@@ -101,7 +102,7 @@ export function createProgressLedger(state = null) {
    return {progressed, transitions, counts};
   },
   /** Plain data for the agent checkpoint. */
-  snapshot() { return {schema: 'nyaninja/progress-ledger/v1', actions: [...actions.entries()], outcomes: [...outcomes]}; }
+  snapshot() { return {schema: PROGRESS_LEDGER_SCHEMA, actions: [...actions.entries()], outcomes: [...outcomes]}; }
  };
 }
 
