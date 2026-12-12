@@ -77,7 +77,7 @@ test('mission task integration rejects unreviewed candidates without changing pr
   assert.equal((await store.readFile({ path: 'src/app.js' })).content, 'export const version = 1;');
 });
 
-test('parallel mission task workspaces cannot integrate stale results even for disjoint files', async () => {
+test('parallel mission task workspaces safely rebase disjoint reviewed edits', async () => {
   const store = createDurableObjectProjectWorkspaceStore({ storage: fakeStorage() });
   const first = await store.writeFile({ path: 'src/one.js', content: 'one', mode: 'create', expectedSha256: null });
   const second = await store.writeFile({ path: 'src/two.js', content: 'two', mode: 'create', expectedSha256: null });
@@ -97,10 +97,35 @@ test('parallel mission task workspaces cannot integrate stale results even for d
     reviewCandidate: approve
   });
   assert.equal(resultA.status, 'integrated');
+  assert.equal(resultB.status, 'integrated');
+  assert.equal(resultB.rebased, true);
+  assert.equal(resultB.baseRevision, taskB.baseRevision);
+  assert.equal((await store.readFile({ path: 'src/one.js' })).content, 'one changed');
+  assert.equal((await store.readFile({ path: 'src/two.js' })).content, 'two changed');
+});
+
+test('parallel mission task workspaces reject rebasing when a touched file changed', async () => {
+  const store = createDurableObjectProjectWorkspaceStore({ storage: fakeStorage() });
+  const original = await store.writeFile({ path: 'src/shared.js', content: 'base', mode: 'create', expectedSha256: null });
+  const [taskA, taskB] = await Promise.all([
+    createMissionTaskWorkspace({ workspaceStore: store, ...identity, taskId: 'writer-a' }),
+    createMissionTaskWorkspace({ workspaceStore: store, ...identity, taskId: 'writer-b' })
+  ]);
+  const approve = async input => ({ status: 'passed', candidateDigest: input.candidateDigest, reviewer: 'subninja-architect' });
+  const resultA = await integrateMissionTaskWorkspaceResult({
+    workspaceStore: store, taskWorkspace: taskA,
+    edits: [{ path: 'src/shared.js', op: 'replace', expectedSha256: original.sha256, content: 'writer A' }],
+    reviewCandidate: approve
+  });
+  const resultB = await integrateMissionTaskWorkspaceResult({
+    workspaceStore: store, taskWorkspace: taskB,
+    edits: [{ path: 'src/shared.js', op: 'replace', expectedSha256: original.sha256, content: 'writer B' }],
+    reviewCandidate: approve
+  });
+  assert.equal(resultA.status, 'integrated');
   assert.equal(resultB.status, 'stale');
   assert.equal(resultB.reason, 'MISSION_TASK_WORKSPACE_BASE_STALE');
-  assert.equal((await store.readFile({ path: 'src/one.js' })).content, 'one changed');
-  assert.equal((await store.readFile({ path: 'src/two.js' })).content, 'two');
+  assert.equal((await store.readFile({ path: 'src/shared.js' })).content, 'writer A');
 });
 
 test('mission task workspace rejects candidate edits not based on its pinned file hashes', async () => {
