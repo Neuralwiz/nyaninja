@@ -1799,7 +1799,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   if (missionContext?.runId) runId = missionContext.runId;
   let missionLeaseGeneration = missionContext?.leaseGeneration ?? null;
   const currentMissionRunFence = () => projectCoordinator && missionId
-    ? { missionId, runId, attemptId, generation: missionLeaseGeneration } : null;
+    ? { projectId, missionId, runId, attemptId, generation: missionLeaseGeneration } : null;
   const assertCurrentMissionRunFence = async () => {
     const fence = currentMissionRunFence();
     if (!fence) throw new Error('MISSION_RUN_FENCE_REQUIRED');
@@ -2122,7 +2122,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               if (diagnosticSignal.aborted) throw new Error('BROWSER_DIAGNOSTIC_ABORTED');
               if (browserResult?.status === 'completed' && browserResult.result && typeof browserResult.result === 'object') {
                 browserResult.result.screenshot = await captureActivePageScreenshot(
-                  code => executionAgent.executeBrowser({ code })
+                  code => executionAgent.executeBrowser({ code, missionFence: currentMissionRunFence() })
                 );
               }
               const observation = summarizeBuildArtifactBrowserRun(browserResult, artifact.artifactDigest);
@@ -2414,7 +2414,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         });
         emit({ type: 'workspace.binary_assets_ready', count: binaryAssets.length, totalBytes: binaryAssets.reduce((sum, asset) => sum + Buffer.from(asset.contentBase64, 'base64').byteLength, 0) });
         await assertCurrentMissionRunFence();
-        const result = await executionAgent.executeTerminal({ ...input, session: true }, snapshot, binaryAssets);
+        const result = await executionAgent.executeTerminal({ ...input, session: true }, snapshot, binaryAssets, currentMissionRunFence());
         emit({
           type: 'execution.terminal_output',
           stdout: result.stdout,
@@ -2522,7 +2522,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         let result;
         try {
           if (action === 'start' || action === 'stop') await assertCurrentMissionRunFence();
-          result = await executionAgent.manageJob(request, snapshot, binaryAssets);
+          result = await executionAgent.manageJob(request, snapshot, binaryAssets, currentMissionRunFence());
         }
         catch (error) { result = { status: 'failed', reason: String(error?.message ?? 'TERMINAL_JOB_FAILED').replace(/[^A-Z0-9_:-]/gi, '_').slice(0, 120) }; }
         emit({ type: 'execution.job_completed', action, status: result?.status ?? 'failed', state: result?.job?.state ?? null, preview: result?.preview?.reachable ?? null });
@@ -2570,7 +2570,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           workspaceFiles: snapshot.files, assetScope: projectAssetScope
         });
         await assertCurrentMissionRunFence();
-        const result = await executionAgent.executeTerminalBatch({ commands }, snapshot, binaryAssets);
+        const result = await executionAgent.executeTerminalBatch({ commands }, snapshot, binaryAssets, currentMissionRunFence());
         emit({ type: 'execution.terminal_batch_completed', status: result.status,
           commandCount: result.commandCount, passed: result.commands.filter(item => item.success).length,
           failed: result.commands.filter(item => !item.success).length, workspaceRevision: result.workspaceRevision });
