@@ -79,3 +79,47 @@ test('remote checkpoint adapter delegates to the same coordinator', async () => 
   assert.deepEqual(calls.map(([name]) => name), ['get', 'save', 'clear']);
   assert.throws(() => createRemoteDurableObjectAgentCheckpointStore({ coordinator: {} }), /AGENT_CHECKPOINT_COORDINATOR_INVALID/);
 });
+
+
+test('checkpoint content is SHA-256 verified when read back', async () => {
+  const db = storage();
+  const store = createDurableObjectAgentCheckpointStore({ storage: db });
+  const saved = await store.save({ runId: 'run-integrity', checkpoint: checkpoint('run-integrity') });
+  assert.match(saved.checkpointDigest, /^[a-f0-9]{64}$/);
+  const loaded = await store.get({ runId: 'run-integrity' });
+  assert.equal(loaded.integrity, 'verified');
+  assert.deepEqual(loaded.checkpoint, checkpoint('run-integrity'));
+});
+
+test('tampered checkpoint content is rejected before recovery', async () => {
+  const { createHash } = await import('node:crypto');
+  const db = storage();
+  const store = createDurableObjectAgentCheckpointStore({ storage: db });
+  await store.save({ runId: 'run-tamper', checkpoint: checkpoint('run-tamper') });
+  const key = 'nyaninja:agent-checkpoint:' + createHash('sha256').update('run-tamper').digest('hex');
+  const row = db.kv.get(key);
+  row.checkpoint.messages[0].content = 'silently modified';
+  db.kv.put(key, row);
+  await assert.rejects(() => store.get({ runId: 'run-tamper' }), /AGENT_CHECKPOINT_INTEGRITY_MISMATCH/);
+});
+
+test('pre-integrity checkpoints remain readable but are explicitly unverified', async () => {
+  const { createHash } = await import('node:crypto');
+  const db = storage();
+  const key = 'nyaninja:agent-checkpoint:' + createHash('sha256').update('run-legacy').digest('hex');
+  db.kv.put(key, { version: 3, checkpoint: checkpoint('run-legacy') });
+  const loaded = await createDurableObjectAgentCheckpointStore({ storage: db }).get({ runId: 'run-legacy' });
+  assert.equal(loaded.version, 3);
+  assert.equal(loaded.integrity, 'legacy_unverified');
+  assert.deepEqual(loaded.checkpoint, checkpoint('run-legacy'));
+});
+
+test('checkpoint structure is bounded independently of serialized byte size', async () => {
+  const store = createDurableObjectAgentCheckpointStore({ storage: storage() });
+  let nested = 'leaf';
+  for (let i = 0; i < 40; i++) nested = { child: nested };
+  await assert.rejects(() => store.save({
+    runId: 'run-depth',
+    checkpoint: { ...checkpoint('run-depth'), extra: nested }
+  }), /AGENT_CHECKPOINT_STRUCTURE_TOO_COMPLEX/);
+});
