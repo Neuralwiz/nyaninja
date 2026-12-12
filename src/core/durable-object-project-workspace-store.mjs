@@ -41,10 +41,21 @@ function validateContent(value) {
  * Durable, content-addressed project files in the existing per-project SQLite DO.
  * Every mutation is CAS-bound and keeps immutable blobs plus per-file history.
  */
-export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'nyaninja:workspace:' } = {}) {
+export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'nyaninja:workspace:', missionRunLeasePrefix = 'nyaninja:mission-run-lease:' } = {}) {
   validateStorage(storage);
   if (typeof prefix !== 'string' || !prefix.trim() || prefix.length > 140) fail('PROJECT_WORKSPACE_PREFIX_INVALID');
   const key = suffix => prefix + suffix;
+  const missionLeaseKey = missionId => missionRunLeasePrefix + sha256(missionId);
+  const assertMissionFence = (fence, now = Date.now()) => {
+    if (!fence || typeof fence !== 'object' || Array.isArray(fence) ||
+        typeof fence.missionId !== 'string' || typeof fence.runId !== 'string' ||
+        typeof fence.attemptId !== 'string' || !Number.isSafeInteger(fence.generation) ||
+        !Number.isFinite(now)) fail('MISSION_RUN_FENCE_REQUIRED');
+    const lease = storage.kv.get(missionLeaseKey(fence.missionId));
+    if (!lease || lease.status !== 'running' || lease.runId !== fence.runId ||
+        lease.attemptId !== fence.attemptId || lease.generation !== fence.generation ||
+        Date.parse(lease.leaseExpiresAt) <= now) fail('MISSION_RUN_LEASE_LOST');
+  };
   const fileKey = path => key('file:' + encoded(path));
   const blobKey = digest => key('blob:' + digest);
   const historyPrefix = path => key('history:' + encoded(path) + ':');
@@ -84,7 +95,7 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
         totalChars: content.length
       };
     },
-    async writeFile({ path, content, mode = 'replace', expectedSha256 = null, allowedWritePaths = DEFAULT_WRITE_PATHS } = {}) {
+    async writeFile({ path, content, mode = 'replace', expectedSha256 = null, allowedWritePaths = DEFAULT_WRITE_PATHS, missionRunFence = null } = {}) {
       const normalized = validatePath(path);
       writeAuthorization(normalized, allowedWritePaths);
       const size = validateContent(content);
@@ -93,6 +104,7 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
       const digest = sha256(content);
       let result;
       storage.transactionSync(() => {
+        if (missionRunFence) assertMissionFence(missionRunFence);
         const current = storage.kv.get(fileKey(normalized));
         const exists = Boolean(current && !current.deleted);
         if (mode === 'create' && exists) fail('PROJECT_WORKSPACE_FILE_ALREADY_EXISTS');
@@ -231,7 +243,7 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
      * file-count, revision and blob limits are checked inside one storage transaction before
      * anything is written; any failure rolls the whole batch back.
      */
-    async applyEdits({ batchId, edits, expectedRevision = null, allowedWritePaths = DEFAULT_WRITE_PATHS } = {}) {
+    async applyEdits({ batchId, edits, expectedRevision = null, allowedWritePaths = DEFAULT_WRITE_PATHS, missionRunFence = null } = {}) {
       if (typeof batchId !== 'string' || !/^[a-f0-9]{32}$/.test(batchId)) fail('PROJECT_WORKSPACE_EDIT_BATCH_ID_INVALID');
       if (expectedRevision !== null && (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0)) fail('PROJECT_WORKSPACE_EXPECTED_REVISION_INVALID');
       if (!Array.isArray(edits) || edits.length < 1 || edits.length > MAX_EDIT_BATCH) fail('PROJECT_WORKSPACE_EDIT_BATCH_INVALID');
@@ -253,6 +265,7 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
       const editsDigest = sha256(JSON.stringify(normalized.map(({ path, op, expectedSha256, sha256: digest = null }) => [path, op, expectedSha256, digest])));
       let result;
       storage.transactionSync(() => {
+        if (missionRunFence) assertMissionFence(missionRunFence);
         const prior = storage.kv.get(batchKey);
         if (prior !== undefined) {
           if (prior.editsDigest !== editsDigest) fail('PROJECT_WORKSPACE_EDIT_BATCH_ID_CONFLICT');
@@ -309,7 +322,7 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
       });
       return clone(result);
     },
-    async appendFile({ path, content, expectedSha256, allowedWritePaths = DEFAULT_WRITE_PATHS } = {}) {
+    async appendFile({ path, content, expectedSha256, allowedWritePaths = DEFAULT_WRITE_PATHS, missionRunFence = null } = {}) {
       const normalized = validatePath(path);
       writeAuthorization(normalized, allowedWritePaths);
       validateContent(content);
@@ -319,7 +332,7 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
       if (current.sha256 !== expectedSha256) fail('PROJECT_WORKSPACE_CONCURRENT_MODIFICATION');
       const combined = readBlob(current.sha256) + content;
       const size = validateContent(combined);
-      return this.writeFile({ path: normalized, content: combined, mode: 'replace', expectedSha256, allowedWritePaths });
+      return this.writeFile({ path: normalized, content: combined, mode: 'replace', expectedSha256, allowedWritePaths, missionRunFence });
     },
     async readFileVersion({ path, version, offset = 0, maxChars = 12000 } = {}) {
       const normalized = validatePath(path);
@@ -336,7 +349,7 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
         totalChars: content.length
       };
     },
-    async restoreFile({ path, version, expectedSha256 = null, allowedWritePaths = DEFAULT_WRITE_PATHS } = {}) {
+    async restoreFile({ path, version, expectedSha256 = null, allowedWritePaths = DEFAULT_WRITE_PATHS, missionRunFence = null } = {}) {
       const normalized = validatePath(path);
       writeAuthorization(normalized, allowedWritePaths);
       validateExpected(expectedSha256);
@@ -348,15 +361,16 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
       if ((exists ? current.sha256 : null) !== expectedSha256) fail('PROJECT_WORKSPACE_CONCURRENT_MODIFICATION');
       return this.writeFile({
         path: normalized, content, mode: exists ? 'replace' : 'create',
-        expectedSha256, allowedWritePaths
+        expectedSha256, allowedWritePaths, missionRunFence
       });
     },
-    async deleteFile({ path, expectedSha256, allowedWritePaths = DEFAULT_WRITE_PATHS } = {}) {
+    async deleteFile({ path, expectedSha256, allowedWritePaths = DEFAULT_WRITE_PATHS, missionRunFence = null } = {}) {
       const normalized = validatePath(path);
       writeAuthorization(normalized, allowedWritePaths);
       validateExpected(expectedSha256);
       let result;
       storage.transactionSync(() => {
+        if (missionRunFence) assertMissionFence(missionRunFence);
         const current = storage.kv.get(fileKey(normalized));
         if (!current || current.deleted) fail('PROJECT_WORKSPACE_FILE_NOT_FOUND');
         if (current.sha256 !== expectedSha256) fail('PROJECT_WORKSPACE_CONCURRENT_MODIFICATION');
