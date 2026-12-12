@@ -99,7 +99,7 @@ export function createDurableObjectAgentCheckpointStore({
         }
         const nextVersion = version + 1;
         storage.kv.put(key, { version: nextVersion, checkpoint: value, checkpointDigest: digest });
-        result = { saved: true, version: nextVersion, checkpointDigest: digest };
+        result = { saved: true, version: nextVersion };
       });
       return result;
     },
