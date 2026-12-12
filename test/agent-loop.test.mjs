@@ -928,7 +928,7 @@ test('legacy checkpoint without integrity digest is cleared before a fresh safe 
  const cleared=[];const events=[];let seen=null;let saves=0;
  const checkpointStore={
   async get(){return {version:4,integrity:'legacy_unverified',checkpoint:{
-   schema:'nyaninja/agent-checkpoint/v1'.replace('nyaninja','nyaninja'),
+   schema:'nyaninja/agent-checkpoint/v1',
    runId:'legacy-resume',sequence:3,nextStep:4,
    goalDigest:createHash('sha256').update('Continue the project safely').digest('hex'),
    messages:[{role:'user',content:'Continue the project safely'},{role:'assistant',content:'UNVERIFIED OLD REASONING'}],
