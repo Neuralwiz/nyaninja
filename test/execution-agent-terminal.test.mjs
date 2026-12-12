@@ -40,7 +40,7 @@ function localComputer() {
   const rows = new Map();
   const agent = Object.create(NyaNinjaExecutionAgent.prototype);
   agent.ctx = { container, storage: { get: async key => rows.get(key), put: async (key, value) => { rows.set(key, value); } } };
-  agent.env = {};
+  agent.env = { REPAIR_COORDINATOR: { getByName: () => ({ assertMissionRunFence: async () => true }) } };
   agent.terminalQueue = Promise.resolve();
   return { agent, root, workspace, rows, cleanup: () => { spawnSync('bash', ['-c', 'pkill -f "nyaninja-test-server" || true']); rmSync(root, { recursive: true, force: true }); } };
 }
@@ -61,18 +61,19 @@ test('Mission capacity telemetry is read from the live project container, not mo
 
 test('the chat terminal is a persistent session whose long output keeps its real end', { skip: !usable }, async () => {
   const { agent, workspace, cleanup } = localComputer();
+  const missionFence = { projectId: 'a'.repeat(32), missionId: 'terminal-test-mission', runId: 'terminal-test-run', attemptId: 'terminal-test-attempt', generation: 1 };
   try {
     mkdirSync(path.join(workspace, 'app'));
-    const first = await agent.executeTerminalSerial({ command: 'cd app && export MODE=dev && echo ok', session: true });
+    const first = await agent.executeTerminalSerial({ command: 'cd app && export MODE=dev && echo ok', session: true }, null, [], missionFence);
     assert.equal(first.exitCode, 0);
     assert.equal(first.session.cwd, path.join(workspace, 'app'));
-    const second = await agent.executeTerminalSerial({ command: 'pwd && echo $MODE && seq 1 40000 && echo "TOTAL: 2 failed"; exit 1', session: true });
+    const second = await agent.executeTerminalSerial({ command: 'pwd && echo $MODE && seq 1 40000 && echo "TOTAL: 2 failed"; exit 1', session: true }, null, [], missionFence);
     assert.equal(second.exitCode, 1);
     assert.match(second.stdout, new RegExp('^' + path.join(workspace, 'app').replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\ndev\\n1\\n'));
     assert.match(second.stdout, /TOTAL: 2 failed\n$/);
     assert.equal(second.outputTruncated, true);
     assert.ok(second.stdout.length <= 10_200);
-    const fresh = await agent.executeTerminalSerial({ command: 'pwd; echo "[$MODE]"' });
+    const fresh = await agent.executeTerminalSerial({ command: 'pwd; echo "[$MODE]"' }, null, [], missionFence);
     assert.equal(fresh.stdout.trim(), workspace + '\n[]', 'build commands (no session) still run fresh in /workspace');
   } finally { cleanup(); }
 });
