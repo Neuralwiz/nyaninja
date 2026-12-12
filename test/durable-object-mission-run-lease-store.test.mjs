@@ -16,70 +16,145 @@ function storage() {
   };
 }
 const identity = { missionId: 'mission-1', runId: 'run-stable', attemptId: 'attempt-1' };
+const claim = (store, overrides = {}) => store.claim({
+  ...identity, hostEpoch: 'host-epoch-1', now: 1_000, ...overrides
+});
+const proofFor = (prior, observedAt, nonce = 'host-proof-1') => ({
+  schema: 'nyaninja/live-run-termination-proof/v1',
+  missionId: prior.missionId,
+  previousHostEpoch: prior.hostEpoch,
+  previousRunId: prior.runId,
+  previousAttemptId: prior.attemptId,
+  observedStatus: 'idle',
+  hostObservedIdle: true,
+  observedAt,
+  nonce
+});
 
 test('only one live attempt can own a mission across Worker instances', async () => {
   const db = storage();
   const first = createDurableObjectMissionRunLeaseStore({ storage: db });
   const second = createDurableObjectMissionRunLeaseStore({ storage: db });
-  assert.equal((await first.claim({ ...identity, now: 1000 })).claimed, true);
-  const duplicate = await second.claim({ ...identity, attemptId: 'attempt-2', now: 2000 });
+  const owner = await claim(first);
+  assert.equal(owner.claimed, true);
+  assert.equal(owner.generation, 1);
+  const duplicate = await second.claim({
+    ...identity, attemptId: 'attempt-2', hostEpoch: 'host-epoch-2', now: 2_000
+  });
   assert.equal(duplicate.claimed, false);
-  assert.equal(duplicate.reason, 'MISSION_RUN_ALREADY_ACTIVE');
+  assert.equal(duplicate.reason, 'MISSION_RUN_TERMINATION_UNPROVEN');
 });
 
-test('expired lease can resume the same run under a new attempt', async () => {
+test('lease expiry alone never permits takeover or same-attempt resurrection', async () => {
   const db = storage();
   const first = createDurableObjectMissionRunLeaseStore({ storage: db, leaseMs: 10_000 });
-  await first.claim({ ...identity, now: 1000 });
+  await claim(first);
   const second = createDurableObjectMissionRunLeaseStore({ storage: db, leaseMs: 10_000 });
-  const resumed = await second.claim({ ...identity, attemptId: 'attempt-2', now: 11_001 });
-  assert.equal(resumed.claimed, true);
-  assert.equal((await second.claim({
-    ...identity, runId: 'different-run', attemptId: 'attempt-3', now: 22_002
-  })).claimed, true);
+  const resumedWithoutProof = await second.claim({
+    ...identity, attemptId: 'attempt-2', hostEpoch: 'host-epoch-2', now: 11_001
+  });
+  assert.equal(resumedWithoutProof.claimed, false);
+  assert.equal(resumedWithoutProof.reason, 'MISSION_RUN_TERMINATION_UNPROVEN');
+  const staleSameAttempt = await second.claim({ ...identity, hostEpoch: 'host-epoch-1', now: 11_001 });
+  assert.equal(staleSameAttempt.claimed, false);
 });
 
-test('only the current attempt can renew or settle a lease', async () => {
+test('host termination proof is bound to the exact previous run, attempt and host epoch', async () => {
+  const db = storage();
+  const first = createDurableObjectMissionRunLeaseStore({ storage: db, leaseMs: 120_000 });
+  const owner = await claim(first);
+  const second = createDurableObjectMissionRunLeaseStore({ storage: db });
+  const wrong = await second.claim({
+    ...identity, attemptId: 'attempt-2', hostEpoch: 'host-epoch-2', now: 5_000,
+    takeoverProof: { ...proofFor({ ...identity, hostEpoch: 'host-epoch-1' }, 5_000), previousAttemptId: 'wrong' }
+  });
+  assert.equal(wrong.claimed, false);
+  assert.equal(wrong.reason, 'MISSION_RUN_TERMINATION_UNPROVEN');
+  const taken = await second.claim({
+    ...identity, attemptId: 'attempt-2', hostEpoch: 'host-epoch-2', now: 5_000,
+    takeoverProof: proofFor({ ...identity, hostEpoch: 'host-epoch-1' }, 5_000)
+  });
+  assert.equal(taken.claimed, true);
+  assert.equal(taken.generation, 2);
+  assert.equal(taken.tookOverOrphan, true);
+  assert.equal((await second.get({ missionId: identity.missionId })).takeoverProofNonce, 'host-proof-1');
+  assert.equal(owner.generation, 1);
+});
+
+test('old owner is fenced out after a verified host takeover', async () => {
+  const db = storage();
+  const first = createDurableObjectMissionRunLeaseStore({ storage: db });
+  const owner = await claim(first);
+  const second = createDurableObjectMissionRunLeaseStore({ storage: db });
+  const next = await second.claim({
+    ...identity, attemptId: 'attempt-2', hostEpoch: 'host-epoch-2', now: 2_000,
+    takeoverProof: proofFor({ ...identity, hostEpoch: 'host-epoch-1' }, 2_000)
+  });
+  assert.equal(next.claimed, true);
+  await assert.rejects(() => first.assertFence({
+    ...identity, generation: owner.generation, now: 2_001
+  }), /MISSION_RUN_FENCE_REJECTED/);
+  assert.equal((await second.assertFence({
+    ...identity, attemptId: 'attempt-2', generation: next.generation, now: 2_001
+  })).valid, true);
+});
+
+test('only the current fenced attempt can heartbeat or settle', async () => {
   const db = storage();
   const store = createDurableObjectMissionRunLeaseStore({ storage: db });
-  await store.claim({ ...identity, now: 1000 });
-  assert.deepEqual(await store.heartbeat({ ...identity, attemptId: 'stale-attempt', now: 2000 }), { renewed: false });
-  assert.deepEqual(await store.heartbeat({ ...identity, now: 2000 }), { renewed: true });
-  assert.deepEqual(await store.settle({ ...identity, attemptId: 'stale-attempt', status: 'completed', now: 3000 }), { settled: false });
-  assert.deepEqual(await store.settle({ ...identity, status: 'completed', now: 3000 }), { settled: true });
+  const owner = await claim(store);
+  assert.deepEqual(await store.heartbeat({
+    ...identity, attemptId: 'stale-attempt', generation: owner.generation, now: 2_000
+  }), { renewed: false });
+  assert.deepEqual(await store.heartbeat({
+    ...identity, generation: owner.generation, now: 2_000
+  }), { renewed: true });
+  assert.deepEqual(await store.settle({
+    ...identity, attemptId: 'stale-attempt', generation: owner.generation, status: 'completed', now: 3_000
+  }), { settled: false });
+  assert.deepEqual(await store.settle({
+    ...identity, generation: owner.generation, status: 'completed', now: 3_000
+  }), { settled: true });
   assert.equal((await store.get({ missionId: identity.missionId })).status, 'completed');
 });
 
-test('expired leases cannot be revived by stale workers', async () => {
+test('expired leases cannot be revived by stale heartbeats or settlement', async () => {
   const store = createDurableObjectMissionRunLeaseStore({ storage: storage(), leaseMs: 10_000 });
-  await store.claim({ ...identity, now: 1000 });
-  assert.deepEqual(await store.heartbeat({ ...identity, now: 11_001 }), { renewed: false });
-  assert.deepEqual(await store.settle({ ...identity, status: 'completed', now: 11_001 }), { settled: false });
+  const owner = await claim(store);
+  assert.deepEqual(await store.heartbeat({
+    ...identity, generation: owner.generation, now: 11_001
+  }), { renewed: false });
+  assert.deepEqual(await store.settle({
+    ...identity, generation: owner.generation, status: 'completed', now: 11_001
+  }), { settled: false });
 });
 
-test('an expired lease can be superseded after the caller has reconciled the prior turn', async () => {
+test('terminal settlement permits a new generation without pretending an active attempt died', async () => {
   const db = storage();
-  const first = createDurableObjectMissionRunLeaseStore({ storage: db, leaseMs: 10_000 });
-  await first.claim({ ...identity, now: 1000 });
-  const second = createDurableObjectMissionRunLeaseStore({ storage: db, leaseMs: 10_000 });
-  const nextTurn = await second.claim({
-    missionId: identity.missionId, runId: 'next-run', attemptId: 'next-attempt', now: 11_001
+  const store = createDurableObjectMissionRunLeaseStore({ storage: db });
+  const first = await claim(store);
+  assert.equal((await store.settle({
+    ...identity, generation: first.generation, status: 'completed', now: 2_000
+  })).settled, true);
+  const next = await store.claim({
+    ...identity, runId: 'next-run', attemptId: 'next-attempt', hostEpoch: 'host-epoch-2', now: 3_000
   });
-  assert.equal(nextTurn.claimed, true);
-  assert.equal((await second.get({ missionId: identity.missionId })).runId, 'next-run');
+  assert.equal(next.claimed, true);
+  assert.equal(next.generation, 2);
 });
 
-test('the live-run host may take over the unexpired lease of the same run a deploy ended, never another run\'s', async () => {
+test('takeover proof cannot be replayed after the host epoch advances', async () => {
   const db = storage();
-  const store = createDurableObjectMissionRunLeaseStore({ storage: db, leaseMs: 120_000 });
-  await store.claim({ ...identity, now: 1000 });
-  // Without the attestation the orphan still blocks for the rest of its lease.
-  assert.equal((await store.claim({ ...identity, attemptId: 'attempt-2', now: 5000 })).reason, 'MISSION_RUN_ALREADY_ACTIVE');
-  const taken = await store.claim({ ...identity, attemptId: 'attempt-2', now: 5000, takeoverSameRun: true });
-  assert.equal(taken.claimed, true);
-  assert.equal(taken.tookOverOrphan, true);
-  // The attestation never lets a different logical run push past a running one.
-  const other = await store.claim({ ...identity, runId: 'run-other', attemptId: 'attempt-3', now: 6000, takeoverSameRun: true });
-  assert.equal(other.claimed, false);
-  assert.equal(other.reason, 'MISSION_RUN_ALREADY_ACTIVE');
+  const store = createDurableObjectMissionRunLeaseStore({ storage: db });
+  await claim(store);
+  const proof = proofFor({ ...identity, hostEpoch: 'host-epoch-1' }, 2_000);
+  const next = await store.claim({
+    ...identity, attemptId: 'attempt-2', hostEpoch: 'host-epoch-2', now: 2_000, takeoverProof: proof
+  });
+  assert.equal(next.claimed, true);
+  const replay = await store.claim({
+    ...identity, attemptId: 'attempt-3', hostEpoch: 'host-epoch-3', now: 3_000, takeoverProof: proof
+  });
+  assert.equal(replay.claimed, false);
+  assert.equal(replay.reason, 'MISSION_RUN_TERMINATION_UNPROVEN');
 });
