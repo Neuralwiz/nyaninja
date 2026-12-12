@@ -386,7 +386,7 @@ test('Linux workspace import fails closed when a snapshot contains paths exclude
 
 test('background process startup releases the shared terminal queue before readiness waiting', async () => {
   const source = await read('../src/runner/nyaninja-execution-agent.mjs');
-  const start = source.slice(source.indexOf('  manageJob(input = {}'), source.indexOf('  async manageJobSerial'));
+  const start = source.slice(source.indexOf('  manageJobUnfenced('), source.indexOf('  async manageJobSerial'));
   assert.match(start, /waitSeconds: 0/);
   assert.match(start, /const launch = this\.terminalQueue\.then/);
   assert.match(start, /this\.terminalQueue = launch\.catch/);
