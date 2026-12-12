@@ -123,15 +123,21 @@ test('stale terminal job metadata never signals a recycled process identity', { 
 test('execution capacity telemetry reads cgroup CPU, memory pressure and real background runner occupancy', { skip: !hasPython }, () => {
   const { root, env } = sandbox();
   try {
+    const start = python(env, TERMINAL_JOB_SCRIPT, {
+      wrapper: TERMINAL_JOB_WRAPPER, maxRunning: 6,
+      op: 'start', id: 'jcapacity01', command: 'sleep 10', waitSeconds: 0
+    });
+    assert.equal(start.job.state, 'running');
     const result = python(env, EXECUTION_CAPACITY_SCRIPT, {});
     assert.ok(Number.isInteger(result.cpuSlots) && result.cpuSlots >= 1);
     assert.ok(Number.isSafeInteger(result.availableMemoryBytes) && result.availableMemoryBytes >= 1);
     assert.equal(result.memoryPerTaskBytes, 536870912);
-    assert.equal(result.runnerSlots, 6);
-    assert.equal(result.activeRunnerJobs, 0);
+    assert.equal(result.runnerSlots, 5);
+    assert.equal(result.activeRunnerJobs, 1);
     assert.ok(Number.isInteger(result.activeCpuProcesses) && result.activeCpuProcesses >= 0);
     assert.ok(result.cpuPressure === null || (result.cpuPressure >= 0 && result.cpuPressure <= 1));
     assert.ok(result.memoryPressure === null || (result.memoryPressure >= 0 && result.memoryPressure <= 1));
+    python(env, TERMINAL_JOB_SCRIPT, { wrapper: TERMINAL_JOB_WRAPPER, maxRunning: 6, op: 'stop', id: 'jcapacity01' });
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
