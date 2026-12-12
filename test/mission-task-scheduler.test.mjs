@@ -157,6 +157,31 @@ test('ambiguous execution is persisted as unknown and is never replayed', async 
   assert.equal(executions, 1);
 });
 
+test('owner cancellation promptly fences an in-flight task as unknown without running its verifier', async () => {
+  const controller = new AbortController();
+  const compiled = plan([task('mutate')]);
+  const store = createMemoryMissionTaskStore();
+  let announceStarted;
+  const started = new Promise(resolve => { announceStarted = resolve; });
+  let verifications = 0;
+  const running = runMissionTaskGraph({
+    compiledPlan: compiled, store, authorizeTask: allow, signal: controller.signal,
+    taskTimeoutMs: 60_000,
+    executeTask: async () => {
+      announceStarted();
+      // Simulate a remote side effect that does not promptly honor AbortSignal.
+      return new Promise(() => {});
+    },
+    verifyTask: async ({ resultDigest }) => { verifications++; return { status: 'passed', resultDigest }; }
+  });
+  await started;
+  controller.abort();
+  const result = await running;
+  assert.equal(result.status, 'cancelled');
+  assert.equal(result.taskStates.mutate.status, 'unknown');
+  assert.equal(result.taskStates.mutate.reason, 'TASK_CANCELLED_OUTCOME_UNKNOWN');
+  assert.equal(verifications, 0);
+});
 test('completed output without an independent verifier cannot unlock dependencies', async () => {
   const compiled = plan([task('first'), task('second', ['first'])]);
   const result = await runMissionTaskGraph({
