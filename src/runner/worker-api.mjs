@@ -1761,6 +1761,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const projectCoordinator = durableJournalReady && requestedProjectId && typeof executionKey === 'string'
     ? coordinator(env, projectId) : null;
   const projectOwned = Boolean(requestedProjectId && typeof executionKey === 'string');
+  const executionNamespaceId = requestedProjectId && typeof executionKey === 'string'
+    ? 'exec-' + createHash('sha256').update(requestedProjectId + ':' + executionKey).digest('hex')
+    : null;
+  const executionAgent = executionNamespaceId && env.NYANINJA_EXECUTION
+    ? env.NYANINJA_EXECUTION.getByName(executionNamespaceId)
+    : null;
   const missionContext = projectCoordinator
     ? await recordChatMission(projectCoordinator, {
       projectId,
@@ -2261,12 +2267,6 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       return { status: 'unknown', reason, reviewStatus: 'not_available' };
     }
   };
-  const executionNamespaceId = requestedProjectId && typeof executionKey === 'string'
-    ? 'exec-' + createHash('sha256').update(requestedProjectId + ':' + executionKey).digest('hex')
-    : null;
-  const executionAgent = executionNamespaceId && env.NYANINJA_EXECUTION
-    ? env.NYANINJA_EXECUTION.getByName(executionNamespaceId)
-    : null;
   let activeGameArtifact = null;
   const projectBuildResults = new Map();
   let projectBuildAttempts = 0;
