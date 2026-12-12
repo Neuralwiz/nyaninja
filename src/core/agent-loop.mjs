@@ -656,7 +656,7 @@ export async function runAgent({
    const executionId=randomUUID();
    const toolStartedAt=new Date(now()).toISOString();
    await idempotency.create(key,{runId,
-    status:'started',executionId,startedAt:toolStartedAt,
+    status:'started',executionId,operationId:key,startedAt:toolStartedAt,
     leaseExpiresAt:new Date(now()+toolTimeoutMs+5000).toISOString(),
     tool:tool.name,arguments:call.arguments
    });
@@ -672,7 +672,12 @@ export async function runAgent({
     emit({type:'agent.active_budget_resumed',tool:tool.name,pausedMs,remainingActiveMs:remainingRunMs()});
    };
    if(pausesRunBudget)emit({type:'agent.active_budget_paused',tool:tool.name,remainingActiveMs:remainingRunMs()});
-   const execution=Promise.resolve().then(()=>tool.execute(call.arguments,{runId,step,toolCallIndex:toolCalls,signal:controller.signal,onEvent:emit}));
+   const execution=Promise.resolve().then(()=>tool.execute(call.arguments,{
+    runId,step,toolCallIndex:toolCalls,signal:controller.signal,onEvent:emit,
+    // Stable across recovery of this exact logical tool call; adapters should pass it to
+    // providers that support idempotency keys and use it for status reconciliation.
+    idempotencyKey:key,operationId:key,executionId
+   }));
    const timed=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(new Error(toolTimeoutCode));},toolTimeoutMs);});
    const aborted=signal?new Promise((_,reject)=>{
     abortListener=()=>{controller.abort();reject(new Error('AGENT_ABORTED'));};
@@ -703,18 +708,18 @@ export async function runAgent({
     emit({type:'agent.tool_completed',name:tool.name,subject:toolCallSubject(tool.name,call.arguments),output});
    } catch(error) {
     resumeActiveBudget();
-    clearTimeout(timer);if(abortListener)signal.removeEventListener('abort',abortListener); const status=(error?.message==='TOOL_TIMEOUT_UNKNOWN'||error?.message==='RUN_TIME_BUDGET'||error?.message==='TOOL_OUTPUT_SCHEMA_INVALID')?'unknown':error?.message==='AGENT_ABORTED'?'cancelled':'failed';
+    clearTimeout(timer);if(abortListener)signal.removeEventListener('abort',abortListener); const status=(error?.message==='TOOL_TIMEOUT_UNKNOWN'||error?.message==='RUN_TIME_BUDGET'||error?.message==='TOOL_OUTPUT_SCHEMA_INVALID'||error?.message==='AGENT_ABORTED')?'unknown':'failed';
     await idempotency.update(key,{runId,status,executionId,tool:tool.name,arguments:call.arguments});
     const diagnostic=safeToolDiagnostic(error?.message||error);
-    const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{error:diagnostic,idempotencyKey:key,...(error?.validation?{validation:error.validation}:{})},startedAt:toolStartedAt});
+    const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{error:diagnostic,idempotencyKey:key,operationId:key,effectState:status==='unknown'?'reconciliation_required':'failed',...(error?.validation?{validation:error.validation}:{})},startedAt:toolStartedAt});
     const rawFailure=String(error?.message||'TOOL_EXECUTION_FAILED');
     const failureCode=/^[A-Z0-9_:-]{1,100}$/.test(rawFailure)?rawFailure:'TOOL_EXECUTION_FAILED';
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
      status,error:failureCode,diagnostic,receipt:receipt.id,
      recoveryHint:'Inspect the failure and current state. Do not blindly repeat the same action; choose a materially different safe approach or explain the blocker.'
     })});
-    emit({type:status==='cancelled'?'agent.cancelled':'agent.tool_failed',name:tool.name,subject:toolCallSubject(tool.name,call.arguments),status,reason:failureCode,diagnostic});
-    if(status==='cancelled')return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
+    emit({type:status==='unknown'?'agent.tool_outcome_unknown':'agent.tool_failed',name:tool.name,subject:toolCallSubject(tool.name,call.arguments),status,reason:failureCode,diagnostic,...(status==='unknown'?{operationId:key,reconciliationRequired:true}:{})});
+    if(error?.message==='AGENT_ABORTED')return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
     if(failureCode==='RUN_TIME_BUDGET'){emit({type:'agent.run_budget_exhausted',step,tool:tool.name});return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal};}
    }
    return null;
