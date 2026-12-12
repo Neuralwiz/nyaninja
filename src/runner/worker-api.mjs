@@ -2560,12 +2560,16 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         required: ['commands'], additionalProperties: false
       },
       execute: async ({ commands }) => {
+        // Even read-only diagnostics belong to the owning Mission attempt. Fence both
+        // before taking the snapshot and immediately before handing work to the runner.
+        await assertCurrentMissionRunFence();
         emit({ type: 'execution.terminal_batch_started', commandCount: commands.length });
         const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
         if (!snapshot || !Array.isArray(snapshot.files)) throw new Error('PROJECT_WORKSPACE_SNAPSHOT_UNAVAILABLE');
         const binaryAssets = await loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId, {
           workspaceFiles: snapshot.files, assetScope: projectAssetScope
         });
+        await assertCurrentMissionRunFence();
         const result = await executionAgent.executeTerminalBatch({ commands }, snapshot, binaryAssets);
         emit({ type: 'execution.terminal_batch_completed', status: result.status,
           commandCount: result.commandCount, passed: result.commands.filter(item => item.success).length,
