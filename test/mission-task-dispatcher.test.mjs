@@ -476,3 +476,20 @@ test('write-capable bots cannot bypass the isolated task-snapshot workspace exec
   assert.equal(calls, 0);
 });
 
+test('runtime journals adaptive concurrency decisions without exposing task arguments', async () => {
+  const app = runtime();
+  const result = await app.runMissionTaskGraph({
+    compiledPlan: makePlan(), toolRegistry: registry(), missionToolBindings: bindings,
+    getConcurrencyBudget: async input => {
+      assert.equal(input.planMaxParallelism, 1);
+      return { maxParallelism: 4, source: 'runtime-capacity-test' };
+    }
+  });
+  assert.equal(result.status, 'completed');
+  const budget = app.journal.entries.find(entry => entry.name === 'mission.concurrency_budget');
+  assert.ok(budget);
+  assert.equal(budget.input.planMaxParallelism, 1);
+  assert.equal(budget.input.effectiveParallelism, 1);
+  assert.equal(budget.input.source, 'runtime-capacity-test');
+  assert.equal(JSON.stringify(budget).includes('toolArguments'), false);
+});
