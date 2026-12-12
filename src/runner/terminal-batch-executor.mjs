@@ -7,7 +7,8 @@ const redact = value => String(value ?? '')
   .replace(/((?:api[_-]?key|token|secret|password|authorization|cookie)\s*[:=]\s*)[^\s,;]+/gi, '$1[redacted]');
 
 export async function executeReadOnlyTerminalBatch({
-  container, commands, readHeadTail, terminalText, maxOutputBytes, maxParallelism = MAX_TERMINAL_BATCH_PARALLELISM
+  container, commands, readHeadTail, terminalText, maxOutputBytes, maxParallelism = MAX_TERMINAL_BATCH_PARALLELISM,
+  signal = null, assertCurrent = async () => {}, terminateProcessGroup = async () => {}
 } = {}) {
   if (typeof container?.exec !== 'function' || !Array.isArray(commands) ||
       typeof readHeadTail !== 'function' || typeof terminalText !== 'function' ||
@@ -19,15 +20,26 @@ export async function executeReadOnlyTerminalBatch({
   let nextIndex = 0;
   const runOne = async item => {
     try {
+      if (signal?.aborted) throw new Error('MISSION_RUN_FENCE_REJECTED');
+      await assertCurrent();
       const process = await container.exec([
-        'timeout', '--signal=TERM', '--kill-after=2', String(item.timeoutSeconds),
+        'setsid', 'timeout', '--signal=TERM', '--kill-after=2', String(item.timeoutSeconds),
         item.executable, ...item.argv
-      ], { cwd: item.cwd });
-      const [stdoutCaptured, stderrCaptured, exitCode] = await Promise.all([
-        readHeadTail(process.stdout, maxOutputBytes, maxOutputBytes * 2),
-        readHeadTail(process.stderr, maxOutputBytes, maxOutputBytes * 2),
-        process.exitCode
-      ]);
+      ], { cwd: item.cwd, ...(signal ? { signal } : {}) });
+      const stopGroup = () => {
+        try { process.kill(9); } catch {}
+        void terminateProcessGroup(process.pid);
+      };
+      signal?.addEventListener('abort', stopGroup, { once: true });
+      let stdoutCaptured, stderrCaptured, exitCode;
+      try {
+        [stdoutCaptured, stderrCaptured, exitCode] = await Promise.all([
+          readHeadTail(process.stdout, maxOutputBytes, maxOutputBytes * 2),
+          readHeadTail(process.stderr, maxOutputBytes, maxOutputBytes * 2),
+          process.exitCode
+        ]);
+      } finally { signal?.removeEventListener('abort', stopGroup); }
+      await assertCurrent();
       return {
         id: item.id, command: item.command, cwd: item.cwd,
         exitCode, success: exitCode === 0,
@@ -36,7 +48,7 @@ export async function executeReadOnlyTerminalBatch({
         ...(exitCode === 124 ? { timedOut: true } : {})
       };
     } catch (error) {
-      const code = String(error?.message ?? error?.code ?? 'TERMINAL_BATCH_COMMAND_FAILED');
+      const code = String(signal?.aborted ? 'MISSION_RUN_FENCE_REJECTED' : error?.message ?? error?.code ?? 'TERMINAL_BATCH_COMMAND_FAILED');
       return {
         id: item.id, command: item.command, cwd: item.cwd,
         exitCode: null, success: false,
