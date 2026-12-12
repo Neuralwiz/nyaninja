@@ -299,9 +299,9 @@ export class NyaNinjaExecutionAgent extends Agent {
     return telemetry;
   }
 
-  executeTerminal(input = {}, workspaceSnapshot = null, binaryAssets = []) {
+  executeTerminal(input = {}, workspaceSnapshot = null, binaryAssets = [], missionFence = null) {
     const execution = this.terminalQueue.then(() =>
-      this.executeTerminalSerial(input, workspaceSnapshot, binaryAssets));
+      this.executeTerminalSerial(input, workspaceSnapshot, binaryAssets, missionFence));
     this.terminalQueue = execution.catch(() => undefined);
     return execution;
   }
@@ -479,37 +479,57 @@ export class NyaNinjaExecutionAgent extends Agent {
   }
 
   /** Run up to four shell-free diagnostics concurrently against one immutable workspace import. */
-  executeTerminalBatch(input = {}, workspaceSnapshot = null, binaryAssets = []) {
+  executeTerminalBatch(input = {}, workspaceSnapshot = null, binaryAssets = [], missionFence = null) {
     const request = validateTerminalBatchInput(input);
     const execution = this.terminalQueue.then(async () => {
-      const container = await this.ensureContainer();
-      const workspaceImport = await this.importWorkspace(container, workspaceSnapshot, binaryAssets);
-      const batch = await executeReadOnlyTerminalBatch({
-        container, commands: request.commands,
-        readHeadTail, terminalText, maxOutputBytes: MAX_TERMINAL_OUTPUT_BYTES
-      });
+      const guard = await this.createMissionFenceGuard(missionFence);
+      try {
+        const container = await this.ensureContainer();
+        const workspaceImport = await this.importWorkspace(container, workspaceSnapshot, binaryAssets);
+        await guard.assertCurrent();
+        const batch = await executeReadOnlyTerminalBatch({
+          container, commands: request.commands,
+          readHeadTail, terminalText, maxOutputBytes: MAX_TERMINAL_OUTPUT_BYTES,
+          signal: guard.signal,
+          assertCurrent: guard.assertCurrent,
+          terminateProcessGroup: (pid) => this.terminateProcessGroup(container, pid)
+        });
       return {
         schema: "nyaninja/terminal-batch-result/v1",
         ...batch,
         mode: "parallel_read_only",
         workspaceRevision: workspaceSnapshot?.revision ?? null,
         workspaceImport
-      };
+        };
+      } finally { guard.close(); }
     });
     this.terminalQueue = execution.catch(() => undefined);
     return execution;
   }
 
-  async executeTerminalSerial(input = {}, workspaceSnapshot = null, binaryAssets = []) {
+  async executeTerminalSerial(input = {}, workspaceSnapshot = null, binaryAssets = [], missionFence = null) {
     const { command, cwd, timeoutSeconds, session } = validateTerminalInput(input);
     const container = await this.ensureContainer();
     const workspaceImport = await this.importWorkspace(container, workspaceSnapshot, binaryAssets);
+    const guard = await this.createMissionFenceGuard(missionFence);
     // The chat terminal is a persistent session (cwd + exported env carry over); fixed build commands run fresh.
     const explicitCwd = typeof input.cwd === "string" ? cwd : "";
-    const process = await container.exec([
-      "timeout", "--signal=TERM", "--kill-after=5", String(timeoutSeconds),
+    await guard.assertCurrent();
+    let process;
+    try {
+      process = await container.exec([
+      "setsid", "timeout", "--signal=TERM", "--kill-after=5", String(timeoutSeconds),
       ...(session ? ["bash", "-lc", TERMINAL_SESSION_WRAPPER, "nyaninja", command, explicitCwd] : ["bash", "-lc", command])
-    ], { cwd });
+    ], { cwd, signal: guard.signal });
+    } catch (error) {
+      guard.close();
+      throw error;
+    }
+    const onFenceAbort = () => {
+      try { process.kill(9); } catch {}
+      void this.terminateProcessGroup(container, process.pid);
+    };
+    guard.signal.addEventListener("abort", onFenceAbort, { once: true });
     const [stdoutCaptured, stderrCaptured, exitCode] = await Promise.all([
       readHeadTail(process.stdout, MAX_TERMINAL_OUTPUT_BYTES, MAX_TERMINAL_OUTPUT_BYTES * 2),
       readHeadTail(process.stderr, MAX_TERMINAL_OUTPUT_BYTES, MAX_TERMINAL_OUTPUT_BYTES * 2),
@@ -854,18 +874,21 @@ export class NyaNinjaExecutionAgent extends Agent {
     return { count: new Set(paths).size };
   }
 
-  async executeBrowser({ code } = {}) {
+  async executeBrowser({ code, missionFence } = {}) {
     if (typeof code !== "string" || !code.trim() || code.length > MAX_BROWSER_PROGRAM_CHARS) {
       return { status: "error", error: "BROWSER_CODE_INVALID" };
     }
     try {
+      await this.assertMissionRunFence(missionFence);
       const tool = browserTool({
         browser: this.browser,
         loader: this.env.LOADER,
         scope: "nyaninja-chat",
         timeoutMs: 120_000
       });
-      return await tool.execute({ code }, { scope: "nyaninja-chat" });
+      const result = await tool.execute({ code }, { scope: "nyaninja-chat" });
+      await this.assertMissionRunFence(missionFence);
+      return result;
     } catch (error) {
       const message = String(error?.message ?? "Browser execution failed")
         .replace(/(?:sk|xai)-[A-Za-z0-9_-]{12,}/gi, "[redacted]")
