@@ -1629,7 +1629,7 @@ export function chatMessageIdempotencyKey({ clientMessageId, message, runId } = 
   return 'chat-message:' + identity + ':' + digest;
 }
 
-async function recordChatMission(projectCoordinator, { projectId, requestedMissionId, message, runId, attemptId, clientMessageId = null, images = [], takeoverOrphanLease = false }) {
+async function recordChatMission(projectCoordinator, { projectId, requestedMissionId, message, runId, attemptId, clientMessageId = null, images = [], hostedRunEpoch = null, hostedRunRecoveryProof = null }) {
   let missionId = requestedMissionId || randomUUID();
   let current = await projectCoordinator.getMission({ projectId, missionId });
   if (current && ['completed', 'cancelled', 'failed'].includes(current.state)) {
@@ -1680,26 +1680,30 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
   const priorLease = !isNewMission && typeof projectCoordinator.getMissionRunLease === 'function'
     ? await projectCoordinator.getMissionRunLease({ missionId }) : null;
   const latestPriorUser = [...missionHistoryFromEvents(priorEvents)].reverse().find(item => item.role === 'user');
+  let takeoverProof = null;
   if (!resumed && priorLease?.status === 'running') {
     const priorRunHasDurableResponse = priorEvents.some(event =>
       event?.type === 'mission.assistant_response' &&
       (event.payload?.runId === priorLease.runId || event.causationId === priorLease.runId)
     );
     if (priorRunHasDurableResponse) {
-      if (Date.parse(priorLease.leaseExpiresAt) > Date.now()) {
-        const settled = await projectCoordinator.settleMissionRun({
-          missionId, runId: priorLease.runId, attemptId: priorLease.attemptId,
-          status: 'completed', now: Date.now()
-        });
-        if (!settled?.settled) throw new Error('MISSION_RUN_ALREADY_ACTIVE');
-      }
+      const settled = await projectCoordinator.settleMissionRun({
+        missionId, runId: priorLease.runId, attemptId: priorLease.attemptId,
+        generation: priorLease.generation, status: 'completed', now: Date.now()
+      });
+      if (!settled?.settled) throw new Error('MISSION_RUN_ALREADY_ACTIVE');
     } else {
-      if (Date.parse(priorLease.leaseExpiresAt) > Date.now() && !takeoverOrphanLease) {
-        throw new Error('MISSION_RUN_ALREADY_ACTIVE');
-      }
-      if (!latestPriorUser || latestPriorUser.content !== message) {
-        throw new Error('MISSION_RECOVERY_REQUIRED');
-      }
+      const proof = hostedRunRecoveryProof;
+      const validHostProof = proof && proof.schema === 'nyaninja/live-run-termination-proof/v1' &&
+        proof.missionId === missionId && proof.previousHostEpoch === priorLease.hostEpoch &&
+        proof.observedStatus === 'idle' && proof.hostObservedIdle === true &&
+        typeof proof.nonce === 'string' && /^[A-Za-z0-9_-]{1,160}$/.test(proof.nonce) &&
+        Number.isSafeInteger(proof.observedAt) && proof.observedAt <= Date.now() + 5_000;
+      if (!validHostProof) throw new Error('MISSION_RUN_TERMINATION_UNPROVEN');
+      if (!latestPriorUser || latestPriorUser.content !== message) throw new Error('MISSION_RECOVERY_REQUIRED');
+      takeoverProof = {
+        ...proof, previousRunId: priorLease.runId, previousAttemptId: priorLease.attemptId
+      };
       effectiveRunId = priorLease.runId;
       resumed = true;
     }
@@ -1728,10 +1732,12 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
 
   const lease = await projectCoordinator.claimMissionRun({
     missionId, runId: effectiveRunId, attemptId, now: Date.now(),
-    ...(takeoverOrphanLease && resumed ? { takeoverSameRun: true } : {})
+    hostEpoch: hostedRunEpoch,
+    ...(takeoverProof ? { takeoverProof } : {})
   });
   if (!lease?.claimed) throw new Error(lease?.reason || 'MISSION_RUN_LEASE_UNAVAILABLE');
-  return { missionId, history, events: priorEvents, runId: effectiveRunId, resumed, images: persistedImage ? [persistedImage] : [] };
+  return { missionId, history, events: priorEvents, runId: effectiveRunId, resumed,
+    leaseGeneration: lease.generation, images: persistedImage ? [persistedImage] : [] };
 }
 async function appendChatMissionEvent(projectCoordinator, { projectId, missionId, runId, attemptId, type, payload, idempotencyKey = null }) {
   return projectCoordinator.appendMissionEvent({
@@ -1751,7 +1757,7 @@ function chatReceiptDigest(receipts) {
   return createHash('sha256').update(JSON.stringify(summary)).digest('hex');
 }
 
-async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmit, signal, executionKey, requestUrl, hostedRun = false }) {
+async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmit, signal, executionKey, requestUrl, hostedRun = false, hostedRunEpoch = null, hostedRunRecoveryProof = null }) {
   const requestedProjectId = typeof body.projectId === 'string' && /^[a-f0-9]{32}$/.test(body.projectId)
     ? body.projectId : null;
   const projectId = requestedProjectId;
@@ -1775,9 +1781,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       runId, attemptId,
       clientMessageId: body.clientMessageId ?? null,
       images,
-      // Only the mission's live-run host starts hosted runs, one at a time; when it starts one, no other run of this
-      // mission is executing (a deploy or reset ended it), so its leftover lease is an orphan the same run may take over.
-      takeoverOrphanLease: hostedRun === true
+      hostedRunEpoch: hostedRun === true ? hostedRunEpoch : null,
+      hostedRunRecoveryProof: hostedRun === true ? hostedRunRecoveryProof : null
     })
     : null;
   if (missionContext?.images?.length) images = missionContext.images;
@@ -1789,6 +1794,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const slotRequested = isExplicitSlotRequest(ownerGoal) || isExplicitSlotRequest(body.message);
   const ownerApprovalRequests = [];
   if (missionContext?.runId) runId = missionContext.runId;
+  let missionLeaseGeneration = missionContext?.leaseGeneration ?? null;
   let missionRunStarted = false;
   if (projectCoordinator && missionId) {
     try {
@@ -1805,7 +1811,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   if (projectCoordinator && missionId && !missionRunStarted) {
     // No project tools may run until the logical run identity is durable.
     try {
-      await projectCoordinator.settleMissionRun({ missionId, runId, attemptId, status: 'unknown', now: Date.now() });
+      await projectCoordinator.settleMissionRun({ missionId, runId, attemptId, generation: missionLeaseGeneration, status: 'unknown', now: Date.now() });
     } catch {}
     throw new Error('MISSION_RUN_START_NOT_PERSISTED');
   }
@@ -1854,7 +1860,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const renewMissionLease = () => {
     if (!projectCoordinator || !missionId || !missionRunStarted || missionLeaseLost) return;
     missionLeaseTail = missionLeaseTail.then(async () => {
-      const result = await projectCoordinator.heartbeatMissionRun({ missionId, runId, attemptId, now: Date.now() });
+      const result = await projectCoordinator.heartbeatMissionRun({ missionId, runId, attemptId, generation: missionLeaseGeneration, now: Date.now() });
       if (result?.renewed !== true) missionLeaseLost = true;
     }).catch(() => { missionLeaseLost = true; });
   };
@@ -4928,7 +4934,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     })()
   };
 }
-export async function handleXaiChat(request, env, { hostedRun = false } = {}) {
+export async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch = null, hostedRunRecoveryProof = null } = {}) {
   if (request.method !== 'POST') return response(405, { ok: false, error: 'METHOD_NOT_ALLOWED' });
   const origin = request.headers.get('origin');
   if (origin && origin !== new URL(request.url).origin) return response(403, { ok: false, error: 'CHAT_ORIGIN_REJECTED' });
@@ -5020,7 +5026,7 @@ export async function handleXaiChat(request, env, { hostedRun = false } = {}) {
       try {
         send('status', { phase: 'agent_start', label: 'NyaNinja startar agentkörningen' });
         const result = await runNyaNinjaChat({
-          body, images, webSearch: body.webSearch === true, env, ip, hostedRun,
+          body, images, webSearch: body.webSearch === true, env, ip, hostedRun, hostedRunEpoch, hostedRunRecoveryProof,
           signal: runController.signal,
           executionKey,
           requestUrl: request.url,
