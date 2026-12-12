@@ -163,8 +163,16 @@ export async function runMissionTaskGraph({
       const abortFromParent = () => controller.abort();
       if (signal?.aborted) controller.abort();
       else signal?.addEventListener('abort', abortFromParent, { once: true });
+      const aborted = new Promise((_, reject) => {
+        const rejectAborted = () => reject(new Error('MISSION_TASK_ABORTED'));
+        if (controller.signal.aborted) rejectAborted();
+        else controller.signal.addEventListener('abort', rejectAborted, { once: true });
+      });
       const timeout = new Promise((_, reject) => {
-        timer = setTimeout(() => { controller.abort(); reject(new Error('MISSION_TASK_TIMEOUT')); }, Math.min(taskTimeoutMs, remaining()));
+        timer = setTimeout(() => {
+          reject(new Error('MISSION_TASK_TIMEOUT'));
+          controller.abort();
+        }, Math.min(taskTimeoutMs, remaining()));
       });
       try {
         const execution = Promise.resolve().then(() => executeTask({
@@ -176,7 +184,7 @@ export async function runMissionTaskGraph({
           idempotencyKey: 'task_' + digest(compiledPlan.missionId + ':' + compiledPlan.planDigest + ':' + taskId).slice(0, 40),
           signal: controller.signal
         }));
-        const rawResult = await Promise.race([execution, timeout]);
+        const rawResult = await Promise.race([execution, timeout, aborted]);
         if (isRecord(rawResult) && rawResult.deferred === true) {
           if (typeof rawResult.runnerJobId !== 'string' || !/^[a-f0-9]{32}$/.test(rawResult.runnerJobId) ||
               typeof store.renewTaskLease !== 'function') fail('MISSION_TASK_DEFERRED_EXECUTION_INVALID');
@@ -198,7 +206,7 @@ export async function runMissionTaskGraph({
             task: clone(task), result: clone(result), resultDigest,
             missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
             planDigest: compiledPlan.planDigest, signal: controller.signal
-          })), timeout]);
+          })), timeout, aborted]);
           if (!isRecord(rawVerification) || !['passed', 'failed', 'not_run'].includes(rawVerification.status)) {
             verification = { status: 'not_run', reason: 'VERIFIER_CONTRACT_INVALID' };
           } else if (rawVerification.resultDigest !== resultDigest) {
@@ -224,7 +232,8 @@ export async function runMissionTaskGraph({
         const preExecutionRejected = DEFINITIVE_PRE_EXECUTION_FAILURES.has(error?.message);
         const definitiveRejection = permitRejected || preExecutionRejected;
         const reason = definitiveRejection ? error.message
-          : error?.message === 'MISSION_TASK_TIMEOUT' ? 'TASK_TIMEOUT_OUTCOME_UNKNOWN' : 'TASK_EXECUTION_OUTCOME_UNKNOWN';
+          : error?.message === 'MISSION_TASK_TIMEOUT' ? 'TASK_TIMEOUT_OUTCOME_UNKNOWN'
+          : error?.message === 'MISSION_TASK_ABORTED' ? 'TASK_CANCELLED_OUTCOME_UNKNOWN' : 'TASK_EXECUTION_OUTCOME_UNKNOWN';
         try {
           await store.settleTask({
             missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
@@ -240,6 +249,7 @@ export async function runMissionTaskGraph({
       } finally {
         clearTimeout(timer);
         signal?.removeEventListener('abort', abortFromParent);
+        controller.signal.onabort = null;
       }
     }));
 
