@@ -41,6 +41,16 @@ test('Cloudflare Worker declares Browser Run, Worker Loader and project-scoped c
   assert.ok(config.migrations.some(item => item.tag === 'v2' && item.new_sqlite_classes.includes('NyaNinjaExecutionAgent')));
 });
 
+test('Mission scheduler is wired to live project-container resource telemetry', async () => {
+  const agent = await read('../src/runner/nyaninja-execution-agent.mjs');
+  const terminal = await read('../src/runner/terminal-session.mjs');
+  const api = await read('../src/runner/worker-api.mjs');
+  assert.match(terminal, /export const EXECUTION_CAPACITY_SCRIPT/);
+  assert.match(agent, /async getMissionConcurrencyTelemetry\(\)/);
+  assert.match(agent, /EXECUTION_CAPACITY_SCRIPT/);
+  assert.match(api, /getMissionConcurrencyTelemetry: \(\) => executionAgent\.getMissionConcurrencyTelemetry\(\)/);
+});
+
 test('chat wires Linux, browser and user-only handoff tools without exposing Live View URLs to the model', async () => {
   const source = await read('../src/runner/worker-api.mjs');
   assert.match(source, /name: 'terminal_exec'/);
