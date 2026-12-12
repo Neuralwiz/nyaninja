@@ -708,8 +708,11 @@ export async function runAgent({
     emit({type:'agent.tool_completed',name:tool.name,subject:toolCallSubject(tool.name,call.arguments),output});
    } catch(error) {
     resumeActiveBudget();
-    clearTimeout(timer);if(abortListener)signal.removeEventListener('abort',abortListener); const status=(error?.message==='TOOL_TIMEOUT_UNKNOWN'||error?.message==='RUN_TIME_BUDGET'||error?.message==='TOOL_OUTPUT_SCHEMA_INVALID'||error?.message==='AGENT_ABORTED')?'unknown':'failed';
-    await idempotency.update(key,{runId,status,executionId,tool:tool.name,arguments:call.arguments});
+    clearTimeout(timer);if(abortListener)signal.removeEventListener('abort',abortListener); const interrupted=error?.message==='AGENT_ABORTED';
+    // A read has no external side effect to reconcile; owner cancellation is a known terminal outcome.
+    // Writes and external effects remain unknown because aborting the caller cannot prove rollback.
+    const status=interrupted&&tool.risk==='read'?'cancelled':(error?.message==='TOOL_TIMEOUT_UNKNOWN'||error?.message==='RUN_TIME_BUDGET'||error?.message==='TOOL_OUTPUT_SCHEMA_INVALID'||interrupted)?'unknown':'failed';
+    await idempotency.update(key,{runId,status,executionId,operationId:key,tool:tool.name,arguments:call.arguments});
     const diagnostic=safeToolDiagnostic(error?.message||error);
     const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{error:diagnostic,idempotencyKey:key,operationId:key,effectState:status==='unknown'?'reconciliation_required':'failed',...(error?.validation?{validation:error.validation}:{})},startedAt:toolStartedAt});
     const rawFailure=String(error?.message||'TOOL_EXECUTION_FAILED');
@@ -718,7 +721,7 @@ export async function runAgent({
      status,error:failureCode,diagnostic,receipt:receipt.id,
      recoveryHint:'Inspect the failure and current state. Do not blindly repeat the same action; choose a materially different safe approach or explain the blocker.'
     })});
-    emit({type:status==='unknown'?'agent.tool_outcome_unknown':'agent.tool_failed',name:tool.name,subject:toolCallSubject(tool.name,call.arguments),status,reason:failureCode,diagnostic,...(status==='unknown'?{operationId:key,reconciliationRequired:true}:{})});
+    emit({type:status==='unknown'?'agent.tool_outcome_unknown':status==='cancelled'?'agent.tool_cancelled':'agent.tool_failed',name:tool.name,subject:toolCallSubject(tool.name,call.arguments),status,reason:failureCode,diagnostic,...(status==='unknown'?{operationId:key,reconciliationRequired:true}:{})});
     if(error?.message==='AGENT_ABORTED')return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
     if(failureCode==='RUN_TIME_BUDGET'){emit({type:'agent.run_budget_exhausted',step,tool:tool.name});return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal};}
    }
