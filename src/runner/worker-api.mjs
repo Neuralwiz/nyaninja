@@ -1686,24 +1686,27 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
       event?.type === 'mission.assistant_response' &&
       (event.payload?.runId === priorLease.runId || event.causationId === priorLease.runId)
     );
+    const proof = hostedRunRecoveryProof;
+    const validHostProof = proof && proof.schema === 'nyaninja/live-run-termination-proof/v1' &&
+      proof.missionId === missionId && proof.previousHostEpoch === priorLease.hostEpoch &&
+      proof.observedStatus === 'idle' && proof.hostObservedIdle === true &&
+      typeof proof.nonce === 'string' && /^[A-Za-z0-9_-]{1,160}$/.test(proof.nonce) &&
+      Number.isSafeInteger(proof.observedAt) && proof.observedAt <= Date.now() + 5_000;
     if (priorRunHasDurableResponse) {
-      const settled = await projectCoordinator.settleMissionRun({
-        missionId, runId: priorLease.runId, attemptId: priorLease.attemptId,
-        generation: priorLease.generation, status: 'completed', now: Date.now()
-      });
-      if (!settled?.settled) throw new Error('MISSION_RUN_ALREADY_ACTIVE');
+      if (Date.parse(priorLease.leaseExpiresAt) > Date.now()) {
+        const settled = await projectCoordinator.settleMissionRun({
+          missionId, runId: priorLease.runId, attemptId: priorLease.attemptId,
+          generation: priorLease.generation, status: 'completed', now: Date.now()
+        });
+        if (!settled?.settled) throw new Error('MISSION_RUN_ALREADY_ACTIVE');
+      } else {
+        if (!validHostProof) throw new Error('MISSION_RUN_TERMINATION_UNPROVEN');
+        takeoverProof = { ...proof, previousRunId: priorLease.runId, previousAttemptId: priorLease.attemptId };
+      }
     } else {
-      const proof = hostedRunRecoveryProof;
-      const validHostProof = proof && proof.schema === 'nyaninja/live-run-termination-proof/v1' &&
-        proof.missionId === missionId && proof.previousHostEpoch === priorLease.hostEpoch &&
-        proof.observedStatus === 'idle' && proof.hostObservedIdle === true &&
-        typeof proof.nonce === 'string' && /^[A-Za-z0-9_-]{1,160}$/.test(proof.nonce) &&
-        Number.isSafeInteger(proof.observedAt) && proof.observedAt <= Date.now() + 5_000;
       if (!validHostProof) throw new Error('MISSION_RUN_TERMINATION_UNPROVEN');
       if (!latestPriorUser || latestPriorUser.content !== message) throw new Error('MISSION_RECOVERY_REQUIRED');
-      takeoverProof = {
-        ...proof, previousRunId: priorLease.runId, previousAttemptId: priorLease.attemptId
-      };
+      takeoverProof = { ...proof, previousRunId: priorLease.runId, previousAttemptId: priorLease.attemptId };
       effectiveRunId = priorLease.runId;
       resumed = true;
     }
