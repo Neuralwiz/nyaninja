@@ -84,6 +84,28 @@ test('unknown after crash remains unknown and cannot be overwritten by a duplica
   }), /IDEMPOTENCY_ALREADY_EXISTS/);
 });
 
+test('unknown effects can become completed only with provider reconciliation evidence', async () => {
+  const store = createDurableObjectAgentIdempotencyStore({ storage: mockSqliteStorage() });
+  await store.create('act_reconcile', {
+    status: 'started', executionId: 'exec-reconcile', operationId: 'act_reconcile',
+    leaseExpiresAt: new Date(0).toISOString(), tool: 'publish', arguments: { target: 'prod' }
+  });
+  await store.update('act_reconcile', {
+    status: 'unknown', executionId: 'exec-reconcile', operationId: 'act_reconcile',
+    tool: 'publish', arguments: { target: 'prod' }
+  });
+  await assert.rejects(() => store.update('act_reconcile', {
+    status: 'completed', executionId: 'exec-reconcile', tool: 'publish',
+    output: { published: true }
+  }), /AGENT_IDEMPOTENCY_TRANSITION_DENIED/);
+  await store.update('act_reconcile', {
+    status: 'completed', executionId: 'exec-reconcile', operationId: 'act_reconcile',
+    tool: 'publish', arguments: { target: 'prod' }, output: { published: true },
+    reconciliation: { status: 'completed', evidence: { provider: 'trusted-adapter', state: 'published' } }
+  });
+  assert.equal((await store.get('act_reconcile')).status, 'completed');
+});
+
 test('updates require an existing record and invalid payloads fail closed', async () => {
   const store = createDurableObjectAgentIdempotencyStore({ storage: mockSqliteStorage() });
   await assert.rejects(() => store.update('act_missing', { status: 'completed' }), /IDEMPOTENCY_NOT_FOUND/);
