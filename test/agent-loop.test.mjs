@@ -6,6 +6,26 @@ import {RunJournal,memoryJournalStore,canonicalJson} from '../src/core/journal.m
 import {ToolRegistry,validateToolArguments} from '../src/core/tool-registry.mjs';
 const answerPolicy={validate:async()=>({ok:true}),strip:async text=>text};
 const allow=async()=>({allowed:true});
+test('memory idempotency store mirrors durable execution fencing and terminal transitions',async()=>{
+ const store=memoryIdempotencyStore();
+ await store.create('op_1',{status:'started',executionId:'exec_1',operationId:'op_1'});
+ await assert.rejects(()=>store.update('op_1',{status:'completed',executionId:'exec_other',output:{ok:true}}),/AGENT_IDEMPOTENCY_EXECUTION_MISMATCH/);
+ await store.update('op_1',{status:'completed',executionId:'exec_1',operationId:'op_1',output:{ok:true}});
+ await assert.rejects(()=>store.update('op_1',{status:'started',executionId:'exec_1',operationId:'op_1',leaseExpiresAt:new Date(Date.now()+1000).toISOString()}),/IDEMPOTENCY_TRANSITION_DENIED/);
+ await store.create('op_2',{status:'started',executionId:'exec_2',operationId:'op_2'});
+ await store.update('op_2',{status:'unknown',executionId:'exec_2',operationId:'op_2'});
+ await assert.rejects(()=>store.update('op_2',{status:'completed',executionId:'exec_2',operationId:'op_2',output:{ok:true}}),/IDEMPOTENCY_TRANSITION_DENIED/);
+ await assert.rejects(()=>store.update('op_2',{status:'completed',executionId:'exec_2',operationId:'op_2',output:{ok:true},reconciliation:{status:'completed',evidence:{}}}),/IDEMPOTENCY_TRANSITION_DENIED/);
+ await store.update('op_2',{status:'completed',executionId:'exec_2',operationId:'op_2',output:{ok:true},reconciliation:{status:'completed',evidence:{provider:'test',state:'committed'}}});
+ assert.equal((await store.get('op_2')).status,'completed');
+});
+test('repeated unknown recovery cannot overwrite the first durable unknown receipt',async()=>{
+ const store=memoryIdempotencyStore();
+ await store.create('op_3',{status:'started',executionId:'exec_3',operationId:'op_3'});
+ await store.update('op_3',{status:'unknown',executionId:'exec_3',operationId:'op_3',reason:'first'});
+ await store.update('op_3',{status:'unknown',executionId:'exec_3',operationId:'op_3',reason:'later'});
+ assert.equal((await store.get('op_3')).reason,'first');
+});
 test('tool activity exposes its declared purpose without exposing model reasoning',async()=>{
  const events=[];let turn=0;
  const registry=new ToolRegistry().register({name:'purpose_reader',description:'Read project metadata and return the current revision.',risk:'read',execute:async()=>({revision:4})});
