@@ -921,16 +921,19 @@ export class NyaNinjaExecutionAgent extends Agent {
     if (typeof code !== "string" || !code.trim() || code.length > MAX_BROWSER_PROGRAM_CHARS) {
       return { status: "error", error: "BROWSER_CODE_INVALID" };
     }
+    let guard = null;
     try {
-      await this.assertMissionRunFence(missionFence);
+      guard = await this.createMissionFenceGuard(missionFence);
       const tool = browserTool({
         browser: this.browser,
         loader: this.env.LOADER,
         scope: "nyaninja-chat",
         timeoutMs: 120_000
       });
-      const result = await tool.execute({ code }, { scope: "nyaninja-chat" });
-      await this.assertMissionRunFence(missionFence);
+      // AI SDK execution options carry AbortSignal to the browser tool. The lease
+      // monitor aborts it on loss; the post-check prevents stale results being accepted.
+      const result = await tool.execute({ code }, { scope: "nyaninja-chat", abortSignal: guard.signal });
+      await guard.assertCurrent();
       return result;
     } catch (error) {
       const message = String(error?.message ?? "Browser execution failed")
@@ -938,7 +941,7 @@ export class NyaNinjaExecutionAgent extends Agent {
         .replace(/[A-Za-z0-9+/]{40,}={0,2}/g, "[redacted]")
         .slice(0, 240);
       return { status: "error", error: message };
-    }
+    } finally { guard?.close(); }
   }
 
   async getBrowserLiveView() {
