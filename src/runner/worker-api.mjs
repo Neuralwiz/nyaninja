@@ -1988,7 +1988,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     ? await projectCoordinator.listBotProfiles({ limit: 100 })
     : configuredBotProfiles;
   const runtime = durableProjectReady
-    ? await createProjectNyaNinjaRuntime({ runId, coordinator: projectCoordinator, projectId, missionId, attemptId, specialists: subNinjaSpecialists, botProfiles })
+    ? await createProjectNyaNinjaRuntime({ runId, coordinator: projectCoordinator, projectId, missionId, attemptId, specialists: subNinjaSpecialists, botProfiles, ...(executionAgent ? { getMissionConcurrencyTelemetry: () => executionAgent.getMissionConcurrencyTelemetry() } : {}) })
     : createNyaNinjaRuntime({ runId, projectId, missionId, attemptId, specialists: subNinjaSpecialists, botProfiles });
   emit({ type: 'agent.persistence', mode: durableProjectReady ? 'durable' : 'ephemeral' });
   const registry = new ToolRegistry();
