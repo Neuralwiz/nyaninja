@@ -468,3 +468,20 @@ test('scheduler falls back to one worker when live capacity telemetry is unavail
   assert.equal(peak, 1);
   assert.ok(events.some(event => event.type === 'mission.concurrency_budget_unavailable'));
 });
+
+test('scheduler pauses dispatch when trusted telemetry reports zero execution slots', async () => {
+  const compiled = plan([task('a'), task('b')]);
+  const events = [];
+  let executions = 0;
+  const result = await runMissionTaskGraph({
+    compiledPlan: compiled, store: createMemoryMissionTaskStore(), authorizeTask: allow,
+    onEvent: event => events.push(event),
+    getConcurrencyBudget: async () => ({ maxParallelism: 0, source: 'no-runner-capacity' }),
+    executeTask: async () => { executions++; return {}; },
+    verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest })
+  });
+  assert.equal(result.status, 'in_progress');
+  assert.equal(result.reason, 'NO_EXECUTION_CAPACITY');
+  assert.equal(executions, 0);
+  assert.ok(events.some(event => event.type === 'mission.concurrency_budget' && event.effectiveParallelism === 0));
+});
