@@ -143,6 +143,17 @@ test('terminal settlement permits a new generation without pretending an active 
   assert.equal(next.generation, 2);
 });
 
+test('an expired running lease cannot be erased without proof that the host stopped', async () => {
+  const store = createDurableObjectMissionRunLeaseStore({ storage: storage(), leaseMs: 10_000 });
+  await claim(store);
+  assert.deepEqual(await store.beginErase({ missionId: identity.missionId, now: 11_001 }), {
+    erasing: false, reason: 'MISSION_RUN_TERMINATION_UNPROVEN'
+  });
+  assert.deepEqual(await store.erase({ missionId: identity.missionId, now: 11_001 }), {
+    erased: false, reason: 'MISSION_RUN_TERMINATION_UNPROVEN'
+  });
+});
+
 test('takeover proof cannot be replayed after the host epoch advances', async () => {
   const db = storage();
   const store = createDurableObjectMissionRunLeaseStore({ storage: db });
