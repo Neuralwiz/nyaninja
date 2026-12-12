@@ -164,7 +164,7 @@ export async function runAgent({
    // The project changed after this checkpoint (the interrupted step wrote files). Continuing from it would build on
    // a picture of the project that is no longer true, so the run starts over from the owner's request, told plainly
    // what happened, and the stale checkpoint is removed so no later attempt can resume from it either.
-   try { const cleared=await checkpointStore.clear({runId:checkpointKey,expectedVersion:stored.version}); if(!cleared?.cleared)earlyEmit({type:'agent.checkpoint_cleanup_deferred'}); }
+   try { const cleared=await checkpointStore.clear({runId:checkpointKey,expectedVersion:checkpointVersion}); if(!cleared?.cleared)earlyEmit({type:'agent.checkpoint_cleanup_deferred'}); }
    catch { earlyEmit({type:'agent.checkpoint_cleanup_deferred'}); }
    checkpointVersion=0;
    checkpoint=null;
