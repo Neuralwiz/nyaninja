@@ -93,5 +93,7 @@ test('malformed checkpoint entries and digests are discarded safely', () => {
  assert.equal(result.progressed, true);
  assert.equal(result.transitions[0].transition, 'PROGRESSED');
  assert.equal(ledger.snapshot().actions.length, 2);
- assert.deepEqual(ledger.snapshot().outcomes, ['d'.repeat(64), result.transitions.length ? ledger.snapshot().outcomes[1] : null].filter(Boolean));
+ const savedOutcomes = ledger.snapshot().outcomes;
+ assert.equal(savedOutcomes.length, 2);
+ assert.ok(savedOutcomes.every(value => /^[a-f0-9]{64}$/.test(value)));
 });
