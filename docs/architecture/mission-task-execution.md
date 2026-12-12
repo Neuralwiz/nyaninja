@@ -30,6 +30,7 @@ The scheduler validates the compiled plan digest before it accesses task state. 
 - Claims are unique per task and carry an owner, claim ID and expiry.
 - Claim creation and the global parallelism check occur in one `transactionSync`.
 - Settlement requires the exact claim ID and a still-valid lease.
+- New claims and renewals must expire strictly in the future and may extend no more than 20 minutes from the trusted observation time. This bounds stale or malformed lease inputs even when a caller is misconfigured; the scheduler's shorter task/deferred-run limits remain authoritative.
 - A lease that expires before settlement is converted to `unknown`.
 - Existing terminal or ambiguous task rows cannot be claimed again under the same plan digest.
 
