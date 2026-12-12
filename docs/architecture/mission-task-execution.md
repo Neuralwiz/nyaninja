@@ -188,3 +188,11 @@ The alarm is armed before Runner lifecycle mutations, so a crash after the Runne
 ## Worker API boundary
 
 The HTTP Worker entrypoint is in `src/runner/worker.mjs`; the allowlisted environment projection is in `worker-environment.mjs`. Artifact preview URLs, Browser Run inspection code, inspection summaries, playable-artifact event validation, and build-event/SSE status projection are isolated in `artifact-browser-contract.mjs`. `worker-api.mjs` re-exports these named contracts for compatibility while callers and tests migrate. Keep this boundary pure: it must not authorize execution, mutate workspace state, or settle a Mission. The next extractions should target request parsing/route dispatch and then chat orchestration, with explicit dependency injection and unchanged authorization, SSE, idempotency, and receipt semantics.
+
+## Adaptive concurrency budget
+
+The compiled plan's maxParallelism remains the immutable hard ceiling. The scheduler may receive an optional trusted getConcurrencyBudget adapter from runtime composition. It is called before each dispatch wave with the Mission identity, plan ceiling, active task count and task count. Its result may be an integer or an object containing maxParallelism and source; the live value must be an integer from 1 through 4 and is clamped to the compiled ceiling.
+
+The effective budget is used both to select the dispatch batch and in the atomic durable task claim. Capacity may therefore be lowered between waves without changing the compiled plan digest or task identity. If the capacity provider errors or returns invalid data, the scheduler falls back to one worker and emits mission.concurrency_budget_unavailable; it never interprets missing telemetry as unlimited capacity. Each decision emits a bounded mission.concurrency_budget event. This adapter is trusted runtime infrastructure, not model-authored task input. Deployments must supply a consistent project/runner capacity view across scheduler instances; the durable claim store remains the final enforcement boundary.
+
+The first version deliberately treats capacity as a conservative integer supplied by the runtime. CPU, memory, runner slots and model/API quotas should be combined by the provider using live telemetry; the scheduler does not invent resource measurements or claim that a local task budget is a global distributed lock.
