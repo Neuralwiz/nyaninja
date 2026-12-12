@@ -1486,9 +1486,14 @@ test('chat writes generated source into the durable workspace with a live saved 
     assert.equal(result.status, 200);
     assert.equal(xaiCalls.length, 2);
     const write = calls.find(item => item[0] === 'writeWorkspaceFile');
-    assert.deepEqual(write[1], {
+    assert.deepEqual({
+      path: write[1].path, content: write[1].content, mode: write[1].mode, expectedSha256: write[1].expectedSha256
+    }, {
       path: 'index.html', content: '<canvas id="game"></canvas>', mode: 'create', expectedSha256: null
     });
+    assert.deepEqual(Object.keys(write[1].missionRunFence).sort(), ['attemptId', 'generation', 'missionId', 'runId']);
+    assert.equal(write[1].missionRunFence.missionId, 'guard-mission-0001');
+    assert.equal(write[1].missionRunFence.generation, 1);
     assert.match(stream, /Källkod sparad/);
     assert.match(stream, /event: activity/);
     assert.match(stream, /"kind":"workspace_saved"/);
@@ -3476,7 +3481,15 @@ test('chat exposes workspace_apply_edits and commits a model-issued multi-file d
   const originalRead = stub.readWorkspaceFile;
   const originalFetch = globalThis.fetch;
   stub.readWorkspaceFile = input => store.readFile(input);
-  stub.applyWorkspaceEdits = input => { calls.push(['applyWorkspaceEdits', input]); return store.applyEdits(input); };
+  stub.applyWorkspaceEdits = input => {
+    calls.push(['applyWorkspaceEdits', input]);
+    const fence = input.missionRunFence;
+    if (fence) storage.kv.put('nyaninja:mission-run-lease:' + createHash('sha256').update(fence.missionId).digest('hex'), {
+      missionId: fence.missionId, runId: fence.runId, attemptId: fence.attemptId, generation: fence.generation,
+      status: 'running', leaseExpiresAt: new Date(Date.now() + 60_000).toISOString()
+    });
+    return store.applyEdits(input);
+  };
   const xaiCalls = [];
   globalThis.fetch = async (url, init) => {
     xaiCalls.push(JSON.parse(init.body));
