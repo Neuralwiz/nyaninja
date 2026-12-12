@@ -532,6 +532,7 @@ export class NyaNinjaExecutionAgent extends Agent {
       void this.terminateProcessGroup(container, process.pid);
     };
     guard.signal.addEventListener("abort", onFenceAbort, { once: true });
+    if (guard.signal.aborted) onFenceAbort();
     let stdoutCaptured, stderrCaptured, exitCode;
     try {
       [stdoutCaptured, stderrCaptured, exitCode] = await Promise.all([
