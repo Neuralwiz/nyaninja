@@ -47,6 +47,18 @@ function localComputer() {
 const freePort = () => new Promise(resolve => { const server = net.createServer().listen(0, '127.0.0.1', () => { const { port } = server.address(); server.close(() => resolve(port)); }); });
 const serverCommand = (port, host) => 'exec -a nyaninja-test-server python3 -m http.server ' + port + ' --bind ' + host;
 
+test('Mission capacity telemetry is read from the live project container, not model input', { skip: !usable }, async () => {
+  const { agent, cleanup } = localComputer();
+  try {
+    const telemetry = await agent.getMissionConcurrencyTelemetry();
+    assert.ok(telemetry.cpuSlots >= 1);
+    assert.ok(telemetry.availableMemoryBytes >= 1);
+    assert.equal(telemetry.memoryPerTaskBytes, 536870912);
+    assert.equal(telemetry.runnerSlots, 6);
+    assert.equal(telemetry.activeRunnerJobs, 0);
+  } finally { cleanup(); }
+});
+
 test('the chat terminal is a persistent session whose long output keeps its real end', { skip: !usable }, async () => {
   const { agent, workspace, cleanup } = localComputer();
   try {
