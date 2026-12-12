@@ -267,7 +267,7 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
       if (record && record.clientMessageId && record.clientMessageId === (body.clientMessageId ?? null)) {
         if (record.requestFingerprint !== fingerprint) return requestConflict();
         if (finished && frames.length) return subscribe(0, null);
-        if (['running', 'interrupted', 'paused'].includes(record.status)) {
+        if (['running', 'interrupted', 'paused', 'completed', 'failed', 'stopped', 'timed_out'].includes(record.status)) {
           // The Durable Object was reset after recording the start. Replaying the same POST
           // must not turn a lost response into a second model/tool execution.
           const paused = { ...record, status: 'paused', finishedAt: record.finishedAt ?? now() };
