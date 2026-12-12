@@ -357,3 +357,15 @@ test('Linux workspace import fails closed when a snapshot contains paths exclude
   assert.match(preflight, /WORKSPACE_SNAPSHOT_PATH_REJECTED/);
   assert.doesNotMatch(agent, /return safeWorkspacePath\(file\.path\)\s*\?/);
 });
+
+test('background process startup releases the shared terminal queue before readiness waiting', async () => {
+  const source = await read('../src/runner/nyaninja-execution-agent.mjs');
+  const start = source.slice(source.indexOf('  manageJob(input = {}'), source.indexOf('  async manageJobSerial'));
+  assert.match(start, /waitSeconds: 0/);
+  assert.match(start, /const launch = this\.terminalQueue\.then/);
+  assert.match(start, /this\.terminalQueue = launch\.catch/);
+  assert.match(start, /return launch\.then\(async started/);
+  assert.match(start, /op: "wait"/);
+  assert.match(start, /waitSeconds: request\.waitSeconds \?\? \(request\.port \? 20 : 3\)/);
+  assert.doesNotMatch(start, /this\.terminalQueue = .*readiness/);
+});
