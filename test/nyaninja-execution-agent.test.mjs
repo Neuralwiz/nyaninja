@@ -49,6 +49,7 @@ test('Mission scheduler is wired to live project-container resource telemetry', 
   assert.match(agent, /async getMissionConcurrencyTelemetry\(\)/);
   assert.match(agent, /EXECUTION_CAPACITY_SCRIPT/);
   assert.match(api, /getMissionConcurrencyTelemetry: \(\) => executionAgent\.getMissionConcurrencyTelemetry\(\)/);
+  assert.ok(api.indexOf('const executionAgent =') < api.indexOf('createProjectNyaNinjaRuntime({'), 'the project execution binding must exist before runtime composition');
 });
 
 test('chat wires Linux, browser and user-only handoff tools without exposing Live View URLs to the model', async () => {
