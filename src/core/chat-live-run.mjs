@@ -189,7 +189,7 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
   }
 
   /** The only way a model run begins: called from start(), i.e. from a message the owner sent. */
-  async function launch({ url, headers, requestBody, message, clientMessageId, requestFingerprint }) {
+  async function launch({ url, headers, requestBody, message, clientMessageId, requestFingerprint, recoveryProof }) {
     const runEpoch = randomId();
     // Only metadata is kept: no project key and no request body outlive the request they belong to.
     const startedAt = now();
@@ -281,6 +281,19 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
       }
       if (record && !record.clientMessageId && !(body.clientMessageId ?? null) &&
           record.requestFingerprint === fingerprint && finished && frames.length) return subscribe(0, null);
+      // This proof is minted only after the Durable Object has established that no pump or
+      // concurrent start owns the Mission. It is bound to the exact previous live-run epoch.
+      const recoveryProof = record && ['running', 'interrupted', 'paused'].includes(record.status)
+        ? {
+            schema: 'nyaninja/live-run-termination-proof/v1',
+            missionId: typeof body.missionId === 'string' ? body.missionId : null,
+            previousHostEpoch: record.epoch,
+            observedStatus: 'idle',
+            hostObservedIdle: pump === null && starting === null,
+            observedAt: now(),
+            nonce: randomId()
+          }
+        : null;
       const reservation = {
         clientMessageId: body.clientMessageId ?? null,
         requestFingerprint: fingerprint,
@@ -291,7 +304,8 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
         url, headers, requestBody: JSON.stringify(body),
         message: body.message,
         clientMessageId: body.clientMessageId ?? null,
-        requestFingerprint: fingerprint
+        requestFingerprint: fingerprint,
+        recoveryProof
       }).catch(error => ({ response: json(503, { ok: false, error: 'LIVE_RUN_START_FAILED', message: String(error?.message ?? error).slice(0, 160) }) }))
         .then(result => ({ ...result, epoch }));
       const result = await reservation.promise;
