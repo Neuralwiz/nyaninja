@@ -67,6 +67,29 @@ test('interrupted dispatched tool effects remain unknown and expose a stable rec
  assert.ok(resumed.receipts.some(receipt=>receipt.status==='unknown'));
 });
 
+test('provider evidence reconciles an unknown external effect without executing it again',async()=>{
+ const controller=new AbortController(),store=memoryIdempotencyStore(),events=[];
+ let executions=0,reconciliations=0,operationId=null;
+ const registry=new ToolRegistry().register({
+  name:'external_write',description:'Perform an external write',risk:'write',
+  execute:async(_args,context)=>{executions++;operationId=context.operationId;controller.abort();await new Promise(resolve=>setTimeout(resolve,10));return {committed:true};},
+  reconcile:async(_args,context)=>{reconciliations++;assert.equal(context.operationId,operationId);return {status:'completed',output:{committed:true,remoteId:'remote-7'},evidence:{provider:'test-provider',operationId:context.operationId,state:'committed'}};}
+ });
+ const model={complete:async()=>({kind:'tool_calls',calls:[{name:'external_write',arguments:{record:'r-7'}}]})};
+ const first=await runAgent({runId:'reconcile-external-write',goal:'Perform one external write',model,registry,authorizeTool:allow,answerPolicy,idempotency:store,signal:controller.signal,policy:runPolicy({maxSteps:1})});
+ assert.equal(first.status,'cancelled');
+ assert.equal((await store.get(operationId)).status,'unknown');
+ const resumed=await runAgent({runId:'reconcile-external-write',goal:'Perform one external write',model,registry,authorizeTool:allow,answerPolicy,idempotency:store,policy:runPolicy({maxSteps:1}),onEvent:event=>events.push(event)});
+ assert.equal(executions,1,'reconciliation must never dispatch the original side effect again');
+ assert.equal(reconciliations,1);
+ const recovered=await store.get(operationId);
+ assert.equal(recovered.status,'completed');
+ assert.deepEqual(recovered.output,{committed:true,remoteId:'remote-7'});
+ assert.equal(recovered.reconciliation.status,'completed');
+ assert.ok(events.some(event=>event.type==='agent.tool_reconciled'&&event.operationId===operationId));
+ assert.ok(resumed.receipts.some(receipt=>receipt.status==='duplicate'));
+});
+
 test('answer-policy repair timeout falls back to a receipt-grounded safe answer instead of failing the run',async()=>{
  let calls=0;const events=[];
  const model={complete:async()=>{calls++;if(calls===1)return {kind:'final',text:'I built and tested the project.'};throw Object.assign(new Error('MODEL_TIMEOUT'),{code:'MODEL_TIMEOUT'});}};
