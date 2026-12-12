@@ -51,9 +51,10 @@ export function createDurableObjectMissionRunLeaseStore({
           result = { claimed: false, reason: 'MISSION_ERASURE_IN_PROGRESS' };
           return;
         }
-        // takeoverSameRun: the caller attests that no attempt of this mission is executing (its live-run host had none),
-        // so a still-unexpired lease of the SAME logical run is an orphan from an attempt a deploy or reset ended.
-        const sameOwner = prior?.status === 'running' && prior.runId === input.runId && prior.attemptId === input.attemptId;
+        // Repeated claims by the same live attempt are idempotent, but an expired lease is never
+        // revived by identity alone: it needs the live host's epoch-bound termination proof.
+        const sameOwner = prior?.status === 'running' && prior.runId === input.runId && prior.attemptId === input.attemptId &&
+          Date.parse(prior.leaseExpiresAt) > input.now;
         if (sameOwner) {
           result = { claimed: true, leaseExpiresAt: prior.leaseExpiresAt, generation: prior.generation ?? 1, reused: true };
           return;
