@@ -494,6 +494,7 @@ export class NyaNinjaExecutionAgent extends Agent {
           assertCurrent: guard.assertCurrent,
           terminateProcessGroup: (pid) => this.terminateProcessGroup(container, pid)
         });
+      await guard.assertCurrent();
       return {
         schema: "nyaninja/terminal-batch-result/v1",
         ...batch,
@@ -530,11 +531,19 @@ export class NyaNinjaExecutionAgent extends Agent {
       void this.terminateProcessGroup(container, process.pid);
     };
     guard.signal.addEventListener("abort", onFenceAbort, { once: true });
-    const [stdoutCaptured, stderrCaptured, exitCode] = await Promise.all([
-      readHeadTail(process.stdout, MAX_TERMINAL_OUTPUT_BYTES, MAX_TERMINAL_OUTPUT_BYTES * 2),
-      readHeadTail(process.stderr, MAX_TERMINAL_OUTPUT_BYTES, MAX_TERMINAL_OUTPUT_BYTES * 2),
-      process.exitCode
-    ]);
+    let stdoutCaptured, stderrCaptured, exitCode;
+    try {
+      [stdoutCaptured, stderrCaptured, exitCode] = await Promise.all([
+        readHeadTail(process.stdout, MAX_TERMINAL_OUTPUT_BYTES, MAX_TERMINAL_OUTPUT_BYTES * 2),
+        readHeadTail(process.stderr, MAX_TERMINAL_OUTPUT_BYTES, MAX_TERMINAL_OUTPUT_BYTES * 2),
+        process.exitCode
+      ]);
+      await guard.assertCurrent();
+    } catch (error) {
+      guard.signal.removeEventListener("abort", onFenceAbort);
+      guard.close();
+      throw error;
+    }
     const stdout = { text: terminalText(stdoutCaptured), truncated: stdoutCaptured.truncated };
     const stderr = { text: terminalText(stderrCaptured), truncated: stderrCaptured.truncated };
     let sessionCwd = null;
