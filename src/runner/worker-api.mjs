@@ -1688,7 +1688,7 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
     );
     const proof = hostedRunRecoveryProof;
     const validHostProof = proof && proof.schema === 'nyaninja/live-run-termination-proof/v1' &&
-      proof.missionId === missionId && proof.previousHostEpoch === priorLease.hostEpoch &&
+      proof.missionId === missionId && (priorLease.hostEpoch == null || proof.previousHostEpoch === priorLease.hostEpoch) &&
       proof.observedStatus === 'idle' && proof.hostObservedIdle === true &&
       typeof proof.nonce === 'string' && /^[A-Za-z0-9_-]{1,160}$/.test(proof.nonce) &&
       Number.isSafeInteger(proof.observedAt) && proof.observedAt <= Date.now() + 5_000;
