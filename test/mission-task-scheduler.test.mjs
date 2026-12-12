@@ -410,7 +410,7 @@ test('scheduler adapts concurrency to trusted live capacity and respects the pla
     getConcurrencyBudget: async input => {
       budgetCalls++;
       assert.equal(input.planMaxParallelism, 2);
-      return { maxParallelism: input.activeTaskCount === 0 ? 1 : 2, source: 'test-capacity' };
+      return { maxParallelism: budgetCalls === 1 ? 1 : 2, source: 'test-capacity' };
     },
     executeTask: async ({ task }) => {
       active.add(task.id);
@@ -422,8 +422,8 @@ test('scheduler adapts concurrency to trusted live capacity and respects the pla
     verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest })
   });
   assert.equal(result.status, 'completed');
-  assert.equal(peak, 1);
-  assert.ok(budgetCalls >= 1);
+  assert.equal(peak, 2);
+  assert.ok(budgetCalls >= 2);
 });
 
 test('scheduler clamps live concurrency to the immutable plan ceiling', async () => {
