@@ -87,7 +87,11 @@ export function createDurableObjectAgentIdempotencyStore({
           throw new Error('AGENT_IDEMPOTENCY_EXECUTION_MISMATCH');
         }
         const recoveryAlreadyApplied = current.value.status === 'unknown' && value.status === 'unknown';
-        if (!recoveryAlreadyApplied &&
+        const evidenceBackedCompletion = current.value.status === 'unknown' && value.status === 'completed' &&
+          isRecord(value.reconciliation) && value.reconciliation.status === 'completed' &&
+          isRecord(value.reconciliation.evidence) && Object.keys(value.reconciliation.evidence).length > 0 &&
+          Object.prototype.hasOwnProperty.call(value, 'output');
+        if (!recoveryAlreadyApplied && !evidenceBackedCompletion &&
             (current.value.status !== 'started' ||
              !['completed', 'unknown', 'failed', 'cancelled'].includes(value.status))) {
           throw new Error('AGENT_IDEMPOTENCY_TRANSITION_DENIED');
