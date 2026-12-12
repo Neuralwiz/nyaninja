@@ -586,7 +586,35 @@ export class NyaNinjaExecutionAgent extends Agent {
 
 
   /** Background jobs: start/stop go through the terminal queue (they touch the workspace); reads do not wait for it. */
-  manageJob(input = {}, workspaceSnapshot = null, binaryAssets = []) {
+  async manageJob(input = {}, workspaceSnapshot = null, binaryAssets = [], missionFence = null) {
+    const guard = await this.createMissionFenceGuard(missionFence);
+    let abortReject;
+    const aborted = new Promise((_, reject) => {
+      abortReject = () => reject(new Error("MISSION_RUN_FENCE_REJECTED"));
+      if (guard.signal.aborted) abortReject();
+      else guard.signal.addEventListener("abort", abortReject, { once: true });
+    });
+    try {
+      const operation = this.manageJobUnfenced(input, workspaceSnapshot, binaryAssets);
+      try {
+        const result = await Promise.race([operation, aborted]);
+        await guard.assertCurrent();
+        return result;
+      } catch (error) {
+        const request = validateJobInput(input);
+        if (request.op === "start" && guard.signal.aborted) {
+          // A server launched during a lost Mission attempt must not remain as an orphan.
+          try { await this.manageJobUnfenced({ op: "stop", id: request.id }, null, []); } catch {}
+        }
+        throw error;
+      }
+    } finally {
+      guard.signal.removeEventListener("abort", abortReject);
+      guard.close();
+    }
+  }
+
+  manageJobUnfenced(input = {}, workspaceSnapshot = null, binaryAssets = []) {
     const request = validateJobInput(input);
     if (request.op !== "start" && request.op !== "stop") return this.manageJobSerial(request, null, []);
 
