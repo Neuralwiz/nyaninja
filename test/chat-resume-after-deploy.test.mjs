@@ -4,19 +4,20 @@ import { readFile } from 'node:fs/promises';
 
 const read = path => readFile(new URL(path, import.meta.url), 'utf8');
 
-test('a run killed by a deploy can be continued at once: only the mission host attests it, only for the same run', async () => {
+test('a run killed by a deploy is resumable only with a host-bound termination proof', async () => {
   const host = await read('../src/runner/chat-run-host.mjs');
+  const live = await read('../src/core/chat-live-run.mjs');
   const api = await read('../src/runner/worker-api.mjs');
-  // The host launches at most one run per mission; it alone marks its runs as hosted.
-  assert.match(host, /publicRepairControlEnvironment\(env\),\s*\/\/[^\n]*\n\s*\{ hostedRun: true \}/);
-  assert.match(api, /export async function handleXaiChat\(request, env, \{ hostedRun = false \} = \{\}\)/);
-  assert.match(api, /takeoverOrphanLease: hostedRun === true/);
-  // The direct path (no host) keeps refusing while the old lease lives.
-  assert.match(api, /if \(Date\.parse\(priorLease\.leaseExpiresAt\) > Date\.now\(\) && !takeoverOrphanLease\) \{\s*throw new Error\('MISSION_RUN_ALREADY_ACTIVE'\);/);
-  // A new message still cannot push past an interrupted one.
-  assert.match(api, /if \(!latestPriorUser \|\| latestPriorUser\.content !== message\) \{\s*throw new Error\('MISSION_RECOVERY_REQUIRED'\);/);
-  // The lease is taken over only when the run is being resumed (same logical run id).
-  assert.match(api, /\.\.\.\(takeoverOrphanLease && resumed \? \{ takeoverSameRun: true \} : \{\}\)/);
+  const lease = await read('../src/core/durable-object-mission-run-lease-store.mjs');
+  assert.match(host, /hostedRunEpoch: epoch, hostedRunRecoveryProof: recoveryProof/);
+  assert.match(live, /schema: 'nyaninja\/live-run-termination-proof\/v1'[\s\S]{0,400}previousHostEpoch: record\.epoch[\s\S]{0,300}hostObservedIdle: pump === null && starting === null/);
+  assert.match(api, /hostedRunRecoveryProof: hostedRun === true \? hostedRunRecoveryProof : null/);
+  assert.match(api, /proof\.previousHostEpoch === priorLease\.hostEpoch/);
+  assert.match(api, /previousRunId: priorLease\.runId, previousAttemptId: priorLease\.attemptId/);
+  assert.match(api, /MISSION_RUN_TERMINATION_UNPROVEN/);
+  assert.match(lease, /validTakeoverProof\(input\.takeoverProof, prior, input\.missionId, input\.now\)/);
+  assert.match(lease, /prior\.generation !== input\.generation/);
+  assert.doesNotMatch(api, /takeoverSameRun|takeoverOrphanLease/);
 });
 
 test('chat recovery reuses privately persisted image attachments and exposes missing ones honestly', async () => {
