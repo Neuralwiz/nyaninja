@@ -134,17 +134,30 @@ export async function runAgent({
   if(stored) {
    checkpointVersion=stored.version;
    checkpoint=stored.checkpoint;
-   if(Number.isFinite(checkpoint.remainingActiveMs)) activeBudgetMs=Math.max(0,Math.min(policy.maxRunMs,checkpoint.remainingActiveMs));
    activeStartedAt=now();
    if(checkpoint.runId!==checkpointKey||checkpoint.goalDigest!==goalDigest)throw new Error('AGENT_CHECKPOINT_CONTEXT_MISMATCH');
-   if(checkpoint.workspaceRevision!==null&&checkpoint.workspaceRevision!==undefined) {
+   if(stored.integrity!=='legacy_unverified'&&Number.isFinite(checkpoint.remainingActiveMs)) {
+    activeBudgetMs=Math.max(0,Math.min(policy.maxRunMs,checkpoint.remainingActiveMs));
+   }
+   if(stored.integrity!=='legacy_unverified'&&checkpoint.workspaceRevision!==null&&checkpoint.workspaceRevision!==undefined) {
     if(typeof getWorkspaceRevision!=='function')throw new Error('AGENT_CHECKPOINT_WORKSPACE_REVISION_UNAVAILABLE');
     let currentRevision=null;
     try { currentRevision=await getWorkspaceRevision({tool:'project_build'}); } catch {}
     if(currentRevision!==checkpoint.workspaceRevision) staleRevision={checkpoint:checkpoint.workspaceRevision,current:currentRevision};
    }
   }
-  if(stored&&staleRevision) {
+  if(stored?.integrity==='legacy_unverified') {
+   // Never replay reasoning from a checkpoint whose bytes have no verifiable digest.
+   // Clear it with CAS first; if a competing writer changed it, fail closed.
+   const cleared=await checkpointStore.clear({runId:checkpointKey,expectedVersion:stored.version});
+   if(!cleared?.cleared)throw new Error('AGENT_CHECKPOINT_LEGACY_UNVERIFIED_CLEANUP_FAILED');
+   checkpointVersion=0;
+   checkpoint=null;
+   messages.push({role:'system',content:'RESUMED AFTER AN INTERRUPTION: an older saved checkpoint could not be integrity-verified, so its previous reasoning and continuation state were discarded. Continue from the owner\'s original request. Inspect the current project and durable tool receipts before acting; preserve correct work already present and never repeat an external action that may already have happened.'});
+   baseMessages=[...messages];
+   lastStepStart=messages.length;
+   earlyEmit({type:'agent.checkpoint_untrusted',reason:'LEGACY_CHECKPOINT_WITHOUT_INTEGRITY_DIGEST'});
+  } else if(stored&&staleRevision) {
    // The project changed after this checkpoint (the interrupted step wrote files). Continuing from it would build on
    // a picture of the project that is no longer true, so the run starts over from the owner's request, told plainly
    // what happened, and the stale checkpoint is removed so no later attempt can resume from it either.
