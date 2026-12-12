@@ -4912,7 +4912,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       : missionResponsePersisted ? 'completed' : 'unknown';
     try {
       await projectCoordinator.settleMissionRun({
-        missionId, runId, attemptId, status: leaseStatus, now: Date.now()
+        missionId, runId, attemptId, generation: missionLeaseGeneration, status: leaseStatus, now: Date.now()
       });
     } catch {}
   }
