@@ -7,6 +7,7 @@ import { analyzeEchoTomography } from './echo-tomography.mjs';
 import { runAgent } from './agent-loop.mjs';
 import { runMissionTaskGraph as executeMissionTaskGraph } from './mission-task-scheduler.mjs';
 import { createMissionTaskDispatcher } from './mission-task-dispatcher.mjs';
+import { deriveMissionConcurrencyBudget } from './mission-concurrency-budget.mjs';
 import { evaluateMissionTwin as evaluateMissionTwinEvidence } from './mission-twin.mjs';
 import { deriveAttentionSignalsFromJournal, rankCognitiveAttention } from './cognitive-attention.mjs';
 import { consolidateMissionExperience as consolidateExperience } from '../reality/experience-consolidation.mjs';
@@ -28,9 +29,10 @@ export function createNyaNinjaRuntime({
   runId, journal = null, store = memoryJournalStore(), idempotency = null, verifyPatternProof = null,
   specialists = [], botProfiles = [], projectId = null, missionId = null, attemptId = null, repository = null,
   sourceCommitSha = null, workspaceRevision = null, now = () => new Date(),
-  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null, executeWorkspaceTask = null, projectMemoryStore = null, verifyMissionTwinTrial = null
+  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null, executeWorkspaceTask = null, projectMemoryStore = null, verifyMissionTwinTrial = null, getMissionConcurrencyTelemetry = null
 } = {}) {
   if (typeof runId !== 'string' || !runId.trim()) throw new Error('RUNTIME_RUN_ID_REQUIRED');
+  if (getMissionConcurrencyTelemetry !== null && typeof getMissionConcurrencyTelemetry !== 'function') throw new Error('RUNTIME_CONCURRENCY_TELEMETRY_PROVIDER_INVALID');
   const trustedBotProfiles = normalizeBotProfiles(botProfiles);
   const sharedJournal = journal ?? new RunJournal({ runId, store, now, projectId, missionId, attemptId });
   if (sharedJournal.runId && sharedJournal.runId !== runId) throw new Error('RUNTIME_JOURNAL_RUN_MISMATCH');
@@ -116,6 +118,12 @@ export function createNyaNinjaRuntime({
 
   const runMissionGraph = async (input = {}) => {
     const storeForRun = input.store ?? missionTaskStore;
+    const getConcurrencyBudget = typeof getMissionConcurrencyTelemetry === 'function'
+      ? async context => deriveMissionConcurrencyBudget({
+          telemetry: await getMissionConcurrencyTelemetry(context),
+          planMaxParallelism: context.planMaxParallelism
+        })
+      : input.getConcurrencyBudget;
     const verifier = input.verifyTask ?? verifyMissionTask;
     const authorizer = input.authorizeTask ?? authorizeMissionTask;
     const pendingJournalWrites = [];
@@ -173,11 +181,12 @@ export function createNyaNinjaRuntime({
         createTaskWorkspace: createTaskWorkspaceForRun,
         integrateTaskWorkspaceResult: integrateTaskWorkspaceForRun
       });
-      result = await dispatcher.run({ ...input, store: storeForRun, onEvent });
+      result = await dispatcher.run({ ...input, getConcurrencyBudget, store: storeForRun, onEvent });
     } else {
       if (input.compiledPlan?.tasks?.some(task => task?.worker)) throw new Error('MISSION_BOT_DISPATCHER_REQUIRED');
       result = await executeMissionTaskGraph({
         ...input,
+        getConcurrencyBudget,
         store: storeForRun,
         executeTask: input.executeTask ?? executeMissionTask,
         verifyTask: verifier,
