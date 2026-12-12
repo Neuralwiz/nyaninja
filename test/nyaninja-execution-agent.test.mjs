@@ -121,12 +121,26 @@ test('terminal execution uses serializable RPC payloads and syncs files before r
   const api = await read('../src/runner/worker-api.mjs');
   assert.match(api, /execute: async \(input\)/);
   // The chat terminal is a persistent session; build commands keep running fresh.
-  assert.match(api, /executeTerminal\(\{ \.\.\.input, session: true \}, snapshot, binaryAssets\)/);
+  assert.match(api, /executeTerminal\(\{ \.\.\.input, session: true \}, snapshot, binaryAssets, currentMissionRunFence\(\)\)/);
   assert.doesNotMatch(api, /executionAgent\.executeTerminal\([^)]*signal/);
   assert.doesNotMatch(api, /executionAgent\.executeBrowser\([^)]*signal/);
   assert.match(api, /workspace\.sync_completed/);
 });
 
+test('remote execution revalidates Mission lease and kills terminal process groups on lease loss', async () => {
+  const source = await read('../src/runner/nyaninja-execution-agent.mjs');
+  const api = await read('../src/runner/worker-api.mjs');
+  assert.match(source, /REPAIR_COORDINATOR\?\.getByName\(fence\.projectId\)/);
+  assert.match(source, /createMissionFenceGuard\(fence, pollMs = 1000\)/);
+  assert.match(source, /setInterval\(async \(\) =>/);
+  assert.match(source, /"setsid", "timeout"/);
+  assert.match(source, /terminateProcessGroup\(container, process\.pid\)/);
+  assert.match(source, /signal: guard\.signal/);
+  assert.match(source, /await this\.assertMissionRunFence\(missionFence\)/);
+  assert.match(api, /generation: missionLeaseGeneration/);
+  assert.match(api, /executeTerminalBatch\(\{ commands \}, snapshot, binaryAssets, currentMissionRunFence\(\)\)/);
+  assert.match(api, /manageJob\(request, snapshot, binaryAssets, currentMissionRunFence\(\)\)/);
+});
 test('Linux computer image includes the runtimes and development utilities NyaNinja advertises', async () => {
   const dockerfile = await read('../container/Dockerfile');
   assert.match(dockerfile, /node:22/);
