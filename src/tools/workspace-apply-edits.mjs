@@ -258,7 +258,7 @@ const receiptFile = (p, stored) => ({
 });
 
 /** Plan, then commit atomically through the coordinator. Always returns a structured result. */
-export async function applyWorkspaceEdits({ coordinator, edits, dryRun = false, allowedWritePaths, emit = () => {}, newBatchId = () => randomUUID().replace(/-/g, '') }) {
+export async function applyWorkspaceEdits({ coordinator, edits, dryRun = false, allowedWritePaths, missionRunFence = null, emit = () => {}, newBatchId = () => randomUUID().replace(/-/g, '') }) {
   const batchId = newBatchId();
   const planned = await planWorkspaceEdits({ coordinator, edits, allowedWritePaths });
   if (!planned.ok) {
@@ -274,7 +274,8 @@ export async function applyWorkspaceEdits({ coordinator, edits, dryRun = false, 
     stored = await coordinator.applyWorkspaceEdits({
       batchId,
       edits: planned.plan.map(p => ({ path: p.path, op: p.op, expectedSha256: p.oldSha256, ...(p.op === 'delete' ? {} : { content: p.content }) })),
-      ...(allowedWritePaths ? { allowedWritePaths } : {})
+      ...(allowedWritePaths ? { allowedWritePaths } : {}),
+      ...(missionRunFence ? { missionRunFence } : {})
     });
   } catch (error) {
     const code = String(error?.message || 'WORKSPACE_EDITS_COMMIT_FAILED').slice(0, 120);
@@ -304,7 +305,7 @@ export function workspaceEditsChangedPaths(receipt) {
     .map(f => ({ path: f.path, operation: f.op === 'delete' ? 'delete' : 'write' }));
 }
 
-export function createWorkspaceApplyEditsTool({ coordinator, emit = () => {}, allowedWritePaths } = {}) {
+export function createWorkspaceApplyEditsTool({ coordinator, emit = () => {}, allowedWritePaths, getMissionRunFence = null } = {}) {
   if (!coordinator) throw new Error('WORKSPACE_APPLY_EDITS_COORDINATOR_INVALID');
   return {
     name: WORKSPACE_APPLY_EDITS_TOOL,
@@ -319,7 +320,7 @@ export function createWorkspaceApplyEditsTool({ coordinator, emit = () => {}, al
     effects: ['workspace.write', 'workspace.delete'],
     inputSchema: WORKSPACE_APPLY_EDITS_INPUT_SCHEMA,
     execute: async ({ edits, dry_run: dryRun = false } = {}) =>
-      applyWorkspaceEdits({ coordinator, edits, dryRun, emit, ...(allowedWritePaths ? { allowedWritePaths } : {}) }),
+      applyWorkspaceEdits({ coordinator, edits, dryRun, emit, ...(allowedWritePaths ? { allowedWritePaths } : {}), ...(typeof getMissionRunFence === 'function' ? { missionRunFence: getMissionRunFence() } : {}) }),
     toModelOutput: ({ output, receipt }) => ({
       receipt: receipt?.id ?? null, status: output?.status, applied: output?.applied, dry_run: output?.dry_run,
       batch_id: output?.batch_id, revision: output?.revision ?? null, errors: output?.errors ?? [], files: output?.files ?? [],
