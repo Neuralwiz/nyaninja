@@ -614,6 +614,26 @@ test('agent resumes from the last durable step checkpoint without replaying comm
  assert.equal(checkpointRows.has('checkpoint-resume'),false,'a completed run releases its checkpoint storage');
 });
 
+test('tampered durable checkpoint is rejected before the model or tools can run',async()=>{
+ const {sealAgentCheckpoint}=await import('../src/core/checkpoint-integrity.mjs');
+ const checkpoint={
+  schema:'nyaninja/agent-checkpoint/v1',runId:'checkpoint-tamper',sequence:1,nextStep:2,
+  goalDigest:createHash('sha256').update('Protect restored state').digest('hex'),
+  messages:[{role:'user',content:'Protect restored state'}],baseMessages:[{role:'user',content:'Protect restored state'}],
+  mission:null
+ };
+ const envelope=sealAgentCheckpoint(checkpoint);
+ envelope.checkpoint.messages[0].content='attacker-controlled context';
+ let modelCalls=0;
+ const checkpointStore={async get(){return {version:4,checkpoint:envelope};},async save(){throw new Error('must not save');},async clear(){return {cleared:false};}};
+ await assert.rejects(()=>runAgent({
+  runId:'checkpoint-tamper',goal:'Protect restored state',
+  model:{complete:async()=>{modelCalls++;return {kind:'final',text:'unsafe'};}},
+  registry:new ToolRegistry(),authorizeTool:allow,answerPolicy,checkpointStore
+ }),/AGENT_CHECKPOINT_INTEGRITY_DIGEST_MISMATCH/);
+ assert.equal(modelCalls,0,'unverified context never reaches the model');
+});
+
 test('agent checkpoint refuses a different goal instead of restoring unrelated work', async () => {
  const checkpointStore = {
   async get(){return {version:1,checkpoint:{
