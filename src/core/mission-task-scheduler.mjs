@@ -163,8 +163,9 @@ export async function runMissionTaskGraph({
       const abortFromParent = () => controller.abort();
       if (signal?.aborted) controller.abort();
       else signal?.addEventListener('abort', abortFromParent, { once: true });
+      let rejectAborted;
       const aborted = new Promise((_, reject) => {
-        const rejectAborted = () => reject(new Error('MISSION_TASK_ABORTED'));
+        rejectAborted = () => reject(new Error('MISSION_TASK_ABORTED'));
         if (controller.signal.aborted) rejectAborted();
         else controller.signal.addEventListener('abort', rejectAborted, { once: true });
       });
@@ -249,7 +250,7 @@ export async function runMissionTaskGraph({
       } finally {
         clearTimeout(timer);
         signal?.removeEventListener('abort', abortFromParent);
-        controller.signal.onabort = null;
+        if (rejectAborted) controller.signal.removeEventListener('abort', rejectAborted);
       }
     }));
 
