@@ -595,7 +595,7 @@ test('agent resumes from the last durable step checkpoint without replaying comm
  assert.equal(first.status,'blocked');
  assert.equal(first.reason,'STEP_BUDGET');
  assert.equal(executions,1);
- assert.equal(checkpointRows.get('checkpoint-resume').checkpoint.nextStep,2);
+ assert.equal(checkpointRows.get('checkpoint-resume').checkpoint.checkpoint.nextStep,2);
  const secondModel = {complete:async({messages})=>{
   secondMessages=structuredClone(messages);
   return {kind:'final',text:'Continued from the checkpoint.'};
@@ -639,7 +639,7 @@ test('a checkpoint from before the project changed is not resumed: the run start
    workspaceRevision:4,messages:[{role:'user',content:'Keep the same workspace'},{role:'assistant',content:'STALE REASONING'}],
    baseMessages:[{role:'user',content:'Keep the same workspace'}],mission:null
   }};},
-  async save(){return {saved:true,version:1};},
+  async save({expectedVersion}){return {saved:true,version:expectedVersion+1};},
   async clear(input){cleared.push(input);return {cleared:true};}
  };
  const result=await runAgent({
@@ -649,7 +649,7 @@ test('a checkpoint from before the project changed is not resumed: the run start
   getWorkspaceRevision:async()=>5
  });
  assert.equal(result.status,'completed');
- assert.deepEqual(cleared[0],{runId:'checkpoint-workspace',expectedVersion:2});
+ assert.deepEqual(cleared[0],{runId:'checkpoint-workspace',expectedVersion:3});
  assert.equal(JSON.stringify(seen).includes('STALE REASONING'),false,'the stale reasoning is not replayed');
  assert.ok(seen.some(message=>message.role==='system'&&/RESUMED AFTER AN INTERRUPTION/.test(message.content)&&/revision 4 → 5/.test(message.content)));
  assert.ok(events.some(event=>event.type==='agent.checkpoint_stale'&&event.checkpointRevision===4&&event.currentRevision===5));
