@@ -85,7 +85,7 @@ test('checkpoint content is SHA-256 verified when read back', async () => {
   const db = storage();
   const store = createDurableObjectAgentCheckpointStore({ storage: db });
   const saved = await store.save({ runId: 'run-integrity', checkpoint: checkpoint('run-integrity') });
-  assert.match(saved.checkpointDigest, /^[a-f0-9]{64}$/);
+  assert.deepEqual(saved, { saved: true, version: 1 });
   const loaded = await store.get({ runId: 'run-integrity' });
   assert.equal(loaded.integrity, 'verified');
   assert.deepEqual(loaded.checkpoint, checkpoint('run-integrity'));
