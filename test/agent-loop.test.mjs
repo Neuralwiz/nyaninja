@@ -33,6 +33,40 @@ test('tool timeout is capped by the remaining run deadline and recorded as unkno
  assert.ok(result.receipts.some(receipt=>receipt.name==='slow_tool'&&receipt.status==='unknown'&&receipt.output.error==='RUN_TIME_BUDGET'));
 });
 
+test('interrupted dispatched tool effects remain unknown and expose a stable reconciliation operation id',async()=>{
+ const controller=new AbortController(),store=memoryIdempotencyStore(),events=[];
+ let executions=0,operationId=null,executionId=null;
+ const registry=new ToolRegistry().register({
+  name:'external_write',description:'Perform an external write',risk:'write',
+  execute:async(_args,context)=>{
+   executions++;operationId=context.operationId;executionId=context.executionId;
+   controller.abort();
+   await new Promise(resolve=>setTimeout(resolve,10));
+   return {committed:true};
+  }
+ });
+ const model={complete:async()=>({kind:'tool_calls',calls:[{name:'external_write',arguments:{record:'r-1'}}]})};
+ const first=await runAgent({
+  runId:'interrupted-external-write',goal:'Perform one external write',model,registry,
+  authorizeTool:allow,answerPolicy,idempotency:store,signal:controller.signal,
+  policy:runPolicy({maxSteps:1}),onEvent:event=>events.push(event)
+ });
+ assert.equal(first.status,'cancelled');
+ assert.equal(executions,1);
+ assert.ok(operationId);
+ assert.ok(executionId);
+ const persisted=await store.get(operationId);
+ assert.equal(persisted.status,'unknown');
+ assert.equal(persisted.operationId,operationId);
+ assert.ok(events.some(event=>event.type==='agent.tool_outcome_unknown'&&event.operationId===operationId&&event.reconciliationRequired));
+ const resumed=await runAgent({
+  runId:'interrupted-external-write',goal:'Reconcile the previous write',model,registry,
+  authorizeTool:allow,answerPolicy,idempotency:store,policy:runPolicy({maxSteps:1})
+ });
+ assert.equal(executions,1,'an unknown external effect must never be blindly replayed');
+ assert.ok(resumed.receipts.some(receipt=>receipt.status==='unknown'));
+});
+
 test('answer-policy repair timeout falls back to a receipt-grounded safe answer instead of failing the run',async()=>{
  let calls=0;const events=[];
  const model={complete:async()=>{calls++;if(calls===1)return {kind:'final',text:'I built and tested the project.'};throw Object.assign(new Error('MODEL_TIMEOUT'),{code:'MODEL_TIMEOUT'});}};
