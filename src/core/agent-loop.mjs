@@ -47,7 +47,22 @@ export function memoryIdempotencyStore() {
  return {
   async get(key){return rows.has(key)?structuredClone(rows.get(key)):null;},
   async create(key,value){if(rows.has(key))throw new Error('IDEMPOTENCY_ALREADY_EXISTS');rows.set(key,structuredClone(value));},
-  async update(key,value){if(!rows.has(key))throw new Error('IDEMPOTENCY_NOT_FOUND');const prior=rows.get(key);if(prior.status==='unknown'&&value.status==='completed'&&(!value.reconciliation||value.reconciliation.status!=='completed'||!value.reconciliation.evidence))throw new Error('IDEMPOTENCY_RECONCILIATION_EVIDENCE_REQUIRED');rows.set(key,structuredClone(value));}
+  async update(key,value){
+   if(!rows.has(key))throw new Error('IDEMPOTENCY_NOT_FOUND');
+   const prior=rows.get(key);
+   if(typeof prior.executionId!=='string'||prior.executionId!==value.executionId)throw new Error('AGENT_IDEMPOTENCY_EXECUTION_MISMATCH');
+   const recoveryAlreadyApplied=prior.status==='unknown'&&value.status==='unknown';
+   const evidence=value.reconciliation?.evidence;
+   const evidenceBackedCompletion=prior.status==='unknown'&&value.status==='completed'&&
+    value.reconciliation?.status==='completed'&&evidence!==null&&typeof evidence==='object'&&!Array.isArray(evidence)&&
+    Object.keys(evidence).length>0&&Object.prototype.hasOwnProperty.call(value,'output');
+   if(!recoveryAlreadyApplied&&!evidenceBackedCompletion&&
+    (prior.status!=='started'||!['completed','unknown','failed','cancelled'].includes(value.status))) {
+    throw new Error('IDEMPOTENCY_TRANSITION_DENIED');
+   }
+   if(recoveryAlreadyApplied)return;
+   rows.set(key,structuredClone(value));
+  }
  };
 }
 export function runPolicy({maxSteps=12,maxToolCalls=24,maxCallsPerStep=6,maxRunMs=180000,modelTimeoutMs=120000,modelIdleTimeoutMs=null,toolTimeoutMs=30000,maxToolInputChars=16000,maxModelRetries=2,maxModelTimeoutRetries=1,retryBaseDelayMs=250,
