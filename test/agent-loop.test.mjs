@@ -922,3 +922,51 @@ test('project inspection can reveal a specialized tool for the next model step',
  assert.equal(result.status,'completed');
  assert.equal(specialistRuns,1);
 });
+
+
+test('legacy checkpoint without integrity digest is cleared before a fresh safe continuation', async () => {
+ const cleared=[];const events=[];let seen=null;let saves=0;
+ const checkpointStore={
+  async get(){return {version:4,integrity:'legacy_unverified',checkpoint:{
+   schema:'nyaninja/agent-checkpoint/v1'.replace('nyaninja','nyaninja'),
+   runId:'legacy-resume',sequence:3,nextStep:4,
+   goalDigest:createHash('sha256').update('Continue the project safely').digest('hex'),
+   messages:[{role:'user',content:'Continue the project safely'},{role:'assistant',content:'UNVERIFIED OLD REASONING'}],
+   baseMessages:[{role:'user',content:'Continue the project safely'}],
+   mission:null,remainingActiveMs:1
+  }};},
+  async clear(input){cleared.push(input);return {cleared:true};},
+  async save(){saves++;return {saved:true,version:5};}
+ };
+ const result=await runAgent({
+  runId:'legacy-resume',goal:'Continue the project safely',
+  model:{complete:async input=>{seen=structuredClone(input.messages);return {kind:'final',text:'I inspected the current state and continued safely.'};}},
+  registry:new ToolRegistry(),authorizeTool:allow,answerPolicy,checkpointStore,
+  onEvent:event=>events.push(event)
+ });
+ assert.equal(result.status,'completed');
+ assert.deepEqual(cleared,[{runId:'legacy-resume',expectedVersion:4}]);
+ assert.equal(JSON.stringify(seen).includes('UNVERIFIED OLD REASONING'),false);
+ assert.ok(seen.some(message=>message.role==='system'&&/could not be integrity-verified/.test(message.content)));
+ assert.ok(events.some(event=>event.type==='agent.checkpoint_untrusted'&&event.reason==='LEGACY_CHECKPOINT_WITHOUT_INTEGRITY_DIGEST'));
+ assert.equal(saves,0);
+});
+
+test('legacy checkpoint cleanup conflict fails closed before model or tools execute', async () => {
+ let modelCalls=0;
+ const checkpointStore={
+  async get(){return {version:2,integrity:'legacy_unverified',checkpoint:{
+   schema:'nyaninja/agent-checkpoint/v1',runId:'legacy-conflict',sequence:1,nextStep:2,
+   goalDigest:createHash('sha256').update('Do not trust old state').digest('hex'),
+   messages:[{role:'user',content:'Do not trust old state'}],baseMessages:[],mission:null
+  }};},
+  async clear(){return {cleared:false};},
+  async save(){throw new Error('must not save');}
+ };
+ await assert.rejects(()=>runAgent({
+  runId:'legacy-conflict',goal:'Do not trust old state',
+  model:{complete:async()=>{modelCalls++;return {kind:'final',text:'unsafe'};}},
+  registry:new ToolRegistry(),authorizeTool:allow,answerPolicy,checkpointStore
+ }),/AGENT_CHECKPOINT_LEGACY_UNVERIFIED_CLEANUP_FAILED/);
+ assert.equal(modelCalls,0);
+});
