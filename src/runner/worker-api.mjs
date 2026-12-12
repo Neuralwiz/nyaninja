@@ -1798,7 +1798,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const ownerApprovalRequests = [];
   if (missionContext?.runId) runId = missionContext.runId;
   let missionLeaseGeneration = missionContext?.leaseGeneration ?? null;
-  const currentMissionRunFence = () => projectCoordinator && missionId && Number.isSafeInteger(missionLeaseGeneration)
+  const currentMissionRunFence = () => projectCoordinator && missionId
     ? { missionId, runId, attemptId, generation: missionLeaseGeneration } : null;
   let missionRunStarted = false;
   if (projectCoordinator && missionId) {
