@@ -252,6 +252,7 @@ export function createMissionTaskDispatcher({
       return runMissionTaskGraph({
         ...input,
         store: input.store,
+        getConcurrencyBudget: input.getConcurrencyBudget,
         executeTask,
         verifyTask,
         authorizeTask: authorize,
