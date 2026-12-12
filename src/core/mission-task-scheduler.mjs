@@ -283,9 +283,11 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
     },
     async claimTask(input) {
       const key = rowKey(input);
+      const expiresAt = Date.parse(input.leaseExpiresAt);
       if (typeof input.claimId !== 'string' || !input.claimId.trim() || input.claimId.length > 160 ||
-          typeof input.ownerId !== 'string' || !input.ownerId.trim() || !Number.isInteger(input.maxParallelism) || input.maxParallelism < 1 || input.maxParallelism > 4 || !Number.isFinite(Date.parse(input.leaseExpiresAt)) ||
-          !Number.isFinite(input.now)) fail('MISSION_TASK_CLAIM_INVALID');
+          typeof input.ownerId !== 'string' || !input.ownerId.trim() || !Number.isInteger(input.maxParallelism) || input.maxParallelism < 1 || input.maxParallelism > 4 ||
+          !Number.isFinite(expiresAt) || !Number.isFinite(input.now) ||
+          expiresAt <= input.now || expiresAt > input.now + 20 * 60_000) fail('MISSION_TASK_CLAIM_INVALID');
       let result;
       storage.transactionSync(() => {
         const prior = storage.kv.get(key);
@@ -313,8 +315,10 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
     },
     async renewTaskLease(input) {
       const key = rowKey(input);
+      const expiresAt = Date.parse(input.leaseExpiresAt);
       if (typeof input.claimId !== 'string' || !Number.isFinite(input.now) ||
-          !Number.isFinite(Date.parse(input.leaseExpiresAt)) || Date.parse(input.leaseExpiresAt) <= input.now) fail('MISSION_TASK_LEASE_RENEWAL_INVALID');
+          !Number.isFinite(expiresAt) || expiresAt <= input.now ||
+          expiresAt > input.now + 20 * 60_000) fail('MISSION_TASK_LEASE_RENEWAL_INVALID');
       let renewed = false;
       let leaseExpired = false;
       storage.transactionSync(() => {
