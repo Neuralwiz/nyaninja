@@ -175,9 +175,11 @@ export async function runMissionTaskGraph({
           controller.abort();
         }, Math.min(taskTimeoutMs, remaining()));
       });
+      let dispatched = false;
       try {
         const execution = Promise.resolve().then(() => {
           if (controller.signal.aborted) throw new Error('MISSION_TASK_CANCELLED_BEFORE_EXECUTION');
+          dispatched = true;
           return executeTask({
           task: clone(task), missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
           planDigest: compiledPlan.planDigest,
@@ -236,7 +238,8 @@ export async function runMissionTaskGraph({
         // Transport/storage failures remain unknown because consumption may have committed.
         const permitRejected = DEFINITIVE_OWNER_PERMIT_REJECTIONS.has(error?.message);
         const preExecutionRejected = DEFINITIVE_PRE_EXECUTION_FAILURES.has(error?.message);
-        const cancelledBeforeExecution = error?.message === 'MISSION_TASK_CANCELLED_BEFORE_EXECUTION';
+        const cancelledBeforeExecution = error?.message === 'MISSION_TASK_CANCELLED_BEFORE_EXECUTION' ||
+          (error?.message === 'MISSION_TASK_ABORTED' && !dispatched);
         const definitiveRejection = permitRejected || preExecutionRejected;
         const reason = cancelledBeforeExecution ? 'OWNER_CANCELLED_BEFORE_TASK_DISPATCH'
           : definitiveRejection ? error.message
