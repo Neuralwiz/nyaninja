@@ -1800,6 +1800,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   let missionLeaseGeneration = missionContext?.leaseGeneration ?? null;
   const currentMissionRunFence = () => projectCoordinator && missionId
     ? { missionId, runId, attemptId, generation: missionLeaseGeneration } : null;
+  const assertCurrentMissionRunFence = async () => {
+    const fence = currentMissionRunFence();
+    if (!fence) throw new Error('MISSION_RUN_FENCE_REQUIRED');
+    await projectCoordinator.assertMissionRunFence(fence);
+    return fence;
+  };
   let missionRunStarted = false;
   if (projectCoordinator && missionId) {
     try {
@@ -2407,6 +2413,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           workspaceFiles: snapshot.files, assetScope: projectAssetScope
         });
         emit({ type: 'workspace.binary_assets_ready', count: binaryAssets.length, totalBytes: binaryAssets.reduce((sum, asset) => sum + Buffer.from(asset.contentBase64, 'base64').byteLength, 0) });
+        await assertCurrentMissionRunFence();
         const result = await executionAgent.executeTerminal({ ...input, session: true }, snapshot, binaryAssets);
         emit({
           type: 'execution.terminal_output',
@@ -2513,7 +2520,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         });
         }
         let result;
-        try { result = await executionAgent.manageJob(request, snapshot, binaryAssets); }
+        try {
+          if (action === 'start' || action === 'stop') await assertCurrentMissionRunFence();
+          result = await executionAgent.manageJob(request, snapshot, binaryAssets);
+        }
         catch (error) { result = { status: 'failed', reason: String(error?.message ?? 'TERMINAL_JOB_FAILED').replace(/[^A-Z0-9_:-]/gi, '_').slice(0, 120) }; }
         emit({ type: 'execution.job_completed', action, status: result?.status ?? 'failed', state: result?.job?.state ?? null, preview: result?.preview?.reachable ?? null });
         return result;
@@ -3269,7 +3279,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
 
   const browserStagnationGuard = executionAgent ? createBrowserStagnationGuard() : null;
   if (executionAgent) {
-    const runBrowser = code => executionAgent.executeBrowser({ code });
+    const runBrowser = async code => {
+      await assertCurrentMissionRunFence();
+      return executionAgent.executeBrowser({ code });
+    };
     const containerFiles = { write: input => executionAgent.writeContainerFile(input), read: input => executionAgent.readContainerFile(input) };
     for (const tool of createBrowserTools({ runBrowser, emit, onDocument: rememberPage, files: containerFiles, stagnationGuard: browserStagnationGuard })) registry.register(tool);
     // Slot Intelligence plugin: same Browser Run tab and Mission Core, fixed programs, play money only.
