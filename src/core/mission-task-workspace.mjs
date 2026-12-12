@@ -128,19 +128,35 @@ export async function integrateMissionTaskWorkspaceResult({
 
   const batchId = sha256('nyaninja:mission-task-integration:v1:' +
     taskWorkspace.missionId + ':' + taskWorkspace.planDigest + ':' + taskWorkspace.taskId + ':' + candidateDigest).slice(0, 32);
-  try {
-    const receipt = await workspaceStore.applyEdits({
-      batchId, expectedRevision: taskWorkspace.baseRevision, edits: normalized
-    });
-    return {
-      status: 'integrated', candidateDigest, reviewer: review.reviewer,
-      baseRevision: taskWorkspace.baseRevision, revision: receipt.revision,
-      receipt
-    };
-  } catch (error) {
-    if (String(error?.message ?? '').includes('PROJECT_WORKSPACE_CONCURRENT_MODIFICATION')) {
-      return { status: 'stale', reason: 'MISSION_TASK_WORKSPACE_BASE_STALE', candidateDigest };
+  // A sibling may have integrated while this task was being reviewed. Rebase only when
+  // every touched path still has the exact source hash from this task's pinned snapshot.
+  // The store's revision CAS remains the final race guard; retries never weaken file-level CAS.
+  let expectedRevision = taskWorkspace.baseRevision;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const receipt = await workspaceStore.applyEdits({
+        batchId, expectedRevision, edits: normalized
+      });
+      return {
+        status: 'integrated', candidateDigest, reviewer: review.reviewer,
+        baseRevision: taskWorkspace.baseRevision, revision: receipt.revision,
+        rebased: expectedRevision !== taskWorkspace.baseRevision,
+        receipt
+      };
+    } catch (error) {
+      if (!String(error?.message ?? '').includes('PROJECT_WORKSPACE_CONCURRENT_MODIFICATION')) throw error;
+      const current = await workspaceStore.getSnapshot();
+      if (!isRecord(current) || !Number.isSafeInteger(current.revision) || !Array.isArray(current.files)) {
+        fail('MISSION_TASK_WORKSPACE_CURRENT_SNAPSHOT_INVALID');
+      }
+      const currentHashes = new Map(current.files.map(file => [file.path, file.sha256]));
+      const touchedPathsUnchanged = normalized.every(edit =>
+        (currentHashes.get(edit.path) ?? null) === edit.expectedSha256);
+      if (!touchedPathsUnchanged) {
+        return { status: 'stale', reason: 'MISSION_TASK_WORKSPACE_BASE_STALE', candidateDigest };
+      }
+      expectedRevision = current.revision;
     }
-    throw error;
   }
+  return { status: 'stale', reason: 'MISSION_TASK_WORKSPACE_CONCURRENT_CHURN', candidateDigest };
 }
