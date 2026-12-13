@@ -178,7 +178,7 @@ export async function runMissionTaskGraph({
       });
       let dispatched = false;
       try {
-        const execution = Promise.resolve().then(() => {
+        const execution = Promise.resolve().then(async () => {
           if (controller.signal.aborted) throw new Error('MISSION_TASK_CANCELLED_BEFORE_EXECUTION');
           if (typeof assertMissionRunFence === 'function') await assertMissionRunFence();
           dispatched = true;
