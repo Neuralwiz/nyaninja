@@ -198,7 +198,7 @@ export class RepairCoordinator extends DurableObject {
       if (!current || current.status !== 'running' || current.claimId !== link.claimId) continue;
       try {
         const result = await this.missionTaskStore.settleTask({
-          ...identity, claimId: link.claimId, state, now: Date.now()
+          ...identity, claimId: link.claimId, state, now: Date.now(), missionFence: job.missionFence
         });
         if (result?.settled) settled++;
         const after = await this.missionTaskStore.getTaskStates(identity);
@@ -274,7 +274,8 @@ export class RepairCoordinator extends DurableObject {
         projectId: job.projectId, missionId: job.missionId,
         planDigest: job.missionTask.planDigest, taskId: job.missionTask.taskId,
         claimId: job.missionTask.claimId,
-        leaseExpiresAt: new Date(Date.now() + 2 * 60_000).toISOString(), now: Date.now()
+        leaseExpiresAt: new Date(Date.now() + 2 * 60_000).toISOString(), now: Date.now(),
+        missionFence: job?.missionFence ?? null
       });
       return renewed;
     });
