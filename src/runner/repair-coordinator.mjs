@@ -120,7 +120,8 @@ export class RepairCoordinator extends DurableObject {
     this.bridge = createRunnerBridge({
       store: createDurableObjectRunnerStore({ storage: ctx.storage, prefix: 'nyaninja:runner:' }),
       signingKey,
-      keyId: env.RUNNER_RECEIPT_KEY_ID || 'runner-bridge-v1'
+      keyId: env.RUNNER_RECEIPT_KEY_ID || 'runner-bridge-v1',
+      requireMissionFence: true
     });
   }
 
