@@ -638,3 +638,64 @@ test('Runner recovery proactively quarantines active jobs as soon as Mission gen
   assert.equal(quarantined.quarantineReason, 'RUNNER_MISSION_GENERATION_STALE');
   assert.equal(quarantined.lease, null);
 });
+
+test('Mission takeover racing between Runner read and CAS blocks the stale write atomically', async () => {
+  const storage = fakeStorage();
+  const missionId = 'mission-cas-race';
+  const missionLeaseKey = 'nyaninja:mission-run-lease:' + digest(missionId);
+  const lease = {
+    missionId, runId: 'run-before', attemptId: 'attempt-before', generation: 1,
+    status: 'running', leaseExpiresAt: new Date(Date.now() + 120_000).toISOString()
+  };
+  storage.kv.put(missionLeaseKey, lease);
+  const durable = createDurableObjectRunnerStore({ storage, prefix: 'nyaninja:runner:' });
+  let takeOverAtNextCas = false;
+  const store = {
+    get: (...args) => durable.get(...args),
+    list: (...args) => durable.list(...args),
+    putIfAbsent: (...args) => durable.putIfAbsent(...args),
+    assertMissionFence: (...args) => durable.assertMissionFence(...args),
+    compareAndSwap: async (...args) => {
+      if (takeOverAtNextCas) {
+        takeOverAtNextCas = false;
+        // Deterministically place generation takeover after Runner read/update,
+        // but before the storage transaction performs the conditional write.
+        storage.kv.put(missionLeaseKey, {
+          ...lease, runId: 'run-after', attemptId: 'attempt-after', generation: 2,
+          leaseExpiresAt: new Date(Date.now() + 120_000).toISOString()
+        });
+      }
+      return durable.compareAndSwap(...args);
+    }
+  };
+  const runner = createRunnerBridge({
+    store, signingKey: key, leaseMs: 60_000, requireMissionFence: true
+  });
+  const fence = { missionId, runId: lease.runId, attemptId: lease.attemptId, generation: 1 };
+  const { job } = await runner.enqueue({ ...base(), missionId, runId: lease.runId }, fence);
+  const claim = await runner.claimNext({ runnerId: 'race-runner' });
+  assert.equal(claim.job.jobId, job.jobId);
+  const before = await runner.getJob(job.jobId);
+
+  takeOverAtNextCas = true;
+  await assert.rejects(() => runner.heartbeat({
+    jobId: job.jobId, runnerId: 'race-runner', leaseToken: claim.capability.token
+  }), /RUNNER_MISSION_FENCE_REJECTED/);
+
+  const afterRejectedHeartbeat = await runner.getJob(job.jobId);
+  assert.equal(afterRejectedHeartbeat.version, before.version);
+  assert.equal(afterRejectedHeartbeat.heartbeatSeq, before.heartbeatSeq);
+  assert.equal(afterRejectedHeartbeat.state, 'running');
+
+  await assert.rejects(() => runner.submitResult({
+    jobId: job.jobId, runnerId: 'race-runner', leaseToken: claim.capability.token,
+    result: result(claim.job)
+  }), /RUNNER_MISSION_FENCE_REJECTED/);
+  const recovery = await runner.reconcileExpiredLeases();
+  assert.equal(recovery.requeued, 0);
+  assert.equal(recovery.needsReconciliation, 1);
+  const finalJob = await runner.getJob(job.jobId);
+  assert.equal(finalJob.state, 'needs_reconciliation');
+  assert.equal(finalJob.quarantineReason, 'RUNNER_MISSION_GENERATION_STALE');
+  assert.equal(finalJob.runnerReceipt, null);
+});
