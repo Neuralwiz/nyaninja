@@ -557,6 +557,22 @@ export function createRunnerBridge({
       let needsReconciliation = 0;
       let nextLeaseExpiresAt = null;
       for (const candidate of jobs) {
+        if (requireMissionFence && candidate.missionFence &&
+            ['queued', 'running', 'result_submitted', 'verifying'].includes(candidate.state) &&
+            typeof store.assertMissionFence === 'function') {
+          try {
+            await store.assertMissionFence(candidate.missionFence);
+          } catch (error) {
+            if (!['RUNNER_MISSION_FENCE_REJECTED', 'RUNNER_MISSION_FENCE_INVALID'].includes(error?.message)) throw error;
+            const quarantined = await mutate(candidate.jobId, current =>
+              ['queued', 'running', 'result_submitted', 'verifying'].includes(current.state)
+                ? { ...current, state: 'needs_reconciliation', lease: null,
+                    quarantineReason: 'RUNNER_MISSION_GENERATION_STALE' }
+                : null, { enforceMissionFence: false });
+            if (quarantined.state === 'needs_reconciliation' && quarantined.version > candidate.version) needsReconciliation++;
+            continue;
+          }
+        }
         if (requireMissionFence && !candidate.missionFence && ['queued', 'running', 'result_submitted', 'verifying'].includes(candidate.state)) {
           const quarantined = await mutate(candidate.jobId, current => ['queued', 'running', 'result_submitted', 'verifying'].includes(current.state)
             ? { ...current, state: 'needs_reconciliation', lease: null, quarantineReason: 'RUNNER_MISSION_FENCE_MISSING' }
