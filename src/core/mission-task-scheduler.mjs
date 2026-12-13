@@ -364,7 +364,10 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
       let renewed = false;
       let leaseExpired = false;
       storage.transactionSync(() => {
-        if (requireMissionFence || input.missionFence) assertMissionRunFenceInTransaction(storage, input.missionFence, missionRunLeasePrefix);
+        if (requireMissionFence || input.missionFence) {
+          if (input.missionFence?.missionId !== input.missionId) fail('MISSION_RUN_FENCE_REJECTED');
+          assertMissionRunFenceInTransaction(storage, input.missionFence, missionRunLeasePrefix);
+        }
         const current = storage.kv.get(key);
         if (!current || current.state?.status !== 'running' || current.claimId !== input.claimId) fail('MISSION_TASK_CLAIM_MISMATCH');
         if (Date.parse(current.state.leaseExpiresAt) <= input.now) {
@@ -385,7 +388,10 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
       let settled = false;
       let leaseExpired = false;
       storage.transactionSync(() => {
-        if (input.missionFence) assertMissionRunFenceInTransaction(storage, input.missionFence, missionRunLeasePrefix);
+        if (requireMissionFence || input.missionFence) {
+          if (input.missionFence?.missionId !== input.missionId) fail('MISSION_RUN_FENCE_REJECTED');
+          assertMissionRunFenceInTransaction(storage, input.missionFence, missionRunLeasePrefix);
+        }
         const current = storage.kv.get(key);
         if (!current || current.state?.status !== 'running' || current.claimId !== input.claimId) fail('MISSION_TASK_CLAIM_MISMATCH');
         if (Date.parse(current.state.leaseExpiresAt) <= input.now) {
