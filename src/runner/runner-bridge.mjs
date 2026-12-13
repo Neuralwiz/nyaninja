@@ -386,6 +386,23 @@ export function createRunnerBridge({
       for (const candidate of jobs) {
         const expired = candidate.state === 'running' &&
           Date.parse(candidate.lease?.expiresAt ?? '') <= Date.parse(time());
+        if (requireMissionFence && expired) {
+          try {
+            await mutate(candidate.jobId, current => current.state === 'running' &&
+              Date.parse(current.lease?.expiresAt ?? '') <= Date.parse(time())
+              ? { ...current, state: 'needs_reconciliation', lease: null,
+                  quarantineReason: 'RUNNER_LEASE_EXPIRED_OUTCOME_UNKNOWN' }
+              : null);
+          } catch (error) {
+            if (error?.message !== 'RUNNER_MISSION_FENCE_REJECTED') throw error;
+            await mutate(candidate.jobId, current => current.state === 'running' &&
+              Date.parse(current.lease?.expiresAt ?? '') <= Date.parse(time())
+              ? { ...current, state: 'needs_reconciliation', lease: null,
+                  quarantineReason: 'RUNNER_MISSION_GENERATION_STALE' }
+              : null, { enforceMissionFence: false });
+          }
+          continue;
+        }
         if (expired && candidate.attempt >= maxAttempts) {
           try {
             await mutate(candidate.jobId, current => {
@@ -563,8 +580,9 @@ export function createRunnerBridge({
               Date.parse(current.lease.expiresAt) > Date.parse(time())) return null;
           return {
             ...current,
-            state: current.attempt >= maxAttempts ? 'needs_reconciliation' : 'queued',
+            state: requireMissionFence || current.attempt >= maxAttempts ? 'needs_reconciliation' : 'queued',
             lease: null,
+            ...(requireMissionFence ? { quarantineReason: 'RUNNER_LEASE_EXPIRED_OUTCOME_UNKNOWN' } : {}),
             lastLeaseExpiredAt: time()
           };
         }); } catch (error) {
