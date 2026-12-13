@@ -318,8 +318,14 @@ export class RepairCoordinator extends DurableObject {
   appendMissionEvent(command) { return this.missionStore.append(command); }
   getMissionTaskStates(input) { return this.missionTaskStore.getTaskStates(input); }
   claimMissionTask(input) { return this.withRunnerLifecycle(() => this.missionTaskStore.claimTask(input)); }
-  settleMissionTask(input) { return this.withRunnerLifecycle(() => this.missionTaskStore.settleTask(input)); }
-  renewMissionTaskLease(input) { return this.withRunnerLifecycle(() => this.missionTaskStore.renewTaskLease(input)); }
+  settleMissionTask(input) {
+    const { missionFence: _untrustedFence, ...command } = input ?? {};
+    return this.withRunnerLifecycle(() => this.missionTaskStore.settleTask(command));
+  }
+  renewMissionTaskLease(input) {
+    const { missionFence: _untrustedFence, ...command } = input ?? {};
+    return this.withRunnerLifecycle(() => this.missionTaskStore.renewTaskLease(command));
+  }
   claimMissionRun(input) { return this.missionRunLeaseStore.claim(input); }
   heartbeatMissionRun(input) { return this.missionRunLeaseStore.heartbeat(input); }
   settleMissionRun(input) { return this.missionRunLeaseStore.settle(input); }
