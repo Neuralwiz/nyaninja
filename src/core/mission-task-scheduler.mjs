@@ -377,6 +377,7 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
       let settled = false;
       let leaseExpired = false;
       storage.transactionSync(() => {
+        if (input.missionFence) assertMissionRunFenceInTransaction(storage, input.missionFence, missionRunLeasePrefix);
         const current = storage.kv.get(key);
         if (!current || current.state?.status !== 'running' || current.claimId !== input.claimId) fail('MISSION_TASK_CLAIM_MISMATCH');
         if (Date.parse(current.state.leaseExpiresAt) <= input.now) {
