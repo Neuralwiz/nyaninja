@@ -1,11 +1,27 @@
+import { createHash } from 'node:crypto';
+
 const clone = value => structuredClone(value);
+const missionLeaseKey = (missionId, prefix) => prefix + createHash('sha256').update(missionId).digest('hex');
+function assertMissionFenceInTransaction(storage, fence, prefix) {
+  if (!fence || typeof fence.missionId !== 'string' || typeof fence.runId !== 'string' ||
+      typeof fence.attemptId !== 'string' || !Number.isSafeInteger(fence.generation) || fence.generation < 1) {
+    throw new Error('RUNNER_MISSION_FENCE_INVALID');
+  }
+  const lease = storage.kv.get(missionLeaseKey(fence.missionId, prefix));
+  if (!lease || lease.status !== 'running' || lease.missionId !== fence.missionId ||
+      lease.runId !== fence.runId || lease.attemptId !== fence.attemptId ||
+      lease.generation !== fence.generation || !Number.isFinite(Date.parse(lease.leaseExpiresAt)) ||
+      Date.parse(lease.leaseExpiresAt) <= Date.now()) {
+    throw new Error('RUNNER_MISSION_FENCE_REJECTED');
+  }
+}
 
 /**
  * Durable Object SQLite-backed KV adapter.
  * Requires ctx.storage.kv and ctx.storage.transactionSync from a SQLite DO class.
  * Every conditional write is performed in one synchronous storage transaction.
  */
-export function createDurableObjectRunnerStore({ storage, prefix = 'nyaninja:' } = {}) {
+export function createDurableObjectRunnerStore({ storage, prefix = 'nyaninja:', missionRunLeasePrefix = 'nyaninja:mission-run-lease:' } = {}) {
   if (typeof prefix !== 'string' || !prefix.trim() ||
       typeof storage?.transactionSync !== 'function' ||
       typeof storage?.kv?.get !== 'function' ||
@@ -28,9 +44,10 @@ export function createDurableObjectRunnerStore({ storage, prefix = 'nyaninja:' }
       const entries = storage.kv.list({ prefix: keyOf(keyPrefix) });
       return Array.from(entries, ([, value]) => clone(value));
     },
-    async putIfAbsent(key, value) {
+    async putIfAbsent(key, value, missionFence = null) {
       let result;
       storage.transactionSync(() => {
+        if (missionFence) assertMissionFenceInTransaction(storage, missionFence, missionRunLeasePrefix);
         const storageKey = keyOf(key);
         const existing = storage.kv.get(storageKey);
         if (existing !== undefined) {
@@ -42,9 +59,10 @@ export function createDurableObjectRunnerStore({ storage, prefix = 'nyaninja:' }
       });
       return result;
     },
-    async compareAndSwap(key, expectedVersion, value) {
+    async compareAndSwap(key, expectedVersion, value, missionFence = null) {
       let swapped = false;
       storage.transactionSync(() => {
+        if (missionFence) assertMissionFenceInTransaction(storage, missionFence, missionRunLeasePrefix);
         const storageKey = keyOf(key);
         const current = storage.kv.get(storageKey);
         if (current === undefined || current.version !== expectedVersion) return;
