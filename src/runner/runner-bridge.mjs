@@ -280,6 +280,7 @@ export function createRunnerBridge({
     for (let attempt = 0; attempt < maxCasRetries; attempt++) {
       const current = await read(id);
       if (!current) fail('RUNNER_JOB_NOT_FOUND');
+      if (requireMissionFence && enforceMissionFence && !current.missionFence) fail('RUNNER_MISSION_FENCE_REJECTED');
       const next = update(clone(current));
       if (!next) return current;
       if ((next.state !== current.state || next.attempt !== current.attempt || next.heartbeatSeq !== current.heartbeatSeq) && next.missionId) {
@@ -427,7 +428,14 @@ export function createRunnerBridge({
             };
           });
         } catch (error) {
-          if (error?.message === 'RUNNER_CAS_RETRY_EXHAUSTED' || error?.message === 'RUNNER_MISSION_FENCE_REJECTED') continue;
+          if (error?.message === 'RUNNER_CAS_RETRY_EXHAUSTED') continue;
+          if (error?.message === 'RUNNER_MISSION_FENCE_REJECTED') {
+            await mutate(candidate.jobId, current => current.state === 'queued' ||
+              (current.state === 'running' && Date.parse(current.lease?.expiresAt ?? '') <= Date.parse(time()))
+              ? { ...current, state: 'needs_reconciliation', lease: null, quarantineReason: 'RUNNER_MISSION_GENERATION_STALE' }
+              : null, { enforceMissionFence: false });
+            continue;
+          }
           throw error;
         }
         if (claimed.state === 'running' && claimed.lease?.runnerId === runnerId &&
