@@ -385,7 +385,7 @@ export function createRunnerBridge({
       const jobs = await store.list('runner-job:');
       for (const candidate of jobs) {
         const expired = candidate.state === 'running' &&
-          Date.parse(candidate.lease?.expiresAt ?? '') <= Date.parse(time());
+          (!validTime(candidate.lease?.expiresAt) || Date.parse(candidate.lease.expiresAt) <= Date.parse(time()));
         if (requireMissionFence && expired) {
           try {
             await mutate(candidate.jobId, current => current.state === 'running' &&
@@ -564,9 +564,9 @@ export function createRunnerBridge({
           if (quarantined.state === 'needs_reconciliation') needsReconciliation++;
           continue;
         }
-        if (candidate.state !== 'running' || !validTime(candidate.lease?.expiresAt)) continue;
-        const expiresAt = Date.parse(candidate.lease.expiresAt);
-        if (expiresAt > Date.parse(time())) {
+        if (candidate.state !== 'running') continue;
+        const expiresAt = Date.parse(candidate.lease?.expiresAt ?? '');
+        if (validTime(candidate.lease?.expiresAt) && expiresAt > Date.parse(time())) {
           if (nextLeaseExpiresAt === null || expiresAt < Date.parse(nextLeaseExpiresAt)) {
             nextLeaseExpiresAt = new Date(expiresAt).toISOString();
           }
@@ -576,8 +576,8 @@ export function createRunnerBridge({
         try {
           if (requireMissionFence && !candidate.missionFence) throw new Error('RUNNER_MISSION_FENCE_REJECTED');
           updated = await mutate(candidate.jobId, current => {
-          if (current.state !== 'running' || !validTime(current.lease?.expiresAt) ||
-              Date.parse(current.lease.expiresAt) > Date.parse(time())) return null;
+          if (current.state !== 'running' || (validTime(current.lease?.expiresAt) &&
+              Date.parse(current.lease.expiresAt) > Date.parse(time()))) return null;
           return {
             ...current,
             state: requireMissionFence || current.attempt >= maxAttempts ? 'needs_reconciliation' : 'queued',
@@ -589,8 +589,8 @@ export function createRunnerBridge({
           if (error?.message !== 'RUNNER_MISSION_FENCE_REJECTED') throw error;
           // Stale generations are quarantined, never requeued. The external outcome stays unknown.
           updated = await mutate(candidate.jobId, current => {
-            if (current.state !== 'running' || !validTime(current.lease?.expiresAt) ||
-                Date.parse(current.lease.expiresAt) > Date.parse(time())) return null;
+            if (current.state !== 'running' || (validTime(current.lease?.expiresAt) &&
+                Date.parse(current.lease.expiresAt) > Date.parse(time()))) return null;
             return { ...current, state: 'needs_reconciliation', lease: null, lastLeaseExpiredAt: time(),
               quarantineReason: 'RUNNER_MISSION_GENERATION_STALE' };
           }, { enforceMissionFence: false });
