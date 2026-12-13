@@ -93,9 +93,30 @@ export async function runRunnerOnce({
     heartbeatTimer = null;
     // Do not race a lease renewal against result submission. A failed in-flight
     // heartbeat means ownership is uncertain and the result must not be submitted.
-    if (heartbeatPromise) await heartbeatPromise;
+    if (heartbeatPromise) { try { await heartbeatPromise; } catch {} }
+  };
+  const heartbeatNow = () => {
+    if (leaseLost) return Promise.reject(leaseLost);
+    if (heartbeatBusy) return heartbeatPromise;
+    heartbeatBusy = true;
+    heartbeatPromise = api.heartbeat(job.jobId, capability.token)
+      .catch(error => {
+        leaseLost = error;
+        if (!executionController.signal.aborted) executionController.abort(error);
+        throw error;
+      })
+      .finally(() => { heartbeatBusy = false; });
+    heartbeatPromise.catch(() => {});
+    return heartbeatPromise;
   };
   try {
+    // Prove the Mission fence immediately after claim, before snapshot materialization.
+    try { await heartbeatNow(); } catch {
+      return Object.freeze({ status: 'needs_reconciliation', jobId: job.jobId, reason: 'RUNNER_LEASE_LOST' });
+    }
+    heartbeatTimer = setInterval(() => {
+      if (!heartbeatBusy && !leaseLost) heartbeatNow().catch(() => {});
+    }, heartbeatIntervalMs);
     const snapshotResponse = await api.snapshot(job.jobId, capability.token);
     if (!snapshotResponse.snapshot ||
         snapshotResponse.snapshot.snapshotId !== job.workspaceSnapshot.snapshotId ||
@@ -106,13 +127,15 @@ export async function runRunnerOnce({
     workspace = await materialize(snapshotResponse.snapshot, {
       parentDirectory: config.parentDirectory
     });
-    heartbeatTimer = setInterval(() => {
-      if (heartbeatBusy || leaseLost) return;
-      heartbeatBusy = true;
-      heartbeatPromise = api.heartbeat(job.jobId, capability.token)
-        .catch(error => { leaseLost = error; if (!executionController.signal.aborted) executionController.abort(error); })
-        .finally(() => { heartbeatBusy = false; });
-    }, heartbeatIntervalMs);
+    // Revalidate after materialization, directly before starting the sandbox process.
+    try { await heartbeatNow(); } catch {
+      await stopHeartbeat();
+      return Object.freeze({ status: 'needs_reconciliation', jobId: job.jobId, reason: 'RUNNER_LEASE_LOST' });
+    }
+    if (executionController.signal.aborted) {
+      await stopHeartbeat();
+      return Object.freeze({ status: 'needs_reconciliation', jobId: job.jobId, reason: 'RUNNER_AGENT_ABORTED' });
+    }
 
     let execution;
     try {
