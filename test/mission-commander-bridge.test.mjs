@@ -863,3 +863,19 @@ test('Commander refuses bot execution when the trusted executor or verifier bind
   assert.equal(f.calls.length, 0);
 });
 
+
+
+test('Commander rejects a stale Mission generation before dispatching its task graph', async () => {
+  const f = fixture();
+  f.coordinator.assertMissionRunFence = async fence => {
+    assert.equal(fence.generation, 1);
+    throw new Error('MISSION_RUN_FENCE_REJECTED');
+  };
+  const bridge = createCommanderMissionBridge({ ...f, registry, bindings, ...adapters });
+  await assert.rejects(() => bridge.executeCommitted({
+    projectId: 'project-1', missionId: 'mission-1',
+    missionFence: { missionId: 'mission-1', runId: 'run-old', attemptId: 'attempt-old', generation: 1 }
+  }), /MISSION_RUN_FENCE_REJECTED/);
+  assert.equal(f.calls.length, 0);
+  assert.equal(f.events.length, 0);
+});
