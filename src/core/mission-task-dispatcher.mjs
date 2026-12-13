@@ -173,6 +173,7 @@ export function createMissionTaskDispatcher({
       taskId: input.taskId,
       claimId: input.claimId,
       ...(input.missionFence ? { missionFence: structuredClone(input.missionFence) } : {}),
+      ...(typeof input.assertMissionRunFence === 'function' ? { assertMissionRunFence: input.assertMissionRunFence } : {}),
       capability: structuredClone(task.capability),
       ...(worker ? { workerProfile: {
         id: worker.id, version: worker.version, role: worker.role,
