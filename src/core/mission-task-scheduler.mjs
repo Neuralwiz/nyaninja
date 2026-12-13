@@ -46,7 +46,7 @@ function validateStore(store) {
 export async function runMissionTaskGraph({
   compiledPlan, store, executeTask, verifyTask, signal = null, onEvent = null,
   authorizeTask, getConcurrencyBudget = null, now = () => Date.now(), maxRunMs = 15 * 60_000, taskTimeoutMs = 3 * 60_000,
-  leaseGraceMs = 15_000, ownerId = 'operator', missionFence = null
+  leaseGraceMs = 15_000, ownerId = 'operator', missionFence = null, assertMissionRunFence = null
 } = {}) {
   if (!verifyCompiledMissionPlan(compiledPlan)) fail('MISSION_COMPILED_PLAN_INVALID');
   validateStore(store);
@@ -180,6 +180,7 @@ export async function runMissionTaskGraph({
       try {
         const execution = Promise.resolve().then(() => {
           if (controller.signal.aborted) throw new Error('MISSION_TASK_CANCELLED_BEFORE_EXECUTION');
+          if (typeof assertMissionRunFence === 'function') await assertMissionRunFence();
           dispatched = true;
           return executeTask({
           task: clone(task), missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
@@ -188,6 +189,7 @@ export async function runMissionTaskGraph({
           claimId,
           dependencyResults,
           ...(missionFence ? { missionFence } : {}),
+          ...(typeof assertMissionRunFence === 'function' ? { assertMissionRunFence } : {}),
           idempotencyKey: 'task_' + digest(compiledPlan.missionId + ':' + compiledPlan.planDigest + ':' + taskId).slice(0, 40),
           signal: controller.signal
           });
@@ -248,7 +250,9 @@ export async function runMissionTaskGraph({
         const reason = cancelledBeforeExecution ? 'OWNER_CANCELLED_BEFORE_TASK_DISPATCH'
           : definitiveRejection ? error.message
           : error?.message === 'MISSION_TASK_TIMEOUT' ? 'TASK_TIMEOUT_OUTCOME_UNKNOWN'
-          : error?.message === 'MISSION_TASK_ABORTED' ? 'TASK_CANCELLED_OUTCOME_UNKNOWN' : 'TASK_EXECUTION_OUTCOME_UNKNOWN';
+          : error?.message === 'MISSION_TASK_ABORTED' ? 'TASK_CANCELLED_OUTCOME_UNKNOWN'
+          : error?.message === 'MISSION_RUN_FENCE_REJECTED' ? 'MISSION_RUN_FENCE_REJECTED'
+          : 'TASK_EXECUTION_OUTCOME_UNKNOWN';
         try {
           await store.settleTask({
             missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
