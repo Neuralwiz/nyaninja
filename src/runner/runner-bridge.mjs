@@ -404,7 +404,12 @@ export function createRunnerBridge({
         }
         const eligible = candidate.state === 'queued' || (expired && candidate.attempt < maxAttempts);
         if (!eligible || (supportedKinds.length && !supportedKinds.includes(candidate.task.kind))) continue;
-        if (requireMissionFence && !candidate.missionFence) continue;
+        if (requireMissionFence && !candidate.missionFence) {
+          await mutate(candidate.jobId, current => ['queued', 'running'].includes(current.state)
+            ? { ...current, state: 'needs_reconciliation', lease: null, quarantineReason: 'RUNNER_MISSION_FENCE_MISSING' }
+            : null, { enforceMissionFence: false });
+          continue;
+        }
         if (candidate.missionFence && (!candidate.missionFence.missionId || !Number.isSafeInteger(candidate.missionFence.generation))) continue;
         const token = randomBytes(32).toString('base64url');
         let claimed;
