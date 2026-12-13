@@ -568,3 +568,27 @@ test('scheduler pauses dispatch when trusted telemetry reports zero execution sl
   assert.equal(executions, 0);
   assert.ok(events.some(event => event.type === 'mission.concurrency_budget' && event.effectiveParallelism === 0));
 });
+
+
+test('Mission generation is carried through durable task claim, executor and settlement', async () => {
+  const compiled = plan([task('fenced-task')]);
+  const missionFence = {
+    missionId: 'm1', runId: 'run-current', attemptId: 'attempt-current', generation: 7
+  };
+  const base = createMemoryMissionTaskStore();
+  const seen = { claim: null, settle: null, executor: null };
+  const store = {
+    getTaskStates: input => base.getTaskStates(input),
+    claimTask: async input => { seen.claim = input.missionFence; return base.claimTask(input); },
+    settleTask: async input => { seen.settle = input.missionFence; return base.settleTask(input); }
+  };
+  const result = await runMissionTaskGraph({
+    compiledPlan: compiled, store, missionFence, authorizeTask: allow,
+    executeTask: async input => { seen.executor = input.missionFence; return { ok: true }; },
+    verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest })
+  });
+  assert.equal(result.status, 'completed');
+  assert.deepEqual(seen.claim, missionFence);
+  assert.deepEqual(seen.executor, missionFence);
+  assert.deepEqual(seen.settle, missionFence);
+});
