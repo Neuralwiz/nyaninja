@@ -4563,7 +4563,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           }
           emit({ type: 'mission.dispatch_started', subninjaReviewStatus: subninjaReview.status });
           const result = await commanderBridge.executeCommitted({
-            projectId, missionId, signal,
+            projectId, missionId, signal, missionFence: currentMissionRunFence(),
             onEvent: event => {
               emit(event);
               if (event.type === 'mission.task_started') emit({
