@@ -174,7 +174,11 @@ export class RepairCoordinator extends DurableObject {
         pending++;
       }
     };
-    for (const job of candidates) {\n      if (!job.missionFence) continue;\n      try { await this.missionRunLeaseStore.assertFence({ ...job.missionFence, now: Date.now() }); }\n      catch { continue; }\n      const link = job.missionTask;
+    for (const job of candidates) {
+      if (!job.missionFence) continue;
+      try { await this.missionRunLeaseStore.assertFence({ ...job.missionFence, now: Date.now() }); }
+      catch { continue; }
+      const link = job.missionTask;
       const identity = {
         projectId: job.projectId, missionId: job.missionId,
         planDigest: link.planDigest, taskId: link.taskId
