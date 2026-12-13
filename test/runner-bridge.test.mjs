@@ -523,18 +523,21 @@ test('Mission task lease renewal and settlement share the atomic Mission generat
     status: 'running', leaseExpiresAt: new Date(now + 120_000).toISOString()
   };
   storage.kv.put(missionLeaseKey, lease);
-  const taskStore = createDurableObjectMissionTaskStore({ storage });
+  const taskStore = createDurableObjectMissionTaskStore({ storage, requireMissionFence: true });
   const task = {
     projectId: 'project-1', missionId, planDigest: digest('plan'),
     taskId: 'repair-source', claimId: 'claim_0123456789abcdef',
     ownerId: 'runner', maxParallelism: 1,
     leaseExpiresAt: new Date(now + 60_000).toISOString(), now
   };
-  assert.deepEqual(await taskStore.claimTask(task), { claimed: true });
   const staleFence = { missionId, runId: 'run-1', attemptId: 'attempt-1', generation: 1 };
+  assert.deepEqual(await taskStore.claimTask({ ...task, missionFence: staleFence }), { claimed: true });
   storage.kv.put(missionLeaseKey, {
     ...lease, runId: 'run-2', attemptId: 'attempt-2', generation: 2
   });
+  await assert.rejects(() => taskStore.claimTask({
+    ...task, taskId: 'new-task', claimId: 'claim_abcdef0123456789', missionFence: staleFence
+  }), /MISSION_RUN_FENCE_REJECTED/);
   await assert.rejects(() => taskStore.renewTaskLease({
     ...task, missionFence: staleFence, leaseExpiresAt: new Date(now + 90_000).toISOString()
   }), /MISSION_RUN_FENCE_REJECTED/);
