@@ -118,12 +118,13 @@ function buildBubblewrapArgs({ workspacePath, code, args = [], nodeArgs = null, 
   return argv;
 }
 
-function runProcess(command, args, { input = '', timeoutMs = 15_000, maxOutputBytes = 256 * 1024 } = {}) {
+function runProcess(command, args, { input = '', timeoutMs = 15_000, maxOutputBytes = 256 * 1024, signal = null } = {}) {
   return new Promise(resolvePromise => {
     let stdout = '';
     let stderr = '';
     let timedOut = false;
     let overflow = false;
+    let aborted = false;
     let settled = false;
     let timer;
     const child = spawn(command, args, {
@@ -137,7 +138,8 @@ function runProcess(command, args, { input = '', timeoutMs = 15_000, maxOutputBy
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolvePromise({ ...result, stdout: stdout.slice(-maxOutputBytes), stderr: stderr.slice(-maxOutputBytes) });
+      signal?.removeEventListener('abort', abort);
+      resolvePromise({ ...result, aborted, stdout: stdout.slice(-maxOutputBytes), stderr: stderr.slice(-maxOutputBytes) });
     };
     const kill = () => {
       let groupKilled = false;
@@ -151,6 +153,9 @@ function runProcess(command, args, { input = '', timeoutMs = 15_000, maxOutputBy
         try { child.kill('SIGKILL'); } catch {}
       }
     };
+    const abort = () => { aborted = true; kill(); };
+    if (signal?.aborted) abort();
+    else signal?.addEventListener('abort', abort, { once: true });
     timer = setTimeout(() => {
       timedOut = true;
       kill();
@@ -271,9 +276,9 @@ export function createBubblewrapRepairExecutor({
     return runProcess(bwrapPath, argv, { input, timeoutMs: limit, maxOutputBytes });
   }
 
-  async function runSandboxNode(workspacePath, nodeArgs, limit = timeoutMs, frozenIntrinsics = true) {
+  async function runSandboxNode(workspacePath, nodeArgs, limit = timeoutMs, frozenIntrinsics = true, signal = null) {
     const argv = buildBubblewrapArgs({ workspacePath, nodeArgs, frozenIntrinsics });
-    return runProcess(bwrapPath, argv, { timeoutMs: limit, maxOutputBytes });
+    return runProcess(bwrapPath, argv, { timeoutMs: limit, maxOutputBytes, signal });
   }
 
   async function runBoundaryProbe(workspacePath, sentinelPath, limit = timeoutMs) {
@@ -318,7 +323,7 @@ export function createBubblewrapRepairExecutor({
     environment,
     supportsBoundedDiagnostics: true,
     probeBoundary,
-    async executeCommand({ workspacePath, argv } = {}) {
+    async executeCommand({ workspacePath, argv, signal = null } = {}) {
       if (typeof workspacePath !== 'string' || !workspacePath ||
           !Array.isArray(argv) || argv.length < 2 || argv.length > 24 ||
           !['node', process.execPath].includes(argv[0]) ||
@@ -328,7 +333,7 @@ export function createBubblewrapRepairExecutor({
         throw new Error('REPAIR_SANDBOX_COMMAND_INVALID');
       }
       const startedAt = new Date().toISOString();
-      const execution = await runSandboxNode(workspacePath, argv.slice(1), timeoutMs, true);
+      const execution = await runSandboxNode(workspacePath, argv.slice(1), timeoutMs, true, signal);
       return {
         ...execution,
         argv: [...argv],
