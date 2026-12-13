@@ -101,6 +101,7 @@ export function buildRunnerMissionTaskSettlementEvent({ job, link, state, taskSt
       runnerJobId: job.jobId,
       resultDigest: job.resultDigest,
       receiptDigest: job.receiptDigest,
+      missionRunFence: job.missionFence ? clone(job.missionFence) : null,
       verificationStatus: state.verification.status,
       verifierId: state.verification.verifierId,
       evaluatorSha256: state.verification.evaluatorSha256,
