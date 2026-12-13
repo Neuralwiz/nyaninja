@@ -279,8 +279,19 @@ export async function runMissionTaskGraph({
   }
 }
 
+function assertMissionRunFenceInTransaction(storage, fence, prefix) {
+  if (!fence || typeof fence.missionId !== 'string' || typeof fence.runId !== 'string' ||
+      typeof fence.attemptId !== 'string' || !Number.isSafeInteger(fence.generation) || fence.generation < 1) {
+    fail('MISSION_RUN_FENCE_REJECTED');
+  }
+  const lease = storage.kv.get(prefix + digest(fence.missionId));
+  if (!lease || lease.status !== 'running' || lease.runId !== fence.runId ||
+      lease.attemptId !== fence.attemptId || lease.generation !== fence.generation ||
+      Date.parse(lease.leaseExpiresAt) <= Date.now()) fail('MISSION_RUN_FENCE_REJECTED');
+}
+
 /** Durable task leases in the existing per-project SQLite Durable Object. */
-export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninja:mission-tasks:' } = {}) {
+export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninja:mission-tasks:', missionRunLeasePrefix = 'nyaninja:mission-run-lease:' } = {}) {
   if (typeof storage?.transactionSync !== 'function' || typeof storage?.kv?.get !== 'function' ||
       typeof storage?.kv?.put !== 'function' || typeof storage?.kv?.list !== 'function') {
     fail('MISSION_TASK_DURABLE_STORAGE_INVALID');
@@ -345,6 +356,7 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
       let renewed = false;
       let leaseExpired = false;
       storage.transactionSync(() => {
+        if (input.missionFence) assertMissionRunFenceInTransaction(storage, input.missionFence, missionRunLeasePrefix);
         const current = storage.kv.get(key);
         if (!current || current.state?.status !== 'running' || current.claimId !== input.claimId) fail('MISSION_TASK_CLAIM_MISMATCH');
         if (Date.parse(current.state.leaseExpiresAt) <= input.now) {
