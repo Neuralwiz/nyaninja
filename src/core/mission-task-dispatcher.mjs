@@ -136,6 +136,7 @@ export function createMissionTaskDispatcher({
       fail('MISSION_TOOL_CAPABILITY_BINDING_MISMATCH');
     }
     const worker = task.worker ? resolveBotProfile(trustedBotProfiles, task.worker, task) : null;
+    if (typeof input.assertMissionRunFence === 'function') await input.assertMissionRunFence();
     const writesWorkspace = tool.effects.includes('workspace.write') ||
       tool.effects.includes('workspace.delete') || tool.capabilities.includes('workspace.write');
     if (worker && task.risk === 'write' && !writesWorkspace) {
@@ -151,6 +152,7 @@ export function createMissionTaskDispatcher({
     const taskWithResolvedArguments = { ...task, context: { ...task.context, toolArguments: args } };
     const validation = validateToolArguments(tool.inputSchema, args);
     if (!validation.ok) fail('MISSION_TOOL_ARGUMENTS_INVALID:' + validation.code + ':' + validation.path);
+    if (typeof input.assertMissionRunFence === 'function') await input.assertMissionRunFence();
     if (task.requiresApproval === true || tool.approvalPolicy === 'always' ||
         tool.risk === 'external' || tool.effects.includes('network.write') ||
         tool.effects.includes('workspace.delete')) {
@@ -196,6 +198,7 @@ export function createMissionTaskDispatcher({
         missionId: input.missionId, taskId: input.taskId, planDigest: input.planDigest,
         ...(input.missionFence ? { missionFence: structuredClone(input.missionFence) } : {})
       });
+      if (typeof input.assertMissionRunFence === 'function') await input.assertMissionRunFence();
       const isolated = await executeWorkspaceTask({
         task: structuredClone(taskWithResolvedArguments),
         tool: { name: tool.name, version: tool.version, risk: tool.risk, effects: [...tool.effects] },
@@ -211,6 +214,7 @@ export function createMissionTaskDispatcher({
           !Array.isArray(isolated.edits) || typeof isolated.reviewCandidate !== 'function') {
         fail('MISSION_ISOLATED_WORKSPACE_RESULT_INVALID');
       }
+      if (typeof input.assertMissionRunFence === 'function') await input.assertMissionRunFence();
       const integration = await integrateTaskWorkspaceResult({
         taskWorkspace, edits: isolated.edits, reviewCandidate: isolated.reviewCandidate,
         ...(input.missionFence ? { missionFence: structuredClone(input.missionFence) } : {})
