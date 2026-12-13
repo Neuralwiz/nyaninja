@@ -136,7 +136,6 @@ export function createMissionTaskDispatcher({
       fail('MISSION_TOOL_CAPABILITY_BINDING_MISMATCH');
     }
     const worker = task.worker ? resolveBotProfile(trustedBotProfiles, task.worker, task) : null;
-    if (typeof input.assertMissionRunFence === 'function') await input.assertMissionRunFence();
     const writesWorkspace = tool.effects.includes('workspace.write') ||
       tool.effects.includes('workspace.delete') || tool.capabilities.includes('workspace.write');
     if (worker && task.risk === 'write' && !writesWorkspace) {
