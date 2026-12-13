@@ -59,7 +59,7 @@ export function createDurableObjectRunnerStore({ storage, prefix = 'nyaninja:', 
       });
       return result;
     },
-    async compareAndSwap(key, expectedVersion, value, missionFence = null) {
+    async assertMissionFence(missionFence) {\n      storage.transactionSync(() => assertMissionFenceInTransaction(storage, missionFence, missionRunLeasePrefix));\n      return { valid: true, generation: missionFence.generation };\n    },\n    async compareAndSwap(key, expectedVersion, value, missionFence = null) {
       let swapped = false;
       storage.transactionSync(() => {
         if (missionFence) assertMissionFenceInTransaction(storage, missionFence, missionRunLeasePrefix);
