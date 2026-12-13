@@ -158,7 +158,8 @@ export function createMissionTaskDispatcher({
       await consumeApproval({
         task: structuredClone(taskWithResolvedArguments), toolName: tool.name, toolVersion: tool.version,
         arguments: structuredClone(args), missionId: input.missionId,
-        projectId: input.projectId, planDigest: input.planDigest
+        projectId: input.projectId, planDigest: input.planDigest,
+        ...(input.missionFence ? { missionFence: structuredClone(input.missionFence) } : {})
       });
     }
     const executionContext = {
@@ -169,6 +170,7 @@ export function createMissionTaskDispatcher({
       planDigest: input.planDigest,
       taskId: input.taskId,
       claimId: input.claimId,
+      ...(input.missionFence ? { missionFence: structuredClone(input.missionFence) } : {}),
       capability: structuredClone(task.capability),
       ...(worker ? { workerProfile: {
         id: worker.id, version: worker.version, role: worker.role,
@@ -191,7 +193,8 @@ export function createMissionTaskDispatcher({
           typeof createTaskWorkspace !== 'function' ||
           typeof integrateTaskWorkspaceResult !== 'function') fail('MISSION_ISOLATED_WORKSPACE_EXECUTOR_UNAVAILABLE');
       const taskWorkspace = await createTaskWorkspace({
-        missionId: input.missionId, taskId: input.taskId, planDigest: input.planDigest
+        missionId: input.missionId, taskId: input.taskId, planDigest: input.planDigest,
+        ...(input.missionFence ? { missionFence: structuredClone(input.missionFence) } : {})
       });
       const isolated = await executeWorkspaceTask({
         task: structuredClone(taskWithResolvedArguments),
@@ -209,7 +212,8 @@ export function createMissionTaskDispatcher({
         fail('MISSION_ISOLATED_WORKSPACE_RESULT_INVALID');
       }
       const integration = await integrateTaskWorkspaceResult({
-        taskWorkspace, edits: isolated.edits, reviewCandidate: isolated.reviewCandidate
+        taskWorkspace, edits: isolated.edits, reviewCandidate: isolated.reviewCandidate,
+        ...(input.missionFence ? { missionFence: structuredClone(input.missionFence) } : {})
       });
       if (!isRecord(integration) || integration.status !== 'integrated') {
         fail(integration?.reason ?? 'MISSION_ISOLATED_WORKSPACE_INTEGRATION_REQUIRED');
