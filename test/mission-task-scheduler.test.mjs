@@ -592,3 +592,24 @@ test('Mission generation is carried through durable task claim, executor and set
   assert.deepEqual(seen.executor, missionFence);
   assert.deepEqual(seen.settle, missionFence);
 });
+
+
+test('scheduler checks Mission generation after claim and before executing a task', async () => {
+  const compiled = plan([task('fenced-mutation')]);
+  const missionFence = {
+    missionId: 'm1', runId: 'run-old', attemptId: 'attempt-old', generation: 1
+  };
+  let executions = 0;
+  const result = await runMissionTaskGraph({
+    compiledPlan: compiled, store: createMemoryMissionTaskStore(),
+    missionFence,
+    assertMissionRunFence: async () => { throw new Error('MISSION_RUN_FENCE_REJECTED'); },
+    authorizeTask: allow,
+    executeTask: async () => { executions++; return { changed: true }; },
+    verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest })
+  });
+  assert.equal(executions, 0);
+  assert.equal(result.status, 'unknown');
+  assert.equal(result.taskStates['fenced-mutation'].status, 'unknown');
+  assert.equal(result.taskStates['fenced-mutation'].reason, 'MISSION_RUN_FENCE_REJECTED');
+});
