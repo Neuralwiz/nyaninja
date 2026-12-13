@@ -289,7 +289,7 @@ function assertMissionRunFenceInTransaction(storage, fence, prefix) {
     fail('MISSION_RUN_FENCE_REJECTED');
   }
   const lease = storage.kv.get(prefix + digest(fence.missionId));
-  if (!lease || lease.status !== 'running' || lease.runId !== fence.runId ||
+  if (!lease || lease.missionId !== fence.missionId || lease.status !== 'running' || lease.runId !== fence.runId ||
       lease.attemptId !== fence.attemptId || lease.generation !== fence.generation ||
       !Number.isFinite(Date.parse(lease.leaseExpiresAt)) || Date.parse(lease.leaseExpiresAt) <= Date.now()) fail('MISSION_RUN_FENCE_REJECTED');
 }
@@ -328,7 +328,10 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
           expiresAt <= input.now || expiresAt > input.now + 20 * 60_000) fail('MISSION_TASK_CLAIM_INVALID');
       let result;
       storage.transactionSync(() => {
-        if (requireMissionFence || input.missionFence) assertMissionRunFenceInTransaction(storage, input.missionFence, missionRunLeasePrefix);
+        if (requireMissionFence || input.missionFence) {
+          if (input.missionFence?.missionId !== input.missionId) fail('MISSION_RUN_FENCE_REJECTED');
+          assertMissionRunFenceInTransaction(storage, input.missionFence, missionRunLeasePrefix);
+        }
         const prior = storage.kv.get(key);
         if (prior !== undefined) {
           if (prior.state?.status === 'running' && Date.parse(prior.state.leaseExpiresAt) <= input.now) {
