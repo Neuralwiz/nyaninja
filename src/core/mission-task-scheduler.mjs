@@ -187,6 +187,7 @@ export async function runMissionTaskGraph({
           taskId,
           claimId,
           dependencyResults,
+          ...(missionFence ? { missionFence } : {}),
           idempotencyKey: 'task_' + digest(compiledPlan.missionId + ':' + compiledPlan.planDigest + ':' + taskId).slice(0, 40),
           signal: controller.signal
           });
