@@ -46,7 +46,7 @@ function validateStore(store) {
 export async function runMissionTaskGraph({
   compiledPlan, store, executeTask, verifyTask, signal = null, onEvent = null,
   authorizeTask, getConcurrencyBudget = null, now = () => Date.now(), maxRunMs = 15 * 60_000, taskTimeoutMs = 3 * 60_000,
-  leaseGraceMs = 15_000, ownerId = 'operator'
+  leaseGraceMs = 15_000, ownerId = 'operator', missionFence = null
 } = {}) {
   if (!verifyCompiledMissionPlan(compiledPlan)) fail('MISSION_COMPILED_PLAN_INVALID');
   validateStore(store);
@@ -151,7 +151,8 @@ export async function runMissionTaskGraph({
       const claim = await store.claimTask({
         missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
         planDigest: compiledPlan.planDigest, taskId, claimId, ownerId, maxParallelism: effectiveParallelism,
-        leaseExpiresAt: new Date(now() + taskTimeoutMs + leaseGraceMs).toISOString(), now: now()
+        leaseExpiresAt: new Date(now() + taskTimeoutMs + leaseGraceMs).toISOString(), now: now(),
+        ...(missionFence ? { missionFence } : {})
       });
       if (!claim?.claimed) {
         await emit({ type: 'mission.task_claim_unavailable', taskId, reason: claim?.reason || 'CLAIM_UNAVAILABLE' });
@@ -200,7 +201,8 @@ export async function runMissionTaskGraph({
           await store.renewTaskLease({
             missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
             planDigest: compiledPlan.planDigest, taskId, claimId,
-            leaseExpiresAt: new Date(now() + deferredLeaseMs).toISOString(), now: now()
+            leaseExpiresAt: new Date(now() + deferredLeaseMs).toISOString(), now: now(),
+            ...(missionFence ? { missionFence } : {})
           });
           await emit({ type: 'mission.task_deferred', taskId, claimId, runnerJobId: rawResult.runnerJobId });
           return { taskId, claimed: true, deferred: true, runnerJobId: rawResult.runnerJobId, status: 'in_progress' };
@@ -228,7 +230,8 @@ export async function runMissionTaskGraph({
         await store.settleTask({
           missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
           planDigest: compiledPlan.planDigest, taskId, claimId,
-          state: { status: 'completed', result, resultDigest, verification, completedAt: new Date(now()).toISOString() }, now: now()
+          state: { status: 'completed', result, resultDigest, verification, completedAt: new Date(now()).toISOString() }, now: now(),
+          ...(missionFence ? { missionFence } : {})
         });
         await emit({ type: 'mission.task_completed', taskId, verification: verification.status, resultDigest });
         return { taskId, claimed: true, status: 'completed', verification: verification.status };
@@ -254,7 +257,7 @@ export async function runMissionTaskGraph({
               : definitiveRejection
                 ? { status: 'failed', reason, observedAt: new Date(now()).toISOString() }
                 : { status: 'unknown', reason, observedError: String(error?.message || 'TASK_FAILED').slice(0, 240), observedAt: new Date(now()).toISOString() },
-            now: now()
+            now: now(), ...(missionFence ? { missionFence } : {})
           });
         } catch {}
         await emit({ type: cancelledBeforeExecution ? 'mission.task_cancelled' : definitiveRejection ? 'mission.task_blocked' : 'mission.task_unknown', taskId, reason });
