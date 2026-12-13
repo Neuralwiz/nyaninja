@@ -287,7 +287,7 @@ function assertMissionRunFenceInTransaction(storage, fence, prefix) {
   const lease = storage.kv.get(prefix + digest(fence.missionId));
   if (!lease || lease.status !== 'running' || lease.runId !== fence.runId ||
       lease.attemptId !== fence.attemptId || lease.generation !== fence.generation ||
-      Date.parse(lease.leaseExpiresAt) <= Date.now()) fail('MISSION_RUN_FENCE_REJECTED');
+      !Number.isFinite(Date.parse(lease.leaseExpiresAt)) || Date.parse(lease.leaseExpiresAt) <= Date.now()) fail('MISSION_RUN_FENCE_REJECTED');
 }
 
 /** Durable task leases in the existing per-project SQLite Durable Object. */
