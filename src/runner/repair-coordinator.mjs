@@ -255,7 +255,11 @@ export class RepairCoordinator extends DurableObject {
     }
     const lease = await this.missionRunLeaseStore.get({ missionId: input.missionId });
     if (lease?.status === 'erasing') throw new Error('RUNNER_MISSION_ERASING');
-    return this.withRunnerLifecycle(() => this.bridge.enqueue(input));
+    if (!lease || lease.status !== 'running' || lease.runId !== input.runId ||
+        !lease.attemptId || !Number.isSafeInteger(lease.generation) ||
+        Date.parse(lease.leaseExpiresAt) <= Date.now()) throw new Error('RUNNER_MISSION_FENCE_REJECTED');
+    const missionFence = { missionId: lease.missionId, runId: lease.runId, attemptId: lease.attemptId, generation: lease.generation };
+    return this.withRunnerLifecycle(() => this.bridge.enqueue(input, missionFence));
   }
   claimNext(input) { return this.withRunnerLifecycle(() => this.bridge.claimNext(input)); }
   async heartbeat(input) {
