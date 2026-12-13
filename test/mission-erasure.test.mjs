@@ -192,6 +192,8 @@ test('the live run host forgets a finished run, but refuses while it is running'
 
 test('mission erasure removes terminal Runner jobs and their undelivered outbox records', async () => {
   const { coordinator, storage } = await coordinatorWithTwoConversations();
+  const runLease = await coordinator.claimMissionRun({ missionId: 'mission-1', runId: 'chat-run-1', attemptId: 'attempt-chat-run-1', now: Date.now() });
+  assert.equal(runLease.claimed, true);
   const sourceCommitSha = 'c'.repeat(40);
   const evaluatorSha256 = createHash('sha256').update('frozen-runner-evaluator').digest('hex');
   const artifactDigest = createHash('sha256').update('candidate-artifact').digest('hex');
@@ -220,6 +222,7 @@ test('mission erasure removes terminal Runner jobs and their undelivered outbox 
     evaluatorSha256, evidenceDigest: createHash('sha256').update('independent-evidence').digest('hex')
   });
 
+  await coordinator.settleMissionRun({ missionId: 'mission-1', runId: 'chat-run-1', attemptId: 'attempt-chat-run-1', generation: runLease.generation, status: 'completed', now: Date.now() });
   const result = await coordinator.eraseMission({ projectId, missionId: 'mission-1' });
   assert.equal(result.ok, true);
   assert.equal(result.erased.runnerJobs, 1);
@@ -228,6 +231,8 @@ test('mission erasure removes terminal Runner jobs and their undelivered outbox 
 
 test('mission erasure is retryable but never deletes a live Runner workspace', async () => {
   const { coordinator, storage } = await coordinatorWithTwoConversations();
+  const runLease = await coordinator.claimMissionRun({ missionId: 'mission-1', runId: 'chat-run-1', attemptId: 'attempt-chat-run-1', now: Date.now() });
+  assert.equal(runLease.claimed, true);
   await coordinator.enqueue({
     runId: 'chat-run-1', projectId, missionId: 'mission-1',
     idempotencyKey: 'erase-live-runner-job',
@@ -241,6 +246,9 @@ test('mission erasure is retryable but never deletes a live Runner workspace', a
   });
   const claim = await coordinator.claimNext({ runnerId: 'runner-that-must-finish' });
   assert.ok(claim);
+  const activeMission = await coordinator.eraseMission({ projectId, missionId: 'mission-1' });
+  assert.deepEqual(activeMission, { ok: false, error: 'MISSION_RUN_ALREADY_ACTIVE' });
+  await coordinator.settleMissionRun({ missionId: 'mission-1', runId: 'chat-run-1', attemptId: 'attempt-chat-run-1', generation: runLease.generation, status: 'unknown', now: Date.now() });
   const result = await coordinator.eraseMission({ projectId, missionId: 'mission-1' });
   assert.deepEqual(result, { ok: false, error: 'RUNNER_JOB_ALREADY_ACTIVE', runnerJobsPending: 1 });
   assert.ok(await coordinator.getMission({ projectId, missionId: 'mission-1' }));
