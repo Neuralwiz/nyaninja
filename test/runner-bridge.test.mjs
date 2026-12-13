@@ -569,7 +569,7 @@ test('production Runner mode quarantines queued legacy jobs that lack a Mission 
 
 test('production Runner never replays an expired or malformed execution lease', async () => {
   const storage = fakeStorage();
-  let clock = new Date('2026-12-13T10:00:00.000Z');
+  let clock = new Date();
   const missionId = 'mission-1';
   storage.kv.put('nyaninja:mission-run-lease:' + digest(missionId), {
     missionId, runId: 'run-1', attemptId: 'attempt-1', generation: 1,
@@ -609,7 +609,7 @@ test('production Runner never replays an expired or malformed execution lease', 
 
 test('Runner recovery proactively quarantines active jobs as soon as Mission generation changes', async () => {
   const storage = fakeStorage();
-  let clock = new Date('2026-12-13T10:00:00.000Z');
+  let clock = new Date();
   const missionId = 'mission-1';
   const missionLeaseKey = 'nyaninja:mission-run-lease:' + digest(missionId);
   const lease = {
@@ -655,6 +655,7 @@ test('Mission takeover racing between Runner read and CAS blocks the stale write
     list: (...args) => durable.list(...args),
     putIfAbsent: (...args) => durable.putIfAbsent(...args),
     assertMissionFence: (...args) => durable.assertMissionFence(...args),
+    deleteIfVersion: (...args) => durable.deleteIfVersion(...args),
     compareAndSwap: async (...args) => {
       if (takeOverAtNextCas) {
         takeOverAtNextCas = false;
