@@ -274,7 +274,7 @@ export function createRunnerBridge({
     const jobs = await store.list('runner-job:');
     return jobs.reduce((sum, job) => sum + (job.missionOutbox ?? []).filter(entry => !entry.deliveredAt).length, 0);
   }
-  async function mutate(id, update) {
+  async function mutate(id, update, { enforceMissionFence = true } = {}) {
     for (let attempt = 0; attempt < maxCasRetries; attempt++) {
       const current = await read(id);
       if (!current) fail('RUNNER_JOB_NOT_FOUND');
@@ -309,7 +309,7 @@ export function createRunnerBridge({
       }
       next.version = current.version + 1;
       next.updatedAt = time();
-      if (await store.compareAndSwap(jobKey(id), current.version, next)) return next;
+      if (await store.compareAndSwap(jobKey(id), current.version, next, enforceMissionFence ? (current.missionFence ?? null) : null)) return next;
     }
     fail('RUNNER_CAS_RETRY_EXHAUSTED');
   }
@@ -324,13 +324,18 @@ export function createRunnerBridge({
   }
 
   return Object.freeze({
-    async enqueue(input) {
+    async enqueue(input, missionFence = null) {
       validateJobInput(input);
+      if (missionFence && (missionFence.missionId !== input.missionId || missionFence.runId !== input.runId ||
+          typeof missionFence.attemptId !== 'string' || !Number.isSafeInteger(missionFence.generation) || missionFence.generation < 1)) {
+        fail('RUNNER_MISSION_FENCE_INVALID');
+      }
       const payload = {
         schema: RUNNER_JOB_SCHEMA,
         runId: input.runId,
         projectId: input.projectId,
         missionId: input.missionId ?? null,
+        ...(missionFence ? { missionFence: { missionId: missionFence.missionId, runId: missionFence.runId, attemptId: missionFence.attemptId, generation: missionFence.generation } } : {}),
         missionTask: input.missionTask ? {
           taskId: input.missionTask.taskId,
           planDigest: input.missionTask.planDigest,
@@ -365,7 +370,7 @@ export function createRunnerBridge({
           createdAt, deliveredAt: null, journalSeq: null
         }]
       };
-      const stored = await store.putIfAbsent(jobKey(id), record);
+      const stored = await store.putIfAbsent(jobKey(id), record, missionFence);
       if (stored.value.payloadDigest !== payloadDigest) fail('RUNNER_IDEMPOTENCY_CONFLICT');
       return Object.freeze({ job: stored.value, created: stored.created });
     },
@@ -383,11 +388,12 @@ export function createRunnerBridge({
               Date.parse(current.lease?.expiresAt ?? '') <= Date.parse(time());
             if (!stillExpired || current.attempt < maxAttempts) return null;
             return { ...current, state: 'needs_reconciliation', lease: null };
-          });
+          }, { enforceMissionFence: Boolean(candidate.missionFence) });
           continue;
         }
         const eligible = candidate.state === 'queued' || (expired && candidate.attempt < maxAttempts);
         if (!eligible || (supportedKinds.length && !supportedKinds.includes(candidate.task.kind))) continue;
+        if (candidate.missionFence && (!candidate.missionFence.missionId || !Number.isSafeInteger(candidate.missionFence.generation))) continue;
         const token = randomBytes(32).toString('base64url');
         let claimed;
         try {
@@ -404,7 +410,7 @@ export function createRunnerBridge({
             };
           });
         } catch (error) {
-          if (error?.message === 'RUNNER_CAS_RETRY_EXHAUSTED') continue;
+          if (error?.message === 'RUNNER_CAS_RETRY_EXHAUSTED' || error?.message === 'RUNNER_MISSION_FENCE_REJECTED') continue;
           throw error;
         }
         if (claimed.state === 'running' && claimed.lease?.runnerId === runnerId &&
@@ -516,7 +522,8 @@ export function createRunnerBridge({
           }
           continue;
         }
-        const updated = await mutate(candidate.jobId, current => {
+        let updated;
+        try { updated = await mutate(candidate.jobId, current => {
           if (current.state !== 'running' || !validTime(current.lease?.expiresAt) ||
               Date.parse(current.lease.expiresAt) > Date.parse(time())) return null;
           return {
@@ -525,7 +532,16 @@ export function createRunnerBridge({
             lease: null,
             lastLeaseExpiredAt: time()
           };
-        });
+        }); } catch (error) {
+          if (error?.message !== 'RUNNER_MISSION_FENCE_REJECTED') throw error;
+          // Stale generations are quarantined, never requeued. The external outcome stays unknown.
+          updated = await mutate(candidate.jobId, current => {
+            if (current.state !== 'running' || !validTime(current.lease?.expiresAt) ||
+                Date.parse(current.lease.expiresAt) > Date.parse(time())) return null;
+            return { ...current, state: 'needs_reconciliation', lease: null, lastLeaseExpiredAt: time(),
+              quarantineReason: 'RUNNER_MISSION_GENERATION_STALE' };
+          }, { enforceMissionFence: false });
+        }
         if (updated.version > candidate.version) {
           if (updated.state === 'queued') requeued += 1;
           else if (updated.state === 'needs_reconciliation') needsReconciliation += 1;
