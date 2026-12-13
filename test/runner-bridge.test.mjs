@@ -561,3 +561,43 @@ test('production Runner mode quarantines queued legacy jobs that lack a Mission 
   assert.equal(quarantined.state, 'needs_reconciliation');
   assert.equal(quarantined.quarantineReason, 'RUNNER_MISSION_FENCE_MISSING');
 });
+
+
+test('production Runner never replays an expired or malformed execution lease', async () => {
+  const storage = fakeStorage();
+  let clock = new Date('2026-12-13T10:00:00.000Z');
+  const missionId = 'mission-1';
+  storage.kv.put('nyaninja:mission-run-lease:' + digest(missionId), {
+    missionId, runId: 'run-1', attemptId: 'attempt-1', generation: 1,
+    status: 'running', leaseExpiresAt: new Date(clock.getTime() + 120_000).toISOString()
+  });
+  const store = createDurableObjectRunnerStore({ storage, prefix: 'nyaninja:runner:' });
+  const runner = createRunnerBridge({
+    store, signingKey: key, now: () => clock, leaseMs: 5_000,
+    requireMissionFence: true
+  });
+  const fence = { missionId, runId: 'run-1', attemptId: 'attempt-1', generation: 1 };
+  const { job } = await runner.enqueue(base(), fence);
+  const claim = await runner.claimNext({ runnerId: 'runner-a' });
+  assert.equal(claim.job.jobId, job.jobId);
+
+  clock = new Date(clock.getTime() + 6_000);
+  assert.equal(await runner.claimNext({ runnerId: 'runner-b' }), null);
+  const expired = await runner.getJob(job.jobId);
+  assert.equal(expired.state, 'needs_reconciliation');
+  assert.equal(expired.quarantineReason, 'RUNNER_LEASE_EXPIRED_OUTCOME_UNKNOWN');
+  assert.equal(expired.attempt, 1);
+
+  const malformed = await runner.enqueue({ ...base(), idempotencyKey: 'malformed-expiry-test' }, fence);
+  const malformedClaim = await runner.claimNext({ runnerId: 'runner-c' });
+  assert.equal(malformedClaim.job.jobId, malformed.job.jobId);
+  const claimedJob = await runner.getJob(malformed.job.jobId);
+  assert.equal(await store.compareAndSwap(
+    'runner-job:' + claimedJob.jobId, claimedJob.version,
+    { ...claimedJob, lease: { ...claimedJob.lease, expiresAt: 'not-a-date' } }, fence
+  ), true);
+  const recovery = await runner.reconcileExpiredLeases();
+  assert.equal(recovery.requeued, 0);
+  assert.equal((await runner.getJob(malformed.job.jobId)).state, 'needs_reconciliation');
+  assert.equal((await runner.getJob(malformed.job.jobId)).quarantineReason, 'RUNNER_LEASE_EXPIRED_OUTCOME_UNKNOWN');
+});
