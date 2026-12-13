@@ -879,3 +879,18 @@ test('Commander rejects a stale Mission generation before dispatching its task g
   assert.equal(f.calls.length, 0);
   assert.equal(f.events.length, 0);
 });
+
+
+test('Commander forwards the current Mission generation into the task graph', async () => {
+  const f = fixture();
+  let asserted;
+  f.coordinator.assertMissionRunFence = async fence => { asserted = structuredClone(fence); };
+  const bridge = createCommanderMissionBridge({ ...f, registry, bindings, ...adapters });
+  const missionFence = {
+    missionId: 'mission-1', runId: 'run-current', attemptId: 'attempt-current', generation: 9
+  };
+  const result = await bridge.executeCommitted({ projectId: 'project-1', missionId: 'mission-1', missionFence });
+  assert.equal(result.status, 'completed');
+  assert.deepEqual(asserted, missionFence);
+  assert.deepEqual(f.calls[0].missionFence, missionFence);
+});
