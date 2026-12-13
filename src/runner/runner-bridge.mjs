@@ -293,7 +293,8 @@ export function createRunnerBridge({
           correlationId: next.missionId,
           causationId: next.runId,
           payload: {
-            runId: next.runId, jobId: next.jobId, state: next.state, attempt: next.attempt,\n            missionFence: next.missionFence ? clone(next.missionFence) : null,
+            runId: next.runId, jobId: next.jobId, state: next.state, attempt: next.attempt,
+            missionFence: next.missionFence ? clone(next.missionFence) : null,
             payloadDigest: next.payloadDigest,
             sourceCommitSha: next.source.commitSha,
             evaluatorSha256: next.evaluator.sha256,
@@ -393,7 +394,8 @@ export function createRunnerBridge({
           continue;
         }
         const eligible = candidate.state === 'queued' || (expired && candidate.attempt < maxAttempts);
-        if (!eligible || (supportedKinds.length && !supportedKinds.includes(candidate.task.kind))) continue;\n        if (requireMissionFence && !candidate.missionFence) continue;
+        if (!eligible || (supportedKinds.length && !supportedKinds.includes(candidate.task.kind))) continue;
+        if (requireMissionFence && !candidate.missionFence) continue;
         if (candidate.missionFence && (!candidate.missionFence.missionId || !Number.isSafeInteger(candidate.missionFence.generation))) continue;
         const token = randomBytes(32).toString('base64url');
         let claimed;
@@ -524,7 +526,9 @@ export function createRunnerBridge({
           continue;
         }
         let updated;
-        try {\n          if (requireMissionFence && !candidate.missionFence) throw new Error('RUNNER_MISSION_FENCE_REJECTED');\n          updated = await mutate(candidate.jobId, current => {
+        try {
+          if (requireMissionFence && !candidate.missionFence) throw new Error('RUNNER_MISSION_FENCE_REJECTED');
+          updated = await mutate(candidate.jobId, current => {
           if (current.state !== 'running' || !validTime(current.lease?.expiresAt) ||
               Date.parse(current.lease.expiresAt) > Date.parse(time())) return null;
           return {
@@ -679,7 +683,12 @@ export function createRunnerBridge({
         .sort((a, b) => a.sequence - b.sequence || a.createdAt.localeCompare(b.createdAt))
         .slice(0, limit);
     },
-    async authorizeWorkspaceSnapshot({ jobId, runnerId, leaseToken } = {}) {\n      const job = await read(jobId);\n      if (!job) fail('RUNNER_JOB_NOT_FOUND');\n      verifyLease(job, runnerId, leaseToken);\n      if (job.missionFence && typeof store.assertMissionFence === 'function') await store.assertMissionFence(job.missionFence);\n      else if (requireMissionFence) fail('RUNNER_MISSION_FENCE_REJECTED');
+    async authorizeWorkspaceSnapshot({ jobId, runnerId, leaseToken } = {}) {
+      const job = await read(jobId);
+      if (!job) fail('RUNNER_JOB_NOT_FOUND');
+      verifyLease(job, runnerId, leaseToken);
+      if (job.missionFence && typeof store.assertMissionFence === 'function') await store.assertMissionFence(job.missionFence);
+      else if (requireMissionFence) fail('RUNNER_MISSION_FENCE_REJECTED');
       if (!job.workspaceSnapshot) fail('RUNNER_WORKSPACE_SNAPSHOT_NOT_ATTACHED');
       return clone(job.workspaceSnapshot);
     },
