@@ -483,6 +483,9 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
         consumeApproval,
         ownerId,
         missionFence,
+        ...(typeof coordinator.assertMissionRunFence === 'function' ? {
+          assertMissionRunFence: () => coordinator.assertMissionRunFence(missionFence)
+        } : {}),
         signal,
         onEvent: forwardTaskEvent,
         ...(Number.isSafeInteger(maxRunMs) ? { maxRunMs } : {}),
