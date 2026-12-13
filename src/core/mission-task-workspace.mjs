@@ -73,7 +73,7 @@ export async function createMissionTaskWorkspace({ workspaceStore, missionId, ta
  * overwrite one another.
  */
 export async function integrateMissionTaskWorkspaceResult({
-  workspaceStore, taskWorkspace, edits, reviewCandidate
+  workspaceStore, taskWorkspace, edits, reviewCandidate, missionFence = null
 } = {}) {
   if (!isRecord(taskWorkspace) || taskWorkspace.schema !== 'nyaninja/mission-task-workspace/v1') {
     fail('MISSION_TASK_WORKSPACE_INVALID');
@@ -135,7 +135,8 @@ export async function integrateMissionTaskWorkspaceResult({
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const receipt = await workspaceStore.applyEdits({
-        batchId, expectedRevision, edits: normalized
+        batchId, expectedRevision, edits: normalized,
+        ...(missionFence ? { missionRunFence: missionFence } : {})
       });
       return {
         status: 'integrated', candidateDigest, reviewer: review.reviewer,
