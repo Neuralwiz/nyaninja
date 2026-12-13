@@ -206,10 +206,13 @@ export function createMissionTaskDispatcher({
         arguments: structuredClone(args),
         context: executionContext,
         taskWorkspace,
-        executeTool: async (isolatedArgs, isolatedContext) => tool.execute(
-          structuredClone(isolatedArgs),
-          { ...executionContext, ...isolatedContext, isolatedWorkspace: true, taskWorkspace }
-        )
+        executeTool: async (isolatedArgs, isolatedContext) => {
+          if (typeof input.assertMissionRunFence === 'function') await input.assertMissionRunFence();
+          return tool.execute(
+            structuredClone(isolatedArgs),
+            { ...executionContext, ...isolatedContext, isolatedWorkspace: true, taskWorkspace }
+          );
+        }
       });
       if (!isRecord(isolated) || !isRecord(isolated.output) ||
           !Array.isArray(isolated.edits) || typeof isolated.reviewCandidate !== 'function') {
