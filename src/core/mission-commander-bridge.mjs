@@ -283,10 +283,16 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
     });
 
   return Object.freeze({
-    async executeCommitted({ projectId, missionId, signal = null, onEvent = null,
+    async executeCommitted({ projectId, missionId, signal = null, onEvent = null, missionFence = null,
       maxRunMs, taskTimeoutMs } = {}) {
       if (typeof projectId !== 'string' || !projectId.trim() ||
           typeof missionId !== 'string' || !missionId.trim()) fail('COMMANDER_MISSION_IDENTITY_REQUIRED');
+      if (typeof coordinator.assertMissionRunFence === 'function') {
+        if (!missionFence || missionFence.missionId !== missionId ||
+            typeof missionFence.runId !== 'string' || typeof missionFence.attemptId !== 'string' ||
+            !Number.isSafeInteger(missionFence.generation)) fail('COMMANDER_MISSION_RUN_FENCE_REQUIRED');
+        await coordinator.assertMissionRunFence(missionFence);
+      }
       let mission = await coordinator.getMission({ projectId, missionId });
       if (!isRecord(mission) || mission.projectId !== projectId || mission.missionId !== missionId) {
         fail('COMMANDER_MISSION_NOT_FOUND');
@@ -476,6 +482,7 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
         verifyTask,
         consumeApproval,
         ownerId,
+        missionFence,
         signal,
         onEvent: forwardTaskEvent,
         ...(Number.isSafeInteger(maxRunMs) ? { maxRunMs } : {}),
