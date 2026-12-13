@@ -294,7 +294,7 @@ function assertMissionRunFenceInTransaction(storage, fence, prefix) {
 }
 
 /** Durable task leases in the existing per-project SQLite Durable Object. */
-export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninja:mission-tasks:', missionRunLeasePrefix = 'nyaninja:mission-run-lease:' } = {}) {
+export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninja:mission-tasks:', missionRunLeasePrefix = 'nyaninja:mission-run-lease:', requireMissionFence = false } = {}) {
   if (typeof storage?.transactionSync !== 'function' || typeof storage?.kv?.get !== 'function' ||
       typeof storage?.kv?.put !== 'function' || typeof storage?.kv?.list !== 'function') {
     fail('MISSION_TASK_DURABLE_STORAGE_INVALID');
@@ -327,6 +327,7 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
           expiresAt <= input.now || expiresAt > input.now + 20 * 60_000) fail('MISSION_TASK_CLAIM_INVALID');
       let result;
       storage.transactionSync(() => {
+        if (requireMissionFence || input.missionFence) assertMissionRunFenceInTransaction(storage, input.missionFence, missionRunLeasePrefix);
         const prior = storage.kv.get(key);
         if (prior !== undefined) {
           if (prior.state?.status === 'running' && Date.parse(prior.state.leaseExpiresAt) <= input.now) {
@@ -359,7 +360,7 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
       let renewed = false;
       let leaseExpired = false;
       storage.transactionSync(() => {
-        if (input.missionFence) assertMissionRunFenceInTransaction(storage, input.missionFence, missionRunLeasePrefix);
+        if (requireMissionFence || input.missionFence) assertMissionRunFenceInTransaction(storage, input.missionFence, missionRunLeasePrefix);
         const current = storage.kv.get(key);
         if (!current || current.state?.status !== 'running' || current.claimId !== input.claimId) fail('MISSION_TASK_CLAIM_MISMATCH');
         if (Date.parse(current.state.leaseExpiresAt) <= input.now) {
