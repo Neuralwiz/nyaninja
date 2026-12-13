@@ -197,4 +197,15 @@ test('Mission task workspace integration rejects a stale Mission generation atom
   }), /MISSION_RUN_LEASE_LOST/);
   assert.equal((await store.getSnapshot()).revision, 1);
   assert.equal((await store.readFile({ path: 'src/app.js' })).content, 'export const version = 1;');
+}  storage.kv.put(leaseKey, { ...lease, leaseExpiresAt: 'not-a-date' });
+  await assert.rejects(() => integrateMissionTaskWorkspaceResult({
+    workspaceStore: store, taskWorkspace, missionFence,
+    edits: [{
+      path: 'src/app.js', op: 'replace', expectedSha256: original.sha256,
+      content: 'export const version = 3;'
+    }],
+    reviewCandidate: async input => ({
+      status: 'passed', candidateDigest: input.candidateDigest, reviewer: 'independent-reviewer'
+    })
+  }), /MISSION_RUN_LEASE_LOST/);
 });
