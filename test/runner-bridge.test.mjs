@@ -463,3 +463,50 @@ test('Runner settlement evidence projects only after exact task claim and all pr
     job, link, state, taskState: { ...taskState, result: { ...taskState.result, receiptDigest: digest('wrong') } }
   }), null);
 });
+
+
+test('Mission generation fences Runner claims, heartbeats, late results and expired-job recovery atomically', async () => {
+  const storage = fakeStorage();
+  let clock = new Date();
+  const missionId = 'mission-1';
+  const missionLeaseKey = 'nyaninja:mission-run-lease:' + digest(missionId);
+  const lease = {
+    schema: 'nyaninja/mission-run-lease/v2', missionId,
+    runId: 'run-1', attemptId: 'attempt-1', generation: 1,
+    status: 'running', leaseExpiresAt: new Date(clock.getTime() + 120_000).toISOString(),
+    updatedAt: clock.toISOString()
+  };
+  storage.kv.put(missionLeaseKey, lease);
+  const runnerStore = createDurableObjectRunnerStore({ storage, prefix: 'nyaninja:runner:' });
+  const runner = createRunnerBridge({
+    store: runnerStore, signingKey: key, now: () => clock, leaseMs: 5_000,
+    requireMissionFence: true
+  });
+  const fence = { missionId, runId: lease.runId, attemptId: lease.attemptId, generation: lease.generation };
+  const { job } = await runner.enqueue(base(), fence);
+  assert.deepEqual(job.missionFence, fence);
+  const claimed = await runner.claimNext({ runnerId: 'fenced-runner' });
+  assert.equal(claimed.job.jobId, job.jobId);
+
+  // Simulate a verified Mission takeover: generation 2 owns the Mission now.
+  storage.kv.put(missionLeaseKey, {
+    ...lease, runId: 'run-2', attemptId: 'attempt-2', generation: 2,
+    leaseExpiresAt: new Date(Date.now() + 120_000).toISOString()
+  });
+  await assert.rejects(() => runner.heartbeat({
+    jobId: job.jobId, runnerId: 'fenced-runner', leaseToken: claimed.capability.token
+  }), /RUNNER_MISSION_FENCE_REJECTED/);
+  await assert.rejects(() => runner.submitResult({
+    jobId: job.jobId, runnerId: 'fenced-runner', leaseToken: claimed.capability.token,
+    result: result(claimed.job)
+  }), /RUNNER_MISSION_FENCE_REJECTED/);
+
+  // An expired job from the old generation is quarantined, never requeued.
+  clock = new Date(clock.getTime() + 6_000);
+  const recovery = await runner.reconcileExpiredLeases();
+  assert.equal(recovery.requeued, 0);
+  assert.equal(recovery.needsReconciliation, 1);
+  const quarantined = await runner.getJob(job.jobId);
+  assert.equal(quarantined.state, 'needs_reconciliation');
+  assert.equal(quarantined.quarantineReason, 'RUNNER_MISSION_GENERATION_STALE');
+});
