@@ -540,6 +540,13 @@ export function createRunnerBridge({
       let needsReconciliation = 0;
       let nextLeaseExpiresAt = null;
       for (const candidate of jobs) {
+        if (requireMissionFence && !candidate.missionFence && ['queued', 'running', 'result_submitted', 'verifying'].includes(candidate.state)) {
+          const quarantined = await mutate(candidate.jobId, current => ['queued', 'running', 'result_submitted', 'verifying'].includes(current.state)
+            ? { ...current, state: 'needs_reconciliation', lease: null, quarantineReason: 'RUNNER_MISSION_FENCE_MISSING' }
+            : null, { enforceMissionFence: false });
+          if (quarantined.state === 'needs_reconciliation') needsReconciliation++;
+          continue;
+        }
         if (candidate.state !== 'running' || !validTime(candidate.lease?.expiresAt)) continue;
         const expiresAt = Date.parse(candidate.lease.expiresAt);
         if (expiresAt > Date.parse(time())) {
