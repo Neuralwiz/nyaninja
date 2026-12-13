@@ -59,7 +59,8 @@ export async function runRunnerOnce({
   executeCommand,
   materialize = materializeWorkspaceSnapshot,
   now = () => new Date(),
-  heartbeatIntervalMs = 20_000
+  heartbeatIntervalMs = 20_000,
+  signal = null
 } = {}) {
   validateConfig(config);
   if (typeof fetchImpl !== 'function' || typeof executeCommand !== 'function' ||
@@ -79,6 +80,10 @@ export async function runRunnerOnce({
   }
 
   let workspace;
+  const executionController = new AbortController();
+  const abortFromParent = () => executionController.abort(signal?.reason ?? new Error('RUNNER_AGENT_ABORTED'));
+  if (signal?.aborted) abortFromParent();
+  else signal?.addEventListener('abort', abortFromParent, { once: true });
   let heartbeatBusy = false;
   let heartbeatPromise = null;
   let leaseLost = null;
@@ -105,20 +110,31 @@ export async function runRunnerOnce({
       if (heartbeatBusy || leaseLost) return;
       heartbeatBusy = true;
       heartbeatPromise = api.heartbeat(job.jobId, capability.token)
-        .catch(error => { leaseLost = error; })
+        .catch(error => { leaseLost = error; if (!executionController.signal.aborted) executionController.abort(error); })
         .finally(() => { heartbeatBusy = false; });
     }, heartbeatIntervalMs);
 
-    const execution = await executeCommand({
-      workspacePath: workspace.workspacePath,
-      argv: job.evaluator.argv,
-      timeoutMs: config.timeoutMs
-    });
+    let execution;
+    try {
+      execution = await executeCommand({
+        workspacePath: workspace.workspacePath,
+        argv: job.evaluator.argv,
+        timeoutMs: config.timeoutMs,
+        signal: executionController.signal
+      });
+    } catch (error) {
+      await stopHeartbeat();
+      if (leaseLost || executionController.signal.aborted) return Object.freeze({
+        status: 'needs_reconciliation', jobId: job.jobId,
+        reason: leaseLost ? 'RUNNER_LEASE_LOST' : 'RUNNER_AGENT_ABORTED'
+      });
+      throw error;
+    }
     await stopHeartbeat();
     if (!execution || execution.executed !== true || !Number.isInteger(execution.exitCode)) {
       return Object.freeze({ status: 'needs_reconciliation', jobId: job.jobId, reason: execution?.errorCode ?? 'RUNNER_EXECUTION_NOT_CONFIRMED' });
     }
-    if (leaseLost) return Object.freeze({ status: 'needs_reconciliation', jobId: job.jobId, reason: 'RUNNER_LEASE_LOST' });
+    if (leaseLost || executionController.signal.aborted) return Object.freeze({ status: 'needs_reconciliation', jobId: job.jobId, reason: leaseLost ? 'RUNNER_LEASE_LOST' : 'RUNNER_AGENT_ABORTED' });
 
     const finishedAt = now().toISOString();
     const uncertainExecution = execution.timedOut === true || execution.overflow === true;
@@ -148,6 +164,7 @@ export async function runRunnerOnce({
   } finally {
     await stopHeartbeat();
     await workspace?.cleanup();
+    signal?.removeEventListener('abort', abortFromParent);
   }
 }
 
