@@ -59,7 +59,7 @@ export async function runRunnerOnce({
   executeCommand,
   materialize = materializeWorkspaceSnapshot,
   now = () => new Date(),
-  heartbeatIntervalMs = 20_000,
+  heartbeatIntervalMs = 5_000,
   signal = null
 } = {}) {
   validateConfig(config);
