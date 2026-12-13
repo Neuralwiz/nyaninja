@@ -259,7 +259,8 @@ export function createRunnerBridge({
   now = () => new Date(),
   leaseMs = 60_000,
   maxAttempts = 2,
-  maxCasRetries = 12
+  maxCasRetries = 12,
+  requireMissionFence = false
 } = {}) {
   validateStore(store);
   if (!Buffer.isBuffer(signingKey) || signingKey.length < 32) fail('RUNNER_SIGNING_KEY_REQUIRED');
@@ -292,7 +293,7 @@ export function createRunnerBridge({
           correlationId: next.missionId,
           causationId: next.runId,
           payload: {
-            runId: next.runId, jobId: next.jobId, state: next.state, attempt: next.attempt,
+            runId: next.runId, jobId: next.jobId, state: next.state, attempt: next.attempt,\n            missionFence: next.missionFence ? clone(next.missionFence) : null,
             payloadDigest: next.payloadDigest,
             sourceCommitSha: next.source.commitSha,
             evaluatorSha256: next.evaluator.sha256,
@@ -363,7 +364,7 @@ export function createRunnerBridge({
           idempotencyKey: 'runner:' + id + ':1',
           projectId: payload.projectId, missionId: payload.missionId, runId: payload.runId,
           correlationId: payload.missionId, causationId: payload.runId,
-          payload: { runId: payload.runId, jobId: id, state: 'queued', attempt: 0, payloadDigest,
+          payload: { runId: payload.runId, jobId: id, state: 'queued', attempt: 0, payloadDigest, missionFence: payload.missionFence ? clone(payload.missionFence) : null,
             sourceCommitSha: payload.source.commitSha, evaluatorSha256: payload.evaluator.sha256,
             missionTask: payload.missionTask ? clone(payload.missionTask) : null,
             runnerId: null, leaseExpiresAt: null, receiptDigest: null, verification: null },
@@ -392,7 +393,7 @@ export function createRunnerBridge({
           continue;
         }
         const eligible = candidate.state === 'queued' || (expired && candidate.attempt < maxAttempts);
-        if (!eligible || (supportedKinds.length && !supportedKinds.includes(candidate.task.kind))) continue;
+        if (!eligible || (supportedKinds.length && !supportedKinds.includes(candidate.task.kind))) continue;\n        if (requireMissionFence && !candidate.missionFence) continue;
         if (candidate.missionFence && (!candidate.missionFence.missionId || !Number.isSafeInteger(candidate.missionFence.generation))) continue;
         const token = randomBytes(32).toString('base64url');
         let claimed;
@@ -523,7 +524,7 @@ export function createRunnerBridge({
           continue;
         }
         let updated;
-        try { updated = await mutate(candidate.jobId, current => {
+        try {\n          if (requireMissionFence && !candidate.missionFence) throw new Error('RUNNER_MISSION_FENCE_REJECTED');\n          updated = await mutate(candidate.jobId, current => {
           if (current.state !== 'running' || !validTime(current.lease?.expiresAt) ||
               Date.parse(current.lease.expiresAt) > Date.parse(time())) return null;
           return {
@@ -678,10 +679,7 @@ export function createRunnerBridge({
         .sort((a, b) => a.sequence - b.sequence || a.createdAt.localeCompare(b.createdAt))
         .slice(0, limit);
     },
-    async authorizeWorkspaceSnapshot({ jobId, runnerId, leaseToken } = {}) {
-      const job = await read(jobId);
-      if (!job) fail('RUNNER_JOB_NOT_FOUND');
-      verifyLease(job, runnerId, leaseToken);
+    async authorizeWorkspaceSnapshot({ jobId, runnerId, leaseToken } = {}) {\n      const job = await read(jobId);\n      if (!job) fail('RUNNER_JOB_NOT_FOUND');\n      verifyLease(job, runnerId, leaseToken);\n      if (job.missionFence && typeof store.assertMissionFence === 'function') await store.assertMissionFence(job.missionFence);\n      else if (requireMissionFence) fail('RUNNER_MISSION_FENCE_REJECTED');
       if (!job.workspaceSnapshot) fail('RUNNER_WORKSPACE_SNAPSHOT_NOT_ATTACHED');
       return clone(job.workspaceSnapshot);
     },
