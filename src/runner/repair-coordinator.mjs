@@ -115,7 +115,7 @@ export class RepairCoordinator extends DurableObject {
       verifierBindings: missionBindingsFromEnvironment(env, 'MISSION_TASK_VERIFIER_BINDINGS_JSON')
     });
     this.projectMemoryStore = createDurableObjectProjectMemoryStore({ storage: ctx.storage, prefix: 'nyaninja:project-memory:' });
-    this.missionTaskStore = createDurableObjectMissionTaskStore({ storage: ctx.storage, prefix: 'nyaninja:mission-tasks:' });
+    this.missionTaskStore = createDurableObjectMissionTaskStore({ storage: ctx.storage, prefix: 'nyaninja:mission-tasks:', requireMissionFence: true });
     this.missionRunLeaseStore = createDurableObjectMissionRunLeaseStore({ storage: ctx.storage, prefix: 'nyaninja:mission-run-lease:', leaseMs: 2 * 60_000 });
     this.bridge = createRunnerBridge({
       store: createDurableObjectRunnerStore({ storage: ctx.storage, prefix: 'nyaninja:runner:' }),
@@ -318,16 +318,8 @@ export class RepairCoordinator extends DurableObject {
   appendMissionEvent(command) { return this.missionStore.append(command); }
   getMissionTaskStates(input) { return this.missionTaskStore.getTaskStates(input); }
   claimMissionTask(input) { return this.withRunnerLifecycle(() => this.missionTaskStore.claimTask(input)); }
-  settleMissionTask(input) {
-    const command = { ...(input ?? {}) };
-    delete command.missionFence;
-    return this.withRunnerLifecycle(() => this.missionTaskStore.settleTask(command));
-  }
-  renewMissionTaskLease(input) {
-    const command = { ...(input ?? {}) };
-    delete command.missionFence;
-    return this.withRunnerLifecycle(() => this.missionTaskStore.renewTaskLease(command));
-  }
+  settleMissionTask(input) { return this.withRunnerLifecycle(() => this.missionTaskStore.settleTask(input)); }
+  renewMissionTaskLease(input) { return this.withRunnerLifecycle(() => this.missionTaskStore.renewTaskLease(input)); }
   claimMissionRun(input) { return this.missionRunLeaseStore.claim(input); }
   heartbeatMissionRun(input) { return this.missionRunLeaseStore.heartbeat(input); }
   settleMissionRun(input) { return this.missionRunLeaseStore.settle(input); }
