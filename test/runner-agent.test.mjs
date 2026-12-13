@@ -55,9 +55,11 @@ test('runner claims, fetches exact lease-bound snapshot, executes and submits a 
   const state = setup();
   const outcome = await runRunnerOnce({ ...state, now: () => new Date('2026-12-03T10:00:05.000Z') });
   assert.equal(outcome.status, 'result_submitted');
-  assert.equal(state.calls.length, 3);
+  assert.equal(state.calls.length, 5);
   assert.equal(state.calls[0].path.endsWith('/runner/claim'), true);
-  assert.equal(state.calls[1].body.leaseToken, capability.token);
+  assert.equal(state.calls[1].path.endsWith('/heartbeat'), true);
+  assert.equal(state.calls[2].body.leaseToken, capability.token);
+  assert.equal(state.calls[3].path.endsWith('/heartbeat'), true);
   const submitted = state.calls.find(call => call.path.endsWith('/result')).body.result;
   assert.equal(submitted.executed, true);
   assert.equal(submitted.artifactDigest, null, 'input snapshot must never masquerade as a produced artifact');
@@ -138,12 +140,17 @@ for (const limit of ['timedOut', 'overflow']) {
 test('Runner aborts the sandbox and never submits when Mission fencing heartbeat is rejected', async () => {
   const state = setup();
   const calls = [];
+  let heartbeatCount = 0;
   state.fetchImpl = async (url, init) => {
     const path = new URL(url).pathname;
     calls.push(path);
     if (path.endsWith('/runner/claim')) return new Response(JSON.stringify({ ok: true, job, capability }), { status: 200 });
     if (path.endsWith('/workspace-snapshot')) return new Response(JSON.stringify({ ok: true, snapshot }), { status: 200 });
-    if (path.endsWith('/heartbeat')) return new Response(JSON.stringify({ ok: false, error: 'RUNNER_MISSION_FENCE_REJECTED' }), { status: 409 });
+    if (path.endsWith('/heartbeat')) {
+      heartbeatCount++;
+      if (heartbeatCount <= 2) return new Response(JSON.stringify({ ok: true, job }), { status: 200 });
+      return new Response(JSON.stringify({ ok: false, error: 'RUNNER_MISSION_FENCE_REJECTED' }), { status: 409 });
+    }
     if (path.endsWith('/result')) throw new Error('stale runner must never submit');
     throw new Error('unexpected path ' + path);
   };
