@@ -52,9 +52,10 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
         typeof fence.attemptId !== 'string' || !Number.isSafeInteger(fence.generation) ||
         !Number.isFinite(now)) fail('MISSION_RUN_FENCE_REQUIRED');
     const lease = storage.kv.get(missionLeaseKey(fence.missionId));
+    const leaseExpiresAt = Date.parse(lease?.leaseExpiresAt ?? '');
     if (!lease || lease.status !== 'running' || lease.runId !== fence.runId ||
         lease.attemptId !== fence.attemptId || lease.generation !== fence.generation ||
-        Date.parse(lease.leaseExpiresAt) <= now) fail('MISSION_RUN_LEASE_LOST');
+        !Number.isFinite(leaseExpiresAt) || leaseExpiresAt <= now) fail('MISSION_RUN_LEASE_LOST');
   };
   const fileKey = path => key('file:' + encoded(path));
   const blobKey = digest => key('blob:' + digest);
