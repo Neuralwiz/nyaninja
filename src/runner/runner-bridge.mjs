@@ -385,12 +385,20 @@ export function createRunnerBridge({
         const expired = candidate.state === 'running' &&
           Date.parse(candidate.lease?.expiresAt ?? '') <= Date.parse(time());
         if (expired && candidate.attempt >= maxAttempts) {
-          await mutate(candidate.jobId, current => {
-            const stillExpired = current.state === 'running' &&
-              Date.parse(current.lease?.expiresAt ?? '') <= Date.parse(time());
-            if (!stillExpired || current.attempt < maxAttempts) return null;
-            return { ...current, state: 'needs_reconciliation', lease: null };
-          }, { enforceMissionFence: Boolean(candidate.missionFence) });
+          try {
+            await mutate(candidate.jobId, current => {
+              const stillExpired = current.state === 'running' &&
+                Date.parse(current.lease?.expiresAt ?? '') <= Date.parse(time());
+              if (!stillExpired || current.attempt < maxAttempts) return null;
+              return { ...current, state: 'needs_reconciliation', lease: null };
+            });
+          } catch (error) {
+            if (error?.message !== 'RUNNER_MISSION_FENCE_REJECTED') throw error;
+            await mutate(candidate.jobId, current => current.state === 'running' &&
+              Date.parse(current.lease?.expiresAt ?? '') <= Date.parse(time())
+              ? { ...current, state: 'needs_reconciliation', lease: null, quarantineReason: 'RUNNER_MISSION_GENERATION_STALE' }
+              : null, { enforceMissionFence: false });
+          }
           continue;
         }
         const eligible = candidate.state === 'queued' || (expired && candidate.attempt < maxAttempts);
@@ -462,6 +470,7 @@ export function createRunnerBridge({
         runId: job.runId,
         projectId: job.projectId,
         missionId: job.missionId,
+        missionFence: job.missionFence ? clone(job.missionFence) : null,
         runnerId,
         attempt: job.attempt,
         sourceCommitSha: job.source.commitSha,
@@ -564,6 +573,7 @@ export function createRunnerBridge({
       return jobs.filter(job => job.missionId === missionId).map(job => ({
         jobId: job.jobId, projectId: job.projectId, missionId: job.missionId,
         runId: job.runId, state: job.state, attempt: job.attempt, version: job.version,
+        missionFence: job.missionFence ? clone(job.missionFence) : null,
         lease: job.lease ? { runnerId: job.lease.runnerId, expiresAt: job.lease.expiresAt } : null,
         resultDigest: job.runnerReceipt?.resultDigest ?? null,
         receiptDigest: job.runnerReceipt ? sha256(canonicalJson(job.runnerReceipt)) : null,
@@ -584,7 +594,7 @@ export function createRunnerBridge({
         .slice(0, limit)
         .map(job => ({
           jobId: job.jobId, projectId: job.projectId, missionId: job.missionId,
-          runId: job.runId, state: job.state,
+          runId: job.runId, state: job.state, missionFence: job.missionFence ? clone(job.missionFence) : null,
           missionTask: clone(job.missionTask),
           resultDigest: job.runnerReceipt?.resultDigest ?? null,
           receiptDigest: job.runnerReceipt ? sha256(canonicalJson(job.runnerReceipt)) : null,
