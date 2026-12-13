@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { createRunnerBridge, memoryRunnerStore, projectRunnerJobToMissionTaskState, buildRunnerMissionTaskSettlementEvent } from '../src/runner/runner-bridge.mjs';
 import { createDurableObjectRunnerStore } from '../src/runner/durable-object-store.mjs';
 import { createDurableObjectMissionStore } from '../src/core/durable-object-mission-store.mjs';
+import { createDurableObjectMissionTaskStore } from '../src/core/mission-task-scheduler.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
 const key = Buffer.alloc(32, 7);
@@ -509,4 +510,37 @@ test('Mission generation fences Runner claims, heartbeats, late results and expi
   const quarantined = await runner.getJob(job.jobId);
   assert.equal(quarantined.state, 'needs_reconciliation');
   assert.equal(quarantined.quarantineReason, 'RUNNER_MISSION_GENERATION_STALE');
+});
+
+
+test('Mission task lease renewal and settlement share the atomic Mission generation fence', async () => {
+  const storage = fakeStorage();
+  const missionId = 'mission-1';
+  const missionLeaseKey = 'nyaninja:mission-run-lease:' + digest(missionId);
+  const now = Date.now();
+  const lease = {
+    missionId, runId: 'run-1', attemptId: 'attempt-1', generation: 1,
+    status: 'running', leaseExpiresAt: new Date(now + 120_000).toISOString()
+  };
+  storage.kv.put(missionLeaseKey, lease);
+  const taskStore = createDurableObjectMissionTaskStore({ storage });
+  const task = {
+    projectId: 'project-1', missionId, planDigest: digest('plan'),
+    taskId: 'repair-source', claimId: 'claim_0123456789abcdef',
+    ownerId: 'runner', maxParallelism: 1,
+    leaseExpiresAt: new Date(now + 60_000).toISOString(), now
+  };
+  assert.deepEqual(await taskStore.claimTask(task), { claimed: true });
+  const staleFence = { missionId, runId: 'run-1', attemptId: 'attempt-1', generation: 1 };
+  storage.kv.put(missionLeaseKey, {
+    ...lease, runId: 'run-2', attemptId: 'attempt-2', generation: 2
+  });
+  await assert.rejects(() => taskStore.renewTaskLease({
+    ...task, missionFence: staleFence, leaseExpiresAt: new Date(now + 90_000).toISOString()
+  }), /MISSION_RUN_FENCE_REJECTED/);
+  await assert.rejects(() => taskStore.settleTask({
+    ...task, missionFence: staleFence, state: { status: 'completed', result: { ok: true } }
+  }), /MISSION_RUN_FENCE_REJECTED/);
+  const states = await taskStore.getTaskStates(task);
+  assert.equal(states['repair-source'].status, 'running');
 });
