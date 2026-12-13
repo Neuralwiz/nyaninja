@@ -544,3 +544,17 @@ test('Mission task lease renewal and settlement share the atomic Mission generat
   const states = await taskStore.getTaskStates(task);
   assert.equal(states['repair-source'].status, 'running');
 });
+
+
+test('production Runner mode quarantines queued legacy jobs that lack a Mission generation fence', async () => {
+  const runner = createRunnerBridge({
+    store: memoryRunnerStore(), signingKey: key,
+    now: () => new Date('2026-12-03T10:00:10.000Z'),
+    requireMissionFence: true
+  });
+  const { job } = await runner.enqueue(base());
+  assert.equal(await runner.claimNext({ runnerId: 'legacy-runner' }), null);
+  const quarantined = await runner.getJob(job.jobId);
+  assert.equal(quarantined.state, 'needs_reconciliation');
+  assert.equal(quarantined.quarantineReason, 'RUNNER_MISSION_FENCE_MISSING');
+});
