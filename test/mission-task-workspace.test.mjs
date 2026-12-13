@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { createDurableObjectProjectWorkspaceStore } from '../src/core/durable-object-project-workspace-store.mjs';
 import { createMissionTaskWorkspace, integrateMissionTaskWorkspaceResult } from '../src/core/mission-task-workspace.mjs';
@@ -157,4 +158,43 @@ test('task integration revalidates the full snapshot manifest and rejects mutate
     reviewCandidate: async input => ({ status: 'passed', candidateDigest: input.candidateDigest, reviewer: 'reviewer' })
   }), /MISSION_TASK_WORKSPACE_SNAPSHOT_FILE_INVALID/);
   assert.equal((await store.readFile({ path: 'src/app.js' })).content, 'trusted');
+});
+
+
+test('Mission task workspace integration rejects a stale Mission generation atomically', async () => {
+  const storage = fakeStorage();
+  const store = createDurableObjectProjectWorkspaceStore({ storage });
+  const original = await store.writeFile({
+    path: 'src/app.js', content: 'export const version = 1;',
+    mode: 'create', expectedSha256: null
+  });
+  const taskWorkspace = await createMissionTaskWorkspace({
+    workspaceStore: store, ...identity, taskId: 'stale-writer'
+  });
+  const leaseKey = 'nyaninja:mission-run-lease:' +
+    createHash('sha256').update(identity.missionId).digest('hex');
+  const lease = {
+    missionId: identity.missionId, runId: 'run-old', attemptId: 'attempt-old',
+    generation: 1, status: 'running',
+    leaseExpiresAt: new Date(Date.now() + 120_000).toISOString()
+  };
+  storage.kv.put(leaseKey, lease);
+  const missionFence = {
+    missionId: identity.missionId, runId: 'run-old', attemptId: 'attempt-old', generation: 1
+  };
+  storage.kv.put(leaseKey, {
+    ...lease, runId: 'run-new', attemptId: 'attempt-new', generation: 2
+  });
+  await assert.rejects(() => integrateMissionTaskWorkspaceResult({
+    workspaceStore: store, taskWorkspace, missionFence,
+    edits: [{
+      path: 'src/app.js', op: 'replace', expectedSha256: original.sha256,
+      content: 'export const version = 2;'
+    }],
+    reviewCandidate: async input => ({
+      status: 'passed', candidateDigest: input.candidateDigest, reviewer: 'independent-reviewer'
+    })
+  }), /MISSION_RUN_LEASE_LOST/);
+  assert.equal((await store.getSnapshot()).revision, 1);
+  assert.equal((await store.readFile({ path: 'src/app.js' })).content, 'export const version = 1;');
 });
