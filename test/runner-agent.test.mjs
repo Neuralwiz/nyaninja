@@ -133,3 +133,34 @@ for (const limit of ['timedOut', 'overflow']) {
     assert.equal(submitted.executed, true);
   });
 }
+
+
+test('Runner aborts the sandbox and never submits when Mission fencing heartbeat is rejected', async () => {
+  const state = setup();
+  const calls = [];
+  state.fetchImpl = async (url, init) => {
+    const path = new URL(url).pathname;
+    calls.push(path);
+    if (path.endsWith('/runner/claim')) return new Response(JSON.stringify({ ok: true, job, capability }), { status: 200 });
+    if (path.endsWith('/workspace-snapshot')) return new Response(JSON.stringify({ ok: true, snapshot }), { status: 200 });
+    if (path.endsWith('/heartbeat')) return new Response(JSON.stringify({ ok: false, error: 'RUNNER_MISSION_FENCE_REJECTED' }), { status: 409 });
+    if (path.endsWith('/result')) throw new Error('stale runner must never submit');
+    throw new Error('unexpected path ' + path);
+  };
+  let sandboxAborted = false;
+  const outcome = await runRunnerOnce({
+    ...state,
+    heartbeatIntervalMs: 1_000,
+    executeCommand: ({ signal }) => new Promise(resolve => {
+      signal.addEventListener('abort', () => {
+        sandboxAborted = true;
+        resolve({ executed: false, exitCode: null, errorCode: 'SANDBOX_ABORTED' });
+      }, { once: true });
+    })
+  });
+  assert.equal(sandboxAborted, true);
+  assert.equal(outcome.status, 'needs_reconciliation');
+  assert.equal(outcome.reason, 'RUNNER_LEASE_LOST');
+  assert.equal(calls.some(path => path.endsWith('/result')), false);
+  assert.deepEqual(state.cleaned, [true]);
+});
