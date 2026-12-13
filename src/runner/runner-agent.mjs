@@ -131,10 +131,10 @@ export async function runRunnerOnce({
       throw error;
     }
     await stopHeartbeat();
+    if (leaseLost || executionController.signal.aborted) return Object.freeze({ status: 'needs_reconciliation', jobId: job.jobId, reason: leaseLost ? 'RUNNER_LEASE_LOST' : 'RUNNER_AGENT_ABORTED' });
     if (!execution || execution.executed !== true || !Number.isInteger(execution.exitCode)) {
       return Object.freeze({ status: 'needs_reconciliation', jobId: job.jobId, reason: execution?.errorCode ?? 'RUNNER_EXECUTION_NOT_CONFIRMED' });
     }
-    if (leaseLost || executionController.signal.aborted) return Object.freeze({ status: 'needs_reconciliation', jobId: job.jobId, reason: leaseLost ? 'RUNNER_LEASE_LOST' : 'RUNNER_AGENT_ABORTED' });
 
     const finishedAt = now().toISOString();
     const uncertainExecution = execution.timedOut === true || execution.overflow === true;
