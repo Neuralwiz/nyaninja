@@ -605,3 +605,36 @@ test('production Runner never replays an expired or malformed execution lease', 
   assert.equal((await runner.getJob(malformed.job.jobId)).state, 'needs_reconciliation');
   assert.equal((await runner.getJob(malformed.job.jobId)).quarantineReason, 'RUNNER_LEASE_EXPIRED_OUTCOME_UNKNOWN');
 });
+
+
+test('Runner recovery proactively quarantines active jobs as soon as Mission generation changes', async () => {
+  const storage = fakeStorage();
+  let clock = new Date('2026-12-13T10:00:00.000Z');
+  const missionId = 'mission-1';
+  const missionLeaseKey = 'nyaninja:mission-run-lease:' + digest(missionId);
+  const lease = {
+    missionId, runId: 'run-1', attemptId: 'attempt-1', generation: 1,
+    status: 'running', leaseExpiresAt: new Date(clock.getTime() + 120_000).toISOString()
+  };
+  storage.kv.put(missionLeaseKey, lease);
+  const store = createDurableObjectRunnerStore({ storage, prefix: 'nyaninja:runner:' });
+  const runner = createRunnerBridge({
+    store, signingKey: key, now: () => clock, leaseMs: 60_000,
+    requireMissionFence: true
+  });
+  const fence = { missionId, runId: 'run-1', attemptId: 'attempt-1', generation: 1 };
+  const { job } = await runner.enqueue(base(), fence);
+  const claim = await runner.claimNext({ runnerId: 'runner-a' });
+  assert.equal(claim.job.jobId, job.jobId);
+
+  storage.kv.put(missionLeaseKey, {
+    ...lease, runId: 'run-2', attemptId: 'attempt-2', generation: 2
+  });
+  const recovery = await runner.reconcileExpiredLeases();
+  assert.equal(recovery.requeued, 0);
+  assert.equal(recovery.needsReconciliation, 1);
+  const quarantined = await runner.getJob(job.jobId);
+  assert.equal(quarantined.state, 'needs_reconciliation');
+  assert.equal(quarantined.quarantineReason, 'RUNNER_MISSION_GENERATION_STALE');
+  assert.equal(quarantined.lease, null);
+});
