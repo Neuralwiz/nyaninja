@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import {createProjectOwnerAccessStore,projectAccessCookieHeader,projectAccessCookieName,projectAccessKeyFromRequest} from '../src/runner/project-access.mjs';
 function memoryStorage(){
  const values=new Map();
@@ -43,8 +44,8 @@ test('preview capability store migrates the legacy single-token record without i
  const storage=memoryStorage();
  const store=createProjectOwnerAccessStore({storage});
  const first=store.issuePreviewCapability({projectId,projectKey:ownerKey,now:1000,ttlMs:60_000});
- const legacy=storage.kv.get('nyaninja:project-preview-capability:v1');
- storage.kv.put('nyaninja:project-preview-capability:v1',{...legacy,schema:'nyaninja/project-preview-capability/v1'});
+ const tokenSha256=createHash('sha256').update('nyaninja:project-preview:v1:'+projectId+':'+first.token).digest('hex');
+ storage.kv.put('nyaninja:project-preview-capability:v1',{schema:'nyaninja/project-preview-capability/v1',projectId,tokenSha256,expiresAt:first.expiresAt});
  const second=store.issuePreviewCapability({projectId,projectKey:ownerKey,now:2000,ttlMs:60_000});
  assert.equal(store.authorizePreviewCapability({projectId,token:first.token,now:3000}).authorized,true);
  assert.equal(store.authorizePreviewCapability({projectId,token:second.token,now:3000}).authorized,true);
