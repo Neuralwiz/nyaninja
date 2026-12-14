@@ -1,0 +1,87 @@
+const $=selector=>document.querySelector(selector);
+const context=()=>window.nyaNinjaProjectContext||null;
+const formatBytes=value=>{
+  if(!Number.isFinite(value)||value<0)return "—";
+  if(value<1024)return value+" B";
+  const units=["KB","MB","GB"];let size=value/1024,index=0;
+  while(size>=1024&&index<units.length-1){size/=1024;index++;}
+  return size.toFixed(size>=10?0:1)+" "+units[index];
+};
+const formatMoney=value=>Number.isFinite(value)?"$"+value.toFixed(2):"—";
+let opened=false,loading=false;
+function close(){
+  opened=false;$("#assetLibrary").hidden=true;$("#assetLibraryBackdrop").hidden=true;
+  $("#assetLibraryToggle").setAttribute("aria-expanded","false");
+}
+function open(){
+  opened=true;$("#assetLibrary").hidden=false;$("#assetLibraryBackdrop").hidden=false;
+  $("#assetLibraryToggle").setAttribute("aria-expanded","true");
+  load();
+}
+function textNode(tag,className,value){
+  const node=document.createElement(tag);if(className)node.className=className;
+  node.textContent=String(value??"");return node;
+}
+function askToEdit(asset){
+  const input=$("#commandInput");
+  if(!input)return;
+  input.value="Hjälp mig att förbättra asseten "+asset.assetId+" ("+asset.path+"). Granska först hur den används i det aktuella projektet och föreslå en ändring innan du genererar eller skriver över något.";
+  input.dispatchEvent(new Event("input",{bubbles:true}));
+  close();input.focus();input.setSelectionRange(input.value.length,input.value.length);
+}
+function render(payload){
+  const grid=$("#assetLibraryGrid");grid.replaceChildren();
+  const assets=Array.isArray(payload.assets)?payload.assets:[];
+  $("#assetLibraryCount").textContent=assets.length+" "+(assets.length===1?"asset":"assets");
+  $("#assetLibrarySummary").textContent=assets.length+" aktiva assets · samma projekt och R2-inventering";
+  const budget=payload.budget;
+  const budgetNode=$("#assetLibraryBudget");
+  if(budget&&Number.isFinite(budget.budgetUsd)){
+    budgetNode.hidden=false;budgetNode.replaceChildren(
+      textNode("span","asset-budget-label","Assetbudget"),
+      textNode("strong","asset-budget-value",formatMoney(budget.remainingUsd)+" kvar"),
+      textNode("span","asset-budget-detail",formatMoney(budget.spentUsd)+" använt av "+formatMoney(budget.budgetUsd))
+    );
+  }else budgetNode.hidden=true;
+  if(!assets.length){$("#assetLibraryStatus").textContent="Inga aktiva assets är registrerade i det här projektet ännu.";return;}
+  $("#assetLibraryStatus").textContent="";
+  for(const asset of assets){
+    const card=textNode("article","asset-card","");
+    const media=textNode("div","asset-card-media","");
+    if(typeof asset.previewUrl==="string"&&/^\/v1\/projects\/[a-f0-9]{32}\/preview-file\/[A-Za-z0-9_-]{43}\//.test(asset.previewUrl)){
+      const img=document.createElement("img");img.loading="lazy";img.alt=asset.role||asset.assetId;
+      img.src=asset.previewUrl;img.addEventListener("error",()=>{img.remove();media.append(textNode("span","asset-file-icon","Bildförhandsvisning utgången"));},{once:true});media.append(img);
+    }else media.append(textNode("span","asset-file-icon",String(asset.contentType||"Fil").replace(/^image\//,"Bild · ")));
+    const details=textNode("div","asset-card-details","");
+    const title=textNode("strong","asset-card-title",asset.role||asset.assetId);
+    const identity=textNode("span","asset-card-identity",asset.assetId+" · "+(asset.scope||"game")+" · v"+(asset.version??"?"));
+    const path=textNode("code","asset-card-path",asset.path);
+    const meta=textNode("span","asset-card-meta",formatBytes(asset.size)+" · "+(asset.contentType||"okänd typ"));
+    const hash=textNode("span","asset-card-hash","SHA-256 · "+(typeof asset.sha256==="string"?asset.sha256.slice(0,16)+"…":"saknas"));
+    const actions=document.createElement("div");actions.className="asset-card-actions";
+    const ask=document.createElement("button");ask.type="button";ask.textContent="Be om ändring";ask.addEventListener("click",()=>askToEdit(asset));
+    actions.append(ask);details.append(title,identity,path,meta,hash,actions);card.append(media,details);grid.append(card);
+  }
+}
+async function load(){
+  if(loading)return;const ctx=context();if(!ctx)return;
+  loading=true;const status=$("#assetLibraryStatus");status.textContent="Läser projektets inventering…";
+  $("#assetLibraryGrid").replaceChildren();
+  try{
+    const response=await fetch("/v1/projects/"+encodeURIComponent(ctx.projectId)+"/assets",{
+      method:"GET",credentials:"same-origin",cache:"no-store",
+      headers:{accept:"application/json","x-nyaninja-project-key":ctx.projectAccessKey}
+    });
+    const payload=await response.json();
+    if(!response.ok||payload.ok!==true)throw new Error(payload.error||"ASSET_INVENTORY_UNAVAILABLE");
+    render(payload);
+  }catch(error){status.textContent=error.message==="PROJECT_ACCESS_DENIED"||error.message==="PROJECT_ACCESS_COOKIE_REQUIRED"
+    ?"Projektet kunde inte autentiseras. Ladda om sidan och försök igen."
+    :"Assetinventeringen kunde inte hämtas. Försök igen.";$("#assetLibraryCount").textContent="Ej tillgänglig";}
+  finally{loading=false;}
+}
+$("#assetLibraryToggle").addEventListener("click",()=>opened?close():open());
+$("#assetLibraryClose").addEventListener("click",close);
+$("#assetLibraryBackdrop").addEventListener("click",close);
+$("#assetLibraryRefresh").addEventListener("click",load);
+document.addEventListener("keydown",event=>{if(event.key==="Escape"&&opened)close();});
