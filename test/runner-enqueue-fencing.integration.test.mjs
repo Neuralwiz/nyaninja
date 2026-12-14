@@ -164,3 +164,72 @@ test('separate Runner bridge instances sharing Durable Object storage cannot dou
   assert.equal(stored.missionFence.generation, lease.generation);
   assert.equal(stored.missionOutbox.filter(event => event.payload.state === 'running').length, 1);
 });
+
+test('a fresh Runner bridge restores durable Mission state and quarantines the prior generation after takeover', async () => {
+  const storage = fakeStorage();
+  const missionId = 'mission-restart-recovery';
+  const leaseKey = 'nyaninja:mission-run-lease:' + digest(missionId);
+  const lease = {
+    missionId, runId: 'run-before-restart', attemptId: 'attempt-before-restart',
+    generation: 11, status: 'running',
+    leaseExpiresAt: new Date(Date.now() + 120_000).toISOString()
+  };
+  storage.kv.put(leaseKey, lease);
+  const makeRunner = () => createRunnerBridge({
+    store: createDurableObjectRunnerStore({ storage, prefix: 'nyaninja:runner:' }),
+    signingKey, requireMissionFence: true
+  });
+  const runnerBeforeRestart = makeRunner();
+  const fence = {
+    missionId, runId: lease.runId, attemptId: lease.attemptId,
+    generation: lease.generation
+  };
+  const input = {
+    runId: lease.runId, projectId: 'project-restart-recovery', missionId,
+    idempotencyKey: 'restart-recovery-claim',
+    source: { repository: 'Neuralwiz/nyaninja', commitSha: 'c'.repeat(40) },
+    task: {
+      kind: 'source-repair',
+      instructions: 'Run the pinned repair evaluator.',
+      allowedWritePaths: ['src/repair/fixtures']
+    },
+    evaluator: {
+      id: 'pinned-suite', sha256: digest('restart-recovery-evaluator'),
+      argv: ['node', '--test', 'test/repair.test.mjs']
+    }
+  };
+
+  const { job } = await runnerBeforeRestart.enqueue(input, fence);
+  const claimed = await runnerBeforeRestart.claimNext({
+    runnerId: 'runner-before-restart', supportedKinds: ['source-repair']
+  });
+  assert.equal(claimed.job.jobId, job.jobId);
+
+  // Simulate a Worker/bridge restart: the new bridge has no in-memory state and
+  // reconstructs its view exclusively from the shared Durable Object store.
+  const runnerAfterRestart = makeRunner();
+  const restored = await runnerAfterRestart.getMissionRecoverySnapshot({ missionId });
+  assert.equal(restored.length, 1);
+  assert.equal(restored[0].jobId, job.jobId);
+  assert.equal(restored[0].state, 'running');
+  assert.equal(restored[0].missionFence.generation, 11);
+  assert.equal(restored[0].lease.runnerId, 'runner-before-restart');
+  assert.equal(JSON.stringify(restored).includes(claimed.capability.leaseToken), false);
+  assert.equal(JSON.stringify(restored).includes('tokenDigest'), false);
+
+  // A new Mission generation owns the work after recovery. The restarted
+  // bridge must quarantine the old attempt rather than requeue or replay it.
+  storage.kv.put(leaseKey, {
+    ...lease, runId: 'run-after-takeover', attemptId: 'attempt-after-takeover',
+    generation: 12, leaseExpiresAt: new Date(Date.now() + 120_000).toISOString()
+  });
+  const recovery = await runnerAfterRestart.reconcileExpiredLeases();
+  assert.equal(recovery.needsReconciliation, 1);
+  const quarantined = await runnerBeforeRestart.getJob(job.jobId);
+  assert.equal(quarantined.state, 'needs_reconciliation');
+  assert.equal(quarantined.quarantineReason, 'RUNNER_MISSION_GENERATION_STALE');
+  assert.equal(quarantined.lease, null);
+  const after = await runnerAfterRestart.getMissionRecoverySnapshot({ missionId });
+  assert.equal(after[0].state, 'needs_reconciliation');
+  assert.equal(after[0].missionFence.generation, 11);
+});
