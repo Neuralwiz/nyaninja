@@ -184,3 +184,16 @@ test('shared project path policy allows ordinary app code and assets but denies 
     assert.equal(isProjectWorkspacePath(path), false, path);
   }
 });
+
+
+test('workspace revision is available synchronously for atomic cross-store compare-and-swap', async () => {
+  const store = createDurableObjectProjectWorkspaceStore({ storage: fakeStorage() });
+  assert.equal(store.getRevision(), 0);
+  const created = await store.writeFile({
+    path: 'src/asset-consumer.js', content: "import '/assets/hero.png';",
+    mode: 'create', expectedSha256: null
+  });
+  assert.equal(store.getRevision(), created.revision);
+  await store.deleteFile({ path: 'src/asset-consumer.js', expectedSha256: created.sha256 });
+  assert.equal(store.getRevision(), created.revision + 1);
+});

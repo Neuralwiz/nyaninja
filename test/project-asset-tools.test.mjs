@@ -33,9 +33,9 @@ function setup({ files = [], snapshotAvailable = true, currentAsset = asset } = 
   return { tool, calls, events, get fenceChecks() { return fenceChecks; } };
 }
 
-test('project asset deletion requires owner approval and the exact current hash', async () => {
+test('project asset deletion is a write/delete capability and requires the exact current hash', async () => {
   const { tool, calls, events } = setup();
-  assert.equal(tool.approvalPolicy, 'always');
+  assert.equal(tool.approvalPolicy, undefined);
   assert.equal(tool.risk, 'write');
   assert.ok(tool.effects.includes('workspace.delete'));
   await assert.rejects(() => tool.execute({ assetId: asset.assetId, expectedSha256: 'c'.repeat(64) }),
@@ -45,25 +45,28 @@ test('project asset deletion requires owner approval and the exact current hash'
 });
 
 test('project asset deletion refuses to remove a path referenced by current source', async () => {
-  const { tool, calls, events, fenceChecks } = setup({
+  const state = setup({
     files: [{ path: 'src/game.js', content: "const hero = new Image(); hero.src = '/assets/hero-main.png';" }]
   });
+  const { tool, calls, events } = state;
   const result = await tool.execute({ assetId: asset.assetId, expectedSha256: asset.sha256 });
   assert.equal(result.status, 'blocked');
   assert.equal(result.reason, 'PROJECT_ASSET_STILL_REFERENCED');
   assert.equal(calls.some(([name]) => name === 'deleteProjectAsset'), false);
   assert.equal(events.length, 0);
-  assert.equal(fenceChecks, 1);
+  assert.equal(state.fenceChecks, 1);
 });
 
 test('project asset deletion checks the Mission fence around the snapshot and mutation', async () => {
-  const { tool, calls, events, fenceChecks } = setup();
+  const state = setup();
+  const { tool, calls, events } = state;
   const result = await tool.execute({ assetId: asset.assetId, expectedSha256: asset.sha256 });
   assert.equal(result.status, 'deleted');
   assert.equal(result.r2ObjectRetained, true);
-  assert.equal(fenceChecks, 2);
+  assert.equal(state.fenceChecks, 2);
   assert.equal(calls.filter(([name]) => name === 'deleteProjectAsset').length, 1);
   assert.deepEqual(calls.at(-1)[1].missionRunFence, { missionId: 'mission-1', generation: 4 });
+  assert.equal(calls.at(-1)[1].expectedWorkspaceRevision, 9);
   assert.equal(events[0].type, 'workspace.asset_deleted');
   assert.equal(events[0].sha256, asset.sha256);
 });

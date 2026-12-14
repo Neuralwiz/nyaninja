@@ -156,7 +156,7 @@ test('deletion is compare-and-swap protected, retains history and R2 bytes, and 
     assetId:'hero',kind:'character',role:'Hero',path:'public/assets/hero.png',
     contentType:'image/png',bytes:png
   });
-  await assert.rejects(()=>store.deleteAsset({assetId:'hero',expectedSha256:'0'.repeat(64)}),
+  assert.throws(()=>store.deleteAsset({assetId:'hero',expectedSha256:'0'.repeat(64)}),
     /PROJECT_ASSET_CONCURRENT_MODIFICATION/);
   const deleted=await store.deleteAsset({assetId:'hero',expectedSha256:first.sha256});
   assert.equal(deleted.deleted,true);
@@ -168,7 +168,7 @@ test('deletion is compare-and-swap protected, retains history and R2 bytes, and 
   assert.equal((await store.listAssets()).length,0);
   assert.deepEqual(storage.kv.get('nyaninja:assets:meta'),{revision:2,assetCount:0,totalBytes:0});
   assert.equal(bucket.objects.size,1);
-  await assert.rejects(()=>store.deleteAsset({assetId:'hero',expectedSha256:first.sha256}),
+  assert.throws(()=>store.deleteAsset({assetId:'hero',expectedSha256:first.sha256}),
     /PROJECT_ASSET_NOT_FOUND/);
   const reused=await store.putAsset({
     assetId:'hero',kind:'character',role:'Hero restored',path:'public/assets/hero.png',

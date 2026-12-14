@@ -386,7 +386,15 @@ export class RepairCoordinator extends DurableObject {
   getProjectAsset({ projectId, assetId } = {}) { return this.projectAssetStoreFor(projectId).getAsset({ assetId }); }
   getProjectAssetByPath({ projectId, path } = {}) { return this.projectAssetStoreFor(projectId).getAssetByPath({ path }); }
   putProjectAsset(input) { return this.projectAssetStoreFor(input?.projectId).putAsset(input); }
-  deleteProjectAsset(input) { return this.projectAssetStoreFor(input?.projectId).deleteAsset(input); }
+  deleteProjectAsset(input) {
+    if (!Number.isSafeInteger(input?.expectedWorkspaceRevision)) throw new Error('PROJECT_ASSET_WORKSPACE_REVISION_REQUIRED');
+    if (this.projectWorkspaceStore.getRevision() !== input.expectedWorkspaceRevision) {
+      throw new Error('PROJECT_ASSET_WORKSPACE_CHANGED');
+    }
+    // Both the workspace revision read and the asset-store transaction are synchronous
+    // in this Durable Object turn, so a source write cannot slip between them.
+    return this.projectAssetStoreFor(input?.projectId).deleteAsset(input);
+  }
   missionAttachmentStoreFor(projectId) {
     return createDurableObjectMissionAttachmentStore({ storage: this.storage, bucket: this.assetBucket, projectId });
   }

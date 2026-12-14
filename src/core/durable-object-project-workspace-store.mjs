@@ -433,6 +433,9 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
       if (totalBytes !== record.totalBytes || totalBytes > MAX_EXECUTION_SNAPSHOT_BYTES) fail('PROJECT_WORKSPACE_EXECUTION_SNAPSHOT_SIZE_MISMATCH');
       return { schema: record.schema, snapshotId, revision: record.revision, manifestSha256: record.manifestSha256, totalBytes, files: filesWithContent };
     },
+    getRevision() {
+      return (storage.kv.get(metaKey) ?? { revision: 0 }).revision;
+    },
     async getSnapshot() {
       const files = await this.listFiles();
       const meta = storage.kv.get(metaKey) ?? { revision: 0, fileCount: 0, blobBytes: 0 };
