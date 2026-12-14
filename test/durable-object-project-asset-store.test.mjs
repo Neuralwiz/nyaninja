@@ -148,3 +148,32 @@ test('asset scope cannot be silently changed during a compare-and-swap update', 
     expectedSha256:first.sha256,binding:{gameObjectId:'hero'}
   }),/PROJECT_ASSET_SCOPE_IMMUTABLE/);
 });
+
+
+test('deletion is compare-and-swap protected, retains history and R2 bytes, and releases project quota and path', async () => {
+  const {store,storage,bucket}=makeStore();
+  const first=await store.putAsset({
+    assetId:'hero',kind:'character',role:'Hero',path:'public/assets/hero.png',
+    contentType:'image/png',bytes:png
+  });
+  await assert.rejects(()=>store.deleteAsset({assetId:'hero',expectedSha256:'0'.repeat(64)}),
+    /PROJECT_ASSET_CONCURRENT_MODIFICATION/);
+  const deleted=await store.deleteAsset({assetId:'hero',expectedSha256:first.sha256});
+  assert.equal(deleted.deleted,true);
+  assert.equal(deleted.version,2);
+  assert.equal(deleted.revision,2);
+  assert.equal(deleted.r2ObjectRetained,true);
+  assert.equal(await store.getAsset({assetId:'hero'}),null);
+  assert.equal(await store.getAssetByPath({path:'public/assets/hero.png'}),null);
+  assert.equal((await store.listAssets()).length,0);
+  assert.deepEqual(storage.kv.get('nyaninja:assets:meta'),{revision:2,assetCount:0,totalBytes:0});
+  assert.equal(bucket.objects.size,1);
+  await assert.rejects(()=>store.deleteAsset({assetId:'hero',expectedSha256:first.sha256}),
+    /PROJECT_ASSET_NOT_FOUND/);
+  const reused=await store.putAsset({
+    assetId:'hero',kind:'character',role:'Hero restored',path:'public/assets/hero.png',
+    contentType:'image/png',bytes:new Uint8Array([...png,1])
+  });
+  assert.equal(reused.version,3);
+  assert.equal((await store.getAssetByPath({path:'public/assets/hero.png'})).assetId,'hero');
+});

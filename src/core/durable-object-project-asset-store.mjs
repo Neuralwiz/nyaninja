@@ -162,6 +162,48 @@ export function createDurableObjectProjectAssetStore({ storage, bucket, projectI
         result = { ...row, revision: meta.revision };
       });
       return clone(result);
+    },
+    deleteAsset({ assetId, expectedSha256 } = {}) {
+      if (typeof assetId !== 'string' || !/^[a-z0-9][a-z0-9._-]{1,63}$/.test(assetId)) fail('PROJECT_ASSET_ID_INVALID');
+      if (typeof expectedSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(expectedSha256)) {
+        fail('PROJECT_ASSET_EXPECTED_HASH_INVALID');
+      }
+      let result;
+      storage.transactionSync(() => {
+        const current = storage.kv.get(assetKey(assetId));
+        if (!current || current.deleted === true) fail('PROJECT_ASSET_NOT_FOUND');
+        if (current.sha256 !== expectedSha256) fail('PROJECT_ASSET_CONCURRENT_MODIFICATION');
+        const indexed = storage.kv.get(pathKey(current.path));
+        if (!indexed || indexed.deleted === true || indexed.assetId !== assetId) {
+          fail('PROJECT_ASSET_PATH_INDEX_CORRUPT');
+        }
+        const meta = storage.kv.get(metaKey) ?? { revision: 0, assetCount: 0, totalBytes: 0 };
+        if (!Number.isSafeInteger(meta.assetCount) || meta.assetCount < 1 ||
+            !Number.isSafeInteger(meta.totalBytes) || meta.totalBytes < current.size) {
+          fail('PROJECT_ASSET_METADATA_CORRUPT');
+        }
+        const now = new Date().toISOString();
+        const tombstone = {
+          ...current, version: current.version + 1, updatedAt: now,
+          deleted: true, deletedAt: now
+        };
+        storage.kv.put(assetKey(assetId), tombstone);
+        storage.kv.put(pathKey(current.path), { assetId, deleted: true });
+        storage.kv.put(historyKey(assetId, tombstone.version), tombstone);
+        meta.revision += 1;
+        meta.assetCount -= 1;
+        meta.totalBytes -= current.size;
+        storage.kv.put(metaKey, meta);
+        result = {
+          schema: 'nyaninja/project-asset-deletion/v1',
+          assetId, projectId, scope: current.scope ?? 'game',
+          path: current.path, sha256: current.sha256, size: current.size,
+          version: tombstone.version, revision: meta.revision,
+          deleted: true, deletedAt: now,
+          r2ObjectRetained: true
+        };
+      });
+      return clone(result);
     }
   });
 }

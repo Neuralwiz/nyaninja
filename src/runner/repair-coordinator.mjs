@@ -386,6 +386,7 @@ export class RepairCoordinator extends DurableObject {
   getProjectAsset({ projectId, assetId } = {}) { return this.projectAssetStoreFor(projectId).getAsset({ assetId }); }
   getProjectAssetByPath({ projectId, path } = {}) { return this.projectAssetStoreFor(projectId).getAssetByPath({ path }); }
   putProjectAsset(input) { return this.projectAssetStoreFor(input?.projectId).putAsset(input); }
+  deleteProjectAsset(input) { return this.projectAssetStoreFor(input?.projectId).deleteAsset(input); }
   missionAttachmentStoreFor(projectId) {
     return createDurableObjectMissionAttachmentStore({ storage: this.storage, bucket: this.assetBucket, projectId });
   }

@@ -2,6 +2,7 @@ export { publicRepairControlEnvironment } from './worker-environment.mjs';
 import { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildPlayableArtifactEvent, buildArtifactStreamEvents } from './artifact-browser-contract.mjs';
 export { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildPlayableArtifactEvent, buildArtifactStreamEvents };
 import { createAssetPackTool, serveAssetPackFile } from './asset-pack-integration.mjs';
+import { createProjectAssetDeleteTool } from './project-asset-tools.mjs';
 import { normalizeCreativeStudioComposition } from '../core/creative-studio-composition.mjs';
 import { createWebScaffoldTool } from './web-studio-integration.mjs';
 import { webProductionGuidance } from '../core/web-production-guidance.mjs';
@@ -1166,6 +1167,7 @@ const CHAT_AGENT_ACTIVITY_TYPES = new Set([
   'workspace.sync_started', 'workspace.sync_completed', 'workspace.write_started',
   'workspace.asset_generation_started', 'workspace.asset_generation_completed', 'workspace.asset_generation_failed',
   'workspace.asset_edit_started', 'workspace.asset_edit_completed', 'workspace.asset_edit_failed',
+  'workspace.asset_deleted',
   'workspace.asset_set_started', 'workspace.asset_set_item_started', 'workspace.asset_set_item_completed', 'workspace.asset_set_item_reused', 'workspace.asset_set_item_failed', 'workspace.asset_set_item_skipped', 'workspace.asset_set_completed',
   'workspace.asset_budget_reservation_started', 'workspace.asset_budget_updated',
   'workspace.art_bible_created', 'workspace.art_bible_reused', 'workspace.art_bible_restyled', 'workspace.art_bible_anchor_set',
@@ -1376,6 +1378,7 @@ function chatAgentActivityFromEvent(event) {
     case 'workspace.asset_edit_started': label = 'Bearbetar befintlig spelgrafik med visuell referens'; break;
     case 'workspace.asset_edit_completed': label = 'Ny variant av grafiken sparad'; tone = 'success'; break;
     case 'workspace.asset_edit_failed': label = 'Bearbetning av spelgrafik misslyckades'; tone = 'error'; break;
+    case 'workspace.asset_deleted': label = 'Tillgången togs bort från projektet och projektkvoten frigjordes'; tone = 'success'; break;
     case 'workspace.asset_set_started': label = 'Skapar ' + String(Number.isSafeInteger(event.count) ? event.count : 0) + ' bilder i samma stil'; break;
     case 'workspace.asset_set_item_started': label = 'Skapar bild ' + String(Number.isSafeInteger(event.index) ? event.index : '?') + '/' + String(Number.isSafeInteger(event.count) ? event.count : '?') + (safeChatActivityText(event.assetId, 48) ? ' · ' + safeChatActivityText(event.assetId, 48) : ''); break;
     case 'workspace.asset_set_item_completed': label = 'Bild ' + (Number.isSafeInteger(event.index) && Number.isSafeInteger(event.count) ? event.index + '/' + event.count + ' ' : '') + 'klar · ' + (safeChatActivityText(event.assetId, 48) ?? 'resurs') + (Number.isFinite(event.elapsedMs) ? ' · ' + Math.max(1, Math.round(event.elapsedMs / 1000)) + ' s' : ''); tone = 'success'; break;
@@ -3634,6 +3637,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         inputSchema: { type: 'object', properties: {}, additionalProperties: false },
         execute: async () => (await projectCoordinator.listProjectAssets({ projectId })).filter(asset => asset.scope === 'product')
       });
+      registry.register(createProjectAssetDeleteTool({
+        coordinator: projectCoordinator, projectId, emit,
+        assertMissionRunFence: assertCurrentMissionRunFence,
+        getMissionRunFence: currentMissionRunFence
+      }));
       registry.register({
         name: 'project_asset_upload',
         description: 'Store a small optimized binary visual asset or font for a website/web app in the existing project-owned R2 asset store (36 KiB decoded payload maximum; use product visual generation for larger artwork). Uses product scope with no game-object binding, strict MIME magic-byte checks, safe public/assets paths, SHA-256 compare-and-swap and the same project build hydration/audit path. Supported formats: PNG, JPEG, WebP, AVIF and WOFF2. This uploads bytes; it does not generate artwork or prove the asset is referenced.',
