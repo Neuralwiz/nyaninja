@@ -6120,12 +6120,35 @@ export async function handleRepairControlRequest(request, env) {
       if (access.response) return access.response;
       try {
         const listed = await access.project.listProjectAssets({ projectId });
-        const assets = (Array.isArray(listed) ? listed : []).map(asset => ({
-          assetId: asset.assetId, scope: asset.scope ?? 'game', kind: asset.kind,
-          role: asset.role, path: asset.path, contentType: asset.contentType,
-          sha256: asset.sha256, size: asset.size, version: asset.version,
-          binding: asset.binding ?? null
-        }));
+        const imageAssets = (Array.isArray(listed) ? listed : []).filter(asset =>
+          typeof asset?.contentType === 'string' && asset.contentType.startsWith('image/')
+        );
+        let previewCapability = null;
+        if (imageAssets.length) {
+          previewCapability = await access.project.issueProjectPreviewCapability({
+            projectId, projectKey: access.projectKey
+          });
+          if (!previewCapability || !/^[A-Za-z0-9_-]{43}$/.test(previewCapability.token ?? '') ||
+              !Number.isSafeInteger(previewCapability.expiresAt) || previewCapability.expiresAt <= Date.now()) {
+            throw new Error('PROJECT_PREVIEW_CAPABILITY_UNAVAILABLE');
+          }
+        }
+        const previewBase = previewCapability
+          ? '/v1/projects/' + encodeURIComponent(projectId) + '/preview-file/' + previewCapability.token + '/'
+          : null;
+        const assets = (Array.isArray(listed) ? listed : []).map(asset => {
+          const image = typeof asset?.contentType === 'string' && asset.contentType.startsWith('image/');
+          return {
+            assetId: asset.assetId, scope: asset.scope ?? 'game', kind: asset.kind,
+            role: asset.role, path: asset.path, contentType: asset.contentType,
+            sha256: asset.sha256, size: asset.size, version: asset.version,
+            binding: asset.binding ?? null,
+            ...(image && previewBase ? {
+              previewUrl: previewBase + encodeURIComponent(asset.path),
+              previewExpiresAt: previewCapability.expiresAt
+            } : {})
+          };
+        });
         let budget = null;
         if (typeof access.project.getGameAssetBudget === 'function') {
           const value = await access.project.getGameAssetBudget();

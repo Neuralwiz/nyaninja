@@ -130,6 +130,41 @@ const request = (path, { method = 'POST', token, identityHeader, identity, body,
     ...(body !== undefined ? { body: JSON.stringify(body) } : {})
   });
 const parsed = async response => ({ status: response.status, body: await response.json() });
+test('project asset inventory issues short-lived private previews only for image assets', async () => {
+  calls.length = 0;
+  const assetProject = {
+    ...stub,
+    async listProjectAssets() {
+      return [
+        { assetId: 'hero-image', scope: 'game', kind: 'background', role: 'Hero', path: 'public/assets/hero.png', contentType: 'image/png', sha256: 'a'.repeat(64), size: 128, version: 2 },
+        { assetId: 'font-main', scope: 'product', kind: 'font', role: 'UI font', path: 'public/assets/main.woff2', contentType: 'font/woff2', sha256: 'b'.repeat(64), size: 256, version: 1 }
+      ];
+    },
+    async getGameAssetBudget() { return { budgetUsd: 10, spentUsd: 2, reservedUsd: 1, remainingUsd: 7 }; }
+  };
+  const assetEnv = { ...env, REPAIR_COORDINATOR: { getByName() { return assetProject; } } };
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/assets', {
+    method: 'GET', identityHeader: 'x-nyaninja-project-key', identity: projectAccessKey
+  }), assetEnv));
+  assert.equal(result.status, 200);
+  assert.equal(result.body.assets.length, 2);
+  assert.equal(result.body.assets[0].previewUrl,
+    '/v1/projects/project-1/preview-file/' + 'a'.repeat(43) + '/public%2Fassets%2Fhero.png');
+  assert.equal(result.body.assets[0].previewExpiresAt > Date.now(), true);
+  assert.equal(Object.hasOwn(result.body.assets[1], 'previewUrl'), false);
+  assert.equal(calls.filter(call => call[0] === 'issueProjectPreviewCapability').length, 1);
+  assert.equal(result.body.budget.remainingUsd, 7);
+});
+
+test('project asset inventory rejects unauthenticated callers before issuing preview capabilities', async () => {
+  calls.length = 0;
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/assets', {
+    method: 'GET'
+  }), env));
+  assert.equal(result.status, 401);
+  assert.equal(calls.length, 0);
+});
+
 test('project preview URL is derived from the active Worker origin and exact project id', () => {
   assert.equal(
     projectPreviewUrl('https://studio.example/api/chat?ignored=1#fragment', 'project:one'),
