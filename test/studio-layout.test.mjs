@@ -492,7 +492,7 @@ test("Studio uses a restrained graphite and warm-lantern product visual system",
   assert.match(markup, /class="rail-tools"/);
   assert.match(markup, /<summary aria-label="Visa projektverktyg">/);
   assert.equal((markup.match(/class="rail-action-label"/g) || []).length, 1, "the game library remains a single named destination; other tools live in one group");
-  assert.match(markup, /class="rail-tools-item" id="assetLibraryToggle"/, "Asset Library belongs inside the existing project-tools group");
+  assert.match(markup, /class="rail-action rail-tools-item" id="assetLibraryToggle"/, "Asset Library belongs inside the existing project-tools group");
   assert.match(cssSource, /\.studio \.studio-rail \{[\s\S]*?position: absolute;[\s\S]*?border-radius: 18px/);
   assert.match(appScript, /menu\.hidden=!open;backdrop\.hidden=!open/);
   assert.doesNotMatch(markup, /Slotspel i premiumklass|Plattformsspel/);
