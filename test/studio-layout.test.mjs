@@ -62,11 +62,12 @@ function decl(selector, property, media = null) {
 
 test("Studio loads its deferred application script as a separate asset", () => {
   const scripts = [...markup.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
-  assert.equal(scripts.length, 4, 'Sonic, Mission Replay, application and credits scripts are loaded');
+  assert.equal(scripts.length, 5, 'Sonic, Mission Replay, application, Asset Library and credits scripts are loaded');
   assert.match(markup, /<script type="module" src="\.\/sonic\.js"><\/script>/);
   assert.doesNotMatch(markup, /creative-studio\.js|creativeStudio|Skapa visuellt/);
   assert.doesNotMatch(cssSource, /\.creative-studio|\.creative-open|\.creative-workspace/);
   assert.match(markup, /<script src="\.\/studio\.js" defer><\/script>/);
+  assert.match(markup, /<script type="module" src="\.\/assets\.js"><\/script>/);
   assert.match(markup, /<script src="\.\/credits\.js" defer><\/script>/);
   assert.equal(scripts.filter(match => !/\bsrc\s*=/.test(match[1])).length, 0);
   assert.doesNotThrow(() => new Script(appScript, { filename: "demo/studio/studio.js" }));
@@ -491,6 +492,7 @@ test("Studio uses a restrained graphite and warm-lantern product visual system",
   assert.match(markup, /class="rail-tools"/);
   assert.match(markup, /<summary aria-label="Visa projektverktyg">/);
   assert.equal((markup.match(/class="rail-action-label"/g) || []).length, 1, "the game library remains a single named destination; other tools live in one group");
+  assert.match(markup, /class="rail-tools-item" id="assetLibraryToggle"/, "Asset Library belongs inside the existing project-tools group");
   assert.match(cssSource, /\.studio \.studio-rail \{[\s\S]*?position: absolute;[\s\S]*?border-radius: 18px/);
   assert.match(appScript, /menu\.hidden=!open;backdrop\.hidden=!open/);
   assert.doesNotMatch(markup, /Slotspel i premiumklass|Plattformsspel/);

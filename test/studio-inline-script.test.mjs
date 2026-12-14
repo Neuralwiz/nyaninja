@@ -7,17 +7,20 @@ const html = await readFile(new URL('../demo/studio/index.html', import.meta.url
 const css = await readFile(new URL('../demo/studio/studio.css', import.meta.url), 'utf8');
 const source = await readFile(new URL('../demo/studio/studio.js', import.meta.url), 'utf8');
 const credits = await readFile(new URL('../demo/studio/credits.js', import.meta.url), 'utf8');
+const assets = await readFile(new URL('../demo/studio/assets.js', import.meta.url), 'utf8');
 const studio = html + '\n' + source;
 const scripts = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)];
 
 test('Studio external application script is deferred and parses as valid JavaScript', () => {
-  assert.equal(scripts.length, 4, 'Studio loads Sonic, Mission Replay, application and credits scripts');
+  assert.equal(scripts.length, 5, 'Studio loads Sonic, Mission Replay, application, Asset Library and credits scripts');
   assert.match(html, /<script type="module" src="\.\/sonic\.js"><\/script>/);
   assert.match(html, /<script type="module" src="\.\/mission-replay\.js"><\/script>/);
   assert.doesNotMatch(html, /creative-studio\.js|creativeStudio|Skapa visuellt/);
   assert.doesNotMatch(css, /\.creative-studio|\.creative-open|\.creative-workspace/);
   assert.match(html, /<script src="\.\/studio\.js" defer><\/script>/);
+  assert.match(html, /<script type="module" src="\.\/assets\.js"><\/script>/);
   assert.match(html, /<script src="\.\/credits\.js" defer><\/script>/);
+  assert.doesNotThrow(() => new Script(assets), 'Asset Library application script parses as valid JavaScript');
   assert.equal(scripts.filter(match => !/\bsrc\s*=/.test(match[0])).length, 0);
   assert.doesNotThrow(() => new Script(source, { filename: 'demo/studio/studio.js' }));
   assert.doesNotThrow(() => new Script(credits, { filename: 'demo/studio/credits.js' }));

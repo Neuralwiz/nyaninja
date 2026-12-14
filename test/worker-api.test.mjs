@@ -143,13 +143,13 @@ test('project asset inventory issues short-lived private previews only for image
     async getGameAssetBudget() { return { budgetUsd: 10, spentUsd: 2, reservedUsd: 1, remainingUsd: 7 }; }
   };
   const assetEnv = { ...env, REPAIR_COORDINATOR: { getByName() { return assetProject; } } };
-  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/assets', {
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/'+previewProjectId+'/assets', {
     method: 'GET', identityHeader: 'x-nyaninja-project-key', identity: projectAccessKey
   }), assetEnv));
   assert.equal(result.status, 200);
   assert.equal(result.body.assets.length, 2);
   assert.equal(result.body.assets[0].previewUrl,
-    '/v1/projects/project-1/preview-file/' + 'a'.repeat(43) + '/public%2Fassets%2Fhero.png');
+    '/v1/projects/'+previewProjectId+'/preview-file/' + 'a'.repeat(43) + '/public%2Fassets%2Fhero.png');
   assert.equal(result.body.assets[0].previewExpiresAt > Date.now(), true);
   assert.equal(Object.hasOwn(result.body.assets[1], 'previewUrl'), false);
   assert.equal(calls.filter(call => call[0] === 'issueProjectPreviewCapability').length, 1);
@@ -158,7 +158,7 @@ test('project asset inventory issues short-lived private previews only for image
 
 test('project asset inventory rejects unauthenticated callers before issuing preview capabilities', async () => {
   calls.length = 0;
-  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/assets', {
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/'+previewProjectId+'/assets', {
     method: 'GET'
   }), env));
   assert.equal(result.status, 401);
