@@ -29,6 +29,27 @@ test('sandbox preview capability is short-lived, project-scoped and does not exp
  assert.throws(()=>store.issuePreviewCapability({projectId,projectKey:otherKey,now:1000}),/PROJECT_ACCESS_DENIED/);
 });
 
+test('issuing an asset-library preview capability does not revoke an already-open project preview', () => {
+ const store=createProjectOwnerAccessStore({storage:memoryStorage()});
+ const first=store.issuePreviewCapability({projectId,projectKey:ownerKey,now:1000,ttlMs:60_000});
+ const second=store.issuePreviewCapability({projectId,projectKey:ownerKey,now:2000,ttlMs:60_000});
+ assert.notEqual(first.token,second.token);
+ assert.equal(store.authorizePreviewCapability({projectId,token:first.token,now:3000}).authorized,true);
+ assert.equal(store.authorizePreviewCapability({projectId,token:second.token,now:3000}).authorized,true);
+ assert.equal(store.authorizePreviewCapability({projectId,token:first.token,now:first.expiresAt}).authorized,false);
+});
+
+test('preview capability store migrates the legacy single-token record without invalidating it', () => {
+ const storage=memoryStorage();
+ const store=createProjectOwnerAccessStore({storage});
+ const first=store.issuePreviewCapability({projectId,projectKey:ownerKey,now:1000,ttlMs:60_000});
+ const legacy=storage.kv.get('nyaninja:project-preview-capability:v1');
+ storage.kv.put('nyaninja:project-preview-capability:v1',{...legacy,schema:'nyaninja/project-preview-capability/v1'});
+ const second=store.issuePreviewCapability({projectId,projectKey:ownerKey,now:2000,ttlMs:60_000});
+ assert.equal(store.authorizePreviewCapability({projectId,token:first.token,now:3000}).authorized,true);
+ assert.equal(store.authorizePreviewCapability({projectId,token:second.token,now:3000}).authorized,true);
+});
+
 test('preview cookie is scoped to the exact project and parsed without accepting duplicates',()=>{
  const cookie=projectAccessCookieHeader(projectId,ownerKey);
  assert.ok(cookie.includes('HttpOnly'));

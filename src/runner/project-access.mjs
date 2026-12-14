@@ -91,9 +91,28 @@ export function createProjectOwnerAccessStore({ storage } = {}) {
       const token = randomBytes(32).toString('base64url');
       const tokenSha256 = createHash('sha256').update('nyaninja:project-preview:v1:' + projectId + ':' + token).digest('hex');
       const expiresAt = now + ttlMs;
-      storage.transactionSync(() => storage.kv.put(PREVIEW_CAPABILITY_KEY, {
-        schema: 'nyaninja/project-preview-capability/v1', projectId, tokenSha256, expiresAt
-      }));
+      storage.transactionSync(() => {
+        const prior = storage.kv.get(PREVIEW_CAPABILITY_KEY);
+        let capabilities = [];
+        if (prior?.projectId === projectId && prior.schema === 'nyaninja/project-preview-capabilities/v2' &&
+            Array.isArray(prior.capabilities)) {
+          capabilities = prior.capabilities.filter(item =>
+            Number.isSafeInteger(item?.expiresAt) && item.expiresAt > now &&
+            typeof item.tokenSha256 === 'string' && /^[a-f0-9]{64}$/.test(item.tokenSha256)
+          );
+        } else if (prior?.projectId === projectId && prior.schema === 'nyaninja/project-preview-capability/v1' &&
+            Number.isSafeInteger(prior.expiresAt) && prior.expiresAt > now &&
+            typeof prior.tokenSha256 === 'string' && /^[a-f0-9]{64}$/.test(prior.tokenSha256)) {
+          // Migrate the previous single-capability record without invalidating an open preview.
+          capabilities = [{ tokenSha256: prior.tokenSha256, expiresAt: prior.expiresAt }];
+        }
+        capabilities.push({ tokenSha256, expiresAt });
+        // Keep enough concurrent short-lived views for the owner without allowing unbounded DO state.
+        if (capabilities.length > 32) capabilities = capabilities.slice(-32);
+        storage.kv.put(PREVIEW_CAPABILITY_KEY, {
+          schema: 'nyaninja/project-preview-capabilities/v2', projectId, capabilities
+        });
+      });
       return { token, expiresAt };
     },
     authorizePreviewCapability({ projectId, token, now = Date.now() } = {}) {
@@ -103,16 +122,26 @@ export function createProjectOwnerAccessStore({ storage } = {}) {
         return { authorized: false, reason: 'PROJECT_PREVIEW_CAPABILITY_INVALID' };
       }
       const record = storage.kv.get(PREVIEW_CAPABILITY_KEY);
-      if (!record || record.schema !== 'nyaninja/project-preview-capability/v1' ||
-          record.projectId !== projectId || !Number.isSafeInteger(record.expiresAt) ||
-          record.expiresAt <= now || typeof record.tokenSha256 !== 'string' ||
-          !/^[a-f0-9]{64}$/.test(record.tokenSha256)) {
+      if (!record || record.projectId !== projectId) {
         return { authorized: false, reason: 'PROJECT_PREVIEW_CAPABILITY_EXPIRED_OR_UNKNOWN' };
       }
+      const capabilities = record.schema === 'nyaninja/project-preview-capabilities/v2' && Array.isArray(record.capabilities)
+        ? record.capabilities
+        : record.schema === 'nyaninja/project-preview-capability/v1'
+          ? [{ tokenSha256: record.tokenSha256, expiresAt: record.expiresAt }]
+          : [];
       const digest = createHash('sha256').update('nyaninja:project-preview:v1:' + projectId + ':' + token).digest();
-      const expected = Buffer.from(record.tokenSha256, 'hex');
-      const authorized = expected.length === digest.length && timingSafeEqual(expected, digest);
-      return { authorized, reason: authorized ? null : 'PROJECT_PREVIEW_CAPABILITY_DENIED', expiresAt: record.expiresAt };
+      let authorized = false, expiresAt = null;
+      for (const item of capabilities) {
+        if (!Number.isSafeInteger(item?.expiresAt) || item.expiresAt <= now ||
+            typeof item.tokenSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(item.tokenSha256)) continue;
+        const expected = Buffer.from(item.tokenSha256, 'hex');
+        const matches = expected.length === digest.length && timingSafeEqual(expected, digest);
+        if (matches) { authorized = true; expiresAt = item.expiresAt; }
+      }
+      return authorized
+        ? { authorized: true, reason: null, expiresAt }
+        : { authorized: false, reason: 'PROJECT_PREVIEW_CAPABILITY_DENIED' };
     }
   });
 }
