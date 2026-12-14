@@ -71,7 +71,7 @@ function result(job) {
 
 test('concurrent durable Runner claims have one winner and only the successor Mission generation can finish', async () => {
   const storage = fakeStorage();
-  let clock = new Date('2026-12-14T10:00:00.000Z');
+  let clock = new Date();
   const missionLeaseKey = 'nyaninja:mission-run-lease:' + digest('mission-race');
   const generationOne = {
     missionId: 'mission-race',
