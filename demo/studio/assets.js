@@ -8,14 +8,18 @@ const formatBytes=value=>{
   return size.toFixed(size>=10?0:1)+" "+units[index];
 };
 const formatMoney=value=>Number.isFinite(value)?"$"+value.toFixed(2):"—";
-let opened=false,loading=false;
+let opened=false,loading=false,returnFocus=null;
 function close(){
   opened=false;$("#assetLibrary").hidden=true;$("#assetLibraryBackdrop").hidden=true;
   $("#assetLibraryToggle").setAttribute("aria-expanded","false");
+  if(returnFocus&&typeof returnFocus.focus==="function")returnFocus.focus();
+  returnFocus=null;
 }
 function open(){
+  returnFocus=document.activeElement;
   opened=true;$("#assetLibrary").hidden=false;$("#assetLibraryBackdrop").hidden=false;
   $("#assetLibraryToggle").setAttribute("aria-expanded","true");
+  $("#assetLibraryClose").focus();
   load();
 }
 function textNode(tag,className,value){
