@@ -24,11 +24,11 @@ export function createProjectAssetDeleteTool({
 
   return Object.freeze({
     name: 'project_asset_delete',
-    description: 'Delete one saved binary asset from this project after checking the exact current SHA-256 and the current durable source snapshot. Refuses deletion while a source file or loaded asset manifest still references its path. Mission-plan execution treats workspace.delete as owner-approval work; direct chat execution requires an explicit owner request. Keeps immutable metadata history and content-addressed R2 bytes; only the active project inventory/path and quota are updated.',
+    description: 'Delete one saved binary asset from this project after checking the exact current SHA-256 and the current durable source snapshot. Refuses deletion while a source file or loaded asset manifest still references its path. Mission-plan execution treats project.asset.delete as owner-approval work; direct chat execution requires an explicit owner request. Keeps immutable metadata history and content-addressed R2 bytes; only the active project inventory/path and quota are updated.',
     risk: 'write',
     version: '1.0.0',
     capabilities: ['workspace.read', 'workspace.write', 'workspace.delete'],
-    effects: ['workspace.delete'],
+    effects: ['project.asset.delete'],
     inputSchema: {
       type: 'object',
       properties: {
@@ -38,8 +38,11 @@ export function createProjectAssetDeleteTool({
       required: ['assetId', 'expectedSha256'],
       additionalProperties: false
     },
-    execute: async ({ assetId, expectedSha256 } = {}) => {
-      await assertMissionRunFence();
+    execute: async ({ assetId, expectedSha256 } = {}, context = {}) => {
+      const assertFence = typeof context.assertMissionRunFence === 'function'
+        ? context.assertMissionRunFence : assertMissionRunFence;
+      const missionFence = context.missionFence ?? getMissionRunFence();
+      await assertFence();
       const asset = await coordinator.getProjectAsset({ projectId, assetId });
       if (!asset) return { status: 'not_found', reason: 'PROJECT_ASSET_NOT_FOUND', assetId };
       if (asset.sha256 !== expectedSha256) fail('PROJECT_ASSET_CONCURRENT_MODIFICATION');
@@ -58,19 +61,19 @@ export function createProjectAssetDeleteTool({
         };
       }
 
-      await assertMissionRunFence();
+      await assertFence();
       const result = await coordinator.deleteProjectAsset({
         projectId, assetId, expectedSha256,
         expectedWorkspaceRevision: snapshot.revision,
-        missionRunFence: getMissionRunFence()
+        missionRunFence
       });
       emit({
         type: 'workspace.asset_deleted',
         assetId: result.assetId, scope: result.scope, path: result.path,
         sha256: result.sha256, version: result.version,
-        revision: result.revision, size: result.size
+        revision: result.revision, workspaceRevision: snapshot.revision, size: result.size
       });
-      return { status: 'deleted', ...result };
+      return { status: 'deleted', ...result, workspaceRevision: snapshot.revision };
     }
   });
 }

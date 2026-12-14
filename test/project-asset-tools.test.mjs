@@ -37,7 +37,9 @@ test('project asset deletion is a write/delete capability and requires the exact
   const { tool, calls, events } = setup();
   assert.equal(tool.approvalPolicy, undefined);
   assert.equal(tool.risk, 'write');
-  assert.ok(tool.effects.includes('workspace.delete'));
+  assert.ok(tool.effects.includes('project.asset.delete'));
+  assert.ok(tool.capabilities.includes('workspace.delete'));
+  assert.equal(tool.effects.includes('workspace.delete'), false);
   await assert.rejects(() => tool.execute({ assetId: asset.assetId, expectedSha256: 'c'.repeat(64) }),
     /PROJECT_ASSET_CONCURRENT_MODIFICATION/);
   assert.equal(calls.some(([name]) => name === 'deleteProjectAsset'), false);
@@ -69,6 +71,8 @@ test('project asset deletion checks the Mission fence around the snapshot and mu
   assert.equal(calls.at(-1)[1].expectedWorkspaceRevision, 9);
   assert.equal(events[0].type, 'workspace.asset_deleted');
   assert.equal(events[0].sha256, asset.sha256);
+  assert.equal(events[0].workspaceRevision, 9);
+  assert.equal(result.workspaceRevision, 9);
 });
 
 test('project asset deletion fails closed when the durable source snapshot is unavailable', async () => {

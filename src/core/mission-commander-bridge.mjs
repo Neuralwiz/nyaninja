@@ -212,7 +212,8 @@ export function createCommanderMissionTaskAdapters({
     if (!decision?.allowed) return decision ?? { allowed: false, approved: false, reason: 'TASK_POLICY_DENIED' };
     const requiresOwnerApproval = task.requiresApproval === true ||
       tool.approvalPolicy === 'always' || tool.risk === 'external' ||
-      tool.effects?.includes('network.write') || tool.effects?.includes('workspace.delete');
+      tool.effects?.includes('network.write') || tool.effects?.includes('workspace.delete') ||
+      tool.effects?.includes('project.asset.delete');
     if (!requiresOwnerApproval) return { allowed: true, approved: true };
 
     const permitOwnerId = ownerId ?? projectId;

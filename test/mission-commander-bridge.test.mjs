@@ -1,7 +1,7 @@
 import test from 'node:test';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { createCommanderMissionBridge, commitCommanderMissionPlan, createRegistryMissionVerifier } from '../src/core/mission-commander-bridge.mjs';
+import { createCommanderMissionBridge, commitCommanderMissionPlan, createRegistryMissionVerifier, createCommanderMissionTaskAdapters } from '../src/core/mission-commander-bridge.mjs';
 import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
 import { ToolRegistry } from '../src/core/tool-registry.mjs';
 import { RunJournal, canonicalJson } from '../src/core/journal.mjs';
@@ -893,4 +893,55 @@ test('Commander forwards the current Mission generation into the task graph', as
   assert.equal(result.status, 'completed');
   assert.deepEqual(asserted, missionFence);
   assert.deepEqual(f.calls[0].missionFence, missionFence);
+});
+
+
+test('Commander requires owner approval for the project asset deletion effect', async () => {
+  const permitCalls = [];
+  const assetRegistry = new ToolRegistry();
+  assetRegistry.register({
+    name: 'project_asset_delete', version: '1.0.0',
+    description: 'Delete an unreferenced project asset',
+    risk: 'write', capabilities: ['workspace.read', 'workspace.delete'],
+    effects: ['project.asset.delete'],
+    inputSchema: {
+      type: 'object',
+      properties: {
+        assetId: { type: 'string' }, expectedSha256: { type: 'string' }
+      },
+      required: ['assetId', 'expectedSha256'], additionalProperties: false
+    },
+    execute: async () => ({ status: 'deleted' })
+  });
+  const assetBindings = [{
+    capabilityId: 'project.asset.delete', capabilityVersion: '1',
+    toolName: 'project_asset_delete', toolVersion: '1.0.0',
+    permissions: ['workspace.read', 'workspace.delete'],
+    toolCapabilities: ['workspace.read', 'workspace.delete']
+  }];
+  const adapters = createCommanderMissionTaskAdapters({
+    coordinator: {
+      async createOwnerPermit(input) {
+        permitCalls.push(input);
+        return { status: 'pending', actionDigest: 'c'.repeat(64), expiresAt: '2026-12-14T19:00:00.000Z' };
+      },
+      async consumeOwnerPermit() { throw new Error('NOT_EXPECTED'); }
+    },
+    registry: assetRegistry,
+    bindings: assetBindings,
+    authorizeTool: async () => ({ allowed: true })
+  });
+  const task = {
+    id: 'retire-asset', risk: 'write',
+    capability: { id: 'project.asset.delete', version: '1' },
+    context: { toolArguments: { assetId: 'hero-main', expectedSha256: 'b'.repeat(64) } }
+  };
+  const decision = await adapters.authorizeTask({
+    task, missionId: 'mission-1', projectId: 'project-1', planDigest: 'a'.repeat(64)
+  });
+  assert.equal(decision.allowed, false);
+  assert.equal(decision.reason, 'OWNER_APPROVAL_REQUIRED');
+  assert.equal(permitCalls.length, 1);
+  assert.equal(permitCalls[0].action.kind, 'mission.tool.execute');
+  assert.equal(permitCalls[0].action.toolName, 'project_asset_delete');
 });

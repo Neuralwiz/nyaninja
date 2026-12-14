@@ -493,3 +493,54 @@ test('runtime journals adaptive concurrency decisions without exposing task argu
   assert.equal(budget.input.source, 'runtime-capacity-test');
   assert.equal(JSON.stringify(budget).includes('toolArguments'), false);
 });
+
+
+test('project asset deletion dispatches as an asset-domain side effect, not an isolated workspace file edit', async () => {
+  const profile = [{
+    id: 'project.asset.delete', version: '1',
+    permissions: ['workspace.read', 'workspace.delete'], maxRisk: 'write'
+  }];
+  const binding = [{
+    capabilityId: 'project.asset.delete', capabilityVersion: '1',
+    toolName: 'project_asset_delete', toolVersion: '1.0.0',
+    permissions: ['workspace.read', 'workspace.delete'],
+    toolCapabilities: ['workspace.read', 'workspace.delete']
+  }];
+  const compiledPlan = compileMissionPlan({
+    plan: {
+      schema: 'nyaninja/mission-plan/v1', missionId: 'mission-asset-delete',
+      projectId: 'project-asset-delete', maxParallelism: 1,
+      tasks: [{
+        id: 'retire-asset', goal: 'Retire an unused project asset',
+        capability: { id: 'project.asset.delete', version: '1' },
+        risk: 'write', permissions: ['workspace.read', 'workspace.delete'],
+        dependsOn: [], context: { toolArguments: { assetId: 'hero-main', expectedSha256: 'b'.repeat(64) } },
+        resultSchema: 'nyaninja/task-result/v1'
+      }]
+    },
+    capabilityProfiles: profile
+  });
+  const calls = [];
+  const tools = new ToolRegistry();
+  tools.register({
+    name: 'project_asset_delete', version: '1.0.0',
+    description: 'Delete an unreferenced project asset',
+    risk: 'write', capabilities: ['workspace.read', 'workspace.delete'],
+    effects: ['project.asset.delete'],
+    inputSchema: {
+      type: 'object',
+      properties: {
+        assetId: { type: 'string' }, expectedSha256: { type: 'string' }
+      },
+      required: ['assetId', 'expectedSha256'], additionalProperties: false
+    },
+    execute: async args => { calls.push(args); return { status: 'deleted' }; }
+  });
+  const app = runtime();
+  const result = await app.runMissionTaskGraph({
+    compiledPlan, toolRegistry: tools, missionToolBindings: binding
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0], { assetId: 'hero-main', expectedSha256: 'b'.repeat(64) });
+});
