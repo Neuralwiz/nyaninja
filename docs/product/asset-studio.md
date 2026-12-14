@@ -1,25 +1,29 @@
-# FORGE Asset Studio
+# Asset production inside NyaNinja
 
-FORGE is a standalone asset-production application served at `asset.cryptchat.chat` by the existing NyaNinja Worker. It is not a second asset engine.
+Asset production is a capability of the active NyaNinja project and Mission, not a separately mounted application.
 
-## Runtime architecture
+## One authoritative runtime
 
-- The application shell lives under `demo/studio/asset-studio/` and is routed only on the `asset.cryptchat.chat` hostname.
-- Chat, project ownership, mission history, generation policy and provider calls use the existing NyaNinja `/api/chat` path.
-- Binary files remain in the existing project-owned `GAME_ASSETS` R2 bucket and project coordinator inventory.
-- Asset generation/editing uses the existing Grok Imagine tools, Art Bible, durable spend budget, immutable asset records, SHA-256 and compare-and-swap.
-- The app's local project identity is browser-generated. A first owner-sent prompt creates/claims its project namespace; paid generation is never started by page load.
-- The authenticated `GET /v1/projects/:id/assets` endpoint returns inventory metadata and the current shared budget. Asset bytes are fetched through the existing authenticated project asset route.
+- The active chat Mission supplies the project identity, workspace, policy context, receipts and cancellation boundary.
+- The existing project coordinator owns the asset inventory and metadata. Binary objects remain in the project's private `GAME_ASSETS` R2 namespace.
+- The same Mission-scoped tool registry exposes listing, budget inspection, generation, editing, batch generation, raster processing, procedural sprites, animation sequence compilation, validation and asset-pack publishing.
+- The project's Art Bible lives at `assets/art-bible.json` in the same workspace. It is read and updated with the workspace's normal compare-and-swap and Mission run fence.
+- Generation spend is reserved by the durable project budget. Hashes, immutable asset records and CAS remain authoritative.
+- Build hydration and project asset audit consume the same project inventory. Browser Run evidence is the final proof that exact registered asset hashes and animation frames were actually loaded and rendered.
 
-## Current UI scope
+## Supported workflow
 
-The initial vertical slice includes a dedicated responsive production workspace, natural-language asset requests, set/animation/refine modes, streamed agent activity, project asset gallery, previews, budget visibility, and hash/version inspector.
+1. Inspect the active project's workspace, asset inventory, Art Bible and remaining budget.
+2. Derive art direction and stable game-object bindings from the actual game requirements.
+3. Generate or edit assets, or use deterministic procedural sprites when that style is appropriate.
+4. Process images non-destructively; compile animation sequences from exact stored frame records.
+5. Update the game's source to reference the returned asset/sequence descriptors.
+6. Build and Browser Run the project, then inspect the asset audit. Stored or generated does not mean integrated or verified.
 
-Generation, storage, and source integrity are distinct from aesthetic approval, animation playback, or proof that an asset is used by a game build. The first UI slice exposes 2D raster production through both Grok Imagine and NyaNinja's deterministic procedural pixel-sprite atlas factory. The procedural route creates real RGBA sprite sheets with named animation frames and frame-level QA without a paid image-model call. It does not yet expose a complete 3D model authoring/import/preview workflow. Existing NyaNinja build hydration understands GLB, but that is not the same as a user-facing 3D asset pipeline. The inspector intentionally reports game usage as not proven until the build/browser audit establishes it. Animation-bound raster assets sharing the same object, sequence and state can be scrubbed and played in the studio; this is a visual preview of stored frames, not a substitute for the sequence compiler's hash/dimension verification.
+All of these operations use the existing chat Mission and project services. There is no separate asset database, registry, queue, provider client, project identity or Mission.
 
-## Important boundaries
+## Retired standalone prototype
 
-- A generated still image is not a finished animation. Animation mode asks the Operator to create bound frames and compile a verified sequence; if that sequence cannot be produced, the UI must not claim success.
-- A stored asset is not automatically used by a game.
-- The initial app creates its own project identity. Linking an existing NyaNinja project across domains requires a dedicated, authenticated project handoff; do not copy project secrets into a URL or guess them. Authenticated owner uploads now enter the same private R2 asset inventory through a same-origin route, with the existing store enforcing file signatures, allowed MIME/extension pairs, game-object binding, path safety, SHA-256 and compare-and-swap. Supported imports include raster images, GLB, audio, MP4 and WOFF2. Imported GLB files are integrity-checked and exportable; the current UI does not claim an interactive 3D viewport.
-- No second registry, art database, job queue, or provider integration is introduced.
+The former `demo/studio/asset-studio/` FORGE shell generated its own project ID, project key and Mission ID in browser storage. That was a second project lifecycle and is not the product architecture. Its standalone route is retired (HTTP 410); its static prototype is retained in the repository temporarily for reference only. Do not reconnect it or create a new asset subdomain.
+
+The next UI work belongs inside the main NyaNinja chat/workspace and must consume the already active project and Mission. It must not mint credentials or identities in the browser.
