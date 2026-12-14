@@ -98,3 +98,69 @@ test('Mission takeover between coordinator lease read and Runner enqueue prevent
   assert.deepEqual(await durable.list('runner-job:'), [],
     'a stale enqueue must leave no durable queued job or outbox event');
 });
+
+
+test('separate Runner bridge instances sharing Durable Object storage cannot double-claim one Mission job', async () => {
+  const storage = fakeStorage();
+  const missionId = 'mission-double-claim';
+  const lease = {
+    missionId,
+    runId: 'run-double-claim',
+    attemptId: 'attempt-double-claim',
+    generation: 7,
+    status: 'running',
+    leaseExpiresAt: new Date(Date.now() + 120_000).toISOString()
+  };
+  storage.kv.put('nyaninja:mission-run-lease:' + digest(missionId), lease);
+
+  // Two independently constructed bridge/store adapters model separate
+  // request handlers or isolates racing against the same SQLite DO storage.
+  const runnerA = createRunnerBridge({
+    store: createDurableObjectRunnerStore({ storage, prefix: 'nyaninja:runner:' }),
+    signingKey,
+    requireMissionFence: true
+  });
+  const runnerB = createRunnerBridge({
+    store: createDurableObjectRunnerStore({ storage, prefix: 'nyaninja:runner:' }),
+    signingKey,
+    requireMissionFence: true
+  });
+  const fence = {
+    missionId, runId: lease.runId,
+    attemptId: lease.attemptId, generation: lease.generation
+  };
+  const input = {
+    runId: lease.runId,
+    projectId: 'project-double-claim',
+    missionId,
+    idempotencyKey: 'same-task-claim',
+    source: { repository: 'Neuralwiz/nyaninja', commitSha: 'b'.repeat(40) },
+    task: {
+      kind: 'source-repair',
+      instructions: 'Run the pinned repair evaluator.',
+      allowedWritePaths: ['src/repair/fixtures']
+    },
+    evaluator: {
+      id: 'pinned-suite',
+      sha256: digest('pinned-evaluator-double-claim'),
+      argv: ['node', '--test', 'test/repair.test.mjs']
+    }
+  };
+  const { job } = await runnerA.enqueue(input, fence);
+
+  const claims = await Promise.all([
+    runnerA.claimNext({ runnerId: 'runner-isolate-a', supportedKinds: ['source-repair'] }),
+    runnerB.claimNext({ runnerId: 'runner-isolate-b', supportedKinds: ['source-repair'] })
+  ]);
+  const winners = claims.filter(Boolean);
+  assert.equal(winners.length, 1, 'exactly one independent bridge may acquire the durable job');
+  assert.equal(winners[0].job.jobId, job.jobId);
+  assert.equal(winners[0].job.attempt, 1);
+
+  const stored = await runnerA.getJob(job.jobId);
+  assert.equal(stored.state, 'running');
+  assert.equal(stored.attempt, 1);
+  assert.equal(stored.lease.runnerId, winners[0].capability.runnerId);
+  assert.equal(stored.missionFence.generation, lease.generation);
+  assert.equal(stored.missionOutbox.filter(event => event.payload.state === 'running').length, 1);
+});
