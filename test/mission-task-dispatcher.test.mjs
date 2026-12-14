@@ -521,6 +521,7 @@ test('project asset deletion dispatches as an asset-domain side effect, not an i
     capabilityProfiles: profile
   });
   const calls = [];
+  const order = [];
   const tools = new ToolRegistry();
   tools.register({
     name: 'project_asset_delete', version: '1.0.0',
@@ -534,13 +535,19 @@ test('project asset deletion dispatches as an asset-domain side effect, not an i
       },
       required: ['assetId', 'expectedSha256'], additionalProperties: false
     },
-    execute: async args => { calls.push(args); return { status: 'deleted' }; }
+    execute: async args => { order.push('execute'); calls.push(args); return { status: 'deleted' }; }
   });
   const app = runtime();
   const result = await app.runMissionTaskGraph({
-    compiledPlan, toolRegistry: tools, missionToolBindings: binding
+    compiledPlan, toolRegistry: tools, missionToolBindings: binding,
+    consumeApproval: async input => {
+      order.push('approval');
+      assert.equal(input.toolName, 'project_asset_delete');
+      assert.deepEqual(input.arguments, { assetId: 'hero-main', expectedSha256: 'b'.repeat(64) });
+    }
   });
   assert.equal(result.status, 'completed');
   assert.equal(calls.length, 1);
+  assert.deepEqual(order, ['approval', 'execute']);
   assert.deepEqual(calls[0], { assetId: 'hero-main', expectedSha256: 'b'.repeat(64) });
 });

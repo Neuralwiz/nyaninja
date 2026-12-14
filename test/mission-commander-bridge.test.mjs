@@ -896,8 +896,10 @@ test('Commander forwards the current Mission generation into the task graph', as
 });
 
 
-test('Commander requires owner approval for the project asset deletion effect', async () => {
+test('Commander requires and consumes the exact owner permit for project asset deletion', async () => {
   const permitCalls = [];
+  const consumed = [];
+  let permitStatus = 'pending';
   const assetRegistry = new ToolRegistry();
   assetRegistry.register({
     name: 'project_asset_delete', version: '1.0.0',
@@ -923,9 +925,9 @@ test('Commander requires owner approval for the project asset deletion effect', 
     coordinator: {
       async createOwnerPermit(input) {
         permitCalls.push(input);
-        return { status: 'pending', actionDigest: 'c'.repeat(64), expiresAt: '2026-12-14T19:00:00.000Z' };
+        return { status: permitStatus, actionDigest: 'c'.repeat(64), expiresAt: '2026-12-14T19:00:00.000Z' };
       },
-      async consumeOwnerPermit() { throw new Error('NOT_EXPECTED'); }
+      async consumeOwnerPermit(input) { consumed.push(input); }
     },
     registry: assetRegistry,
     bindings: assetBindings,
@@ -936,12 +938,26 @@ test('Commander requires owner approval for the project asset deletion effect', 
     capability: { id: 'project.asset.delete', version: '1' },
     context: { toolArguments: { assetId: 'hero-main', expectedSha256: 'b'.repeat(64) } }
   };
-  const decision = await adapters.authorizeTask({
+  const identity = {
     task, missionId: 'mission-1', projectId: 'project-1', planDigest: 'a'.repeat(64)
-  });
-  assert.equal(decision.allowed, false);
-  assert.equal(decision.reason, 'OWNER_APPROVAL_REQUIRED');
+  };
+  const pending = await adapters.authorizeTask(identity);
+  assert.equal(pending.allowed, false);
+  assert.equal(pending.reason, 'OWNER_APPROVAL_REQUIRED');
   assert.equal(permitCalls.length, 1);
   assert.equal(permitCalls[0].action.kind, 'mission.tool.execute');
   assert.equal(permitCalls[0].action.toolName, 'project_asset_delete');
+
+  permitStatus = 'approved';
+  const approved = await adapters.authorizeTask(identity);
+  assert.equal(approved.allowed, true);
+  await adapters.consumeApproval({
+    task, toolName: 'project_asset_delete', toolVersion: '1.0.0',
+    arguments: task.context.toolArguments,
+    missionId: 'mission-1', projectId: 'project-1', planDigest: 'a'.repeat(64)
+  });
+  assert.equal(permitCalls.length, 2);
+  assert.equal(consumed.length, 1);
+  assert.equal(consumed[0].permitId, permitCalls[1].permitId);
+  assert.deepEqual(consumed[0].action, permitCalls[1].action);
 });

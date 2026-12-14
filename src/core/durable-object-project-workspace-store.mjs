@@ -442,13 +442,13 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
       if (!Number.isSafeInteger(totalBytes) || totalBytes > MAX_EXECUTION_SNAPSHOT_BYTES) {
         fail('PROJECT_WORKSPACE_EXECUTION_SNAPSHOT_TOO_LARGE');
       }
-      const files = await Promise.all(snapshot.files.map(async row => {
-        const current = await this.readFile({ path: row.path });
-        if (!current || current.sha256 !== row.sha256 || current.size !== row.size) {
+      const files = snapshot.files.map(row => {
+        const content = readBlob(row.sha256);
+        if (new TextEncoder().encode(content).byteLength !== row.size) {
           fail('PROJECT_WORKSPACE_REFERENCE_SNAPSHOT_CHANGED');
         }
-        return { path: current.path, content: current.content };
-      }));
+        return { path: row.path, content };
+      });
       return { revision: snapshot.revision, totalBytes, files };
     },
     async getSnapshot() {

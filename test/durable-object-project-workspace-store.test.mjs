@@ -203,13 +203,13 @@ test('workspace reference snapshot reads bounded file contents without persistin
   const storage = fakeStorage();
   const store = createDurableObjectProjectWorkspaceStore({ storage });
   const first = await store.writeFile({
-    path: 'src/asset-consumer.js', content: "const hero = '/assets/hero.png';",
+    path: 'src/asset-consumer.js', content: ' '.repeat(13000) + "const hero = '/assets/hero.png';",
     mode: 'create', expectedSha256: null
   });
   const snapshot = await store.getReferenceSnapshot();
   assert.equal(snapshot.revision, first.revision);
   assert.equal(snapshot.files.length, 1);
   assert.equal(snapshot.files[0].path, 'src/asset-consumer.js');
-  assert.equal(snapshot.files[0].content, "const hero = '/assets/hero.png';");
+  assert.equal(snapshot.files[0].content, ' '.repeat(13000) + "const hero = '/assets/hero.png';");
   assert.equal([...storage.kv.list({ prefix: 'nyaninja:workspace:execution-snapshot:' })].length, 0);
 });

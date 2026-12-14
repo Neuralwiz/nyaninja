@@ -154,7 +154,7 @@ export function createMissionTaskDispatcher({
     if (typeof input.assertMissionRunFence === 'function') await input.assertMissionRunFence();
     if (task.requiresApproval === true || tool.approvalPolicy === 'always' ||
         tool.risk === 'external' || tool.effects.includes('network.write') ||
-        tool.effects.includes('workspace.delete')) {
+        tool.effects.includes('workspace.delete') || tool.effects.includes('project.asset.delete')) {
       if (typeof consumeApproval !== 'function') fail('OWNER_APPROVAL_CONSUMER_UNAVAILABLE');
       await consumeApproval({
         task: structuredClone(taskWithResolvedArguments), toolName: tool.name, toolVersion: tool.version,
