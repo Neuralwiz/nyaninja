@@ -14,7 +14,7 @@ export function createProjectAssetDeleteTool({
   getMissionRunFence = () => null
 } = {}) {
   if (typeof coordinator?.getProjectAsset !== 'function' ||
-      typeof coordinator?.getWorkspaceExecutionSnapshot !== 'function' ||
+      typeof coordinator?.getWorkspaceReferenceSnapshot !== 'function' ||
       typeof coordinator?.deleteProjectAsset !== 'function' ||
       typeof projectId !== 'string' || !/^[a-f0-9]{32}$/.test(projectId) ||
       typeof assertMissionRunFence !== 'function' ||
@@ -27,7 +27,7 @@ export function createProjectAssetDeleteTool({
     description: 'Delete one saved binary asset from this project after checking the exact current SHA-256 and the current durable source snapshot. Refuses deletion while a source file or loaded asset manifest still references its path. Mission-plan execution treats project.asset.delete as owner-approval work; direct chat execution requires an explicit owner request. Keeps immutable metadata history and content-addressed R2 bytes; only the active project inventory/path and quota are updated.',
     risk: 'write',
     version: '1.0.0',
-    capabilities: ['workspace.read', 'workspace.write', 'workspace.delete'],
+    capabilities: ['workspace.read', 'workspace.delete'],
     effects: ['project.asset.delete'],
     inputSchema: {
       type: 'object',
@@ -47,7 +47,7 @@ export function createProjectAssetDeleteTool({
       if (!asset) return { status: 'not_found', reason: 'PROJECT_ASSET_NOT_FOUND', assetId };
       if (asset.sha256 !== expectedSha256) fail('PROJECT_ASSET_CONCURRENT_MODIFICATION');
 
-      const snapshot = await coordinator.getWorkspaceExecutionSnapshot();
+      const snapshot = await coordinator.getWorkspaceReferenceSnapshot();
       if (!snapshot || !Array.isArray(snapshot.files) || !Number.isSafeInteger(snapshot.revision)) {
         fail('PROJECT_ASSET_REFERENCE_SNAPSHOT_UNAVAILABLE');
       }
@@ -65,7 +65,7 @@ export function createProjectAssetDeleteTool({
       const result = await coordinator.deleteProjectAsset({
         projectId, assetId, expectedSha256,
         expectedWorkspaceRevision: snapshot.revision,
-        missionRunFence
+        missionRunFence: missionFence
       });
       emit({
         type: 'workspace.asset_deleted',

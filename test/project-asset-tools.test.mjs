@@ -13,7 +13,7 @@ function setup({ files = [], snapshotAvailable = true, currentAsset = asset } = 
   const events = [];
   const coordinator = {
     async getProjectAsset(input) { calls.push(['getProjectAsset', input]); return currentAsset; },
-    async getWorkspaceExecutionSnapshot() {
+    async getWorkspaceReferenceSnapshot() {
       calls.push(['getWorkspaceExecutionSnapshot']);
       return snapshotAvailable ? { revision: 9, files } : null;
     },
@@ -39,6 +39,7 @@ test('project asset deletion is a write/delete capability and requires the exact
   assert.equal(tool.risk, 'write');
   assert.ok(tool.effects.includes('project.asset.delete'));
   assert.ok(tool.capabilities.includes('workspace.delete'));
+  assert.equal(tool.capabilities.includes('workspace.write'), false);
   assert.equal(tool.effects.includes('workspace.delete'), false);
   await assert.rejects(() => tool.execute({ assetId: asset.assetId, expectedSha256: 'c'.repeat(64) }),
     /PROJECT_ASSET_CONCURRENT_MODIFICATION/);

@@ -436,6 +436,21 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
     getRevision() {
       return (storage.kv.get(metaKey) ?? { revision: 0 }).revision;
     },
+    async getReferenceSnapshot() {
+      const snapshot = await this.getSnapshot();
+      const totalBytes = snapshot.files.reduce((sum, file) => sum + file.size, 0);
+      if (!Number.isSafeInteger(totalBytes) || totalBytes > MAX_EXECUTION_SNAPSHOT_BYTES) {
+        fail('PROJECT_WORKSPACE_EXECUTION_SNAPSHOT_TOO_LARGE');
+      }
+      const files = await Promise.all(snapshot.files.map(async row => {
+        const current = await this.readFile({ path: row.path });
+        if (!current || current.sha256 !== row.sha256 || current.size !== row.size) {
+          fail('PROJECT_WORKSPACE_REFERENCE_SNAPSHOT_CHANGED');
+        }
+        return { path: current.path, content: current.content };
+      }));
+      return { revision: snapshot.revision, totalBytes, files };
+    },
     async getSnapshot() {
       const files = await this.listFiles();
       const meta = storage.kv.get(metaKey) ?? { revision: 0, fileCount: 0, blobBytes: 0 };

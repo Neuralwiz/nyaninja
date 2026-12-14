@@ -197,3 +197,19 @@ test('workspace revision is available synchronously for atomic cross-store compa
   await store.deleteFile({ path: 'src/asset-consumer.js', expectedSha256: created.sha256 });
   assert.equal(store.getRevision(), created.revision + 1);
 });
+
+
+test('workspace reference snapshot reads bounded file contents without persisting an execution snapshot', async () => {
+  const storage = fakeStorage();
+  const store = createDurableObjectProjectWorkspaceStore({ storage });
+  const first = await store.writeFile({
+    path: 'src/asset-consumer.js', content: "const hero = '/assets/hero.png';",
+    mode: 'create', expectedSha256: null
+  });
+  const snapshot = await store.getReferenceSnapshot();
+  assert.equal(snapshot.revision, first.revision);
+  assert.equal(snapshot.files.length, 1);
+  assert.equal(snapshot.files[0].path, 'src/asset-consumer.js');
+  assert.equal(snapshot.files[0].content, "const hero = '/assets/hero.png';");
+  assert.equal([...storage.kv.list({ prefix: 'nyaninja:workspace:execution-snapshot:' })].length, 0);
+});
