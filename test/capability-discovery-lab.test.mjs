@@ -94,3 +94,10 @@ test('enforces total attempt and cost budgets across every experiment arm', () =
   assert.throws(() => evaluateCapabilityExperiment({ experiment: value, measurements: rows }),
     /CAPABILITY_EXPERIMENT_RESOURCE_BUDGET_EXCEEDED/);
 });
+
+test('no-change control must use the exact baseline environment', () => {
+  const rows = measurements().map(item => item.arm === 'no_change'
+    ? { ...item, environmentDigest: hash('other-control') } : item);
+  assert.throws(() => evaluateCapabilityExperiment({ experiment: experiment(), measurements: rows }),
+    /CAPABILITY_NO_CHANGE_ENVIRONMENT_MISMATCH/);
+});
