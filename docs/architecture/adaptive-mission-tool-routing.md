@@ -46,4 +46,4 @@ The primary provider is preferred. Fallback order is explicit and deterministic.
 
 ## Scope
 
-This provides deterministic availability-based failover among preconfigured equivalent tools. It does not yet perform automatic external plugin installation, model selection, runtime creation, or capability conformance for arbitrary third-party adapters. Those require separate trusted discovery and conformance workflows.
+This provides deterministic availability-based failover among preconfigured equivalent tools. Availability currently comes from the trusted ToolRegistry's Core-managed availability flag; this change does not add the live connector health-probe loop that updates that flag. It also does not yet perform automatic external plugin installation, model selection, runtime creation, or capability conformance for arbitrary third-party adapters. Those require separate trusted discovery and conformance workflows.
