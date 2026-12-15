@@ -35,10 +35,10 @@ export function createWorldForgeGameTool({ runtime, emit = () => {} } = {}) {
       if (context?.signal?.aborted) throw new Error('WORLDFORGE_GAME_TOOL_ABORTED');
       const boundedWorld = world => world && Array.isArray(world.resources) &&
         Array.isArray(world.nodes) && Array.isArray(world.flows) &&
-        world.resources.length >= 1 && world.resources.length <= 12 &&
-        world.nodes.length >= 1 && world.nodes.length <= 32 &&
-        world.flows.length <= 64 && Number.isInteger(world.horizon) &&
-        world.horizon >= 1 && world.horizon <= 250;
+        world.resources.length >= 1 && world.resources.length <= 6 &&
+        world.nodes.length >= 1 && world.nodes.length <= 12 &&
+        world.flows.length <= 24 && Number.isInteger(world.horizon) &&
+        world.horizon >= 1 && world.horizon <= 120;
       if (!boundedWorld(baselineWorld) || !boundedWorld(candidateWorld) ||
           baselineWorld.seed !== candidateWorld.seed ||
           baselineWorld.horizon !== candidateWorld.horizon ||
@@ -60,8 +60,14 @@ export function createWorldForgeGameTool({ runtime, emit = () => {} } = {}) {
       const result = {
         schema: 'nyaninja/worldforge-game-design-result/v1',
         status: 'brief_ready',
-        baseline: { id: baseline.id, digest: baseline.digest, metrics: baselineRun.metrics },
-        candidate: { id: candidate.id, digest: candidate.digest, metrics: candidateRun.metrics },
+        baseline: { id: baseline.id, digest: baseline.digest, metrics: {
+          unmetDemand: baselineRun.metrics.unmetDemand, spill: baselineRun.metrics.spill,
+          losses: baselineRun.metrics.losses, ticksCompleted: baselineRun.ticksCompleted
+        } },
+        candidate: { id: candidate.id, digest: candidate.digest, metrics: {
+          unmetDemand: candidateRun.metrics.unmetDemand, spill: candidateRun.metrics.spill,
+          losses: candidateRun.metrics.losses, ticksCompleted: candidateRun.ticksCompleted
+        } },
         comparison: { digest: comparison.digest, summary: comparison.summary,
           scenarioFindings: gameBrief.gameDesign.scenarioFindings },
         simulationEvidence: { baselineDigest: baselineRun.digest,
@@ -70,7 +76,6 @@ export function createWorldForgeGameTool({ runtime, emit = () => {} } = {}) {
             candidateRun.evidence.perResourceConservationChecked,
           simulationOnly: true, realWorldValidated: false },
         gameBrief,
-        assetSetDraft: gameBrief.assetSetDraft,
         nextActions: [
           { tool: 'game_asset_generate_set', purpose: 'Create the cohesive world-derived asset set using assetSetDraft.' },
           { tool: 'workspace_write_file', purpose: 'Implement world graph, resource simulation and player controls from gameBrief.' },
