@@ -50,9 +50,16 @@ test('missing connection and multiple accounts become explicit owner-action bloc
   const missing = fixture({ connections: [] });
   await assert.rejects(missing.tools[0].execute({}), /GITHUB_CONNECTION_NOT_FOUND/);
   const multiple = fixture({ connections: [
-    { provider: 'github', accountId: '42' }, { provider: 'github', accountId: '84' }
+    { provider: 'github', accountId: '42', subject: 'Neuralwiz' },
+    { provider: 'github', accountId: '84', subject: 'SecondAccount' }
   ] });
-  await assert.rejects(multiple.tools[0].execute({}), /GITHUB_ACCOUNT_SELECTION_REQUIRED/);
+  const selection = await multiple.tools[0].execute({});
+  assert.equal(selection.status, 'account_selection_required');
+  assert.deepEqual(selection.accounts, [
+    { accountId: '42', subject: 'Neuralwiz' },
+    { accountId: '84', subject: 'SecondAccount' }
+  ]);
+  await assert.rejects(multiple.tools[1].execute({}), /GITHUB_ACCOUNT_SELECTION_REQUIRED/);
   const selected = fixture({ connections: [
     { provider: 'github', accountId: '42' }, { provider: 'github', accountId: '84' }
   ], identityValue: { accountId: '84', login: 'SecondAccount', installationCount: 2 } });
