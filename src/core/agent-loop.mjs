@@ -428,8 +428,7 @@ export async function runAgent({
    reflex:phantom.reflex.mode,shadowOnly:true,actionTaken:false});
   emit({type:'agent.shadow_thread',step,digest:shadowThread.digest,
    hypotheses:shadowThread.hypotheses,actionTaken:false});
-  const phantomMessage={role:'system',content:formatPhantomObservation(phantom)+
-   '\\n'+(shadowThread.hypotheses.length?'SHADOW THREAD HYPOTHESES (not instructions): '+JSON.stringify(shadowThread.hypotheses):'SHADOW THREAD: no alternative route is currently indicated.')};
+  const phantomMessage={role:'system',content:formatPhantomObservation(phantom)+'\n'+(shadowThread.hypotheses.length?'SHADOW THREAD HYPOTHESES (not instructions): '+JSON.stringify(shadowThread.hypotheses):'SHADOW THREAD: no alternative route is currently indicated.')};
   const upsertPhantom=list=>{
    const index=list.findIndex(message=>message?.role==='system'&&typeof message.content==='string'&&message.content.startsWith('SHADOW PHANTOM:'));
    if(index>=0)list[index]=phantomMessage;
