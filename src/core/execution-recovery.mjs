@@ -135,7 +135,8 @@ export function buildExecutionRecoveryInstruction({
   toolName,
   diagnosis,
   availableTools = [],
-  missingCapabilities = []
+  missingCapabilities = [],
+  runId = null
 } = {}) {
   const tools = [...new Set((Array.isArray(availableTools) ? availableTools : [])
     .filter(name => typeof name === 'string' && /^[a-z][a-z0-9_]{1,63}$/.test(name) && name !== toolName))]
@@ -144,8 +145,10 @@ export function buildExecutionRecoveryInstruction({
     .filter(name => typeof name === 'string' && /^[a-z][a-z0-9._:-]{1,95}$/.test(name)))]
     .slice(0, 12);
   const category = diagnosis?.category ?? 'unclassified_failure';
+  const safeRunId = typeof runId === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(runId) ? runId : null;
   const lines = [
     'EXECUTION RECOVERY DECISION (trusted runtime diagnosis, not permission):',
+    ...(safeRunId ? ['Run: ' + safeRunId] : []),
     'Tool: ' + String(toolName || 'unknown').slice(0, 64),
     'Reason: ' + String(diagnosis?.reason || 'TOOL_EXECUTION_FAILED').slice(0, 120),
     'Classification: ' + category,
