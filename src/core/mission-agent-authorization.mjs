@@ -15,7 +15,7 @@ export function createMissionAgentAuthorization({
 } = {}) {
   if (typeof projectId !== 'string' || !projectId.trim() ||
       typeof missionStore?.getMission !== 'function' ||
-      typeof missionStore?.getCurrentProfileDigests !== 'function' ||
+      typeof missionStore?.getCurrentProfileDigests !== 'function' ||\n      typeof missionStore?.getBotProfile !== 'function' ||
       typeof taskStore?.getTaskStates !== 'function' ||
       typeof runLeaseStore?.assertFence !== 'function' ||
       typeof now !== 'function') fail('MISSION_AGENT_AUTHORIZATION_ADAPTERS_REQUIRED');
@@ -40,7 +40,7 @@ export function createMissionAgentAuthorization({
     if (!task?.worker || task.worker.id !== agentId) {
       return { allowed: false, reason: 'MISSION_AGENT_TASK_ASSIGNMENT_MISMATCH' };
     }
-    if (mission.botProfileDigest) {
+    const activeProfile = await missionStore.getBotProfile({ id: agentId });\n    if (!activeProfile || activeProfile.status !== 'active' || activeProfile.version !== task.worker.version) {\n      return { allowed: false, reason: 'MISSION_AGENT_PROFILE_INACTIVE' };\n    }\n    if (mission.botProfileDigest) {
       const workerAssignments = mission.compiledPlan.tasks.filter(item => item.worker).map(item => item.worker);
       const current = missionStore.getCurrentProfileDigests({ compiledPlan: mission.compiledPlan, workerAssignments });
       if (current?.botProfileDigest !== mission.botProfileDigest) {
