@@ -14,6 +14,9 @@ import { createToolImmuneController } from './tool-immune-engine.mjs';
 import { createAdversarialExperimentPlan, runAdversarialExperiment } from './adversarial-experiment-engine.mjs';
 import { createCapabilityExperiment as buildCapabilityExperiment, evaluateCapabilityExperiment as evaluateCapabilityEvidence } from './capability-discovery-lab.mjs';
 import { evaluatePairedCapabilityRuns } from './capability-paired-evaluation.mjs';
+import { simulateWorld as simulateWorldModel } from '../worldforge/world-engine.mjs';
+import { createWorldBreakPlan as buildWorldBreakPlan, verifyWorldBreakPlan } from '../worldforge/world-breaker.mjs';
+import { compareWorlds as compareWorldModels, createWorldTransferHypothesis as buildWorldTransferHypothesis } from '../worldforge/world-comparison.mjs';
 import { createCapabilityGap as buildCapabilityGap, verifyCapabilityGap, createCapabilityHypotheses as buildCapabilityHypotheses, createCapabilityResearchBrief, verifyCapabilityResearchBrief, assessCapabilityPromotion as assessCapabilityPromotionEvidence } from './capability-development-cycle.mjs';
 import { buildToolGenomeSnapshot, proposeToolCompositionFromRegistry, verifyRegistryCompositionProposal, assessToolRetirementFromJournal } from './tool-genome.mjs';
 import { deriveAttentionSignalsFromJournal, rankCognitiveAttention } from './cognitive-attention.mjs';
@@ -280,6 +283,68 @@ export function createNyaNinjaRuntime({
       journalReceipt: { id: receipt.id, hash: receipt.hash },
       promotionPerformed: false
     });
+  };
+
+  const simulateWorld = async ({ model, scenario = null, maxTicks = 10000 } = {}) => {
+    const run = simulateWorldModel({ model, scenario, maxTicks });
+    const receipt = await sharedJournal.append({
+      kind: 'cognition', name: 'cognition.worldforge_simulation', status: 'completed',
+      input: { missionId, projectId, modelDigest: model.digest, scenarioDigest: run.scenarioDigest,
+        seed: run.seed, requestedHorizon: model.horizon, ticksCompleted: run.ticksCompleted },
+      output: { runDigest: run.digest, metrics: run.metrics,
+        conservationChecked: run.evidence.perResourceConservationChecked,
+        simulationOnly: true, realWorldValidated: false,
+        productionMutation: false, executionAuthority: 'none' }
+    });
+    return Object.freeze({ ...run, journalReceipt: { id: receipt.id, hash: receipt.hash } });
+  };
+
+  const createWorldBreakPlan = async ({ model, maxScenarios = 12 } = {}) => {
+    const plan = buildWorldBreakPlan({ model, maxScenarios });
+    const receipt = await sharedJournal.append({
+      kind: 'cognition', name: 'cognition.worldforge_break_plan', status: 'completed',
+      input: { missionId, projectId, modelDigest: model.digest, maxScenarios },
+      output: { planDigest: plan.digest, scenarioCount: plan.generatedCount,
+        exhaustiveCoverage: false, executionAuthority: 'none' }
+    });
+    return Object.freeze({ ...plan, journalReceipt: { id: receipt.id, hash: receipt.hash } });
+  };
+
+  const compareWorlds = async ({ baseline, candidate, breakPlan } = {}) => {
+    if (!verifyWorldBreakPlan(breakPlan) || !sharedJournal.entries.some(entry =>
+      entry.name === 'cognition.worldforge_break_plan' &&
+      entry.output?.planDigest === breakPlan.digest &&
+      entry.input?.modelDigest === baseline?.digest)) {
+      throw new Error('WORLDFORGE_BREAK_PLAN_NOT_BOUND_TO_MISSION');
+    }
+    const comparison = compareWorldModels({ baseline, candidate, breakPlan });
+    const receipt = await sharedJournal.append({
+      kind: 'cognition', name: 'cognition.worldforge_comparison', status: 'completed',
+      input: { missionId, projectId, baselineDigest: baseline.digest,
+        candidateDigest: candidate.digest, breakPlanDigest: breakPlan.digest },
+      output: { comparisonDigest: comparison.digest, summary: comparison.summary,
+        simulationOnly: true, realWorldValidated: false,
+        candidateAccepted: false, candidatePromoted: false, executionAuthority: 'none' }
+    });
+    return Object.freeze({ ...comparison, journalReceipt: { id: receipt.id, hash: receipt.hash } });
+  };
+
+  const proposeWorldTransfer = async ({ sourceComparison, sourceWorldDigest,
+    targetWorldDigest, principle, expectedEffect } = {}) => {
+    if (!sharedJournal.entries.some(entry => entry.name === 'cognition.worldforge_comparison' &&
+      entry.output?.comparisonDigest === sourceComparison?.digest)) {
+      throw new Error('WORLDFORGE_SOURCE_COMPARISON_NOT_BOUND_TO_MISSION');
+    }
+    const hypothesis = buildWorldTransferHypothesis({ sourceComparison, sourceWorldDigest,
+      targetWorldDigest, principle, expectedEffect });
+    const receipt = await sharedJournal.append({
+      kind: 'cognition', name: 'cognition.worldforge_transfer_hypothesis', status: 'completed',
+      input: { missionId, projectId, sourceComparisonDigest: sourceComparison.digest,
+        sourceWorldDigest, targetWorldDigest },
+      output: { hypothesisDigest: hypothesis.digest, status: hypothesis.status,
+        targetWorldChanged: false, permissionsTransferred: false, executionAuthority: 'none' }
+    });
+    return Object.freeze({ ...hypothesis, journalReceipt: { id: receipt.id, hash: receipt.hash } });
   };
 
   const proposeToolComposition = async ({ registry: targetRegistry, ...proposalInput } = {}) => {
@@ -873,7 +938,9 @@ export function createNyaNinjaRuntime({
       path: file.path, sha256: file.sha256
     })))).digest('hex');
     const candidateDigest = digestFiles(candidate.files);
-    const baselineDigest = manifestDigest(baseline.files);
+    const baselineManifestDigest = manifestDigest(baseline.files);
+    if (baseline.digest !== baselineManifestDigest) throw new Error('CAPABILITY_BASELINE_MANIFEST_DIGEST_MISMATCH');
+    const baselineDigest = digestFiles(baseline.files);
     const selected = hypothesisReceipt.output.candidates.find(item => item.id === hypothesisId);
     if (selected.candidateDigest !== candidateDigest) throw new Error('CAPABILITY_CANDIDATE_DIGEST_DOES_NOT_MATCH_HYPOTHESIS');
     const taskSet = tasks => createHash('sha256').update(JSON.stringify(tasks.map(task => ({
@@ -1035,6 +1102,10 @@ export function createNyaNinjaRuntime({
     summarizePredictionCalibration,
     evaluateMissionTwin,
     recordWorldEvidence,
+    simulateWorld,
+    createWorldBreakPlan,
+    compareWorlds,
+    proposeWorldTransfer,
     proposeToolComposition,
     assessToolRetirement,
     quarantineTool,
