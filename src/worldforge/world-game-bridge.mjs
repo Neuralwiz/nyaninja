@@ -272,6 +272,39 @@ export function verifyWorldGameBrief(brief) {
   }
 }
 
+/** Verify the project-side marker against the exact journaled brief and frozen workspace file hash. */
+export function verifyWorldForgeProjectBinding({ file, briefReceipt } = {}) {
+  const unknown = reason => Object.freeze({ status: 'unknown', reason });
+  if (file?.path !== 'worldforge/brief-binding.json' || typeof file.content !== 'string' ||
+      typeof file.sha256 !== 'string' || !HASH.test(file.sha256) ||
+      briefReceipt?.name !== 'cognition.worldforge_game_brief_created' ||
+      !HASH.test(briefReceipt.output?.briefDigest ?? '')) {
+    return unknown('WORLD_FORGE_BINDING_INPUT_INVALID');
+  }
+  const sourceSha256 = createHash('sha256').update(file.content).digest('hex');
+  if (sourceSha256 !== file.sha256) return unknown('WORLD_FORGE_BINDING_FILE_HASH_MISMATCH');
+  try {
+    const binding = JSON.parse(file.content);
+    const { digest: bindingDigest, ...bindingPayload } = binding;
+    const valid = binding.schema === 'nyaninja/worldforge-project-binding/v1' &&
+      HASH.test(bindingDigest ?? '') && sha(bindingPayload) === bindingDigest &&
+      binding.briefDigest === briefReceipt.output.briefDigest &&
+      binding.worldDigest === briefReceipt.input?.worldDigest &&
+      binding.simulationDigest === briefReceipt.input?.simulationDigest &&
+      (binding.comparisonDigest ?? null) === (briefReceipt.input?.comparisonDigest ?? null);
+    if (!valid) return unknown('WORLD_FORGE_BINDING_LINEAGE_INVALID');
+    return Object.freeze({
+      status: 'verified', path: file.path, sourceSha256,
+      briefDigest: binding.briefDigest, worldDigest: binding.worldDigest,
+      simulationDigest: binding.simulationDigest,
+      comparisonDigest: binding.comparisonDigest ?? null,
+      worldId: binding.worldId, seed: binding.seed
+    });
+  } catch {
+    return unknown('WORLD_FORGE_BINDING_FILE_INVALID');
+  }
+}
+
 export function validateWorldGameRealityObservation(input = {}) {
   const validDigest = value => typeof value === 'string' && HASH.test(value);
   if (!validDigest(input.briefDigest) || !validDigest(input.buildArtifactDigest) ||
