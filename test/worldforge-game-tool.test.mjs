@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
-import { createWorldForgeGameTool } from '../src/worldforge/worldforge-game-tool.mjs';
+import { createWorldForgeGameTool, WORLDFORGE_GAME_TOOL_SCHEMA } from '../src/worldforge/worldforge-game-tool.mjs';
 import { GAME_ASSET_SET_INPUT_SCHEMA } from '../src/core/game-asset-set.mjs';
 import { validateToolArguments } from '../src/core/tool-registry.mjs';
 
@@ -21,11 +21,9 @@ test('WorldForge chat tool creates paired simulation, scenario findings and a co
   const events = [];
   const runtime = createNyaNinjaRuntime({ runId: 'worldforge-game-tool-test' });
   const tool = createWorldForgeGameTool({ runtime, emit: event => events.push(event) });
-  const result = await tool.execute({
-    baselineWorld: world('baseline', 5),
-    candidateWorld: world('candidate', 7),
-    maxScenarios: 3
-  });
+  const input = { baselineWorld: world('baseline', 5), candidateWorld: world('candidate', 7), maxScenarios: 3 };
+  assert.deepEqual(validateToolArguments(WORLDFORGE_GAME_TOOL_SCHEMA, input), { ok: true });
+  const result = await tool.execute(input);
   assert.equal(result.status, 'brief_ready');
   assert.equal(result.simulationEvidence.simulationOnly, true);
   assert.equal(result.simulationEvidence.conservationChecked, true);
