@@ -36,18 +36,30 @@ export function compareWorlds({ baseline, candidate, breakPlan } = {}) {
       candidateImprovedLosses: rows.filter(row => row.lossDelta > 0).length,
       candidateWorsenedLosses: rows.filter(row => row.lossDelta < 0).length },
     evidence: { sameScenarioSet: true, includesNoChangeBaseline: true,
-      holdoutUnseenIndependentlyProven: false, simulationOnly: true,
+      allStressScenariosVisibleToComparison: true, holdoutUnseenIndependentlyProven: false,
+      sealedHoldoutProviderRequiredForGeneralizationClaims: true, simulationOnly: true,
       realWorldValidated: false, hashesProveIntegrityNotAuthenticity: true },
     authority: { candidateAccepted: false, candidatePromoted: false,
       productionChanged: false, executionAuthority: 'none' } };
   return Object.freeze({ ...payload, digest: sha(payload) });
 }
 
+export function verifyWorldComparison(comparison) {
+  if (!comparison || comparison.schema !== 'nyaninja/worldforge-comparison/v1' ||
+      !/^[a-f0-9]{64}$/.test(comparison.digest ?? '') ||
+      comparison.authority?.candidateAccepted !== false ||
+      comparison.authority?.candidatePromoted !== false ||
+      comparison.authority?.productionChanged !== false ||
+      comparison.authority?.executionAuthority !== 'none') return false;
+  const { digest, journalReceipt: _journalReceipt, ...payload } = comparison;
+  return sha(payload) === digest;
+}
+
 export function createWorldTransferHypothesis({ sourceComparison, sourceWorldDigest,
   targetWorldDigest, principle, expectedEffect } = {}) {
   const HASH = /^[a-f0-9]{64}$/;
-  if (!sourceComparison || sourceComparison.schema !== 'nyaninja/worldforge-comparison/v1' ||
-      !HASH.test(sourceComparison.digest ?? '') || !HASH.test(sourceWorldDigest ?? '') ||
+  if (!verifyWorldComparison(sourceComparison) || !HASH.test(sourceWorldDigest ?? '') ||
+      sourceWorldDigest !== sourceComparison.candidateDigest ||
       !HASH.test(targetWorldDigest ?? '') || typeof principle !== 'string' ||
       !principle.trim() || principle.length > 1000 || typeof expectedEffect !== 'string' ||
       !expectedEffect.trim() || expectedEffect.length > 1000) {
