@@ -73,7 +73,7 @@ export async function inspectMissionToolHealth({
               reason = 'probe_result_invalid';
             } else {
               status = result.status;
-              reason = typeof result.reason === 'string' ? result.reason.slice(0, 120) : null;
+              reason = status === 'unavailable' ? 'provider_reported_unavailable' : null;
               probeDigest = sha256(canonicalJson({
                 toolName: name, toolVersion: tool.version, status,
                 reason, observedAt: now().toISOString()
