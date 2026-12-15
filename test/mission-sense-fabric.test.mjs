@@ -42,6 +42,14 @@ test('missing observations are explicitly unobserved, never labelled steady', ()
   assert.equal(state.interpretation.missingSignalsMeanUnobservedNotHealthy, true);
 });
 
+test('does not mislabel aggregate observer pressure as resource pressure', () => {
+  const state = buildMissionSenseFabric({
+    aegis: { pressure: 0.9, signals: [{ id: 'budget_pressure' }] },
+    phantom: { pressure: 0.9, hotpoints: [{ id: 'run_budget' }] }
+  });
+  assert.equal(state.signals.some(item => item.id === 'resource_pressure'), false);
+});
+
 test('ignores phantom forecasts and maps only actual phantom hotpoints', () => {
   const state = buildMissionSenseFabric({
     phantom: {
