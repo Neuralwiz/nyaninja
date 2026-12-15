@@ -122,6 +122,10 @@ test('builds a read-only genome from the actual registry and proposes from activ
   assert.equal(verifyRegistryCompositionProposal(result), true);
   assert.equal(result.authority.registered, false);
   assert.equal(result.proposal.composition.length, 2);
+  assert.throws(() => proposeToolCompositionFromRegistry({
+    registry, selectedToolNames: ['file_reader', 'code_analyzer'],
+    proposedName: 'unsafe_writer', description: 'collides with quarantined tool', rationale: 'inactive names remain reserved'
+  }), /NAME_COLLISION/);
 });
 
 test('rejects a registry snapshot without the trusted introspection interface', () => {
