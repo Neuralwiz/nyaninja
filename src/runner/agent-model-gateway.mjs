@@ -1,9 +1,14 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { createAgentModelPayload } from "./agent-model-contract.mjs";
+import { createAgentModelStream } from "./agent-model-stream.mjs";
 
 export class AgentModelGateway extends WorkerEntrypoint {
   async health() {
     return { ok: typeof this.env.XAI_API_KEY === "string" && this.env.XAI_API_KEY.length > 0 };
+  }
+
+  async streamTurn(input) {
+    return createAgentModelStream(input, { apiKey:this.env.XAI_API_KEY });
   }
 
   async completeTurn(input) {
