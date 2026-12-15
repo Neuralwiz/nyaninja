@@ -125,7 +125,7 @@ test('Mission journal atomically rejects stale agent task claims and old run gen
 
   const accepted = await appendMessage(makeMessage('message-one'));
   assert.equal(accepted.created, true);
-  assert.equal(accepted.event.seq, 4);
+  assert.equal(accepted.event.seq, 5);
 
   await runLeaseStore.settle({
     missionId: 'mission-1', runId: 'run-one', attemptId: 'attempt-one',
