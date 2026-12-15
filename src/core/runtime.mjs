@@ -835,7 +835,7 @@ export function createNyaNinjaRuntime({
   const evaluateCapabilityCandidateComparatively = async ({
     proposal, gapDigest, researchDigest, hypothesesDigest, hypothesisId,
     baseline, candidate, contract, developmentTasks, holdoutTasks, holdoutCommitment,
-    timeoutMs = 30_000, evaluatorDigest
+    timeoutMs = 30_000
   } = {}) => {
     if (!capabilitySandbox) throw new Error('CAPABILITY_SANDBOX_NOT_CONNECTED');
     if (!verifyRegistryCompositionProposal(proposal)) throw new Error('CAPABILITY_CANDIDATE_PROPOSAL_INVALID');
@@ -863,7 +863,6 @@ export function createNyaNinjaRuntime({
         new Set(developmentTasks.map(task => task.id)).size !== developmentTasks.length ||
         new Set(holdoutTasks.map(task => task.id)).size !== holdoutTasks.length ||
         developmentTasks.some(task => holdoutTasks.some(held => held.id === task.id)) ||
-        !/^[a-f0-9]{64}$/.test(evaluatorDigest ?? '') ||
         !Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 60_000) {
       throw new Error('CAPABILITY_PAIRED_TASK_PACKAGE_INVALID');
     }
@@ -880,6 +879,9 @@ export function createNyaNinjaRuntime({
     const taskSet = tasks => createHash('sha256').update(JSON.stringify(tasks.map(task => ({
       id: task.id, caseDigest: createHash('sha256').update(JSON.stringify(task.args)).digest('hex')
     })).sort((a, b) => a.id.localeCompare(b.id)))).digest('hex');
+    const evaluatorDigest = createHash('sha256').update(JSON.stringify({
+      schema: 'nyaninja/repair-sandbox-evaluator/v1', contract
+    })).digest('hex');
     const developmentDigest = taskSet(developmentTasks);
     const computedHoldoutCommitment = taskSet(holdoutTasks);
     if (computedHoldoutCommitment !== holdoutCommitment) throw new Error('CAPABILITY_HOLDOUT_COMMITMENT_MISMATCH');
@@ -898,6 +900,7 @@ export function createNyaNinjaRuntime({
       });
       if (result?.status !== 'completed' || result.exitCode !== 0 ||
           result.artifactDigest !== runDigest || !boundaryIsVerified(result) ||
+          (result?.sandbox?.testSuite != null && result.sandbox.testSuite.passed !== true) ||
           !Array.isArray(result.results) || result.results.length !== tasks.length ||
           result.results.some(item => typeof item?.ok !== 'boolean')) {
         throw new Error('CAPABILITY_PAIRED_SANDBOX_EVIDENCE_INCOMPLETE');
