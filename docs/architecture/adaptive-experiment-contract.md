@@ -1,0 +1,36 @@
+# Adaptive Experiment Contract
+
+## Purpose
+
+Represent a model-proposed experiment as a bounded, Mission-bound plan that can be reviewed, journaled and handed to an existing trusted adapter. The contract is deliberately generic: the model may invent hypotheses, observations, falsifiers and step sequences for a newly discovered product. It does not invent execution capabilities.
+
+## Trust boundary
+
+- The committed Mission plan digest and exact run fence are supplied by trusted runtime code.
+- The model-proposed contract must match that fence and plan digest.
+- Every step names a capability already exposed by the trusted adapter for this Mission. A capability name is not permission by itself.
+- Adapter-specific schemas, current permits, policy checks, approval gates and the existing runBrowser/Runner fence remain mandatory immediately before every side effect.
+- The validator does not execute actions, grant capabilities, create permits or authorize consequential actions.
+- Executable payload keys and secret-bearing field names are rejected. Passwords, cookies, tokens and credentials must never be placed in a plan or journal.
+- Step count, duration and evidence-byte budgets are explicit and bounded. The adapter must enforce actual elapsed time and bytes while executing.
+
+## Contract lifecycle
+
+1. The model proposes a hypothesis, goal, preconditions, steps, observations and falsifiers from current Reality evidence.
+2. Trusted Mission code validates the contract against the current committed plan digest, run generation and adapter capability set.
+3. The validated digest is recorded in the existing Mission journal as a proposed experiment.
+4. Immediately before execution, trusted code rechecks the exact Mission fence and contract digest.
+5. The existing browser/game/runtime adapter validates each typed action, applies ordinary policy/approval checks, executes it and records evidence.
+6. Independent verification compares the observations with the falsifiers and required evidence. Missing or ambiguous evidence remains unknown/not_run; it is never promoted to pass.
+
+## Deliberate non-goals in this tranche
+
+This module is a validation foundation, not a new scheduler or experiment runner. It is not yet wired to Browser Run, game playtest, Mission journaling, self-play scheduling or product repair. Those integrations must reuse the existing Mission Core and must not treat contract validation as authorization.
+
+## Next integration sequence
+
+- Add a Mission event for proposed/accepted/rejected experiment contracts with canonical digest and exact fence.
+- Add a browser adapter that maps only currently available typed browser capabilities to the contract and validates every input with the existing browser action policy.
+- Adapt game playtest to accept generated experiments through the same contract while preserving the game-specific authoritative state/evaluator boundary. Keep legacy scenario probes as regression evidence, not the only way to test a new game.
+- Add an independent verifier that consumes evidence references, not model summaries alone.
+- Add self-play only after isolated session identity, budget accounting, and cleanup are proven.
