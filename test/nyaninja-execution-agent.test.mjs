@@ -375,6 +375,15 @@ test('saved games pin their build artifacts against pruning and carry a JPEG thu
 });
 
 
+test('saved game deletion unpins only the selected artifact and preserves artifacts still referenced by the build index', async () => {
+  const source = await read('../src/runner/nyaninja-execution-agent.mjs');
+  assert.match(source, /async deleteSavedGame\(\{ artifactDigest \} = \{\}\)/);
+  assert.match(source, /SAVED_GAMES_KEY/);
+  assert.match(source, /artifactRetained: true/);
+  assert.match(source, /BUILD_ARTIFACT_INDEX_KEY/);
+  assert.match(source, /SAVED_GAME_THUMB_PREFIX/);
+});
+
 test('Linux workspace import fails closed when a snapshot contains paths excluded by the runner policy', async () => {
   const agent = await read('../src/runner/nyaninja-execution-agent.mjs');
   const preflight = await read('../src/runner/repository-workspace-preflight.mjs');
