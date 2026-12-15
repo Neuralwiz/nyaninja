@@ -55,9 +55,9 @@ test('recipients only read messages addressed to them or broadcast to the team',
     messageId: 'msg-002', toAgentId: '*', type: 'agent.consensus',
     payload: { decision: 'Use a fenced claim.' }
   }));
-  const developer = await bus.list({ missionId: 'mission-123', planDigest, agentId: 'developer' });
+  const developer = await bus.list({ projectId, missionId: 'mission-123', planDigest, agentId: 'developer', taskId: 'review_fence', claimId: 'claim-123', missionFence });
   assert.deepEqual(developer.messages.map(item => item.messageId), ['msg-001', 'msg-002']);
-  const reviewer = await bus.list({ missionId: 'mission-123', planDigest, agentId: 'reviewer' });
+  const reviewer = await bus.list({ projectId, missionId: 'mission-123', planDigest, agentId: 'reviewer', taskId: 'review_fence', claimId: 'claim-123', missionFence });
   assert.deepEqual(reviewer.messages.map(item => item.messageId), ['msg-002']);
 });
 
