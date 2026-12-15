@@ -15,17 +15,17 @@ export function createMissionJournalAgentMessageStore({ missionStore, resolvePro
     fail('MISSION_AGENT_JOURNAL_STORE_REQUIRED');
   }
 
-  async function appendIfAbsent(key, record) {
+  async function appendIfAbsent(key, record, context = {}) {
     if (typeof key !== 'string' || !key.startsWith(MESSAGE_PREFIX) ||
         !isRecord(record) || record.schema !== 'nyaninja/mission-agent-message/v1') {
       fail('MISSION_AGENT_JOURNAL_APPEND_INVALID');
     }
-    const expectedKey = MESSAGE_PREFIX + sha256(record.missionId) + ':' + sha256(record.messageId);
+    if (typeof context.projectId !== 'string' || !/^[a-f0-9]{32}$/.test(context.projectId) ||\n        record.projectId !== context.projectId) fail('MISSION_AGENT_JOURNAL_PROJECT_CONTEXT_INVALID');\n    const expectedKey = MESSAGE_PREFIX + sha256(record.missionId) + ':' + sha256(record.messageId);
     if (key !== expectedKey) fail('MISSION_AGENT_JOURNAL_KEY_MISMATCH');
-    const projectId = await resolveProjectId(record.missionId);
+    const projectId = await resolveProjectId(record.missionId, { projectId: context.projectId });
     if (typeof projectId !== 'string' || !projectId) fail('MISSION_AGENT_JOURNAL_PROJECT_UNRESOLVED');
     const mission = await missionStore.getMission({ projectId, missionId: record.missionId });
-    if (!mission || mission.missionId !== record.missionId ||
+    if (!mission || mission.projectId !== context.projectId || mission.missionId !== record.missionId ||
         mission.planDigest !== record.planDigest) {
       fail('MISSION_AGENT_JOURNAL_MISSION_BINDING_INVALID');
     }
@@ -51,10 +51,10 @@ export function createMissionJournalAgentMessageStore({ missionStore, resolvePro
     const missionId = context.missionId;
     if (!/^[a-f0-9]{64}$/.test(missionDigest) || typeof missionId !== 'string' ||
         !missionId || sha256(missionId) !== missionDigest) fail('MISSION_AGENT_JOURNAL_QUERY_INVALID');
-    const projectId = await resolveProjectId(missionId);
+    const projectId = await resolveProjectId(missionId, context);
     if (typeof projectId !== 'string' || !projectId) return [];
     const mission = await missionStore.getMission({ projectId, missionId });
-    if (!mission || mission.missionId !== missionId) return [];
+    if (!mission || mission.projectId !== context.projectId || mission.missionId !== missionId) return [];
     const events = await missionStore.listEvents({
       projectId: mission.projectId, missionId
     });
