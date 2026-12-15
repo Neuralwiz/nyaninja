@@ -236,7 +236,7 @@ export function createWorldGameBrief({ model, simulation, comparison = null } = 
   const bindingDigest = sha(bindingPayload);
   const projectBindingFile = Object.freeze({
     path: 'worldforge/brief-binding.json', digest: bindingDigest,
-    content: JSON.stringify({ ...bindingPayload, digest: bindingDigest }, null, 2) + '\\n'
+    content: JSON.stringify({ ...bindingPayload, digest: bindingDigest }, null, 2) + '\n'
   });
   return Object.freeze({ ...payload, digest, projectBindingFile });
 }
