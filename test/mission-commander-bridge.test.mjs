@@ -9,6 +9,7 @@ import { readMissionRequirementControl } from '../src/core/mission-requirement-c
 import { botProfileAssignmentsDigest } from '../src/core/bot-profiles.mjs';
 import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
 import { createMemoryMissionTaskStore } from '../src/core/mission-task-scheduler.mjs';
+import { validateRequirementContract } from '../src/core/requirement-contract.mjs';
 
 const profiles = [{ id: 'research', version: '1', permissions: ['web.read'], maxRisk: 'read' }];
 const compiledPlan = compileMissionPlan({
@@ -35,11 +36,12 @@ const bindings = [{
   capabilityId: 'research', capabilityVersion: '1', toolName: 'read_probe',
   toolVersion: '1.0.0', permissions: ['web.read'], toolCapabilities: ['web.read']
 }];
-function fixture({ state = 'planned', plan = compiledPlan, result = { status: 'completed' }, botProfileDigest = null, capabilityProfileDigest = null, missionExecutionBindingDigest = null, currentProfileDigests = null } = {}) {
+function fixture({ state = 'planned', plan = compiledPlan, result = { status: 'completed' }, botProfileDigest = null, capabilityProfileDigest = null, missionExecutionBindingDigest = null, currentProfileDigests = null, requirementContract = null, journal = null } = {}) {
   const events = [];
   let mission = {
     projectId: 'project-1', missionId: 'mission-1', state,
-    compiledPlan: plan, planDigest: plan?.planDigest, botProfileDigest, capabilityProfileDigest, missionExecutionBindingDigest
+    compiledPlan: plan, planDigest: plan?.planDigest, botProfileDigest, capabilityProfileDigest, missionExecutionBindingDigest,
+    ...(requirementContract ? { requirementContract } : {})
   };
   const permits = new Map();
   const coordinator = {
@@ -84,6 +86,7 @@ function fixture({ state = 'planned', plan = compiledPlan, result = { status: 'c
   const calls = [];
   let nextResult = result;
   const runtime = {
+    ...(journal ? { journal, runId: journal.runId } : {}),
     async runMissionTaskGraph(input) {
       calls.push(input);
       if (nextResult?.status === 'awaiting_approval' && input.compiledPlan?.tasks?.[0]) {
@@ -1119,4 +1122,32 @@ test('Commander requires and consumes the exact owner permit for project asset d
   assert.equal(consumed.length, 1);
   assert.equal(consumed[0].permitId, permitCalls[1].permitId);
   assert.deepEqual(consumed[0].action, permitCalls[1].action);
+});
+
+
+test('Commander records a Product Genome snapshot in the same Mission run journal', async () => {
+  const requirementContract = validateRequirementContract({
+    objectives: [{
+      id: 'responsive-product', sourceText: 'responsive product',
+      outcome: 'The product is responsive across supported viewport sizes.', importance: 1
+    }]
+  }, 'Build a responsive product with robust navigation.');
+  const journal = new RunJournal({
+    runId: 'run-product-genome', projectId: 'project-1',
+    missionId: 'mission-1', store: (await import('../src/core/journal.mjs')).memoryJournalStore()
+  });
+  await journal.append({
+    kind: 'tool', name: 'browser.snapshot', status: 'ok',
+    input: { missionId: 'mission-1' }, output: { viewport: 'mobile' }
+  });
+  const f = fixture({ requirementContract, journal });
+  const bridge = createCommanderMissionBridge({ ...f, registry, bindings, ...adapters });
+  const result = await bridge.executeCommitted({ projectId: 'project-1', missionId: 'mission-1' });
+  assert.equal(result.status, 'completed');
+  assert.equal(result.productGenome.status, 'recorded');
+  assert.match(result.productGenome.digest, /^[a-f0-9]{64}$/);
+  assert.equal(result.productGenome.runtimeObservationCount, 1);
+  assert.equal(journal.entries.at(-1).name, 'product.genome_snapshot');
+  assert.equal(journal.entries.at(-1).input.genomeDigest, result.productGenome.digest);
+  assert.equal(await journal.verify(), true);
 });
