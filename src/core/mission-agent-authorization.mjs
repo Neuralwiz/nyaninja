@@ -41,7 +41,7 @@ export function createMissionAgentAuthorization({
       return { allowed: false, reason: 'MISSION_AGENT_TASK_ASSIGNMENT_MISMATCH' };
     }
     if (mission.botProfileDigest) {
-      const current = missionStore.getCurrentProfileDigests({ compiledPlan: mission.compiledPlan });
+      const workerAssignments = mission.compiledPlan.tasks.filter(item => item.worker).map(item => item.worker);\n      const current = missionStore.getCurrentProfileDigests({ compiledPlan: mission.compiledPlan, workerAssignments });
       if (current?.botProfileDigest !== mission.botProfileDigest) {
         return { allowed: false, reason: 'MISSION_AGENT_PROFILE_DIGEST_STALE' };
       }
