@@ -2131,7 +2131,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     if (!executionAgent || !fence) throw new Error('BROWSER_REALITY_MISSION_FENCE_REQUIRED');
     const stepId = 'browser-step-' + randomUUID();
     const execution = await executionAgent.executeBrowser({
-      missionFence: fence, stepId, code, includeRealityCapture: true
+      missionFence: fence, stepId, code, includeRealityCapture: Boolean(expectedUrl)
     });
     const envelope = execution?.__nyaninjaExecutionEnvelope === 1;
     const result = envelope ? execution.result : execution;
