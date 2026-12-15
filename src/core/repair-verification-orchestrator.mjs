@@ -239,6 +239,7 @@ export function createRepairVerificationOrchestrator({
                   reason: verified.reason ?? null, verifierId: verifierBinding.toolName
                 }) } : {}),
                 ...(status === 'passed' ? {
+                  artifactDigest,
                   verifierId: verifierBinding.toolName,
                   verifierDigest: verified.evaluatorDigest,
                   verifierResultDigest: verified.resultDigest
