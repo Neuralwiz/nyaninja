@@ -49,7 +49,7 @@ function safeCode(value) {
 export function classifyExecutionBlocker({ code, toolName = null, availabilityReason = null, message = null } = {}) {
   const reason = safeCode(code ?? availabilityReason);
   const messageText = typeof message === 'string' ? message.slice(0, 500).toLowerCase() : '';
-  const shellBlockedMessage = toolName === 'terminal_exec' && /(?:shell|terminal|command execution)\\s+(?:is\\s+)?(?:blocked|unavailable|disabled)|(?:blocked|unavailable|disabled)\\s+(?:shell|terminal|command execution)/i.test(messageText);
+  const shellBlockedMessage = toolName === 'terminal_exec' && /(?:shell|terminal|command execution)\s+(?:is\s+)?(?:blocked|unavailable|disabled)|(?:blocked|unavailable|disabled)\s+(?:shell|terminal|command execution)/i.test(messageText);
   if (reason === 'TOOL_ARGUMENTS_INVALID' || reason === 'ARGUMENTS_MUST_BE_OBJECT' || reason === 'GITHUB_ACCOUNT_ID_INVALID') {
     return Object.freeze({
       category: 'invalid_arguments',
