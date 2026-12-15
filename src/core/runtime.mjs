@@ -753,6 +753,8 @@ export function createNyaNinjaRuntime({
     if (!verifyRegistryCompositionProposal(proposal)) throw new Error('CAPABILITY_CANDIDATE_PROPOSAL_INVALID');
     const proposalDigest = proposal.proposal.digest;
     const lineage = sharedJournal.entries;
+    const gapReceipt = lineage.find(entry => entry.name === 'cognition.capability_gap_recorded' &&
+      entry.output?.gapDigest === gapDigest);
     const proposalReceipt = lineage.find(entry => entry.name === 'cognition.capability_composition_proposed' &&
       entry.output?.proposalDigest === proposalDigest && entry.input?.gapDigest === gapDigest &&
       entry.input?.researchDigest === researchDigest && entry.input?.hypothesesDigest === hypothesesDigest &&
@@ -763,7 +765,7 @@ export function createNyaNinjaRuntime({
       entry.output?.candidates?.some(item => item.id === hypothesisId && item.strategy === 'compose_existing'));
     const researchReceipt = lineage.find(entry => entry.name === 'cognition.capability_research_recorded' &&
       entry.input?.gapDigest === gapDigest && entry.input?.researchDigest === researchDigest);
-    if (!proposalReceipt || !hypothesisReceipt || !researchReceipt) {
+    if (!gapReceipt || !proposalReceipt || !hypothesisReceipt || !researchReceipt) {
       throw new Error('CAPABILITY_CANDIDATE_NOT_BOUND_TO_MISSION_RESEARCH');
     }
     if (!baseline || !Array.isArray(baseline.files) || !candidate || !Array.isArray(candidate.files) ||
