@@ -114,7 +114,7 @@ export function createMissionAgentBus({
     const rows = await store.list(`mission-agent-message:${sha256(missionId)}:`, { projectId, missionId });
     if (!Array.isArray(rows)) fail('MISSION_AGENT_MESSAGE_STORE_INVALID');
     const visible = rows.filter(row => row?.schema === 'nyaninja/mission-agent-message/v1' &&
-      row.missionId === missionId && row.planDigest === planDigest &&
+      row.projectId === projectId && row.missionId === missionId && row.planDigest === planDigest &&
       (row.toAgentId === '*' || row.toAgentId === agentId || row.fromAgentId === agentId));
     for (const row of visible) {
       const { messageDigest, ...body } = row;
