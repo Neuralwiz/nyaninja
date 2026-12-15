@@ -6366,6 +6366,26 @@ export async function handleRepairControlRequest(request, env) {
         } });
       } catch { return response(503, { ok: false, error: 'PROJECT_ASSET_READ_FAILED' }); }
     }
+    if (parts.length === 5 && parts[3] === 'games' && request.method === 'DELETE') {
+      const access = await authorizeProjectPreview(request, projectId, env);
+      if (access.response) return access.response;
+      const artifactDigest = parts[4];
+      if (!/^[a-f0-9]{64}$/.test(artifactDigest)) {
+        return response(400, { ok: false, error: 'SAVED_GAME_ARTIFACT_DIGEST_INVALID' });
+      }
+      const agent = executionAgentForProject(env, projectId, access.projectKey);
+      if (!agent || typeof agent.deleteSavedGame !== 'function') {
+        return response(503, { ok: false, error: 'SAVED_GAME_DELETE_UNAVAILABLE' });
+      }
+      try {
+        const result = await agent.deleteSavedGame({ artifactDigest });
+        if (!result?.deleted) return response(404, { ok: false, error: 'SAVED_GAME_NOT_FOUND' });
+        return response(200, { ok: true, deleted: true, artifactRetained: result.artifactRetained === true });
+      } catch {
+        return response(503, { ok: false, error: 'SAVED_GAME_DELETE_FAILED' });
+      }
+    }
+
     if (parts.length === 4 && parts[3] === 'games' && request.method === 'GET') {
       const access = await authorizeProjectPreview(request, projectId, env);
       if (access.response) return access.response;
