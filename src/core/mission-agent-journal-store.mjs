@@ -8,10 +8,10 @@ const sha256 = value => createHash('sha256').update(value).digest('hex');
  * Adapts the Agent Bus to the existing atomic Mission event journal.
  * No parallel KV namespace or second source of truth is introduced.
  */
-export function createMissionJournalAgentMessageStore({ missionStore, resolveProjectId, resolveMissionId } = {}) {
+export function createMissionJournalAgentMessageStore({ missionStore, resolveProjectId } = {}) {
   if (typeof missionStore?.getMission !== 'function' ||
       typeof missionStore?.append !== 'function' ||
-      typeof missionStore?.listEvents !== 'function' || typeof resolveProjectId !== 'function' || typeof resolveMissionId !== 'function') {
+      typeof missionStore?.listEvents !== 'function' || typeof resolveProjectId !== 'function') {
     fail('MISSION_AGENT_JOURNAL_STORE_REQUIRED');
   }
 
@@ -44,16 +44,13 @@ export function createMissionJournalAgentMessageStore({ missionStore, resolvePro
     return { inserted: result.created === true, existing: stored };
   }
 
-  async function list(prefix) {
+  async function list(prefix, context = {}) {
     if (typeof prefix !== 'string' || !prefix.startsWith(MESSAGE_PREFIX) ||
         !prefix.endsWith(':')) fail('MISSION_AGENT_JOURNAL_QUERY_INVALID');
     const missionDigest = prefix.slice(MESSAGE_PREFIX.length, -1);
-    if (!/^[a-f0-9]{64}$/.test(missionDigest)) fail('MISSION_AGENT_JOURNAL_QUERY_INVALID');
-    // Resolve only the requested Mission through the trusted resolver; never derive
-    // project identity from untrusted message content.
-    const missionId = await resolveMissionId?.(missionDigest);
-    if (typeof missionId !== 'string' || !missionId) return [];
-    if (sha256(missionId) !== missionDigest) fail('MISSION_AGENT_JOURNAL_MISSION_HASH_MISMATCH');
+    const missionId = context.missionId;
+    if (!/^[a-f0-9]{64}$/.test(missionDigest) || typeof missionId !== 'string' ||
+        !missionId || sha256(missionId) !== missionDigest) fail('MISSION_AGENT_JOURNAL_QUERY_INVALID');
     const projectId = await resolveProjectId(missionId);
     if (typeof projectId !== 'string' || !projectId) return [];
     const mission = await missionStore.getMission({ projectId, missionId });
