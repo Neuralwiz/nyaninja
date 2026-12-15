@@ -238,7 +238,7 @@ export async function runRunnerOnce({
       artifactDigest: null,
       logsDigest: sha256(String(execution.stdout ?? '') + '\n' + String(execution.stderr ?? ''))
     };
-    if (result.status === 'completed' && job.missionTask) {
+    if (!uncertainExecution && job.missionTask) {
       const candidate = await captureRunnerCandidateFiles({
         workspacePath: workspace.workspacePath,
         inputSnapshot: snapshotResponse.snapshot,
