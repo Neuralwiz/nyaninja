@@ -10,7 +10,8 @@ function validateResolvedJobInput(resolved) {
       !isRecord(resolved.workspaceSnapshot)) fail('MISSION_RUNNER_JOB_SPEC_INVALID');
 
   if (typeof resolved.source.repository !== 'string' ||
-      !/^[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+$/.test(resolved.source.repository) ||
+      resolved.source.repository.split('/').length !== 2 ||
+      !resolved.source.repository.split('/').every(part => /^[A-Za-z0-9_.-]+$/.test(part)) ||
       !/^[a-f0-9]{40}$/i.test(resolved.source.commitSha ?? '')) {
     fail('MISSION_RUNNER_SOURCE_INVALID');
   }
