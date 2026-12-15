@@ -69,7 +69,7 @@ test('journal adapter inherits Mission idempotency and rejects key substitution'
   const { adapter, events } = setup();
   const key = `mission-agent-message:${sha256(missionId)}:${sha256(record.messageId)}`;
   assert.equal((await adapter.appendIfAbsent(key, record, { projectId })).inserted, true);
-  assert.equal((await adapter.appendIfAbsent(key, record)).inserted, false);
+  assert.equal((await adapter.appendIfAbsent(key, record, { projectId })).inserted, false);
   assert.equal(events.length, 1);
   await assert.rejects(adapter.appendIfAbsent(key + 'x', record, { projectId }), /MISSION_AGENT_JOURNAL_KEY_MISMATCH/);
 });
