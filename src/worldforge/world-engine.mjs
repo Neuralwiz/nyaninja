@@ -4,7 +4,7 @@ import { verifyWorldModel } from './world-model.mjs';
 const sha = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const EPSILON = 1e-9;
 
-function validateScenario(scenario, horizon) {
+function validateScenario(scenario, horizon, nodeIds, flowIds) {
   if (scenario == null) return [];
   if (!Array.isArray(scenario.events) || scenario.events.length > 2000) throw new Error('WORLDFORGE_SCENARIO_INVALID');
   const ids = new Set();
@@ -13,6 +13,7 @@ function validateScenario(scenario, horizon) {
         ids.has(event.id) || !Number.isInteger(event.tick) || event.tick < 0 || event.tick >= horizon ||
         !['production_multiplier', 'demand_multiplier', 'flow_disabled'].includes(event.kind) ||
         typeof event.targetId !== 'string' ||
+        (event.kind === 'flow_disabled' ? !flowIds.has(event.targetId) : !nodeIds.has(event.targetId)) ||
         (event.kind === 'flow_disabled' ? typeof event.value !== 'boolean'
           : (!Number.isFinite(event.value) || event.value < 0 || event.value > 10))) {
       throw new Error('WORLDFORGE_SCENARIO_EVENT_INVALID');
@@ -26,7 +27,9 @@ export function simulateWorld({ model, scenario = null, maxTicks = 10000 } = {})
   if (!verifyWorldModel(model)) throw new Error('WORLDFORGE_MODEL_UNVERIFIED');
   if (!Number.isInteger(maxTicks) || maxTicks < 1 || maxTicks > 10000) throw new Error('WORLDFORGE_TICK_BUDGET_INVALID');
   const horizon = Math.min(model.horizon, maxTicks);
-  const events = validateScenario(scenario, model.horizon);
+  const nodeIds = new Set(model.nodes.map(node => node.id));
+  const flowIds = new Set(model.flows.map(flow => flow.id));
+  const events = validateScenario(scenario, model.horizon, nodeIds, flowIds);
   const resources = new Map(model.resources.map(item => [item.id, item]));
   const nodes = new Map(model.nodes.map(node => [node.id, structuredClone(node)]));
   const flows = model.flows.map(flow => ({ ...flow })).sort((a, b) => a.id.localeCompare(b.id));
