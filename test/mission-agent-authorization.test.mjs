@@ -41,6 +41,7 @@ function setup(overrides = {}) {
   };
   return {
     mission, taskStates,
+    setCurrentBotProfileDigest(value) { currentBotProfileDigest = value; },
     auth: createMissionAgentAuthorization({ projectId, ...adapters })
   };
 }
