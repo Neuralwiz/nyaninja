@@ -32,6 +32,7 @@ import { validateGameRequirementContract, assertGameDesignReady, isGameWorkInten
 import { validateRequirementContract } from '../core/requirement-contract.mjs';
 import { createGameFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, playtestStatusLabel, createGameRuntimeKitTool, createGameMomentsTool, createSlotDesignMathTool, needsClosingRetest, closingRetestReceipt } from './game-proof-integration.mjs';
 import { createNyaNinjaRuntime } from '../core/runtime.mjs';
+import { resolveGameAssetRunPolicy } from '../core/game-asset-run-policy.mjs';
 import { createXaiResponsesModel } from '../repair/xai-responses-model.mjs';
 import { createXaiCredits } from '../core/xai-credits.mjs';
 import { ToolRegistry } from '../core/tool-registry.mjs';
@@ -2043,14 +2044,21 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       if (restored.digest === saved.digest && restored.sourceDigest === saved.sourceDigest) gameRequirementContract = restored;
     } catch {}
   }
-  // The durable project budget is the primary spend guard; this is only a secondary runaway-call ceiling.
-  // Per-run image cap. Sets run up to six images; the USD budget gate remains the real spend limit.
-  const MAX_GAME_ASSET_GENERATIONS_PER_RUN = 12;
-  const MAX_GAME_ASSET_FAILED_CALLS_PER_RUN = 6;
+  // The durable project budget is the primary spend guard. This separate, operator-tunable
+  // ceiling limits asset operations (generation and edits) within one live run.
+  const gameAssetRunPolicy = resolveGameAssetRunPolicy({
+    maxOperationsPerRun: env.GAME_ASSET_MAX_OPERATIONS_PER_RUN,
+    maxFailedOperationsPerRun: env.GAME_ASSET_MAX_FAILED_OPERATIONS_PER_RUN
+  });
+  const MAX_GAME_ASSET_OPERATIONS_PER_RUN = gameAssetRunPolicy.maxOperationsPerRun;
+  const MAX_GAME_ASSET_FAILED_OPERATIONS_PER_RUN = gameAssetRunPolicy.maxFailedOperationsPerRun;
+  if (gameAssetRunPolicy.status !== 'ready') {
+    emit({ type: 'workspace.asset_policy_unavailable', reason: gameAssetRunPolicy.reason });
+  }
   const MAX_GAME_ASSET_GENERATION_RESERVATION_USD = 0.08;
   const MAX_GAME_ASSET_EDIT_RESERVATION_USD = 0.09;
-  let gameAssetGenerationCalls = 0;
-  let gameAssetFailedCalls = 0;
+  let gameAssetOperationCalls = 0;
+  let gameAssetFailedOperationCalls = 0;
   const reserveGameAssetSpend = async amountUsd => {
     if (typeof projectCoordinator?.reserveGameAssetBudget !== 'function') throw new Error('GAME_ASSET_BUDGET_UNAVAILABLE');
     const reservationId = randomUUID();
@@ -3626,10 +3634,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             assets: assets.filter(asset => asset.scope !== 'product'),
             budget: {
               ...budget,
-              imagesLeftThisRun: Math.max(0, MAX_GAME_ASSET_GENERATIONS_PER_RUN - gameAssetGenerationCalls),
-              imagesPerRunLimit: MAX_GAME_ASSET_GENERATIONS_PER_RUN,
-              failedCallsThisRun: gameAssetFailedCalls,
-              failedCallLimit: MAX_GAME_ASSET_FAILED_CALLS_PER_RUN
+              imagesLeftThisRun: Math.max(0, MAX_GAME_ASSET_OPERATIONS_PER_RUN - gameAssetOperationCalls),
+              imagesPerRunLimit: MAX_GAME_ASSET_OPERATIONS_PER_RUN,
+              failedCallsThisRun: gameAssetFailedOperationCalls,
+              failedCallLimit: MAX_GAME_ASSET_FAILED_OPERATIONS_PER_RUN
             }
           };
         }
@@ -3701,7 +3709,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         execute: async () => {
           if (typeof projectCoordinator?.getGameAssetBudget !== 'function') throw new Error('GAME_ASSET_BUDGET_UNAVAILABLE');
           const budget = await projectCoordinator.getGameAssetBudget();
-          return { ...budget, imagesLeftThisRun: Math.max(0, MAX_GAME_ASSET_GENERATIONS_PER_RUN - gameAssetGenerationCalls), imagesPerRunLimit: MAX_GAME_ASSET_GENERATIONS_PER_RUN };
+          const operationsLeft = Math.max(0, MAX_GAME_ASSET_OPERATIONS_PER_RUN - gameAssetOperationCalls);
+          return { ...budget,
+            assetOperationsLeftThisRun: operationsLeft, assetOperationsPerRunLimit: MAX_GAME_ASSET_OPERATIONS_PER_RUN,
+            // Legacy aliases retained for existing Studio clients; edits also consume this shared operation budget.
+            imagesLeftThisRun: operationsLeft, imagesPerRunLimit: MAX_GAME_ASSET_OPERATIONS_PER_RUN
+          };
         }
       });
       registry.register({
@@ -3834,7 +3847,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       // Paid image generation is available to the Operator whenever configured; the durable budget governs spend.
       // Do not make the user explicitly request art: the Operator selects paid assets
       // when the game brief needs them, under the existing durable project budget.
-      const imageToolsOffered = shouldOfferGameAssetTools(env.XAI_API_KEY);
+      const imageToolsOffered = gameAssetRunPolicy.status === 'ready' && shouldOfferGameAssetTools(env.XAI_API_KEY);
       // The project's locked art bible (assets/art-bible.json). Unreadable or malformed means "none yet".
       const readProjectArtBible = async () => {
         const file = await projectCoordinator.readWorkspaceFile({ path: ART_BIBLE_PATH, offset: 0, maxChars: 24000 });
@@ -3845,7 +3858,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       if (imageToolsOffered) {
         registry.register({
           name: 'game_asset_generate',
-          description: 'Generate one original raster visual asset with xAI Grok Imagine Image 2.0 and store verified PNG/JPEG/WebP/AVIF bytes in the shared project-owned R2 asset store. Default scope is game and requires binding.gameObjectId; animation frames additionally include animationState, sequenceId and frameIndex. Set scope=product for a website/web app; product scope accepts ui, icon or background kinds and must not include a game binding. Both scopes use the same content-addressed store, build hydration and source/build/browser asset audit. game_asset_sequence remains game-only. This is a paid provider call; automatically spends from the durable project asset budget (USD 5 default, configurable with GAME_ASSET_BUDGET_USD); each call reserves up to USD 0.08 before contacting xAI and reconciles provider-reported usage. No per-image owner prompt is required. A secondary 6-attempt per-run ceiling prevents asset churn before a playable build. Defaults to 1K/medium quality, never batches, uses CAS for updates, and subsequent terminal_exec/project_build runs hydrate the stored asset into Linux.',
+          description: `Generate one original raster visual asset with xAI Grok Imagine Image 2.0 and store verified PNG/JPEG/WebP/AVIF bytes in the shared project-owned R2 asset store. Default scope is game and requires binding.gameObjectId; animation frames additionally include animationState, sequenceId and frameIndex. Set scope=product for a website/web app; product scope accepts ui, icon or background kinds and must not include a game binding. Both scopes use the same content-addressed store, build hydration and source/build/browser asset audit. game_asset_sequence remains game-only. This is a paid provider call; automatically spends from the durable project asset budget (USD 5 default, configurable with GAME_ASSET_BUDGET_USD); each call reserves up to USD 0.08 before contacting xAI and reconciles provider-reported usage. No per-image owner prompt is required. A secondary ${MAX_GAME_ASSET_OPERATIONS_PER_RUN}-operation per-run ceiling covers both generation and edit calls, preventing asset churn before a playable build. Defaults to 1K/medium quality, never batches, uses CAS for updates, and subsequent terminal_exec/project_build runs hydrate the stored asset into Linux.`,
           risk: 'write', version: '1.0.0',
           capabilities: ["workspace.write"], effects: ["workspace.write"],
           inputSchema: {
@@ -3922,17 +3935,18 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               const directive = hasImageDirective ? '' : backgroundDirective(kind);
               styledPrompt = composeAssetPrompt({ styleText, assetPrompt: prompt, directive });
             }
-            if (gameAssetGenerationCalls >= MAX_GAME_ASSET_GENERATIONS_PER_RUN ||
-                gameAssetFailedCalls >= MAX_GAME_ASSET_FAILED_CALLS_PER_RUN) {
+            if (gameAssetOperationCalls >= MAX_GAME_ASSET_OPERATIONS_PER_RUN ||
+                gameAssetFailedOperationCalls >= MAX_GAME_ASSET_FAILED_OPERATIONS_PER_RUN) {
               throw new Error('PROJECT_ASSET_GENERATION_RUN_LIMIT');
             }
-            const generationNumber = ++gameAssetGenerationCalls;
+            const generationNumber = ++gameAssetOperationCalls;
             let providerReturnedImage = false;
             const budgetReservation = await reserveGameAssetSpend(MAX_GAME_ASSET_GENERATION_RESERVATION_USD);
             emit({
               type: 'workspace.asset_generation_started', scope, assetId, pathBase,
               model: 'grok-imagine-image-2.0', resolution, quality,
-              generationNumber, generationLimit: MAX_GAME_ASSET_GENERATIONS_PER_RUN,
+              generationNumber, generationLimit: MAX_GAME_ASSET_OPERATIONS_PER_RUN,
+              operationNumber: generationNumber, operationLimit: MAX_GAME_ASSET_OPERATIONS_PER_RUN,
               budgetReservationUsd: budgetReservation.amountUsd
             });
             try {
@@ -3965,12 +3979,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               return {
                 ...result, model: generated.model, revisedPrompt: generated.revisedPrompt,
                 usage: generated.usage,
-                generationBudget: { used: generationNumber, limit: MAX_GAME_ASSET_GENERATIONS_PER_RUN }
+                operationBudget: { used: generationNumber, limit: MAX_GAME_ASSET_OPERATIONS_PER_RUN },
+                generationBudget: { used: generationNumber, limit: MAX_GAME_ASSET_OPERATIONS_PER_RUN }
               };
             } catch (error) {
               // A provider failure produced no image, so it does not spend one of the run's images;
               // repeated failures have their own cap and the durable USD budget still applies.
-              if (!providerReturnedImage) { gameAssetGenerationCalls--; gameAssetFailedCalls++; }
+              if (!providerReturnedImage) { gameAssetOperationCalls--; gameAssetFailedOperationCalls++; }
               await settleGameAssetSpend(budgetReservation, null, 'failed');
               emit({ type: 'workspace.asset_generation_failed', assetId, code: String(error?.message ?? 'XAI_IMAGE_GENERATION_FAILED').slice(0, 120) });
               throw error;
@@ -3981,7 +3996,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       if (imageToolsOffered) {
         registry.register({
           name: 'game_asset_edit',
-          description: 'Edit an existing private-R2 PNG/JPEG/WebP game asset using it as a visual reference. Preserves identity and composition when requested. By default writes a new immutable version to the same asset ID/path using SHA-256 compare-and-swap; optionally set both outputAssetId and outputPathBase to create a separate variant without replacing the source. A variant may set outputKind and outputRole to describe a different project asset; when creating an animation frame, also supply a new binding with the target gameObjectId, animationState, sequenceId and frameIndex. This is a paid xAI image-edit call and shares the durable project asset budget with generation. It reserves up to USD 0.09 (2K medium output plus one image input) before contacting xAI; provider usage is reconciled afterward. No per-image owner prompt is required. Requires the current expectedSha256.',
+          description: `Edit an existing private-R2 PNG/JPEG/WebP game asset using it as a visual reference. It shares the ${MAX_GAME_ASSET_OPERATIONS_PER_RUN}-operation per-run ceiling with generation. Preserves identity and composition when requested. By default writes a new immutable version to the same asset ID/path using SHA-256 compare-and-swap; optionally set both outputAssetId and outputPathBase to create a separate variant without replacing the source. A variant may set outputKind and outputRole to describe a different project asset; when creating an animation frame, also supply a new binding with the target gameObjectId, animationState, sequenceId and frameIndex. This is a paid xAI image-edit call and shares the durable project asset budget with generation. It reserves up to USD 0.09 (2K medium output plus one image input) before contacting xAI; provider usage is reconciled afterward. No per-image owner prompt is required. Requires the current expectedSha256.`,
           risk: 'write', version: '1.0.0',
           capabilities: ["workspace.write"], effects: ["workspace.write"],
           inputSchema: {
@@ -4055,15 +4070,16 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             const editPrompt = hasImageDirective ? prompt : composeAssetPrompt({
               assetPrompt: prompt, directive: backgroundDirective(editKind)
             });
-            if (gameAssetGenerationCalls >= MAX_GAME_ASSET_GENERATIONS_PER_RUN ||
-                gameAssetFailedCalls >= MAX_GAME_ASSET_FAILED_CALLS_PER_RUN) {
+            if (gameAssetOperationCalls >= MAX_GAME_ASSET_OPERATIONS_PER_RUN ||
+                gameAssetFailedOperationCalls >= MAX_GAME_ASSET_FAILED_OPERATIONS_PER_RUN) {
               throw new Error('PROJECT_ASSET_GENERATION_RUN_LIMIT');
             }
-            const generationNumber = ++gameAssetGenerationCalls;
+            const generationNumber = ++gameAssetOperationCalls;
             let providerReturnedImage = false;
             let budgetReservation = null;
             emit({ type: 'workspace.asset_edit_started', assetId, path: existing.path,
-              generationNumber, generationLimit: MAX_GAME_ASSET_GENERATIONS_PER_RUN });
+              generationNumber, generationLimit: MAX_GAME_ASSET_OPERATIONS_PER_RUN,
+              operationNumber: generationNumber, operationLimit: MAX_GAME_ASSET_OPERATIONS_PER_RUN });
             try {
               const object = await env.GAME_ASSETS.get(existing.objectKey);
               if (!object || object.size !== existing.size ||
@@ -4103,14 +4119,16 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
                 gameObjectId: targetBinding?.gameObjectId ?? null, animationState: targetBinding?.animationState ?? null,
                 sequenceId: targetBinding?.sequenceId ?? null, frameIndex: targetBinding?.frameIndex ?? null,
                 sha256: result.sha256, version: result.version, usage: edited.usage,
-                generationNumber, generationLimit: MAX_GAME_ASSET_GENERATIONS_PER_RUN });
+                generationNumber, generationLimit: MAX_GAME_ASSET_OPERATIONS_PER_RUN,
+              operationNumber: generationNumber, operationLimit: MAX_GAME_ASSET_OPERATIONS_PER_RUN });
               return { ...result, sourceAssetId: assetId, model: edited.model, revisedPrompt: edited.revisedPrompt,
                 usage: edited.usage,
-                generationBudget: { used: generationNumber, limit: MAX_GAME_ASSET_GENERATIONS_PER_RUN } };
+                operationBudget: { used: generationNumber, limit: MAX_GAME_ASSET_OPERATIONS_PER_RUN },
+                generationBudget: { used: generationNumber, limit: MAX_GAME_ASSET_OPERATIONS_PER_RUN } };
             } catch (error) {
               // A provider failure produced no image, so it does not spend one of the run's images;
               // repeated failures have their own cap and the durable USD budget still applies.
-              if (!providerReturnedImage) { gameAssetGenerationCalls--; gameAssetFailedCalls++; }
+              if (!providerReturnedImage) { gameAssetOperationCalls--; gameAssetFailedOperationCalls++; }
               if (budgetReservation) await settleGameAssetSpend(budgetReservation, null, 'failed');
               emit({ type: 'workspace.asset_edit_failed', assetId,
                 code: String(error?.message ?? 'XAI_IMAGE_EDIT_FAILED').slice(0, 120) });
@@ -4165,7 +4183,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           },
           emit
         }));
-        registry.register({ ...createSlotAssetPlanTool({ projectCoordinator, projectId, getRunBudget: () => ({ imagesLeftThisRun: Math.max(0, MAX_GAME_ASSET_GENERATIONS_PER_RUN - gameAssetGenerationCalls), imagesPerRunLimit: MAX_GAME_ASSET_GENERATIONS_PER_RUN, failedCallsThisRun: gameAssetFailedCalls, failedCallLimit: MAX_GAME_ASSET_FAILED_CALLS_PER_RUN }) }), availability: slotRequested });
+        registry.register({ ...createSlotAssetPlanTool({ projectCoordinator, projectId, getRunBudget: () => ({ imagesLeftThisRun: Math.max(0, MAX_GAME_ASSET_OPERATIONS_PER_RUN - gameAssetOperationCalls), imagesPerRunLimit: MAX_GAME_ASSET_OPERATIONS_PER_RUN, failedCallsThisRun: gameAssetFailedOperationCalls, failedCallLimit: MAX_GAME_ASSET_FAILED_OPERATIONS_PER_RUN }) }), availability: slotRequested });
       }
       registry.register({
         name: 'game_asset_upload',

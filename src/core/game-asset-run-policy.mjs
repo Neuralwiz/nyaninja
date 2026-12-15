@@ -1,0 +1,56 @@
+const DEFAULT_MAX_OPERATIONS_PER_RUN = 12;
+const DEFAULT_MAX_FAILED_OPERATIONS_PER_RUN = 6;
+const HARD_MAX_OPERATIONS_PER_RUN = 12;
+const HARD_MAX_FAILED_OPERATIONS_PER_RUN = 6;
+
+function boundedInteger(value, fallback, maximum) {
+  if (value === undefined || value === null || value === '') return fallback;
+  const parsed = typeof value === 'number'
+    ? value
+    : typeof value === 'string' && /^(?:0|[1-9][0-9]*)$/.test(value)
+      ? Number(value)
+      : NaN;
+  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > maximum) {
+    throw new Error('GAME_ASSET_RUN_POLICY_INVALID');
+  }
+  return parsed;
+}
+
+/**
+ * Operator-owned per-live-run asset-operation limits.
+ *
+ * The durable project USD budget remains the primary spend boundary. These
+ * smaller limits prevent a single run from churning through repeated image
+ * generation/edit calls. Values can only tighten the compiled hard ceiling;
+ * model output and project files never configure this policy.
+ */
+export function createGameAssetRunPolicy({
+  maxOperationsPerRun,
+  maxFailedOperationsPerRun
+} = {}) {
+  return Object.freeze({
+    maxOperationsPerRun: boundedInteger(
+      maxOperationsPerRun, DEFAULT_MAX_OPERATIONS_PER_RUN, HARD_MAX_OPERATIONS_PER_RUN
+    ),
+    maxFailedOperationsPerRun: boundedInteger(
+      maxFailedOperationsPerRun, DEFAULT_MAX_FAILED_OPERATIONS_PER_RUN, HARD_MAX_FAILED_OPERATIONS_PER_RUN
+    )
+  });
+}
+
+/**
+ * Invalid optional configuration disables paid asset tools for this run
+ * without taking down ordinary chat or other project capabilities.
+ */
+export function resolveGameAssetRunPolicy(input = {}) {
+  try {
+    return Object.freeze({ status: 'ready', ...createGameAssetRunPolicy(input) });
+  } catch {
+    return Object.freeze({
+      status: 'invalid',
+      reason: 'GAME_ASSET_RUN_POLICY_INVALID',
+      maxOperationsPerRun: DEFAULT_MAX_OPERATIONS_PER_RUN,
+      maxFailedOperationsPerRun: DEFAULT_MAX_FAILED_OPERATIONS_PER_RUN
+    });
+  }
+}

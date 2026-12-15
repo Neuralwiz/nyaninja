@@ -2647,17 +2647,20 @@ test('Grok Imagine asset generation is gated on the existing XAI key and writes 
   assert.match(source, /workspace\.asset_edit_failed/);
   assert.match(source, /workspace\.asset_edit_completed/);
   assert.match(source, /expectedSha256/);
-  assert.match(source, /MAX_GAME_ASSET_GENERATIONS_PER_RUN = 12/);
-  // A provider failure returns no image: it gives the run's image slot back, under its own failure cap.
-  assert.match(source, /MAX_GAME_ASSET_FAILED_CALLS_PER_RUN = 6/);
-  assert.equal(source.match(/if \(!providerReturnedImage\) \{ gameAssetGenerationCalls--; gameAssetFailedCalls\+\+; \}/g)?.length, 2);
-  assert.equal(source.match(/gameAssetFailedCalls >= MAX_GAME_ASSET_FAILED_CALLS_PER_RUN/g)?.length, 2);
+  assert.match(source, /resolveGameAssetRunPolicy\(/);
+  assert.match(source, /MAX_GAME_ASSET_OPERATIONS_PER_RUN = gameAssetRunPolicy\.maxOperationsPerRun/);
+  assert.match(source, /assetOperationsLeftThisRun/);
+  assert.match(source, /assetOperationsPerRunLimit/);
+  // A provider failure returns its operation slot, under a separate bounded failure cap.
+  assert.match(source, /MAX_GAME_ASSET_FAILED_OPERATIONS_PER_RUN = gameAssetRunPolicy\.maxFailedOperationsPerRun/);
+  assert.equal(source.match(/if \(!providerReturnedImage\) \{ gameAssetOperationCalls--; gameAssetFailedOperationCalls\+\+; \}/g)?.length, 2);
+  assert.equal(source.match(/gameAssetFailedOperationCalls >= MAX_GAME_ASSET_FAILED_OPERATIONS_PER_RUN/g)?.length, 2);
   assert.match(source, /reserveGameAssetSpend\(MAX_GAME_ASSET_GENERATION_RESERVATION_USD\)/);
   assert.match(source, /reserveGameAssetSpend\(MAX_GAME_ASSET_EDIT_RESERVATION_USD\)/);
   assert.match(source, /name: 'game_asset_budget'/);
   assert.match(source, /GAME_ASSET_BUDGET_EXHAUSTED/);
   assert.match(source, /PROJECT_ASSET_GENERATION_RUN_LIMIT/);
-  assert.match(source, /generationBudget: \{ used: generationNumber, limit: MAX_GAME_ASSET_GENERATIONS_PER_RUN \}/);
+  assert.match(source, /generationBudget: \{ used: generationNumber, limit: MAX_GAME_ASSET_OPERATIONS_PER_RUN \}/);
   assert.match(source, /durable project asset budget/);
   assert.match(source, /manifest-backed SVG\/text assets only/);
   assert.match(source, /shouldOfferGameAssetTools\(env\.XAI_API_KEY\)/);
