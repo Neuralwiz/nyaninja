@@ -25,14 +25,19 @@ Represent a model-proposed experiment as a bounded, Mission-bound plan that can 
 
 ## Deliberate non-goals in this tranche
 
-This module is a validation foundation, not a new scheduler or experiment runner. It now includes an explicit append helper for recording a validated proposal in the existing RunJournal, bound to the exact run/mission/attempt fence. The helper records `not_run` and does not dispatch work. It is not yet wired into the live Mission orchestration path, Browser Run, game playtest, self-play scheduling or product repair. Those integrations must reuse the existing Mission Core and must not treat contract validation as authorization.
+This module is a validation foundation, not a new scheduler or experiment runner. The proposal-only operation is wired into Mission Commander and records `not_run` in the existing RunJournal. It does not dispatch work, create permits or authorize side effects. Mission generation, committed plan, journal identity and trusted adapter capability allow-list are checked before the proposal is recorded.
 
-## Next integration sequence
+Mission Commander now reads the current project workspace inventory and source files through the existing trusted workspace coordinator and runs both `inspectProjectIntelligence` and `inspectProductExperience`. Their digest-bound profiles are included in the Product Genome snapshot and their digests are recorded in the same journal receipt. If the coordinator does not expose the workspace inventory/read interface, the profile inputs remain explicitly absent; the code does not fabricate them. Profile digests establish content consistency, not source-owner provenance attestation.
 
-- Wire `appendAdaptiveExperimentProposal` into the live Mission proposal path, and add accepted/rejected/expired lifecycle events with the same canonical digest and exact fence.
+This is still not an execution integration: Browser Run and game playtest do not yet consume model-generated experiment contracts, and the Product Genome does not yet include a normalized, cross-product Browser Reality evidence projection. Existing journal receipts are counted and classified, but their presence alone is not proof of runtime behavior or requirement conformance.
+
+## Remaining integration sequence
+
+- Add accepted/rejected/expired proposal lifecycle events with the same canonical digest and exact Mission fence.
 - Add a browser adapter that maps only currently available typed browser capabilities to the contract and validates every input with the existing browser action policy.
 - Adapt game playtest to accept generated experiments through the same contract while preserving the game-specific authoritative state/evaluator boundary. Keep legacy scenario probes as regression evidence, not the only way to test a new game.
 - Add an independent verifier that consumes evidence references, not model summaries alone.
+- Add a normalized Browser Reality projection with exact artifact, session, tab, step, viewport and capture provenance; keep DOM/accessibility, screenshot, network, console and app-owned state as distinct evidence types.
 - Add self-play only after isolated session identity, budget accounting, and cleanup are proven.
 
 
