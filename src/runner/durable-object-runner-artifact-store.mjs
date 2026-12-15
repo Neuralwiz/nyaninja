@@ -31,7 +31,7 @@ function validatePath(path) {
 }
 
 function normalizeFiles(files, deletedPaths = []) {
-  if (!Array.isArray(files) || files.length > RUNNER_ARTIFACT_MAX_FILES || !Array.isArray(deletedPaths) || deletedPaths.length > RUNNER_ARTIFACT_MAX_FILES || files.length + deletedPaths.length < 1 || files.length + deletedPaths.length > RUNNER_ARTIFACT_MAX_FILES) {
+  if (!Array.isArray(files) || files.length > RUNNER_ARTIFACT_MAX_FILES || !Array.isArray(deletedPaths) || deletedPaths.length > RUNNER_ARTIFACT_MAX_FILES || files.length + deletedPaths.length < 1) {
     fail('RUNNER_ARTIFACT_FILE_COUNT_INVALID');
   }
   const seen = new Set();
@@ -170,7 +170,7 @@ export function createDurableObjectRunnerArtifactStore({ storage, bucket, projec
           manifest.runnerId !== row.runnerId || manifest.attempt !== row.attempt ||
           !Array.isArray(manifest.files) || manifest.files.length > RUNNER_ARTIFACT_MAX_FILES ||
           !Array.isArray(manifest.deletedPaths) || manifest.files.length + manifest.deletedPaths.length < 1 ||
-          manifest.files.length + manifest.deletedPaths.length > RUNNER_ARTIFACT_MAX_FILES) {
+          manifest.deletedPaths.length > RUNNER_ARTIFACT_MAX_FILES) {
         fail('RUNNER_ARTIFACT_MANIFEST_INTEGRITY_FAILED');
       }
       const files = [];
