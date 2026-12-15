@@ -5,6 +5,7 @@ import { canonicalJson } from './journal.mjs';
 import { validateToolArguments } from './tool-registry.mjs';
 import { createEvidenceLedger } from './evidence-ledger.mjs';
 import { createProductGenomeSnapshot, appendProductGenomeSnapshot } from './product-genome.mjs';
+import { validateAdaptiveExperiment, appendAdaptiveExperimentProposal } from './adaptive-experiment-contract.mjs';
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const fail = code => { throw new Error(code); };
@@ -266,7 +267,9 @@ export function createCommanderMissionTaskAdapters({
  * it deliberately does not create another scheduler or infer tool permissions.
  */
 export function createCommanderMissionBridge({ coordinator, runtime, registry, bindings,
-  authorizeTask, verifyTask, consumeApproval = null, ownerId = 'commander' } = {}) {
+  authorizeTask, verifyTask, consumeApproval = null, ownerId = 'commander',
+  adaptiveExperimentCapabilities = [], adaptiveExperimentMaxSteps = 32,
+  adaptiveExperimentMaxDurationMs = 180_000 } = {}) {
   if (typeof coordinator?.getMission !== 'function' ||
       typeof coordinator?.appendMissionEvent !== 'function') fail('COMMANDER_COORDINATOR_REQUIRED');
   if (typeof runtime?.runMissionTaskGraph !== 'function') fail('COMMANDER_RUNTIME_REQUIRED');
@@ -284,7 +287,84 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
       payload
     });
 
+  if (!Array.isArray(adaptiveExperimentCapabilities) ||
+      adaptiveExperimentCapabilities.length > 64 ||
+      adaptiveExperimentCapabilities.some(value => typeof value !== 'string' || !/^[a-z][a-z0-9._:-]{1,95}$/.test(value)) ||
+      new Set(adaptiveExperimentCapabilities).size !== adaptiveExperimentCapabilities.length) {
+    fail('COMMANDER_ADAPTIVE_EXPERIMENT_CAPABILITIES_INVALID');
+  }
+
   return Object.freeze({
+    async proposeAdaptiveExperiment({ projectId, missionId, missionFence, candidate } = {}) {
+      if (typeof projectId !== 'string' || !projectId.trim() ||
+          typeof missionId !== 'string' || !missionId.trim() ||
+          !isRecord(missionFence) || !isRecord(candidate)) fail('COMMANDER_ADAPTIVE_EXPERIMENT_INPUT_INVALID');
+      if (typeof coordinator.assertMissionRunFence !== 'function') {
+        return { status: 'blocked', reason: 'COMMANDER_MISSION_FENCE_UNAVAILABLE', missionId, projectId };
+      }
+      if (!runtime.journal || typeof runtime.journal.append !== 'function' ||
+          typeof runtime.journal.verify !== 'function' || !Array.isArray(runtime.journal.entries) ||
+          typeof runtime.runId !== 'string' || runtime.runId !== missionFence.runId ||
+          runtime.journal.runId !== runtime.runId) {
+        return { status: 'blocked', reason: 'COMMANDER_EXPERIMENT_JOURNAL_UNAVAILABLE', missionId, projectId };
+      }
+      await coordinator.assertMissionRunFence(missionFence);
+      const mission = await coordinator.getMission({ projectId, missionId });
+      if (!isRecord(mission) || mission.projectId !== projectId || mission.missionId !== missionId) {
+        fail('COMMANDER_MISSION_NOT_FOUND');
+      }
+      if (!verifyCompiledMissionPlan(mission.compiledPlan, { projectId, missionId }) ||
+          mission.planDigest !== mission.compiledPlan.planDigest ||
+          missionFence.missionId !== missionId || missionFence.planDigest !== mission.planDigest ||
+          runtime.journal.missionId && runtime.journal.missionId !== missionId ||
+          runtime.journal.attemptId && runtime.journal.attemptId !== missionFence.attemptId) {
+        return { status: 'blocked', reason: 'COMMANDER_EXPERIMENT_FENCE_MISMATCH', missionId, projectId };
+      }
+      if (!mission.requirementContract) {
+        return { status: 'blocked', reason: 'COMMANDER_EXPERIMENT_REQUIREMENT_CONTRACT_UNAVAILABLE', missionId, projectId };
+      }
+      const snapshot = await createProductGenomeSnapshot({
+        missionId, planDigest: mission.planDigest,
+        requirementContract: mission.requirementContract,
+        journals: [runtime.journal]
+      });
+      const fence = {
+        missionId, runId: missionFence.runId, attemptId: missionFence.attemptId,
+        generation: missionFence.generation, planDigest: mission.planDigest,
+        productGenomeDigest: snapshot.genomeDigest
+      };
+      if (candidate.productGenomeDigest !== undefined &&
+          candidate.productGenomeDigest !== snapshot.genomeDigest) {
+        return { status: 'blocked', reason: 'COMMANDER_EXPERIMENT_PRODUCT_GENOME_STALE', missionId, projectId };
+      }
+      const proposed = { ...candidate, productGenomeDigest: snapshot.genomeDigest };
+      const validated = validateAdaptiveExperiment(proposed, {
+        expectedFence: fence,
+        allowedCapabilities: adaptiveExperimentCapabilities,
+        maxSteps: adaptiveExperimentMaxSteps,
+        maxDurationMs: adaptiveExperimentMaxDurationMs
+      });
+      await coordinator.assertMissionRunFence(missionFence);
+      const existingSnapshot = runtime.journal.entries.find(entry =>
+        entry?.name === 'product.genome_snapshot' &&
+        entry.input?.genomeDigest === snapshot.genomeDigest);
+      const genomeReceipt = existingSnapshot ?? await appendProductGenomeSnapshot(runtime.journal, snapshot, {
+        missionId, planDigest: mission.planDigest, runId: runtime.runId
+      });
+      const existingProposal = runtime.journal.entries.find(entry =>
+        entry?.name === 'adaptive_experiment.proposed' &&
+        entry.input?.contractDigest === validated.digest);
+      const proposalReceipt = existingProposal ?? await appendAdaptiveExperimentProposal(
+        runtime.journal, validated, fence
+      );
+      return {
+        status: 'proposed', missionId, projectId, planDigest: mission.planDigest,
+        productGenomeDigest: snapshot.genomeDigest, contractDigest: validated.digest,
+        genomeReceipt: genomeReceipt.hash, proposalReceipt: proposalReceipt.hash,
+        stepCount: validated.stepCount, executionStatus: 'not_run'
+      };
+    },
+
     async executeCommitted({ projectId, missionId, signal = null, onEvent = null, missionFence = null,
       maxRunMs, taskTimeoutMs } = {}) {
       if (typeof projectId !== 'string' || !projectId.trim() ||
