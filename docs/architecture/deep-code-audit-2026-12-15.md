@@ -51,6 +51,19 @@ The gameplay probe exposed a smaller keyboard set than the autonomous playtester
 
 The audit branch centralizes a finite safe key catalog shared by both paths (all letters and digits plus non-destructive navigation keys; F12, Meta, Ctrl/Alt and browser navigation remain excluded). It also treats the built-in frame labels as no longer authoritative: any validated project frame label is retained within the existing 14-frame cap. Built-in labels can remain preferred in future ranking without excluding custom evidence.
 
+## Game-production guidance contained hidden mandatory genre recipes
+
+Although the guidance already declared an open-vocabulary design contract and a “no universal gameplay blueprint” principle, several later sentences contradicted it. A generic playable slice required player input, challenge, collision, objective progression, win/loss and restart even when those concepts did not belong to the requested experience. The asset brief implied hero/enemy/UI/VFX categories were mandatory. Social-world guidance prescribed a hub with exactly 2–3 destinations and a cooperative/creative activity.
+
+The audit branch removes those hidden defaults:
+- the playable slice is derived from the owner's actual interaction loop; optional mechanics and states are added only when they belong to the design;
+- scene count, camera, avatar, world scale and interface are derived from the project rather than forced into a single-scene/player-camera layout;
+- asset roles are limited to what the experience actually needs;
+- social-world topology, hub presence, destination count and cooperative activities are chosen from the owner brief, not a fixed recipe;
+- proof objectives are derived from the implemented social loop and actual network/moderation capabilities.
+
+Safety/privacy guardrails and truthful evidence requirements remain deterministic. This is not permission to invent mechanics or weaken verification; it removes product-shape assumptions while retaining the security and proof boundaries.
+
 ## High-priority integration gaps found
 
 ### A. Runtime target selection is a tested policy module, not a production dispatch path
