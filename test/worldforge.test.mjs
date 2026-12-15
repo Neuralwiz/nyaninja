@@ -109,3 +109,14 @@ test('seeded variability is reproducible per seed and changes outcomes across se
     ...node, productionVolatility: node.production.energy ? { energy: 1.1 } : {}
   })) }), /WORLDFORGE_PRODUCTION_VOLATILITY_INVALID/);
 });
+
+test('paired world comparison refuses different random seeds', () => {
+  const baseline = fixture('seeded-baseline', 8);
+  const candidate = createWorldModel({
+    id: 'seeded-candidate', seed: 18, horizon: baseline.horizon,
+    resources: baseline.resources, nodes: baseline.nodes, flows: baseline.flows
+  });
+  const plan = createWorldBreakPlan({ model: baseline, maxScenarios: 2 });
+  assert.throws(() => compareWorlds({ baseline, candidate, breakPlan: plan }),
+    /WORLDFORGE_COMPARISON_INPUT_INVALID/);
+});
