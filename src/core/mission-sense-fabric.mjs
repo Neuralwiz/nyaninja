@@ -15,6 +15,7 @@ const deepFreeze = value => {
 
 const DEFINITIONS = Object.freeze({
   resource_pressure: { direction: 'risk', threshold: 65 },
+  tool_failure_risk: { direction: 'risk', threshold: 50 },
   uncertainty: { direction: 'risk', threshold: 1 },
   execution_friction: { direction: 'risk', threshold: 25 },
   stagnation: { direction: 'risk', threshold: 33 },
@@ -32,7 +33,7 @@ const hasHotpoint = (state, id) => Array.isArray(state?.hotpoints) && state.hotp
  * Missing measurements remain unobserved; this fabric has no execution authority.
  */
 export function buildMissionSenseFabric({
-  thermal = null, aegis = null, phantom = null, resonance = null, shadowThread = null
+  thermal = null, aegis = null, phantom = null, resonance = null, shadowThread = null, toolForecast = null
 } = {}) {
   const sources = new Map();
   const add = (id, value, observer, evidenceKind = 'observation', present = null) => {
@@ -69,6 +70,10 @@ export function buildMissionSenseFabric({
     add('productive_progress', 75, 'thermal_horizon', 'observation', true);
   }
 
+  const forecastRisk = Array.isArray(toolForecast?.forecasts)
+    ? toolForecast.forecasts.reduce((best, item) => Math.max(best, Number.isFinite(item?.score) ? item.score : 0), 0) : 0;
+  if (forecastRisk >= 50) add('tool_failure_risk', forecastRisk, 'tool_failure_forecast', 'forecast', false);
+
   const noveltyCount = Math.min(6,
     (Array.isArray(resonance?.analogies) ? resonance.analogies.length : 0) +
     (Array.isArray(shadowThread?.hypotheses) ? shadowThread.hypotheses.length : 0));
@@ -95,7 +100,7 @@ export function buildMissionSenseFabric({
       independence: observers.length > 1 ? 'shared_journal_lineage_not_independent' : 'single_observer'
     });
   }
-  const order = ['resource_pressure', 'integrity_risk', 'uncertainty', 'execution_friction',
+  const order = ['resource_pressure', 'integrity_risk', 'tool_failure_risk', 'uncertainty', 'execution_friction',
     'stagnation', 'verification_gap', 'evidence_density', 'productive_progress', 'novelty_opportunity'];
   signals.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
   const boundedSignals = signals.slice(0, MAX_SIGNALS);
