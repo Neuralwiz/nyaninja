@@ -90,6 +90,8 @@ function makeAttestation({ job, verifying, artifactDigest, evidenceDigest, profi
 test('Mission verification requires a configured execution profile and a signed challenge-bound attestation', async () => {
   const { bridge, privateKey, profile } = setup();
   const { job, verifying, artifactDigest } = await reachVerification(bridge);
+  const retry = await bridge.beginVerification({ jobId: job.jobId, verifierId: 'verifier-prod-1' });
+  assert.equal(retry.verification.challenge, verifying.verification.challenge);
   const evidenceDigest = digest('independent-verification-evidence');
   const attestation = makeAttestation({
     job, verifying, artifactDigest, evidenceDigest, profile, privateKey
