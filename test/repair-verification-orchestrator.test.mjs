@@ -81,8 +81,14 @@ test('orchestrator builds and inspects the exact repair revision, then records a
   assert.equal(f.events[0].payload.snapshotDigest.length, 64);
   assert.equal(f.getMission().repairVerification.status, 'passed');
   const verifierCheck = result.checks[2];
+  assert.equal(verifierCheck.artifactDigest, digest('d'));
   assert.equal(verifierCheck.verifierDigest, digest('e'));
   assert.equal(verifierCheck.verifierResultDigest.length, 64);
+  const verifierEvent = f.events.find(event =>
+    event.type === 'mission.repair_check_recorded' && event.payload.checkId === 'independent_verifier');
+  assert.equal(verifierEvent.payload.artifactDigest, digest('d'));
+  assert.equal(verifierEvent.payload.verifierDigest, digest('e'));
+  assert.equal(verifierEvent.payload.verifierResultDigest, verifierCheck.verifierResultDigest);
 });
 
 test('orchestrator never verifies a different workspace revision', async () => {
