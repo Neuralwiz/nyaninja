@@ -173,8 +173,10 @@ export function createMissionTaskDispatcher({
     const providers = binding.providers ?? [{ toolName: binding.toolName, toolVersion: binding.toolVersion, role: 'primary' }];
     const resolvedProviders = providers.map(provider => {
       const tool = registry.get(provider.toolName);
-      if (!tool) fail('MISSION_BOUND_TOOL_PROVIDER_NOT_REGISTERED');
-      if (tool.version !== provider.toolVersion) fail('MISSION_BOUND_TOOL_PROVIDER_VERSION_MISMATCH');
+      if (!tool) fail(provider.role === 'primary'
+        ? 'MISSION_BOUND_TOOL_UNAVAILABLE' : 'MISSION_BOUND_TOOL_PROVIDER_NOT_REGISTERED');
+      if (tool.version !== provider.toolVersion) fail(provider.role === 'primary'
+        ? 'MISSION_BOUND_TOOL_VERSION_MISMATCH' : 'MISSION_BOUND_TOOL_PROVIDER_VERSION_MISMATCH');
       return { ...provider, tool };
     });
     const contractDigest = toolContractDigest(resolvedProviders[0].tool);
