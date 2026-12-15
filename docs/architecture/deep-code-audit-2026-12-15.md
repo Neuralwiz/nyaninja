@@ -64,6 +64,12 @@ The audit branch removes those hidden defaults:
 
 Safety/privacy guardrails and truthful evidence requirements remain deterministic. This is not permission to invent mechanics or weaken verification; it removes product-shape assumptions while retaining the security and proof boundaries.
 
+## Sprite animation runtime had a fixed action-state hierarchy
+
+The standalone sprite animator accepted arbitrary animation keys, but silently imposed `run -> walk` and `hurt -> hit` aliases, a fixed idle/walk/attack/hit/death priority ladder, and a special terminal `death` rule. That made a non-character animation system (fishing, crafting, casting, UI transitions, environmental states) inherit RPG assumptions.
+
+The audit branch makes the runtime genuinely project-defined: state IDs are bounded but open-vocabulary; aliases are supplied explicitly by the project; optional per-animation `priority` and `terminal` metadata define interruption behavior. With no metadata, states have no hidden priority or terminal semantics. Tests cover custom states, explicit aliases, interruption and terminal behavior.
+
 ## High-priority integration gaps found
 
 ### A. Runtime target selection is a tested policy module, not a production dispatch path

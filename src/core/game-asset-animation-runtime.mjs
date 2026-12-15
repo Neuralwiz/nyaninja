@@ -3,6 +3,10 @@
  * This function is intentionally self-contained so the Operator can hand its
  * source to a project without introducing a runtime package dependency.
  */
+/**
+ * Project-defined animation states. Optional priority/terminal metadata controls
+ * interruption; no genre-specific state ordering is imposed by the runtime.
+ */
 export function createGameSpriteAnimator({
   animations,
   initialState = 'idle',
