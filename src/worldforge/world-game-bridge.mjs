@@ -82,6 +82,15 @@ export function createWorldGameBrief({ model, simulation, comparison = null } = 
         pathBase: 'public/assets/worldforge/' + id,
         prompt: 'Create one instantly recognizable game UI resource icon for "' + resource.id +
           '" measured in ' + resource.unit + '. The icon represents a measurable resource in a living simulated world. Use a simple bold silhouette, strong small-size readability and no text, numbers, border or background scene.' };
+    }),
+    ...model.flows.slice(0, 1).map(flow => {
+      const id = 'flow-' + slug(flow.id) + '-' + sha(flow.id).slice(0, 6);
+      return { assetId: id, kind: 'vfx', role: 'Resource transfer effect: ' + flow.id,
+        binding: { gameObjectId: 'world-flow-' + slug(flow.id) + '-' + sha(flow.id).slice(0, 6) },
+        pathBase: 'public/assets/worldforge/' + id,
+        prompt: 'Create a readable, restrained real-time game visual effect for the existing transfer link "' +
+          flow.id + '" carrying ' + flow.resource + ' from ' + flow.from + ' to ' + flow.to +
+          '. Its authored efficiency is ' + flow.efficiency + '. Show direction and continuity without implying infinite supply, adding text, or obscuring the world.' };
     })
   ].slice(0, 6);
   const hue = Number.parseInt(sha(model.id).slice(0, 6), 16) % 360;
