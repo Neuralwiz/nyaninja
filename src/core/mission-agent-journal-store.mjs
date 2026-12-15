@@ -20,7 +20,9 @@ export function createMissionJournalAgentMessageStore({ missionStore, resolvePro
         !isRecord(record) || record.schema !== 'nyaninja/mission-agent-message/v1') {
       fail('MISSION_AGENT_JOURNAL_APPEND_INVALID');
     }
-    if (typeof context.projectId !== 'string' || !/^[a-f0-9]{32}$/.test(context.projectId) ||\n        record.projectId !== context.projectId) fail('MISSION_AGENT_JOURNAL_PROJECT_CONTEXT_INVALID');\n    const expectedKey = MESSAGE_PREFIX + sha256(record.missionId) + ':' + sha256(record.messageId);
+    if (typeof context.projectId !== 'string' || !/^[a-f0-9]{32}$/.test(context.projectId) ||
+        record.projectId !== context.projectId) fail('MISSION_AGENT_JOURNAL_PROJECT_CONTEXT_INVALID');
+    const expectedKey = MESSAGE_PREFIX + sha256(record.missionId) + ':' + sha256(record.messageId);
     if (key !== expectedKey) fail('MISSION_AGENT_JOURNAL_KEY_MISMATCH');
     const projectId = await resolveProjectId(record.missionId, { projectId: context.projectId });
     if (typeof projectId !== 'string' || !projectId) fail('MISSION_AGENT_JOURNAL_PROJECT_UNRESOLVED');
