@@ -33,7 +33,7 @@ export function createWorldHoldoutRequest({
 
 export function verifyWorldHoldoutAttestation(attestation, request) {
   if (!request || request.schema !== 'nyaninja/worldforge-sealed-holdout-request/v1' ||
-      !HASH.test(request.digest ?? '') || sha(({ digest, ...payload }) => payload)(request) === false) return false;
+      !HASH.test(request.digest ?? '')) return false;
   const { digest: requestDigest, ...requestPayload } = request;
   if (sha(requestPayload) !== requestDigest || !attestation ||
       attestation.schema !== 'nyaninja/worldforge-sealed-holdout-attestation/v1' ||
