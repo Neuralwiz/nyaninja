@@ -60,7 +60,31 @@ The Worker control-plane code, immutable candidate artifact transport and Missio
 
 `src/runner/mission-task-runner-executor.mjs` now provides a trusted adapter for a Mission scheduler `executeTask` slot. It resolves the Runner job specification through an operator-owned resolver, then constructs the enqueue request using the scheduler-owned Mission ID, plan digest, task ID, claim ID, idempotency key and active run fence. It returns the scheduler's existing deferred-execution contract; it does not create another queue or task state machine. A coordinator response with a mismatched Mission/task/claim/fence is rejected. The Mission run lease now has a distinct deferred-task fence check: after the chat response settles the run as `completed`, an already-created Runner job may continue renewing and settling only while its exact Mission/run/attempt/generation remains the current generation. New task claims still require a live `running` lease. Failed/cancelled/unknown leases, erasure and any later generation reject the old Runner. This prevents a completed chat request from accidentally stranding its delegated task without weakening takeover fencing.
 
-This is an adapter seam with focused tests, not automatic production delegation. The runtime still needs an explicitly configured executor binding and trusted job-spec resolver that maps a task capability to repository source, immutable workspace snapshot, allowed write paths and pinned evaluator. Until that binding is installed in the live Mission dispatcher and exercised end-to-end, ordinary tasks continue through their existing trusted ToolRegistry path.
+The dispatcher now accepts an operator-owned Runner executor and exact capability/version allowlist. `worker-api.mjs` threads that configuration into the existing durable project runtime through `MISSION_RUNNER_CAPABILITY_BINDINGS_JSON`. The runtime binding in `src/runner/mission-runner-runtime-binding.mjs` validates the configuration, selects the newest complete GitHub repository snapshot for the configured repository within that project, recomputes its canonical manifest digest, and binds the exact commit SHA. It also creates a content-addressed project workspace execution snapshot and pins the evaluator ID, SHA-256, argv, task kind and write paths from operator configuration. The Mission goal is included only as bounded task text; it cannot choose the repository, commit, evaluator or write scope.
+
+Configuration is deliberately opt-in. Without `MISSION_RUNNER_CAPABILITY_BINDINGS_JSON`, Runner dispatch remains disabled and the existing ToolRegistry path is unchanged. With it configured, the same capability/version must also be present in the existing operator-owned Mission capability profile and `MISSION_TOOL_BINDINGS_JSON`; dispatcher checks the bound tool's write risk and workspace-write scope before handing off. This wiring is still not a production autonomy claim: a provisioned Runner and separately hosted verifier must be available, and the complete chat-to-artifact-to-verifier-to-same-Mission reconciliation path must pass end-to-end acceptance before enabling a live binding.
+
+The JSON value is an array of explicit capability bindings. Example shape (illustrative only; do not copy the evaluator digest or paths without matching deployed artifacts):
+
+```json
+[
+  {
+    "capabilityId": "code.repair",
+    "capabilityVersion": "1",
+    "repository": "owner/repository",
+    "taskKind": "source-repair",
+    "instructions": "Perform a bounded source repair and preserve unrelated behavior.",
+    "allowedWritePaths": ["src", "test"],
+    "evaluator": {
+      "id": "node-test-suite-v1",
+      "sha256": "<64-character SHA-256 of the pinned evaluator>",
+      "argv": ["node", "--test"]
+    }
+  }
+]
+```
+
+The resolver selects the newest complete snapshot for that exact repository within the current project. A snapshot with unsupported tree entries, a mismatched repository, a corrupt manifest digest or a non-40-character commit SHA is rejected before a Runner job can be enqueued.
 
 ## Not yet implemented
 
@@ -70,7 +94,7 @@ This is an adapter seam with focused tests, not automatic production delegation.
 - A separately hosted verifier runtime that consumes the verifier-only artifact route and emits independently reproducible evidence.
 - Network-egress enforcement and secret isolation at the compute boundary.
 - Independent verifier service/worker and real end-to-end project repair.
-- Automatic delegation of arbitrary Commander task capabilities to the Runner Bridge. The Mission scheduler can preserve a deferred Runner claim and reconcile its exact task link, but this still requires an explicitly configured executor binding that enqueues a Runner job with the immutable planDigest/taskId/claimId tuple.
+- Automatic delegation of arbitrary Commander task capabilities to the Runner Bridge. The opt-in runtime binding and resolver now exist, but no production capability binding is configured or enabled until the real Runner/verifier lifecycle and same-Mission reconciliation pass end-to-end acceptance.
 - A live owner-chat-to-Runner-to-artifact-to-independent-verifier end-to-end repair proof on a real project.
 
 Until those exist, this capability must not be reported as production execution or autonomous repair.
