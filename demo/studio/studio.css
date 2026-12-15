@@ -2597,3 +2597,14 @@ a.rail-action { text-decoration: none; }
   .prompt-row { border-radius:16px; }
 }
 @media (prefers-reduced-motion:reduce) { .starter,.prompt-row,.studio .send { transition:none; } }
+
+/* Image attachment is a primary thumb action: meet the same 44 px target as send. */
+@media (max-width: 700px), (pointer: coarse) {
+  .attach-screenshot {
+    width: var(--control-touch);
+    min-width: var(--control-touch);
+    height: var(--control-touch);
+    min-height: var(--control-touch);
+    flex: 0 0 var(--control-touch);
+  }
+}
