@@ -60,9 +60,9 @@ test('sprite production derives world scale and requires exact alpha provenance'
 test('game production guidance defines a playable slice and honest verification boundary', () => {
   const guidance = gameProductionGuidance();
   for (const phrase of [
-    'responsive player input',
-    'success/failure condition',
-    'reliable restart',
+    'owner-defined primary interaction or loop',
+    'only when they belong to the requested experience',
+    'Do not force a single scene, camera or player avatar',
     'deterministic timing',
     'real browser input',
     'gameplay_probe_artifact',
@@ -261,8 +261,8 @@ test('social world guidance creates a game-first, safety-aware vertical slice wi
     'SOCIAL WORLD SPECIALIZATION',
     'game-first world',
     'shared activities, exploration, cooperative goals',
-    'one memorable, compact hub',
-    '2–3 meaningful activity destinations',
+    'world topology from the owner-defined fantasy',
+    'optional design elements, not required checklist items',
     'Distinguish real networked multiplayer from local simulation',
     'Never fake other players, presence, chat, shared building',
     'clearly labelled single-player/local prototype',
@@ -278,6 +278,8 @@ test('social world guidance creates a game-first, safety-aware vertical slice wi
     'exact artifact',
     'not_run/blocked'
   ]) assert.ok(guidance.includes(phrase), 'missing social-world production rule: ' + phrase);
+  assert.ok(!guidance.includes('2–3 meaningful activity destinations'));
+  assert.ok(!guidance.includes('one memorable, compact hub'));
 });
 
 
