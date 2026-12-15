@@ -68,6 +68,8 @@ try {
   check('the expanded chat shrinks to the space between header and keyboard', open.top >= open.header && open.bottom <= 844 - 336, JSON.stringify(open));
   check('the composer is fully visible inside the expanded chat', open.inputTop >= open.top && open.inputBottom <= open.bottom && open.sendBottom <= open.bottom, JSON.stringify(open));
   await page.screenshot({ path: OUTPUT + '/phone-chat-keyboard.png' });
+  await page.evaluate(() => window.__keyboard(0, 0));
+  await page.waitForTimeout(120);
   // The actual project preview must take over the whole phone viewport, including the header.
   await page.evaluate(() => {
     document.querySelector('#studio').classList.add('studio-open', 'preview-expanded');
