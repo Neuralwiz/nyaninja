@@ -729,9 +729,9 @@ test('Mission provider selection is fixed before authorization and never silentl
       fallbacks: [{ toolName: 'read_probe_fallback', toolVersion: '1.0.0' }]
     }]
   });
-  assert.equal(result.status, 'unknown');
+  assert.equal(result.status, 'blocked');
   assert.deepEqual(calls, []);
-  assert.match(result.reason, /MISSION_SELECTED_TOOL_PROVIDER_BECAME_UNAVAILABLE/);
+  assert.equal(result.reason, 'MISSION_SELECTED_TOOL_PROVIDER_BECAME_UNAVAILABLE');
 });
 
 test('Mission provider fallbacks must have an identical risk, effect and schema contract', async () => {
