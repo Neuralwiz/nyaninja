@@ -606,8 +606,8 @@ test('operator-bound Runner capability receives the scheduler claim and Mission 
   assert.deepEqual(calls[0].task.context.toolArguments, { target: 'src/example.mjs' });
 });
 
-test('Runner capability bindings fail closed when no trusted executor is configured', () => {
-  assert.throws(() => runtime({
+test('Runner capability bindings fail closed when no trusted executor is configured', async () => {
+  await assert.rejects(() => runtime({
     missionRunnerCapabilityBindings: [{ capabilityId: 'code.repair', capabilityVersion: '1' }]
   }).runMissionTaskGraph({
     compiledPlan: makePlan(), toolRegistry: registry(), missionToolBindings: bindings
