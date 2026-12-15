@@ -13,8 +13,8 @@ import { verifyWorldEvidence } from './world-evidence.mjs';
 import { createToolImmuneController } from './tool-immune-engine.mjs';
 import { createAdversarialExperimentPlan, runAdversarialExperiment } from './adversarial-experiment-engine.mjs';
 import { createCapabilityExperiment as buildCapabilityExperiment, evaluateCapabilityExperiment as evaluateCapabilityEvidence } from './capability-discovery-lab.mjs';
-import { createCapabilityGap as buildCapabilityGap, verifyCapabilityGap, createCapabilityHypotheses as buildCapabilityHypotheses, assessCapabilityPromotion as assessCapabilityPromotionEvidence } from './capability-development-cycle.mjs';
-import { proposeToolCompositionFromRegistry, assessToolRetirementFromJournal } from './tool-genome.mjs';
+import { createCapabilityGap as buildCapabilityGap, verifyCapabilityGap, createCapabilityHypotheses as buildCapabilityHypotheses, createCapabilityResearchBrief, verifyCapabilityResearchBrief, assessCapabilityPromotion as assessCapabilityPromotionEvidence } from './capability-development-cycle.mjs';
+import { buildToolGenomeSnapshot, proposeToolCompositionFromRegistry, assessToolRetirementFromJournal } from './tool-genome.mjs';
 import { deriveAttentionSignalsFromJournal, rankCognitiveAttention } from './cognitive-attention.mjs';
 import { consolidateMissionExperience as consolidateExperience } from '../reality/experience-consolidation.mjs';
 import { runRepairAgent, runRepairAgentLoop } from '../repair/repair-agent.mjs';
@@ -475,6 +475,20 @@ export function createNyaNinjaRuntime({
     return Object.freeze({ ...evaluation, journalReceipt: { id: receipt.id, hash: receipt.hash } });
   };
 
+  const inspectCapabilitySurface = async ({ registry } = {}) => {
+    const snapshot = buildToolGenomeSnapshot({ registry });
+    const receipt = await sharedJournal.append({
+      kind: 'cognition', name: 'cognition.capability_surface_observed', status: 'completed',
+      input: { missionId, projectId, genomeDigest: snapshot.digest },
+      output: { coverage: snapshot.coverage,
+        capabilities: [...new Set(snapshot.activeTools.flatMap(tool => tool.capabilities))].sort(),
+        activeToolNames: snapshot.activeTools.map(tool => tool.name),
+        inactiveToolNames: snapshot.inactiveTools.map(tool => tool.name),
+        executableFunctionsIncluded: false, registryChanged: false, executionAuthority: 'none' }
+    });
+    return Object.freeze({ snapshot, journalReceipt: { id: receipt.id, hash: receipt.hash } });
+  };
+
   const recordCapabilityGap = async input => {
     const gap = buildCapabilityGap(input);
     for (const reference of gap.evidence) {
@@ -489,6 +503,24 @@ export function createNyaNinjaRuntime({
         currentCoverage: gap.currentCoverage, executionAuthority: 'none' }
     });
     return Object.freeze({ gap, journalReceipt: { id: receipt.id, hash: receipt.hash } });
+  };
+
+  const recordCapabilityResearch = async ({ gap, sources } = {}) => {
+    if (!verifyCapabilityGap(gap) || !sharedJournal.entries.some(entry =>
+      entry.name === 'cognition.capability_gap_recorded' && entry.output?.gapDigest === gap.digest)) {
+      throw new Error('CAPABILITY_GAP_NOT_RECORDED_IN_MISSION');
+    }
+    const brief = createCapabilityResearchBrief({ gap, sources });
+    const receipt = await sharedJournal.append({
+      kind: 'cognition', name: 'cognition.capability_research_recorded', status: 'completed',
+      input: { missionId, projectId, gapDigest: gap.digest, researchDigest: brief.digest,
+        sourceDigests: brief.sources.map(source => source.sourceDigest) },
+      output: { sourceCount: brief.sources.length,
+        supportsGapCount: brief.sources.filter(source => source.supportsGap).length,
+        contradictsGapCount: brief.sources.filter(source => !source.supportsGap).length,
+        claimsRemainUnverified: true, externalAuthorityGranted: false, executionAuthority: 'none' }
+    });
+    return Object.freeze({ research: brief, journalReceipt: { id: receipt.id, hash: receipt.hash } });
   };
 
   const recordCapabilityHypotheses = async ({ gap, hypotheses } = {}) => {
@@ -576,7 +608,9 @@ export function createNyaNinjaRuntime({
     runAdversarialPlan,
     createCapabilityExperiment,
     evaluateCapabilityExperiment,
+    inspectCapabilitySurface,
     recordCapabilityGap,
+    recordCapabilityResearch,
     recordCapabilityHypotheses,
     assessCapabilityPromotion,
     summarizePredictionCalibration,
