@@ -10,7 +10,8 @@ function mockStorage() {
   return {
     values,
     async put(key, value) { values.set(key, structuredClone(value)); },
-    async get(key) { return values.has(key) ? structuredClone(values.get(key)) : undefined; }
+    async get(key) { return values.has(key) ? structuredClone(values.get(key)) : undefined; },
+    async delete(key) { return values.delete(key); }
   };
 }
 
@@ -98,4 +99,30 @@ test('host observer binds telemetry and screenshot to the active trusted Mission
   assert.equal(snapshot.stepId, 'browser-step-9');
   assert.deepEqual(snapshot.viewport, { width: 1280, height: 720 });
   assert.equal(snapshot.screenshotBase64, 'c2NyZWVuc2hvdA==');
+});
+
+test('transient observer screenshot can be deleted after durable evidence handoff', async () => {
+  const storage = mockStorage();
+  const observer = createBrowserRealityHostObserver({ storage });
+  const cleanup = await observer({
+    cdp: { sessionId: 'browser-run-session-3' }, targetId: 'target-3',
+    scope: 'nyaninja-chat', sessionId: 'host-cdp-session-3',
+    async send(method) {
+      if (method === 'Page.getLayoutMetrics') return { cssVisualViewport: { clientWidth: 800, clientHeight: 600 } };
+      if (method === 'Page.captureScreenshot') return { data: 'c2NyZWVu' };
+      return {};
+    },
+    on() { return () => {}; }
+  });
+  await cleanup();
+  assert.ok(await readBrowserRealityObserverSnapshot({
+    storage, browserSessionId: 'browser-run-session-3', targetId: 'target-3'
+  }));
+  const { deleteBrowserRealityObserverSnapshot } = await import('../src/reality/browser-reality-observer.mjs');
+  await deleteBrowserRealityObserverSnapshot({
+    storage, browserSessionId: 'browser-run-session-3', targetId: 'target-3'
+  });
+  assert.equal(await readBrowserRealityObserverSnapshot({
+    storage, browserSessionId: 'browser-run-session-3', targetId: 'target-3'
+  }), null);
 });
