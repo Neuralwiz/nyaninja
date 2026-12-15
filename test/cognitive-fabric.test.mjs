@@ -67,6 +67,14 @@ test('formatter verifies the actual content digest and immutable policy boundary
   assert.throws(() => formatCognitiveIntent({ ...state, boundary: { ...state.boundary, policyRemainsSoleAuthority: false } }), /INVALID/);
 });
 
+test('does not let a forecast-only novelty hypothesis drive an observed exploration intent', () => {
+  const state = resolveCognitiveIntent({ signals: [
+    { id: 'novelty_opportunity', value: 90, present: true, source: 'resonance_shadow',
+      confidence: 20, evidenceKind: 'forecast' }
+  ]});
+  assert.equal(state.intent.primary, 'continue');
+});
+
 test('does not silently label unassessed task risk as normal', () => {
   const state = resolveCognitiveIntent();
   assert.equal(state.taskRisk, 'unknown');
