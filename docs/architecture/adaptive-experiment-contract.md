@@ -67,3 +67,19 @@ Mission Commander now exposes `proposeAdaptiveExperiment` as a proposal-only ope
 The operation never executes experiment steps, creates permits, or dispatches tools. It returns `executionStatus: not_run`. A deterministic proposal key makes replay of the same candidate under the same Mission generation idempotent. A changed Mission generation, plan, run, attempt or candidate creates a different identity or is rejected.
 
 The normal `executeCommitted` path also records a Product Genome digest after task execution and requirement evidence processing. Its result exposes the snapshot status and digest; a failed optional projection is surfaced as `not_recorded` rather than silently being described as verified. This snapshot records what was observed at that point in the journal and does not claim requirement conformance.
+
+
+## Browser Run host observation (SDK 0.35.0)
+
+The execution agent now uses the Agents SDK `Browser.hostObserver` hook. It records a bounded, read-only per-tab telemetry projection in that Browser-owning Durable Object:
+
+- Browser Run session ID from `tab.cdp.sessionId`, target ID, scope and host CDP session ID are kept as distinct identifiers.
+- Main-frame navigation contributes only the parsed origin; query strings, paths and fragments are not persisted.
+- Network failures are counted, excluding canceled requests.
+- Console events are counted by bounded event type; console arguments and page content are never persisted.
+- Page, Network and Runtime event domains are enabled on the host observer connection; the observer does not alter page behavior or authorize actions.
+- Live View metadata now exposes the Browser Run session ID and exact target IDs for a trusted caller to correlate with observer records.
+
+This is deliberately an **observation buffer**, not yet a Mission Evidence Ledger append. The Browser-owning Durable Object and Mission journal owner are separate. A later Mission-owned bridge must fetch the exact observer record, bind it to the active Mission/run/attempt/generation and step fence, capture immutable artifacts through a trusted artifact store, and then invoke the Browser Reality Evidence Producer. Missing or ambiguous identifiers must produce no evidence. The observer remains advisory and must never be used as an authorization or enforcement boundary.
+
+The SDK upgrade is pinned to 0.35.0. This repository does not currently contain a package lockfile; CI uses `npm install` against the pinned `package.json` dependency.
