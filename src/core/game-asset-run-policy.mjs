@@ -64,17 +64,19 @@ export function reconcileGameAssetOperationFailure({
   operationCalls,
   failedOperationCalls,
   providerRequestStarted,
-  providerReturnedAsset
+  providerReturnedAsset,
+  providerOutcomeUnknown = false
 } = {}) {
   if (!Number.isSafeInteger(operationCalls) || operationCalls < 1 ||
       !Number.isSafeInteger(failedOperationCalls) || failedOperationCalls < 0 ||
       typeof providerRequestStarted !== 'boolean' ||
-      typeof providerReturnedAsset !== 'boolean') {
+      typeof providerReturnedAsset !== 'boolean' ||
+      typeof providerOutcomeUnknown !== 'boolean') {
     throw new Error('GAME_ASSET_OPERATION_STATE_INVALID');
   }
-  if (providerReturnedAsset) return Object.freeze({ operationCalls, failedOperationCalls });
+  const retainOperationSlot = providerReturnedAsset || (providerRequestStarted && providerOutcomeUnknown);
   return Object.freeze({
-    operationCalls: operationCalls - 1,
-    failedOperationCalls: failedOperationCalls + (providerRequestStarted ? 1 : 0)
+    operationCalls: retainOperationSlot ? operationCalls : operationCalls - 1,
+    failedOperationCalls: failedOperationCalls + (providerRequestStarted && !providerReturnedAsset ? 1 : 0)
   });
 }

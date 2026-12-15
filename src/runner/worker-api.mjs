@@ -13,7 +13,7 @@ import { GAME_MOMENTS_PATH } from '../core/game-moments.mjs';
 import { captureActivePageScreenshot, screenshotDataUrl } from '../core/screenshot-image.mjs';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Buffer } from 'node:buffer';
-import { generateXaiGameImage, editXaiGameImage } from './xai-image-generation.mjs';
+import { generateXaiGameImage, editXaiGameImage, isXaiImageOutcomeUnknown } from './xai-image-generation.mjs';
 import { decodeCanonicalBase64 } from '../core/base64-validation.mjs';
 import { auditProjectAssetUsage, collectRenderedAnimationAssetEvidence, collectRenderedSpriteAssetEvidence, referencedProjectAssetPaths } from '../core/project-asset-audit.mjs';
 import { inspectRasterImage, buildGameAssetAnimationSequence } from '../core/game-asset-animation-sequence.mjs';
@@ -3952,9 +3952,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
                 operationNumber: generationNumber, operationLimit: MAX_GAME_ASSET_OPERATIONS_PER_RUN,
                 budgetReservationUsd: budgetReservation.amountUsd
               });
-              providerRequestStarted = true;
               const generated = await generateXaiGameImage({
-                apiKey: env.XAI_API_KEY, prompt: styledPrompt, aspectRatio, resolution, quality, signal: context?.signal
+                apiKey: env.XAI_API_KEY, prompt: styledPrompt, aspectRatio, resolution, quality, signal: context?.signal,
+                fetchImpl: (...args) => { providerRequestStarted = true; return fetch(...args); }
               });
               providerReturnedImage = true;
               await settleGameAssetSpend(budgetReservation, generated.usage, 'completed');
@@ -3991,7 +3991,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
                 operationCalls: gameAssetOperationCalls,
                 failedOperationCalls: gameAssetFailedOperationCalls,
                 providerRequestStarted,
-                providerReturnedAsset: providerReturnedImage
+                providerReturnedAsset: providerReturnedImage,
+                providerOutcomeUnknown: isXaiImageOutcomeUnknown(error)
               });
               gameAssetOperationCalls = counters.operationCalls;
               gameAssetFailedOperationCalls = counters.failedOperationCalls;
@@ -4105,10 +4106,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               budgetReservation = await reserveGameAssetSpend(MAX_GAME_ASSET_EDIT_RESERVATION_USD);
               emit({ type: 'workspace.asset_budget_reservation_started',
                 budgetReservationUsd: budgetReservation.amountUsd, generationNumber });
-              providerRequestStarted = true;
               const edited = await editXaiGameImage({
                 apiKey: env.XAI_API_KEY, prompt: editPrompt, sourceBytes,
-                sourceContentType: existing.contentType, aspectRatio, resolution, quality, signal: context?.signal
+                sourceContentType: existing.contentType, aspectRatio, resolution, quality, signal: context?.signal,
+                fetchImpl: (...args) => { providerRequestStarted = true; return fetch(...args); }
               });
               providerReturnedImage = true;
               await settleGameAssetSpend(budgetReservation, edited.usage, 'completed');
@@ -4142,7 +4143,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
                 operationCalls: gameAssetOperationCalls,
                 failedOperationCalls: gameAssetFailedOperationCalls,
                 providerRequestStarted,
-                providerReturnedAsset: providerReturnedImage
+                providerReturnedAsset: providerReturnedImage,
+                providerOutcomeUnknown: isXaiImageOutcomeUnknown(error)
               });
               gameAssetOperationCalls = counters.operationCalls;
               gameAssetFailedOperationCalls = counters.failedOperationCalls;

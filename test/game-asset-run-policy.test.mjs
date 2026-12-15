@@ -60,3 +60,10 @@ test('a returned asset consumes its operation slot even if later persistence fai
     providerRequestStarted: true, providerReturnedAsset: true
   }), { operationCalls: 3, failedOperationCalls: 1 });
 });
+
+test('ambiguous provider delivery retains the operation slot and counts the failed attempt', () => {
+  assert.deepEqual(reconcileGameAssetOperationFailure({
+    operationCalls: 4, failedOperationCalls: 1,
+    providerRequestStarted: true, providerReturnedAsset: false, providerOutcomeUnknown: true
+  }), { operationCalls: 4, failedOperationCalls: 2 });
+});
