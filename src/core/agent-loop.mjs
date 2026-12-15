@@ -232,7 +232,7 @@ export async function runAgent({
  // Give the model a live, bounded map of the actual runtime after checkpoint recovery.
  // This is descriptive context only; tool authorization remains enforced at every call.
  const systemSelfModel=buildSystemSelfModel({
-  runId,model:{provider:model.provider,name:model.model},registry,toolCapabilities,missionMemory,missionIdentity,missionExecutionCatalog,
+  runId,goal,model:{provider:model.provider,name:model.model},registry,toolCapabilities,missionMemory,missionIdentity,missionExecutionCatalog,
   journal,policy,specialists:specialistRoster,workerProfiles,repository,sourceCommitSha,workspaceRevision
  });
  const systemSelfModelMessage={role:'system',content:formatSystemSelfModel(systemSelfModel)};
