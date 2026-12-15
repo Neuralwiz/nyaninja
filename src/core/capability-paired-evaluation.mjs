@@ -94,6 +94,7 @@ export function evaluatePairedCapabilityRuns({ experimentId, baselineDigest, can
     comparisons, verdict,
     evidence: { sameTaskIdentityPerArm: true, exactCaseDigestMatch: true,
       developmentAndHoldoutBothRequired: true, holdoutCommitmentMatched: true,
+      holdoutUnseenIndependentlyProven: false, sealedHoldoutProviderRequiredForPromotion: true,
       hashesProveIntegrityNotAuthenticity: true, independentVerifierRequired: true },
     authority: { candidateAccepted: false, candidatePromoted: false,
       productionChanged: false, permissionsChanged: false, executionAuthority: 'none' }
