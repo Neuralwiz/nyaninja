@@ -791,8 +791,8 @@ export async function runAgent({
      availableAlternatives:alternatives.slice(0,20),recoveryHint:recoveryInstruction
     })});
     emit({type:status==='unknown'?'agent.tool_outcome_unknown':status==='cancelled'?'agent.tool_cancelled':'agent.tool_failed',name:tool.name,subject:toolCallSubject(tool.name,call.arguments),status,reason:failureCode,diagnostic,...(status==='unknown'?{operationId:key,reconciliationRequired:true}:{})});
+    messages.push({role:'system',content:recoveryInstruction});
     if(diagnosis.category==='capability_unavailable') {
-     messages.push({role:'system',content:recoveryInstruction});
      emit({type:'agent.capability_unavailable',name:tool.name,reason:failureCode,classification:diagnosis.category,alternatives:alternatives.slice(0,12)});
     }
     if(diagnosis.category==='integration_not_configured') {
