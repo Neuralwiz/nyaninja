@@ -23,8 +23,8 @@ function validateResolvedJobInput(resolved) {
   const paths = resolved.task.allowedWritePaths;
   if (!Array.isArray(paths) || paths.length < 1 || paths.length > 32 ||
       !paths.every(path => typeof path === 'string' && path.length <= 500 &&
-        path.length > 0 && !path.startsWith('/') && !path.includes('\\\\') &&
-        !/[\\u0000-\\u001f\\u007f]/.test(path) &&
+        path.length > 0 && !path.startsWith('/') &&
+        ![...path].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127 || char.charCodeAt(0) === 92) &&
         path.split('/').every(part => part && part !== '.' && part !== '..'))) {
     fail('MISSION_RUNNER_WRITE_SCOPE_INVALID');
   }
