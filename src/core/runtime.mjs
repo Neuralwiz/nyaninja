@@ -11,7 +11,7 @@ import { deriveMissionConcurrencyBudget } from './mission-concurrency-budget.mjs
 import { evaluateMissionTwin as evaluateMissionTwinEvidence } from './mission-twin.mjs';
 import { verifyWorldEvidence } from './world-evidence.mjs';
 import { createToolImmuneController } from './tool-immune-engine.mjs';
-import { proposeToolCompositionFromRegistry } from './tool-genome.mjs';
+import { proposeToolCompositionFromRegistry, assessToolRetirementFromJournal } from './tool-genome.mjs';
 import { deriveAttentionSignalsFromJournal, rankCognitiveAttention } from './cognitive-attention.mjs';
 import { consolidateMissionExperience as consolidateExperience } from '../reality/experience-consolidation.mjs';
 import { runRepairAgent, runRepairAgentLoop } from '../repair/repair-agent.mjs';
@@ -289,7 +289,23 @@ export function createNyaNinjaRuntime({
     return Object.freeze({ ...result, journalReceipt: { id: receipt.id, hash: receipt.hash } });
   };
 
-  const quarantineTool = async ({ registry: targetRegistry, toolName, assessment } = {}) => {
+  const assessToolRetirement = async ({ toolName } = {}) => {
+    const assessment = assessToolRetirementFromJournal({ journal: sharedJournal, toolName });
+    const receipt = await sharedJournal.append({
+      kind: 'security',
+      name: 'tool.retirement_assessed',
+      status: 'completed',
+      input: { missionId, projectId, toolName },
+      output: { assessmentDigest: assessment.digest,
+        recommendation: assessment.recommendation,
+        evidenceCount: assessment.evidence.length,
+        registryChanged: false, executionBlocked: false, executionAuthority: 'none' }
+    });
+    return Object.freeze({ assessment, journalReceipt: { id: receipt.id, hash: receipt.hash } });
+  };
+
+  const quarantineTool = async ({ registry: targetRegistry, toolName } = {}) => {
+    const { assessment } = await assessToolRetirement({ toolName });
     const controller = createToolImmuneController({
       registry: targetRegistry,
       authorize: authorizeToolQuarantine,
@@ -421,6 +437,7 @@ export function createNyaNinjaRuntime({
     evaluateMissionTwin,
     recordWorldEvidence,
     proposeToolComposition,
+    assessToolRetirement,
     quarantineTool,
     evaluateCognitiveAttention,
     evaluateJournalAttention,
