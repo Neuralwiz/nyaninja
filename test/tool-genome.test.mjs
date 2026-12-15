@@ -4,7 +4,8 @@ import {
   createToolCompositionProposal, verifyToolCompositionProposal,
   assessToolRetirement, verifyToolRetirementAssessment,
   buildToolGenomeSnapshot, verifyToolGenomeSnapshot,
-  proposeToolCompositionFromRegistry, verifyRegistryCompositionProposal
+  proposeToolCompositionFromRegistry, verifyRegistryCompositionProposal,
+  assessToolRetirementFromJournal
 } from '../src/core/tool-genome.mjs';
 import { ToolRegistry } from '../src/core/tool-registry.mjs';
 
@@ -125,4 +126,33 @@ test('builds a read-only genome from the actual registry and proposes from activ
 
 test('rejects a registry snapshot without the trusted introspection interface', () => {
   assert.throws(() => buildToolGenomeSnapshot({ registry: { get: () => null } }), /REGISTRY_UNAVAILABLE/);
+});
+
+test('derives quarantine evidence from the trusted journal rather than caller-supplied claims', () => {
+  const assessment = assessToolRetirementFromJournal({
+    toolName: 'unsafe_writer',
+    journal: { entries: [
+      { kind: 'tool', name: 'unsafe_writer', status: 'failed', hash: 'a'.repeat(64) },
+      { kind: 'security', name: 'tool.security_violation', status: 'blocked',
+        input: { toolName: 'unsafe_writer' }, hash: 'b'.repeat(64) },
+      { kind: 'security', name: 'unrelated.event', status: 'blocked',
+        input: { toolName: 'unsafe_writer' }, hash: 'c'.repeat(64) },
+      { kind: 'tool', name: 'other_tool', status: 'failed', hash: 'd'.repeat(64) }
+    ]}
+  });
+  assert.equal(verifyToolRetirementAssessment(assessment), true);
+  assert.equal(assessment.evidence.length, 2);
+  assert.match(assessment.recommendation, /^quarantine_recommended/);
+});
+
+test('policy-blocked tool receipts alone do not mark a tool as dangerous', () => {
+  const assessment = assessToolRetirementFromJournal({
+    toolName: 'file_reader',
+    journal: { entries: [
+      { kind: 'tool', name: 'file_reader', status: 'blocked', hash: 'e'.repeat(64) }
+    ]}
+  });
+  assert.equal(assessment.recommendation, 'investigate_policy_blocks');
+  assert.equal(assessment.observed.operationalFailures, 0);
+  assert.equal(assessment.observed.policyBlocks, 1);
 });
