@@ -323,10 +323,26 @@ export class RepairCoordinator extends DurableObject {
       missionId: job.missionId, taskId: job.missionTask?.taskId ?? null
     });
     if (!artifact) throw new Error('RUNNER_ARTIFACT_NOT_FOUND');
+    this.storage.kv.put('nyaninja:runner-artifact-verifier-read:' + job.jobId + ':' + verifierId, {
+      jobId: job.jobId, verifierId, artifactDigest: artifact.artifactDigest,
+      resultDigest: job.runnerReceipt?.resultDigest, readAt: new Date().toISOString()
+    });
     return artifact;
   }
   beginVerification(input) { return this.withRunnerLifecycle(() => this.bridge.beginVerification(input)); }
-  completeVerification(input) { return this.withRunnerLifecycle(() => this.bridge.completeVerification(input)); }
+  async completeVerification(input) {
+    const job = await this.bridge.getJob(input?.jobId);
+    if (!job) throw new Error('RUNNER_JOB_NOT_FOUND');
+    if (job.missionTask) {
+      const expectedDigest = job.runnerResult?.artifactDigest;
+      const read = this.storage.kv.get('nyaninja:runner-artifact-verifier-read:' + job.jobId + ':' + input.verifierId);
+      if (typeof expectedDigest !== 'string' || input.artifactDigest !== expectedDigest ||
+          read?.artifactDigest !== expectedDigest || read?.resultDigest !== job.runnerReceipt?.resultDigest) {
+        throw new Error('RUNNER_VERIFIER_ARTIFACT_NOT_READ');
+      }
+    }
+    return this.withRunnerLifecycle(() => this.bridge.completeVerification(input));
+  }
   getJob(jobId) { return this.bridge.getJob(jobId); }
   getMissionRecoverySnapshot(input) { return this.bridge.getMissionRecoverySnapshot(input); }
   authorizeProjectAccess(input) { return this.projectOwnerAccessStore.authorize(input); }
