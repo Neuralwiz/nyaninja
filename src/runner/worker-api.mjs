@@ -11,6 +11,8 @@ import { GAME_SLOT_SPEC_PATH } from '../core/game-slot-engine.mjs';
 import { createGameQualityDirectorTool } from '../core/game-quality-director.mjs';
 import { GAME_MOMENTS_PATH } from '../core/game-moments.mjs';
 import { captureActivePageScreenshot, screenshotDataUrl } from '../core/screenshot-image.mjs';
+import { createEvidenceLedger } from '../core/evidence-ledger.mjs';
+import { createBrowserRealityEvidenceProducer } from '../reality/browser-reality-evidence.mjs';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { generateXaiGameImage, editXaiGameImage } from './xai-image-generation.mjs';
@@ -2029,6 +2031,109 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       ...(executionAgent ? { getMissionConcurrencyTelemetry: () => executionAgent.getMissionConcurrencyTelemetry() } : {})
     })
     : createNyaNinjaRuntime({ runId, projectId, missionId, attemptId, specialists: subNinjaSpecialists, botProfiles });
+  const browserRealityProducer = durableProjectReady && runtime?.journal &&
+    typeof env.GAME_ASSETS?.head === 'function' && typeof env.GAME_ASSETS?.put === 'function'
+    ? createBrowserRealityEvidenceProducer({
+      ledger: createEvidenceLedger({ journal: runtime.journal }),
+      journal: runtime.journal,
+      artifactStore: {
+        async putImmutable({ id, bytes, contentType, digest }) {
+          const namespace = createHash('sha256').update(projectId + '\\0' + missionId + '\\0' + runId).digest('hex');
+          const key = `nyaninja/browser-reality/v1/${namespace}/${id}`;
+          const existing = await env.GAME_ASSETS.head(key);
+          if (existing) {
+            if (existing.customMetadata?.sha256 !== digest) throw new Error('BROWSER_REALITY_ARTIFACT_IMMUTABLE_CONFLICT');
+            return { id, digest };
+          }
+          await env.GAME_ASSETS.put(key, bytes, {
+            httpMetadata: { contentType },
+            customMetadata: { sha256: digest, schema: 'nyaninja/browser-reality-artifact/v1' }
+          });
+          const stored = await env.GAME_ASSETS.head(key);
+          if (!stored || stored.customMetadata?.sha256 !== digest) {
+            throw new Error('BROWSER_REALITY_ARTIFACT_STORE_VERIFY_FAILED');
+          }
+          return { id, digest };
+        }
+      },
+      assertFence: async fence => {
+        if (typeof projectCoordinator?.assertMissionRunFence !== 'function') {
+          throw new Error('BROWSER_REALITY_MISSION_FENCE_UNAVAILABLE');
+        }
+        await projectCoordinator.assertMissionRunFence({ ...fence, now: Date.now() });
+      },
+      maxArtifactBytes: 1024 * 1024
+    })
+    : null;
+
+  const appendBrowserRealityObservation = async ({ fence, stepId } = {}) => {
+    if (!browserRealityProducer || !executionAgent) return { status: 'not_recorded', reason: 'BROWSER_REALITY_STORAGE_UNAVAILABLE' };
+    const view = await executionAgent.getBrowserLiveView();
+    if (typeof view?.sessionId !== 'string' || !Array.isArray(view.targets)) {
+      return { status: 'not_recorded', reason: 'BROWSER_REALITY_LIVE_VIEW_UNAVAILABLE' };
+    }
+    for (const target of view.targets) {
+      if (typeof target?.targetId !== 'string' || typeof target.pageUrl !== 'string') continue;
+      const snapshot = await executionAgent.getBrowserRealityObserverSnapshot({
+        browserSessionId: view.sessionId, targetId: target.targetId
+      });
+      if (!snapshot || snapshot.browserSessionId !== view.sessionId ||
+          snapshot.targetId !== target.targetId || snapshot.stepId !== stepId ||
+          snapshot.projectId !== fence.projectId || snapshot.missionId !== fence.missionId ||
+          snapshot.runId !== fence.runId || snapshot.attemptId !== fence.attemptId ||
+          snapshot.generation !== fence.generation || snapshot.status !== 'closed' ||
+          !snapshot.screenshotBase64 || !snapshot.viewport ||
+          typeof snapshot.capturedAt !== 'string') continue;
+      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(snapshot.screenshotBase64)) continue;
+      const bytes = Buffer.from(snapshot.screenshotBase64, 'base64');
+      if (!bytes.length || bytes.length > 1024 * 1024) continue;
+      const adapterDigest = createHash('sha256')
+        .update('nyaninja-browser-host-observer@agents-0.35.0')
+        .digest('hex');
+      const environmentDigest = createHash('sha256').update(canonicalJson({
+        versionId: env.CF_VERSION_METADATA?.id ?? null,
+        versionTag: env.CF_VERSION_METADATA?.tag ?? null,
+        agentsSdk: '0.35.0'
+      })).digest('hex');
+      const result = await browserRealityProducer.capture({
+        fence,
+        provenance: {
+          projectId: fence.projectId, missionId: fence.missionId,
+          runId: fence.runId, attemptId: fence.attemptId, generation: fence.generation,
+          browserSessionId: view.sessionId, tabId: target.targetId, stepId,
+          capturedAt: snapshot.capturedAt, viewport: snapshot.viewport,
+          url: target.pageUrl, adapterDigest, environmentDigest
+        },
+        artifacts: [{ type: 'screenshot', bytes, contentType: 'image/jpeg' }]
+      });
+      emit({
+        type: 'browser.reality_observed',
+        missionId: fence.missionId, runId: fence.runId,
+        stepId, subjectId: result.subjectId, status: 'not_run',
+        artifactCount: result.artifactCount
+      });
+      return { status: 'observed_not_verified', subjectId: result.subjectId, artifactCount: result.artifactCount };
+    }
+    return { status: 'not_recorded', reason: 'BROWSER_REALITY_EXACT_TAB_CAPTURE_UNAVAILABLE' };
+  };
+
+  const runBrowserWithReality = async ({ code } = {}) => {
+    const fence = currentMissionRunFence();
+    if (!executionAgent || !fence) throw new Error('BROWSER_REALITY_MISSION_FENCE_REQUIRED');
+    const stepId = 'browser-step-' + randomUUID();
+    const result = await executionAgent.executeBrowser({ missionFence: fence, stepId, code });
+    try {
+      await appendBrowserRealityObservation({ fence, stepId });
+    } catch (error) {
+      emit({
+        type: 'browser.reality_not_recorded',
+        missionId: fence.missionId, runId: fence.runId, stepId,
+        reason: String(error?.message ?? 'BROWSER_REALITY_CAPTURE_FAILED').slice(0, 120)
+      });
+    }
+    return result;
+  };
+
   emit({ type: 'agent.persistence', mode: durableProjectReady ? 'durable' : 'ephemeral' });
   const registry = new ToolRegistry();
   let gameRequirementContract = null;
@@ -2132,13 +2237,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             budgetMs: 45_000,
             inspectArtifact: async ({ artifact, signal: diagnosticSignal }) => {
               if (diagnosticSignal.aborted) throw new Error('BROWSER_DIAGNOSTIC_ABORTED');
-              const browserResult = await executionAgent.executeBrowser({ missionFence: currentMissionRunFence(),
+              const browserResult = await runBrowserWithReality({
                 code: buildArtifactBrowserRunCode(artifact.url)
               });
               if (diagnosticSignal.aborted) throw new Error('BROWSER_DIAGNOSTIC_ABORTED');
               if (browserResult?.status === 'completed' && browserResult.result && typeof browserResult.result === 'object') {
                 browserResult.result.screenshot = await captureActivePageScreenshot(
-                  code => executionAgent.executeBrowser({ missionFence: currentMissionRunFence(), code })
+                  code => runBrowserWithReality({ code })
                 );
               }
               const observation = summarizeBuildArtifactBrowserRun(browserResult, artifact.artifactDigest);
@@ -2858,11 +2963,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         if (artifactPreview) {
           emit({ type: 'build.browser_started', artifactDigest: artifactCapture.manifest.artifactDigest });
           try {
-            browserRun = await executionAgent.executeBrowser({ missionFence: currentMissionRunFence(),
+            browserRun = await runBrowserWithReality({
               code: buildArtifactBrowserRunCode(artifactPreview.url)
             });
             if (browserRun?.status === 'completed' && browserRun.result && typeof browserRun.result === 'object') {
-              browserRun.result.screenshot = await captureActivePageScreenshot(code => executionAgent.executeBrowser({ missionFence: currentMissionRunFence(), code }));
+              browserRun.result.screenshot = await captureActivePageScreenshot(code => runBrowserWithReality({ code }));
               if (activeGameArtifact?.artifactDigest === artifactCapture.manifest.artifactDigest) activeGameArtifact.loadedScreenshot = browserRun.result.screenshot;
             }
             browserEvidence = summarizeBuildArtifactBrowserRun(
@@ -2932,7 +3037,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         if ((gameClaims.length || gameRequirementContract?.objectives?.length) && artifactPreview && browserEvidence.status !== 'failed') {
           try {
             const playtest = await runArtifactPlaytest({
-              executeBrowser: code => executionAgent.executeBrowser({ missionFence: currentMissionRunFence(), code }),
+              executeBrowser: code => runBrowserWithReality({ code }),
               artifactUrl: artifactPreview.url,
               artifactDigest: artifactCapture.manifest.artifactDigest,
               claims: gameClaims, ownerGoal, requirementContract: gameRequirementContract, slotSpec, emit
@@ -2956,7 +3061,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         if (artifactPreview && browserEvidence.status !== 'failed' && (gameClaims.length || gameRequirementContract?.objectives?.length)) {
           try {
             exploration = await runArtifactExploration({
-              executeBrowser: code => executionAgent.executeBrowser({ missionFence: currentMissionRunFence(), code }),
+              executeBrowser: code => runBrowserWithReality({ code }),
               artifactUrl: artifactPreview.url,
               artifactDigest: artifactCapture.manifest.artifactDigest,
               goal: ownerGoal,
@@ -3207,11 +3312,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         emit({ type: "gameplay.probe_started", artifactDigest: activeGameArtifact.artifactDigest, stepCount: steps.length });
         let browserRun;
         try {
-          browserRun = await executionAgent.executeBrowser({ missionFence: currentMissionRunFence(), code: buildArtifactGameplayProbeCode(activeGameArtifact.url, steps) });
+          browserRun = await runBrowserWithReality({ code: buildArtifactGameplayProbeCode(activeGameArtifact.url, steps) });
           if (browserRun?.status === 'completed' && browserRun.result && typeof browserRun.result === 'object') {
             // Before-input frame: the build's Browser Run of the same signed artifact, freshly loaded.
             browserRun.result.initialScreenshot = activeGameArtifact.loadedScreenshot ?? null;
-            browserRun.result.finalScreenshot = await captureActivePageScreenshot(code => executionAgent.executeBrowser({ missionFence: currentMissionRunFence(), code }));
+            browserRun.result.finalScreenshot = await captureActivePageScreenshot(code => runBrowserWithReality({ code }));
           }
         } catch (error) {
           browserRun = { status: "error", error: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? "")) ? String(error.message) : "GAMEPLAY_BROWSER_PROBE_FAILED" };
@@ -3282,7 +3387,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           return explorationNotRun('LATEST_SIGNED_BUILD_ARTIFACT_UNAVAILABLE', ownerGoal);
         }
         return runArtifactExploration({
-          executeBrowser: code => executionAgent.executeBrowser({ missionFence: currentMissionRunFence(), code }),
+          executeBrowser: code => runBrowserWithReality({ code }),
           artifactUrl: activeGameArtifact.url,
           artifactDigest: activeGameArtifact.artifactDigest,
           goal: ownerGoal,
@@ -3301,7 +3406,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   if (executionAgent) {
     const runBrowser = async code => {
       await assertCurrentMissionRunFence();
-      return executionAgent.executeBrowser({ missionFence: currentMissionRunFence(), code });
+      return runBrowserWithReality({ code });
     };
     const containerFiles = { write: input => executionAgent.writeContainerFile(input), read: input => executionAgent.readContainerFile(input) };
     for (const tool of createBrowserTools({ runBrowser, emit, onDocument: rememberPage, files: containerFiles, stagnationGuard: browserStagnationGuard })) registry.register(tool);
@@ -4372,7 +4477,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       if (!executionAgent || !projectCoordinator) return { allowed: false, reason: 'TOOL_CAPABILITY_NOT_ENABLED_OR_PERSISTENCE_UNAVAILABLE' };
       try {
         const gate = await (tool.name === 'browser_upload' ? authorizeBrowserUpload : authorizeBrowserAct)({
-          args, runBrowser: code => executionAgent.executeBrowser({ missionFence: currentMissionRunFence(), code }),
+          args, runBrowser: code => runBrowserWithReality({ code }),
           permits: projectCoordinator, projectId, missionId, stagnationGuard: browserStagnationGuard
         });
         if (gate.approvalRequest) {
