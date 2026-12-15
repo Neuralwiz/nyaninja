@@ -411,6 +411,11 @@ svg { display: block; }
 .recent-games-all:hover { color: var(--accent-strong); }
 .recent-games-list { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .recent-games-list:has(> :only-child) { grid-template-columns: minmax(0, 210px); justify-content: center; }
+.game-project-group { display: grid; gap: 8px; min-width: 0; }
+.game-project-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 4px 2px 0; color: var(--text-2); }
+.game-project-heading strong { overflow: hidden; font-size: var(--fs-sm); font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.game-project-heading span { flex: 0 0 auto; color: var(--text-4); font-size: var(--fs-xs); }
+.game-project-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; min-width: 0; }
 .game-card {
   position: relative;
   display: flex;
@@ -425,7 +430,13 @@ svg { display: block; }
   text-align: left;
   transition: transform var(--fast) var(--ease), box-shadow var(--fast) var(--ease);
 }
-.game-card:hover, .game-card:focus-visible { transform: translateY(-2px); box-shadow: 0 0 0 1px var(--accent-line), 0 16px 32px -14px rgba(0, 0, 0, .7); }
+.game-card:hover, .game-card:focus-within { transform: translateY(-2px); box-shadow: 0 0 0 1px var(--accent-line), 0 16px 32px -14px rgba(0, 0, 0, .7); }
+.game-card-launch { position: relative; display: flex; flex-direction: column; width: 100%; min-width: 0; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.game-card-launch:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--radius-md); }
+.game-card-actions { display: flex; justify-content: flex-end; padding: 0 8px 8px; }
+.game-card-delete { min-height: 36px; padding: 0 12px; border: 1px solid var(--line-2); border-radius: var(--radius-pill); background: transparent; color: var(--text-3); font-size: var(--fs-xs); cursor: pointer; }
+.game-card-delete:hover, .game-card-delete:focus-visible { border-color: var(--bad-line); color: var(--bad); }
+.game-card-delete:disabled { opacity: .55; cursor: wait; }
 .game-card-thumb { position: relative; display: grid; place-items: center; aspect-ratio: 16 / 10; overflow: hidden; background: radial-gradient(120% 90% at 30% 20%, var(--ink-4) 0%, var(--ink-1) 72%); }
 .game-card-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; transition: transform var(--slow) var(--ease); }
 .game-card:hover .game-card-thumb img { transform: scale(1.04); }
