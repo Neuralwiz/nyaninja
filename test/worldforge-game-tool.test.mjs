@@ -46,6 +46,9 @@ test('WorldForge chat tool creates paired simulation, scenario findings and a co
     entry.name === 'cognition.worldforge_game_brief_created' &&
     entry.output?.briefDigest === result.gameBrief.digest));
   assert.equal(events.at(-1).type, 'worldforge.game_design_completed');
+  const modelOutput = JSON.parse(tool.toModelOutput({ output: result }));
+  assert.equal(modelOutput.gameBrief.digest, result.gameBrief.digest);
+  assert.ok(modelOutput.gameBrief.assetSetDraft.assets.length >= 2);
 });
 
 test('WorldForge chat tool refuses unpaired seeds and leaves project generation untouched', async () => {
