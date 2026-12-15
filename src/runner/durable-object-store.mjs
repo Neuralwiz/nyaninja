@@ -2,18 +2,20 @@ import { createHash } from 'node:crypto';
 
 const clone = value => structuredClone(value);
 const missionLeaseKey = (missionId, prefix) => prefix + createHash('sha256').update(missionId).digest('hex');
-function assertMissionFenceInTransaction(storage, fence, prefix) {
+function assertMissionFenceInTransaction(storage, fence, prefix, { allowCompleted = false } = {}) {
   if (!fence || typeof fence.missionId !== 'string' || typeof fence.runId !== 'string' ||
       typeof fence.attemptId !== 'string' || !Number.isSafeInteger(fence.generation) || fence.generation < 1) {
     throw new Error('RUNNER_MISSION_FENCE_INVALID');
   }
   const lease = storage.kv.get(missionLeaseKey(fence.missionId, prefix));
-  if (!lease || lease.status !== 'running' || lease.missionId !== fence.missionId ||
-      lease.runId !== fence.runId || lease.attemptId !== fence.attemptId ||
-      lease.generation !== fence.generation || !Number.isFinite(Date.parse(lease.leaseExpiresAt)) ||
-      Date.parse(lease.leaseExpiresAt) <= Date.now()) {
-    throw new Error('RUNNER_MISSION_FENCE_REJECTED');
-  }
+  const sameOwner = lease && lease.missionId === fence.missionId &&
+    lease.runId === fence.runId && lease.attemptId === fence.attemptId &&
+    lease.generation === fence.generation;
+  const active = sameOwner && lease.status === 'running' &&
+    Number.isFinite(Date.parse(lease.leaseExpiresAt)) && Date.parse(lease.leaseExpiresAt) > Date.now();
+  const completed = allowCompleted && sameOwner && lease.status === 'completed' &&
+    Number.isFinite(Date.parse(lease.settledAt));
+  if (!active && !completed) throw new Error('RUNNER_MISSION_FENCE_REJECTED');
 }
 
 /**
@@ -60,13 +62,13 @@ export function createDurableObjectRunnerStore({ storage, prefix = 'nyaninja:', 
       return result;
     },
     async assertMissionFence(missionFence) {
-      storage.transactionSync(() => assertMissionFenceInTransaction(storage, missionFence, missionRunLeasePrefix));
+      storage.transactionSync(() => assertMissionFenceInTransaction(storage, missionFence, missionRunLeasePrefix, { allowCompleted: true }));
       return { valid: true, generation: missionFence.generation };
     },
     async compareAndSwap(key, expectedVersion, value, missionFence = null) {
       let swapped = false;
       storage.transactionSync(() => {
-        if (missionFence) assertMissionFenceInTransaction(storage, missionFence, missionRunLeasePrefix);
+        if (missionFence) assertMissionFenceInTransaction(storage, missionFence, missionRunLeasePrefix, { allowCompleted: true });
         const storageKey = keyOf(key);
         const current = storage.kv.get(storageKey);
         if (current === undefined || current.version !== expectedVersion) return;

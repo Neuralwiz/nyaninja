@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
 import { createMemoryMissionTaskStore, createDurableObjectMissionTaskStore, createRemoteDurableObjectMissionTaskStore, runMissionTaskGraph } from '../src/core/mission-task-scheduler.mjs';
 
@@ -612,4 +613,59 @@ test('scheduler checks Mission generation after claim and before executing a tas
   assert.equal(result.status, 'unknown');
   assert.equal(result.taskStates['fenced-mutation'].status, 'unknown');
   assert.equal(result.taskStates['fenced-mutation'].reason, 'MISSION_RUN_FENCE_REJECTED');
+});
+
+
+test('durable Runner task claim can renew and settle after its chat Mission is completed', async () => {
+  const storage = fakeStorage();
+  const missionId = 'm-runner-deferred';
+  const fence = { missionId, runId: 'run-1', attemptId: 'attempt-1', generation: 4 };
+  const leaseKey = 'nyaninja:mission-run-lease:' +
+    createHash('sha256').update(missionId).digest('hex');
+  const now = Date.now();
+  storage.kv.put(leaseKey, {
+    missionId, runId: fence.runId, attemptId: fence.attemptId, generation: fence.generation,
+    status: 'running', leaseExpiresAt: new Date(now + 120_000).toISOString()
+  });
+  const store = createDurableObjectMissionTaskStore({ storage, requireMissionFence: true });
+  const base = {
+    projectId: 'p-runner', missionId, planDigest: 'a'.repeat(64), taskId: 'repair',
+    ownerId: 'commander', maxParallelism: 1, claimId: 'claim-runner-1',
+    leaseExpiresAt: new Date(now + 60_000).toISOString(), now, missionFence: fence
+  };
+  assert.deepEqual(await store.claimTask(base), { claimed: true });
+  storage.kv.put(leaseKey, {
+    ...storage.kv.get(leaseKey), status: 'completed', settledAt: new Date(now + 1_000).toISOString()
+  });
+  assert.deepEqual(await store.renewTaskLease({
+    ...base, now: now + 2_000, leaseExpiresAt: new Date(now + 120_000).toISOString()
+  }), { renewed: true });
+  assert.deepEqual(await store.settleTask({
+    ...base, now: now + 3_000,
+    state: { status: 'completed', result: { runnerJobId: 'e'.repeat(32) } }
+  }), { settled: true });
+  assert.equal((await store.getTaskStates(base)).repair.status, 'completed');
+  await assert.rejects(() => store.claimTask({
+    ...base, taskId: 'another-task', claimId: 'claim-runner-2',
+    leaseExpiresAt: new Date(now + 60_000).toISOString(), now: now + 4_000
+  }), /MISSION_RUN_FENCE_REJECTED/);
+});
+
+test('completed-generation Runner task writes are rejected after a new Mission generation takes over', async () => {
+  const storage = fakeStorage();
+  const missionId = 'm-runner-takeover';
+  const oldFence = { missionId, runId: 'run-old', attemptId: 'attempt-old', generation: 2 };
+  const leaseKey = 'nyaninja:mission-run-lease:' +
+    createHash('sha256').update(missionId).digest('hex');
+  const now = Date.now();
+  storage.kv.put(leaseKey, {
+    missionId, runId: 'run-new', attemptId: 'attempt-new', generation: 3,
+    status: 'running', leaseExpiresAt: new Date(now + 120_000).toISOString()
+  });
+  const store = createDurableObjectMissionTaskStore({ storage, requireMissionFence: true });
+  await assert.rejects(() => store.renewTaskLease({
+    projectId: 'p-runner', missionId, planDigest: 'b'.repeat(64), taskId: 'repair',
+    claimId: 'claim-old', now, leaseExpiresAt: new Date(now + 60_000).toISOString(),
+    missionFence: oldFence
+  }), /MISSION_RUN_FENCE_REJECTED/);
 });

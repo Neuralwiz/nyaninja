@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { createDurableObjectRunnerStore } from '../src/runner/durable-object-store.mjs';
 
 function fakeSqliteStorage() {
@@ -69,4 +70,35 @@ test('Durable Object store deletes only the exact version', async () => {
   assert.equal((await store.get('runner-job:a')).state, 'completed');
   assert.equal(await store.deleteIfVersion('runner-job:a', 3), true);
   assert.equal(await store.get('runner-job:a'), null);
+});
+
+
+test('Runner job mutations survive chat completion but are fenced after Mission generation takeover', async () => {
+  const storage = fakeSqliteStorage();
+  const missionId = 'mission-runner-fence';
+  const fence = { missionId, runId: 'run-1', attemptId: 'attempt-1', generation: 5 };
+  const leaseKey = 'nyaninja:mission-run-lease:' +
+    createHash('sha256').update(missionId).digest('hex');
+  const now = Date.now();
+  storage.kv.put(leaseKey, {
+    missionId, runId: fence.runId, attemptId: fence.attemptId, generation: fence.generation,
+    status: 'running', leaseExpiresAt: new Date(now + 60_000).toISOString()
+  });
+  const store = createDurableObjectRunnerStore({ storage });
+  assert.equal((await store.putIfAbsent('runner-job:one', { version: 1 }, fence)).created, true);
+  storage.kv.put(leaseKey, {
+    ...storage.kv.get(leaseKey), status: 'completed', settledAt: new Date(now + 1_000).toISOString()
+  });
+  assert.equal((await store.assertMissionFence(fence)).valid, true);
+  assert.equal(await store.compareAndSwap('runner-job:one', 1, { version: 2 }, fence), true);
+  await assert.rejects(() => store.putIfAbsent('runner-job:two', { version: 1 }, fence),
+    /RUNNER_MISSION_FENCE_REJECTED/);
+
+  storage.kv.put(leaseKey, {
+    missionId, runId: 'run-2', attemptId: 'attempt-2', generation: 6,
+    status: 'running', leaseExpiresAt: new Date(now + 120_000).toISOString()
+  });
+  await assert.rejects(() => store.assertMissionFence(fence), /RUNNER_MISSION_FENCE_REJECTED/);
+  await assert.rejects(() => store.compareAndSwap('runner-job:one', 2, { version: 3 }, fence),
+    /RUNNER_MISSION_FENCE_REJECTED/);
 });

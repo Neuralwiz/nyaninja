@@ -172,6 +172,25 @@ export function createDurableObjectMissionRunLeaseStore({
           Date.parse(prior.leaseExpiresAt) <= input.now) fail('MISSION_RUN_FENCE_REJECTED');
       return { valid: true, generation: prior.generation, leaseExpiresAt: prior.leaseExpiresAt };
     },
+    // A Runner job may outlive the chat request that dispatched it. Permit only
+    // the same completed generation to renew/settle that already-created task;
+    // a new generation or any non-completed terminal state remains fenced out.
+    async assertDeferredTaskFence(input = {}) {
+      validateInput(input);
+      const prior = storage.kv.get(keyOf(input.missionId));
+      const sameOwner = prior && prior.missionId === input.missionId &&
+        prior.runId === input.runId && prior.attemptId === input.attemptId &&
+        prior.generation === input.generation;
+      const active = sameOwner && prior.status === 'running' &&
+        Date.parse(prior.leaseExpiresAt) > input.now;
+      const completed = sameOwner && prior.status === 'completed' &&
+        Number.isFinite(Date.parse(prior.settledAt));
+      if (!active && !completed) fail('MISSION_RUN_DEFERRED_TASK_FENCE_REJECTED');
+      return {
+        valid: true, generation: prior.generation, settled: completed,
+        leaseExpiresAt: prior.leaseExpiresAt ?? null
+      };
+    },
     async get({ missionId } = {}) {
       const row = storage.kv.get(keyOf(missionId));
       return row === undefined ? null : clone(row);

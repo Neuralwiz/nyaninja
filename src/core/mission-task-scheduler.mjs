@@ -287,15 +287,19 @@ export async function runMissionTaskGraph({
   }
 }
 
-function assertMissionRunFenceInTransaction(storage, fence, prefix) {
+function assertMissionRunFenceInTransaction(storage, fence, prefix, { allowCompleted = false } = {}) {
   if (!fence || typeof fence.missionId !== 'string' || typeof fence.runId !== 'string' ||
       typeof fence.attemptId !== 'string' || !Number.isSafeInteger(fence.generation) || fence.generation < 1) {
     fail('MISSION_RUN_FENCE_REJECTED');
   }
   const lease = storage.kv.get(prefix + digest(fence.missionId));
-  if (!lease || lease.missionId !== fence.missionId || lease.status !== 'running' || lease.runId !== fence.runId ||
-      lease.attemptId !== fence.attemptId || lease.generation !== fence.generation ||
-      !Number.isFinite(Date.parse(lease.leaseExpiresAt)) || Date.parse(lease.leaseExpiresAt) <= Date.now()) fail('MISSION_RUN_FENCE_REJECTED');
+  const sameOwner = lease && lease.missionId === fence.missionId && lease.runId === fence.runId &&
+    lease.attemptId === fence.attemptId && lease.generation === fence.generation;
+  const active = sameOwner && lease.status === 'running' &&
+    Number.isFinite(Date.parse(lease.leaseExpiresAt)) && Date.parse(lease.leaseExpiresAt) > Date.now();
+  const completed = allowCompleted && sameOwner && lease.status === 'completed' &&
+    Number.isFinite(Date.parse(lease.settledAt));
+  if (!active && !completed) fail('MISSION_RUN_FENCE_REJECTED');
 }
 
 /** Durable task leases in the existing per-project SQLite Durable Object. */
@@ -370,7 +374,7 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
       storage.transactionSync(() => {
         if (requireMissionFence || input.missionFence) {
           if (input.missionFence?.missionId !== input.missionId) fail('MISSION_RUN_FENCE_REJECTED');
-          assertMissionRunFenceInTransaction(storage, input.missionFence, missionRunLeasePrefix);
+          assertMissionRunFenceInTransaction(storage, input.missionFence, missionRunLeasePrefix, { allowCompleted: true });
         }
         const current = storage.kv.get(key);
         if (!current || current.state?.status !== 'running' || current.claimId !== input.claimId) fail('MISSION_TASK_CLAIM_MISMATCH');
@@ -394,7 +398,7 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
       storage.transactionSync(() => {
         if (requireMissionFence || input.missionFence) {
           if (input.missionFence?.missionId !== input.missionId) fail('MISSION_RUN_FENCE_REJECTED');
-          assertMissionRunFenceInTransaction(storage, input.missionFence, missionRunLeasePrefix);
+          assertMissionRunFenceInTransaction(storage, input.missionFence, missionRunLeasePrefix, { allowCompleted: true });
         }
         const current = storage.kv.get(key);
         if (!current || current.state?.status !== 'running' || current.claimId !== input.claimId) fail('MISSION_TASK_CLAIM_MISMATCH');
