@@ -15,7 +15,9 @@ const cognitiveIntent = resolveCognitiveIntent({ signals: senseFabric.signals })
 test('reflects mission direction, sensory evidence and reasoning intent with lineage', () => {
   const state = buildCoreResonance({ orientation, senseFabric, cognitiveIntent });
   assert.equal(state.mission.goalDigest, orientation.goalDigest);
-  assert.equal(state.resonance.dimensions.alignment.value, 100);
+  assert.equal(state.mission.directionAnchor.status, 'present');
+  assert.equal(state.mission.directionAnchor.goalDigest, orientation.goalDigest);
+  assert.equal('alignment' in state.resonance.dimensions, false);
   assert.equal(state.resonance.nextReasoningIntent, cognitiveIntent.intent.primary);
   assert.equal(state.lineage.senseFabricDigest, senseFabric.digest);
   assert.equal(state.boundary.executionAuthority, 'none');
