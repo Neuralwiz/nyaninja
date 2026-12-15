@@ -7231,6 +7231,39 @@ export async function handleRepairControlRequest(request, env) {
       return response(200, { ok: true, snapshot });
     }
 
+    const runnerArtifactAction = /^\/v1\/projects\/[^/]+\/runner\/jobs\/([^/]+)\/artifact$/.exec(url.pathname);
+    if (runnerArtifactAction && request.method === 'POST') {
+      const credentialMaps = assertRoleCredentialSeparation(env);
+      rejectMismatchedStaticRunnerIdentity(request, credentialMaps);
+      const project = coordinator(env, projectId);
+      const runnerId = await requireRunnerCredential(request, project, credentialMaps, env);
+      const body = await readJson(request);
+      if (!Array.isArray(body.files) || body.files.length < 1 || body.files.length > 300) {
+        return response(400, { ok: false, error: 'RUNNER_ARTIFACT_FILE_COUNT_INVALID' });
+      }
+      let totalEncodedBytes = 0;
+      const files = body.files.map(file => {
+        if (!file || typeof file.path !== 'string' || typeof file.contentType !== 'string' ||
+            typeof file.contentBase64 !== 'string' || file.contentBase64.length > 350_000 ||
+            !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(file.contentBase64)) {
+          throw new Error('RUNNER_ARTIFACT_FILE_INVALID');
+        }
+        totalEncodedBytes += file.contentBase64.length;
+        if (totalEncodedBytes > 5_600_000) throw new Error('RUNNER_ARTIFACT_TOTAL_SIZE_INVALID');
+        const bytes = Buffer.from(file.contentBase64, 'base64');
+        if (bytes.toString('base64') !== file.contentBase64) throw new Error('RUNNER_ARTIFACT_BASE64_INVALID');
+        return { path: file.path, contentType: file.contentType, bytes: new Uint8Array(bytes) };
+      });
+      const artifact = await project.putRunnerArtifact({
+        jobId: jobFromPath(runnerArtifactAction[1]), runnerId,
+        leaseToken: body.leaseToken, files
+      });
+      return response(201, { ok: true, artifact: {
+        artifactDigest: artifact.artifactDigest, fileCount: artifact.fileCount,
+        size: artifact.size, manifest: artifact.manifest
+      } });
+    }
+
     const runnerAction = /^\/v1\/projects\/[^/]+\/runner\/jobs\/([^/]+)\/(heartbeat|result)$/.exec(url.pathname);
     if (runnerAction && request.method === 'POST') {
       const credentialMaps = assertRoleCredentialSeparation(env);
@@ -7247,6 +7280,24 @@ export async function handleRepairControlRequest(request, env) {
       return response(202, { ok: true, job: await project.submitResult({
         jobId, runnerId, leaseToken: body.leaseToken, result: body.result
       }) });
+    }
+
+    const verifierArtifactAction = /^\/v1\/projects\/[^/]+\/verifier\/jobs\/([^/]+)\/artifact$/.exec(url.pathname);
+    if (verifierArtifactAction && request.method === 'GET') {
+      const credentialMaps = assertRoleCredentialSeparation(env);
+      const verifierId = requireMappedCredential(
+        request, credentialMaps.verifiers, 'x-verifier-id', 'VERIFIER'
+      );
+      const artifact = await coordinator(env, projectId).getRunnerArtifactForVerifier({
+        jobId: jobFromPath(verifierArtifactAction[1]), verifierId
+      });
+      return response(200, { ok: true, artifact: {
+        artifactDigest: artifact.artifactDigest, manifest: artifact.manifest,
+        files: artifact.files.map(file => ({
+          path: file.path, contentType: file.contentType, size: file.size,
+          sha256: file.sha256, contentBase64: Buffer.from(file.bytes).toString('base64')
+        }))
+      } });
     }
 
     const verifierAction = /^\/v1\/projects\/[^/]+\/verifier\/jobs\/([^/]+)\/(start|complete)$/.exec(url.pathname);
