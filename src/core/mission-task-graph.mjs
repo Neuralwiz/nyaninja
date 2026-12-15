@@ -255,7 +255,7 @@ export function deriveTaskReadiness(compiledPlan, taskStates = {}) {
     if (!isRecord(state) || !['pending', 'running', 'completed', 'failed', 'cancelled', 'blocked', 'unknown'].includes(state.status)) fail('MISSION_TASK_STATE_INVALID');
     if (state.verification !== undefined && (!isRecord(state.verification) || !['passed', 'failed', 'not_run'].includes(state.verification.status))) fail('MISSION_TASK_VERIFICATION_STATE_INVALID');
   }
-  const terminalFailure = new Set(['failed', 'cancelled', 'blocked', 'unknown']);
+  const terminalFailure = new Set(['failed', 'cancelled', 'unknown']);
   return compiledPlan.tasks.map(task => {
     const observed = taskStates[task.id] ?? { status: 'pending' };
     if (!isRecord(observed) || !['pending', 'running', 'completed', 'failed', 'cancelled', 'blocked', 'unknown'].includes(observed.status)) {
@@ -271,9 +271,16 @@ export function deriveTaskReadiness(compiledPlan, taskStates = {}) {
       return { taskId: task.id, status: 'needs_verification', reason: 'RESULT_NOT_INDEPENDENTLY_VERIFIED' };
     }
     const dependencies = task.dependsOn.map(id => ({ id, state: taskStates[id] ?? { status: 'pending' } }));
-    const failed = dependencies.find(item => terminalFailure.has(item.state.status) || (item.state.status === 'completed' && item.state.verification?.status === 'failed'));
+    const failed = dependencies.find(item => terminalFailure.has(item.state.status) ||
+      (item.state.status === 'blocked' && !String(item.state.reason || '').startsWith('DEPENDENCY_NOT_VERIFIED:')) ||
+      (item.state.status === 'completed' && item.state.verification?.status === 'failed'));
     if (failed) return { taskId: task.id, status: 'blocked', reason: 'DEPENDENCY_FAILED:' + failed.id };
-    const unverified = dependencies.find(item => item.state.status === 'completed' && item.state.verification?.status !== 'passed');
+    // Propagate verification wait through the whole DAG. A transitive dependent
+    // must not turn an unverified predecessor into a false terminal failure.
+    const unverified = dependencies.find(item =>
+      (item.state.status === 'completed' && item.state.verification?.status !== 'passed') ||
+      (item.state.status === 'blocked' && String(item.state.reason || '').startsWith('DEPENDENCY_NOT_VERIFIED:'))
+    );
     if (unverified) return { taskId: task.id, status: 'blocked', reason: 'DEPENDENCY_NOT_VERIFIED:' + unverified.id };
     const waiting = dependencies.find(item => item.state.status !== 'completed' || item.state.verification?.status !== 'passed');
     return waiting

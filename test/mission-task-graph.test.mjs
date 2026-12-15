@@ -173,3 +173,34 @@ test('mission plans bind worker assignments to trusted bot profile versions and 
     capabilityProfiles: [...profiles, writeCapability], botProfiles: [readOnlyBot]
   }), /MISSION_BOT_RISK_EXCEEDS_PROFILE/);
 });
+
+
+test('verification wait propagates through multi-hop dependencies without becoming a failure', () => {
+  const compiled = compile(plan([
+    task('finalize', { dependsOn: ['build'] }),
+    task('build', { dependsOn: ['research'] }),
+    task('research')
+  ]));
+  const readiness = deriveTaskReadiness(compiled, {
+    research: { status: 'completed', verification: { status: 'not_run' } },
+    build: { status: 'blocked', reason: 'DEPENDENCY_NOT_VERIFIED:research' }
+  });
+  assert.deepEqual(readiness.find(item => item.taskId === 'build'),
+    { taskId: 'build', status: 'blocked', reason: 'DEPENDENCY_NOT_VERIFIED:research' });
+  assert.deepEqual(readiness.find(item => item.taskId === 'finalize'),
+    { taskId: 'finalize', status: 'blocked', reason: 'DEPENDENCY_NOT_VERIFIED:build' });
+});
+
+test('multi-hop definitive failures still propagate as terminal dependency failures', () => {
+  const compiled = compile(plan([
+    task('finalize', { dependsOn: ['build'] }),
+    task('build', { dependsOn: ['research'] }),
+    task('research')
+  ]));
+  const readiness = deriveTaskReadiness(compiled, {
+    research: { status: 'failed', reason: 'RESEARCH_FAILED' },
+    build: { status: 'blocked', reason: 'DEPENDENCY_FAILED:research' }
+  });
+  assert.equal(readiness.find(item => item.taskId === 'build').reason, 'DEPENDENCY_FAILED:research');
+  assert.equal(readiness.find(item => item.taskId === 'finalize').reason, 'DEPENDENCY_FAILED:build');
+});
