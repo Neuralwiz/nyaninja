@@ -19,6 +19,7 @@ import { createWorldHoldoutRequest, verifyWorldHoldoutAttestation as verifyWorld
 import { simulateWorld as simulateWorldModel } from '../worldforge/world-engine.mjs';
 import { createWorldBreakPlan as buildWorldBreakPlan, verifyWorldBreakPlan } from '../worldforge/world-breaker.mjs';
 import { compareWorlds as compareWorldModels, createWorldTransferHypothesis as buildWorldTransferHypothesis } from '../worldforge/world-comparison.mjs';
+import { createWorldPolicySet as buildWorldPolicySet, evaluateWorldPolicies as evaluateWorldPolicyProposals, verifyWorldPolicySet } from '../worldforge/world-policy-engine.mjs';
 import { createCapabilityGap as buildCapabilityGap, verifyCapabilityGap, createCapabilityHypotheses as buildCapabilityHypotheses, createCapabilityResearchBrief, verifyCapabilityResearchBrief, assessCapabilityPromotion as assessCapabilityPromotionEvidence } from './capability-development-cycle.mjs';
 import { buildToolGenomeSnapshot, proposeToolCompositionFromRegistry, verifyRegistryCompositionProposal, assessToolRetirementFromJournal } from './tool-genome.mjs';
 import { deriveAttentionSignalsFromJournal, rankCognitiveAttention } from './cognitive-attention.mjs';
@@ -287,6 +288,41 @@ export function createNyaNinjaRuntime({
       journalReceipt: { id: receipt.id, hash: receipt.hash },
       promotionPerformed: false
     });
+  };
+
+  const createWorldPolicySet = async input => {
+    const policySet = buildWorldPolicySet(input);
+    const prior = sharedJournal.entries.find(entry =>
+      entry.name === 'cognition.worldforge_policy_set_created' && entry.input?.policySetId === policySet.id);
+    if (prior && prior.output?.policySetDigest !== policySet.digest) {
+      throw new Error('WORLDFORGE_POLICY_SET_ID_ALREADY_BOUND');
+    }
+    const receipt = await sharedJournal.append({
+      kind: 'cognition', name: 'cognition.worldforge_policy_set_created', status: 'completed',
+      input: { missionId, projectId, policySetId: policySet.id, agentCount: policySet.agents.length,
+        ruleCount: policySet.agents.reduce((sum, agent) => sum + agent.rules.length, 0) },
+      output: { policySetDigest: policySet.digest, declarativeOnly: true,
+        arbitraryCode: false, permissionsGranted: false, executionAuthority: 'none' }
+    });
+    return Object.freeze({ ...policySet, journalReceipt: { id: receipt.id, hash: receipt.hash } });
+  };
+
+  const evaluateWorldPolicies = async ({ policySet, observations, generation = 0 } = {}) => {
+    if (!verifyWorldPolicySet(policySet) || !sharedJournal.entries.some(entry =>
+      entry.name === 'cognition.worldforge_policy_set_created' &&
+      entry.output?.policySetDigest === policySet.digest)) {
+      throw new Error('WORLDFORGE_POLICY_SET_NOT_BOUND_TO_MISSION');
+    }
+    const evaluation = evaluateWorldPolicyProposals({ policySet, observations, generation });
+    const receipt = await sharedJournal.append({
+      kind: 'cognition', name: 'cognition.worldforge_policy_evaluated', status: 'completed',
+      input: { missionId, projectId, policySetDigest: policySet.digest,
+        generation, observationDigest: evaluation.observationDigest },
+      output: { evaluationDigest: evaluation.digest, summary: evaluation.summary,
+        actionsExecuted: false, worldMutated: false, permissionsGranted: false,
+        simulationOnly: true, realWorldValidated: false, executionAuthority: 'none' }
+    });
+    return Object.freeze({ ...evaluation, journalReceipt: { id: receipt.id, hash: receipt.hash } });
   };
 
   const createWorldModel = async input => {
@@ -1203,6 +1239,8 @@ export function createNyaNinjaRuntime({
     evaluateMissionTwin,
     recordWorldEvidence,
     createWorldModel,
+    createWorldPolicySet,
+    evaluateWorldPolicies,
     simulateWorld,
     createWorldBreakPlan,
     compareWorlds,
