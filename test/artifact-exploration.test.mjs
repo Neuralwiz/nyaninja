@@ -214,7 +214,7 @@ test('exploration evidence bound to another artifact or a foreign key fails clos
   assert.equal(mismatched.verdict, 'exploration_only');
   const foreign = sealExplorationObservation({
     status: 'observed', artifactDigest: digest, inputsExecuted: 1
-  }, { artifactDigest: digest, intent: plan.intent, steps: [{ type: 'press', key: 'KeyP', durationMs: 180 }] });
+  }, { artifactDigest: digest, intent: plan.intent, steps: [{ type: 'press', key: 'Tab', durationMs: 180 }] });
   assert.equal(foreign.status, 'not_run');
   assert.equal(foreign.reason, 'EXPLORATION_STEPS_INVALID');
 });
