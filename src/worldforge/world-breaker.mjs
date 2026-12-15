@@ -33,6 +33,10 @@ export function createWorldBreakPlan({ model, maxScenarios = 12 } = {}) {
 export function verifyWorldBreakPlan(plan) {
   if (!plan || plan.schema !== 'nyaninja/worldforge-break-plan/v1' ||
       !Array.isArray(plan.scenarios) || plan.generatedCount !== plan.scenarios.length ||
+      !Number.isInteger(plan.maxScenarios) || plan.maxScenarios < 1 || plan.maxScenarios > 50 ||
+      plan.scenarios.length > plan.maxScenarios || plan.scenarios.some(item =>
+        !item || typeof item.id !== 'string' || typeof item.label !== 'string' ||
+        !Array.isArray(item.events) || item.events.length !== 1) ||
       plan.authority?.worldMutation !== false || plan.authority?.externalEffects !== false ||
       plan.authority?.executionAuthority !== 'none') return false;
   const { digest, journalReceipt: _journalReceipt, ...payload } = plan;
