@@ -109,7 +109,7 @@ function validateBindings(bindings) {
  * supply schema-validated arguments, never a tool name or executable capability.
  */
 export function createMissionTaskDispatcher({
-  registry, bindings, botProfiles = [], authorizeTask, verifyTask, consumeApproval = null, now, ownerId = 'commander', executeWorkspaceTask = null, createTaskWorkspace = null, integrateTaskWorkspaceResult = null, runnerExecutor = null, runnerCapabilityBindings = [], missionAgentMessaging = null, executeMissionBotTask = null
+  registry, bindings, botProfiles = [], authorizeTask, verifyTask, consumeApproval = null, now, ownerId = 'commander', executeWorkspaceTask = null, createTaskWorkspace = null, integrateTaskWorkspaceResult = null, runnerExecutor = null, runnerCapabilityBindings = [], missionAgentMessaging = null, executeMissionBotTask = null, assertMissionRunFence = null
 } = {}) {
   if (typeof registry?.get !== 'function') fail('MISSION_TOOL_REGISTRY_REQUIRED');
   if (typeof authorizeTask !== 'function' || typeof verifyTask !== 'function') {
@@ -166,12 +166,16 @@ export function createMissionTaskDispatcher({
 
   const executeTask = async input => {
     const { task, signal, idempotencyKey, dependencyResults } = input;
+    const assertMissionRunFenceForTask = typeof input.assertMissionRunFence === 'function'
+      ? input.assertMissionRunFence
+      : typeof assertMissionRunFence === 'function' && input.missionFence
+        ? () => assertMissionRunFence(input.missionFence) : null;
     const { tool, worker, runnerBound } = resolveTool(task);
     const args = resolveTaskArguments(task, dependencyResults);
     const taskWithResolvedArguments = { ...task, context: { ...task.context, toolArguments: args } };
     const validation = validateToolArguments(tool.inputSchema, args);
     if (!validation.ok) fail('MISSION_TOOL_ARGUMENTS_INVALID:' + validation.code + ':' + validation.path);
-    if (typeof input.assertMissionRunFence === 'function') await input.assertMissionRunFence();
+    if (typeof assertMissionRunFenceForTask === 'function') await assertMissionRunFenceForTask();
     if (task.requiresApproval === true || tool.approvalPolicy === 'always' ||
         tool.risk === 'external' || tool.effects.includes('network.write') ||
         tool.effects.includes('workspace.delete') || tool.effects.includes('project.asset.delete')) {
@@ -214,7 +218,7 @@ export function createMissionTaskDispatcher({
       taskId: input.taskId,
       claimId: input.claimId,
       ...(input.missionFence ? { missionFence: structuredClone(input.missionFence) } : {}),
-      ...(typeof input.assertMissionRunFence === 'function' ? { assertMissionRunFence: input.assertMissionRunFence } : {}),
+      ...(typeof assertMissionRunFenceForTask === 'function' ? { assertMissionRunFence: assertMissionRunFenceForTask } : {}),
       capability: structuredClone(task.capability),
       ...(agentMessaging ? { agentMessaging } : {}),
       ...(worker ? { workerProfile: {
@@ -225,7 +229,7 @@ export function createMissionTaskDispatcher({
         independentReviewRequired: worker.independentReviewRequired
       } } : {})
     };
-    if (typeof input.assertMissionRunFence === 'function') await input.assertMissionRunFence();
+    if (typeof assertMissionRunFenceForTask === 'function') await assertMissionRunFenceForTask();
     const writesWorkspace = tool.effects.includes('workspace.write') ||
       tool.effects.includes('workspace.delete') || tool.capabilities.includes('workspace.write');
     if (worker && task.risk === 'write' && !writesWorkspace) {
@@ -241,7 +245,7 @@ export function createMissionTaskDispatcher({
         signal, idempotencyKey, missionId: input.missionId, projectId: input.projectId,
         planDigest: input.planDigest, taskId: input.taskId, claimId: input.claimId,
         ...(input.missionFence ? { missionFence: structuredClone(input.missionFence) } : {}),
-        ...(typeof input.assertMissionRunFence === 'function' ? { assertMissionRunFence: input.assertMissionRunFence } : {}),
+        ...(typeof assertMissionRunFenceForTask === 'function' ? { assertMissionRunFence: assertMissionRunFenceForTask } : {}),
         dependencyResults: structuredClone(dependencyResults ?? {}),
         ...(agentMessaging ? { agentMessaging } : {}),
         ...(worker ? { workerProfile: { id: worker.id, version: worker.version, role: worker.role } } : {})
@@ -263,7 +267,7 @@ export function createMissionTaskDispatcher({
         missionId: input.missionId, taskId: input.taskId, planDigest: input.planDigest,
         ...(input.missionFence ? { missionFence: structuredClone(input.missionFence) } : {})
       });
-      if (typeof input.assertMissionRunFence === 'function') await input.assertMissionRunFence();
+      if (typeof assertMissionRunFenceForTask === 'function') await assertMissionRunFenceForTask();
       const isolated = await executeWorkspaceTask({
         task: structuredClone(taskWithResolvedArguments),
         tool: { name: tool.name, version: tool.version, risk: tool.risk, effects: [...tool.effects] },
@@ -271,7 +275,7 @@ export function createMissionTaskDispatcher({
         context: executionContext,
         taskWorkspace,
         executeTool: async (isolatedArgs, isolatedContext) => {
-          if (typeof input.assertMissionRunFence === 'function') await input.assertMissionRunFence();
+          if (typeof assertMissionRunFenceForTask === 'function') await assertMissionRunFenceForTask();
           return tool.execute(
             structuredClone(isolatedArgs),
             { ...executionContext, ...isolatedContext, isolatedWorkspace: true, taskWorkspace }
@@ -282,7 +286,7 @@ export function createMissionTaskDispatcher({
           !Array.isArray(isolated.edits) || typeof isolated.reviewCandidate !== 'function') {
         fail('MISSION_ISOLATED_WORKSPACE_RESULT_INVALID');
       }
-      if (typeof input.assertMissionRunFence === 'function') await input.assertMissionRunFence();
+      if (typeof assertMissionRunFenceForTask === 'function') await assertMissionRunFenceForTask();
       const integration = await integrateTaskWorkspaceResult({
         taskWorkspace, edits: isolated.edits, reviewCandidate: isolated.reviewCandidate,
         ...(input.missionFence ? { missionFence: structuredClone(input.missionFence) } : {})
