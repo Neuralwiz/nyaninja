@@ -10,6 +10,10 @@ const hash = value => createHash('sha256').update(value).digest('hex');
 test('runtime binds capability gap, competing hypotheses, evaluation and approval to one journal', async () => {
   const runtime = createNyaNinjaRuntime({
     runId: 'capability-cycle-runtime',
+    buildCapabilityCandidateAdapter: async () => ({ status: 'completed',
+      candidateDigest: hash('candidate'), environmentDigest: hash('candidate-env'),
+      buildEvidenceDigest: hash('candidate-build'), isolationAttestationDigest: hash('candidate-isolation') }),
+    verifyCapabilityBuildAttestation: async evidence => evidence.candidateDigest === hash('candidate') && evidence.productionAccess === false,
     verifyCapabilityAttestation: attestation => attestation.signature === 'trusted-verifier-signature',
     verifyCapabilityOwnerApproval: approval => approval.signature === 'trusted-owner-signature'
   });
@@ -72,8 +76,9 @@ test('runtime binds capability gap, competing hypotheses, evaluation and approva
     researchDigest: research.digest, hypothesesDigest: hypotheses.digest,
     hypothesisId: 'compose'
   });
-  assert.equal(candidateBuild.status, 'not_run');
-  assert.equal(candidateBuild.reason, 'CAPABILITY_BUILD_SANDBOX_NOT_CONNECTED');
+  assert.equal(candidateBuild.status, 'completed');
+  assert.equal(candidateBuild.independentlyVerified, true);
+  assert.equal(candidateBuild.candidateDigest, hash('candidate'));
 
   const { experiment } = await runtime.createCapabilityExperiment({
     experimentId: 'runtime-experiment-001', capability: gap.capability,
