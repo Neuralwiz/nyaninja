@@ -33,6 +33,12 @@ export function replicateWorldComparison({
     baseline.flows.map(item => item.id).sort().join('|') ===
       candidate.flows.map(item => item.id).sort().join('|');
   if (!compatible) throw new Error('WORLDFORGE_REPLICATION_BREAK_PLAN_INVALID');
+  const hasSeededVariability = model => model.nodes.some(node =>
+    Object.values(node.productionVolatility ?? {}).some(value => value > 0) ||
+    Object.values(node.demandVolatility ?? {}).some(value => value > 0));
+  if (!hasSeededVariability(baseline) && !hasSeededVariability(candidate)) {
+    throw new Error('WORLDFORGE_REPLICATION_VARIABILITY_NOT_CONFIGURED');
+  }
   if (!Number.isInteger(maxRuns) || maxRuns < 2 || maxRuns > 2000) {
     throw new Error('WORLDFORGE_REPLICATION_BUDGET_INVALID');
   }
@@ -86,7 +92,7 @@ export function replicateWorldComparison({
     scenarioRows, runEvidence: runs.map(({ seed, scenarioId, baselineRunDigest, candidateRunDigest }) =>
       ({ seed, scenarioId, baselineRunDigest, candidateRunDigest })),
     evidence: { sameSeedsPairedAcrossWorlds: true, sameScenariosPairedAcrossWorlds: true,
-      repeatedSeedSensitivity: true, descriptiveRangesOnly: true, confidenceIntervalsClaimed: false,
+      repeatedSeedSensitivity: true, seededVariabilityConfigured: true, descriptiveRangesOnly: true, confidenceIntervalsClaimed: false,
       statisticalSignificanceClaimed: false, simulationOnly: true, realWorldValidated: false },
     authority: { candidateAccepted: false, candidatePromoted: false,
       productionMutation: false, executionAuthority: 'none' } };
@@ -128,6 +134,7 @@ export function verifyWorldReplication(result) {
         })) ||
       result.evidence?.sameSeedsPairedAcrossWorlds !== true ||
       result.evidence?.sameScenariosPairedAcrossWorlds !== true ||
+      result.evidence?.seededVariabilityConfigured !== true ||
       result.evidence?.descriptiveRangesOnly !== true ||
       result.evidence?.confidenceIntervalsClaimed !== false ||
       result.evidence?.statisticalSignificanceClaimed !== false ||
