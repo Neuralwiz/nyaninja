@@ -64,6 +64,28 @@ The dispatcher now accepts an operator-owned Runner executor and exact capabilit
 
 Configuration is deliberately opt-in. Without `MISSION_RUNNER_CAPABILITY_BINDINGS_JSON`, Runner dispatch remains disabled and the existing ToolRegistry path is unchanged. With it configured, the same capability/version must also be present in the existing operator-owned Mission capability profile and `MISSION_TOOL_BINDINGS_JSON`; dispatcher checks the bound tool's write risk and workspace-write scope before handing off. This wiring is still not a production autonomy claim: a provisioned Runner and separately hosted verifier must be available, and the complete chat-to-artifact-to-verifier-to-same-Mission reconciliation path must pass end-to-end acceptance before enabling a live binding.
 
+The JSON value is an array of explicit capability bindings. Example shape (illustrative only; do not copy the evaluator digest or paths without matching deployed artifacts):
+
+```json
+[
+  {
+    "capabilityId": "code.repair",
+    "capabilityVersion": "1",
+    "repository": "owner/repository",
+    "taskKind": "source-repair",
+    "instructions": "Perform a bounded source repair and preserve unrelated behavior.",
+    "allowedWritePaths": ["src", "test"],
+    "evaluator": {
+      "id": "node-test-suite-v1",
+      "sha256": "<64-character SHA-256 of the pinned evaluator>",
+      "argv": ["node", "--test"]
+    }
+  }
+]
+```
+
+The resolver selects the newest complete snapshot for that exact repository within the current project. A snapshot with unsupported tree entries, a mismatched repository, a corrupt manifest digest or a non-40-character commit SHA is rejected before a Runner job can be enqueued.
+
 ## Not yet implemented
 
 - Provisioned/deployed Cloudflare Worker secrets and live DO migration verification.
