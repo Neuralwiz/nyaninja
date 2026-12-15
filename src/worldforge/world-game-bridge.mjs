@@ -18,9 +18,12 @@ function metricRows(run) {
  * source code, assets, or claim that a game has been built or tested.
  */
 export function createWorldGameBrief({ model, simulation, comparison = null } = {}) {
+  const { digest: simulationDigest, journalReceipt: _simulationReceipt, ...simulationPayload } = simulation ?? {};
   if (!verifyWorldModel(model) || simulation?.modelDigest !== model.digest ||
-      !HASH.test(simulation?.digest ?? '') || !Array.isArray(simulation?.ledger) ||
-      simulation.ledger.length !== model.horizon) {
+      !HASH.test(simulationDigest ?? '') || sha(simulationPayload) !== simulationDigest ||
+      !Array.isArray(simulation?.ledger) || simulation.ledger.length !== simulation.ticksCompleted ||
+      !Number.isInteger(simulation.ticksCompleted) || simulation.ticksCompleted < 1 ||
+      simulation.ticksCompleted > model.horizon || simulation.evidence?.perResourceConservationChecked !== true) {
     throw new Error('WORLDFORGE_GAME_BRIEF_SOURCE_INVALID');
   }
   if (comparison && (!HASH.test(comparison.digest ?? '') ||
@@ -100,22 +103,13 @@ export function createWorldGameBrief({ model, simulation, comparison = null } = 
 
 export function verifyWorldGameBrief(brief) {
   if (!brief || brief.schema !== 'nyaninja/worldforge-game-brief/v1' ||
-      !HASH.test(brief.digest ?? '') || !verifyWorldModel({
-        schema: 'nyaninja/worldforge-model/v2',
-        id: brief.world?.id, digest: brief.world?.digest,
-        seed: brief.world?.seed, horizon: brief.world?.horizon,
-        resources: brief.world?.resources,
-        nodes: brief.world?.nodes?.map(node => ({
-          id: node.id,
-          stocks: Object.fromEntries(node.resources.map(row => [row.id, row.initialStock])),
-          production: Object.fromEntries(node.resources.map(row => [row.id, row.productionPerTick])),
-          demand: Object.fromEntries(node.resources.map(row => [row.id, row.demandPerTick])),
-          capacity: Object.fromEntries(node.resources.filter(row => row.capacity != null).map(row => [row.id, row.capacity]))
-        })),
-        flows: brief.world?.flows,
-        constraints: { noArbitraryCode: true, explicitUnits: true, conservationAudited: true,
-          boundedSeededVariability: true }
-      }) ||
+      !HASH.test(brief.digest ?? '') || !HASH.test(brief.world?.digest ?? '') ||
+      !HASH.test(brief.simulation?.digest ?? '') ||
+      !Array.isArray(brief.world?.resources) || !Array.isArray(brief.world?.nodes) ||
+      !Array.isArray(brief.world?.flows) || !Array.isArray(brief.assetRequests) ||
+      !Array.isArray(brief.gameDesign?.gameplayObjectives) ||
+      brief.simulation?.simulationOnly !== true ||
+      brief.simulation?.realWorldValidated !== false ||
       brief.authority?.executionAuthority !== 'none' ||
       brief.authority?.assetsGenerated !== false ||
       brief.realityLoop?.simulatedEvidenceCannotSatisfyRuntimeChecks !== true ||
