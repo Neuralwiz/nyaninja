@@ -14,6 +14,9 @@ function verifyRequirementContract(contract) {
       !Array.isArray(contract.objectives) || contract.objectives.length < 1 || contract.objectives.length > 24 ||
       !HASH.test(contract.sourceDigest ?? '') || !HASH.test(contract.digest ?? '') ||
       sha256(contract.intent) !== contract.sourceDigest) fail('PRODUCT_GENOME_REQUIREMENT_CONTRACT_INVALID');
+  if (contract.gameDesign !== undefined && contract.gameDesign !== null && !isRecord(contract.gameDesign)) {
+    fail('PRODUCT_GENOME_GAME_DESIGN_INVALID');
+  }
   const allowed = contract.schema === 'nyaninja/game-requirement-contract/v1'
     ? ['schema', 'gameDesign', 'intent', 'objectives', 'sourceDigest', 'digest']
     : ['schema', 'intent', 'objectives', 'sourceDigest', 'digest'];
@@ -56,7 +59,10 @@ function verifyProfile(profile, schema, errorCode) {
        !Array.isArray(profile.lockfiles) || profile.lockfiles.length > 5000 ||
        !Array.isArray(profile.toolchains) || profile.toolchains.length > 5000 ||
        !Array.isArray(profile.dependencies) || profile.dependencies.length > 20_000 ||
-       !Array.isArray(profile.extensions) || profile.extensions.length > 5000)) fail(errorCode + '_SHAPE_INVALID');
+       !Array.isArray(profile.extensions) || profile.extensions.length > 5000 ||
+       !profile.manifests.every(isRecord) || !profile.lockfiles.every(isRecord) ||
+       !profile.toolchains.every(isRecord) || !profile.dependencies.every(item => isRecord(item) && typeof item.name === 'string') ||
+       !profile.extensions.every(isRecord))) fail(errorCode + '_SHAPE_INVALID');
   if (schema === 'nyaninja/product-experience-intelligence/v1' &&
       (!isRecord(profile.productSurface) || !Array.isArray(profile.productSurface.pageCandidates) ||
        !Array.isArray(profile.productSurface.stylesheetCandidates) || !Array.isArray(profile.productSurface.routeHints) ||
