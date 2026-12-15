@@ -123,5 +123,5 @@ export function formatQuietCore(state) {
     posture: state.posture, visibility: state.visibility, pressure: state.pressure,
     history: state.history, precursors: state.precursors,
     interpretation: state.interpretation, boundary: state.boundary
-  }) + '\\nKeep low-grade precursor noise internal. Surface concise summaries only when multiple signals or rapid deterioration justify attention. Never silence a trusted critical event. Do not treat quiet as proof of health or this observer as authority.';
+  }) + '\nKeep low-grade precursor noise internal. Surface concise summaries only when multiple signals or rapid deterioration justify attention. Never silence a trusted critical event. Do not treat quiet as proof of health or this observer as authority.';
 }
