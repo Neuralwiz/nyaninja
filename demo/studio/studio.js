@@ -1130,10 +1130,18 @@ $("#commandInput").addEventListener("keydown",e=>{
 let pendingHandoff=null;
 const HANDOFF_PLACEHOLDER='Skriv "klar" när du är färdig – eller ge NyaNinja nya instruktioner';
 function setHandoffWaiting(on){
- const form=$("#commandForm"),input=$("#commandInput"),send=form.querySelector(".send");
+ const form=$("#commandForm"),input=$("#commandInput");
  form.classList.toggle("handoff-waiting",on);
- if(on){input.dataset.placeholder=input.dataset.placeholder||input.placeholder;input.placeholder=HANDOFF_PLACEHOLDER;setOperatorState("Väntar på dig","warning");}
- else if(input.dataset.placeholder){input.placeholder=input.dataset.placeholder;delete input.dataset.placeholder;}
+ if(on){
+  if(!("placeholder" in input.dataset))input.dataset.placeholder=input.placeholder;
+  if(!("ariaLabel" in input.dataset))input.dataset.ariaLabel=input.getAttribute("aria-label")||"";
+  input.placeholder=HANDOFF_PLACEHOLDER;
+  input.setAttribute("aria-label","Skriv när du är klar med webbläsarsteget eller ge NyaNinja nya instruktioner");
+  setOperatorState("Väntar på dig","warning");
+ }else{
+  if("placeholder" in input.dataset){input.placeholder=input.dataset.placeholder;delete input.dataset.placeholder;}
+  if("ariaLabel" in input.dataset){if(input.dataset.ariaLabel)input.setAttribute("aria-label",input.dataset.ariaLabel);else input.removeAttribute("aria-label");delete input.dataset.ariaLabel;}
+ }
  renderComposer();
 }
 function endHandoffWaiting(state){
