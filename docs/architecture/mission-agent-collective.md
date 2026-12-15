@@ -32,7 +32,7 @@ Inbox reads are filtered by project, Mission, plan digest, direct recipient or e
 
 ## Current boundary
 
-Assigned worker tool executions now receive a narrowly scoped messaging capability through the existing Mission dispatcher. Its send/read calls carry the worker's trusted profile ID, active task claim, plan digest and Mission run fence; unassigned tasks receive no messaging capability. This still does not create extra model invocations or autonomous agent processes: those must be connected to the existing scheduler and provider runtime, not simulated by chat labels or background loops. Independent workspaces and the live team UI remain separate follow-up work.
+Assigned read-only worker tasks now run a bounded specialist model loop through the existing Mission dispatcher. Each worker receives only its exact bound read tool plus two scoped collaboration tools (send and inbox); the runtime injects trusted profile identity, active task claim, plan digest and Mission run fence. Unassigned tasks receive no messaging capability. The specialist model is an injected provider adapter (currently xAI), uses the Mission model-cost budget, has bounded steps/time/tool calls, and must return schema-valid output backed by a successful assigned-tool receipt. Write tasks continue through the existing isolated task-workspace executor rather than this read-only model loop. Multi-provider routing, independent worker workspaces and the live team UI remain follow-up work.
 
 ## Required acceptance coverage
 
