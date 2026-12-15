@@ -119,6 +119,9 @@ export function evaluateCapabilityExperiment({ experiment, measurements = [] } =
     if (item.arm === 'baseline' && item.environmentDigest !== experiment.baselineDigest) {
       throw new Error('CAPABILITY_BASELINE_ENVIRONMENT_MISMATCH');
     }
+    if (item.arm === 'no_change' && item.environmentDigest !== experiment.baselineDigest) {
+      throw new Error('CAPABILITY_NO_CHANGE_ENVIRONMENT_MISMATCH');
+    }
     const key = item.arm + ':' + item.partition;
     if (keys.has(key)) throw new Error('CAPABILITY_DUPLICATE_ARM_PARTITION');
     keys.add(key);
