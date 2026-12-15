@@ -1,6 +1,6 @@
 // Studio "nothing spends credits by itself" smoke. Serves the real Studio files with a scripted server
 // and drives them in a real browser. It proves the owner's complaint cannot recur:
-//   * opening the page with an interrupted run in the journal sends NO chat request; it shows a paused card,
+//   * a normal page load stays on the clean start screen even when an older run exists; an explicit mission link opens its paused card,
 //   * a run that is still live on the server is only followed, with a visible "Stoppa" that really stops it,
 //   * a preview runtime error is offered for inspection and starts nothing until clicked,
 //   * "Fortsätt" and "Undersök felet" each start exactly one request, carrying project, mission and message id,
@@ -86,7 +86,7 @@ const browser = await chromium.launch(process.env.STUDIO_SMOKE_CHROME ? { execut
 const failures = [];
 const check = (name, ok, detail = '') => { console.log((ok ? 'PASS ' : 'FAIL ') + name + (detail ? ' · ' + detail : '')); if (!ok) failures.push(name); };
 
-async function open(scenario, { viewport = { width: 1280, height: 860 }, seed = {}, autoplay = false } = {}) {
+async function open(scenario, { viewport = { width: 1280, height: 860 }, seed = {}, autoplay = false, mission = null } = {}) {
   state.scenario = scenario; state.chatPosts = []; state.stops = 0; state.livePolls = 0; state.creditsGets = 0;
   const context = await browser.newContext({ viewport });
   const page = await context.newPage();
@@ -101,13 +101,28 @@ async function open(scenario, { viewport = { width: 1280, height: 860 }, seed = 
     for (const [key, value] of Object.entries(seed)) localStorage.setItem(key, value);
     if (autoplay) sessionStorage.setItem('nyaninja.autoplay', '1');
   }, { projectId, projectKey, seed, autoplay });
-  await page.goto(base, { waitUntil: 'load' });
+  await page.goto(base + (mission ? '?mission=' + encodeURIComponent(mission) : ''), { waitUntil: 'load' });
   return { page, context, errors };
 }
 
-// 1. Interrupted run in the journal, server run gone: the page loads and sends nothing.
+// 1. A normal visit never silently restores an old conversation or starts recovery.
 {
   const { page, context, errors } = await open('paused');
+  await page.waitForTimeout(1200);
+  const fresh = await page.evaluate(() => ({
+    empty: !document.querySelector('#chatLog').classList.contains('active') && document.querySelectorAll('.chat-message').length === 0,
+    pausedCard: Boolean(document.querySelector('.paused-run')),
+    composer: document.querySelector('#commandForm').dataset.mode
+  }));
+  check('a normal visit stays on the clean start screen despite an older saved run', fresh.empty && !fresh.pausedCard && fresh.composer === 'idle', JSON.stringify(fresh));
+  check('a normal visit performs no recovery or paid chat request', state.chatPosts.length === 0 && state.livePolls === 0, JSON.stringify({ posts: state.chatPosts.length, livePolls: state.livePolls }));
+  check('no page errors (fresh start)', errors.length === 0, errors.join(' | '));
+  await context.close();
+}
+
+// 2. An explicit mission link opens the paused run, without starting it.
+{
+  const { page, context, errors } = await open('paused', { mission: 'm-ashen' });
   await page.waitForSelector('.paused-run button', { timeout: 10000 });
   await page.waitForTimeout(2500);
   check('load with an interrupted run sends no chat request', state.chatPosts.length === 0, String(state.chatPosts.length));
@@ -149,9 +164,9 @@ async function open(scenario, { viewport = { width: 1280, height: 860 }, seed = 
   await context.close();
 }
 
-// 2. A run that is still live on the server is followed, visibly, and Stoppa really stops it.
+// 3. An explicitly opened mission that is still live on the server is followed, visibly, and Stoppa really stops it.
 {
-  const { page, context, errors } = await open('live');
+  const { page, context, errors } = await open('live', { mission: 'm-ashen' });
   await page.waitForSelector('#creditsStop:not([hidden])', { timeout: 10000 });
   check('following a live run sends no chat request', state.chatPosts.length === 0, String(state.chatPosts.length));
   const view = await page.evaluate(() => ({ stop: document.querySelector('#creditsStop').textContent.trim(), mode: document.querySelector('#commandForm').dataset.mode, run: document.querySelector('#creditsRun').textContent }));
@@ -166,7 +181,7 @@ async function open(scenario, { viewport = { width: 1280, height: 860 }, seed = 
   await context.close();
 }
 
-// 3. A preview runtime error is offered for inspection and starts nothing until clicked.
+// 4. A preview runtime error is offered for inspection and starts nothing until clicked.
 {
   const { page, context, errors } = await open('idle', { autoplay: true });
   await page.waitForSelector('#previewInspect:not([hidden])', { timeout: 10000 });
@@ -182,7 +197,7 @@ async function open(scenario, { viewport = { width: 1280, height: 860 }, seed = 
   await context.close();
 }
 
-// 4. Not connected: credits live in the project/tools rail; only Stoppa occupies the header.
+// 5. Not connected: credits live in the project/tools rail; only Stoppa occupies the header.
 {
   state.credits = 'off';
   const { page, context, errors } = await open('idle', { viewport: { width: 390, height: 780 } });
