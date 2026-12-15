@@ -22,10 +22,10 @@ function isUnsafeAuditRoute(url) {
 }
 
 /** Build a bounded, same-origin, read-only navigation plan from observed links only. */
-export function buildWebsiteAuditPlan(snapshot = {}, { maxPages = 5, visited = [] } = {}) {
+export function buildWebsiteAuditPlan(snapshot = {}, { maxPages = 5, visited = [], allowedOrigin = null } = {}) {
   const limit = Number.isSafeInteger(maxPages) ? Math.min(MAX_PAGES, Math.max(1, maxPages)) : 5;
   const startUrl = normalizeWebsiteAuditUrl(snapshot?.url);
-  const origin = new URL(startUrl).origin;
+  const origin = typeof allowedOrigin === 'string' ? allowedOrigin : new URL(startUrl).origin;
   const seen = new Set([startUrl, ...(Array.isArray(visited) ? visited : []).map(value => {
     try { return normalizeWebsiteAuditUrl(value); } catch { return ''; }
   }).filter(Boolean)]);
