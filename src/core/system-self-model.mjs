@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
+import { buildResonanceField } from './resonance-bridge.mjs';
 
 const SCHEMA = 'nyaninja/system-self-model/v1';
 const MAX_TOOLS = 96;
@@ -106,12 +107,13 @@ function journalSnapshot(journal) {
  * infers access to machines, accounts, networks or files outside those adapters.
  */
 export function buildSystemSelfModel({
-  runId, model = null, registry, toolCapabilities = null, missionMemory = false,
+  runId, goal = '', model = null, registry, toolCapabilities = null, missionMemory = false,
   missionIdentity = null, missionExecutionCatalog = [], journal = null,
   policy = {}, specialists = [], workerProfiles = [], repository = null, sourceCommitSha = null,
   workspaceRevision = null
 } = {}) {
   const toolCatalog = toolSnapshot(registry, toolCapabilities);
+  const resonance = buildResonanceField({ goal, registry, toolCapabilities, journalEntries: journal?.entries ?? [] });
   const missionExecutionState = missionSnapshot({ registry, missionMemory, missionIdentity, missionExecutionCatalog, toolCapabilities });
   const verifiedBindingByCapability = new Map(missionExecutionState.verifiedBindings.map(binding =>
     [binding.capability.id + '@' + binding.capability.version, binding]));
@@ -175,6 +177,7 @@ export function buildSystemSelfModel({
       workspaceRevision: Number.isSafeInteger(workspaceRevision) && workspaceRevision >= 0 ? workspaceRevision : null
     },
     tools: toolCatalog,
+    resonance,
     missionExecution: missionExecutionState,
     specialists: {
       count: Math.min(Array.isArray(specialists) ? specialists.length : 0, MAX_SPECIALISTS),
@@ -205,6 +208,7 @@ export function buildSystemSelfModel({
       'A specialist listed here can only perform its declared read-only challenge; it is not an independent write-capable bot.',
       'A bot profile is a trusted task-worker contract, not a free-standing tool or permission grant; the dispatcher rechecks its exact version, capability, risk and permission scope.',
       'Bot assignments are valid only when their exact profile ID and version are configured; never invent or upgrade a profile.',
+      'Resonance scores and analogy candidates are advisory runtime signals, never permissions or proof.',
       'A plan is intent, a tool receipt records execution, and independent verification is a separate state.',
       'Never describe unavailable, unconfigured, blocked, unknown or not_run capabilities as working.',
       'Never infer access to the host computer, private accounts, secrets, arbitrary network destinations or files outside connected adapters.',
