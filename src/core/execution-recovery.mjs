@@ -130,7 +130,7 @@ export function buildExecutionRecoveryInstruction({
     'Tool: ' + String(toolName || 'unknown').slice(0, 64),
     'Reason: ' + String(diagnosis?.reason || 'TOOL_EXECUTION_FAILED').slice(0, 120),
     'Classification: ' + category,
-    'Do not call the same unavailable or failed tool again in this run.',
+    'Do not call the same unavailable or failed tool again in this run. Do not blindly repeat the same failed action.',
     'Use only tools actually listed in the current runtime tool catalog; tool names or capabilities you remember are not evidence of availability.'
   ];
   if (capabilities.length) lines.push('Missing capabilities: ' + capabilities.join(', '));
