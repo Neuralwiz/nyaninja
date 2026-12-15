@@ -77,7 +77,7 @@ The execution agent now uses the Agents SDK `Browser.hostObserver` hook. It reco
 - Main-frame navigation contributes only the parsed origin; query strings, paths and fragments are not persisted.
 - Network failures are counted, excluding canceled requests.
 - Console events are counted by bounded event type; console arguments and page content are never persisted.
-- At session cleanup, the observer attempts a bounded JPEG viewport capture and viewport measurement. If capture fails, no screenshot evidence is emitted.
+- At session cleanup, the observer attempts a bounded JPEG viewport capture and viewport measurement. The screenshot is held transiently in the Browser-owning DO until the Mission owner stores it in the private R2 artifact namespace, then the transient copy is deleted. If capture fails, no screenshot evidence is emitted.
 - The observer record is bound to the exact active Mission/run/attempt/generation and trusted browser-step ID supplied by the execution owner.
 - Page, Network and Runtime event domains are enabled on the host observer connection; the observer does not alter page behavior or authorize actions.
 - Browser execution is serialized per project Browser owner so concurrent calls cannot overwrite the active step context.
