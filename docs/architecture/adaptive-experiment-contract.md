@@ -25,11 +25,11 @@ Represent a model-proposed experiment as a bounded, Mission-bound plan that can 
 
 ## Deliberate non-goals in this tranche
 
-This module is a validation foundation, not a new scheduler or experiment runner. It is not yet wired to Browser Run, game playtest, Mission journaling, self-play scheduling or product repair. Those integrations must reuse the existing Mission Core and must not treat contract validation as authorization.
+This module is a validation foundation, not a new scheduler or experiment runner. It now includes an explicit append helper for recording a validated proposal in the existing RunJournal, bound to the exact run/mission/attempt fence. The helper records `not_run` and does not dispatch work. It is not yet wired into the live Mission orchestration path, Browser Run, game playtest, self-play scheduling or product repair. Those integrations must reuse the existing Mission Core and must not treat contract validation as authorization.
 
 ## Next integration sequence
 
-- Add a Mission event for proposed/accepted/rejected experiment contracts with canonical digest and exact fence.
+- Wire `appendAdaptiveExperimentProposal` into the live Mission proposal path, and add accepted/rejected/expired lifecycle events with the same canonical digest and exact fence.
 - Add a browser adapter that maps only currently available typed browser capabilities to the contract and validates every input with the existing browser action policy.
 - Adapt game playtest to accept generated experiments through the same contract while preserving the game-specific authoritative state/evaluator boundary. Keep legacy scenario probes as regression evidence, not the only way to test a new game.
 - Add an independent verifier that consumes evidence references, not model summaries alone.
