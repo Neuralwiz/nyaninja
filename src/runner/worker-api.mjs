@@ -2397,7 +2397,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     toReceiptOutput: ({ output }) => readerReceipt(output)
   });
 
-  if (projectCoordinator && projectOwned) {
+  if (projectCoordinator && projectOwned &&
+      typeof projectCoordinator.projectConnectionVaultAvailable === 'function' &&
+      typeof projectCoordinator.listProjectConnections === 'function') {
     for (const tool of createGitHubAgentTools({
       coordinator: projectCoordinator,
       projectId,
