@@ -131,5 +131,5 @@ export function formatCoreResonance(state) {
   return 'CORE RESONANCE (mission alignment and reflection; advisory only): ' +
     JSON.stringify({ mission: state.mission, resonance: state.resonance,
       interpretation: state.interpretation, boundary: state.boundary }) +
-    '\\nKeep the owner-approved goal as the direction anchor. Protect evidence and authority boundaries without resisting owner-approved change. Treat dimensions as heuristic signals, not probabilities or proof of success. Reflect tensions honestly, and use the next reasoning intent only as guidance; Policy alone authorizes actions.';
+    '\nKeep the owner-approved goal as the direction anchor. Protect evidence and authority boundaries without resisting owner-approved change. Treat dimensions as heuristic signals, not probabilities or proof of success. Reflect tensions honestly, and use the next reasoning intent only as guidance; Policy alone authorizes actions.';
 }
