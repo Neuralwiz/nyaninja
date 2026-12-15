@@ -453,9 +453,10 @@ test('durable Mission store recovers every repair verification stage and its exa
   }));
   assert.equal(started.mission.repairVerification.status, 'running');
   const checks = [
-    { checkId: 'project_build', status: 'passed', evidenceDigest: '1'.repeat(64) },
+    { checkId: 'project_build', status: 'passed', evidenceDigest: '1'.repeat(64), artifactDigest: '3'.repeat(64) },
     { checkId: 'compiled_artifact_browser_run', status: 'passed', evidenceDigest: '2'.repeat(64), artifactDigest: '3'.repeat(64) },
-    { checkId: 'independent_verifier', status: 'passed', evidenceDigest: '4'.repeat(64), verifierId: 'isolated-readonly-verifier' }
+    { checkId: 'independent_verifier', status: 'passed', evidenceDigest: '4'.repeat(64), artifactDigest: '3'.repeat(64),
+      verifierId: 'isolated-readonly-verifier', verifierDigest: '6'.repeat(64), verifierResultDigest: '7'.repeat(64) }
   ];
   for (const check of checks) {
     await store.append(command({
