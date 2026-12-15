@@ -291,9 +291,9 @@ export class RepairCoordinator extends DurableObject {
   runnerArtifactStoreFor(projectId) {
     return createDurableObjectRunnerArtifactStore({ storage: this.storage, bucket: this.assetBucket, projectId });
   }
-  async putRunnerArtifact({ jobId, runnerId, leaseToken, files } = {}) {
+  async putRunnerArtifact({ jobId, runnerId, leaseToken, files, deletedPaths = [] } = {}) {
     const identity = await this.bridge.authorizeArtifactUpload({ jobId, runnerId, leaseToken });
-    return this.runnerArtifactStoreFor(identity.projectId).put({ ...identity, files });
+    return this.runnerArtifactStoreFor(identity.projectId).put({ ...identity, files, deletedPaths });
   }
   async submitResult(input) {
     const job = await this.bridge.getJob(input?.jobId);
