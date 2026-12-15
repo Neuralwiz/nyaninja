@@ -319,7 +319,11 @@ export function createWorldGameRealityObservationFromBuildReceipt({ briefDigest,
       buildReceipt?.name !== 'project_build' || buildReceipt?.status !== 'ok' ||
       !validDigest(buildReceipt?.hash) || !validDigest(artifactDigest) ||
       output?.artifactPreview?.status !== 'available' ||
-      (output.artifactPreview.artifactDigest && output.artifactPreview.artifactDigest !== artifactDigest)) {
+      (output.artifactPreview.artifactDigest && output.artifactPreview.artifactDigest !== artifactDigest) ||
+      output?.worldforgeBinding?.status !== 'verified' ||
+      output.worldforgeBinding.briefDigest !== briefDigest ||
+      output.worldforgeBinding.path !== 'worldforge/brief-binding.json' ||
+      !validDigest(output.worldforgeBinding.sourceSha256)) {
     throw new Error('WORLDFORGE_GAME_BUILD_RECEIPT_INVALID');
   }
   const browser = output.browserEvidence ?? {};
@@ -331,6 +335,7 @@ export function createWorldGameRealityObservationFromBuildReceipt({ briefDigest,
     id, status, evidenceRef: 'mission-journal:' + String(buildReceipt.id),
     evidenceDigest: sha({ receiptHash: buildReceipt.hash, id, value })
   });
+  add('worldforge-brief-source-binding', 'observed', output.worldforgeBinding);
   add('build-artifact-identity', 'observed', {
     artifactDigest, workspaceRevision: output.artifactManifest.workspaceRevision ?? null,
     planDigest: output.artifactManifest.planDigest ?? null
