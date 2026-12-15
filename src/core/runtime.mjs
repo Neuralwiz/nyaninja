@@ -344,8 +344,8 @@ export function createNyaNinjaRuntime({
       output: { modelDigest: model.digest, nodeCount: model.nodes.length,
         flowCount: model.flows.length, resourceCount: model.resources.length,
         seededVariabilityConfigured: model.nodes.some(node =>
-          Object.values(node.productionVolatility ?? {}).some(value => value > 0) ||
-          Object.values(node.demandVolatility ?? {}).some(value => value > 0)),
+          Object.entries(node.productionVolatility ?? {}).some(([id, value]) => value > 0 && (node.production?.[id] ?? 0) > 0) ||
+          Object.entries(node.demandVolatility ?? {}).some(([id, value]) => value > 0 && (node.demand?.[id] ?? 0) > 0)),
         arbitraryCode: false, executionAuthority: 'none' }
     });
     return Object.freeze({ ...model, journalReceipt: { id: receipt.id, hash: receipt.hash } });
