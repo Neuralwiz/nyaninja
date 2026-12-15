@@ -160,10 +160,17 @@ test('Mission verification fails closed without an execution profile or valid si
 });
 
 test('non-Mission Runner jobs retain their legacy verifier contract until the attestation rollout is enabled for them', async () => {
+  const verifierKeys = generateKeyPairSync('ed25519');
   const bridge = createRunnerBridge({
     store: memoryRunnerStore(), signingKey, now: () => new Date(nowIso),
     requireVerifierExecutionAttestation: true,
-    verifierExecutionProfiles: {}
+    verifierExecutionProfiles: {
+      'verifier-prod-1': {
+        publicKeySpkiBase64: verifierKeys.publicKey.export({ format: 'der', type: 'spki' }).toString('base64'),
+        implementationSha256: digest('verifier-implementation'),
+        environmentSha256: digest('verifier-environment')
+      }
+    }
   });
   const input = { ...jobInput, missionTask: undefined };
   const { job } = await bridge.enqueue(input);
