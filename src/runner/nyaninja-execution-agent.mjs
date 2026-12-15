@@ -4,7 +4,7 @@ import { decodeCanonicalBase64 } from "../core/base64-validation.mjs";
 import { Agent } from "agents";
 import { Browser, browserRun } from "agents/browser";
 import { browserTool } from "agents/browser/ai-sdk";
-import { createBrowserRealityHostObserver, readBrowserRealityObserverSnapshot } from "../reality/browser-reality-observer.mjs";
+import { createBrowserRealityHostObserver, deleteBrowserRealityObserverSnapshot, readBrowserRealityObserverSnapshot } from "../reality/browser-reality-observer.mjs";
 import { isUserProjectWorkspacePath } from "../policy/project-workspace-paths.mjs";
 import { assertWorkspaceSnapshotPaths } from "./repository-workspace-preflight.mjs";
 import { MAX_BROWSER_PROGRAM_CHARS } from "../adapters/browser/page-agent.mjs";
@@ -994,6 +994,12 @@ export class NyaNinjaExecutionAgent extends Agent {
 
   async getBrowserRealityObserverSnapshot({ browserSessionId, targetId } = {}) {
     return readBrowserRealityObserverSnapshot({
+      storage: this.ctx.storage, browserSessionId, targetId
+    });
+  }
+
+  async deleteBrowserRealityObserverSnapshot({ browserSessionId, targetId } = {}) {
+    return deleteBrowserRealityObserverSnapshot({
       storage: this.ctx.storage, browserSessionId, targetId
     });
   }
