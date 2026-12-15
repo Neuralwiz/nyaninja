@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { canonicalJson } from '../src/core/journal.mjs';
-import { createRunnerBridge, memoryRunnerStore } from '../src/runner/runner-bridge.mjs';
+import { buildRunnerMissionTaskSettlementEvent, createRunnerBridge, memoryRunnerStore, projectRunnerJobToMissionTaskState } from '../src/runner/runner-bridge.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
 const signingKey = Buffer.alloc(32, 7);
@@ -106,6 +106,20 @@ test('Mission verification requires a configured execution profile and a signed 
   assert.match(completed.verification.verifierProfileDigest, /^[a-f0-9]{64}$/);
   assert.match(completed.verification.attestationDigest, /^[a-f0-9]{64}$/);
   assert.match(completed.verification.challengeDigest, /^[a-f0-9]{64}$/);
+  const projectionJob = {
+    ...completed,
+    resultDigest: completed.runnerReceipt.resultDigest,
+    receiptDigest: digest(canonicalJson(completed.runnerReceipt)),
+    artifactDigest: completed.runnerResult.artifactDigest
+  };
+  const projected = projectRunnerJobToMissionTaskState(projectionJob);
+  assert.equal(projected.verification.attestationDigest, completed.verification.attestationDigest);
+  const settlement = buildRunnerMissionTaskSettlementEvent({
+    job: projectionJob, link: missionTask, state: projected,
+    taskState: { ...projected, claimId: missionTask.claimId }
+  });
+  assert.equal(settlement.payload.attestationDigest, completed.verification.attestationDigest);
+  assert.equal(settlement.payload.environmentSha256, profile.environmentSha256);
 });
 
 test('Mission verification rejects a forged environment digest and a replayed challenge', async () => {
