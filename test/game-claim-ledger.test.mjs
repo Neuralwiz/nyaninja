@@ -14,7 +14,7 @@ const ASHEN = 'Skapa ett komplett, spelbart 2D Action RPG med mörk fantasy. WAS
 test('claims come from the owner prompt, with counts, and never from the model', () => {
   const claims = extractGameClaims(ASHEN);
   const ids = claims.map(claim => claim.id);
-  for (const id of ['game_starts', 'movement', 'melee_attack', 'enemy_kill', 'enemy_ai', 'enemy_variety', 'loot_drop', 'loot_pickup', 'inventory', 'equipment', 'areas', 'boss', 'boss_patterns', 'pause_menu', 'death', 'restart', 'audio', 'raster_visuals', 'sprite_alpha', 'animation']) {
+  for (const id of ['game_starts', 'movement', 'melee_attack', 'enemy_kill', 'enemy_ai', 'enemy_variety', 'loot_drop', 'inventory', 'equipment', 'areas', 'boss', 'boss_patterns', 'pause_menu', 'death', 'restart', 'audio', 'raster_visuals', 'sprite_alpha', 'animation']) {
     assert.ok(ids.includes(id), 'missing claim ' + id);
   }
   assert.equal(claims.find(claim => claim.id === 'enemy_variety').min, 3);
@@ -25,6 +25,8 @@ test('claims come from the owner prompt, with counts, and never from the model',
   const snake = extractGameClaims('Gör ett snake-spel där ormen rör sig med piltangenter, med poäng och omstart').map(claim => claim.id);
   assert.ok(snake.includes('score') && snake.includes('restart') && snake.includes('movement'));
   assert.ok(!snake.includes('boss') && !snake.includes('inventory'));
+  assert.ok(!ids.includes('loot_pickup'), 'a requested loot drop does not silently imply a pickup mechanic');
+  assert.ok(extractGameClaims('Gör ett spel där man kan plocka upp loot').some(claim => claim.id === 'loot_pickup'));
 });
 
 test('scenario plan always boots, keeps destructive scenarios last and covers dependencies', () => {
