@@ -9,6 +9,7 @@ import { runMissionTaskGraph as executeMissionTaskGraph } from './mission-task-s
 import { createMissionTaskDispatcher } from './mission-task-dispatcher.mjs';
 import { deriveMissionConcurrencyBudget } from './mission-concurrency-budget.mjs';
 import { evaluateMissionTwin as evaluateMissionTwinEvidence } from './mission-twin.mjs';
+import { verifyWorldEvidence } from './world-evidence.mjs';
 import { deriveAttentionSignalsFromJournal, rankCognitiveAttention } from './cognitive-attention.mjs';
 import { consolidateMissionExperience as consolidateExperience } from '../reality/experience-consolidation.mjs';
 import { runRepairAgent, runRepairAgentLoop } from '../repair/repair-agent.mjs';
@@ -229,6 +230,47 @@ export function createNyaNinjaRuntime({
     return Object.freeze({ ...evaluation, journalReceipt: { id: receipt.id, hash: receipt.hash } });
   };
 
+  const recordWorldEvidence = async ({ compiledPlan, cohort, evidence } = {}) => {
+    if (!verifyWorldEvidence(evidence, { compiledPlan, cohort })) {
+      throw new Error('RUNTIME_WORLD_EVIDENCE_INVALID');
+    }
+    if ((missionId && evidence.missionId !== missionId) ||
+        (projectId && evidence.projectId !== projectId)) {
+      throw new Error('RUNTIME_WORLD_EVIDENCE_RUNTIME_IDENTITY_MISMATCH');
+    }
+    const receipt = await sharedJournal.append({
+      kind: 'mission',
+      name: 'mission.world_evidence_recorded',
+      status: 'completed',
+      input: {
+        missionId: evidence.missionId,
+        projectId: evidence.projectId,
+        planDigest: evidence.planDigest,
+        cohortDigest: evidence.cohortDigest,
+        worldId: evidence.worldId,
+        strategyDigest: evidence.strategyDigest,
+        runId: evidence.run.runId,
+        attemptId: evidence.run.attemptId,
+        generation: evidence.run.generation
+      },
+      output: {
+        evidenceDigest: evidence.digest,
+        resultDigest: evidence.resultDigest,
+        taskCount: evidence.receipts.length,
+        envelopeIntegrity: 'valid',
+        verifierAuthenticity: 'trusted_adapter_attestation_required',
+        promotionPerformed: false,
+        sharedWorkspaceChanged: false
+      }
+    });
+    return Object.freeze({
+      status: 'recorded',
+      evidenceDigest: evidence.digest,
+      journalReceipt: { id: receipt.id, hash: receipt.hash },
+      promotionPerformed: false
+    });
+  };
+
   const evaluateCognitiveAttention = async input => {
     const evaluation = rankCognitiveAttention(input);
     const receipt = await sharedJournal.append({
@@ -348,6 +390,7 @@ export function createNyaNinjaRuntime({
     resolvePrediction,
     summarizePredictionCalibration,
     evaluateMissionTwin,
+    recordWorldEvidence,
     evaluateCognitiveAttention,
     evaluateJournalAttention,
     getMissionReplaySnapshot,
