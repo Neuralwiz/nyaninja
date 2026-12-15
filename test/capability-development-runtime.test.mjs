@@ -198,6 +198,20 @@ test('candidate build requires an independent isolation attestation before it is
     counterHypothesis: 'The composition may not generalize.'
   });
   await runtime.journal.append({
+    kind: 'cognition', name: 'cognition.capability_gap_recorded', status: 'completed',
+    input: { gapDigest: hash('gap') }, output: { gapDigest: hash('gap') }
+  });
+  await runtime.journal.append({
+    kind: 'cognition', name: 'cognition.capability_research_recorded', status: 'completed',
+    input: { gapDigest: hash('gap'), researchDigest: hash('research') },
+    output: { claimsRemainUnverified: true }
+  });
+  await runtime.journal.append({
+    kind: 'cognition', name: 'cognition.capability_hypotheses_recorded', status: 'completed',
+    input: { gapDigest: hash('gap'), researchDigest: hash('research'), hypothesesDigest: hash('hypotheses') },
+    output: { candidates: [{ id: 'compose', strategy: 'compose_existing', candidateDigest: hash('built-candidate') }] }
+  });
+  await runtime.journal.append({
     kind: 'cognition', name: 'cognition.capability_composition_proposed', status: 'completed',
     input: { missionId: null, projectId: null, proposalDigest: proposal.proposal.digest,
       gapDigest: hash('gap'), researchDigest: hash('research'),
