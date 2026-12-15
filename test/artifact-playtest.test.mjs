@@ -107,6 +107,7 @@ test('project-defined claims can introduce a new bounded scenario and generic st
   const calls = [];
   const executeBrowser = async code => {
     calls.push(code);
+    if (code.includes('type: "browser_screenshot"')) return { status: 'completed', result: { type: 'browser_screenshot', mediaType: 'image/jpeg', data: JPEG } };
     if (calls.length === 1) return { status: 'completed', result: {
       type: 'playtest_scenario', scenario: 'boot', contract: true, pageLoaded: true,
       testPlan: {

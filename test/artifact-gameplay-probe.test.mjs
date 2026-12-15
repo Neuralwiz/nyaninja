@@ -15,7 +15,7 @@ test('gameplay probe binds source telemetry to a signed artifact and verifies th
   assert.match(code,/__NYANINJA_GAMEPLAY__/);
   const customControlCode = buildArtifactGameplayProbeCode('https://preview.example/game/index.html',[{type:'press',key:'KeyJ'}]);
   assert.ok(customControlCode.includes('KeyJ'));
-  assert.throws(() => buildArtifactGameplayProbeCode('https://preview.example/game/index.html',[{type:'press',key:'F12'}]), /KEY_NOT_ALLOWED/);
+  assert.throws(() => buildArtifactGameplayProbeCode('https://preview.example/game/index.html',[{type:'press',key:'F12'}]), /BUILD_GAMEPLAY_PROBE_STEP_INVALID/);
   const observation=summarizeArtifactGameplayProbe(result,digest,123,['movement','combat','collision','progression']);
   assert.equal(observation.status,'passed');
   assert.equal(observation.verification,'passed');

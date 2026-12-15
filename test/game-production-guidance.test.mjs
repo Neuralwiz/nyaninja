@@ -240,9 +240,9 @@ test('game HUD is adaptive, compact and verified against the actual game composi
 test('game production guidance prevents visual sprawl and requires a real composition review', () => {
   const guidance = gameProductionGuidance();
   for (const phrase of [
-    'one coherent playable scene',
-    'single camera and world scale',
-    'clear player focal point',
+    'a coherent playable experience',
+    'camera model, world scale, focal hierarchy',
+    'focal hierarchy',
     'compact HUD',
     'Every visible element must serve navigation, gameplay, feedback or atmosphere',
     'Keep each set to two or three tightly related assets',
@@ -252,6 +252,8 @@ test('game production guidance prevents visual sprawl and requires a real compos
     'record visual cohesion as not_run',
     'do not describe the game as polished or finished'
   ]) assert.ok(guidance.includes(phrase), 'missing visual-cohesion rule: ' + phrase);
+  assert.ok(!guidance.includes('one coherent playable scene'));
+  assert.ok(!guidance.includes('single camera and world scale'));
   assert.ok(!guidance.includes('Batch up to six assets per set'), 'conflicting oversized asset batch instruction remains');
 });
 
