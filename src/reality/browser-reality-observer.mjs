@@ -139,3 +139,11 @@ export async function readBrowserRealityObserverSnapshot({ storage, browserSessi
   }
   return (await storage.get(keyFor(browserSessionId, targetId))) ?? null;
 }
+
+export async function deleteBrowserRealityObserverSnapshot({ storage, browserSessionId, targetId } = {}) {
+  if (!storage || typeof storage.delete !== 'function' ||
+      !bounded(browserSessionId, 200) || !bounded(targetId, 200)) {
+    throw new Error('BROWSER_REALITY_OBSERVER_DELETE_INVALID');
+  }
+  return storage.delete(keyFor(browserSessionId, targetId));
+}
