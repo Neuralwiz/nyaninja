@@ -48,6 +48,7 @@ import { inspectGameProject } from '../core/game-project-inspector.mjs';
 import { inspectSlotProject } from '../adapters/slots/slot-project-inspector.mjs';
 import { createSlotAssetPlanTool } from '../adapters/slots/slot-asset-plan.mjs';
 import { createWorldForgeGameTool, createWorldForgeRealityTool } from '../worldforge/worldforge-game-tool.mjs';
+import { verifyWorldForgeProjectBinding } from '../worldforge/world-game-bridge.mjs';
 import { validateGameAssetManifest } from '../core/game-asset-pipeline.mjs';
 import { searchProjectWorkspace } from '../core/project-workspace-search.mjs';
 import { inspectProjectIntelligence } from '../core/project-intelligence.mjs';
@@ -2673,33 +2674,15 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         if (!snapshot || !Array.isArray(snapshot.files)) throw new Error('BUILD_WORKSPACE_SNAPSHOT_UNAVAILABLE');
         let worldforgeBinding = { status: 'not_run', reason: 'WORLD_FORGE_BINDING_FILE_NOT_PRESENT' };
         const worldforgeBindingFile = snapshot.files.find(file => file?.path === 'worldforge/brief-binding.json');
-        if (worldforgeBindingFile && typeof worldforgeBindingFile.content === 'string') {
+        if (worldforgeBindingFile) {
           try {
-            const binding = JSON.parse(worldforgeBindingFile.content);
-            const { digest: bindingDigest, ...bindingPayload } = binding;
-            const sourceSha256 = createHash('sha256').update(worldforgeBindingFile.content).digest('hex');
-            const expectedBindingDigest = createHash('sha256').update(JSON.stringify(bindingPayload)).digest('hex');
+            const candidateBinding = JSON.parse(worldforgeBindingFile.content ?? '');
             const briefReceipt = runtime.journal.entries.find(entry =>
               entry.name === 'cognition.worldforge_game_brief_created' &&
-              entry.output?.briefDigest === binding.briefDigest);
-            const lineageMatches = briefReceipt &&
-              briefReceipt.input?.worldDigest === binding.worldDigest &&
-              briefReceipt.input?.simulationDigest === binding.simulationDigest &&
-              (briefReceipt.input?.comparisonDigest ?? null) === (binding.comparisonDigest ?? null);
-            if (binding.schema === 'nyaninja/worldforge-project-binding/v1' &&
-                bindingDigest === expectedBindingDigest &&
-                typeof worldforgeBindingFile.sha256 === 'string' &&
-                worldforgeBindingFile.sha256 === sourceSha256 && lineageMatches) {
-              worldforgeBinding = {
-                status: 'verified', path: worldforgeBindingFile.path,
-                sourceSha256, briefDigest: binding.briefDigest,
-                worldDigest: binding.worldDigest, simulationDigest: binding.simulationDigest,
-                comparisonDigest: binding.comparisonDigest ?? null,
-                workspaceRevision: snapshot.revision
-              };
-            } else {
-              worldforgeBinding = { status: 'unknown', reason: 'WORLD_FORGE_BINDING_LINEAGE_INVALID' };
-            }
+              entry.output?.briefDigest === candidateBinding.briefDigest);
+            worldforgeBinding = verifyWorldForgeProjectBinding({
+              file: worldforgeBindingFile, briefReceipt
+            });
           } catch {
             worldforgeBinding = { status: 'unknown', reason: 'WORLD_FORGE_BINDING_FILE_INVALID' };
           }
