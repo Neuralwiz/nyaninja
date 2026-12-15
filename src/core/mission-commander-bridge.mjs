@@ -472,8 +472,18 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
         }
         try { await onEvent?.(event); } catch {}
       };
+      const missionLease = typeof coordinator.getMissionRunLease === 'function'
+        ? await coordinator.getMissionRunLease({ missionId }) : null;
+      if (typeof coordinator.assertMissionRunFence === 'function' &&
+          (!missionLease || missionLease.status !== 'running' ||
+           missionLease.runId !== missionFence.runId || missionLease.attemptId !== missionFence.attemptId ||
+           missionLease.generation !== missionFence.generation)) {
+        fail('COMMANDER_MISSION_RUN_LEASE_PROJECTION_MISMATCH');
+      }
       const result = await runtime.runMissionTaskGraph({
         compiledPlan,
+        missionProjection: mission,
+        ...(missionLease ? { missionLease } : {}),
         projectId,
         missionId,
         planDigest: compiledPlan.planDigest,
