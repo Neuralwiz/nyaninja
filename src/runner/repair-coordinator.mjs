@@ -162,7 +162,10 @@ export class RepairCoordinator extends DurableObject {
   }
 
   async reconcileRunnerTaskSettlements() {
-    const candidates = await this.bridge.listMissionTaskSettlements({ limit: 1000 });
+    const cursorKey = 'nyaninja:runner-task-settlement-cursor';
+    const afterJobId = await this.ctx.storage.get(cursorKey) ?? null;
+    const page = await this.bridge.listMissionTaskSettlementsPage({ afterJobId, limit: 1000 });
+    const candidates = page.items;
     let settled = 0;
     let pending = 0;
     let projected = 0;
@@ -212,7 +215,9 @@ export class RepairCoordinator extends DurableObject {
         else await projectEvidence(job, link, state, after?.[link.taskId]);
       }
     }
-    return { settled, pending, projected };
+    if (page.nextCursor) await this.ctx.storage.put(cursorKey, page.nextCursor);
+    else await this.ctx.storage.delete(cursorKey);
+    return { settled, pending, projected, nextCursor: page.nextCursor };
   }
 
   async reconcileRunnerLifecycle() {
@@ -220,7 +225,8 @@ export class RepairCoordinator extends DurableObject {
     const taskSettlement = await this.reconcileRunnerTaskSettlements();
     const taskLeases = await this.missionTaskStore.reconcileExpiredLeases({ now: Date.now(), limit: 1000 });
     const delivery = await this.syncRunnerMissionOutbox();
-    const pending = taskSettlement.pending > 0 || taskLeases.pendingScan || delivery.remaining > 0 || recovery.pendingOutbox > 0;
+    const pending = taskSettlement.pending > 0 || taskSettlement.nextCursor !== null ||
+      taskLeases.pendingScan || delivery.remaining > 0 || recovery.pendingOutbox > 0;
     const leaseTimes = [recovery.nextLeaseExpiresAt, taskLeases.nextLeaseExpiresAt]
       .filter(value => typeof value === 'string' && Number.isFinite(Date.parse(value)))
       .map(value => Date.parse(value));
