@@ -7,7 +7,7 @@ import { canonicalJson } from '../src/core/journal.mjs';
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 const missionId = 'mission-123';
-const projectId = 'project-123';
+const projectId = 'b'.repeat(32);
 const planDigest = 'a'.repeat(64);
 const recordBody = {
   schema: 'nyaninja/mission-agent-message/v1',
@@ -20,7 +20,7 @@ const recordBody = {
 };
 const record = {
   ...recordBody,
-  messageDigest: sha256(JSON.stringify(recordBody))
+  messageDigest: sha256(canonicalJson(recordBody))
 };
 
 function setup() {
@@ -47,7 +47,7 @@ function setup() {
     events,
     adapter: createMissionJournalAgentMessageStore({
       missionStore,
-      resolveProjectId: async id => id === missionId ? projectId : null,
+      resolveProjectId: async (id, context) => id === missionId && context?.projectId === projectId ? projectId : null,
     })
   };
 }
@@ -55,7 +55,7 @@ function setup() {
 test('journal adapter appends agent messages as ordinary Mission events', async () => {
   const { adapter, events } = setup();
   const key = `mission-agent-message:${sha256(missionId)}:${sha256(record.messageId)}`;
-  const result = await adapter.appendIfAbsent(key, record);
+  const result = await adapter.appendIfAbsent(key, record, { projectId });
   assert.equal(result.inserted, true);
   assert.equal(events.length, 1);
   assert.equal(events[0].type, 'mission.agent_message');
@@ -69,17 +69,17 @@ test('journal adapter inherits Mission idempotency and rejects key substitution'
   assert.equal((await adapter.appendIfAbsent(key, record)).inserted, true);
   assert.equal((await adapter.appendIfAbsent(key, record)).inserted, false);
   assert.equal(events.length, 1);
-  await assert.rejects(adapter.appendIfAbsent(key + 'x', record), /MISSION_AGENT_JOURNAL_KEY_MISMATCH/);
+  await assert.rejects(adapter.appendIfAbsent(key + 'x', record, { projectId }), /MISSION_AGENT_JOURNAL_KEY_MISMATCH/);
 });
 
 test('journal adapter refuses stale plan bindings and unknown mission lookups', async () => {
   const { adapter } = setup();
   const key = `mission-agent-message:${sha256(missionId)}:${sha256(record.messageId)}`;
   await assert.rejects(
-    adapter.appendIfAbsent(key, { ...record, planDigest: 'b'.repeat(64) }),
+    adapter.appendIfAbsent(key, { ...record, planDigest: 'c'.repeat(64) }, { projectId }),
     /MISSION_AGENT_JOURNAL_MISSION_BINDING_INVALID/
   );
-  assert.deepEqual(await adapter.list(`mission-agent-message:${sha256('unknown-mission')}:`, { missionId: 'unknown-mission' }), []);
+  assert.deepEqual(await adapter.list(`mission-agent-message:${sha256('unknown-mission')}:`, { missionId: 'unknown-mission', projectId }), []);
 });
 
 test('Mission reducer accepts a correctly bound collaboration event without changing Mission state', () => {
