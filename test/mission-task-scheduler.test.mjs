@@ -669,3 +669,59 @@ test('completed-generation Runner task writes are rejected after a new Mission g
     missionFence: oldFence
   }), /MISSION_RUN_FENCE_REJECTED/);
 });
+
+test('scheduler uses Mission Supervisor decisions against the live generation fence', async () => {
+  const compiled = plan([task('active'), task('one'), task('two')]);
+  const missionProjection = {
+    missionId: 'm1', projectId: 'p1', state: 'executing',
+    planDigest: compiled.planDigest, compiledPlan: compiled, pendingApproval: null
+  };
+  const missionFence = { missionId: 'm1', runId: 'run-1', attemptId: 'attempt-1', generation: 3 };
+  const missionLease = {
+    ...missionFence, status: 'running',
+    leaseExpiresAt: new Date(Date.now() + 60_000).toISOString()
+  };
+  const events = [];
+  const store = {
+    async getTaskStates() {
+      return { active: { status: 'running', leaseExpiresAt: missionLease.leaseExpiresAt } };
+    },
+    async claimTask() { return { claimed: false, reason: 'PARALLELISM_LIMIT' }; },
+    async settleTask() { throw new Error('must-not-settle'); }
+  };
+  const result = await runMissionTaskGraph({
+    compiledPlan: compiled, store, authorizeTask: allow,
+    missionProjection, missionLease, missionFence,
+    onEvent: event => events.push(event),
+    executeTask: async () => { throw new Error('must-not-execute'); },
+    verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest })
+  });
+  assert.equal(result.status, 'in_progress');
+  assert.deepEqual(events.find(event => event.type === 'mission.tasks_ready').taskIds, ['one']);
+});
+
+test('scheduler fails closed on a stale Mission generation before claiming work', async () => {
+  const compiled = plan([task('one')]);
+  const missionProjection = {
+    missionId: 'm1', projectId: 'p1', state: 'executing',
+    planDigest: compiled.planDigest, compiledPlan: compiled, pendingApproval: null
+  };
+  const missionFence = { missionId: 'm1', runId: 'run-1', attemptId: 'attempt-1', generation: 3 };
+  const missionLease = {
+    ...missionFence, generation: 4, status: 'running',
+    leaseExpiresAt: new Date(Date.now() + 60_000).toISOString()
+  };
+  const store = {
+    async getTaskStates() { return {}; },
+    async claimTask() { throw new Error('STALE_GENERATION_MUST_NOT_CLAIM'); },
+    async settleTask() { throw new Error('must-not-settle'); }
+  };
+  const result = await runMissionTaskGraph({
+    compiledPlan: compiled, store, authorizeTask: allow,
+    missionProjection, missionLease, missionFence,
+    executeTask: async () => { throw new Error('must-not-execute'); },
+    verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest })
+  });
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.reason, 'MISSION_RUN_GENERATION_MISMATCH');
+});
