@@ -737,7 +737,7 @@ test('assigned read-only worker runs a bounded specialist model, uses its tool a
   const result = await app.runMissionTaskGraph({
     compiledPlan, toolRegistry: tools, missionToolBindings: bindings, missionFence
   });
-  assert.equal(result.status, 'completed');
+  assert.equal(result.status, 'completed', JSON.stringify(result.taskStates));
   assert.equal(modelCalls.length, 4);
   assert.ok(modelCalls[0].toolNames.includes('mission_agent_send'));
   assert.ok(modelCalls[0].toolNames.includes('mission_agent_inbox'));
