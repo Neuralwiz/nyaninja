@@ -60,7 +60,7 @@ export function createGitHubAgentTools({
   return Object.freeze([
     Object.freeze({
       name: 'github_connection_check',
-      description: 'Read-only preflight for GitHub work. Verify the project-bound GitHub OAuth connection, current token and account identity before attempting any private repository operation. If no connection exists or it needs reauthentication, the runtime will stop and ask the owner to connect GitHub. This tool cannot change repository settings or grant permissions.',
+      description: 'Read-only preflight for GitHub work. Verify the project-bound GitHub OAuth connection, current token and account identity before attempting any private repository operation. If no connection exists or it needs reauthentication, the runtime will stop and ask the owner to connect GitHub. If multiple accounts are connected, return their safe account IDs and subjects so the agent can ask the owner which identity to use before any repository call. This tool cannot change repository settings or grant permissions.',
       risk: 'read',
       version: '1.0.0',
       capabilities: ['github.connection.read'],
@@ -100,7 +100,27 @@ export function createGitHubAgentTools({
       concurrency: 'serial',
       inputSchema: {
         type: 'object',
-        properties: { accountId: { type: 'string', pattern: '^\\d{1,20}$' } },
+        properties: { accountId: { type: 'string', pattern: '^\\d{1,20}
+        const repositories = await connection.provider.listAccessibleRepositories();
+        if (!Array.isArray(repositories)) throw new Error('GITHUB_REPOSITORY_LIST_INVALID');
+        return {
+          accountId: connection.accountId,
+          subject: connection.subject,
+          count: repositories.length,
+          repositories: repositories.slice(0, 100).map(item => ({
+            id: item.id,
+            fullName: item.fullName,
+            private: item.private === true,
+            defaultBranch: item.defaultBranch ?? null,
+            permissions: item.permissions ?? null
+          }))
+        };
+      }
+    })
+  ]);
+}
+ } },
+        required: ['accountId'],
         additionalProperties: false
       },
       execute: async ({ accountId } = {}) => {
