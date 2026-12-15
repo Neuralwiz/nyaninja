@@ -645,7 +645,7 @@ export function createRunnerBridge({
     // already-scanned page backwards or permanently starve older settlements.
     async listMissionTaskSettlementsPage({ afterJobId = null, limit = 500 } = {}) {
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000) fail('RUNNER_SETTLEMENT_LIMIT_INVALID');
-      if (afterJobId !== null && (typeof afterJobId !== 'string' || !/^runner_[a-f0-9]{32}$/.test(afterJobId))) {
+      if (afterJobId !== null && (typeof afterJobId !== 'string' || !/^[a-f0-9]{32}$/.test(afterJobId))) {
         fail('RUNNER_SETTLEMENT_CURSOR_INVALID');
       }
       const jobs = (await store.list('runner-job:'))
