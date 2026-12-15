@@ -2117,7 +2117,27 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         capturedAt: snapshot.capturedAt, viewport: snapshot.viewport,
         url: pageUrl, adapterDigest, environmentDigest
       },
-      artifacts: [{ type: 'screenshot', bytes, contentType: 'image/jpeg' }]
+      artifacts: [
+        { type: 'screenshot', bytes, contentType: 'image/jpeg' },
+        {
+          type: 'network',
+          bytes: Buffer.from(JSON.stringify({
+            schema: 'nyaninja/browser-network-observation/v1',
+            navigationCount: Number.isSafeInteger(snapshot.navigationCount) ? snapshot.navigationCount : 0,
+            failedRequestCount: Number.isSafeInteger(snapshot.failedNetworkRequestCount) ? snapshot.failedNetworkRequestCount : 0
+          }), 'utf8'),
+          contentType: 'application/json'
+        },
+        {
+          type: 'console',
+          bytes: Buffer.from(JSON.stringify({
+            schema: 'nyaninja/browser-console-observation/v1',
+            eventCount: Number.isSafeInteger(snapshot.consoleEventCount) ? snapshot.consoleEventCount : 0,
+            types: snapshot.consoleTypes && typeof snapshot.consoleTypes === 'object' ? snapshot.consoleTypes : {}
+          }), 'utf8'),
+          contentType: 'application/json'
+        }
+      ]
     });
     emit({
       type: 'browser.reality_observed',
