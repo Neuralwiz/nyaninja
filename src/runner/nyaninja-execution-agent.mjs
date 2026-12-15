@@ -977,7 +977,10 @@ export class NyaNinjaExecutionAgent extends Agent {
       // monitor aborts it on loss; the post-check prevents stale results being accepted.
       const observationStepId = typeof stepId === "string" && /^[A-Za-z0-9._:-]{1,200}$/.test(stepId)
         ? stepId : "browser-step-" + randomUUID();
-      this.activeBrowserRealityContext = { fence: structuredClone(missionFence), stepId: observationStepId };
+      this.activeBrowserRealityContext = {
+        fence: structuredClone(missionFence), stepId: observationStepId,
+        captureScreenshot: includeRealityCapture === true
+      };
       try {
         let result;
         try {
