@@ -13,6 +13,7 @@ import { verifyWorldEvidence } from './world-evidence.mjs';
 import { createToolImmuneController } from './tool-immune-engine.mjs';
 import { createAdversarialExperimentPlan, runAdversarialExperiment } from './adversarial-experiment-engine.mjs';
 import { createCapabilityExperiment as buildCapabilityExperiment, evaluateCapabilityExperiment as evaluateCapabilityEvidence } from './capability-discovery-lab.mjs';
+import { evaluatePairedCapabilityRuns } from './capability-paired-evaluation.mjs';
 import { createCapabilityGap as buildCapabilityGap, verifyCapabilityGap, createCapabilityHypotheses as buildCapabilityHypotheses, createCapabilityResearchBrief, verifyCapabilityResearchBrief, assessCapabilityPromotion as assessCapabilityPromotionEvidence } from './capability-development-cycle.mjs';
 import { buildToolGenomeSnapshot, proposeToolCompositionFromRegistry, verifyRegistryCompositionProposal, assessToolRetirementFromJournal } from './tool-genome.mjs';
 import { deriveAttentionSignalsFromJournal, rankCognitiveAttention } from './cognitive-attention.mjs';
@@ -831,6 +832,124 @@ export function createNyaNinjaRuntime({
     });
   };
 
+  const evaluateCapabilityCandidateComparatively = async ({
+    proposal, gapDigest, researchDigest, hypothesesDigest, hypothesisId,
+    baseline, candidate, contract, developmentTasks, holdoutTasks, holdoutCommitment,
+    timeoutMs = 30_000, evaluatorDigest
+  } = {}) => {
+    if (!capabilitySandbox) throw new Error('CAPABILITY_SANDBOX_NOT_CONNECTED');
+    if (!verifyRegistryCompositionProposal(proposal)) throw new Error('CAPABILITY_CANDIDATE_PROPOSAL_INVALID');
+    const proposalDigest = proposal.proposal.digest;
+    const lineage = sharedJournal.entries;
+    const gapReceipt = lineage.find(entry => entry.name === 'cognition.capability_gap_recorded' && entry.output?.gapDigest === gapDigest);
+    const proposalReceipt = lineage.find(entry => entry.name === 'cognition.capability_composition_proposed' &&
+      entry.output?.proposalDigest === proposalDigest && entry.input?.gapDigest === gapDigest &&
+      entry.input?.researchDigest === researchDigest && entry.input?.hypothesesDigest === hypothesesDigest &&
+      entry.input?.hypothesisId === hypothesisId);
+    const hypothesisReceipt = lineage.find(entry => entry.name === 'cognition.capability_hypotheses_recorded' &&
+      entry.input?.gapDigest === gapDigest && entry.input?.researchDigest === researchDigest &&
+      entry.input?.hypothesesDigest === hypothesesDigest &&
+      entry.output?.candidates?.some(item => item.id === hypothesisId && item.strategy === 'compose_existing'));
+    const researchReceipt = lineage.find(entry => entry.name === 'cognition.capability_research_recorded' &&
+      entry.input?.gapDigest === gapDigest && entry.input?.researchDigest === researchDigest);
+    if (!gapReceipt || !proposalReceipt || !hypothesisReceipt || !researchReceipt) {
+      throw new Error('CAPABILITY_CANDIDATE_NOT_BOUND_TO_MISSION_RESEARCH');
+    }
+    const validTasks = tasks => Array.isArray(tasks) && tasks.length > 0 && tasks.length <= 500 &&
+      tasks.every(task => task && typeof task.id === 'string' && task.id.length <= 120 &&
+        Array.isArray(task.args) && task.args.length <= 64);
+    if (!baseline || !Array.isArray(baseline.files) || !candidate || !Array.isArray(candidate.files) ||
+        candidate.files.length < 1 || !validTasks(developmentTasks) || !validTasks(holdoutTasks) ||
+        new Set(developmentTasks.map(task => task.id)).size !== developmentTasks.length ||
+        new Set(holdoutTasks.map(task => task.id)).size !== holdoutTasks.length ||
+        developmentTasks.some(task => holdoutTasks.some(held => held.id === task.id)) ||
+        !/^[a-f0-9]{64}$/.test(evaluatorDigest ?? '') ||
+        !Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 60_000) {
+      throw new Error('CAPABILITY_PAIRED_TASK_PACKAGE_INVALID');
+    }
+    const digestFiles = files => createHash('sha256').update(JSON.stringify(files.map(file => ({
+      path: file.path, content: file.content, sha256: file.sha256
+    })))).digest('hex');
+    const manifestDigest = files => createHash('sha256').update(JSON.stringify(files.map(file => ({
+      path: file.path, sha256: file.sha256
+    })))).digest('hex');
+    const candidateDigest = digestFiles(candidate.files);
+    const baselineDigest = manifestDigest(baseline.files);
+    const selected = hypothesisReceipt.output.candidates.find(item => item.id === hypothesisId);
+    if (selected.candidateDigest !== candidateDigest) throw new Error('CAPABILITY_CANDIDATE_DIGEST_DOES_NOT_MATCH_HYPOTHESIS');
+    const taskSet = tasks => createHash('sha256').update(JSON.stringify(tasks.map(task => ({
+      id: task.id, caseDigest: createHash('sha256').update(JSON.stringify(task.args)).digest('hex')
+    })).sort((a, b) => a.id.localeCompare(b.id)))).digest('hex');
+    const developmentDigest = taskSet(developmentTasks);
+    const computedHoldoutCommitment = taskSet(holdoutTasks);
+    if (computedHoldoutCommitment !== holdoutCommitment) throw new Error('CAPABILITY_HOLDOUT_COMMITMENT_MISMATCH');
+    const boundaryIsVerified = result => result?.sandbox?.networkPolicy === 'deny-public-egress-v1' &&
+      result?.sandbox?.boundaryProbe?.hostHidden === true &&
+      result?.sandbox?.boundaryProbe?.workspaceReadOnly === true &&
+      result?.sandbox?.boundaryProbe?.networkBlocked === true;
+    const executeArm = async (arm, partition, tasks) => {
+      const isBaseline = arm === 'baseline';
+      const runCandidate = isBaseline ? baseline : candidate;
+      const runDigest = isBaseline ? digestFiles(baseline.files) : candidateDigest;
+      const result = await capabilitySandbox.evaluateCandidate({
+        candidateId: hypothesisId + '_' + arm + '_' + partition,
+        baseline, candidate: runCandidate,
+        contract, cases: tasks.map(task => ({ args: task.args })), timeoutMs
+      });
+      if (result?.status !== 'completed' || result.exitCode !== 0 ||
+          result.artifactDigest !== runDigest || !boundaryIsVerified(result) ||
+          !Array.isArray(result.results) || result.results.length !== tasks.length ||
+          result.results.some(item => typeof item?.ok !== 'boolean')) {
+        throw new Error('CAPABILITY_PAIRED_SANDBOX_EVIDENCE_INCOMPLETE');
+      }
+      return {
+        arm, partition, environmentDigest: runDigest,
+        taskSetDigest: partition === 'holdout' ? computedHoldoutCommitment : developmentDigest,
+        outcomes: tasks.map((task, index) => ({
+          taskId: task.id,
+          caseDigest: createHash('sha256').update(JSON.stringify(task.args)).digest('hex'),
+          ok: result.results[index].ok,
+          evidenceDigest: createHash('sha256').update(JSON.stringify(result.results[index])).digest('hex'),
+          costUnits: 1, latencyMs: 0, regressions: result.results[index].ok ? 0 : 1
+        }))
+      };
+    };
+    let runs;
+    try {
+      runs = [];
+      for (const [partition, tasks] of [['development', developmentTasks], ['holdout', holdoutTasks]]) {
+        runs.push(await executeArm('baseline', partition, tasks));
+        runs.push(await executeArm('candidate', partition, tasks));
+      }
+    } catch (error) {
+      const receipt = await sharedJournal.append({
+        kind: 'cognition', name: 'cognition.capability_paired_evaluation', status: 'unknown',
+        input: { missionId, projectId, proposalDigest, gapDigest, researchDigest, hypothesesDigest,
+          hypothesisId, baselineDigest, candidateDigest, evaluatorDigest, holdoutCommitment },
+        output: { reason: 'PAIRED_SANDBOX_EVIDENCE_INCOMPLETE',
+          errorCode: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? '')) ? String(error.message) : 'PAIRED_SANDBOX_EVIDENCE_INCOMPLETE',
+          candidateAccepted: false, productionMutation: false, executionAuthority: 'none' }
+      });
+      return Object.freeze({ status: 'unknown', verdict: 'inconclusive',
+        journalReceipt: { id: receipt.id, hash: receipt.hash } });
+    }
+    const evaluation = evaluatePairedCapabilityRuns({
+      experimentId: 'paired-' + hypothesisId, baselineDigest, candidateDigest,
+      evaluatorDigest, holdoutCommitment, runs
+    });
+    const receipt = await sharedJournal.append({
+      kind: 'cognition', name: 'cognition.capability_paired_evaluation',
+      status: 'completed', input: { missionId, projectId, proposalDigest, gapDigest, researchDigest,
+        hypothesesDigest, hypothesisId, baselineDigest, candidateDigest, evaluatorDigest, holdoutCommitment },
+      output: { evaluationDigest: evaluation.digest, verdict: evaluation.verdict,
+        comparisons: evaluation.comparisons, candidateAccepted: false, independentlyVerified: false,
+        productionAccess: false, productionMutation: false, executionAuthority: 'none' }
+    });
+    return Object.freeze({ status: 'completed', evaluation,
+      candidateAccepted: false, independentlyVerified: false,
+      journalReceipt: { id: receipt.id, hash: receipt.hash } });
+  };
+
   const assessCapabilityPromotion = async ({ evaluation, candidateDigest, independentAttestation, ownerApproval } = {}) => {
     const evaluationRecorded = sharedJournal.entries.some(entry =>
       entry.name === 'cognition.capability_experiment_evaluated' &&
@@ -908,6 +1027,7 @@ export function createNyaNinjaRuntime({
     buildCapabilityCandidate,
     probeCapabilitySandbox,
     evaluateCapabilityCandidate,
+    evaluateCapabilityCandidateComparatively,
     assessCapabilityPromotion,
     summarizePredictionCalibration,
     evaluateMissionTwin,
