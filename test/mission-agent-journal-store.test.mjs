@@ -48,7 +48,6 @@ function setup() {
     adapter: createMissionJournalAgentMessageStore({
       missionStore,
       resolveProjectId: async id => id === missionId ? projectId : null,
-      resolveMissionId: async digest => digest === sha256(missionId) ? missionId : null
     })
   };
 }
@@ -80,7 +79,7 @@ test('journal adapter refuses stale plan bindings and unknown mission lookups', 
     adapter.appendIfAbsent(key, { ...record, planDigest: 'b'.repeat(64) }),
     /MISSION_AGENT_JOURNAL_MISSION_BINDING_INVALID/
   );
-  assert.deepEqual(await adapter.list(`mission-agent-message:${'c'.repeat(64)}:`), []);
+  assert.deepEqual(await adapter.list(`mission-agent-message:${sha256('unknown-mission')}:`, { missionId: 'unknown-mission' }), []);
 });
 
 test('Mission reducer accepts a correctly bound collaboration event without changing Mission state', () => {
