@@ -112,4 +112,11 @@ test('Mission reducer accepts a correctly bound collaboration event without chan
   assert.throws(() => reduceMission(current, {
     ...event, payload: { message: { ...message, messageDigest: 'f'.repeat(64) } }
   }), /MISSION_AGENT_MESSAGE_EVENT_DIGEST_INVALID/);
+  const unsupported = { ...message, type: 'agent.execute_arbitrary_code' };
+  unsupported.messageDigest = sha256(canonicalJson(Object.fromEntries(
+    Object.entries(unsupported).filter(([key]) => key !== 'messageDigest')
+  )));
+  assert.throws(() => reduceMission(current, {
+    ...event, payload: { message: unsupported }
+  }), /MISSION_AGENT_MESSAGE_EVENT_INVALID/);
 });
