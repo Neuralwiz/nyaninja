@@ -65,12 +65,11 @@ export function buildCoreResonance({ orientation, senseFabric, cognitiveIntent, 
     mission: {
       runId: orientation.runId,
       goalDigest: orientation.goalDigest,
-      directionAnchor: 'owner_approved_goal',
+      directionAnchor: { status: 'present', source: 'owner_approved_goal', goalDigest: orientation.goalDigest },
       directionPosture: orientation.state.posture
     },
     resonance: {
       dimensions: {
-        alignment: { value: 100, basis: 'verified_orientation_anchor', kind: 'structural' },
         integrity: { value: clamp(100 - maximumRisk), basis: 'observed_risk_signals', kind: 'heuristic' },
         openness: { value: clamp(40 + (novelty?.value ?? 0) * 0.4), basis: novelty ? 'novelty_forecast' : 'bounded_default', kind: 'heuristic' },
         coherence: { value: clamp(100 - tensions.length * 20 - maximumRisk * 0.25), basis: 'observed_signal_tensions', kind: 'heuristic' }
@@ -122,7 +121,7 @@ export function verifyCoreResonance(state) {
       state.interpretation?.reflectionIsMissionSuccess !== false) return false;
   const { digest, ...payload } = state;
   const dimensions = state.resonance?.dimensions;
-  const dimensionNames = ['alignment', 'integrity', 'openness', 'coherence'];
+  const dimensionNames = ['integrity', 'openness', 'coherence'];
   const dimensionsValid = dimensions && dimensionNames.every(name =>
     Number.isFinite(dimensions[name]?.value) && dimensions[name].value >= 0 &&
     dimensions[name].value <= 100 && ['structural', 'heuristic'].includes(dimensions[name].kind) &&
@@ -131,6 +130,8 @@ export function verifyCoreResonance(state) {
     .every(key => /^[a-f0-9]{64}$/.test(state.lineage?.[key] ?? ''));
   return sha(payload) === digest && dimensionsValid && lineageValid &&
     typeof state.mission?.runId === 'string' && state.mission.runId.length > 0 &&
+    state.mission.directionAnchor?.status === 'present' && state.mission.directionAnchor?.source === 'owner_approved_goal' &&
+    state.mission.directionAnchor.goalDigest === state.mission.goalDigest &&
     /^[a-f0-9]{64}$/.test(state.mission?.goalDigest ?? '') &&
     Array.isArray(state.resonance?.tensions) && state.resonance.tensions.length <= 4 &&
     Number.isSafeInteger(state.resonance?.observedSignalCount) && state.resonance.observedSignalCount >= 0 &&
