@@ -4,6 +4,7 @@ import { canonicalJson } from './journal.mjs';
 
 import { validateToolArguments } from './tool-registry.mjs';
 import { createEvidenceLedger } from './evidence-ledger.mjs';
+import { createProductGenomeSnapshot, appendProductGenomeSnapshot } from './product-genome.mjs';
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const fail = code => { throw new Error(code); };
@@ -508,8 +509,9 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
             typeof contract.intent !== 'string' ||
             createHash('sha256').update(contract.intent).digest('hex') !== contract.sourceDigest ||
             createHash('sha256').update(JSON.stringify({
-              schema: contract.schema, intent: contract.intent,
-              objectives: contract.objectives, sourceDigest: contract.sourceDigest
+              schema: contract.schema,
+              ...(contract.gameDesign === undefined ? {} : { gameDesign: contract.gameDesign }),
+              intent: contract.intent, objectives: contract.objectives, sourceDigest: contract.sourceDigest
             })).digest('hex') !== contract.digest) {
           return blockedForEvidence('MISSION_REQUIREMENT_CONTRACT_INVALID');
         }
@@ -588,6 +590,37 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
         }
       }
 
+      let productGenome = { status: 'not_available', reason: 'PRODUCT_GENOME_REQUIREMENT_CONTRACT_UNAVAILABLE' };
+      if (mission.requirementContract && runtime.journal &&
+          typeof runtime.journal.append === 'function' && typeof runtime.journal.verify === 'function' &&
+          typeof runtime.runId === 'string' && runtime.runId.trim()) {
+        try {
+          const snapshot = await createProductGenomeSnapshot({
+            missionId, planDigest: compiledPlan.planDigest,
+            requirementContract: mission.requirementContract,
+            journals: [runtime.journal]
+          });
+          const receipt = await appendProductGenomeSnapshot(runtime.journal, snapshot, {
+            missionId, planDigest: compiledPlan.planDigest, runId: runtime.runId
+          });
+          productGenome = {
+            status: 'recorded', digest: snapshot.genomeDigest,
+            journalReceipt: receipt.hash,
+            receiptCount: snapshot.realityModel.receiptCount,
+            runtimeObservationCount: snapshot.realityModel.runtimeObservationCount,
+            unknownReceiptCount: snapshot.realityModel.unknownReceiptCount,
+            requirementConformance: snapshot.epistemicBoundary.requirementConformance
+          };
+        } catch (error) {
+          productGenome = {
+            status: 'not_recorded',
+            reason: typeof error?.message === 'string' ? error.message.slice(0, 120) : 'PRODUCT_GENOME_SNAPSHOT_FAILED'
+          };
+        }
+      } else if (mission.requirementContract) {
+        productGenome = { status: 'not_available', reason: 'PRODUCT_GENOME_JOURNAL_UNAVAILABLE' };
+      }
+
       if (result?.status === 'awaiting_approval') {
         const decision = approvalDecisions.get(result.taskId);
         if (decision) {
@@ -635,7 +668,8 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
         }
       }
       return { ...result, missionId, projectId, planDigest: compiledPlan.planDigest,
-        ...(requirementEvidenceRecorded ? { requirementEvidenceRecorded } : {}) };
+        ...(requirementEvidenceRecorded ? { requirementEvidenceRecorded } : {}),
+        productGenome };
     }
   });
 }
