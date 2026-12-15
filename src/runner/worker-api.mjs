@@ -7332,7 +7332,8 @@ export async function handleRepairControlRequest(request, env) {
       return response(200, { ok: true, job: await coordinator(env, projectId).completeVerification({
         jobId, verifierId, status: body.status,
         evaluatorSha256: body.evaluatorSha256,
-        evidenceDigest: body.evidenceDigest, artifactDigest: body.artifactDigest
+        evidenceDigest: body.evidenceDigest, artifactDigest: body.artifactDigest,
+        attestation: body.attestation
       }) });
     }
 
