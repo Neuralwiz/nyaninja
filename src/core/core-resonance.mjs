@@ -144,6 +144,9 @@ export function verifyCoreResonance(state) {
       return feedback && ['not_observed', 'unavailable', 'insufficient_sample', 'sample_available'].includes(feedback.status) &&
         ['recorded', 'resolved', 'pending'].every(key => Number.isSafeInteger(feedback[key]) && feedback[key] >= 0) &&
         feedback.resolved <= feedback.recorded && feedback.pending <= feedback.recorded &&
+        feedback.resolved + feedback.pending === feedback.recorded &&
+        (feedback.status !== 'sample_available' || feedback.resolved >= 20) &&
+        (feedback.status !== 'insufficient_sample' || feedback.resolved < 20) &&
         metric(feedback.meanBrierScore, 2) && metric(feedback.meanLogLoss, 1000) &&
         metric(feedback.hitRate, 1) && metric(feedback.expectedCalibrationError, 1) &&
         feedback.calibrationClaim === false && feedback.policyUpdated === false &&
