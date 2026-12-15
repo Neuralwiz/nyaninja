@@ -24,7 +24,7 @@ const deepFreeze = value => {
  * Scores are ordinal heuristics, never calibrated probabilities or execution controls.
  * Shared effects indicate coupling, not proof of a causal dependency.
  */
-export function forecastToolFailures({ receipts = [], tools = [], registryMetadataAvailable = true, registryTruncated = false } = {}) {
+export function forecastToolFailures({ receipts = [], tools = [], remainingMs = null, registryMetadataAvailable = true, registryTruncated = false } = {}) {
   if (!Array.isArray(receipts) || !Array.isArray(tools) || tools.length > MAX_TOOLS) {
     throw new Error('FAILURE_FORECAST_INPUT_INVALID');
   }
@@ -33,13 +33,19 @@ export function forecastToolFailures({ receipts = [], tools = [], registryMetada
     if (!tool || !NAME.test(tool.name ?? '') || typeof tool.version !== 'string' ||
         !Object.hasOwn(RISK, tool.risk) || typeof tool.availability !== 'boolean' ||
         !Array.isArray(tool.effects) || tool.effects.length > MAX_EFFECTS ||
-        tool.effects.some(effect => typeof effect !== 'string' || effect.length > 96)) {
+        tool.effects.some(effect => typeof effect !== 'string' || effect.length > 96) ||
+        (tool.timeoutMs !== undefined && tool.timeoutMs !== null && (!Number.isInteger(tool.timeoutMs) || tool.timeoutMs < 100 || tool.timeoutMs > 300000)) ||
+        (tool.idempotency !== undefined && !['required', 'per_call'].includes(tool.idempotency))) {
       throw new Error('FAILURE_FORECAST_TOOL_DESCRIPTOR_INVALID');
     }
     if (descriptors.has(tool.name)) throw new Error('FAILURE_FORECAST_DUPLICATE_TOOL');
     descriptors.set(tool.name, {
       name: tool.name, version: tool.version, risk: tool.risk,
-      availability: tool.availability, effects: [...new Set(tool.effects)].sort()
+      availability: tool.availability, effects: [...new Set(tool.effects)].sort(),
+      timeoutMs: Number.isInteger(tool.timeoutMs) ? tool.timeoutMs : null,
+      pauseRunBudget: tool.pauseRunBudget === true,
+      idempotency: tool.idempotency ?? 'required',
+      reconciliationAvailable: tool.reconciliationAvailable === true
     });
   }
 
@@ -62,11 +68,15 @@ export function forecastToolFailures({ receipts = [], tools = [], registryMetada
     const unknownRate = unknown / history.length;
     const destructive = tool.effects.some(effect => DANGEROUS_EFFECTS.has(effect));
     const mutating = tool.effects.some(effect => MUTATING_EFFECTS.has(effect));
+    const budgetConflict = Number.isFinite(remainingMs) && tool.timeoutMs !== null &&
+      tool.timeoutMs > remainingMs && !tool.pauseRunBudget;
+    const ambiguousRetryRisk = tool.idempotency === 'per_call' && !tool.reconciliationAvailable;
     const score = Math.round(clamp(
       failureRate * 42 + unknownRate * 22 +
       Math.min(3, failureStreak) * 7 +
       (tool.risk === 'external' ? 15 : tool.risk === 'write' ? 8 : 0) +
       (destructive ? 18 : mutating ? 8 : 0) +
+      (budgetConflict ? 18 : 0) + (ambiguousRetryRisk ? 12 : 0) +
       (tool.availability ? 0 : 12)
     ));
     const level = score >= 75 ? 'critical' : score >= 50 ? 'high' : score >= 25 ? 'watch' : 'low';
@@ -75,9 +85,13 @@ export function forecastToolFailures({ receipts = [], tools = [], registryMetada
       observations: { sampleSize: history.length, failures, policyBlocked, cancelled, unknown, failureStreak,
         failureRate: Number(failureRate.toFixed(3)), unknownRate: Number(unknownRate.toFixed(3)) },
       riskContext: { declaredRisk: tool.risk, availability: tool.availability,
-        destructiveEffects: tool.effects.filter(effect => DANGEROUS_EFFECTS.has(effect)),
+        timeoutMs: tool.timeoutMs, remainingMs: Number.isFinite(remainingMs) ? remainingMs : null,
+        budgetConflict, idempotency: tool.idempotency, reconciliationAvailable: tool.reconciliationAvailable,
+        ambiguousRetryRisk, destructiveEffects: tool.effects.filter(effect => DANGEROUS_EFFECTS.has(effect)),
         mutatingEffects: tool.effects.filter(effect => MUTATING_EFFECTS.has(effect)) },
-      forecast: score >= 50 ? 'elevated_risk_exposure_on_reuse'
+      forecast: budgetConflict ? 'tool_timeout_may_exceed_remaining_run_budget'
+        : ambiguousRetryRisk ? 'unknown_outcome_may_repeat_non_idempotent_side_effect'
+        : score >= 50 ? 'elevated_risk_exposure_on_reuse'
         : score >= 25 ? 'monitor_next_use' : 'no_strong_recent_warning',
       confidence: history.length >= 6 ? 'moderate' : history.length >= 3 ? 'low' : 'insufficient',
       confidenceKind: 'uncalibrated_heuristic'
