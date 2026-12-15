@@ -11,7 +11,9 @@ function fakeStorage() {
   let rows = new Map();
   const kv = {
     get(key) { const value=rows.get(key); return value===undefined?undefined:structuredClone(value); },
-    put(key,value) { rows.set(key,structuredClone(value)); }
+    put(key,value) { rows.set(key,structuredClone(value)); },
+    delete(key) { return rows.delete(key); },
+    list({prefix='' }={}) { return [...rows.entries()].filter(([key])=>key.startsWith(prefix)).map(([key,value])=>[key,structuredClone(value)])[Symbol.iterator](); }
   };
   return { kv, transactionSync(fn) { const before=new Map([...rows].map(([k,v])=>[k,structuredClone(v)])); try{return fn();}catch(error){rows=before;throw error;} } };
 }
@@ -29,7 +31,8 @@ function fakeBucket() {
     async get(key) {
       const row=objects.get(key);
       return row?{body:new Blob([row.bytes]).stream(),size:row.bytes.byteLength,customMetadata:structuredClone(row.customMetadata)}:null;
-    }
+    },
+    async delete(key) { objects.delete(key); }
   };
 }
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -93,6 +96,19 @@ test('detects R2 object tampering when reading an artifact', async () => {
   const key=[...bucket.objects.keys()].find(value=>value.endsWith('/files/'+digest(new TextEncoder().encode('safe'))));
   bucket.objects.get(key).bytes=new TextEncoder().encode('evil');
   await assert.rejects(()=>store.get({artifactDigest:result.artifactDigest}),/RUNNER_ARTIFACT_OBJECT_INTEGRITY_FAILED/);
+});
+
+
+test('Mission erasure removes only its candidate artifacts and is safe to retry', async () => {
+  const {store,bucket}=makeStore();
+  const first=await store.put({...identity,files:[{path:'app.js',contentType:'text/javascript',bytes:new TextEncoder().encode('one')}]});
+  const other=await store.put({...identity,jobId:'e'.repeat(32),missionId:'mission-02',files:[{path:'app.js',contentType:'text/javascript',bytes:new TextEncoder().encode('two')}]});
+  const erased=await store.eraseMission({missionId:'mission-01'});
+  assert.deepEqual(erased,{erased:1,pending:0});
+  assert.equal(await store.has({artifactDigest:first.artifactDigest}),false);
+  assert.equal(await store.has({artifactDigest:other.artifactDigest}),true);
+  assert.equal(bucket.objects.size,2);
+  assert.deepEqual(await store.eraseMission({missionId:'mission-01'}),{erased:0,pending:0});
 });
 
 test('rejects malformed mission identity and refuses cross-project store construction', async () => {
