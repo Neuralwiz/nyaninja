@@ -150,7 +150,7 @@ test('agent receives a refreshed self-model in its actual first model context', 
     item.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL'));
   assert.ok(message);
   assert.match(message.content, /read_project/);
-  assert.match(message.content, /RESONANCE BRIDGE/);
+  assert.match(message.content, /resonance-bridge\\/v1/);
   assert.match(message.content, /\"activeModel\":\{\"provider\":\"xai-responses\",\"name\":\"grok-4.7\"\}/);
   assert.match(message.content, /researcher/);
   assert.match(message.content, /mission_worker/);
