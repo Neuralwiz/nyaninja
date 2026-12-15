@@ -303,7 +303,7 @@ export class RepairCoordinator extends DurableObject {
     if (requiresCandidate && typeof result?.artifactDigest !== 'string') {
       throw new Error('RUNNER_MISSION_ARTIFACT_REQUIRED');
     }
-    if (result?.artifactDigest != null) {
+    if (job.missionTask && result?.artifactDigest != null) {
       const artifact = await this.runnerArtifactStoreFor(job.projectId).get({
         artifactDigest: result.artifactDigest, jobId: job.jobId,
         missionId: job.missionId, taskId: job.missionTask?.taskId ?? null
