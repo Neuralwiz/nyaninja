@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
 import { ToolRegistry } from '../src/core/tool-registry.mjs';
+import { verifyRegistryCompositionProposal } from '../src/core/tool-genome.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 
@@ -50,6 +51,22 @@ test('runtime binds capability gap, competing hypotheses, evaluation and approva
     ]
   });
   assert.equal(hypotheses.gapDigest, gap.digest);
+  const registry = new ToolRegistry();
+  registry.register({ name: 'read_alpha', description: 'Read alpha data.', risk: 'read',
+    capabilities: ['data.read'], effects: ['data.observe'], execute: async () => ({ ok: true }) });
+  registry.register({ name: 'read_beta', description: 'Read beta data.', risk: 'read',
+    capabilities: ['web.read'], effects: ['network.read'], execute: async () => ({ ok: true }) });
+  const composition = await runtime.proposeCapabilityComposition({
+    gap, research, hypotheses, hypothesisId: 'compose', registry,
+    selectedToolNames: ['read_alpha', 'read_beta'], proposedName: 'cross_domain_reader',
+    description: 'Candidate typed composition for cross-domain reading.',
+    rationale: 'Reuse existing read-only capabilities behind one explicit contract.',
+    expectedCapabilities: ['data.read', 'web.read'],
+    expectedEffects: ['data.observe', 'network.read'],
+    counterHypothesis: 'The composition may add complexity without improving transfer.'
+  });
+  assert.equal(verifyRegistryCompositionProposal(composition), true);
+  assert.equal(composition.authority.registered, false);
 
   const { experiment } = await runtime.createCapabilityExperiment({
     experimentId: 'runtime-experiment-001', capability: gap.capability,
