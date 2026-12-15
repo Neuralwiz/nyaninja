@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, createPublicKey, randomBytes, timingSafeEqual, verify as verifySignature } from 'node:crypto';
 import { canonicalJson } from '../core/journal.mjs';
 import { WRITE_POLICY_SCHEMA, authorizeWrite } from '../policy/write-scope.mjs';
 
@@ -16,7 +16,45 @@ const hmac = (key, value) => createHmac('sha256', key).update(value).digest('hex
 const clone = value => structuredClone(value);
 const fail = code => { throw new Error(code); };
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
 const validTime = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
+
+function normalizeVerifierExecutionProfiles(input) {
+  if (input == null) return new Map();
+  if (!isRecord(input) || Object.keys(input).length > 32) fail('RUNNER_VERIFIER_EXECUTION_PROFILES_INVALID');
+  const profiles = new Map();
+  for (const [verifierId, profile] of Object.entries(input)) {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/.test(verifierId) ||
+        !isRecord(profile) ||
+        typeof profile.publicKeySpkiBase64 !== 'string' ||
+        !/^[A-Za-z0-9+/]+={0,2}$/.test(profile.publicKeySpkiBase64) ||
+        typeof profile.implementationSha256 !== 'string' || !DIGEST.test(profile.implementationSha256) ||
+        typeof profile.environmentSha256 !== 'string' || !DIGEST.test(profile.environmentSha256)) {
+      fail('RUNNER_VERIFIER_EXECUTION_PROFILE_INVALID');
+    }
+    const keyBytes = Buffer.from(profile.publicKeySpkiBase64, 'base64');
+    if (!keyBytes.length || keyBytes.toString('base64') !== profile.publicKeySpkiBase64) {
+      fail('RUNNER_VERIFIER_EXECUTION_PROFILE_KEY_INVALID');
+    }
+    let publicKey;
+    try { publicKey = createPublicKey({ key: keyBytes, format: 'der', type: 'spki' }); }
+    catch { fail('RUNNER_VERIFIER_EXECUTION_PROFILE_KEY_INVALID'); }
+    if (publicKey.asymmetricKeyType !== 'ed25519') fail('RUNNER_VERIFIER_EXECUTION_PROFILE_KEY_TYPE_INVALID');
+    const normalized = {
+      publicKey,
+      implementationSha256: profile.implementationSha256,
+      environmentSha256: profile.environmentSha256
+    };
+    normalized.profileDigest = sha256(canonicalJson({
+      verifierId, publicKeySpkiBase64: profile.publicKeySpkiBase64,
+      implementationSha256: normalized.implementationSha256,
+      environmentSha256: normalized.environmentSha256
+    }));
+    profiles.set(verifierId, Object.freeze(normalized));
+  }
+  return profiles;
+}
+
 
 /**
  * Project a terminal Runner record into a Mission task settlement.
@@ -36,7 +74,12 @@ export function projectRunnerJobToMissionTaskState(job) {
   const missionArtifactDigest = job?.missionTask ? job.artifactDigest : null;
   const artifactBound = !job?.missionTask ||
     (DIGEST.test(missionArtifactDigest ?? '') && verification?.artifactDigest === missionArtifactDigest);
-  if (signedResultBound && artifactBound && job?.state === 'completed' && verification?.status === 'passed' &&
+  const proofFields = ['verifierProfileDigest', 'implementationSha256', 'environmentSha256', 'challengeDigest', 'attestationDigest'];
+  const hasExecutionProof = proofFields.some(field => verification?.[field] != null);
+  const executionProofBound = verification?.attestationRequired === true
+    ? proofFields.every(field => DIGEST.test(verification?.[field] ?? ''))
+    : !hasExecutionProof || proofFields.every(field => DIGEST.test(verification?.[field] ?? ''));
+  if (signedResultBound && artifactBound && executionProofBound && job?.state === 'completed' && verification?.status === 'passed' &&
       typeof verification.verifierId === 'string' &&
       typeof verification.evaluatorSha256 === 'string' &&
       typeof verification.evidenceDigest === 'string') {
@@ -45,14 +88,22 @@ export function projectRunnerJobToMissionTaskState(job) {
       result: { ...identity, ...(missionArtifactDigest ? { artifactDigest: missionArtifactDigest } : {}) },
       verification: {
         status: 'passed', verifierId: verification.verifierId,
+        ...(verification.attestationRequired === true ? { attestationRequired: true } : {}),
         evaluatorSha256: verification.evaluatorSha256,
         evidenceDigest: verification.evidenceDigest,
-        ...(missionArtifactDigest ? { artifactDigest: missionArtifactDigest } : {})
+        ...(missionArtifactDigest ? { artifactDigest: missionArtifactDigest } : {}),
+        ...(verification.verifierProfileDigest ? {
+          verifierProfileDigest: verification.verifierProfileDigest,
+          implementationSha256: verification.implementationSha256,
+          environmentSha256: verification.environmentSha256,
+          challengeDigest: verification.challengeDigest,
+          attestationDigest: verification.attestationDigest
+        } : {})
       },
       completedAt: job.updatedAt
     };
   }
-  if (signedResultBound && artifactBound && job?.state === 'failed' && verification?.status === 'failed' &&
+  if (signedResultBound && artifactBound && executionProofBound && job?.state === 'failed' && verification?.status === 'failed' &&
       typeof verification.verifierId === 'string' &&
       typeof verification.evaluatorSha256 === 'string' &&
       typeof verification.evidenceDigest === 'string') {
@@ -61,9 +112,17 @@ export function projectRunnerJobToMissionTaskState(job) {
       result: { ...identity, ...(missionArtifactDigest ? { artifactDigest: missionArtifactDigest } : {}) },
       verification: {
         status: 'failed', verifierId: verification.verifierId,
+        ...(verification.attestationRequired === true ? { attestationRequired: true } : {}),
         evaluatorSha256: verification.evaluatorSha256,
         evidenceDigest: verification.evidenceDigest,
-        ...(missionArtifactDigest ? { artifactDigest: missionArtifactDigest } : {})
+        ...(missionArtifactDigest ? { artifactDigest: missionArtifactDigest } : {}),
+        ...(verification.verifierProfileDigest ? {
+          verifierProfileDigest: verification.verifierProfileDigest,
+          implementationSha256: verification.implementationSha256,
+          environmentSha256: verification.environmentSha256,
+          challengeDigest: verification.challengeDigest,
+          attestationDigest: verification.attestationDigest
+        } : {})
       },
       completedAt: job.updatedAt
     };
@@ -88,9 +147,24 @@ export function buildRunnerMissionTaskSettlementEvent({ job, link, state, taskSt
         taskState.verification?.artifactDigest !== job.artifactDigest ||
         state.verification?.artifactDigest !== job.artifactDigest)) ||
       taskState.verification?.status !== state.verification.status ||
+      taskState.verification?.attestationRequired !== state.verification.attestationRequired ||
       taskState.verification?.verifierId !== state.verification.verifierId ||
       taskState.verification?.evaluatorSha256 !== state.verification.evaluatorSha256 ||
       taskState.verification?.evidenceDigest !== state.verification.evidenceDigest ||
+      (state.verification.attestationRequired === true &&
+        taskState.verification?.attestationRequired !== true) ||
+      (state.verification.verifierProfileDigest && (
+        taskState.verification?.verifierProfileDigest !== state.verification.verifierProfileDigest ||
+        taskState.verification?.implementationSha256 !== state.verification.implementationSha256 ||
+        taskState.verification?.environmentSha256 !== state.verification.environmentSha256 ||
+        taskState.verification?.challengeDigest !== state.verification.challengeDigest ||
+        taskState.verification?.attestationDigest !== state.verification.attestationDigest ||
+        !DIGEST.test(state.verification.verifierProfileDigest) ||
+        !DIGEST.test(state.verification.implementationSha256 ?? '') ||
+        !DIGEST.test(state.verification.environmentSha256 ?? '') ||
+        !DIGEST.test(state.verification.challengeDigest ?? '') ||
+        !DIGEST.test(state.verification.attestationDigest ?? '')
+      )) ||
       typeof job.projectId !== 'string' || typeof job.missionId !== 'string' ||
       typeof link.taskId !== 'string' || typeof link.planDigest !== 'string' ||
       typeof link.claimId !== 'string' || !DIGEST.test(link.planDigest) ||
@@ -113,9 +187,17 @@ export function buildRunnerMissionTaskSettlementEvent({ job, link, state, taskSt
       ...(job.missionTask ? { artifactDigest: job.artifactDigest } : {}),
       missionRunFence: job.missionFence ? clone(job.missionFence) : null,
       verificationStatus: state.verification.status,
+      ...(state.verification.attestationRequired === true ? { attestationRequired: true } : {}),
       verifierId: state.verification.verifierId,
       evaluatorSha256: state.verification.evaluatorSha256,
-      evidenceDigest: state.verification.evidenceDigest
+      evidenceDigest: state.verification.evidenceDigest,
+      ...(state.verification.verifierProfileDigest ? {
+        verifierProfileDigest: state.verification.verifierProfileDigest,
+        implementationSha256: state.verification.implementationSha256,
+        environmentSha256: state.verification.environmentSha256,
+        challengeDigest: state.verification.challengeDigest,
+        attestationDigest: state.verification.attestationDigest
+      } : {})
     }
   };
 }
@@ -271,13 +353,18 @@ export function createRunnerBridge({
   leaseMs = 60_000,
   maxAttempts = 2,
   maxCasRetries = 12,
-  requireMissionFence = false
+  requireMissionFence = false,
+  verifierExecutionProfiles = null,
+  requireVerifierExecutionAttestation = false
 } = {}) {
   validateStore(store);
   if (!Buffer.isBuffer(signingKey) || signingKey.length < 32) fail('RUNNER_SIGNING_KEY_REQUIRED');
   assertId(keyId, 'RUNNER_SIGNING_KEY_ID_REQUIRED', 80);
   if (!Number.isSafeInteger(leaseMs) || leaseMs < 5_000 || leaseMs > 15 * 60_000) fail('RUNNER_LEASE_DURATION_INVALID');
   if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 5) fail('RUNNER_MAX_ATTEMPTS_INVALID');
+  if (typeof requireVerifierExecutionAttestation !== 'boolean') fail('RUNNER_VERIFIER_ATTESTATION_POLICY_INVALID');
+  const trustedVerifierProfiles = normalizeVerifierExecutionProfiles(verifierExecutionProfiles);
+  if (requireVerifierExecutionAttestation && trustedVerifierProfiles.size === 0) fail('RUNNER_VERIFIER_EXECUTION_PROFILES_REQUIRED');
 
   const time = () => now().toISOString();
   const jobKey = id => 'runner-job:' + id;
@@ -535,13 +622,29 @@ export function createRunnerBridge({
     async beginVerification({ jobId, verifierId } = {}) {
       assertId(verifierId, 'RUNNER_VERIFIER_ID_REQUIRED', 120);
       return mutate(jobId, current => {
-        if (current.state !== 'result_submitted') fail('RUNNER_VERIFICATION_STATE_CONFLICT');
+        if (!['result_submitted', 'verifying'].includes(current.state)) fail('RUNNER_VERIFICATION_STATE_CONFLICT');
         if (verifierId === current.runnerReceipt?.runnerId) fail('RUNNER_VERIFIER_NOT_INDEPENDENT');
-        return { ...current, state: 'verifying', verification: { verifierId, startedAt: time(), status: 'not_run' } };
+        if (requireVerifierExecutionAttestation && current.missionTask &&
+            !trustedVerifierProfiles.has(verifierId)) fail('RUNNER_VERIFIER_EXECUTION_PROFILE_NOT_CONFIGURED');
+        if (current.state === 'verifying') {
+          if (current.verification?.verifierId !== verifierId) fail('RUNNER_VERIFIER_DENIED');
+          const challengeFresh = typeof current.verification?.challenge === 'string' &&
+            validTime(current.verification.startedAt) &&
+            Date.parse(time()) - Date.parse(current.verification.startedAt) <= 10 * 60_000;
+          if (challengeFresh) return null;
+        }
+        return {
+          ...current, state: 'verifying',
+          verification: {
+            verifierId, startedAt: time(), status: 'not_run',
+            challenge: randomBytes(32).toString('base64url'),
+            ...(requireVerifierExecutionAttestation && current.missionTask ? { attestationRequired: true } : {})
+          }
+        };
       });
     },
 
-    async completeVerification({ jobId, verifierId, status, evaluatorSha256, evidenceDigest, artifactDigest = null } = {}) {
+    async completeVerification({ jobId, verifierId, status, evaluatorSha256, evidenceDigest, artifactDigest = null, attestation = null } = {}) {
       assertId(verifierId, 'RUNNER_VERIFIER_ID_REQUIRED', 120);
       if (!['passed', 'failed', 'needs_human'].includes(status)) fail('RUNNER_VERIFICATION_STATUS_INVALID');
       assertDigest(evaluatorSha256, 'RUNNER_VERIFICATION_EVALUATOR_INVALID');
@@ -555,11 +658,63 @@ export function createRunnerBridge({
             current.runnerResult?.exitCode !== 0 || !current.runnerResult?.artifactDigest)) {
           fail('RUNNER_PASS_WITHOUT_ARTIFACT');
         }
+        let executionProof = null;
+        if (requireVerifierExecutionAttestation && current.missionTask) {
+          const profile = trustedVerifierProfiles.get(verifierId);
+          if (!profile) fail('RUNNER_VERIFIER_EXECUTION_PROFILE_NOT_CONFIGURED');
+          if (!isRecord(attestation) ||
+              attestation.schema !== 'nyaninja/verifier-execution-attestation/v1' ||
+              attestation.verifierId !== verifierId ||
+              attestation.challenge !== current.verification.challenge ||
+              attestation.jobId !== current.jobId || attestation.missionId !== current.missionId ||
+              attestation.taskId !== current.missionTask.taskId ||
+              attestation.artifactDigest !== current.runnerResult?.artifactDigest ||
+              attestation.resultDigest !== current.runnerReceipt?.resultDigest ||
+              attestation.evaluatorSha256 !== current.evaluator.sha256 ||
+              attestation.evidenceDigest !== evidenceDigest ||
+              attestation.implementationSha256 !== profile.implementationSha256 ||
+              attestation.environmentSha256 !== profile.environmentSha256 ||
+              !validTime(attestation.issuedAt) || !validTime(current.verification.startedAt) ||
+              Date.parse(attestation.issuedAt) < Date.parse(current.verification.startedAt) - 30_000 ||
+              Date.parse(attestation.issuedAt) > Date.parse(time()) + 30_000 ||
+              Date.parse(time()) - Date.parse(attestation.issuedAt) > 10 * 60_000 ||
+              Date.parse(time()) - Date.parse(current.verification.startedAt) > 10 * 60_000 ||
+              typeof attestation.signature !== 'string' || !/^[A-Za-z0-9_-]{86}$/.test(attestation.signature)) {
+            fail('RUNNER_VERIFIER_ATTESTATION_BINDING_INVALID');
+          }
+          const signedPayload = {
+            schema: attestation.schema, verifierId, challenge: attestation.challenge,
+            jobId: current.jobId, missionId: current.missionId, taskId: current.missionTask.taskId,
+            artifactDigest: current.runnerResult.artifactDigest,
+            resultDigest: current.runnerReceipt.resultDigest,
+            evaluatorSha256: current.evaluator.sha256, evidenceDigest,
+            implementationSha256: profile.implementationSha256,
+            environmentSha256: profile.environmentSha256,
+            issuedAt: attestation.issuedAt
+          };
+          const signatureBytes = Buffer.from(attestation.signature, 'base64url');
+          if (signatureBytes.length !== 64 ||
+              !verifySignature(null, Buffer.from(canonicalJson(signedPayload)), profile.publicKey, signatureBytes)) {
+            fail('RUNNER_VERIFIER_ATTESTATION_SIGNATURE_INVALID');
+          }
+          executionProof = {
+            verifierProfileDigest: profile.profileDigest,
+            implementationSha256: profile.implementationSha256,
+            environmentSha256: profile.environmentSha256,
+            challengeDigest: sha256(current.verification.challenge),
+            attestationDigest: sha256(canonicalJson({ ...signedPayload, signature: attestation.signature }))
+          };
+        }
         return {
           ...current,
           state: status === 'passed' ? 'completed' : status === 'failed' ? 'failed' : 'needs_reconciliation',
-          verification: { verifierId, startedAt: current.verification.startedAt, finishedAt: time(), status, evaluatorSha256, evidenceDigest,
-            ...(artifactDigest ? { artifactDigest } : {}) }
+          verification: {
+            verifierId, startedAt: current.verification.startedAt, finishedAt: time(),
+            status, evaluatorSha256, evidenceDigest,
+            ...(current.verification.attestationRequired === true ? { attestationRequired: true } : {}),
+            ...(artifactDigest ? { artifactDigest } : {}),
+            ...(executionProof ?? {})
+          }
         };
       });
     },
