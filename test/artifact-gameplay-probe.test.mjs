@@ -45,7 +45,7 @@ test('gameplay probe can click the real restart control and inspect intermediate
     {type:'press',key:'ArrowRight',durationMs:40},
     {type:'click',target:'restart'}
   ]);
-  assert.match(code,/GAMEPLAY_PROBE_RESTART_CONTROL_NOT_FOUND/);
+  assert.match(code,/GAMEPLAY_PROBE_CONTROL_NOT_FOUND/);
   assert.match(code,/data-nyaninja-action/);
   assert.doesNotMatch(code,/#restartButton|starta om|börja om|spela igen|omstart|play again|try again/);
   const initial={...before,gameplayState:{player:{x:0,y:0},score:{value:0},collisions:{count:0},game:{restartCount:0}}};
