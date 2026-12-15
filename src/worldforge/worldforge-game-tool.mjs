@@ -35,9 +35,9 @@ export function createWorldForgeGameTool({ runtime, emit = () => {} } = {}) {
       if (context?.signal?.aborted) throw new Error('WORLDFORGE_GAME_TOOL_ABORTED');
       const boundedWorld = world => world && Array.isArray(world.resources) &&
         Array.isArray(world.nodes) && Array.isArray(world.flows) &&
-        world.resources.length >= 1 && world.resources.length <= 6 &&
-        world.nodes.length >= 1 && world.nodes.length <= 12 &&
-        world.flows.length <= 24 && Number.isInteger(world.horizon) &&
+        world.resources.length >= 1 && world.resources.length <= 4 &&
+        world.nodes.length >= 1 && world.nodes.length <= 8 &&
+        world.flows.length <= 12 && Number.isInteger(world.horizon) &&
         world.horizon >= 1 && world.horizon <= 120;
       if (!boundedWorld(baselineWorld) || !boundedWorld(candidateWorld) ||
           baselineWorld.seed !== candidateWorld.seed ||
@@ -85,13 +85,37 @@ export function createWorldForgeGameTool({ runtime, emit = () => {} } = {}) {
         authority: { projectFilesWritten: false, assetsGenerated: false, buildExecuted: false,
           candidateAccepted: false, candidatePromoted: false, executionAuthority: 'none' }
       };
+      const modelOutput = ({ output }) => JSON.stringify({
+        schema: output.schema, status: output.status,
+        baseline: output.baseline, candidate: output.candidate,
+        comparison: output.comparison, simulationEvidence: output.simulationEvidence,
+        gameBrief: {
+          digest: output.gameBrief.digest,
+          world: output.gameBrief.world,
+          simulation: output.gameBrief.simulation,
+          gameDesign: {
+            genre: output.gameBrief.gameDesign.genre,
+            coreLoop: output.gameBrief.gameDesign.coreLoop,
+            gameplayObjectives: output.gameBrief.gameDesign.gameplayObjectives,
+            worldSystems: output.gameBrief.gameDesign.worldSystems,
+            interactiveControls: output.gameBrief.gameDesign.interactiveControls,
+            scenarioFindings: output.gameBrief.gameDesign.scenarioFindings,
+            failStates: output.gameBrief.gameDesign.failStates,
+            successStates: output.gameBrief.gameDesign.successStates
+          },
+          assetSetDraft: output.gameBrief.assetSetDraft,
+          realityLoop: output.gameBrief.realityLoop
+        },
+        nextActions: output.nextActions, authority: output.authority
+      });
       emit({ type: 'worldforge.game_design_completed', status: result.status,
         baselineDigest: baseline.digest, candidateDigest: candidate.digest,
         comparisonDigest: comparison.digest, gameBriefDigest: gameBrief.digest,
         assetRequestCount: gameBrief.assetSetDraft.assets.length,
         projectFilesWritten: false, assetsGenerated: false, buildExecuted: false });
       return Object.freeze(result);
-    }
+    },
+    toModelOutput: modelOutput
   };
 }
 
