@@ -152,11 +152,12 @@ export function verifyAdaptiveExperimentContract(contract, {
   binding, trustedOperations, now = () => Date.now(), maxAgeMs = 15 * 60_000
 } = {}) {
   try {
+    const currentTime = now();
     if (!isRecord(contract) || contract.schema !== ADAPTIVE_EXPERIMENT_SCHEMA ||
         contract.contractVersion !== 1 || !SHA256.test(contract.contractDigest ?? '') ||
-        !Number.isSafeInteger(contract.createdAt) || !Number.isSafeInteger(maxAgeMs) ||
-        maxAgeMs < 1 || maxAgeMs > 60 * 60_000 || now() < contract.createdAt ||
-        now() - contract.createdAt > maxAgeMs) return false;
+        !Number.isSafeInteger(contract.createdAt) || !Number.isSafeInteger(currentTime) ||
+        !Number.isSafeInteger(maxAgeMs) || maxAgeMs < 1 || maxAgeMs > 60 * 60_000 ||
+        currentTime < contract.createdAt || currentTime - contract.createdAt > maxAgeMs) return false;
     const { contractDigest, ...body } = contract;
     if (digest(body) !== contractDigest || digest(contract.binding) !== contract.bindingDigest) return false;
     if (binding && digest(normalizeBinding(binding)) !== contract.bindingDigest) return false;
