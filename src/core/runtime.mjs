@@ -12,6 +12,7 @@ import { evaluateMissionTwin as evaluateMissionTwinEvidence } from './mission-tw
 import { verifyWorldEvidence } from './world-evidence.mjs';
 import { createToolImmuneController } from './tool-immune-engine.mjs';
 import { createAdversarialExperimentPlan, runAdversarialExperiment } from './adversarial-experiment-engine.mjs';
+import { createCapabilityExperiment as buildCapabilityExperiment, evaluateCapabilityExperiment as evaluateCapabilityEvidence } from './capability-discovery-lab.mjs';
 import { proposeToolCompositionFromRegistry, assessToolRetirementFromJournal } from './tool-genome.mjs';
 import { deriveAttentionSignalsFromJournal, rankCognitiveAttention } from './cognitive-attention.mjs';
 import { consolidateMissionExperience as consolidateExperience } from '../reality/experience-consolidation.mjs';
@@ -430,6 +431,33 @@ export function createNyaNinjaRuntime({
         productionChanged: false, candidatePromoted: false, executionAuthority: 'none' }
     });
     return Object.freeze({ ...result, journalReceipt: { id: receipt.id, hash: receipt.hash } });
+  };
+
+  const createCapabilityExperiment = async input => {
+    const experiment = buildCapabilityExperiment(input);
+    const receipt = await sharedJournal.append({
+      kind: 'cognition', name: 'cognition.capability_experiment_created', status: 'completed',
+      input: { missionId, projectId, experimentId: experiment.experimentId,
+        experimentDigest: experiment.digest, capability: experiment.capability,
+        taskClass: experiment.taskClass },
+      output: { requiredArms: experiment.protocol.requiredArms,
+        heldOutTasksRequired: true, productionMutation: false, executionAuthority: 'none' }
+    });
+    return Object.freeze({ experiment, journalReceipt: { id: receipt.id, hash: receipt.hash } });
+  };
+  const evaluateCapabilityExperiment = async ({ experiment, measurements } = {}) => {
+    const evaluation = evaluateCapabilityEvidence({ experiment, measurements });
+    const status = evaluation.verdict === 'capability_gain_supported' ? 'completed'
+      : evaluation.verdict === 'regression_detected' ? 'blocked' : 'unknown';
+    const receipt = await sharedJournal.append({
+      kind: 'cognition', name: 'cognition.capability_experiment_evaluated', status,
+      input: { missionId, projectId, experimentId: evaluation.experimentId,
+        experimentDigest: evaluation.experimentDigest, evaluationDigest: evaluation.digest },
+      output: { verdict: evaluation.verdict, comparison: evaluation.comparison,
+        evidence: evaluation.evidence, candidatePromoted: false,
+        productionChanged: false, permissionsChanged: false, executionAuthority: 'none' }
+    });
+    return Object.freeze({ ...evaluation, journalReceipt: { id: receipt.id, hash: receipt.hash } });
   };
 
   const recordPrediction = async prediction => recordPredictionInJournal({ journal: sharedJournal, prediction });
