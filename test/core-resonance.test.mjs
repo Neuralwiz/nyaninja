@@ -4,6 +4,7 @@ import { buildCoreResonance, formatCoreResonance, verifyCoreResonance } from '..
 import { buildOrientationCore } from '../src/core/orientation-core.mjs';
 import { buildMissionSenseFabric } from '../src/core/mission-sense-fabric.mjs';
 import { resolveCognitiveIntent } from '../src/core/cognitive-fabric.mjs';
+import { buildQuietCore } from '../src/core/quiet-core.mjs';
 
 const orientation = buildOrientationCore({ runId: 'run-1', goal: 'Build a safe and useful system' });
 const senseFabric = buildMissionSenseFabric({ thermal: { signals: [
@@ -85,6 +86,16 @@ test('does not claim calibration from missing or insufficient resolved outcomes'
   assert.equal(state.resonance.forecastCalibration.status, 'insufficient_sample');
   assert.equal(state.resonance.forecastCalibration.expectedCalibrationError, null);
   assert.equal(state.resonance.forecastCalibration.calibrationClaim, false);
+});
+
+test('carries Quiet Core posture into the central resonance without granting authority', () => {
+  const quietCore = buildQuietCore({ senseFabric });
+  const state = buildCoreResonance({ orientation, senseFabric, cognitiveIntent, quietCore });
+  assert.equal(state.resonance.earlySignalPosture, quietCore.posture);
+  assert.equal(state.resonance.earlySignalVisibility, quietCore.visibility);
+  assert.equal(state.lineage.quietCoreDigest, quietCore.digest);
+  assert.equal(state.boundary.executionAuthority, 'none');
+  assert.equal(verifyCoreResonance(state), true);
 });
 
 test('rejects tampering and any attempt to grant execution authority', () => {
