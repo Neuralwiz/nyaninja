@@ -10,6 +10,7 @@ import { createMissionTaskDispatcher } from './mission-task-dispatcher.mjs';
 import { deriveMissionConcurrencyBudget } from './mission-concurrency-budget.mjs';
 import { evaluateMissionTwin as evaluateMissionTwinEvidence } from './mission-twin.mjs';
 import { verifyWorldEvidence } from './world-evidence.mjs';
+import { createToolImmuneController } from './tool-immune-engine.mjs';
 import { deriveAttentionSignalsFromJournal, rankCognitiveAttention } from './cognitive-attention.mjs';
 import { consolidateMissionExperience as consolidateExperience } from '../reality/experience-consolidation.mjs';
 import { runRepairAgent, runRepairAgentLoop } from '../repair/repair-agent.mjs';
@@ -30,7 +31,7 @@ export function createNyaNinjaRuntime({
   runId, journal = null, store = memoryJournalStore(), idempotency = null, verifyPatternProof = null,
   specialists = [], botProfiles = [], projectId = null, missionId = null, attemptId = null, repository = null,
   sourceCommitSha = null, workspaceRevision = null, now = () => new Date(),
-  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null, executeWorkspaceTask = null, projectMemoryStore = null, verifyMissionTwinTrial = null, getMissionConcurrencyTelemetry = null, missionRunnerExecutor = null, missionRunnerCapabilityBindings = []
+  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null, executeWorkspaceTask = null, projectMemoryStore = null, verifyMissionTwinTrial = null, getMissionConcurrencyTelemetry = null, missionRunnerExecutor = null, missionRunnerCapabilityBindings = [], authorizeToolQuarantine = null
 } = {}) {
   if (typeof runId !== 'string' || !runId.trim()) throw new Error('RUNTIME_RUN_ID_REQUIRED');
   if (getMissionConcurrencyTelemetry !== null && typeof getMissionConcurrencyTelemetry !== 'function') throw new Error('RUNTIME_CONCURRENCY_TELEMETRY_PROVIDER_INVALID');
@@ -271,6 +272,17 @@ export function createNyaNinjaRuntime({
     });
   };
 
+  const quarantineTool = async ({ registry: targetRegistry, toolName, assessment } = {}) => {
+    const controller = createToolImmuneController({
+      registry: targetRegistry,
+      authorize: authorizeToolQuarantine,
+      journal: sharedJournal,
+      missionId,
+      projectId
+    });
+    return controller.quarantine({ toolName, assessment });
+  };
+
   const evaluateCognitiveAttention = async input => {
     const evaluation = rankCognitiveAttention(input);
     const receipt = await sharedJournal.append({
@@ -391,6 +403,7 @@ export function createNyaNinjaRuntime({
     summarizePredictionCalibration,
     evaluateMissionTwin,
     recordWorldEvidence,
+    quarantineTool,
     evaluateCognitiveAttention,
     evaluateJournalAttention,
     getMissionReplaySnapshot,
