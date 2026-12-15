@@ -27,6 +27,7 @@ import { createWorldSessionStore } from './world-session-store.mjs';
 import { parseBotProfilesConfig } from '../core/bot-profiles.mjs';
 import { armRunnerReconciliationAlarm } from './runner-lifecycle-alarm.mjs';
 import { assertExpectedMissionFence } from './mission-fence.mjs';
+import { persistRunnerSettlementCursor } from './runner-settlement-cursor.mjs';
 
 function missionCapabilityProfilesFromEnvironment(env) {
   const encoded = env.MISSION_CAPABILITY_PROFILES_JSON;
@@ -243,9 +244,14 @@ export class RepairCoordinator extends DurableObject {
         else await projectEvidence(job, link, state, after?.[link.taskId]);
       }
     }
-    if (page.nextCursor) await this.ctx.storage.put(cursorKey, page.nextCursor);
-    else await this.ctx.storage.delete(cursorKey);
-    return { settled, pending, projected, nextCursor: page.nextCursor };
+    // Never move past a page while any task settlement or Mission evidence
+    // projection is pending. The next alarm must retry this exact page; rows
+    // already settled are safe to revisit because both stores are idempotent.
+    const cursor = await persistRunnerSettlementCursor(this.ctx.storage, {
+      cursorKey, afterJobId, nextCursor: page.nextCursor, pending
+    });
+    return { settled, pending, projected,
+      nextCursor: cursor.status === 'held_for_retry' ? page.nextCursor : cursor.cursor };
   }
 
   async reconcileRunnerLifecycle() {
