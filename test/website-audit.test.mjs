@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildWebsiteAuditPlan, normalizeWebsiteAuditUrl, summarizeWebsiteAuditPage } from '../src/adapters/browser/website-audit.mjs';
+import { buildWebsiteAuditPlan, normalizeWebsiteAuditUrl, summarizeWebsiteAuditPage, websiteAuditOriginMatches } from '../src/adapters/browser/website-audit.mjs';
 
 const snapshot = {
   title: 'Poker home',
@@ -43,6 +43,12 @@ test('audit candidates stay pinned to the owner-supplied origin after redirects'
   const plan = buildWebsiteAuditPlan(snapshot, { maxPages: 5, allowedOrigin: 'https://owner.example.com' });
   assert.equal(plan.candidates.length, 0);
   assert.equal(plan.excludedLinks, 5);
+});
+
+test('audit snapshots must remain on the explicitly requested origin', () => {
+  assert.equal(websiteAuditOriginMatches({ url: 'https://poker.example.com/table' }, 'https://poker.example.com'), true);
+  assert.equal(websiteAuditOriginMatches({ url: 'https://auth.example.net/login' }, 'https://poker.example.com'), false);
+  assert.equal(websiteAuditOriginMatches({ url: 'not a URL' }, 'https://poker.example.com'), false);
 });
 
 test('page summary reports observed structure without field values', () => {
