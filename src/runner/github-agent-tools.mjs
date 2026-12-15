@@ -43,7 +43,6 @@ export function createGitHubAgentTools({
     if (!ACCOUNT_ID.test(selectedAccountId) || !connections.some(item => item.accountId === selectedAccountId)) {
       throw new Error('GITHUB_CONNECTION_NOT_FOUND');
     }
-
     const loaded = await loadConnection(selectedAccountId);
     if (!loaded?.credentials || typeof loaded.credentials.accessToken !== 'string' ||
         !loaded.credentials.accessToken) throw new Error('GITHUB_CONNECTION_CREDENTIAL_INVALID');
@@ -100,26 +99,7 @@ export function createGitHubAgentTools({
       concurrency: 'serial',
       inputSchema: {
         type: 'object',
-        properties: { accountId: { type: 'string', pattern: '^\\d{1,20}
-        const repositories = await connection.provider.listAccessibleRepositories();
-        if (!Array.isArray(repositories)) throw new Error('GITHUB_REPOSITORY_LIST_INVALID');
-        return {
-          accountId: connection.accountId,
-          subject: connection.subject,
-          count: repositories.length,
-          repositories: repositories.slice(0, 100).map(item => ({
-            id: item.id,
-            fullName: item.fullName,
-            private: item.private === true,
-            defaultBranch: item.defaultBranch ?? null,
-            permissions: item.permissions ?? null
-          }))
-        };
-      }
-    })
-  ]);
-}
- } },
+        properties: { accountId: { type: 'string', pattern: '^\\d{1,20}$' } },
         required: ['accountId'],
         additionalProperties: false
       },
