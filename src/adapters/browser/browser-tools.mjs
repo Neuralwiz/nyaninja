@@ -3,7 +3,7 @@ import { Buffer } from 'node:buffer';
 import { canonicalJson } from '../../core/journal.mjs';
 import { createBrowserStagnationGuard } from './browser-stagnation-guard.mjs';
 import { buildWebsiteMap } from './website-intelligence.mjs';
-import { buildWebsiteAuditPlan, normalizeWebsiteAuditUrl, summarizeWebsiteAuditPage } from './website-audit.mjs';
+import { buildWebsiteAuditPlan, normalizeWebsiteAuditUrl, summarizeWebsiteAuditPage, websiteAuditOriginMatches } from './website-audit.mjs';
 import { buildActProgram, buildDevtoolsProgram, buildDownloadProgram, buildExtractProgram, buildFindProgram, buildReadProgram, buildSequenceProgram, buildSnapshotProgram, buildTabsProgram, buildTargetProgram, buildUploadProgram } from './page-agent.mjs';
 import { documentFrom, readerModelText, readerResult } from '../web/web-reader.mjs';
 import {
@@ -188,12 +188,14 @@ export function createBrowserTools({ runBrowser, emit = () => {}, onDocument = n
       const nodeLimit = Number.isSafeInteger(maxNodes) ? Math.min(250, Math.max(40, maxNodes)) : 150;
       emit({ type: 'execution.browser_started', tool: 'browser_site_audit', url: startUrl, maxPages: pageLimit });
       const pages = [];
+      const expectedOrigin = new URL(startUrl).origin;
       let screenshot = null;
       const inspectCurrentPage = async () => {
         const raw = await runBrowser(buildSnapshotProgram({ maxNodes: nodeLimit, marks: false }));
         const evidence = evidenceOf(raw);
         const snapshot = evidence?.nyaninja?.snapshot;
         if (!snapshot) return { snapshot: null, reason: evidence?.nyaninja?.error ?? safeError(raw), screenshot: null };
+        if (!websiteAuditOriginMatches(snapshot, expectedOrigin)) return { snapshot: null, reason: 'BROWSER_AUDIT_CROSS_ORIGIN_REDIRECT', screenshot: deliverableScreenshot(evidence) };
         const enriched = { ...snapshot, websiteMap: buildWebsiteMap(snapshot) };
         return { snapshot: enriched, reason: null, screenshot: deliverableScreenshot(evidence) };
       };
@@ -234,13 +236,15 @@ export function createBrowserTools({ runBrowser, emit = () => {}, onDocument = n
       const returnAction = validateBrowserAction({ type: 'navigate', url: startUrl });
       const returnedRaw = evidenceOf(await runBrowser(buildActProgram(returnAction)));
       const returnVerdict = returnedRaw ? verifyBrowserAct({ action: returnAction, evidence: returnedRaw.nyaninja }) : { status: 'failed' };
+      const restoredPage = returnVerdict.status === 'ok' ? await inspectCurrentPage() : null;
+      const returnedToStart = Boolean(restoredPage?.snapshot);
       const allInspected = pages.length === plan.candidates.length + 1 && pages.every(page => page.status === 'inspected');
       const output = {
-        status: allInspected && returnVerdict.status === 'ok' ? 'ok' : 'incomplete',
-        reason: returnVerdict.status !== 'ok' ? 'START_PAGE_RESTORE_NOT_VERIFIED' : allInspected ? null : 'ONE_OR_MORE_PAGES_NOT_VERIFIED',
+        status: allInspected && returnedToStart ? 'ok' : 'incomplete',
+        reason: !returnedToStart ? 'START_PAGE_RESTORE_NOT_VERIFIED' : allInspected ? null : 'ONE_OR_MORE_PAGES_NOT_VERIFIED',
         startUrl, pages, visited: pages.filter(page => page.status === 'inspected').length,
         attempted: pages.length, excludedLinks: plan.excludedLinks, maxPages: pageLimit,
-        policy: plan.policy, screenshot
+        returnedToStart, policy: plan.policy, screenshot
       };
       const digestPayload = { ...output };
       delete digestPayload.screenshot;
