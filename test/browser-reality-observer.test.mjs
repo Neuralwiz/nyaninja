@@ -1,0 +1,64 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  createBrowserRealityHostObserver,
+  readBrowserRealityObserverSnapshot
+} from '../src/reality/browser-reality-observer.mjs';
+
+function mockStorage() {
+  const values = new Map();
+  return {
+    values,
+    async put(key, value) { values.set(key, structuredClone(value)); },
+    async get(key) { return values.has(key) ? structuredClone(values.get(key)) : undefined; }
+  };
+}
+
+test('host observer records exact Browser Run and tab identity with bounded, non-content telemetry', async () => {
+  const storage = mockStorage();
+  const handlers = new Map();
+  const commands = [];
+  const observer = createBrowserRealityHostObserver({ storage, now: () => 1_800_000_000_000 });
+  const cleanup = await observer({
+    cdp: { sessionId: 'browser-run-session-1' },
+    targetId: 'target-1',
+    scope: 'nyaninja-chat',
+    sessionId: 'host-cdp-session-1',
+    async send(method) { commands.push(method); },
+    on(method, handler) {
+      handlers.set(method, handler);
+      return () => handlers.delete(method);
+    }
+  });
+
+  handlers.get('Page.frameNavigated')({ params: { frame: { url: 'https://example.test/path?token=secret', parentId: undefined } } });
+  handlers.get('Network.loadingFailed')({ params: { canceled: false, errorText: 'private detail' } });
+  handlers.get('Network.loadingFailed')({ params: { canceled: true } });
+  handlers.get('Runtime.consoleAPICalled')({ params: { type: 'error', args: [{ value: 'private console text' }] } });
+
+  await cleanup();
+  const snapshot = await readBrowserRealityObserverSnapshot({
+    storage, browserSessionId: 'browser-run-session-1', targetId: 'target-1'
+  });
+  assert.deepEqual(commands.sort(), ['Network.enable', 'Page.enable', 'Runtime.enable'].sort());
+  assert.equal(snapshot.browserSessionId, 'browser-run-session-1');
+  assert.equal(snapshot.targetId, 'target-1');
+  assert.equal(snapshot.hostCdpSessionId, 'host-cdp-session-1');
+  assert.equal(snapshot.pageOrigin, 'https://example.test');
+  assert.equal(snapshot.navigationCount, 1);
+  assert.equal(snapshot.failedNetworkRequestCount, 1);
+  assert.equal(snapshot.consoleEventCount, 1);
+  assert.equal(snapshot.consoleTypes.error, 1);
+  assert.equal(snapshot.status, 'closed');
+  assert.equal(JSON.stringify(snapshot).includes('secret'), false);
+  assert.equal(JSON.stringify(snapshot).includes('private'), false);
+  assert.equal(handlers.size, 0);
+});
+
+test('host observer fails closed when exact Browser Run tab provenance is absent', async () => {
+  const observer = createBrowserRealityHostObserver({ storage: mockStorage() });
+  await assert.rejects(
+    observer({ targetId: 'target-1', scope: 'nyaninja-chat', sessionId: 'host-cdp' }),
+    /BROWSER_REALITY_OBSERVER_TAB_IDENTITY_UNAVAILABLE/
+  );
+});
