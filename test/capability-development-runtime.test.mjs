@@ -227,3 +227,42 @@ test('candidate build requires an independent isolation attestation before it is
   assert.equal(result.candidateDigest, hash('built-candidate'));
   assert.equal(runtime.journal.entries.at(-1).output.productionMutation, false);
 });
+
+
+test('capability development probes the existing Cloudflare repair sandbox and journals its boundary proof', async () => {
+  const calls = [];
+  const boundaryProbe = { hostHidden: true, workspaceReadOnly: true, networkBlocked: true };
+  const runtime = createNyaNinjaRuntime({
+    runId: 'capability-sandbox-probe',
+    capabilitySandbox: {
+      probeIsolation: async () => {
+        calls.push('infrastructure');
+        return { status: 'verified', boundaryProbe };
+      },
+      probeCandidateExecution: async () => {
+        calls.push('candidate');
+        return { status: 'verified', candidateExecution: true, boundaryProbe,
+          artifactDigest: hash('sandbox-artifact'), logsDigest: hash('sandbox-logs') };
+      },
+      evaluateCandidate: async () => { throw new Error('probe-only-test'); }
+    }
+  });
+  const result = await runtime.probeCapabilitySandbox();
+  assert.equal(result.status, 'completed');
+  assert.equal(result.candidateExecution, true);
+  assert.deepEqual(calls, ['infrastructure', 'candidate']);
+  const receipt = runtime.journal.entries.at(-1);
+  assert.equal(receipt.name, 'cognition.capability_sandbox_probe');
+  assert.equal(receipt.status, 'completed');
+  assert.equal(receipt.output.productionAccess, false);
+  assert.equal(receipt.output.productionMutation, false);
+  assert.equal(receipt.output.executionAuthority, 'none');
+});
+
+test('capability development keeps a missing sandbox as not_run rather than treating it as success', async () => {
+  const runtime = createNyaNinjaRuntime({ runId: 'capability-sandbox-missing' });
+  const result = await runtime.probeCapabilitySandbox();
+  assert.equal(result.status, 'not_run');
+  assert.equal(result.reason, 'CAPABILITY_SANDBOX_NOT_CONNECTED');
+  assert.equal(runtime.journal.entries.at(-1).status, 'not_run');
+});
