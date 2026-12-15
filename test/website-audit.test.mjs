@@ -38,6 +38,12 @@ test('audit plan deduplicates visited links and clamps page budget', () => {
   assert.deepEqual(plan.candidates.map(item => item.url), ['https://poker.example/account/profile']);
 });
 
+test('audit candidates stay pinned to the owner-supplied origin after redirects', () => {
+  const plan = buildWebsiteAuditPlan(snapshot, { maxPages: 5, allowedOrigin: 'https://owner.example' });
+  assert.equal(plan.candidates.length, 0);
+  assert.equal(plan.excludedLinks, 5);
+});
+
 test('page summary reports observed structure without field values', () => {
   const summary = summarizeWebsiteAuditPage(snapshot);
   assert.equal(summary.title, 'Poker home');
