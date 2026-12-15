@@ -1209,6 +1209,14 @@ test('Commander proposes a Product Genome-bound adaptive experiment under the li
   assert.equal(journal.entries.at(-1).input.productGenomeDigest, result.productGenomeDigest);
   assert.equal(journal.entries.some(entry => entry.name === 'product.genome_snapshot'), true);
   assert.equal(await journal.verify(), true);
+  const duplicate = await bridge.proposeAdaptiveExperiment({
+    projectId: 'project-1', missionId: 'mission-1', missionFence, candidate
+  });
+  assert.equal(duplicate.status, 'proposed');
+  assert.equal(duplicate.duplicate, true);
+  assert.equal(duplicate.contractDigest, result.contractDigest);
+  assert.equal(duplicate.proposalReceipt, result.proposalReceipt);
+  assert.equal(journal.entries.filter(entry => entry.name === 'adaptive_experiment.proposed').length, 1);
 });
 
 test('Commander refuses adaptive experiments with capabilities outside its trusted adapter allow-list', async () => {
