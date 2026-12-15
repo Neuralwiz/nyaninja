@@ -224,6 +224,7 @@ async function runPython(container, script, input) {
  */
 export class NyaNinjaExecutionAgent extends Agent {
   terminalQueue = Promise.resolve();
+  browserQueue = Promise.resolve();
   activeBrowserRealityContext = null;
   browserRealityHostObserver = createBrowserRealityHostObserver({
     storage: this.ctx.storage, getContext: () => this.activeBrowserRealityContext
@@ -953,7 +954,13 @@ export class NyaNinjaExecutionAgent extends Agent {
     return { count: new Set(paths).size };
   }
 
-  async executeBrowser({ code, missionFence, stepId = null } = {}) {
+  executeBrowser(input = {}) {
+    const execution = this.browserQueue.then(() => this.executeBrowserSerial(input));
+    this.browserQueue = execution.catch(() => undefined);
+    return execution;
+  }
+
+  async executeBrowserSerial({ code, missionFence, stepId = null } = {}) {
     if (typeof code !== "string" || !code.trim() || code.length > MAX_BROWSER_PROGRAM_CHARS) {
       return { status: "error", error: "BROWSER_CODE_INVALID" };
     }
