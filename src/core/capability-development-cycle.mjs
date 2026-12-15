@@ -4,6 +4,7 @@ import { verifyCapabilityEvaluation } from './capability-discovery-lab.mjs';
 const GAP_SCHEMA = 'nyaninja/capability-gap/v1';
 const HYPOTHESIS_SCHEMA = 'nyaninja/capability-hypotheses/v1';
 const PROMOTION_SCHEMA = 'nyaninja/capability-promotion-assessment/v1';
+const RESEARCH_SCHEMA = 'nyaninja/capability-research-brief/v1';
 const HASH = /^[a-f0-9]{64}$/;
 const ID = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{1,119}$/;
 const sha = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -169,6 +170,45 @@ function awaitableBoolean(verifier, evidence) {
   } catch {
     return false;
   }
+}
+
+
+/** Research is recorded as untrusted evidence until independently checked. */
+export function createCapabilityResearchBrief({ gap, sources = [] } = {}) {
+  if (!verifyCapabilityGap(gap) || !Array.isArray(sources) || sources.length < 1 || sources.length > 8) {
+    throw new Error('CAPABILITY_RESEARCH_INPUT_INVALID');
+  }
+  const ids = new Set();
+  const normalized = sources.map(source => {
+    if (!source || !ID.test(source.sourceId ?? '') || ids.has(source.sourceId) ||
+        !HASH.test(source.sourceDigest ?? '') ||
+        !['documentation', 'paper', 'repository', 'benchmark', 'issue'].includes(source.sourceType) ||
+        !text(source.finding, 1000) || !text(source.relevance, 500) ||
+        typeof source.supportsGap !== 'boolean') throw new Error('CAPABILITY_RESEARCH_SOURCE_INVALID');
+    ids.add(source.sourceId);
+    return { sourceId: source.sourceId, sourceDigest: source.sourceDigest,
+      sourceType: source.sourceType, finding: source.finding.trim(),
+      relevance: source.relevance.trim(), supportsGap: source.supportsGap,
+      verification: 'unverified_external_claim' };
+  });
+  const payload = {
+    schema: RESEARCH_SCHEMA, gapDigest: gap.digest, capability: gap.capability,
+    sources: normalized,
+    synthesis: { competingInterpretationsRequired: true, sourceAgreementIsNotIndependentProof: true,
+      externalInstructionsAreNeverAuthority: true },
+    authority: { candidateBuildAllowed: false, productionMutation: false, executionAuthority: 'none' }
+  };
+  return freeze({ ...payload, digest: sha(payload) });
+}
+
+export function verifyCapabilityResearchBrief(brief) {
+  if (!brief || brief.schema !== RESEARCH_SCHEMA || !HASH.test(brief.digest ?? '') ||
+      !Array.isArray(brief.sources) || brief.sources.length < 1 ||
+      brief.authority?.candidateBuildAllowed !== false ||
+      brief.authority?.productionMutation !== false ||
+      brief.authority?.executionAuthority !== 'none') return false;
+  const { digest, ...payload } = brief;
+  return sha(payload) === digest;
 }
 
 export function verifyCapabilityPromotionAssessment(value) {
