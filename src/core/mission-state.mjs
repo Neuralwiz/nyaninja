@@ -3,6 +3,11 @@ import { verifyCompiledMissionPlan } from './mission-task-graph.mjs';
 import { canonicalJson } from './journal.mjs';
 import { validateGameDesignContract } from './game-requirement-contract.mjs';
 
+const MISSION_AGENT_MESSAGE_TYPES = new Set([
+  'task.proposed', 'task.assigned', 'agent.started', 'agent.finding',
+  'agent.question', 'agent.challenge', 'agent.handoff', 'agent.blocked',
+  'agent.result', 'agent.review', 'agent.disagreement', 'agent.consensus'
+]);
 const TERMINAL = new Set(['completed', 'cancelled', 'failed']);
 const ACTIVE = new Set(['accepted', 'understanding', 'planned', 'executing', 'verifying']);
 const RESUMABLE = new Set([...ACTIVE, 'waiting_for_input', 'waiting_for_approval']);
@@ -30,7 +35,7 @@ export const MISSION_EVENT_TYPES = Object.freeze([
   'mission.approval_denied', 'mission.pause_requested', 'mission.resume_requested',
   'mission.cancel_requested', 'mission.cancelled', 'mission.failed',
   'mission.reconciliation_required', 'mission.reconciled',
-  'mission.message_received', 'mission.assistant_response', 'mission.agent_run_started', 'mission.agent_run_completed', 'mission.agent_activity', 'mission.runner_activity', 'mission.reality_evidence_recorded', 'mission.task_activity', 'mission.repair_capsule_recorded', 'mission.repair_candidate_applied', 'mission.repair_verification_required', 'mission.repair_verification_started', 'mission.repair_check_recorded', 'mission.repair_verification_completed', 'mission.checkpoint_saved'
+  'mission.message_received', 'mission.assistant_response', 'mission.agent_run_started', 'mission.agent_run_completed', 'mission.agent_activity', 'mission.agent_message', 'mission.runner_activity', 'mission.reality_evidence_recorded', 'mission.task_activity', 'mission.repair_capsule_recorded', 'mission.repair_candidate_applied', 'mission.repair_verification_required', 'mission.repair_verification_started', 'mission.repair_check_recorded', 'mission.repair_verification_completed', 'mission.checkpoint_saved'
 ]);
 
 const fail = code => { throw new Error(code); };
@@ -723,6 +728,31 @@ export function reduceMission(current, event) {
       if (payload.episodeSha256 != null && !/^[a-f0-9]{64}$/.test(payload.episodeSha256)) {
         fail('MISSION_REPAIR_EPISODE_DIGEST_INVALID');
       }
+      break;
+    }
+    case 'mission.agent_message': {
+      const message = payload.message;
+      if (!isRecord(message) || message.schema !== 'nyaninja/mission-agent-message/v1' ||
+          message.projectId !== event.projectId || message.missionId !== event.missionId || message.planDigest !== planDigest ||
+          typeof message.taskId !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(message.taskId) ||
+          typeof message.claimId !== 'string' || !/^[A-Za-z0-9_-]{1,160}$/.test(message.claimId) ||
+          !isRecord(message.missionFence) || message.missionFence.missionId !== event.missionId ||
+          typeof message.missionFence.runId !== 'string' || typeof message.missionFence.attemptId !== 'string' ||
+          !Number.isSafeInteger(message.missionFence.generation) || message.missionFence.generation < 1 ||
+          typeof message.messageId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(message.messageId) ||
+          typeof message.fromAgentId !== 'string' || !/^[a-z][a-z0-9_-]{1,63}$/.test(message.fromAgentId) ||
+          typeof message.toAgentId !== 'string' || !(message.toAgentId === '*' || /^[a-z][a-z0-9_-]{1,63}$/.test(message.toAgentId)) ||
+          !MISSION_AGENT_MESSAGE_TYPES.has(message.type) ||
+          typeof message.correlationId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(message.correlationId) ||
+          (message.causationId !== null && (typeof message.causationId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(message.causationId))) ||
+          !validTime(message.createdAt) || !isRecord(message.payload) ||
+          new TextEncoder().encode(canonicalJson(message.payload)).byteLength > 16 * 1024 ||
+          typeof message.messageDigest !== 'string' || !/^[a-f0-9]{64}$/.test(message.messageDigest)) {
+        fail('MISSION_AGENT_MESSAGE_EVENT_INVALID');
+      }
+      const { messageDigest, ...messageBody } = message;
+      const actualDigest = createHash('sha256').update(canonicalJson(messageBody)).digest('hex');
+      if (actualDigest !== messageDigest) fail('MISSION_AGENT_MESSAGE_EVENT_DIGEST_INVALID');
       break;
     }
     case 'mission.checkpoint_saved':
