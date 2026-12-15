@@ -42,3 +42,19 @@ test('WorldForge refuses models not created in the current Mission journal', asy
   const model = await other.createWorldModel(worldInput('foreign'));
   await assert.rejects(() => runtime.simulateWorld({ model }), /WORLDFORGE_MODEL_NOT_BOUND_TO_MISSION/);
 });
+
+test('WorldForge runs paired multi-seed replications through the same Mission journal', async () => {
+  const runtime = createNyaNinjaRuntime({ runId: 'worldforge-replication-runtime' });
+  const baseline = await runtime.createWorldModel(worldInput('replication-baseline', 6));
+  const candidate = await runtime.createWorldModel(worldInput('replication-candidate', 8));
+  const plan = await runtime.createWorldBreakPlan({ model: baseline, maxScenarios: 2 });
+  const result = await runtime.replicateWorlds({
+    baseline, candidate, breakPlan: plan, seeds: [31, 32, 33]
+  });
+  assert.equal(result.seeds.length, 3);
+  assert.equal(result.evidence.sameSeedsPairedAcrossWorlds, true);
+  assert.equal(result.authority.candidatePromoted, false);
+  assert.ok(runtime.journal.entries.some(entry =>
+    entry.name === 'cognition.worldforge_replication' &&
+    entry.output?.replicationDigest === result.digest));
+});
