@@ -726,7 +726,7 @@ test('Mission task settlement pages advance by stable job ID without truncating 
       return true;
     }
   };
-  for (const id of ['runner_'.concat('a'.repeat(32)), 'runner_'.concat('b'.repeat(32)), 'runner_'.concat('c'.repeat(32))]) {
+  for (const id of ['a'.repeat(32), 'b'.repeat(32), 'c'.repeat(32)]) {
     rows.set('runner-job:' + id, {
       jobId: id, projectId: 'project-1', missionId: 'mission-1', runId: 'run-1',
       state: 'completed', version: 1,
@@ -737,10 +737,10 @@ test('Mission task settlement pages advance by stable job ID without truncating 
   const runner = bridge({ store });
   const first = await runner.listMissionTaskSettlementsPage({ limit: 2 });
   assert.equal(first.items.length, 2);
-  assert.equal(first.nextCursor, 'runner_' + 'b'.repeat(32));
+  assert.equal(first.nextCursor, 'b'.repeat(32));
   const second = await runner.listMissionTaskSettlementsPage({ afterJobId: first.nextCursor, limit: 2 });
   assert.equal(second.items.length, 1);
-  assert.equal(second.items[0].jobId, 'runner_' + 'c'.repeat(32));
+  assert.equal(second.items[0].jobId, 'c'.repeat(32));
   assert.equal(second.nextCursor, null);
   assert.deepEqual(await runner.listMissionTaskSettlements({ limit: 2 }), first.items);
 });
