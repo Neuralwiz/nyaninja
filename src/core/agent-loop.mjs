@@ -345,7 +345,7 @@ export async function runAgent({
   const toolName=message.content.match(/^Tool: ([a-z][a-z0-9_]{1,63})$/m)?.[1];
   const reason=message.content.match(/^Reason: ([A-Z0-9_:-]{1,120})$/m)?.[1];
   const category=message.content.match(/^Classification: ([a-z_]{1,64})$/m)?.[1];
-  if(toolName&&reason&&category!=='invalid_arguments'&&category!=='transient_failure')suppressedTools.set(toolName,reason);
+  if(toolName&&reason&&category==='capability_unavailable')suppressedTools.set(toolName,reason);
   if(toolName&&['TOOL_NOT_REGISTERED','TOOL_RUNTIME_UNAVAILABLE','CAPABILITY_NOT_ENABLED_FOR_RUN'].includes(reason))suppressedTools.set(toolName,reason);
  }
  // Long-mission working memory (opt-in): plan, findings, stall and early-quit guards, context rebase.
@@ -570,7 +570,7 @@ export async function runAgent({
    const capabilityDenied=tool&&Array.isArray(toolCapabilities)&&(tool.capabilities.length===0||tool.capabilities.some(capability=>!toolCapabilities.includes(capability)));
    if(!tool||!tool.availability||capabilityDenied||!isPlainObject(call?.arguments)) {
     const toolName=String(call?.name||'unknown');
-    const blockedReason=!tool?'TOOL_NOT_REGISTERED':!tool.availability?'TOOL_RUNTIME_UNAVAILABLE':capabilityDenied?'CAPABILITY_NOT_ENABLED_FOR_RUN':'TOOL_ARGUMENTS_INVALID';
+    const blockedReason=!tool?'TOOL_NOT_REGISTERED':!tool.availability?(tool.availabilityReason??'TOOL_RUNTIME_UNAVAILABLE'):capabilityDenied?'CAPABILITY_NOT_ENABLED_FOR_RUN':'TOOL_ARGUMENTS_INVALID';
     const missingCapabilities=capabilityDenied?(tool?.capabilities??[]).filter(capability=>!toolCapabilities.includes(capability)):[];
     const diagnosis=classifyExecutionBlocker({code:blockedReason,toolName,availabilityReason:tool?.availabilityReason});
     if(blockedReason!=='TOOL_ARGUMENTS_INVALID')suppressedTools.set(toolName,blockedReason);
@@ -809,7 +809,7 @@ export async function runAgent({
     const rawFailure=String(error?.message||'TOOL_EXECUTION_FAILED');
     const failureCode=/^[A-Z0-9_:-]{1,100}$/.test(rawFailure)?rawFailure:'TOOL_EXECUTION_FAILED';
     const diagnosis=classifyExecutionBlocker({code:failureCode,toolName:tool.name,availabilityReason:tool.availabilityReason,message:rawFailure});
-    if(!['invalid_arguments','transient_failure'].includes(diagnosis.category))suppressedTools.set(tool.name,failureCode);
+    if(diagnosis.category==='capability_unavailable')suppressedTools.set(tool.name,failureCode);
     const alternatives=registry.listForModel({capabilities:toolCapabilities}).map(item=>item.name).filter(name=>name!==tool.name);
     const recoveryInstruction=buildExecutionRecoveryInstruction({toolName:tool.name,diagnosis,availableTools:alternatives,runId});
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
