@@ -2086,19 +2086,20 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         snapshot.projectId === fence.projectId && snapshot.missionId === fence.missionId &&
         snapshot.runId === fence.runId && snapshot.attemptId === fence.attemptId &&
         snapshot.generation === fence.generation && snapshot.status === 'closed' &&
-        snapshot.screenshotBase64 && snapshot.viewport && typeof snapshot.capturedAt === 'string';
+        snapshot.viewport && typeof snapshot.capturedAt === 'string';
     });
     // Never choose the first tab when the Browser Run session exposes multiple candidates.
     if (candidates.length !== 1) {
       return { status: 'not_recorded', reason: candidates.length ? 'BROWSER_REALITY_TAB_AMBIGUOUS' : 'BROWSER_REALITY_EXACT_TAB_CAPTURE_UNAVAILABLE' };
     }
     const { targetId, pageUrl, snapshot } = candidates[0];
-    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(snapshot.screenshotBase64)) {
-      return { status: 'not_recorded', reason: 'BROWSER_REALITY_SCREENSHOT_ENCODING_INVALID' };
-    }
-    const bytes = Buffer.from(snapshot.screenshotBase64, 'base64');
-    if (!bytes.length || bytes.length > 1024 * 1024) {
-      return { status: 'not_recorded', reason: 'BROWSER_REALITY_SCREENSHOT_SIZE_INVALID' };
+    const artifacts = [];
+    if (typeof snapshot.screenshotBase64 === 'string' &&
+        /^[A-Za-z0-9+/]+={0,2}$/.test(snapshot.screenshotBase64)) {
+      const screenshotBytes = Buffer.from(snapshot.screenshotBase64, 'base64');
+      if (screenshotBytes.length > 0 && screenshotBytes.length <= 450 * 1024) {
+        artifacts.push({ type: 'screenshot', bytes: screenshotBytes, contentType: 'image/jpeg' });
+      }
     }
     const adapterDigest = createHash('sha256')
       .update('nyaninja-browser-host-observer@agents-0.35.0')
@@ -2118,7 +2119,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         url: pageUrl, adapterDigest, environmentDigest
       },
       artifacts: [
-        { type: 'screenshot', bytes, contentType: 'image/jpeg' },
+        ...artifacts,
         {
           type: 'network',
           bytes: Buffer.from(JSON.stringify({
