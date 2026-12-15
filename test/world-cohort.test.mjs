@@ -24,7 +24,7 @@ test('binds distinct alternative worlds to one existing Mission with isolated ta
   const cohort = compileWorldCohort({ compiledPlan: plan, worlds });
   assert.equal(cohort.missionId, 'mission-1');
   assert.equal(cohort.planDigest, plan.planDigest);
-  assert.equal(cohort.workspaceMode, 'isolated_task_snapshot');
+  assert.equal(cohort.workspaceMode, 'read_only_mission_tasks');
   assert.equal(cohort.worlds.length, 2);
   assert.equal(cohort.boundary.executionAuthority, 'none');
   assert.equal(verifyWorldCohort(cohort, { compiledPlan: plan }), true);
@@ -61,4 +61,13 @@ test('requires complete task coverage and rejects altered safety boundaries', ()
   const plan = compile([task('alpha'), task('beta')]);
   const cohort = compileWorldCohort({ compiledPlan: plan, worlds });
   assert.equal(verifyWorldCohort({ ...cohort, boundary: { ...cohort.boundary, independentVerificationRequired: false } }, { compiledPlan: plan }), false);
+});
+
+test('refuses writable competing worlds until cohort-level promotion is implemented', () => {
+  const writable = { ...task('beta'), capability: { id: 'writer', version: '1.0.0' }, risk: 'write', permissions: ['workspace.write'] };
+  const plan = compileMissionPlan({
+    plan: { schema: 'nyaninja/mission-plan/v1', missionId: 'mission-1', projectId: 'project-1', maxParallelism: 3, tasks: [task('alpha'), writable] },
+    capabilityProfiles: [...profiles, { id: 'writer', version: '1.0.0', permissions: ['workspace.write'], maxRisk: 'write' }]
+  });
+  assert.throws(() => compileWorldCohort({ compiledPlan: plan, worlds }), /WORLD_COHORT_REQUIRES_READ_ONLY_TASKS/);
 });
