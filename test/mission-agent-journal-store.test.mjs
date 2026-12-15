@@ -16,7 +16,7 @@ const recordBody = {
   messageId: 'message-001',
   fromAgentId: 'architect', toAgentId: 'developer',
   type: 'agent.finding', correlationId: 'message-001',
-  causationId: null, taskId: 'inspect_core',
+  causationId: null,
   createdAt: '2026-12-15T12:00:00.000Z',
   payload: { finding: 'Use the Mission journal as the source of truth.' }
 };
@@ -68,7 +68,7 @@ test('journal adapter appends agent messages as ordinary Mission events', async 
 test('journal adapter inherits Mission idempotency and rejects key substitution', async () => {
   const { adapter, events } = setup();
   const key = `mission-agent-message:${sha256(missionId)}:${sha256(record.messageId)}`;
-  assert.equal((await adapter.appendIfAbsent(key, record)).inserted, true);
+  assert.equal((await adapter.appendIfAbsent(key, record, { projectId })).inserted, true);
   assert.equal((await adapter.appendIfAbsent(key, record)).inserted, false);
   assert.equal(events.length, 1);
   await assert.rejects(adapter.appendIfAbsent(key + 'x', record, { projectId }), /MISSION_AGENT_JOURNAL_KEY_MISMATCH/);
