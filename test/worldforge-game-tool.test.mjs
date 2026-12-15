@@ -63,3 +63,42 @@ test('WorldForge chat tool refuses unpaired seeds and leaves project generation 
   }), /WORLDFORGE_GAME_TOOL_PAIRED_INPUT_REQUIRED/);
   assert.equal(runtime.journal.entries.length, 0);
 });
+
+test('maximum bounded WorldForge game handoff remains compact enough for the agent context', async () => {
+  const resources = [
+    { id: 'energy', unit: 'kWh', storageLossPerTick: 0.01 },
+    { id: 'water', unit: 'm3', storageLossPerTick: 0.005 },
+    { id: 'food', unit: 'kg', storageLossPerTick: 0 }
+  ];
+  const nodes = Array.from({ length: 6 }, (_, index) => ({
+    id: 'node-' + index,
+    stocks: { energy: 20 + index, water: 10 + index, food: 8 + index },
+    production: index === 0 ? { energy: 8, water: 2 } : index === 2 ? { food: 3 } : {},
+    demand: index === 5 ? { energy: 2, water: 1, food: 2 } : { energy: 1 },
+    productionVolatility: index === 0 ? { energy: 0.1 } : {},
+    demandVolatility: index === 5 ? { energy: 0.05 } : {},
+    capacity: { energy: 100, water: 80, food: 60 }
+  }));
+  const edges = [[0,1],[1,2],[2,3],[3,4],[4,5],[5,0],[0,3],[2,5]];
+  const flows = edges.map(([from,to], index) => ({
+    id: 'link-' + index, from: 'node-' + from, to: 'node-' + to,
+    resource: index % 2 ? 'water' : 'energy', rate: 5, efficiency: 0.9
+  }));
+  const make = (id, production) => ({
+    id, seed: 812, horizon: 20, resources,
+    nodes: nodes.map(node => node.id === 'node-0'
+      ? { ...node, production: { energy: production, water: 2 } } : node),
+    flows
+  });
+  const runtime = createNyaNinjaRuntime({ runId: 'worldforge-game-tool-max-context' });
+  const tool = createWorldForgeGameTool({ runtime });
+  const result = await tool.execute({
+    baselineWorld: make('large-baseline', 8),
+    candidateWorld: make('large-candidate', 10),
+    maxScenarios: 8
+  });
+  const modelOutput = tool.toModelOutput({ output: result });
+  assert.ok(modelOutput.length < 12000, 'model-facing WorldForge result must remain bounded');
+  assert.ok(result.gameBrief.world.nodes.length === 6);
+  assert.ok(result.gameBrief.world.flows.length === 8);
+});
