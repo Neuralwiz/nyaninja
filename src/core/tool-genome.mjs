@@ -176,3 +176,73 @@ export function verifyToolRetirementAssessment(assessment) {
   const { digest, ...payload } = assessment;
   return sha(payload) === digest;
 }
+
+const SNAPSHOT_SCHEMA = 'nyaninja/tool-genome-snapshot/v1';
+const REGISTRY_PROPOSAL_SCHEMA = 'nyaninja/tool-composition-from-registry/v1';
+
+/** Read-only snapshot of the real trusted registry; executable functions never leave it. */
+export function buildToolGenomeSnapshot({ registry } = {}) {
+  if (typeof registry?.names !== 'function' || typeof registry?.get !== 'function') {
+    throw new Error('TOOL_GENOME_REGISTRY_UNAVAILABLE');
+  }
+  const names = registry.names().slice().sort();
+  if (names.length > 64) throw new Error('TOOL_GENOME_REGISTRY_TOO_LARGE');
+  const activeTools = [];
+  const inactiveTools = [];
+  for (const name of names) {
+    const tool = registry.get(name);
+    if (!tool || tool.name !== name || typeof tool.availability !== 'boolean') {
+      throw new Error('TOOL_GENOME_REGISTRY_INCONSISTENT');
+    }
+    if (tool.availability) activeTools.push(normalizeTool(tool));
+    else inactiveTools.push({ name, version: String(tool.version ?? 'unknown'), availability: false });
+  }
+  const payload = {
+    schema: SNAPSHOT_SCHEMA,
+    activeTools,
+    inactiveTools,
+    coverage: { registered: names.length, active: activeTools.length, inactive: inactiveTools.length, truncated: false },
+    boundary: { readOnlySnapshot: true, executableFunctionsIncluded: false,
+      registryChanged: false, executionAuthority: 'none' }
+  };
+  return deepFreeze({ ...payload, digest: sha(payload) });
+}
+
+export function verifyToolGenomeSnapshot(snapshot) {
+  if (!snapshot || snapshot.schema !== SNAPSHOT_SCHEMA ||
+      !Array.isArray(snapshot.activeTools) || snapshot.activeTools.length > 64 ||
+      !Array.isArray(snapshot.inactiveTools) || snapshot.inactiveTools.length > 64 ||
+      snapshot.coverage?.truncated !== false ||
+      snapshot.boundary?.readOnlySnapshot !== true ||
+      snapshot.boundary?.executableFunctionsIncluded !== false ||
+      snapshot.boundary?.registryChanged !== false ||
+      snapshot.boundary?.executionAuthority !== 'none' ||
+      !HASH.test(snapshot.digest ?? '')) return false;
+  const { digest, ...payload } = snapshot;
+  return sha(payload) === digest;
+}
+
+/** Compose a proposal from the actual active registry, without copying executable code. */
+export function proposeToolCompositionFromRegistry({ registry, ...proposalInput } = {}) {
+  const snapshot = buildToolGenomeSnapshot({ registry });
+  const proposal = createToolCompositionProposal({ tools: snapshot.activeTools, ...proposalInput });
+  const payload = {
+    schema: REGISTRY_PROPOSAL_SCHEMA,
+    genomeDigest: snapshot.digest,
+    proposal,
+    authority: { executable: false, registered: false, executionAuthority: 'none' }
+  };
+  return deepFreeze({ ...payload, digest: sha(payload) });
+}
+
+export function verifyRegistryCompositionProposal(result) {
+  if (!result || result.schema !== REGISTRY_PROPOSAL_SCHEMA ||
+      !verifyToolCompositionProposal(result.proposal) ||
+      !HASH.test(result.genomeDigest ?? '') ||
+      result.authority?.executable !== false ||
+      result.authority?.registered !== false ||
+      result.authority?.executionAuthority !== 'none' ||
+      !HASH.test(result.digest ?? '')) return false;
+  const { digest, ...payload } = result;
+  return sha(payload) === digest;
+}
