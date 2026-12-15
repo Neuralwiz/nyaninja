@@ -85,7 +85,14 @@ export function projectRunnerJobToMissionTaskState(job) {
         status: 'passed', verifierId: verification.verifierId,
         evaluatorSha256: verification.evaluatorSha256,
         evidenceDigest: verification.evidenceDigest,
-        ...(missionArtifactDigest ? { artifactDigest: missionArtifactDigest } : {})
+        ...(missionArtifactDigest ? { artifactDigest: missionArtifactDigest } : {}),
+        ...(verification.verifierProfileDigest ? {
+          verifierProfileDigest: verification.verifierProfileDigest,
+          implementationSha256: verification.implementationSha256,
+          environmentSha256: verification.environmentSha256,
+          challengeDigest: verification.challengeDigest,
+          attestationDigest: verification.attestationDigest
+        } : {})
       },
       completedAt: job.updatedAt
     };
@@ -101,7 +108,14 @@ export function projectRunnerJobToMissionTaskState(job) {
         status: 'failed', verifierId: verification.verifierId,
         evaluatorSha256: verification.evaluatorSha256,
         evidenceDigest: verification.evidenceDigest,
-        ...(missionArtifactDigest ? { artifactDigest: missionArtifactDigest } : {})
+        ...(missionArtifactDigest ? { artifactDigest: missionArtifactDigest } : {}),
+        ...(verification.verifierProfileDigest ? {
+          verifierProfileDigest: verification.verifierProfileDigest,
+          implementationSha256: verification.implementationSha256,
+          environmentSha256: verification.environmentSha256,
+          challengeDigest: verification.challengeDigest,
+          attestationDigest: verification.attestationDigest
+        } : {})
       },
       completedAt: job.updatedAt
     };
@@ -129,6 +143,18 @@ export function buildRunnerMissionTaskSettlementEvent({ job, link, state, taskSt
       taskState.verification?.verifierId !== state.verification.verifierId ||
       taskState.verification?.evaluatorSha256 !== state.verification.evaluatorSha256 ||
       taskState.verification?.evidenceDigest !== state.verification.evidenceDigest ||
+      (state.verification.verifierProfileDigest && (
+        taskState.verification?.verifierProfileDigest !== state.verification.verifierProfileDigest ||
+        taskState.verification?.implementationSha256 !== state.verification.implementationSha256 ||
+        taskState.verification?.environmentSha256 !== state.verification.environmentSha256 ||
+        taskState.verification?.challengeDigest !== state.verification.challengeDigest ||
+        taskState.verification?.attestationDigest !== state.verification.attestationDigest ||
+        !DIGEST.test(state.verification.verifierProfileDigest) ||
+        !DIGEST.test(state.verification.implementationSha256 ?? '') ||
+        !DIGEST.test(state.verification.environmentSha256 ?? '') ||
+        !DIGEST.test(state.verification.challengeDigest ?? '') ||
+        !DIGEST.test(state.verification.attestationDigest ?? '')
+      )) ||
       typeof job.projectId !== 'string' || typeof job.missionId !== 'string' ||
       typeof link.taskId !== 'string' || typeof link.planDigest !== 'string' ||
       typeof link.claimId !== 'string' || !DIGEST.test(link.planDigest) ||
@@ -153,7 +179,14 @@ export function buildRunnerMissionTaskSettlementEvent({ job, link, state, taskSt
       verificationStatus: state.verification.status,
       verifierId: state.verification.verifierId,
       evaluatorSha256: state.verification.evaluatorSha256,
-      evidenceDigest: state.verification.evidenceDigest
+      evidenceDigest: state.verification.evidenceDigest,
+      ...(state.verification.verifierProfileDigest ? {
+        verifierProfileDigest: state.verification.verifierProfileDigest,
+        implementationSha256: state.verification.implementationSha256,
+        environmentSha256: state.verification.environmentSha256,
+        challengeDigest: state.verification.challengeDigest,
+        attestationDigest: state.verification.attestationDigest
+      } : {})
     }
   };
 }
