@@ -64,7 +64,7 @@ test('cross-world transfer remains a hypothesis and never mutates target', () =>
   const plan = createWorldBreakPlan({ model: baseline, maxScenarios: 2 });
   const comparison = compareWorlds({ baseline, candidate: fixture('eco-b', 9), breakPlan: plan });
   const hypothesis = createWorldTransferHypothesis({
-    sourceComparison: comparison, sourceWorldDigest: baseline.digest,
+    sourceComparison: comparison, sourceWorldDigest: fixture('eco-b', 9).digest,
     targetWorldDigest: fixture('eco-c').digest,
     principle: 'Distributed reserve capacity may improve recovery.',
     expectedEffect: 'Reduce unmet demand after a source outage.'
