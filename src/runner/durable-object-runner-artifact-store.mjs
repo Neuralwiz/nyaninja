@@ -13,9 +13,10 @@ const clone = value => structuredClone(value);
 function validate({ storage, bucket, projectId, prefix }) {
   if (typeof storage?.transactionSync !== 'function' ||
       typeof storage?.kv?.get !== 'function' ||
-      typeof storage?.kv?.put !== 'function') fail('RUNNER_ARTIFACT_STORAGE_INVALID');
+      typeof storage?.kv?.put !== 'function' || typeof storage?.kv?.delete !== 'function' ||
+      typeof storage?.kv?.list !== 'function') fail('RUNNER_ARTIFACT_STORAGE_INVALID');
   if (typeof bucket?.put !== 'function' || typeof bucket?.head !== 'function' ||
-      typeof bucket?.get !== 'function') fail('RUNNER_ARTIFACT_BUCKET_NOT_CONFIGURED');
+      typeof bucket?.get !== 'function' || typeof bucket?.delete !== 'function') fail('RUNNER_ARTIFACT_BUCKET_NOT_CONFIGURED');
   if (typeof projectId !== 'string' || !/^[a-f0-9]{32}$/.test(projectId)) fail('RUNNER_ARTIFACT_PROJECT_ID_INVALID');
   if (typeof prefix !== 'string' || !prefix.trim() || prefix.length > 140) fail('RUNNER_ARTIFACT_PREFIX_INVALID');
 }
@@ -138,6 +139,7 @@ export function createDurableObjectRunnerArtifactStore({ storage, bucket, projec
         projectId, jobId: identity.jobId, missionId: identity.missionId,
         taskId: identity.taskId, workspaceSnapshotDigest: identity.workspaceSnapshotDigest,
         runnerId: identity.runnerId, attempt: identity.attempt,
+        objectKeys: [...new Set([...files.map(file => objectPrefix + '/files/' + file.sha256), manifestKey])],
         createdAt: new Date().toISOString()
       };
       storage.transactionSync(() => {
@@ -198,6 +200,26 @@ export function createDurableObjectRunnerArtifactStore({ storage, bucket, projec
       if (!DIGEST.test(artifactDigest ?? '')) return false;
       const row = storage.kv.get(rowKey(artifactDigest));
       return Boolean(row && row.projectId === projectId && (jobId === null || row.jobId === jobId));
+    },
+
+    async eraseMission({ missionId } = {}) {
+      if (typeof missionId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{1,127}$/.test(missionId)) {
+        fail('RUNNER_ARTIFACT_MISSION_ID_INVALID');
+      }
+      const rows = Array.from(storage.kv.list({ prefix: prefix + 'manifest:' }), ([key, value]) => ({ key, value }))
+        .filter(item => item.value?.projectId === projectId && item.value?.missionId === missionId);
+      let erased = 0, pending = 0;
+      for (const item of rows) {
+        const keys = Array.isArray(item.value.objectKeys) ? item.value.objectKeys : [item.value.manifestKey];
+        let complete = true;
+        for (const objectKey of [...new Set(keys)].filter(key => typeof key === 'string')) {
+          try { await bucket.delete(objectKey); } catch { complete = false; }
+        }
+        if (!complete) { pending++; continue; }
+        storage.kv.delete(item.key);
+        erased++;
+      }
+      return { erased, pending };
     }
   });
 }
