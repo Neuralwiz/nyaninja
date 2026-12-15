@@ -63,6 +63,28 @@ test('detects shared mutating effects as coupling, not causal dependencies', () 
   assert.ok(group.toolNames.includes('writer_tool'));
 });
 
+test('forecasts timeout-budget conflicts and ambiguous per-call side effects', () => {
+  const state = forecastToolFailures({
+    remainingMs: 500,
+    tools: [
+      { name: 'slow_tool', version: '1.0.0', risk: 'read', availability: true,
+        effects: [], timeoutMs: 5000, idempotency: 'required' },
+      { name: 'side_effect_tool', version: '1.0.0', risk: 'external', availability: true,
+        effects: ['network.write'], timeoutMs: 1000, idempotency: 'per_call', reconciliationAvailable: false }
+    ],
+    receipts: [
+      { kind: 'tool', name: 'slow_tool', status: 'ok' },
+      { kind: 'tool', name: 'side_effect_tool', status: 'unknown' }
+    ]
+  });
+  const slow = state.forecasts.find(item => item.toolName === 'slow_tool');
+  const sideEffect = state.forecasts.find(item => item.toolName === 'side_effect_tool');
+  assert.equal(slow.riskContext.budgetConflict, true);
+  assert.equal(slow.forecast, 'tool_timeout_may_exceed_remaining_run_budget');
+  assert.equal(sideEffect.riskContext.ambiguousRetryRisk, true);
+  assert.equal(sideEffect.forecast, 'unknown_outcome_may_repeat_non_idempotent_side_effect');
+});
+
 test('reports unavailable or truncated registry metadata instead of implying full coverage', () => {
   const state = forecastToolFailures({ tools: tools.slice(0, 2), registryMetadataAvailable: false, registryTruncated: true });
   assert.equal(state.coverage.registryMetadataAvailable, false);
