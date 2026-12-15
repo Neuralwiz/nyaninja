@@ -288,6 +288,11 @@ export function createNyaNinjaRuntime({
 
   const createWorldModel = async input => {
     const model = buildWorldModel(input);
+    const priorIdentity = sharedJournal.entries.find(entry =>
+      entry.name === 'cognition.worldforge_model_created' && entry.input?.worldId === model.id);
+    if (priorIdentity && priorIdentity.output?.modelDigest !== model.digest) {
+      throw new Error('WORLDFORGE_WORLD_ID_ALREADY_BOUND');
+    }
     const receipt = await sharedJournal.append({
       kind: 'cognition', name: 'cognition.worldforge_model_created', status: 'completed',
       input: { missionId, projectId, worldId: model.id, seed: model.seed, horizon: model.horizon },
