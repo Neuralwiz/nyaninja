@@ -316,6 +316,19 @@ test("Launching a saved game opens Studio, and closing it gives a phone its chat
   assert.match(html, /\$\("#projectPreview"\)\.classList\.remove\("active"\);\$\("#studioEmpty"\)\.hidden=studioHasContent\(\);showChatSurface\(\)/);
 });
 
+test("Continuing or improving a game never silently creates a new project", () => {
+  assert.ok(appScript.includes('return /^(?:(?:skapa|bygg|starta)\\s+'));
+  assert.match(appScript, /function submitNewProjectPrompt\(message,resumed=false\)/);
+  assert.match(appScript, /if\(message&&requestsNewProject\(message\)\)\{startNewProject/);
+});
+test("Game library groups versions by project and exposes a real owner-authorized delete action", () => {
+  assert.match(appScript, /function deleteSavedGame\(game,button\)/);
+  assert.match(appScript, /method:"DELETE"/);
+  assert.match(appScript, /game-project-group/);
+  assert.match(appScript, /versioner i /);
+  assert.match(appScript, /game\.saved&&!compact/);
+  assert.match(markup, /Spelversioner samlas under sitt projekt/);
+});
 test("Studio reveals both project libraries on mobile and keeps game launch controls horizontal", () => {
   assert.match(html, /if\(open\)\{setGameLibraryOpen\(false\);showChatSurface\(\);loadMemory\(\);\}/);
   assert.equal(decl(".game-library .mission-library-list", "display"), "grid");
