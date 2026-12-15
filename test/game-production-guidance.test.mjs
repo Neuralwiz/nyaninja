@@ -76,7 +76,7 @@ test('game workflow explicitly uses project mapping and targeted source search b
  const guidance = gameProductionGuidance();
  assert.ok(guidance.includes('call game_inspect_project'));
  assert.ok(guidance.includes('Use workspace_search'));
- assert.ok(guidance.includes('player update loop'));
+ assert.ok(guidance.includes('relevant control/update loop or event handlers'));
  assert.ok(guidance.includes('smallest coherent set of files'));
 });
 
@@ -306,7 +306,7 @@ test('game production guidance adopts reusable modular world methods and Ninja p
     'NINJA PROCEDURAL 2D ATLAS FACTORY',
     'game_asset_generate_procedural_sprite',
     'actual RGBA PNG atlases',
-    'single game loop',
+    'existing game loop',
     'do not create a second asset registry'
   ]) assert.ok(guidance.includes(phrase), 'missing production method: ' + phrase);
 });
