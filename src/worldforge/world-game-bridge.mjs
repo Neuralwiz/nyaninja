@@ -84,7 +84,31 @@ export function createWorldGameBrief({ model, simulation, comparison = null } = 
           '" measured in ' + resource.unit + '. The icon represents a measurable resource in a living simulated world. Use a simple bold silhouette, strong small-size readability and no text, numbers, border or background scene.' };
     })
   ].slice(0, 6);
+  const hue = Number.parseInt(sha(model.id).slice(0, 6), 16) % 360;
+  const hslHex = (h, s, l) => {
+    const k = n => (n + h / 30) % 12;
+    const a = s * Math.min(l, 1 - l);
+    const channel = n => Math.round(255 * (l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1))));
+    return '#' + [channel(0), channel(8), channel(4)]
+      .map(value => value.toString(16).padStart(2, '0')).join('');
+  };
+  const styleBible = {
+    styleId: 'worldforge-' + slug(model.id).slice(0, 40) + '-' + sha(model.id).slice(0, 6),
+    palette: [
+      hslHex(hue, 0.42, 0.16), hslHex(hue + 8, 0.48, 0.30),
+      hslHex(hue + 34, 0.62, 0.52), hslHex(hue + 168, 0.40, 0.68),
+      hslHex(hue + 205, 0.28, 0.86)
+    ],
+    camera: 'Choose a camera framing that makes this world graph and its connected locations readable; keep perspective and scale consistent across every asset.',
+    lighting: 'Use one coherent directional lighting model across locations, resource icons and effects; preserve strong gameplay-scale contrast.',
+    outline: 'Use consistent silhouette separation and restrained edge definition; prioritize readability over decorative detail.',
+    scale: 'Keep objects and locations at a consistent authored scale so assets can coexist in one playable world.',
+    mood: simulation.metrics.unmetDemand > 0
+      ? 'Resource-constrained and resilient; communicate pressure and recovery without visual noise.'
+      : 'Stable and exploratory; communicate a functioning connected world while keeping critical signals legible.'
+  };
   const assetSetDraft = {
+    styleBible,
     artDirection: 'Create one cohesive visual identity for the emergent world "' + model.id +
       '". Its systems include ' + model.resources.map(item => item.id + ' (' + item.unit + ')').join(', ') +
       '. The world contains ' + model.nodes.length + ' connected locations and ' + model.flows.length +
