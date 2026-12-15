@@ -56,6 +56,12 @@ Cloudflare Queues and Workers can coordinate low-volume work on free allowances,
 
 The Worker control-plane code, immutable candidate artifact transport and Mission settlement reconciliation are implemented in code. Repository tests do not establish deployment, a provisioned runner process, an independently hosted verifier runtime or a real-project repair.
 
+## Mission scheduler adapter
+
+`src/runner/mission-task-runner-executor.mjs` now provides a trusted adapter for a Mission scheduler `executeTask` slot. It resolves the Runner job specification through an operator-owned resolver, then constructs the enqueue request using the scheduler-owned Mission ID, plan digest, task ID, claim ID, idempotency key and active run fence. It returns the scheduler's existing deferred-execution contract; it does not create another queue or task state machine. A coordinator response with a mismatched Mission/task/claim/fence is rejected.
+
+This is an adapter seam with focused tests, not automatic production delegation. The runtime still needs an explicitly configured executor binding and trusted job-spec resolver that maps a task capability to repository source, immutable workspace snapshot, allowed write paths and pinned evaluator. Until that binding is installed in the live Mission dispatcher and exercised end-to-end, ordinary tasks continue through their existing trusted ToolRegistry path.
+
 ## Not yet implemented
 
 - Provisioned/deployed Cloudflare Worker secrets and live DO migration verification.
