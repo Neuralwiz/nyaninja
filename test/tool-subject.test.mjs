@@ -7,16 +7,16 @@ test('a tool step names what it works on: the query, the page or the file', () =
   assert.equal(toolCallSubject('search_web', { query: '  mount   everest höjd ' }), 'mount everest höjd');
   assert.equal(toolCallSubject('web_read', { url: 'https://www.sv.wikipedia.org/wiki/Mount_Everest?utm=1#Höjd' }), 'sv.wikipedia.org/wiki/Mount_Everest');
   assert.equal(toolCallSubject('browser_read', { url: 'https://news.ycombinator.com/' }), 'news.ycombinator.com');
-  assert.equal(toolCallSubject('browser_act', { action: { type: 'navigate', url: 'https://docs.example.com/guides/start?token=private#top' } }), 'docs.example.com/guides/start');
-  assert.equal(toolCallSubject('browser_act_sequence', { steps: [{ action: { type: 'click', ref: 'e12' } }, { action: { type: 'navigate', url: 'https://example.com/next' } }] }), 'example.com/next');
+  assert.equal(toolCallSubject('browser_act', { type: 'navigate', url: 'https://docs.example.com/guides/start?token=private#top' }), 'docs.example.com/guides/start');
+  assert.equal(toolCallSubject('browser_act_sequence', { steps: [{ type: 'click', ref: 'e12' }, { type: 'navigate', url: 'https://example.com/next' }] }), 'example.com/next');
   assert.equal(toolCallSubject('workspace_write_file', { path: 'src/game.js', content: 'secret' }), 'src/game.js');
   assert.equal(toolCallSubject('project_build', { anything: 1 }), null);
 });
 
 test('a subject never carries typed text, credentials, commands or unsafe URLs', () => {
-  assert.equal(toolCallSubject('browser_act', { action: { type: 'type', text: 'hunter2' }, target: { role: 'textbox', name: 'Password' } }), null);
-  assert.equal(toolCallSubject('browser_act_sequence', { steps: [{ action: { type: 'type', text: 'secret form value' } }] }), null);
-  assert.equal(toolCallSubject('browser_act', { action: { type: 'navigate', url: 'javascript:alert(1)' } }), null);
+  assert.equal(toolCallSubject('browser_act', { type: 'type', text: 'hunter2', ref: 'e12' }), null);
+  assert.equal(toolCallSubject('browser_act_sequence', { steps: [{ type: 'type', text: 'secret form value', ref: 'e12' }] }), null);
+  assert.equal(toolCallSubject('browser_act', { type: 'navigate', url: 'javascript:alert(1)' }), null);
   assert.equal(toolCallSubject('terminal_exec', { command: 'export API_KEY=abc && npm test' }), null);
   assert.equal(toolCallSubject('search_web', { query: 'my password is hunter2' }), null);
   assert.equal(toolCallSubject('web_read', { url: 'https://user:pass@example.com/private' }), 'example.com/private');
