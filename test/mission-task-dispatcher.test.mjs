@@ -83,6 +83,7 @@ test('runtime dispatches compiled mission tasks through an exact trusted ToolReg
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0].args, { query: 'status' });
   assert.equal(calls[0].context.taskId, 'inspect');
+  assert.equal(calls[0].context.agentMessaging, undefined);
   assert.match(calls[0].context.idempotencyKey, /^task_[a-f0-9]{40}$/);
   assert.equal(result.taskStates.inspect.verification.status, 'passed');
 });
@@ -612,4 +613,216 @@ test('Runner capability bindings fail closed when no trusted executor is configu
   }).runMissionTaskGraph({
     compiledPlan: makePlan(), toolRegistry: registry(), missionToolBindings: bindings
   }), /MISSION_RUNNER_EXECUTOR_REQUIRED/);
+});
+
+
+test('assigned workers receive only a claim- and generation-bound Mission messaging capability', async () => {
+  const workerProfile = {
+    id: 'researcher', version: '1.0.0', role: 'Research specialist',
+    description: 'Shares scoped findings with other Mission workers.',
+    mode: 'mission_worker', maxRisk: 'read',
+    capabilities: [{ id: 'research', version: '1' }],
+    permissions: ['web.read'], workspaceScope: 'none'
+  };
+  const compiledPlan = compileMissionPlan({
+    plan: {
+      schema: 'nyaninja/mission-plan/v1', missionId: 'mission-1', projectId: 'project-1',
+      maxParallelism: 1,
+      tasks: [{
+        id: 'inspect', goal: 'Inspect and report a finding',
+        capability: { id: 'research', version: '1' },
+        worker: { id: 'researcher', version: '1.0.0' },
+        risk: 'read', permissions: ['web.read'], dependsOn: [],
+        context: { toolArguments: { query: 'status' } },
+        resultSchema: 'nyaninja/task-result/v1'
+      }]
+    },
+    capabilityProfiles: profile, botProfiles: [workerProfile]
+  });
+  const calls = [];
+  const missionAgentMessaging = {
+    async send(input) { calls.push({ kind: 'send', input }); return { status: 'sent' }; },
+    async list(input) { calls.push({ kind: 'list', input }); return { messages: [], nextCursor: null }; }
+  };
+  const tools = registry({ execute: async (args, context) => {
+    const sent = await context.agentMessaging.send({
+      messageId: 'finding-1', toAgentId: 'reviewer', type: 'agent.finding',
+      payload: { finding: 'The current claim is fenced.' }
+    });
+    const inbox = await context.agentMessaging.list({ limit: 10 });
+    return { answer: args.query, sent: sent.status, inboxCount: inbox.messages.length };
+  } });
+  const app = runtime({ botProfiles: [workerProfile], missionAgentMessaging });
+  const missionFence = {
+    missionId: 'mission-1', runId: 'dispatcher-test-run',
+    attemptId: 'attempt-1', generation: 2
+  };
+  const result = await app.runMissionTaskGraph({
+    compiledPlan, toolRegistry: tools, missionToolBindings: bindings, missionFence
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].kind, 'send');
+  assert.equal(calls[0].input.fromAgentId, 'researcher');
+  assert.equal(calls[0].input.taskId, 'inspect');
+  assert.equal(typeof calls[0].input.claimId, 'string');
+  assert.ok(calls[0].input.claimId.length > 0);
+  assert.deepEqual(calls[0].input.missionFence, missionFence);
+  assert.equal(calls[1].kind, 'list');
+  assert.equal(calls[1].input.agentId, 'researcher');
+  assert.equal(calls[1].input.claimId, calls[0].input.claimId);
+  assert.deepEqual(calls[1].input.missionFence, missionFence);
+});
+
+
+test('assigned read-only worker runs a bounded specialist model, uses its tool and collaborates through the fenced inbox', async () => {
+  const workerProfile = {
+    id: 'researcher', version: '1.0.0', role: 'Research specialist',
+    description: 'Inspects evidence and shares findings.',
+    mode: 'mission_worker', maxRisk: 'read',
+    capabilities: [{ id: 'research', version: '1' }],
+    permissions: ['web.read'], workspaceScope: 'none'
+  };
+  const compiledPlan = compileMissionPlan({
+    plan: {
+      schema: 'nyaninja/mission-plan/v1', missionId: 'mission-1', projectId: 'project-1',
+      maxParallelism: 1,
+      tasks: [{
+        id: 'inspect', goal: 'Inspect the current state and report evidence',
+        capability: { id: 'research', version: '1' },
+        worker: { id: 'researcher', version: '1.0.0' },
+        risk: 'read', permissions: ['web.read'], dependsOn: [],
+        context: { toolArguments: { query: 'status' } },
+        resultSchema: 'nyaninja/task-result/v1'
+      }]
+    },
+    capabilityProfiles: profile, botProfiles: [workerProfile]
+  });
+  const calls = [];
+  const missionAgentMessaging = {
+    async send(input) { calls.push({ kind: 'send', input }); return { status: 'sent' }; },
+    async list(input) { calls.push({ kind: 'list', input }); return { messages: [], nextCursor: null }; }
+  };
+  const modelCalls = [];
+  const missionWorkerModel = {
+    async complete({ messages, tools }) {
+      modelCalls.push({ messageCount: messages.length, toolNames: tools.map(tool => tool.name) });
+      const step = modelCalls.length;
+      if (step === 1) return {
+        kind: 'tool_calls',
+        calls: [{ id: 'inbox-1', name: 'mission_agent_inbox', arguments: { limit: 10 } }]
+      };
+      if (step === 2) return {
+        kind: 'tool_calls',
+        calls: [{ id: 'send-1', name: 'mission_agent_send', arguments: {
+          messageId: 'finding-1', toAgentId: 'reviewer', type: 'agent.finding',
+          payload: { finding: 'The current status is ready for independent review.' }
+        } }]
+      };
+      if (step === 3) return {
+        kind: 'tool_calls',
+        calls: [{ id: 'read-1', name: 'read_probe', arguments: { query: 'status' } }]
+      };
+      return { kind: 'final', text: JSON.stringify({ answer: 'found:status' }) };
+    }
+  };
+  const tools = registry({ execute: async ({ query }) => ({ answer: 'found:' + query }) });
+  const app = runtime({
+    botProfiles: [workerProfile], missionAgentMessaging, missionWorkerModel
+  });
+  const missionFence = {
+    missionId: 'mission-1', runId: 'dispatcher-test-run',
+    attemptId: 'attempt-1', generation: 2
+  };
+  const result = await app.runMissionTaskGraph({
+    compiledPlan, toolRegistry: tools, missionToolBindings: bindings, missionFence
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(modelCalls.length, 4);
+  assert.ok(modelCalls[0].toolNames.includes('mission_agent_send'));
+  assert.ok(modelCalls[0].toolNames.includes('mission_agent_inbox'));
+  assert.ok(modelCalls[0].toolNames.includes('read_probe'));
+  assert.deepEqual(calls.map(call => call.kind), ['list', 'send']);
+  assert.equal(calls[0].input.agentId, 'researcher');
+  assert.equal(calls[1].input.fromAgentId, 'researcher');
+  assert.equal(calls[1].input.taskId, 'inspect');
+  assert.equal(calls[1].input.claimId, calls[0].input.claimId);
+  assert.deepEqual(calls[1].input.missionFence, missionFence);
+  assert.equal(result.taskStates.inspect.verification.status, 'passed');
+});
+
+
+test('read-only Mission worker invokes its own bounded model loop and must return receipt-backed tool output', async () => {
+  const workerProfile = {
+    id: 'researcher', version: '1.0.0', role: 'Research specialist',
+    description: 'Inspects evidence and shares findings.',
+    mode: 'mission_worker', maxRisk: 'read',
+    capabilities: [{ id: 'research', version: '1' }],
+    permissions: ['web.read'], workspaceScope: 'none'
+  };
+  const compiledPlan = compileMissionPlan({
+    plan: {
+      schema: 'nyaninja/mission-plan/v1', missionId: 'mission-1', projectId: 'project-1',
+      maxParallelism: 1,
+      tasks: [{
+        id: 'inspect', goal: 'Inspect the current state and report evidence',
+        capability: { id: 'research', version: '1' },
+        worker: { id: 'researcher', version: '1.0.0' },
+        risk: 'read', permissions: ['web.read'], dependsOn: [],
+        context: { toolArguments: { query: 'status' } },
+        resultSchema: 'nyaninja/task-result/v1'
+      }]
+    },
+    capabilityProfiles: profile, botProfiles: [workerProfile]
+  });
+  const messages = [];
+  const missionAgentMessaging = {
+    async send(input) { messages.push({ kind: 'send', input }); return { status: 'sent' }; },
+    async list(input) { messages.push({ kind: 'list', input }); return { messages: [], nextCursor: null }; }
+  };
+  const modelCalls = [];
+  const missionWorkerModel = {
+    async complete({ messages: history, tools }) {
+      modelCalls.push({ messageCount: history.length, toolNames: tools.map(tool => tool.name) });
+      if (modelCalls.length === 1) return {
+        kind: 'tool_calls',
+        calls: [{ id: 'inbox-1', name: 'mission_agent_inbox', arguments: { limit: 10 } }]
+      };
+      if (modelCalls.length === 2) return {
+        kind: 'tool_calls',
+        calls: [{ id: 'send-1', name: 'mission_agent_send', arguments: {
+          messageId: 'finding-1', toAgentId: 'reviewer', type: 'agent.finding',
+          payload: { finding: 'The current status is ready for independent review.' }
+        } }]
+      };
+      if (modelCalls.length === 3) return {
+        kind: 'tool_calls',
+        calls: [{ id: 'read-1', name: 'read_probe', arguments: { query: 'status' } }]
+      };
+      return { kind: 'final', text: JSON.stringify({ answer: 'found:status' }) };
+    }
+  };
+  const tools = registry({ execute: async ({ query }) => ({ answer: 'found:' + query }) });
+  const app = runtime({
+    botProfiles: [workerProfile], missionAgentMessaging, missionWorkerModel
+  });
+  const missionFence = {
+    missionId: 'mission-1', runId: 'dispatcher-test-run',
+    attemptId: 'attempt-1', generation: 2
+  };
+  const result = await app.runMissionTaskGraph({
+    compiledPlan, toolRegistry: tools, missionToolBindings: bindings, missionFence
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(modelCalls.length, 4);
+  assert.ok(modelCalls[0].toolNames.includes('mission_agent_send'));
+  assert.ok(modelCalls[0].toolNames.includes('mission_agent_inbox'));
+  assert.ok(modelCalls[0].toolNames.includes('read_probe'));
+  assert.deepEqual(messages.map(item => item.kind), ['list', 'send']);
+  assert.equal(messages[0].input.agentId, 'researcher');
+  assert.equal(messages[1].input.fromAgentId, 'researcher');
+  assert.equal(messages[1].input.taskId, 'inspect');
+  assert.equal(messages[1].input.claimId, messages[0].input.claimId);
+  assert.deepEqual(messages[1].input.missionFence, missionFence);
+  assert.equal(result.taskStates.inspect.verification.status, 'passed');
 });
