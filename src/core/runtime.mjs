@@ -343,6 +343,9 @@ export function createNyaNinjaRuntime({
       input: { missionId, projectId, worldId: model.id, seed: model.seed, horizon: model.horizon },
       output: { modelDigest: model.digest, nodeCount: model.nodes.length,
         flowCount: model.flows.length, resourceCount: model.resources.length,
+        seededVariabilityConfigured: model.nodes.some(node =>
+          Object.values(node.productionVolatility ?? {}).some(value => value > 0) ||
+          Object.values(node.demandVolatility ?? {}).some(value => value > 0)),
         arbitraryCode: false, executionAuthority: 'none' }
     });
     return Object.freeze({ ...model, journalReceipt: { id: receipt.id, hash: receipt.hash } });
@@ -360,6 +363,7 @@ export function createNyaNinjaRuntime({
         seed: run.seed, requestedHorizon: model.horizon, ticksCompleted: run.ticksCompleted },
       output: { runDigest: run.digest, metrics: run.metrics,
         conservationChecked: run.evidence.perResourceConservationChecked,
+        seededVariabilityConfigured: run.evidence.seededVariabilityConfigured,
         simulationOnly: true, realWorldValidated: false,
         productionMutation: false, executionAuthority: 'none' }
     });
