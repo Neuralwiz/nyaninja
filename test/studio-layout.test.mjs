@@ -327,7 +327,7 @@ test("Continuing or improving a game never silently creates a new project", () =
     "Bygg vidare på det befintliga spelet",
     "Förbättra grafiken och banorna"
   ]) assert.equal(requestsNewProject(prompt), false, prompt);
-  for (const prompt of ["Skapa ett nytt spel", "Bygg nytt projekt", "Create a new game"]) {
+  for (const prompt of ["Skapa ett nytt spel", "Bygg nytt projekt", "Create a new game", "Make a new project"]) {
     assert.equal(requestsNewProject(prompt), true, prompt);
   }
   assert.match(appScript, /function submitNewProjectPrompt\(message,resumed=false\)/);
