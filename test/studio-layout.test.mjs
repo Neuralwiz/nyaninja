@@ -641,3 +641,14 @@ test("Atlas gives long-form answers, code, tables and links a consistent editori
   assert.match(atlas, /@media \(max-width:700px\)[\s\S]*?\.message-body\.markdown pre/);
   assert.match(atlas, /@media \(prefers-reduced-motion:reduce\)[\s\S]*?\.message-body\.markdown a/);
 });
+
+test("The conversation adapts to its available workspace width, including beside an open Studio", async () => {
+  const atlas = await readFile(new URL("../demo/studio/experience.css", import.meta.url), "utf8");
+  assert.match(atlas, /container-name:\s*conversation/);
+  assert.match(atlas, /container-type:\s*inline-size/);
+  assert.match(atlas, /@container conversation \(max-width: 680px\)/);
+  assert.match(atlas, /@container conversation \(max-width: 460px\)/);
+  assert.match(atlas, /@container conversation \(min-width: 900px\)/);
+  assert.match(atlas, /\.studio \.chat-message\.user \{ max-width: 92%; \}/);
+  assert.match(atlas, /\.starters \{ grid-template-columns: 1fr; gap: 6px; \}/);
+});
