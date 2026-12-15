@@ -609,7 +609,8 @@ export function reduceMission(current, event) {
         actionDigest, capsuleSha256, sourceRevision: payload.sourceRevision,
         requiredChecks: Object.freeze([...requiredChecks]),
         checks: Object.freeze(requiredChecks.map(id => Object.freeze({
-          id, status: 'not_run', attempt: 0, evidenceDigest: null, artifactDigest: null, reason: null, verifierId: null
+          id, status: 'not_run', attempt: 0, evidenceDigest: null, artifactDigest: null,
+          verifierDigest: null, verifierResultDigest: null, reason: null, verifierId: null
         }))),
         attempt: 0, snapshotDigest: null, startedAt: null, completedAt: null,
         finalEvidenceDigest: null, status: 'awaiting_verification'
@@ -631,7 +632,8 @@ export function reduceMission(current, event) {
         completedAt: null, finalEvidenceDigest: null,
         checks: Object.freeze(REPAIR_VERIFICATION_CHECKS.map(id => Object.freeze({
           id, status: 'not_run', attempt: payload.attempt,
-          evidenceDigest: null, artifactDigest: null, reason: null, verifierId: null
+          evidenceDigest: null, artifactDigest: null, verifierDigest: null,
+          verifierResultDigest: null, reason: null, verifierId: null
         })))
       });
       break;
@@ -651,10 +653,21 @@ export function reduceMission(current, event) {
           (payload.evidenceDigest != null && !/^[a-f0-9]{64}$/.test(payload.evidenceDigest)) ||
           (['passed', 'failed'].includes(payload.status) && !/^[a-f0-9]{64}$/.test(payload.evidenceDigest ?? '')) ||
           (payload.artifactDigest != null && !/^[a-f0-9]{64}$/.test(payload.artifactDigest)) ||
-          (checkId === 'compiled_artifact_browser_run' && payload.status === 'passed' &&
+          (checkId === 'project_build' && payload.status === 'passed' &&
             !/^[a-f0-9]{64}$/.test(payload.artifactDigest ?? '')) ||
+          (checkId === 'compiled_artifact_browser_run' && payload.status === 'passed' &&
+            (!/^[a-f0-9]{64}$/.test(payload.artifactDigest ?? '') ||
+             repairVerification.checks.find(check => check.id === 'project_build')?.status !== 'passed' ||
+             repairVerification.checks.find(check => check.id === 'project_build')?.artifactDigest !== payload.artifactDigest)) ||
           (checkId === 'independent_verifier' && payload.status === 'passed' &&
-            (typeof payload.verifierId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/.test(payload.verifierId))) ||
+            (!/^[a-f0-9]{64}$/.test(payload.artifactDigest ?? '') ||
+             repairVerification.checks.find(check => check.id === 'project_build')?.status !== 'passed' ||
+             repairVerification.checks.find(check => check.id === 'compiled_artifact_browser_run')?.status !== 'passed' ||
+             repairVerification.checks.find(check => check.id === 'project_build')?.artifactDigest !== payload.artifactDigest ||
+             repairVerification.checks.find(check => check.id === 'compiled_artifact_browser_run')?.artifactDigest !== payload.artifactDigest ||
+             !/^[a-f0-9]{64}$/.test(payload.verifierDigest ?? '') ||
+             !/^[a-f0-9]{64}$/.test(payload.verifierResultDigest ?? '') ||
+             typeof payload.verifierId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/.test(payload.verifierId))) ||
           (payload.reason != null && (typeof payload.reason !== 'string' || !/^[A-Z0-9_.:-]{1,120}$/.test(payload.reason)))) {
         fail('MISSION_REPAIR_CHECK_EVIDENCE_INVALID');
       }
@@ -663,6 +676,7 @@ export function reduceMission(current, event) {
       const checks = repairVerification.checks.map(check => check.id === checkId ? Object.freeze({
         id: checkId, status: payload.status, attempt: payload.attempt,
         evidenceDigest: payload.evidenceDigest ?? null, artifactDigest: payload.artifactDigest ?? null,
+        verifierDigest: payload.verifierDigest ?? null, verifierResultDigest: payload.verifierResultDigest ?? null,
         reason: payload.reason ?? null, verifierId: payload.verifierId ?? null
       }) : check);
       repairVerification = Object.freeze({ ...repairVerification, checks: Object.freeze(checks) });
