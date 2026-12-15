@@ -15,6 +15,13 @@ test('normalizes bounded unique signals and labels forecasts separately', () => 
   assert.equal(signals[1].receiptSeq, 4);
 });
 
+test('treats even one observed unknown outcome as a reason to reconcile evidence', () => {
+  const state = resolveCognitiveIntent({ signals: [
+    { id: 'uncertainty', value: 8, present: true, source: 'tool_receipts', confidence: 55 }
+  ]});
+  assert.equal(state.intent.primary, 'gather_evidence');
+});
+
 test('maps uncertainty to evidence gathering, not generic curiosity', () => {
   const state = resolveCognitiveIntent({ signals: [
     { id: 'uncertainty', value: 80, present: true, source: 'receipts', confidence: 90 }
