@@ -312,6 +312,10 @@ test('capability candidate executes only in the existing sandbox and binds the e
   const researchDigest = hash('research');
   const hypothesesDigest = hash('hypotheses');
   await runtime.journal.append({
+    kind: 'cognition', name: 'cognition.capability_gap_recorded', status: 'completed',
+    input: { gapDigest }, output: { gapDigest }
+  });
+  await runtime.journal.append({
     kind: 'cognition', name: 'cognition.capability_research_recorded', status: 'completed',
     input: { gapDigest, researchDigest }, output: { claimsRemainUnverified: true }
   });
@@ -367,6 +371,8 @@ test('capability candidate rejects artifact digests that do not match the select
   });
   const gapDigest = hash('gap-mismatch'), researchDigest = hash('research-mismatch');
   const hypothesesDigest = hash('hypotheses-mismatch');
+  await runtime.journal.append({ kind: 'cognition', name: 'cognition.capability_gap_recorded',
+    status: 'completed', input: { gapDigest }, output: { gapDigest } });
   await runtime.journal.append({ kind: 'cognition', name: 'cognition.capability_research_recorded',
     status: 'completed', input: { gapDigest, researchDigest }, output: {} });
   await runtime.journal.append({ kind: 'cognition', name: 'cognition.capability_hypotheses_recorded',
