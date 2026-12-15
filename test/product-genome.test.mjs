@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { createProductGenomeSnapshot, assertProductGenomeSnapshot } from '../src/core/product-genome.mjs';
 import { RunJournal, memoryJournalStore } from '../src/core/journal.mjs';
 import { validateRequirementContract } from '../src/core/requirement-contract.mjs';
+import { validateGameRequirementContract } from '../src/core/game-requirement-contract.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 const missionId = 'mission-genome-1';
@@ -86,4 +87,28 @@ test('rejects a genome bound to another Mission plan', async () => {
   const snapshot = await createProductGenomeSnapshot({ missionId, planDigest, requirementContract });
   assert.throws(() => assertProductGenomeSnapshot(snapshot, { missionId, planDigest: 'd'.repeat(64) }),
     /PRODUCT_GENOME_FENCE_MISMATCH/);
+});
+
+
+test('supports the existing open-vocabulary game requirement contract without genre templates', async () => {
+  const goal = 'Build a playable game with an original core loop and visual direction.';
+  const gameContract = validateGameRequirementContract({
+    objectives: [{
+      id: 'original-loop', sourceText: 'playable game',
+      outcome: 'The core loop is playable and coherent.', importance: 1
+    }],
+    gameDesign: {
+      genre: 'emergent', certainty: 'open',
+      coreLoop: 'Explore, discover and adapt.',
+      coreLoopEvidence: 'playable game',
+      visualDirection: 'Distinctive restrained visual identity',
+      constraints: [], forbiddenPatterns: [], readiness: 'ready'
+    }
+  }, goal);
+  const snapshot = await createProductGenomeSnapshot({
+    missionId, planDigest, requirementContract: gameContract
+  });
+  assert.equal(snapshot.requirementModel.schema, 'nyaninja/game-requirement-contract/v1');
+  assert.equal(snapshot.requirementModel.gameDesign.genre, 'emergent');
+  assert.equal(snapshot.requirementModel.gameDesign.certainty, 'open');
 });
