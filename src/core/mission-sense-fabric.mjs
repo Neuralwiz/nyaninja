@@ -56,10 +56,6 @@ export function buildMissionSenseFabric({
   if (hasSignal(aegis, 'stagnation')) {
     add('stagnation', clamp((aegis.observed?.noProgressStreak ?? 2) * 15), 'aegis', 'observation', true);
   }
-  if (hasSignal(aegis, 'budget_pressure')) {
-    const remaining = aegis.observed?.remainingMs;
-    add('resource_pressure', remaining === 0 ? 100 : Math.max(65, (aegis.pressure ?? 0) * 100), 'aegis', 'observation', true);
-  }
   if (hasHotpoint(phantom, 'uncertain_outcomes')) {
     add('uncertainty', clamp((phantom.observed?.uncertain ?? 1) * 25), 'phantom', 'observation', true);
   }
@@ -68,9 +64,6 @@ export function buildMissionSenseFabric({
   }
   if (hasHotpoint(phantom, 'stagnation')) {
     add('stagnation', clamp((phantom.observed?.noProgressStreak ?? 2) * 15), 'phantom', 'observation', true);
-  }
-  if (hasHotpoint(phantom, 'run_budget')) {
-    add('resource_pressure', clamp((phantom.pressure ?? 0.65) * 100), 'phantom', 'observation', true);
   }
   if (thermal?.productiveSignal === true) {
     add('productive_progress', 75, 'thermal_horizon', 'observation', true);
