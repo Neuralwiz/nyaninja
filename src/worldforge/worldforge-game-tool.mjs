@@ -84,6 +84,7 @@ export function createWorldForgeGameTool({ runtime, emit = () => {} } = {}) {
     comparison: output.comparison, simulationEvidence: output.simulationEvidence,
     gameBrief: {
       digest: output.gameBrief.digest,
+      projectBindingFile: output.gameBrief.projectBindingFile,
       world: output.gameBrief.world,
       simulation: output.gameBrief.simulation,
       gameDesign: {
@@ -105,7 +106,7 @@ export function createWorldForgeGameTool({ runtime, emit = () => {} } = {}) {
   return {
     name: 'worldforge_design_game',
     version: '1.0.0',
-    description: 'Create a data-driven playable-world design from two paired WorldForge models. Supply baselineWorld and candidateWorld with the same seed and topology: resources (id, unit, storageLossPerTick), nodes (id, stocks, production, demand, optional volatility and capacity), flows (id, from, to, resource, rate, efficiency), plus id, seed and horizon. This tool validates both worlds, runs their simulations, generates bounded adversarial scenarios, compares both worlds under the same scenarios and records every step in the current Mission journal. It returns a verified game brief with world-derived gameplay systems, scenario findings, interaction controls and a ready-to-use 2–6 item assetSetDraft compatible with game_asset_generate_set, including a deterministic palette/style proposal derived from the world. Before using it, inspect assets/art-bible.json: if a locked art bible already exists, omit assetSetDraft.styleBible so the asset tool reuses the existing style; do not silently restyle. After this tool, use the assetSetDraft as the basis for cohesive assets, implement the game against the returned world data and controls, then run project_build for actual browser/playtest evidence, and call worldforge_record_game_reality with gameBrief.digest to bind the exact build receipt back to this Mission. This tool itself does NOT generate images, spend asset budget, write project files, build or execute the game, claim real-world validation, or promote the candidate. Keep simulation and runtime evidence separate.',
+    description: 'Create a data-driven playable-world design from two paired WorldForge models. Supply baselineWorld and candidateWorld with the same seed and topology: resources (id, unit, storageLossPerTick), nodes (id, stocks, production, demand, optional volatility and capacity), flows (id, from, to, resource, rate, efficiency), plus id, seed and horizon. This tool validates both worlds, runs their simulations, generates bounded adversarial scenarios, compares both worlds under the same scenarios and records every step in the current Mission journal. It returns a verified game brief with world-derived gameplay systems, scenario findings, interaction controls and a ready-to-use 2–6 item assetSetDraft compatible with game_asset_generate_set, including a deterministic palette/style proposal derived from the world. Before using it, inspect assets/art-bible.json: if a locked art bible already exists, omit assetSetDraft.styleBible so the asset tool reuses the existing style; do not silently restyle. Before project_build, write gameBrief.projectBindingFile.content verbatim to worldforge/brief-binding.json; project_build verifies that file against the same Mission's brief receipt and frozen workspace snapshot. Then use the assetSetDraft as the basis for cohesive assets, implement the game against the returned world data and controls, then run project_build for actual browser/playtest evidence, and call worldforge_record_game_reality with gameBrief.digest to bind the exact build receipt back to this Mission. This tool itself does NOT generate images, spend asset budget, write project files, build or execute the game, claim real-world validation, or promote the candidate. Keep simulation and runtime evidence separate.',
     risk: 'write',
     capabilities: ['workspace.read'],
     effects: ['mission.journal.append'],
@@ -160,6 +161,7 @@ export function createWorldForgeGameTool({ runtime, emit = () => {} } = {}) {
         gameBrief,
         nextActions: [
           { tool: 'game_asset_generate_set', purpose: 'Create the cohesive world-derived asset set using assetSetDraft.' },
+          { tool: 'workspace_write_file', purpose: 'Write gameBrief.projectBindingFile.content verbatim to worldforge/brief-binding.json so the build is bound to this exact world brief.' },
           { tool: 'workspace_write_file', purpose: 'Implement world graph, resource simulation and player controls from gameBrief.' },
           { tool: 'project_build', purpose: 'Build the exact project and run its browser/playtest verification.' },
           { tool: 'worldforge_record_game_reality', purpose: 'Read the exact build receipt and return Reality evidence to the same WorldForge Mission.' }
