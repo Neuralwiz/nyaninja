@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeCognitiveSignals, resolveCognitiveIntent, formatCognitiveIntent } from '../src/core/cognitive-fabric.mjs';
+import { normalizeCognitiveSignals, resolveCognitiveIntent, formatCognitiveIntent, verifyCognitiveIntent } from '../src/core/cognitive-fabric.mjs';
 
 test('normalizes bounded unique signals and labels forecasts separately', () => {
   const signals = normalizeCognitiveSignals([
@@ -57,4 +57,12 @@ test('uses resonance novelty as a bounded hypothesis prompt', () => {
   ]});
   assert.equal(state.intent.primary, 'explore_hypotheses');
   assert.equal(state.boundary.executionAuthority, 'none');
+});
+
+test('formatter verifies the actual content digest and immutable policy boundary', () => {
+  const state = resolveCognitiveIntent({ userIntent: 'curiosity' });
+  assert.equal(verifyCognitiveIntent(state), true);
+  assert.equal(verifyCognitiveIntent({ ...state, intent: { ...state.intent, primary: 'continue' } }), false);
+  assert.throws(() => formatCognitiveIntent({ ...state, intent: { ...state.intent, primary: 'continue' } }), /INVALID/);
+  assert.throws(() => formatCognitiveIntent({ ...state, boundary: { ...state.boundary, policyRemainsSoleAuthority: false } }), /INVALID/);
 });
