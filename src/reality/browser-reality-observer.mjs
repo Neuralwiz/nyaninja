@@ -17,6 +17,7 @@ function pageOrigin(value) {
  * Stores only bounded event metadata; never page text, request URLs, headers,
  * cookies, console arguments, or model-authored provenance. A bounded screenshot is held
  * transiently in DO storage until the Mission owner persists it to the private R2 artifact namespace.
+ * Event handlers only update in-memory counters; durable writes occur at setup and cleanup, not per event.
  */
 export function createBrowserRealityHostObserver({ storage, now = () => Date.now(), getContext = () => null } = {}) {
   if (!storage || typeof storage.put !== 'function' || typeof now !== 'function') {
@@ -78,19 +79,16 @@ export function createBrowserRealityHostObserver({ storage, now = () => Date.now
       const origin = pageOrigin(frame.url);
       if (origin) record.pageOrigin = origin;
       record.navigationCount += 1;
-      void persist().catch(() => { record.status = 'persistence_error'; });
     });
     listen('Network.loadingFailed', ({ params } = {}) => {
       if (params?.canceled === true) return;
       record.failedNetworkRequestCount += 1;
-      void persist().catch(() => { record.status = 'persistence_error'; });
     });
     listen('Runtime.consoleAPICalled', ({ params } = {}) => {
       record.consoleEventCount += 1;
       const type = typeof params?.type === 'string' && /^[a-z]{1,24}$/.test(params.type)
         ? params.type : 'unknown';
       record.consoleTypes[type] = Math.min(10_000, (record.consoleTypes[type] ?? 0) + 1);
-      void persist().catch(() => { record.status = 'persistence_error'; });
     });
 
     try {
