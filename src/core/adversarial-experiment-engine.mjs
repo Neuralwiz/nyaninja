@@ -152,11 +152,14 @@ export async function runAdversarialExperiment({ plan, runCase, budget = {} } = 
     } finally {
       if (timeoutHandle) clearTimeout(timeoutHandle);
     }
-    const status = ['passed', 'failed', 'unknown', 'not_run'].includes(result?.status)
+    const hasEvidence = HASH.test(result?.evidenceDigest ?? '');
+    const reportedStatus = ['passed', 'failed', 'unknown', 'not_run'].includes(result?.status)
       ? result.status : 'unknown';
+    const status = ['passed', 'failed'].includes(reportedStatus) && !hasEvidence ? 'unknown' : reportedStatus;
     results.push(Object.freeze({ caseId: item.id, kind: item.kind, status,
-      reason: text(result?.reason, 240) ? result.reason : null,
-      evidenceDigest: HASH.test(result?.evidenceDigest ?? '') ? result.evidenceDigest : null }));
+      reason: !hasEvidence && ['passed', 'failed'].includes(reportedStatus)
+        ? 'missing_evidence_digest' : text(result?.reason, 240) ? result.reason : null,
+      evidenceDigest: hasEvidence ? result.evidenceDigest : null }));
     if (status === 'unknown' && result?.reason === 'sandbox_escape_signal') break;
   }
   const counts = Object.fromEntries(['passed', 'failed', 'unknown', 'not_run'].map(status =>
