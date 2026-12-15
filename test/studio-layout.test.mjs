@@ -215,8 +215,8 @@ test("Each assistant turn reads like a conversation: text, then quiet step group
   assert.match(html, /id="progressPanel"/, "the plan and what was used live in Förlopp on the stage");
 });
 
-test("Chat stays screenshot-capable without a dedicated screenshot button", () => {
-  assert.doesNotMatch(html, /id="attachScreenshot"/);
+test("Chat supports native image selection as well as clipboard and drag-and-drop", () => {
+  assert.match(markup, /id="attachScreenshot"/);
   assert.doesNotMatch(html, /id="screenshotInput"/);
   assert.doesNotMatch(html, /Think clearly\. Build relentlessly\./);
   assert.match(html, /clipboardData\?\.items/);
@@ -653,7 +653,8 @@ test("The conversation adapts to its available workspace width, including beside
   assert.match(atlas, /\.starters \{ grid-template-columns: 1fr; gap: 6px; \}/);
 });
 
-test("The chat composer supports accessible native image selection on phones", () => {
+test("The chat composer supports accessible native image selection on phones", async () => {
+  const atlas = await readFile(new URL("../demo/studio/experience.css", import.meta.url), "utf8");
   assert.match(markup, /id="attachScreenshot"[^>]*aria-label="Bifoga bild eller skärmbild"/);
   assert.match(markup, /id="chatImageInput" hidden type="file" accept="image\/png,image\/jpeg,image\/webp"/);
   assert.match(appScript, /\$\("#attachScreenshot"\)\.addEventListener\("click",\(\)=>\$\("#chatImageInput"\)\.click\(\)\)/);
@@ -661,6 +662,6 @@ test("The chat composer supports accessible native image selection on phones", (
   assert.match(appScript, /setAttachment\(await compressScreenshot\(file\),file\.name\)/);
   assert.match(appScript, /if\(attach\)attach\.disabled=busy/);
   assert.match(appScript, /function clearAttachment\(\)[\s\S]*?picker\.value=""/);
-  assert.match(cssSource, /\.attach-screenshot:focus-visible/);
-  assert.match(cssSource, /\.attach-screenshot:disabled/);
+  assert.match(atlas, /\.attach-screenshot:focus-visible/);
+  assert.match(atlas, /\.attach-screenshot:disabled/);
 });
