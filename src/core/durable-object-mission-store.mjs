@@ -54,7 +54,7 @@ function validateCommand(command) {
  * Atomic mission event log + projection store for the existing per-project SQLite DO.
  * Sequence allocation, idempotency and reduction happen in one transaction.
  */
-export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:missions:', capabilityProfiles = null, botProfiles = [], executionBindings = null, verifierBindings = null } = {}) {
+export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:missions:', capabilityProfiles = null, botProfiles = [], executionBindings = null, verifierBindings = null, missionTaskPrefix = 'nyaninja:mission-tasks:', missionRunLeasePrefix = 'nyaninja:mission-run-lease:' } = {}) {
   validateStorage(storage);
   const trustedBotProfiles = normalizeBotProfiles(botProfiles);
   if (typeof prefix !== 'string' || !prefix.trim() || prefix.length > 160) fail('MISSION_DURABLE_OBJECT_PREFIX_INVALID');
@@ -74,6 +74,46 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
     const timestamp = new Date(Date.parse(occurredAt)).toISOString();
     return projectTimelinePrefix(projectId) + timestamp + ':' +
       String(seq).padStart(8, '0') + ':' + sha256(missionId);
+  };
+
+  if (typeof missionTaskPrefix !== 'string' || !missionTaskPrefix.trim() || missionTaskPrefix.length > 160 ||
+      typeof missionRunLeasePrefix !== 'string' || !missionRunLeasePrefix.trim() || missionRunLeasePrefix.length > 180) {
+    fail('MISSION_AGENT_FENCE_PREFIX_INVALID');
+  }
+  const assertAgentMessageFence = (message, mission) => {
+    if (!isRecord(message) || message.schema !== 'nyaninja/mission-agent-message/v1' ||
+        message.projectId !== mission.projectId || message.missionId !== mission.missionId ||
+        message.planDigest !== mission.planDigest || !['executing', 'verifying'].includes(mission.state) ||
+        !isRecord(message.missionFence) || message.missionFence.missionId !== mission.missionId ||
+        typeof message.missionFence.runId !== 'string' || typeof message.missionFence.attemptId !== 'string' ||
+        !Number.isSafeInteger(message.missionFence.generation) || message.missionFence.generation < 1 ||
+        typeof message.taskId !== 'string' || typeof message.claimId !== 'string') {
+      fail('MISSION_AGENT_MESSAGE_FENCE_INVALID');
+    }
+    const task = mission.compiledPlan?.tasks?.find(item => item.id === message.taskId);
+    if (!task?.worker || task.worker.id !== message.fromAgentId) fail('MISSION_AGENT_MESSAGE_ASSIGNMENT_INVALID');
+    if (message.toAgentId !== '*' &&
+        !mission.compiledPlan.tasks.some(item => item.worker?.id === message.toAgentId)) {
+      fail('MISSION_AGENT_MESSAGE_RECIPIENT_INVALID');
+    }
+    const assignments = mission.compiledPlan.tasks.filter(item => item.worker).map(item => item.worker);
+    const currentBotDigest = botProfileAssignmentsDigest(registryBotProfiles({ activeOnly: true }), assignments);
+    if (!mission.botProfileDigest || currentBotDigest !== mission.botProfileDigest) {
+      fail('MISSION_AGENT_MESSAGE_PROFILE_DIGEST_STALE');
+    }
+    const taskKey = missionTaskPrefix + encodeURIComponent(mission.projectId) + ':' +
+      encodeURIComponent(mission.missionId) + ':' + mission.planDigest + ':' + encodeURIComponent(message.taskId);
+    const claim = storage.kv.get(taskKey);
+    if (!claim || claim.state?.status !== 'running' || claim.claimId !== message.claimId ||
+        claim.state.claimId !== message.claimId || !Number.isFinite(Date.parse(claim.state.leaseExpiresAt)) ||
+        Date.parse(claim.state.leaseExpiresAt) <= Date.now()) fail('MISSION_AGENT_MESSAGE_TASK_CLAIM_STALE');
+    const lease = storage.kv.get(missionRunLeasePrefix + sha256(mission.missionId));
+    if (!lease || lease.status !== 'running' || lease.missionId !== mission.missionId ||
+        lease.runId !== message.missionFence.runId || lease.attemptId !== message.missionFence.attemptId ||
+        lease.generation !== message.missionFence.generation ||
+        !Number.isFinite(Date.parse(lease.leaseExpiresAt)) || Date.parse(lease.leaseExpiresAt) <= Date.now()) {
+      fail('MISSION_AGENT_MESSAGE_RUN_FENCE_STALE');
+    }
   };
 
   const botRegistryPrefix = key('bot-registry:profiles:');
@@ -329,6 +369,13 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
           return;
         }
         if (current && current.projectId !== command.projectId) fail('MISSION_IDENTITY_MISMATCH');
+        if (command.type === 'mission.agent_message') {
+          if (!current) fail('MISSION_AGENT_MESSAGE_MISSION_REQUIRED');
+          assertAgentMessageFence(eventPayload.message, current);
+          if (command.actor.kind !== 'capability' || command.actor.id !== eventPayload.message.fromAgentId) {
+            fail('MISSION_AGENT_MESSAGE_ACTOR_MISMATCH');
+          }
+        }
         const seq = (current?.lastSeq ?? 0) + 1;
         const event = {
           schema: 'nyaninja/mission-event/v1',
