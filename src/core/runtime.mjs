@@ -405,7 +405,7 @@ export function createNyaNinjaRuntime({
   };
   const recordPrediction = async prediction => recordPredictionInJournal({ journal: sharedJournal, prediction });
   const resolvePrediction = async input => resolvePredictionInJournal({
-    journal: sharedJournal, verifyEvidence: verifyPredictionEvidence, ...input
+    ...input, journal: sharedJournal, verifyEvidence: verifyPredictionEvidence
   });
   const summarizePredictionCalibration = async ({ projectId: scopeProjectId = projectId } = {}) =>
     summarizeCalibration({ journal: sharedJournal, projectId: scopeProjectId });
