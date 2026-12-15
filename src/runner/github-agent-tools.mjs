@@ -26,16 +26,23 @@ export function createGitHubAgentTools({
 } = {}) {
   validateInput({ coordinator, projectId, loadConnection, providerFactory });
 
-  const resolveConnection = async accountId => {
+  const listStoredConnections = async () => {
     if (!(await coordinator.projectConnectionVaultAvailable())) {
       throw new Error('PROJECT_CONNECTION_VAULT_KEY_UNAVAILABLE');
     }
     const stored = (await coordinator.listProjectConnections({ projectId }))
       .filter(item => item?.provider === 'github' && ACCOUNT_ID.test(item.accountId ?? ''));
     if (!stored.length) throw new Error('GITHUB_CONNECTION_NOT_FOUND');
-    const selectedAccountId = accountId ?? (stored.length === 1 ? stored[0].accountId : null);
+    return stored;
+  };
+
+  const resolveConnection = async (accountId, stored = null) => {
+    const connections = stored ?? await listStoredConnections();
+    const selectedAccountId = accountId ?? (connections.length === 1 ? connections[0].accountId : null);
     if (!selectedAccountId) throw new Error('GITHUB_ACCOUNT_SELECTION_REQUIRED');
-    if (!ACCOUNT_ID.test(selectedAccountId)) throw new Error('GITHUB_ACCOUNT_ID_INVALID');
+    if (!ACCOUNT_ID.test(selectedAccountId) || !connections.some(item => item.accountId === selectedAccountId)) {
+      throw new Error('GITHUB_CONNECTION_NOT_FOUND');
+    }
 
     const loaded = await loadConnection(selectedAccountId);
     if (!loaded?.credentials || typeof loaded.credentials.accessToken !== 'string' ||
@@ -64,7 +71,14 @@ export function createGitHubAgentTools({
         additionalProperties: false
       },
       execute: async ({ accountId } = {}) => {
-        const connection = await resolveConnection(accountId);
+        const stored = await listStoredConnections();
+        if (!accountId && stored.length > 1) {
+          return {
+            status: 'account_selection_required',
+            accounts: stored.map(item => ({ accountId: item.accountId, subject: item.subject ?? item.accountId }))
+          };
+        }
+        const connection = await resolveConnection(accountId, stored);
         return {
           status: 'verified',
           provider: 'github',
