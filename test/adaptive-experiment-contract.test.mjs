@@ -133,3 +133,24 @@ test('rejects target origins containing credentials, paths, or unsupported schem
     }), /ADAPTIVE_EXPERIMENT_TARGET_ORIGIN_INVALID/);
   }
 });
+
+
+test('binds an adaptive experiment to the exact Product Genome digest when supplied', () => {
+  const productGenomeDigest = 'b'.repeat(64);
+  const candidate = plan();
+  candidate.productGenomeDigest = productGenomeDigest;
+  const boundFence = { ...fence, productGenomeDigest };
+  const validated = validateAdaptiveExperiment(candidate, {
+    expectedFence: boundFence,
+    allowedCapabilities: ['browser.snapshot', 'browser.navigate'],
+    now: 123
+  });
+  assert.equal(assertAdaptiveExperimentFence(validated, boundFence), true);
+  assert.throws(() => validateAdaptiveExperiment(candidate, {
+    expectedFence: { ...boundFence, productGenomeDigest: 'c'.repeat(64) },
+    allowedCapabilities: ['browser.snapshot', 'browser.navigate']
+  }), /ADAPTIVE_EXPERIMENT_PRODUCT_GENOME_MISMATCH/);
+  assert.throws(() => assertAdaptiveExperimentFence(validated, {
+    ...boundFence, productGenomeDigest: 'c'.repeat(64)
+  }), /ADAPTIVE_EXPERIMENT_FENCE_STALE/);
+});
