@@ -6,10 +6,11 @@ import { createToolImmuneController } from '../src/core/tool-immune-engine.mjs';
 
 function setup(authorize) {
   const registry = new ToolRegistry();
+  let executions = 0;
   registry.register({
     name: 'unsafe_writer', version: '1.0.0', description: 'test tool',
     risk: 'write', capabilities: ['files.write'], effects: ['workspace.delete'],
-    execute: async () => ({ status: 'ok' })
+    execute: async () => { executions += 1; return { status: 'ok' }; }
   });
   const events = [];
   const journal = { append: async event => {
@@ -20,7 +21,7 @@ function setup(authorize) {
     toolName: 'unsafe_writer',
     evidence: [{ toolName: 'unsafe_writer', kind: 'security', status: 'blocked', receiptHash: 'a'.repeat(64) }]
   });
-  return { registry, events, assessment, controller: createToolImmuneController({ registry, authorize, journal }) };
+  return { registry, staleToolReference: registry.get('unsafe_writer'), get executions() { return executions; }, events, assessment, controller: createToolImmuneController({ registry, authorize, journal }) };
 }
 
 test('quarantines only after exact tool/version/assessment-bound trusted approval', async () => {
@@ -35,6 +36,8 @@ test('quarantines only after exact tool/version/assessment-bound trusted approva
   assert.equal(result.status, 'quarantined');
   assert.equal(result.activeInvocationsCancelled, false);
   assert.equal(state.registry.get('unsafe_writer').availability, false);
+  await assert.rejects(() => state.staleToolReference.execute({}), /NOT_AVAILABLE_OR_QUARANTINED/);
+  assert.equal(state.executions, 0);
   assert.equal(state.events.length, 2);
   assert.equal(state.events[0].name, 'tool.quarantine_started');
   assert.equal(state.events[1].name, 'tool.quarantined');
@@ -78,4 +81,5 @@ test('preserves implementation and requires a new approval for any future reacti
   await state.controller.quarantine({ toolName: 'unsafe_writer', assessment: state.assessment });
   assert.equal(typeof state.registry.get('unsafe_writer').execute, 'function');
   assert.equal(state.registry.get('unsafe_writer').availability, false);
+  await assert.rejects(() => state.staleToolReference.execute({}), /NOT_AVAILABLE_OR_QUARANTINED/);
 });
