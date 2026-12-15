@@ -266,3 +266,121 @@ test('capability development keeps a missing sandbox as not_run rather than trea
   assert.equal(result.reason, 'CAPABILITY_SANDBOX_NOT_CONNECTED');
   assert.equal(runtime.journal.entries.at(-1).status, 'not_run');
 });
+
+
+test('capability candidate executes only in the existing sandbox and binds the exact artifact to its hypothesis', async () => {
+  const source = 'export function combine(a, b) { return a + b; }\\n';
+  const fileDigest = hash(source);
+  const files = [{ path: 'src/candidate.mjs', content: source, sha256: fileDigest }];
+  const candidateDigest = hash(JSON.stringify(files.map(file => ({
+    path: file.path, content: file.content, sha256: file.sha256
+  }))));
+  const baselineDigest = hash(JSON.stringify(files.map(file => ({
+    path: file.path, sha256: file.sha256
+  }))));
+  const boundaryProbe = { hostHidden: true, workspaceReadOnly: true, networkBlocked: true };
+  const sandboxCalls = [];
+  const runtime = createNyaNinjaRuntime({
+    runId: 'capability-candidate-sandbox',
+    capabilitySandbox: {
+      probeIsolation: async () => ({ status: 'verified', boundaryProbe }),
+      probeCandidateExecution: async () => ({ status: 'verified', candidateExecution: true, boundaryProbe }),
+      evaluateCandidate: async input => {
+        sandboxCalls.push(input);
+        return {
+          status: 'completed', exitCode: 0,
+          results: [{ ok: true, value: 9 }],
+          artifactDigest: candidateDigest, logsDigest: hash('sandbox-logs'),
+          sandbox: { networkPolicy: 'deny-public-egress-v1', boundaryProbe, testSuite: { passed: true } }
+        };
+      }
+    }
+  });
+  const registry = new ToolRegistry();
+  registry.register({ name: 'read_alpha', description: 'Read alpha data.', risk: 'read',
+    capabilities: ['data.read'], effects: ['data.observe'], execute: async () => ({ ok: true }) });
+  registry.register({ name: 'read_beta', description: 'Read beta data.', risk: 'read',
+    capabilities: ['web.read'], effects: ['network.read'], execute: async () => ({ ok: true }) });
+  const proposal = proposeToolCompositionFromRegistry({
+    registry, selectedToolNames: ['read_alpha', 'read_beta'],
+    proposedName: 'sandbox_candidate', description: 'Sandbox candidate composition.',
+    rationale: 'Bind a concrete candidate artifact to the researched proposal.',
+    expectedCapabilities: ['data.read'], expectedEffects: ['data.observe'],
+    counterHypothesis: 'The candidate may not generalize.'
+  });
+  const gapDigest = hash('gap');
+  const researchDigest = hash('research');
+  const hypothesesDigest = hash('hypotheses');
+  await runtime.journal.append({
+    kind: 'cognition', name: 'cognition.capability_research_recorded', status: 'completed',
+    input: { gapDigest, researchDigest }, output: { claimsRemainUnverified: true }
+  });
+  await runtime.journal.append({
+    kind: 'cognition', name: 'cognition.capability_hypotheses_recorded', status: 'completed',
+    input: { gapDigest, researchDigest, hypothesesDigest },
+    output: { candidates: [{ id: 'compose', strategy: 'compose_existing', candidateDigest }] }
+  });
+  await runtime.journal.append({
+    kind: 'cognition', name: 'cognition.capability_composition_proposed', status: 'completed',
+    input: { proposalDigest: proposal.proposal.digest, gapDigest, researchDigest, hypothesesDigest, hypothesisId: 'compose' },
+    output: { proposalDigest: proposal.proposal.digest }
+  });
+  const result = await runtime.evaluateCapabilityCandidate({
+    proposal, gapDigest, researchDigest, hypothesesDigest, hypothesisId: 'compose',
+    baseline: { digest: baselineDigest, files },
+    candidate: { files },
+    contract: { file: 'src/candidate.mjs', exportName: 'combine', testFiles: [] },
+    cases: [{ args: [4, 5] }]
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(result.boundaryVerified, true);
+  assert.equal(result.candidateCasesPassed, true);
+  assert.equal(result.candidateAccepted, false);
+  assert.equal(sandboxCalls.length, 1);
+  assert.equal(sandboxCalls[0].candidateId, 'compose');
+  const receipt = runtime.journal.entries.at(-1);
+  assert.equal(receipt.name, 'cognition.capability_candidate_sandbox_evaluated');
+  assert.equal(receipt.output.independentlyVerified, false);
+  assert.equal(receipt.output.productionMutation, false);
+});
+
+test('capability candidate rejects artifact digests that do not match the selected hypothesis', async () => {
+  const boundaryProbe = { hostHidden: true, workspaceReadOnly: true, networkBlocked: true };
+  const runtime = createNyaNinjaRuntime({
+    runId: 'capability-candidate-digest-mismatch',
+    capabilitySandbox: {
+      probeIsolation: async () => ({ status: 'verified', boundaryProbe }),
+      probeCandidateExecution: async () => ({ status: 'verified', candidateExecution: true, boundaryProbe }),
+      evaluateCandidate: async () => { throw new Error('must-not-run'); }
+    }
+  });
+  const registry = new ToolRegistry();
+  registry.register({ name: 'read_alpha', description: 'Read alpha data.', risk: 'read',
+    capabilities: ['data.read'], effects: ['data.observe'], execute: async () => ({ ok: true }) });
+  registry.register({ name: 'read_beta', description: 'Read beta data.', risk: 'read',
+    capabilities: ['web.read'], effects: ['network.read'], execute: async () => ({ ok: true }) });
+  const proposal = proposeToolCompositionFromRegistry({
+    registry, selectedToolNames: ['read_alpha', 'read_beta'],
+    proposedName: 'mismatched_candidate', description: 'Mismatched candidate.',
+    rationale: 'Verify digest binding.', expectedCapabilities: ['data.read'],
+    expectedEffects: ['data.observe'], counterHypothesis: 'Candidate may fail.'
+  });
+  const gapDigest = hash('gap-mismatch'), researchDigest = hash('research-mismatch');
+  const hypothesesDigest = hash('hypotheses-mismatch');
+  await runtime.journal.append({ kind: 'cognition', name: 'cognition.capability_research_recorded',
+    status: 'completed', input: { gapDigest, researchDigest }, output: {} });
+  await runtime.journal.append({ kind: 'cognition', name: 'cognition.capability_hypotheses_recorded',
+    status: 'completed', input: { gapDigest, researchDigest, hypothesesDigest },
+    output: { candidates: [{ id: 'compose', strategy: 'compose_existing', candidateDigest: hash('not-the-artifact') }] } });
+  await runtime.journal.append({ kind: 'cognition', name: 'cognition.capability_composition_proposed',
+    status: 'completed', input: { proposalDigest: proposal.proposal.digest, gapDigest, researchDigest, hypothesesDigest, hypothesisId: 'compose' },
+    output: { proposalDigest: proposal.proposal.digest } });
+  const source = 'export function combine(a, b) { return a + b; }\\n';
+  const file = { path: 'src/candidate.mjs', content: source, sha256: hash(source) };
+  const baselineDigest = hash(JSON.stringify([{ path: file.path, sha256: file.sha256 }]));
+  await assert.rejects(() => runtime.evaluateCapabilityCandidate({
+    proposal, gapDigest, researchDigest, hypothesesDigest, hypothesisId: 'compose',
+    baseline: { digest: baselineDigest, files: [file] }, candidate: { files: [file] },
+    contract: { file: file.path, exportName: 'combine', testFiles: [] }, cases: [{ args: [1, 2] }]
+  }), /CAPABILITY_CANDIDATE_DIGEST_DOES_NOT_MATCH_HYPOTHESIS/);
+});
