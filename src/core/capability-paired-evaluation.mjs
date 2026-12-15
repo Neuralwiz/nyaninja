@@ -12,8 +12,8 @@ function validateRun(run, label) {
       run.outcomes.some(item => !item || typeof item.taskId !== 'string' ||
         !HASH.test(item.caseDigest ?? '') || typeof item.ok !== 'boolean' ||
         !HASH.test(item.evidenceDigest ?? '') ||
-        !Number.isFinite(item.costUnits) || item.costUnits < 0 ||
-        !Number.isFinite(item.latencyMs) || item.latencyMs < 0 ||
+        (item.costUnits != null && (!Number.isFinite(item.costUnits) || item.costUnits < 0)) ||
+        (item.latencyMs != null && (!Number.isFinite(item.latencyMs) || item.latencyMs < 0)) ||
         !Number.isInteger(item.regressions) || item.regressions < 0)) {
     throw new Error('CAPABILITY_PAIRED_RUN_INVALID:' + label);
   }
@@ -77,10 +77,10 @@ export function evaluatePairedCapabilityRuns({ experimentId, baselineDigest, can
       pairedSuccessDelta: successes,
       baselineRegressions: rows.reduce((sum, row) => sum + row.baselineRegressions, 0),
       candidateRegressions: rows.reduce((sum, row) => sum + row.candidateRegressions, 0),
-      baselineCostUnits: rows.reduce((sum, row) => sum + row.baselineCostUnits, 0),
-      candidateCostUnits: rows.reduce((sum, row) => sum + row.candidateCostUnits, 0),
-      baselineMeanLatencyMs: rows.reduce((sum, row) => sum + row.baselineLatencyMs, 0) / rows.length,
-      candidateMeanLatencyMs: rows.reduce((sum, row) => sum + row.candidateLatencyMs, 0) / rows.length,
+      baselineCostUnits: rows.every(row => row.baselineCostUnits != null) ? rows.reduce((sum, row) => sum + row.baselineCostUnits, 0) : null,
+      candidateCostUnits: rows.every(row => row.candidateCostUnits != null) ? rows.reduce((sum, row) => sum + row.candidateCostUnits, 0) : null,
+      baselineMeanLatencyMs: rows.every(row => row.baselineLatencyMs != null) ? rows.reduce((sum, row) => sum + row.baselineLatencyMs, 0) / rows.length : null,
+      candidateMeanLatencyMs: rows.every(row => row.candidateLatencyMs != null) ? rows.reduce((sum, row) => sum + row.candidateLatencyMs, 0) / rows.length : null,
       pairedEvidenceDigest: sha(rows)
     };
   }
