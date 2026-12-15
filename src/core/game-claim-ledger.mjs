@@ -26,21 +26,21 @@ const countNear = (text, noun) => {
 /** Claim catalogue: Swedish label, how the owner says it, and which scenario proves it. */
 export const CLAIM_CATALOGUE = Object.freeze([
   { id: 'game_starts', label: 'Spelet startar och går att spela', match: null, always: true, scenario: 'boot' },
-  { id: 'movement', label: 'Spelaren rör sig med tangentbordet', match: /\b(wasd|piltangent\w*|arrow keys?|rör(?:a|else|er)\b|röra sig|move|movement|styr\w*|rpg|rollspel|platform\w*|plattform\w*|snake|arcade|action|shooter|roguelike|äventyr\w*|adventure)/i, scenario: 'move' },
+  { id: 'movement', label: 'Spelaren rör sig med tangentbordet', match: /\b(wasd|piltangent\w*|arrow keys?|rör(?:a|else|er)\b|röra sig|move|movement|styr\w*|controls?|walk\w*|run\w*|navigate\w*)/i, scenario: 'move' },
   { id: 'melee_attack', label: 'Attack träffar och skadar en fiende', match: /\b(attack\w*|närstrid\w*|melee|svärd|sword|hugg\w*|slå|strid\w*|combat|fight\w*|skjut\w*|shoot\w*)/i, scenario: 'attack' },
-  { id: 'enemy_kill', label: 'Fiender kan besegras', match: /\b(fiend\w*|enem\w*|monster\w*|döda|kill\w*|besegra\w*)/i, scenario: 'kill' },
+  { id: 'enemy_kill', label: 'Fiender kan besegras', match: /\b(döda|kill\w*|besegra\w*|defeat\w*|slay\w*|eliminate\w*)/i, scenario: 'kill' },
   { id: 'enemy_ai', label: 'Fiender upptäcker och jagar spelaren', match: /\b(upptäck\w*|jaga\w*|förfölj\w*|chase\w*|detect\w*|hunt\w*|fiende-?ai|enemy ai)/i, scenario: 'chase' },
   { id: 'enemy_variety', label: 'Flera fiendetyper', match: /\b(fiendetyp\w*|enemy types?|types? of enem\w*|olika fiender)/i, count: t => countNear(t, '(?:olika\\s+)?(?:fiendetyper|fiendetyp|enemy types|types of enemies|fiender)'), scenario: 'global' },
   { id: 'player_damage', label: 'Spelaren tar skada och har hälsa', match: /\b(hälsa|health|hp|skada|damage|liv\b|lives)/i, scenario: 'death' },
   { id: 'xp_progression', label: 'Erfarenhet och nivåer ökar', match: /\b(erfarenhet|experience|xp|level\w*|nivå\w*|progression)/i, scenario: 'kill' },
   { id: 'loot_drop', label: 'Fiender släpper loot', match: /\b(loot|släpp\w*|drops?|byte\b)/i, scenario: 'kill' },
-  { id: 'loot_pickup', label: 'Loot går att plocka upp', match: /\b(loot|plocka|pick ?up|samla|collect)/i, scenario: 'pickup' },
+  { id: 'loot_pickup', label: 'Loot går att plocka upp', match: /\b(plocka|pick ?up|samla|collect|hämta|take\s+item)/i, scenario: 'pickup' },
   { id: 'inventory', label: 'Inventariet går att öppna', match: /\b(inventari\w*|inventory|ryggsäck|väska|bag)/i, scenario: 'inventory' },
   { id: 'equipment', label: 'Utrustning går att ta på', match: /\b(utrustning\w*|equip\w*|vapen|weapon|rustning|armor|armour)/i, count: t => countNear(t, '(?:olika\\s+)?(?:utrustningsföremål|föremål|items|equipment)'), scenario: 'equip' },
-  { id: 'areas', label: 'Flera sammanhängande områden', match: /\b(områden|område|areas?|zones?|levels|banor|rum\b|rooms?|världar)/i, count: t => countNear(t, '(?:områden|areas|zones|levels|banor|rooms|rum)'), scenario: 'area' },
+  { id: 'areas', label: 'Flera sammanhängande områden', match: /\b(områden|areas|zones|banor|flera\s+rum|multiple\s+rooms|several\s+rooms|världar|world regions?)/i, count: t => countNear(t, '(?:områden|areas|zones|banor|rooms|rum)'), scenario: 'area' },
   { id: 'boss', label: 'Bossen finns och går att skada', match: /\b(boss\w*|slutboss)/i, scenario: 'boss' },
   { id: 'boss_patterns', label: 'Bossen har flera attackmönster', match: /\b(attackmönster|attack patterns?|faser|phases|mönster)/i, count: t => countNear(t, '(?:attackmönster|attack patterns|mönster|faser|phases)') || 2, requires: 'boss', scenario: 'boss' },
-  { id: 'pause_menu', label: 'Pausmeny', match: /\b(paus\w*|pause\w*|meny|menu)/i, scenario: 'pause' },
+  { id: 'pause_menu', label: 'Pausmeny', match: /\b(paus\w*|pause\w*)/i, scenario: 'pause' },
   { id: 'death', label: 'Spelaren kan dö', match: /(?:^|[^\p{L}])(?:dö|dör|death|die|dies|game over|förlora\w*)(?![\p{L}])/iu, scenario: 'death' },
   { id: 'restart', label: 'Omstart efter död', match: /\b(starta om|omstart|börja om|restart|play again|spela igen)/i, scenario: 'restart' },
   { id: 'score', label: 'Poäng räknas', match: /\b(poäng|score|points)/i, scenario: 'global' },
@@ -53,7 +53,7 @@ export const CLAIM_CATALOGUE = Object.freeze([
   { id: 'big_moments', label: 'De stora stunderna (stor vinst, bonus) håller studionivå', match: /\b(slot\w*|casino|kasino|big ?win\w*|stor\w* vinst\w*|storvinst\w*|free ?spins?|frispel\w*|bonus\w*|jackpot\w*|pragmatic|studionivå|wow)/i, scenario: 'moments' }
 ]);
 
-const GAME_WORDS = /\b(game|gameplay|spel(?:et|en|ar|a)?|rpg|rollspel|platformer|plattformsspel|roguelike|snake|arcade|shooter|slot\w*|slotspel\w*|casinospel\w*)\b/i;
+const GAME_WORDS = /\b(game|gameplay|video games?|spel\w*|rollspel\w*|rpg|playable|interactive (?:game|story|world|experience)|simulat(?:or|ion)|puzzle|pussel|board games?|visual novels?|virtual worlds?|slot\w*)\b/i;
 
 /**
  * Derive the claims the owner asked for, plus the ones the project itself implies.
@@ -80,8 +80,6 @@ export function extractGameClaims(goal = '', facts = {}) {
     const min = typeof entry.count === 'function' ? entry.count(text) : null;
     rows.push({ id: entry.id, label: min && min > 1 ? entry.label + ' (minst ' + min + ')' : entry.label, scenario: entry.scenario, ...(min ? { min } : {}) });
   }
-  // Fighting implies the enemy can actually be defeated; a kill implies a target to hit.
-  if (has('melee_attack') && !has('enemy_kill') && /\b(fiend\w*|enem\w*|monster\w*|boss)/i.test(text)) rows.push({ id: 'enemy_kill', label: 'Fiender kan besegras', scenario: 'kill' });
   // A game with real art is held to the art standard whether or not the owner mentioned it.
   if (facts?.hasGeneratedArt === true) {
     for (const id of ART_CLAIMS) {

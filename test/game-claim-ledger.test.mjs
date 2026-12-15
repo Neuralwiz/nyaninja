@@ -9,7 +9,7 @@ import {
 
 const digest = createHash('sha256').update('artifact').digest('hex');
 const recorded = name => JSON.parse(readFileSync(new URL('../fixtures/proof-game/recorded-run-' + name + '.json', import.meta.url), 'utf8'));
-const ASHEN = 'Skapa ett komplett, spelbart 2D Action RPG med mörk fantasy. WASD för rörelse. Musen för att sikta och attackera. Minst tre olika fiendetyper. Fiender ska kunna upptäcka, jaga och attackera spelaren. Hälsa, skada, erfarenhet och level progression. Loot som fiender kan släppa. Minst tre olika utrustningsföremål. En boss med flera attackmönster. Spelaren ska kunna dö och starta om. Skapa minst tre sammanhängande områden. Inventarie som går att öppna. Meny för paus. Ljud och ljudeffekter. Använd riktiga spelassets och animationer.';
+const ASHEN = 'Skapa ett komplett, spelbart 2D Action RPG med mörk fantasy. WASD för rörelse. Musen för att sikta och attackera. Minst tre olika fiendetyper. Fiender ska kunna upptäcka, jaga och attackera spelaren. Fiender ska också kunna besegras. Hälsa, skada, erfarenhet och level progression. Loot som fiender kan släppa. Minst tre olika utrustningsföremål. En boss med flera attackmönster. Spelaren ska kunna dö och starta om. Skapa minst tre sammanhängande områden. Inventarie som går att öppna. Meny för paus. Ljud och ljudeffekter. Använd riktiga spelassets och animationer.';
 
 test('claims come from the owner prompt, with counts, and never from the model', () => {
   const claims = extractGameClaims(ASHEN);
@@ -22,7 +22,7 @@ test('claims come from the owner prompt, with counts, and never from the model',
   assert.equal(claims.find(claim => claim.id === 'areas').min, 3);
   assert.equal(claims.find(claim => claim.id === 'boss_patterns').min, 2);
   assert.deepEqual(extractGameClaims('Sammanfatta den här artikeln om AI'), [], 'non-game requests have no ledger');
-  const snake = extractGameClaims('Gör ett snake-spel med poäng och omstart').map(claim => claim.id);
+  const snake = extractGameClaims('Gör ett snake-spel där ormen rör sig med piltangenter, med poäng och omstart').map(claim => claim.id);
   assert.ok(snake.includes('score') && snake.includes('restart') && snake.includes('movement'));
   assert.ok(!snake.includes('boss') && !snake.includes('inventory'));
 });
@@ -286,4 +286,35 @@ test('slot rounds are proven only with complete desktop and phone samples, shown
   const noShown = evaluate(makeRun([makeRound('no-shown', false, true)], [makeRound('phone-no-shown', false, true)]));
   assert.equal(noShown.status, 'not_implemented');
   assert.equal(noShown.reason, 'SLOT_SHOWN_WIN_NOT_RECORDED');
+});
+
+test('claim inference requires the owner to describe the actual mechanic, not a genre stereotype', () => {
+  const claims = extractGameClaims('Create a puzzle game with experience levels, a menu, and loot dropped by creatures.');
+  const ids = claims.map(row => row.id);
+  assert.ok(ids.includes('game_starts'));
+  assert.ok(!ids.includes('movement'), 'puzzle genre alone does not imply keyboard movement');
+  assert.ok(!ids.includes('areas'), 'experience levels do not imply world areas');
+  assert.ok(!ids.includes('pause_menu'), 'a generic menu does not imply a pause menu');
+  assert.ok(ids.includes('loot_drop'));
+  assert.ok(!ids.includes('loot_pickup'), 'dropped loot does not imply pickup mechanics');
+  assert.ok(!ids.includes('enemy_kill'), 'creatures appearing does not prove that the player can defeat them');
+
+  const explicit = extractGameClaims('Build a playable fishing simulation where the player moves between fishing spots, collects bait, opens a pause menu, visits three areas, and can defeat hostile creatures.');
+  const explicitIds = explicit.map(row => row.id);
+  assert.ok(explicitIds.includes('movement'));
+  assert.ok(explicitIds.includes('pause_menu'));
+  assert.ok(explicitIds.includes('areas'));
+  assert.ok(explicitIds.includes('enemy_kill'));
+});
+
+test('open-vocabulary game intents are not blocked by a short hardcoded genre list', () => {
+  for (const goal of [
+    'Create a playable fishing simulation',
+    'Build an interactive visual novel',
+    'Create a puzzle game',
+    'Build a virtual world',
+    'Create an interactive story'
+  ]) {
+    assert.ok(extractGameClaims(goal).some(claim => claim.id === 'game_starts'), goal);
+  }
 });

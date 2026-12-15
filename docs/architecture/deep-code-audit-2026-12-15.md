@@ -98,6 +98,12 @@ The exploration runner converted owner wording into one of six hardcoded profile
 
 The runner now uses one genre-neutral exploration policy. Its bounded safe key set is derived from the shared keyboard catalog (excluding focus/modifier keys), while start/continue clicks require an explicit `data-nyaninja-action` or `data-action` hook. Localized labels and genre keywords no longer select controls or key sequences. The raw owner goal is not returned or embedded into browser code. Exploration remains explicitly `exploration_only`; this change does not weaken the separate gameplay claim ledger.
 
+## The feature-claim ledger inferred mechanics from genre words and adjacent concepts
+
+The fallback claim catalogue was broader than its proof rules: it inferred keyboard movement from genre names such as RPG/shooter/arcade, treated any mention of loot as a pickup request, treated generic menus as pause menus, and confused progression `levels` with world areas. It also inferred that enemies must be defeatable whenever combat or enemy nouns appeared. The game-intent gate itself used a short genre list, so some less common game forms could be missed.
+
+The compatibility ledger now asks for explicit movement/control language, explicit defeat language, pickup/collection language and pause language; progression levels no longer count as world areas. Its game-intent gate recognizes broader game concepts such as interactive stories, puzzles, simulations and virtual worlds without mapping them to a fixed mechanic recipe. Project-specific requirements continue to use the typed project-claim path. This makes the fallback ledger less likely to invent work the owner never requested.
+
 ## High-priority integration gaps found
 
 ### A. Runtime target selection is a tested policy module, not a production dispatch path
