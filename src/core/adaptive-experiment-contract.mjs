@@ -1,11 +1,15 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
 
-const fail = code => { throw new Error(code); };\nconst assertKeys = (value, allowed, code) => {\n  if (!isRecord(value) || Object.keys(value).some(key => !allowed.includes(key))) fail(code);\n};
+const fail = code => { throw new Error(code); };
+const assertKeys = (value, allowed, code) => {
+  if (!isRecord(value) || Object.keys(value).some(key => !allowed.includes(key))) fail(code);
+};
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const HASH = /^[a-f0-9]{64}$/;
 const ID = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
-const SENSITIVE_KEY = /(?:password|passwd|secret|token|cookie|authorization|credential|private.?key|session.?storage)/i;\nconst EXECUTABLE_KEY = /^(?:script|code|sourcecode|javascript|eval|expression)$/i;
+const SENSITIVE_KEY = /(?:password|passwd|secret|token|cookie|authorization|credential|private.?key|session.?storage)/i;
+const EXECUTABLE_KEY = /^(?:script|code|sourcecode|javascript|eval|expression)$/i;
 
 function assertSafePayload(value, depth = 0, count = { value: 0 }) {
   if (depth > 6 || ++count.value > 500) fail('ADAPTIVE_EXPERIMENT_PAYLOAD_BOUNDS');
@@ -18,7 +22,8 @@ function assertSafePayload(value, depth = 0, count = { value: 0 }) {
     const entries = Object.entries(value);
     if (entries.length > 40) fail('ADAPTIVE_EXPERIMENT_PAYLOAD_BOUNDS');
     for (const [key, item] of entries) {
-      if (SENSITIVE_KEY.test(key)) fail('ADAPTIVE_EXPERIMENT_SECRET_FIELD_FORBIDDEN');\n      if (EXECUTABLE_KEY.test(key)) fail('ADAPTIVE_EXPERIMENT_EXECUTABLE_PAYLOAD_FORBIDDEN');
+      if (SENSITIVE_KEY.test(key)) fail('ADAPTIVE_EXPERIMENT_SECRET_FIELD_FORBIDDEN');
+      if (EXECUTABLE_KEY.test(key)) fail('ADAPTIVE_EXPERIMENT_EXECUTABLE_PAYLOAD_FORBIDDEN');
       assertSafePayload(item, depth + 1, count);
     }
     return;
@@ -61,7 +66,9 @@ export function validateAdaptiveExperiment(input, {
       input.planDigest !== expectedFence.planDigest) {
     fail('ADAPTIVE_EXPERIMENT_FENCE_MISMATCH');
   }
-  assertKeys(input.target, ['kind', 'id', 'origin'], 'ADAPTIVE_EXPERIMENT_TARGET_INVALID');\n  assertSafePayload(input.target);\n  if (!isRecord(input.target) || !ID.test(input.target.kind ?? '') ||
+  assertKeys(input.target, ['kind', 'id', 'origin'], 'ADAPTIVE_EXPERIMENT_TARGET_INVALID');
+  assertSafePayload(input.target);
+  if (!isRecord(input.target) || !ID.test(input.target.kind ?? '') ||
       !ID.test(input.target.id ?? '') ||
       (input.target.origin !== undefined &&
         (typeof input.target.origin !== 'string' || input.target.origin.length > 300))) {
@@ -145,4 +152,37 @@ export function assertAdaptiveExperimentFence(contract, currentFence) {
     fail('ADAPTIVE_EXPERIMENT_DIGEST_INVALID');
   }
   return true;
+}
+
+/**
+ * Append a validated proposal to the existing append-only run journal.
+ * The current trusted fence is required; this records intent, not execution.
+ */
+export async function appendAdaptiveExperimentProposal(journal, contract, currentFence) {
+  assertAdaptiveExperimentFence(contract, currentFence);
+  if (!journal || typeof journal.append !== 'function' ||
+      journal.runId !== currentFence.runId ||
+      (journal.missionId && journal.missionId !== currentFence.missionId) ||
+      (journal.attemptId && journal.attemptId !== currentFence.attemptId)) {
+    fail('ADAPTIVE_EXPERIMENT_JOURNAL_FENCE_MISMATCH');
+  }
+  return journal.append({
+    kind: 'event',
+    name: 'adaptive_experiment.proposed',
+    status: 'not_run',
+    input: {
+      contractDigest: contract.digest,
+      planDigest: contract.planDigest,
+      missionId: contract.fence.missionId,
+      runId: contract.fence.runId,
+      attemptId: contract.fence.attemptId,
+      generation: contract.fence.generation,
+      target: contract.target,
+      goal: contract.goal,
+      hypothesis: contract.hypothesis,
+      stepCount: contract.stepCount,
+      capabilities: [...new Set(contract.steps.map(step => step.capability))],
+      budget: contract.budget
+    }
+  });
 }
