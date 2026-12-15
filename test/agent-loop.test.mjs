@@ -1089,7 +1089,7 @@ test('GitHub authentication failure stops private work and returns a connection 
 });
 
 test('blocked terminal runtime is diagnosed and the model receives only real alternatives',async()=>{
- const events=[];let calls=0,secondMessages=null,terminalExecutions=0,alternativeExecutions=0;
+ const events=[];let calls=0,secondMessages=null,thirdMessages=null,terminalExecutions=0,alternativeExecutions=0;
  const registry=new ToolRegistry()
   .register({name:'terminal_exec',description:'Run shell commands',risk:'write',capabilities:['process.execute'],
    execute:async()=>{terminalExecutions++;throw new Error('SHELL_EXECUTION_BLOCKED');}})
@@ -1098,8 +1098,9 @@ test('blocked terminal runtime is diagnosed and the model receives only real alt
  const model={complete:async({messages})=>{
   calls++;
   if(calls===1)return {kind:'tool_calls',calls:[{id:'blocked-shell',name:'terminal_exec',arguments:{command:'gh api repos/Neuralwiz/nyaninja'}}]};
-  if(calls===2){secondMessages=structuredClone(messages);return {kind:'tool_calls',calls:[{id:'safe-alternative',name:'workspace_search',arguments:{query:'branch protection'}}]};}
-  return {kind:'final',text:'The shell was unavailable; I used the available workspace search instead.'};
+  if(calls===2){secondMessages=structuredClone(messages);return {kind:'tool_calls',calls:[{id:'blocked-shell-retry',name:'terminal_exec',arguments:{command:'gh api repos/Neuralwiz/nyaninja'}}]};}
+  if(calls===3){thirdMessages=structuredClone(messages);return {kind:'tool_calls',calls:[{id:'safe-alternative',name:'workspace_search',arguments:{query:'branch protection'}}]};}
+  return {kind:'final',text:'The shell was unavailable; its retry was suppressed and I used the available workspace search instead.'};
  }};
  const result=await runAgent({
   runId:'shell-capability-fallback',goal:'Inspect the repository',model,registry,
@@ -1111,5 +1112,7 @@ test('blocked terminal runtime is diagnosed and the model receives only real alt
  assert.equal(alternativeExecutions,1);
  assert.ok(secondMessages.some(message=>message.role==='system'&&/Do not call the same unavailable or failed tool again/.test(message.content)));
  assert.ok(secondMessages.some(message=>message.role==='tool'&&message.name==='terminal_exec'&&/SHELL_EXECUTION_BLOCKED/.test(message.content)));
+ assert.ok(thirdMessages.some(message=>message.role==='tool'&&message.name==='terminal_exec'&&/TOOL_RETRY_SUPPRESSED/.test(message.content)));
  assert.ok(events.some(event=>event.type==='agent.capability_unavailable'&&event.name==='terminal_exec'&&event.reason==='SHELL_EXECUTION_BLOCKED'));
+ assert.ok(events.some(event=>event.type==='agent.tool_retry_suppressed'&&event.name==='terminal_exec'));
 });
