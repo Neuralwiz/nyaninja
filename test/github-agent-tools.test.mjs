@@ -33,7 +33,7 @@ test('GitHub connection preflight verifies the project-bound account without ret
   assert.equal(result.status, 'verified');
   assert.equal(result.accountId, '42');
   assert.equal(result.subject, 'Neuralwiz');
-  assert.equal(result.repositoryAccess, true);
+  assert.equal(result.hasInstallations, true);
   assert.equal(result.settingsWriteCapability, false);
   assert.doesNotMatch(JSON.stringify(result), /never-return-this-token/);
 });
