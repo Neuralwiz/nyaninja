@@ -122,7 +122,7 @@ test('candidate artifact upload authorization is bound to the live Runner lease 
   }), {
     jobId: claim.job.jobId, projectId: 'project-1', missionId: 'mission-1',
     taskId: 'repair-source', sourceCommitSha: base().source.commitSha,
-    workspaceSnapshotDigest: workspaceSnapshot.manifestSha256, runnerId: 'runner-a'
+    workspaceSnapshotDigest: workspaceSnapshot.manifestSha256, runnerId: 'runner-a', attempt: 1
   });
   await assert.rejects(() => runner.authorizeArtifactUpload({
     jobId: claim.job.jobId, runnerId: 'runner-a', leaseToken: 'x'.repeat(48)
