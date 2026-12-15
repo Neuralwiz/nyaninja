@@ -498,7 +498,7 @@ export async function runAgent({
   }
   // Mission Sense Fabric unifies observer outputs into one typed, provenance-aware pulse.
   // Shared-journal agreement is corroboration, never independent verification.
-  const latestSenseReceipt=[...(journal.entries??[])].reverse().find(entry=>Number.isSafeInteger(entry?.seq));
+  const latestSenseReceipt=[...(journal.entries??[])].reverse().find(entry=>entry?.kind==='tool'&&Number.isSafeInteger(entry?.seq));
   const senseFabric=buildMissionSenseFabric({
    thermal,aegis,phantom,resonance:currentResonanceField,shadowThread,
    latestReceiptSeq:Number.isSafeInteger(latestSenseReceipt?.seq)?latestSenseReceipt.seq:null
