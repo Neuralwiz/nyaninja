@@ -32,11 +32,15 @@ Inbox reads are filtered by project, Mission, plan digest, direct recipient or e
 
 ## Current boundary
 
-Assigned worker tool executions now receive a narrowly scoped messaging capability through the existing Mission dispatcher. Its send/read calls carry the worker's trusted profile ID, active task claim, plan digest and Mission run fence; unassigned tasks receive no messaging capability. This still does not create extra model invocations or autonomous agent processes: those must be connected to the existing scheduler and provider runtime, not simulated by chat labels or background loops. Independent workspaces and the live team UI remain separate follow-up work.
+Assigned read-only worker tasks now invoke a bounded specialist model loop through the existing Mission dispatcher and provider adapter. Each worker receives only its committed task tool plus the scoped inbox/send tools, and its result is accepted only when its own run-local receipts prove successful use of the assigned tool. Send/read operations carry the trusted worker profile, active task claim, plan digest and Mission run fence; the coordinator lease is rechecked before worker tool execution. Write-capable tasks remain on the existing isolated per-task workspace path, with candidate review and revision-CAS integration. The live team UI and richer long-term learning remain follow-up work; neither is simulated by decorative agent labels.
 
 ## Required acceptance coverage
 
 - Concurrent senders cannot reuse a message ID with different content.
+- Two independent specialist workers execute concurrently under one Mission and exchange journal-backed findings.
+- A dependent critical reviewer reads both findings, can issue a challenge, and records a review before the independent task verifier accepts the result.
+- Specialist answer policies validate only that worker's own run-local receipts, preventing cross-worker proof contamination.
+- Parallel write tasks receive separate snapshots and can integrate disjoint reviewed edits concurrently through revision-CAS rebase.
 - A task claim from another task or worker cannot send.
 - A stale task lease cannot send or read.
 - A previous Mission run generation cannot send after takeover.
