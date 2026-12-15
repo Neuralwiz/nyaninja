@@ -86,18 +86,23 @@ test('rejects missing falsifiers and budget expansion', () => {
 });
 
 
-test('appends a fenced proposal to the existing append-only Mission run journal', async () => {
-  const validated = validateAdaptiveExperiment(plan(), {
-    expectedFence: fence, allowedCapabilities: ['browser.snapshot', 'browser.navigate'], now: 123
+test('appends a fenced Product Genome-bound proposal to the existing Mission journal', async () => {
+  const productGenomeDigest = 'b'.repeat(64);
+  const candidate = plan();
+  candidate.productGenomeDigest = productGenomeDigest;
+  const boundFence = { ...fence, productGenomeDigest };
+  const validated = validateAdaptiveExperiment(candidate, {
+    expectedFence: boundFence, allowedCapabilities: ['browser.snapshot', 'browser.navigate'], now: 123
   });
   const journal = new RunJournal({
     runId: fence.runId, missionId: fence.missionId, attemptId: fence.attemptId,
     store: memoryJournalStore()
   });
-  const receipt = await appendAdaptiveExperimentProposal(journal, validated, fence);
+  const receipt = await appendAdaptiveExperimentProposal(journal, validated, boundFence);
   assert.equal(receipt.name, 'adaptive_experiment.proposed');
   assert.equal(receipt.status, 'not_run');
   assert.equal(receipt.input.contractDigest, validated.digest);
+  assert.equal(receipt.input.productGenomeDigest, productGenomeDigest);
   assert.equal(await journal.verify(), true);
   assert.equal(journal.entries.length, 1);
 });
