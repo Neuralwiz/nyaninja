@@ -6,6 +6,7 @@ const isRecord = value => value !== null && typeof value === 'object' && !Array.
 const fail = code => { throw new Error(code); };
 const sha256 = /^[a-f0-9]{64}$/;
 const repositoryPattern = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
+const safeRepository = value => repositoryPattern.test(value) && value.split('/').every(part => part !== '.' && part !== '..');
 
 function validateBinding(binding) {
   if (!isRecord(binding) ||
