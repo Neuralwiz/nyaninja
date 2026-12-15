@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '../core/journal.mjs';
+import { normalizeProjectPath } from '../policy/write-scope.mjs';
 
 export const RUNNER_ARTIFACT_MAX_FILES = 300;
 export const RUNNER_ARTIFACT_MAX_FILE_BYTES = 256 * 1024;
@@ -23,10 +24,10 @@ function validate({ storage, bucket, projectId, prefix }) {
 
 function validatePath(path) {
   if (typeof path !== 'string' || path.length < 1 || path.length > 220 ||
-      path.startsWith('/') || path.includes('\\') || !/^[A-Za-z0-9._/-]+$/.test(path) ||
-      path.split('/').some(part => !part || part === '.' || part === '..')) {
-    fail('RUNNER_ARTIFACT_PATH_INVALID');
-  }
+      /[\u0000-\u001f\u007f]/.test(path)) fail('RUNNER_ARTIFACT_PATH_INVALID');
+  try {
+    if (normalizeProjectPath(path) !== path) fail('RUNNER_ARTIFACT_PATH_INVALID');
+  } catch { fail('RUNNER_ARTIFACT_PATH_INVALID'); }
   return path;
 }
 
