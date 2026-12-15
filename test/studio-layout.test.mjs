@@ -652,3 +652,15 @@ test("The conversation adapts to its available workspace width, including beside
   assert.match(atlas, /\.studio \.chat-message\.user \{ max-width: 92%; \}/);
   assert.match(atlas, /\.starters \{ grid-template-columns: 1fr; gap: 6px; \}/);
 });
+
+test("The chat composer supports accessible native image selection on phones", () => {
+  assert.match(markup, /id="attachScreenshot"[^>]*aria-label="Bifoga bild eller skärmbild"/);
+  assert.match(markup, /id="chatImageInput" hidden type="file" accept="image\/png,image\/jpeg,image\/webp"/);
+  assert.match(appScript, /\$\("#attachScreenshot"\)\.addEventListener\("click",\(\)=>\$\("#chatImageInput"\)\.click\(\)\)/);
+  assert.match(appScript, /\$\("#chatImageInput"\)\.addEventListener\("change",async event=>/);
+  assert.match(appScript, /setAttachment\(await compressScreenshot\(file\),file\.name\)/);
+  assert.match(appScript, /if\(attach\)attach\.disabled=busy/);
+  assert.match(appScript, /function clearAttachment\(\)[\s\S]*?picker\.value=""/);
+  assert.match(cssSource, /\.attach-screenshot:focus-visible/);
+  assert.match(cssSource, /\.attach-screenshot:disabled/);
+});
