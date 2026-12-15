@@ -13,17 +13,7 @@ import { validateGameRequirementContract } from '../../core/game-requirement-con
  * then fetched one per call (Browser Run passes a screenshot through intact
  * only when it is the whole result).
  */
-export const PLAYTEST_KEYS = Object.freeze({
-  ...GAMEPLAY_KEYS,
-  KeyI: { key: 'i', code: 'KeyI', virtualKeyCode: 73 },
-  KeyJ: { key: 'j', code: 'KeyJ', virtualKeyCode: 74 },
-  KeyK: { key: 'k', code: 'KeyK', virtualKeyCode: 75 },
-  KeyP: { key: 'p', code: 'KeyP', virtualKeyCode: 80 },
-  KeyC: { key: 'c', code: 'KeyC', virtualKeyCode: 67 },
-  Tab: { key: 'Tab', code: 'Tab', virtualKeyCode: 9 },
-  Digit5: { key: '5', code: 'Digit5', virtualKeyCode: 53 }
-});
-const FRAME_PRIORITY = ['start', 'attack-1', 'attack-2', 'contact-sheet', 'phone', 'moment-phone', 'moment-desktop', 'kill', 'boss', 'inventory', 'area', 'death', 'restart', 'attack-3', 'move', 'pause'];
+export const PLAYTEST_KEYS = GAMEPLAY_KEYS;
 const MAX_FRAMES = 14;
 const SHA256 = /^[a-f0-9]{64}$/;
 const safeLabel = value => /^[a-z0-9-]{1,32}$/.test(value);
@@ -328,7 +318,7 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
     }
     // Frames live in the page until the next reload, so fetch this scenario's frames now.
     for (const item of run.scenarios[id].shots) {
-      if (frames.length >= MAX_FRAMES || !FRAME_PRIORITY.includes(item.label)) continue;
+      if (frames.length >= MAX_FRAMES || !safeLabel(item.label)) continue;
       try {
         const fetched = await executeBrowser(buildPlaytestFrameFetchCode(item.label));
         const sha256 = frameDigest(fetched?.status === 'completed' ? fetched.result : null);

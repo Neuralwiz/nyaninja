@@ -45,6 +45,12 @@ The audit branch removes the fixed-name gate:
 
 This expands the contract without inventing generic success rules or weakening the independent verification boundary.
 
+## Browser playtest had closed and duplicated input/frame catalogs
+
+The gameplay probe exposed a smaller keyboard set than the autonomous playtester, which manually added missing letters and digits. This meant a project-authored control such as J, K, C or I could work in one test path but be rejected in the other. The playtester also used its built-in frame-label priority list as an allowlist, silently discarding screenshots from project-authored scenarios when their labels were new.
+
+The audit branch centralizes a finite safe key catalog shared by both paths (all letters and digits plus non-destructive navigation keys; F12, Meta, Ctrl/Alt and browser navigation remain excluded). It also treats the built-in frame labels as no longer authoritative: any validated project frame label is retained within the existing 14-frame cap. Built-in labels can remain preferred in future ranking without excluding custom evidence.
+
 ## High-priority integration gaps found
 
 ### A. Runtime target selection is a tested policy module, not a production dispatch path

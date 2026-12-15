@@ -3,28 +3,8 @@ import { Buffer } from "node:buffer";
 import { screenshotIssue } from "../../core/screenshot-image.mjs";
 import { verifyGameplayContract } from '../../core/gameplay-contract.mjs';
 
-export const GAMEPLAY_KEYS = Object.freeze({
-  ArrowLeft: { key: "ArrowLeft", code: "ArrowLeft", virtualKeyCode: 37 },
-  ArrowUp: { key: "ArrowUp", code: "ArrowUp", virtualKeyCode: 38 },
-  ArrowRight: { key: "ArrowRight", code: "ArrowRight", virtualKeyCode: 39 },
-  ArrowDown: { key: "ArrowDown", code: "ArrowDown", virtualKeyCode: 40 },
-  Space: { key: " ", code: "Space", virtualKeyCode: 32 },
-  Enter: { key: "Enter", code: "Enter", virtualKeyCode: 13 },
-  Escape: { key: "Escape", code: "Escape", virtualKeyCode: 27 },
-  ShiftLeft: { key: "Shift", code: "ShiftLeft", virtualKeyCode: 16 },
-  KeyW: { key: "w", code: "KeyW", virtualKeyCode: 87 },
-  KeyA: { key: "a", code: "KeyA", virtualKeyCode: 65 },
-  KeyS: { key: "s", code: "KeyS", virtualKeyCode: 83 },
-  KeyD: { key: "d", code: "KeyD", virtualKeyCode: 68 },
-  KeyE: { key: "e", code: "KeyE", virtualKeyCode: 69 },
-  KeyQ: { key: "q", code: "KeyQ", virtualKeyCode: 81 },
-  KeyR: { key: "r", code: "KeyR", virtualKeyCode: 82 },
-  KeyF: { key: "f", code: "KeyF", virtualKeyCode: 70 },
-  Digit1: { key: "1", code: "Digit1", virtualKeyCode: 49 },
-  Digit2: { key: "2", code: "Digit2", virtualKeyCode: 50 },
-  Digit3: { key: "3", code: "Digit3", virtualKeyCode: 51 },
-  Digit4: { key: "4", code: "Digit4", virtualKeyCode: 52 }
-});
+import { GAMEPLAY_KEYS } from './game-input-catalog.mjs';
+export { GAMEPLAY_KEYS };
 const SHA256 = /^[a-f0-9]{64}$/;
 // Resources the hosting platform injects (Cloudflare Web Analytics) are not the project's failures.
 const PLATFORM_INJECTED = /^https:\/\/static\.cloudflareinsights\.com\//i;

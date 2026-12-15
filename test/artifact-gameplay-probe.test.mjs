@@ -13,6 +13,9 @@ const result={status:'completed',result:{type:'artifact_gameplay_probe',initialI
 test('gameplay probe binds source telemetry to a signed artifact and verifies the requested mechanics',()=>{
   const code=buildArtifactGameplayProbeCode('https://preview.example/game/index.html',[{type:'press',key:'ArrowRight'}]);
   assert.match(code,/__NYANINJA_GAMEPLAY__/);
+  const customControlCode = buildArtifactGameplayProbeCode('https://preview.example/game/index.html',[{type:'press',key:'KeyJ'}]);
+  assert.ok(customControlCode.includes('KeyJ'));
+  assert.throws(() => buildArtifactGameplayProbeCode('https://preview.example/game/index.html',[{type:'press',key:'F12'}]), /KEY_NOT_ALLOWED/);
   const observation=summarizeArtifactGameplayProbe(result,digest,123,['movement','combat','collision','progression']);
   assert.equal(observation.status,'passed');
   assert.equal(observation.verification,'passed');

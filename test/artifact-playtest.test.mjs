@@ -26,7 +26,7 @@ test('every scenario compiles to one bounded Browser Run program with real input
   assert.throws(() => buildPlaytestScenarioCode(URL_, 'move', [{ op: 'key', key: 'F12' }]), /KEY_NOT_ALLOWED/);
   assert.throws(() => buildPlaytestScenarioCode(URL_, 'move', [{ op: 'eval', code: 'x' }]), /OP_INVALID/);
   assert.throws(() => buildPlaytestFrameFetchCode('a"b'), /LABEL_INVALID/);
-  assert.ok(PLAYTEST_KEYS.KeyI && PLAYTEST_KEYS.Tab && !PLAYTEST_KEYS.F12);
+  assert.ok(PLAYTEST_KEYS.KeyI && PLAYTEST_KEYS.KeyZ && PLAYTEST_KEYS.Digit9 && PLAYTEST_KEYS.Tab && !PLAYTEST_KEYS.F12);
 });
 
 test('replaying the recorded Chrome run through the orchestrator yields the same ledger and frames', async () => {
@@ -62,6 +62,7 @@ test('project-authored probes override legacy scenarios only after strict valida
   const calls = [];
   const executeBrowser = async code => {
     calls.push(code);
+    if (code.includes('window.__nyaShots')) return { status: 'completed', result: { type: 'browser_screenshot', mediaType: 'image/jpeg', data: JPEG } };
     if (calls.length === 1) return { status: 'completed', result: {
       type: 'playtest_scenario', scenario: 'boot', contract: true, pageLoaded: true,
       testPlan: { move: [{ op: 'key', key: 'KeyC', ms: 120 }, { op: 'snap', label: 'project-step' }] },
@@ -117,7 +118,7 @@ test('project-defined claims can introduce a new bounded scenario and generic st
     } };
     return { status: 'completed', result: { type: 'playtest_scenario', scenario: 'door-check', contract: true,
       snaps: [{ label: 'before', state: { world: { door: { state: 'closed' } } } }, { label: 'after', state: { world: { door: { state: 'open' } } } }],
-      shots: [], page: { pageErrors: [] } } };
+      shots: [{ label: 'door-opened' }], page: { pageErrors: [] } } };
   };
   const result = await runArtifactPlaytest({ executeBrowser, artifactUrl: URL_, artifactDigest: digest,
     claims: [{ id: 'game_starts', label: 'starts', scenario: 'boot' }], ownerGoal });
@@ -126,6 +127,7 @@ test('project-defined claims can introduce a new bounded scenario and generic st
   assert.match(calls[1], /scenario: "door-check"/);
   assert.equal(result.ledger.claims.find(row => row.id === 'project:door-opens').status, 'proven');
   assert.equal(result.ledger.projectClaimCount, 1);
+  assert.ok(result.frames.some(frame => frame.label === 'door-opened'), 'project-authored frame labels are retained');
 });
 
 test('registered owner requirements must each be covered by an exact-artifact project probe', async () => {
