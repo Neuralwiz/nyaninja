@@ -662,7 +662,12 @@ export function createRunnerBridge({
         if (requireVerifierExecutionAttestation && current.missionTask) {
           const profile = trustedVerifierProfiles.get(verifierId);
           if (!profile) fail('RUNNER_VERIFIER_EXECUTION_PROFILE_NOT_CONFIGURED');
-          if (!isRecord(attestation) ||
+          if (!isRecord(current.missionFence) ||
+              current.missionFence.missionId !== current.missionId ||
+              current.missionFence.runId !== current.runId ||
+              typeof current.missionFence.attemptId !== 'string' ||
+              !Number.isSafeInteger(current.missionFence.generation) || current.missionFence.generation < 1 ||
+              !isRecord(attestation) ||
               attestation.schema !== 'nyaninja/verifier-execution-attestation/v1' ||
               attestation.verifierId !== verifierId ||
               attestation.challenge !== current.verification.challenge ||
