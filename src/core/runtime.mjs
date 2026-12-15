@@ -448,14 +448,18 @@ export function createNyaNinjaRuntime({
           !sharedJournal.entries.some(entry => entry.name === 'cognition.capability_gap_recorded' && entry.output?.gapDigest === gapDigest) ||
           !sharedJournal.entries.some(entry => entry.name === 'cognition.capability_hypotheses_recorded' &&
             entry.input?.gapDigest === gapDigest && entry.input?.hypothesesDigest === hypothesesDigest &&
-            entry.input?.researchDigest === researchDigest && entry.output?.candidateDigests?.includes(experiment.candidateDigest)) ||
+            entry.input?.researchDigest === researchDigest && entry.output?.candidates?.some(candidate => candidate.candidateDigest === experiment.candidateDigest)) ||
           !sharedJournal.entries.some(entry => entry.name === 'cognition.capability_research_recorded' &&
             entry.input?.gapDigest === gapDigest && entry.input?.researchDigest === researchDigest) ||
           !sharedJournal.entries.some(entry => entry.name === 'cognition.capability_candidate_build' &&
             entry.status === 'completed' && entry.input?.gapDigest === gapDigest &&
             entry.input?.researchDigest === researchDigest && entry.input?.hypothesesDigest === hypothesesDigest &&
             entry.input?.hypothesisId && entry.output?.candidateDigest === experiment.candidateDigest &&
-            entry.output?.independentlyVerified === true)) {
+            entry.output?.independentlyVerified === true &&
+            sharedJournal.entries.some(hypothesisEntry => hypothesisEntry.name === 'cognition.capability_hypotheses_recorded' &&
+              hypothesisEntry.input?.hypothesesDigest === hypothesesDigest &&
+              hypothesisEntry.output?.candidates?.some(candidate => candidate.id === entry.input.hypothesisId &&
+                candidate.candidateDigest === experiment.candidateDigest)))) {
       throw new Error('CAPABILITY_EXPERIMENT_NOT_BOUND_TO_RESEARCHED_HYPOTHESES');
     }
     const receipt = await sharedJournal.append({
@@ -582,6 +586,7 @@ export function createNyaNinjaRuntime({
       input: { missionId, projectId, gapDigest: gap.digest, researchDigest: research.digest, hypothesesDigest: result.digest },
       output: { hypothesisCount: result.hypotheses.length,
         candidateDigests: result.hypotheses.map(item => item.candidateDigest),
+        candidates: result.hypotheses.map(item => ({ id: item.id, strategy: item.strategy, candidateDigest: item.candidateDigest })),
         strategies: result.hypotheses.map(item => item.strategy),
         noChangeControlRequired: true, candidateExecution: false, executionAuthority: 'none' }
     });
