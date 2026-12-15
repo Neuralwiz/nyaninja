@@ -242,6 +242,7 @@ export async function runAgent({
  let currentResonanceField=systemSelfModel.resonance;
  const previousPhantomReceipt=[...(journal.entries??[])].reverse().find(entry=>entry?.kind==='cognition'&&entry?.name==='phantom.prediction'&&entry?.output?.reflexState?.schema==='nyaninja/reflex-backoff/v1');
  let phantomReflex=previousPhantomReceipt?.output?.reflexState??null,lastPhantomDigest=null;
+ let lastPhantomObservedToolSeq=Number.isSafeInteger(previousPhantomReceipt?.output?.lastToolReceiptSeq)?previousPhantomReceipt.output.lastToolReceiptSeq:0;
  const upsertSystemSelfModel=list=>{
   const index=list.findIndex(message=>message?.role==='system'&&typeof message.content==='string'&&
    message.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL (runtime-derived; not permission):'));
@@ -421,9 +422,10 @@ export async function runAgent({
   const phantom=observePhantom({
    receipts:journal.entries, noProgressStreak:stalled, elapsedMs:now()-started,
    remainingMs:remainingRunMs(), maxRunMs:policy.maxRunMs, now:now(),
-   progress:latestToolReceipt?.status==='ok', previousReflex:phantomReflex
+   progress:Number.isSafeInteger(latestToolReceipt?.seq)&&latestToolReceipt.seq>lastPhantomObservedToolSeq&&latestToolReceipt.status==='ok', previousReflex:phantomReflex
   });
   phantomReflex=phantom.reflex;
+  lastPhantomObservedToolSeq=Math.max(lastPhantomObservedToolSeq,Number.isSafeInteger(latestToolReceipt?.seq)?latestToolReceipt.seq:0);
   const shadowThread=buildShadowThread({phantom,resonance:currentResonanceField});
   emit({type:'agent.phantom_state',step,digest:phantom.digest,pressure:phantom.pressure,
    trend:phantom.trend,forecast:phantom.forecast,hotpoints:phantom.hotpoints,
@@ -443,7 +445,7 @@ export async function runAgent({
     input:{step,source:'bounded_runtime_receipts'},
     output:{digest:phantom.digest,pressure:phantom.pressure,trend:phantom.trend,
      forecast:phantom.forecast,hotpoints:phantom.hotpoints,reflex:phantom.reflex.mode,
-     shadowHypothesisCount:shadowThread.hypotheses.length,reflexState:phantom.reflex,actionTaken:false}});
+     shadowHypothesisCount:shadowThread.hypotheses.length,reflexState:phantom.reflex,lastToolReceiptSeq:lastPhantomObservedToolSeq,actionTaken:false}});
    lastPhantomDigest=phantom.digest;
   }
   emit({type:'agent.model_started',step,provider:model.provider??null,model:model.model??null});
