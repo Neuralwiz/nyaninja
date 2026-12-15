@@ -9,6 +9,7 @@ import {buildResonanceField,formatResonanceField} from './resonance-bridge.mjs';
 import {observePhantom,formatPhantomObservation} from './phantom-observer.mjs';
 import {buildShadowThread} from './shadow-thread.mjs';
 import {observeAegis,formatAegisObservation} from './aegis-core.mjs';
+import {observeThermalHorizon,formatThermalHorizon} from './thermal-horizon.mjs';
 import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const bounded=(value,limit=12000)=>{
@@ -244,6 +245,7 @@ export async function runAgent({
  const previousPhantomReceipt=[...(journal.entries??[])].reverse().find(entry=>entry?.kind==='cognition'&&entry?.name==='phantom.prediction'&&entry?.output?.reflexState?.schema==='nyaninja/reflex-backoff/v1');
  let phantomReflex=previousPhantomReceipt?.output?.reflexState??null,lastPhantomDigest=null;
  let lastAegisStateKey=null;
+ let lastThermalStateKey=null;
  let lastPhantomObservedToolSeq=Number.isSafeInteger(previousPhantomReceipt?.output?.lastToolReceiptSeq)?previousPhantomReceipt.output.lastToolReceiptSeq:0;
  const upsertSystemSelfModel=list=>{
   const index=list.findIndex(message=>message?.role==='system'&&typeof message.content==='string'&&
@@ -466,6 +468,31 @@ export async function runAgent({
   };
   upsertAegis(messages);
   upsertAegis(baseMessages);
+  // Thermal Horizon measures cognitive pressure without spending another model call.
+  // Its dimensionless index separates uncertainty, stagnation and resource pressure.
+  const thermal=observeThermalHorizon({receipts:journal.entries,noProgressStreak:stalled,
+   remainingMs:remainingRunMs(),maxRunMs:policy.maxRunMs});
+  const thermalStateKey=JSON.stringify({band:thermal.thermal.band,limitingFactor:thermal.limitingFactor,
+   recommendation:thermal.recommendation,signals:thermal.signals});
+  emit({type:'agent.thermal_horizon',step,digest:thermal.digest,thermal:thermal.thermal,
+   limitingFactor:thermal.limitingFactor,productiveSignal:thermal.productiveSignal,
+   recommendation:thermal.recommendation,actionTaken:false,executionAuthority:'none'});
+  const thermalMessage={role:'system',content:formatThermalHorizon(thermal)};
+  const upsertThermal=list=>{
+   const index=list.findIndex(message=>message?.role==='system'&&typeof message.content==='string'&&message.content.startsWith('THERMAL HORIZON (advisory; dimensionless index, not physical temperature):'));
+   if(index>=0)list[index]=thermalMessage;
+   else list.splice(Math.max(0,list.length-1),0,thermalMessage);
+  };
+  upsertThermal(messages);
+  upsertThermal(baseMessages);
+  if(thermalStateKey!==lastThermalStateKey){
+   await record({kind:'cognition',name:'thermal.horizon_state',status:'completed',
+    input:{step,source:'bounded_runtime_receipts'},
+    output:{digest:thermal.digest,thermal:thermal.thermal,limitingFactor:thermal.limitingFactor,
+     productiveSignal:thermal.productiveSignal,recommendation:thermal.recommendation,
+     actionTaken:false,executionAuthority:'none'}});
+   lastThermalStateKey=thermalStateKey;
+  }
   if(aegisStateKey!==lastAegisStateKey){
    await record({kind:'cognition',name:'aegis.protective_state',status:'completed',
     input:{step,source:'bounded_runtime_receipts'},
