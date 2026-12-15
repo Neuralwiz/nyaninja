@@ -39,7 +39,7 @@ export function normalizeCognitiveSignals(inputs = []) {
   return signals;
 }
 
-export function resolveCognitiveIntent({ signals = [], taskRisk = 'normal', userIntent = null } = {}) {
+export function resolveCognitiveIntent({ signals = [], taskRisk = 'unknown', userIntent = null } = {}) {
   const normalized = normalizeCognitiveSignals(signals);
   const byId = Object.fromEntries(normalized.map(signal => [signal.id, signal]));
   const value = id => byId[id]?.value ?? 0;
@@ -87,7 +87,7 @@ export function resolveCognitiveIntent({ signals = [], taskRisk = 'normal', user
     schema: SCHEMA,
     intent: { primary, rationale, curiosity, evidence },
     signals: normalized,
-    taskRisk: ['low', 'normal', 'high', 'critical'].includes(taskRisk) ? taskRisk : 'normal',
+    taskRisk: ['unknown', 'low', 'normal', 'high', 'critical'].includes(taskRisk) ? taskRisk : 'unknown',
     boundary: {
       advisoryOnly: true,
       actionTaken: false,
