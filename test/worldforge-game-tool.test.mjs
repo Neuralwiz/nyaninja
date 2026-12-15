@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
 import { createWorldForgeGameTool } from '../src/worldforge/worldforge-game-tool.mjs';
+import { GAME_ASSET_SET_INPUT_SCHEMA } from '../src/core/game-asset-set.mjs';
+import { validateToolArguments } from '../src/core/tool-registry.mjs';
 
 const world = (id, production) => ({
   id, seed: 71, horizon: 6,
@@ -34,6 +36,7 @@ test('WorldForge chat tool creates paired simulation, scenario findings and a co
   assert.ok(result.assetSetDraft.assets.length >= 2 && result.assetSetDraft.assets.length <= 6);
   assert.ok(result.assetSetDraft.styleBible.palette.length >= 3);
   assert.match(result.assetSetDraft.styleBible.styleId, /^worldforge-/);
+  assert.deepEqual(validateToolArguments(GAME_ASSET_SET_INPUT_SCHEMA, result.assetSetDraft), { ok: true });
   for (const asset of result.assetSetDraft.assets) {
     assert.ok(asset.binding.gameObjectId);
     assert.ok(asset.pathBase.startsWith('public/assets/worldforge/'));
