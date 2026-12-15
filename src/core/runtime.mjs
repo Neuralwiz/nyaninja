@@ -192,7 +192,8 @@ export function createNyaNinjaRuntime({
             },
             output: {
               toolName: event.selection.toolName, toolVersion: event.selection.toolVersion,
-              mode: event.selection.mode, candidates: event.selection.candidates
+              mode: event.selection.mode, contractSha256: event.selection.contractSha256,
+              candidates: event.selection.candidates
             }
           });
         }
