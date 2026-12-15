@@ -17,14 +17,17 @@ WorldForge is a simulation capability inside the existing NyaNinja Mission runti
 ## Evidence boundaries
 
 - A simulation is not a physical experiment and is never labeled real-world validated.
-- The current stress set is visible to the comparison. It is a paired robustness check, **not** an independently unseen holdout. Generalization claims require a trusted sealed-holdout provider.
+- The current stress set is visible to the comparison. It is a paired robustness check, **not** an independently unseen holdout.
+- `evaluateWorldHoldout()` now creates a nonce-bound request for a provider-owned sealed scenario set. The provider receives both world models and an opaque request, but the caller does not supply or receive scenario definitions.
+- The runtime accepts a holdout result only when its attestation is structurally bound to the request and a separately injected trusted signature verifier approves it. A hash or self-asserted `sealed` flag is not sufficient.
+- If no provider or trusted verifier is connected, the result is `not_run` or `unknown`; it cannot be interpreted as generalization evidence. The provider implementation and its signing/verification key management are not yet connected.
 - Digests prove payload integrity, not the authenticity of measurements or the validity of physical assumptions.
 - Resource units are explicit, but the model does not yet include cross-unit conversion, thermodynamic exergy, spatial constraints, agent behavior, ecology, uncertainty distributions or calibrated real-world models.
 - A candidate world is never accepted, promoted or connected to external effects by WorldForge.
 
 ## Next evidence-backed stages
 
-- Add a trusted sealed scenario provider with commitment-before-candidate and independently verified reveal.
+- Connect a trusted sealed scenario provider with commitment-before-candidate and independently verified attestation; add provider-side replay protection and independent scenario generation.
 - Add typed conversion edges with explicit dimensional analysis and conservation contracts.
 - Add bounded agent/ecosystem behavior through declarative transition rules, not arbitrary source execution.
 - Add calibrated uncertainty, sensitivity analysis and multiple seeded replications.
