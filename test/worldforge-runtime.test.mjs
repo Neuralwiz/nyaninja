@@ -58,3 +58,52 @@ test('WorldForge runs paired multi-seed replications through the same Mission jo
     entry.name === 'cognition.worldforge_replication' &&
     entry.output?.replicationDigest === result.digest));
 });
+
+test('WorldForge creates a data-driven game brief and binds Reality observations to Mission', async () => {
+  const runtime = createNyaNinjaRuntime({ runId: 'worldforge-game-bridge-test' });
+  const model = await runtime.createWorldModel(worldInput('playable-world'));
+  const simulation = await runtime.simulateWorld({ model });
+  const brief = await runtime.createWorldGameBrief({ model, simulation });
+  assert.equal(brief.world.digest, model.digest);
+  assert.equal(brief.simulation.digest, simulation.digest);
+  assert.equal(brief.gameDesign.genre, 'model_derived_not_preselected');
+  assert.equal(brief.assetRequests.length, model.resources.length + model.nodes.length + model.flows.length);
+  assert.equal(brief.authority.assetsGenerated, false);
+  assert.equal(brief.realityLoop.simulatedEvidenceCannotSatisfyRuntimeChecks, true);
+  const observation = await runtime.recordWorldGameRealityObservation({
+    brief,
+    observation: {
+      buildArtifactDigest: 'a'.repeat(64), assetManifestDigest: 'b'.repeat(64),
+      status: 'observed',
+      checks: [
+        { id: 'browser-load', status: 'observed', evidenceRef: 'browser-run:42', evidenceDigest: 'c'.repeat(64) },
+        { id: 'input-response', status: 'observed', evidenceRef: 'playtest:42', evidenceDigest: 'd'.repeat(64) }
+      ]
+    }
+  });
+  assert.equal(observation.status, 'observed');
+  assert.equal(observation.evidenceBoundary.independentlyVerified, false);
+  assert.equal(observation.authority.candidatePromoted, false);
+  assert.ok(runtime.journal.entries.some(entry =>
+    entry.name === 'cognition.worldforge_game_brief_created' &&
+    entry.output?.briefDigest === brief.digest));
+  assert.ok(runtime.journal.entries.some(entry =>
+    entry.name === 'mission.worldforge_game_reality_observed' &&
+    entry.output?.observationDigest === observation.digest));
+});
+
+test('WorldForge game bridge rejects foreign simulation receipts and dishonest observation status', async () => {
+  const runtime = createNyaNinjaRuntime({ runId: 'worldforge-game-bridge-owner' });
+  const foreign = createNyaNinjaRuntime({ runId: 'worldforge-game-bridge-foreign' });
+  const model = await foreign.createWorldModel(worldInput('foreign-game-world'));
+  const simulation = await foreign.simulateWorld({ model });
+  await assert.rejects(() => runtime.createWorldGameBrief({ model, simulation }),
+    /WORLDFORGE_GAME_BRIEF_SOURCES_NOT_BOUND_TO_MISSION/);
+  const localModel = await runtime.createWorldModel(worldInput('local-game-world'));
+  const localRun = await runtime.simulateWorld({ model: localModel });
+  const brief = await runtime.createWorldGameBrief({ model: localModel, simulation: localRun });
+  await assert.rejects(() => runtime.recordWorldGameRealityObservation({
+    brief, observation: { buildArtifactDigest: 'a'.repeat(64), assetManifestDigest: 'b'.repeat(64),
+      status: 'observed', checks: [{ id: 'load', status: 'not_run', evidenceRef: 'not-run' }] }
+  }), /WORLDFORGE_GAME_REALITY_STATUS_MISMATCH/);
+});
