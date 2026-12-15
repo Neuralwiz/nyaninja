@@ -39,16 +39,17 @@ export function toolCallSubject(name, args) {
     const query = clean(args.query ?? args.q, 80);
     return query && !looksSecret(query) ? query : null;
   }
-  if (tool === 'web_read' || tool.startsWith('browser_')) {
+  if (tool === 'browser_act') {
     // A navigation action carries its URL at the top level. Expose only the sanitized
     // destination (host + path); never inspect click targets, typed values or form selections.
-    if (tool === 'browser_act' && args.type === 'navigate') {
-      return displayUrl(args.url);
-    }
-    if (tool === 'browser_act_sequence' && Array.isArray(args.steps)) {
-      const navigation = [...args.steps].reverse().find(step => step?.type === 'navigate');
-      if (navigation) return displayUrl(navigation.url);
-    }
+    return args.type === 'navigate' ? displayUrl(args.url) : null;
+  }
+  if (tool === 'browser_act_sequence') {
+    const navigation = Array.isArray(args.steps)
+      ? [...args.steps].reverse().find(step => step?.type === 'navigate') : null;
+    return navigation ? displayUrl(navigation.url) : null;
+  }
+  if (tool === 'web_read' || tool.startsWith('browser_')) {
     return displayUrl(args.url ?? args.pageUrl ?? args.startUrl);
   }
   if (tool === 'workspace_apply_edits') {
