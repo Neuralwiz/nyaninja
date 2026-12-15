@@ -1,11 +1,9 @@
 import { createHash } from 'node:crypto';
-import { createWorldModel } from './world-model.mjs';
+import { createWorldModel, verifyWorldModel } from './world-model.mjs';
 import { simulateWorld } from './world-engine.mjs';
 import { verifyWorldBreakPlan } from './world-breaker.mjs';
-import { compareWorlds } from './world-comparison.mjs';
 
 const sha = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const finite = value => Number.isFinite(value);
 
 function aggregate(values) {
   const sorted = [...values].sort((a, b) => a - b);
@@ -23,11 +21,16 @@ function withSeed(model, seed) {
 export function replicateWorldComparison({
   baseline, candidate, breakPlan, seeds = null, replicationCount = 5, maxRuns = 1000
 } = {}) {
-  if (!verifyWorldBreakPlan(breakPlan) || breakPlan.modelDigest !== baseline?.digest) {
-    throw new Error('WORLDFORGE_REPLICATION_BREAK_PLAN_INVALID');
-  }
-  // Reuse the canonical topology and scenario validation from the paired evaluator.
-  compareWorlds({ baseline, candidate, breakPlan });
+  const compatible = verifyWorldModel(baseline) && verifyWorldModel(candidate) &&
+    verifyWorldBreakPlan(breakPlan) && breakPlan.modelDigest === baseline.digest &&
+    baseline.horizon === candidate.horizon &&
+    baseline.resources.map(item => item.id + ':' + item.unit).join('|') ===
+      candidate.resources.map(item => item.id + ':' + item.unit).join('|') &&
+    baseline.nodes.map(item => item.id).sort().join('|') ===
+      candidate.nodes.map(item => item.id).sort().join('|') &&
+    baseline.flows.map(item => item.id).sort().join('|') ===
+      candidate.flows.map(item => item.id).sort().join('|');
+  if (!compatible) throw new Error('WORLDFORGE_REPLICATION_BREAK_PLAN_INVALID');
   if (!Number.isInteger(maxRuns) || maxRuns < 2 || maxRuns > 2000) {
     throw new Error('WORLDFORGE_REPLICATION_BUDGET_INVALID');
   }
