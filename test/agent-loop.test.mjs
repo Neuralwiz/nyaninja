@@ -1065,3 +1065,54 @@ test('legacy checkpoint cleanup conflict fails closed before model or tools exec
  }),/AGENT_CHECKPOINT_LEGACY_UNVERIFIED_CLEANUP_FAILED/);
  assert.equal(modelCalls,0);
 });
+
+
+test('GitHub authentication failure stops private work and returns a connection handoff',async()=>{
+ const events=[];let modelCalls=0;
+ const registry=new ToolRegistry().register({
+  name:'github_probe',description:'Verify the connected GitHub account',risk:'read',
+  capabilities:['github.connection.read'],effects:['network.read'],
+  execute:async()=>{throw new Error('GITHUB_TOKEN_REAUTH_REQUIRED');}
+ });
+ const model={complete:async()=>{modelCalls++;return {kind:'tool_calls',calls:[{id:'github-auth-1',name:'github_probe',arguments:{}}]};}};
+ const result=await runAgent({
+  runId:'github-auth-handoff',goal:'Inspect private GitHub settings',model,registry,
+  authorizeTool:allow,answerPolicy,toolCapabilities:['github.connection.read'],
+  onEvent:event=>events.push(event)
+ });
+ assert.equal(result.status,'blocked');
+ assert.equal(result.reason,'GITHUB_TOKEN_REAUTH_REQUIRED');
+ assert.deepEqual(result.connectionHandoff,{provider:'github',action:'reconnect',reason:'GITHUB_TOKEN_REAUTH_REQUIRED',toolName:'github_probe'});
+ assert.equal(modelCalls,1,'private work stops immediately instead of trying public search or another untrusted path');
+ assert.ok(events.some(event=>event.type==='agent.connection_required'&&event.provider==='github'&&event.action==='reconnect'));
+ assert.ok(result.receipts.some(receipt=>receipt.name==='github_probe'&&receipt.status==='failed'));
+});
+
+test('blocked terminal runtime is diagnosed and the model receives only real alternatives',async()=>{
+ const events=[];let calls=0,secondMessages=null,thirdMessages=null,terminalExecutions=0,alternativeExecutions=0;
+ const registry=new ToolRegistry()
+  .register({name:'terminal_exec',description:'Run shell commands',risk:'write',capabilities:['process.execute'],
+   execute:async()=>{terminalExecutions++;throw new Error('SHELL_EXECUTION_BLOCKED');}})
+  .register({name:'workspace_search',description:'Search the project workspace',risk:'read',capabilities:['workspace.read'],
+   execute:async()=>{alternativeExecutions++;return {matches:[]};}});
+ const model={complete:async({messages})=>{
+  calls++;
+  if(calls===1)return {kind:'tool_calls',calls:[{id:'blocked-shell',name:'terminal_exec',arguments:{command:'gh api repos/Neuralwiz/nyaninja'}}]};
+  if(calls===2){secondMessages=structuredClone(messages);return {kind:'tool_calls',calls:[{id:'blocked-shell-retry',name:'terminal_exec',arguments:{command:'gh api repos/Neuralwiz/nyaninja'}}]};}
+  if(calls===3){thirdMessages=structuredClone(messages);return {kind:'tool_calls',calls:[{id:'safe-alternative',name:'workspace_search',arguments:{query:'branch protection'}}]};}
+  return {kind:'final',text:'The shell was unavailable; its retry was suppressed and I used the available workspace search instead.'};
+ }};
+ const result=await runAgent({
+  runId:'shell-capability-fallback',goal:'Inspect the repository',model,registry,
+  authorizeTool:allow,answerPolicy,toolCapabilities:['process.execute','workspace.read'],
+  onEvent:event=>events.push(event)
+ });
+ assert.equal(result.status,'completed');
+ assert.equal(terminalExecutions,1);
+ assert.equal(alternativeExecutions,1);
+ assert.ok(secondMessages.some(message=>message.role==='system'&&/Do not call the same unavailable or failed tool again/.test(message.content)));
+ assert.ok(secondMessages.some(message=>message.role==='tool'&&message.name==='terminal_exec'&&/SHELL_EXECUTION_BLOCKED/.test(message.content)));
+ assert.ok(thirdMessages.some(message=>message.role==='tool'&&message.name==='terminal_exec'&&/TOOL_RETRY_SUPPRESSED/.test(message.content)));
+ assert.ok(events.some(event=>event.type==='agent.capability_unavailable'&&event.name==='terminal_exec'&&event.reason==='SHELL_EXECUTION_BLOCKED'));
+ assert.ok(events.some(event=>event.type==='agent.tool_retry_suppressed'&&event.name==='terminal_exec'));
+});

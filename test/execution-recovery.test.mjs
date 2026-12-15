@@ -1,0 +1,73 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  classifyExecutionBlocker,
+  buildExecutionRecoveryInstruction
+} from '../src/core/execution-recovery.mjs';
+
+test('GitHub authentication failures become a reconnect handoff, not a blind retry', () => {
+  const diagnosis = classifyExecutionBlocker({ code: 'GITHUB_TOKEN_REAUTH_REQUIRED', toolName: 'github_list_repositories' });
+  assert.equal(diagnosis.category, 'authentication_required');
+  assert.equal(diagnosis.provider, 'github');
+  assert.equal(diagnosis.action, 'reconnect');
+  assert.equal(diagnosis.safeToRetry, true);
+  assert.equal(diagnosis.stopCurrentPath, true);
+});
+
+test('GitHub authorization and server configuration failures are not confused with login', () => {
+  assert.equal(classifyExecutionBlocker({ code: 'GITHUB_PERMISSION_DENIED' }).category, 'authorization_required');
+  assert.equal(classifyExecutionBlocker({ code: 'GITHUB_REPOSITORY_NOT_GRANTED' }).action, 'grant_repository');
+  assert.equal(classifyExecutionBlocker({ code: 'GITHUB_ACCOUNT_SELECTION_REQUIRED' }).action, 'select_account');
+  assert.equal(classifyExecutionBlocker({ code: 'GITHUB_OAUTH_NOT_CONFIGURED' }).category, 'integration_not_configured');
+  assert.equal(classifyExecutionBlocker({ code: 'GITHUB_OAUTH_NOT_CONFIGURED' }).safeToRetry, false);
+  assert.equal(classifyExecutionBlocker({ code: 'GITHUB_CONNECTION_CREDENTIAL_INVALID' }).action, 'reconnect');
+  assert.equal(classifyExecutionBlocker({ code: 'GITHUB_PROVIDER_CONFIGURATION_INVALID' }).category, 'integration_not_configured');
+  assert.equal(classifyExecutionBlocker({ code: 'GITHUB_API_REQUEST_FAILED' }).category, 'transient_failure');
+});
+
+test('blocked shell/container execution selects a different capability without retrying shell', () => {
+  const diagnosis = classifyExecutionBlocker({ code: 'SHELL_EXECUTION_BLOCKED', toolName: 'terminal_exec' });
+  assert.equal(diagnosis.category, 'capability_unavailable');
+  assert.equal(diagnosis.action, 'select_alternative_tool');
+  assert.equal(diagnosis.safeToRetry, false);
+});
+
+test('recovery instruction is grounded in the actual available tool list', () => {
+  const instruction = buildExecutionRecoveryInstruction({
+    toolName: 'terminal_exec',
+    diagnosis: classifyExecutionBlocker({ code: 'SHELL_EXECUTION_BLOCKED', toolName: 'terminal_exec' }),
+    availableTools: ['web_read', 'workspace_search', 'terminal_exec', 'invalid name'],
+    missingCapabilities: ['process.execute']
+  });
+  assert.match(instruction, /Do not call the same unavailable or failed tool again/);
+  assert.match(instruction, /web_read, workspace_search/);
+  assert.match(instruction, /Missing capabilities: process.execute/);
+  assert.doesNotMatch(instruction, /invalid name/);
+  assert.doesNotMatch(instruction, /terminal_exec, workspace_search/);
+});
+
+test('unclassified diagnostics remain non-retryable and do not infer provider access', () => {
+  const diagnosis = classifyExecutionBlocker({ code: 'SOMETHING_UNKNOWN' });
+  assert.equal(diagnosis.category, 'unclassified_failure');
+  assert.equal(diagnosis.provider, null);
+  assert.equal(diagnosis.safeToRetry, false);
+});
+
+test('invalid arguments can be corrected while transient errors require bounded retry', () => {
+  const invalid = classifyExecutionBlocker({ code: 'TOOL_ARGUMENTS_INVALID' });
+  assert.equal(invalid.category, 'invalid_arguments');
+  assert.match(buildExecutionRecoveryInstruction({ toolName: 'workspace_search', diagnosis: invalid }), /corrected call to this same tool is allowed/i);
+  const transient = classifyExecutionBlocker({ code: 'NETWORK_TIMEOUT' });
+  assert.equal(transient.category, 'transient_failure');
+  assert.match(buildExecutionRecoveryInstruction({ toolName: 'web_read', diagnosis: transient }), /at most one bounded retry/i);
+});
+
+test('natural-language shell blocked errors are classified as unavailable execution capability', () => {
+  const diagnosis = classifyExecutionBlocker({
+    code: 'TOOL_EXECUTION_FAILED',
+    toolName: 'terminal_exec',
+    message: 'The shell is blocked'
+  });
+  assert.equal(diagnosis.category, 'capability_unavailable');
+  assert.equal(diagnosis.action, 'select_alternative_tool');
+});
