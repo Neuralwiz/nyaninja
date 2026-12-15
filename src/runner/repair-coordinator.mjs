@@ -45,6 +45,29 @@ function missionBotProfilesFromEnvironment(env) {
   catch { throw new Error('MISSION_BOT_PROFILES_CONFIG_INVALID'); }
 }
 
+function verifierExecutionProfilesFromEnvironment(env) {
+  const encoded = env.VERIFIER_EXECUTION_PROFILES_JSON;
+  if (encoded == null || encoded === '') return null;
+  if (typeof encoded !== 'string' || encoded.length > 32 * 1024) {
+    throw new Error('VERIFIER_EXECUTION_PROFILES_CONFIG_INVALID');
+  }
+  let profiles;
+  try { profiles = JSON.parse(encoded); }
+  catch { throw new Error('VERIFIER_EXECUTION_PROFILES_CONFIG_INVALID'); }
+  if (!profiles || typeof profiles !== 'object' || Array.isArray(profiles) ||
+      Object.keys(profiles).length < 1 || Object.keys(profiles).length > 32) {
+    throw new Error('VERIFIER_EXECUTION_PROFILES_CONFIG_INVALID');
+  }
+  return profiles;
+}
+
+function requireVerifierExecutionAttestationFromEnvironment(env) {
+  const value = env.RUNNER_REQUIRE_VERIFIER_EXECUTION_ATTESTATION;
+  if (value == null || value === '' || value === 'false') return false;
+  if (value === 'true') return true;
+  throw new Error('RUNNER_VERIFIER_ATTESTATION_POLICY_INVALID');
+}
+
 function missionBindingsFromEnvironment(env, key) {
   const encoded = env[key];
   if (encoded == null || encoded === '') return null;
@@ -124,7 +147,9 @@ export class RepairCoordinator extends DurableObject {
       store: createDurableObjectRunnerStore({ storage: ctx.storage, prefix: 'nyaninja:runner:' }),
       signingKey,
       keyId: env.RUNNER_RECEIPT_KEY_ID || 'runner-bridge-v1',
-      requireMissionFence: true
+      requireMissionFence: true,
+      verifierExecutionProfiles: verifierExecutionProfilesFromEnvironment(env),
+      requireVerifierExecutionAttestation: requireVerifierExecutionAttestationFromEnvironment(env)
     });
   }
 
