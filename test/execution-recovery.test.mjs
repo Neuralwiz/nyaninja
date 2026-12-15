@@ -20,6 +20,9 @@ test('GitHub authorization and server configuration failures are not confused wi
   assert.equal(classifyExecutionBlocker({ code: 'GITHUB_ACCOUNT_SELECTION_REQUIRED' }).action, 'select_account');
   assert.equal(classifyExecutionBlocker({ code: 'GITHUB_OAUTH_NOT_CONFIGURED' }).category, 'integration_not_configured');
   assert.equal(classifyExecutionBlocker({ code: 'GITHUB_OAUTH_NOT_CONFIGURED' }).safeToRetry, false);
+  assert.equal(classifyExecutionBlocker({ code: 'GITHUB_CONNECTION_CREDENTIAL_INVALID' }).action, 'reconnect');
+  assert.equal(classifyExecutionBlocker({ code: 'GITHUB_PROVIDER_CONFIGURATION_INVALID' }).category, 'integration_not_configured');
+  assert.equal(classifyExecutionBlocker({ code: 'GITHUB_API_REQUEST_FAILED' }).category, 'transient_failure');
 });
 
 test('blocked shell/container execution selects a different capability without retrying shell', () => {
