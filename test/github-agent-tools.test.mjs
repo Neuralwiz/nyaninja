@@ -53,8 +53,11 @@ test('missing connection and multiple accounts become explicit owner-action bloc
     { provider: 'github', accountId: '42' }, { provider: 'github', accountId: '84' }
   ] });
   await assert.rejects(multiple.tools[0].execute({}), /GITHUB_ACCOUNT_SELECTION_REQUIRED/);
-  const selected = await multiple.tools[0].execute({ accountId: '84' });
-  assert.equal(selected.accountId, '42', 'the provider identity mismatch must not be hidden');
+  const selected = fixture({ connections: [
+    { provider: 'github', accountId: '42' }, { provider: 'github', accountId: '84' }
+  ], identityValue: { accountId: '84', login: 'SecondAccount', installationCount: 2 } });
+  const selectedResult = await selected.tools[0].execute({ accountId: '84' });
+  assert.equal(selectedResult.accountId, '84');
 });
 
 test('GitHub tool preflight distinguishes unavailable vault, expired token and identity mismatch', async () => {
