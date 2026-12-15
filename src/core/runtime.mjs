@@ -438,11 +438,22 @@ export function createNyaNinjaRuntime({
 
   const createCapabilityExperiment = async input => {
     const experiment = buildCapabilityExperiment(input);
+    const gapDigest = input?.gapDigest ?? null;
+    const hypothesesDigest = input?.hypothesesDigest ?? null;
+    if ((gapDigest !== null || hypothesesDigest !== null) &&
+        (!gapDigest || !hypothesesDigest ||
+          !sharedJournal.entries.some(entry => entry.name === 'cognition.capability_gap_recorded' && entry.output?.gapDigest === gapDigest) ||
+          !sharedJournal.entries.some(entry => entry.name === 'cognition.capability_hypotheses_recorded' &&
+            entry.input?.gapDigest === gapDigest && entry.input?.hypothesesDigest === hypothesesDigest &&
+            entry.output?.candidateDigests?.includes(experiment.candidateDigest)))) {
+      throw new Error('CAPABILITY_EXPERIMENT_NOT_BOUND_TO_RESEARCHED_HYPOTHESES');
+    }
     const receipt = await sharedJournal.append({
       kind: 'cognition', name: 'cognition.capability_experiment_created', status: 'completed',
       input: { missionId, projectId, experimentId: experiment.experimentId,
         experimentDigest: experiment.digest, capability: experiment.capability,
-        taskClass: experiment.taskClass, baselineDigest: experiment.baselineDigest,
+        taskClass: experiment.taskClass, gapDigest, hypothesesDigest,
+        baselineDigest: experiment.baselineDigest,
         candidateDigest: experiment.candidateDigest, evaluatorDigest: experiment.evaluatorDigest },
       output: { requiredArms: experiment.protocol.requiredArms,
         heldOutTasksRequired: true, productionMutation: false, executionAuthority: 'none' }
@@ -508,6 +519,9 @@ export function createNyaNinjaRuntime({
       entry.input?.candidateDigest === candidateDigest);
     const candidateProposed = sharedJournal.entries.some(entry =>
       entry.name === 'cognition.capability_hypotheses_recorded' &&
+      entry.input?.hypothesesDigest === sharedJournal.entries.find(experimentEntry =>
+        experimentEntry.name === 'cognition.capability_experiment_created' &&
+        experimentEntry.input?.experimentDigest === evaluation?.experimentDigest)?.input?.hypothesesDigest &&
       entry.output?.candidateDigests?.includes(candidateDigest));
     if (!evaluationRecorded || !experimentBound || !candidateProposed) throw new Error('CAPABILITY_PROMOTION_NOT_BOUND_TO_MISSION_EVIDENCE');
     const assessment = assessCapabilityPromotionEvidence({
