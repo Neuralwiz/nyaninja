@@ -5442,7 +5442,9 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
             else if (event.type === 'agent.connection_required') send('status', {
               phase: 'tool_issue', tone: 'warning',
               label: event.provider === 'github'
-                ? (event.action === 'reconnect' ? 'GitHub-sessionen behöver återanslutas' : 'GitHub behöver anslutas eller få rätt åtkomst')
+                ? (event.action === 'reconnect' ? 'GitHub-sessionen behöver återanslutas'
+                  : event.action === 'select_account' ? 'Välj vilket GitHub-konto som ska användas'
+                  : 'GitHub behöver anslutas eller få rätt åtkomst')
                 : 'En extern anslutning behöver autentiseras',
               toolName: event.toolName ?? null, errorCode: event.reason ?? null
             });
@@ -5466,9 +5468,13 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
           const action = result.connectionHandoff.action;
           const explanation = action === 'reconnect'
             ? 'GitHub-sessionen har gått ut eller kan inte längre verifieras.'
-            : action === 'grant_repository'
-              ? 'GitHub-kontot är känt, men installationen har inte fått åtkomst till det aktuella repot.'
-              : 'GitHub-identiteten saknar den behörighet som krävs för åtgärden.';
+            : action === 'connect'
+              ? 'NyaNinja saknar en GitHub-anslutning för det här projektet.'
+              : action === 'select_account'
+                ? 'Flera GitHub-konton är anslutna. Välj rätt konto i anslutningsvyn.'
+                : action === 'grant_repository'
+                  ? 'GitHub-kontot är känt, men installationen har inte fått åtkomst till det aktuella repot.'
+                  : 'GitHub-identiteten saknar den behörighet som krävs för åtgärden.';
           answer = explanation + ' Jag har stoppat den privata GitHub-åtgärden utan att försöka kringgå behörigheten. [Öppna GitHub-anslutningar](' +
             connectionUrl.toString() + '). Anslut kontot eller justera repository-åtkomsten där. Gå sedan tillbaka hit och välj **Gör om** på ditt ursprungliga meddelande. Då startar en ny kontrollerad körning; inget osäkert kommando återanvänds.';
         } else if (result.status === 'completed' || result.status === 'completed_with_caveat') {
@@ -9804,11 +9810,6 @@ export async function handleRepairControlRequest(request, env) {
     }
   }
 
-  // Capability-first recovery: public search is not a substitute for private, authenticated account state.
-  history.push({
-    role: 'system',
-    content: 'CAPABILITY-FIRST EXECUTION CONTRACT: Before choosing a tool, inspect the runtime-derived operational self-model and the exact tools currently offered. A tool omitted from the available catalog, unavailable in this run, or missing a required capability must not be retried. After a blocked tool, follow the trusted recovery diagnosis and choose only a materially different available alternative when it can satisfy the same objective safely. Never use public web search to infer private GitHub repository settings, branch protection, secrets, collaborators or account permissions. If a GitHub operation reports authentication_required, stop private operations and ask the owner to connect or reconnect GitHub through NyaNinja Connections; never request passwords, tokens or secrets in chat. If it reports authorization_required, explain the missing repository grant or permission instead of repeatedly asking for login. Use browser_handoff for interactive login/MFA only when an authenticated browser session is actually required.'
-  });
   let result;
   try {
     result = await runtime.runAgent({
@@ -10439,22 +10440,7 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
               }
               for (const source of event.output?.sources ?? []) if (source?.url && !sources.some(item => item.url === source.url)) sources.push(source);
               send('sources', { sources: sources.slice(0, 8) });
-            } else if (event.type === 'agent.capability_unavailable') send('status', {
-              phase: 'tool_issue', tone: 'warning',
-              label: event.name === 'terminal_exec'
-                ? 'Linux-miljön är inte tillgänglig · väljer en annan faktisk förmåga'
-                : 'Verktyget saknar en tillgänglig körförmåga · väljer en annan väg',
-              toolName: event.name ?? null, errorCode: event.reason ?? null,
-              diagnostic: 'Tillgängliga alternativ: ' + (Array.isArray(event.alternatives) ? event.alternatives.slice(0, 8).join(', ') : 'inga registrerade')
-            });
-            else if (event.type === 'agent.connection_required') send('status', {
-              phase: 'tool_issue', tone: 'warning',
-              label: event.provider === 'github'
-                ? (event.action === 'reconnect' ? 'GitHub-sessionen behöver återanslutas' : 'GitHub behöver anslutas eller få rätt åtkomst')
-                : 'En extern anslutning behöver autentiseras',
-              toolName: event.toolName ?? null, errorCode: event.reason ?? null
-            });
-            else if (event.type === 'agent.tool_failed' || event.type === 'agent.tool_blocked') send('status', {
+            } else if (event.type === 'agent.tool_failed' || event.type === 'agent.tool_blocked') send('status', {
               phase: 'tool_issue', tone: 'error',
               label: event.type === 'agent.tool_blocked'
                 ? 'Åtgärden stoppades · kontrollerar behörighet och säkerhetsgränser'
@@ -10467,25 +10453,11 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
             else if (event.type === 'agent.answer_ready') send('status', { phase: 'answer', tone: 'working', label: 'Sammanställer och kontrollerar slutresultatet' });
           }
         });
-        let answer;
-        if (result.connectionHandoff?.provider === 'github') {
-          const connectionUrl = new URL('/connections.html', request.url);
-          connectionUrl.searchParams.set('projectId', projectId);
-          const action = result.connectionHandoff.action;
-          const explanation = action === 'reconnect'
-            ? 'GitHub-sessionen har gått ut eller kan inte längre verifieras.'
-            : action === 'grant_repository'
-              ? 'GitHub-kontot är känt, men installationen har inte fått åtkomst till det aktuella repot.'
-              : 'GitHub-identiteten saknar den behörighet som krävs för åtgärden.';
-          answer = explanation + ' Jag har stoppat den privata GitHub-åtgärden utan att försöka kringgå behörigheten. [Öppna GitHub-anslutningar](' +
-            connectionUrl.toString() + '). Anslut kontot eller justera repository-åtkomsten där. Gå sedan tillbaka hit och välj **Gör om** på ditt ursprungliga meddelande. Då startar en ny kontrollerad körning; inget osäkert kommando återanvänds.';
-        } else if (result.status === 'completed' || result.status === 'completed_with_caveat') {
-          answer = result.answer;
-        } else if (result.status === 'awaiting_approval') {
-          answer = typeof result.answer === 'string' ? result.answer : 'Det här verktyget kräver ägarens godkännande innan det får köras.';
-        } else {
-          answer = 'Agentkörningen stoppades säkert (' + String(result.reason || result.status) + '). Inga obekräftade åtgärder rapporteras som utförda.';
-        }
+        const answer = result.status === 'completed' || result.status === 'completed_with_caveat'
+          ? result.answer
+          : result.status === 'awaiting_approval'
+            ? (typeof result.answer === 'string' ? result.answer : 'Det här verktyget kräver ägarens godkännande innan det får köras.')
+            : 'Agentkörningen stoppades säkert (' + String(result.reason || result.status) + '). Inga obekräftade åtgärder rapporteras som utförda.';
         send('done', { status: result.status, answer, projectOutcome: summarizeProjectOutcome(result.receipts, body.message), runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: sources.slice(0, 8), sourcesRead: sourcesReadFromReceipts(result.receipts), sourceCheck: result.sourceCheck ?? null, suggestions: Array.isArray(result.suggestions) ? result.suggestions.slice(0, 3) : [], receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
         if (!closed) controllerStream.close();
       } catch (error) {
@@ -14810,11 +14782,6 @@ export async function handleRepairControlRequest(request, env) {
     }
   }
 
-  // Capability-first recovery: public search is not a substitute for private, authenticated account state.
-  history.push({
-    role: 'system',
-    content: 'CAPABILITY-FIRST EXECUTION CONTRACT: Before choosing a tool, inspect the runtime-derived operational self-model and the exact tools currently offered. A tool omitted from the available catalog, unavailable in this run, or missing a required capability must not be retried. After a blocked tool, follow the trusted recovery diagnosis and choose only a materially different available alternative when it can satisfy the same objective safely. Never use public web search to infer private GitHub repository settings, branch protection, secrets, collaborators or account permissions. If a GitHub operation reports authentication_required, stop private operations and ask the owner to connect or reconnect GitHub through NyaNinja Connections; never request passwords, tokens or secrets in chat. If it reports authorization_required, explain the missing repository grant or permission instead of repeatedly asking for login. Use browser_handoff for interactive login/MFA only when an authenticated browser session is actually required.'
-  });
   let result;
   try {
     result = await runtime.runAgent({
@@ -15445,22 +15412,7 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
               }
               for (const source of event.output?.sources ?? []) if (source?.url && !sources.some(item => item.url === source.url)) sources.push(source);
               send('sources', { sources: sources.slice(0, 8) });
-            } else if (event.type === 'agent.capability_unavailable') send('status', {
-              phase: 'tool_issue', tone: 'warning',
-              label: event.name === 'terminal_exec'
-                ? 'Linux-miljön är inte tillgänglig · väljer en annan faktisk förmåga'
-                : 'Verktyget saknar en tillgänglig körförmåga · väljer en annan väg',
-              toolName: event.name ?? null, errorCode: event.reason ?? null,
-              diagnostic: 'Tillgängliga alternativ: ' + (Array.isArray(event.alternatives) ? event.alternatives.slice(0, 8).join(', ') : 'inga registrerade')
-            });
-            else if (event.type === 'agent.connection_required') send('status', {
-              phase: 'tool_issue', tone: 'warning',
-              label: event.provider === 'github'
-                ? (event.action === 'reconnect' ? 'GitHub-sessionen behöver återanslutas' : 'GitHub behöver anslutas eller få rätt åtkomst')
-                : 'En extern anslutning behöver autentiseras',
-              toolName: event.toolName ?? null, errorCode: event.reason ?? null
-            });
-            else if (event.type === 'agent.tool_failed' || event.type === 'agent.tool_blocked') send('status', {
+            } else if (event.type === 'agent.tool_failed' || event.type === 'agent.tool_blocked') send('status', {
               phase: 'tool_issue', tone: 'error',
               label: event.type === 'agent.tool_blocked'
                 ? 'Åtgärden stoppades · kontrollerar behörighet och säkerhetsgränser'
@@ -15473,25 +15425,11 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
             else if (event.type === 'agent.answer_ready') send('status', { phase: 'answer', tone: 'working', label: 'Sammanställer och kontrollerar slutresultatet' });
           }
         });
-        let answer;
-        if (result.connectionHandoff?.provider === 'github') {
-          const connectionUrl = new URL('/connections.html', request.url);
-          connectionUrl.searchParams.set('projectId', projectId);
-          const action = result.connectionHandoff.action;
-          const explanation = action === 'reconnect'
-            ? 'GitHub-sessionen har gått ut eller kan inte längre verifieras.'
-            : action === 'grant_repository'
-              ? 'GitHub-kontot är känt, men installationen har inte fått åtkomst till det aktuella repot.'
-              : 'GitHub-identiteten saknar den behörighet som krävs för åtgärden.';
-          answer = explanation + ' Jag har stoppat den privata GitHub-åtgärden utan att försöka kringgå behörigheten. [Öppna GitHub-anslutningar](' +
-            connectionUrl.toString() + '). Anslut kontot eller justera repository-åtkomsten där. Gå sedan tillbaka hit och välj **Gör om** på ditt ursprungliga meddelande. Då startar en ny kontrollerad körning; inget osäkert kommando återanvänds.';
-        } else if (result.status === 'completed' || result.status === 'completed_with_caveat') {
-          answer = result.answer;
-        } else if (result.status === 'awaiting_approval') {
-          answer = typeof result.answer === 'string' ? result.answer : 'Det här verktyget kräver ägarens godkännande innan det får köras.';
-        } else {
-          answer = 'Agentkörningen stoppades säkert (' + String(result.reason || result.status) + '). Inga obekräftade åtgärder rapporteras som utförda.';
-        }
+        const answer = result.status === 'completed' || result.status === 'completed_with_caveat'
+          ? result.answer
+          : result.status === 'awaiting_approval'
+            ? (typeof result.answer === 'string' ? result.answer : 'Det här verktyget kräver ägarens godkännande innan det får köras.')
+            : 'Agentkörningen stoppades säkert (' + String(result.reason || result.status) + '). Inga obekräftade åtgärder rapporteras som utförda.';
         send('done', { status: result.status, answer, projectOutcome: summarizeProjectOutcome(result.receipts, body.message), runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: sources.slice(0, 8), sourcesRead: sourcesReadFromReceipts(result.receipts), sourceCheck: result.sourceCheck ?? null, suggestions: Array.isArray(result.suggestions) ? result.suggestions.slice(0, 3) : [], receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
         if (!closed) controllerStream.close();
       } catch (error) {
