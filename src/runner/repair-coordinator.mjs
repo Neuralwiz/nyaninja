@@ -324,7 +324,7 @@ export class RepairCoordinator extends DurableObject {
     });
     if (!artifact) throw new Error('RUNNER_ARTIFACT_NOT_FOUND');
     this.storage.kv.put('nyaninja:runner-artifact-verifier-read:' + job.jobId + ':' + verifierId, {
-      jobId: job.jobId, verifierId, artifactDigest: artifact.artifactDigest,
+      jobId: job.jobId, missionId: job.missionId, verifierId, artifactDigest: artifact.artifactDigest,
       resultDigest: job.runnerReceipt?.resultDigest, readAt: new Date().toISOString()
     });
     return artifact;
@@ -416,12 +416,15 @@ export class RepairCoordinator extends DurableObject {
     if (!runnerJobs.erased) return {
       ok: false, error: runnerJobs.reason, runnerJobsPending: runnerJobs.remaining
     };
+    const verifierReads = Array.from(this.storage.kv.list({ prefix: 'nyaninja:runner-artifact-verifier-read:' }))
+      .filter(([, value]) => value?.missionId === missionId);
+    for (const [key] of verifierReads) this.storage.kv.delete(key);
     const lease = await this.missionRunLeaseStore.erase({ missionId, now });
     if (!lease.erased) return { ok: false, error: lease.reason };
     const events = await this.missionStore.listEvents({ projectId, missionId });
     const runIds = [...new Set(events.flatMap(event => [event?.payload?.runId, event?.causationId])
       .filter(id => typeof id === 'string' && /^[A-Za-z0-9_-]{1,160}$/.test(id)))];
-    const erased = { events: 0, memories: 0, runs: runIds.length, journalEntries: 0, checkpoints: 0, toolRecords: 0, permits: 0, tasks: 0, runnerJobs: runnerJobs.erasedJobs, runnerArtifacts: 0, runnerArtifactObjectsPending: 0, attachments: 0, attachmentObjectsPending: 0 };
+    const erased = { events: 0, memories: 0, runs: runIds.length, journalEntries: 0, checkpoints: 0, toolRecords: 0, permits: 0, tasks: 0, runnerJobs: runnerJobs.erasedJobs, runnerArtifacts: 0, runnerArtifactObjectsPending: 0, verifierArtifactReads: verifierReads.length, attachments: 0, attachmentObjectsPending: 0 };
     const runnerArtifacts = await this.runnerArtifactStoreFor(projectId).eraseMission({ missionId });
     erased.runnerArtifacts = runnerArtifacts.erased;
     erased.runnerArtifactObjectsPending = runnerArtifacts.pending;
