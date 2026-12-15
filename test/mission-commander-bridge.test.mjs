@@ -1170,6 +1170,21 @@ test('Commander proposes a Product Genome-bound adaptive experiment under the li
     store: memoryJournalStore()
   });
   const f = fixture({ requirementContract, journal, result: { status: 'needs_verification' } });
+  const workspaceContents = {
+    'package.json': '{"name":"sample-product","scripts":{"test":"node --test"}}',
+    'index.html': '<!doctype html><html><head><meta name="viewport" content="width=device-width"></head><body><main><h1>Sample</h1><button aria-label="Continue">Continue</button></main></body></html>',
+    'styles.css': ':root{--surface:#fff}@media(max-width:600px){main{padding:1rem}}'
+  };
+  const workspaceFiles = Object.entries(workspaceContents).map(([path, source]) => ({
+    path, size: Buffer.byteLength(source), sha256: createHash('sha256').update(source).digest('hex')
+  }));
+  f.coordinator.listWorkspaceFiles = async () => structuredClone(workspaceFiles);
+  f.coordinator.readWorkspaceFile = async ({ path }) => {
+    const source = workspaceContents[path];
+    const file = workspaceFiles.find(item => item.path === path);
+    if (source === undefined || !file) throw new Error('WORKSPACE_FILE_NOT_FOUND');
+    return { content: source, sha256: file.sha256 };
+  };
   f.coordinator.assertMissionRunFence = async supplied => {
     assert.deepEqual(supplied, missionFence);
     return true;
@@ -1207,7 +1222,10 @@ test('Commander proposes a Product Genome-bound adaptive experiment under the li
   assert.equal(journal.entries.at(-1).name, 'adaptive_experiment.proposed');
   assert.equal(journal.entries.at(-1).status, 'not_run');
   assert.equal(journal.entries.at(-1).input.productGenomeDigest, result.productGenomeDigest);
-  assert.equal(journal.entries.some(entry => entry.name === 'product.genome_snapshot'), true);
+  const genomeReceipt = journal.entries.find(entry => entry.name === 'product.genome_snapshot');
+  assert.ok(genomeReceipt);
+  assert.match(genomeReceipt.input.projectProfileDigest, /^[a-f0-9]{64}$/);
+  assert.match(genomeReceipt.input.experienceProfileDigest, /^[a-f0-9]{64}$/);
   assert.equal(await journal.verify(), true);
   const duplicate = await bridge.proposeAdaptiveExperiment({
     projectId: 'project-1', missionId: 'mission-1', missionFence, candidate
