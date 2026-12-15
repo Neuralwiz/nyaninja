@@ -209,8 +209,16 @@ export class RepairCoordinator extends DurableObject {
     };
     for (const job of candidates) {
       if (!job.missionFence) continue;
-      try { await this.missionRunLeaseStore.assertDeferredTaskFence({ ...job.missionFence, now: Date.now() }); }
-      catch { continue; }
+      try {
+        await this.missionRunLeaseStore.assertDeferredTaskFence({ ...job.missionFence, now: Date.now() });
+      } catch (error) {
+        // A confirmed stale-generation rejection is terminal and must not be
+        // replayed. Any other failure may be transient; keep this page pinned
+        // so an infrastructure hiccup cannot silently discard its settlement.
+        if (error?.message === 'MISSION_RUN_DEFERRED_TASK_FENCE_REJECTED') continue;
+        pending++;
+        continue;
+      }
       const link = job.missionTask;
       const identity = {
         projectId: job.projectId, missionId: job.missionId,
