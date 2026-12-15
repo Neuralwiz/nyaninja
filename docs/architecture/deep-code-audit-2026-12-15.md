@@ -70,6 +70,20 @@ The standalone sprite animator accepted arbitrary animation keys, but silently i
 
 The audit branch makes the runtime genuinely project-defined: state IDs are bounded but open-vocabulary; aliases are supplied explicitly by the project; optional per-animation `priority` and `terminal` metadata define interruption behavior. With no metadata, states have no hidden priority or terminal semantics. Tests cover custom states, explicit aliases, interruption and terminal behavior.
 
+## Browser gameplay probe had a hardcoded restart UI and keyboard-only interaction gate
+
+The gameplay probe's restart action guessed a handful of element IDs and English/Swedish button labels. It also rejected every scenario without a keyboard press, even when the project was button-driven or menu-based. This was a product-shape assumption in a supposedly project-adaptive probe.
+
+The audit branch now:
+- supports exact accessible-name targets for visible enabled buttons and role=button controls;
+- keeps the semantic restart action only as an explicit `data-nyaninja-action="restart"` / `data-action="restart"` hook;
+- rejects ambiguous or missing controls instead of guessing;
+- does not accept arbitrary CSS selectors or project-supplied JavaScript;
+- treats a validated click as a real interaction for evidence completeness, so button-only games can be probed without inventing keyboard controls;
+- keeps wait-only scenarios invalid because they do not exercise an interaction.
+
+This preserves the browser security boundary while removing framework IDs and localized label lists from the probe.
+
 ## High-priority integration gaps found
 
 ### A. Runtime target selection is a tested policy module, not a production dispatch path

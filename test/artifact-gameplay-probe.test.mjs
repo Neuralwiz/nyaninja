@@ -46,7 +46,8 @@ test('gameplay probe can click the real restart control and inspect intermediate
     {type:'click',target:'restart'}
   ]);
   assert.match(code,/GAMEPLAY_PROBE_RESTART_CONTROL_NOT_FOUND/);
-  assert.match(code,/#restartButton/);
+  assert.match(code,/data-nyaninja-action/);
+  assert.doesNotMatch(code,/#restartButton|starta om|börja om|spela igen|omstart|play again|try again/);
   const initial={...before,gameplayState:{player:{x:0,y:0},score:{value:0},collisions:{count:0},game:{restartCount:0}}};
   const collected={...before,gameplayState:{player:{x:2,y:0},score:{value:1},collisions:{count:1},game:{restartCount:0}}};
   const restarted={...before,gameplayState:{player:{x:0,y:0},score:{value:0},collisions:{count:1},game:{restartCount:1}}};
@@ -112,4 +113,36 @@ test('unknown project mechanics remain not_run rather than borrowing a built-in 
   const observation = summarizeArtifactGameplayProbe(customResult, digest, 123, ['crafting']);
   assert.equal(observation.status, 'not_run');
   assert.equal(observation.gameplayContract.checks[0].reason, 'GAMEPLAY_MECHANIC_VERIFIER_UNAVAILABLE');
+});
+
+test('button-driven and non-English games can declare an exact accessible control without a universal restart label', () => {
+  const code = buildArtifactGameplayProbeCode('https://preview.example/game/index.html', [
+    { type: 'click', target: { name: 'Begin expedition' } }
+  ]);
+  assert.match(code, /Begin expedition/);
+  assert.match(code, /CONTROL_AMBIGUOUS/);
+  assert.doesNotMatch(code, /starta om|play again|restartButton/);
+  assert.throws(() => buildArtifactGameplayProbeCode('https://preview.example/game/index.html', [
+    { type: 'click', target: { selector: 'body' } }
+  ]), /BUILD_GAMEPLAY_PROBE_STEP_INVALID/);
+  assert.throws(() => buildArtifactGameplayProbeCode('https://preview.example/game/index.html', [
+    { type: 'wait', durationMs: 100 }
+  ]), /BUILD_GAMEPLAY_PROBE_ACTION_REQUIRED/);
+});
+
+test('a button-only project can produce complete interaction evidence without keyboard input', () => {
+  const buttonResult = {
+    status: 'completed',
+    result: {
+      type: 'artifact_gameplay_probe',
+      initialInspection: before,
+      finalInspection: after,
+      initialScreenshot: shot,
+      finalScreenshot: shot,
+      actionTrace: [{ index: 0, type: 'click', target: { name: 'Begin expedition' }, executed: true }]
+    }
+  };
+  const observation = summarizeArtifactGameplayProbe(buttonResult, digest, 123, ['movement']);
+  assert.equal(observation.status, 'passed');
+  assert.equal(observation.inputsExecuted, 1);
 });

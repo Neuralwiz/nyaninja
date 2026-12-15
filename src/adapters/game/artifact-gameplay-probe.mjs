@@ -9,11 +9,20 @@ const SHA256 = /^[a-f0-9]{64}$/;
 // Resources the hosting platform injects (Cloudflare Web Analytics) are not the project's failures.
 const PLATFORM_INJECTED = /^https:\/\/static\.cloudflareinsights\.com\//i;
 export const isProjectResourceError = value => !PLATFORM_INJECTED.test(String(value ?? ''));
-// Built with JSON.stringify so the nested quotes can never break the generated program.
-const RESTART_EXPRESSION = "(() => { const visible = el => el instanceof HTMLButtonElement && !el.disabled && el.getClientRects().length > 0;" +
-  " const button = [...document.querySelectorAll('[data-action=\"restart\"], #restart, #restartButton, #restart-button')].find(visible) ||" +
-  " [...document.querySelectorAll('button')].find(el => visible(el) && /restart|starta om|börja om|spela igen|omstart|play again|try again/i.test(el.textContent || ''));" +
-  " if (!button) return { clicked: false }; button.click(); return { clicked: true }; })()";
+
+// Bind browser actions to explicit project controls or exact accessible names.
+// No localized-label guessing, framework-specific IDs, CSS selectors or eval.
+function buildControlClickExpression(target) {
+  return "(() => { const target = " + JSON.stringify(target) + "; " +
+    "const visible = el => !el.disabled && el.getClientRects().length > 0 && " +
+    "getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden' && Number(getComputedStyle(el).opacity) > 0; " +
+    "const controls = [...document.querySelectorAll('button,[role=button],input[type=button],input[type=submit]')].filter(visible); " +
+    "const nameOf = el => String(el.getAttribute('aria-label') || el.innerText || el.value || el.title || '').trim().replace(/\\s+/g,' ').toLocaleLowerCase(); " +
+    "const matches = target === 'restart' ? controls.filter(el => el.getAttribute('data-nyaninja-action') === 'restart' || el.getAttribute('data-action') === 'restart') : " +
+    "controls.filter(el => nameOf(el) === target.name.toLocaleLowerCase()); " +
+    "if (matches.length !== 1) return { clicked: false, reason: matches.length ? 'CONTROL_AMBIGUOUS' : 'CONTROL_NOT_FOUND' }; " +
+    "matches[0].click(); return { clicked: true, control: nameOf(matches[0]) }; })()";
+}
 
 export function buildArtifactGameplayProbeCode(artifactUrl, steps) {
   let target;
@@ -38,13 +47,18 @@ export function buildArtifactGameplayProbeCode(artifactUrl, steps) {
       totalMs += durationMs;
       return { type: "wait", durationMs };
     }
-    if (step.type === "click" && step.target === "restart") {
+    if (step.type === "click" && (
+      step.target === "restart" ||
+      (step.target && typeof step.target === "object" && !Array.isArray(step.target) &&
+        Object.keys(step.target).length === 1 && typeof step.target.name === "string" &&
+        step.target.name.trim().length > 0 && step.target.name.length <= 120)
+    )) {
       totalMs += 120;
-      return { type: "click", target: "restart" };
+      return { type: "click", target: step.target === "restart" ? "restart" : { name: step.target.name.trim() } };
     }
     throw new Error("BUILD_GAMEPLAY_PROBE_STEP_INVALID");
   });
-  if (!actions.some(action => action.type === "press")) throw new Error("BUILD_GAMEPLAY_PROBE_INPUT_REQUIRED");
+  if (!actions.some(action => action.type === "press" || action.type === "click")) throw new Error("BUILD_GAMEPLAY_PROBE_ACTION_REQUIRED");
   if (totalMs > 20_000) throw new Error("BUILD_GAMEPLAY_PROBE_BUDGET_EXCEEDED");
   const installProbe = [
     "(() => {",
@@ -77,7 +91,7 @@ export function buildArtifactGameplayProbeCode(artifactUrl, steps) {
     "const inspect = async () => { const response = await call(\"Runtime.evaluate\", { expression: " + JSON.stringify(inspectExpression) + ", returnByValue: true }); const value = response?.result?.result?.value ?? response?.result?.value ?? null; if (typeof value !== \"string\") throw new Error(\"GAMEPLAY_PROBE_INSPECTION_UNAVAILABLE\"); try { return JSON.parse(value); } catch { throw new Error(\"GAMEPLAY_PROBE_INSPECTION_INVALID\"); } };",
     "const actions = " + JSON.stringify(actions) + "; const initialInspection = await waitForArtifactReady(); assertArtifactLocation(initialInspection); const actionTrace = [], stateTrace = [];",
     "for (let index = 0; index < actions.length; index++) { const action = actions[index]; const beforeAction = await inspect(); assertArtifactLocation(beforeAction); if (action.type === \"wait\") { await delay(action.durationMs); const observed = await inspect(); assertArtifactLocation(observed); stateTrace.push({ index, gameplayState: observed.gameplayState }); actionTrace.push({ index, type: \"wait\", durationMs: action.durationMs, executed: true }); continue; }",
-    "if (action.type === \"click\") { const response = await call(\"Runtime.evaluate\", { expression: " + JSON.stringify(RESTART_EXPRESSION) + ", returnByValue: true }); const value = response?.result?.result?.value ?? response?.result?.value ?? null; if (value?.clicked !== true) throw new Error(\"GAMEPLAY_PROBE_RESTART_CONTROL_NOT_FOUND\"); await delay(120); const observed = await inspect(); assertArtifactLocation(observed); stateTrace.push({ index, gameplayState: observed.gameplayState }); actionTrace.push({ index, type: \"click\", target: \"restart\", executed: true }); continue; }",
+    "if (action.type === \"click\") { const response = await call(\"Runtime.evaluate\", { expression: " + JSON.stringify(buildControlClickExpression(action.target)) + ", returnByValue: true }); const value = response?.result?.result?.value ?? response?.result?.value ?? null; if (value?.clicked !== true) throw new Error(\"GAMEPLAY_PROBE_CONTROL_NOT_FOUND\"); await delay(120); const observed = await inspect(); assertArtifactLocation(observed); stateTrace.push({ index, gameplayState: observed.gameplayState }); actionTrace.push({ index, type: \"click\", target: \"restart\", executed: true }); continue; }",
     "const key = action.key === \"Space\" ? \" \" : action.key;",
     "await call(\"Input.dispatchKeyEvent\", { type: \"keyDown\", key, code: action.code, windowsVirtualKeyCode: action.virtualKeyCode }); try { await delay(action.durationMs); } finally { await call(\"Input.dispatchKeyEvent\", { type: \"keyUp\", key, code: action.code, windowsVirtualKeyCode: action.virtualKeyCode }); } await delay(120);",
     "const observed = await inspect(); assertArtifactLocation(observed); stateTrace.push({ index, gameplayState: observed.gameplayState }); actionTrace.push({ index, type: \"press\", key: action.key, durationMs: action.durationMs, executed: true }); }",
@@ -101,7 +115,7 @@ export function summarizeArtifactGameplayProbe(result, artifactDigest, inspected
   const initial = raw.initialInspection, final = raw.finalInspection;
   const errors = [...new Set([...(Array.isArray(initial.pageErrors) ? initial.pageErrors : []), ...(Array.isArray(initial.consoleErrors) ? initial.consoleErrors : []), ...(Array.isArray(initial.resourceErrors) ? initial.resourceErrors.filter(isProjectResourceError) : []), ...(Array.isArray(initial.failedImages) ? initial.failedImages : []), ...(Array.isArray(final.pageErrors) ? final.pageErrors : []), ...(Array.isArray(final.consoleErrors) ? final.consoleErrors : []), ...(Array.isArray(final.resourceErrors) ? final.resourceErrors.filter(isProjectResourceError) : []), ...(Array.isArray(final.failedImages) ? final.failedImages : [])])].slice(0, 30);
   const actionsExecuted = raw.actionTrace.filter(action => action?.executed === true).length;
-  const inputsExecuted = raw.actionTrace.filter(action => action?.type === "press" && action?.executed === true).length;
+  const inputsExecuted = raw.actionTrace.filter(action => ["press", "click"].includes(action?.type) && action?.executed === true).length;
   const evidenceComplete = inputsExecuted > 0 && Boolean(initialScreenshotSha256 && finalScreenshotSha256);
   const stateTrace = Array.isArray(raw.stateTrace) ? raw.stateTrace.slice(0, 20) : [];
   const restartAction = raw.actionTrace.find(action => action?.type === 'click' && action?.target === 'restart' && action?.executed === true);
