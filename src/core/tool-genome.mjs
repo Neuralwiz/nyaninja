@@ -79,7 +79,8 @@ export function createToolCompositionProposal({
       inputSchemaDigest: tool.inputSchemaDigest,
       outputSchemaDigest: tool.outputSchemaDigest
     })),
-    aggregateRiskCeiling: maximumRisk === 2 ? 'external' : maximumRisk === 1 ? 'write' : 'read',
+    minimumInheritedRisk: maximumRisk === 2 ? 'external' : maximumRisk === 1 ? 'write' : 'read',
+    proposedRiskClassification: 'pending_independent_effect_analysis',
     rationale: rationale.trim(),
     counterHypothesis: counterHypothesis.trim() || null,
     requiredChecks: [
