@@ -54,6 +54,18 @@ test('resolves a forecast only with observed in-horizon evidence and computes pr
   assert.equal(await journal.verify(), true);
 });
 
+
+test('requires a trusted evidence verifier and rejects mismatched attestations', async () => {
+  const journal = new RunJournal({ runId: 'prediction-trust-gate', projectId: 'project-a' });
+  await recordPrediction({ journal, prediction: forecast() });
+  await assert.rejects(resolvePrediction({ journal, predictionId: 'forecast-1', outcomeId: 'pass', evidence }),
+    /PREDICTION_TRUSTED_EVIDENCE_VERIFIER_REQUIRED/);
+  await assert.rejects(resolvePrediction({ journal, predictionId: 'forecast-1', outcomeId: 'pass', evidence,
+    verifyEvidence: async item => ({ verified: true, verifierId: 'test', attestationDigest: 'c'.repeat(64),
+      evidenceDigest: 'f'.repeat(64), sourceRef: item.ref }) }), /PREDICTION_EVIDENCE_VERIFICATION_FAILED/);
+  assert.equal(journal.entries.some(entry => entry.name === 'reality.prediction_resolved'), false);
+});
+
 test('rejects inferred evidence, unknown outcomes, late evidence and double resolution', async () => {
   const journal = new RunJournal({ runId: 'prediction-guards', projectId: 'project-a' });
   await recordPrediction({ journal, prediction: forecast() });
@@ -106,7 +118,7 @@ test('confidence reliability is reported only when total and per-bin samples are
 test('runtime exposes prediction lifecycle through the same authoritative journal', async () => {
   const runtime = createNyaNinjaRuntime({ runId: 'prediction-runtime', projectId: 'project-a', verifyPredictionEvidence: verifyEvidence });
   const recorded = await runtime.recordPrediction(forecast());
-  const resolved = await runtime.resolvePrediction({ predictionId: 'forecast-1', outcomeId: 'pass', evidence, verifyEvidence });
+  const resolved = await runtime.resolvePrediction({ predictionId: 'forecast-1', outcomeId: 'pass', evidence });
   assert.equal(recorded.status, 'recorded');
   assert.equal(resolved.status, 'resolved');
   assert.equal((await runtime.summarizePredictionCalibration()).resolved, 1);
