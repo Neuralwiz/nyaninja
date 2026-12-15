@@ -1202,10 +1202,16 @@ function renderBrowserHandoff(assistant,payload){
  panel._actions.replaceChildren(...[take,done,panel._stop].filter(Boolean));
  followChat();
 }
-function setAttachment(dataUrl,name){
- pendingScreenshot=dataUrl;$("#attachmentPreview").src=dataUrl;$("#attachmentName").textContent=name.slice(0,44);$("#chatAttachment").classList.add("active");
+function updateComposerContext(hasImage){
+ const input=$("#commandInput"),form=$("#commandForm");
+ if(!input||form.classList.contains("handoff-waiting"))return;
+ input.placeholder=hasImage?"Vad vill du att jag ska titta efter i bilden?":"Fråga NyaNinja…";
+ input.setAttribute("aria-label",hasImage?"Beskriv vad NyaNinja ska undersöka i den bifogade bilden":"Beskriv vad du vill bygga, ändra eller undersöka");
 }
-function clearAttachment(){pendingScreenshot=null;$("#chatAttachment").classList.remove("active");const picker=$("#chatImageInput");if(picker)picker.value="";}
+function setAttachment(dataUrl,name){
+ pendingScreenshot=dataUrl;$("#attachmentPreview").src=dataUrl;$("#attachmentName").textContent=name.slice(0,44);$("#chatAttachment").classList.add("active");updateComposerContext(true);
+}
+function clearAttachment(){pendingScreenshot=null;$("#chatAttachment").classList.remove("active");const picker=$("#chatImageInput");if(picker)picker.value="";updateComposerContext(false);}
 $("#attachScreenshot").addEventListener("click",()=>$("#chatImageInput").click());
 $("#chatImageInput").addEventListener("change",async event=>{
  const file=event.currentTarget.files?.[0];if(!file)return;
