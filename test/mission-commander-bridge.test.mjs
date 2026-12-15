@@ -1044,14 +1044,20 @@ test('Commander forwards the current Mission generation into the task graph', as
   const f = fixture();
   let asserted;
   f.coordinator.assertMissionRunFence = async fence => { asserted = structuredClone(fence); };
-  const bridge = createCommanderMissionBridge({ ...f, registry, bindings, ...adapters });
   const missionFence = {
     missionId: 'mission-1', runId: 'run-current', attemptId: 'attempt-current', generation: 9
   };
+  f.coordinator.getMissionRunLease = async ({ missionId }) => ({
+    ...missionFence, status: 'running', missionId,
+    leaseExpiresAt: new Date(Date.now() + 60_000).toISOString()
+  });
+  const bridge = createCommanderMissionBridge({ ...f, registry, bindings, ...adapters });
   const result = await bridge.executeCommitted({ projectId: 'project-1', missionId: 'mission-1', missionFence });
   assert.equal(result.status, 'completed');
   assert.deepEqual(asserted, missionFence);
   assert.deepEqual(f.calls[0].missionFence, missionFence);
+  assert.equal(f.calls[0].missionProjection.missionId, 'mission-1');
+  assert.equal(f.calls[0].missionLease.generation, missionFence.generation);
 });
 
 
