@@ -53,11 +53,11 @@ export function observeThermalHorizon(input = {}) {
     : productiveSignal ? 'continue_with_current_reasoning_depth'
     : 'maintain_normal_observation';
   const signals = [
-    { id: 'resource_pressure', value: Math.round(resourcePressure * 100), present: resourcePressure >= 0.65, source: 'run_budget' },
-    { id: 'uncertainty', value: Math.round(uncertainty * 100), present: uncertainty > 0, source: 'tool_receipts' },
-    { id: 'execution_friction', value: Math.round(executionFriction * 100), present: executionFriction >= 0.25, source: 'tool_receipts' },
-    { id: 'stagnation', value: Math.round(stagnation * 100), present: stagnation >= 0.33, source: 'progress_streak' },
-    { id: 'evidence_density', value: Math.round(evidenceDensity * 100), present: tools.length > 0, source: 'tool_receipts' }
+    { id: 'resource_pressure', value: Math.round(resourcePressure * 100), observed: remaining !== null && maximum !== null, present: resourcePressure >= 0.65, source: 'run_budget' },
+    { id: 'uncertainty', value: Math.round(uncertainty * 100), observed: tools.length > 0, present: uncertainty > 0, source: 'tool_receipts' },
+    { id: 'execution_friction', value: Math.round(executionFriction * 100), observed: tools.length > 0, present: executionFriction >= 0.25, source: 'tool_receipts' },
+    { id: 'stagnation', value: Math.round(stagnation * 100), observed: true, present: stagnation >= 0.33, source: 'progress_streak' },
+    { id: 'evidence_density', value: Math.round(evidenceDensity * 100), observed: tools.length > 0, present: tools.length > 0, source: 'tool_receipts' }
   ];
   const snapshot = {
     schema: SCHEMA,
