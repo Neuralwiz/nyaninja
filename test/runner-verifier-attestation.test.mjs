@@ -11,6 +11,7 @@ const missionTask = {
   taskId: 'repair-source', planDigest: digest('compiled-plan'),
   claimId: 'claim_0123456789abcdef'
 };
+const missionFence = { missionId: 'mission-1', runId: 'run-1', attemptId: 'attempt-1', generation: 3 };
 const jobInput = {
   runId: 'run-1', projectId: 'a'.repeat(32), missionId: 'mission-1',
   idempotencyKey: 'runner-verifier-attestation-test',
@@ -48,7 +49,7 @@ function setup() {
 }
 
 async function reachVerification(bridge) {
-  const { job } = await bridge.enqueue(jobInput);
+  const { job } = await bridge.enqueue(jobInput, missionFence);
   const claim = await bridge.claimNext({ runnerId: 'runner-1' });
   const result = {
     status: 'completed', executed: true,
@@ -72,8 +73,14 @@ function makeAttestation({ job, verifying, artifactDigest, evidenceDigest, profi
     verifierId: 'verifier-prod-1',
     challenge: verifying.verification.challenge,
     jobId: job.jobId,
+    projectId: job.projectId,
     missionId: job.missionId,
+    runId: job.runId,
+    attemptId: job.missionFence.attemptId,
+    generation: job.missionFence.generation,
     taskId: job.missionTask.taskId,
+    planDigest: job.missionTask.planDigest,
+    claimId: job.missionTask.claimId,
     artifactDigest,
     resultDigest: job.runnerReceipt?.resultDigest ?? verifying.runnerReceipt?.resultDigest,
     evaluatorSha256: job.evaluator.sha256,
@@ -218,7 +225,7 @@ test('non-Mission Runner jobs retain their legacy verifier contract until the at
 
 test('Mission verification refuses an identity without an operator-pinned execution profile', async () => {
   const { bridge } = setup();
-  const { job } = await bridge.enqueue(jobInput);
+  const { job } = await bridge.enqueue(jobInput, missionFence);
   const claim = await bridge.claimNext({ runnerId: 'runner-1' });
   await bridge.submitResult({
     jobId: job.jobId, runnerId: 'runner-1', leaseToken: claim.capability.token,
