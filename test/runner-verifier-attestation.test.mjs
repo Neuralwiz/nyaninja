@@ -11,7 +11,8 @@ const missionTask = {
   taskId: 'repair-source', planDigest: digest('compiled-plan'),
   claimId: 'claim_0123456789abcdef'
 };
-const missionFence = { missionId: 'mission-1', runId: 'run-1', attemptId: 'attempt-1', generation: 3 };\nconst jobInput = {
+const missionFence = { missionId: 'mission-1', runId: 'run-1', attemptId: 'attempt-1', generation: 3 };
+const jobInput = {
   runId: 'run-1', projectId: 'a'.repeat(32), missionId: 'mission-1',
   idempotencyKey: 'runner-verifier-attestation-test',
   missionTask,
