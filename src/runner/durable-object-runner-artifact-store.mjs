@@ -29,11 +29,16 @@ function validatePath(path) {
   return path;
 }
 
-function normalizeFiles(files) {
-  if (!Array.isArray(files) || files.length < 1 || files.length > RUNNER_ARTIFACT_MAX_FILES) {
+function normalizeFiles(files, deletedPaths = []) {
+  if (!Array.isArray(files) || files.length > RUNNER_ARTIFACT_MAX_FILES || !Array.isArray(deletedPaths) || deletedPaths.length > RUNNER_ARTIFACT_MAX_FILES || files.length + deletedPaths.length < 1 || files.length + deletedPaths.length > RUNNER_ARTIFACT_MAX_FILES) {
     fail('RUNNER_ARTIFACT_FILE_COUNT_INVALID');
   }
   const seen = new Set();
+  for (const deletedPath of deletedPaths) {
+    const path = validatePath(deletedPath);
+    if (seen.has(path)) fail('RUNNER_ARTIFACT_PATH_DUPLICATE');
+    seen.add(path);
+  }
   let totalBytes = 0;
   const normalized = files.map(file => {
     if (!file || typeof file !== 'object' || Array.isArray(file)) fail('RUNNER_ARTIFACT_FILE_INVALID');
@@ -88,12 +93,14 @@ export function createDurableObjectRunnerArtifactStore({ storage, bucket, projec
   return Object.freeze({
     async put(input = {}) {
       const identity = normalizeIdentity(input, projectId);
-      const { files, totalBytes } = normalizeFiles(input.files);
+      const deletedPaths = [...new Set((input.deletedPaths ?? []).map(validatePath))].sort((a, b) => a.localeCompare(b));
+      if (deletedPaths.length !== (input.deletedPaths ?? []).length) fail('RUNNER_ARTIFACT_PATH_DUPLICATE');
+      const { files, totalBytes } = normalizeFiles(input.files, deletedPaths);
       const manifest = {
         schema: 'nyaninja/runner-candidate-artifact/v1',
         ...identity,
         files: files.map(({ path, contentType, size, sha256: digest }) => ({ path, contentType, size, sha256: digest })),
-        totalBytes
+        deletedPaths, totalBytes
       };
       const artifactDigest = sha256(canonicalJson(manifest));
       const objectPrefix = baseKey(artifactDigest);
@@ -154,13 +161,23 @@ export function createDurableObjectRunnerArtifactStore({ storage, bucket, projec
           manifest.projectId !== projectId || manifest.jobId !== row.jobId ||
           manifest.missionId !== row.missionId || manifest.taskId !== row.taskId ||
           manifest.workspaceSnapshotDigest !== row.workspaceSnapshotDigest ||
-          !Array.isArray(manifest.files) || manifest.files.length > RUNNER_ARTIFACT_MAX_FILES) {
+          !Array.isArray(manifest.files) || manifest.files.length > RUNNER_ARTIFACT_MAX_FILES ||
+          !Array.isArray(manifest.deletedPaths) || manifest.files.length + manifest.deletedPaths.length < 1 ||
+          manifest.files.length + manifest.deletedPaths.length > RUNNER_ARTIFACT_MAX_FILES) {
         fail('RUNNER_ARTIFACT_MANIFEST_INTEGRITY_FAILED');
       }
       const files = [];
+      const seenPaths = new Set();
+      for (const deletedPath of manifest.deletedPaths) {
+        validatePath(deletedPath);
+        if (seenPaths.has(deletedPath)) fail('RUNNER_ARTIFACT_PATH_DUPLICATE');
+        seenPaths.add(deletedPath);
+      }
       let totalBytes = 0;
       for (const file of manifest.files) {
         validatePath(file.path);
+        if (seenPaths.has(file.path)) fail('RUNNER_ARTIFACT_PATH_DUPLICATE');
+        seenPaths.add(file.path);
         if (!DIGEST.test(file.sha256 ?? '') || !Number.isSafeInteger(file.size) ||
             file.size < 1 || file.size > RUNNER_ARTIFACT_MAX_FILE_BYTES) fail('RUNNER_ARTIFACT_MANIFEST_FILE_INVALID');
         const key = baseKey(artifactDigest) + '/files/' + file.sha256;
