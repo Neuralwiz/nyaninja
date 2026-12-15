@@ -53,7 +53,7 @@ export function resolveCognitiveIntent({ signals = [], taskRisk = 'unknown', use
     rationale = 'Integrity or critical-risk signal requires verification before relying on results.';
     curiosity = { breadth: 0, hypothesisGeneration: 0, assumptionChallenge: 100 };
     evidence = { minimumConfidence: 95, requireIndependentVerification: true };
-  } else if (present('verification_gap') || value('uncertainty') >= 60) {
+  } else if (present('verification_gap') || present('uncertainty') || value('uncertainty') >= 60) {
     primary = 'gather_evidence';
     rationale = 'Evidence is insufficient; gather or reconcile evidence before asserting a conclusion.';
     curiosity = { breadth: 35, hypothesisGeneration: 55, assumptionChallenge: 80 };
