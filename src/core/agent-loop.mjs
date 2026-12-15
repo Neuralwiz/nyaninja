@@ -246,7 +246,7 @@ export async function runAgent({
  const previousPhantomReceipt=[...(journal.entries??[])].reverse().find(entry=>entry?.kind==='cognition'&&entry?.name==='phantom.prediction'&&entry?.output?.reflexState?.schema==='nyaninja/reflex-backoff/v1');
  let phantomReflex=previousPhantomReceipt?.output?.reflexState??null,lastPhantomDigest=null;
  let lastAegisStateKey=null;
- let lastThermalStateKey=null;
+ let lastThermalStateKey=null,lastCognitiveIntentKey=null;
  let lastPhantomObservedToolSeq=Number.isSafeInteger(previousPhantomReceipt?.output?.lastToolReceiptSeq)?previousPhantomReceipt.output.lastToolReceiptSeq:0;
  const upsertSystemSelfModel=list=>{
   const index=list.findIndex(message=>message?.role==='system'&&typeof message.content==='string'&&
