@@ -5,10 +5,12 @@ import { readFile } from 'node:fs/promises';
 const css = await readFile(new URL('../demo/studio/studio.css', import.meta.url), 'utf8');
 
 test('expanded Studio preview fills the complete mobile viewport', () => {
-  const mobileRules = [...css.matchAll(/@media\s*\(max-width:\s*700px\)\s*\{([\s\S]*?)\n\}/g)].map(match => match[1]);
-  assert.ok(mobileRules.length > 0, 'mobile breakpoint exists');
-  assert.ok(
-    mobileRules.some(rule => /\.studio\.preview-expanded\s+\.scene\s*\{\s*inset:\s*0;\s*\}/.test(rule)),
+  const mobileStart = css.lastIndexOf('@media (max-width: 700px) {');
+  assert.notEqual(mobileStart, -1, 'final mobile preview override exists');
+  const mobileRules = css.slice(mobileStart);
+  assert.match(
+    mobileRules,
+    /\.studio\.preview-expanded\s+\.scene\s*\{\s*inset:\s*0;\s*\}/,
     'expanded preview must cover the header too, not start below it'
   );
 });
