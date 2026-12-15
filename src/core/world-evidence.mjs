@@ -115,15 +115,26 @@ export function verifyWorldEvidence(evidence, { compiledPlan, cohort } = {}) {
       evidence.boundary?.sharedWorkspaceChanged !== false ||
       evidence.boundary?.policyRemainsSoleAuthority !== true ||
       evidence.boundary?.unknownNeverPromotedToSuccess !== true ||
-      !isRecord(evidence.run) || !Number.isSafeInteger(evidence.run.generation) ||
-      evidence.run.generation < 1 || !Array.isArray(evidence.receipts)) return false;
+      !isRecord(evidence.run) || typeof evidence.run.runId !== 'string' || !evidence.run.runId.trim() ||
+      typeof evidence.run.attemptId !== 'string' || !evidence.run.attemptId.trim() ||
+      !Number.isSafeInteger(evidence.run.generation) || evidence.run.generation < 1 ||
+      !Array.isArray(evidence.receipts)) return false;
   const world = cohort.worlds.find(item => item.id === evidence.worldId);
   if (!world || evidence.strategyDigest !== world.strategyDigest ||
       evidence.receipts.length !== world.taskIds.length ||
-      evidence.receipts.some(receipt => !isRecord(receipt) || receipt.verification?.status !== 'passed' ||
-        receipt.verification?.independent !== true || receipt.verification?.resultDigest !== receipt.resultDigest ||
-        !validDigest(receipt.resultDigest) || !validDigest(receipt.verification?.snapshotDigest) ||
-        !validDigest(receipt.verification?.receiptDigest)) ||
+      evidence.receipts.some(receipt => {
+        if (!isRecord(receipt) || typeof receipt.taskId !== 'string' || receipt.status !== undefined && receipt.status !== 'verified' ||
+            receipt.verification?.status !== 'passed' || receipt.verification?.independent !== true ||
+            receipt.verification?.resultDigest !== receipt.resultDigest || !validDigest(receipt.resultDigest) ||
+            !validDigest(receipt.verification?.snapshotDigest) || !validDigest(receipt.verification?.receiptDigest) ||
+            typeof receipt.verification?.verifierId !== 'string' || !receipt.verification.verifierId.trim()) return true;
+        const verificationPayload = {
+          taskId: receipt.taskId, resultDigest: receipt.resultDigest,
+          snapshotDigest: receipt.verification.snapshotDigest,
+          verifierId: receipt.verification.verifierId, status: 'passed', independent: true
+        };
+        return sha(verificationPayload) !== receipt.verification.receiptDigest;
+      }) ||
       evidence.receipts.map(item => item.taskId).join('|') !== [...world.taskIds].sort().join('|') ||
       sha(evidence.receipts) !== evidence.resultDigest) return false;
   const { digest, ...payload } = evidence;
