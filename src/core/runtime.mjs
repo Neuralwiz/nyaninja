@@ -460,6 +460,14 @@ export function createNyaNinjaRuntime({
     }
     let evidence;
     try {
+      const briefEntry = sharedJournal.entries[briefIndex];
+      const binding = latest.output?.worldforgeBinding;
+      if (binding?.status !== 'verified' || binding.briefDigest !== briefDigest ||
+          binding.worldDigest !== briefEntry.input?.worldDigest ||
+          binding.simulationDigest !== briefEntry.input?.simulationDigest ||
+          (binding.comparisonDigest ?? null) !== (briefEntry.input?.comparisonDigest ?? null)) {
+        throw new Error('WORLDFORGE_PROJECT_BINDING_LINEAGE_MISMATCH');
+      }
       evidence = createWorldGameRealityObservationFromBuildReceipt({
         briefDigest, buildReceipt: latest
       });
