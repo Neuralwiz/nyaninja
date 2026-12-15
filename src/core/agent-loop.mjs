@@ -11,6 +11,7 @@ import {buildShadowThread} from './shadow-thread.mjs';
 import {observeAegis,formatAegisObservation} from './aegis-core.mjs';
 import {observeThermalHorizon,formatThermalHorizon} from './thermal-horizon.mjs';
 import {resolveCognitiveIntent,formatCognitiveIntent} from './cognitive-fabric.mjs';
+import {buildMissionSenseFabric,formatMissionSenseFabric} from './mission-sense-fabric.mjs';
 import {buildOrientationCore,formatOrientationCore} from './orientation-core.mjs';
 import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
@@ -247,7 +248,7 @@ export async function runAgent({
  const previousPhantomReceipt=[...(journal.entries??[])].reverse().find(entry=>entry?.kind==='cognition'&&entry?.name==='phantom.prediction'&&entry?.output?.reflexState?.schema==='nyaninja/reflex-backoff/v1');
  let phantomReflex=previousPhantomReceipt?.output?.reflexState??null,lastPhantomDigest=null;
  let lastAegisStateKey=null;
- let lastThermalStateKey=null,lastCognitiveIntentKey=null,lastOrientationDigest=null;
+ let lastThermalStateKey=null,lastCognitiveIntentKey=null,lastOrientationDigest=null,lastSenseFabricKey=null;
  let lastPhantomObservedToolSeq=Number.isSafeInteger(previousPhantomReceipt?.output?.lastToolReceiptSeq)?previousPhantomReceipt.output.lastToolReceiptSeq:0;
  const upsertSystemSelfModel=list=>{
   const index=list.findIndex(message=>message?.role==='system'&&typeof message.content==='string'&&
@@ -495,33 +496,35 @@ export async function runAgent({
      actionTaken:false,executionAuthority:'none'}});
    lastThermalStateKey=thermalStateKey;
   }
-  // Cognitive Fabric translates observer output into one bounded reasoning intent.
-  // It never authorizes tools and does not add a model call.
-  const aegisHas=id=>aegis.signals.some(signal=>signal.id===id);
-  const phantomHas=id=>phantom.hotpoints.some(signal=>signal.id===id);
-  const corroboration={
-   uncertainty:aegisHas('uncertain_outcomes')||phantomHas('uncertain_outcomes'),
-   execution_friction:aegisHas('execution_failures')||phantomHas('tool_failures'),
-   stagnation:aegisHas('stagnation')||phantomHas('stagnation'),
-   resource_pressure:aegisHas('budget_pressure')||phantomHas('run_budget')
+  // Mission Sense Fabric unifies observer outputs into one typed, provenance-aware pulse.
+  // Shared-journal agreement is corroboration, never independent verification.
+  const latestSenseReceipt=[...(journal.entries??[])].reverse().find(entry=>Number.isSafeInteger(entry?.seq));
+  const senseFabric=buildMissionSenseFabric({
+   thermal,aegis,phantom,resonance:currentResonanceField,shadowThread,
+   latestReceiptSeq:Number.isSafeInteger(latestSenseReceipt?.seq)?latestSenseReceipt.seq:null
+  });
+  const cognitiveIntent=resolveCognitiveIntent({signals:senseFabric.signals,taskRisk:'unknown'});
+  const senseFabricKey=JSON.stringify({pulse:senseFabric.pulse,signals:senseFabric.signals});
+  emit({type:'agent.sensory_pulse',step,digest:senseFabric.digest,pulse:senseFabric.pulse,
+   signals:senseFabric.signals,actionTaken:false,executionAuthority:'none'});
+  const cognitiveMessage={role:'system',content:formatMissionSenseFabric(senseFabric)+'\\n'+formatCognitiveIntent(cognitiveIntent)};
+  const upsertSenseFabric=list=>{
+   const index=list.findIndex(message=>message?.role==='system'&&typeof message.content==='string'&&
+    message.content.startsWith('MISSION SENSE FABRIC (shared sensory snapshot; advisory only):'));
+   if(index>=0)list[index]=cognitiveMessage;
+   else list.splice(Math.max(0,list.length-1),0,cognitiveMessage);
   };
-  const cognitiveSignals=thermal.signals.map(signal=>{
-   const corroborated=corroboration[signal.id]===true;
-   const sources=['thermal_horizon'];
-   if(corroborated&&aegisHas(({uncertainty:'uncertain_outcomes',execution_friction:'execution_failures',stagnation:'stagnation',resource_pressure:'budget_pressure'})[signal.id]))sources.push('aegis');
-   if(corroborated&&phantomHas(({uncertainty:'uncertain_outcomes',execution_friction:'tool_failures',stagnation:'stagnation',resource_pressure:'run_budget'})[signal.id]))sources.push('phantom');
-   return {...signal,source:sources.join('+'),confidence:0,evidenceKind:'observation'};
-  });
-  if(thermal.productiveSignal)cognitiveSignals.push({
-   id:'productive_progress',value:100,present:true,source:'thermal_horizon',
-   confidence:0,evidenceKind:'observation'
-  });
-  const noveltyCount=currentResonanceField.analogies.length+shadowThread.hypotheses.length;
-  if(noveltyCount>0)cognitiveSignals.push({
-   id:'novelty_opportunity',value:Math.min(100,60+noveltyCount*10),present:true,
-   source:'resonance+shadow_thread',confidence:0,evidenceKind:'observation'
-  });
-  const cognitiveIntent=resolveCognitiveIntent({signals:cognitiveSignals,taskRisk:'unknown'});
+  upsertSenseFabric(messages);
+  upsertSenseFabric(baseMessages);
+  if(senseFabricKey!==lastSenseFabricKey){
+   await record({kind:'cognition',name:'mission.sensory_pulse',status:'completed',
+    input:{step,source:'bounded_runtime_observers'},
+    output:{digest:senseFabric.digest,pulse:senseFabric.pulse,
+     signals:senseFabric.signals.map(item=>({id:item.id,value:item.value,evidenceKind:item.evidenceKind,
+      confidence:item.confidence,source:item.source,receiptSeq:item.receiptSeq})),
+     actionTaken:false,executionAuthority:'none'}});
+   lastSenseFabricKey=senseFabricKey;
+  }
   const cognitiveIntentKey=JSON.stringify({
    primary:cognitiveIntent.intent.primary,curiosity:cognitiveIntent.intent.curiosity,
    evidence:cognitiveIntent.intent.evidence,signals:cognitiveIntent.signals
