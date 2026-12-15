@@ -36,7 +36,7 @@ function makeSnapshot({ repository = 'Neuralwiz/nyaninja', commit = 'c'.repeat(4
     schema: 'nyaninja/github-repository-snapshot-record/v1',
     projectId, snapshotId: '12345678-1234-4234-8234-123456789abc',
     manifestSha256: digest(manifest), repository, resolvedCommitSha: commit,
-    upstreamTreeSha: 'd'.repeat(40), status, fileCount: 1, totalBytes: 12,
+    upstreamTreeSha: 'd'.repeat(40), status, fileCount: 1, totalBytes: manifest.totalBytes,
     createdAt: 1, manifest
   };
 }
