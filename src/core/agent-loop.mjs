@@ -509,18 +509,18 @@ export async function runAgent({
    const sources=['thermal_horizon'];
    if(corroborated&&aegisHas(({uncertainty:'uncertain_outcomes',execution_friction:'execution_failures',stagnation:'stagnation',resource_pressure:'budget_pressure'})[signal.id]))sources.push('aegis');
    if(corroborated&&phantomHas(({uncertainty:'uncertain_outcomes',execution_friction:'tool_failures',stagnation:'stagnation',resource_pressure:'run_budget'})[signal.id]))sources.push('phantom');
-   return {...signal,source:sources.join('+'),confidence:75+(sources.length-1)*5,evidenceKind:'observation'};
+   return {...signal,source:sources.join('+'),confidence:0,evidenceKind:'observation'};
   });
   if(thermal.productiveSignal)cognitiveSignals.push({
    id:'productive_progress',value:100,present:true,source:'thermal_horizon',
-   confidence:75,evidenceKind:'observation'
+   confidence:0,evidenceKind:'observation'
   });
   const noveltyCount=currentResonanceField.analogies.length+shadowThread.hypotheses.length;
   if(noveltyCount>0)cognitiveSignals.push({
    id:'novelty_opportunity',value:Math.min(100,60+noveltyCount*10),present:true,
-   source:'resonance+shadow_thread',confidence:80,evidenceKind:'observation'
+   source:'resonance+shadow_thread',confidence:0,evidenceKind:'observation'
   });
-  const cognitiveIntent=resolveCognitiveIntent({signals:cognitiveSignals,taskRisk:'normal'});
+  const cognitiveIntent=resolveCognitiveIntent({signals:cognitiveSignals,taskRisk:'unknown'});
   const cognitiveIntentKey=JSON.stringify({
    primary:cognitiveIntent.intent.primary,curiosity:cognitiveIntent.intent.curiosity,
    evidence:cognitiveIntent.intent.evidence,signals:cognitiveIntent.signals
