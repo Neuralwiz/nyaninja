@@ -37,13 +37,13 @@ function setup() {
     implementationSha256: digest('verifier-implementation-v1'),
     environmentSha256: digest('verifier-container-image-v1')
   };
-  const now = () => new Date(nowIso);
+  let clock = Date.parse(nowIso);\n  const now = () => new Date(clock);
   const bridge = createRunnerBridge({
     store: memoryRunnerStore(), signingKey, now,
     requireVerifierExecutionAttestation: true,
     verifierExecutionProfiles: { 'verifier-prod-1': profile }
   });
-  return { bridge, privateKey: keys.privateKey, profile };
+  return { bridge, privateKey: keys.privateKey, profile, advance: ms => { clock += ms; } };
 }
 
 async function reachVerification(bridge) {
@@ -210,4 +210,20 @@ test('Mission verification refuses an identity without an operator-pinned execut
   await assert.rejects(() => bridge.beginVerification({
     jobId: job.jobId, verifierId: 'unconfigured-verifier'
   }), /RUNNER_VERIFIER_EXECUTION_PROFILE_NOT_CONFIGURED/);
+});
+
+
+test('verifier challenge expires even when the verifier signs a fresh timestamp later', async () => {
+  const { bridge, privateKey, profile, advance } = setup();
+  const { job, verifying, artifactDigest } = await reachVerification(bridge);
+  advance(11 * 60_000);
+  const evidenceDigest = digest('late-verification');
+  const attestation = makeAttestation({
+    job, verifying, artifactDigest, evidenceDigest, profile, privateKey,
+    overrides: { issuedAt: new Date(Date.parse(nowIso) + 11 * 60_000).toISOString() }
+  });
+  await assert.rejects(() => bridge.completeVerification({
+    jobId: job.jobId, verifierId: 'verifier-prod-1', status: 'passed',
+    evaluatorSha256: job.evaluator.sha256, evidenceDigest, artifactDigest, attestation
+  }), /RUNNER_VERIFIER_ATTESTATION_BINDING_INVALID/);
 });
