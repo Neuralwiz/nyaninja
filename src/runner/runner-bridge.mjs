@@ -531,14 +531,16 @@ export function createRunnerBridge({
       });
     },
 
-    async completeVerification({ jobId, verifierId, status, evaluatorSha256, evidenceDigest } = {}) {
+    async completeVerification({ jobId, verifierId, status, evaluatorSha256, evidenceDigest, artifactDigest = null } = {}) {
       assertId(verifierId, 'RUNNER_VERIFIER_ID_REQUIRED', 120);
       if (!['passed', 'failed', 'needs_human'].includes(status)) fail('RUNNER_VERIFICATION_STATUS_INVALID');
       assertDigest(evaluatorSha256, 'RUNNER_VERIFICATION_EVALUATOR_INVALID');
       assertDigest(evidenceDigest, 'RUNNER_VERIFICATION_EVIDENCE_INVALID');
+      if (artifactDigest !== null) assertDigest(artifactDigest, 'RUNNER_VERIFICATION_ARTIFACT_INVALID');
       return mutate(jobId, current => {
         if (current.state !== 'verifying' || current.verification?.verifierId !== verifierId) fail('RUNNER_VERIFIER_DENIED');
         if (evaluatorSha256 !== current.evaluator.sha256) fail('RUNNER_VERIFIER_EVALUATOR_MISMATCH');
+        if (artifactDigest !== null && artifactDigest !== current.runnerResult?.artifactDigest) fail('RUNNER_VERIFIER_ARTIFACT_MISMATCH');
         if (status === 'passed' && (current.runnerResult?.status !== 'completed' ||
             current.runnerResult?.exitCode !== 0 || !current.runnerResult?.artifactDigest)) {
           fail('RUNNER_PASS_WITHOUT_ARTIFACT');
@@ -546,7 +548,8 @@ export function createRunnerBridge({
         return {
           ...current,
           state: status === 'passed' ? 'completed' : status === 'failed' ? 'failed' : 'needs_reconciliation',
-          verification: { verifierId, startedAt: current.verification.startedAt, finishedAt: time(), status, evaluatorSha256, evidenceDigest }
+          verification: { verifierId, startedAt: current.verification.startedAt, finishedAt: time(), status, evaluatorSha256, evidenceDigest,
+            ...(artifactDigest ? { artifactDigest } : {}) }
         };
       });
     },
