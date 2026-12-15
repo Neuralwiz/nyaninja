@@ -139,10 +139,14 @@ export async function readBrowserRealityObserverSnapshot({ storage, browserSessi
   return (await storage.get(keyFor(browserSessionId, targetId))) ?? null;
 }
 
-export async function deleteBrowserRealityObserverSnapshot({ storage, browserSessionId, targetId } = {}) {
-  if (!storage || typeof storage.delete !== 'function' ||
-      !bounded(browserSessionId, 200) || !bounded(targetId, 200)) {
+export async function deleteBrowserRealityObserverSnapshot({ storage, browserSessionId, targetId, stepId } = {}) {
+  if (!storage || typeof storage.get !== 'function' || typeof storage.delete !== 'function' ||
+      !bounded(browserSessionId, 200) || !bounded(targetId, 200) || !bounded(stepId, 200)) {
     throw new Error('BROWSER_REALITY_OBSERVER_DELETE_INVALID');
   }
-  return storage.delete(keyFor(browserSessionId, targetId));
+  const key = keyFor(browserSessionId, targetId);
+  const current = await storage.get(key);
+  if (!current || current.stepId !== stepId) return false;
+  await storage.delete(key);
+  return true;
 }
