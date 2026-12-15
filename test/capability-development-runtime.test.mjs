@@ -25,8 +25,17 @@ test('runtime binds capability gap, competing hypotheses, evaluation and approva
   });
   const candidateDigest = hash('candidate');
   const baselineDigest = hash('baseline');
-  const { hypotheses } = await runtime.recordCapabilityHypotheses({
+  const { research } = await runtime.recordCapabilityResearch({
     gap,
+    sources: [{ sourceId: 'research-doc-1', sourceDigest: hash('research-doc-1'),
+      sourceType: 'documentation', finding: 'Typed adapters can constrain composition.',
+      relevance: 'A possible implementation pattern.', supportsGap: true },
+    { sourceId: 'research-paper-2', sourceDigest: hash('research-paper-2'),
+      sourceType: 'paper', finding: 'Transfer performance may depend on task diversity.',
+      relevance: 'Potential counterevidence to a narrow candidate.', supportsGap: false }]
+  });
+  const { hypotheses } = await runtime.recordCapabilityHypotheses({
+    gap, research,
     hypotheses: [
       { id: 'reuse', strategy: 'reuse_existing', explanation: 'Improve tool selection.',
         prediction: 'Better holdout performance.', candidateDigest: hash('reuse'),
@@ -48,7 +57,7 @@ test('runtime binds capability gap, competing hypotheses, evaluation and approva
     baselineDigest, candidateDigest, evaluatorDigest: hash('evaluator'),
     successCriteria: ['holdout gain', 'no regression'],
     resourceBudget: { maxAttempts: 100, maxCostUnits: 500 },
-    gapDigest: gap.digest, hypothesesDigest: hypotheses.digest
+    gapDigest: gap.digest, hypothesesDigest: hypotheses.digest, researchDigest: research.digest
   });
   const measurements = ['baseline', 'candidate', 'no_change'].flatMap(arm =>
     ['development', 'holdout'].map(partition => ({
