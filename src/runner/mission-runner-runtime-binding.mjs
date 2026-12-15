@@ -11,7 +11,7 @@ function validateBinding(binding) {
   if (!isRecord(binding) ||
       typeof binding.capabilityId !== 'string' || !/^[a-z][a-z0-9._-]{1,63}$/.test(binding.capabilityId) ||
       typeof binding.capabilityVersion !== 'string' || !/^[A-Za-z0-9._+-]{1,64}$/.test(binding.capabilityVersion) ||
-      typeof binding.repository !== 'string' || !repositoryPattern.test(binding.repository) ||
+      typeof binding.repository !== 'string' || !safeRepository(binding.repository) ||
       typeof binding.taskKind !== 'string' || !/^[a-z][a-z0-9-]{0,39}$/.test(binding.taskKind) ||
       typeof binding.instructions !== 'string' || !binding.instructions.trim() || binding.instructions.length > 6000 ||
       !Array.isArray(binding.allowedWritePaths) || binding.allowedWritePaths.length < 1 ||
@@ -66,7 +66,7 @@ export function parseMissionRunnerCapabilityBindings(encoded) {
 function assertRepositorySnapshot(record, binding) {
   const manifest = record?.manifest;
   if (!isRecord(record) || record.schema !== 'nyaninja/github-repository-snapshot-record/v1' ||
-      typeof record.snapshotId !== 'string' || !/^[a-f0-9-]{36}$/.test(record.snapshotId) ||
+      typeof record.snapshotId !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(record.snapshotId) ||
       record.repository?.toLowerCase() !== binding.repository.toLowerCase() ||
       typeof record.resolvedCommitSha !== 'string' || !/^[a-f0-9]{40}$/.test(record.resolvedCommitSha) ||
       typeof record.manifestSha256 !== 'string' || !sha256.test(record.manifestSha256) ||
