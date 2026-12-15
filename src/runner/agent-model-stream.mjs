@@ -27,7 +27,8 @@ export async function createAgentModelStream(input, {
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(timeoutMs)
     });
-  } catch {
+  } catch (error) {
+    if (error && typeof error === "object" && error.name === "TimeoutError") throw new Error("MODEL_TIMEOUT");
     throw new Error("MODEL_UPSTREAM_UNAVAILABLE");
   }
   if (!upstream.ok) {
