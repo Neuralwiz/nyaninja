@@ -256,6 +256,8 @@ export function verifyToolGenomeSnapshot(snapshot) {
 
 /** Compose a proposal from the actual active registry, without copying executable code. */
 export function proposeToolCompositionFromRegistry({ registry, ...proposalInput } = {}) {
+  if (typeof registry?.get !== 'function') throw new Error('TOOL_GENOME_REGISTRY_UNAVAILABLE');
+  if (registry.get(proposalInput.proposedName)) throw new Error('TOOL_COMPOSITION_NAME_COLLISION');
   const snapshot = buildToolGenomeSnapshot({ registry });
   const proposal = createToolCompositionProposal({ tools: snapshot.activeTools, ...proposalInput });
   const payload = {
