@@ -34,6 +34,15 @@ test('composes multiple existing tools into a non-executable, least-authority pr
   assert.equal(proposal.minimumInheritedRisk, 'read');
   assert.equal(proposal.proposedRiskClassification, 'pending_independent_effect_analysis');
   assert.equal(proposal.composition.length, 2);
+  assert.ok(proposal.preflight.warnings.includes('new_capability_requires_new_implementation'));
+  assert.equal(proposal.preflight.defaultExecutionMode, 'serial_until_independently_proven_safe');
+});
+
+test('rejects proposed names that collide with any registered source tool', () => {
+  assert.throws(() => createToolCompositionProposal({
+    tools, selectedToolNames: ['file_reader', 'code_analyzer'],
+    proposedName: 'unsafe_writer', description: 'collision', rationale: 'must not shadow registry'
+  }), /NAME_COLLISION/);
 });
 
 test('composition cannot silently hide a write-capable source', () => {
