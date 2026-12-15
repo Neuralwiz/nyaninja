@@ -34,8 +34,8 @@ export function replicateWorldComparison({
       candidate.flows.map(item => item.id).sort().join('|');
   if (!compatible) throw new Error('WORLDFORGE_REPLICATION_BREAK_PLAN_INVALID');
   const hasSeededVariability = model => model.nodes.some(node =>
-    Object.values(node.productionVolatility ?? {}).some(value => value > 0) ||
-    Object.values(node.demandVolatility ?? {}).some(value => value > 0));
+    Object.entries(node.productionVolatility ?? {}).some(([id, value]) => value > 0 && (node.production?.[id] ?? 0) > 0) ||
+    Object.entries(node.demandVolatility ?? {}).some(([id, value]) => value > 0 && (node.demand?.[id] ?? 0) > 0));
   if (!hasSeededVariability(baseline) && !hasSeededVariability(candidate)) {
     throw new Error('WORLDFORGE_REPLICATION_VARIABILITY_NOT_CONFIGURED');
   }
