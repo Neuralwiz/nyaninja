@@ -29,10 +29,11 @@ test('quarantines only after exact tool/version/assessment-bound trusted approva
     requested = request;
     return { allowed: true, approved: true, scope: 'tool_quarantine',
       toolName: request.toolName, toolVersion: request.toolVersion,
-      assessmentDigest: request.assessmentDigest, approvalId: 'owner-approval-1' };
+      assessmentDigest: request.assessmentDigest, evidenceVerified: true, policyVersion: '1', approvalId: 'owner-approval-1' };
   });
   const result = await state.controller.quarantine({ toolName: 'unsafe_writer', assessment: state.assessment });
   assert.equal(result.status, 'quarantined');
+  assert.equal(result.activeInvocationsCancelled, false);
   assert.equal(state.registry.get('unsafe_writer').availability, false);
   assert.equal(state.events.length, 2);
   assert.equal(state.events[0].name, 'tool.quarantine_started');
@@ -43,7 +44,7 @@ test('quarantines only after exact tool/version/assessment-bound trusted approva
 test('does not mutate registry when Policy denies or returns mismatched approval', async () => {
   const state = setup(async () => ({ allowed: true, approved: true, scope: 'tool_quarantine',
     toolName: 'another_tool', toolVersion: '1.0.0',
-    assessmentDigest: 'b'.repeat(64), approvalId: 'wrong-scope' }));
+    assessmentDigest: 'b'.repeat(64), evidenceVerified: true, policyVersion: '1', approvalId: 'wrong-scope' }));
   await assert.rejects(() => state.controller.quarantine({
     toolName: 'unsafe_writer', assessment: state.assessment
   }), /POLICY_DENIED/);
