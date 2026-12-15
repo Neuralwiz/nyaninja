@@ -127,7 +127,7 @@ test('button-driven and non-English games can declare an exact accessible contro
   ]), /BUILD_GAMEPLAY_PROBE_STEP_INVALID/);
   assert.throws(() => buildArtifactGameplayProbeCode('https://preview.example/game/index.html', [
     { type: 'wait', durationMs: 100 }
-  ]), /BUILD_GAMEPLAY_PROBE_ACTION_REQUIRED/);
+  ]), /BUILD_GAMEPLAY_PROBE_INPUT_REQUIRED/);
 });
 
 test('a button-only project can produce complete interaction evidence without keyboard input', () => {

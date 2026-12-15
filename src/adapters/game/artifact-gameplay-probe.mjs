@@ -58,7 +58,7 @@ export function buildArtifactGameplayProbeCode(artifactUrl, steps) {
     }
     throw new Error("BUILD_GAMEPLAY_PROBE_STEP_INVALID");
   });
-  if (!actions.some(action => action.type === "press" || action.type === "click")) throw new Error("BUILD_GAMEPLAY_PROBE_ACTION_REQUIRED");
+  if (!actions.some(action => action.type === "press" || action.type === "click")) throw new Error("BUILD_GAMEPLAY_PROBE_INPUT_REQUIRED");
   if (totalMs > 20_000) throw new Error("BUILD_GAMEPLAY_PROBE_BUDGET_EXCEEDED");
   const browserActions = actions.map(action => action.type === "click"
     ? { ...action, expression: buildControlClickExpression(action.target) }
