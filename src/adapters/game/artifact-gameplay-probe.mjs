@@ -106,7 +106,7 @@ export function buildArtifactGameplayProbeCode(artifactUrl, steps) {
     "}"
   ].join("\n");
 }
-export function summarizeArtifactGameplayProbe(result, artifactDigest, inspectedAt = Date.now(), mechanics = null) {
+export function summarizeArtifactGameplayProbe(result, artifactDigest, inspectedAt = Date.now(), mechanics = null, mechanicEvaluators = null) {
   const validDigest = SHA256.test(artifactDigest ?? "");
   const raw = result?.status === "completed" && result.result?.type === "artifact_gameplay_probe" ? result.result : null;
   if (!validDigest || !raw || !raw.initialInspection || !raw.finalInspection || !Array.isArray(raw.actionTrace) || raw.actionTrace.length < 1) {
@@ -137,7 +137,7 @@ export function summarizeArtifactGameplayProbe(result, artifactDigest, inspected
     ? preRestartSnapshots.map(item => item?.gameplayState).filter(Boolean)
     : stateTrace.map(item => item?.gameplayState).filter(Boolean);
   let gameplayContract = Array.isArray(mechanics) && mechanics.length
-    ? verifyGameplayContract({ before: initial.gameplayState, after: final.gameplayState, restartAfter: postRestartObservation?.gameplayState ?? null, snapshots: contractSnapshots, mechanics, artifactDigest })
+    ? verifyGameplayContract({ before: initial.gameplayState, after: final.gameplayState, restartAfter: postRestartObservation?.gameplayState ?? null, snapshots: contractSnapshots, mechanics, artifactDigest, mechanicEvaluators })
     : null;
   if (gameplayContract && !evidenceComplete && gameplayContract.status === 'passed') {
     gameplayContract = { ...gameplayContract, status:'not_run', verification:'not_run', reason:'GAMEPLAY_PROBE_EVIDENCE_INCOMPLETE' };

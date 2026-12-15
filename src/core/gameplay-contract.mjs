@@ -1,5 +1,44 @@
 const fail = code => { throw new Error(code); };
-const MECHANICS = new Set(['movement','combat','collision','progression','score','restart']);
+const BUILT_IN_MECHANICS = new Set(['movement','combat','collision','progression','score','restart']);
+const MECHANIC_ID = /^[a-z][a-z0-9._-]{1,63}$/;
+const EVALUATOR_REASON = /^[A-Z0-9_.:-]{1,100}$/;
+
+function boundedEvidence(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  try {
+    const serialized = JSON.stringify(value);
+    if (typeof serialized !== 'string' || serialized.length > 2048) return null;
+    return JSON.parse(serialized);
+  } catch { return null; }
+}
+
+function evaluateCustomMechanic(mechanic, evaluator, context) {
+  if (typeof evaluator !== 'function') {
+    return { mechanic, status:'not_run', reason:'GAMEPLAY_MECHANIC_VERIFIER_UNAVAILABLE' };
+  }
+  let result;
+  try { result = evaluator(context); } catch {
+    return { mechanic, status:'not_run', reason:'GAMEPLAY_MECHANIC_EVALUATOR_ERROR' };
+  }
+  if (!result || typeof result !== 'object' || typeof result.then === 'function') {
+    return { mechanic, status:'not_run', reason:'GAMEPLAY_MECHANIC_EVALUATOR_INVALID' };
+  }
+  if (result.status === 'passed') {
+    const evidence = boundedEvidence(result.evidence);
+    return evidence
+      ? { mechanic, status:'passed', evidence }
+      : { mechanic, status:'not_run', reason:'GAMEPLAY_MECHANIC_EVALUATOR_INVALID' };
+  }
+  if (result.status === 'failed') {
+    return { mechanic, status:'failed', reason:EVALUATOR_REASON.test(result.reason ?? '')
+      ? result.reason : 'GAMEPLAY_MECHANIC_EVALUATOR_INVALID' };
+  }
+  if (result.status === 'not_run') {
+    return { mechanic, status:'not_run', reason:EVALUATOR_REASON.test(result.reason ?? '')
+      ? result.reason : 'GAMEPLAY_MECHANIC_EVALUATOR_NOT_RUN' };
+  }
+  return { mechanic, status:'not_run', reason:'GAMEPLAY_MECHANIC_EVALUATOR_INVALID' };
+}
 const numberAt = (value, path) => path.split('.').reduce((node, key) => node && typeof node === 'object' ? node[key] : undefined, value);
 const counterDelta = (before, after, paths) => {
   let observed = false;
@@ -17,10 +56,15 @@ const counterDelta = (before, after, paths) => {
  * The game must expose window.__NYANINJA_GAMEPLAY__.snapshot() (or getState/state).
  * Browser input and screenshots alone are never interpreted as gameplay success.
  */
-export function verifyGameplayContract({ before, after, restartAfter = null, snapshots = [], mechanics = ['movement','combat','collision','progression'], artifactDigest } = {}) {
-  if (!Array.isArray(mechanics) || mechanics.length < 1 || mechanics.length > 6 ||
-      mechanics.some(item => !MECHANICS.has(item)) || new Set(mechanics).size !== mechanics.length) {
+export function verifyGameplayContract({ before, after, restartAfter = null, snapshots = [], mechanics = ['movement','combat','collision','progression'], artifactDigest, mechanicEvaluators = null } = {}) {
+  if (!Array.isArray(mechanics) || mechanics.length < 1 || mechanics.length > 24 ||
+      mechanics.some(item => typeof item !== 'string' || !MECHANIC_ID.test(item)) ||
+      new Set(mechanics).size !== mechanics.length) {
     fail('GAMEPLAY_CONTRACT_MECHANICS_INVALID');
+  }
+  if (mechanicEvaluators !== null && (!(mechanicEvaluators instanceof Map) || mechanicEvaluators.size > 24 ||
+      [...mechanicEvaluators].some(([id, evaluator]) => typeof id !== 'string' || !MECHANIC_ID.test(id) || typeof evaluator !== 'function'))) {
+    fail('GAMEPLAY_CONTRACT_EVALUATORS_INVALID');
   }
   const digestValid = typeof artifactDigest === 'string' && /^[a-f0-9]{64}$/.test(artifactDigest);
   if (!digestValid) fail('GAMEPLAY_CONTRACT_ARTIFACT_DIGEST_INVALID');
@@ -28,9 +72,14 @@ export function verifyGameplayContract({ before, after, restartAfter = null, sna
   if (!validSnapshot(before) || !validSnapshot(after)) {
     return { schema:'nyaninja/gameplay-contract/v1', status:'not_run', verification:'not_run', artifactDigest, checks:mechanics.map(mechanic=>({mechanic,status:'not_run',reason:'GAMEPLAY_TELEMETRY_UNAVAILABLE'})), passed:0, failed:0, notRun:mechanics.length };
   }
-  const observedStates = [after, ...(Array.isArray(snapshots) ? snapshots : [])]
+  const snapshotRows = Array.isArray(snapshots) ? snapshots : [];
+  const observedStates = [after, ...snapshotRows]
     .filter(value => value && typeof value === 'object' && !Array.isArray(value));
+  const evaluatorContext = Object.freeze({ before, after, restartAfter, snapshots:Object.freeze([...snapshotRows]), artifactDigest });
   const checks = mechanics.map(mechanic => {
+    if (!BUILT_IN_MECHANICS.has(mechanic)) {
+      return evaluateCustomMechanic(mechanic, mechanicEvaluators?.get(mechanic), evaluatorContext);
+    }
     let observed = false;
     let evidence = null;
     if (mechanic === 'movement') {

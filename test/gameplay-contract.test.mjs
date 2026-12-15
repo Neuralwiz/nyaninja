@@ -107,3 +107,59 @@ test('post-restart gameplay cannot be reused as evidence that the game changed b
   assert.equal(result.status,'failed');
   assert.equal(result.checks[0].reason,'GAMEPLAY_RESTART_STATE_NOT_RESET');
 });
+
+test('open-vocabulary mechanics are retained as not_run until a trusted evaluator exists', () => {
+  const before = { progression: { xp: 0 } };
+  const after = { progression: { xp: 10 } };
+  const result = verifyGameplayContract({
+    before, after, mechanics: ['fishing'], artifactDigest: digest
+  });
+  assert.equal(result.status, 'not_run');
+  assert.deepEqual(result.checks, [{
+    mechanic: 'fishing', status: 'not_run', reason: 'GAMEPLAY_MECHANIC_VERIFIER_UNAVAILABLE'
+  }]);
+});
+
+test('trusted project-specific evaluators can prove custom mechanics with bounded evidence', () => {
+  const before = { fishing: { catches: 0 } };
+  const after = { fishing: { catches: 1 } };
+  const mechanicEvaluators = new Map([['fishing', ({ before, after }) => ({
+    status: after.fishing.catches > before.fishing.catches ? 'passed' : 'failed',
+    evidence: { signal: 'fishing.catches', before: before.fishing.catches, after: after.fishing.catches },
+    reason: 'FISHING_CATCH_NOT_OBSERVED'
+  })]]);
+  const result = verifyGameplayContract({
+    before, after, mechanics: ['fishing'], mechanicEvaluators, artifactDigest: digest
+  });
+  assert.equal(result.status, 'passed');
+  assert.deepEqual(result.checks[0], {
+    mechanic: 'fishing', status: 'passed',
+    evidence: { signal: 'fishing.catches', before: 0, after: 1 }
+  });
+});
+
+test('custom mechanics never inherit a built-in progression heuristic or trust invalid evaluators', () => {
+  const result = verifyGameplayContract({
+    before: { progression: { xp: 0 } }, after: { progression: { xp: 50 } },
+    mechanics: ['spellcraft'], artifactDigest: digest
+  });
+  assert.equal(result.status, 'not_run');
+  assert.throws(() => verifyGameplayContract({
+    before: {}, after: {}, mechanics: ['fishing'], mechanicEvaluators: {}, artifactDigest: digest
+  }), /GAMEPLAY_CONTRACT_EVALUATORS_INVALID/);
+  assert.throws(() => verifyGameplayContract({
+    before: {}, after: {}, mechanics: ['fishing skill'], artifactDigest: digest
+  }), /GAMEPLAY_CONTRACT_MECHANICS_INVALID/);
+});
+
+test('open-vocabulary mechanic lists are bounded to 24 unique identifiers', () => {
+  const mechanics = Array.from({ length: 24 }, (_, index) => 'mechanic_' + String(index).padStart(2, '0'));
+  const accepted = verifyGameplayContract({
+    before: {}, after: {}, mechanics, artifactDigest: digest
+  });
+  assert.equal(accepted.checks.length, 24);
+  assert.equal(accepted.notRun, 24);
+  assert.throws(() => verifyGameplayContract({
+    before: {}, after: {}, mechanics: [...mechanics, 'mechanic_24'], artifactDigest: digest
+  }), /GAMEPLAY_CONTRACT_MECHANICS_INVALID/);
+});

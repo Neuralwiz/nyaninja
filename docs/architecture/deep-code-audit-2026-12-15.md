@@ -31,6 +31,20 @@ The branch now uses a shared, tested reconciliation function:
 
 This is accounting only; it does not retry an uncertain provider request.
 
+## Gameplay verification was over-constrained to six built-in mechanics
+
+The gameplay probe schema, verifier and both activity projections previously used the same six-name allowlist: movement, combat, collision, progression, score and restart. A project-specific mechanic such as fishing, crafting, stealth or spellcasting could be dropped before evidence reached the UI, or rejected by the verifier. Worse, unknown names fell through to the progression evaluator in the verifier.
+
+The audit branch removes the fixed-name gate:
+- mechanics now use a bounded open-vocabulary identifier (up to 24 per probe);
+- the six existing built-in evaluators remain explicit, with their current semantics;
+- unknown mechanics are preserved but remain `not_run` unless a trusted code-side evaluator is registered;
+- trusted custom evaluators receive source-owned snapshots and must return bounded structured evidence to pass;
+- evaluator code cannot come from model output or project files;
+- both activity sanitization and replay preserve valid custom mechanic IDs.
+
+This expands the contract without inventing generic success rules or weakening the independent verification boundary.
+
 ## High-priority integration gaps found
 
 ### A. Runtime target selection is a tested policy module, not a production dispatch path

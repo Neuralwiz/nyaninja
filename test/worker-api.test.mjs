@@ -2865,8 +2865,8 @@ test('mission activity replay includes gameplay proof, asset identity and repair
       {index:1,activityType:'workspace.asset_generation_completed',label:'Ny spelgrafik sparad',tone:'success',
         details:{assetId:'hero-idle',gameObjectId:'hero',animationState:'idle'}},
       {index:2,activityType:'gameplay.probe_completed',label:'Gameplay-kontrakt verifierad',tone:'success',
-        details:{artifactDigest:'a'.repeat(64),passedMechanics:2,failedMechanics:0,notRunMechanics:0,
-          mechanicResults:[{mechanic:'score',status:'passed',reason:null},{mechanic:'restart',status:'passed',reason:null}]}},
+        details:{artifactDigest:'a'.repeat(64),passedMechanics:3,failedMechanics:0,notRunMechanics:0,
+          mechanicResults:[{mechanic:'score',status:'passed',reason:null},{mechanic:'restart',status:'passed',reason:null},{mechanic:'fishing',status:'passed',reason:null}]}},
       {index:3,activityType:'build.project_asset_audit_completed',label:'Spelassets verifierade',tone:'success',
         details:{assetAudit:{status:'inconclusive',checked:8,verified:7,failed:0,omittedCount:0,missingReferenceCount:0,
           unboundCount:0,gameObjectNotFoundCount:0,unreferencedCount:0,invalidAnimationBindingCount:0,missingFromBuildCount:0,browserLoadFailureCount:0,animationNotObservedCount:1,animationProvenanceMismatchCount:0}}},
@@ -2877,8 +2877,8 @@ test('mission activity replay includes gameplay proof, asset identity and repair
   const activity=projectChatActivityFromEvents(events,120,{runId:'run-proof',attemptId:'attempt-proof'});
   assert.equal(activity.length,4);
   assert.equal(activity[0].details.gameObjectId,'hero');
-  assert.equal(activity[1].details.passedMechanics,2);
-  assert.deepEqual(activity[1].details.mechanicResults.map(item=>item.mechanic),['score','restart']);
+  assert.equal(activity[1].details.passedMechanics,3);
+  assert.deepEqual(activity[1].details.mechanicResults.map(item=>item.mechanic),['score','restart','fishing']);
   assert.equal(activity[2].details.assetAudit.status,'inconclusive');
   assert.equal(activity[2].details.assetAudit.checked,8);
   assert.equal(activity[2].details.assetAudit.animationNotObservedCount,1);

@@ -77,3 +77,36 @@ test('the active-page screenshot program returns a bare screenshot so Browser Ru
   assert.equal(await captureActivePageScreenshot(async () => ({ status: 'completed', result: { ...shot, data: '[redacted]' } })), null);
   assert.equal(await captureActivePageScreenshot(async () => { throw new Error('down'); }), null);
 });
+
+test('artifact gameplay probe supports trusted evaluators for project-specific mechanic names', () => {
+  const customResult = {
+    ...result,
+    result: {
+      ...result.result,
+      initialInspection: { ...before, gameplayState: { fishing: { catches: 0 } } },
+      finalInspection: { ...after, gameplayState: { fishing: { catches: 1 } } }
+    }
+  };
+  const mechanicEvaluators = new Map([['fishing', ({ before, after }) => ({
+    status: after.fishing.catches > before.fishing.catches ? 'passed' : 'failed',
+    evidence: { signal: 'fishing.catches', before: before.fishing.catches, after: after.fishing.catches }
+  })]]);
+  const observation = summarizeArtifactGameplayProbe(customResult, digest, 123, ['fishing'], mechanicEvaluators);
+  assert.equal(observation.status, 'passed');
+  assert.equal(observation.gameplayContract.checks[0].mechanic, 'fishing');
+  assert.equal(observation.gameplayContract.checks[0].status, 'passed');
+});
+
+test('unknown project mechanics remain not_run rather than borrowing a built-in signal', () => {
+  const customResult = {
+    ...result,
+    result: {
+      ...result.result,
+      initialInspection: { ...before, gameplayState: { progression: { xp: 0 } } },
+      finalInspection: { ...after, gameplayState: { progression: { xp: 10 } } }
+    }
+  };
+  const observation = summarizeArtifactGameplayProbe(customResult, digest, 123, ['crafting']);
+  assert.equal(observation.status, 'not_run');
+  assert.equal(observation.gameplayContract.checks[0].reason, 'GAMEPLAY_MECHANIC_VERIFIER_UNAVAILABLE');
+});
