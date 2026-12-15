@@ -33,6 +33,8 @@ test('WorldForge chat tool creates paired simulation, scenario findings and a co
   assert.ok(result.gameBrief.gameDesign.interactiveControls.some(row => row.eventKind === 'flow_disabled'));
   const assetSetDraft = result.gameBrief.assetSetDraft;
   assert.ok(assetSetDraft.assets.length >= 2 && assetSetDraft.assets.length <= 6);
+  assert.equal(result.gameBrief.projectBindingFile.path, 'worldforge/brief-binding.json');
+  assert.equal(JSON.parse(result.gameBrief.projectBindingFile.content).briefDigest, result.gameBrief.digest);
   assert.ok(assetSetDraft.styleBible.palette.length >= 3);
   assert.match(assetSetDraft.styleBible.styleId, /^worldforge-/);
   assert.deepEqual(validateToolArguments(GAME_ASSET_SET_INPUT_SCHEMA, assetSetDraft), { ok: true });
