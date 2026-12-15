@@ -13,7 +13,7 @@ const find = (signals, id) => signals.find(signal => signal.id === id) ?? null;
  * This is a bounded, multi-dimensional advisory snapshot: it is not emotion,
  * a self-preservation drive, a policy engine, or an execution authority.
  */
-export function buildCoreResonance({ orientation, senseFabric, cognitiveIntent } = {}) {
+export function buildCoreResonance({ orientation, senseFabric, cognitiveIntent, calibration = null } = {}) {
   if (!verifyOrientationCore(orientation) || !verifyMissionSenseFabric(senseFabric) ||
       !verifyCognitiveIntent(cognitiveIntent)) {
     throw new Error('CORE_RESONANCE_INPUT_INVALID');
@@ -29,6 +29,22 @@ export function buildCoreResonance({ orientation, senseFabric, cognitiveIntent }
   const progress = find(observed, 'productive_progress');
   const stagnation = find(observed, 'stagnation');
   const novelty = find(forecasts, 'novelty_opportunity');
+  const calibrationStatus = calibration?.status ?? 'not_observed';
+  const calibrationFeedback = {
+    status: ['not_observed', 'unavailable', 'insufficient_sample', 'sample_available'].includes(calibrationStatus)
+      ? calibrationStatus : 'unavailable',
+    recorded: Number.isSafeInteger(calibration?.recorded) && calibration.recorded >= 0 ? calibration.recorded : 0,
+    resolved: Number.isSafeInteger(calibration?.resolved) && calibration.resolved >= 0 ? calibration.resolved : 0,
+    pending: Number.isSafeInteger(calibration?.pending) && calibration.pending >= 0 ? calibration.pending : 0,
+    meanBrierScore: Number.isFinite(calibration?.meanBrierScore) ? clamp(calibration.meanBrierScore, 0, 2) : null,
+    meanLogLoss: Number.isFinite(calibration?.meanLogLoss) ? clamp(calibration.meanLogLoss, 0, 1000) : null,
+    hitRate: Number.isFinite(calibration?.hitRate) ? clamp(calibration.hitRate, 0, 1) : null,
+    expectedCalibrationError: Number.isFinite(calibration?.confidenceProfile?.expectedCalibrationError)
+      ? clamp(calibration.confidenceProfile.expectedCalibrationError, 0, 1) : null,
+    calibrationClaim: false,
+    policyUpdated: false,
+    strategyAutomaticallyChanged: false
+  };
   const tensions = [];
 
   if (progress?.present && stagnation?.present) tensions.push('progress_and_stagnation_coexist');
@@ -65,7 +81,8 @@ export function buildCoreResonance({ orientation, senseFabric, cognitiveIntent }
       nextReasoningIntent: cognitiveIntent.intent.primary,
       observedSignalCount: observed.length,
       forecastSignalCount: forecasts.length,
-      maximumObservedRisk: maximumRisk
+      maximumObservedRisk: maximumRisk,
+      forecastCalibration: calibrationFeedback
     },
     interpretation: {
       dimensionsAreProbabilities: false,
@@ -120,6 +137,17 @@ export function verifyCoreResonance(state) {
     Number.isSafeInteger(state.resonance?.forecastSignalCount) && state.resonance.forecastSignalCount >= 0 &&
     Number.isFinite(state.resonance?.maximumObservedRisk) &&
     state.resonance.maximumObservedRisk >= 0 && state.resonance.maximumObservedRisk <= 100 &&
+    (() => {
+      const feedback = state.resonance?.forecastCalibration;
+      const metric = (value, max) => value === null || (Number.isFinite(value) && value >= 0 && value <= max);
+      return feedback && ['not_observed', 'unavailable', 'insufficient_sample', 'sample_available'].includes(feedback.status) &&
+        ['recorded', 'resolved', 'pending'].every(key => Number.isSafeInteger(feedback[key]) && feedback[key] >= 0) &&
+        feedback.resolved <= feedback.recorded && feedback.pending <= feedback.recorded &&
+        metric(feedback.meanBrierScore, 2) && metric(feedback.meanLogLoss, 1000) &&
+        metric(feedback.hitRate, 1) && metric(feedback.expectedCalibrationError, 1) &&
+        feedback.calibrationClaim === false && feedback.policyUpdated === false &&
+        feedback.strategyAutomaticallyChanged === false;
+    })() &&
     ['unobserved', 'tension_detected', 'protective', 'directionally_coherent'].includes(state.resonance?.reflection) &&
     ['unknown', 'open', 'watchful', 'heightened_protection', 'containment_review_recommended'].includes(state.resonance?.protectivePosture) &&
     ['explore_hypotheses', 'gather_evidence', 'change_strategy', 'reduce_scope',
