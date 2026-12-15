@@ -37,7 +37,8 @@ function setup() {
     implementationSha256: digest('verifier-implementation-v1'),
     environmentSha256: digest('verifier-container-image-v1')
   };
-  let clock = Date.parse(nowIso);\n  const now = () => new Date(clock);
+  let clock = Date.parse(nowIso);
+  const now = () => new Date(clock);
   const bridge = createRunnerBridge({
     store: memoryRunnerStore(), signingKey, now,
     requireVerifierExecutionAttestation: true,
