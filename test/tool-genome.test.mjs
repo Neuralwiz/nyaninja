@@ -2,8 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createToolCompositionProposal, verifyToolCompositionProposal,
-  assessToolRetirement, verifyToolRetirementAssessment
+  assessToolRetirement, verifyToolRetirementAssessment,
+  buildToolGenomeSnapshot, verifyToolGenomeSnapshot,
+  proposeToolCompositionFromRegistry, verifyRegistryCompositionProposal
 } from '../src/core/tool-genome.mjs';
+import { ToolRegistry } from '../src/core/tool-registry.mjs';
 
 const tools = [
   { name: 'file_reader', version: '1.2.0', risk: 'read', availability: true,
@@ -87,4 +90,30 @@ test('rejects tampered proposal and retirement assessment digests', () => {
   assert.equal(verifyToolCompositionProposal({ ...proposal, proposedTool: { ...proposal.proposedTool, name: 'changed' } }), false);
   const assessment = assessToolRetirement({ toolName: 'unsafe_writer' });
   assert.equal(verifyToolRetirementAssessment({ ...assessment, recommendation: 'safe' }), false);
+});
+
+test('builds a read-only genome from the actual registry and proposes from active tools only', () => {
+  const registry = new ToolRegistry();
+  for (const tool of tools) registry.register({
+    ...tool, description: tool.name + ' test tool',
+    execute: async () => ({ status: 'ok' })
+  });
+  registry.setAvailability('unsafe_writer', false);
+  const snapshot = buildToolGenomeSnapshot({ registry });
+  assert.equal(verifyToolGenomeSnapshot(snapshot), true);
+  assert.equal(snapshot.activeTools.length, 2);
+  assert.equal(snapshot.inactiveTools[0].name, 'unsafe_writer');
+  assert.equal(snapshot.boundary.executableFunctionsIncluded, false);
+  const result = proposeToolCompositionFromRegistry({
+    registry, selectedToolNames: ['file_reader', 'code_analyzer'],
+    proposedName: 'registry_review', description: 'Read and analyze code.',
+    rationale: 'Use only active registry tools.'
+  });
+  assert.equal(verifyRegistryCompositionProposal(result), true);
+  assert.equal(result.authority.registered, false);
+  assert.equal(result.proposal.composition.length, 2);
+});
+
+test('rejects a registry snapshot without the trusted introspection interface', () => {
+  assert.throws(() => buildToolGenomeSnapshot({ registry: { get: () => null } }), /REGISTRY_UNAVAILABLE/);
 });
