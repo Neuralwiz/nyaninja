@@ -53,14 +53,45 @@ export function createWorldGameBrief({ model, simulation, comparison = null } = 
     { id: 'recover-from-disruption', objective: 'Restore stable resource delivery after a disruption.', source: 'scenario-and-tick-ledger' },
     { id: 'make-tradeoffs-visible', objective: 'Expose the consequences of player decisions on connected nodes and resources.', source: 'world-topology' }
   ];
+  const slug = value => String(value).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'item';
   const assetRequests = [
-    ...model.resources.map(resource => ({ assetId: 'resource-' + resource.id,
-      kind: 'icon', semanticRole: 'resource_indicator', sourceResourceId: resource.id })),
-    ...model.nodes.map(node => ({ assetId: 'node-' + node.id,
+    ...model.nodes.map(node => ({ assetId: 'node-' + slug(node.id) + '-' + sha(node.id).slice(0, 6),
       kind: 'environment', semanticRole: 'world_node_visualization', sourceNodeId: node.id })),
-    ...model.flows.map(flow => ({ assetId: 'flow-' + flow.id,
+    ...model.resources.map(resource => ({ assetId: 'resource-' + slug(resource.id) + '-' + sha(resource.id).slice(0, 6),
+      kind: 'icon', semanticRole: 'resource_indicator', sourceResourceId: resource.id })),
+    ...model.flows.map(flow => ({ assetId: 'flow-' + slug(flow.id) + '-' + sha(flow.id).slice(0, 6),
       kind: 'vfx', semanticRole: 'resource_transfer_visualization', sourceFlowId: flow.id }))
   ];
+  const assetSetItems = [
+    ...model.nodes.slice(0, 3).map(node => {
+      const id = 'node-' + slug(node.id) + '-' + sha(node.id).slice(0, 6);
+      const resourceSummary = resourceIds.map(resourceId => resourceId + ': stock ' +
+        (node.stocks[resourceId] ?? 0) + ', production ' + (node.production[resourceId] ?? 0) +
+        ', demand ' + (node.demand[resourceId] ?? 0)).join('; ');
+      return { assetId: id, kind: 'environment', role: 'Playable world location: ' + node.id,
+        binding: { gameObjectId: 'world-node-' + slug(node.id) + '-' + sha(node.id).slice(0, 6) },
+        pathBase: 'public/assets/worldforge/' + id,
+        prompt: 'Create a distinctive, readable game environment asset representing the world node "' +
+          node.id + '". Its functional identity comes from these resource flows: ' + resourceSummary +
+          '. Communicate its role through architecture, silhouettes and environmental storytelling. It must be original, game-ready, clearly legible at gameplay scale, and visually consistent with the other assets in this set. Do not add text, labels, UI or invented resource objects.' };
+    }),
+    ...model.resources.slice(0, 2).map(resource => {
+      const id = 'resource-' + slug(resource.id) + '-' + sha(resource.id).slice(0, 6);
+      return { assetId: id, kind: 'icon', role: 'Resource indicator: ' + resource.id,
+        binding: { gameObjectId: 'world-resource-' + slug(resource.id) + '-' + sha(resource.id).slice(0, 6) },
+        pathBase: 'public/assets/worldforge/' + id,
+        prompt: 'Create one instantly recognizable game UI resource icon for "' + resource.id +
+          '" measured in ' + resource.unit + '. The icon represents a measurable resource in a living simulated world. Use a simple bold silhouette, strong small-size readability and no text, numbers, border or background scene.' };
+    })
+  ].slice(0, 6);
+  const assetSetDraft = {
+    artDirection: 'Create one cohesive visual identity for the emergent world "' + model.id +
+      '". Its systems include ' + model.resources.map(item => item.id + ' (' + item.unit + ')').join(', ') +
+      '. The world contains ' + model.nodes.length + ' connected locations and ' + model.flows.length +
+      ' resource links. Let the world structure and its observed behavior inform the visual language; do not assume a genre or reuse unrelated game templates.',
+    negativeConstraints: 'No text, watermarks, logos, UI mockups, unrelated genre clichés, duplicate silhouettes or visual elements that imply resources not present in the world.',
+    assets: assetSetItems
+  };
   const payload = {
     schema: 'nyaninja/worldforge-game-brief/v1',
     world: { id: model.id, digest: model.digest, seed: model.seed, horizon: model.horizon,
@@ -74,11 +105,43 @@ export function createWorldGameBrief({ model, simulation, comparison = null } = 
       genre: 'model_derived_not_preselected',
       coreLoop: ['observe_world_state', 'choose_intervention', 'advance_world', 'inspect_consequences', 'adapt_strategy'],
       gameplayObjectives,
+      worldSystems: model.resources.map(resource => ({
+        resourceId: resource.id, unit: resource.unit,
+        totalInitialStock: model.nodes.reduce((sum, node) => sum + (node.stocks[resource.id] ?? 0), 0),
+        totalProductionPerTick: model.nodes.reduce((sum, node) => sum + (node.production[resource.id] ?? 0), 0),
+        totalDemandPerTick: model.nodes.reduce((sum, node) => sum + (node.demand[resource.id] ?? 0), 0),
+        storageLossPerTick: resource.storageLossPerTick
+      })),
+      worldGraph: { nodes: worldNodes, flows: resourceFlows },
+      interactiveControls: [
+        ...model.nodes.filter(node => Object.keys(node.production).length).map(node => ({
+          id: 'production-' + slug(node.id), eventKind: 'production_multiplier',
+          targetId: node.id, min: 0, max: 2, defaultValue: 1
+        })),
+        ...model.nodes.filter(node => Object.keys(node.demand).length).map(node => ({
+          id: 'demand-' + slug(node.id), eventKind: 'demand_multiplier',
+          targetId: node.id, min: 0, max: 2, defaultValue: 1
+        })),
+        ...model.flows.map(flow => ({
+          id: 'flow-' + slug(flow.id), eventKind: 'flow_disabled',
+          targetId: flow.id, values: [false, true], defaultValue: false
+        }))
+      ],
+      scenarioFindings: (comparison?.rows ?? []).map(row => ({
+        scenarioId: row.scenarioId,
+        baselineUnmetDemand: row.baseline.unmetDemand,
+        candidateUnmetDemand: row.candidate.unmetDemand,
+        unmetDemandDelta: row.unmetDemandDelta,
+        baselineLosses: row.baseline.losses,
+        candidateLosses: row.candidate.losses,
+        lossDelta: row.lossDelta
+      })),
       playerAgency: 'Player choices are translated into bounded, typed simulation inputs; no arbitrary code or external effects.',
       failStates: ['resource_shortage', 'capacity_overflow_prevented', 'network_fragmentation', 'unstable_recovery'],
       successStates: ['balanced_resources', 'demand_met', 'recovery_within_budget', 'resilient_tradeoffs']
     },
     assetRequests,
+    assetSetDraft,
     buildContract: {
       sourceOfTruth: 'world-model-and-simulation',
       assetManifestRequired: true, artBibleRequired: true,
@@ -108,6 +171,8 @@ export function verifyWorldGameBrief(brief) {
       !HASH.test(brief.simulation?.digest ?? '') ||
       !Array.isArray(brief.world?.resources) || !Array.isArray(brief.world?.nodes) ||
       !Array.isArray(brief.world?.flows) || !Array.isArray(brief.assetRequests) ||
+      !brief.assetSetDraft || !Array.isArray(brief.assetSetDraft.assets) ||
+      brief.assetSetDraft.assets.length < 2 || brief.assetSetDraft.assets.length > 6 ||
       !Array.isArray(brief.gameDesign?.gameplayObjectives) ||
       brief.simulation?.simulationOnly !== true ||
       brief.simulation?.realWorldValidated !== false ||
