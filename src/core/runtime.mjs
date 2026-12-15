@@ -628,7 +628,18 @@ export function createNyaNinjaRuntime({
       entry.input?.researchDigest === researchDigest &&
       entry.input?.hypothesesDigest === hypothesesDigest &&
       entry.input?.hypothesisId === hypothesisId);
-    if (!proposalReceipt) throw new Error('CAPABILITY_BUILD_PROPOSAL_NOT_IN_MISSION_JOURNAL');
+    const hypothesisReceipt = sharedJournal.entries.find(entry =>
+      entry.name === 'cognition.capability_hypotheses_recorded' &&
+      entry.input?.gapDigest === gapDigest && entry.input?.researchDigest === researchDigest &&
+      entry.input?.hypothesesDigest === hypothesesDigest &&
+      entry.output?.candidates?.some(candidate => candidate.id === hypothesisId &&
+        candidate.strategy === 'compose_existing'));
+    const researchReceipt = sharedJournal.entries.find(entry =>
+      entry.name === 'cognition.capability_research_recorded' &&
+      entry.input?.gapDigest === gapDigest && entry.input?.researchDigest === researchDigest);
+    if (!proposalReceipt || !hypothesisReceipt || !researchReceipt) {
+      throw new Error('CAPABILITY_BUILD_PROPOSAL_NOT_IN_MISSION_JOURNAL');
+    }
     const budget = {
       maxDurationMs: Number.isInteger(resourceBudget.maxDurationMs) ? Math.min(120000, Math.max(1000, resourceBudget.maxDurationMs)) : 30000,
       maxMemoryMb: Number.isInteger(resourceBudget.maxMemoryMb) ? Math.min(1024, Math.max(64, resourceBudget.maxMemoryMb)) : 256
