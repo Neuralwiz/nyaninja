@@ -134,7 +134,6 @@ export function memoryMissionAgentMessageStore() {
     },
     async list(prefix) {
       return [...rows.entries()].filter(([key]) => key.startsWith(prefix))
-        .sort(([left], [right]) => left.localeCompare(right))
         .map(([, value]) => structuredClone(value));
     }
   });
