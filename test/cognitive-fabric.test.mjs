@@ -50,3 +50,11 @@ test('resolution is deterministic for the same signals', () => {
   const input = { signals: [{ id: 'execution_friction', value: 50, present: true, source: 'tools' }] };
   assert.equal(resolveCognitiveIntent(input).digest, resolveCognitiveIntent(input).digest);
 });
+
+test('uses resonance novelty as a bounded hypothesis prompt', () => {
+  const state = resolveCognitiveIntent({ signals: [
+    { id: 'novelty_opportunity', value: 80, present: true, source: 'resonance_shadow', confidence: 80 }
+  ]});
+  assert.equal(state.intent.primary, 'explore_hypotheses');
+  assert.equal(state.boundary.executionAuthority, 'none');
+});
