@@ -87,19 +87,22 @@ test('parallel mission task workspaces safely rebase disjoint reviewed edits', a
     createMissionTaskWorkspace({ workspaceStore: store, ...identity, taskId: 'task-b' })
   ]);
   const approve = async input => ({ status: 'passed', candidateDigest: input.candidateDigest, reviewer: 'subninja-architect' });
-  const resultA = await integrateMissionTaskWorkspaceResult({
-    workspaceStore: store, taskWorkspace: taskA,
-    edits: [{ path: 'src/one.js', op: 'replace', expectedSha256: first.sha256, content: 'one changed' }],
-    reviewCandidate: approve
-  });
-  const resultB = await integrateMissionTaskWorkspaceResult({
-    workspaceStore: store, taskWorkspace: taskB,
-    edits: [{ path: 'src/two.js', op: 'replace', expectedSha256: second.sha256, content: 'two changed' }],
-    reviewCandidate: approve
-  });
+  const [resultA, resultB] = await Promise.all([
+    integrateMissionTaskWorkspaceResult({
+      workspaceStore: store, taskWorkspace: taskA,
+      edits: [{ path: 'src/one.js', op: 'replace', expectedSha256: first.sha256, content: 'one changed' }],
+      reviewCandidate: approve
+    }),
+    integrateMissionTaskWorkspaceResult({
+      workspaceStore: store, taskWorkspace: taskB,
+      edits: [{ path: 'src/two.js', op: 'replace', expectedSha256: second.sha256, content: 'two changed' }],
+      reviewCandidate: approve
+    })
+  ]);
   assert.equal(resultA.status, 'integrated');
   assert.equal(resultB.status, 'integrated');
-  assert.equal(resultB.rebased, true);
+  assert.ok(resultA.rebased || resultB.rebased, 'one concurrent disjoint edit must rebase against the other committed revision');
+  assert.equal(resultA.baseRevision, taskA.baseRevision);
   assert.equal(resultB.baseRevision, taskB.baseRevision);
   assert.equal((await store.readFile({ path: 'src/one.js' })).content, 'one changed');
   assert.equal((await store.readFile({ path: 'src/two.js' })).content, 'two changed');
