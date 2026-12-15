@@ -30,18 +30,20 @@ const PROGRESS_LEDGER_SCHEMA = 'nyaninja/progress-ledger/v1';
 const sha = value => createHash('sha256').update(value).digest('hex');
 
 /** Canonical, volatile-free form of a tool payload, bounded in depth and size. */
-function stable(value, depth = 0, strip = true) {
+function stable(value, strip = true) {
  if (value === null || value === undefined) return null;
  if (typeof value === 'string') return value.length > 4000 ? value.slice(0, 4000) + '#sha256:' + sha(value) + '#len:' + value.length : value;
  if (typeof value !== 'object') return value;
- if (depth > 6) return '[deep]';
- if (Array.isArray(value)) return value.slice(0, 200).map(item => stable(item, depth + 1, strip));
+ // Never collapse distinct nested values or silently ignore the tail of a list.
+ // Receipt payloads are bounded by the tool transport; retain every JSON value so
+ // the digest represents the complete observation, not a lossy preview of it.
+ if (Array.isArray(value)) return value.map(item => stable(item, strip));
  // A null-prototype record preserves adversarial keys such as __proto__ as data.
  const out = Object.create(null);
- for (const key of Object.keys(value).sort()) if (!strip || !VOLATILE_KEYS.has(key)) out[key] = stable(value[key], depth + 1, strip);
+ for (const key of Object.keys(value).sort()) if (!strip || !VOLATILE_KEYS.has(key)) out[key] = stable(value[key], strip);
  return out;
 }
-const fingerprint = (value, strip = true) => { try { return sha(JSON.stringify(stable(value, 0, strip))); } catch { return 'unserializable'; } };
+const fingerprint = (value, strip = true) => { try { return sha(JSON.stringify(stable(value, strip))); } catch { return 'unserializable'; } };
 
 /** A tool can report failure inside an ok receipt: a non-zero exit code, ok:false, a failed status. */
 function failureOf(receipt) {
