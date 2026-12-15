@@ -30,6 +30,19 @@ export async function createProjectNyaNinjaRuntime({
   const missionTaskStore = missionTaskCoordinatorReady
     ? createRemoteDurableObjectMissionTaskStore({ coordinator })
     : null;
+  const missionAgentMessagingReady = [
+    'sendMissionAgentMessage', 'listMissionAgentMessages'
+  ].every(method => typeof coordinator?.[method] === 'function');
+  const missionAgentMessaging = missionAgentMessagingReady && runtimeOptions.projectId
+    ? Object.freeze({
+        send: input => coordinator.sendMissionAgentMessage({
+          ...input, projectId: runtimeOptions.projectId
+        }),
+        list: input => coordinator.listMissionAgentMessages({
+          ...input, projectId: runtimeOptions.projectId
+        })
+      })
+    : null;
   const workspaceCoordinatorReady = [
     'createWorkspaceExecutionSnapshot', 'readWorkspaceExecutionSnapshot',
     'applyWorkspaceEdits', 'getWorkspaceSnapshot'
@@ -64,7 +77,8 @@ export async function createProjectNyaNinjaRuntime({
     agentCheckpointStore,
     missionTaskStore,
     projectWorkspaceStore,
-    projectMemoryStore
+    projectMemoryStore,
+    missionAgentMessaging
   });
   // Sovereign's diary/scorecard pattern becomes project continuity: only scoped,
   // typed pattern outcomes are restored; candidate cards never become trusted memory.
