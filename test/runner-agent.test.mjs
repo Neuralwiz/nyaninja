@@ -47,7 +47,7 @@ function setup({ execution = {}, missionTask = false, workspacePath = '/tmp/work
     return { workspacePath, cleanup: async () => { cleaned.push(true); } };
   };
   const executeCommand = async input => {
-    assert.equal(input.workspacePath, '/tmp/workspace');
+    assert.equal(input.workspacePath, workspacePath);
     assert.deepEqual(input.argv, job.evaluator.argv);
     return { executed: true, exitCode: 0, stdout: 'ok', stderr: '', startedAt: '2026-12-03T10:00:00.000Z', ...execution };
   };
