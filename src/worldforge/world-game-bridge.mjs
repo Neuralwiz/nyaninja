@@ -356,6 +356,7 @@ export function createWorldGameRealityObservationFromBuildReceipt({ briefDigest,
       callerReported: false, missionJournalDerived: true,
       buildReceiptId: String(buildReceipt.id),
       buildReceiptHash: buildReceipt.hash,
+      assetManifestDigestSource: 'build_artifact_file_manifest_and_asset_usage_audit',
       independentlyVerified: false,
       simulationEvidenceCountedAsRuntime: false,
       productionPromotion: false
