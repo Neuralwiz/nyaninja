@@ -64,6 +64,22 @@ test('prototype-named JSON keys remain part of the evidence fingerprint', () => 
  assert.equal(ledger.observeStep([tool('inspect', {}, second)]).progressed, true);
 });
 
+test('array entries after the former 200-item cutoff remain part of evidence', () => {
+ const ledger = createProgressLedger();
+ const first = Array.from({length: 250}, (_, index) => index);
+ const second = [...first];
+ second[249] = 'changed-tail';
+ assert.equal(ledger.observeStep([tool('inspect_list', {}, {items: first})]).progressed, true);
+ assert.equal(ledger.observeStep([tool('inspect_list', {}, {items: second})]).progressed, true);
+});
+
+test('nested values deeper than six levels remain distinct evidence', () => {
+ const ledger = createProgressLedger();
+ const nested = value => ({a: {b: {c: {d: {e: {f: {g: {h: value}}}}}}}});
+ assert.equal(ledger.observeStep([tool('inspect_tree', {}, nested('first'))]).progressed, true);
+ assert.equal(ledger.observeStep([tool('inspect_tree', {}, nested('second'))]).progressed, true);
+});
+
 test('unversioned or unknown checkpoint state cannot suppress progress', () => {
  const receipt = tool('inspect', {target: 'fresh'}, {value: 'observed'});
  for (const state of [
