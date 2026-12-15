@@ -33,7 +33,13 @@ export function createWorldForgeGameTool({ runtime, emit = () => {} } = {}) {
     inputSchema: WORLDFORGE_GAME_TOOL_SCHEMA,
     execute: async ({ baselineWorld, candidateWorld, maxScenarios = 8 } = {}, context = {}) => {
       if (context?.signal?.aborted) throw new Error('WORLDFORGE_GAME_TOOL_ABORTED');
-      if (!baselineWorld || !candidateWorld ||
+      const boundedWorld = world => world && Array.isArray(world.resources) &&
+        Array.isArray(world.nodes) && Array.isArray(world.flows) &&
+        world.resources.length >= 1 && world.resources.length <= 12 &&
+        world.nodes.length >= 1 && world.nodes.length <= 32 &&
+        world.flows.length <= 64 && Number.isInteger(world.horizon) &&
+        world.horizon >= 1 && world.horizon <= 250;
+      if (!boundedWorld(baselineWorld) || !boundedWorld(candidateWorld) ||
           baselineWorld.seed !== candidateWorld.seed ||
           baselineWorld.horizon !== candidateWorld.horizon ||
           baselineWorld.id === candidateWorld.id) {
@@ -43,11 +49,9 @@ export function createWorldForgeGameTool({ runtime, emit = () => {} } = {}) {
         candidateWorldId: candidateWorld.id, seed: baselineWorld.seed });
       const baseline = await runtime.createWorldModel(baselineWorld);
       const candidate = await runtime.createWorldModel(candidateWorld);
-      const [baselineRun, candidateRun, breakPlan] = await Promise.all([
-        runtime.simulateWorld({ model: baseline }),
-        runtime.simulateWorld({ model: candidate }),
-        runtime.createWorldBreakPlan({ model: baseline, maxScenarios })
-      ]);
+      const baselineRun = await runtime.simulateWorld({ model: baseline });
+      const candidateRun = await runtime.simulateWorld({ model: candidate });
+      const breakPlan = await runtime.createWorldBreakPlan({ model: baseline, maxScenarios });
       if (context?.signal?.aborted) throw new Error('WORLDFORGE_GAME_TOOL_ABORTED');
       const comparison = await runtime.compareWorlds({ baseline, candidate, breakPlan });
       const gameBrief = await runtime.createWorldGameBrief({
