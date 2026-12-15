@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 const SCHEMA = 'nyaninja/cognitive-fabric/v1';
 const MAX_SIGNALS = 16;
 const SIGNAL_IDS = new Set([
-  'resource_pressure', 'uncertainty', 'execution_friction', 'stagnation',
+  'resource_pressure', 'tool_failure_risk', 'uncertainty', 'execution_friction', 'stagnation',
   'evidence_density', 'integrity_risk', 'verification_gap', 'productive_progress', 'novelty_opportunity'
 ]);
 const INTENTS = new Set([
@@ -58,6 +58,11 @@ export function resolveCognitiveIntent({ signals = [], taskRisk = 'unknown', use
     rationale = 'Evidence is insufficient; gather or reconcile evidence before asserting a conclusion.';
     curiosity = { breadth: 35, hypothesisGeneration: 55, assumptionChallenge: 80 };
     evidence = { minimumConfidence: 85, requireIndependentVerification: true };
+  } else if (byId.tool_failure_risk?.evidenceKind === 'forecast' && value('tool_failure_risk') >= 50) {
+    primary = 'diagnose_execution';
+    rationale = 'A bounded tool-risk forecast is elevated; inspect fresh evidence and verify the tool contract before any reuse. Forecasts alone never authorize blocking or retirement.';
+    curiosity = { breadth: 15, hypothesisGeneration: 35, assumptionChallenge: 85 };
+    evidence = { minimumConfidence: 90, requireIndependentVerification: true };
   } else if (value('resource_pressure') >= 75) {
     primary = 'reduce_scope';
     rationale = 'Resource pressure is dominant; preserve the mission by prioritizing its highest-value subgoal.';
