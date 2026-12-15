@@ -1,5 +1,7 @@
 import { verifyToolRetirementAssessment } from './tool-genome.mjs';
 
+const HASH = /^[a-f0-9]{64}$/;
+
 /**
  * Trusted quarantine boundary. Forecasting and assessment are advisory;
  * only a separately injected Policy/owner authorizer can approve registry mutation.
@@ -45,12 +47,20 @@ export function createToolImmuneController({ registry, authorize, journal, missi
           approvalId: approval.approvalId, policyVersion: approval.policyVersion, missionId, projectId },
         output: { executionBlocked: false, registryChanged: false }
       });
+      if (!HASH.test(intent?.hash ?? '')) throw new Error('TOOL_QUARANTINE_INTENT_RECEIPT_INVALID');
       // Re-check after the asynchronous approval and journal write. No await occurs between
       // this compare and the synchronous mutation, preventing duplicate concurrent quarantine.
       if (registry.get(toolName)?.availability !== true) throw new Error('TOOL_QUARANTINE_STATE_CHANGED');
       // ToolRegistry availability is checked by the agent and Mission dispatcher before execution.
       // This prevents future dispatch; it cannot cancel an invocation already in flight.
-      registry.setAvailability(toolName, false);
+      try { registry.setAvailability(toolName, false); }
+      catch {
+        try { await journal.append({ kind: 'security', name: 'tool.quarantine_failed', status: 'failed',
+          input: { toolName, toolVersion: tool.version, assessmentDigest: assessment.digest,
+            intentReceiptHash: intent.hash, missionId, projectId },
+          output: { reason: 'REGISTRY_MUTATION_FAILED', availabilityMayBeUnchanged: true } }); } catch {}
+        throw new Error('TOOL_QUARANTINE_REGISTRY_MUTATION_FAILED');
+      }
       let receipt;
       try { receipt = await journal.append({
         kind: 'security', name: 'tool.quarantined', status: 'completed',
