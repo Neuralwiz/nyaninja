@@ -26,7 +26,7 @@ import { createGitHubRepositorySnapshotStore } from './github-repository-snapsho
 import { createWorldSessionStore } from './world-session-store.mjs';
 import { parseBotProfilesConfig } from '../core/bot-profiles.mjs';
 import { armRunnerReconciliationAlarm } from './runner-lifecycle-alarm.mjs';
-import { assertExpectedMissionFence } from './mission-fence.mjs';
+import { assertExpectedMissionFence, isDeferredTaskFenceRejection } from './mission-fence.mjs';
 import { persistRunnerSettlementCursor } from './runner-settlement-cursor.mjs';
 
 function missionCapabilityProfilesFromEnvironment(env) {
@@ -215,7 +215,7 @@ export class RepairCoordinator extends DurableObject {
         // A confirmed stale-generation rejection is terminal and must not be
         // replayed. Any other failure may be transient; keep this page pinned
         // so an infrastructure hiccup cannot silently discard its settlement.
-        if (error?.message === 'MISSION_RUN_DEFERRED_TASK_FENCE_REJECTED') continue;
+        if (isDeferredTaskFenceRejection(error)) continue;
         pending++;
         continue;
       }
