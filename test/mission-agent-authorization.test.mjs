@@ -15,7 +15,8 @@ const compiledPlan = {
 };
 
 function setup(overrides = {}) {
-  let currentBotProfileDigest = 'c'.repeat(64);\n  const mission = {
+  let currentBotProfileDigest = 'c'.repeat(64);
+  const mission = {
     projectId, missionId, state: 'executing', planDigest, compiledPlan,
     botProfileDigest: 'c'.repeat(64)
   };
