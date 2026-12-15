@@ -258,6 +258,18 @@ export function createMissionTaskDispatcher({
     } else {
       output = await tool.execute(structuredClone(args), executionContext);
     }
+    if (runnerBound) {
+      // Deferred Runner handoff is a scheduler protocol result, not the bound
+      // ToolRegistry tool's domain output. Validate it here and let the scheduler
+      // retain the claim without attempting local verification.
+      if (!isRecord(output) || output.deferred !== true ||
+          typeof output.runnerJobId !== 'string' || !/^[a-f0-9]{32}$/.test(output.runnerJobId) ||
+          (output.leaseMs !== undefined && (!Number.isSafeInteger(output.leaseMs) ||
+            output.leaseMs < 30_000 || output.leaseMs > 15 * 60_000))) {
+        fail('MISSION_RUNNER_DEFERRED_RESULT_INVALID');
+      }
+      return output;
+    }
     if (!isRecord(output)) fail('MISSION_TOOL_OUTPUT_INVALID');
     if (tool.outputSchema) {
       const outputValidation = validateToolArguments(tool.outputSchema, output);
