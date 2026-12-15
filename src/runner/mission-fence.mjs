@@ -18,3 +18,8 @@ export function assertExpectedMissionFence(lease, expectedFence) {
     generation: lease.generation
   });
 }
+
+/** Only an explicit stale-generation rejection is terminal during deferred settlement. */
+export function isDeferredTaskFenceRejection(error) {
+  return error?.message === 'MISSION_RUN_DEFERRED_TASK_FENCE_REJECTED';
+}
