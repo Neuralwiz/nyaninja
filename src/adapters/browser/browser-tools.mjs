@@ -208,9 +208,9 @@ export function createBrowserTools({ runBrowser, emit = () => {}, onDocument = n
       const first = await inspectCurrentPage();
       if (!first.snapshot) {
         const output = { status: 'failed', reason: first.reason ?? 'BROWSER_SNAPSHOT_UNAVAILABLE', pages: [], visited: 0, total: 1, startUrl, screenshot: null };
-          emit({ type: 'execution.browser_completed', tool: 'browser_site_audit', status: output.status, success: false });
-          return output;
-        }
+        emit({ type: 'execution.browser_completed', tool: 'browser_site_audit', status: output.status, success: false });
+        return output;
+      }
       screenshot = first.screenshot;
       pages.push({ status: 'inspected', ...summarizeWebsiteAuditPage(first.snapshot) });
       const plan = buildWebsiteAuditPlan(first.snapshot, { maxPages: pageLimit, allowedOrigin: new URL(startUrl).origin });
@@ -235,14 +235,15 @@ export function createBrowserTools({ runBrowser, emit = () => {}, onDocument = n
       const returnedRaw = evidenceOf(await runBrowser(buildActProgram(returnAction)));
       const returnVerdict = returnedRaw ? verifyBrowserAct({ action: returnAction, evidence: returnedRaw.nyaninja }) : { status: 'failed' };
       const allInspected = pages.length === plan.candidates.length + 1 && pages.every(page => page.status === 'inspected');
-        const output = {
+      const output = {
         status: allInspected && returnVerdict.status === 'ok' ? 'ok' : 'incomplete',
         reason: returnVerdict.status !== 'ok' ? 'START_PAGE_RESTORE_NOT_VERIFIED' : allInspected ? null : 'ONE_OR_MORE_PAGES_NOT_VERIFIED',
         startUrl, pages, visited: pages.filter(page => page.status === 'inspected').length,
         attempted: pages.length, excludedLinks: plan.excludedLinks, maxPages: pageLimit,
         policy: plan.policy, screenshot
       };
-      const { screenshot: _screenshot, ...digestPayload } = output;
+      const digestPayload = { ...output };
+      delete digestPayload.screenshot;
       output.auditDigest = createHash('sha256').update(canonicalJson(digestPayload)).digest('hex');
       emit({ type: 'execution.browser_completed', tool: 'browser_site_audit', status: output.status, success: output.status === 'ok' });
       return output;
