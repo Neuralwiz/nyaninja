@@ -28,7 +28,8 @@ test('composes multiple existing tools into a non-executable, least-authority pr
   assert.equal(verifyToolCompositionProposal(proposal), true);
   assert.equal(proposal.authority.executable, false);
   assert.equal(proposal.authority.inheritedPermissions, false);
-  assert.equal(proposal.aggregateRiskCeiling, 'read');
+  assert.equal(proposal.minimumInheritedRisk, 'read');
+  assert.equal(proposal.proposedRiskClassification, 'pending_independent_effect_analysis');
   assert.equal(proposal.composition.length, 2);
 });
 
@@ -38,7 +39,7 @@ test('composition cannot silently hide a write-capable source', () => {
     proposedName: 'combined_tool', description: 'A combined tool.',
     rationale: 'Tests risk inheritance.'
   });
-  assert.equal(proposal.aggregateRiskCeiling, 'write');
+  assert.equal(proposal.minimumInheritedRisk, 'write');
   assert.equal(proposal.authority.executable, false);
 });
 
