@@ -20,7 +20,7 @@ test('host observer records exact Browser Run and tab identity with bounded, non
   const storage = mockStorage();
   const handlers = new Map();
   const commands = [];
-  const observer = createBrowserRealityHostObserver({ storage, now: () => 1_800_000_000_000 });
+  const observer = createBrowserRealityHostObserver({ storage, now: () => 1_800_000_000_000, getContext: () => ({ captureScreenshot: true }) });
   const cleanup = await observer({
     cdp: { sessionId: 'browser-run-session-1' },
     targetId: 'target-1',
@@ -62,7 +62,7 @@ test('host observer records exact Browser Run and tab identity with bounded, non
 });
 
 test('host observer fails closed when exact Browser Run tab provenance is absent', async () => {
-  const observer = createBrowserRealityHostObserver({ storage: mockStorage() });
+  const observer = createBrowserRealityHostObserver({ storage: mockStorage(), getContext: () => ({ captureScreenshot: true }) });
   await assert.rejects(
     observer({ targetId: 'target-1', scope: 'nyaninja-chat', sessionId: 'host-cdp' }),
     /BROWSER_REALITY_OBSERVER_TAB_IDENTITY_UNAVAILABLE/
@@ -76,7 +76,7 @@ test('host observer binds telemetry and screenshot to the active trusted Mission
     now: () => 1_800_000_000_000,
     getContext: () => ({
       fence: { projectId: 'p'.repeat(32), missionId: 'mission-1', runId: 'run-1', attemptId: 'attempt-1', generation: 7 },
-      stepId: 'browser-step-9'
+      stepId: 'browser-step-9', captureScreenshot: true
     })
   });
   const cleanup = await observer({
@@ -105,7 +105,7 @@ test('host observer binds telemetry and screenshot to the active trusted Mission
 
 test('transient observer screenshot can be deleted after durable evidence handoff', async () => {
   const storage = mockStorage();
-  const observer = createBrowserRealityHostObserver({ storage });
+  const observer = createBrowserRealityHostObserver({ storage, getContext: () => ({ captureScreenshot: true }) });
   const cleanup = await observer({
     cdp: { sessionId: 'browser-run-session-3' }, targetId: 'target-3',
     scope: 'nyaninja-chat', sessionId: 'host-cdp-session-3',
