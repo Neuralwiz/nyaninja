@@ -90,7 +90,7 @@ export function buildMissionSenseFabric({
     const observers = [...new Set(active.map(row => row.observer))].sort();
     const isForecast = observations.length === 0;
     signals.push({
-      id, value, present: active.some(row => row.present === true) || value >= definition.threshold,
+      id, value, present: isForecast ? false : active.some(row => row.present === true) || value >= definition.threshold,
       source: observers.join('+').slice(0, 64),
       confidence: isForecast ? 20 : observers.length > 1 ? 65 : 55,
       confidenceKind: 'uncalibrated_heuristic',
