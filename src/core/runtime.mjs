@@ -422,14 +422,30 @@ export function createNyaNinjaRuntime({
   };
 
   const recordWorldGameRealityFromMission = async ({ briefDigest } = {}) => {
-    const briefIndex = sharedJournal.entries.findIndex(entry =>
-      entry.name === 'cognition.worldforge_game_brief_created' &&
-      entry.output?.briefDigest === briefDigest);
+    let briefIndex = -1;
+    for (let index = 0; index < sharedJournal.entries.length; index++) {
+      const entry = sharedJournal.entries[index];
+      if (entry.name === 'cognition.worldforge_game_brief_created' &&
+          entry.output?.briefDigest === briefDigest) briefIndex = index;
+    }
     if (briefIndex < 0) throw new Error('WORLDFORGE_GAME_REALITY_BRIEF_NOT_BOUND_TO_MISSION');
     const buildRows = sharedJournal.entries.map((entry, index) => ({ entry, index }))
       .filter(row => row.index > briefIndex && row.entry.kind === 'tool' &&
         row.entry.name === 'project_build');
     const latest = buildRows.at(-1)?.entry ?? null;
+    const priorObservation = sharedJournal.entries.find(entry =>
+      entry.name === 'mission.worldforge_game_reality_observed' &&
+      entry.input?.briefDigest === briefDigest &&
+      entry.input?.buildReceiptId === (latest?.id ?? null));
+    if (priorObservation) {
+      return Object.freeze({
+        ...(priorObservation.output?.observation ?? {}),
+        status: priorObservation.output?.status ?? priorObservation.status,
+        reason: priorObservation.output?.reason ?? null,
+        journalReceipt: { id: priorObservation.id, hash: priorObservation.hash },
+        reused: true
+      });
+    }
     if (!latest || latest.status !== 'ok') {
       const status = latest ? 'unknown' : 'not_run';
       const reason = latest ? 'LATEST_PROJECT_BUILD_RECEIPT_NOT_SUCCESSFUL' : 'PROJECT_BUILD_NOT_RUN_AFTER_WORLD_BRIEF';
@@ -469,7 +485,7 @@ export function createNyaNinjaRuntime({
         buildArtifactDigest: evidence.buildArtifactDigest,
         assetManifestDigest: evidence.assetManifestDigest },
       output: { observationDigest: evidence.digest, status: evidence.status,
-        checks: evidence.checks, callerReported: false, missionJournalDerived: true,
+        observation: evidence, checks: evidence.checks, callerReported: false, missionJournalDerived: true,
         independentlyVerified: false, simulationEvidenceCountedAsRuntime: false,
         candidatePromoted: false, executionAuthority: 'none' }
     });
