@@ -74,7 +74,11 @@ export function projectRunnerJobToMissionTaskState(job) {
   const missionArtifactDigest = job?.missionTask ? job.artifactDigest : null;
   const artifactBound = !job?.missionTask ||
     (DIGEST.test(missionArtifactDigest ?? '') && verification?.artifactDigest === missionArtifactDigest);
-  if (signedResultBound && artifactBound && job?.state === 'completed' && verification?.status === 'passed' &&
+  const proofFields = ['verifierProfileDigest', 'implementationSha256', 'environmentSha256', 'challengeDigest', 'attestationDigest'];
+  const hasExecutionProof = proofFields.some(field => verification?.[field] != null);
+  const executionProofBound = !hasExecutionProof ||
+    proofFields.every(field => DIGEST.test(verification?.[field] ?? ''));
+  if (signedResultBound && artifactBound && executionProofBound && job?.state === 'completed' && verification?.status === 'passed' &&
       typeof verification.verifierId === 'string' &&
       typeof verification.evaluatorSha256 === 'string' &&
       typeof verification.evidenceDigest === 'string') {
@@ -97,7 +101,7 @@ export function projectRunnerJobToMissionTaskState(job) {
       completedAt: job.updatedAt
     };
   }
-  if (signedResultBound && artifactBound && job?.state === 'failed' && verification?.status === 'failed' &&
+  if (signedResultBound && artifactBound && executionProofBound && job?.state === 'failed' && verification?.status === 'failed' &&
       typeof verification.verifierId === 'string' &&
       typeof verification.evaluatorSha256 === 'string' &&
       typeof verification.evidenceDigest === 'string') {
