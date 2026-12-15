@@ -12,6 +12,7 @@ import {observeAegis,formatAegisObservation} from './aegis-core.mjs';
 import {observeThermalHorizon,formatThermalHorizon} from './thermal-horizon.mjs';
 import {resolveCognitiveIntent,formatCognitiveIntent} from './cognitive-fabric.mjs';
 import {buildMissionSenseFabric,formatMissionSenseFabric} from './mission-sense-fabric.mjs';
+import {forecastToolFailures,formatToolFailureForecast} from './tool-failure-forecast.mjs';
 import {buildOrientationCore,formatOrientationCore} from './orientation-core.mjs';
 import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
@@ -248,7 +249,7 @@ export async function runAgent({
  const previousPhantomReceipt=[...(journal.entries??[])].reverse().find(entry=>entry?.kind==='cognition'&&entry?.name==='phantom.prediction'&&entry?.output?.reflexState?.schema==='nyaninja/reflex-backoff/v1');
  let phantomReflex=previousPhantomReceipt?.output?.reflexState??null,lastPhantomDigest=null;
  let lastAegisStateKey=null;
- let lastThermalStateKey=null,lastCognitiveIntentKey=null,lastOrientationDigest=null,lastSenseFabricKey=null;
+ let lastThermalStateKey=null,lastCognitiveIntentKey=null,lastOrientationDigest=null,lastSenseFabricKey=null,lastToolFailureForecastKey=null;
  let lastPhantomObservedToolSeq=Number.isSafeInteger(previousPhantomReceipt?.output?.lastToolReceiptSeq)?previousPhantomReceipt.output.lastToolReceiptSeq:0;
  const upsertSystemSelfModel=list=>{
   const index=list.findIndex(message=>message?.role==='system'&&typeof message.content==='string'&&
