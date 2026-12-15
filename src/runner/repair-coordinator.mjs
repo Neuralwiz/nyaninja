@@ -27,7 +27,7 @@ import { createWorldSessionStore } from './world-session-store.mjs';
 import { parseBotProfilesConfig } from '../core/bot-profiles.mjs';
 import { armRunnerReconciliationAlarm } from './runner-lifecycle-alarm.mjs';
 import { assertExpectedMissionFence, isDeferredTaskFenceRejection } from './mission-fence.mjs';
-import { persistRunnerSettlementCursor } from './runner-settlement-cursor.mjs';
+import { reconcileRunnerTaskSettlements } from './runner-mission-settlement.mjs';
 
 function missionCapabilityProfilesFromEnvironment(env) {
   const encoded = env.MISSION_CAPABILITY_PROFILES_JSON;
@@ -191,75 +191,14 @@ export class RepairCoordinator extends DurableObject {
   }
 
   async reconcileRunnerTaskSettlements() {
-    const cursorKey = 'nyaninja:runner-task-settlement-cursor';
-    const afterJobId = await this.ctx.storage.get(cursorKey) ?? null;
-    const page = await this.bridge.listMissionTaskSettlementsPage({ afterJobId, limit: 1000 });
-    const candidates = page.items;
-    let settled = 0;
-    let pending = 0;
-    let projected = 0;
-    const projectEvidence = async (job, link, state, taskState) => {
-      try {
-        if (await this.appendRunnerTaskSettlementEvidence(job, link, state, taskState)) projected++;
-      } catch {
-        // Mission projection is retried by the next alarm; it must not turn a
-        // successful Runner heartbeat/result write into a failed HTTP response.
-        pending++;
-      }
-    };
-    for (const job of candidates) {
-      if (!job.missionFence) continue;
-      try {
-        await this.missionRunLeaseStore.assertDeferredTaskFence({ ...job.missionFence, now: Date.now() });
-      } catch (error) {
-        // A confirmed stale-generation rejection is terminal and must not be
-        // replayed. Any other failure may be transient; keep this page pinned
-        // so an infrastructure hiccup cannot silently discard its settlement.
-        if (isDeferredTaskFenceRejection(error)) continue;
-        pending++;
-        continue;
-      }
-      const link = job.missionTask;
-      const identity = {
-        projectId: job.projectId, missionId: job.missionId,
-        planDigest: link.planDigest, taskId: link.taskId
-      };
-      const states = await this.missionTaskStore.getTaskStates(identity);
-      const current = states?.[link.taskId];
-      // Re-project the Mission event even if the task settlement committed before
-      // a previous alarm crashed. The event idempotency key closes that write gap.
-      const state = projectRunnerJobToMissionTaskState(job);
-      if (current?.status === 'completed' && current.claimId === link.claimId &&
-          current.result?.runnerJobId === job.jobId) {
-        await projectEvidence(job, link, state, current);
-        continue;
-      }
-      // A settled, expired, erased or otherwise terminal claim is never replayed.
-      if (!current || current.status !== 'running' || current.claimId !== link.claimId) continue;
-      try {
-        const result = await this.missionTaskStore.settleTask({
-          ...identity, claimId: link.claimId, state, now: Date.now(), missionFence: job.missionFence
-        });
-        if (result?.settled) settled++;
-        const after = await this.missionTaskStore.getTaskStates(identity);
-        await projectEvidence(job, link, state, after?.[link.taskId]);
-      } catch {
-        // Keep retrying only while the same claim is still live. Expiry or a
-        // competing terminal transition is quarantined by the task store.
-        const after = await this.missionTaskStore.getTaskStates(identity);
-        if (after?.[link.taskId]?.status === 'running' &&
-            after[link.taskId]?.claimId === link.claimId) pending++;
-        else await projectEvidence(job, link, state, after?.[link.taskId]);
-      }
-    }
-    // Never move past a page while any task settlement or Mission evidence
-    // projection is pending. The next alarm must retry this exact page; rows
-    // already settled are safe to revisit because both stores are idempotent.
-    const cursor = await persistRunnerSettlementCursor(this.ctx.storage, {
-      cursorKey, afterJobId, nextCursor: page.nextCursor, pending
+    return reconcileRunnerTaskSettlements({
+      storage: this.ctx.storage,
+      bridge: this.bridge,
+      missionRunLeaseStore: this.missionRunLeaseStore,
+      missionTaskStore: this.missionTaskStore,
+      appendEvidence: (job, link, state, taskState) =>
+        this.appendRunnerTaskSettlementEvidence(job, link, state, taskState)
     });
-    return { settled, pending, projected,
-      nextCursor: cursor.status === 'held_for_retry' ? page.nextCursor : cursor.cursor };
   }
 
   async reconcileRunnerLifecycle() {
