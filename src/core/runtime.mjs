@@ -19,7 +19,7 @@ import { createWorldHoldoutRequest, verifyWorldHoldoutAttestation as verifyWorld
 import { simulateWorld as simulateWorldModel } from '../worldforge/world-engine.mjs';
 import { createWorldBreakPlan as buildWorldBreakPlan, verifyWorldBreakPlan } from '../worldforge/world-breaker.mjs';
 import { compareWorlds as compareWorldModels, createWorldTransferHypothesis as buildWorldTransferHypothesis } from '../worldforge/world-comparison.mjs';
-import { createWorldPolicySet as buildWorldPolicySet, evaluateWorldPolicies as evaluateWorldPolicyProposals, verifyWorldPolicySet } from '../worldforge/world-policy-engine.mjs';
+import { createWorldPolicySet as buildWorldPolicySet, evaluateWorldPolicies as evaluateWorldPolicyProposals, verifyWorldPolicyEvaluation, verifyWorldPolicySet } from '../worldforge/world-policy-engine.mjs';
 import { replicateWorldComparison as replicateWorldModels, verifyWorldReplication } from '../worldforge/world-replication.mjs';
 import { createCapabilityGap as buildCapabilityGap, verifyCapabilityGap, createCapabilityHypotheses as buildCapabilityHypotheses, createCapabilityResearchBrief, verifyCapabilityResearchBrief, assessCapabilityPromotion as assessCapabilityPromotionEvidence } from './capability-development-cycle.mjs';
 import { buildToolGenomeSnapshot, proposeToolCompositionFromRegistry, verifyRegistryCompositionProposal, assessToolRetirementFromJournal } from './tool-genome.mjs';
@@ -317,6 +317,9 @@ export function createNyaNinjaRuntime({
       throw new Error('WORLDFORGE_POLICY_SET_NOT_BOUND_TO_MISSION');
     }
     const evaluation = evaluateWorldPolicyProposals({ policySet, observations, generation });
+    if (!verifyWorldPolicyEvaluation(evaluation, policySet)) {
+      throw new Error('WORLDFORGE_POLICY_EVALUATION_INVALID');
+    }
     const receipt = await sharedJournal.append({
       kind: 'cognition', name: 'cognition.worldforge_policy_evaluated', status: 'completed',
       input: { missionId, projectId, policySetDigest: policySet.digest,
