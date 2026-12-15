@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { canonicalJson, memoryJournalStore, RunJournal } from './journal.mjs';
 import { createMissionReplaySnapshot } from './mission-replay-projection.mjs';
 import { createMissionDnaSnapshot, compareMissionDna, buildMissionCausalGraph } from './mission-dna.mjs';
@@ -15,6 +15,7 @@ import { createAdversarialExperimentPlan, runAdversarialExperiment } from './adv
 import { createCapabilityExperiment as buildCapabilityExperiment, evaluateCapabilityExperiment as evaluateCapabilityEvidence } from './capability-discovery-lab.mjs';
 import { evaluatePairedCapabilityRuns } from './capability-paired-evaluation.mjs';
 import { createWorldModel as buildWorldModel } from '../worldforge/world-model.mjs';
+import { createWorldHoldoutRequest, verifyWorldHoldoutAttestation as verifyWorldHoldoutShape } from '../worldforge/world-holdout-vault.mjs';
 import { simulateWorld as simulateWorldModel } from '../worldforge/world-engine.mjs';
 import { createWorldBreakPlan as buildWorldBreakPlan, verifyWorldBreakPlan } from '../worldforge/world-breaker.mjs';
 import { compareWorlds as compareWorldModels, createWorldTransferHypothesis as buildWorldTransferHypothesis } from '../worldforge/world-comparison.mjs';
@@ -40,7 +41,7 @@ export function createNyaNinjaRuntime({
   runId, journal = null, store = memoryJournalStore(), idempotency = null, verifyPatternProof = null,
   specialists = [], botProfiles = [], projectId = null, missionId = null, attemptId = null, repository = null,
   sourceCommitSha = null, workspaceRevision = null, now = () => new Date(),
-  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null, executeWorkspaceTask = null, projectMemoryStore = null, verifyMissionTwinTrial = null, getMissionConcurrencyTelemetry = null, missionRunnerExecutor = null, missionRunnerCapabilityBindings = [], authorizeToolQuarantine = null, verifyPredictionEvidence = null, executeAdversarialCase = null, verifyCapabilityAttestation = null, verifyCapabilityOwnerApproval = null, buildCapabilityCandidateAdapter = null, verifyCapabilityBuildAttestation = null, capabilitySandbox = null
+  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null, executeWorkspaceTask = null, projectMemoryStore = null, verifyMissionTwinTrial = null, getMissionConcurrencyTelemetry = null, missionRunnerExecutor = null, missionRunnerCapabilityBindings = [], authorizeToolQuarantine = null, verifyPredictionEvidence = null, executeAdversarialCase = null, verifyCapabilityAttestation = null, verifyCapabilityOwnerApproval = null, buildCapabilityCandidateAdapter = null, verifyCapabilityBuildAttestation = null, capabilitySandbox = null, worldHoldoutProvider = null, verifyWorldHoldoutProviderAttestation = null
 } = {}) {
   if (typeof runId !== 'string' || !runId.trim()) throw new Error('RUNTIME_RUN_ID_REQUIRED');
   if (getMissionConcurrencyTelemetry !== null && typeof getMissionConcurrencyTelemetry !== 'function') throw new Error('RUNTIME_CONCURRENCY_TELEMETRY_PROVIDER_INVALID');
@@ -49,6 +50,8 @@ export function createNyaNinjaRuntime({
   if (buildCapabilityCandidateAdapter !== null && typeof buildCapabilityCandidateAdapter !== 'function') throw new Error('RUNTIME_CAPABILITY_BUILDER_INVALID');
   if (verifyCapabilityBuildAttestation !== null && typeof verifyCapabilityBuildAttestation !== 'function') throw new Error('RUNTIME_CAPABILITY_BUILD_VERIFIER_INVALID');
   if (capabilitySandbox !== null && (!['probeIsolation', 'probeCandidateExecution', 'evaluateCandidate'].every(method => typeof capabilitySandbox?.[method] === 'function'))) throw new Error('RUNTIME_CAPABILITY_SANDBOX_INVALID');
+  if (worldHoldoutProvider !== null && typeof worldHoldoutProvider?.evaluateSealedHoldout !== 'function') throw new Error('RUNTIME_WORLD_HOLDOUT_PROVIDER_INVALID');
+  if (verifyWorldHoldoutProviderAttestation !== null && typeof verifyWorldHoldoutProviderAttestation !== 'function') throw new Error('RUNTIME_WORLD_HOLDOUT_VERIFIER_INVALID');
   const trustedBotProfiles = normalizeBotProfiles(botProfiles);
   const sharedJournal = journal ?? new RunJournal({ runId, store, now, projectId, missionId, attemptId });
   if (sharedJournal.runId && sharedJournal.runId !== runId) throw new Error('RUNTIME_JOURNAL_RUN_MISMATCH');
@@ -351,6 +354,78 @@ export function createNyaNinjaRuntime({
         candidateAccepted: false, candidatePromoted: false, executionAuthority: 'none' }
     });
     return Object.freeze({ ...comparison, journalReceipt: { id: receipt.id, hash: receipt.hash } });
+  };
+
+  const evaluateWorldHoldout = async ({
+    baseline, candidate, experimentId, evaluatorDigest,
+    minimumScenarios = 3, maximumScenarios = 64
+  } = {}) => {
+    if (!hasWorldModelReceipt(baseline) || !hasWorldModelReceipt(candidate)) {
+      throw new Error('WORLDFORGE_HOLDOUT_MODELS_NOT_BOUND_TO_MISSION');
+    }
+    const compatible = baseline.horizon === candidate.horizon &&
+      baseline.resources.map(item => item.id + ':' + item.unit).join('|') ===
+        candidate.resources.map(item => item.id + ':' + item.unit).join('|') &&
+      baseline.nodes.map(item => item.id).sort().join('|') === candidate.nodes.map(item => item.id).sort().join('|') &&
+      baseline.flows.map(item => item.id).sort().join('|') === candidate.flows.map(item => item.id).sort().join('|');
+    if (!compatible) throw new Error('WORLDFORGE_HOLDOUT_WORLD_TOPOLOGY_MISMATCH');
+    const nonce = createHash('sha256').update(randomBytes(32)).digest('hex');
+    const request = createWorldHoldoutRequest({
+      missionId, projectId, experimentId: experimentId ?? ('worldforge-' + nonce.slice(0, 20)),
+      baselineDigest: baseline.digest, candidateDigest: candidate.digest,
+      evaluatorDigest, nonce, minimumScenarios, maximumScenarios
+    });
+    if (sharedJournal.entries.some(entry => entry.name === 'cognition.worldforge_holdout_request' &&
+        entry.input?.nonce === nonce)) throw new Error('WORLDFORGE_HOLDOUT_NONCE_REPLAY');
+    const requestReceipt = await sharedJournal.append({
+      kind: 'cognition', name: 'cognition.worldforge_holdout_request',
+      status: worldHoldoutProvider ? 'running' : 'not_run',
+      input: { missionId, projectId, requestDigest: request.digest, experimentId: request.experimentId,
+        baselineDigest: baseline.digest, candidateDigest: candidate.digest,
+        evaluatorDigest, nonce, minimumScenarios, maximumScenarios },
+      output: { providerConnected: Boolean(worldHoldoutProvider), scenarioDefinitionsExposed: false,
+        candidateAccepted: false, productionMutation: false, executionAuthority: 'none',
+        reason: worldHoldoutProvider ? null : 'SEALED_HOLDOUT_PROVIDER_NOT_CONNECTED' }
+    });
+    if (!worldHoldoutProvider) return Object.freeze({ status: 'not_run', request,
+      reason: 'SEALED_HOLDOUT_PROVIDER_NOT_CONNECTED',
+      journalReceipt: { id: requestReceipt.id, hash: requestReceipt.hash } });
+    try {
+      // The provider receives models and the opaque request, never caller-selected holdout scenarios.
+      const attestation = await worldHoldoutProvider.evaluateSealedHoldout({ request, baseline, candidate });
+      const shapeValid = verifyWorldHoldoutShape(attestation, request);
+      const signatureValid = shapeValid && typeof verifyWorldHoldoutProviderAttestation === 'function' &&
+        await verifyWorldHoldoutProviderAttestation(attestation, request) === true;
+      if (!signatureValid) throw new Error('WORLDFORGE_HOLDOUT_ATTESTATION_UNVERIFIED');
+      const receipt = await sharedJournal.append({
+        kind: 'cognition', name: 'cognition.worldforge_holdout_evaluated', status: 'completed',
+        input: { missionId, projectId, requestDigest: request.digest, experimentId: request.experimentId,
+          baselineDigest: baseline.digest, candidateDigest: candidate.digest,
+          evaluatorDigest, scenarioSetCommitment: attestation.scenarioSetCommitment },
+        output: { attestationDigest: createHash('sha256').update(JSON.stringify(attestation)).digest('hex'),
+          providerId: attestation.providerId, scenarioCount: attestation.scenarioCount,
+          baselineRunDigest: attestation.baselineRunDigest, candidateRunDigest: attestation.candidateRunDigest,
+          resultDigest: attestation.resultDigest, sealedBeforeCandidateEvaluation: true,
+          scenarioDefinitionsExposed: false, independentlyAttested: true,
+          simulationOnly: true, realWorldValidated: false,
+          candidateAccepted: false, candidatePromoted: false, productionMutation: false,
+          executionAuthority: 'none' }
+      });
+      return Object.freeze({ status: 'completed', attestation, candidateAccepted: false,
+        candidatePromoted: false, journalReceipt: { id: receipt.id, hash: receipt.hash } });
+    } catch (error) {
+      const receipt = await sharedJournal.append({
+        kind: 'cognition', name: 'cognition.worldforge_holdout_evaluated', status: 'unknown',
+        input: { missionId, projectId, requestDigest: request.digest, experimentId: request.experimentId,
+          baselineDigest: baseline.digest, candidateDigest: candidate.digest, evaluatorDigest },
+        output: { reason: 'SEALED_HOLDOUT_EVIDENCE_NOT_VERIFIED',
+          errorCode: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? '')) ? String(error.message) : 'WORLDFORGE_HOLDOUT_FAILED',
+          scenarioDefinitionsExposed: false, candidateAccepted: false,
+          productionMutation: false, executionAuthority: 'none' }
+      });
+      return Object.freeze({ status: 'unknown', candidateAccepted: false,
+        journalReceipt: { id: receipt.id, hash: receipt.hash } });
+    }
   };
 
   const proposeWorldTransfer = async ({ sourceComparison, sourceWorldDigest,
@@ -1131,6 +1206,7 @@ export function createNyaNinjaRuntime({
     simulateWorld,
     createWorldBreakPlan,
     compareWorlds,
+    evaluateWorldHoldout,
     proposeWorldTransfer,
     proposeToolComposition,
     assessToolRetirement,
