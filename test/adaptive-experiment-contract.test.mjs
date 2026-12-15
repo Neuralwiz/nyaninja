@@ -58,12 +58,12 @@ test('rejects secret-bearing model plan fields', () => {
   }), /ADAPTIVE_EXPERIMENT_SECRET_FIELD_FORBIDDEN/);
 });
 
-test('rejects executable or oversized arbitrary payloads by shape and bounds', () => {
+test('rejects executable payload fields and oversized arbitrary payloads', () => {
   const candidate = plan();
   candidate.steps[0].input.script = { nested: { code: 'x'.repeat(5000) } };
   assert.throws(() => validateAdaptiveExperiment(candidate, {
     expectedFence: fence, allowedCapabilities: ['browser.snapshot', 'browser.navigate']
-  }), /ADAPTIVE_EXPERIMENT_PAYLOAD_BOUNDS/);
+  }), /ADAPTIVE_EXPERIMENT_EXECUTABLE_PAYLOAD_FORBIDDEN/);
 });
 
 test('rejects missing falsifiers and budget expansion', () => {
