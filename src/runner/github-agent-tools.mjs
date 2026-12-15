@@ -85,7 +85,7 @@ export function createGitHubAgentTools({
           accountId: connection.accountId,
           subject: connection.subject,
           installationCount: connection.identity.installationCount,
-          repositoryAccess: connection.identity.installationCount > 0,
+          hasInstallations: connection.identity.installationCount > 0,
           settingsWriteCapability: false
         };
       }
