@@ -60,9 +60,9 @@ export function createMissionAgentBus({
     const payload = boundedPayload(input.payload);
     if (input.fromAgentId === input.toAgentId) fail('MISSION_AGENT_MESSAGE_SELF_ROUTE');
     const authorization = await authorizeSend({
-      missionId: input.missionId, planDigest: input.planDigest,
-      fromAgentId: input.fromAgentId, toAgentId: input.toAgentId,
-      type: input.type
+      projectId: input.projectId, missionId: input.missionId, planDigest: input.planDigest,
+      taskId: input.taskId, claimId: input.claimId, missionFence: input.missionFence,
+      fromAgentId: input.fromAgentId, toAgentId: input.toAgentId, type: input.type
     });
     if (authorization?.allowed !== true) fail('MISSION_AGENT_MESSAGE_SEND_DENIED');
 
@@ -71,12 +71,12 @@ export function createMissionAgentBus({
     if (!Number.isFinite(Date.parse(timestamp))) fail('MISSION_AGENT_MESSAGE_CLOCK_INVALID');
     const body = {
       schema: 'nyaninja/mission-agent-message/v1',
-      missionId: input.missionId, planDigest: input.planDigest,
+      projectId: input.projectId, missionId: input.missionId, planDigest: input.planDigest,
+      taskId: input.taskId, claimId: input.claimId, missionFence: structuredClone(input.missionFence),
       messageId: input.messageId, fromAgentId: input.fromAgentId,
       toAgentId: input.toAgentId, type: input.type,
       correlationId: input.correlationId ?? input.messageId,
       causationId: input.causationId ?? null,
-      taskId: input.taskId ?? null,
       createdAt: timestamp, payload
     };
     if (typeof body.correlationId !== 'string' || !ID.test(body.correlationId) ||
