@@ -795,7 +795,7 @@ export async function runAgent({
      messages.push({role:'system',content:recoveryInstruction});
      emit({type:'agent.capability_unavailable',name:tool.name,reason:failureCode,classification:diagnosis.category,alternatives:alternatives.slice(0,12)});
     }
-    if(['authentication_required','authorization_required'].includes(diagnosis.category)) {
+    if(['authentication_required','authorization_required','user_selection_required','integration_not_configured'].includes(diagnosis.category)) {
      emit({type:'agent.connection_required',provider:diagnosis.provider,action:diagnosis.action,reason:failureCode,toolName:tool.name});
      return {status:'blocked',reason:failureCode,connectionHandoff:{
       provider:diagnosis.provider,action:diagnosis.action,reason:failureCode,toolName:tool.name
