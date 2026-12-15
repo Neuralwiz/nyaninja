@@ -132,15 +132,19 @@ export async function runAdversarialExperiment({ plan, runCase, budget = {} } = 
     if (Date.now() - startedAt >= timeoutMs) break;
     let result;
     let timeoutHandle;
+    const controller = new AbortController();
     try {
       const remainingMs = Math.max(1, timeoutMs - (Date.now() - startedAt));
       const timeout = new Promise(resolve => {
-        timeoutHandle = setTimeout(() => resolve({ status: 'unknown', reason: 'case_timeout' }), remainingMs);
+        timeoutHandle = setTimeout(() => {
+          controller.abort('case_timeout');
+          resolve({ status: 'unknown', reason: 'case_timeout' });
+        }, remainingMs);
       });
       result = await Promise.race([
         Promise.resolve().then(() => runCase(Object.freeze({ ...item }), Object.freeze({
           experimentId: plan.experimentId, planDigest: plan.digest,
-          mode: 'isolated_sandbox', productionAccess: false
+          mode: 'isolated_sandbox', productionAccess: false, signal: controller.signal
         }))), timeout
       ]);
     } catch {
