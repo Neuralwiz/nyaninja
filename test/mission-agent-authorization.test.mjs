@@ -27,6 +27,7 @@ function setup(overrides = {}) {
   const adapters = {
     missionStore: {
       async getMission() { return mission; },
+      async getBotProfile({ id }) { return { id, version: '1', status: 'active' }; },
       getCurrentProfileDigests() { return { botProfileDigest: currentBotProfileDigest }; }
     },
     taskStore: { async getTaskStates() { return taskStates; } },
