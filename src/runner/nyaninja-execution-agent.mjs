@@ -224,7 +224,10 @@ async function runPython(container, script, input) {
  */
 export class NyaNinjaExecutionAgent extends Agent {
   terminalQueue = Promise.resolve();
-  browserRealityHostObserver = createBrowserRealityHostObserver({ storage: this.ctx.storage });
+  activeBrowserRealityContext = null;
+  browserRealityHostObserver = createBrowserRealityHostObserver({
+    storage: this.ctx.storage, getContext: () => this.activeBrowserRealityContext
+  });
   browser = new Browser({
     provider: browserRun(this.env.BROWSER, { keepAliveMs: BROWSER_KEEP_ALIVE_MS, ...this.previewHostOptions() }),
     // Advisory observation only. Mission policy and run fences remain authoritative.
@@ -950,7 +953,7 @@ export class NyaNinjaExecutionAgent extends Agent {
     return { count: new Set(paths).size };
   }
 
-  async executeBrowser({ code, missionFence } = {}) {
+  async executeBrowser({ code, missionFence, stepId = null } = {}) {
     if (typeof code !== "string" || !code.trim() || code.length > MAX_BROWSER_PROGRAM_CHARS) {
       return { status: "error", error: "BROWSER_CODE_INVALID" };
     }
@@ -965,9 +968,14 @@ export class NyaNinjaExecutionAgent extends Agent {
       });
       // AI SDK execution options carry AbortSignal to the browser tool. The lease
       // monitor aborts it on loss; the post-check prevents stale results being accepted.
-      const result = await tool.execute({ code }, { scope: "nyaninja-chat", abortSignal: guard.signal });
-      await guard.assertCurrent();
-      return result;
+      const observationStepId = typeof stepId === "string" && /^[A-Za-z0-9._:-]{1,200}$/.test(stepId)
+        ? stepId : "browser-step-" + randomUUID();
+      this.activeBrowserRealityContext = { fence: structuredClone(missionFence), stepId: observationStepId };
+      try {
+        const result = await tool.execute({ code }, { scope: "nyaninja-chat", abortSignal: guard.signal });
+        await guard.assertCurrent();
+        return result;
+      } finally { this.activeBrowserRealityContext = null; }
     } catch (error) {
       const message = String(error?.message ?? "Browser execution failed")
         .replace(/(?:sk|xai)-[A-Za-z0-9_-]{12,}/gi, "[redacted]")
