@@ -2140,7 +2140,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     const stepId = 'browser-step-' + randomUUID();
     const result = await executionAgent.executeBrowser({ missionFence: fence, stepId, code });
     try {
-      if (expectedUrl) await appendBrowserRealityObservation({ fence, stepId, expectedUrl });
+      if (expectedUrl) {
+        const reality = await appendBrowserRealityObservation({ fence, stepId, expectedUrl });
+        if (reality?.status === 'not_recorded') emit({
+          type: 'browser.reality_not_recorded', missionId: fence.missionId,
+          runId: fence.runId, stepId, reason: reality.reason
+        });
+      }
     } catch (error) {
       emit({
         type: 'browser.reality_not_recorded',
