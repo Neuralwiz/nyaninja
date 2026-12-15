@@ -20,6 +20,7 @@ import { simulateWorld as simulateWorldModel } from '../worldforge/world-engine.
 import { createWorldBreakPlan as buildWorldBreakPlan, verifyWorldBreakPlan } from '../worldforge/world-breaker.mjs';
 import { compareWorlds as compareWorldModels, createWorldTransferHypothesis as buildWorldTransferHypothesis } from '../worldforge/world-comparison.mjs';
 import { createWorldPolicySet as buildWorldPolicySet, evaluateWorldPolicies as evaluateWorldPolicyProposals, verifyWorldPolicySet } from '../worldforge/world-policy-engine.mjs';
+import { replicateWorldComparison as replicateWorldModels, verifyWorldReplication } from '../worldforge/world-replication.mjs';
 import { createCapabilityGap as buildCapabilityGap, verifyCapabilityGap, createCapabilityHypotheses as buildCapabilityHypotheses, createCapabilityResearchBrief, verifyCapabilityResearchBrief, assessCapabilityPromotion as assessCapabilityPromotionEvidence } from './capability-development-cycle.mjs';
 import { buildToolGenomeSnapshot, proposeToolCompositionFromRegistry, verifyRegistryCompositionProposal, assessToolRetirementFromJournal } from './tool-genome.mjs';
 import { deriveAttentionSignalsFromJournal, rankCognitiveAttention } from './cognitive-attention.mjs';
@@ -390,6 +391,30 @@ export function createNyaNinjaRuntime({
         candidateAccepted: false, candidatePromoted: false, executionAuthority: 'none' }
     });
     return Object.freeze({ ...comparison, journalReceipt: { id: receipt.id, hash: receipt.hash } });
+  };
+
+  const replicateWorlds = async ({ baseline, candidate, breakPlan, seeds = null,
+    replicationCount = 5, maxRuns = 1000 } = {}) => {
+    if (!hasWorldModelReceipt(baseline) || !hasWorldModelReceipt(candidate) ||
+        !verifyWorldBreakPlan(breakPlan) || !sharedJournal.entries.some(entry =>
+          entry.name === 'cognition.worldforge_break_plan' &&
+          entry.output?.planDigest === breakPlan.digest &&
+          entry.input?.modelDigest === baseline?.digest)) {
+      throw new Error('WORLDFORGE_REPLICATION_INPUT_NOT_BOUND_TO_MISSION');
+    }
+    const result = replicateWorldModels({ baseline, candidate, breakPlan, seeds, replicationCount, maxRuns });
+    if (!verifyWorldReplication(result)) throw new Error('WORLDFORGE_REPLICATION_RESULT_INVALID');
+    const receipt = await sharedJournal.append({
+      kind: 'cognition', name: 'cognition.worldforge_replication', status: 'completed',
+      input: { missionId, projectId, baselineDigest: baseline.digest,
+        candidateDigest: candidate.digest, breakPlanDigest: breakPlan.digest,
+        seeds: result.seeds, runCount: result.runCount },
+      output: { replicationDigest: result.digest, scenarioCount: result.scenarioRows.length,
+        sameSeedsPairedAcrossWorlds: true, descriptiveRangesOnly: true,
+        confidenceIntervalsClaimed: false, simulationOnly: true, realWorldValidated: false,
+        candidateAccepted: false, candidatePromoted: false, executionAuthority: 'none' }
+    });
+    return Object.freeze({ ...result, journalReceipt: { id: receipt.id, hash: receipt.hash } });
   };
 
   const evaluateWorldHoldout = async ({
@@ -1244,6 +1269,7 @@ export function createNyaNinjaRuntime({
     simulateWorld,
     createWorldBreakPlan,
     compareWorlds,
+    replicateWorlds,
     evaluateWorldHoldout,
     proposeWorldTransfer,
     proposeToolComposition,
