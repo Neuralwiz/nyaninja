@@ -1091,12 +1091,13 @@ function setSendLabel(button,label){let text=button.querySelector(".send-label")
  * with what you write; Enter sends and Shift+Enter makes a new line. */
 const COMPOSER_LABELS={idle:"Skicka",stop:"Stoppa",stopping:"Stoppar…",locked:"Arbetar…",handoff:"Klar"};
 function renderComposer(){
- const form=$("#commandForm"),input=$("#commandInput"),send=form.querySelector(".send");
+ const form=$("#commandForm"),input=$("#commandInput"),send=form.querySelector(".send"),attach=$("#attachScreenshot");
  const busy=form.classList.contains("busy"),handoff=form.classList.contains("handoff-waiting");
  const mode=handoff?"handoff":!busy?"idle":form.dataset.stopping==="true"?"stopping":activeChatController?"stop":"locked";
  form.dataset.mode=mode;
  input.disabled=busy&&!handoff;
  send.disabled=mode==="locked"||mode==="stopping";
+ if(attach)attach.disabled=busy;
  setSendLabel(send,COMPOSER_LABELS[mode]);
  send.setAttribute("aria-label",mode==="stop"?"Stoppa körningen":mode==="handoff"?"Jag är klar, fortsätt":COMPOSER_LABELS[mode]);
  if(!busy)delete form.dataset.stopping;
@@ -1204,7 +1205,13 @@ function renderBrowserHandoff(assistant,payload){
 function setAttachment(dataUrl,name){
  pendingScreenshot=dataUrl;$("#attachmentPreview").src=dataUrl;$("#attachmentName").textContent=name.slice(0,44);$("#chatAttachment").classList.add("active");
 }
-function clearAttachment(){pendingScreenshot=null;$("#chatAttachment").classList.remove("active");}
+function clearAttachment(){pendingScreenshot=null;$("#chatAttachment").classList.remove("active");const picker=$("#chatImageInput");if(picker)picker.value="";}
+$("#attachScreenshot").addEventListener("click",()=>$("#chatImageInput").click());
+$("#chatImageInput").addEventListener("change",async event=>{
+ const file=event.currentTarget.files?.[0];if(!file)return;
+ try{setAttachment(await compressScreenshot(file),file.name);toast("Bilden är bifogad till nästa meddelande");}
+ catch(error){toast(error.message||"Bilden kunde inte bifogas");event.currentTarget.value="";}
+});
 async function compressScreenshot(file){
  if(!file||!/^image\/(png|jpeg|webp)$/.test(file.type))throw new Error("Använd PNG, JPEG eller WebP.");
  const bitmap=await createImageBitmap(file);const scale=Math.min(1,1600/Math.max(bitmap.width,bitmap.height));
