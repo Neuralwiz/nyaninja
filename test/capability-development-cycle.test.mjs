@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import {
   createCapabilityGap, verifyCapabilityGap, createCapabilityHypotheses,
-  verifyCapabilityHypotheses, assessCapabilityPromotion, verifyCapabilityPromotionAssessment
+  verifyCapabilityHypotheses, createCapabilityResearchBrief, verifyCapabilityResearchBrief,
+  assessCapabilityPromotion, verifyCapabilityPromotionAssessment
 } from '../src/core/capability-development-cycle.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -91,4 +92,19 @@ test('promotion rejects self-verification, mismatched digests and failed evaluat
   assert.throws(() => assessCapabilityPromotion({
     evaluation: { ...evaluation(), verdict: 'inconclusive' }, candidateDigest: hash('compose')
   }), /CAPABILITY_PROMOTION_EVIDENCE_INELIGIBLE/);
+});
+
+test('research brief preserves contradictory evidence and labels all claims unverified', () => {
+  const value = createCapabilityResearchBrief({
+    gap: gap(),
+    sources: [
+      { sourceId: 'doc-1', sourceDigest: hash('doc-1'), sourceType: 'documentation',
+        finding: 'Typed composition can reuse existing tools.', relevance: 'Potential solution.', supportsGap: true },
+      { sourceId: 'paper-2', sourceDigest: hash('paper-2'), sourceType: 'paper',
+        finding: 'Narrow training can reduce transfer.', relevance: 'Counterevidence.', supportsGap: false }
+    ]
+  });
+  assert.equal(verifyCapabilityResearchBrief(value), true);
+  assert.equal(value.sources.every(source => source.verification === 'unverified_external_claim'), true);
+  assert.equal(value.synthesis.sourceAgreementIsNotIndependentProof, true);
 });
