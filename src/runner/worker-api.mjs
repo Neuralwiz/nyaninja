@@ -2117,6 +2117,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       },
       artifacts: [{ type: 'screenshot', bytes, contentType: 'image/jpeg' }]
     });
+    // The durable R2 artifact and journal receipt now own the evidence; drop the transient DO copy.
+    await executionAgent.deleteBrowserRealityObserverSnapshot({
+      browserSessionId: view.sessionId, targetId: target.targetId
+    }).catch(() => undefined);
     emit({
       type: 'browser.reality_observed',
       missionId: fence.missionId, runId: fence.runId,
