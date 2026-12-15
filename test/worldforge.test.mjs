@@ -37,6 +37,8 @@ test('world simulation is deterministic and conserves each resource per tick', (
   assert.equal(first.digest, second.digest);
   assert.equal(first.evidence.perResourceConservationChecked, true);
   assert.equal(first.evidence.realWorldValidated, false);
+  assert.throws(() => simulateWorld({ model, scenario: { events: [{ id: 'bad', tick: 0,
+    kind: 'flow_disabled', targetId: 'missing-flow', value: true }] } }), /WORLDFORGE_SCENARIO_EVENT_INVALID/);
   for (const tick of first.ledger) {
     for (const [resource, row] of Object.entries(tick.accounting)) {
       const accounted = row.before + row.produced - row.consumed - row.transferLoss - row.storageLoss - row.spilled;
@@ -56,6 +58,11 @@ test('World breaker generates bounded declarative attacks and paired comparison'
   assert.equal(comparison.evidence.includesNoChangeBaseline, true);
   assert.equal(comparison.evidence.realWorldValidated, false);
   assert.equal(comparison.authority.candidatePromoted, false);
+  assert.equal(comparison.evidence.holdoutUnseenIndependentlyProven, false);
+  assert.throws(() => compareWorlds({ baseline, candidate: createWorldModel({
+    id: 'wrong-topology', seed: 1, horizon: 12, resources: baseline.resources,
+    nodes: [{ id: 'different-node', stocks: {}, production: {}, demand: {}, capacity: {} }], flows: []
+  }), breakPlan: plan }), /WORLDFORGE_COMPARISON_INPUT_INVALID/);
   assert.equal(comparison.rows.length, plan.scenarios.length + 1);
 });
 
