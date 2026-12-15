@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { canonicalJson } from '../src/core/journal.mjs';
 import { ToolRegistry } from '../src/core/tool-registry.mjs';
 import { inspectMissionToolHealth } from '../src/core/tool-health-intelligence.mjs';
 
@@ -131,4 +133,26 @@ test('rejects malformed or oversized fallback declarations before probing', asyn
       fallbacks: Array.from({ length: 9 }, (_, i) => ({ toolName: 'backup_tool', toolVersion: String(i) }))
     }], probes: {}
   }), /TOOL_HEALTH_FALLBACKS_INVALID/);
+});
+
+
+test('per-provider evidence digest is reproducible from the exact observation fields', async () => {
+  const result = await inspectMissionToolHealth({
+    registry: registry(),
+    bindings: [{ toolName: 'primary_tool', toolVersion: '1.0.0' }],
+    now: fixedNow,
+    probes: {
+      primary_tool: { version: '1.0.0', sideEffectFree: true, probe: async () => ({ status: 'available' }) }
+    }
+  });
+  const observation = result.summary.observations.primary_tool;
+  const expected = createHash('sha256').update(canonicalJson({
+    toolName: observation.toolName,
+    toolVersion: observation.toolVersion,
+    status: observation.status,
+    reason: observation.reason,
+    latencyMs: observation.latencyMs,
+    observedAt: observation.observedAt
+  })).digest('hex');
+  assert.equal(observation.probeDigest, expected);
 });
