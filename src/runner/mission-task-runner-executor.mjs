@@ -133,7 +133,7 @@ export function createMissionTaskRunnerExecutor({
           claimId: input.claimId
         }
       };
-      const queued = await coordinator.enqueue(runnerInput);
+      const queued = await coordinator.enqueue(runnerInput, fence);
       const job = queued?.job;
       if (!isRecord(job) || !/^[a-f0-9]{32}$/.test(job.jobId ?? '') ||
           job.projectId !== input.projectId || job.missionId !== input.missionId ||
