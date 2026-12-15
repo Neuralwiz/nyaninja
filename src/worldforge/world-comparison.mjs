@@ -60,7 +60,8 @@ export function createWorldTransferHypothesis({ sourceComparison, sourceWorldDig
   const HASH = /^[a-f0-9]{64}$/;
   if (!verifyWorldComparison(sourceComparison) || !HASH.test(sourceWorldDigest ?? '') ||
       sourceWorldDigest !== sourceComparison.candidateDigest ||
-      !HASH.test(targetWorldDigest ?? '') || typeof principle !== 'string' ||
+      !HASH.test(targetWorldDigest ?? '') || targetWorldDigest === sourceWorldDigest ||
+      typeof principle !== 'string' ||
       !principle.trim() || principle.length > 1000 || typeof expectedEffect !== 'string' ||
       !expectedEffect.trim() || expectedEffect.length > 1000) {
     throw new Error('WORLDFORGE_TRANSFER_INPUT_INVALID');
