@@ -11,6 +11,7 @@ import { deriveMissionConcurrencyBudget } from './mission-concurrency-budget.mjs
 import { evaluateMissionTwin as evaluateMissionTwinEvidence } from './mission-twin.mjs';
 import { verifyWorldEvidence } from './world-evidence.mjs';
 import { createToolImmuneController } from './tool-immune-engine.mjs';
+import { proposeToolCompositionFromRegistry } from './tool-genome.mjs';
 import { deriveAttentionSignalsFromJournal, rankCognitiveAttention } from './cognitive-attention.mjs';
 import { consolidateMissionExperience as consolidateExperience } from '../reality/experience-consolidation.mjs';
 import { runRepairAgent, runRepairAgentLoop } from '../repair/repair-agent.mjs';
@@ -272,6 +273,22 @@ export function createNyaNinjaRuntime({
     });
   };
 
+  const proposeToolComposition = async ({ registry: targetRegistry, ...proposalInput } = {}) => {
+    const result = proposeToolCompositionFromRegistry({ registry: targetRegistry, ...proposalInput });
+    const receipt = await sharedJournal.append({
+      kind: 'cognition',
+      name: 'tool.composition_proposed',
+      status: 'completed',
+      input: { missionId, projectId, genomeDigest: result.genomeDigest,
+        proposedToolName: result.proposal.proposedTool.name,
+        sourceToolNames: result.proposal.composition.map(tool => tool.name) },
+      output: { proposalDigest: result.proposal.digest, envelopeDigest: result.digest,
+        executable: false, registered: false, inheritedPermissions: false,
+        policyApprovalRequired: true, executionAuthority: 'none' }
+    });
+    return Object.freeze({ ...result, journalReceipt: { id: receipt.id, hash: receipt.hash } });
+  };
+
   const quarantineTool = async ({ registry: targetRegistry, toolName, assessment } = {}) => {
     const controller = createToolImmuneController({
       registry: targetRegistry,
@@ -403,6 +420,7 @@ export function createNyaNinjaRuntime({
     summarizePredictionCalibration,
     evaluateMissionTwin,
     recordWorldEvidence,
+    proposeToolComposition,
     quarantineTool,
     evaluateCognitiveAttention,
     evaluateJournalAttention,
