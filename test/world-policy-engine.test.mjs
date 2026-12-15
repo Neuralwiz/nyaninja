@@ -12,7 +12,7 @@ const fixture = () => createWorldPolicySet({
     { id: 'community', role: 'local community', priority: 50, goals: [],
       rules: [
         { id: 'share', metric: 'energy.surplus', operator: 'gt', threshold: 10,
-          action: { kind: 'share_surplus', targetId: 'regional-grid', magnitude: 0.2 } },
+          action: { kind: 'increase_reserve', targetId: 'regional-grid', magnitude: 0.2 } },
         { id: 'protect', metric: 'food.security', operator: 'lt', threshold: 30,
           action: { kind: 'protect_population', targetId: 'village', magnitude: 0.5 } }
       ] }
