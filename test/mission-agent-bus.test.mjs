@@ -5,8 +5,10 @@ import {
 } from '../src/core/mission-agent-bus.mjs';
 
 const planDigest = 'a'.repeat(64);
+const projectId = 'b'.repeat(32);
+const missionFence = { missionId: 'mission-123', runId: 'run-123', attemptId: 'attempt-123', generation: 4 };
 const message = overrides => ({
-  missionId: 'mission-123', planDigest, messageId: 'msg-001',
+  projectId, missionId: 'mission-123', planDigest, taskId: 'review_fence', claimId: 'claim-123', missionFence, messageId: 'msg-001',
   fromAgentId: 'architect', toAgentId: 'developer',
   type: 'agent.finding', payload: { finding: 'Lease ownership must be fenced.' },
   ...overrides
@@ -64,7 +66,7 @@ test('recipients only read messages addressed to them or broadcast to the team',
 test('read authorization and query bounds are enforced', async () => {
   const bus = createBus({ authorizeRead: async () => ({ allowed: false }) });
   await assert.rejects(
-    bus.list({ missionId: 'mission-123', planDigest, agentId: 'reviewer' }),
+    bus.list({ projectId, missionId: 'mission-123', planDigest, agentId: 'reviewer', taskId: 'review_fence', claimId: 'claim-123', missionFence }),
     /MISSION_AGENT_MESSAGE_READ_DENIED/
   );
   const allowed = createBus();
