@@ -15,7 +15,7 @@ const MAX_ARTIFACT_TOTAL_BYTES = 4 * 1024 * 1024;
 
 export async function captureRunnerCandidateFiles({ workspacePath, inputSnapshot, allowedWritePaths } = {}) {
   if (typeof workspacePath !== 'string' || !Array.isArray(inputSnapshot?.files) ||
-      !Array.isArray(allowedWritePaths) || allowedWritePaths.length < 1) fail('RUNNER_ARTIFACT_CAPTURE_INPUT_INVALID');
+      !Array.isArray(allowedWritePaths)) fail('RUNNER_ARTIFACT_CAPTURE_INPUT_INVALID');
   const root = await lstat(workspacePath);
   if (!root.isDirectory() || root.isSymbolicLink()) fail('RUNNER_ARTIFACT_WORKSPACE_INVALID');
   const original = new Map(inputSnapshot.files.map(file => [file.path, file.sha256]));
