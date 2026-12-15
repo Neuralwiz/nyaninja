@@ -195,3 +195,33 @@ export function assertProductGenomeSnapshot(snapshot, expected = {}) {
   if (sha256(canonicalJson(body)) !== genomeDigest) fail('PRODUCT_GENOME_DIGEST_INVALID');
   return true;
 }
+
+
+/** Persist only the immutable snapshot reference in the existing RunJournal, not a second copy of product state. */
+export async function appendProductGenomeSnapshot(journal, snapshot, expected = {}) {
+  assertProductGenomeSnapshot(snapshot, expected);
+  if (!journal || typeof journal.append !== 'function' ||
+      journal.runId !== expected.runId ||
+      (journal.missionId && journal.missionId !== expected.missionId)) {
+    fail('PRODUCT_GENOME_JOURNAL_FENCE_MISMATCH');
+  }
+  return journal.append({
+    kind: 'cognition',
+    name: 'product.genome_snapshot',
+    status: 'recorded',
+    input: {
+      missionId: snapshot.missionId,
+      runId: expected.runId,
+      planDigest: snapshot.planDigest,
+      genomeDigest: snapshot.genomeDigest,
+      requirementDigest: snapshot.requirementModel.digest,
+      projectProfileDigest: snapshot.projectModel.profileDigest,
+      experienceProfileDigest: snapshot.experienceModel.profileDigest,
+      journalCount: snapshot.realityModel.journalCount,
+      receiptCount: snapshot.realityModel.receiptCount,
+      evidenceReceiptCount: snapshot.realityModel.evidenceReceiptCount,
+      runtimeObservationCount: snapshot.realityModel.runtimeObservationCount,
+      unknownReceiptCount: snapshot.realityModel.unknownReceiptCount
+    }
+  });
+}
