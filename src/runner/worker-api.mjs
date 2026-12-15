@@ -2048,15 +2048,17 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   // ceiling limits asset operations (generation and edits) within one live run.
   const gameAssetRunPolicy = resolveGameAssetRunPolicy({
     maxOperationsPerRun: env.GAME_ASSET_MAX_OPERATIONS_PER_RUN,
-    maxFailedOperationsPerRun: env.GAME_ASSET_MAX_FAILED_OPERATIONS_PER_RUN
+    maxFailedOperationsPerRun: env.GAME_ASSET_MAX_FAILED_OPERATIONS_PER_RUN,
+    generationReservationUsd: env.GAME_ASSET_GENERATION_RESERVATION_USD,
+    editReservationUsd: env.GAME_ASSET_EDIT_RESERVATION_USD
   });
   const MAX_GAME_ASSET_OPERATIONS_PER_RUN = gameAssetRunPolicy.maxOperationsPerRun;
   const MAX_GAME_ASSET_FAILED_OPERATIONS_PER_RUN = gameAssetRunPolicy.maxFailedOperationsPerRun;
   if (gameAssetRunPolicy.status !== 'ready') {
     emit({ type: 'workspace.asset_policy_unavailable', reason: gameAssetRunPolicy.reason });
   }
-  const MAX_GAME_ASSET_GENERATION_RESERVATION_USD = 0.08;
-  const MAX_GAME_ASSET_EDIT_RESERVATION_USD = 0.09;
+  const GAME_ASSET_GENERATION_RESERVATION_USD = gameAssetRunPolicy.generationReservationUsd;
+  const GAME_ASSET_EDIT_RESERVATION_USD = gameAssetRunPolicy.editReservationUsd;
   let gameAssetOperationCalls = 0;
   let gameAssetFailedOperationCalls = 0;
   const reserveGameAssetSpend = async amountUsd => {
@@ -3858,7 +3860,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       if (imageToolsOffered) {
         registry.register({
           name: 'game_asset_generate',
-          description: `Generate one original raster visual asset with xAI Grok Imagine Image 2.0 and store verified PNG/JPEG/WebP/AVIF bytes in the shared project-owned R2 asset store. Default scope is game and requires binding.gameObjectId; animation frames additionally include animationState, sequenceId and frameIndex. Set scope=product for a website/web app; product scope accepts ui, icon or background kinds and must not include a game binding. Both scopes use the same content-addressed store, build hydration and source/build/browser asset audit. game_asset_sequence remains game-only. This is a paid provider call; automatically spends from the durable project asset budget (USD 5 default, configurable with GAME_ASSET_BUDGET_USD); each call reserves up to USD 0.08 before contacting xAI and reconciles provider-reported usage. No per-image owner prompt is required. A secondary ${MAX_GAME_ASSET_OPERATIONS_PER_RUN}-operation per-run ceiling covers both generation and edit calls, preventing asset churn before a playable build. Defaults to 1K/medium quality, never batches, uses CAS for updates, and subsequent terminal_exec/project_build runs hydrate the stored asset into Linux.`,
+          description: `Generate one original raster visual asset with xAI Grok Imagine Image 2.0 and store verified PNG/JPEG/WebP/AVIF bytes in the shared project-owned R2 asset store. Default scope is game and requires binding.gameObjectId; animation frames additionally include animationState, sequenceId and frameIndex. Set scope=product for a website/web app; product scope accepts ui, icon or background kinds and must not include a game binding. Both scopes use the same content-addressed store, build hydration and source/build/browser asset audit. game_asset_sequence remains game-only. This is a paid provider call; automatically spends from the durable project asset budget (USD 5 default, configurable with GAME_ASSET_BUDGET_USD); each call reserves USD ${GAME_ASSET_GENERATION_RESERVATION_USD.toFixed(4)} before contacting xAI and reconciles provider-reported usage. Operators may raise this conservative reservation with GAME_ASSET_GENERATION_RESERVATION_USD; values below the safe default are rejected. No per-image owner prompt is required. A secondary ${MAX_GAME_ASSET_OPERATIONS_PER_RUN}-operation per-run ceiling covers both generation and edit calls, preventing asset churn before a playable build. Defaults to 1K/medium quality, never batches, uses CAS for updates, and subsequent terminal_exec/project_build runs hydrate the stored asset into Linux.`,
           risk: 'write', version: '1.0.0',
           capabilities: ["workspace.write"], effects: ["workspace.write"],
           inputSchema: {
@@ -3884,7 +3886,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               prompt: { type: 'string', minLength: 1, maxLength: 3000 },
               aspectRatio: { type: 'string', enum: ['auto','1:1','16:9','9:16','4:3','3:4','3:2','2:3','2:1','1:2','19.5:9','9:19.5','20:9','9:20','21:9','5:2'] },
               resolution: { type: 'string', enum: ['1k','2k'] },
-              quality: { type: 'string', enum: ['low','medium','auto'] },
+              quality: { type: 'string', enum: ['low','medium'] },
               expectedSha256: { type: ['string','null'] }
             },
             required: ['assetId','kind','role','pathBase','prompt','expectedSha256'],
@@ -3944,7 +3946,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             let providerReturnedImage = false;
             let budgetReservation = null;
             try {
-              budgetReservation = await reserveGameAssetSpend(MAX_GAME_ASSET_GENERATION_RESERVATION_USD);
+              budgetReservation = await reserveGameAssetSpend(GAME_ASSET_GENERATION_RESERVATION_USD);
               emit({
                 type: 'workspace.asset_generation_started', scope, assetId, pathBase,
                 model: 'grok-imagine-image-2.0', resolution, quality,
@@ -4006,7 +4008,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       if (imageToolsOffered) {
         registry.register({
           name: 'game_asset_edit',
-          description: `Edit an existing private-R2 PNG/JPEG/WebP game asset using it as a visual reference. It shares the ${MAX_GAME_ASSET_OPERATIONS_PER_RUN}-operation per-run ceiling with generation. Preserves identity and composition when requested. By default writes a new immutable version to the same asset ID/path using SHA-256 compare-and-swap; optionally set both outputAssetId and outputPathBase to create a separate variant without replacing the source. A variant may set outputKind and outputRole to describe a different project asset; when creating an animation frame, also supply a new binding with the target gameObjectId, animationState, sequenceId and frameIndex. This is a paid xAI image-edit call and shares the durable project asset budget with generation. It reserves up to USD 0.09 (2K medium output plus one image input) before contacting xAI; provider usage is reconciled afterward. No per-image owner prompt is required. Requires the current expectedSha256.`,
+          description: `Edit an existing private-R2 PNG/JPEG/WebP game asset using it as a visual reference. It shares the ${MAX_GAME_ASSET_OPERATIONS_PER_RUN}-operation per-run ceiling with generation. Preserves identity and composition when requested. By default writes a new immutable version to the same asset ID/path using SHA-256 compare-and-swap; optionally set both outputAssetId and outputPathBase to create a separate variant without replacing the source. A variant may set outputKind and outputRole to describe a different project asset; when creating an animation frame, also supply a new binding with the target gameObjectId, animationState, sequenceId and frameIndex. This is a paid xAI image-edit call and shares the durable project asset budget with generation. It reserves USD ${GAME_ASSET_EDIT_RESERVATION_USD.toFixed(4)} (default covers 2K medium output plus one image input) before contacting xAI; provider usage is reconciled afterward. Operators may raise this reservation with GAME_ASSET_EDIT_RESERVATION_USD; values below the safe default are rejected. No per-image owner prompt is required. Requires the current expectedSha256.`,
           risk: 'write', version: '1.0.0',
           capabilities: ["workspace.write"], effects: ["workspace.write"],
           inputSchema: {
@@ -4022,7 +4024,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               prompt: { type: 'string', minLength: 1, maxLength: 3000 },
               aspectRatio: { type: 'string', enum: ['auto','1:1','16:9','9:16','4:3','3:4','3:2','2:3','2:1','1:2','19.5:9','9:19.5','20:9','9:20','21:9','5:2'] },
               resolution: { type: 'string', enum: ['1k','2k'] },
-              quality: { type: 'string', enum: ['low','medium','auto'] }
+              quality: { type: 'string', enum: ['low','medium'] }
             },
             required: ['assetId','expectedSha256','prompt'],
             additionalProperties: false
@@ -4103,7 +4105,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
                   createHash('sha256').update(sourceBytes).digest('hex') !== existing.sha256) {
                 throw new Error('PROJECT_ASSET_HASH_MISMATCH');
               }
-              budgetReservation = await reserveGameAssetSpend(MAX_GAME_ASSET_EDIT_RESERVATION_USD);
+              budgetReservation = await reserveGameAssetSpend(GAME_ASSET_EDIT_RESERVATION_USD);
               emit({ type: 'workspace.asset_budget_reservation_started',
                 budgetReservationUsd: budgetReservation.amountUsd, generationNumber });
               const edited = await editXaiGameImage({

@@ -74,7 +74,7 @@ export async function editXaiGameImage({
   }
   if (!ASPECT_RATIOS.has(aspectRatio)) throw new Error('XAI_IMAGE_ASPECT_RATIO_INVALID');
   if (!['1k', '2k'].includes(resolution)) throw new Error('XAI_IMAGE_RESOLUTION_INVALID');
-  if (!['low', 'medium', 'auto'].includes(quality)) throw new Error('XAI_IMAGE_QUALITY_INVALID');
+  if (!['low', 'medium'].includes(quality)) throw new Error('XAI_IMAGE_QUALITY_INVALID');
   if (typeof fetchImpl !== 'function') throw new Error('XAI_IMAGE_FETCH_UNAVAILABLE');
 
   const requestBody = {
@@ -147,7 +147,7 @@ export async function generateXaiGameImage({
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 3000) throw new Error('XAI_IMAGE_PROMPT_INVALID');
   if (!ASPECT_RATIOS.has(aspectRatio)) throw new Error('XAI_IMAGE_ASPECT_RATIO_INVALID');
   if (!['1k', '2k'].includes(resolution)) throw new Error('XAI_IMAGE_RESOLUTION_INVALID');
-  if (!['low', 'medium', 'auto'].includes(quality)) throw new Error('XAI_IMAGE_QUALITY_INVALID');
+  if (!['low', 'medium'].includes(quality)) throw new Error('XAI_IMAGE_QUALITY_INVALID');
   if (typeof fetchImpl !== 'function') throw new Error('XAI_IMAGE_FETCH_UNAVAILABLE');
 
   const requestBody = {

@@ -5,17 +5,23 @@ import { createGameAssetRunPolicy, resolveGameAssetRunPolicy, reconcileGameAsset
 test('asset run policy uses bounded defaults for the shared generate/edit operation budget', () => {
   assert.deepEqual(createGameAssetRunPolicy(), {
     maxOperationsPerRun: 12,
-    maxFailedOperationsPerRun: 6
+    maxFailedOperationsPerRun: 6,
+    generationReservationUsd: 0.08,
+    editReservationUsd: 0.09
   });
 });
 
 test('operator configuration may tighten but never raise the hard operation ceilings', () => {
   assert.deepEqual(createGameAssetRunPolicy({
     maxOperationsPerRun: '4',
-    maxFailedOperationsPerRun: 2
+    maxFailedOperationsPerRun: 2,
+    generationReservationUsd: '0.12',
+    editReservationUsd: 0.15
   }), {
     maxOperationsPerRun: 4,
-    maxFailedOperationsPerRun: 2
+    maxFailedOperationsPerRun: 2,
+    generationReservationUsd: 0.12,
+    editReservationUsd: 0.15
   });
 });
 
@@ -35,7 +41,9 @@ test('invalid optional configuration disables paid assets without taking down th
     status: 'invalid',
     reason: 'GAME_ASSET_RUN_POLICY_INVALID',
     maxOperationsPerRun: 12,
-    maxFailedOperationsPerRun: 6
+    maxFailedOperationsPerRun: 6,
+    generationReservationUsd: 0.08,
+    editReservationUsd: 0.09
   });
   assert.equal(resolveGameAssetRunPolicy({ maxOperationsPerRun: '8' }).status, 'ready');
 });
@@ -66,4 +74,31 @@ test('ambiguous provider delivery retains the operation slot and counts the fail
     operationCalls: 4, failedOperationCalls: 1,
     providerRequestStarted: true, providerReturnedAsset: false, providerOutcomeUnknown: true
   }), { operationCalls: 4, failedOperationCalls: 2 });
+});
+
+test('operator can raise provider cost reservations but cannot lower defaults or exceed the hard ceiling', () => {
+  assert.deepEqual(createGameAssetRunPolicy({
+    generationReservationUsd: '0.125',
+    editReservationUsd: 0.2
+  }), {
+    maxOperationsPerRun: 12,
+    maxFailedOperationsPerRun: 6,
+    generationReservationUsd: 0.125,
+    editReservationUsd: 0.2
+  });
+  for (const value of ['0.079', 0.079, '2.0001', 'auto', Number.NaN]) {
+    assert.throws(() => createGameAssetRunPolicy({ generationReservationUsd: value }), /GAME_ASSET_RUN_POLICY_INVALID/);
+  }
+  assert.equal(resolveGameAssetRunPolicy({ editReservationUsd: '2.5' }).status, 'invalid');
+});
+
+test('invalid optional reservation config disables paid assets without weakening the spend ceiling', () => {
+  assert.deepEqual(resolveGameAssetRunPolicy({ generationReservationUsd: 'not-a-price' }), {
+    status: 'invalid',
+    reason: 'GAME_ASSET_RUN_POLICY_INVALID',
+    maxOperationsPerRun: 12,
+    maxFailedOperationsPerRun: 6,
+    generationReservationUsd: 0.08,
+    editReservationUsd: 0.09
+  });
 });

@@ -104,6 +104,12 @@ The fallback claim catalogue was broader than its proof rules: it inferred keybo
 
 The compatibility ledger now asks for explicit movement/control language, explicit defeat language, pickup/collection language and pause language; progression levels no longer count as world areas. Its game-intent gate recognizes broader game concepts such as interactive stories, puzzles, simulations and virtual worlds without mapping them to a fixed mechanic recipe. Project-specific requirements continue to use the typed project-claim path. This makes the fallback ledger less likely to invent work the owner never requested.
 
+## Asset spend reservations were fixed in code and quality auto could exceed the reserved maximum
+
+The per-call reservation values were constants inside the chat worker, even though provider pricing can change. The image API also accepted `quality=auto`, which means the selected output tier is not bounded by the fixed medium-quality reservation. That weakens the preflight spend guarantee even though actual usage is reconciled after the call.
+
+The run policy now accepts operator-owned `GAME_ASSET_GENERATION_RESERVATION_USD` and `GAME_ASSET_EDIT_RESERVATION_USD` settings. They may raise the conservative defaults (USD 0.08 / 0.09) up to a bounded USD 2 ceiling, but cannot lower the defaults. Malformed or unsafe values invalidate the optional asset policy, so paid asset tools are not offered for that run. Automatic quality selection is disabled until a trustworthy quote can be reserved; low and medium remain explicit. Tool descriptions report the actual configured reservation rather than stale hardcoded prose.
+
 ## High-priority integration gaps found
 
 ### A. Runtime target selection is a tested policy module, not a production dispatch path

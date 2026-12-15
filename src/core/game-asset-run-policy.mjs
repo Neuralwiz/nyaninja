@@ -2,6 +2,9 @@ const DEFAULT_MAX_OPERATIONS_PER_RUN = 12;
 const DEFAULT_MAX_FAILED_OPERATIONS_PER_RUN = 6;
 const HARD_MAX_OPERATIONS_PER_RUN = 12;
 const HARD_MAX_FAILED_OPERATIONS_PER_RUN = 6;
+const DEFAULT_GENERATION_RESERVATION_USD = 0.08;
+const DEFAULT_EDIT_RESERVATION_USD = 0.09;
+const HARD_MAX_ASSET_RESERVATION_USD = 2;
 
 function boundedInteger(value, fallback, maximum) {
   if (value === undefined || value === null || value === '') return fallback;
@@ -16,6 +19,19 @@ function boundedInteger(value, fallback, maximum) {
   return parsed;
 }
 
+function boundedUsd(value, fallback) {
+  if (value === undefined || value === null || value === '') return fallback;
+  const parsed = typeof value === 'number'
+    ? value
+    : typeof value === 'string' && /^(?:0|[1-9][0-9]*)(?:\\.[0-9]{1,4})?$/.test(value)
+      ? Number(value)
+      : NaN;
+  if (!Number.isFinite(parsed) || parsed < fallback || parsed > HARD_MAX_ASSET_RESERVATION_USD) {
+    throw new Error('GAME_ASSET_RUN_POLICY_INVALID');
+  }
+  return Number(parsed.toFixed(4));
+}
+
 /**
  * Operator-owned per-live-run asset-operation limits.
  *
@@ -26,7 +42,9 @@ function boundedInteger(value, fallback, maximum) {
  */
 export function createGameAssetRunPolicy({
   maxOperationsPerRun,
-  maxFailedOperationsPerRun
+  maxFailedOperationsPerRun,
+  generationReservationUsd,
+  editReservationUsd
 } = {}) {
   return Object.freeze({
     maxOperationsPerRun: boundedInteger(
@@ -34,7 +52,9 @@ export function createGameAssetRunPolicy({
     ),
     maxFailedOperationsPerRun: boundedInteger(
       maxFailedOperationsPerRun, DEFAULT_MAX_FAILED_OPERATIONS_PER_RUN, HARD_MAX_FAILED_OPERATIONS_PER_RUN
-    )
+    ),
+    generationReservationUsd: boundedUsd(generationReservationUsd, DEFAULT_GENERATION_RESERVATION_USD),
+    editReservationUsd: boundedUsd(editReservationUsd, DEFAULT_EDIT_RESERVATION_USD)
   });
 }
 
@@ -50,7 +70,9 @@ export function resolveGameAssetRunPolicy(input = {}) {
       status: 'invalid',
       reason: 'GAME_ASSET_RUN_POLICY_INVALID',
       maxOperationsPerRun: DEFAULT_MAX_OPERATIONS_PER_RUN,
-      maxFailedOperationsPerRun: DEFAULT_MAX_FAILED_OPERATIONS_PER_RUN
+      maxFailedOperationsPerRun: DEFAULT_MAX_FAILED_OPERATIONS_PER_RUN,
+      generationReservationUsd: DEFAULT_GENERATION_RESERVATION_USD,
+      editReservationUsd: DEFAULT_EDIT_RESERVATION_USD
     });
   }
 }

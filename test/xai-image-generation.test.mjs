@@ -107,6 +107,7 @@ test('generation validates prompt and model controls before making a provider re
   await assert.rejects(() => generateXaiGameImage({ apiKey: 'key', prompt: 'test', aspectRatio: '8:7', fetchImpl }), /XAI_IMAGE_ASPECT_RATIO_INVALID/);
   await assert.rejects(() => generateXaiGameImage({ apiKey: 'key', prompt: 'test', resolution: '4k', fetchImpl }), /XAI_IMAGE_RESOLUTION_INVALID/);
   await assert.rejects(() => generateXaiGameImage({ apiKey: 'key', prompt: 'test', quality: 'ultra', fetchImpl }), /XAI_IMAGE_QUALITY_INVALID/);
+  await assert.rejects(() => generateXaiGameImage({ apiKey: 'key', prompt: 'test', quality: 'auto', fetchImpl }), /XAI_IMAGE_QUALITY_INVALID/);
   assert.equal(calls, 0);
 });
 
