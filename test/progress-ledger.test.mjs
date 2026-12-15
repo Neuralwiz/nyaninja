@@ -80,6 +80,17 @@ test('nested values deeper than six levels remain distinct evidence', () => {
  assert.equal(ledger.observeStep([tool('inspect_tree', {}, nested('second'))]).progressed, true);
 });
 
+test('very deep receipt structures are fingerprinted without recursive stack limits', () => {
+ const ledger = createProgressLedger();
+ const nested = leaf => {
+  let value = leaf;
+  for (let index = 0; index < 3000; index++) value = {child: value};
+  return value;
+ };
+ assert.equal(ledger.observeStep([tool('inspect_deep_tree', {}, nested('first'))]).progressed, true);
+ assert.equal(ledger.observeStep([tool('inspect_deep_tree', {}, nested('second'))]).progressed, true);
+});
+
 test('unversioned or unknown checkpoint state cannot suppress progress', () => {
  const receipt = tool('inspect', {target: 'fresh'}, {value: 'observed'});
  for (const state of [
