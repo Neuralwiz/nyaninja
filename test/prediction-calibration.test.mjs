@@ -21,6 +21,8 @@ const evidence = {
   kind: 'observed', ref: 'ci:run-42', digest: 'b'.repeat(64),
   observedAt: '2026-12-11T01:00:00.000Z'
 };
+const verifyEvidence = async item => ({ verified: true, verifierId: 'test-ci-verifier',
+  attestationDigest: 'c'.repeat(64), evidenceDigest: item.digest, sourceRef: item.ref });
 
 test('records forecasts as forecasts, not facts, in the existing journal', async () => {
   const journal = new RunJournal({ runId: 'prediction-record', projectId: 'project-a' });
@@ -44,7 +46,7 @@ test('rejects malformed probability distributions and duplicate prediction IDs',
 test('resolves a forecast only with observed in-horizon evidence and computes proper scores', async () => {
   const journal = new RunJournal({ runId: 'prediction-resolve', projectId: 'project-a' });
   await recordPrediction({ journal, prediction: forecast() });
-  const result = await resolvePrediction({ journal, predictionId: 'forecast-1', outcomeId: 'pass', evidence });
+  const result = await resolvePrediction({ journal, predictionId: 'forecast-1', outcomeId: 'pass', evidence, verifyEvidence });
   assert.equal(result.status, 'resolved');
   assert.equal(result.probabilityAssigned, 0.7);
   assert.ok(Math.abs(result.brierScore - 0.18) < 1e-12);
@@ -55,21 +57,21 @@ test('resolves a forecast only with observed in-horizon evidence and computes pr
 test('rejects inferred evidence, unknown outcomes, late evidence and double resolution', async () => {
   const journal = new RunJournal({ runId: 'prediction-guards', projectId: 'project-a' });
   await recordPrediction({ journal, prediction: forecast() });
-  await assert.rejects(resolvePrediction({ journal, predictionId: 'forecast-1', outcomeId: 'pass',
+  await assert.rejects(resolvePrediction({ journal, predictionId: 'forecast-1', outcomeId: 'pass', verifyEvidence,
     evidence: { ...evidence, kind: 'inferred' } }), /PREDICTION_OBSERVED_EVIDENCE_REQUIRED/);
-  await assert.rejects(resolvePrediction({ journal, predictionId: 'forecast-1', outcomeId: 'maybe', evidence }),
+  await assert.rejects(resolvePrediction({ journal, predictionId: 'forecast-1', outcomeId: 'maybe', evidence, verifyEvidence }),
     /PREDICTION_OUTCOME_UNKNOWN/);
-  await assert.rejects(resolvePrediction({ journal, predictionId: 'forecast-1', outcomeId: 'pass',
+  await assert.rejects(resolvePrediction({ journal, predictionId: 'forecast-1', outcomeId: 'pass', verifyEvidence,
     evidence: { ...evidence, observedAt: '2026-12-13T00:00:00.000Z' } }), /PREDICTION_EVIDENCE_OUTSIDE_HORIZON/);
-  await resolvePrediction({ journal, predictionId: 'forecast-1', outcomeId: 'pass', evidence });
-  await assert.rejects(resolvePrediction({ journal, predictionId: 'forecast-1', outcomeId: 'pass', evidence }),
+  await resolvePrediction({ journal, predictionId: 'forecast-1', outcomeId: 'pass', evidence, verifyEvidence });
+  await assert.rejects(resolvePrediction({ journal, predictionId: 'forecast-1', outcomeId: 'pass', evidence, verifyEvidence }),
     /PREDICTION_ALREADY_RESOLVED/);
 });
 
 test('calibration summary scores resolved predictions but avoids small-sample claims', async () => {
   const journal = new RunJournal({ runId: 'prediction-summary', projectId: 'project-a' });
   await recordPrediction({ journal, prediction: forecast() });
-  await resolvePrediction({ journal, predictionId: 'forecast-1', outcomeId: 'pass', evidence });
+  await resolvePrediction({ journal, predictionId: 'forecast-1', outcomeId: 'pass', evidence, verifyEvidence });
   const summary = await summarizePredictionCalibration({ journal, projectId: 'project-a' });
   assert.equal(summary.recorded, 1);
   assert.equal(summary.resolved, 1);
@@ -86,7 +88,7 @@ test('confidence reliability is reported only when total and per-bin samples are
     await recordPrediction({ journal, prediction: forecast(id) });
     await resolvePrediction({
       journal, predictionId: id, outcomeId: 'pass',
-      evidence: { ...evidence, ref: 'ci:run-' + index, digest: String(index + 1).padStart(64, '0') }
+      evidence: { ...evidence, ref: 'ci:run-' + index, digest: String(index + 1).padStart(64, '0') }, verifyEvidence
     });
   }
   const summary = await summarizePredictionCalibration({ journal, projectId: 'project-a' });
@@ -102,9 +104,9 @@ test('confidence reliability is reported only when total and per-bin samples are
 });
 
 test('runtime exposes prediction lifecycle through the same authoritative journal', async () => {
-  const runtime = createNyaNinjaRuntime({ runId: 'prediction-runtime', projectId: 'project-a' });
+  const runtime = createNyaNinjaRuntime({ runId: 'prediction-runtime', projectId: 'project-a', verifyPredictionEvidence: verifyEvidence });
   const recorded = await runtime.recordPrediction(forecast());
-  const resolved = await runtime.resolvePrediction({ predictionId: 'forecast-1', outcomeId: 'pass', evidence });
+  const resolved = await runtime.resolvePrediction({ predictionId: 'forecast-1', outcomeId: 'pass', evidence, verifyEvidence });
   assert.equal(recorded.status, 'recorded');
   assert.equal(resolved.status, 'resolved');
   assert.equal((await runtime.summarizePredictionCalibration()).resolved, 1);
@@ -128,7 +130,7 @@ test('calibration summary fails closed on duplicate forecasts and detached resol
   await detached.append({
     kind: 'prediction', name: 'reality.prediction_resolved', status: 'completed',
     input: { predictionId: 'forecast-1', predictionReceiptHash: 'e'.repeat(64) },
-    output: { outcomeId: 'pass', evidence },
+    output: { outcomeId: 'pass', evidence: { ...evidence, verification: { verifierId: 'test-ci-verifier', attestationDigest: 'c'.repeat(64), evidenceDigest: evidence.digest, sourceRef: evidence.ref } } },
     startedAt: evidence.observedAt, finishedAt: evidence.observedAt
   });
   await assert.rejects(summarizePredictionCalibration({ journal: detached }),
@@ -138,7 +140,7 @@ test('calibration summary fails closed on duplicate forecasts and detached resol
 test('calibration summary recomputes scores from the immutable forecast rather than trusting stored metrics', async () => {
   const journal = new RunJournal({ runId: 'prediction-score-integrity', projectId: 'project-a' });
   await recordPrediction({ journal, prediction: forecast() });
-  const result = await resolvePrediction({ journal, predictionId: 'forecast-1', outcomeId: 'pass', evidence });
+  const result = await resolvePrediction({ journal, predictionId: 'forecast-1', outcomeId: 'pass', evidence, verifyEvidence });
   const stored = journal.entries.at(-1);
   // A journal receipt is immutable; the summary derives its score from the forecast and outcome.
   assert.equal(stored.output.brierScore, result.brierScore);
