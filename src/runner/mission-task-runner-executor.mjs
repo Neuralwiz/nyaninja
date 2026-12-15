@@ -4,6 +4,48 @@ const fail = code => { throw new Error(code); };
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const same = (left, right) => canonicalJson(left) === canonicalJson(right);
 
+function validateResolvedJobInput(resolved) {
+  if (!isRecord(resolved) || !isRecord(resolved.source) ||
+      !isRecord(resolved.task) || !isRecord(resolved.evaluator) ||
+      !isRecord(resolved.workspaceSnapshot)) fail('MISSION_RUNNER_JOB_SPEC_INVALID');
+
+  if (typeof resolved.source.repository !== 'string' ||
+      resolved.source.repository.split('/').length !== 2 ||
+      !resolved.source.repository.split('/').every(part => /^[A-Za-z0-9_.-]+$/.test(part)) ||
+      !/^[a-f0-9]{40}$/i.test(resolved.source.commitSha ?? '')) {
+    fail('MISSION_RUNNER_SOURCE_INVALID');
+  }
+  if (typeof resolved.task.kind !== 'string' ||
+      !/^[a-z][a-z0-9-]{0,39}$/.test(resolved.task.kind) ||
+      typeof resolved.task.instructions !== 'string' ||
+      !resolved.task.instructions.trim() || resolved.task.instructions.length > 8000) {
+    fail('MISSION_RUNNER_TASK_SPEC_INVALID');
+  }
+  const paths = resolved.task.allowedWritePaths;
+  if (!Array.isArray(paths) || paths.length < 1 || paths.length > 32 ||
+      !paths.every(path => typeof path === 'string' && path.length <= 500 &&
+        path.length > 0 && !path.startsWith('/') &&
+        ![...path].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127 || char.charCodeAt(0) === 92) &&
+        path.split('/').every(part => part && part !== '.' && part !== '..'))) {
+    fail('MISSION_RUNNER_WRITE_SCOPE_INVALID');
+  }
+  if (new Set(paths).size !== paths.length) fail('MISSION_RUNNER_WRITE_SCOPE_DUPLICATE');
+  if (typeof resolved.evaluator.id !== 'string' ||
+      !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/.test(resolved.evaluator.id) ||
+      !/^[a-f0-9]{64}$/.test(resolved.evaluator.sha256 ?? '') ||
+      !Array.isArray(resolved.evaluator.argv) || resolved.evaluator.argv.length < 1 ||
+      resolved.evaluator.argv.length > 24 ||
+      !resolved.evaluator.argv.every(arg => typeof arg === 'string' && arg.length <= 500)) {
+    fail('MISSION_RUNNER_EVALUATOR_INVALID');
+  }
+  const snapshot = resolved.workspaceSnapshot;
+  if (!/^[a-f0-9]{32}$/.test(snapshot.snapshotId ?? '') ||
+      !Number.isSafeInteger(snapshot.revision) || snapshot.revision < 0 ||
+      !/^[a-f0-9]{64}$/.test(snapshot.manifestSha256 ?? '')) {
+    fail('MISSION_RUNNER_WORKSPACE_SNAPSHOT_INVALID');
+  }
+}
+
 /**
  * Adapt a claimed Mission task to the existing Runner Bridge.
  *
@@ -54,11 +96,7 @@ export function createMissionTaskRunnerExecutor({
         taskId: input.taskId,
         signal: input.signal ?? null
       });
-      if (!isRecord(resolved) || !isRecord(resolved.source) ||
-          !isRecord(resolved.task) || !isRecord(resolved.evaluator) ||
-          !isRecord(resolved.workspaceSnapshot)) {
-        fail('MISSION_RUNNER_JOB_SPEC_INVALID');
-      }
+      validateResolvedJobInput(resolved);
       if (input.signal?.aborted) fail('MISSION_RUNNER_CANCELLED_BEFORE_ENQUEUE');
       if (typeof input.assertMissionRunFence === 'function') await input.assertMissionRunFence();
 
