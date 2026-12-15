@@ -97,7 +97,7 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
       fail('MISSION_AGENT_MESSAGE_RECIPIENT_INVALID');
     }
     const assignments = mission.compiledPlan.tasks.filter(item => item.worker).map(item => item.worker);
-    const currentBotDigest = botProfileAssignmentsDigest(registryBotProfiles(), assignments);
+    const currentBotDigest = botProfileAssignmentsDigest(registryBotProfiles({ activeOnly: true }), assignments);
     if (!mission.botProfileDigest || currentBotDigest !== mission.botProfileDigest) {
       fail('MISSION_AGENT_MESSAGE_PROFILE_DIGEST_STALE');
     }
