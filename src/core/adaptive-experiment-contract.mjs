@@ -135,6 +135,7 @@ export function validateAdaptiveExperiment(input, {
       attemptId: fence.attemptId, generation: fence.generation
     },
     planDigest: input.planDigest,
+    ...(input.productGenomeDigest ? { productGenomeDigest: input.productGenomeDigest } : {}),
     target: structuredClone(input.target),
     goal: input.goal.trim(),
     hypothesis: input.hypothesis.trim(),
