@@ -914,9 +914,16 @@ test('Mission runs two specialist workers concurrently, exchanges findings, adds
         };
         if (step === 2) return {
           kind: 'tool_calls',
+          calls: [{ id: 'review-challenge', name: 'mission_agent_send', arguments: {
+            messageId: 'challenge-critical-review', toAgentId: '*', type: 'agent.challenge',
+            payload: { challenge: 'Check whether the two findings rely on independent evidence or the same underlying assumption.' }
+          } }]
+        };
+        if (step === 3) return {
+          kind: 'tool_calls',
           calls: [{ id: 'review-send', name: 'mission_agent_send', arguments: {
             messageId: 'review-critical-review', toAgentId: '*', type: 'agent.review',
-            payload: { review: 'Both independent findings were received; review completed.' }
+            payload: { review: 'Both findings were examined; the shared-assumption risk is explicitly recorded.' }
           } }]
         };
       } else {
@@ -932,7 +939,7 @@ test('Mission runs two specialist workers concurrently, exchanges findings, adds
           calls: [{ id: taskId + '-inbox', name: 'mission_agent_inbox', arguments: { limit: 20 } }]
         };
       }
-      if (step === 3) return {
+      if (step === (taskId === 'critical_review' ? 4 : 3)) return {
         kind: 'tool_calls',
         calls: [{ id: taskId + '-read', name: 'read_probe', arguments: { query: taskId } }]
       };
@@ -981,10 +988,11 @@ test('Mission runs two specialist workers concurrently, exchanges findings, adds
   assert.ok(fenceChecks.every(fence => fence.generation === missionFence.generation && fence.runId === missionFence.runId));
   assert.ok(messages.some(message => message.fromAgentId === 'researcher_a' && message.type === 'agent.finding'));
   assert.ok(messages.some(message => message.fromAgentId === 'researcher_b' && message.type === 'agent.finding'));
+  assert.ok(messages.some(message => message.fromAgentId === 'reviewer' && message.type === 'agent.challenge'));
   assert.ok(messages.some(message => message.fromAgentId === 'reviewer' && message.type === 'agent.review'));
   assert.equal(modelSteps.get('research_a'), 4);
   assert.equal(modelSteps.get('research_b'), 4);
-  assert.equal(modelSteps.get('critical_review'), 4);
+  assert.equal(modelSteps.get('critical_review'), 5);
   const reviewInbox = inboxReads.find(read => read.agentId === 'reviewer');
   assert.ok(reviewInbox, 'reviewer must read the collective inbox before issuing its review');
   assert.deepEqual(new Set(reviewInbox.messages.map(message => message.fromAgentId)), new Set(['researcher_a', 'researcher_b']));
