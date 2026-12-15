@@ -494,6 +494,8 @@ export function createNyaNinjaRuntime({
     resolvePrediction,
     createAdversarialPlan,
     runAdversarialPlan,
+    createCapabilityExperiment,
+    evaluateCapabilityExperiment,
     summarizePredictionCalibration,
     evaluateMissionTwin,
     recordWorldEvidence,
