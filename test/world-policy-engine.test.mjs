@@ -52,6 +52,7 @@ test('missing observations do not trigger rules and malformed observations fail 
   const policySet = fixture();
   const result = evaluateWorldPolicies({ policySet, observations: {} });
   assert.equal(result.summary.matchedRules, 0);
+  assert.equal(result.summary.unknownGoals, 1);
   assert.throws(() => evaluateWorldPolicies({ policySet, observations: { 'energy.reserve': NaN } }),
     /WORLDFORGE_OBSERVATION_INVALID/);
   assert.throws(() => evaluateWorldPolicies({ policySet, observations: {}, generation: -1 }),
