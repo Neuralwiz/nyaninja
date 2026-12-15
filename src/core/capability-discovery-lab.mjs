@@ -49,8 +49,10 @@ export function createCapabilityExperiment({
       successCriteria.length < 1 || successCriteria.length > 12 ||
       !successCriteria.every(item => boundedText(item, 240)) ||
       !resourceBudget || typeof resourceBudget !== 'object' || Array.isArray(resourceBudget) ||
-      Object.keys(resourceBudget).length > 8 ||
-      Object.values(resourceBudget).some(value => !finite(value)) ||
+      Object.keys(resourceBudget).length > 3 ||
+      Object.entries(resourceBudget).some(([key, value]) =>
+        !['maxAttempts', 'maxCostUnits', 'maxLatencyMs'].includes(key) || !finite(value) ||
+        (key === 'maxAttempts' && (!Number.isInteger(value) || value < 1 || value > 100000))) ||
       !boundedText(safetyBoundary, 120)) throw new Error('CAPABILITY_EXPERIMENT_INPUT_INVALID');
 
   const payload = {
@@ -97,6 +99,14 @@ export function evaluateCapabilityExperiment({ experiment, measurements = [] } =
     throw new Error('CAPABILITY_MEASUREMENTS_INCOMPLETE');
   }
   const normalized = measurements.map((item, index) => validateMeasurement(item, index));
+  const totalAttempts = normalized.reduce((sum, item) => sum + item.attempts, 0);
+  const totalCostUnits = normalized.reduce((sum, item) => sum + item.costUnits, 0);
+  const maxObservedLatencyMs = normalized.reduce((max, item) => Math.max(max, item.latencyMs), 0);
+  if ((Number.isFinite(experiment.resourceBudget.maxAttempts) && totalAttempts > experiment.resourceBudget.maxAttempts) ||
+      (Number.isFinite(experiment.resourceBudget.maxCostUnits) && totalCostUnits > experiment.resourceBudget.maxCostUnits) ||
+      (Number.isFinite(experiment.resourceBudget.maxLatencyMs) && maxObservedLatencyMs > experiment.resourceBudget.maxLatencyMs)) {
+    throw new Error('CAPABILITY_EXPERIMENT_RESOURCE_BUDGET_EXCEEDED');
+  }
   const keys = new Set();
   for (const item of normalized) {
     if (item.evaluatorDigest !== experiment.evaluatorDigest) throw new Error('CAPABILITY_EVALUATOR_MISMATCH');
@@ -152,7 +162,8 @@ export function evaluateCapabilityExperiment({ experiment, measurements = [] } =
     schema: 'nyaninja/capability-evaluation/v1', experimentId: experiment.experimentId,
     experimentDigest: experiment.digest, capability: experiment.capability, taskClass: experiment.taskClass,
     verdict, comparison: { baseline, candidate, noChange, holdoutGain, developmentGain, controlDrift },
-    evidence: { measurementCount: normalized.length, evaluatorDigest: experiment.evaluatorDigest,
+    evidence: { measurementCount: normalized.length, totalAttempts, totalCostUnits,
+      maxObservedLatencyMs, evaluatorDigest: experiment.evaluatorDigest,
       allArmsPresent: true, holdoutIncluded: true,
       evidenceDigests: normalized.map(item => item.evidenceDigest).sort(),
       hashesProveIntegrityNotAuthenticity: true },
