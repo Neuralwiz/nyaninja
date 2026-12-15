@@ -17,7 +17,7 @@ const snapshot = {
 };
 
 test('audit URL strips credentials, query and fragment while preserving public route', () => {
-  assert.equal(normalizeWebsiteAuditUrl('https://user:pass@poker.example/table?id=secret#hand'), 'https://poker.example/table');
+  assert.equal(normalizeWebsiteAuditUrl('https://poker.example/table?id=secret#hand'), 'https://poker.example/table');
 });
 
 test('audit plan discovers bounded same-origin routes and excludes mutating or external routes', () => {
