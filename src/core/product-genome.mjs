@@ -106,9 +106,27 @@ export async function createProductGenomeSnapshot({
           typeof entry.name !== 'string' || typeof entry.status !== 'string') {
         fail('PRODUCT_GENOME_JOURNAL_RECEIPT_INVALID');
       }
+      const evidence = entry.kind === 'evidence' ? entry.input?.evidence : null;
+      const evidenceReferences = Array.isArray(evidence?.references)
+        ? evidence.references.filter(reference => isRecord(reference) &&
+          typeof reference.kind === 'string' && typeof reference.id === 'string' &&
+          (reference.digest == null || HASH.test(reference.digest))).slice(0, 40).map(reference => ({
+            kind: reference.kind, id: reference.id, digest: reference.digest ?? null
+          }))
+        : [];
       receipts.push({
         runId: entry.runId, seq: entry.seq, kind: entry.kind,
-        name: entry.name, status: entry.status, hash: entry.hash
+        name: entry.name, status: entry.status, hash: entry.hash,
+        ...(evidence && isRecord(evidence.subject) ? {
+          evidenceKind: evidence.kind ?? null,
+          subjectType: evidence.subject.type ?? null,
+          subjectId: evidence.subject.id ?? null,
+          artifactDigest: evidence.digests?.artifact ?? null,
+          sourceDigest: evidence.digests?.source ?? null,
+          evaluatorDigest: evidence.digests?.evaluator ?? null,
+          environmentDigest: evidence.digests?.environment ?? null,
+          references: evidenceReferences
+        } : {})
       });
       if (receipts.length > 4000) fail('PRODUCT_GENOME_RECEIPT_LIMIT');
     }
@@ -118,7 +136,18 @@ export async function createProductGenomeSnapshot({
   const passedEvidenceReceipts = evidenceReceipts.filter(item => item.status === 'passed');
   const unknownReceipts = receipts.filter(item => ['unknown', 'not_run', 'timed_out', 'cancelled'].includes(item.status));
   const runtimeObservations = receipts.filter(item =>
-    /^(?:browser|runtime|game|playtest|build|test|reality|adaptive_experiment)\./i.test(item.name));
+    /^(?:browser|runtime|game|playtest|build|test|reality|adaptive_experiment)\./i.test(item.name) ||
+    (item.kind === 'evidence' && item.evidenceKind === 'observation' &&
+      ['runtime_capture', 'browser_reality'].includes(item.subjectType)));
+  const evidenceObservations = receipts.filter(item =>
+    item.kind === 'evidence' && item.evidenceKind === 'observation' &&
+    ['runtime_capture', 'browser_reality'].includes(item.subjectType)).map(item => ({
+      runId: item.runId, seq: item.seq, status: item.status,
+      subjectType: item.subjectType, subjectId: item.subjectId,
+      artifactDigest: item.artifactDigest, sourceDigest: item.sourceDigest,
+      evaluatorDigest: item.evaluatorDigest, environmentDigest: item.environmentDigest,
+      references: item.references ?? [], journalReceiptHash: item.hash
+    }));
 
   const body = {
     schema: 'nyaninja/product-genome/v1',
@@ -157,6 +186,9 @@ export async function createProductGenomeSnapshot({
       passedEvidenceReceiptCount: passedEvidenceReceipts.length,
       evidenceOutcomeVerification: 'not_asserted',
       runtimeObservationCount: runtimeObservations.length,
+      evidenceObservationCount: evidenceObservations.length,
+      evidenceObservations: evidenceObservations.slice(-200),
+      evidenceObservationsTruncated: evidenceObservations.length > 200,
       unknownReceiptCount: unknownReceipts.length,
       chainIntegrity: journals.length ? 'verified' : 'not_available',
       outcomeVerification: 'not_asserted',
