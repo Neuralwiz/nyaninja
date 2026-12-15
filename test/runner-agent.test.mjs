@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { runRunnerOnce, runRunnerLoop } from '../src/runner/runner-agent.mjs';
+import { mkdtemp, mkdir, writeFile, rm, symlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { runRunnerOnce, runRunnerLoop, captureRunnerCandidateFiles } from '../src/runner/runner-agent.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
 const snapshot = {
@@ -16,29 +19,32 @@ const job = {
   jobId: 'job-1',
   attempt: 1,
   source: { commitSha: 'a'.repeat(40) },
+  task: { allowedWritePaths: ['index.js', 'src'] },
   evaluator: { sha256: digest('evaluator'), argv: ['node', '--test', 'test/smoke.test.mjs'] },
   workspaceSnapshot: { snapshotId: snapshot.snapshotId, revision: snapshot.revision, manifestSha256: snapshot.manifestSha256 }
 };
 const capability = { jobId: 'job-1', runnerId: 'runner-a', token: 't'.repeat(48) };
 
-function setup({ execution = {} } = {}) {
+function setup({ execution = {}, missionTask = false, workspacePath = '/tmp/workspace' } = {}) {
   const calls = [];
   const fetchImpl = async (url, init) => {
     const path = new URL(url).pathname;
     const body = JSON.parse(init.body);
     calls.push({ path, headers: init.headers, body });
     let payload;
-    if (path.endsWith('/runner/claim')) payload = { ok: true, job, capability };
+    const activeJob = missionTask ? { ...job, missionTask: { taskId: 'task-01', planDigest: digest('plan'), claimId: 'claim_0123456789abcdef' } } : job;
+    if (path.endsWith('/runner/claim')) payload = { ok: true, job: activeJob, capability };
     else if (path.endsWith('/workspace-snapshot')) payload = { ok: true, snapshot };
     else if (path.endsWith('/heartbeat')) payload = { ok: true, job };
-    else if (path.endsWith('/result')) payload = { ok: true, job: { ...job, state: 'result_submitted', runnerResult: body.result, runnerReceipt: { signature: 'sig' } } };
+    else if (path.endsWith('/artifact')) payload = { ok: true, artifact: { artifactDigest: digest('candidate-output'), fileCount: 1, size: 12 } };
+    else if (path.endsWith('/result')) payload = { ok: true, job: { ...activeJob, state: 'result_submitted', runnerResult: body.result, runnerReceipt: { signature: 'sig' } } };
     else throw new Error('unexpected path ' + path);
     return new Response(JSON.stringify(payload), { status: 200, headers: { 'content-type': 'application/json' } });
   };
   const cleaned = [];
   const materialize = async received => {
     assert.equal(received.manifestSha256, snapshot.manifestSha256);
-    return { workspacePath: '/tmp/workspace', cleanup: async () => { cleaned.push(true); } };
+    return { workspacePath, cleanup: async () => { cleaned.push(true); } };
   };
   const executeCommand = async input => {
     assert.equal(input.workspacePath, '/tmp/workspace');
@@ -71,6 +77,40 @@ test('runner claims, fetches exact lease-bound snapshot, executes and submits a 
     assert.equal(call.headers.authorization, 'Bearer ' + state.config.credential);
     assert.equal(call.headers['x-runner-id'], 'runner-a');
   }
+});
+
+test('Mission Runner captures the full output snapshot and uploads it before submitting its digest', async () => {
+  const workspacePath = await mkdtemp(join(tmpdir(), 'nyaninja-runner-output-'));
+  try {
+    await writeFile(join(workspacePath, 'index.js'), 'export const ok = false;');
+    const state = setup({ missionTask: true, workspacePath });
+    const outcome = await runRunnerOnce({ ...state, now: () => new Date('2026-12-03T10:00:05.000Z') });
+    assert.equal(outcome.status, 'result_submitted');
+    const upload = state.calls.find(call => call.path.endsWith('/artifact'));
+    const submitted = state.calls.find(call => call.path.endsWith('/result')).body.result;
+    assert.ok(upload, 'candidate artifact upload occurs');
+    assert.equal(upload.body.leaseToken, capability.token);
+    assert.equal(Buffer.from(upload.body.files[0].contentBase64, 'base64').toString(), 'export const ok = false;');
+    assert.equal(submitted.artifactDigest, digest('candidate-output'));
+    assert.ok(state.calls.findIndex(call => call.path.endsWith('/artifact')) <
+      state.calls.findIndex(call => call.path.endsWith('/result')));
+  } finally { await rm(workspacePath, { recursive: true, force: true }); }
+});
+
+test('candidate capture rejects symlinks and changes outside the task write scope', async () => {
+  const workspacePath = await mkdtemp(join(tmpdir(), 'nyaninja-runner-capture-'));
+  try {
+    await writeFile(join(workspacePath, 'index.js'), 'changed');
+    const original = { files: [{ path: 'index.js', sha256: digest('original') }] };
+    await assert.rejects(() => captureRunnerCandidateFiles({
+      workspacePath, inputSnapshot: original, allowedWritePaths: ['src']
+    }), /RUNNER_ARTIFACT_WRITE_SCOPE_DENIED/);
+    await rm(join(workspacePath, 'index.js'));
+    await symlink('/etc/passwd', join(workspacePath, 'link'));
+    await assert.rejects(() => captureRunnerCandidateFiles({
+      workspacePath, inputSnapshot: { files: [] }, allowedWritePaths: ['*']
+    }), /RUNNER_ARTIFACT_SYMLINK_DENIED/);
+  } finally { await rm(workspacePath, { recursive: true, force: true }); }
 });
 
 test('runner refuses to submit when the sandbox did not confirm process execution', async () => {
