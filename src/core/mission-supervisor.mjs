@@ -56,8 +56,12 @@ export function decideMissionContinuation({
     taskIds: unknown.map(item => item.taskId)
   });
 
+  // A dependent task is reported as blocked while its predecessor is
+  // completed-but-unverified. That is not a task failure: verify the source
+  // result first, then derive readiness again before any dependent dispatch.
   const failed = readiness.filter(item =>
-    ['failed', 'cancelled', 'blocked', 'verification_failed'].includes(item.status)
+    ['failed', 'cancelled', 'verification_failed'].includes(item.status) ||
+    (item.status === 'blocked' && !String(item.reason || '').startsWith('DEPENDENCY_NOT_VERIFIED:'))
   );
   if (failed.length) return decision('replan', 'TASK_FAILURE_REQUIRES_NEW_REVIEWED_PLAN', {
     taskIds: failed.map(item => item.taskId)
