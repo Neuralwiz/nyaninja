@@ -778,7 +778,7 @@ export function createRunnerBridge({
         jobId: job.jobId, projectId: job.projectId, missionId: job.missionId,
         taskId: job.missionTask.taskId, sourceCommitSha: job.source.commitSha,
         workspaceSnapshotDigest: job.workspaceSnapshot.manifestSha256,
-        runnerId: job.lease?.runnerId ?? runnerId
+        runnerId: job.lease?.runnerId ?? runnerId, attempt: job.attempt
       });
     },
 
