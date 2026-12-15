@@ -24,7 +24,7 @@ const deepFreeze = value => {
  * Scores are ordinal heuristics, never calibrated probabilities or execution controls.
  * Shared effects indicate coupling, not proof of a causal dependency.
  */
-export function forecastToolFailures({ receipts = [], tools = [] } = {}) {
+export function forecastToolFailures({ receipts = [], tools = [], registryMetadataAvailable = true, registryTruncated = false } = {}) {
   if (!Array.isArray(receipts) || !Array.isArray(tools) ||
       receipts.length > 10000 || tools.length > MAX_TOOLS) {
     throw new Error('FAILURE_FORECAST_INPUT_INVALID');
@@ -106,7 +106,9 @@ export function forecastToolFailures({ receipts = [], tools = [] } = {}) {
     horizon: 'next_use_of_observed_tool',
     forecasts: ordered.slice(0, 16),
     coupling: exposed.slice(0, 16),
-    coverage: { registeredToolCount: descriptors.size, observedToolCount: results.length,
+    coverage: { registryMetadataAvailable: registryMetadataAvailable === true,
+      registryTruncated: registryTruncated === true,
+      registeredToolCount: descriptors.size, observedToolCount: results.length,
       unobservedToolCount: descriptors.size - results.length, receiptWindow: knownReceipts.length },
     interpretation: {
       scoreIsNotProbability: true,
