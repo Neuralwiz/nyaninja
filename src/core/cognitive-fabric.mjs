@@ -4,7 +4,7 @@ const SCHEMA = 'nyaninja/cognitive-fabric/v1';
 const MAX_SIGNALS = 16;
 const SIGNAL_IDS = new Set([
   'resource_pressure', 'uncertainty', 'execution_friction', 'stagnation',
-  'evidence_density', 'integrity_risk', 'verification_gap', 'productive_progress'
+  'evidence_density', 'integrity_risk', 'verification_gap', 'productive_progress', 'novelty_opportunity'
 ]);
 const INTENTS = new Set([
   'explore_hypotheses', 'gather_evidence', 'change_strategy',
@@ -70,6 +70,10 @@ export function resolveCognitiveIntent({ signals = [], taskRisk = 'normal', user
     primary = 'diagnose_execution';
     rationale = 'Execution friction is elevated; diagnose the failure before retrying.';
     curiosity = { breadth: 25, hypothesisGeneration: 40, assumptionChallenge: 70 };
+  } else if (value('novelty_opportunity') >= 60) {
+    primary = 'explore_hypotheses';
+    rationale = 'Independent strategy and analogy observers found a bounded alternative worth testing as a hypothesis.';
+    curiosity = { breadth: 75, hypothesisGeneration: 80, assumptionChallenge: 70 };
   } else if (value('productive_progress') >= 60 && value('evidence_density') >= 50) {
     primary = 'continue';
     rationale = 'Evidence-backed progress is present; continue without unnecessary strategy churn.';
