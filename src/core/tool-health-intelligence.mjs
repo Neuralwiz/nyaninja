@@ -24,18 +24,29 @@ export async function inspectMissionToolHealth({
   const configured = probes instanceof Map ? probes : new Map(Object.entries(isRecord(probes) ? probes : {}));
   if (configured.size > 256) fail('TOOL_HEALTH_PROBE_CATALOG_TOO_LARGE');
 
-  const names = new Set();
+  const expectedVersions = new Map();
+  const pin = (name, version) => {
+    if (typeof name !== 'string' || !NAME.test(name) || typeof version !== 'string' || !version.trim() || version.length > 64) {
+      fail('TOOL_HEALTH_BINDING_INVALID');
+    }
+    const prior = expectedVersions.get(name);
+    if (prior && prior !== version) fail('TOOL_HEALTH_PROVIDER_VERSION_CONFLICT');
+    expectedVersions.set(name, version);
+  };
   for (const binding of bindings) {
-    if (!isRecord(binding) || typeof binding.toolName !== 'string') fail('TOOL_HEALTH_BINDING_INVALID');
-    names.add(binding.toolName);
+    if (!isRecord(binding)) fail('TOOL_HEALTH_BINDING_INVALID');
+    if (binding.fallbacks !== undefined && (!Array.isArray(binding.fallbacks) || binding.fallbacks.length > 8)) {
+      fail('TOOL_HEALTH_FALLBACKS_INVALID');
+    }
+    pin(binding.toolName, binding.toolVersion);
     for (const fallback of binding.fallbacks ?? []) {
-      if (!isRecord(fallback) || typeof fallback.toolName !== 'string') fail('TOOL_HEALTH_BINDING_INVALID');
-      names.add(fallback.toolName);
+      if (!isRecord(fallback)) fail('TOOL_HEALTH_BINDING_INVALID');
+      pin(fallback.toolName, fallback.toolVersion);
     }
   }
-  if (names.size > 256) fail('TOOL_HEALTH_PROVIDER_LIMIT_EXCEEDED');
+  if (expectedVersions.size > 256) fail('TOOL_HEALTH_PROVIDER_LIMIT_EXCEEDED');
 
-  const queue = [...names].sort();
+  const queue = [...expectedVersions.keys()].sort();
   const observations = new Map();
   let cursor = 0;
   const worker = async () => {
@@ -46,6 +57,7 @@ export async function inspectMissionToolHealth({
       let status = 'unknown', reason = 'probe_not_configured', latencyMs = null;
       let probeDigest = null;
       if (!tool) reason = 'tool_not_registered';
+      else if (tool.version !== expectedVersions.get(name)) reason = 'binding_version_mismatch';
       else if (!spec || !isRecord(spec) || spec.sideEffectFree !== true ||
           typeof spec.version !== 'string' || spec.version !== tool.version ||
           typeof spec.probe !== 'function') reason = 'trusted_probe_missing_or_mismatched';
