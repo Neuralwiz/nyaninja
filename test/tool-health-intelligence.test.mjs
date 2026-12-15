@@ -94,3 +94,41 @@ test('rejects invalid limits before invoking probes', async () => {
     registry: registry(), bindings, maxConcurrency: 99, probes: {}
   }), /TOOL_HEALTH_CONCURRENCY_INVALID/);
 });
+
+
+test('health probes never run for stale Mission pins or conflicting provider versions', async () => {
+  const base = registry();
+  let calls = 0;
+  const stale = await inspectMissionToolHealth({
+    registry: base,
+    bindings: [{ toolName: 'primary_tool', toolVersion: '0.9.0' }],
+    now: fixedNow,
+    probes: {
+      primary_tool: { version: '1.0.0', sideEffectFree: true, probe: async () => { calls++; return { status: 'available' }; } }
+    }
+  });
+  assert.equal(stale.summary.unknownCount, 1);
+  assert.equal(stale.summary.observations.primary_tool.reason, 'binding_version_mismatch');
+  assert.equal(calls, 0);
+  await assert.rejects(() => inspectMissionToolHealth({
+    registry: base,
+    bindings: [
+      { toolName: 'primary_tool', toolVersion: '1.0.0' },
+      { toolName: 'primary_tool', toolVersion: '2.0.0' }
+    ],
+    probes: {}
+  }), /TOOL_HEALTH_PROVIDER_VERSION_CONFLICT/);
+});
+
+test('rejects malformed or oversized fallback declarations before probing', async () => {
+  const base = registry();
+  await assert.rejects(() => inspectMissionToolHealth({
+    registry: base, bindings: [{ toolName: 'primary_tool', toolVersion: '1.0.0', fallbacks: {} }], probes: {}
+  }), /TOOL_HEALTH_FALLBACKS_INVALID/);
+  await assert.rejects(() => inspectMissionToolHealth({
+    registry: base, bindings: [{
+      toolName: 'primary_tool', toolVersion: '1.0.0',
+      fallbacks: Array.from({ length: 9 }, (_, i) => ({ toolName: 'backup_tool', toolVersion: String(i) }))
+    }], probes: {}
+  }), /TOOL_HEALTH_FALLBACKS_INVALID/);
+});
