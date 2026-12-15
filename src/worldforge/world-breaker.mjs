@@ -35,6 +35,6 @@ export function verifyWorldBreakPlan(plan) {
       !Array.isArray(plan.scenarios) || plan.generatedCount !== plan.scenarios.length ||
       plan.authority?.worldMutation !== false || plan.authority?.externalEffects !== false ||
       plan.authority?.executionAuthority !== 'none') return false;
-  const { digest, ...payload } = plan;
+  const { digest, journalReceipt: _journalReceipt, ...payload } = plan;
   return digest === sha(payload);
 }
