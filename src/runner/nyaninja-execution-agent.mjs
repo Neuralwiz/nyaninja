@@ -862,6 +862,34 @@ export class NyaNinjaExecutionAgent extends Agent {
     return entry;
   }
 
+  async deleteSavedGame({ artifactDigest } = {}) {
+    if (typeof artifactDigest !== "string" || !/^[a-f0-9]{64}$/.test(artifactDigest)) {
+      throw new Error("SAVED_GAME_ARTIFACT_DIGEST_INVALID");
+    }
+    const list = (await this.ctx.storage.get(SAVED_GAMES_KEY)) ?? [];
+    const current = Array.isArray(list) ? list : [];
+    if (!current.some(game => game?.artifactDigest === artifactDigest)) return { deleted: false };
+    const next = current.filter(game => game?.artifactDigest !== artifactDigest);
+    await this.ctx.storage.put(SAVED_GAMES_KEY, next);
+    await this.ctx.storage.delete(SAVED_GAME_THUMB_PREFIX + artifactDigest);
+    const index = (await this.ctx.storage.get(BUILD_ARTIFACT_INDEX_KEY)) ?? [];
+    // The rolling build index or another saved game may still own this artifact.
+    if (index.includes(artifactDigest) || next.some(game => game?.artifactDigest === artifactDigest)) {
+      return { deleted: true, artifactRetained: true };
+    }
+    const keep = new Set();
+    for (const digest of [...index, ...next.map(game => game.artifactDigest)]) {
+      const manifest = await this.ctx.storage.get(BUILD_ARTIFACT_PREFIX + "manifest:" + digest);
+      for (const file of manifest?.files ?? []) keep.add(file.sha256);
+    }
+    const manifest = await this.ctx.storage.get(BUILD_ARTIFACT_PREFIX + "manifest:" + artifactDigest);
+    await this.ctx.storage.delete(BUILD_ARTIFACT_PREFIX + "manifest:" + artifactDigest);
+    for (const file of manifest?.files ?? []) {
+      if (!keep.has(file.sha256)) await this.ctx.storage.delete(BUILD_ARTIFACT_PREFIX + "blob:" + file.sha256);
+    }
+    return { deleted: true, artifactRetained: false };
+  }
+
   async listSavedGames() {
     const list = (await this.ctx.storage.get(SAVED_GAMES_KEY)) ?? [];
     return Array.isArray(list) ? list.filter(game => game && /^[a-f0-9]{64}$/.test(game.artifactDigest ?? "")) : [];
