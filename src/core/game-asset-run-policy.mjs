@@ -23,7 +23,7 @@ function boundedUsd(value, fallback) {
   if (value === undefined || value === null || value === '') return fallback;
   const parsed = typeof value === 'number'
     ? value
-    : typeof value === 'string' && /^(?:0|[1-9][0-9]*)(?:\\.[0-9]{1,4})?$/.test(value)
+    : typeof value === 'string' && /^(?:0|[1-9][0-9]*)(?:\.[0-9]{1,4})?$/.test(value)
       ? Number(value)
       : NaN;
   if (!Number.isFinite(parsed) || parsed < fallback || parsed > HARD_MAX_ASSET_RESERVATION_USD) {
