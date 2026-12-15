@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
 import { ToolRegistry } from '../src/core/tool-registry.mjs';
-import { verifyRegistryCompositionProposal } from '../src/core/tool-genome.mjs';
+import { verifyRegistryCompositionProposal, proposeToolCompositionFromRegistry } from '../src/core/tool-genome.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 
@@ -68,7 +68,7 @@ test('runtime binds capability gap, competing hypotheses, evaluation and approva
   assert.equal(verifyRegistryCompositionProposal(composition), true);
   assert.equal(composition.authority.registered, false);
   const candidateBuild = await runtime.buildCapabilityCandidate({
-    proposalDigest: composition.proposal.digest, gapDigest: gap.digest,
+    proposal: composition, gapDigest: gap.digest,
     researchDigest: research.digest, hypothesesDigest: hypotheses.digest,
     hypothesisId: 'compose'
   });
@@ -180,17 +180,28 @@ test('candidate build requires an independent isolation attestation before it is
     verifyCapabilityBuildAttestation: async attestation =>
       attestation.productionAccess === false && attestation.candidateDigest === hash('built-candidate')
   });
-  const source = await runtime.journal.append({
+  const registry = new ToolRegistry();
+  registry.register({ name: 'read_alpha', description: 'Read alpha data.', risk: 'read',
+    capabilities: ['data.read'], effects: ['data.observe'], execute: async () => ({ ok: true }) });
+  registry.register({ name: 'read_beta', description: 'Read beta data.', risk: 'read',
+    capabilities: ['web.read'], effects: ['network.read'], execute: async () => ({ ok: true }) });
+  const proposal = proposeToolCompositionFromRegistry({
+    registry, selectedToolNames: ['read_alpha', 'read_beta'],
+    proposedName: 'isolated_candidate', description: 'A read-only candidate composition.',
+    rationale: 'Exercise the candidate build boundary.',
+    expectedCapabilities: ['data.read'], expectedEffects: ['data.observe'],
+    counterHypothesis: 'The composition may not generalize.'
+  });
+  await runtime.journal.append({
     kind: 'cognition', name: 'cognition.capability_composition_proposed', status: 'completed',
-    input: { missionId: null, projectId: null, proposalDigest: hash('proposal'),
+    input: { missionId: null, projectId: null, proposalDigest: proposal.proposal.digest,
       gapDigest: hash('gap'), researchDigest: hash('research'),
       hypothesesDigest: hash('hypotheses'), hypothesisId: 'compose' },
-    output: { proposalDigest: hash('proposal') }
+    output: { proposalDigest: proposal.proposal.digest }
   });
   const result = await runtime.buildCapabilityCandidate({
-    proposalDigest: hash('proposal'), gapDigest: hash('gap'),
-    researchDigest: hash('research'), hypothesesDigest: hash('hypotheses'),
-    hypothesisId: 'compose'
+    proposal, gapDigest: hash('gap'), researchDigest: hash('research'),
+    hypothesesDigest: hash('hypotheses'), hypothesisId: 'compose'
   });
   assert.equal(result.status, 'completed');
   assert.equal(result.independentlyVerified, true);
