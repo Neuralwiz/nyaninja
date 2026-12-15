@@ -67,6 +67,13 @@ test('runtime binds capability gap, competing hypotheses, evaluation and approva
   });
   assert.equal(verifyRegistryCompositionProposal(composition), true);
   assert.equal(composition.authority.registered, false);
+  const candidateBuild = await runtime.buildCapabilityCandidate({
+    proposalDigest: composition.proposal.digest, gapDigest: gap.digest,
+    researchDigest: research.digest, hypothesesDigest: hypotheses.digest,
+    hypothesisId: 'compose'
+  });
+  assert.equal(candidateBuild.status, 'not_run');
+  assert.equal(candidateBuild.reason, 'CAPABILITY_BUILD_SANDBOX_NOT_CONNECTED');
 
   const { experiment } = await runtime.createCapabilityExperiment({
     experimentId: 'runtime-experiment-001', capability: gap.capability,
@@ -160,4 +167,33 @@ test('capability surface inspection snapshots real registry metadata without exe
   assert.deepEqual(snapshot.activeTools.map(tool => tool.name), ['read_alpha', 'read_beta']);
   assert.equal(snapshot.boundary.executableFunctionsIncluded, false);
   assert.equal(snapshot.boundary.registryChanged, false);
+});
+
+test('candidate build requires an independent isolation attestation before it is considered complete', async () => {
+  const runtime = createNyaNinjaRuntime({
+    runId: 'capability-build-attestation',
+    buildCapabilityCandidateAdapter: async () => ({
+      status: 'completed', candidateDigest: hash('built-candidate'),
+      environmentDigest: hash('isolated-env'), buildEvidenceDigest: hash('build-evidence'),
+      isolationAttestationDigest: hash('isolation-attestation')
+    }),
+    verifyCapabilityBuildAttestation: async attestation =>
+      attestation.productionAccess === false && attestation.candidateDigest === hash('built-candidate')
+  });
+  const source = await runtime.journal.append({
+    kind: 'cognition', name: 'cognition.capability_composition_proposed', status: 'completed',
+    input: { missionId: null, projectId: null, proposalDigest: hash('proposal'),
+      gapDigest: hash('gap'), researchDigest: hash('research'),
+      hypothesesDigest: hash('hypotheses'), hypothesisId: 'compose' },
+    output: { proposalDigest: hash('proposal') }
+  });
+  const result = await runtime.buildCapabilityCandidate({
+    proposalDigest: hash('proposal'), gapDigest: hash('gap'),
+    researchDigest: hash('research'), hypothesesDigest: hash('hypotheses'),
+    hypothesisId: 'compose'
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(result.independentlyVerified, true);
+  assert.equal(result.candidateDigest, hash('built-candidate'));
+  assert.equal(runtime.journal.entries.at(-1).output.productionMutation, false);
 });
