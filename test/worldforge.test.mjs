@@ -1,0 +1,75 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createWorldModel, verifyWorldModel } from '../src/worldforge/world-model.mjs';
+import { simulateWorld } from '../src/worldforge/world-engine.mjs';
+import { createWorldBreakPlan, verifyWorldBreakPlan } from '../src/worldforge/world-breaker.mjs';
+import { compareWorlds, createWorldTransferHypothesis } from '../src/worldforge/world-comparison.mjs';
+
+function fixture(id = 'eco-a', production = 8) {
+  return createWorldModel({
+    id, seed: 17, horizon: 12,
+    resources: [{ id: 'energy', unit: 'kWh', storageLossPerTick: 0.01 },
+      { id: 'water', unit: 'm3', storageLossPerTick: 0 }],
+    nodes: [
+      { id: 'source', stocks: { energy: 5, water: 0 }, production: { energy: production, water: 4 },
+        demand: {}, capacity: { energy: 100, water: 100 } },
+      { id: 'town', stocks: { energy: 0, water: 0 }, production: {},
+        demand: { energy: 4, water: 2 }, capacity: { energy: 100, water: 100 } }
+    ],
+    flows: [
+      { id: 'power-line', from: 'source', to: 'town', resource: 'energy', rate: 10, efficiency: 0.9 },
+      { id: 'water-pipe', from: 'source', to: 'town', resource: 'water', rate: 10, efficiency: 0.98 }
+    ]
+  });
+}
+
+test('WorldForge model is immutable-by-contract and digest verifiable', () => {
+  const model = fixture();
+  assert.equal(verifyWorldModel(model), true);
+  assert.equal(verifyWorldModel({ ...model, horizon: 999 }), false);
+  assert.throws(() => createWorldModel({ ...model, resources: [] }), /WORLDFORGE_MODEL_INPUT_INVALID/);
+});
+
+test('world simulation is deterministic and conserves each resource per tick', () => {
+  const model = fixture();
+  const first = simulateWorld({ model });
+  const second = simulateWorld({ model });
+  assert.equal(first.digest, second.digest);
+  assert.equal(first.evidence.perResourceConservationChecked, true);
+  assert.equal(first.evidence.realWorldValidated, false);
+  for (const tick of first.ledger) {
+    for (const [resource, row] of Object.entries(tick.accounting)) {
+      const accounted = row.before + row.produced - row.consumed - row.transferLoss - row.storageLoss - row.spilled;
+      assert.ok(Math.abs(accounted - row.after) < 1e-7, resource);
+    }
+  }
+});
+
+test('World breaker generates bounded declarative attacks and paired comparison', () => {
+  const baseline = fixture();
+  const candidate = fixture('eco-b', 10);
+  const plan = createWorldBreakPlan({ model: baseline, maxScenarios: 5 });
+  assert.equal(verifyWorldBreakPlan(plan), true);
+  assert.ok(plan.scenarios.length <= 5);
+  const comparison = compareWorlds({ baseline, candidate, breakPlan: plan });
+  assert.equal(comparison.evidence.sameScenarioSet, true);
+  assert.equal(comparison.evidence.includesNoChangeBaseline, true);
+  assert.equal(comparison.evidence.realWorldValidated, false);
+  assert.equal(comparison.authority.candidatePromoted, false);
+  assert.equal(comparison.rows.length, plan.scenarios.length + 1);
+});
+
+test('cross-world transfer remains a hypothesis and never mutates target', () => {
+  const baseline = fixture();
+  const plan = createWorldBreakPlan({ model: baseline, maxScenarios: 2 });
+  const comparison = compareWorlds({ baseline, candidate: fixture('eco-b', 9), breakPlan: plan });
+  const hypothesis = createWorldTransferHypothesis({
+    sourceComparison: comparison, sourceWorldDigest: baseline.digest,
+    targetWorldDigest: fixture('eco-c').digest,
+    principle: 'Distributed reserve capacity may improve recovery.',
+    expectedEffect: 'Reduce unmet demand after a source outage.'
+  });
+  assert.equal(hypothesis.status, 'hypothesis_requires_target_world_test');
+  assert.equal(hypothesis.authority.targetWorldChanged, false);
+  assert.equal(hypothesis.authority.permissionsTransferred, false);
+});
