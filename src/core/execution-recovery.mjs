@@ -46,8 +46,10 @@ function safeCode(value) {
  * Turn stable executor errors into an actionable recovery decision.
  * This is diagnostic only: it never grants permissions or retries an action.
  */
-export function classifyExecutionBlocker({ code, toolName = null, availabilityReason = null } = {}) {
+export function classifyExecutionBlocker({ code, toolName = null, availabilityReason = null, message = null } = {}) {
   const reason = safeCode(code ?? availabilityReason);
+  const messageText = typeof message === 'string' ? message.slice(0, 500).toLowerCase() : '';
+  const shellBlockedMessage = toolName === 'terminal_exec' && /(?:shell|terminal|command execution)\\s+(?:is\\s+)?(?:blocked|unavailable|disabled)|(?:blocked|unavailable|disabled)\\s+(?:shell|terminal|command execution)/i.test(messageText);
   if (reason === 'TOOL_ARGUMENTS_INVALID' || reason === 'ARGUMENTS_MUST_BE_OBJECT' || reason === 'GITHUB_ACCOUNT_ID_INVALID') {
     return Object.freeze({
       category: 'invalid_arguments',
@@ -98,7 +100,7 @@ export function classifyExecutionBlocker({ code, toolName = null, availabilityRe
       stopCurrentPath: true
     });
   }
-  if (EXECUTION_RUNTIME.has(reason) ||
+  if (EXECUTION_RUNTIME.has(reason) || shellBlockedMessage ||
       (toolName === 'terminal_exec' && reason === 'TOOL_RUNTIME_UNAVAILABLE')) {
     return Object.freeze({
       category: 'capability_unavailable',
