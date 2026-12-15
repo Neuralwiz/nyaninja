@@ -174,7 +174,7 @@ export async function createProductGenomeSnapshot({
       visualQuality: 'not_assessed',
       runtimeBehavior: runtimeObservations.length ? 'observed_not_independently_concluded' : 'not_observed',
       requirementConformance: 'not_asserted',
-      unknownAndNotRunAreFailuresToProve: true
+      unknownAndNotRunCountAsPass: false
     },
     limitations: [
       'This genome is a read-only projection of existing source profiles, owner-grounded requirements and verified journal receipts.',
