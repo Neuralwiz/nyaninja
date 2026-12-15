@@ -9,7 +9,8 @@ function mockStorage() {
   const values = new Map();
   return {
     values,
-    async put(key, value) { values.set(key, structuredClone(value)); },
+    writes: 0,
+    async put(key, value) { this.writes += 1; values.set(key, structuredClone(value)); },
     async get(key) { return values.has(key) ? structuredClone(values.get(key)) : undefined; },
     async delete(key) { return values.delete(key); }
   };
@@ -54,6 +55,7 @@ test('host observer records exact Browser Run and tab identity with bounded, non
   assert.deepEqual(snapshot.viewport, { width: 390, height: 844 });
   assert.equal(snapshot.screenshotBase64, 'aGVsbG8=');
   assert.equal(snapshot.stepId, undefined);
+  assert.equal(storage.writes, 2, 'event callbacks must batch writes rather than persist each event');
   assert.equal(JSON.stringify(snapshot).includes('secret'), false);
   assert.equal(JSON.stringify(snapshot).includes('private'), false);
   assert.equal(handlers.size, 0);
