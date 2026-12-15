@@ -252,7 +252,14 @@ export function createNyaNinjaRuntime({
         try { executionContext.onEvent?.({ ...event, taskId: task.id, missionId: executionContext.missionId }); } catch {}
       }
     });
-    if (result.status !== 'completed') throw new Error(result.reason ?? 'MISSION_WORKER_AGENT_NOT_COMPLETED');
+    if (result.status !== 'completed') {
+      const status = String(result.status ?? 'unknown').toUpperCase().replace(/[^A-Z0-9_]/g, '_');
+      const reason = String(result.reason ?? 'NO_REASON').toUpperCase().replace(/[^A-Z0-9_]/g, '_').slice(0, 64);
+      const toolEvidence = result.receipts?.slice(workerReceiptStart)
+        .filter(receipt => receipt?.kind === 'tool')
+        .map(receipt => receipt.name + ':' + receipt.status).join(',').slice(0, 160) || 'NO_TOOL_RECEIPTS';
+      throw new Error('MISSION_WORKER_AGENT_NOT_COMPLETED:' + status + ':' + reason + ':' + toolEvidence);
+    }
     let output;
     try { output = JSON.parse(result.answer); } catch { throw new Error('MISSION_WORKER_RESULT_JSON_INVALID'); }
     if (!isRecord(output)) throw new Error('MISSION_WORKER_RESULT_OBJECT_REQUIRED');
