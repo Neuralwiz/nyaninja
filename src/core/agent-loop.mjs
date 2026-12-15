@@ -16,6 +16,7 @@ import {forecastToolFailures,formatToolFailureForecast} from './tool-failure-for
 import {buildOrientationCore,formatOrientationCore} from './orientation-core.mjs';
 import {buildCoreResonance,formatCoreResonance} from './core-resonance.mjs';
 import {summarizePredictionCalibration} from '../reality/prediction-calibration.mjs';
+import {buildQuietCore,formatQuietCore} from './quiet-core.mjs';
 import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const bounded=(value,limit=12000)=>{
@@ -252,6 +253,7 @@ export async function runAgent({
  let phantomReflex=previousPhantomReceipt?.output?.reflexState??null,lastPhantomDigest=null;
  let lastAegisStateKey=null;
  let lastThermalStateKey=null,lastCognitiveIntentKey=null,lastOrientationDigest=null,lastSenseFabricKey=null,lastToolFailureForecastKey=null,lastCoreResonanceDigest=null;
+ let lastQuietCoreDigest=null;
  let predictionCalibration=null,lastPredictionCalibrationKey=null;
  let lastPhantomObservedToolSeq=Number.isSafeInteger(previousPhantomReceipt?.output?.lastToolReceiptSeq)?previousPhantomReceipt.output.lastToolReceiptSeq:0;
  const upsertSystemSelfModel=list=>{
@@ -629,7 +631,33 @@ export async function runAgent({
      calibrationClaim:false,policyUpdated:false,actionTaken:false,executionAuthority:'none'}});
    lastPredictionCalibrationKey=predictionCalibrationKey;
   }
-  const coreResonance=buildCoreResonance({orientation,senseFabric,cognitiveIntent,calibration:predictionCalibration});
+  const quietHistory=journal.entries.filter(entry=>entry?.name==='mission.quiet_core'&&
+   entry?.output?.schema==='nyaninja/quiet-core/v1').slice(-6).map(entry=>entry.output);
+  const quietCore=buildQuietCore({senseFabric,thermal,aegis,
+   history:quietHistory,
+   criticalEvents:aegis.signals.filter(item=>item.severity==='critical').map(item=>({
+    trusted:item.certainty==='receipt_or_runtime_derived',severity:item.severity,source:item.evidence
+   }))
+  });
+  const quietCoreMessage={role:'system',content:formatQuietCore(quietCore)};
+  const upsertQuietCore=list=>{
+   const index=list.findIndex(message=>message?.role==='system'&&typeof message.content==='string'&&
+    message.content.startsWith('QUIET CORE (early-signal observer; advisory only):'));
+   if(index>=0)list[index]=quietCoreMessage;
+   else list.splice(Math.max(0,list.length-1),0,quietCoreMessage);
+  };
+  upsertQuietCore(messages);
+  upsertQuietCore(baseMessages);
+  emit({type:'agent.quiet_core',step,digest:quietCore.digest,posture:quietCore.posture,
+   visibility:quietCore.visibility,pressure:quietCore.pressure,precursors:quietCore.precursors,
+   actionTaken:false,executionAuthority:'none'});
+  if(quietCore.digest!==lastQuietCoreDigest){
+   await record({kind:'cognition',name:'mission.quiet_core',status:'completed',
+    input:{step,senseFabricDigest:senseFabric.digest,thermalDigest:thermal.digest,aegisDigest:aegis.digest},
+    output:quietCore});
+   lastQuietCoreDigest=quietCore.digest;
+  }
+  const coreResonance=buildCoreResonance({orientation,senseFabric,cognitiveIntent,calibration:predictionCalibration,quietCore});
   const coreResonanceMessage={role:'system',content:formatCoreResonance(coreResonance)};
   const upsertCoreResonance=list=>{
    const index=list.findIndex(message=>message?.role==='system'&&typeof message.content==='string'&&
