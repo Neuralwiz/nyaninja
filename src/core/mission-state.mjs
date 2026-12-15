@@ -3,6 +3,11 @@ import { verifyCompiledMissionPlan } from './mission-task-graph.mjs';
 import { canonicalJson } from './journal.mjs';
 import { validateGameDesignContract } from './game-requirement-contract.mjs';
 
+const MISSION_AGENT_MESSAGE_TYPES = new Set([
+  'task.proposed', 'task.assigned', 'agent.started', 'agent.finding',
+  'agent.question', 'agent.challenge', 'agent.handoff', 'agent.blocked',
+  'agent.result', 'agent.review', 'agent.disagreement', 'agent.consensus'
+]);
 const TERMINAL = new Set(['completed', 'cancelled', 'failed']);
 const ACTIVE = new Set(['accepted', 'understanding', 'planned', 'executing', 'verifying']);
 const RESUMABLE = new Set([...ACTIVE, 'waiting_for_input', 'waiting_for_approval']);
@@ -734,8 +739,14 @@ export function reduceMission(current, event) {
           !isRecord(message.missionFence) || message.missionFence.missionId !== event.missionId ||
           typeof message.missionFence.runId !== 'string' || typeof message.missionFence.attemptId !== 'string' ||
           !Number.isSafeInteger(message.missionFence.generation) || message.missionFence.generation < 1 ||
-          typeof message.messageId !== 'string' || typeof message.fromAgentId !== 'string' ||
-          typeof message.toAgentId !== 'string' || typeof message.type !== 'string' ||
+          typeof message.messageId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(message.messageId) ||
+          typeof message.fromAgentId !== 'string' || !/^[a-z][a-z0-9_-]{1,63}$/.test(message.fromAgentId) ||
+          typeof message.toAgentId !== 'string' || !(message.toAgentId === '*' || /^[a-z][a-z0-9_-]{1,63}$/.test(message.toAgentId)) ||
+          !MISSION_AGENT_MESSAGE_TYPES.has(message.type) ||
+          typeof message.correlationId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(message.correlationId) ||
+          (message.causationId !== null && (typeof message.causationId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(message.causationId))) ||
+          !validTime(message.createdAt) || !isRecord(message.payload) ||
+          new TextEncoder().encode(canonicalJson(message.payload)).byteLength > 16 * 1024 ||
           typeof message.messageDigest !== 'string' || !/^[a-f0-9]{64}$/.test(message.messageDigest)) {
         fail('MISSION_AGENT_MESSAGE_EVENT_INVALID');
       }
