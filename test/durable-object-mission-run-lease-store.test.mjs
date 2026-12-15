@@ -169,3 +169,36 @@ test('takeover proof cannot be replayed after the host epoch advances', async ()
   assert.equal(replay.claimed, false);
   assert.equal(replay.reason, 'MISSION_RUN_TERMINATION_UNPROVEN');
 });
+
+
+test('deferred Runner fence survives chat completion but not a later Mission generation', async () => {
+  const db = storage();
+  const store = createDurableObjectMissionRunLeaseStore({ storage: db });
+  const first = await claim(store);
+  const originalFence = { ...identity, generation: first.generation, now: 2_000 };
+  assert.equal((await store.assertDeferredTaskFence(originalFence)).valid, true);
+  assert.deepEqual(await store.settle({
+    ...identity, generation: first.generation, status: 'completed', now: 3_000
+  }), { settled: true });
+  assert.equal((await store.assertDeferredTaskFence({ ...originalFence, now: 4_000 })).settled, true);
+  await assert.rejects(() => store.assertFence({ ...originalFence, now: 4_000 }), /MISSION_RUN_FENCE_REJECTED/);
+
+  const next = await store.claim({
+    ...identity, runId: 'next-run', attemptId: 'next-attempt', hostEpoch: 'host-epoch-2', now: 5_000
+  });
+  assert.equal(next.claimed, true);
+  await assert.rejects(() => store.assertDeferredTaskFence({ ...originalFence, now: 5_001 }),
+    /MISSION_RUN_DEFERRED_TASK_FENCE_REJECTED/);
+  assert.equal((await store.assertDeferredTaskFence({
+    missionId: identity.missionId, runId: 'next-run', attemptId: 'next-attempt',
+    generation: next.generation, now: 5_001
+  })).valid, true);
+});
+
+test('deferred Runner fence does not revive an expired running Mission lease', async () => {
+  const store = createDurableObjectMissionRunLeaseStore({ storage: storage(), leaseMs: 10_000 });
+  const owner = await claim(store);
+  await assert.rejects(() => store.assertDeferredTaskFence({
+    ...identity, generation: owner.generation, now: 11_001
+  }), /MISSION_RUN_DEFERRED_TASK_FENCE_REJECTED/);
+});
