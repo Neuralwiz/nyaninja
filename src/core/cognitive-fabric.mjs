@@ -102,10 +102,17 @@ function seal(value) {
   return Object.freeze({ ...value, digest: sha(value) });
 }
 
+export function verifyCognitiveIntent(state) {
+  if (!state || typeof state !== 'object' || Array.isArray(state)) return false;
+  const { digest, ...payload } = state;
+  return typeof digest === 'string' && /^[a-f0-9]{64}$/.test(digest) && sha(payload) === digest;
+}
+
 export function formatCognitiveIntent(state) {
   if (!state || state.schema !== SCHEMA || !INTENTS.has(state.intent?.primary) ||
-      !/^[a-f0-9]{64}$/.test(state.digest ?? '') ||
-      state.boundary?.executionAuthority !== 'none' || state.boundary?.actionTaken !== false) {
+      !verifyCognitiveIntent(state) ||
+      state.boundary?.executionAuthority !== 'none' || state.boundary?.actionTaken !== false ||
+      state.boundary?.policyRemainsSoleAuthority !== true || state.boundary?.unknownNeverPromotedToSuccess !== true) {
     throw new Error('COGNITIVE_FABRIC_STATE_INVALID');
   }
   return 'COGNITIVE INTENT (advisory strategy; not authority): ' +
