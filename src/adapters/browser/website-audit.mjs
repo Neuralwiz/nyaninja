@@ -53,6 +53,14 @@ export function buildWebsiteAuditPlan(snapshot = {}, { maxPages = 5, visited = [
   };
 }
 
+export function websiteAuditOriginMatches(snapshot = {}, expectedOrigin) {
+  if (typeof expectedOrigin !== 'string' || !expectedOrigin) return false;
+  try {
+    const url = new URL(snapshot?.url);
+    return (url.protocol === 'http:' || url.protocol === 'https:') && url.origin === expectedOrigin;
+  } catch { return false; }
+}
+
 export function summarizeWebsiteAuditPage(snapshot = {}) {
   const map = snapshot?.websiteMap ?? buildWebsiteMap(snapshot);
   return {
