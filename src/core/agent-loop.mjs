@@ -556,6 +556,7 @@ export async function runAgent({
    const requestedToolName=String(call?.name||'unknown');
    const suppressedReason=suppressedTools.get(requestedToolName);
    if(suppressedReason) {
+    {const early=await drain();if(early)return early;}
     const recoveryHint='This tool was already blocked in this run ('+suppressedReason+'). The repeated call was suppressed before execution. Choose a different registered capability or explain why no safe alternative exists.';
     const receipt=await record({kind:'tool',name:requestedToolName,status:'blocked',input:call?.arguments||null,output:{reason:'TOOL_RETRY_SUPPRESSED',previousReason:suppressedReason}});
     messages.push({role:'tool',name:requestedToolName,toolCallId:call.id,content:bounded({status:'blocked',reason:'TOOL_RETRY_SUPPRESSED',previousReason:suppressedReason,recoveryHint,receipt:receipt.id})});
