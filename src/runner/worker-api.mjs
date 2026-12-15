@@ -2000,6 +2000,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const subNinjaModel = typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim()
     ? createXaiResponsesModel({ apiKey: env.XAI_API_KEY, maxOutputTokens: 1200, reasoningEffort: 'low', costBudget: missionModelCostBudget })
     : null;
+  const missionWorkerModel = typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim()
+    ? createXaiResponsesModel({ apiKey: env.XAI_API_KEY, maxOutputTokens: 2400, reasoningEffort: 'low', costBudget: missionModelCostBudget })
+    : null;
   const subNinjaSpecialists = createSubNinjaSpecialists({ model: subNinjaModel });
   const subNinjaEnabled = subNinjaSpecialists.length > 0;
   const MAX_SUBNINJA_REVIEW_CALLS_PER_RUN = 2;
@@ -2026,7 +2029,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       specialists: subNinjaSpecialists, botProfiles,
       missionRunnerExecutor: missionRunnerBinding.runnerExecutor,
       missionRunnerCapabilityBindings: missionRunnerBinding.capabilityBindings,
-      ...(executionAgent ? { getMissionConcurrencyTelemetry: () => executionAgent.getMissionConcurrencyTelemetry() } : {})
+      ...(executionAgent ? { getMissionConcurrencyTelemetry: () => executionAgent.getMissionConcurrencyTelemetry() } : {}),
+      missionWorkerModel
     })
     : createNyaNinjaRuntime({ runId, projectId, missionId, attemptId, specialists: subNinjaSpecialists, botProfiles });
   emit({ type: 'agent.persistence', mode: durableProjectReady ? 'durable' : 'ephemeral' });
