@@ -37,3 +37,11 @@ test('shadow thread proposes bounded hypotheses but never grants authority',()=>
 test('malformed phantom state is rejected by shadow thread',()=>{
  assert.throws(()=>buildShadowThread({phantom:{}}),/PHANTOM_REQUIRED/);
 });
+
+test('a newly observed healthy result lets the shadow probe recover without a synthetic probe call',()=>{
+ let state=transitionReflexBackoff(null,{now:0,pressure:0.9});
+ state=transitionReflexBackoff(state,{now:state.cooldownMs+1,pressure:0.1});
+ assert.equal(state.mode,'probe');
+ state=transitionReflexBackoff(state,{now:state.enteredAt+1,pressure:0.1,progress:true});
+ assert.equal(state.mode,'recovery');
+});
