@@ -67,7 +67,7 @@ export function createWorldGameBrief({ model, simulation, comparison = null } = 
       const id = 'node-' + slug(node.id) + '-' + sha(node.id).slice(0, 6);
       const resourceSummary = resourceIds.map(resourceId => resourceId + ': stock ' +
         (node.stocks[resourceId] ?? 0) + ', production ' + (node.production[resourceId] ?? 0) +
-        ', demand ' + (node.demand[resourceId] ?? 0)).join('; ');
+        ', demand ' + (node.demand[resourceId] ?? 0)).join('; ').slice(0, 1000);
       return { assetId: id, kind: 'environment', role: 'Playable world location: ' + node.id,
         binding: { gameObjectId: 'world-node-' + slug(node.id) + '-' + sha(node.id).slice(0, 6) },
         pathBase: 'public/assets/worldforge/' + id,
@@ -92,6 +92,8 @@ export function createWorldGameBrief({ model, simulation, comparison = null } = 
     negativeConstraints: 'No text, watermarks, logos, UI mockups, unrelated genre clichés, duplicate silhouettes or visual elements that imply resources not present in the world.',
     assets: assetSetItems
   };
+  assetSetDraft.artDirection = assetSetDraft.artDirection.slice(0, 980);
+  for (const asset of assetSetDraft.assets) asset.prompt = asset.prompt.slice(0, 1700);
   const payload = {
     schema: 'nyaninja/worldforge-game-brief/v1',
     world: { id: model.id, digest: model.digest, seed: model.seed, horizon: model.horizon,
