@@ -50,6 +50,18 @@ function verifyProfile(profile, schema, errorCode) {
   }
   const { profileDigest, ...body } = profile;
   if (sha256(JSON.stringify(body)) !== profileDigest) fail(errorCode + '_DIGEST_MISMATCH');
+  if (!['inspected', 'partial', 'incomplete', 'unknown'].includes(profile.status)) fail(errorCode + '_STATUS_INVALID');
+  if (schema === 'nyaninja/project-intelligence/v1' &&
+      (!isRecord(profile.inventory) || !Array.isArray(profile.manifests) || profile.manifests.length > 5000 ||
+       !Array.isArray(profile.lockfiles) || profile.lockfiles.length > 5000 ||
+       !Array.isArray(profile.toolchains) || profile.toolchains.length > 5000 ||
+       !Array.isArray(profile.dependencies) || profile.dependencies.length > 20_000 ||
+       !Array.isArray(profile.extensions) || profile.extensions.length > 5000)) fail(errorCode + '_SHAPE_INVALID');
+  if (schema === 'nyaninja/product-experience-intelligence/v1' &&
+      (!isRecord(profile.productSurface) || !Array.isArray(profile.productSurface.pageCandidates) ||
+       !Array.isArray(profile.productSurface.stylesheetCandidates) || !Array.isArray(profile.productSurface.routeHints) ||
+       !Array.isArray(profile.productSurface.visualAssets) || !isRecord(profile.signals) ||
+       !isRecord(profile.interpretation))) fail(errorCode + '_SHAPE_INVALID');
   return profile;
 }
 
@@ -97,6 +109,7 @@ export async function createProductGenomeSnapshot({
   }
   receipts.sort((a, b) => a.runId.localeCompare(b.runId) || a.seq - b.seq);
   const evidenceReceipts = receipts.filter(item => item.kind === 'evidence');
+  const passedEvidenceReceipts = evidenceReceipts.filter(item => item.status === 'passed');
   const unknownReceipts = receipts.filter(item => ['unknown', 'not_run', 'timed_out', 'cancelled'].includes(item.status));
   const runtimeObservations = receipts.filter(item =>
     /^(?:browser|runtime|game|playtest|build|test|reality|adaptive_experiment)\./i.test(item.name));
@@ -135,12 +148,19 @@ export async function createProductGenomeSnapshot({
       journalCount: journals.length,
       receiptCount: receipts.length,
       evidenceReceiptCount: evidenceReceipts.length,
+      passedEvidenceReceiptCount: passedEvidenceReceipts.length,
+      evidenceOutcomeVerification: 'not_asserted',
       runtimeObservationCount: runtimeObservations.length,
       unknownReceiptCount: unknownReceipts.length,
       chainIntegrity: journals.length ? 'verified' : 'not_available',
       outcomeVerification: 'not_asserted',
       receipts: receipts.slice(-600),
       receiptsTruncated: receipts.length > 600
+    },
+    profileIntegrity: {
+      project: project ? 'digest_consistent_provenance_not_attested' : 'not_supplied',
+      experience: experience ? 'digest_consistent_provenance_not_attested' : 'not_supplied',
+      requirementContract: 'digest_consistent_owner_provenance_not_attested'
     },
     epistemicBoundary: {
       sourceDiscovery: project?.status ?? 'not_inspected',
