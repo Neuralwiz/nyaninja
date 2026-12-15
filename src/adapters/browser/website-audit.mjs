@@ -2,7 +2,7 @@ import { normalizeBrowserNavigationUrl } from './browser-url-policy.mjs';
 import { buildWebsiteMap } from './website-intelligence.mjs';
 
 const MAX_PAGES = 8;
-const clean = (value, max = 120) => String(value ?? '').replace(/[\\r\\n\\t]/g, ' ').trim().slice(0, max);
+const clean = (value, max = 120) => String(value ?? '').replace(/[\u0009-\u000d]/g, ' ').trim().slice(0, max);
 
 export function normalizeWebsiteAuditUrl(value) {
   const normalized = normalizeBrowserNavigationUrl(String(value ?? ''));
