@@ -613,3 +613,61 @@ test('Runner capability bindings fail closed when no trusted executor is configu
     compiledPlan: makePlan(), toolRegistry: registry(), missionToolBindings: bindings
   }), /MISSION_RUNNER_EXECUTOR_REQUIRED/);
 });
+
+
+test('assigned workers receive only a claim- and generation-bound Mission messaging capability', async () => {
+  const workerProfile = {
+    id: 'researcher', version: '1.0.0', role: 'Research specialist',
+    description: 'Shares scoped findings with other Mission workers.',
+    mode: 'mission_worker', maxRisk: 'read',
+    capabilities: [{ id: 'research', version: '1' }],
+    permissions: ['web.read'], workspaceScope: 'none'
+  };
+  const compiledPlan = compileMissionPlan({
+    plan: {
+      schema: 'nyaninja/mission-plan/v1', missionId: 'mission-1', projectId: 'project-1',
+      maxParallelism: 1,
+      tasks: [{
+        id: 'inspect', goal: 'Inspect and report a finding',
+        capability: { id: 'research', version: '1' },
+        worker: { id: 'researcher', version: '1.0.0' },
+        risk: 'read', permissions: ['web.read'], dependsOn: [],
+        context: { toolArguments: { query: 'status' } },
+        resultSchema: 'nyaninja/task-result/v1'
+      }]
+    },
+    capabilityProfiles: profile, botProfiles: [workerProfile]
+  });
+  const calls = [];
+  const missionAgentMessaging = {
+    async send(input) { calls.push({ kind: 'send', input }); return { status: 'sent' }; },
+    async list(input) { calls.push({ kind: 'list', input }); return { messages: [], nextCursor: null }; }
+  };
+  const tools = registry({ execute: async (args, context) => {
+    const sent = await context.agentMessaging.send({
+      messageId: 'finding-1', toAgentId: 'reviewer', type: 'agent.finding',
+      payload: { finding: 'The current claim is fenced.' }
+    });
+    const inbox = await context.agentMessaging.list({ limit: 10 });
+    return { answer: args.query, sent: sent.status, inboxCount: inbox.messages.length };
+  } });
+  const app = runtime({ botProfiles: [workerProfile], missionAgentMessaging });
+  const missionFence = {
+    missionId: 'mission-1', runId: 'dispatcher-test-run',
+    attemptId: 'attempt-1', generation: 2
+  };
+  const result = await app.runMissionTaskGraph({
+    compiledPlan, toolRegistry: tools, missionToolBindings: bindings, missionFence
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].kind, 'send');
+  assert.equal(calls[0].input.fromAgentId, 'researcher');
+  assert.equal(calls[0].input.taskId, 'inspect');
+  assert.equal(calls[0].input.claimId, result.taskStates.inspect.claimId);
+  assert.deepEqual(calls[0].input.missionFence, missionFence);
+  assert.equal(calls[1].kind, 'list');
+  assert.equal(calls[1].input.agentId, 'researcher');
+  assert.equal(calls[1].input.claimId, result.taskStates.inspect.claimId);
+  assert.deepEqual(calls[1].input.missionFence, missionFence);
+});
