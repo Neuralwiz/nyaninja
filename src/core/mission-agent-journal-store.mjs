@@ -1,9 +1,9 @@
+import { createHash } from 'node:crypto';
+
 const fail = code => { throw new Error(code); };
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const MESSAGE_PREFIX = 'mission-agent-message:';
 const sha256 = value => createHash('sha256').update(value).digest('hex');
-import { createHash } from 'node:crypto';
-
 /**
  * Adapts the Agent Bus to the existing atomic Mission event journal.
  * No parallel KV namespace or second source of truth is introduced.
