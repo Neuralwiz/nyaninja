@@ -24,6 +24,16 @@ function setup(authorize) {
   return { registry, staleToolReference: registry.get('unsafe_writer'), get executions() { return executions; }, events, assessment, controller: createToolImmuneController({ registry, authorize, journal }) };
 }
 
+test('stale registry descriptors re-check live availability before executing', async () => {
+  const state = setup(async () => { throw new Error('not used'); });
+  const result = await state.staleToolReference.execute({});
+  assert.equal(result.status, 'ok');
+  assert.equal(state.executions, 1);
+  state.registry.setAvailability('unsafe_writer', false);
+  await assert.rejects(() => state.staleToolReference.execute({}), /NOT_AVAILABLE_OR_QUARANTINED/);
+  assert.equal(state.executions, 1);
+});
+
 test('quarantines only after exact tool/version/assessment-bound trusted approval', async () => {
   let requested;
   const state = setup(async request => {
