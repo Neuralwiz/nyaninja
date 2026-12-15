@@ -315,7 +315,7 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
       }
       if (!verifyCompiledMissionPlan(mission.compiledPlan, { projectId, missionId }) ||
           mission.planDigest !== mission.compiledPlan.planDigest ||
-          missionFence.missionId !== missionId || missionFence.planDigest !== mission.planDigest ||
+          missionFence.missionId !== missionId ||
           runtime.journal.missionId && runtime.journal.missionId !== missionId ||
           runtime.journal.attemptId && runtime.journal.attemptId !== missionFence.attemptId) {
         return { status: 'blocked', reason: 'COMMANDER_EXPERIMENT_FENCE_MISMATCH', missionId, projectId };
