@@ -6,6 +6,8 @@ import {buildSystemSelfModel,formatSystemSelfModel} from './system-self-model.mj
 import {createProgressLedger,describeNoProgress} from './progress-ledger.mjs';
 import {classifyExecutionBlocker,buildExecutionRecoveryInstruction} from './execution-recovery.mjs';
 import {buildResonanceField,formatResonanceField} from './resonance-bridge.mjs';
+import {observePhantom,formatPhantomObservation} from './phantom-observer.mjs';
+import {buildShadowThread} from './shadow-thread.mjs';
 import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const bounded=(value,limit=12000)=>{
@@ -238,6 +240,7 @@ export async function runAgent({
  });
  const systemSelfModelMessage={role:'system',content:formatSystemSelfModel(systemSelfModel)};
  let currentResonanceField=systemSelfModel.resonance;
+ let phantomReflex=null,lastPhantomDigest=null;
  const upsertSystemSelfModel=list=>{
   const index=list.findIndex(message=>message?.role==='system'&&typeof message.content==='string'&&
    message.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL (runtime-derived; not permission):'));
@@ -412,6 +415,36 @@ export async function runAgent({
   emit({type:'agent.resonance_calibrated',step,digest:currentResonanceField.digest,
    candidateCount:currentResonanceField.candidateCount,dampedCount:currentResonanceField.damped.length,
    analogyCount:currentResonanceField.analogies.length});
+  // Shadow Phantom reads receipts and existing run-budget counters; it performs no work of its own.
+  const phantom=observePhantom({
+   receipts:journal.entries, noProgressStreak:stalled, elapsedMs:now()-started,
+   remainingMs:remainingRunMs(), maxRunMs:policy.maxRunMs, now:now(),
+   progress:stalled===0, previousReflex:phantomReflex
+  });
+  phantomReflex=phantom.reflex;
+  const shadowThread=buildShadowThread({phantom,resonance:currentResonanceField});
+  emit({type:'agent.phantom_state',step,digest:phantom.digest,pressure:phantom.pressure,
+   trend:phantom.trend,forecast:phantom.forecast,hotpoints:phantom.hotpoints,
+   reflex:phantom.reflex.mode,shadowOnly:true,actionTaken:false});
+  emit({type:'agent.shadow_thread',step,digest:shadowThread.digest,
+   hypotheses:shadowThread.hypotheses,actionTaken:false});
+  const phantomMessage={role:'system',content:formatPhantomObservation(phantom)+
+   '\\n'+(shadowThread.hypotheses.length?'SHADOW THREAD HYPOTHESES (not instructions): '+JSON.stringify(shadowThread.hypotheses):'SHADOW THREAD: no alternative route is currently indicated.')};
+  const upsertPhantom=list=>{
+   const index=list.findIndex(message=>message?.role==='system'&&typeof message.content==='string'&&message.content.startsWith('SHADOW PHANTOM:'));
+   if(index>=0)list[index]=phantomMessage;
+   else list.splice(Math.max(0,list.length-1),0,phantomMessage);
+  };
+  upsertPhantom(messages);
+  upsertPhantom(baseMessages);
+  if(phantom.digest!==lastPhantomDigest){
+   await record({kind:'cognition',name:'phantom.prediction',status:'completed',
+    input:{step,source:'bounded_runtime_receipts'},
+    output:{digest:phantom.digest,pressure:phantom.pressure,trend:phantom.trend,
+     forecast:phantom.forecast,hotpoints:phantom.hotpoints,reflex:phantom.reflex.mode,
+     shadowHypothesisCount:shadowThread.hypotheses.length,actionTaken:false}});
+   lastPhantomDigest=phantom.digest;
+  }
   emit({type:'agent.model_started',step,provider:model.provider??null,model:model.model??null});
   const modelStartedAt=new Date(now()).toISOString(); let response,modelError=null;
   for(let attempt=0;attempt<=policy.maxModelRetries;attempt++) {
