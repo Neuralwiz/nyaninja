@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createCommanderMissionBridge, commitCommanderMissionPlan, createRegistryMissionVerifier, createCommanderMissionTaskAdapters } from '../src/core/mission-commander-bridge.mjs';
 import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
 import { ToolRegistry } from '../src/core/tool-registry.mjs';
-import { RunJournal, canonicalJson } from '../src/core/journal.mjs';
+import { RunJournal, canonicalJson, memoryJournalStore } from '../src/core/journal.mjs';
 import { readMissionRequirementControl } from '../src/core/mission-requirement-control.mjs';
 import { botProfileAssignmentsDigest } from '../src/core/bot-profiles.mjs';
 import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
@@ -1134,7 +1134,7 @@ test('Commander records a Product Genome snapshot in the same Mission run journa
   }, 'Build a responsive product with robust navigation.');
   const journal = new RunJournal({
     runId: 'run-product-genome', projectId: 'project-1',
-    missionId: 'mission-1', store: (await import('../src/core/journal.mjs')).memoryJournalStore()
+    missionId: 'mission-1', store: memoryJournalStore()
   });
   await journal.append({
     kind: 'tool', name: 'browser.snapshot', status: 'ok',
@@ -1150,4 +1150,105 @@ test('Commander records a Product Genome snapshot in the same Mission run journa
   assert.equal(journal.entries.at(-1).name, 'product.genome_snapshot');
   assert.equal(journal.entries.at(-1).input.genomeDigest, result.productGenome.digest);
   assert.equal(await journal.verify(), true);
+});
+
+
+test('Commander proposes a Product Genome-bound adaptive experiment under the live Mission generation fence', async () => {
+  const requirementContract = validateRequirementContract({
+    objectives: [{
+      id: 'responsive-product', sourceText: 'responsive product',
+      outcome: 'The product is responsive across supported viewport sizes.', importance: 1
+    }]
+  }, 'Build a responsive product with robust navigation.');
+  const missionFence = {
+    missionId: 'mission-1', runId: 'run-adaptive-proposal',
+    attemptId: 'attempt-adaptive-proposal', generation: 7
+  };
+  const journal = new RunJournal({
+    runId: missionFence.runId, projectId: 'project-1',
+    missionId: missionFence.missionId, attemptId: missionFence.attemptId,
+    store: memoryJournalStore()
+  });
+  const f = fixture({ requirementContract, journal, result: { status: 'needs_verification' } });
+  f.coordinator.assertMissionRunFence = async supplied => {
+    assert.deepEqual(supplied, missionFence);
+    return true;
+  };
+  const bridge = createCommanderMissionBridge({
+    ...f, registry, bindings, ...adapters,
+    adaptiveExperimentCapabilities: ['browser.snapshot', 'browser.navigate']
+  });
+  const candidate = {
+    schema: 'nyaninja/adaptive-experiment/v1',
+    fence: {
+      missionId: missionFence.missionId, runId: missionFence.runId,
+      attemptId: missionFence.attemptId, generation: missionFence.generation
+    },
+    planDigest: compiledPlan.planDigest,
+    target: { kind: 'web-app', id: 'target-1', origin: 'https://example.test' },
+    goal: 'Determine whether account navigation is reliable.',
+    hypothesis: 'The account route remains available after navigation from the home page.',
+    preconditions: ['Owner has authorized read-only inspection.'],
+    steps: [
+      { id: 'observe-home', capability: 'browser.snapshot', input: { maxNodes: 80 } },
+      { id: 'open-account', capability: 'browser.navigate', input: { url: 'https://example.test/account' } }
+    ],
+    observations: [{ id: 'route-loaded', question: 'Did the account page render its expected primary content?' }],
+    falsifiers: ['The route redirects away from the target origin.', 'The page fails to render primary content.'],
+    budget: { maxSteps: 2, maxDurationMs: 20000, maxEvidenceBytes: 100000 }
+  };
+  const result = await bridge.proposeAdaptiveExperiment({
+    projectId: 'project-1', missionId: 'mission-1', missionFence, candidate
+  });
+  assert.equal(result.status, 'proposed');
+  assert.match(result.productGenomeDigest, /^[a-f0-9]{64}$/);
+  assert.match(result.contractDigest, /^[a-f0-9]{64}$/);
+  assert.equal(result.executionStatus, 'not_run');
+  assert.equal(journal.entries.at(-1).name, 'adaptive_experiment.proposed');
+  assert.equal(journal.entries.at(-1).status, 'not_run');
+  assert.equal(journal.entries.at(-1).input.productGenomeDigest, result.productGenomeDigest);
+  assert.equal(journal.entries.some(entry => entry.name === 'product.genome_snapshot'), true);
+  assert.equal(await journal.verify(), true);
+});
+
+test('Commander refuses adaptive experiments with capabilities outside its trusted adapter allow-list', async () => {
+  const requirementContract = validateRequirementContract({
+    objectives: [{
+      id: 'responsive-product', sourceText: 'responsive product',
+      outcome: 'The product is responsive across supported viewport sizes.', importance: 1
+    }]
+  }, 'Build a responsive product with robust navigation.');
+  const missionFence = {
+    missionId: 'mission-1', runId: 'run-adaptive-denied',
+    attemptId: 'attempt-adaptive-denied', generation: 8
+  };
+  const journal = new RunJournal({
+    runId: missionFence.runId, projectId: 'project-1',
+    missionId: missionFence.missionId, attemptId: missionFence.attemptId,
+    store: memoryJournalStore()
+  });
+  const f = fixture({ requirementContract, journal });
+  f.coordinator.assertMissionRunFence = async () => true;
+  const bridge = createCommanderMissionBridge({
+    ...f, registry, bindings, ...adapters,
+    adaptiveExperimentCapabilities: ['browser.snapshot']
+  });
+  const candidate = {
+    schema: 'nyaninja/adaptive-experiment/v1',
+    fence: { ...missionFence },
+    planDigest: compiledPlan.planDigest,
+    target: { kind: 'web-app', id: 'target-1' },
+    goal: 'Determine whether account navigation is reliable.',
+    hypothesis: 'The account route remains available after navigation from the home page.',
+    preconditions: [], steps: [
+      { id: 'navigate', capability: 'browser.navigate', input: { url: 'https://example.test/account' } }
+    ],
+    observations: [{ id: 'route-loaded', question: 'Did the account page render its expected primary content?' }],
+    falsifiers: ['The route redirects away from the target origin.'],
+    budget: { maxSteps: 1, maxDurationMs: 10000, maxEvidenceBytes: 100000 }
+  };
+  await assert.rejects(() => bridge.proposeAdaptiveExperiment({
+    projectId: 'project-1', missionId: 'mission-1', missionFence, candidate
+  }), /ADAPTIVE_EXPERIMENT_STEP_INVALID/);
+  assert.equal(journal.entries.length, 0);
 });
