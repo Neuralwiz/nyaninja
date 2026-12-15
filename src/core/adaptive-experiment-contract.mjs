@@ -76,6 +76,14 @@ export function validateAdaptiveExperiment(input, {
         (typeof input.target.origin !== 'string' || input.target.origin.length > 300))) {
     fail('ADAPTIVE_EXPERIMENT_TARGET_INVALID');
   }
+  if (input.target.origin !== undefined) {
+    let origin;
+    try { origin = new URL(input.target.origin); } catch { fail('ADAPTIVE_EXPERIMENT_TARGET_ORIGIN_INVALID'); }
+    if (!['http:', 'https:'].includes(origin.protocol) || origin.username || origin.password ||
+        origin.origin !== input.target.origin || origin.pathname !== '/' || origin.search || origin.hash) {
+      fail('ADAPTIVE_EXPERIMENT_TARGET_ORIGIN_INVALID');
+    }
+  }
   if (typeof input.goal !== 'string' || input.goal.trim().length < 8 || input.goal.length > 1200 ||
       typeof input.hypothesis !== 'string' || input.hypothesis.trim().length < 8 || input.hypothesis.length > 1600) {
     fail('ADAPTIVE_EXPERIMENT_INTENT_INVALID');
