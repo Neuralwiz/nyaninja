@@ -298,6 +298,8 @@ export function createNyaNinjaRuntime({
     if (prior && prior.output?.policySetDigest !== policySet.digest) {
       throw new Error('WORLDFORGE_POLICY_SET_ID_ALREADY_BOUND');
     }
+    if (prior) return Object.freeze({ ...policySet,
+      journalReceipt: { id: prior.id, hash: prior.hash } });
     const receipt = await sharedJournal.append({
       kind: 'cognition', name: 'cognition.worldforge_policy_set_created', status: 'completed',
       input: { missionId, projectId, policySetId: policySet.id, agentCount: policySet.agents.length,
