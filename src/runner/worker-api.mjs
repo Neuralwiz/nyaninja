@@ -2671,6 +2671,39 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         if (genreGate.status === 'ready') emit({ type: 'build.genre_gate_passed', ...genreGate });
         const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
         if (!snapshot || !Array.isArray(snapshot.files)) throw new Error('BUILD_WORKSPACE_SNAPSHOT_UNAVAILABLE');
+        let worldforgeBinding = { status: 'not_run', reason: 'WORLD_FORGE_BINDING_FILE_NOT_PRESENT' };
+        const worldforgeBindingFile = snapshot.files.find(file => file?.path === 'worldforge/brief-binding.json');
+        if (worldforgeBindingFile && typeof worldforgeBindingFile.content === 'string') {
+          try {
+            const binding = JSON.parse(worldforgeBindingFile.content);
+            const { digest: bindingDigest, ...bindingPayload } = binding;
+            const sourceSha256 = createHash('sha256').update(worldforgeBindingFile.content).digest('hex');
+            const expectedBindingDigest = createHash('sha256').update(JSON.stringify(bindingPayload)).digest('hex');
+            const briefReceipt = runtime.journal.entries.find(entry =>
+              entry.name === 'cognition.worldforge_game_brief_created' &&
+              entry.output?.briefDigest === binding.briefDigest);
+            const lineageMatches = briefReceipt &&
+              briefReceipt.input?.worldDigest === binding.worldDigest &&
+              briefReceipt.input?.simulationDigest === binding.simulationDigest &&
+              (briefReceipt.input?.comparisonDigest ?? null) === (binding.comparisonDigest ?? null);
+            if (binding.schema === 'nyaninja/worldforge-project-binding/v1' &&
+                bindingDigest === expectedBindingDigest &&
+                typeof worldforgeBindingFile.sha256 === 'string' &&
+                worldforgeBindingFile.sha256 === sourceSha256 && lineageMatches) {
+              worldforgeBinding = {
+                status: 'verified', path: worldforgeBindingFile.path,
+                sourceSha256, briefDigest: binding.briefDigest,
+                worldDigest: binding.worldDigest, simulationDigest: binding.simulationDigest,
+                comparisonDigest: binding.comparisonDigest ?? null,
+                workspaceRevision: snapshot.revision
+              };
+            } else {
+              worldforgeBinding = { status: 'unknown', reason: 'WORLD_FORGE_BINDING_LINEAGE_INVALID' };
+            }
+          } catch {
+            worldforgeBinding = { status: 'unknown', reason: 'WORLD_FORGE_BINDING_FILE_INVALID' };
+          }
+        }
         const binaryAssets = await loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId, {
           workspaceFiles: snapshot.files, assetScope: projectAssetScope
         });
@@ -3094,6 +3127,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           repairContext,
           repairDecision,
           repairAgent,
+          worldforgeBinding,
           artifactStatus: artifactCapture.status,
           artifactManifest: artifactCapture.manifest ?? null,
           artifactCaptureReason: artifactCapture.reason ?? null,
@@ -3141,7 +3175,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             files: output.artifactManifest.files?.slice(0, 20) ?? []
           } : null,
           browserRun: safeBrowser,
-          assetAudit: output?.assetAudit ?? { status: 'not_run' }
+          assetAudit: output?.assetAudit ?? { status: 'not_run' },
+          worldforgeBinding: output?.worldforgeBinding ?? { status: 'not_run' }
         };
         const repairGuidance = output?.repairAgent?.reviewStatus === 'pending_review'
           ? 'The integrated RepairAgent selected a candidate and recorded its Change Capsule and Repair Episode in the project run journal. This is pending owner review only: do not apply it with workspace tools, do not claim the workspace is repaired, and present its hypothesis, patch and evidence.\\n'
