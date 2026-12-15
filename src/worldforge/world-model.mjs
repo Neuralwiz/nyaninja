@@ -35,12 +35,22 @@ export function createWorldModel(input = {}) {
     }
     return result;
   };
+  const normalizeVolatilityMap = (map, label, baseMap) => {
+    const result = normalizeMap(map, label);
+    for (const [key, value] of Object.entries(result)) {
+      if (value > 1 || baseMap[key] == null) throw new Error('WORLDFORGE_' + label + '_INVALID');
+    }
+    return result;
+  };
   const nodes = input.nodes.map(node => {
     if (!node || !ID.test(node.id ?? '') || nodeIds.has(node.id)) throw new Error('WORLDFORGE_NODE_INVALID');
     nodeIds.add(node.id);
     return { id: node.id, stocks: normalizeMap(node.stocks, 'STOCKS'),
       production: normalizeMap(node.production, 'PRODUCTION'),
-      demand: normalizeMap(node.demand, 'DEMAND'), capacity: normalizeMap(node.capacity, 'CAPACITY') };
+      demand: normalizeMap(node.demand, 'DEMAND'),
+      productionVolatility: normalizeVolatilityMap(node.productionVolatility, 'PRODUCTION_VOLATILITY', node.production ?? {}),
+      demandVolatility: normalizeVolatilityMap(node.demandVolatility, 'DEMAND_VOLATILITY', node.demand ?? {}),
+      capacity: normalizeMap(node.capacity, 'CAPACITY') };
   });
   const flowIds = new Set();
   const flows = input.flows.map(flow => {
@@ -59,16 +69,18 @@ export function createWorldModel(input = {}) {
       throw new Error('WORLDFORGE_INITIAL_CAPACITY_EXCEEDED');
     }
   }
-  const payload = { schema: 'nyaninja/worldforge-model/v1', id: input.id, seed: input.seed,
+  const payload = { schema: 'nyaninja/worldforge-model/v2', id: input.id, seed: input.seed,
     horizon: input.horizon, resources, nodes, flows,
-    constraints: { noArbitraryCode: true, explicitUnits: true, conservationAudited: true } };
+    constraints: { noArbitraryCode: true, explicitUnits: true, conservationAudited: true,
+      boundedSeededVariability: true } };
   return Object.freeze({ ...payload, digest: sha(payload) });
 }
 
 export function verifyWorldModel(model) {
-  if (!model || model.schema !== 'nyaninja/worldforge-model/v1' || !HASH.test(model.digest ?? '') ||
+  if (!model || model.schema !== 'nyaninja/worldforge-model/v2' || !HASH.test(model.digest ?? '') ||
       model.constraints?.noArbitraryCode !== true || model.constraints?.explicitUnits !== true ||
-      model.constraints?.conservationAudited !== true) return false;
+      model.constraints?.conservationAudited !== true ||
+      model.constraints?.boundedSeededVariability !== true) return false;
   try {
     const rebuilt = createWorldModel({ id: model.id, seed: model.seed, horizon: model.horizon,
       resources: model.resources, nodes: model.nodes, flows: model.flows });
