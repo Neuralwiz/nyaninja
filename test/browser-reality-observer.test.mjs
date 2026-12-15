@@ -65,3 +65,37 @@ test('host observer fails closed when exact Browser Run tab provenance is absent
     /BROWSER_REALITY_OBSERVER_TAB_IDENTITY_UNAVAILABLE/
   );
 });
+
+test('host observer binds telemetry and screenshot to the active trusted Mission step', async () => {
+  const storage = mockStorage();
+  const observer = createBrowserRealityHostObserver({
+    storage,
+    now: () => 1_800_000_000_000,
+    getContext: () => ({
+      fence: { projectId: 'p'.repeat(32), missionId: 'mission-1', runId: 'run-1', attemptId: 'attempt-1', generation: 7 },
+      stepId: 'browser-step-9'
+    })
+  });
+  const cleanup = await observer({
+    cdp: { sessionId: 'browser-run-session-2' }, targetId: 'target-2',
+    scope: 'nyaninja-chat', sessionId: 'host-cdp-session-2',
+    async send(method) {
+      if (method === 'Page.getLayoutMetrics') return { cssVisualViewport: { clientWidth: 1280, clientHeight: 720 } };
+      if (method === 'Page.captureScreenshot') return { data: 'c2NyZWVuc2hvdA==' };
+      return {};
+    },
+    on() { return () => {}; }
+  });
+  await cleanup();
+  const snapshot = await readBrowserRealityObserverSnapshot({
+    storage, browserSessionId: 'browser-run-session-2', targetId: 'target-2'
+  });
+  assert.equal(snapshot.projectId, 'p'.repeat(32));
+  assert.equal(snapshot.missionId, 'mission-1');
+  assert.equal(snapshot.runId, 'run-1');
+  assert.equal(snapshot.attemptId, 'attempt-1');
+  assert.equal(snapshot.generation, 7);
+  assert.equal(snapshot.stepId, 'browser-step-9');
+  assert.deepEqual(snapshot.viewport, { width: 1280, height: 720 });
+  assert.equal(snapshot.screenshotBase64, 'c2NyZWVuc2hvdA==');
+});
