@@ -14,6 +14,7 @@ import {resolveCognitiveIntent,formatCognitiveIntent} from './cognitive-fabric.m
 import {buildMissionSenseFabric,formatMissionSenseFabric} from './mission-sense-fabric.mjs';
 import {forecastToolFailures,formatToolFailureForecast} from './tool-failure-forecast.mjs';
 import {buildOrientationCore,formatOrientationCore} from './orientation-core.mjs';
+import {buildCoreResonance,formatCoreResonance} from './core-resonance.mjs';
 import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const bounded=(value,limit=12000)=>{
@@ -249,7 +250,7 @@ export async function runAgent({
  const previousPhantomReceipt=[...(journal.entries??[])].reverse().find(entry=>entry?.kind==='cognition'&&entry?.name==='phantom.prediction'&&entry?.output?.reflexState?.schema==='nyaninja/reflex-backoff/v1');
  let phantomReflex=previousPhantomReceipt?.output?.reflexState??null,lastPhantomDigest=null;
  let lastAegisStateKey=null;
- let lastThermalStateKey=null,lastCognitiveIntentKey=null,lastOrientationDigest=null,lastSenseFabricKey=null,lastToolFailureForecastKey=null;
+ let lastThermalStateKey=null,lastCognitiveIntentKey=null,lastOrientationDigest=null,lastSenseFabricKey=null,lastToolFailureForecastKey=null,lastCoreResonanceDigest=null;
  let lastPhantomObservedToolSeq=Number.isSafeInteger(previousPhantomReceipt?.output?.lastToolReceiptSeq)?previousPhantomReceipt.output.lastToolReceiptSeq:0;
  const upsertSystemSelfModel=list=>{
   const index=list.findIndex(message=>message?.role==='system'&&typeof message.content==='string'&&
@@ -601,6 +602,31 @@ export async function runAgent({
      failedCount:orientation.state.failedCount,unknownCount:orientation.state.unknownCount,
      actionTaken:false,executionAuthority:'none'}});
    lastOrientationDigest=orientation.digest;
+  }
+  // Core Resonance reflects the owner-approved direction against the shared sensory pulse.
+  // It can surface tensions and protective posture, but cannot change goals or authorize actions.
+  const coreResonance=buildCoreResonance({orientation,senseFabric,cognitiveIntent});
+  const coreResonanceMessage={role:'system',content:formatCoreResonance(coreResonance)};
+  const upsertCoreResonance=list=>{
+   const index=list.findIndex(message=>message?.role==='system'&&typeof message.content==='string'&&
+    message.content.startsWith('CORE RESONANCE (mission alignment and reflection; advisory only):'));
+   if(index>=0)list[index]=coreResonanceMessage;
+   else list.splice(Math.max(0,list.length-1),0,coreResonanceMessage);
+  };
+  upsertCoreResonance(messages);
+  upsertCoreResonance(baseMessages);
+  emit({type:'agent.core_resonance',step,digest:coreResonance.digest,
+   mission:coreResonance.mission,resonance:coreResonance.resonance,
+   actionTaken:false,executionAuthority:'none'});
+  if(coreResonance.digest!==lastCoreResonanceDigest){
+   await record({kind:'cognition',name:'mission.core_resonance',status:'completed',
+    input:{step,orientationDigest:orientation.digest,senseFabricDigest:senseFabric.digest},
+    output:{digest:coreResonance.digest,reflection:coreResonance.resonance.reflection,
+     protectivePosture:coreResonance.resonance.protectivePosture,
+     dimensions:coreResonance.resonance.dimensions,tensions:coreResonance.resonance.tensions,
+     nextReasoningIntent:coreResonance.resonance.nextReasoningIntent,
+     actionTaken:false,executionAuthority:'none'}});
+   lastCoreResonanceDigest=coreResonance.digest;
   }
   if(aegisStateKey!==lastAegisStateKey){
    await record({kind:'cognition',name:'aegis.protective_state',status:'completed',
