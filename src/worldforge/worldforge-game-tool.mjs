@@ -39,7 +39,7 @@ export function createWorldForgeGameTool({ runtime, emit = () => {} } = {}) {
         successStates: output.gameBrief.gameDesign.successStates
       },
       assetSetDraft: { ...output.gameBrief.assetSetDraft,
-        assets: output.gameBrief.assetSetDraft.assets.map(asset => ({ ...asset, prompt: asset.prompt.slice(0, 1000) })) },
+        assets: output.gameBrief.assetSetDraft.assets.map(asset => ({ ...asset, prompt: asset.prompt.slice(0, 700) })) },
       realityLoop: output.gameBrief.realityLoop
     },
     nextActions: output.nextActions, authority: output.authority
