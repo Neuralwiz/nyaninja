@@ -227,7 +227,18 @@ export function createWorldGameBrief({ model, simulation, comparison = null } = 
       assetsGenerated: false, gameBuilt: false, browserExecuted: false,
       candidatePromoted: false, executionAuthority: 'none' }
   };
-  return Object.freeze({ ...payload, digest: sha(payload) });
+  const digest = sha(payload);
+  const bindingPayload = {
+    schema: 'nyaninja/worldforge-project-binding/v1', briefDigest: digest,
+    worldDigest: model.digest, simulationDigest: simulation.digest,
+    comparisonDigest: comparison?.digest ?? null, worldId: model.id, seed: model.seed
+  };
+  const bindingDigest = sha(bindingPayload);
+  const projectBindingFile = Object.freeze({
+    path: 'worldforge/brief-binding.json', digest: bindingDigest,
+    content: JSON.stringify({ ...bindingPayload, digest: bindingDigest }, null, 2) + '\\n'
+  });
+  return Object.freeze({ ...payload, digest, projectBindingFile });
 }
 
 export function verifyWorldGameBrief(brief) {
@@ -246,8 +257,19 @@ export function verifyWorldGameBrief(brief) {
       brief.authority?.assetsGenerated !== false ||
       brief.realityLoop?.simulatedEvidenceCannotSatisfyRuntimeChecks !== true ||
       brief.realityLoop?.unknownAndNotRunAreNotPass !== true) return false;
-  const { digest, journalReceipt: _journalReceipt, ...payload } = brief;
-  return sha(payload) === digest;
+  const { digest, journalReceipt: _journalReceipt, projectBindingFile, ...payload } = brief;
+  if (sha(payload) !== digest || projectBindingFile?.path !== 'worldforge/brief-binding.json' ||
+      typeof projectBindingFile.content !== 'string' || !HASH.test(projectBindingFile.digest ?? '')) return false;
+  try {
+    const binding = JSON.parse(projectBindingFile.content);
+    const { digest: bindingDigest, ...bindingPayload } = binding;
+    return binding.schema === 'nyaninja/worldforge-project-binding/v1' &&
+      bindingDigest === projectBindingFile.digest && sha(bindingPayload) === bindingDigest &&
+      binding.briefDigest === digest && binding.worldDigest === brief.world.digest &&
+      binding.simulationDigest === brief.simulation.digest;
+  } catch {
+    return false;
+  }
 }
 
 export function validateWorldGameRealityObservation(input = {}) {
