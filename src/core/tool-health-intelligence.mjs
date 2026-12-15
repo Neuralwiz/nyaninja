@@ -86,10 +86,6 @@ export async function inspectMissionToolHealth({
             } else {
               status = result.status;
               reason = status === 'unavailable' ? 'provider_reported_unavailable' : null;
-              probeDigest = sha256(canonicalJson({
-                toolName: name, toolVersion: tool.version, status,
-                reason, observedAt: now().toISOString()
-              }));
             }
           } catch (error) {
             latencyMs = Math.max(0, Date.now() - started);
@@ -101,9 +97,13 @@ export async function inspectMissionToolHealth({
           }
         }
       }
+      const observedAt = now().toISOString();
+      if (status !== 'unknown') probeDigest = sha256(canonicalJson({
+        toolName: name, toolVersion: tool?.version ?? null, status, reason, latencyMs, observedAt
+      }));
       observations.set(name, Object.freeze({
         toolName: name, toolVersion: tool?.version ?? null, status, reason,
-        latencyMs, probeDigest, observedAt: now().toISOString()
+        latencyMs, probeDigest, observedAt
       }));
     }
   };
