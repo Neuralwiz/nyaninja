@@ -159,10 +159,11 @@ export function verifyToolFailureForecast(state) {
 
 export function formatToolFailureForecast(state) {
   if (!verifyToolFailureForecast(state)) throw new Error('TOOL_FAILURE_FORECAST_INVALID');
-  const top = state.forecasts.filter(item => item.level === 'high' || item.level === 'critical')
-    .slice(0, 6).map(item => ({
+  const top = state.forecasts.filter(item => item.level !== 'low' ||
+    item.riskContext?.budgetConflict === true || item.riskContext?.ambiguousRetryRisk === true)
+    .slice(0, 8).map(item => ({
       tool: item.toolName, level: item.level, score: item.score,
-      forecast: item.forecast, confidence: item.confidence
+      forecast: item.forecast, confidence: item.confidence, riskContext: item.riskContext
     }));
   return 'TOOL FAILURE FORECAST (bounded heuristic; advisory only): ' +
     JSON.stringify({ topRisks: top, coupling: state.coupling, coverage: state.coverage,
