@@ -105,7 +105,7 @@ test('host observer binds telemetry and screenshot to the active trusted Mission
 
 test('transient observer screenshot can be deleted after durable evidence handoff', async () => {
   const storage = mockStorage();
-  const observer = createBrowserRealityHostObserver({ storage, getContext: () => ({ captureScreenshot: true }) });
+  const observer = createBrowserRealityHostObserver({ storage, getContext: () => ({ captureScreenshot: true, stepId: 'browser-step-3' }) });
   const cleanup = await observer({
     cdp: { sessionId: 'browser-run-session-3' }, targetId: 'target-3',
     scope: 'nyaninja-chat', sessionId: 'host-cdp-session-3',
@@ -122,9 +122,22 @@ test('transient observer screenshot can be deleted after durable evidence handof
   }));
   const { deleteBrowserRealityObserverSnapshot } = await import('../src/reality/browser-reality-observer.mjs');
   await deleteBrowserRealityObserverSnapshot({
-    storage, browserSessionId: 'browser-run-session-3', targetId: 'target-3'
+    storage, browserSessionId: 'browser-run-session-3', targetId: 'target-3', stepId: 'browser-step-3'
   });
   assert.equal(await readBrowserRealityObserverSnapshot({
     storage, browserSessionId: 'browser-run-session-3', targetId: 'target-3'
   }), null);
+});
+
+test('host observer does not capture ordinary browsing without explicit project-preview opt-in', async () => {
+  let sends = 0;
+  const observer = createBrowserRealityHostObserver({ storage: mockStorage() });
+  const result = await observer({
+    cdp: { sessionId: 'browser-run-session-4' }, targetId: 'target-4',
+    scope: 'nyaninja-chat', sessionId: 'host-cdp-session-4',
+    async send() { sends += 1; },
+    on() { return () => {}; }
+  });
+  assert.equal(result, undefined);
+  assert.equal(sends, 0);
 });
