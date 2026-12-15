@@ -11,7 +11,9 @@ export function compareWorlds({ baseline, candidate, breakPlan } = {}) {
       !verifyWorldBreakPlan(breakPlan) || breakPlan.modelDigest !== baseline.digest ||
       baseline.horizon !== candidate.horizon ||
       baseline.resources.map(item => item.id + ':' + item.unit).join('|') !==
-        candidate.resources.map(item => item.id + ':' + item.unit).join('|')) {
+        candidate.resources.map(item => item.id + ':' + item.unit).join('|') ||
+      baseline.nodes.map(item => item.id).sort().join('|') !== candidate.nodes.map(item => item.id).sort().join('|') ||
+      baseline.flows.map(item => item.id).sort().join('|') !== candidate.flows.map(item => item.id).sort().join('|')) {
     throw new Error('WORLDFORGE_COMPARISON_INPUT_INVALID');
   }
   const scenarios = [{ id: 'no-change', events: [] }, ...breakPlan.scenarios];
