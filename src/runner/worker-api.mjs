@@ -2042,7 +2042,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           const key = `nyaninja/browser-reality/v1/${namespace}/${id}`;
           const existing = await env.GAME_ASSETS.head(key);
           if (existing) {
-            if (existing.customMetadata?.sha256 !== digest) throw new Error('BROWSER_REALITY_ARTIFACT_IMMUTABLE_CONFLICT');
+            if (existing.customMetadata?.sha256 !== digest || existing.size !== bytes.byteLength) {
+              throw new Error('BROWSER_REALITY_ARTIFACT_IMMUTABLE_CONFLICT');
+            }
             return { id, digest };
           }
           await env.GAME_ASSETS.put(key, bytes, {
@@ -2050,7 +2052,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             customMetadata: { sha256: digest, schema: 'nyaninja/browser-reality-artifact/v1' }
           });
           const stored = await env.GAME_ASSETS.head(key);
-          if (!stored || stored.customMetadata?.sha256 !== digest) {
+          if (!stored || stored.customMetadata?.sha256 !== digest || stored.size !== bytes.byteLength) {
             throw new Error('BROWSER_REALITY_ARTIFACT_STORE_VERIFY_FAILED');
           }
           return { id, digest };
