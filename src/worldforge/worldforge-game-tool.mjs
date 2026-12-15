@@ -20,10 +20,33 @@ export function createWorldForgeGameTool({ runtime, emit = () => {} } = {}) {
   if (!runtime || methods.some(method => typeof runtime[method] !== 'function')) {
     throw new Error('WORLDFORGE_GAME_TOOL_RUNTIME_REQUIRED');
   }
+  const modelOutput = ({ output }) => JSON.stringify({
+    schema: output.schema, status: output.status,
+    baseline: output.baseline, candidate: output.candidate,
+    comparison: output.comparison, simulationEvidence: output.simulationEvidence,
+    gameBrief: {
+      digest: output.gameBrief.digest,
+      world: output.gameBrief.world,
+      simulation: output.gameBrief.simulation,
+      gameDesign: {
+        genre: output.gameBrief.gameDesign.genre,
+        coreLoop: output.gameBrief.gameDesign.coreLoop,
+        gameplayObjectives: output.gameBrief.gameDesign.gameplayObjectives,
+        worldSystems: output.gameBrief.gameDesign.worldSystems,
+        interactiveControls: output.gameBrief.gameDesign.interactiveControls,
+        scenarioFindings: output.gameBrief.gameDesign.scenarioFindings,
+        failStates: output.gameBrief.gameDesign.failStates,
+        successStates: output.gameBrief.gameDesign.successStates
+      },
+      assetSetDraft: output.gameBrief.assetSetDraft,
+      realityLoop: output.gameBrief.realityLoop
+    },
+    nextActions: output.nextActions, authority: output.authority
+  });
   return {
     name: 'worldforge_design_game',
     version: '1.0.0',
-    description: 'Create a data-driven playable-world design from two paired WorldForge models. Supply baselineWorld and candidateWorld with the same seed and topology: resources (id, unit, storageLossPerTick), nodes (id, stocks, production, demand, optional volatility and capacity), flows (id, from, to, resource, rate, efficiency), plus id, seed and horizon. This tool validates both worlds, runs their simulations, generates bounded adversarial scenarios, compares both worlds under the same scenarios and records every step in the current Mission journal. It returns a verified game brief with world-derived gameplay systems, scenario findings, interaction controls and a ready-to-use 2–6 item assetSetDraft compatible with game_asset_generate_set, including a deterministic palette/style proposal derived from the world. Before using it, inspect assets/art-bible.json: if a locked art bible already exists, omit assetSetDraft.styleBible so the asset tool reuses the existing style; do not silently restyle. After this tool, use the assetSetDraft as the basis for cohesive assets, implement the game against the returned worldGraph and controls, then run project_build for actual browser/playtest evidence, and call worldforge_record_game_reality with gameBrief.digest to bind the exact build receipt back to this Mission. This tool itself does NOT generate images, spend asset budget, write project files, build or execute the game, claim real-world validation, or promote the candidate. Keep simulation and runtime evidence separate.',
+    description: 'Create a data-driven playable-world design from two paired WorldForge models. Supply baselineWorld and candidateWorld with the same seed and topology: resources (id, unit, storageLossPerTick), nodes (id, stocks, production, demand, optional volatility and capacity), flows (id, from, to, resource, rate, efficiency), plus id, seed and horizon. This tool validates both worlds, runs their simulations, generates bounded adversarial scenarios, compares both worlds under the same scenarios and records every step in the current Mission journal. It returns a verified game brief with world-derived gameplay systems, scenario findings, interaction controls and a ready-to-use 2–6 item assetSetDraft compatible with game_asset_generate_set, including a deterministic palette/style proposal derived from the world. Before using it, inspect assets/art-bible.json: if a locked art bible already exists, omit assetSetDraft.styleBible so the asset tool reuses the existing style; do not silently restyle. After this tool, use the assetSetDraft as the basis for cohesive assets, implement the game against the returned world data and controls, then run project_build for actual browser/playtest evidence, and call worldforge_record_game_reality with gameBrief.digest to bind the exact build receipt back to this Mission. This tool itself does NOT generate images, spend asset budget, write project files, build or execute the game, claim real-world validation, or promote the candidate. Keep simulation and runtime evidence separate.',
     risk: 'write',
     capabilities: ['workspace.read'],
     effects: ['mission.journal.append'],
@@ -35,9 +58,9 @@ export function createWorldForgeGameTool({ runtime, emit = () => {} } = {}) {
       if (context?.signal?.aborted) throw new Error('WORLDFORGE_GAME_TOOL_ABORTED');
       const boundedWorld = world => world && Array.isArray(world.resources) &&
         Array.isArray(world.nodes) && Array.isArray(world.flows) &&
-        world.resources.length >= 1 && world.resources.length <= 4 &&
-        world.nodes.length >= 1 && world.nodes.length <= 8 &&
-        world.flows.length <= 12 && Number.isInteger(world.horizon) &&
+        world.resources.length >= 1 && world.resources.length <= 3 &&
+        world.nodes.length >= 1 && world.nodes.length <= 6 &&
+        world.flows.length <= 8 && Number.isInteger(world.horizon) &&
         world.horizon >= 1 && world.horizon <= 120;
       if (!boundedWorld(baselineWorld) || !boundedWorld(candidateWorld) ||
           baselineWorld.seed !== candidateWorld.seed ||
@@ -85,29 +108,6 @@ export function createWorldForgeGameTool({ runtime, emit = () => {} } = {}) {
         authority: { projectFilesWritten: false, assetsGenerated: false, buildExecuted: false,
           candidateAccepted: false, candidatePromoted: false, executionAuthority: 'none' }
       };
-      const modelOutput = ({ output }) => JSON.stringify({
-        schema: output.schema, status: output.status,
-        baseline: output.baseline, candidate: output.candidate,
-        comparison: output.comparison, simulationEvidence: output.simulationEvidence,
-        gameBrief: {
-          digest: output.gameBrief.digest,
-          world: output.gameBrief.world,
-          simulation: output.gameBrief.simulation,
-          gameDesign: {
-            genre: output.gameBrief.gameDesign.genre,
-            coreLoop: output.gameBrief.gameDesign.coreLoop,
-            gameplayObjectives: output.gameBrief.gameDesign.gameplayObjectives,
-            worldSystems: output.gameBrief.gameDesign.worldSystems,
-            interactiveControls: output.gameBrief.gameDesign.interactiveControls,
-            scenarioFindings: output.gameBrief.gameDesign.scenarioFindings,
-            failStates: output.gameBrief.gameDesign.failStates,
-            successStates: output.gameBrief.gameDesign.successStates
-          },
-          assetSetDraft: output.gameBrief.assetSetDraft,
-          realityLoop: output.gameBrief.realityLoop
-        },
-        nextActions: output.nextActions, authority: output.authority
-      });
       emit({ type: 'worldforge.game_design_completed', status: result.status,
         baselineDigest: baseline.digest, candidateDigest: candidate.digest,
         comparisonDigest: comparison.digest, gameBriefDigest: gameBrief.digest,
