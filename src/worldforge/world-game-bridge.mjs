@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { verifyWorldModel } from './world-model.mjs';
 import { verifyWorldComparison } from './world-comparison.mjs';
+import { GAME_ASSET_SET_INPUT_SCHEMA } from '../core/game-asset-set.mjs';
+import { validateToolArguments } from '../core/tool-registry.mjs';
 
 const sha = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const HASH = /^[a-f0-9]{64}$/;
@@ -211,6 +213,7 @@ export function verifyWorldGameBrief(brief) {
       !Array.isArray(brief.world?.flows) || !Array.isArray(brief.assetRequests) ||
       !brief.assetSetDraft || !Array.isArray(brief.assetSetDraft.assets) ||
       brief.assetSetDraft.assets.length < 2 || brief.assetSetDraft.assets.length > 6 ||
+      !validateToolArguments(GAME_ASSET_SET_INPUT_SCHEMA, brief.assetSetDraft).ok ||
       !Array.isArray(brief.gameDesign?.gameplayObjectives) ||
       brief.simulation?.simulationOnly !== true ||
       brief.simulation?.realWorldValidated !== false ||
