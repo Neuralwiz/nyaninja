@@ -5,6 +5,7 @@ import {toolCallSubject} from './tool-subject.mjs';
 import {buildSystemSelfModel,formatSystemSelfModel} from './system-self-model.mjs';
 import {createProgressLedger,describeNoProgress} from './progress-ledger.mjs';
 import {classifyExecutionBlocker,buildExecutionRecoveryInstruction} from './execution-recovery.mjs';
+import {buildResonanceField,formatResonanceField} from './resonance-bridge.mjs';
 import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const bounded=(value,limit=12000)=>{
@@ -236,6 +237,7 @@ export async function runAgent({
   journal,policy,specialists:specialistRoster,workerProfiles,repository,sourceCommitSha,workspaceRevision
  });
  const systemSelfModelMessage={role:'system',content:formatSystemSelfModel(systemSelfModel)};
+ let currentResonanceField=systemSelfModel.resonance;
  const upsertSystemSelfModel=list=>{
   const index=list.findIndex(message=>message?.role==='system'&&typeof message.content==='string'&&
    message.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL (runtime-derived; not permission):'));
@@ -290,7 +292,11 @@ export async function runAgent({
    specialistCount:systemSelfModel.specialists.count,
    botProfileCount:systemSelfModel.bots.configuredCount,
    missionExecutionEnabled:systemSelfModel.missionExecution.enabled,
-   observedReceiptCount:systemSelfModel.journal.receiptCount
+   observedReceiptCount:systemSelfModel.journal.receiptCount,
+   resonanceDigest:systemSelfModel.resonance.digest,
+   resonanceCandidateCount:systemSelfModel.resonance.candidateCount,
+   resonanceDampedCount:systemSelfModel.resonance.damped.length,
+   resonanceAnalogyCount:systemSelfModel.resonance.analogies.length
   }
  });
  const emit=event=>{try{onEvent?.(event);}catch{}};
@@ -350,7 +356,13 @@ export async function runAgent({
  }
  // Long-mission working memory (opt-in): plan, findings, stall and early-quit guards, context rebase.
  const planTool={...UPDATE_PLAN_TOOL,capabilities:[],effects:[],approvalPolicy:'policy',idempotency:'per_call'};
- const toolsForModel=()=>forceFinal?[]:[...registry.listForModel({capabilities:toolCapabilities}),...(mission?[planTool]:[])];
+ const toolsForModel=()=>{
+  if(forceFinal)return [];
+  const rank=new Map((currentResonanceField?.focus??[]).map((item,index)=>[item.tool,index]));
+  const available=registry.listForModel({capabilities:toolCapabilities}).sort((a,b)=>
+   (rank.get(a.name)??Number.MAX_SAFE_INTEGER)-(rank.get(b.name)??Number.MAX_SAFE_INTEGER)||a.name.localeCompare(b.name));
+  return [...available,...(mission?[planTool]:[])];
+ };
  const withRemainingPlan=text=>mission?String(text??'')+remainingPlanText(mission):text;
  for(let step=nextStep;step<=policy.maxSteps;step++) {
   if(signal?.aborted)return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
@@ -381,6 +393,25 @@ export async function runAgent({
    }
   }
   emit({type:'agent.step_started',step});
+  // Recalibrate from the latest trusted tool receipts before every model turn.
+  currentResonanceField=buildResonanceField({goal,registry,toolCapabilities,journalEntries:journal.entries});
+  const resonanceMessage={role:'system',content:formatResonanceField(currentResonanceField)};
+  const upsertResonance=list=>{
+   const index=list.findIndex(message=>message?.role==='system'&&typeof message.content==='string'&&message.content.startsWith('RESONANCE BRIDGE (runtime-derived advisory; never permission):'));
+   if(index>=0)list[index]=resonanceMessage;
+   else list.splice(Math.max(0,list.length-1),0,resonanceMessage);
+  };
+  upsertResonance(messages);
+  upsertResonance(baseMessages);
+  await record({kind:'cognition',name:'resonance.calibrated',status:'completed',
+   input:{goalDigest:currentResonanceField.goalDigest,step},
+   output:{digest:currentResonanceField.digest,candidateCount:currentResonanceField.candidateCount,
+    focus:currentResonanceField.focus.map(item=>({tool:item.tool,activation:item.activation,inhibited:item.inhibited})),
+    dampedCount:currentResonanceField.damped.length,analogyCount:currentResonanceField.analogies.length,
+    actionTaken:false,policyOverride:false}});
+  emit({type:'agent.resonance_calibrated',step,digest:currentResonanceField.digest,
+   candidateCount:currentResonanceField.candidateCount,dampedCount:currentResonanceField.damped.length,
+   analogyCount:currentResonanceField.analogies.length});
   emit({type:'agent.model_started',step,provider:model.provider??null,model:model.model??null});
   const modelStartedAt=new Date(now()).toISOString(); let response,modelError=null;
   for(let attempt=0;attempt<=policy.maxModelRetries;attempt++) {
