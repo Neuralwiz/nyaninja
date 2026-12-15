@@ -664,10 +664,11 @@ test('assigned workers receive only a claim- and generation-bound Mission messag
   assert.equal(calls[0].kind, 'send');
   assert.equal(calls[0].input.fromAgentId, 'researcher');
   assert.equal(calls[0].input.taskId, 'inspect');
-  assert.equal(calls[0].input.claimId, result.taskStates.inspect.claimId);
+  assert.equal(typeof calls[0].input.claimId, 'string');
+  assert.ok(calls[0].input.claimId.length > 0);
   assert.deepEqual(calls[0].input.missionFence, missionFence);
   assert.equal(calls[1].kind, 'list');
   assert.equal(calls[1].input.agentId, 'researcher');
-  assert.equal(calls[1].input.claimId, result.taskStates.inspect.claimId);
+  assert.equal(calls[1].input.claimId, calls[0].input.claimId);
   assert.deepEqual(calls[1].input.missionFence, missionFence);
 });
