@@ -2021,15 +2021,17 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       encodedCapabilityBindings: env.MISSION_RUNNER_CAPABILITY_BINDINGS_JSON
     })
     : { runnerExecutor: null, capabilityBindings: [] };
+  const capabilitySandbox = typeof env.NYANINJA_REPAIR_SANDBOX?.getByName === 'function'
+    ? env.NYANINJA_REPAIR_SANDBOX.getByName(projectId) : null;
   const runtime = durableProjectReady
     ? await createProjectNyaNinjaRuntime({
       runId, coordinator: projectCoordinator, projectId, missionId, attemptId,
-      specialists: subNinjaSpecialists, botProfiles,
+      specialists: subNinjaSpecialists, botProfiles, capabilitySandbox,
       missionRunnerExecutor: missionRunnerBinding.runnerExecutor,
       missionRunnerCapabilityBindings: missionRunnerBinding.capabilityBindings,
       ...(executionAgent ? { getMissionConcurrencyTelemetry: () => executionAgent.getMissionConcurrencyTelemetry() } : {})
     })
-    : createNyaNinjaRuntime({ runId, projectId, missionId, attemptId, specialists: subNinjaSpecialists, botProfiles });
+    : createNyaNinjaRuntime({ runId, projectId, missionId, attemptId, specialists: subNinjaSpecialists, botProfiles, capabilitySandbox });
   emit({ type: 'agent.persistence', mode: durableProjectReady ? 'durable' : 'ephemeral' });
   const registry = new ToolRegistry();
   let gameRequirementContract = null;
