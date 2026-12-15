@@ -2072,49 +2072,58 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     if (typeof view?.sessionId !== 'string' || !Array.isArray(view.targets)) {
       return { status: 'not_recorded', reason: 'BROWSER_REALITY_LIVE_VIEW_UNAVAILABLE' };
     }
+    const candidates = [];
     for (const target of view.targets) {
       if (typeof target?.targetId !== 'string' || typeof target.pageUrl !== 'string') continue;
       const snapshot = await executionAgent.getBrowserRealityObserverSnapshot({
         browserSessionId: view.sessionId, targetId: target.targetId
       });
-      if (!snapshot || snapshot.browserSessionId !== view.sessionId ||
-          snapshot.targetId !== target.targetId || snapshot.stepId !== stepId ||
-          snapshot.projectId !== fence.projectId || snapshot.missionId !== fence.missionId ||
-          snapshot.runId !== fence.runId || snapshot.attemptId !== fence.attemptId ||
-          snapshot.generation !== fence.generation || snapshot.status !== 'closed' ||
-          !snapshot.screenshotBase64 || !snapshot.viewport ||
-          typeof snapshot.capturedAt !== 'string') continue;
-      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(snapshot.screenshotBase64)) continue;
-      const bytes = Buffer.from(snapshot.screenshotBase64, 'base64');
-      if (!bytes.length || bytes.length > 1024 * 1024) continue;
-      const adapterDigest = createHash('sha256')
-        .update('nyaninja-browser-host-observer@agents-0.35.0')
-        .digest('hex');
-      const environmentDigest = createHash('sha256').update(canonicalJson({
-        versionId: env.CF_VERSION_METADATA?.id ?? null,
-        versionTag: env.CF_VERSION_METADATA?.tag ?? null,
-        agentsSdk: '0.35.0'
-      })).digest('hex');
-      const result = await browserRealityProducer.capture({
-        fence,
-        provenance: {
-          projectId: fence.projectId, missionId: fence.missionId,
-          runId: fence.runId, attemptId: fence.attemptId, generation: fence.generation,
-          browserSessionId: view.sessionId, tabId: target.targetId, stepId,
-          capturedAt: snapshot.capturedAt, viewport: snapshot.viewport,
-          url: target.pageUrl, adapterDigest, environmentDigest
-        },
-        artifacts: [{ type: 'screenshot', bytes, contentType: 'image/jpeg' }]
-      });
-      emit({
-        type: 'browser.reality_observed',
-        missionId: fence.missionId, runId: fence.runId,
-        stepId, subjectId: result.subjectId, status: 'not_run',
-        artifactCount: result.artifactCount
-      });
-      return { status: 'observed_not_verified', subjectId: result.subjectId, artifactCount: result.artifactCount };
+      if (snapshot && snapshot.browserSessionId === view.sessionId &&
+          snapshot.targetId === target.targetId && snapshot.stepId === stepId &&
+          snapshot.projectId === fence.projectId && snapshot.missionId === fence.missionId &&
+          snapshot.runId === fence.runId && snapshot.attemptId === fence.attemptId &&
+          snapshot.generation === fence.generation && snapshot.status === 'closed' &&
+          snapshot.screenshotBase64 && snapshot.viewport &&
+          typeof snapshot.capturedAt === 'string') candidates.push({ target, snapshot });
     }
-    return { status: 'not_recorded', reason: 'BROWSER_REALITY_EXACT_TAB_CAPTURE_UNAVAILABLE' };
+    // Never choose the first tab when the Browser Run session exposes multiple candidates.
+    if (candidates.length !== 1) {
+      return { status: 'not_recorded', reason: candidates.length ? 'BROWSER_REALITY_TAB_AMBIGUOUS' : 'BROWSER_REALITY_EXACT_TAB_CAPTURE_UNAVAILABLE' };
+    }
+    const { target, snapshot } = candidates[0];
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(snapshot.screenshotBase64)) {
+      return { status: 'not_recorded', reason: 'BROWSER_REALITY_SCREENSHOT_ENCODING_INVALID' };
+    }
+    const bytes = Buffer.from(snapshot.screenshotBase64, 'base64');
+    if (!bytes.length || bytes.length > 1024 * 1024) {
+      return { status: 'not_recorded', reason: 'BROWSER_REALITY_SCREENSHOT_SIZE_INVALID' };
+    }
+    const adapterDigest = createHash('sha256')
+      .update('nyaninja-browser-host-observer@agents-0.35.0')
+      .digest('hex');
+    const environmentDigest = createHash('sha256').update(canonicalJson({
+      versionId: env.CF_VERSION_METADATA?.id ?? null,
+      versionTag: env.CF_VERSION_METADATA?.tag ?? null,
+      agentsSdk: '0.35.0'
+    })).digest('hex');
+    const result = await browserRealityProducer.capture({
+      fence,
+      provenance: {
+        projectId: fence.projectId, missionId: fence.missionId,
+        runId: fence.runId, attemptId: fence.attemptId, generation: fence.generation,
+        browserSessionId: view.sessionId, tabId: target.targetId, stepId,
+        capturedAt: snapshot.capturedAt, viewport: snapshot.viewport,
+        url: target.pageUrl, adapterDigest, environmentDigest
+      },
+      artifacts: [{ type: 'screenshot', bytes, contentType: 'image/jpeg' }]
+    });
+    emit({
+      type: 'browser.reality_observed',
+      missionId: fence.missionId, runId: fence.runId,
+      stepId, subjectId: result.subjectId, status: 'not_run',
+      artifactCount: result.artifactCount
+    });
+    return { status: 'observed_not_verified', subjectId: result.subjectId, artifactCount: result.artifactCount };
   };
 
   const runBrowserWithReality = async ({ code } = {}) => {
