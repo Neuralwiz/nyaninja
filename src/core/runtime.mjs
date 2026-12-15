@@ -21,6 +21,7 @@ import { createWorldBreakPlan as buildWorldBreakPlan, verifyWorldBreakPlan } fro
 import { compareWorlds as compareWorldModels, createWorldTransferHypothesis as buildWorldTransferHypothesis } from '../worldforge/world-comparison.mjs';
 import { createWorldPolicySet as buildWorldPolicySet, evaluateWorldPolicies as evaluateWorldPolicyProposals, verifyWorldPolicyEvaluation, verifyWorldPolicySet } from '../worldforge/world-policy-engine.mjs';
 import { replicateWorldComparison as replicateWorldModels, verifyWorldReplication } from '../worldforge/world-replication.mjs';
+import { createWorldGameBrief as buildWorldGameBrief, verifyWorldGameBrief, validateWorldGameRealityObservation } from '../worldforge/world-game-bridge.mjs';
 import { createCapabilityGap as buildCapabilityGap, verifyCapabilityGap, createCapabilityHypotheses as buildCapabilityHypotheses, createCapabilityResearchBrief, verifyCapabilityResearchBrief, assessCapabilityPromotion as assessCapabilityPromotionEvidence } from './capability-development-cycle.mjs';
 import { buildToolGenomeSnapshot, proposeToolCompositionFromRegistry, verifyRegistryCompositionProposal, assessToolRetirementFromJournal } from './tool-genome.mjs';
 import { deriveAttentionSignalsFromJournal, rankCognitiveAttention } from './cognitive-attention.mjs';
@@ -368,6 +369,56 @@ export function createNyaNinjaRuntime({
         productionMutation: false, executionAuthority: 'none' }
     });
     return Object.freeze({ ...run, journalReceipt: { id: receipt.id, hash: receipt.hash } });
+  };
+
+  const createWorldGameBrief = async ({ model, simulation, comparison = null } = {}) => {
+    if (!hasWorldModelReceipt(model) || !sharedJournal.entries.some(entry =>
+      entry.name === 'cognition.worldforge_simulation' &&
+      entry.output?.runDigest === simulation?.digest &&
+      entry.input?.modelDigest === model?.digest)) {
+      throw new Error('WORLDFORGE_GAME_BRIEF_SOURCES_NOT_BOUND_TO_MISSION');
+    }
+    if (comparison && !sharedJournal.entries.some(entry =>
+      entry.name === 'cognition.worldforge_comparison' &&
+      entry.output?.comparisonDigest === comparison.digest)) {
+      throw new Error('WORLDFORGE_GAME_BRIEF_COMPARISON_NOT_BOUND_TO_MISSION');
+    }
+    const brief = buildWorldGameBrief({ model, simulation, comparison });
+    if (!verifyWorldGameBrief(brief)) throw new Error('WORLDFORGE_GAME_BRIEF_INVALID');
+    const receipt = await sharedJournal.append({
+      kind: 'cognition', name: 'cognition.worldforge_game_brief_created', status: 'completed',
+      input: { missionId, projectId, worldDigest: model.digest,
+        simulationDigest: simulation.digest, comparisonDigest: comparison?.digest ?? null },
+      output: { briefDigest: brief.digest, assetRequestCount: brief.assetRequests.length,
+        objectiveCount: brief.gameDesign.gameplayObjectives.length,
+        gameGenerated: false, assetsGenerated: false, buildExecuted: false,
+        browserExecuted: false, executionAuthority: 'none' }
+    });
+    return Object.freeze({ ...brief, journalReceipt: { id: receipt.id, hash: receipt.hash } });
+  };
+
+  const recordWorldGameRealityObservation = async ({ brief, observation } = {}) => {
+    if (!verifyWorldGameBrief(brief) || !sharedJournal.entries.some(entry =>
+      entry.name === 'cognition.worldforge_game_brief_created' &&
+      entry.output?.briefDigest === brief.digest)) {
+      throw new Error('WORLDFORGE_GAME_REALITY_BRIEF_NOT_BOUND_TO_MISSION');
+    }
+    const evidence = validateWorldGameRealityObservation({
+      ...observation, briefDigest: brief.digest
+    });
+    const receipt = await sharedJournal.append({
+      kind: 'mission', name: 'mission.worldforge_game_reality_observed',
+      status: evidence.status === 'observed' ? 'completed' :
+        evidence.status === 'failed' ? 'failed' : evidence.status,
+      input: { missionId, projectId, briefDigest: brief.digest,
+        buildArtifactDigest: evidence.buildArtifactDigest,
+        assetManifestDigest: evidence.assetManifestDigest },
+      output: { observationDigest: evidence.digest, status: evidence.status,
+        checks: evidence.checks, callerReported: true, independentlyVerified: false,
+        simulationEvidenceCountedAsRuntime: false, productionPromotion: false,
+        executionAuthority: 'none' }
+    });
+    return Object.freeze({ ...evidence, journalReceipt: { id: receipt.id, hash: receipt.hash } });
   };
 
   const createWorldBreakPlan = async ({ model, maxScenarios = 12 } = {}) => {
@@ -1276,6 +1327,8 @@ export function createNyaNinjaRuntime({
     createWorldPolicySet,
     evaluateWorldPolicies,
     simulateWorld,
+    createWorldGameBrief,
+    recordWorldGameRealityObservation,
     createWorldBreakPlan,
     compareWorlds,
     replicateWorlds,
