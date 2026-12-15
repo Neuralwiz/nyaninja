@@ -353,3 +353,27 @@ test('game production guidance requires an open-vocabulary owner design contract
     assert.ok(guidance.includes(phrase), 'missing owner design rule: ' + phrase);
   }
 });
+
+test('animation guidance uses project-defined state IDs and explicit interruption policy', () => {
+  const guidance = gameProductionGuidance();
+  for (const phrase of [
+    'state IDs actually defined by this project',
+    'Declare aliases explicitly',
+    'optional interruption priority and terminal behavior',
+    'do not assume that any state named death is terminal'
+  ]) assert.ok(guidance.includes(phrase), 'missing project-defined animation rule: ' + phrase);
+  for (const phrase of [
+    'animation map keyed by idle, walk, attack, hit and death',
+    'Death is terminal by default',
+    'run as an alias for walk',
+    '6-call per-run ceiling'
+  ]) assert.ok(!guidance.includes(phrase), 'stale fixed animation/budget rule remains: ' + phrase);
+});
+
+test('asset guidance derives anchor and priority from the requested game rather than assuming a hero/enemy', () => {
+  const guidance = gameProductionGuidance();
+  assert.ok(guidance.includes('first suitable representative asset from the owner-defined game'));
+  assert.ok(guidance.includes('assets most central to the owner-defined loop'));
+  assert.ok(guidance.includes('12 total asset operations'));
+  assert.ok(guidance.includes('6 failed provider attempts'));
+});

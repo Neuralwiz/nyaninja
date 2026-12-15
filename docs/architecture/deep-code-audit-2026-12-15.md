@@ -84,6 +84,14 @@ The audit branch now:
 
 This preserves the browser security boundary while removing framework IDs and localized label lists from the probe.
 
+## Production guidance still contradicted the new project-defined animation runtime
+
+The runtime no longer assumes RPG state names or built-in interruption rules, but the model-facing production guidance still instructed it to create `idle/walk/attack/hit/death`, silently alias `run/hurt`, and make `death` terminal. The procedural sprite guidance also listed a fixed RPG animation set. That would have reintroduced the old assumptions at generation time.
+
+The same guidance still described a six-call image ceiling even though the shared policy now enforces 12 total generation/edit operations and six failed provider attempts. It also prioritized a hero/enemy pair and used the first hero/enemy sprite as the art-style anchor.
+
+The guidance and regression tests now match the implemented runtime and budget contract: project-defined state IDs, explicit optional transition policy, 12 operations / six failed provider attempts, and an art anchor selected from the actual game brief. Source discovery guidance now describes the relevant control/update loop and domain logic without assuming every game has a player, combat or collisions.
+
 ## High-priority integration gaps found
 
 ### A. Runtime target selection is a tested policy module, not a production dispatch path
