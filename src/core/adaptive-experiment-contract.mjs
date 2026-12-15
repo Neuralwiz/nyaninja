@@ -68,7 +68,12 @@ export function validateAdaptiveExperiment(input, {
       input.planDigest !== expectedFence.planDigest) {
     fail('ADAPTIVE_EXPERIMENT_FENCE_MISMATCH');
   }
-  if (input.productGenomeDigest !== undefined || expectedFence.productGenomeDigest !== undefined) {\n    if (!HASH.test(input.productGenomeDigest ?? '') || input.productGenomeDigest !== expectedFence.productGenomeDigest) {\n      fail('ADAPTIVE_EXPERIMENT_PRODUCT_GENOME_MISMATCH');\n    }\n  }\n  assertKeys(input.target, ['kind', 'id', 'origin'], 'ADAPTIVE_EXPERIMENT_TARGET_INVALID');
+  if (input.productGenomeDigest !== undefined || expectedFence.productGenomeDigest !== undefined) {
+    if (!HASH.test(input.productGenomeDigest ?? '') || input.productGenomeDigest !== expectedFence.productGenomeDigest) {
+      fail('ADAPTIVE_EXPERIMENT_PRODUCT_GENOME_MISMATCH');
+    }
+  }
+  assertKeys(input.target, ['kind', 'id', 'origin'], 'ADAPTIVE_EXPERIMENT_TARGET_INVALID');
   assertSafePayload(input.target);
   if (!isRecord(input.target) || !ID.test(input.target.kind ?? '') ||
       !ID.test(input.target.id ?? '') ||
@@ -154,7 +159,8 @@ export function assertAdaptiveExperimentFence(contract, currentFence) {
       contract.fence?.runId !== currentFence.runId ||
       contract.fence?.attemptId !== currentFence.attemptId ||
       contract.fence?.generation !== currentFence.generation ||
-      contract.planDigest !== currentFence.planDigest ||\n      contract.productGenomeDigest !== currentFence.productGenomeDigest) {
+      contract.planDigest !== currentFence.planDigest ||
+      contract.productGenomeDigest !== currentFence.productGenomeDigest) {
     fail('ADAPTIVE_EXPERIMENT_FENCE_STALE');
   }
   const { digest: supplied, validatedAt, stepCount, ...body } = contract;
