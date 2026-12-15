@@ -27,6 +27,24 @@ function validateScenario(scenario, horizon, nodeIds, flowIds) {
   }).sort((a, b) => a.tick - b.tick || a.id.localeCompare(b.id));
 }
 
+function seededUnit(seed, tick, nodeId, resourceId, channel) {
+  const key = seed + ':' + tick + ':' + nodeId + ':' + resourceId + ':' + channel;
+  let state = 2166136261;
+  for (let index = 0; index < key.length; index++) {
+    state ^= key.charCodeAt(index);
+    state = Math.imul(state, 16777619);
+  }
+  state ^= state << 13;
+  state ^= state >>> 17;
+  state ^= state << 5;
+  return (state >>> 0) / 4294967296;
+}
+
+function variabilityFactor(seed, tick, nodeId, resourceId, channel, volatility) {
+  if (!volatility) return 1;
+  return 1 + ((seededUnit(seed, tick, nodeId, resourceId, channel) * 2) - 1) * volatility;
+}
+
 export function simulateWorld({ model, scenario = null, maxTicks = 10000 } = {}) {
   if (!verifyWorldModel(model)) throw new Error('WORLDFORGE_MODEL_UNVERIFIED');
   if (!Number.isInteger(maxTicks) || maxTicks < 1 || maxTicks > 10000) throw new Error('WORLDFORGE_TICK_BUDGET_INVALID');
@@ -35,7 +53,8 @@ export function simulateWorld({ model, scenario = null, maxTicks = 10000 } = {})
   const flowIds = new Set(model.flows.map(flow => flow.id));
   const events = validateScenario(scenario, model.horizon, nodeIds, flowIds);
   const resources = new Map(model.resources.map(item => [item.id, item]));
-  const nodes = new Map(model.nodes.map(node => [node.id, structuredClone(node)]));
+  const nodes = new Map([...model.nodes].sort((a, b) => a.id.localeCompare(b.id))
+    .map(node => [node.id, structuredClone(node)]));
   const flows = model.flows.map(flow => ({ ...flow })).sort((a, b) => a.id.localeCompare(b.id));
   const ledger = [];
   let totalUnmetDemand = 0, totalSpill = 0, totalLoss = 0;
@@ -52,7 +71,9 @@ export function simulateWorld({ model, scenario = null, maxTicks = 10000 } = {})
       if (event.kind === 'flow_disabled' && event.value) disabledFlows.add(event.targetId);
     }
     for (const node of nodes.values()) for (const [resourceId, base] of Object.entries(node.production)) {
-      const amount = base * (productionFactors.get(node.id) ?? 1);
+      const stochastic = variabilityFactor(model.seed, tick, node.id, resourceId, 'production',
+        node.productionVolatility?.[resourceId] ?? 0);
+      const amount = base * stochastic * (productionFactors.get(node.id) ?? 1);
       const capacity = node.capacity[resourceId] ?? Infinity;
       const room = Math.max(0, capacity - (node.stocks[resourceId] ?? 0));
       const accepted = Math.min(amount, room);
@@ -74,7 +95,9 @@ export function simulateWorld({ model, scenario = null, maxTicks = 10000 } = {})
       accounting[resourceId].spilled += delivered - accepted;
     }
     for (const node of nodes.values()) for (const [resourceId, base] of Object.entries(node.demand)) {
-      const demand = base * (demandFactors.get(node.id) ?? 1);
+      const stochastic = variabilityFactor(model.seed, tick, node.id, resourceId, 'demand',
+        node.demandVolatility?.[resourceId] ?? 0);
+      const demand = base * stochastic * (demandFactors.get(node.id) ?? 1);
       const available = node.stocks[resourceId] ?? 0;
       const consumed = Math.min(available, demand);
       node.stocks[resourceId] = available - consumed;
