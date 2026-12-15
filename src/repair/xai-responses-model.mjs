@@ -28,7 +28,7 @@ async function readResponseStream(response, onEvent, signal = null) {
   if (!response.body?.getReader) throw new Error('XAI_STREAM_BODY_MISSING');
   const reader = response.body.getReader(), decoder = new TextDecoder();
   let buffer = '', finalResponse = null;
-  const stats = { frames: 0, firstFrameMs: null, types: {} }, startedAt = Date.now();
+  const stats = { frames: 0, firstFrameMs: null, firstTextDeltaMs: null, types: {} }, startedAt = Date.now();
   try {
     while (true) {
       const { value, done } = await reader.read();
@@ -41,7 +41,10 @@ async function readResponseStream(response, onEvent, signal = null) {
         const kind = String(event.type ?? 'unknown').slice(0, 60); stats.types[kind] = (stats.types[kind] ?? 0) + 1;
         // Any provider frame proves the stream is alive; the loop uses this for its idle timeout.
         onEvent?.({ type: 'stream_activity' });
-        if (event.type === 'response.output_text.delta' && typeof event.delta === 'string') onEvent?.({ type: 'text_delta', text: event.delta });
+        if (event.type === 'response.output_text.delta' && typeof event.delta === 'string') {
+          stats.firstTextDeltaMs ??= Date.now() - startedAt;
+          onEvent?.({ type: 'text_delta', text: event.delta });
+        }
         else if (event.type?.startsWith('response.web_search_call.')) onEvent?.({ type: 'web_search_progress', phase: event.type });
         else if (event.type === 'response.created' || event.type === 'response.in_progress') onEvent?.({ type: 'model_progress', phase: event.type });
         else if (event.type === 'response.completed') finalResponse = event.response ?? event;
@@ -149,6 +152,7 @@ function modelTelemetry(result, model) {
   return {
     costUsd, costSource, cachedInputTokens: count(usage.input_tokens_details?.cached_tokens),
     durationMs: result?.streamStats?.durationMs ?? null, firstFrameMs: result?.streamStats?.firstFrameMs ?? null,
+    firstTextDeltaMs: result?.streamStats?.firstTextDeltaMs ?? null,
     frames: result?.streamStats?.frames ?? null, frameTypes: result?.streamStats?.types ?? null,
     inputTokens: count(usage.input_tokens), outputTokens: count(usage.output_tokens),
     reasoningTokens: count(usage.output_tokens_details?.reasoning_tokens)
