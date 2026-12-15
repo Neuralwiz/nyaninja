@@ -6,7 +6,7 @@ const fixture = () => createWorldPolicySet({
   id: 'regional-coordination',
   agents: [
     { id: 'grid-operator', role: 'energy coordinator', priority: 90,
-      goals: [{ metric: 'energy.reserve', direction: 'maximize', weight: 1 }],
+      goals: [{ metric: 'energy.reserve', direction: 'maximize', target: 20, weight: 1 }],
       rules: [{ id: 'low-reserve', metric: 'energy.reserve', operator: 'lt', threshold: 20,
         action: { kind: 'increase_reserve', targetId: 'regional-grid', magnitude: 0.4 } }] },
     { id: 'community', role: 'local community', priority: 50, goals: [],
