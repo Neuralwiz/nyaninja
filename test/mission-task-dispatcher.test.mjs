@@ -682,7 +682,10 @@ test('Mission selects an operator-approved fallback when the primary provider is
     ...tools.get('read_probe'),
     name: 'read_probe_fallback',
     description: 'Equivalent fallback read capability',
-    execute: async ({ query }) => { calls.push('fallback'); return { answer: 'fallback:' + query }; }
+    execute: async ({ query }, context) => {
+      calls.push({ provider: context.toolProvider, result: 'fallback:' + query });
+      return { answer: 'fallback:' + query };
+    }
   });
   tools.setAvailability('read_probe', false);
   const app = runtime();
@@ -694,7 +697,9 @@ test('Mission selects an operator-approved fallback when the primary provider is
     }]
   });
   assert.equal(result.status, 'completed');
-  assert.deepEqual(calls, ['fallback']);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].provider.toolName, 'read_probe_fallback');
+  assert.equal(calls[0].provider.mode, 'fallback');
   const selection = app.journal.entries.find(entry => entry.name === 'mission.tool_provider_selected');
   assert.ok(selection);
   assert.equal(selection.output.toolName, 'read_probe_fallback');
@@ -747,4 +752,31 @@ test('Mission provider fallbacks must have an identical risk, effect and schema 
   });
   assert.equal(result.status, 'blocked');
   assert.equal(result.reason, 'MISSION_TOOL_PROVIDER_CONTRACT_MISMATCH');
+});
+
+
+test('Mission keeps the primary provider when it is available', async () => {
+  const calls = [];
+  const tools = registry({ execute: async ({ query }, context) => {
+    calls.push({ provider: context.toolProvider, query });
+    return { answer: query };
+  } });
+  tools.register({
+    ...tools.get('read_probe'),
+    name: 'read_probe_fallback',
+    description: 'Equivalent fallback read capability',
+    execute: async () => { throw new Error('fallback should not run'); }
+  });
+  const app = runtime();
+  const result = await app.runMissionTaskGraph({
+    compiledPlan: makePlan(), toolRegistry: tools,
+    missionToolBindings: [{
+      ...bindings[0],
+      fallbacks: [{ toolName: 'read_probe_fallback', toolVersion: '1.0.0' }]
+    }]
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].provider.toolName, 'read_probe');
+  assert.equal(calls[0].provider.mode, 'primary');
 });
