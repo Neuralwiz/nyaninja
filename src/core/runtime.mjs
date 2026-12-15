@@ -22,6 +22,8 @@ import { normalizeBotProfiles } from './bot-profiles.mjs';
 import { findCausalLessons as findCausalLessonsInJournal, recordCausalExperiment as recordCausalExperimentInJournal } from '../reality/causal-learning.mjs';
 import { recordPrediction as recordPredictionInJournal, resolvePrediction as resolvePredictionInJournal, summarizePredictionCalibration as summarizeCalibration } from '../reality/prediction-calibration.mjs';
 
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
 /**
  * Compose one NyaNinja runtime around one authoritative run journal.
  * Providers, proof verification and specialist workers remain explicit adapters.
