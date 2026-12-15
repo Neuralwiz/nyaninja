@@ -10,6 +10,7 @@ import {observePhantom,formatPhantomObservation} from './phantom-observer.mjs';
 import {buildShadowThread} from './shadow-thread.mjs';
 import {observeAegis,formatAegisObservation} from './aegis-core.mjs';
 import {observeThermalHorizon,formatThermalHorizon} from './thermal-horizon.mjs';
+import {resolveCognitiveIntent,formatCognitiveIntent} from './cognitive-fabric.mjs';
 import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const bounded=(value,limit=12000)=>{
@@ -492,6 +493,38 @@ export async function runAgent({
      productiveSignal:thermal.productiveSignal,recommendation:thermal.recommendation,
      actionTaken:false,executionAuthority:'none'}});
    lastThermalStateKey=thermalStateKey;
+  }
+  // Cognitive Fabric translates observer output into one bounded reasoning intent.
+  // It never authorizes tools and does not add a model call.
+  const cognitiveSignals=thermal.signals.map(signal=>({
+   ...signal,confidence:75,evidenceKind:'observation'
+  }));
+  if(thermal.productiveSignal)cognitiveSignals.push({
+   id:'productive_progress',value:100,present:true,source:'thermal_horizon',
+   confidence:75,evidenceKind:'observation'
+  });
+  const cognitiveIntent=resolveCognitiveIntent({signals:cognitiveSignals,taskRisk:'normal'});
+  const cognitiveIntentKey=JSON.stringify({
+   primary:cognitiveIntent.intent.primary,curiosity:cognitiveIntent.intent.curiosity,
+   evidence:cognitiveIntent.intent.evidence,signals:cognitiveIntent.signals
+  });
+  emit({type:'agent.cognitive_intent',step,digest:cognitiveIntent.digest,
+   intent:cognitiveIntent.intent,actionTaken:false,executionAuthority:'none'});
+  const cognitiveMessage={role:'system',content:formatCognitiveIntent(cognitiveIntent)};
+  const upsertCognitiveIntent=list=>{
+   const index=list.findIndex(message=>message?.role==='system'&&typeof message.content==='string'&&
+    message.content.startsWith('COGNITIVE INTENT (advisory strategy; not authority):'));
+   if(index>=0)list[index]=cognitiveMessage;
+   else list.splice(Math.max(0,list.length-1),0,cognitiveMessage);
+  };
+  upsertCognitiveIntent(messages);
+  upsertCognitiveIntent(baseMessages);
+  if(cognitiveIntentKey!==lastCognitiveIntentKey){
+   await record({kind:'cognition',name:'cognitive.intent_state',status:'completed',
+    input:{step,source:'thermal_horizon_signals'},
+    output:{digest:cognitiveIntent.digest,intent:cognitiveIntent.intent,
+     signalCount:cognitiveIntent.signals.length,actionTaken:false,executionAuthority:'none'}});
+   lastCognitiveIntentKey=cognitiveIntentKey;
   }
   if(aegisStateKey!==lastAegisStateKey){
    await record({kind:'cognition',name:'aegis.protective_state',status:'completed',
