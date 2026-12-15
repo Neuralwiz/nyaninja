@@ -176,7 +176,7 @@ export function assertAdaptiveExperimentFence(contract, currentFence) {
  * Append a validated proposal to the existing append-only run journal.
  * The current trusted fence is required; this records intent, not execution.
  */
-export async function appendAdaptiveExperimentProposal(journal, contract, currentFence) {
+export async function appendAdaptiveExperimentProposal(journal, contract, currentFence, { proposalKey = null } = {}) {
   assertAdaptiveExperimentFence(contract, currentFence);
   if (!journal || typeof journal.append !== 'function' ||
       journal.runId !== currentFence.runId ||
@@ -184,12 +184,14 @@ export async function appendAdaptiveExperimentProposal(journal, contract, curren
       (journal.attemptId && journal.attemptId !== currentFence.attemptId)) {
     fail('ADAPTIVE_EXPERIMENT_JOURNAL_FENCE_MISMATCH');
   }
+  if (proposalKey !== null && !HASH.test(proposalKey)) fail('ADAPTIVE_EXPERIMENT_PROPOSAL_KEY_INVALID');
   return journal.append({
     kind: 'event',
     name: 'adaptive_experiment.proposed',
     status: 'not_run',
     input: {
       contractDigest: contract.digest,
+      ...(proposalKey ? { proposalKey } : {}),
       planDigest: contract.planDigest,
       ...(contract.productGenomeDigest ? { productGenomeDigest: contract.productGenomeDigest } : {}),
       missionId: contract.fence.missionId,
