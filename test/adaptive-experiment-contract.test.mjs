@@ -122,3 +122,14 @@ test('rejects unrecognized top-level contract fields instead of silently ignorin
     expectedFence: fence, allowedCapabilities: ['browser.snapshot', 'browser.navigate']
   }), /ADAPTIVE_EXPERIMENT_FIELDS_INVALID/);
 });
+
+
+test('rejects target origins containing credentials, paths, or unsupported schemes', () => {
+  for (const origin of ['https://user:pass@example.test', 'https://example.test/private', 'javascript:alert(1)']) {
+    const candidate = plan();
+    candidate.target.origin = origin;
+    assert.throws(() => validateAdaptiveExperiment(candidate, {
+      expectedFence: fence, allowedCapabilities: ['browser.snapshot', 'browser.navigate']
+    }), /ADAPTIVE_EXPERIMENT_TARGET_ORIGIN_INVALID/);
+  }
+});
