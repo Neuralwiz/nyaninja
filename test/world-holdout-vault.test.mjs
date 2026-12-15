@@ -42,6 +42,7 @@ test('sealed holdout request is bound and rejects tampering', () => {
   const attestation = attestationFor(request);
   assert.equal(verifyWorldHoldoutAttestation(attestation, request), true);
   assert.equal(verifyWorldHoldoutAttestation({ ...attestation, scenariosWithheldFromCaller: false }, request), false);
+  assert.equal(verifyWorldHoldoutAttestation({ ...attestation, scenarioDefinitions: [{ secret: true }] }, request), false);
   assert.equal(verifyWorldHoldoutAttestation(attestation, { ...request, experimentId: 'tampered' }), false);
 });
 
