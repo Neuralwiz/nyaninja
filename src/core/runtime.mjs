@@ -21,7 +21,7 @@ import { createWorldBreakPlan as buildWorldBreakPlan, verifyWorldBreakPlan } fro
 import { compareWorlds as compareWorldModels, createWorldTransferHypothesis as buildWorldTransferHypothesis } from '../worldforge/world-comparison.mjs';
 import { createWorldPolicySet as buildWorldPolicySet, evaluateWorldPolicies as evaluateWorldPolicyProposals, verifyWorldPolicyEvaluation, verifyWorldPolicySet } from '../worldforge/world-policy-engine.mjs';
 import { replicateWorldComparison as replicateWorldModels, verifyWorldReplication } from '../worldforge/world-replication.mjs';
-import { createWorldGameBrief as buildWorldGameBrief, verifyWorldGameBrief, validateWorldGameRealityObservation } from '../worldforge/world-game-bridge.mjs';
+import { createWorldGameBrief as buildWorldGameBrief, verifyWorldGameBrief, validateWorldGameRealityObservation, createWorldGameRealityObservationFromBuildReceipt, verifyWorldGameRealityObservation } from '../worldforge/world-game-bridge.mjs';
 import { createCapabilityGap as buildCapabilityGap, verifyCapabilityGap, createCapabilityHypotheses as buildCapabilityHypotheses, createCapabilityResearchBrief, verifyCapabilityResearchBrief, assessCapabilityPromotion as assessCapabilityPromotionEvidence } from './capability-development-cycle.mjs';
 import { buildToolGenomeSnapshot, proposeToolCompositionFromRegistry, verifyRegistryCompositionProposal, assessToolRetirementFromJournal } from './tool-genome.mjs';
 import { deriveAttentionSignalsFromJournal, rankCognitiveAttention } from './cognitive-attention.mjs';
@@ -417,6 +417,61 @@ export function createNyaNinjaRuntime({
         checks: evidence.checks, callerReported: true, independentlyVerified: false,
         simulationEvidenceCountedAsRuntime: false, productionPromotion: false,
         executionAuthority: 'none' }
+    });
+    return Object.freeze({ ...evidence, journalReceipt: { id: receipt.id, hash: receipt.hash } });
+  };
+
+  const recordWorldGameRealityFromMission = async ({ briefDigest } = {}) => {
+    const briefIndex = sharedJournal.entries.findIndex(entry =>
+      entry.name === 'cognition.worldforge_game_brief_created' &&
+      entry.output?.briefDigest === briefDigest);
+    if (briefIndex < 0) throw new Error('WORLDFORGE_GAME_REALITY_BRIEF_NOT_BOUND_TO_MISSION');
+    const buildRows = sharedJournal.entries.map((entry, index) => ({ entry, index }))
+      .filter(row => row.index > briefIndex && row.entry.kind === 'tool' &&
+        row.entry.name === 'project_build');
+    const latest = buildRows.at(-1)?.entry ?? null;
+    if (!latest || latest.status !== 'ok') {
+      const status = latest ? 'unknown' : 'not_run';
+      const reason = latest ? 'LATEST_PROJECT_BUILD_RECEIPT_NOT_SUCCESSFUL' : 'PROJECT_BUILD_NOT_RUN_AFTER_WORLD_BRIEF';
+      const receipt = await sharedJournal.append({
+        kind: 'mission', name: 'mission.worldforge_game_reality_observed', status,
+        input: { missionId, projectId, briefDigest, buildReceiptId: latest?.id ?? null },
+        output: { status, reason, runtimeEvidence: false, simulationEvidenceCountedAsRuntime: false,
+          candidatePromoted: false, executionAuthority: 'none' }
+      });
+      return Object.freeze({ status, reason,
+        journalReceipt: { id: receipt.id, hash: receipt.hash } });
+    }
+    let evidence;
+    try {
+      evidence = createWorldGameRealityObservationFromBuildReceipt({
+        briefDigest, buildReceipt: latest
+      });
+      if (!verifyWorldGameRealityObservation(evidence)) throw new Error('WORLDFORGE_GAME_REALITY_OBSERVATION_INVALID');
+    } catch (error) {
+      const receipt = await sharedJournal.append({
+        kind: 'mission', name: 'mission.worldforge_game_reality_observed', status: 'unknown',
+        input: { missionId, projectId, briefDigest, buildReceiptId: latest.id, buildReceiptHash: latest.hash },
+        output: { status: 'unknown',
+          reason: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? '')) ? String(error.message) : 'BUILD_EVIDENCE_INVALID',
+          runtimeEvidence: false, simulationEvidenceCountedAsRuntime: false,
+          candidatePromoted: false, executionAuthority: 'none' }
+      });
+      return Object.freeze({ status: 'unknown', reason: 'BUILD_EVIDENCE_NOT_VERIFIED',
+        journalReceipt: { id: receipt.id, hash: receipt.hash } });
+    }
+    const receipt = await sharedJournal.append({
+      kind: 'mission', name: 'mission.worldforge_game_reality_observed',
+      status: evidence.status === 'observed' ? 'completed' :
+        evidence.status === 'failed' ? 'failed' : evidence.status,
+      input: { missionId, projectId, briefDigest,
+        buildReceiptId: latest.id, buildReceiptHash: latest.hash,
+        buildArtifactDigest: evidence.buildArtifactDigest,
+        assetManifestDigest: evidence.assetManifestDigest },
+      output: { observationDigest: evidence.digest, status: evidence.status,
+        checks: evidence.checks, callerReported: false, missionJournalDerived: true,
+        independentlyVerified: false, simulationEvidenceCountedAsRuntime: false,
+        candidatePromoted: false, executionAuthority: 'none' }
     });
     return Object.freeze({ ...evidence, journalReceipt: { id: receipt.id, hash: receipt.hash } });
   };
@@ -1329,6 +1384,7 @@ export function createNyaNinjaRuntime({
     simulateWorld,
     createWorldGameBrief,
     recordWorldGameRealityObservation,
+    recordWorldGameRealityFromMission,
     createWorldBreakPlan,
     compareWorlds,
     replicateWorlds,
