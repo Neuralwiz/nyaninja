@@ -204,6 +204,8 @@ test('mission erasure removes terminal Runner jobs and their undelivered outbox 
     runId: 'chat-run-1', projectId, missionId: 'mission-1',
     idempotencyKey: 'erase-proof-job',
     source: { repository: 'Neuralwiz/nyaninja', commitSha: sourceCommitSha },
+    missionTask: { taskId: 'repair-source', planDigest: createHash('sha256').update('compiled-plan').digest('hex'),
+      claimId: 'claim_0123456789abcdef' },
     task: { kind: 'source-repair', instructions: 'Repair the isolated candidate.', allowedWritePaths: ['src/repair/fixtures'] },
     evaluator: { id: 'frozen-evaluator', sha256: evaluatorSha256, argv: ['node', '--test', 'test/repair.test.mjs'] },
     workspaceSnapshot: { snapshotId: 'a'.repeat(32), revision: 12, manifestSha256: 'd'.repeat(64) }
