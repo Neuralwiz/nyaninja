@@ -36,7 +36,8 @@ const digest = value => createHash('sha256').update(value).digest('hex');
 const projectId='a'.repeat(32);
 const identity = {
   jobId:'b'.repeat(32), missionId:'mission-01', taskId:'task-01',
-  sourceCommitSha:'c'.repeat(40), workspaceSnapshotDigest:'d'.repeat(64)
+  sourceCommitSha:'c'.repeat(40), workspaceSnapshotDigest:'d'.repeat(64),
+  runnerId:'runner-a', attempt:1
 };
 function makeStore(storage=fakeStorage(),bucket=fakeBucket()) {
   return {store:createDurableObjectRunnerArtifactStore({storage,bucket,projectId}),storage,bucket};
