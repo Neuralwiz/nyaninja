@@ -32,7 +32,7 @@ Inbox reads are filtered by project, Mission, plan digest, direct recipient or e
 
 ## Current boundary
 
-This foundation provides durable, fenced communication between already assigned Mission workers. It does not yet create extra model invocations, autonomous agent processes, independent workspaces, or a team UI. Those must be connected to the existing scheduler and runtime; they must not be simulated by chat labels or background loops.
+Assigned worker tool executions now receive a narrowly scoped messaging capability through the existing Mission dispatcher. Its send/read calls carry the worker's trusted profile ID, active task claim, plan digest and Mission run fence; unassigned tasks receive no messaging capability. This still does not create extra model invocations or autonomous agent processes: those must be connected to the existing scheduler and provider runtime, not simulated by chat labels or background loops. Independent workspaces and the live team UI remain separate follow-up work.
 
 ## Required acceptance coverage
 
