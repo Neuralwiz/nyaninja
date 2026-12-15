@@ -62,7 +62,7 @@ test('project-authored probes override legacy scenarios only after strict valida
   const calls = [];
   const executeBrowser = async code => {
     calls.push(code);
-    if (code.includes('window.__nyaShots')) return { status: 'completed', result: { type: 'browser_screenshot', mediaType: 'image/jpeg', data: JPEG } };
+    if (code.includes('type: "browser_screenshot"')) return { status: 'completed', result: { type: 'browser_screenshot', mediaType: 'image/jpeg', data: JPEG } };
     if (calls.length === 1) return { status: 'completed', result: {
       type: 'playtest_scenario', scenario: 'boot', contract: true, pageLoaded: true,
       testPlan: { move: [{ op: 'key', key: 'KeyC', ms: 120 }, { op: 'snap', label: 'project-step' }] },
@@ -119,7 +119,7 @@ test('project-defined claims can introduce a new bounded scenario and generic st
     } };
     return { status: 'completed', result: { type: 'playtest_scenario', scenario: 'door-check', contract: true,
       snaps: [{ label: 'before', state: { world: { door: { state: 'closed' } } } }, { label: 'after', state: { world: { door: { state: 'open' } } } }],
-      shots: [{ label: 'door-opened' }], page: { pageErrors: [] } } };
+      shots: ['door-opened'], page: { pageErrors: [] } } };
   };
   const result = await runArtifactPlaytest({ executeBrowser, artifactUrl: URL_, artifactDigest: digest,
     claims: [{ id: 'game_starts', label: 'starts', scenario: 'boot' }], ownerGoal });
