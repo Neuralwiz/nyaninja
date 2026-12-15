@@ -29,21 +29,55 @@ const MAX_ACTIONS = 400;
 const PROGRESS_LEDGER_SCHEMA = 'nyaninja/progress-ledger/v1';
 const sha = value => createHash('sha256').update(value).digest('hex');
 
-/** Canonical, volatile-free form of a tool payload, bounded in depth and size. */
-function stable(value, strip = true) {
- if (value === null || value === undefined) return null;
- if (typeof value === 'string') return value.length > 4000 ? value.slice(0, 4000) + '#sha256:' + sha(value) + '#len:' + value.length : value;
- if (typeof value !== 'object') return value;
- // Never collapse distinct nested values or silently ignore the tail of a list.
- // Receipt payloads are bounded by the tool transport; retain every JSON value so
- // the digest represents the complete observation, not a lossy preview of it.
- if (Array.isArray(value)) return value.map(item => stable(item, strip));
- // A null-prototype record preserves adversarial keys such as __proto__ as data.
- const out = Object.create(null);
- for (const key of Object.keys(value).sort()) if (!strip || !VOLATILE_KEYS.has(key)) out[key] = stable(value[key], strip);
- return out;
+/** Canonical JSON encoding without lossy depth or collection truncation. */
+function canonicalEvidence(value, strip = true) {
+ const chunks = [];
+ const active = new WeakSet();
+ const stack = [{type: 'value', value}];
+ while (stack.length) {
+  const frame = stack.pop();
+  if (frame.type === 'raw') { chunks.push(frame.value); continue; }
+  if (frame.type === 'exit') { active.delete(frame.value); continue; }
+  const current = frame.value;
+  if (current === null || current === undefined) { chunks.push('null'); continue; }
+  if (typeof current === 'string') {
+   const normalized = current.length > 4000
+    ? current.slice(0, 4000) + '#sha256:' + sha(current) + '#len:' + current.length
+    : current;
+   chunks.push(JSON.stringify(normalized));
+   continue;
+  }
+  if (typeof current !== 'object') {
+   const encoded = JSON.stringify(current);
+   chunks.push(encoded === undefined ? 'null' : encoded);
+   continue;
+  }
+  if (active.has(current)) { chunks.push(JSON.stringify('[circular]')); continue; }
+  active.add(current);
+  stack.push({type: 'exit', value: current});
+  if (Array.isArray(current)) {
+   stack.push({type: 'raw', value: ']'});
+   for (let index = current.length - 1; index >= 0; index--) {
+    stack.push({type: 'value', value: current[index]});
+    if (index > 0) stack.push({type: 'raw', value: ','});
+   }
+   stack.push({type: 'raw', value: '['});
+   continue;
+  }
+  const keys = Object.keys(current).sort().filter(key => !strip || !VOLATILE_KEYS.has(key));
+  stack.push({type: 'raw', value: '}'});
+  for (let index = keys.length - 1; index >= 0; index--) {
+   const key = keys[index];
+   stack.push({type: 'value', value: current[key]});
+   stack.push({type: 'raw', value: ':'});
+   stack.push({type: 'raw', value: JSON.stringify(key)});
+   if (index > 0) stack.push({type: 'raw', value: ','});
+  }
+  stack.push({type: 'raw', value: '{'});
+ }
+ return chunks.join('');
 }
-const fingerprint = (value, strip = true) => { try { return sha(JSON.stringify(stable(value, strip))); } catch { return 'unserializable'; } };
+const fingerprint = (value, strip = true) => { try { return sha(canonicalEvidence(value, strip)); } catch { return 'unserializable'; } };
 
 /** A tool can report failure inside an ok receipt: a non-zero exit code, ok:false, a failed status. */
 function failureOf(receipt) {
