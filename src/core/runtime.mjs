@@ -14,6 +14,7 @@ import { createToolImmuneController } from './tool-immune-engine.mjs';
 import { createAdversarialExperimentPlan, runAdversarialExperiment } from './adversarial-experiment-engine.mjs';
 import { createCapabilityExperiment as buildCapabilityExperiment, evaluateCapabilityExperiment as evaluateCapabilityEvidence } from './capability-discovery-lab.mjs';
 import { evaluatePairedCapabilityRuns } from './capability-paired-evaluation.mjs';
+import { createWorldModel as buildWorldModel } from '../worldforge/world-model.mjs';
 import { simulateWorld as simulateWorldModel } from '../worldforge/world-engine.mjs';
 import { createWorldBreakPlan as buildWorldBreakPlan, verifyWorldBreakPlan } from '../worldforge/world-breaker.mjs';
 import { compareWorlds as compareWorldModels, createWorldTransferHypothesis as buildWorldTransferHypothesis } from '../worldforge/world-comparison.mjs';
@@ -285,7 +286,23 @@ export function createNyaNinjaRuntime({
     });
   };
 
+  const createWorldModel = async input => {
+    const model = buildWorldModel(input);
+    const receipt = await sharedJournal.append({
+      kind: 'cognition', name: 'cognition.worldforge_model_created', status: 'completed',
+      input: { missionId, projectId, worldId: model.id, seed: model.seed, horizon: model.horizon },
+      output: { modelDigest: model.digest, nodeCount: model.nodes.length,
+        flowCount: model.flows.length, resourceCount: model.resources.length,
+        arbitraryCode: false, executionAuthority: 'none' }
+    });
+    return Object.freeze({ ...model, journalReceipt: { id: receipt.id, hash: receipt.hash } });
+  };
+
+  const hasWorldModelReceipt = model => sharedJournal.entries.some(entry =>
+    entry.name === 'cognition.worldforge_model_created' && entry.output?.modelDigest === model?.digest);
+
   const simulateWorld = async ({ model, scenario = null, maxTicks = 10000 } = {}) => {
+    if (!hasWorldModelReceipt(model)) throw new Error('WORLDFORGE_MODEL_NOT_BOUND_TO_MISSION');
     const run = simulateWorldModel({ model, scenario, maxTicks });
     const receipt = await sharedJournal.append({
       kind: 'cognition', name: 'cognition.worldforge_simulation', status: 'completed',
@@ -300,6 +317,7 @@ export function createNyaNinjaRuntime({
   };
 
   const createWorldBreakPlan = async ({ model, maxScenarios = 12 } = {}) => {
+    if (!hasWorldModelReceipt(model)) throw new Error('WORLDFORGE_MODEL_NOT_BOUND_TO_MISSION');
     const plan = buildWorldBreakPlan({ model, maxScenarios });
     const receipt = await sharedJournal.append({
       kind: 'cognition', name: 'cognition.worldforge_break_plan', status: 'completed',
@@ -311,7 +329,8 @@ export function createNyaNinjaRuntime({
   };
 
   const compareWorlds = async ({ baseline, candidate, breakPlan } = {}) => {
-    if (!verifyWorldBreakPlan(breakPlan) || !sharedJournal.entries.some(entry =>
+    if (!hasWorldModelReceipt(baseline) || !hasWorldModelReceipt(candidate) ||
+        !verifyWorldBreakPlan(breakPlan) || !sharedJournal.entries.some(entry =>
       entry.name === 'cognition.worldforge_break_plan' &&
       entry.output?.planDigest === breakPlan.digest &&
       entry.input?.modelDigest === baseline?.digest)) {
@@ -1102,6 +1121,7 @@ export function createNyaNinjaRuntime({
     summarizePredictionCalibration,
     evaluateMissionTwin,
     recordWorldEvidence,
+    createWorldModel,
     simulateWorld,
     createWorldBreakPlan,
     compareWorlds,
