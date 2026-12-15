@@ -61,3 +61,13 @@ test('invalid arguments can be corrected while transient errors require bounded 
   assert.equal(transient.category, 'transient_failure');
   assert.match(buildExecutionRecoveryInstruction({ toolName: 'web_read', diagnosis: transient }), /at most one bounded retry/i);
 });
+
+test('natural-language shell blocked errors are classified as unavailable execution capability', () => {
+  const diagnosis = classifyExecutionBlocker({
+    code: 'TOOL_EXECUTION_FAILED',
+    toolName: 'terminal_exec',
+    message: 'The shell is blocked'
+  });
+  assert.equal(diagnosis.category, 'capability_unavailable');
+  assert.equal(diagnosis.action, 'select_alternative_tool');
+});
