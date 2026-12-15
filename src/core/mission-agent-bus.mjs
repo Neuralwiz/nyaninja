@@ -17,12 +17,18 @@ const MAX_PAGE_SIZE = 100;
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 
 function validateIdentity(value, code = 'MISSION_AGENT_MESSAGE_INVALID') {
-  if (!isRecord(value) || typeof value.projectId !== 'string' || !/^[a-f0-9]{32}$/.test(value.projectId) ||\n      typeof value.missionId !== 'string' || !ID.test(value.missionId) ||
+  if (!isRecord(value) || typeof value.projectId !== 'string' || !/^[a-f0-9]{32}$/.test(value.projectId) ||
+      typeof value.missionId !== 'string' || !ID.test(value.missionId) ||
       typeof value.planDigest !== 'string' || !HASH.test(value.planDigest) ||
       typeof value.messageId !== 'string' || !ID.test(value.messageId) ||
       typeof value.fromAgentId !== 'string' || !AGENT_ID.test(value.fromAgentId) ||
       typeof value.toAgentId !== 'string' || !(value.toAgentId === '*' || AGENT_ID.test(value.toAgentId)) ||
-      !MESSAGE_TYPES.has(value.type) ||\n      typeof value.taskId !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(value.taskId) ||\n      typeof value.claimId !== 'string' || !/^[A-Za-z0-9_-]{1,160}$/.test(value.claimId) ||\n      !isRecord(value.missionFence) || value.missionFence.missionId !== value.missionId ||\n      typeof value.missionFence.runId !== 'string' || typeof value.missionFence.attemptId !== 'string' ||\n      !Number.isSafeInteger(value.missionFence.generation) || value.missionFence.generation < 1) fail(code);
+      !MESSAGE_TYPES.has(value.type) ||
+      typeof value.taskId !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(value.taskId) ||
+      typeof value.claimId !== 'string' || !/^[A-Za-z0-9_-]{1,160}$/.test(value.claimId) ||
+      !isRecord(value.missionFence) || value.missionFence.missionId !== value.missionId ||
+      typeof value.missionFence.runId !== 'string' || typeof value.missionFence.attemptId !== 'string' ||
+      !Number.isSafeInteger(value.missionFence.generation) || value.missionFence.generation < 1) fail(code);
 }
 
 function boundedPayload(payload) {
@@ -90,7 +96,13 @@ export function createMissionAgentBus({
   }
 
   async function list({ projectId, missionId, planDigest, agentId, taskId, claimId, missionFence, after = null, limit = 50 } = {}) {
-    if (typeof projectId !== 'string' || !/^[a-f0-9]{32}$/.test(projectId) ||\n        typeof taskId !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(taskId) ||\n        typeof claimId !== 'string' || !/^[A-Za-z0-9_-]{1,160}$/.test(claimId) ||\n        !isRecord(missionFence) || missionFence.missionId !== missionId ||\n        typeof missionFence.runId !== 'string' || typeof missionFence.attemptId !== 'string' ||\n        !Number.isSafeInteger(missionFence.generation) || missionFence.generation < 1 ||\n        typeof missionId !== 'string' || !ID.test(missionId) ||
+    if (typeof projectId !== 'string' || !/^[a-f0-9]{32}$/.test(projectId) ||
+        typeof taskId !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(taskId) ||
+        typeof claimId !== 'string' || !/^[A-Za-z0-9_-]{1,160}$/.test(claimId) ||
+        !isRecord(missionFence) || missionFence.missionId !== missionId ||
+        typeof missionFence.runId !== 'string' || typeof missionFence.attemptId !== 'string' ||
+        !Number.isSafeInteger(missionFence.generation) || missionFence.generation < 1 ||
+        typeof missionId !== 'string' || !ID.test(missionId) ||
         typeof planDigest !== 'string' || !HASH.test(planDigest) ||
         typeof agentId !== 'string' || !AGENT_ID.test(agentId) ||
         (after !== null && (typeof after !== 'string' || !ID.test(after))) ||
