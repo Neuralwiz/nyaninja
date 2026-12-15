@@ -15,6 +15,7 @@ import {buildMissionSenseFabric,formatMissionSenseFabric} from './mission-sense-
 import {forecastToolFailures,formatToolFailureForecast} from './tool-failure-forecast.mjs';
 import {buildOrientationCore,formatOrientationCore} from './orientation-core.mjs';
 import {buildCoreResonance,formatCoreResonance} from './core-resonance.mjs';
+import {summarizePredictionCalibration} from '../reality/prediction-calibration.mjs';
 import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const bounded=(value,limit=12000)=>{
@@ -251,6 +252,7 @@ export async function runAgent({
  let phantomReflex=previousPhantomReceipt?.output?.reflexState??null,lastPhantomDigest=null;
  let lastAegisStateKey=null;
  let lastThermalStateKey=null,lastCognitiveIntentKey=null,lastOrientationDigest=null,lastSenseFabricKey=null,lastToolFailureForecastKey=null,lastCoreResonanceDigest=null;
+ let predictionCalibration=null,lastPredictionCalibrationKey=null;
  let lastPhantomObservedToolSeq=Number.isSafeInteger(previousPhantomReceipt?.output?.lastToolReceiptSeq)?previousPhantomReceipt.output.lastToolReceiptSeq:0;
  const upsertSystemSelfModel=list=>{
   const index=list.findIndex(message=>message?.role==='system'&&typeof message.content==='string'&&
@@ -605,7 +607,29 @@ export async function runAgent({
   }
   // Core Resonance reflects the owner-approved direction against the shared sensory pulse.
   // It can surface tensions and protective posture, but cannot change goals or authorize actions.
-  const coreResonance=buildCoreResonance({orientation,senseFabric,cognitiveIntent});
+  const predictionEntries=journal.entries.filter(entry =>
+   entry?.name==='reality.prediction_recorded' || entry?.name==='reality.prediction_resolved');
+  const predictionCalibrationKey=predictionEntries.length+':'+
+   predictionEntries.filter(entry=>entry.name==='reality.prediction_resolved').length;
+  if(predictionCalibrationKey!==lastPredictionCalibrationKey){
+   try {
+    predictionCalibration=await summarizePredictionCalibration({journal,projectId:journal.projectId??null});
+   } catch {
+    predictionCalibration={status:'unavailable',recorded:0,resolved:0,pending:0,
+     meanBrierScore:null,meanLogLoss:null,hitRate:null,confidenceProfile:{expectedCalibrationError:null},
+     calibrationClaim:false};
+   }
+   await record({kind:'cognition',name:'mission.prediction_calibration',status:'completed',
+    input:{step,source:'trusted_resolved_prediction_receipts'},
+    output:{status:predictionCalibration.status,recorded:predictionCalibration.recorded,
+     resolved:predictionCalibration.resolved,pending:predictionCalibration.pending,
+     meanBrierScore:predictionCalibration.meanBrierScore,meanLogLoss:predictionCalibration.meanLogLoss,
+     hitRate:predictionCalibration.hitRate,
+     expectedCalibrationError:predictionCalibration.confidenceProfile?.expectedCalibrationError??null,
+     calibrationClaim:false,policyUpdated:false,actionTaken:false,executionAuthority:'none'}});
+   lastPredictionCalibrationKey=predictionCalibrationKey;
+  }
+  const coreResonance=buildCoreResonance({orientation,senseFabric,cognitiveIntent,calibration:predictionCalibration});
   const coreResonanceMessage={role:'system',content:formatCoreResonance(coreResonance)};
   const upsertCoreResonance=list=>{
    const index=list.findIndex(message=>message?.role==='system'&&typeof message.content==='string'&&
