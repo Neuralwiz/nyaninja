@@ -17,12 +17,12 @@ const MAX_PAGE_SIZE = 100;
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 
 function validateIdentity(value, code = 'MISSION_AGENT_MESSAGE_INVALID') {
-  if (!isRecord(value) || typeof value.missionId !== 'string' || !ID.test(value.missionId) ||
+  if (!isRecord(value) || typeof value.projectId !== 'string' || !/^[a-f0-9]{32}$/.test(value.projectId) ||\n      typeof value.missionId !== 'string' || !ID.test(value.missionId) ||
       typeof value.planDigest !== 'string' || !HASH.test(value.planDigest) ||
       typeof value.messageId !== 'string' || !ID.test(value.messageId) ||
       typeof value.fromAgentId !== 'string' || !AGENT_ID.test(value.fromAgentId) ||
       typeof value.toAgentId !== 'string' || !(value.toAgentId === '*' || AGENT_ID.test(value.toAgentId)) ||
-      !MESSAGE_TYPES.has(value.type)) fail(code);
+      !MESSAGE_TYPES.has(value.type) ||\n      typeof value.taskId !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(value.taskId) ||\n      typeof value.claimId !== 'string' || !/^[A-Za-z0-9_-]{1,160}$/.test(value.claimId) ||\n      !isRecord(value.missionFence) || value.missionFence.missionId !== value.missionId ||\n      typeof value.missionFence.runId !== 'string' || typeof value.missionFence.attemptId !== 'string' ||\n      !Number.isSafeInteger(value.missionFence.generation) || value.missionFence.generation < 1) fail(code);
 }
 
 function boundedPayload(payload) {
@@ -81,7 +81,7 @@ export function createMissionAgentBus({
     const messageDigest = sha256(canonicalJson(body));
     const record = Object.freeze({ ...body, messageDigest });
     const key = `mission-agent-message:${sha256(input.missionId)}:${sha256(input.messageId)}`;
-    const result = await store.appendIfAbsent(key, record);
+    const result = await store.appendIfAbsent(key, record, { projectId: input.projectId });
     if (result?.inserted === true) return { status: 'sent', message: record };
     if (result?.existing?.messageDigest === messageDigest) {
       return { status: 'duplicate', message: result.existing };
@@ -89,17 +89,17 @@ export function createMissionAgentBus({
     fail('MISSION_AGENT_MESSAGE_IDEMPOTENCY_CONFLICT');
   }
 
-  async function list({ missionId, planDigest, agentId, after = null, limit = 50 } = {}) {
-    if (typeof missionId !== 'string' || !ID.test(missionId) ||
+  async function list({ projectId, missionId, planDigest, agentId, taskId, claimId, missionFence, after = null, limit = 50 } = {}) {
+    if (typeof projectId !== 'string' || !/^[a-f0-9]{32}$/.test(projectId) ||\n        typeof taskId !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(taskId) ||\n        typeof claimId !== 'string' || !/^[A-Za-z0-9_-]{1,160}$/.test(claimId) ||\n        !isRecord(missionFence) || missionFence.missionId !== missionId ||\n        typeof missionFence.runId !== 'string' || typeof missionFence.attemptId !== 'string' ||\n        !Number.isSafeInteger(missionFence.generation) || missionFence.generation < 1 ||\n        typeof missionId !== 'string' || !ID.test(missionId) ||
         typeof planDigest !== 'string' || !HASH.test(planDigest) ||
         typeof agentId !== 'string' || !AGENT_ID.test(agentId) ||
         (after !== null && (typeof after !== 'string' || !ID.test(after))) ||
         !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_PAGE_SIZE) {
       fail('MISSION_AGENT_MESSAGE_QUERY_INVALID');
     }
-    const authorization = await authorizeRead({ missionId, planDigest, agentId });
+    const authorization = await authorizeRead({ projectId, missionId, planDigest, agentId, taskId, claimId, missionFence });
     if (authorization?.allowed !== true) fail('MISSION_AGENT_MESSAGE_READ_DENIED');
-    const rows = await store.list(`mission-agent-message:${sha256(missionId)}:`, { missionId });
+    const rows = await store.list(`mission-agent-message:${sha256(missionId)}:`, { projectId, missionId });
     if (!Array.isArray(rows)) fail('MISSION_AGENT_MESSAGE_STORE_INVALID');
     const visible = rows.filter(row => row?.schema === 'nyaninja/mission-agent-message/v1' &&
       row.missionId === missionId && row.planDigest === planDigest &&
