@@ -189,7 +189,6 @@ export function createBrowserTools({ runBrowser, emit = () => {}, onDocument = n
       emit({ type: 'execution.browser_started', tool: 'browser_site_audit', url: startUrl, maxPages: pageLimit });
       const pages = [];
       let screenshot = null;
-      let firstSnapshot = null;
       const inspectCurrentPage = async () => {
         const raw = await runBrowser(buildSnapshotProgram({ maxNodes: nodeLimit, marks: false }));
         const evidence = evidenceOf(raw);
@@ -213,7 +212,6 @@ export function createBrowserTools({ runBrowser, emit = () => {}, onDocument = n
           emit({ type: 'execution.browser_completed', tool: 'browser_site_audit', status: output.status, success: false });
           return output;
         }
-        firstSnapshot = first.snapshot;
         screenshot = first.screenshot;
         pages.push({ status: 'inspected', ...summarizeWebsiteAuditPage(first.snapshot) });
         const plan = buildWebsiteAuditPlan(first.snapshot, { maxPages: pageLimit, allowedOrigin: new URL(startUrl).origin });
