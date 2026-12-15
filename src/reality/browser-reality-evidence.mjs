@@ -139,6 +139,7 @@ export function createBrowserRealityEvidenceProducer({
             { kind: 'browser_session', id: provenance.browserSessionId },
             { kind: 'browser_tab', id: provenance.tabId },
             { kind: 'browser_step', id: provenance.stepId },
+            { kind: 'browser_provenance', id: captureSubject, digest: sha256(canonical(provenance)) },
             { kind: 'browser_artifact', id: artifactId, digest: artifact.digest }
           ]
         });
