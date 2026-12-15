@@ -194,7 +194,7 @@ function requestsNewProject(message){
  if(!value)return false;
  // Project switching is deliberately conservative. A casual "make the game better",
  // "continue the game" or a quoted discussion about a new game must never fork a project.
- return /^(?:(?:skapa|bygg(?:a)?|starta|gör)\s+(?:ett\s+)?nytt\s+(?:spel|projekt)|(?:create|build|make|start)\s+(?:a\s+)?new\s+(?:game|project)|(?:jag vill|vi vill)\s+(?:skapa|bygga|göra)\s+(?:ett\s+)?nytt\s+(?:spel|projekt))\b/i.test(value);
+ return /^(?:(?:skapa|bygg(?:a)?|starta|gör)\s+(?:ett\s+)?nytt\s+(?:spel|projekt)(?![-\s]+(?:läge|mode|level|feature|karaktär|character)\b)|(?:create|build|make|start)\s+(?:a\s+)?new\s+(?:game|project)(?!\s+(?:mode|level|feature|character)\b)|(?:jag vill|vi vill)\s+(?:skapa|bygga|göra)\s+(?:ett\s+)?nytt\s+(?:spel|projekt))\b/i.test(value);
 }
 let resumingFreshProjectDraft=false;
 async function resumeFreshProjectDraft(){
