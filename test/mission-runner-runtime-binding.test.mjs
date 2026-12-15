@@ -29,7 +29,7 @@ function makeSnapshot({ repository = 'Neuralwiz/nyaninja', commit = 'c'.repeat(4
     repository, repositoryId: 123, requestedRef: 'main',
     resolvedCommitSha: commit, upstreamTreeSha: 'd'.repeat(40),
     defaultBranch: 'main', files: [{ path: 'src/index.mjs', sha: 'e'.repeat(40), size: 12, mode: '100644' }],
-    fileCount: 1, totalBytes: 12, excludedPaths: [], unsupportedPaths: [],
+    fileCount: 1, totalBytes: status === 'ready_with_protected_exclusions' ? 20 : 12,\n    excludedPaths: status === 'ready_with_protected_exclusions' ? ['.env'] : [], unsupportedPaths: [],
     complete: true, status
   };
   return {
@@ -145,4 +145,14 @@ test('runtime binding remains disabled without operator configuration and parses
   assert.throws(() => parseMissionRunnerCapabilityBindings(JSON.stringify([{
     ...capabilityBindings[0], allowedWritePaths: ['../outside']
   }])), /MISSION_RUNNER_CAPABILITY_CONFIG_INVALID/);
+});
+
+test('resolver accepts complete snapshots with protected files excluded from materialization', async () => {
+  const record = makeSnapshot({ status: 'ready_with_protected_exclusions' });
+  const coordinator = makeCoordinator({ record });
+  const resolver = createMissionRunnerJobResolver({ coordinator, capabilityBindings });
+  const result = await resolver({
+    projectId, task: { id: 'repair-1', goal: 'Fix test', capability: { id: 'code.repair', version: '1' } }
+  });
+  assert.equal(result.source.commitSha, 'c'.repeat(40));
 });
