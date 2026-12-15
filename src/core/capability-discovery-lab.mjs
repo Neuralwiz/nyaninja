@@ -17,7 +17,7 @@ const boundedText = (value, max) => typeof value === 'string' && value.trim().le
 function validateMeasurement(value, label) {
   if (!value || !['baseline', 'candidate', 'no_change'].includes(value.arm) ||
       !['development', 'holdout'].includes(value.partition) ||
-      !boundedText(value.environmentDigest, 64) || !HASH.test(value.evaluatorDigest ?? '') ||
+      !HASH.test(value.environmentDigest ?? '') || !HASH.test(value.evaluatorDigest ?? '') ||
       !HASH.test(value.evidenceDigest ?? '') || !Number.isInteger(value.attempts) ||
       value.attempts < 1 || value.attempts > 10000 ||
       !Number.isInteger(value.verifiedSuccesses) || value.verifiedSuccesses < 0 ||
