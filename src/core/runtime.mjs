@@ -745,6 +745,90 @@ export function createNyaNinjaRuntime({
       independentlyVerified, journalReceipt: { id: receipt.id, hash: receipt.hash } });
   };
 
+  const evaluateCapabilityCandidate = async ({
+    proposal, gapDigest, researchDigest, hypothesesDigest, hypothesisId,
+    baseline, candidate, contract, cases, timeoutMs = 30_000
+  } = {}) => {
+    if (!capabilitySandbox) throw new Error('CAPABILITY_SANDBOX_NOT_CONNECTED');
+    if (!verifyRegistryCompositionProposal(proposal)) throw new Error('CAPABILITY_CANDIDATE_PROPOSAL_INVALID');
+    const proposalDigest = proposal.proposal.digest;
+    const lineage = sharedJournal.entries;
+    const proposalReceipt = lineage.find(entry => entry.name === 'cognition.capability_composition_proposed' &&
+      entry.output?.proposalDigest === proposalDigest && entry.input?.gapDigest === gapDigest &&
+      entry.input?.researchDigest === researchDigest && entry.input?.hypothesesDigest === hypothesesDigest &&
+      entry.input?.hypothesisId === hypothesisId);
+    const hypothesisReceipt = lineage.find(entry => entry.name === 'cognition.capability_hypotheses_recorded' &&
+      entry.input?.gapDigest === gapDigest && entry.input?.researchDigest === researchDigest &&
+      entry.input?.hypothesesDigest === hypothesesDigest &&
+      entry.output?.candidates?.some(item => item.id === hypothesisId && item.strategy === 'compose_existing'));
+    const researchReceipt = lineage.find(entry => entry.name === 'cognition.capability_research_recorded' &&
+      entry.input?.gapDigest === gapDigest && entry.input?.researchDigest === researchDigest);
+    if (!proposalReceipt || !hypothesisReceipt || !researchReceipt) {
+      throw new Error('CAPABILITY_CANDIDATE_NOT_BOUND_TO_MISSION_RESEARCH');
+    }
+    if (!baseline || !Array.isArray(baseline.files) || !candidate || !Array.isArray(candidate.files) ||
+        candidate.files.length < 1 || !Array.isArray(cases) || cases.length < 1 ||
+        !Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 60_000) {
+      throw new Error('CAPABILITY_CANDIDATE_PACKAGE_INVALID');
+    }
+    const candidateDigest = createHash('sha256').update(JSON.stringify(candidate.files.map(file => ({
+      path: file.path, content: file.content, sha256: file.sha256
+    })))).digest('hex');
+    const selectedHypothesis = hypothesisReceipt.output.candidates.find(item => item.id === hypothesisId);
+    if (selectedHypothesis.candidateDigest !== candidateDigest) {
+      throw new Error('CAPABILITY_CANDIDATE_DIGEST_DOES_NOT_MATCH_HYPOTHESIS');
+    }
+    let result;
+    try {
+      result = await capabilitySandbox.evaluateCandidate({
+        candidateId: hypothesisId, baseline, candidate, contract, cases, timeoutMs
+      });
+    } catch (error) {
+      const receipt = await sharedJournal.append({
+        kind: 'cognition', name: 'cognition.capability_candidate_sandbox_evaluated', status: 'unknown',
+        input: { missionId, projectId, proposalDigest, gapDigest, researchDigest, hypothesesDigest, hypothesisId, candidateDigest },
+        output: { reason: 'SANDBOX_EVALUATION_FAILED',
+          errorCode: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? '')) ? String(error.message) : 'SANDBOX_EVALUATION_FAILED',
+          productionAccess: false, productionMutation: false, executionAuthority: 'none' }
+      });
+      return Object.freeze({ status: 'unknown', candidateDigest,
+        journalReceipt: { id: receipt.id, hash: receipt.hash } });
+    }
+    const boundary = result?.sandbox?.boundaryProbe;
+    const boundaryVerified = boundary?.hostHidden === true &&
+      boundary?.workspaceReadOnly === true && boundary?.networkBlocked === true &&
+      result?.sandbox?.networkPolicy === 'deny-public-egress-v1';
+    const artifactBound = /^[a-f0-9]{64}$/.test(result?.artifactDigest ?? '') &&
+      result.artifactDigest === candidateDigest;
+    const executionCompleted = result?.status === 'completed' && result.exitCode === 0 &&
+      Array.isArray(result.results) && result.results.length === cases.length;
+    const caseResults = executionCompleted ? result.results : [];
+    const candidateCasesPassed = executionCompleted && caseResults.every(item => item?.ok === true);
+    const testSuitePassed = result?.sandbox?.testSuite == null || result.sandbox.testSuite.passed === true;
+    const status = boundaryVerified && artifactBound && executionCompleted ? 'completed'
+      : result?.status === 'failed' || !boundaryVerified ? 'blocked' : 'unknown';
+    const receipt = await sharedJournal.append({
+      kind: 'cognition', name: 'cognition.capability_candidate_sandbox_evaluated', status,
+      input: { missionId, projectId, proposalDigest, gapDigest, researchDigest, hypothesesDigest, hypothesisId,
+        candidateDigest, baselineDigest: baseline.digest, timeoutMs },
+      output: {
+        artifactDigest: result?.artifactDigest ?? null, logsDigest: result?.logsDigest ?? null,
+        boundaryVerified, boundaryProbe: boundary ?? null, executionCompleted,
+        candidateCasesPassed, testSuitePassed,
+        results: caseResults.map(item => ({ ok: item?.ok === true,
+          resultDigest: createHash('sha256').update(JSON.stringify(item ?? null)).digest('hex') })),
+        candidateAccepted: false, independentlyVerified: false,
+        productionAccess: false, productionMutation: false, executionAuthority: 'none'
+      }
+    });
+    return Object.freeze({
+      status, candidateDigest, boundaryVerified, executionCompleted,
+      candidateCasesPassed, testSuitePassed, candidateAccepted: false,
+      artifactDigest: result?.artifactDigest ?? null, logsDigest: result?.logsDigest ?? null,
+      journalReceipt: { id: receipt.id, hash: receipt.hash }
+    });
+  };
+
   const assessCapabilityPromotion = async ({ evaluation, candidateDigest, independentAttestation, ownerApproval } = {}) => {
     const evaluationRecorded = sharedJournal.entries.some(entry =>
       entry.name === 'cognition.capability_experiment_evaluated' &&
@@ -821,6 +905,7 @@ export function createNyaNinjaRuntime({
     proposeCapabilityComposition,
     buildCapabilityCandidate,
     probeCapabilitySandbox,
+    evaluateCapabilityCandidate,
     assessCapabilityPromotion,
     summarizePredictionCalibration,
     evaluateMissionTwin,
