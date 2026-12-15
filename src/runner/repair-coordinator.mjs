@@ -27,6 +27,8 @@ import { createWorldSessionStore } from './world-session-store.mjs';
 import { parseBotProfilesConfig } from '../core/bot-profiles.mjs';
 import { armRunnerReconciliationAlarm } from './runner-lifecycle-alarm.mjs';
 import { assertExpectedMissionFence } from './mission-fence.mjs';
+import { createMissionAgentBus } from '../core/mission-agent-bus.mjs';
+import { createMissionAgentAuthorization } from '../core/mission-agent-authorization.mjs';
 
 function missionCapabilityProfilesFromEnvironment(env) {
   const encoded = env.MISSION_CAPABILITY_PROFILES_JSON;
@@ -409,6 +411,37 @@ export class RepairCoordinator extends DurableObject {
 
   appendJournalEntry({ key, value } = {}) { return this.journalStore.append(key, value); }
   listJournalEntries({ prefix } = {}) { return this.journalStore.list(prefix); }
+
+  createMissionAgentBusForProject(projectId) {
+    if (typeof projectId !== 'string' || !/^[a-f0-9]{32}$/.test(projectId)) {
+      throw new Error('MISSION_AGENT_PROJECT_ID_INVALID');
+    }
+    const store = createMissionJournalAgentMessageStore({
+      missionStore: this.missionStore,
+      resolveProjectId: async (missionId, context) => {
+        if (context?.projectId !== projectId) return null;
+        const mission = await this.missionStore.getMission({ projectId, missionId });
+        return mission?.projectId === projectId ? projectId : null;
+      }
+    });
+    const authorization = createMissionAgentAuthorization({
+      projectId,
+      missionStore: this.missionStore,
+      taskStore: this.missionTaskStore,
+      runLeaseStore: this.missionRunLeaseStore
+    });
+    return createMissionAgentBus({
+      store,
+      authorizeSend: authorization.authorizeSend,
+      authorizeRead: authorization.authorizeRead
+    });
+  }
+  sendMissionAgentMessage({ projectId, ...message } = {}) {
+    return this.createMissionAgentBusForProject(projectId).send({ projectId, ...message });
+  }
+  listMissionAgentMessages({ projectId, ...query } = {}) {
+    return this.createMissionAgentBusForProject(projectId).list({ projectId, ...query });
+  }
 
   appendMissionEvent(command) { return this.missionStore.append(command); }
   getMissionTaskStates(input) { return this.missionTaskStore.getTaskStates(input); }
