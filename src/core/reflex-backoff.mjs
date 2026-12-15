@@ -36,7 +36,7 @@ export function transitionReflexBackoff(previous = null, observation = {}, optio
   } else if (mode === 'cooldown') {
     if (age >= cooldownMs) { mode='probe'; reason='cooldown_elapsed_probe_only'; probeCount=0; }
   } else if (mode === 'probe') {
-    if (observation.probeOutcome === 'healthy') { mode='recovery'; reason='probe_healthy'; }
+    if (observation.probeOutcome === 'healthy' || (observation.progress === true && pressure < thresholds.watch)) { mode='recovery'; reason='probe_healthy'; }
     else if (observation.probeOutcome === 'unhealthy' || pressure >= thresholds.throttle) {
       mode='cooldown'; reason='probe_unhealthy'; cooldownMs=Math.min(options.maxCooldownMs ?? 30000,Math.max(options.baseCooldownMs ?? 2000,(prior.cooldownMs ?? 1000)*2)); probeCount++;
     }
