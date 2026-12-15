@@ -41,8 +41,7 @@ function boundedPayload(payload) {
  * queue, runtime, permissions, or competing source of truth.
  */
 export function createMissionAgentBus({
-  store, authorizeSend, authorizeRead, now = () => new Date(),
-  maxMessagesPerMission = 2000
+  store, authorizeSend, authorizeRead, now = () => new Date()
 } = {}) {
   if (typeof store?.appendIfAbsent !== 'function' || typeof store?.list !== 'function') {
     fail('MISSION_AGENT_BUS_STORE_REQUIRED');
@@ -50,10 +49,6 @@ export function createMissionAgentBus({
   if (typeof authorizeSend !== 'function' || typeof authorizeRead !== 'function') {
     fail('MISSION_AGENT_BUS_AUTHORIZERS_REQUIRED');
   }
-  if (!Number.isSafeInteger(maxMessagesPerMission) || maxMessagesPerMission < 1 || maxMessagesPerMission > 10000) {
-    fail('MISSION_AGENT_BUS_POLICY_INVALID');
-  }
-
   async function send(input) {
     validateIdentity(input);
     const payload = boundedPayload(input.payload);
@@ -109,7 +104,15 @@ export function createMissionAgentBus({
     const visible = rows.filter(row => row?.schema === 'nyaninja/mission-agent-message/v1' &&
       row.missionId === missionId && row.planDigest === planDigest &&
       (row.toAgentId === '*' || row.toAgentId === agentId || row.fromAgentId === agentId));
-    const start = after === null ? 0 : visible.findIndex(row => row.messageId === after) + 1;
+    for (const row of visible) {
+      const { messageDigest, ...body } = row;
+      if (typeof messageDigest !== 'string' || sha256(canonicalJson(body)) !== messageDigest) {
+        fail('MISSION_AGENT_MESSAGE_INTEGRITY_FAILED');
+      }
+    }
+    const cursorIndex = after === null ? -1 : visible.findIndex(row => row.messageId === after);
+    if (after !== null && cursorIndex < 0) fail('MISSION_AGENT_MESSAGE_CURSOR_INVALID');
+    const start = cursorIndex + 1;
     const page = visible.slice(Math.max(0, start), Math.max(0, start) + limit);
     return {
       messages: page,
