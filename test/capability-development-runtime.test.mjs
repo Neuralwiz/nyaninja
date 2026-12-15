@@ -1,0 +1,91 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
+
+const hash = value => createHash('sha256').update(value).digest('hex');
+
+test('runtime binds capability gap, competing hypotheses, evaluation and approval to one journal', async () => {
+  const runtime = createNyaNinjaRuntime({
+    runId: 'capability-cycle-runtime',
+    verifyCapabilityAttestation: attestation => attestation.signature === 'trusted-verifier-signature',
+    verifyCapabilityOwnerApproval: approval => approval.signature === 'trusted-owner-signature'
+  });
+  const sourceReceipt = await runtime.journal.append({
+    kind: 'requirement', name: 'requirement.verification_gap', status: 'completed',
+    input: { taskClass: 'unseen structured problem solving' },
+    output: { gap: 'cross-domain transfer did not generalize' }
+  });
+  const { gap } = await runtime.recordCapabilityGap({
+    gapId: 'gap-runtime-001', capability: 'cross_domain_transfer',
+    taskClass: 'unseen structured problem solving',
+    observation: 'A verified method did not transfer to a new task class.',
+    impact: 'The mission required repeated manual recovery.',
+    evidence: [{ receiptId: sourceReceipt.id, receiptHash: sourceReceipt.hash, kind: 'verification_gap' }]
+  });
+  const candidateDigest = hash('candidate');
+  const baselineDigest = hash('baseline');
+  const { hypotheses } = await runtime.recordCapabilityHypotheses({
+    gap,
+    hypotheses: [
+      { id: 'reuse', strategy: 'reuse_existing', explanation: 'Improve tool selection.',
+        prediction: 'Better holdout performance.', candidateDigest: hash('reuse'),
+        baselineDigest, sourceDigests: [hash('source-a')] },
+      { id: 'compose', strategy: 'compose_existing', explanation: 'Compose existing tools.',
+        prediction: 'Better transfer with bounded effects.', candidateDigest,
+        baselineDigest, sourceDigests: [hash('source-b')] },
+      { id: 'control', strategy: 'no_change', explanation: 'Keep current implementation.',
+        prediction: 'The apparent gap may be noise.', candidateDigest: baselineDigest,
+        baselineDigest, sourceDigests: [] }
+    ]
+  });
+  assert.equal(hypotheses.gapDigest, gap.digest);
+
+  const { experiment } = await runtime.createCapabilityExperiment({
+    experimentId: 'runtime-experiment-001', capability: gap.capability,
+    taskClass: gap.taskClass, hypothesis: 'Composition improves transfer.',
+    counterHypothesis: 'The apparent gain is noise.',
+    baselineDigest, candidateDigest, evaluatorDigest: hash('evaluator'),
+    successCriteria: ['holdout gain', 'no regression'],
+    resourceBudget: { maxAttempts: 100, maxCostUnits: 500 }
+  });
+  const measurements = ['baseline', 'candidate', 'no_change'].flatMap(arm =>
+    ['development', 'holdout'].map(partition => ({
+      arm, partition,
+      environmentDigest: arm === 'candidate' ? candidateDigest : baselineDigest,
+      evaluatorDigest: hash('evaluator'), evidenceDigest: hash(arm + ':' + partition),
+      attempts: 10, verifiedSuccesses: arm === 'candidate' ? 8 : 5,
+      costUnits: 10, latencyMs: 100, regressions: 0
+    }))
+  );
+  const evaluation = await runtime.evaluateCapabilityExperiment({ experiment, measurements });
+  assert.equal(evaluation.verdict, 'capability_gain_supported');
+
+  const assessment = await runtime.assessCapabilityPromotion({
+    evaluation, candidateDigest,
+    independentAttestation: {
+      status: 'passed', evaluationDigest: evaluation.digest,
+      candidateDigest, verifierId: 'independent-verifier',
+      signature: 'trusted-verifier-signature'
+    },
+    ownerApproval: {
+      status: 'approved', evaluationDigest: evaluation.digest,
+      candidateDigest, approverId: 'owner',
+      signature: 'trusted-owner-signature'
+    }
+  });
+  assert.equal(assessment.recommendation, 'approved_for_separate_registration_review');
+  assert.equal(assessment.authority.registryChanged, false);
+  assert.equal(runtime.journal.entries.at(-1).name, 'cognition.capability_promotion_assessed');
+  assert.equal(runtime.journal.entries.at(-1).output.executionAuthority, 'none');
+});
+
+test('runtime refuses capability gaps whose evidence is not an exact mission receipt', async () => {
+  const runtime = createNyaNinjaRuntime({ runId: 'capability-cycle-unbound' });
+  await assert.rejects(() => runtime.recordCapabilityGap({
+    gapId: 'gap-runtime-002', capability: 'missing_capability',
+    taskClass: 'new task', observation: 'A capability is missing.',
+    impact: 'The task cannot be completed.',
+    evidence: [{ receiptId: 'r999', receiptHash: hash('invented'), kind: 'verification_gap' }]
+  }), /CAPABILITY_GAP_EVIDENCE_NOT_IN_MISSION_JOURNAL/);
+});
