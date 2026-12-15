@@ -33,8 +33,9 @@ export function projectRunnerJobToMissionTaskState(job) {
   };
   const signedResultBound = typeof identity.runnerJobId === 'string' &&
     DIGEST.test(identity.resultDigest ?? '') && DIGEST.test(identity.receiptDigest ?? '') &&
-    DIGEST.test(identity.artifactDigest ?? '') && validTime(job?.updatedAt);
+    validTime(job?.updatedAt);
   if (signedResultBound && job?.state === 'completed' && verification?.status === 'passed' &&
+      DIGEST.test(identity.artifactDigest ?? '') &&
       typeof verification.verifierId === 'string' &&
       typeof verification.evaluatorSha256 === 'string' &&
       typeof verification.evidenceDigest === 'string') {
@@ -88,7 +89,8 @@ export function buildRunnerMissionTaskSettlementEvent({ job, link, state, taskSt
       typeof link.taskId !== 'string' || typeof link.planDigest !== 'string' ||
       typeof link.claimId !== 'string' || !DIGEST.test(link.planDigest) ||
       !DIGEST.test(job.resultDigest ?? '') || !DIGEST.test(job.receiptDigest ?? '') ||
-      !DIGEST.test(job.artifactDigest ?? '')) return null;
+      (state.verification.status === 'passed' && !DIGEST.test(job.artifactDigest ?? '')) ||
+      (job.artifactDigest != null && !DIGEST.test(job.artifactDigest))) return null;
   const idempotencyKey = 'mission-runner-settlement:' + sha256(canonicalJson({
     projectId: job.projectId, missionId: job.missionId,
     planDigest: link.planDigest, taskId: link.taskId, claimId: link.claimId
