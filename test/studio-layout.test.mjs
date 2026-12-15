@@ -317,9 +317,10 @@ test("Launching a saved game opens Studio, and closing it gives a phone its chat
 });
 
 test("Continuing or improving a game never silently creates a new project", () => {
-  const match = appScript.match(/function requestsNewProject\(message\)\{[\\s\\S]*?\\n\}/);
-  assert.ok(match, "the project-intent guard exists");
-  const requestsNewProject = new Script(match[0] + "; requestsNewProject").runInNewContext();
+  const start = appScript.indexOf("function requestsNewProject(message){");
+  const end = appScript.indexOf("\n}", start);
+  assert.ok(start >= 0 && end > start, "the project-intent guard exists");
+  const requestsNewProject = new Script(appScript.slice(start, end + 2) + "; requestsNewProject").runInNewContext();
   for (const prompt of [
     "Fortsätt",
     "Fortsätt utveckla spelet",
