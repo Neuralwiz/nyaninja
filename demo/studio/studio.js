@@ -192,7 +192,9 @@ function startNewProject({prompt=null}={}){
 function requestsNewProject(message){
  const value=String(message||"").replace(/\s+/g," ").trim();
  if(!value)return false;
- return /\b(?:skapa|bygg(?:a)?|gör(?:a)?|starta|börja|create|build|make|start)\b[\s\S]{0,48}\b(?:ett\s+|en\s+|a\s+)?(?:nytt|ny|new)\s+(?:spel|projekt|game|project)\b(?![\s-]+(?:läge|mode|level|feature|karaktär|character|activity)\b)/i.test(value);
+ // Project switching is deliberately conservative. A casual "make the game better",
+ // "continue the game" or a quoted discussion about a new game must never fork a project.
+ return /^(?:(?:skapa|bygg|starta)\s+(?:ett\s+)?nytt\s+(?:spel|projekt)|(?:create|build|start)\s+(?:a\s+)?new\s+(?:game|project)|(?:jag vill|vi vill)\s+(?:skapa|bygga)\s+(?:ett\s+)?nytt\s+(?:spel|projekt))\b/i.test(value);
 }
 let resumingFreshProjectDraft=false;
 async function resumeFreshProjectDraft(){
@@ -1891,8 +1893,28 @@ let missionLibraryError=false;
 let gameLibraryLoading=false;
 let gameLibraryItems=[];
 const GAME_VERDICT_LABEL={proven:"Bevisat",partial:"Delvis bevisat",unplayable:"Ospelbart",not_run:"Ej testat"};
+async function deleteSavedGame(game,button){
+ if(!game?.saved||!game.projectId||!/^[a-f0-9]{32}$/.test(game.projectId)||!/^[a-f0-9]{64}$/.test(game.gameId||""))return;
+ const title=String(game.title||"den här spelversionen").slice(0,80);
+ if(!window.confirm("Radera den sparade versionen \""+title+"\" permanent? Det påverkar inte projektets aktuella arbetsfiler."))return;
+ button.disabled=true;button.textContent="Raderar…";
+ try{
+  const key=projectKeyFor(game.projectId);
+  if(!key)throw new Error("PROJECT_ACCESS_KEY_MISSING");
+  const response=await fetch("/v1/projects/"+encodeURIComponent(game.projectId)+"/games/"+encodeURIComponent(game.gameId),{
+   method:"DELETE",credentials:"same-origin",cache:"no-store",
+   headers:{accept:"application/json","x-nyaninja-project-key":key}
+  });
+  const payload=await response.json().catch(()=>null);
+  if(!response.ok||payload?.ok!==true)throw new Error(payload?.error||"SAVED_GAME_DELETE_FAILED");
+  gameLibraryItems=gameLibraryItems.filter(item=>!(item.projectId===game.projectId&&item.gameId===game.gameId));
+  $("#gameLibraryStatus").textContent=gameLibraryItems.length+" versioner i "+new Set(gameLibraryItems.map(item=>item.projectId)).size+" projekt";
+  renderGameLibrary();toast("Spelversionen raderades");
+ }catch(error){button.disabled=false;button.textContent="Radera";toast(error.message==="PROJECT_ACCESS_KEY_MISSING"?"Projektets åtkomstnyckel saknas.":"Kunde inte radera spelversionen.");}
+}
 function gameCard(game,{compact=false}={}){
- const button=document.createElement("button");button.type="button";button.className="game-card"+(compact?" compact":"");
+ const card=document.createElement("article");card.className="game-card"+(compact?" compact":"");
+ const launch=document.createElement("button");launch.type="button";launch.className="game-card-launch";
  const thumb=document.createElement("span");thumb.className="game-card-thumb";
  if(game.thumbnailUrl){const img=document.createElement("img");img.alt="";img.loading="lazy";img.decoding="async";img.src=game.thumbnailUrl;img.addEventListener("error",()=>img.remove(),{once:true});thumb.append(img);}
  else{const glyph=document.createElement("span");glyph.className="game-card-glyph";glyph.textContent=game.kind==="slot"?"◆":"▶";thumb.append(glyph);}
@@ -1904,19 +1926,36 @@ function gameCard(game,{compact=false}={}){
  const title=document.createElement("strong");title.className="game-card-title";title.textContent=game.title&&game.title!=="index.html"?game.title:(game.projectTitle||"Namnlöst spel");
  const meta=document.createElement("span");meta.className="game-card-meta";
  const when=game.savedAt?new Date(game.savedAt):game.updatedAt?new Date(game.updatedAt):null;
- meta.textContent=(game.saved?"Sparad":"Arbetsversion")+(when&&!isNaN(when)?" · "+when.toLocaleDateString("sv-SE",{day:"numeric",month:"short"}):"")+(game.current?"":" · annat projekt");
+ meta.textContent=(game.saved?"Sparad version":"Arbetsversion")+(when&&!isNaN(when)?" · "+when.toLocaleDateString("sv-SE",{day:"numeric",month:"short"}):"")+(game.current?"":" · annat projekt");
  copy.append(title,meta);
  const play=document.createElement("span");play.className="game-card-play";play.setAttribute("aria-hidden","true");play.textContent="▶";
- button.append(thumb,copy,play);button.setAttribute("aria-label","Starta "+title.textContent);
- button.addEventListener("click",()=>startSavedGame(game));
- return button;
+ launch.append(thumb,copy,play);launch.setAttribute("aria-label","Starta "+title.textContent);
+ launch.addEventListener("click",()=>startSavedGame(game));card.append(launch);
+ if(game.saved&&!compact){
+  const actions=document.createElement("div");actions.className="game-card-actions";
+  const remove=document.createElement("button");remove.type="button";remove.className="game-card-delete";remove.textContent="Radera";
+  remove.setAttribute("aria-label","Radera sparad version av "+title.textContent);
+  remove.addEventListener("click",()=>deleteSavedGame(game,remove));actions.append(remove);card.append(actions);
+ }
+ return card;
 }
 function renderGameLibrary(){
  const list=$("#gameLibraryList");list.replaceChildren();
  if(!gameLibraryItems.length){
-  const empty=document.createElement("div");empty.className="mission-library-empty";empty.textContent="Inga spel ännu. Varje spel NyaNinja bygger och testar sparas här automatiskt.";list.append(empty);return;
+  const empty=document.createElement("div");empty.className="mission-library-empty";empty.textContent="Inga spelversioner ännu. Fortsätt utveckla ett befintligt projekt eller skapa ett separat projekt när du verkligen vill börja om.";list.append(empty);renderRecentGames();return;
  }
- for(const game of gameLibraryItems)list.append(gameCard(game));
+ const groups=new Map();
+ for(const game of gameLibraryItems){const key=game.projectId||"unknown";if(!groups.has(key))groups.set(key,[]);groups.get(key).push(game);}
+ for(const [id,games] of groups){
+  const group=document.createElement("section");group.className="game-project-group";
+  const heading=document.createElement("div");heading.className="game-project-heading";
+  const name=document.createElement("strong");name.textContent=games[0].projectTitle||games[0].title||"Namnlöst projekt";
+  const count=document.createElement("span");count.textContent=games.length+" "+(games.length===1?"version":"versioner");
+  heading.append(name,count);group.append(heading);
+  const cards=document.createElement("div");cards.className="game-project-cards";
+  for(const game of games)cards.append(gameCard(game));
+  group.append(cards);list.append(group);
+ }
  renderRecentGames();
 }
 function renderRecentGames(){
@@ -1944,7 +1983,7 @@ async function loadGameLibrary(){
   }));
   gameLibraryItems=results.flat().sort((a,b)=>(b.savedAt||Date.parse(b.updatedAt||"")||0)-(a.savedAt||Date.parse(a.updatedAt||"")||0));
   $("#gameLibraryStatus").textContent=gameLibraryItems.length
-   ?gameLibraryItems.length+" spel · "+projects.length+" projekt"
+   ?gameLibraryItems.length+" versioner i "+new Set(gameLibraryItems.map(item=>item.projectId)).size+" projekt"
    :"Inga startbara spel ännu";
   renderGameLibrary();
  }catch{
