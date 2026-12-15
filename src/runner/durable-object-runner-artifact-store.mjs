@@ -23,7 +23,7 @@ function validate({ storage, bucket, projectId, prefix }) {
 function validatePath(path) {
   if (typeof path !== 'string' || path.length < 1 || path.length > 220 ||
       path.startsWith('/') || path.includes('\\') || !/^[A-Za-z0-9._/-]+$/.test(path) ||
-      path.split('/').some(part => !part || part === '.' || part === '..' || part.startsWith('.'))) {
+      path.split('/').some(part => !part || part === '.' || part === '..')) {
     fail('RUNNER_ARTIFACT_PATH_INVALID');
   }
   return path;
@@ -45,8 +45,7 @@ function normalizeFiles(files, deletedPaths = []) {
     const path = validatePath(file.path);
     if (seen.has(path)) fail('RUNNER_ARTIFACT_PATH_DUPLICATE');
     seen.add(path);
-    if (!(file.bytes instanceof Uint8Array) || file.bytes.byteLength < 1 ||
-        file.bytes.byteLength > RUNNER_ARTIFACT_MAX_FILE_BYTES) fail('RUNNER_ARTIFACT_FILE_SIZE_INVALID');
+    if (!(file.bytes instanceof Uint8Array) || file.bytes.byteLength > RUNNER_ARTIFACT_MAX_FILE_BYTES) fail('RUNNER_ARTIFACT_FILE_SIZE_INVALID');
     if (typeof file.contentType !== 'string' || !/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(file.contentType) ||
         file.contentType.length > 100) fail('RUNNER_ARTIFACT_CONTENT_TYPE_INVALID');
     totalBytes += file.bytes.byteLength;
@@ -179,7 +178,7 @@ export function createDurableObjectRunnerArtifactStore({ storage, bucket, projec
         if (seenPaths.has(file.path)) fail('RUNNER_ARTIFACT_PATH_DUPLICATE');
         seenPaths.add(file.path);
         if (!DIGEST.test(file.sha256 ?? '') || !Number.isSafeInteger(file.size) ||
-            file.size < 1 || file.size > RUNNER_ARTIFACT_MAX_FILE_BYTES) fail('RUNNER_ARTIFACT_MANIFEST_FILE_INVALID');
+            file.size < 0 || file.size > RUNNER_ARTIFACT_MAX_FILE_BYTES) fail('RUNNER_ARTIFACT_MANIFEST_FILE_INVALID');
         const key = baseKey(artifactDigest) + '/files/' + file.sha256;
         const bytes = await readObject(key, file.sha256, file.size);
         totalBytes += bytes.byteLength;
