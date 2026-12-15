@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
 import { createWorldForgeGameTool, WORLDFORGE_GAME_TOOL_SCHEMA } from '../src/worldforge/worldforge-game-tool.mjs';
 import { GAME_ASSET_SET_INPUT_SCHEMA } from '../src/core/game-asset-set.mjs';
 import { validateToolArguments } from '../src/core/tool-registry.mjs';
+import { verifyWorldForgeProjectBinding } from '../src/worldforge/world-game-bridge.mjs';
 
 const world = (id, production) => ({
   id, seed: 71, horizon: 6,
@@ -51,6 +53,28 @@ test('WorldForge chat tool creates paired simulation, scenario findings and a co
   const modelOutput = JSON.parse(modelOutputText);
   assert.equal(modelOutput.gameBrief.digest, result.gameBrief.digest);
   assert.ok(modelOutput.gameBrief.assetSetDraft.assets.length >= 2);
+});
+
+test('WorldForge project binding verifies the exact brief receipt and workspace file hash', async () => {
+  const runtime = createNyaNinjaRuntime({ runId: 'worldforge-project-binding-test' });
+  const tool = createWorldForgeGameTool({ runtime });
+  const result = await tool.execute({
+    baselineWorld: world('binding-baseline', 5),
+    candidateWorld: world('binding-candidate', 7)
+  });
+  const briefReceipt = runtime.journal.entries.find(entry =>
+    entry.name === 'cognition.worldforge_game_brief_created' &&
+    entry.output?.briefDigest === result.gameBrief.digest);
+  const bindingFile = result.gameBrief.projectBindingFile;
+  const file = { ...bindingFile,
+    sha256: createHash('sha256').update(bindingFile.content).digest('hex') };
+  const verified = verifyWorldForgeProjectBinding({ file, briefReceipt });
+  assert.equal(verified.status, 'verified');
+  assert.equal(verified.briefDigest, result.gameBrief.digest);
+  const tampered = { ...file, content: file.content.replace(result.gameBrief.digest, '0'.repeat(64)) };
+  tampered.sha256 = createHash('sha256').update(tampered.content).digest('hex');
+  assert.equal(verifyWorldForgeProjectBinding({ file: tampered, briefReceipt }).status, 'unknown');
+  assert.equal(verifyWorldForgeProjectBinding({ file, briefReceipt: null }).status, 'unknown');
 });
 
 test('WorldForge chat tool refuses unpaired seeds and leaves project generation untouched', async () => {
