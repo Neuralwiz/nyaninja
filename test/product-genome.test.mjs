@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { createProductGenomeSnapshot, assertProductGenomeSnapshot } from '../src/core/product-genome.mjs';
+import { createProductGenomeSnapshot, assertProductGenomeSnapshot, appendProductGenomeSnapshot } from '../src/core/product-genome.mjs';
 import { RunJournal, memoryJournalStore } from '../src/core/journal.mjs';
 import { validateRequirementContract } from '../src/core/requirement-contract.mjs';
 import { validateGameRequirementContract } from '../src/core/game-requirement-contract.mjs';
@@ -111,4 +111,18 @@ test('supports the existing open-vocabulary game requirement contract without ge
   assert.equal(snapshot.requirementModel.schema, 'nyaninja/game-requirement-contract/v1');
   assert.equal(snapshot.requirementModel.gameDesign.genre, 'emergent');
   assert.equal(snapshot.requirementModel.gameDesign.certainty, 'open');
+});
+
+
+test('records only the Product Genome digest in the existing append-only Mission journal', async () => {
+  const journal = new RunJournal({ runId: 'run-genome-append', missionId, store: memoryJournalStore() });
+  const snapshot = await createProductGenomeSnapshot({ missionId, planDigest, requirementContract });
+  const receipt = await appendProductGenomeSnapshot(journal, snapshot, {
+    missionId, planDigest, runId: journal.runId
+  });
+  assert.equal(receipt.name, 'product.genome_snapshot');
+  assert.equal(receipt.status, 'recorded');
+  assert.equal(receipt.input.genomeDigest, snapshot.genomeDigest);
+  assert.equal(receipt.input.projectProfileDigest, null);
+  assert.equal(await journal.verify(), true);
 });
