@@ -74,3 +74,18 @@ test('priority and stable identity resolve conflicting proposals reproducibly', 
   assert.equal(result.decisions[0].status, 'proposal_only');
   assert.equal(result.decisions[1].status, 'deferred_conflict');
 });
+
+test('agent decision fan-out is capped and reports omitted proposals', () => {
+  const agents = Array.from({ length: 3 }, (_, agentIndex) => ({
+    id: 'agent-' + agentIndex, role: 'bounded agent', priority: 50 - agentIndex,
+    goals: [], rules: Array.from({ length: 32 }, (_, ruleIndex) => ({
+      id: 'rule-' + ruleIndex, metric: 'risk', operator: 'gte', threshold: 0,
+      action: { kind: 'protect_population', targetId: 'target-' + agentIndex + '-' + ruleIndex, magnitude: 0.1 }
+    }))
+  }));
+  const policySet = createWorldPolicySet({ id: 'decision-budget', agents });
+  const result = evaluateWorldPolicies({ policySet, observations: { risk: 1 } });
+  assert.equal(result.decisions.length, 64);
+  assert.equal(result.summary.matchedRules, 96);
+  assert.equal(result.summary.decisionsOmittedByBudget, 32);
+});
