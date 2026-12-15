@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { verifyCapabilityEvaluation } from './capability-discovery-lab.mjs';
 
 const GAP_SCHEMA = 'nyaninja/capability-gap/v1';
 const HYPOTHESIS_SCHEMA = 'nyaninja/capability-hypotheses/v1';
@@ -124,8 +125,7 @@ export function assessCapabilityPromotion({
   evaluation, candidateDigest, independentAttestation = null,
   ownerApproval = null, verifyAttestation = null, verifyOwnerApproval = null
 } = {}) {
-  if (!evaluation || evaluation.schema !== 'nyaninja/capability-evaluation/v1' ||
-      !HASH.test(evaluation.digest ?? '') || evaluation.verdict !== 'capability_gain_supported' ||
+  if (!verifyCapabilityEvaluation(evaluation) || evaluation.verdict !== 'capability_gain_supported' ||
       !HASH.test(candidateDigest ?? '')) throw new Error('CAPABILITY_PROMOTION_EVIDENCE_INELIGIBLE');
   const attestationShapeValid = independentAttestation &&
     independentAttestation.status === 'passed' &&
