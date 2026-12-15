@@ -53,6 +53,7 @@ import { inspectProjectIntelligence } from '../core/project-intelligence.mjs';
 import { inspectProductExperience } from '../core/product-experience-intelligence.mjs';
 import { projectAccessCookieHeader, projectAccessKeyFromRequest } from './project-access.mjs';
 import { createGitHubRepositoryProvider, exchangeGitHubUserCode, refreshGitHubUserToken } from './github-repository-provider.mjs';
+import { createGitHubAgentTools } from './github-agent-tools.mjs';
 import { assessRepositoryWorkspaceManifest } from './repository-workspace-preflight.mjs';
 import { handleProjectImport } from './project-import.mjs';
 import { createBuildRepairContext, decideRepairAction } from '../repair/build-repair-bridge.mjs';
@@ -2397,43 +2398,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   });
 
   if (projectCoordinator && projectOwned) {
-    const resolveGitHubToolConnection = async accountId => {
-      if (!(await projectCoordinator.projectConnectionVaultAvailable?.())) throw new Error('PROJECT_CONNECTION_VAULT_KEY_UNAVAILABLE');
-      const stored = (await projectCoordinator.listProjectConnections({ projectId })).filter(item => item.provider === 'github');
-      if (!stored.length) throw new Error('GITHUB_CONNECTION_NOT_FOUND');
-      const selectedAccountId = accountId ?? (stored.length === 1 ? stored[0].accountId : null);
-      if (!selectedAccountId) throw new Error('GITHUB_ACCOUNT_SELECTION_REQUIRED');
-      const loaded = await loadGitHubConnection(projectCoordinator, projectId, selectedAccountId, env);
-      const provider = createGitHubRepositoryProvider({ accessToken: loaded.credentials.accessToken });
-      const identity = await provider.verifyConnection();
-      if (identity.accountId !== selectedAccountId) throw new Error('GITHUB_ACCOUNT_IDENTITY_MISMATCH');
-      return { accountId: selectedAccountId, subject: identity.login, identity, provider };
-    };
-    registry.register({
-      name: 'github_connection_check',
-      description: 'Read-only preflight for GitHub work. Verify the project-bound GitHub OAuth connection, current token and account identity before attempting any private repository operation. If no connection exists or it needs reauthentication, the runtime will stop and ask the owner to connect GitHub. This tool cannot change repository settings or grant permissions.',
-      risk: 'read', version: '1.0.0', capabilities: ['github.connection.read'], effects: ['network.read'],
-      inputSchema: { type: 'object', properties: { accountId: { type: 'string', pattern: '^\\d{1,20}$' } }, additionalProperties: false },
-      execute: async ({ accountId } = {}) => {
-        const connection = await resolveGitHubToolConnection(accountId);
-        return { status: 'verified', provider: 'github', accountId: connection.accountId,
-          subject: connection.subject, installationCount: connection.identity.installationCount,
-          repositoryAccess: connection.identity.installationCount > 0, settingsWriteCapability: false };
-      }
-    });
-    registry.register({
-      name: 'github_list_repositories',
-      description: 'Read-only list of repositories actually granted to the connected GitHub account through its installations. Use after github_connection_check or as a preflight when a repository name is unknown. This tool does not read branch protection, secrets or repository administration settings and cannot modify anything.',
-      risk: 'read', version: '1.0.0', capabilities: ['github.repositories.read'], effects: ['network.read'], concurrency: 'serial',
-      inputSchema: { type: 'object', properties: { accountId: { type: 'string', pattern: '^\\d{1,20}$' } }, additionalProperties: false },
-      execute: async ({ accountId } = {}) => {
-        const connection = await resolveGitHubToolConnection(accountId);
-        const repositories = await connection.provider.listAccessibleRepositories();
-        return { accountId: connection.accountId, subject: connection.subject, count: repositories.length,
-          repositories: repositories.slice(0, 100).map(item => ({ id: item.id, fullName: item.fullName,
-            private: item.private === true, defaultBranch: item.defaultBranch ?? null, permissions: item.permissions ?? null })) };
-      }
-    });
+    for (const tool of createGitHubAgentTools({
+      coordinator: projectCoordinator,
+      projectId,
+      loadConnection: accountId => loadGitHubConnection(projectCoordinator, projectId, accountId, env)
+    })) registry.register(tool);
   }
 
   if (executionAgent && projectCoordinator) {
