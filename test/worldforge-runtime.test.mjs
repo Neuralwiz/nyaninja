@@ -16,12 +16,13 @@ test('WorldForge uses one Mission journal for models, simulations, break plans a
   const runtime = createNyaNinjaRuntime({ runId: 'worldforge-runtime-test' });
   const baseline = await runtime.createWorldModel(worldInput('baseline'));
   const candidate = await runtime.createWorldModel(worldInput('candidate', 7));
+  const target = await runtime.createWorldModel(worldInput('target', 5));
   const run = await runtime.simulateWorld({ model: baseline });
   const plan = await runtime.createWorldBreakPlan({ model: baseline, maxScenarios: 3 });
   const comparison = await runtime.compareWorlds({ baseline, candidate, breakPlan: plan });
   const transfer = await runtime.proposeWorldTransfer({
     sourceComparison: comparison, sourceWorldDigest: candidate.digest,
-    targetWorldDigest: candidate.digest, principle: 'Keep reserve generation distributed.',
+    targetWorldDigest: target.digest, principle: 'Keep reserve generation distributed.',
     expectedEffect: 'Reduce unmet demand under a source outage.'
   });
   assert.equal(run.evidence.simulationOnly, true);
