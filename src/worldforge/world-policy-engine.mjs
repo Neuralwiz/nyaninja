@@ -62,8 +62,12 @@ export function verifyWorldPolicySet(policySet) {
       !HASH.test(policySet.digest ?? '') || policySet.constraints?.declarativeOnly !== true ||
       policySet.constraints?.noArbitraryCode !== true ||
       policySet.constraints?.noPermissionInheritance !== true) return false;
-  const { digest, journalReceipt: _journalReceipt, ...payload } = policySet;
-  return sha(payload) === digest;
+  try {
+    const rebuilt = createWorldPolicySet({ id: policySet.id, agents: policySet.agents });
+    return rebuilt.digest === policySet.digest;
+  } catch {
+    return false;
+  }
 }
 
 export function evaluateWorldPolicies({ policySet, observations, generation = 0 } = {}) {
