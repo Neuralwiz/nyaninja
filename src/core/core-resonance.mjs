@@ -104,7 +104,22 @@ export function verifyCoreResonance(state) {
       state.interpretation?.forecastsAreObservations !== false ||
       state.interpretation?.reflectionIsMissionSuccess !== false) return false;
   const { digest, ...payload } = state;
-  return sha(payload) === digest &&
+  const dimensions = state.resonance?.dimensions;
+  const dimensionNames = ['alignment', 'integrity', 'openness', 'coherence'];
+  const dimensionsValid = dimensions && dimensionNames.every(name =>
+    Number.isFinite(dimensions[name]?.value) && dimensions[name].value >= 0 &&
+    dimensions[name].value <= 100 && ['structural', 'heuristic'].includes(dimensions[name].kind) &&
+    typeof dimensions[name].basis === 'string' && dimensions[name].basis.length <= 64);
+  const lineageValid = ['orientationDigest', 'senseFabricDigest', 'cognitiveIntentDigest']
+    .every(key => /^[a-f0-9]{64}$/.test(state.lineage?.[key] ?? ''));
+  return sha(payload) === digest && dimensionsValid && lineageValid &&
+    typeof state.mission?.runId === 'string' && state.mission.runId.length > 0 &&
+    /^[a-f0-9]{64}$/.test(state.mission?.goalDigest ?? '') &&
+    Array.isArray(state.resonance?.tensions) && state.resonance.tensions.length <= 4 &&
+    Number.isSafeInteger(state.resonance?.observedSignalCount) && state.resonance.observedSignalCount >= 0 &&
+    Number.isSafeInteger(state.resonance?.forecastSignalCount) && state.resonance.forecastSignalCount >= 0 &&
+    Number.isFinite(state.resonance?.maximumObservedRisk) &&
+    state.resonance.maximumObservedRisk >= 0 && state.resonance.maximumObservedRisk <= 100 &&
     ['unobserved', 'tension_detected', 'protective', 'directionally_coherent'].includes(state.resonance?.reflection) &&
     ['unknown', 'open', 'watchful', 'heightened_protection', 'containment_review_recommended'].includes(state.resonance?.protectivePosture) &&
     ['explore_hypotheses', 'gather_evidence', 'change_strategy', 'reduce_scope',
