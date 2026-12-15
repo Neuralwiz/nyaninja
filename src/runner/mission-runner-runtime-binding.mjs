@@ -76,7 +76,18 @@ function assertRepositorySnapshot(record, binding) {
       manifest.status !== record.status || manifest.complete !== true ||
       !['ready', 'ready_with_protected_exclusions'].includes(manifest.status) ||
       !Array.isArray(manifest.files) || !Number.isSafeInteger(manifest.fileCount) ||
-      manifest.fileCount !== manifest.files.length || !Number.isSafeInteger(manifest.totalBytes) || manifest.totalBytes < 0) fail('MISSION_RUNNER_REPOSITORY_SNAPSHOT_INVALID');
+      manifest.fileCount !== manifest.files.length || manifest.fileCount > 1000 ||
+      !Number.isSafeInteger(manifest.totalBytes) || manifest.totalBytes < 0 || manifest.totalBytes > 64 * 1024 * 1024 ||
+      !Array.isArray(manifest.unsupportedPaths) || manifest.unsupportedPaths.length !== 0 ||
+      !Array.isArray(manifest.excludedPaths) ||
+      (manifest.status === 'ready' && manifest.excludedPaths.length !== 0) ||
+      (manifest.status === 'ready_with_protected_exclusions' && manifest.excludedPaths.length === 0) ||
+      !manifest.files.every(file => isRecord(file) && typeof file.path === 'string' &&
+        file.path.length > 0 && file.path.length <= 512 && !file.path.startsWith('/') &&
+        !/[\\\u0000-\u001f\u007f]/.test(file.path) &&
+        file.path.split('/').every(part => part && part !== '.' && part !== '..') &&
+        /^[a-f0-9]{40,64}$/i.test(file.sha ?? '') && Number.isSafeInteger(file.size) && file.size >= 0) ||
+      manifest.files.reduce((sum, file) => sum + file.size, 0) > manifest.totalBytes) fail('MISSION_RUNNER_REPOSITORY_SNAPSHOT_INVALID');
   // The provider computes this digest over canonical JSON. Recompute it here so
   // a stale/corrupt DO record cannot silently become the trusted source revision.
   const digest = globalDigest(manifest);
