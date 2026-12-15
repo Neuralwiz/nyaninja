@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
 import { deriveTaskReadiness, selectReadyTasks, verifyCompiledMissionPlan } from './mission-task-graph.mjs';
+import { decideMissionContinuation } from './mission-supervisor.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -46,7 +47,8 @@ function validateStore(store) {
 export async function runMissionTaskGraph({
   compiledPlan, store, executeTask, verifyTask, signal = null, onEvent = null,
   authorizeTask, getConcurrencyBudget = null, now = () => Date.now(), maxRunMs = 15 * 60_000, taskTimeoutMs = 3 * 60_000,
-  leaseGraceMs = 15_000, ownerId = 'operator', missionFence = null, assertMissionRunFence = null
+  leaseGraceMs = 15_000, ownerId = 'operator', missionFence = null, assertMissionRunFence = null,
+  missionProjection = null, missionLease = null
 } = {}) {
   if (!verifyCompiledMissionPlan(compiledPlan)) fail('MISSION_COMPILED_PLAN_INVALID');
   validateStore(store);
@@ -108,7 +110,33 @@ export async function runMissionTaskGraph({
       planMaxParallelism: compiledPlan.maxParallelism,
       effectiveParallelism, activeTaskCount: activeCount, source: budgetSource
     });
-    const ready = selectReadyTasks({ ...compiledPlan, maxParallelism: effectiveParallelism }, states, activeCount);
+    let ready;
+    if (missionProjection && missionLease && missionFence) {
+      const continuation = decideMissionContinuation({
+        mission: missionProjection, taskStates: states, lease: missionLease,
+        expectedFence: missionFence, now: now(), remainingBudgetMs: remaining(),
+        activeTaskCount: activeCount, availableParallelism: effectiveParallelism
+      });
+      if (continuation.action === 'verify') {
+        if (continuation.scope === 'mission') return { status: 'completed', taskStates: states, readiness };
+        return { status: 'needs_verification', reason: continuation.reason,
+          taskIds: continuation.taskIds ?? [], taskStates: states, readiness };
+      }
+      if (continuation.action === 'wait') {
+        return { status: 'in_progress', reason: continuation.reason, taskStates: states, readiness };
+      }
+      if (continuation.action === 'replan') {
+        return { status: 'blocked', reason: continuation.reason,
+          taskIds: continuation.taskIds ?? [], taskStates: states, readiness };
+      }
+      if (continuation.action === 'stop') {
+        return { status: continuation.reason === 'AMBIGUOUS_TASK_OUTCOME_NEVER_REPLAY' ? 'unknown' : 'blocked',
+          reason: continuation.reason, taskStates: states, readiness };
+      }
+      ready = continuation.action === 'continue' ? continuation.taskIds : [];
+    } else {
+      ready = selectReadyTasks({ ...compiledPlan, maxParallelism: effectiveParallelism }, states, activeCount);
+    }
     if (!ready.length) {
       if (effectiveParallelism === 0) return { status: 'in_progress', reason: 'NO_EXECUTION_CAPACITY', taskStates: states, readiness };
       if (readiness.some(item => item.status === 'running')) return { status: 'in_progress', reason: 'TASKS_OWNED_BY_ACTIVE_WORKER', taskStates: states, readiness };
