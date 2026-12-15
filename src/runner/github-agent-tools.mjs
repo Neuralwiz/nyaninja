@@ -1,6 +1,6 @@
 import { createGitHubRepositoryProvider } from './github-repository-provider.mjs';
 
-const ACCOUNT_ID = /^\\d{1,20}$/;
+const ACCOUNT_ID = /^\d{1,20}$/;
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 function validateInput({ coordinator, projectId, loadConnection, providerFactory }) {
