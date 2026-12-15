@@ -20,7 +20,7 @@ test('WorldForge uses one Mission journal for models, simulations, break plans a
   const plan = await runtime.createWorldBreakPlan({ model: baseline, maxScenarios: 3 });
   const comparison = await runtime.compareWorlds({ baseline, candidate, breakPlan: plan });
   const transfer = await runtime.proposeWorldTransfer({
-    sourceComparison: comparison, sourceWorldDigest: baseline.digest,
+    sourceComparison: comparison, sourceWorldDigest: candidate.digest,
     targetWorldDigest: candidate.digest, principle: 'Keep reserve generation distributed.',
     expectedEffect: 'Reduce unmet demand under a source outage.'
   });
