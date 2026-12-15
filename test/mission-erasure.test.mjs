@@ -205,23 +205,34 @@ test('mission erasure removes terminal Runner jobs and their undelivered outbox 
     idempotencyKey: 'erase-proof-job',
     source: { repository: 'Neuralwiz/nyaninja', commitSha: sourceCommitSha },
     task: { kind: 'source-repair', instructions: 'Repair the isolated candidate.', allowedWritePaths: ['src/repair/fixtures'] },
-    evaluator: { id: 'frozen-evaluator', sha256: evaluatorSha256, argv: ['node', '--test', 'test/repair.test.mjs'] }
+    evaluator: { id: 'frozen-evaluator', sha256: evaluatorSha256, argv: ['node', '--test', 'test/repair.test.mjs'] },
+    workspaceSnapshot: { snapshotId: 'a'.repeat(32), revision: 12, manifestSha256: 'd'.repeat(64) }
   });
   const claim = await coordinator.claimNext({ runnerId: 'runner-for-erasure' });
   assert.ok(claim);
+  const artifact = await coordinator.putRunnerArtifact({
+    jobId: claim.job.jobId, runnerId: 'runner-for-erasure', leaseToken: claim.capability.token,
+    files: [{ path: 'src/repair/fixtures/route.mjs', contentType: 'text/javascript',
+      bytes: new TextEncoder().encode('export const repaired = true;') }]
+  });
   await coordinator.submitResult({
     jobId: claim.job.jobId, runnerId: 'runner-for-erasure', leaseToken: claim.capability.token,
     result: {
       status: 'completed', executed: true, sourceCommitSha, evaluatorSha256,
-      workspaceSnapshotDigest: null, argv: ['node', '--test', 'test/repair.test.mjs'],
+      workspaceSnapshotDigest: claim.job.workspaceSnapshot.manifestSha256, argv: ['node', '--test', 'test/repair.test.mjs'],
       exitCode: 0, startedAt: '2026-12-07T10:00:00.000Z', finishedAt: '2026-12-07T10:00:04.000Z',
-      artifactDigest, logsDigest
+      artifactDigest: artifact.artifactDigest, logsDigest
     }
   });
   await coordinator.beginVerification({ jobId: claim.job.jobId, verifierId: 'independent-verifier' });
+  const verifierArtifact = await coordinator.getRunnerArtifactForVerifier({
+    jobId: claim.job.jobId, verifierId: 'independent-verifier'
+  });
+  assert.equal(verifierArtifact.artifactDigest, artifact.artifactDigest);
   await coordinator.completeVerification({
     jobId: claim.job.jobId, verifierId: 'independent-verifier', status: 'passed',
-    evaluatorSha256, evidenceDigest: createHash('sha256').update('independent-evidence').digest('hex')
+    evaluatorSha256, evidenceDigest: createHash('sha256').update('independent-evidence').digest('hex'),
+    artifactDigest: artifact.artifactDigest
   });
 
   await coordinator.settleMissionRun({ missionId: 'mission-1', runId: 'chat-run-1', attemptId: 'attempt-chat-run-1', generation: runLease.generation, status: 'completed', now: Date.now() });
