@@ -49,13 +49,27 @@ export function createWorldGameBrief({ model, simulation, comparison = null } = 
     rate: flow.rate, efficiency: flow.efficiency
   }));
   const observedMetrics = metricRows(simulation);
-  const gameplayObjectives = [
-    { id: 'maintain-system-balance', objective: 'Keep every resource ledger balanced at every simulation tick.', source: 'world-conservation-invariant' },
-    { id: 'meet-demand', objective: 'Reduce unmet demand without hiding shortages or violating capacity.', source: 'simulation-metrics' },
-    { id: 'recover-from-disruption', objective: 'Restore stable resource delivery after a disruption.', source: 'scenario-and-tick-ledger' },
-    { id: 'make-tradeoffs-visible', objective: 'Expose the consequences of player decisions on connected nodes and resources.', source: 'world-topology' }
-  ];
   const slug = value => String(value).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'item';
+  const gameplayObjectives = [
+    { id: 'preserve-world-balance',
+      objective: 'Keep each resource ledger balanced at every tick; no player action may create or destroy resources outside modeled production, consumption and losses.',
+      source: 'world-conservation-invariant' },
+    ...model.resources.filter(resource => model.nodes.some(node => (node.demand[resource.id] ?? 0) > 0))
+      .map(resource => ({ id: 'supply-' + slug(resource.id),
+        objective: 'Maintain reliable ' + resource.id + ' (' + resource.unit +
+          ') delivery to consuming nodes without exceeding their modeled capacity.',
+        source: 'world-resource:' + resource.id })),
+    ...(model.flows.length ? [{
+      id: 'maintain-network-delivery',
+      objective: 'Keep the ' + model.flows.length +
+        ' existing resource-transfer links useful and recover delivery when a link is interrupted.',
+      source: 'world-flow-topology'
+    }] : []),
+    ...(comparison?.rows ?? []).filter(row => row.scenarioId !== 'no-change').slice(0, 4)
+      .map(row => ({ id: 'recover-' + slug(row.scenarioId),
+        objective: 'Reduce unmet demand and restore stable operation under stress scenario ' + row.scenarioId + '.',
+        source: 'paired-scenario:' + row.scenarioId }))
+  ].slice(0, 12);
   const assetRequests = [
     ...model.nodes.map(node => ({ assetId: 'node-' + slug(node.id) + '-' + sha(node.id).slice(0, 6),
       kind: 'environment', semanticRole: 'world_node_visualization', sourceNodeId: node.id })),
