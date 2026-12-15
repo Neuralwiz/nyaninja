@@ -442,7 +442,8 @@ export function createNyaNinjaRuntime({
       kind: 'cognition', name: 'cognition.capability_experiment_created', status: 'completed',
       input: { missionId, projectId, experimentId: experiment.experimentId,
         experimentDigest: experiment.digest, capability: experiment.capability,
-        taskClass: experiment.taskClass },
+        taskClass: experiment.taskClass, baselineDigest: experiment.baselineDigest,
+        candidateDigest: experiment.candidateDigest, evaluatorDigest: experiment.evaluatorDigest },
       output: { requiredArms: experiment.protocol.requiredArms,
         heldOutTasksRequired: true, productionMutation: false, executionAuthority: 'none' }
     });
@@ -501,10 +502,14 @@ export function createNyaNinjaRuntime({
       entry.name === 'cognition.capability_experiment_evaluated' &&
       entry.input?.evaluationDigest === evaluation?.digest &&
       entry.output?.verdict === evaluation?.verdict);
+    const experimentBound = sharedJournal.entries.some(entry =>
+      entry.name === 'cognition.capability_experiment_created' &&
+      entry.input?.experimentDigest === evaluation?.experimentDigest &&
+      entry.input?.candidateDigest === candidateDigest);
     const candidateProposed = sharedJournal.entries.some(entry =>
       entry.name === 'cognition.capability_hypotheses_recorded' &&
       entry.output?.candidateDigests?.includes(candidateDigest));
-    if (!evaluationRecorded || !candidateProposed) throw new Error('CAPABILITY_PROMOTION_NOT_BOUND_TO_MISSION_EVIDENCE');
+    if (!evaluationRecorded || !experimentBound || !candidateProposed) throw new Error('CAPABILITY_PROMOTION_NOT_BOUND_TO_MISSION_EVIDENCE');
     const assessment = assessCapabilityPromotionEvidence({
       evaluation, candidateDigest, independentAttestation, ownerApproval,
       verifyAttestation: verifyCapabilityAttestation,
