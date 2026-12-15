@@ -4,7 +4,8 @@ const GITHUB_AUTH = new Set([
   'GITHUB_TOKEN_REAUTH_REQUIRED',
   'GITHUB_CONNECTION_NOT_FOUND',
   'GITHUB_OAUTH_STATE_INVALID',
-  'GITHUB_OAUTH_STATE_EXPIRED_OR_UNKNOWN'
+  'GITHUB_OAUTH_STATE_EXPIRED_OR_UNKNOWN',
+  'GITHUB_ACCOUNT_IDENTITY_MISMATCH'
 ]);
 const GITHUB_ACCESS = new Set([
   'GITHUB_REPOSITORY_NOT_GRANTED',
@@ -40,6 +41,16 @@ function safeCode(value) {
  */
 export function classifyExecutionBlocker({ code, toolName = null, availabilityReason = null } = {}) {
   const reason = safeCode(code ?? availabilityReason);
+  if (reason === 'GITHUB_ACCOUNT_SELECTION_REQUIRED') {
+    return Object.freeze({
+      category: 'user_selection_required',
+      provider: 'github',
+      action: 'select_account',
+      reason,
+      safeToRetry: true,
+      stopCurrentPath: true
+    });
+  }
   if (GITHUB_AUTH.has(reason)) {
     return Object.freeze({
       category: 'authentication_required',
