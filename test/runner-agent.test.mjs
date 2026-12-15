@@ -110,6 +110,12 @@ test('candidate capture rejects symlinks and changes outside the task write scop
     await assert.rejects(() => captureRunnerCandidateFiles({
       workspacePath, inputSnapshot: { files: [] }, allowedWritePaths: ['*']
     }), /RUNNER_ARTIFACT_SYMLINK_DENIED/);
+    await rm(join(workspacePath, 'link'));
+    await writeFile(join(workspacePath, 'App.js'), 'one');
+    await writeFile(join(workspacePath, 'app.js'), 'two');
+    await assert.rejects(() => captureRunnerCandidateFiles({
+      workspacePath, inputSnapshot: { files: [] }, allowedWritePaths: ['*']
+    }), /RUNNER_ARTIFACT_PATH_COLLISION/);
   } finally { await rm(workspacePath, { recursive: true, force: true }); }
 });
 
