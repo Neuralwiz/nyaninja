@@ -28,11 +28,12 @@ export function projectRunnerJobToMissionTaskState(job) {
   const identity = {
     runnerJobId: typeof job?.jobId === 'string' ? job.jobId : null,
     resultDigest: typeof job?.resultDigest === 'string' ? job.resultDigest : null,
-    receiptDigest: typeof job?.receiptDigest === 'string' ? job.receiptDigest : null
+    receiptDigest: typeof job?.receiptDigest === 'string' ? job.receiptDigest : null,
+    artifactDigest: typeof job?.artifactDigest === 'string' ? job.artifactDigest : null
   };
   const signedResultBound = typeof identity.runnerJobId === 'string' &&
     DIGEST.test(identity.resultDigest ?? '') && DIGEST.test(identity.receiptDigest ?? '') &&
-    validTime(job?.updatedAt);
+    DIGEST.test(identity.artifactDigest ?? '') && validTime(job?.updatedAt);
   if (signedResultBound && job?.state === 'completed' && verification?.status === 'passed' &&
       typeof verification.verifierId === 'string' &&
       typeof verification.evaluatorSha256 === 'string' &&
@@ -78,6 +79,7 @@ export function buildRunnerMissionTaskSettlementEvent({ job, link, state, taskSt
       taskState.result?.runnerJobId !== job.jobId ||
       taskState.result?.resultDigest !== job.resultDigest ||
       taskState.result?.receiptDigest !== job.receiptDigest ||
+      taskState.result?.artifactDigest !== job.artifactDigest ||
       taskState.verification?.status !== state.verification.status ||
       taskState.verification?.verifierId !== state.verification.verifierId ||
       taskState.verification?.evaluatorSha256 !== state.verification.evaluatorSha256 ||
@@ -85,7 +87,8 @@ export function buildRunnerMissionTaskSettlementEvent({ job, link, state, taskSt
       typeof job.projectId !== 'string' || typeof job.missionId !== 'string' ||
       typeof link.taskId !== 'string' || typeof link.planDigest !== 'string' ||
       typeof link.claimId !== 'string' || !DIGEST.test(link.planDigest) ||
-      !DIGEST.test(job.resultDigest ?? '') || !DIGEST.test(job.receiptDigest ?? '')) return null;
+      !DIGEST.test(job.resultDigest ?? '') || !DIGEST.test(job.receiptDigest ?? '') ||
+      !DIGEST.test(job.artifactDigest ?? '')) return null;
   const idempotencyKey = 'mission-runner-settlement:' + sha256(canonicalJson({
     projectId: job.projectId, missionId: job.missionId,
     planDigest: link.planDigest, taskId: link.taskId, claimId: link.claimId
@@ -101,6 +104,7 @@ export function buildRunnerMissionTaskSettlementEvent({ job, link, state, taskSt
       runnerJobId: job.jobId,
       resultDigest: job.resultDigest,
       receiptDigest: job.receiptDigest,
+      artifactDigest: job.artifactDigest,
       missionRunFence: job.missionFence ? clone(job.missionFence) : null,
       verificationStatus: state.verification.status,
       verifierId: state.verification.verifierId,
@@ -664,6 +668,7 @@ export function createRunnerBridge({
           missionTask: clone(job.missionTask),
           resultDigest: job.runnerReceipt?.resultDigest ?? null,
           receiptDigest: job.runnerReceipt ? sha256(canonicalJson(job.runnerReceipt)) : null,
+          artifactDigest: job.runnerResult?.artifactDigest ?? null,
           verification: job.verification ? clone(job.verification) : null,
           updatedAt: job.updatedAt
         })),
