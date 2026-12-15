@@ -215,6 +215,14 @@ test("Each assistant turn reads like a conversation: text, then quiet step group
   assert.match(html, /id="progressPanel"/, "the plan and what was used live in Förlopp on the stage");
 });
 
+test("Composer adapts its prompt and accessible label when an image is attached", () => {
+  assert.match(appScript, /function updateComposerContext\(hasImage\)/);
+  assert.match(appScript, /Vad vill du att jag ska titta efter i bilden\?/);
+  assert.match(appScript, /Beskriv vad NyaNinja ska undersöka i den bifogade bilden/);
+  assert.match(appScript, /updateComposerContext\(true\)/);
+  assert.match(appScript, /updateComposerContext\(false\)/);
+});
+
 test("Chat supports native image selection as well as clipboard and drag-and-drop", () => {
   assert.match(markup, /id="attachScreenshot"/);
   assert.doesNotMatch(html, /id="screenshotInput"/);
