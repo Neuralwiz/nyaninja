@@ -24,7 +24,7 @@ test('host observer records exact Browser Run and tab identity with bounded, non
     targetId: 'target-1',
     scope: 'nyaninja-chat',
     sessionId: 'host-cdp-session-1',
-    async send(method) { commands.push(method); },
+    async send(method) { commands.push(method); if (method === 'Page.getLayoutMetrics') return { cssVisualViewport: { clientWidth: 390, clientHeight: 844 } }; if (method === 'Page.captureScreenshot') return { data: 'aGVsbG8=' }; },
     on(method, handler) {
       handlers.set(method, handler);
       return () => handlers.delete(method);
@@ -40,7 +40,7 @@ test('host observer records exact Browser Run and tab identity with bounded, non
   const snapshot = await readBrowserRealityObserverSnapshot({
     storage, browserSessionId: 'browser-run-session-1', targetId: 'target-1'
   });
-  assert.deepEqual(commands.sort(), ['Network.enable', 'Page.enable', 'Runtime.enable'].sort());
+  assert.deepEqual(commands.sort(), ['Network.enable', 'Page.captureScreenshot', 'Page.enable', 'Page.getLayoutMetrics', 'Runtime.enable'].sort());
   assert.equal(snapshot.browserSessionId, 'browser-run-session-1');
   assert.equal(snapshot.targetId, 'target-1');
   assert.equal(snapshot.hostCdpSessionId, 'host-cdp-session-1');
@@ -50,6 +50,9 @@ test('host observer records exact Browser Run and tab identity with bounded, non
   assert.equal(snapshot.consoleEventCount, 1);
   assert.equal(snapshot.consoleTypes.error, 1);
   assert.equal(snapshot.status, 'closed');
+  assert.deepEqual(snapshot.viewport, { width: 390, height: 844 });
+  assert.equal(snapshot.screenshotBase64, 'aGVsbG8=');
+  assert.equal(snapshot.stepId, undefined);
   assert.equal(JSON.stringify(snapshot).includes('secret'), false);
   assert.equal(JSON.stringify(snapshot).includes('private'), false);
   assert.equal(handlers.size, 0);
