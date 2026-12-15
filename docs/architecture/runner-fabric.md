@@ -16,10 +16,13 @@ The implementation is a provider-neutral Runner Bridge contract with a SQLite-ba
 - A claim returns a random job-scoped bearer capability. Only its SHA-256 digest is persisted.
 - The capability is bound to one job, runner identity, source commit, evaluator digest, write roots and lease expiry.
 - Heartbeats extend a live lease. Expired work can be claimed again within a bounded attempt budget.
-- Results must bind the original source commit and pinned evaluator, exact argv, execution timestamps and artifact/log digests. A timeout or output-limit termination is recorded as `unknown`, never converted into a normal failed result solely from a possibly misleading exit code.
+- Results bind the original source commit and pinned evaluator, exact argv, execution timestamps and artifact/log digests. A timeout or output-limit termination is recorded as `unknown`, never converted into a normal failed result solely from a possibly misleading exit code.
+- A Mission-linked runner captures the complete post-execution workspace, checks changed and deleted paths against the task write allowlist, and uploads that candidate before result submission. A missing candidate cannot settle a completed Mission task.
+- Candidate bytes and the canonical manifest are stored as immutable content-addressed R2 objects. The manifest digest binds project, job, Mission, task, runner identity, attempt, source commit, exact input snapshot digest, every output file hash and deleted paths. SQLite DO storage retains the authoritative manifest pointer.
+- Artifact upload requires the live job lease and Mission fence. A stale runner cannot upload a candidate after losing ownership.
 - The bridge signs an immutable receipt over the accepted result. This proves the bridge accepted those bytes; it does not prove that the runner told the truth or that the code is safe.
-- A distinct verifier identity must evaluate the returned artifact. The runner cannot verify its own work.
-- A pass requires a completed zero-exit runner result, a candidate artifact digest, the pinned evaluator digest and an independent verifier evidence digest.
+- A distinct verifier identity must start verification and retrieve the exact candidate through the verifier-only artifact route. The DO records which verifier fetched which artifact/result digest; completion must name that same artifact digest. The runner cannot verify its own work.
+- A pass requires a completed zero-exit runner result, a stored candidate artifact, the pinned evaluator digest and an independent verifier evidence digest bound to the exact candidate.
 
 ## Store contract
 
@@ -51,15 +54,17 @@ Cloudflare Queues and Workers can coordinate low-volume work on free allowances,
 
 `wrangler.jsonc` now defines a standalone Worker with a SQLite-backed `RepairCoordinator` Durable Object per project. `src/runner/worker-api.mjs` exposes authenticated operator, runner and verifier routes with separate pre-provisioned credentials, bounded JSON bodies, opaque job IDs and `no-store` responses. The Durable Object uses the existing `createRunnerBridge` and `createDurableObjectRunnerStore`; it does not add another job state machine. Local runner pairing is now wired to the same per-project SQLite transaction boundary through `createDurableObjectRunnerDeviceStore`: one-time pairing codes are consumed atomically, only credential digests are persisted, authenticated runner requests refresh `lastSeenAt`, and owner rotation/revocation invalidates prior credentials. This closes the gap between the HTTP pairing/authentication routes and their durable implementation. See [Repair Control Plane](repair-control-plane.md) for the endpoint and secret contract.
 
-The Worker control-plane code and Mission settlement reconciliation are implemented, but deployment is not established by repository tests. No provisioned runner process, artifact transport, independently hosted verifier runtime or real-project repair is implied by the HTTP API.
+The Worker control-plane code, immutable candidate artifact transport and Mission settlement reconciliation are implemented in code. Repository tests do not establish deployment, a provisioned runner process, an independently hosted verifier runtime or a real-project repair.
 
 ## Not yet implemented
 
 - Provisioned/deployed Cloudflare Worker secrets and live DO migration verification.
 - Runner process/container lifecycle and resource limits.
-- Artifact upload/download service with digest verification.
+- Provisioning and operating the runner process/container with resource limits and a durable deployment lifecycle.
+- A separately hosted verifier runtime that consumes the verifier-only artifact route and emits independently reproducible evidence.
 - Network-egress enforcement and secret isolation at the compute boundary.
 - Independent verifier service/worker and real end-to-end project repair.
-- Automatic delegation of arbitrary Commander task capabilities to the Runner Bridge. The Mission scheduler can preserve a deferred Runner claim and reconcile its exact task link, but this requires an explicitly configured executor binding that enqueues a Runner job with the immutable planDigest/taskId/claimId tuple.
+- Automatic delegation of arbitrary Commander task capabilities to the Runner Bridge. The Mission scheduler can preserve a deferred Runner claim and reconcile its exact task link, but this still requires an explicitly configured executor binding that enqueues a Runner job with the immutable planDigest/taskId/claimId tuple.
+- A live owner-chat-to-Runner-to-artifact-to-independent-verifier end-to-end repair proof on a real project.
 
 Until those exist, this capability must not be reported as production execution or autonomous repair.
