@@ -41,6 +41,16 @@ function safeCode(value) {
  */
 export function classifyExecutionBlocker({ code, toolName = null, availabilityReason = null } = {}) {
   const reason = safeCode(code ?? availabilityReason);
+  if (reason === 'TOOL_ARGUMENTS_INVALID' || reason === 'ARGUMENTS_MUST_BE_OBJECT') {
+    return Object.freeze({
+      category: 'invalid_arguments',
+      provider: null,
+      action: 'correct_arguments',
+      reason,
+      safeToRetry: true,
+      stopCurrentPath: false
+    });
+  }
   if (reason === 'GITHUB_ACCOUNT_SELECTION_REQUIRED') {
     return Object.freeze({
       category: 'user_selection_required',
@@ -130,7 +140,11 @@ export function buildExecutionRecoveryInstruction({
     'Tool: ' + String(toolName || 'unknown').slice(0, 64),
     'Reason: ' + String(diagnosis?.reason || 'TOOL_EXECUTION_FAILED').slice(0, 120),
     'Classification: ' + category,
-    'Do not call the same unavailable or failed tool again in this run. Do not blindly repeat the same failed action.',
+    category === 'invalid_arguments'
+      ? 'Correct the arguments against the tool schema. A corrected call to this same tool is allowed; do not repeat the invalid payload.'
+      : category === 'transient_failure'
+        ? 'Do not retry immediately. Consider at most one bounded retry after a meaningful delay, or choose a materially different safe path.'
+        : 'Do not call the same unavailable or failed tool again in this run. Do not blindly repeat the same failed action.',
     'Use only tools actually listed in the current runtime tool catalog; tool names or capabilities you remember are not evidence of availability.'
   ];
   if (capabilities.length) lines.push('Missing capabilities: ' + capabilities.join(', '));
