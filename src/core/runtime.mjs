@@ -201,8 +201,7 @@ export function createNyaNinjaRuntime({
           const checked = validateToolArguments(tool.outputSchema, value);
           if (!checked.ok) return { ok: false, violations: ['MISSION_WORKER_RESULT_SCHEMA_INVALID'] };
         }
-        const start = workerReceiptStart;
-        const hasToolEvidence = receipts.slice(start).some(receipt =>
+        const hasToolEvidence = receipts.some(receipt =>
           receipt?.kind === 'tool' && receipt.name === tool.name && receipt.status === 'ok'
         );
         if (!hasToolEvidence) return { ok: false, violations: ['MISSION_WORKER_ASSIGNED_TOOL_EVIDENCE_REQUIRED'] };
@@ -212,7 +211,6 @@ export function createNyaNinjaRuntime({
         return JSON.stringify({ status: 'unknown', reason: 'MISSION_WORKER_RESULT_NOT_VERIFIED' });
       }
     };
-    const workerReceiptStart = sharedJournal.entries.length;
     const goal = [
       'You are a specialist worker inside an existing NyaNinja Mission.',
       'Your identity, task claim, plan digest and run generation are assigned by the platform. Never impersonate another worker or claim permissions you do not have.',
@@ -257,8 +255,7 @@ export function createNyaNinjaRuntime({
     if (result.status !== 'completed') {
       const status = String(result.status ?? 'unknown').toUpperCase().replace(/[^A-Z0-9_]/g, '_');
       const reason = String(result.reason ?? 'NO_REASON').toUpperCase().replace(/[^A-Z0-9_]/g, '_').slice(0, 64);
-      const toolEvidence = result.receipts?.slice(workerReceiptStart)
-        .filter(receipt => receipt?.kind === 'tool')
+      const toolEvidence = result.receipts?.filter(receipt => receipt?.kind === 'tool')
         .map(receipt => receipt.name + ':' + receipt.status).join(',').slice(0, 160) || 'NO_TOOL_RECEIPTS';
       throw new Error('MISSION_WORKER_AGENT_NOT_COMPLETED:' + status + ':' + reason + ':' + toolEvidence);
     }
@@ -269,7 +266,7 @@ export function createNyaNinjaRuntime({
       const checked = validateToolArguments(tool.outputSchema, output);
       if (!checked.ok) throw new Error('MISSION_WORKER_RESULT_SCHEMA_INVALID');
     }
-    if (!sharedJournal.entries.slice(workerReceiptStart).some(receipt =>
+    if (!result.receipts?.some(receipt =>
       receipt?.kind === 'tool' && receipt.name === tool.name && receipt.status === 'ok'
     )) throw new Error('MISSION_WORKER_ASSIGNED_TOOL_EVIDENCE_REQUIRED');
     return output;
