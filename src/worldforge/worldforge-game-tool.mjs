@@ -88,3 +88,28 @@ export function createWorldForgeGameTool({ runtime, emit = () => {} } = {}) {
     }
   };
 }
+
+/** Read the exact project_build receipt after a WorldForge brief and bind Reality evidence back to it. */
+export function createWorldForgeRealityTool({ runtime } = {}) {
+  if (!runtime || typeof runtime.recordWorldGameRealityFromMission !== 'function') {
+    throw new Error('WORLDFORGE_REALITY_TOOL_RUNTIME_REQUIRED');
+  }
+  return {
+    name: 'worldforge_record_game_reality',
+    version: '1.0.0',
+    description: 'After project_build has run for a WorldForge-generated game, call this with the exact gameBrief.digest returned by worldforge_design_game. It reads the newest project_build tool receipt recorded after that brief in the same authoritative Mission journal, binds the build artifact, asset audit, Browser Run and gameplay claim ledger to their exact artifact digests, and records the result back into the same Mission. It does not accept caller-invented pass/fail statuses. Missing build is not_run; malformed or mismatched evidence is unknown; browser or gameplay failures remain failures. Receipt-derived evidence is not an independent release attestation and never promotes a candidate.',
+    risk: 'write',
+    capabilities: ['workspace.read'],
+    effects: ['mission.journal.append'],
+    approvalPolicy: 'never',
+    idempotency: 'required',
+    timeoutMs: 30000,
+    inputSchema: {
+      type: 'object',
+      properties: { briefDigest: { type: 'string', pattern: '^[a-f0-9]{64}$' } },
+      required: ['briefDigest'],
+      additionalProperties: false
+    },
+    execute: async ({ briefDigest }) => runtime.recordWorldGameRealityFromMission({ briefDigest })
+  };
+}
