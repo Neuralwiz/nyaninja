@@ -80,7 +80,7 @@ export function createMissionAgentBus({
     }
     const messageDigest = sha256(canonicalJson(body));
     const record = Object.freeze({ ...body, messageDigest });
-    const key = `mission-agent-message:${input.missionId}:${input.messageId}`;
+    const key = `mission-agent-message:${sha256(input.missionId)}:${sha256(input.messageId)}`;
     const result = await store.appendIfAbsent(key, record);
     if (result?.inserted === true) return { status: 'sent', message: record };
     if (result?.existing?.messageDigest === messageDigest) {
@@ -99,7 +99,7 @@ export function createMissionAgentBus({
     }
     const authorization = await authorizeRead({ missionId, planDigest, agentId });
     if (authorization?.allowed !== true) fail('MISSION_AGENT_MESSAGE_READ_DENIED');
-    const rows = await store.list(`mission-agent-message:${missionId}:`);
+    const rows = await store.list(`mission-agent-message:${sha256(missionId)}:`);
     if (!Array.isArray(rows)) fail('MISSION_AGENT_MESSAGE_STORE_INVALID');
     const visible = rows.filter(row => row?.schema === 'nyaninja/mission-agent-message/v1' &&
       row.missionId === missionId && row.planDigest === planDigest &&
