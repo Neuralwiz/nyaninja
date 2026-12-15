@@ -356,7 +356,8 @@ export function createNyaNinjaRuntime({
   const proposeWorldTransfer = async ({ sourceComparison, sourceWorldDigest,
     targetWorldDigest, principle, expectedEffect } = {}) => {
     if (!sharedJournal.entries.some(entry => entry.name === 'cognition.worldforge_comparison' &&
-      entry.output?.comparisonDigest === sourceComparison?.digest)) {
+      entry.output?.comparisonDigest === sourceComparison?.digest) ||
+        !hasWorldModelReceipt({ digest: targetWorldDigest })) {
       throw new Error('WORLDFORGE_SOURCE_COMPARISON_NOT_BOUND_TO_MISSION');
     }
     const hypothesis = buildWorldTransferHypothesis({ sourceComparison, sourceWorldDigest,
