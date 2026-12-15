@@ -1,0 +1,148 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { canonicalJson } from '../src/core/journal.mjs';
+import {
+  createMissionRunnerJobResolver,
+  createMissionRunnerRuntimeBinding,
+  parseMissionRunnerCapabilityBindings
+} from '../src/runner/mission-runner-runtime-binding.mjs';
+
+const digest = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
+const projectId = 'a'.repeat(32);
+const capabilityBindings = [{
+  capabilityId: 'code.repair', capabilityVersion: '1',
+  repository: 'Neuralwiz/nyaninja',
+  taskKind: 'source-repair',
+  instructions: 'Apply the requested bounded source repair. Preserve unrelated behavior.',
+  allowedWritePaths: ['src/core', 'test'],
+  evaluator: {
+    id: 'node-test-suite-v1',
+    sha256: 'b'.repeat(64),
+    argv: ['node', '--test', 'test/mission-task-runner-executor.test.mjs']
+  }
+}];
+
+function makeSnapshot({ repository = 'Neuralwiz/nyaninja', commit = 'c'.repeat(40), status = 'ready' } = {}) {
+  const manifest = {
+    schema: 'nyaninja/github-repository-manifest/v1', provider: 'github',
+    repository, repositoryId: 123, requestedRef: 'main',
+    resolvedCommitSha: commit, upstreamTreeSha: 'd'.repeat(40),
+    defaultBranch: 'main', files: [{ path: 'src/index.mjs', sha: 'e'.repeat(40), size: 12, mode: '100644' }],
+    fileCount: 1, totalBytes: 12, excludedPaths: [], unsupportedPaths: [],
+    complete: true, status
+  };
+  return {
+    schema: 'nyaninja/github-repository-snapshot-record/v1',
+    projectId, snapshotId: '12345678-1234-4234-8234-123456789abc',
+    manifestSha256: digest(manifest), repository, resolvedCommitSha: commit,
+    upstreamTreeSha: 'd'.repeat(40), status, fileCount: 1, totalBytes: 12,
+    createdAt: 1, manifest
+  };
+}
+
+function makeCoordinator({ record = makeSnapshot(), workspace = {
+  schema: 'nyaninja/project-execution-snapshot/v1',
+  snapshotId: 'f'.repeat(32), revision: 8, manifestSha256: '1'.repeat(64)
+} } = {}) {
+  const calls = [];
+  return {
+    calls,
+    async listGitHubRepositorySnapshots(input) {
+      calls.push(['list', input]);
+      return [{ snapshotId: record.snapshotId, repository: record.repository }];
+    },
+    async getGitHubRepositorySnapshot(input) {
+      calls.push(['get', input]);
+      return record;
+    },
+    async createWorkspaceExecutionSnapshot() {
+      calls.push(['workspace']);
+      return workspace;
+    },
+    async enqueue() { throw new Error('not used by resolver tests'); }
+  };
+}
+
+test('trusted resolver selects only the configured repository snapshot and pins exact commit and evaluator', async () => {
+  const coordinator = makeCoordinator();
+  const resolver = createMissionRunnerJobResolver({ coordinator, capabilityBindings });
+  const result = await resolver({
+    projectId,
+    task: {
+      id: 'repair-1', goal: 'Fix the failing parser test.',
+      capability: { id: 'code.repair', version: '1' }
+    }
+  });
+  assert.equal(result.source.repository, 'Neuralwiz/nyaninja');
+  assert.equal(result.source.commitSha, 'c'.repeat(40));
+  assert.deepEqual(result.task.allowedWritePaths, ['src/core', 'test']);
+  assert.match(result.task.instructions, /Fix the failing parser test/);
+  assert.deepEqual(result.evaluator, capabilityBindings[0].evaluator);
+  assert.deepEqual(result.workspaceSnapshot, {
+    snapshotId: 'f'.repeat(32), revision: 8, manifestSha256: '1'.repeat(64)
+  });
+  assert.deepEqual(coordinator.calls.map(item => item[0]), ['list', 'get', 'workspace']);
+});
+
+test('resolver rejects a repository snapshot whose manifest digest was altered', async () => {
+  const record = makeSnapshot();
+  record.manifestSha256 = '9'.repeat(64);
+  const coordinator = makeCoordinator({ record });
+  const resolver = createMissionRunnerJobResolver({ coordinator, capabilityBindings });
+  await assert.rejects(() => resolver({
+    projectId, task: { id: 'repair-1', goal: 'Fix test', capability: { id: 'code.repair', version: '1' } }
+  }), /MISSION_RUNNER_REPOSITORY_SNAPSHOT_DIGEST_MISMATCH/);
+  assert.equal(coordinator.calls.some(item => item[0] === 'workspace'), false);
+});
+
+test('resolver rejects incomplete or mismatched repository snapshots', async () => {
+  for (const record of [
+    makeSnapshot({ status: 'incomplete_unsupported_entries' }),
+    makeSnapshot({ repository: 'someone/else' })
+  ]) {
+    const coordinator = makeCoordinator({ record });
+    const resolver = createMissionRunnerJobResolver({ coordinator, capabilityBindings });
+    await assert.rejects(() => resolver({
+      projectId, task: { id: 'repair-1', goal: 'Fix test', capability: { id: 'code.repair', version: '1' } }
+    }));
+    assert.equal(coordinator.calls.some(item => item[0] === 'workspace'), false);
+  }
+});
+
+test('resolver rejects missing snapshots and unknown capabilities without creating a workspace snapshot', async () => {
+  const coordinator = makeCoordinator();
+  coordinator.listGitHubRepositorySnapshots = async () => [];
+  const resolver = createMissionRunnerJobResolver({ coordinator, capabilityBindings });
+  await assert.rejects(() => resolver({
+    projectId, task: { id: 'repair-1', goal: 'Fix test', capability: { id: 'code.repair', version: '1' } }
+  }), /MISSION_RUNNER_REPOSITORY_SNAPSHOT_NOT_FOUND/);
+  await assert.rejects(() => resolver({
+    projectId, task: { id: 'repair-1', goal: 'Fix test', capability: { id: 'other', version: '1' } }
+  }), /MISSION_RUNNER_CAPABILITY_NOT_CONFIGURED/);
+  assert.equal(coordinator.calls.some(item => item[0] === 'workspace'), false);
+});
+
+test('resolver rejects invalid workspace snapshot metadata', async () => {
+  const coordinator = makeCoordinator({ workspace: {
+    schema: 'nyaninja/project-execution-snapshot/v1',
+    snapshotId: 'not-a-snapshot', revision: -1, manifestSha256: 'bad'
+  } });
+  const resolver = createMissionRunnerJobResolver({ coordinator, capabilityBindings });
+  await assert.rejects(() => resolver({
+    projectId, task: { id: 'repair-1', goal: 'Fix test', capability: { id: 'code.repair', version: '1' } }
+  }), /MISSION_RUNNER_WORKSPACE_SNAPSHOT_INVALID/);
+});
+
+test('runtime binding remains disabled without operator configuration and parses strict config', () => {
+  const disabled = createMissionRunnerRuntimeBinding({ coordinator: {}, encodedCapabilityBindings: null });
+  assert.equal(disabled.runnerExecutor, null);
+  assert.deepEqual(disabled.capabilityBindings, []);
+  assert.equal(parseMissionRunnerCapabilityBindings(JSON.stringify(capabilityBindings)).length, 1);
+  assert.throws(() => parseMissionRunnerCapabilityBindings(JSON.stringify([
+    capabilityBindings[0], capabilityBindings[0]
+  ])), /MISSION_RUNNER_CAPABILITY_CONFIG_DUPLICATE/);
+  assert.throws(() => parseMissionRunnerCapabilityBindings(JSON.stringify([{
+    ...capabilityBindings[0], allowedWritePaths: ['../outside']
+  }])), /MISSION_RUNNER_CAPABILITY_CONFIG_INVALID/);
+});
