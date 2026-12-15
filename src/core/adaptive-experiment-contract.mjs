@@ -5,7 +5,7 @@ const fail = code => { throw new Error(code); };
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const HASH = /^[a-f0-9]{64}$/;
 const ID = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
-const SENSITIVE_KEY = /(?:password|passwd|secret|token|cookie|authorization|credential|private.?key|session.?storage)/i;
+const SENSITIVE_KEY = /(?:password|passwd|secret|token|cookie|authorization|credential|private.?key|session.?storage)/i;\nconst EXECUTABLE_KEY = /^(?:script|code|sourcecode|javascript|eval|expression)$/i;
 
 function assertSafePayload(value, depth = 0, count = { value: 0 }) {
   if (depth > 6 || ++count.value > 500) fail('ADAPTIVE_EXPERIMENT_PAYLOAD_BOUNDS');
@@ -18,7 +18,7 @@ function assertSafePayload(value, depth = 0, count = { value: 0 }) {
     const entries = Object.entries(value);
     if (entries.length > 40) fail('ADAPTIVE_EXPERIMENT_PAYLOAD_BOUNDS');
     for (const [key, item] of entries) {
-      if (SENSITIVE_KEY.test(key)) fail('ADAPTIVE_EXPERIMENT_SECRET_FIELD_FORBIDDEN');
+      if (SENSITIVE_KEY.test(key)) fail('ADAPTIVE_EXPERIMENT_SECRET_FIELD_FORBIDDEN');\n      if (EXECUTABLE_KEY.test(key)) fail('ADAPTIVE_EXPERIMENT_EXECUTABLE_PAYLOAD_FORBIDDEN');
       assertSafePayload(item, depth + 1, count);
     }
     return;
