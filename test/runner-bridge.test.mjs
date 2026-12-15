@@ -440,10 +440,12 @@ test('Runner-to-Mission projection accepts only matching terminal verification p
   assert.equal(passed.result.artifactDigest, digest('artifact'));
 
   const failed = projectRunnerJobToMissionTaskState({
-    ...base, state: 'failed', verification: { ...base.verification, status: 'failed' }
+    ...base, state: 'failed', artifactDigest: null,
+    verification: { ...base.verification, status: 'failed' }
   });
   assert.equal(failed.status, 'completed');
   assert.equal(failed.verification.status, 'failed');
+  assert.equal(failed.result.artifactDigest, null);
 
   for (const inconsistent of [
     { ...base, state: 'completed', verification: { ...base.verification, status: 'failed' } },
