@@ -598,7 +598,7 @@ test('repair verification lifecycle records snapshot-bound checks and only accep
 
   m = apply(m, 'mission.repair_check_recorded', {
     actionDigest, capsuleSha256, checkId: 'project_build', attempt: 1,
-    workspaceRevision: 5, status: 'passed', evidenceDigest: '1'.repeat(64)
+    workspaceRevision: 5, status: 'passed', evidenceDigest: '1'.repeat(64), artifactDigest: '3'.repeat(64)
   });
   m = apply(m, 'mission.repair_check_recorded', {
     actionDigest, capsuleSha256, checkId: 'compiled_artifact_browser_run', attempt: 1,
@@ -610,7 +610,8 @@ test('repair verification lifecycle records snapshot-bound checks and only accep
   }), /MISSION_REPAIR_CHECK_EVIDENCE_INVALID/);
   m = apply(m, 'mission.repair_check_recorded', {
     actionDigest, capsuleSha256, checkId: 'independent_verifier', attempt: 1,
-    workspaceRevision: 5, status: 'passed', evidenceDigest: '4'.repeat(64), verifierId: 'independent-test-verifier'
+    workspaceRevision: 5, status: 'passed', evidenceDigest: '4'.repeat(64), artifactDigest: '3'.repeat(64),
+    verifierId: 'independent-test-verifier', verifierDigest: '6'.repeat(64), verifierResultDigest: '7'.repeat(64)
   });
   m = apply(m, 'mission.repair_verification_completed', {
     actionDigest, capsuleSha256, evidenceDigest: '5'.repeat(64), status: 'passed'
@@ -637,7 +638,7 @@ test('repair verification can finish not_run when upstream checks pass but the i
   });
   m = apply(m, 'mission.repair_check_recorded', {
     actionDigest, capsuleSha256, checkId: 'project_build', attempt: 1,
-    workspaceRevision: 1, status: 'passed', evidenceDigest: '1'.repeat(64)
+    workspaceRevision: 1, status: 'passed', evidenceDigest: '1'.repeat(64), artifactDigest: '3'.repeat(64)
   });
   m = apply(m, 'mission.repair_check_recorded', {
     actionDigest, capsuleSha256, checkId: 'compiled_artifact_browser_run', attempt: 1,
@@ -671,7 +672,7 @@ test('repair verification lifecycle rejects duplicate checks, wrong attempts, an
   });
   const buildCheck = {
     actionDigest, capsuleSha256, checkId: 'project_build', attempt: 1,
-    workspaceRevision: 1, status: 'passed', evidenceDigest: 'f'.repeat(64)
+    workspaceRevision: 1, status: 'passed', evidenceDigest: 'f'.repeat(64), artifactDigest: '3'.repeat(64)
   };
   m = apply(m, 'mission.repair_check_recorded', buildCheck);
   assert.throws(() => apply(m, 'mission.repair_check_recorded', buildCheck), /MISSION_REPAIR_CHECK_ALREADY_RECORDED/);
