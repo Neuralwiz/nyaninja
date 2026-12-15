@@ -43,3 +43,6 @@ The read-only `product-genome.mjs` projection composes the existing project-inte
 A generated experiment may include `productGenomeDigest`. When the trusted expected fence includes that digest, the validator requires an exact match and the pre-execution fence recheck preserves it. This prevents a plan from silently drifting to a different source/product understanding between proposal and execution.
 
 Profile digests establish content consistency only, not provenance or independent truth. Product visual quality and requirement conformance remain unasserted until runtime observations and independent verifiers provide the relevant evidence.
+
+
+The Product Genome projection can append a compact `product.genome_snapshot` reference to the same RunJournal. The full projection is not duplicated into the journal; only its digest, source digests, Mission/run/plan identity and evidence counts are recorded. An experiment proposal that is bound to the genome carries that same digest in its `adaptive_experiment.proposed` receipt, forming a verifiable reference chain without introducing another store.
