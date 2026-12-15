@@ -39,6 +39,10 @@ test('world simulation is deterministic and conserves each resource per tick', (
   assert.equal(first.evidence.realWorldValidated, false);
   assert.throws(() => simulateWorld({ model, scenario: { events: [{ id: 'bad', tick: 0,
     kind: 'flow_disabled', targetId: 'missing-flow', value: true }] } }), /WORLDFORGE_SCENARIO_EVENT_INVALID/);
+  assert.throws(() => simulateWorld({ model, scenario: { events: [
+    { id: 'same-a', tick: 1, kind: 'demand_multiplier', targetId: 'town', value: 2 },
+    { id: 'same-b', tick: 1, kind: 'demand_multiplier', targetId: 'town', value: 0.5 }
+  ] } }), /WORLDFORGE_SCENARIO_TARGET_CONFLICT/);
   for (const tick of first.ledger) {
     for (const [resource, row] of Object.entries(tick.accounting)) {
       const accounted = row.before + row.produced - row.consumed - row.transferLoss - row.storageLoss - row.spilled;
