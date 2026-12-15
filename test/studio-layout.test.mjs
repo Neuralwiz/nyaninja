@@ -215,6 +215,13 @@ test("Each assistant turn reads like a conversation: text, then quiet step group
   assert.match(html, /id="progressPanel"/, "the plan and what was used live in Förlopp on the stage");
 });
 
+test("Browser handoff updates and restores the composer accessible label", () => {
+  assert.match(appScript, /Skriv när du är klar med webbläsarsteget eller ge NyaNinja nya instruktioner/);
+  assert.match(appScript, /input\.dataset\.ariaLabel=input\.getAttribute\("aria-label"\)\|\|""/);
+  assert.match(appScript, /input\.setAttribute\("aria-label",input\.dataset\.ariaLabel\)/);
+  assert.match(appScript, /delete input\.dataset\.ariaLabel/);
+});
+
 test("Composer adapts its prompt and accessible label when an image is attached", () => {
   assert.match(appScript, /function updateComposerContext\(hasImage\)/);
   assert.match(appScript, /Vad vill du att jag ska titta efter i bilden\?/);
