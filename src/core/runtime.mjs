@@ -440,19 +440,22 @@ export function createNyaNinjaRuntime({
     const experiment = buildCapabilityExperiment(input);
     const gapDigest = input?.gapDigest ?? null;
     const hypothesesDigest = input?.hypothesesDigest ?? null;
-    if ((gapDigest !== null || hypothesesDigest !== null) &&
-        (!gapDigest || !hypothesesDigest ||
+    const researchDigest = input?.researchDigest ?? null;
+    if ((gapDigest !== null || hypothesesDigest !== null || researchDigest !== null) &&
+        (!gapDigest || !hypothesesDigest || !researchDigest ||
           !sharedJournal.entries.some(entry => entry.name === 'cognition.capability_gap_recorded' && entry.output?.gapDigest === gapDigest) ||
           !sharedJournal.entries.some(entry => entry.name === 'cognition.capability_hypotheses_recorded' &&
             entry.input?.gapDigest === gapDigest && entry.input?.hypothesesDigest === hypothesesDigest &&
-            entry.output?.candidateDigests?.includes(experiment.candidateDigest)))) {
+            entry.input?.researchDigest === researchDigest && entry.output?.candidateDigests?.includes(experiment.candidateDigest)) ||
+          !sharedJournal.entries.some(entry => entry.name === 'cognition.capability_research_recorded' &&
+            entry.input?.gapDigest === gapDigest && entry.input?.researchDigest === researchDigest))) {
       throw new Error('CAPABILITY_EXPERIMENT_NOT_BOUND_TO_RESEARCHED_HYPOTHESES');
     }
     const receipt = await sharedJournal.append({
       kind: 'cognition', name: 'cognition.capability_experiment_created', status: 'completed',
       input: { missionId, projectId, experimentId: experiment.experimentId,
         experimentDigest: experiment.digest, capability: experiment.capability,
-        taskClass: experiment.taskClass, gapDigest, hypothesesDigest,
+        taskClass: experiment.taskClass, gapDigest, hypothesesDigest, researchDigest,
         baselineDigest: experiment.baselineDigest,
         candidateDigest: experiment.candidateDigest, evaluatorDigest: experiment.evaluatorDigest },
       output: { requiredArms: experiment.protocol.requiredArms,
@@ -523,15 +526,16 @@ export function createNyaNinjaRuntime({
     return Object.freeze({ research: brief, journalReceipt: { id: receipt.id, hash: receipt.hash } });
   };
 
-  const recordCapabilityHypotheses = async ({ gap, hypotheses } = {}) => {
-    if (!verifyCapabilityGap(gap) || !sharedJournal.entries.some(entry =>
-      entry.name === 'cognition.capability_gap_recorded' && entry.output?.gapDigest === gap.digest)) {
+  const recordCapabilityHypotheses = async ({ gap, research, hypotheses } = {}) => {
+    if (!verifyCapabilityGap(gap) || !verifyCapabilityResearchBrief(research) || research.gapDigest !== gap.digest ||
+      !sharedJournal.entries.some(entry => entry.name === 'cognition.capability_gap_recorded' && entry.output?.gapDigest === gap.digest) ||
+      !sharedJournal.entries.some(entry => entry.name === 'cognition.capability_research_recorded' && entry.input?.researchDigest === research.digest)) {
       throw new Error('CAPABILITY_GAP_NOT_RECORDED_IN_MISSION');
     }
     const result = buildCapabilityHypotheses({ gap, hypotheses });
     const receipt = await sharedJournal.append({
       kind: 'cognition', name: 'cognition.capability_hypotheses_recorded', status: 'completed',
-      input: { missionId, projectId, gapDigest: gap.digest, hypothesesDigest: result.digest },
+      input: { missionId, projectId, gapDigest: gap.digest, researchDigest: research.digest, hypothesesDigest: result.digest },
       output: { hypothesisCount: result.hypotheses.length,
         candidateDigests: result.hypotheses.map(item => item.candidateDigest),
         strategies: result.hypotheses.map(item => item.strategy),
