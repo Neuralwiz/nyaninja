@@ -317,9 +317,20 @@ test("Launching a saved game opens Studio, and closing it gives a phone its chat
 });
 
 test("Continuing or improving a game never silently creates a new project", () => {
-  assert.ok(appScript.includes('return /^(?:(?:skapa|bygg|starta)\\s+'));
+  const match = appScript.match(/function requestsNewProject\(message\)\{[\\s\\S]*?\\n\}/);
+  assert.ok(match, "the project-intent guard exists");
+  const requestsNewProject = new Script(match[0] + "; requestsNewProject").runInNewContext();
+  for (const prompt of [
+    "Fortsätt",
+    "Fortsätt utveckla spelet",
+    "Gör spelet bättre",
+    "Bygg vidare på det befintliga spelet",
+    "Förbättra grafiken och banorna"
+  ]) assert.equal(requestsNewProject(prompt), false, prompt);
+  for (const prompt of ["Skapa ett nytt spel", "Bygg nytt projekt", "Create a new game"]) {
+    assert.equal(requestsNewProject(prompt), true, prompt);
+  }
   assert.match(appScript, /function submitNewProjectPrompt\(message,resumed=false\)/);
-  assert.match(appScript, /if\(message&&requestsNewProject\(message\)\)\{startNewProject/);
 });
 test("Game library groups versions by project and exposes a real owner-authorized delete action", () => {
   assert.match(appScript, /function deleteSavedGame\(game,button\)/);
