@@ -41,6 +41,12 @@ test('detects shared mutating effects as coupling, not causal dependencies', () 
   assert.ok(group.toolNames.includes('writer_tool'));
 });
 
+test('reports unavailable or truncated registry metadata instead of implying full coverage', () => {
+  const state = forecastToolFailures({ tools: tools.slice(0, 2), registryMetadataAvailable: false, registryTruncated: true });
+  assert.equal(state.coverage.registryMetadataAvailable, false);
+  assert.equal(state.coverage.registryTruncated, true);
+});
+
 test('unobserved tools are not labelled safe', () => {
   const state = forecastToolFailures({ tools, receipts: [] });
   assert.equal(state.coverage.unobservedToolCount, tools.length);
