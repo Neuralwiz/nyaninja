@@ -450,7 +450,12 @@ export function createNyaNinjaRuntime({
             entry.input?.gapDigest === gapDigest && entry.input?.hypothesesDigest === hypothesesDigest &&
             entry.input?.researchDigest === researchDigest && entry.output?.candidateDigests?.includes(experiment.candidateDigest)) ||
           !sharedJournal.entries.some(entry => entry.name === 'cognition.capability_research_recorded' &&
-            entry.input?.gapDigest === gapDigest && entry.input?.researchDigest === researchDigest))) {
+            entry.input?.gapDigest === gapDigest && entry.input?.researchDigest === researchDigest) ||
+          !sharedJournal.entries.some(entry => entry.name === 'cognition.capability_candidate_build' &&
+            entry.status === 'completed' && entry.input?.gapDigest === gapDigest &&
+            entry.input?.researchDigest === researchDigest && entry.input?.hypothesesDigest === hypothesesDigest &&
+            entry.input?.hypothesisId && entry.output?.candidateDigest === experiment.candidateDigest &&
+            entry.output?.independentlyVerified === true)) {
       throw new Error('CAPABILITY_EXPERIMENT_NOT_BOUND_TO_RESEARCHED_HYPOTHESES');
     }
     const receipt = await sharedJournal.append({
