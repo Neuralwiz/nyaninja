@@ -3,11 +3,69 @@
  * evidence-linked, model-derived game brief. It does not spend asset budget,
  * write project files, execute a build, or promote a candidate.
  */
+const worldResourceMap = {
+  type: 'object',
+  additionalProperties: { type: 'number', minimum: 0 }
+};
+const worldModelInputSchema = {
+  type: 'object',
+  properties: {
+    id: { type: 'string', minLength: 1, maxLength: 80 },
+    seed: { type: 'integer', minimum: 0, maximum: 4294967295 },
+    horizon: { type: 'integer', minimum: 1, maximum: 120 },
+    resources: {
+      type: 'array', minItems: 1, maxItems: 3,
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', minLength: 1, maxLength: 80 },
+          unit: { type: 'string', minLength: 1, maxLength: 24 },
+          storageLossPerTick: { type: 'number', minimum: 0, maximum: 1 }
+        },
+        required: ['id', 'unit'],
+        additionalProperties: false
+      }
+    },
+    nodes: {
+      type: 'array', minItems: 1, maxItems: 6,
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', minLength: 1, maxLength: 80 },
+          stocks: worldResourceMap, production: worldResourceMap,
+          demand: worldResourceMap, capacity: worldResourceMap,
+          productionVolatility: worldResourceMap, demandVolatility: worldResourceMap
+        },
+        required: ['id', 'stocks', 'production', 'demand'],
+        additionalProperties: false
+      }
+    },
+    flows: {
+      type: 'array', maxItems: 8,
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', minLength: 1, maxLength: 80 },
+          from: { type: 'string', minLength: 1, maxLength: 80 },
+          to: { type: 'string', minLength: 1, maxLength: 80 },
+          resource: { type: 'string', minLength: 1, maxLength: 80 },
+          rate: { type: 'number', minimum: 0 },
+          efficiency: { type: 'number', exclusiveMinimum: 0, maximum: 1 }
+        },
+        required: ['id', 'from', 'to', 'resource', 'rate', 'efficiency'],
+        additionalProperties: false
+      }
+    }
+  },
+  required: ['id', 'seed', 'horizon', 'resources', 'nodes', 'flows'],
+  additionalProperties: false
+};
+
 export const WORLDFORGE_GAME_TOOL_SCHEMA = Object.freeze({
   type: 'object',
   properties: {
-    baselineWorld: { type: 'object', description: 'Complete declarative WorldForge model input for the unchanged/reference world.' },
-    candidateWorld: { type: 'object', description: 'Complete declarative WorldForge model input for the proposed alternative. Keep the same seed and topology as baseline so the comparison is paired.' },
+    baselineWorld: worldModelInputSchema,
+    candidateWorld: worldModelInputSchema,
     maxScenarios: { type: 'integer', minimum: 1, maximum: 12 }
   },
   required: ['baselineWorld', 'candidateWorld'],
