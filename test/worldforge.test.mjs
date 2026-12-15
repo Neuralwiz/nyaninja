@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { createWorldModel, verifyWorldModel } from '../src/worldforge/world-model.mjs';
 import { simulateWorld } from '../src/worldforge/world-engine.mjs';
 import { createWorldBreakPlan, verifyWorldBreakPlan } from '../src/worldforge/world-breaker.mjs';
@@ -27,6 +28,11 @@ test('WorldForge model is immutable-by-contract and digest verifiable', () => {
   const model = fixture();
   assert.equal(verifyWorldModel(model), true);
   assert.equal(verifyWorldModel({ ...model, horizon: 999 }), false);
+  const malformed = structuredClone(model);
+  malformed.nodes[0].production.energy = -1;
+  const { digest: _digest, ...payload } = malformed;
+  malformed.digest = createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+  assert.equal(verifyWorldModel(malformed), false);
   assert.throws(() => createWorldModel({ ...model, resources: [] }), /WORLDFORGE_MODEL_INPUT_INVALID/);
 });
 
