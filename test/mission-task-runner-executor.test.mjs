@@ -109,3 +109,44 @@ test('Mission scheduler retains the exact claimed task as deferred Runner work',
   assert.equal(result.taskStates.repair.claimId, coordinator.calls[0].missionTask.claimId);
   assert.equal(result.taskStates.repair.result, undefined);
 });
+
+
+test('Runner executor rejects unsafe resolver write scopes before enqueue', async () => {
+  for (const allowedWritePaths of [['../outside'], ['/absolute/path'], ['src\\\\repair'], ['src//repair']]) {
+    const coordinator = makeCoordinator();
+    const executor = createMissionTaskRunnerExecutor({
+      coordinator,
+      resolveJobInput: async () => ({
+        ...spec, task: { ...spec.task, allowedWritePaths }
+      })
+    });
+    await assert.rejects(() => executor.executeTask({
+      task: { id: 'repair' }, projectId: 'project-1', missionId: 'mission-1',
+      planDigest: '1'.repeat(64), taskId: 'repair', claimId: 'claim_0123456789abcdef',
+      idempotencyKey: 'task_' + '2'.repeat(40), missionFence: fence
+    }), /MISSION_RUNNER_WRITE_SCOPE_INVALID/);
+    assert.equal(coordinator.calls.length, 0);
+  }
+});
+
+test('Runner executor requires pinned source, evaluator and immutable snapshot digests', async () => {
+  const invalidSpecs = [
+    { ...spec, source: { ...spec.source, commitSha: 'branch-name' } },
+    { ...spec, evaluator: { ...spec.evaluator, sha256: 'not-pinned' } },
+    { ...spec, evaluator: { ...spec.evaluator, argv: [] } },
+    { ...spec, workspaceSnapshot: { ...spec.workspaceSnapshot, manifestSha256: null } },
+    { ...spec, workspaceSnapshot: { ...spec.workspaceSnapshot, revision: -1 } }
+  ];
+  for (const invalid of invalidSpecs) {
+    const coordinator = makeCoordinator();
+    const executor = createMissionTaskRunnerExecutor({
+      coordinator, resolveJobInput: async () => invalid
+    });
+    await assert.rejects(() => executor.executeTask({
+      task: { id: 'repair' }, projectId: 'project-1', missionId: 'mission-1',
+      planDigest: '1'.repeat(64), taskId: 'repair', claimId: 'claim_0123456789abcdef',
+      idempotencyKey: 'task_' + '2'.repeat(40), missionFence: fence
+    }));
+    assert.equal(coordinator.calls.length, 0);
+  }
+});
