@@ -61,7 +61,7 @@ export function createWorldGameBrief({ model, simulation, comparison = null } = 
       kind: 'icon', semanticRole: 'resource_indicator', sourceResourceId: resource.id })),
     ...model.flows.map(flow => ({ assetId: 'flow-' + slug(flow.id) + '-' + sha(flow.id).slice(0, 6),
       kind: 'vfx', semanticRole: 'resource_transfer_visualization', sourceFlowId: flow.id }))
-  ];
+  ].slice(0, 64);
   const assetSetItems = [
     ...model.nodes.slice(0, 3).map(node => {
       const id = 'node-' + slug(node.id) + '-' + sha(node.id).slice(0, 6);
@@ -138,7 +138,8 @@ export function createWorldGameBrief({ model, simulation, comparison = null } = 
         totalDemandPerTick: model.nodes.reduce((sum, node) => sum + (node.demand[resource.id] ?? 0), 0),
         storageLossPerTick: resource.storageLossPerTick
       })),
-      worldGraph: { nodes: worldNodes, flows: resourceFlows },
+      worldGraph: { nodeIds: model.nodes.map(node => node.id),
+        resourceIds, flowIds: model.flows.map(flow => flow.id) },
       interactiveControls: [
         ...model.nodes.filter(node => Object.keys(node.production).length).map(node => ({
           id: 'production-' + slug(node.id), eventKind: 'production_multiplier',
@@ -167,6 +168,8 @@ export function createWorldGameBrief({ model, simulation, comparison = null } = 
       successStates: ['balanced_resources', 'demand_met', 'recovery_within_budget', 'resilient_tradeoffs']
     },
     assetRequests,
+    assetRequestSummary: { total: model.resources.length + model.nodes.length + model.flows.length,
+      included: assetRequests.length, omitted: Math.max(0, model.resources.length + model.nodes.length + model.flows.length - assetRequests.length) },
     assetSetDraft,
     buildContract: {
       sourceOfTruth: 'world-model-and-simulation',
