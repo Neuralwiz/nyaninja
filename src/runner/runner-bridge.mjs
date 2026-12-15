@@ -666,8 +666,13 @@ export function createRunnerBridge({
               attestation.schema !== 'nyaninja/verifier-execution-attestation/v1' ||
               attestation.verifierId !== verifierId ||
               attestation.challenge !== current.verification.challenge ||
-              attestation.jobId !== current.jobId || attestation.missionId !== current.missionId ||
+              attestation.jobId !== current.jobId || attestation.projectId !== current.projectId ||
+              attestation.missionId !== current.missionId || attestation.runId !== current.runId ||
+              attestation.attemptId !== current.missionFence?.attemptId ||
+              attestation.generation !== current.missionFence?.generation ||
               attestation.taskId !== current.missionTask.taskId ||
+              attestation.planDigest !== current.missionTask.planDigest ||
+              attestation.claimId !== current.missionTask.claimId ||
               attestation.artifactDigest !== current.runnerResult?.artifactDigest ||
               attestation.resultDigest !== current.runnerReceipt?.resultDigest ||
               attestation.evaluatorSha256 !== current.evaluator.sha256 ||
@@ -684,7 +689,11 @@ export function createRunnerBridge({
           }
           const signedPayload = {
             schema: attestation.schema, verifierId, challenge: attestation.challenge,
-            jobId: current.jobId, missionId: current.missionId, taskId: current.missionTask.taskId,
+            jobId: current.jobId, projectId: current.projectId, missionId: current.missionId,
+            runId: current.runId, attemptId: current.missionFence.attemptId,
+            generation: current.missionFence.generation,
+            taskId: current.missionTask.taskId, planDigest: current.missionTask.planDigest,
+            claimId: current.missionTask.claimId,
             artifactDigest: current.runnerResult.artifactDigest,
             resultDigest: current.runnerReceipt.resultDigest,
             evaluatorSha256: current.evaluator.sha256, evidenceDigest,
