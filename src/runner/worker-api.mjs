@@ -4087,10 +4087,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             let providerRequestStarted = false;
             let providerReturnedImage = false;
             let budgetReservation = null;
-            emit({ type: 'workspace.asset_edit_started', assetId, path: existing.path,
-              generationNumber, generationLimit: MAX_GAME_ASSET_OPERATIONS_PER_RUN,
-              operationNumber: generationNumber, operationLimit: MAX_GAME_ASSET_OPERATIONS_PER_RUN });
             try {
+              emit({ type: 'workspace.asset_edit_started', assetId, path: existing.path,
+                generationNumber, generationLimit: MAX_GAME_ASSET_OPERATIONS_PER_RUN,
+                operationNumber: generationNumber, operationLimit: MAX_GAME_ASSET_OPERATIONS_PER_RUN });
               const object = await env.GAME_ASSETS.get(existing.objectKey);
               if (!object || object.size !== existing.size ||
                   object.customMetadata?.sha256 !== existing.sha256 ||
@@ -4131,7 +4131,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
                 sequenceId: targetBinding?.sequenceId ?? null, frameIndex: targetBinding?.frameIndex ?? null,
                 sha256: result.sha256, version: result.version, usage: edited.usage,
                 generationNumber, generationLimit: MAX_GAME_ASSET_OPERATIONS_PER_RUN,
-              operationNumber: generationNumber, operationLimit: MAX_GAME_ASSET_OPERATIONS_PER_RUN });
+                operationNumber: generationNumber, operationLimit: MAX_GAME_ASSET_OPERATIONS_PER_RUN });
               return { ...result, sourceAssetId: assetId, model: edited.model, revisedPrompt: edited.revisedPrompt,
                 usage: edited.usage,
                 operationBudget: { used: generationNumber, limit: MAX_GAME_ASSET_OPERATIONS_PER_RUN },
