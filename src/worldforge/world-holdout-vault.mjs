@@ -35,7 +35,14 @@ export function verifyWorldHoldoutAttestation(attestation, request) {
   if (!request || request.schema !== 'nyaninja/worldforge-sealed-holdout-request/v1' ||
       !HASH.test(request.digest ?? '')) return false;
   const { digest: requestDigest, ...requestPayload } = request;
+  const allowedFields = new Set(['schema', 'requestDigest', 'experimentId', 'baselineDigest',
+    'candidateDigest', 'evaluatorDigest', 'scenarioSetCommitment', 'baselineRunDigest',
+    'candidateRunDigest', 'resultDigest', 'providerId', 'scenarioCount',
+    'sealedBeforeCandidateEvaluation', 'scenariosWithheldFromCaller', 'sameScenariosForBothArms',
+    'independentExecution', 'replayRejected', 'simulationOnly', 'realWorldValidated',
+    'productionMutation', 'executionAuthority', 'signature']);
   if (sha(requestPayload) !== requestDigest || !attestation ||
+      Object.keys(attestation).some(key => !allowedFields.has(key)) ||
       attestation.schema !== 'nyaninja/worldforge-sealed-holdout-attestation/v1' ||
       attestation.requestDigest !== request.digest ||
       attestation.experimentId !== request.experimentId ||
