@@ -20,8 +20,9 @@ const deepFreeze = value => {
  *
  * A world is a logical isolation cohort, not a second agent runtime. Every task
  * belongs to exactly one world and dependencies cannot cross world boundaries.
- * Actual writable isolation is supplied by mission-task-workspace snapshots.
- * This module does not dispatch, authorize, execute, promote or delete anything.
+ * World cohorts are currently read-only: the existing dispatcher integrates approved
+ * write candidates into the shared workspace, so it must not be used for competing
+ * writable worlds. This module does not dispatch, authorize, execute, promote or delete.
  */
 export function compileWorldCohort({ compiledPlan, worlds } = {}) {
   if (!verifyCompiledMissionPlan(compiledPlan)) fail('WORLD_COHORT_PLAN_INVALID');
@@ -64,6 +65,10 @@ export function compileWorldCohort({ compiledPlan, worlds } = {}) {
   if (ownerByTask.size !== taskIds.size) fail('WORLD_COHORT_TASK_COVERAGE_INCOMPLETE');
 
   for (const task of compiledPlan.tasks) {
+    if (task.risk !== 'read' || task.permissions.some(permission =>
+      ['workspace.write', 'workspace.delete', 'network.write', 'deploy'].includes(permission))) {
+      fail('WORLD_COHORT_REQUIRES_READ_ONLY_TASKS');
+    }
     const owner = ownerByTask.get(task.id);
     for (const dependency of task.dependsOn) {
       if (ownerByTask.get(dependency) !== owner) fail('WORLD_COHORT_CROSS_WORLD_DEPENDENCY');
@@ -75,7 +80,7 @@ export function compileWorldCohort({ compiledPlan, worlds } = {}) {
     missionId: compiledPlan.missionId,
     projectId: compiledPlan.projectId,
     planDigest: compiledPlan.planDigest,
-    workspaceMode: 'isolated_task_snapshot',
+    workspaceMode: 'read_only_mission_tasks',
     worlds: normalized.sort((a, b) => a.id.localeCompare(b.id)),
     boundary: {
       oneMission: true,
@@ -96,7 +101,7 @@ export function verifyWorldCohort(cohort, { compiledPlan } = {}) {
       cohort.missionId !== compiledPlan.missionId ||
       cohort.projectId !== compiledPlan.projectId ||
       cohort.planDigest !== compiledPlan.planDigest ||
-      cohort.workspaceMode !== 'isolated_task_snapshot' ||
+      cohort.workspaceMode !== 'read_only_mission_tasks' ||
       cohort.boundary?.oneMission !== true ||
       cohort.boundary?.policyRemainsSoleAuthority !== true ||
       cohort.boundary?.executorRemainsExistingMissionExecutor !== true ||
