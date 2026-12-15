@@ -131,6 +131,9 @@ export function simulateWorld({ model, scenario = null, maxTicks = 10000 } = {})
     metrics: { unmetDemand: totalUnmetDemand, spill: totalSpill, losses: totalLoss,
       finalStocks: ledger.at(-1)?.stocks ?? [] },
     evidence: { deterministicTransition: true, perResourceConservationChecked: true,
+      seededVariabilityConfigured: model.nodes.some(node =>
+        Object.entries(node.productionVolatility ?? {}).some(([id, value]) => value > 0 && (node.production?.[id] ?? 0) > 0) ||
+        Object.entries(node.demandVolatility ?? {}).some(([id, value]) => value > 0 && (node.demand?.[id] ?? 0) > 0)),
       simulationOnly: true, realWorldValidated: false },
     authority: { externalEffects: false, productionMutation: false, executionAuthority: 'none' } };
   return Object.freeze({ ...payload, digest: sha(payload) });
