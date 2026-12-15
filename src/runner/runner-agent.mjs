@@ -20,6 +20,7 @@ export async function captureRunnerCandidateFiles({ workspacePath, inputSnapshot
   if (!root.isDirectory() || root.isSymbolicLink()) fail('RUNNER_ARTIFACT_WORKSPACE_INVALID');
   const original = new Map(inputSnapshot.files.map(file => [file.path, file.sha256]));
   const currentPaths = new Set();
+  const portablePaths = new Set();
   const files = [];
   let totalBytes = 0;
   async function walk(directory, prefix = '') {
@@ -28,6 +29,9 @@ export async function captureRunnerCandidateFiles({ workspacePath, inputSnapshot
     for (const entry of entries) {
       const relativePath = prefix ? prefix + '/' + entry.name : entry.name;
       const path = normalizeProjectPath(relativePath);
+      const portablePath = path.toLocaleLowerCase('en-US');
+      if (portablePaths.has(portablePath)) fail('RUNNER_ARTIFACT_PATH_COLLISION');
+      portablePaths.add(portablePath);
       const absolute = join(directory, entry.name);
       const info = await lstat(absolute);
       if (info.isSymbolicLink()) fail('RUNNER_ARTIFACT_SYMLINK_DENIED');
