@@ -4,6 +4,8 @@ import { verifyToolRetirementAssessment } from './tool-genome.mjs';
 /**
  * Trusted quarantine boundary. Forecasting and assessment are advisory;
  * only a separately injected Policy/owner authorizer can approve registry mutation.
+ * That trusted adapter must independently resolve and authenticate every referenced receipt;
+ * the assessment digest alone is not evidence authenticity.
  */
 export function createToolImmuneController({ registry, authorize, journal, missionId = null, projectId = null } = {}) {
   if (typeof registry?.get !== 'function' || typeof registry?.setAvailability !== 'function') {
@@ -33,13 +35,15 @@ export function createToolImmuneController({ registry, authorize, journal, missi
       if (!approval || approval.allowed !== true || approval.approved !== true ||
           approval.scope !== 'tool_quarantine' || approval.toolName !== toolName ||
           approval.toolVersion !== tool.version || approval.assessmentDigest !== assessment.digest ||
+          approval.evidenceVerified !== true ||
+          typeof approval.policyVersion !== 'string' || !approval.policyVersion.trim() || approval.policyVersion.length > 64 ||
           typeof approval.approvalId !== 'string' || !approval.approvalId.trim() || approval.approvalId.length > 160) {
         throw new Error('TOOL_QUARANTINE_POLICY_DENIED');
       }
       const intent = await journal.append({
         kind: 'security', name: 'tool.quarantine_started', status: 'in_progress',
         input: { toolName, toolVersion: tool.version, assessmentDigest: assessment.digest,
-          approvalId: approval.approvalId, missionId, projectId },
+          approvalId: approval.approvalId, policyVersion: approval.policyVersion, missionId, projectId },
         output: { executionBlocked: false, registryChanged: false }
       });
       // ToolRegistry availability is checked by the agent and Mission dispatcher before execution.
@@ -50,12 +54,13 @@ export function createToolImmuneController({ registry, authorize, journal, missi
         input: { toolName, toolVersion: tool.version, assessmentDigest: assessment.digest,
           approvalId: approval.approvalId, intentReceiptHash: intent.hash, missionId, projectId },
         output: { availability: false, implementationPreserved: true,
+          activeInvocationsCancelled: false, quarantineScope: 'future_dispatch_only',
           rollbackRequiresFreshPolicyApproval: true, executionAuthority: 'trusted_policy_approval' }
       });
       return Object.freeze({
         status: 'quarantined', toolName, toolVersion: tool.version,
         assessmentDigest: assessment.digest, journalReceiptHash: receipt.hash,
-        availability: false, implementationPreserved: true
+        availability: false, implementationPreserved: true, activeInvocationsCancelled: false
       });
     }
   });
