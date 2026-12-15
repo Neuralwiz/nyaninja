@@ -127,7 +127,7 @@ export function buildResonanceField({
     ? registry.listForModel({ capabilities: toolCapabilities }).slice(0, MAX_TOOLS)
     : [];
   const history = historyForTools(journalEntries);
-  const candidates = eligible.map(tool => scoreCandidate(tool, goalTokens, history))
+  const candidates = eligible.map(tool => scoreCandidate(registry.get(tool.name) ?? tool, goalTokens, history))
     .sort((left, right) => right.activation - left.activation ||
       Number(left.inhibited) - Number(right.inhibited) ||
       left.tool.localeCompare(right.tool));
