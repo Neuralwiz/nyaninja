@@ -27,10 +27,10 @@ export function createWorldPolicySet(input = {}) {
     const goals = agent.goals.map(goal => {
       if (!goal || !/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,119}$/.test(goal.metric ?? '') ||
           !['minimize', 'maximize', 'maintain'].includes(goal.direction) ||
-          !finite(goal.weight) || goal.weight <= 0 || goal.weight > 1 ||
+          !finite(goal.target) || !finite(goal.weight) || goal.weight <= 0 || goal.weight > 1 ||
           goalIds.has(goal.metric)) fail('WORLDFORGE_AGENT_GOAL_INVALID');
       goalIds.add(goal.metric);
-      return { metric: goal.metric, direction: goal.direction, weight: goal.weight };
+      return { metric: goal.metric, direction: goal.direction, target: goal.target, weight: goal.weight };
     });
     const ruleIds = new Set();
     const rules = agent.rules.map(rule => {
@@ -76,6 +76,22 @@ export function evaluateWorldPolicies({ policySet, observations, generation = 0 
       fail('WORLDFORGE_OBSERVATION_INVALID');
     }
   }
+  const goalAssessments = policySet.agents.flatMap(agent => agent.goals.map(goal => {
+    if (!Object.hasOwn(observations, goal.metric)) return {
+      agentId: agent.id, metric: goal.metric, direction: goal.direction,
+      target: goal.target, status: 'unknown', weightedDeviation: null
+    };
+    const observed = observations[goal.metric];
+    const scale = Math.max(1, Math.abs(goal.target));
+    const deviation = goal.direction === 'maximize'
+      ? Math.max(0, goal.target - observed) / scale
+      : goal.direction === 'minimize'
+        ? Math.max(0, observed - goal.target) / scale
+        : Math.abs(observed - goal.target) / scale;
+    return { agentId: agent.id, metric: goal.metric, direction: goal.direction,
+      target: goal.target, observed, status: 'observed',
+      weightedDeviation: deviation * goal.weight };
+  }));
   const candidates = [];
   for (const agent of policySet.agents) {
     for (const rule of agent.rules) {
@@ -104,7 +120,9 @@ export function evaluateWorldPolicies({ policySet, observations, generation = 0 
   const payload = { schema: 'nyaninja/worldforge-policy-evaluation/v1',
     policySetDigest: policySet.digest, generation,
     observationDigest: sha(observations), observations: { ...observations },
-    decisions, summary: { evaluatedAgents: policySet.agents.length,
+    goalAssessments, decisions, summary: { evaluatedAgents: policySet.agents.length,
+      observedGoals: goalAssessments.filter(item => item.status === 'observed').length,
+      unknownGoals: goalAssessments.filter(item => item.status === 'unknown').length,
       matchedRules: candidates.length, proposals: decisions.filter(item => item.status === 'proposal_only').length,
       deferredConflicts: decisions.filter(item => item.status === 'deferred_conflict').length },
     evidence: { deterministic: true, missingMetricsAreNotInferred: true,
