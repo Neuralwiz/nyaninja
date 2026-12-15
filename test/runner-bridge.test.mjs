@@ -700,3 +700,47 @@ test('Mission takeover racing between Runner read and CAS blocks the stale write
   assert.equal(finalJob.quarantineReason, 'RUNNER_MISSION_GENERATION_STALE');
   assert.equal(finalJob.runnerReceipt, null);
 });
+
+
+test('Mission task settlement pages advance by stable job ID without truncating later jobs', async () => {
+  const rows = new Map();
+  const store = {
+    async get(key) { return rows.get(key) ?? null; },
+    async list(prefix) {
+      return [...rows.entries()].filter(([key]) => key.startsWith(prefix))
+        .sort(([a], [b]) => a.localeCompare(b)).map(([, value]) => structuredClone(value));
+    },
+    async putIfAbsent(key, value) {
+      if (rows.has(key)) return { created: false, value: structuredClone(rows.get(key)) };
+      rows.set(key, structuredClone(value));
+      return { created: true, value: structuredClone(value) };
+    },
+    async compareAndSwap(key, version, value) {
+      if (rows.get(key)?.version !== version) return false;
+      rows.set(key, structuredClone(value));
+      return true;
+    },
+    async deleteIfVersion(key, version) {
+      if (rows.get(key)?.version !== version) return false;
+      rows.delete(key);
+      return true;
+    }
+  };
+  for (const id of ['a'.repeat(32), 'b'.repeat(32), 'c'.repeat(32)]) {
+    rows.set('runner-job:' + id, {
+      jobId: id, projectId: 'project-1', missionId: 'mission-1', runId: 'run-1',
+      state: 'completed', version: 1,
+      missionTask: { taskId: 'task-' + id.at(-1), planDigest: digest('plan'), claimId: 'claim_0123456789abcdef' },
+      missionFence: null, runnerReceipt: null, verification: null, updatedAt: '2026-12-03T10:00:00.000Z'
+    });
+  }
+  const runner = bridge({ store });
+  const first = await runner.listMissionTaskSettlementsPage({ limit: 2 });
+  assert.equal(first.items.length, 2);
+  assert.equal(first.nextCursor, 'b'.repeat(32));
+  const second = await runner.listMissionTaskSettlementsPage({ afterJobId: first.nextCursor, limit: 2 });
+  assert.equal(second.items.length, 1);
+  assert.equal(second.items[0].jobId, 'c'.repeat(32));
+  assert.equal(second.nextCursor, null);
+  assert.deepEqual(await runner.listMissionTaskSettlements({ limit: 2 }), first.items);
+});

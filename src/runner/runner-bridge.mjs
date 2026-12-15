@@ -641,13 +641,21 @@ export function createRunnerBridge({
 
     // Minimal terminal-job projection for repairing the Runner -> Mission task
     // settlement gap. Never expose lease tokens, source contents or job arguments.
-    async listMissionTaskSettlements({ limit = 500 } = {}) {
+    // The cursor is an immutable job ID, so newly-created jobs cannot move an
+    // already-scanned page backwards or permanently starve older settlements.
+    async listMissionTaskSettlementsPage({ afterJobId = null, limit = 500 } = {}) {
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000) fail('RUNNER_SETTLEMENT_LIMIT_INVALID');
-      const jobs = await store.list('runner-job:');
-      return jobs.filter(job => job.missionTask &&
-        ['completed', 'failed', 'needs_reconciliation'].includes(job.state))
-        .slice(0, limit)
-        .map(job => ({
+      if (afterJobId !== null && (typeof afterJobId !== 'string' || !/^[a-f0-9]{32}$/.test(afterJobId))) {
+        fail('RUNNER_SETTLEMENT_CURSOR_INVALID');
+      }
+      const jobs = (await store.list('runner-job:'))
+        .filter(job => job.missionTask &&
+          ['completed', 'failed', 'needs_reconciliation'].includes(job.state) &&
+          (afterJobId === null || job.jobId > afterJobId))
+        .sort((a, b) => a.jobId.localeCompare(b.jobId));
+      const page = jobs.slice(0, limit);
+      return {
+        items: page.map(job => ({
           jobId: job.jobId, projectId: job.projectId, missionId: job.missionId,
           runId: job.runId, state: job.state, missionFence: job.missionFence ? clone(job.missionFence) : null,
           missionTask: clone(job.missionTask),
@@ -655,7 +663,12 @@ export function createRunnerBridge({
           receiptDigest: job.runnerReceipt ? sha256(canonicalJson(job.runnerReceipt)) : null,
           verification: job.verification ? clone(job.verification) : null,
           updatedAt: job.updatedAt
-        }));
+        })),
+        nextCursor: jobs.length > limit ? page.at(-1).jobId : null
+      };
+    },
+    async listMissionTaskSettlements({ limit = 500 } = {}) {
+      return (await this.listMissionTaskSettlementsPage({ limit })).items;
     },
 
     /**
