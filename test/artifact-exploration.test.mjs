@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildArtifactGameplayProbeCode } from '../src/adapters/game/artifact-gameplay-probe.mjs';
 import {
-  buildExplorationStepCode, chooseExplorationAction, deriveExplorationIntent, explorationActions,
+  EXPLORATION_KEYS, buildExplorationStepCode, chooseExplorationAction, deriveExplorationIntent, explorationActions,
   explorationStatusLabel, isExplorationOnlyEvidence, planExplorationProbeSteps, runArtifactExploration,
   sealExplorationObservation, validExplorationAction
 } from '../src/adapters/game/artifact-exploration.mjs';
