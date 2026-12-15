@@ -12,7 +12,9 @@ WorldForge is a simulation capability inside the existing NyaNinja Mission runti
 3. **World Breaker** — bounded declarative stress cases: production outage, demand surge and flow outage. It does not execute arbitrary attack code.
 4. **Paired comparison** — baseline and candidate worlds run the same no-change and stress scenarios. The first version requires matching resource, node and flow identities so every scenario has the same meaning in both worlds.
 5. **Cross-world transfer** — records a principle as a hypothesis bound to a source comparison and a target world digest. It does not copy code, permissions or mutate the target.
-6. **Mission lineage** — models, simulations, break plans, comparisons and transfer hypotheses are recorded in the existing authoritative Mission journal.
+6. **Declarative agent policies** — bounded agents have roles, priorities, measurable goals and threshold rules. The policy engine evaluates only observed numeric metrics, resolves conflicting proposals deterministically, and never executes the proposed actions.
+7. **Paired replications** — baseline and candidate are run with identical scenario sets and identical seeds. Descriptive mean/min/median/max ranges expose seed sensitivity; they are not presented as confidence intervals or statistical significance.
+8. **Mission lineage** — models, policies, policy evaluations, simulations, break plans, comparisons, replications and transfer hypotheses are recorded in the existing authoritative Mission journal.
 
 ## Evidence boundaries
 
@@ -23,13 +25,16 @@ WorldForge is a simulation capability inside the existing NyaNinja Mission runti
 - If no provider or trusted verifier is connected, the result is `not_run` or `unknown`; it cannot be interpreted as generalization evidence. The provider implementation and its signing/verification key management are not yet connected.
 - Digests prove payload integrity, not the authenticity of measurements or the validity of physical assumptions.
 - Resource units are explicit, but the model does not yet include cross-unit conversion, thermodynamic exergy, spatial constraints, agent behavior, ecology, uncertainty distributions or calibrated real-world models.
+- Agent decisions are proposals only. The policy engine does not mutate the simulated world; a separate, explicit transition adapter would be required to apply a proposal in a later simulation.
+- Repeated seeds are deterministic sensitivity checks, not proof of statistical significance or real-world generalization.
 - A candidate world is never accepted, promoted or connected to external effects by WorldForge.
 
 ## Next evidence-backed stages
 
 - Connect a trusted sealed scenario provider with commitment-before-candidate and independently verified attestation; add provider-side replay protection and independent scenario generation.
 - Add typed conversion edges with explicit dimensional analysis and conservation contracts.
-- Add bounded agent/ecosystem behavior through declarative transition rules, not arbitrary source execution.
+- Connect proposal-only agent policies to a separately verified declarative transition system, with resource budgets and causal receipts for each applied transition.
+- Add population/ecosystem dynamics with explicit birth, death, carrying-capacity and interaction equations; keep them separate from agent-policy behavior until their conservation and stability properties are tested.
 - Add calibrated uncertainty, sensitivity analysis and multiple seeded replications.
 - Import real datasets and validated domain models; keep synthetic, calibrated, laboratory and operational evidence labels distinct.
 - Build a visual world viewer only after the simulation/evidence contracts remain stable.
