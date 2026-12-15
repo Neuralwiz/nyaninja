@@ -14,7 +14,7 @@ import { createToolImmuneController } from './tool-immune-engine.mjs';
 import { createAdversarialExperimentPlan, runAdversarialExperiment } from './adversarial-experiment-engine.mjs';
 import { createCapabilityExperiment as buildCapabilityExperiment, evaluateCapabilityExperiment as evaluateCapabilityEvidence } from './capability-discovery-lab.mjs';
 import { createCapabilityGap as buildCapabilityGap, verifyCapabilityGap, createCapabilityHypotheses as buildCapabilityHypotheses, createCapabilityResearchBrief, verifyCapabilityResearchBrief, assessCapabilityPromotion as assessCapabilityPromotionEvidence } from './capability-development-cycle.mjs';
-import { buildToolGenomeSnapshot, proposeToolCompositionFromRegistry, assessToolRetirementFromJournal } from './tool-genome.mjs';
+import { buildToolGenomeSnapshot, proposeToolCompositionFromRegistry, verifyRegistryCompositionProposal, assessToolRetirementFromJournal } from './tool-genome.mjs';
 import { deriveAttentionSignalsFromJournal, rankCognitiveAttention } from './cognitive-attention.mjs';
 import { consolidateMissionExperience as consolidateExperience } from '../reality/experience-consolidation.mjs';
 import { runRepairAgent, runRepairAgentLoop } from '../repair/repair-agent.mjs';
@@ -608,7 +608,9 @@ export function createNyaNinjaRuntime({
     return Object.freeze({ ...result, journalReceipt: { id: receipt.id, hash: receipt.hash } });
   };
 
-  const buildCapabilityCandidate = async ({ proposalDigest, gapDigest, researchDigest, hypothesesDigest, hypothesisId, resourceBudget = {} } = {}) => {
+  const buildCapabilityCandidate = async ({ proposal, gapDigest, researchDigest, hypothesesDigest, hypothesisId, resourceBudget = {} } = {}) => {
+    const proposalDigest = proposal?.proposal?.digest;
+    if (!verifyRegistryCompositionProposal(proposal)) throw new Error('CAPABILITY_BUILD_PROPOSAL_INVALID');
     const proposalReceipt = sharedJournal.entries.find(entry =>
       entry.name === 'cognition.capability_composition_proposed' &&
       entry.output?.proposalDigest === proposalDigest &&
@@ -634,7 +636,7 @@ export function createNyaNinjaRuntime({
     let result;
     try {
       result = await buildCapabilityCandidateAdapter(Object.freeze({
-        proposalDigest, gapDigest, researchDigest, hypothesesDigest, hypothesisId,
+        proposalDigest, proposal: proposal.proposal, gapDigest, researchDigest, hypothesesDigest, hypothesisId,
         mode: 'isolated_candidate_build', productionAccess: false,
         networkAccess: 'denied_by_contract', budget
       }));
