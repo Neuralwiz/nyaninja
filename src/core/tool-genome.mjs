@@ -37,6 +37,8 @@ function normalizeTool(tool) {
     approvalPolicy: tool.approvalPolicy ?? (tool.risk === 'external' ? 'always' : 'policy'),
     idempotency: tool.idempotency ?? 'required',
     timeoutMs: Number.isInteger(tool.timeoutMs) ? tool.timeoutMs : null,
+    pauseRunBudget: tool.pauseRunBudget === true,
+    reconciliationAvailable: typeof tool.reconcile === 'function',
     concurrency: tool.concurrency ?? 'serial'
   };
 }
@@ -84,7 +86,8 @@ export function createToolCompositionProposal({
       inputSchemaDigest: tool.inputSchemaDigest,
       outputSchemaDigest: tool.outputSchemaDigest,
       approvalPolicy: tool.approvalPolicy, idempotency: tool.idempotency,
-      timeoutMs: tool.timeoutMs, concurrency: tool.concurrency
+      timeoutMs: tool.timeoutMs, pauseRunBudget: tool.pauseRunBudget,
+      reconciliationAvailable: tool.reconciliationAvailable, concurrency: tool.concurrency
     })),
     minimumInheritedRisk: maximumRisk === 2 ? 'external' : maximumRisk === 1 ? 'write' : 'read',
     proposedRiskClassification: 'pending_independent_effect_analysis',
@@ -94,6 +97,7 @@ export function createToolCompositionProposal({
         ...(selected.some(tool => tool.effects.some(effect => ['network.write', 'workspace.delete', 'project.asset.delete'].includes(effect))) ? ['high_impact_effect_requires_adversarial_review'] : []),
         ...(selected.some(tool => !tool.outputSchemaDigest) ? ['source_output_contract_missing'] : []),
         ...(selected.some(tool => tool.timeoutMs === null) ? ['source_timeout_unbounded_or_unspecified'] : []),
+        ...(selected.some(tool => tool.idempotency === 'per_call' && !tool.reconciliationAvailable) ? ['per_call_side_effect_without_reconciliation'] : []),
         ...(expectedCapabilities.some(capability => !selected.some(tool => tool.capabilities.includes(capability))) ? ['new_capability_requires_new_implementation'] : []),
         ...(expectedEffects.some(effect => !selected.some(tool => tool.effects.includes(effect))) ? ['new_effect_requires_new_implementation_and_policy_review'] : []),
         ...(selected.length > 4 ? ['composition_complexity_review_required'] : [])
@@ -111,6 +115,7 @@ export function createToolCompositionProposal({
       'input_and_output_contracts_are_explicit',
       'composition_graph_is_acyclic_and_depth_bounded',
       'timeout_budget_cancellation_and_unknown_outcomes_are_reconciled',
+      'per_call_side_effects_have_reconciliation_or_explicit_owner_handling',
       'side_effects_are_isolated_and_independently_classified',
       'least_privilege_authority_is_assigned_independently',
       'adversarial_and_regression_tests_pass',
