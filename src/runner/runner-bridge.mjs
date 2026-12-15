@@ -33,32 +33,37 @@ export function projectRunnerJobToMissionTaskState(job) {
   const signedResultBound = typeof identity.runnerJobId === 'string' &&
     DIGEST.test(identity.resultDigest ?? '') && DIGEST.test(identity.receiptDigest ?? '') &&
     validTime(job?.updatedAt);
-  if (signedResultBound && job?.state === 'completed' && verification?.status === 'passed' &&
+  const missionArtifactDigest = job?.missionTask ? job.artifactDigest : null;
+  const artifactBound = !job?.missionTask ||
+    (DIGEST.test(missionArtifactDigest ?? '') && verification?.artifactDigest === missionArtifactDigest);
+  if (signedResultBound && artifactBound && job?.state === 'completed' && verification?.status === 'passed' &&
       typeof verification.verifierId === 'string' &&
       typeof verification.evaluatorSha256 === 'string' &&
       typeof verification.evidenceDigest === 'string') {
     return {
       status: 'completed',
-      result: identity,
+      result: { ...identity, ...(missionArtifactDigest ? { artifactDigest: missionArtifactDigest } : {}) },
       verification: {
         status: 'passed', verifierId: verification.verifierId,
         evaluatorSha256: verification.evaluatorSha256,
-        evidenceDigest: verification.evidenceDigest
+        evidenceDigest: verification.evidenceDigest,
+        ...(missionArtifactDigest ? { artifactDigest: missionArtifactDigest } : {})
       },
       completedAt: job.updatedAt
     };
   }
-  if (signedResultBound && job?.state === 'failed' && verification?.status === 'failed' &&
+  if (signedResultBound && artifactBound && job?.state === 'failed' && verification?.status === 'failed' &&
       typeof verification.verifierId === 'string' &&
       typeof verification.evaluatorSha256 === 'string' &&
       typeof verification.evidenceDigest === 'string') {
     return {
       status: 'completed',
-      result: identity,
+      result: { ...identity, ...(missionArtifactDigest ? { artifactDigest: missionArtifactDigest } : {}) },
       verification: {
         status: 'failed', verifierId: verification.verifierId,
         evaluatorSha256: verification.evaluatorSha256,
-        evidenceDigest: verification.evidenceDigest
+        evidenceDigest: verification.evidenceDigest,
+        ...(missionArtifactDigest ? { artifactDigest: missionArtifactDigest } : {})
       },
       completedAt: job.updatedAt
     };
@@ -78,6 +83,10 @@ export function buildRunnerMissionTaskSettlementEvent({ job, link, state, taskSt
       taskState.result?.runnerJobId !== job.jobId ||
       taskState.result?.resultDigest !== job.resultDigest ||
       taskState.result?.receiptDigest !== job.receiptDigest ||
+      (job.missionTask && (!DIGEST.test(job.artifactDigest ?? '') ||
+        taskState.result?.artifactDigest !== job.artifactDigest ||
+        taskState.verification?.artifactDigest !== job.artifactDigest ||
+        state.verification?.artifactDigest !== job.artifactDigest)) ||
       taskState.verification?.status !== state.verification.status ||
       taskState.verification?.verifierId !== state.verification.verifierId ||
       taskState.verification?.evaluatorSha256 !== state.verification.evaluatorSha256 ||
@@ -101,6 +110,7 @@ export function buildRunnerMissionTaskSettlementEvent({ job, link, state, taskSt
       runnerJobId: job.jobId,
       resultDigest: job.resultDigest,
       receiptDigest: job.receiptDigest,
+      ...(job.missionTask ? { artifactDigest: job.artifactDigest } : {}),
       missionRunFence: job.missionFence ? clone(job.missionFence) : null,
       verificationStatus: state.verification.status,
       verifierId: state.verification.verifierId,
@@ -663,6 +673,7 @@ export function createRunnerBridge({
           runId: job.runId, state: job.state, missionFence: job.missionFence ? clone(job.missionFence) : null,
           missionTask: clone(job.missionTask),
           resultDigest: job.runnerReceipt?.resultDigest ?? null,
+          artifactDigest: job.runnerResult?.artifactDigest ?? null,
           receiptDigest: job.runnerReceipt ? sha256(canonicalJson(job.runnerReceipt)) : null,
           verification: job.verification ? clone(job.verification) : null,
           updatedAt: job.updatedAt
