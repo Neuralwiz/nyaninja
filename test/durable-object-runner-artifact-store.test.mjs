@@ -81,9 +81,10 @@ test('rejects unsafe, duplicate, empty and oversized candidate files before writ
   await assert.rejects(()=>store.put({...identity,files:[{path:'a.js',contentType:'text/plain',bytes},{path:'a.js',contentType:'text/plain',bytes}]}),/RUNNER_ARTIFACT_PATH_DUPLICATE/);
   const empty=await store.put({...identity,files:[{path:'empty.txt',contentType:'text/plain',bytes:new Uint8Array()}]});
   assert.equal(empty.fileCount,1);
+  const storedBeforeInvalid = bucket.objects.size;
   await assert.rejects(()=>store.put({...identity,files:[{path:'a.js',contentType:'text/plain',bytes:new Uint8Array(RUNNER_ARTIFACT_MAX_FILE_BYTES+1)}]}),/RUNNER_ARTIFACT_FILE_SIZE_INVALID/);
   await assert.rejects(()=>store.put({...identity,files:[{path:'a.js',contentType:'text/plain',bytes:new Uint8Array(RUNNER_ARTIFACT_MAX_TOTAL_BYTES+1)}]}),/RUNNER_ARTIFACT_FILE_SIZE_INVALID/);
-  assert.equal(bucket.objects.size,0);
+  assert.equal(bucket.objects.size,storedBeforeInvalid);
 });
 
 test('detects R2 object tampering when reading an artifact', async () => {
