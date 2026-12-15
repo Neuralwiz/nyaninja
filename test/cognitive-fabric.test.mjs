@@ -66,3 +66,8 @@ test('formatter verifies the actual content digest and immutable policy boundary
   assert.throws(() => formatCognitiveIntent({ ...state, intent: { ...state.intent, primary: 'continue' } }), /INVALID/);
   assert.throws(() => formatCognitiveIntent({ ...state, boundary: { ...state.boundary, policyRemainsSoleAuthority: false } }), /INVALID/);
 });
+
+test('does not silently label unassessed task risk as normal', () => {
+  const state = resolveCognitiveIntent();
+  assert.equal(state.taskRisk, 'unknown');
+});
