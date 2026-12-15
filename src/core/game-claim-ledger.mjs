@@ -53,7 +53,7 @@ export const CLAIM_CATALOGUE = Object.freeze([
   { id: 'big_moments', label: 'De stora stunderna (stor vinst, bonus) håller studionivå', match: /\b(slot\w*|casino|kasino|big ?win\w*|stor\w* vinst\w*|storvinst\w*|free ?spins?|frispel\w*|bonus\w*|jackpot\w*|pragmatic|studionivå|wow)/i, scenario: 'moments' }
 ]);
 
-const GAME_WORDS = /\b(game|gameplay|video games?|spel\w*|rollspel\w*|rpg|playable|interactive (?:game|story|world|experience)|simulat(?:or|ion)|puzzle|pussel|board games?|visual novels?|virtual worlds?|slot\w*)\b/i;
+const GAME_WORDS = /\b(game|gameplay|video games?|spel\w*|rollspel\w*|rpg|platform\w*|plattform\w*|playable|interactive (?:game|story|world|experience)|simulat(?:or|ion)|puzzle|pussel|board games?|visual novels?|virtual worlds?|slot\w*)\b/i;
 
 /**
  * Derive the claims the owner asked for, plus the ones the project itself implies.
