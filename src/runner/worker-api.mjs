@@ -7254,9 +7254,12 @@ export async function handleRepairControlRequest(request, env) {
         if (bytes.toString('base64') !== file.contentBase64) throw new Error('RUNNER_ARTIFACT_BASE64_INVALID');
         return { path: file.path, contentType: file.contentType, bytes: new Uint8Array(bytes) };
       });
+      const deletedPaths = body.deletedPaths ?? [];
+      if (!Array.isArray(deletedPaths) || deletedPaths.length > 300 ||
+          deletedPaths.some(path => typeof path !== 'string')) throw new Error('RUNNER_ARTIFACT_DELETIONS_INVALID');
       const artifact = await project.putRunnerArtifact({
         jobId: jobFromPath(runnerArtifactAction[1]), runnerId,
-        leaseToken: body.leaseToken, files
+        leaseToken: body.leaseToken, files, deletedPaths
       });
       return response(201, { ok: true, artifact: {
         artifactDigest: artifact.artifactDigest, fileCount: artifact.fileCount,
