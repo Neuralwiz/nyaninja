@@ -15,7 +15,7 @@ const compiledPlan = {
 };
 
 function setup(overrides = {}) {
-  const mission = {
+  let currentBotProfileDigest = 'c'.repeat(64);\n  const mission = {
     projectId, missionId, state: 'executing', planDigest, compiledPlan,
     botProfileDigest: 'c'.repeat(64)
   };
@@ -26,7 +26,7 @@ function setup(overrides = {}) {
   const adapters = {
     missionStore: {
       async getMission() { return mission; },
-      getCurrentProfileDigests() { return { botProfileDigest: mission.botProfileDigest }; }
+      getCurrentProfileDigests() { return { botProfileDigest: currentBotProfileDigest }; }
     },
     taskStore: { async getTaskStates() { return taskStates; } },
     runLeaseStore: { async assertFence(input) {
@@ -62,13 +62,13 @@ test('authorization requires a plan-assigned worker with the current live task c
 });
 
 test('authorization rejects stale plans, retired profile bindings and unassigned recipients', async () => {
-  const { auth, mission } = setup();
+  const { auth, mission, setCurrentBotProfileDigest } = setup();
   assert.equal((await auth.authorizeSend(base({ toAgentId: 'outsider' }))).reason,
     'MISSION_AGENT_RECIPIENT_NOT_ASSIGNED');
   mission.planDigest = 'd'.repeat(64);
   assert.equal((await auth.authorizeSend(base({}))).reason, 'MISSION_AGENT_PLAN_NOT_ACTIVE');
   mission.planDigest = planDigest;
-  mission.botProfileDigest = 'e'.repeat(64);
+  setCurrentBotProfileDigest('e'.repeat(64));
   assert.equal((await auth.authorizeSend(base({}))).reason, 'MISSION_AGENT_PROFILE_DIGEST_STALE');
 });
 
