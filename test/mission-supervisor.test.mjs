@@ -100,3 +100,35 @@ test('requests a reviewed replan for a definitive dependency failure', () => {
   assert.equal(result.action, 'replan');
   assert.deepEqual(result.taskIds, ['inspect', 'summarize']);
 });
+
+test('supervisor fills free parallel slots before waiting for active workers', () => {
+  const f = fixture();
+  const compiledPlan = compileMissionPlan({ plan: {
+    schema: 'nyaninja/mission-plan/v1', missionId: f.mission.missionId,
+    projectId: f.mission.projectId, maxParallelism: 2,
+    tasks: [task('inspect'), task('summarize', { dependsOn: ['inspect'] }), task('independent')]
+  }, capabilityProfiles: profiles });
+  const mission = { ...f.mission, compiledPlan, planDigest: compiledPlan.planDigest };
+  const result = decideMissionContinuation({
+    ...f, mission, taskStates: { inspect: { status: 'running' } },
+    remainingBudgetMs: 30_000, activeTaskCount: 1, availableParallelism: 2
+  });
+  assert.equal(result.action, 'continue');
+  assert.deepEqual(result.taskIds, ['independent']);
+});
+test('supervisor waits only when all available parallel slots are occupied', () => {
+  const f = fixture();
+  const compiledPlan = compileMissionPlan({ plan: {
+    schema: 'nyaninja/mission-plan/v1', missionId: f.mission.missionId,
+    projectId: f.mission.projectId, maxParallelism: 2,
+    tasks: [task('inspect'), task('independent')]
+  }, capabilityProfiles: profiles });
+  const mission = { ...f.mission, compiledPlan, planDigest: compiledPlan.planDigest };
+  const result = decideMissionContinuation({
+    ...f, mission,
+    taskStates: { inspect: { status: 'running' }, independent: { status: 'pending' } },
+    remainingBudgetMs: 30_000, activeTaskCount: 2, availableParallelism: 2
+  });
+  assert.equal(result.action, 'wait');
+  assert.deepEqual(result.taskIds, ['inspect']);
+});
