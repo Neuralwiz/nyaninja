@@ -8,7 +8,9 @@ const sha = value => createHash('sha256').update(JSON.stringify(value)).digest('
 function aggregate(values) {
   const sorted = [...values].sort((a, b) => a - b);
   const sum = values.reduce((total, value) => total + value, 0);
-  return { mean: sum / values.length, min: sorted[0], median: sorted[Math.floor((sorted.length - 1) / 2)],
+  const middle = Math.floor(sorted.length / 2);
+  const median = sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+  return { mean: sum / values.length, min: sorted[0], median,
     max: sorted.at(-1), samples: values.length };
 }
 
