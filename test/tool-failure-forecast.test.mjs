@@ -23,6 +23,28 @@ test('forecasts repeated failures and elevates destructive external tools', () =
   assert.match(formatToolFailureForecast(state), /Scores are not probabilities/);
 });
 
+test('policy blocks and owner cancellations are not misclassified as tool failures', () => {
+  const state = forecastToolFailures({
+    tools, receipts: [
+      { kind: 'tool', name: 'reader_tool', status: 'blocked', output: { reason: 'TOOL_POLICY_DENIED' } },
+      { kind: 'tool', name: 'reader_tool', status: 'cancelled' }
+    ]
+  });
+  const reader = state.forecasts.find(item => item.toolName === 'reader_tool');
+  assert.equal(reader.observations.failures, 0);
+  assert.equal(reader.observations.policyBlocked, 1);
+  assert.equal(reader.observations.cancelled, 1);
+});
+
+test('accepts long Mission journals while keeping its analysis window bounded', () => {
+  const receipts = Array.from({ length: 12000 }, (_, index) => ({
+    kind: 'tool', name: 'reader_tool', status: index === 11999 ? 'failed' : 'ok'
+  }));
+  const state = forecastToolFailures({ tools, receipts });
+  assert.equal(state.coverage.receiptWindow, 80);
+  assert.equal(state.forecasts.find(item => item.toolName === 'reader_tool').observations.sampleSize, 8);
+});
+
 test('unknown outcomes raise uncertainty but are not counted as failures', () => {
   const state = forecastToolFailures({
     tools, receipts: [{ kind: 'tool', name: 'reader_tool', status: 'unknown' }]
