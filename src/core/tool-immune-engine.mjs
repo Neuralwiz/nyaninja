@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { verifyToolRetirementAssessment } from './tool-genome.mjs';
 
 /**
@@ -46,17 +45,21 @@ export function createToolImmuneController({ registry, authorize, journal, missi
           approvalId: approval.approvalId, policyVersion: approval.policyVersion, missionId, projectId },
         output: { executionBlocked: false, registryChanged: false }
       });
+      // Re-check after the asynchronous approval and journal write. No await occurs between
+      // this compare and the synchronous mutation, preventing duplicate concurrent quarantine.
+      if (registry.get(toolName)?.availability !== true) throw new Error('TOOL_QUARANTINE_STATE_CHANGED');
       // ToolRegistry availability is checked by the agent and Mission dispatcher before execution.
-      // Keep the tool and its evidence; do not delete or rewrite its implementation.
+      // This prevents future dispatch; it cannot cancel an invocation already in flight.
       registry.setAvailability(toolName, false);
-      const receipt = await journal.append({
+      let receipt;
+      try { receipt = await journal.append({
         kind: 'security', name: 'tool.quarantined', status: 'completed',
         input: { toolName, toolVersion: tool.version, assessmentDigest: assessment.digest,
           approvalId: approval.approvalId, intentReceiptHash: intent.hash, missionId, projectId },
         output: { availability: false, implementationPreserved: true,
           activeInvocationsCancelled: false, quarantineScope: 'future_dispatch_only',
           rollbackRequiresFreshPolicyApproval: true, executionAuthority: 'trusted_policy_approval' }
-      });
+      }); } catch { throw new Error('TOOL_QUARANTINED_RECEIPT_FINALIZATION_FAILED'); }
       return Object.freeze({
         status: 'quarantined', toolName, toolVersion: tool.version,
         assessmentDigest: assessment.digest, journalReceiptHash: receipt.hash,
