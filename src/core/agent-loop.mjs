@@ -496,12 +496,29 @@ export async function runAgent({
   }
   // Cognitive Fabric translates observer output into one bounded reasoning intent.
   // It never authorizes tools and does not add a model call.
-  const cognitiveSignals=thermal.signals.map(signal=>({
-   ...signal,confidence:75,evidenceKind:'observation'
-  }));
+  const aegisHas=id=>aegis.signals.some(signal=>signal.id===id);
+  const phantomHas=id=>phantom.hotpoints.some(signal=>signal.id===id);
+  const corroboration={
+   uncertainty:aegisHas('uncertain_outcomes')||phantomHas('uncertain_outcomes'),
+   execution_friction:aegisHas('execution_failures')||phantomHas('tool_failures'),
+   stagnation:aegisHas('stagnation')||phantomHas('stagnation'),
+   resource_pressure:aegisHas('budget_pressure')||phantomHas('run_budget')
+  };
+  const cognitiveSignals=thermal.signals.map(signal=>{
+   const corroborated=corroboration[signal.id]===true;
+   const sources=['thermal_horizon'];
+   if(corroborated&&aegisHas(({uncertainty:'uncertain_outcomes',execution_friction:'execution_failures',stagnation:'stagnation',resource_pressure:'budget_pressure'})[signal.id]))sources.push('aegis');
+   if(corroborated&&phantomHas(({uncertainty:'uncertain_outcomes',execution_friction:'tool_failures',stagnation:'stagnation',resource_pressure:'run_budget'})[signal.id]))sources.push('phantom');
+   return {...signal,source:sources.join('+'),confidence:75+(sources.length-1)*5,evidenceKind:'observation'};
+  });
   if(thermal.productiveSignal)cognitiveSignals.push({
    id:'productive_progress',value:100,present:true,source:'thermal_horizon',
    confidence:75,evidenceKind:'observation'
+  });
+  const noveltyCount=currentResonanceField.analogies.length+shadowThread.hypotheses.length;
+  if(noveltyCount>0)cognitiveSignals.push({
+   id:'novelty_opportunity',value:Math.min(100,60+noveltyCount*10),present:true,
+   source:'resonance+shadow_thread',confidence:80,evidenceKind:'observation'
   });
   const cognitiveIntent=resolveCognitiveIntent({signals:cognitiveSignals,taskRisk:'normal'});
   const cognitiveIntentKey=JSON.stringify({
