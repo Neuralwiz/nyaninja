@@ -26,6 +26,7 @@ import { createGitHubRepositorySnapshotStore } from './github-repository-snapsho
 import { createWorldSessionStore } from './world-session-store.mjs';
 import { parseBotProfilesConfig } from '../core/bot-profiles.mjs';
 import { armRunnerReconciliationAlarm } from './runner-lifecycle-alarm.mjs';
+import { assertExpectedMissionFence } from './mission-fence.mjs';
 
 function missionCapabilityProfilesFromEnvironment(env) {
   const encoded = env.MISSION_CAPABILITY_PROFILES_JSON;
@@ -261,7 +262,7 @@ export class RepairCoordinator extends DurableObject {
     }
   }
 
-  async enqueue(input) {
+  async enqueue(input, expectedMissionFence = null) {
     if (!input?.missionId || !await this.getMission({ projectId: input.projectId, missionId: input.missionId })) {
       throw new Error('RUNNER_MISSION_NOT_FOUND');
     }
@@ -270,7 +271,9 @@ export class RepairCoordinator extends DurableObject {
     if (!lease || lease.status !== 'running' || lease.runId !== input.runId ||
         !lease.attemptId || !Number.isSafeInteger(lease.generation) ||
         Date.parse(lease.leaseExpiresAt) <= Date.now()) throw new Error('RUNNER_MISSION_FENCE_REJECTED');
-    const missionFence = { missionId: lease.missionId, runId: lease.runId, attemptId: lease.attemptId, generation: lease.generation };
+    const missionFence = assertExpectedMissionFence(lease, expectedMissionFence) ?? {
+      missionId: lease.missionId, runId: lease.runId, attemptId: lease.attemptId, generation: lease.generation
+    };
     return this.withRunnerLifecycle(() => this.bridge.enqueue(input, missionFence));
   }
   claimNext(input) { return this.withRunnerLifecycle(() => this.bridge.claimNext(input)); }
