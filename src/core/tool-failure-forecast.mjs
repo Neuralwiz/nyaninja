@@ -25,8 +25,7 @@ const deepFreeze = value => {
  * Shared effects indicate coupling, not proof of a causal dependency.
  */
 export function forecastToolFailures({ receipts = [], tools = [], registryMetadataAvailable = true, registryTruncated = false } = {}) {
-  if (!Array.isArray(receipts) || !Array.isArray(tools) ||
-      receipts.length > 10000 || tools.length > MAX_TOOLS) {
+  if (!Array.isArray(receipts) || !Array.isArray(tools) || tools.length > MAX_TOOLS) {
     throw new Error('FAILURE_FORECAST_INPUT_INVALID');
   }
   const descriptors = new Map();
@@ -51,9 +50,11 @@ export function forecastToolFailures({ receipts = [], tools = [], registryMetada
   for (const tool of descriptors.values()) {
     const history = knownReceipts.filter(row => row.name === tool.name).slice(-8);
     if (!history.length) continue;
-    const failures = history.filter(row => ['failed', 'blocked', 'cancelled'].includes(row.status)).length;
+    const failures = history.filter(row => row.status === 'failed').length;
+    const policyBlocked = history.filter(row => row.status === 'blocked').length;
+    const cancelled = history.filter(row => row.status === 'cancelled').length;
     const unknown = history.filter(row => ['unknown', 'not_run', 'in_progress'].includes(row.status)).length;
-    const consecutive = history.slice().reverse().findIndex(row => row.status === 'ok');
+    const consecutive = history.slice().reverse().findIndex(row => row.status !== 'failed');
     const failureStreak = consecutive === -1
       ? history.length : history.slice().reverse().slice(0, consecutive).filter(row =>
         ['failed', 'blocked', 'cancelled'].includes(row.status)).length;
@@ -76,7 +77,7 @@ export function forecastToolFailures({ receipts = [], tools = [], registryMetada
       riskContext: { declaredRisk: tool.risk, availability: tool.availability,
         destructiveEffects: tool.effects.filter(effect => DANGEROUS_EFFECTS.has(effect)),
         mutatingEffects: tool.effects.filter(effect => MUTATING_EFFECTS.has(effect)) },
-      forecast: score >= 50 ? 'elevated_failure_or_harm_risk_on_reuse'
+      forecast: score >= 50 ? 'elevated_risk_exposure_on_reuse'
         : score >= 25 ? 'monitor_next_use' : 'no_strong_recent_warning',
       confidence: history.length >= 6 ? 'moderate' : history.length >= 3 ? 'low' : 'insufficient',
       confidenceKind: 'uncalibrated_heuristic'
