@@ -99,7 +99,7 @@ export function createMissionAgentBus({
     }
     const authorization = await authorizeRead({ missionId, planDigest, agentId });
     if (authorization?.allowed !== true) fail('MISSION_AGENT_MESSAGE_READ_DENIED');
-    const rows = await store.list(`mission-agent-message:${sha256(missionId)}:`);
+    const rows = await store.list(`mission-agent-message:${sha256(missionId)}:`, { missionId });
     if (!Array.isArray(rows)) fail('MISSION_AGENT_MESSAGE_STORE_INVALID');
     const visible = rows.filter(row => row?.schema === 'nyaninja/mission-agent-message/v1' &&
       row.missionId === missionId && row.planDigest === planDigest &&
