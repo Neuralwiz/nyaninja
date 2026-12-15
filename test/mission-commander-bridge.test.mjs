@@ -7,6 +7,8 @@ import { ToolRegistry } from '../src/core/tool-registry.mjs';
 import { RunJournal, canonicalJson } from '../src/core/journal.mjs';
 import { readMissionRequirementControl } from '../src/core/mission-requirement-control.mjs';
 import { botProfileAssignmentsDigest } from '../src/core/bot-profiles.mjs';
+import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
+import { createMemoryMissionTaskStore } from '../src/core/mission-task-scheduler.mjs';
 
 const profiles = [{ id: 'research', version: '1', permissions: ['web.read'], maxRisk: 'read' }];
 const compiledPlan = compileMissionPlan({
@@ -760,6 +762,163 @@ test('Commander-to-journal integration verifies an owner requirement only after 
   assert.equal(projection.requirements[0].evidenceRefs.length, 1);
   assert.equal(projection.recommendation, 'no_requirement_work_remaining');
   assert.deepEqual(projection.nextTaskIds, []);
+});
+
+
+test('deferred Runner settlement resumes the same Mission and closes requirement proof in the durable journal', async () => {
+  const projectId = 'project-runner-loop';
+  const missionId = 'mission-runner-loop';
+  const runId = 'run-runner-loop';
+  const intent = 'Run the project acceptance suite and verify its exact output artifact.';
+  const sourceDigest = createHash('sha256').update(intent).digest('hex');
+  const contractBody = {
+    schema: 'nyaninja/requirement-contract/v1',
+    intent,
+    objectives: [{
+      id: 'acceptance-suite',
+      sourceText: 'Run the project acceptance suite',
+      outcome: 'The pinned acceptance suite passes against the exact project snapshot.',
+      importance: 1
+    }],
+    sourceDigest
+  };
+  const requirementContract = {
+    ...contractBody,
+    digest: createHash('sha256').update(JSON.stringify(contractBody)).digest('hex')
+  };
+  const capabilityProfiles = [{
+    id: 'runner-check', version: '1.0.0',
+    permissions: ['runner.execute'], maxRisk: 'write'
+  }];
+  const planInput = {
+    schema: 'nyaninja/mission-plan/v1',
+    projectId, missionId, maxParallelism: 1,
+    tasks: [{
+      id: 'acceptance',
+      goal: 'Run the pinned acceptance suite against the immutable project snapshot.',
+      requirementIds: ['acceptance-suite'],
+      capability: { id: 'runner-check', version: '1.0.0' },
+      risk: 'write', permissions: ['runner.execute'], dependsOn: [],
+      context: { toolArguments: { instructions: 'Run the pinned acceptance suite.' } },
+      resultSchema: 'nyaninja/task-result/v1'
+    }]
+  };
+  const runnerTools = new ToolRegistry();
+  runnerTools.register({
+    name: 'deferred_runner', version: '1.0.0', description: 'Queue an immutable Runner job',
+    risk: 'write', capabilities: ['runner.execute'], effects: ['runner.execute'],
+    inputSchema: {
+      type: 'object', properties: { instructions: { type: 'string' } },
+      required: ['instructions'], additionalProperties: false
+    },
+    execute: async (_args, context) => {
+      assert.equal(context.missionId, missionId);
+      assert.equal(context.projectId, projectId);
+      assert.equal(context.taskId, 'acceptance');
+      assert.match(context.planDigest, /^[a-f0-9]{64}$/);
+      assert.match(context.claimId, /^[A-Za-z0-9_-]{16,160}$/);
+      assert.equal(context.missionFence, undefined);
+      return { deferred: true, runnerJobId: 'a'.repeat(32), leaseMs: 120_000 };
+    }
+  });
+  const taskBindings = [{
+    capabilityId: 'runner-check', capabilityVersion: '1.0.0',
+    toolName: 'deferred_runner', toolVersion: '1.0.0',
+    permissions: ['runner.execute'], toolCapabilities: ['runner.execute']
+  }];
+  const taskStore = createMemoryMissionTaskStore();
+  const journalRows = new Map();
+  const journalStore = {
+    async append(key, value) {
+      if (journalRows.has(key)) throw new Error('JOURNAL_APPEND_ONLY');
+      journalRows.set(key, structuredClone(value));
+    },
+    async list(prefix) {
+      return [...journalRows.entries()].filter(([key]) => key.startsWith(prefix))
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([, value]) => structuredClone(value));
+    }
+  };
+  const journal = new RunJournal({ runId, store: journalStore, projectId, missionId });
+  const missionEvents = [{ type: 'mission.agent_run_started', payload: { runId } }];
+  let mission = {
+    projectId, missionId, state: 'accepted', requirementContract,
+    compiledPlan: null, planDigest: null
+  };
+  const coordinator = {
+    async getMission() { return structuredClone(mission); },
+    async getMissionTaskStates(identity) { return taskStore.getTaskStates(identity); },
+    async listMissionEvents() { return structuredClone(missionEvents); },
+    async listJournalEntries({ prefix }) { return journalStore.list(prefix); },
+    async appendMissionEvent(command) {
+      const event = structuredClone(command);
+      missionEvents.push(event);
+      if (event.type === 'mission.plan_committed') {
+        mission.compiledPlan = compileMissionPlan({
+          plan: event.payload.plan, capabilityProfiles
+        });
+        mission.planDigest = mission.compiledPlan.planDigest;
+        mission.state = 'planned';
+      } else if (event.type === 'mission.execution_started') {
+        mission.state = 'executing';
+      } else if (event.type === 'mission.verification_started') {
+        mission.state = 'verifying';
+      } else if (event.type === 'mission.completed') {
+        mission.state = 'completed';
+      }
+      return { created: true, event, mission: structuredClone(mission) };
+    }
+  };
+
+  const committed = await commitCommanderMissionPlan({
+    coordinator, projectId, missionId, plan: planInput, runId
+  });
+  assert.equal(committed.state, 'planned');
+
+  const runtime = createNyaNinjaRuntime({
+    runId, journal, projectId, missionId, missionTaskStore: taskStore
+  });
+  const bridge = createCommanderMissionBridge({
+    coordinator, runtime, registry: runnerTools, bindings: taskBindings,
+    authorizeTask: async () => ({ allowed: true, approved: true }),
+    verifyTask: async () => {
+      throw new Error('A deferred Runner task must be verified by the Runner settlement path, not re-executed in chat.');
+    }
+  });
+
+  const queued = await bridge.executeCommitted({ projectId, missionId });
+  assert.equal(queued.status, 'in_progress');
+  const runningStates = await taskStore.getTaskStates({
+    projectId, missionId, planDigest: committed.planDigest
+  });
+  const claimId = runningStates.acceptance.claimId;
+  assert.equal(runningStates.acceptance.status, 'running');
+  assert.equal(missionEvents.some(event => event.type === 'mission.task_activity' &&
+    event.payload?.runnerJobId === 'a'.repeat(32)), true);
+
+  const artifactDigest = createHash('sha256').update('runner-produced-acceptance-artifact').digest('hex');
+  const result = { artifactDigest, runnerJobId: 'a'.repeat(32), workspaceSnapshotDigest: createHash('sha256').update('snapshot').digest('hex') };
+  const resultDigest = createHash('sha256').update(canonicalJson(result)).digest('hex');
+  const evaluatorDigest = createHash('sha256').update('independent-evaluator').digest('hex');
+  await taskStore.settleTask({
+    projectId, missionId, planDigest: committed.planDigest, taskId: 'acceptance',
+    claimId, now: Date.now(),
+    state: {
+      status: 'completed', claimId, result, resultDigest,
+      verification: { status: 'passed', evaluatorDigest, verifierId: 'verifier-test' }
+    }
+  });
+
+  const resumed = await bridge.executeCommitted({ projectId, missionId });
+  assert.equal(resumed.status, 'completed');
+  assert.equal(resumed.requirementEvidenceRecorded, 1);
+  assert.equal(journal.entries.filter(entry => entry.kind === 'evidence').length, 1);
+
+  const projection = await readMissionRequirementControl({ coordinator, projectId, missionId });
+  assert.equal(projection.journalIntegrity, 'verified');
+  assert.equal(projection.requirements[0].status, 'verified');
+  assert.equal(projection.recommendation, 'no_requirement_work_remaining');
+  assert.equal(projection.nextTaskIds.length, 0);
 });
 
 test('Commander rejects a committed bot task when its assigned profile changed under the same version', async () => {
