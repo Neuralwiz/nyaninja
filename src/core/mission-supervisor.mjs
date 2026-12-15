@@ -13,7 +13,8 @@ const decision = (action, reason, extra = {}) => Object.freeze({
  */
 export function decideMissionContinuation({
   mission, taskStates, lease, expectedFence, now = Date.now(),
-  remainingBudgetMs, continuationCount = 0, maxContinuations = 32
+  remainingBudgetMs, activeTaskCount = 0, availableParallelism = null,
+  continuationCount = 0, maxContinuations = 32
 } = {}) {
   if (!isRecord(mission) || typeof mission.projectId !== 'string' ||
       typeof mission.missionId !== 'string' || typeof mission.state !== 'string' ||
@@ -25,6 +26,8 @@ export function decideMissionContinuation({
 
   if (!Number.isSafeInteger(now) || now < 0 ||
       !Number.isSafeInteger(remainingBudgetMs) || remainingBudgetMs < 0 ||
+      !Number.isSafeInteger(activeTaskCount) || activeTaskCount < 0 || activeTaskCount > 4 ||
+      (availableParallelism !== null && (!Number.isSafeInteger(availableParallelism) || availableParallelism < 0 || availableParallelism > 4)) ||
       !Number.isSafeInteger(continuationCount) || continuationCount < 0 ||
       !Number.isSafeInteger(maxContinuations) || maxContinuations < 1 || maxContinuations > 256) {
     return decision('stop', 'MISSION_SUPERVISOR_BUDGET_INVALID');
@@ -73,15 +76,17 @@ export function decideMissionContinuation({
   });
 
   const running = readiness.filter(item => item.status === 'running');
-  if (running.length) return decision('wait', 'TASKS_STILL_OWNED_BY_ACTIVE_WORKERS', {
-    taskIds: running.map(item => item.taskId)
-  });
-
-  const ready = readiness.filter(item => item.status === 'ready')
-    .slice(0, Math.min(mission.compiledPlan.maxParallelism, MAX_PARALLELISM))
-    .map(item => item.taskId);
+  const parallelism = availableParallelism === null
+    ? mission.compiledPlan.maxParallelism : availableParallelism;
+  const slots = Math.max(0, Math.min(parallelism, MAX_PARALLELISM) - activeTaskCount);
+  const ready = readiness.filter(item => item.status === 'ready').slice(0, slots).map(item => item.taskId);
+  // Fill every available slot before waiting for already-running work. A live
+  // worker must not serialize otherwise-independent tasks behind itself.
   if (ready.length) return decision('continue', 'READY_TASKS_AVAILABLE', {
     taskIds: ready, fence: fence.value, planDigest: mission.planDigest
+  });
+  if (running.length) return decision('wait', 'TASKS_STILL_OWNED_BY_ACTIVE_WORKERS', {
+    taskIds: running.map(item => item.taskId)
   });
 
   if (readiness.length && readiness.every(item => item.status === 'verified')) {
