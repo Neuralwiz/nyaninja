@@ -826,3 +826,167 @@ test('read-only Mission worker invokes its own bounded model loop and must retur
   assert.deepEqual(messages[1].input.missionFence, missionFence);
   assert.equal(result.taskStates.inspect.verification.status, 'passed');
 });
+
+
+test('Mission runs two specialist workers concurrently, exchanges findings, adds a critical reviewer and independently verifies the result', async () => {
+  const profiles = ['researcher_a', 'researcher_b', 'reviewer'].map(id => ({
+    id, version: '1.0.0',
+    role: id === 'reviewer' ? 'Critical reviewer' : 'Research specialist',
+    description: 'Mission-scoped read-only specialist.',
+    mode: 'mission_worker', maxRisk: 'read',
+    capabilities: [{ id: 'research', version: '1' }],
+    permissions: ['web.read'], workspaceScope: 'none'
+  }));
+  const compiledPlan = compileMissionPlan({
+    plan: {
+      schema: 'nyaninja/mission-plan/v1', missionId: 'mission-collective-test',
+      projectId: 'project-collective-test', maxParallelism: 2,
+      tasks: [
+        {
+          id: 'research_a', goal: 'Collect the first independent finding',
+          capability: { id: 'research', version: '1' },
+          worker: { id: 'researcher_a', version: '1.0.0' },
+          risk: 'read', permissions: ['web.read'], dependsOn: [],
+          context: { toolArguments: { query: 'research_a' } },
+          resultSchema: 'nyaninja/task-result/v1'
+        },
+        {
+          id: 'research_b', goal: 'Collect the second independent finding',
+          capability: { id: 'research', version: '1' },
+          worker: { id: 'researcher_b', version: '1.0.0' },
+          risk: 'read', permissions: ['web.read'], dependsOn: [],
+          context: { toolArguments: { query: 'research_b' } },
+          resultSchema: 'nyaninja/task-result/v1'
+        },
+        {
+          id: 'critical_review', goal: 'Challenge both findings and produce a critical review',
+          capability: { id: 'research', version: '1' },
+          worker: { id: 'reviewer', version: '1.0.0' },
+          risk: 'read', permissions: ['web.read'], dependsOn: ['research_a', 'research_b'],
+          context: { toolArguments: { query: 'critical_review' } },
+          resultSchema: 'nyaninja/task-result/v1'
+        }
+      ]
+    },
+    capabilityProfiles: profile, botProfiles: profiles
+  });
+
+  const messages = [];
+  const inboxReads = [];
+  let releaseMessageBarrier;
+  const bothResearchMessages = new Promise(resolve => { releaseMessageBarrier = resolve; });
+  let releaseExecutionBarrier;
+  const bothResearchToolsStarted = new Promise(resolve => { releaseExecutionBarrier = resolve; });
+  const parallelToolStarts = [];
+  const verificationCalls = [];
+  const fenceChecks = [];
+  const missionAgentMessaging = {
+    async send(input) {
+      messages.push(structuredClone(input));
+      if (messages.filter(message => message.fromAgentId.startsWith('researcher_')).length === 2) {
+        releaseMessageBarrier();
+      }
+      return { status: 'sent', messageId: input.messageId };
+    },
+    async list(input) {
+      await bothResearchMessages;
+      const visibleMessages = messages.filter(message =>
+        message.fromAgentId !== input.agentId &&
+        (message.toAgentId === '*' || message.toAgentId === input.agentId)
+      );
+      inboxReads.push({ agentId: input.agentId, messages: structuredClone(visibleMessages) });
+      return { messages: visibleMessages, nextCursor: null };
+    }
+  };
+
+  const modelSteps = new Map();
+  const missionWorkerModel = {
+    async complete({ runId }) {
+      const match = runId.match(/:worker:(research_a|research_b|critical_review):/);
+      assert.ok(match, 'worker model invocation must be tied to a concrete Mission task');
+      const taskId = match[1];
+      const step = (modelSteps.get(taskId) ?? 0) + 1;
+      modelSteps.set(taskId, step);
+      if (taskId === 'critical_review') {
+        if (step === 1) return {
+          kind: 'tool_calls',
+          calls: [{ id: 'review-inbox', name: 'mission_agent_inbox', arguments: { limit: 20 } }]
+        };
+        if (step === 2) return {
+          kind: 'tool_calls',
+          calls: [{ id: 'review-send', name: 'mission_agent_send', arguments: {
+            messageId: 'review-critical-review', toAgentId: '*', type: 'agent.review',
+            payload: { review: 'Both independent findings were received; review completed.' }
+          } }]
+        };
+      } else {
+        if (step === 1) return {
+          kind: 'tool_calls',
+          calls: [{ id: taskId + '-send', name: 'mission_agent_send', arguments: {
+            messageId: 'finding-' + taskId, toAgentId: '*', type: 'agent.finding',
+            payload: { finding: 'Evidence collected by ' + taskId }
+          } }]
+        };
+        if (step === 2) return {
+          kind: 'tool_calls',
+          calls: [{ id: taskId + '-inbox', name: 'mission_agent_inbox', arguments: { limit: 20 } }]
+        };
+      }
+      if (step === 3) return {
+        kind: 'tool_calls',
+        calls: [{ id: taskId + '-read', name: 'read_probe', arguments: { query: taskId } }]
+      };
+      return { kind: 'final', text: JSON.stringify({ answer: 'receipt-backed:' + taskId }) };
+    }
+  };
+
+  const tools = registry({
+    execute: async ({ query }) => {
+      if (query === 'research_a' || query === 'research_b') {
+        parallelToolStarts.push(query);
+        if (parallelToolStarts.length === 2) releaseExecutionBarrier();
+        await bothResearchToolsStarted;
+      }
+      return { answer: 'evidence:' + query };
+    }
+  });
+  const app = runtime({
+    botProfiles: profiles,
+    missionAgentMessaging,
+    missionWorkerModel,
+    verifyMissionTask: async input => {
+      verificationCalls.push({ taskId: input.task.id, resultDigest: input.resultDigest });
+      return { status: 'passed', resultDigest: input.resultDigest, verifier: 'independent-collective-test-verifier' };
+    },
+    assertMissionRunFence: async fence => { fenceChecks.push(structuredClone(fence)); return true; }
+  });
+  const missionFence = {
+    missionId: 'mission-collective-test', runId: 'collective-run',
+    attemptId: 'collective-attempt', generation: 7
+  };
+
+  const result = await app.runMissionTaskGraph({
+    compiledPlan, toolRegistry: tools, missionToolBindings: bindings, missionFence
+  });
+
+  assert.equal(result.status, 'completed', JSON.stringify(result.taskStates));
+  assert.deepEqual(new Set(parallelToolStarts), new Set(['research_a', 'research_b']));
+  assert.equal(parallelToolStarts.length, 2, 'both independent workers must reach their tool concurrently');
+  assert.equal(result.taskStates.research_a.verification.status, 'passed');
+  assert.equal(result.taskStates.research_b.verification.status, 'passed');
+  assert.equal(result.taskStates.critical_review.verification.status, 'passed');
+  assert.equal(verificationCalls.length, 3);
+  assert.equal(new Set(verificationCalls.map(call => call.taskId)).size, 3);
+  assert.ok(fenceChecks.length >= 6, 'the coordinator run fence must be rechecked around worker execution');
+  assert.ok(fenceChecks.every(fence => fence.generation === missionFence.generation && fence.runId === missionFence.runId));
+  assert.ok(messages.some(message => message.fromAgentId === 'researcher_a' && message.type === 'agent.finding'));
+  assert.ok(messages.some(message => message.fromAgentId === 'researcher_b' && message.type === 'agent.finding'));
+  assert.ok(messages.some(message => message.fromAgentId === 'reviewer' && message.type === 'agent.review'));
+  assert.equal(modelSteps.get('research_a'), 4);
+  assert.equal(modelSteps.get('research_b'), 4);
+  assert.equal(modelSteps.get('critical_review'), 4);
+  const reviewInbox = inboxReads.find(read => read.agentId === 'reviewer');
+  assert.ok(reviewInbox, 'reviewer must read the collective inbox before issuing its review');
+  assert.deepEqual(new Set(reviewInbox.messages.map(message => message.fromAgentId)), new Set(['researcher_a', 'researcher_b']));
+  assert.equal(await app.journal.verify(), true);
+});
