@@ -23,9 +23,17 @@ The kernel validates the committed plan digest and project/Mission identity. It 
 7. Deterministic policy: model-generated reasoning may propose a replan, but this kernel and existing policy/permit stores decide what is eligible.
 
 ## Integration boundary
-This policy kernel is intentionally separate from the Durable Object alarm. `RepairCoordinator.alarm()` currently reconciles Runner leases, task settlement and the Runner outbox. The next integration step must persist a continuation intent in the same project Durable Object and use a durable wakeup/dispatch adapter. It must not pretend that alarm-driven reconciliation alone executes the next Mission task.
+This policy kernel is intentionally separate from the Durable Object alarm. Source inspection confirms three distinct responsibilities:
 
-Cloudflare alarms are at-least-once, so future continuation intent must be idempotent and generation-bound. Required crash-window tests include settlement-before-projection, projection-before-intent, duplicate alarm, stale generation and budget exhaustion.
+- `RepairCoordinator.alarm()` reconciles Runner leases, settles the existing Mission task claim, projects the signed Runner result into the Mission event journal, and flushes the Runner outbox. It does not launch model work.
+- `NyaNinjaChatRunHost` owns the live chat stream. Its `/start` path is owner-message initiated; `/live` only subscribes, and its alarm is a watchdog/retention mechanism. It deliberately does not relaunch a model after a host reset.
+- `createNyaNinjaRuntime()` exposes `runMissionTaskGraph`, but the production runtime and its trusted tool/verifier/Runner adapters are currently assembled inside `runNyaNinjaChat()` in `worker-api.mjs`. They are not yet exposed as a durable, independently callable continuation adapter.
+
+The `CHAT_RUN_HOST` Durable Object namespace is already bound in the Worker, but there is no internal continuation endpoint today. Do not solve this by replaying the public `/start` request, reconstructing the original chat POST, or sending the original user prompt back through the model. That would cross the owner-message boundary and could spend credits or repeat unrelated reasoning.
+
+The next implementation slice must extract/reuse the existing production runtime construction as a trusted continuation adapter. It should accept only a bounded envelope referencing the committed Mission plan, exact live run fence, existing task-store state, and the exact settled Runner job/claim/receipt identity. It must load the committed plan and durable task states itself; callers must not supply tool arguments, chat history, credentials, capabilities, or arbitrary request bodies. The adapter then calls the existing `runMissionTaskGraph` with the same stores and policy adapters, after rechecking the fence and budget. Any `unknown` task state, missing/legacy-unverified checkpoint, missing verifier, pending approval, or stale fence fails closed.
+
+Cloudflare alarms are at-least-once, so the continuation intent/claim must be idempotent and generation-bound. Required crash-window tests include settlement-before-projection, projection-before-intent, intent-before-claim, duplicate alarm, host restart after claim, stale generation, budget exhaustion, and a crash after a tool side effect but before its receipt is committed.
 
 ## Not claimed
 - This module does not autonomously invoke a model or dispatch tasks.
