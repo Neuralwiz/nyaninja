@@ -46,3 +46,19 @@ Profile digests establish content consistency only, not provenance or independen
 
 
 The Product Genome projection can append a compact `product.genome_snapshot` reference to the same RunJournal. The full projection is not duplicated into the journal; only its digest, source digests, Mission/run/plan identity and evidence counts are recorded. An experiment proposal that is bound to the genome carries that same digest in its `adaptive_experiment.proposed` receipt, forming a verifiable reference chain without introducing another store.
+
+
+## Mission Commander integration
+
+Mission Commander now exposes `proposeAdaptiveExperiment` as a proposal-only operation. It:
+1. Requires the scheduler-owned Mission run fence and rechecks it against the coordinator.
+2. Loads the authoritative Mission projection and verifies the committed plan digest.
+3. Requires the existing run journal and owner-grounded requirement contract.
+4. Builds a fresh Product Genome projection from the current journal and binds the candidate to its digest.
+5. Validates all candidate capabilities against the adapter-owned allow-list configured when the bridge is constructed.
+6. Rechecks the Mission fence immediately before journaling.
+7. Appends the Product Genome reference and `adaptive_experiment.proposed` to the same RunJournal.
+
+The operation never executes experiment steps, creates permits, or dispatches tools. It returns `executionStatus: not_run`. A deterministic proposal key makes replay of the same candidate under the same Mission generation idempotent. A changed Mission generation, plan, run, attempt or candidate creates a different identity or is rejected.
+
+The normal `executeCommitted` path also records a Product Genome digest after task execution and requirement evidence processing. Its result exposes the snapshot status and digest; a failed optional projection is surfaced as `not_recorded` rather than silently being described as verified. This snapshot records what was observed at that point in the journal and does not claim requirement conformance.
