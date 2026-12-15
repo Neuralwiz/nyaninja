@@ -5,10 +5,28 @@ import { canonicalJson } from './journal.mjs';
 import { validateToolArguments } from './tool-registry.mjs';
 import { createEvidenceLedger } from './evidence-ledger.mjs';
 import { createProductGenomeSnapshot, appendProductGenomeSnapshot } from './product-genome.mjs';
+import { inspectProjectIntelligence } from './project-intelligence.mjs';
+import { inspectProductExperience } from './product-experience-intelligence.mjs';
 import { validateAdaptiveExperiment, appendAdaptiveExperimentProposal } from './adaptive-experiment-contract.mjs';
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const fail = code => { throw new Error(code); };
+
+/** Read current workspace-backed source profiles; never synthesize a profile from model text. */
+async function inspectMissionProjectProfiles(coordinator) {
+  if (typeof coordinator?.listWorkspaceFiles !== 'function' ||
+      typeof coordinator?.readWorkspaceFile !== 'function') {
+    return { projectProfile: null, experienceProfile: null, status: 'workspace_inventory_unavailable' };
+  }
+  const files = await coordinator.listWorkspaceFiles();
+  if (!Array.isArray(files)) throw new Error('PRODUCT_GENOME_WORKSPACE_INVENTORY_INVALID');
+  const readFile = input => coordinator.readWorkspaceFile(input);
+  const [projectProfile, experienceProfile] = await Promise.all([
+    inspectProjectIntelligence({ files, readFile }),
+    inspectProductExperience({ files, readFile })
+  ]);
+  return { projectProfile, experienceProfile, status: 'inspected_from_current_workspace' };
+}
 
 /** Commit a model-authored plan through the project's authoritative DO compiler. */
 export async function commitCommanderMissionPlan({
@@ -351,9 +369,12 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
           executionStatus: 'not_run'
         };
       }
+      const profiles = await inspectMissionProjectProfiles(coordinator);
       const snapshot = await createProductGenomeSnapshot({
         missionId, planDigest: mission.planDigest,
         requirementContract: mission.requirementContract,
+        projectProfile: profiles.projectProfile,
+        experienceProfile: profiles.experienceProfile,
         journals: [runtime.journal]
       });
       const fence = {
@@ -699,9 +720,12 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
           typeof runtime.journal.append === 'function' && typeof runtime.journal.verify === 'function' &&
           typeof runtime.runId === 'string' && runtime.runId.trim()) {
         try {
+          const profiles = await inspectMissionProjectProfiles(coordinator);
           const snapshot = await createProductGenomeSnapshot({
             missionId, planDigest: compiledPlan.planDigest,
             requirementContract: mission.requirementContract,
+            projectProfile: profiles.projectProfile,
+            experienceProfile: profiles.experienceProfile,
             journals: [runtime.journal]
           });
           const receipt = await appendProductGenomeSnapshot(runtime.journal, snapshot, {
