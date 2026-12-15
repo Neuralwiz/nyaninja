@@ -225,7 +225,7 @@ test('non-Mission Runner jobs retain their legacy verifier contract until the at
 
 test('Mission verification refuses an identity without an operator-pinned execution profile', async () => {
   const { bridge } = setup();
-  const { job } = await bridge.enqueue(jobInput);
+  const { job } = await bridge.enqueue(jobInput, missionFence);
   const claim = await bridge.claimNext({ runnerId: 'runner-1' });
   await bridge.submitResult({
     jobId: job.jobId, runnerId: 'runner-1', leaseToken: claim.capability.token,
