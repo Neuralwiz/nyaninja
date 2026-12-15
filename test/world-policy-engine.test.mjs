@@ -44,6 +44,8 @@ test('policies produce deterministic proposals from observed metrics only', () =
   assert.equal(first.authority.actionsExecuted, false);
   assert.equal(first.authority.worldMutated, false);
   assert.equal(first.decisions.find(item => item.agentId === 'grid-operator').status, 'proposal_only');
+  assert.equal(first.goalAssessments[0].status, 'observed');
+  assert.equal(first.goalAssessments[0].weightedDeviation, 0.5);
 });
 
 test('missing observations do not trigger rules and malformed observations fail closed', () => {
