@@ -23,6 +23,7 @@ import { createGameAssetProceduralSpriteTool } from '../core/game-asset-procedur
 import { ART_BIBLE_PATH, parseArtBible, serializeArtBible, styleBibleText as artBibleStyleText } from '../core/game-art-bible.mjs';
 import { createGameSpriteAnimator } from '../core/game-asset-animation-runtime.mjs';
 import { createProjectNyaNinjaRuntime } from './runtime-factory.mjs';
+import { createMissionRunnerRuntimeBinding } from './mission-runner-runtime-binding.mjs';
 import { GAMEPLAY_KEYS, buildArtifactGameplayProbeCode, isProjectResourceError, summarizeArtifactGameplayProbe } from '../adapters/game/artifact-gameplay-probe.mjs';
 import { explorationNotRun, explorationStatusLabel, isExplorationOnlyEvidence, runArtifactExploration } from '../adapters/game/artifact-exploration.mjs';
 import { runArtifactPlaytest } from '../adapters/game/artifact-playtest.mjs';
@@ -2013,8 +2014,20 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const botProfiles = durableProjectReady && typeof projectCoordinator.listBotProfiles === 'function'
     ? await projectCoordinator.listBotProfiles({ limit: 100 })
     : configuredBotProfiles;
+  const missionRunnerBinding = durableProjectReady
+    ? createMissionRunnerRuntimeBinding({
+      coordinator: projectCoordinator,
+      encodedCapabilityBindings: env.MISSION_RUNNER_CAPABILITY_BINDINGS_JSON
+    })
+    : { runnerExecutor: null, capabilityBindings: [] };
   const runtime = durableProjectReady
-    ? await createProjectNyaNinjaRuntime({ runId, coordinator: projectCoordinator, projectId, missionId, attemptId, specialists: subNinjaSpecialists, botProfiles, ...(executionAgent ? { getMissionConcurrencyTelemetry: () => executionAgent.getMissionConcurrencyTelemetry() } : {}) })
+    ? await createProjectNyaNinjaRuntime({
+      runId, coordinator: projectCoordinator, projectId, missionId, attemptId,
+      specialists: subNinjaSpecialists, botProfiles,
+      missionRunnerExecutor: missionRunnerBinding.runnerExecutor,
+      missionRunnerCapabilityBindings: missionRunnerBinding.capabilityBindings,
+      ...(executionAgent ? { getMissionConcurrencyTelemetry: () => executionAgent.getMissionConcurrencyTelemetry() } : {})
+    })
     : createNyaNinjaRuntime({ runId, projectId, missionId, attemptId, specialists: subNinjaSpecialists, botProfiles });
   emit({ type: 'agent.persistence', mode: durableProjectReady ? 'durable' : 'ephemeral' });
   const registry = new ToolRegistry();
