@@ -190,6 +190,7 @@ export async function appendAdaptiveExperimentProposal(journal, contract, curren
     input: {
       contractDigest: contract.digest,
       planDigest: contract.planDigest,
+      ...(contract.productGenomeDigest ? { productGenomeDigest: contract.productGenomeDigest } : {}),
       missionId: contract.fence.missionId,
       runId: contract.fence.runId,
       attemptId: contract.fence.attemptId,
