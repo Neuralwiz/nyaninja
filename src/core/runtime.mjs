@@ -581,6 +581,31 @@ export function createNyaNinjaRuntime({
     return Object.freeze({ hypotheses: result, journalReceipt: { id: receipt.id, hash: receipt.hash } });
   };
 
+  const proposeCapabilityComposition = async ({ gap, research, hypotheses, hypothesisId, registry, ...proposalInput } = {}) => {
+    if (!verifyCapabilityGap(gap) || !verifyCapabilityResearchBrief(research) ||
+        research.gapDigest !== gap.digest ||
+        !sharedJournal.entries.some(entry => entry.name === 'cognition.capability_gap_recorded' && entry.output?.gapDigest === gap.digest) ||
+        !sharedJournal.entries.some(entry => entry.name === 'cognition.capability_research_recorded' && entry.input?.researchDigest === research.digest) ||
+        !sharedJournal.entries.some(entry => entry.name === 'cognition.capability_hypotheses_recorded' &&
+          entry.input?.gapDigest === gap.digest && entry.input?.researchDigest === research.digest &&
+          entry.input?.hypothesesDigest === hypotheses?.digest)) {
+      throw new Error('CAPABILITY_COMPOSITION_NOT_BOUND_TO_RESEARCH');
+    }
+    const hypothesis = hypotheses.hypotheses.find(item => item.id === hypothesisId && item.strategy === 'compose_existing');
+    if (!hypothesis) throw new Error('CAPABILITY_COMPOSITION_HYPOTHESIS_NOT_FOUND');
+    const result = proposeToolCompositionFromRegistry({ registry, ...proposalInput });
+    const receipt = await sharedJournal.append({
+      kind: 'cognition', name: 'cognition.capability_composition_proposed', status: 'completed',
+      input: { missionId, projectId, gapDigest: gap.digest, researchDigest: research.digest,
+        hypothesesDigest: hypotheses.digest, hypothesisId, genomeDigest: result.genomeDigest },
+      output: { proposalDigest: result.proposal.digest, envelopeDigest: result.digest,
+        proposedToolName: result.proposal.proposedTool.name,
+        sourceToolNames: result.proposal.composition.map(tool => tool.name),
+        executable: false, registered: false, inheritedPermissions: false, executionAuthority: 'none' }
+    });
+    return Object.freeze({ ...result, journalReceipt: { id: receipt.id, hash: receipt.hash } });
+  };
+
   const assessCapabilityPromotion = async ({ evaluation, candidateDigest, independentAttestation, ownerApproval } = {}) => {
     const evaluationRecorded = sharedJournal.entries.some(entry =>
       entry.name === 'cognition.capability_experiment_evaluated' &&
@@ -654,6 +679,7 @@ export function createNyaNinjaRuntime({
     recordCapabilityGap,
     recordCapabilityResearch,
     recordCapabilityHypotheses,
+    proposeCapabilityComposition,
     assessCapabilityPromotion,
     summarizePredictionCalibration,
     evaluateMissionTwin,
