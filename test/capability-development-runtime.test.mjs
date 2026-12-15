@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
+import { ToolRegistry } from '../src/core/tool-registry.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 
@@ -128,4 +129,18 @@ test('runtime records unsuccessful capability outcomes as learning rather than d
   const learned = await runtime.findCapabilityLearning({ capability: 'bounded_reasoning' });
   assert.equal(learned.length, 1);
   assert.equal(learned[0].outcome, 'candidate_underperforms');
+});
+
+test('capability surface inspection snapshots real registry metadata without executable functions', async () => {
+  const registry = new ToolRegistry();
+  registry.register({ name: 'read_alpha', description: 'Read alpha data.', risk: 'read',
+    capabilities: ['data.read'], effects: ['data.observe'], execute: async () => ({ ok: true }) });
+  registry.register({ name: 'read_beta', description: 'Read beta data.', risk: 'read',
+    capabilities: ['web.read'], effects: ['network.read'], execute: async () => ({ ok: true }) });
+  const runtime = createNyaNinjaRuntime({ runId: 'capability-surface-inspection' });
+  const { snapshot } = await runtime.inspectCapabilitySurface({ registry });
+  assert.equal(snapshot.activeTools.length, 2);
+  assert.deepEqual(snapshot.activeTools.map(tool => tool.name), ['read_alpha', 'read_beta']);
+  assert.equal(snapshot.boundary.executableFunctionsIncluded, false);
+  assert.equal(snapshot.boundary.registryChanged, false);
 });
