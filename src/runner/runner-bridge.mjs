@@ -761,6 +761,24 @@ export function createRunnerBridge({
         .sort((a, b) => a.sequence - b.sequence || a.createdAt.localeCompare(b.createdAt))
         .slice(0, limit);
     },
+    async authorizeArtifactUpload({ jobId, runnerId, leaseToken } = {}) {
+      const job = await read(jobId);
+      if (!job) fail('RUNNER_JOB_NOT_FOUND');
+      verifyLease(job, runnerId, leaseToken);
+      if (job.state !== 'running') fail('RUNNER_ARTIFACT_UPLOAD_STATE_CONFLICT');
+      if (!job.missionId || !job.missionTask?.taskId || !job.workspaceSnapshot) {
+        fail('RUNNER_ARTIFACT_MISSION_BINDING_REQUIRED');
+      }
+      if (job.missionFence && typeof store.assertMissionFence === 'function') await store.assertMissionFence(job.missionFence);
+      else if (requireMissionFence) fail('RUNNER_MISSION_FENCE_REJECTED');
+      return Object.freeze({
+        jobId: job.jobId, projectId: job.projectId, missionId: job.missionId,
+        taskId: job.missionTask.taskId, sourceCommitSha: job.source.commitSha,
+        workspaceSnapshotDigest: job.workspaceSnapshot.manifestSha256,
+        runnerId: job.lease?.runnerId ?? runnerId
+      });
+    },
+
     async authorizeWorkspaceSnapshot({ jobId, runnerId, leaseToken } = {}) {
       const job = await read(jobId);
       if (!job) fail('RUNNER_JOB_NOT_FOUND');
