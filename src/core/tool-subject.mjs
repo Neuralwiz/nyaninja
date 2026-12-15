@@ -42,12 +42,12 @@ export function toolCallSubject(name, args) {
   if (tool === 'web_read' || tool.startsWith('browser_')) {
     // Browser navigation URLs are nested inside the typed action. Expose only the sanitized
     // destination (host + path); never inspect click targets, typed values or form selections.
-    if (tool === 'browser_act' && args.action?.type === 'navigate') {
-      return displayUrl(args.action.url);
+    if (tool === 'browser_act' && args.type === 'navigate') {
+      return displayUrl(args.url);
     }
     if (tool === 'browser_act_sequence' && Array.isArray(args.steps)) {
-      const navigation = [...args.steps].reverse().find(step => step?.action?.type === 'navigate');
-      if (navigation) return displayUrl(navigation.action.url);
+      const navigation = [...args.steps].reverse().find(step => step?.type === 'navigate');
+      if (navigation) return displayUrl(navigation.url);
     }
     return displayUrl(args.url ?? args.pageUrl ?? args.startUrl);
   }
