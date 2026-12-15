@@ -94,12 +94,47 @@ export function replicateWorldComparison({
 }
 
 export function verifyWorldReplication(result) {
+  const validHash = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
   if (!result || result.schema !== 'nyaninja/worldforge-replication/v1' ||
-      !Array.isArray(result.seeds) || result.seeds.length < 2 ||
+      !validHash(result.baselineDigest) || !validHash(result.candidateDigest) ||
+      !validHash(result.breakPlanDigest) || !validHash(result.digest) ||
+      !Array.isArray(result.seeds) || result.seeds.length < 2 || result.seeds.length > 32 ||
+      result.seeds.some(seed => !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) ||
+      new Set(result.seeds).size !== result.seeds.length ||
+      !Array.isArray(result.scenarioRows) || result.scenarioRows.length < 1 || result.scenarioRows.length > 51 ||
+      !Array.isArray(result.runEvidence) ||
+      result.runCount !== result.seeds.length * result.scenarioRows.length * 2 ||
+      result.runEvidence.length !== result.seeds.length * result.scenarioRows.length ||
+      result.runEvidence.some(run => !result.seeds.includes(run.seed) ||
+        !result.scenarioRows.some(row => row.scenarioId === run.scenarioId) ||
+        !validHash(run.baselineRunDigest) || !validHash(run.candidateRunDigest)) ||
+      new Set(result.runEvidence.map(run => run.seed + ':' + run.scenarioId)).size !== result.runEvidence.length ||
+      result.scenarioRows.some(row => typeof row.scenarioId !== 'string' ||
+        row.seedCount !== result.seeds.length ||
+        !Number.isInteger(row.candidateBetterUnmetDemandSeeds) ||
+        !Number.isInteger(row.candidateWorseUnmetDemandSeeds) ||
+        row.candidateBetterUnmetDemandSeeds < 0 || row.candidateWorseUnmetDemandSeeds < 0 ||
+        row.candidateBetterUnmetDemandSeeds > result.seeds.length ||
+        row.candidateWorseUnmetDemandSeeds > result.seeds.length ||
+        ['baseline', 'candidate'].some(arm => ['unmetDemand', 'spill', 'losses'].some(metric => {
+          const value = row[arm]?.[metric];
+          return !value || !['mean', 'min', 'median', 'max'].every(key => Number.isFinite(value[key])) ||
+            value.samples !== result.seeds.length;
+        })) ||
+        !row.deltas || !['unmetDemand', 'spill', 'losses'].every(metric => {
+          const value = row.deltas[metric];
+          return value && ['mean', 'min', 'median', 'max'].every(key => Number.isFinite(value[key])) &&
+            value.samples === result.seeds.length;
+        })) ||
       result.evidence?.sameSeedsPairedAcrossWorlds !== true ||
+      result.evidence?.sameScenariosPairedAcrossWorlds !== true ||
       result.evidence?.descriptiveRangesOnly !== true ||
       result.evidence?.confidenceIntervalsClaimed !== false ||
+      result.evidence?.statisticalSignificanceClaimed !== false ||
+      result.evidence?.simulationOnly !== true || result.evidence?.realWorldValidated !== false ||
+      result.authority?.candidateAccepted !== false ||
       result.authority?.candidatePromoted !== false ||
+      result.authority?.productionMutation !== false ||
       result.authority?.executionAuthority !== 'none') return false;
   const { digest, journalReceipt: _journalReceipt, ...payload } = result;
   return digest === sha(payload);
