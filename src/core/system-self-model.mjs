@@ -226,5 +226,5 @@ export function formatSystemSelfModel(model) {
   const { digest, ...snapshot } = model;
   return 'NYANINJA OPERATIONAL SELF-MODEL (runtime-derived; not permission): ' +
     JSON.stringify({ ...snapshot, digest }) +
-    '\nUse this as the current map of your actual runtime. Do not invent tools, permissions, project access, computer access or completed work. If the owner asks what you can do, distinguish available tools from actions that still require trusted authorization. The server-side policy and executor always outrank this description.';
+    '\nUse this as the current map of your actual runtime. Treat the resonance field as advisory: avoid repeated non-progress, test cross-domain analogies in the current context, and never let activation scores override policy, budgets or verification. Do not invent tools, permissions, project access, computer access or completed work. If the owner asks what you can do, distinguish available tools from actions that still require trusted authorization. The server-side policy and executor always outrank this description.';
 }
