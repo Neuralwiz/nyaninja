@@ -79,3 +79,24 @@ test('rejects a tampered plan and malformed task projections', () => {
   assert.equal(decideMissionContinuation({ ...f, mission: tampered, taskStates: {}, remainingBudgetMs: 30_000 }).reason, 'MISSION_PROJECTION_OR_PLAN_INVALID');
   assert.equal(decideMissionContinuation({ ...f, taskStates: { rogue: { status: 'pending' } }, remainingBudgetMs: 30_000 }).reason, 'MISSION_TASK_STATE_INVALID');
 });
+
+test('does not replan a dependent task while its predecessor awaits verification', () => {
+  const f = fixture(), result = decideMissionContinuation({
+    ...f, taskStates: {
+      inspect: { status: 'completed', verification: { status: 'not_run' } },
+      summarize: { status: 'blocked', reason: 'DEPENDENCY_NOT_VERIFIED:inspect' }
+    }, remainingBudgetMs: 30_000
+  });
+  assert.equal(result.action, 'verify');
+  assert.deepEqual(result.taskIds, ['inspect']);
+});
+test('requests a reviewed replan for a definitive dependency failure', () => {
+  const f = fixture(), result = decideMissionContinuation({
+    ...f, taskStates: {
+      inspect: { status: 'failed', reason: 'EXECUTOR_FAILED' },
+      summarize: { status: 'blocked', reason: 'DEPENDENCY_FAILED:inspect' }
+    }, remainingBudgetMs: 30_000
+  });
+  assert.equal(result.action, 'replan');
+  assert.deepEqual(result.taskIds, ['inspect', 'summarize']);
+});
