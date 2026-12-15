@@ -1,0 +1,86 @@
+/**
+ * Mission tool that turns two explicit WorldForge alternatives into one
+ * evidence-linked, model-derived game brief. It does not spend asset budget,
+ * write project files, execute a build, or promote a candidate.
+ */
+export const WORLDFORGE_GAME_TOOL_SCHEMA = Object.freeze({
+  type: 'object',
+  properties: {
+    baselineWorld: { type: 'object', description: 'Complete declarative WorldForge model input for the unchanged/reference world.' },
+    candidateWorld: { type: 'object', description: 'Complete declarative WorldForge model input for the proposed alternative. Keep the same seed and topology as baseline so the comparison is paired.' },
+    maxScenarios: { type: 'integer', minimum: 1, maximum: 12 }
+  },
+  required: ['baselineWorld', 'candidateWorld'],
+  additionalProperties: false
+});
+
+export function createWorldForgeGameTool({ runtime, emit = () => {} } = {}) {
+  const methods = ['createWorldModel', 'simulateWorld', 'createWorldBreakPlan',
+    'compareWorlds', 'createWorldGameBrief'];
+  if (!runtime || methods.some(method => typeof runtime[method] !== 'function')) {
+    throw new Error('WORLDFORGE_GAME_TOOL_RUNTIME_REQUIRED');
+  }
+  return {
+    name: 'worldforge_design_game',
+    version: '1.0.0',
+    description: 'Create a data-driven playable-world design from two paired WorldForge models. Supply baselineWorld and candidateWorld with the same seed and topology: resources (id, unit, storageLossPerTick), nodes (id, stocks, production, demand, optional volatility and capacity), flows (id, from, to, resource, rate, efficiency), plus id, seed and horizon. This tool validates both worlds, runs their simulations, generates bounded adversarial scenarios, compares both worlds under the same scenarios and records every step in the current Mission journal. It returns a verified game brief with world-derived gameplay systems, scenario findings, interaction controls and a ready-to-use 2–6 item assetSetDraft compatible with game_asset_generate_set. After this tool, use that exact assetSetDraft as the basis for cohesive assets, implement the game against the returned worldGraph and controls, then run project_build for actual browser/playtest evidence. This tool itself does NOT generate images, spend asset budget, write project files, build or execute the game, claim real-world validation, or promote the candidate. Keep simulation and runtime evidence separate.',
+    risk: 'write',
+    capabilities: ['workspace.read'],
+    effects: ['mission.journal.append'],
+    approvalPolicy: 'never',
+    idempotency: 'required',
+    timeoutMs: 120000,
+    inputSchema: WORLDFORGE_GAME_TOOL_SCHEMA,
+    execute: async ({ baselineWorld, candidateWorld, maxScenarios = 8 } = {}, context = {}) => {
+      if (context?.signal?.aborted) throw new Error('WORLDFORGE_GAME_TOOL_ABORTED');
+      if (!baselineWorld || !candidateWorld ||
+          baselineWorld.seed !== candidateWorld.seed ||
+          baselineWorld.horizon !== candidateWorld.horizon ||
+          baselineWorld.id === candidateWorld.id) {
+        throw new Error('WORLDFORGE_GAME_TOOL_PAIRED_INPUT_REQUIRED');
+      }
+      emit({ type: 'worldforge.game_design_started', baselineWorldId: baselineWorld.id,
+        candidateWorldId: candidateWorld.id, seed: baselineWorld.seed });
+      const baseline = await runtime.createWorldModel(baselineWorld);
+      const candidate = await runtime.createWorldModel(candidateWorld);
+      const [baselineRun, candidateRun, breakPlan] = await Promise.all([
+        runtime.simulateWorld({ model: baseline }),
+        runtime.simulateWorld({ model: candidate }),
+        runtime.createWorldBreakPlan({ model: baseline, maxScenarios })
+      ]);
+      if (context?.signal?.aborted) throw new Error('WORLDFORGE_GAME_TOOL_ABORTED');
+      const comparison = await runtime.compareWorlds({ baseline, candidate, breakPlan });
+      const gameBrief = await runtime.createWorldGameBrief({
+        model: candidate, simulation: candidateRun, comparison
+      });
+      const result = {
+        schema: 'nyaninja/worldforge-game-design-result/v1',
+        status: 'brief_ready',
+        baseline: { id: baseline.id, digest: baseline.digest, metrics: baselineRun.metrics },
+        candidate: { id: candidate.id, digest: candidate.digest, metrics: candidateRun.metrics },
+        comparison: { digest: comparison.digest, summary: comparison.summary,
+          scenarioFindings: gameBrief.gameDesign.scenarioFindings },
+        simulationEvidence: { baselineDigest: baselineRun.digest,
+          candidateDigest: candidateRun.digest, conservationChecked:
+            baselineRun.evidence.perResourceConservationChecked &&
+            candidateRun.evidence.perResourceConservationChecked,
+          simulationOnly: true, realWorldValidated: false },
+        gameBrief,
+        assetSetDraft: gameBrief.assetSetDraft,
+        nextActions: [
+          { tool: 'game_asset_generate_set', purpose: 'Create the cohesive world-derived asset set using assetSetDraft.' },
+          { tool: 'workspace_write_file', purpose: 'Implement world graph, resource simulation and player controls from gameBrief.' },
+          { tool: 'project_build', purpose: 'Build the exact project and run its browser/playtest verification.' }
+        ],
+        authority: { projectFilesWritten: false, assetsGenerated: false, buildExecuted: false,
+          candidateAccepted: false, candidatePromoted: false, executionAuthority: 'none' }
+      };
+      emit({ type: 'worldforge.game_design_completed', status: result.status,
+        baselineDigest: baseline.digest, candidateDigest: candidate.digest,
+        comparisonDigest: comparison.digest, gameBriefDigest: gameBrief.digest,
+        assetRequestCount: gameBrief.assetSetDraft.assets.length,
+        projectFilesWritten: false, assetsGenerated: false, buildExecuted: false });
+      return Object.freeze(result);
+    }
+  };
+}
