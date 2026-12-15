@@ -8,7 +8,7 @@ function model(id, production) {
   return createWorldModel({ id, seed: 17, horizon: 8,
     resources: [{ id: 'energy', unit: 'kWh', storageLossPerTick: 0.01 }],
     nodes: [
-      { id: 'plant', stocks: { energy: 2 }, production: { energy: production }, demand: {}, capacity: { energy: 100 } },
+      { id: 'plant', stocks: { energy: 2 }, production: { energy: production }, productionVolatility: { energy: 0.2 }, demand: {}, capacity: { energy: 100 } },
       { id: 'town', stocks: {}, production: {}, demand: { energy: 4 }, capacity: { energy: 100 } }
     ],
     flows: [{ id: 'grid', from: 'plant', to: 'town', resource: 'energy', rate: 10, efficiency: 0.9 }]
