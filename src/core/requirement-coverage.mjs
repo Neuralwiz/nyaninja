@@ -27,7 +27,13 @@ export function collectMissionEvidenceEntries(journals) {
       const key = evidenceId;
       const existing = byId.get(key);
       if (existing) {
+        // The evidence payload alone is not the whole receipt identity. A copied
+        // payload attached to a different run/project/Mission envelope must not be
+        // silently deduplicated as an identical retry.
         const identity = item => canonicalJson({
+          runId: item.runId ?? null,
+          projectId: item.projectId ?? null,
+          missionId: item.missionId ?? null,
           evidence: item.input?.evidence ?? null,
           signature: item.output?.signature ?? null,
           signatureStatus: item.output?.signatureStatus ?? null
