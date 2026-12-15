@@ -3635,6 +3635,50 @@ test('credit guard: opening the app (history, live follow, games, missions, proj
 });
 
 
+test('Runner candidate artifact upload is lease-authenticated and verifier retrieval is identity-scoped', async () => {
+  const artifactDigest = 'a'.repeat(64);
+  const bytes = new TextEncoder().encode('export const answer = 42;');
+  const artifact = {
+    artifactDigest,
+    manifest: {
+      schema: 'nyaninja/runner-candidate-artifact/v1', projectId: previewProjectId,
+      jobId: 'b'.repeat(32), missionId: 'mission-01', taskId: 'task-01',
+      sourceCommitSha: 'c'.repeat(40), workspaceSnapshotDigest: 'd'.repeat(64),
+      files: [{ path: 'src/main.js', contentType: 'text/javascript', size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }],
+      totalBytes: bytes.length
+    },
+    files: [{ path: 'src/main.js', contentType: 'text/javascript', size: bytes.length,
+      sha256: createHash('sha256').update(bytes).digest('hex'), bytes }]
+  };
+  let uploaded = null;
+  const artifactCoordinator = {
+    ...stub,
+    async authenticateRunnerDevice({ runnerId, credential }) { return { authenticated: runnerId === 'runner-a' && credential === runnerToken }; },
+    async putRunnerArtifact(input) { uploaded = input; return { artifactDigest, fileCount: 1, size: bytes.length, manifest: artifact.manifest }; },
+    async getRunnerArtifactForVerifier(input) {
+      assert.deepEqual(input, { jobId: 'b'.repeat(32), verifierId: 'verifier-a' });
+      return artifact;
+    }
+  };
+  const artifactEnv = { ...env, REPAIR_COORDINATOR: { getByName() { return artifactCoordinator; } } };
+  const upload = await parsed(await handleRepairControlRequest(request(
+    '/v1/projects/'+previewProjectId+'/runner/jobs/'+'b'.repeat(32)+'/artifact',
+    { token: runnerToken, identityHeader: 'x-runner-id', identity: 'runner-a',
+      body: { leaseToken: 'l'.repeat(48), files: [{ path: 'src/main.js', contentType: 'text/javascript', contentBase64: Buffer.from(bytes).toString('base64') }] } }
+  ), artifactEnv));
+  assert.equal(upload.status, 201);
+  assert.equal(upload.body.artifact.artifactDigest, artifactDigest);
+  assert.equal(uploaded.jobId, 'b'.repeat(32));
+  assert.equal(uploaded.files[0].path, 'src/main.js');
+  const read = await parsed(await handleRepairControlRequest(request(
+    '/v1/projects/'+previewProjectId+'/verifier/jobs/'+'b'.repeat(32)+'/artifact',
+    { method: 'GET', token: verifierToken, identityHeader: 'x-verifier-id', identity: 'verifier-a' }
+  ), artifactEnv));
+  assert.equal(read.status, 200);
+  assert.equal(read.body.artifact.artifactDigest, artifactDigest);
+  assert.equal(Buffer.from(read.body.artifact.files[0].contentBase64, 'base64').toString(), 'export const answer = 42;');
+});
+
 test('local runner pairing is one-time and device credentials can be rotated or revoked by the owner', async () => {
   const pairing = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/runner/pairings', {
     method: 'POST', token: operatorToken
