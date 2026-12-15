@@ -477,20 +477,22 @@ test('Runner-to-Mission projection accepts only matching terminal verification p
 
 
 test('Runner settlement evidence projects only after exact task claim and all proof digests match', () => {
+  const link = { taskId: 'build', planDigest: digest('plan'), claimId: 'claim-1234567890123456' };
+  const artifactDigest = digest('candidate-artifact');
   const job = {
     jobId: 'runner-job-2', projectId: 'project-1', missionId: 'mission-1',
-    state: 'completed', resultDigest: digest('result-2'), receiptDigest: digest('receipt-2')
+    missionTask: { taskId: link.taskId, planDigest: link.planDigest, claimId: link.claimId },
+    artifactDigest, state: 'completed', resultDigest: digest('result-2'), receiptDigest: digest('receipt-2')
   };
-  const link = { taskId: 'build', planDigest: digest('plan'), claimId: 'claim-1234567890123456' };
   const state = {
     verification: {
       status: 'passed', verifierId: 'independent-verifier',
-      evaluatorSha256: digest('evaluator'), evidenceDigest: digest('evidence')
+      evaluatorSha256: digest('evaluator'), evidenceDigest: digest('evidence'), artifactDigest
     }
   };
   const taskState = {
     status: 'completed', claimId: link.claimId,
-    result: { runnerJobId: job.jobId, resultDigest: job.resultDigest, receiptDigest: job.receiptDigest },
+    result: { runnerJobId: job.jobId, resultDigest: job.resultDigest, receiptDigest: job.receiptDigest, artifactDigest },
     verification: { ...state.verification }
   };
   const event = buildRunnerMissionTaskSettlementEvent({ job, link, state, taskState });
@@ -498,6 +500,7 @@ test('Runner settlement evidence projects only after exact task claim and all pr
   assert.equal(event.payload.activity, 'task_completed');
   assert.equal(event.payload.runnerJobId, job.jobId);
   assert.equal(event.payload.receiptDigest, job.receiptDigest);
+  assert.equal(event.payload.artifactDigest, artifactDigest);
   assert.match(event.idempotencyKey, /^mission-runner-settlement:[a-f0-9]{64}$/);
   assert.equal(buildRunnerMissionTaskSettlementEvent({
     job, link: { ...link, claimId: 'different-claim-123456' }, state, taskState
