@@ -14,7 +14,9 @@ WorldForge is a simulation capability inside the existing NyaNinja Mission runti
 5. **Cross-world transfer** — records a principle as a hypothesis bound to a source comparison and a target world digest. It does not copy code, permissions or mutate the target.
 6. **Declarative agent policies** — bounded agents have roles, priorities, measurable goals and threshold rules. The policy engine evaluates only observed numeric metrics, resolves conflicting proposals deterministically, and never executes the proposed actions.
 7. **Paired replications** — baseline and candidate are run with identical scenario sets and identical seeds. Counter-based seeded variability is keyed by seed, tick, node, resource and channel, so each world receives the same exogenous variation for the same coordinates. Descriptive mean/min/median/max ranges expose sensitivity; they are not presented as confidence intervals or statistical significance. Replication refuses to run unless at least one world declares non-zero variability.
-8. **Mission lineage** — models, policies, policy evaluations, simulations, break plans, comparisons, replications and transfer hypotheses are recorded in the existing authoritative Mission journal.
+8. **World-to-game bridge** — a verified simulation can produce a model-derived game brief: world topology becomes game systems, resource types become asset requests, simulation metrics become gameplay objectives, and disruptions become playtest scenarios. It does not choose a fixed genre or claim assets/builds exist.
+9. **Reality Loop return path** — a brief can accept build-artifact and asset-manifest digests plus per-check browser/playtest/runtime evidence references. Caller-reported observations are journaled separately from simulation evidence and explicitly remain independently unverified until a trusted verifier binds them to actual Browser Run and capture receipts.
+10. **Mission lineage** — models, policies, policy evaluations, simulations, break plans, comparisons, replications, game briefs and Reality observations are recorded in the existing authoritative Mission journal.
 
 ## Evidence boundaries
 
@@ -37,6 +39,8 @@ WorldForge is a simulation capability inside the existing NyaNinja Mission runti
 - Add population/ecosystem dynamics with explicit birth, death, carrying-capacity and interaction equations; keep them separate from agent-policy behavior until their conservation and stability properties are tested.
 - Calibrate volatility distributions against real datasets; current bounded uniform variation is a synthetic stress model, not an empirically calibrated distribution.
 - Import real datasets and validated domain models; keep synthetic, calibrated, laboratory and operational evidence labels distinct.
+- Connect the brief's asset requests to the existing game asset pipeline and Art Bible, retaining source world IDs and manifest hashes in every asset receipt.
+- Connect browser build/playtest receipts and Runtime Capture/Evidence Packet digests directly to Reality observations through trusted receipt adapters; caller-supplied references alone remain unverified.
 - Build a visual world viewer only after the simulation/evidence contracts remain stable.
 
 ## Authority
