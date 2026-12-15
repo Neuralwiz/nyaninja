@@ -892,7 +892,7 @@ export function createNyaNinjaRuntime({
       const runCandidate = isBaseline ? baseline : candidate;
       const runDigest = isBaseline ? digestFiles(baseline.files) : candidateDigest;
       const result = await capabilitySandbox.evaluateCandidate({
-        candidateId: hypothesisId + '_' + arm + '_' + partition,
+        candidateId: 'paired-' + arm + '-' + partition,
         baseline, candidate: runCandidate,
         contract, cases: tasks.map(task => ({ args: task.args })), timeoutMs
       });
@@ -910,7 +910,7 @@ export function createNyaNinjaRuntime({
           caseDigest: createHash('sha256').update(JSON.stringify(task.args)).digest('hex'),
           ok: result.results[index].ok,
           evidenceDigest: createHash('sha256').update(JSON.stringify(result.results[index])).digest('hex'),
-          costUnits: 1, latencyMs: 0, regressions: result.results[index].ok ? 0 : 1
+          costUnits: null, latencyMs: null, regressions: result.results[index].ok ? 0 : 1
         }))
       };
     };
