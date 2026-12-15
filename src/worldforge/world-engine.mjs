@@ -8,6 +8,7 @@ function validateScenario(scenario, horizon, nodeIds, flowIds) {
   if (scenario == null) return [];
   if (!Array.isArray(scenario.events) || scenario.events.length > 2000) throw new Error('WORLDFORGE_SCENARIO_INVALID');
   const ids = new Set();
+  const targetEvents = new Set();
   return scenario.events.map(event => {
     if (!event || typeof event.id !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,79}$/.test(event.id) ||
         ids.has(event.id) || !Number.isInteger(event.tick) || event.tick < 0 || event.tick >= horizon ||
@@ -18,7 +19,10 @@ function validateScenario(scenario, horizon, nodeIds, flowIds) {
           : (!Number.isFinite(event.value) || event.value < 0 || event.value > 10))) {
       throw new Error('WORLDFORGE_SCENARIO_EVENT_INVALID');
     }
+    const targetKey = event.tick + ':' + event.kind + ':' + event.targetId;
+    if (targetEvents.has(targetKey)) throw new Error('WORLDFORGE_SCENARIO_TARGET_CONFLICT');
     ids.add(event.id);
+    targetEvents.add(targetKey);
     return { id: event.id, tick: event.tick, kind: event.kind, targetId: event.targetId, value: event.value };
   }).sort((a, b) => a.tick - b.tick || a.id.localeCompare(b.id));
 }
