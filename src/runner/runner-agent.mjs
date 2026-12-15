@@ -1,10 +1,66 @@
 import { createHash } from 'node:crypto';
+import { Buffer } from 'node:buffer';
+import { lstat, readFile, readdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { authorizeProjectWorkspaceWrite, WRITE_POLICY_SCHEMA, normalizeProjectPath } from '../policy/write-scope.mjs';
 import { materializeWorkspaceSnapshot } from './workspace-snapshot.mjs';
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 const fail = code => { throw new Error(code); };
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const MAX_ARTIFACT_FILES = 300;
+const MAX_ARTIFACT_FILE_BYTES = 256 * 1024;
+const MAX_ARTIFACT_TOTAL_BYTES = 4 * 1024 * 1024;
+
+export async function captureRunnerCandidateFiles({ workspacePath, inputSnapshot, allowedWritePaths } = {}) {
+  if (typeof workspacePath !== 'string' || !Array.isArray(inputSnapshot?.files) ||
+      !Array.isArray(allowedWritePaths) || allowedWritePaths.length < 1) fail('RUNNER_ARTIFACT_CAPTURE_INPUT_INVALID');
+  const root = await lstat(workspacePath);
+  if (!root.isDirectory() || root.isSymbolicLink()) fail('RUNNER_ARTIFACT_WORKSPACE_INVALID');
+  const original = new Map(inputSnapshot.files.map(file => [file.path, file.sha256]));
+  const currentPaths = new Set();
+  const files = [];
+  let totalBytes = 0;
+  async function walk(directory, prefix = '') {
+    const entries = await readdir(directory, { withFileTypes: true });
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      const relativePath = prefix ? prefix + '/' + entry.name : entry.name;
+      const path = normalizeProjectPath(relativePath);
+      const absolute = join(directory, entry.name);
+      const info = await lstat(absolute);
+      if (info.isSymbolicLink()) fail('RUNNER_ARTIFACT_SYMLINK_DENIED');
+      if (info.isDirectory()) { await walk(absolute, path); continue; }
+      if (!info.isFile()) fail('RUNNER_ARTIFACT_SPECIAL_FILE_DENIED');
+      if (files.length >= MAX_ARTIFACT_FILES || info.size > MAX_ARTIFACT_FILE_BYTES) fail('RUNNER_ARTIFACT_FILE_LIMIT');
+      totalBytes += info.size;
+      if (totalBytes > MAX_ARTIFACT_TOTAL_BYTES) fail('RUNNER_ARTIFACT_TOTAL_LIMIT');
+      const bytes = new Uint8Array(await readFile(absolute));
+      if (bytes.byteLength !== info.size) fail('RUNNER_ARTIFACT_FILE_CHANGED_DURING_CAPTURE');
+      const fileDigest = sha256(bytes);
+      currentPaths.add(path);
+      if (original.get(path) !== fileDigest) {
+        const decision = authorizeProjectWorkspaceWrite(path, {
+          schema: WRITE_POLICY_SCHEMA, allowedWritePaths
+        });
+        if (!decision.allowed) fail('RUNNER_ARTIFACT_WRITE_SCOPE_DENIED');
+      }
+      files.push({ path, contentType: 'application/octet-stream', bytes });
+    }
+  }
+  await walk(workspacePath);
+  for (const path of original.keys()) {
+    if (!currentPaths.has(path)) {
+      const decision = authorizeProjectWorkspaceWrite(path, {
+        schema: WRITE_POLICY_SCHEMA, allowedWritePaths
+      });
+      if (!decision.allowed) fail('RUNNER_ARTIFACT_DELETE_SCOPE_DENIED');
+    }
+  }
+  if (files.length < 1) fail('RUNNER_ARTIFACT_EMPTY_WORKSPACE');
+  return Object.freeze({ files, deletedPaths: [...original.keys()].filter(path => !currentPaths.has(path)).sort() });
+}
 
 function validateConfig(config) {
   for (const key of ['baseUrl', 'projectId', 'runnerId', 'credential']) {
@@ -41,6 +97,9 @@ function createApi({ baseUrl, projectId, runnerId, credential, fetchImpl }) {
     claim: supportedKinds => post('/runner/claim', { supportedKinds }),
     snapshot: (jobId, leaseToken) => post('/runner/jobs/' + encodeURIComponent(jobId) + '/workspace-snapshot', { leaseToken }),
     heartbeat: (jobId, leaseToken) => post('/runner/jobs/' + encodeURIComponent(jobId) + '/heartbeat', { leaseToken }),
+    putArtifact: (jobId, leaseToken, files, deletedPaths) => post('/runner/jobs/' + encodeURIComponent(jobId) + '/artifact', {
+      leaseToken, files: files.map(file => ({ path: file.path, contentType: file.contentType, contentBase64: Buffer.from(file.bytes).toString('base64') })), deletedPaths
+    }),
     submit: (jobId, leaseToken, result) => post('/runner/jobs/' + encodeURIComponent(jobId) + '/result', { leaseToken, result })
   };
 }
@@ -49,9 +108,8 @@ function createApi({ baseUrl, projectId, runnerId, credential, fetchImpl }) {
  * Execute one snapshot-bound job. The runner credential stays in this process;
  * Bubblewrap receives only the allowlisted empty environment. The snapshot
  * digest identifies the immutable input; it is not a produced artifact. This
- * runner currently executes the pinned evaluator only, so artifactDigest stays
- * null until a separately captured output artifact exists. A separate verifier
- * is still required to mark a job done.
+ * successful Mission jobs upload a full immutable candidate snapshot before
+ * submitting their result. The input snapshot digest is never reused as output.
  */
 export async function runRunnerOnce({
   config,
@@ -153,9 +211,9 @@ export async function runRunnerOnce({
       });
       throw error;
     }
-    await stopHeartbeat();
     if (leaseLost || executionController.signal.aborted) return Object.freeze({ status: 'needs_reconciliation', jobId: job.jobId, reason: leaseLost ? 'RUNNER_LEASE_LOST' : 'RUNNER_AGENT_ABORTED' });
     if (!execution || execution.executed !== true || !Number.isInteger(execution.exitCode)) {
+      await stopHeartbeat();
       return Object.freeze({ status: 'needs_reconciliation', jobId: job.jobId, reason: execution?.errorCode ?? 'RUNNER_EXECUTION_NOT_CONFIRMED' });
     }
 
@@ -176,6 +234,18 @@ export async function runRunnerOnce({
       artifactDigest: null,
       logsDigest: sha256(String(execution.stdout ?? '') + '\n' + String(execution.stderr ?? ''))
     };
+    if (result.status === 'completed' && job.missionTask) {
+      const candidate = await captureRunnerCandidateFiles({
+        workspacePath: workspace.workspacePath,
+        inputSnapshot: snapshotResponse.snapshot,
+        allowedWritePaths: job.task?.allowedWritePaths
+      });
+      const uploaded = await api.putArtifact(job.jobId, capability.token, candidate.files, candidate.deletedPaths);
+      if (!/^[a-f0-9]{64}$/.test(uploaded.artifact?.artifactDigest ?? '')) fail('RUNNER_AGENT_ARTIFACT_RECEIPT_INVALID');
+      result.artifactDigest = uploaded.artifact.artifactDigest;
+    }
+    await stopHeartbeat();
+    if (leaseLost || executionController.signal.aborted) return Object.freeze({ status: 'needs_reconciliation', jobId: job.jobId, reason: leaseLost ? 'RUNNER_LEASE_LOST' : 'RUNNER_AGENT_ABORTED' });
     const submitted = await api.submit(job.jobId, capability.token, result);
     return Object.freeze({
       status: submitted.job?.state === 'result_submitted' ? 'result_submitted' : 'submitted',
