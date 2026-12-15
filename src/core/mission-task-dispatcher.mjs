@@ -89,6 +89,20 @@ function validateBindings(bindings) {
         new Set(binding.toolCapabilities).size !== binding.toolCapabilities.length) {
       fail('MISSION_TOOL_BINDING_INVALID');
     }
+    const fallbacks = binding.fallbacks ?? [];
+    if (!Array.isArray(fallbacks) || fallbacks.length > 8 ||
+        fallbacks.some(item => !isRecord(item) ||
+          typeof item.toolName !== 'string' || !/^[a-z][a-z0-9_]{1,63}$/.test(item.toolName) ||
+          typeof item.toolVersion !== 'string' || !item.toolVersion.trim() || item.toolVersion.length > 64)) {
+      fail('MISSION_TOOL_FALLBACK_BINDINGS_INVALID');
+    }
+    const providers = [
+      { toolName: binding.toolName, toolVersion: binding.toolVersion, role: 'primary' },
+      ...fallbacks.map(item => ({ toolName: item.toolName, toolVersion: item.toolVersion, role: 'fallback' }))
+    ];
+    if (new Set(providers.map(item => item.toolName)).size !== providers.length) {
+      fail('MISSION_TOOL_PROVIDER_DUPLICATE');
+    }
     const key = binding.capabilityId + '@' + binding.capabilityVersion;
     if (resolved.has(key)) fail('MISSION_TOOL_BINDING_DUPLICATE');
     resolved.set(key, Object.freeze({
@@ -96,6 +110,7 @@ function validateBindings(bindings) {
       capabilityVersion: binding.capabilityVersion,
       toolName: binding.toolName,
       toolVersion: binding.toolVersion,
+      providers: Object.freeze(providers.map(item => Object.freeze(item))),
       permissions: new Set(binding.permissions),
       toolCapabilities: new Set(binding.toolCapabilities)
     }));
@@ -109,7 +124,7 @@ function validateBindings(bindings) {
  * supply schema-validated arguments, never a tool name or executable capability.
  */
 export function createMissionTaskDispatcher({
-  registry, bindings, botProfiles = [], authorizeTask, verifyTask, consumeApproval = null, now, ownerId = 'commander', executeWorkspaceTask = null, createTaskWorkspace = null, integrateTaskWorkspaceResult = null, runnerExecutor = null, runnerCapabilityBindings = [], missionAgentMessaging = null
+  registry, bindings, botProfiles = [], authorizeTask, verifyTask, consumeApproval = null, now, ownerId = 'commander', executeWorkspaceTask = null, createTaskWorkspace = null, integrateTaskWorkspaceResult = null, runnerExecutor = null, runnerCapabilityBindings = [], missionAgentMessaging = null, onProviderSelected = null
 } = {}) {
   if (typeof registry?.get !== 'function') fail('MISSION_TOOL_REGISTRY_REQUIRED');
   if (typeof authorizeTask !== 'function' || typeof verifyTask !== 'function') {
@@ -118,7 +133,24 @@ export function createMissionTaskDispatcher({
   if (missionAgentMessaging !== null && (typeof missionAgentMessaging?.send !== 'function' || typeof missionAgentMessaging?.list !== 'function')) {
     fail('MISSION_AGENT_MESSAGING_ADAPTER_INVALID');
   }
+  if (onProviderSelected !== null && typeof onProviderSelected !== 'function') {
+    fail('MISSION_TOOL_PROVIDER_OBSERVER_INVALID');
+  }
   const bindingMap = validateBindings(bindings);
+  const selectedProviders = new Map();
+  const providerClaimKey = input => {
+    const values = [input?.missionId, input?.planDigest, input?.taskId, input?.claimId];
+    if (!values.every(value => typeof value === 'string' && value.length > 0 && value.length <= 256)) {
+      fail('MISSION_TOOL_PROVIDER_CLAIM_IDENTITY_INVALID');
+    }
+    return JSON.stringify(values);
+  };
+  const toolContractDigest = tool => digest({
+    risk: tool.risk, effects: tool.effects, capabilities: tool.capabilities,
+    inputSchema: tool.inputSchema, outputSchema: tool.outputSchema ?? null,
+    approvalPolicy: tool.approvalPolicy, idempotency: tool.idempotency,
+    concurrency: tool.concurrency, pauseRunBudget: tool.pauseRunBudget
+  });
   const trustedBotProfiles = normalizeBotProfiles(botProfiles);
   if (!Array.isArray(runnerCapabilityBindings) || runnerCapabilityBindings.length > 32) fail('MISSION_RUNNER_CAPABILITY_BINDINGS_INVALID');
   if (runnerCapabilityBindings.length && typeof runnerExecutor?.executeTask !== 'function') fail('MISSION_RUNNER_EXECUTOR_REQUIRED');
@@ -135,9 +167,21 @@ export function createMissionTaskDispatcher({
     const capability = task?.capability;
     const binding = bindingMap.get(capability?.id + '@' + capability?.version);
     if (!binding) fail('MISSION_CAPABILITY_NOT_BOUND');
-    const tool = registry.get(binding.toolName);
-    if (!tool || tool.availability !== true) fail('MISSION_BOUND_TOOL_UNAVAILABLE');
-    if (tool.version !== binding.toolVersion) fail('MISSION_BOUND_TOOL_VERSION_MISMATCH');
+    const providers = binding.providers ?? [{ toolName: binding.toolName, toolVersion: binding.toolVersion, role: 'primary' }];
+    const resolvedProviders = providers.map(provider => {
+      const tool = registry.get(provider.toolName);
+      if (!tool) fail('MISSION_BOUND_TOOL_PROVIDER_NOT_REGISTERED');
+      if (tool.version !== provider.toolVersion) fail('MISSION_BOUND_TOOL_PROVIDER_VERSION_MISMATCH');
+      return { ...provider, tool };
+    });
+    const contractDigest = toolContractDigest(resolvedProviders[0].tool);
+    if (resolvedProviders.some(provider => toolContractDigest(provider.tool) !== contractDigest)) {
+      fail('MISSION_TOOL_PROVIDER_CONTRACT_MISMATCH');
+    }
+    const selectedIndex = resolvedProviders.findIndex(provider => provider.tool.availability === true);
+    if (selectedIndex < 0) fail('MISSION_BOUND_TOOL_UNAVAILABLE');
+    const selectedProvider = resolvedProviders[selectedIndex];
+    const tool = selectedProvider.tool;
     if (RISK[tool.risk] === undefined || RISK[task.risk] === undefined || RISK[tool.risk] > RISK[task.risk]) {
       fail('MISSION_BOUND_TOOL_RISK_EXCEEDS_TASK');
     }
@@ -160,12 +204,25 @@ export function createMissionTaskDispatcher({
         !(tool.effects.includes('workspace.write') || tool.capabilities.includes('workspace.write')))) {
       fail('MISSION_RUNNER_TASK_SCOPE_MISMATCH');
     }
-    return { binding, tool, worker, runnerBound };
+    const providerSelection = Object.freeze({
+      toolName: tool.name, toolVersion: tool.version,
+      mode: selectedProvider.role,
+      candidates: Object.freeze(resolvedProviders.map((provider, index) => Object.freeze({
+        toolName: provider.tool.name, toolVersion: provider.tool.version,
+        status: provider.tool.availability === true ? 'available' : 'unavailable',
+        selected: index === selectedIndex
+      })))
+    });
+    return { binding, tool, worker, runnerBound, providerSelection };
   };
 
   const executeTask = async input => {
     const { task, signal, idempotencyKey, dependencyResults } = input;
-    const { tool, worker, runnerBound } = resolveTool(task);
+    const claimKey = providerClaimKey(input);
+    const selected = selectedProviders.get(claimKey);
+    if (!selected) fail('MISSION_TOOL_PROVIDER_NOT_AUTHORIZED');
+    const { tool, worker, runnerBound, providerSelection } = selected;
+    if (tool.availability !== true) fail('MISSION_SELECTED_TOOL_PROVIDER_BECAME_UNAVAILABLE');
     const args = resolveTaskArguments(task, dependencyResults);
     const taskWithResolvedArguments = { ...task, context: { ...task.context, toolArguments: args } };
     const validation = validateToolArguments(tool.inputSchema, args);
@@ -214,6 +271,7 @@ export function createMissionTaskDispatcher({
       ...(input.missionFence ? { missionFence: structuredClone(input.missionFence) } : {}),
       ...(typeof input.assertMissionRunFence === 'function' ? { assertMissionRunFence: input.assertMissionRunFence } : {}),
       capability: structuredClone(task.capability),
+      toolProvider: structuredClone(providerSelection),
       ...(agentMessaging ? { agentMessaging } : {}),
       ...(worker ? { workerProfile: {
         id: worker.id, version: worker.version, role: worker.role,
@@ -223,6 +281,13 @@ export function createMissionTaskDispatcher({
       } } : {})
     };
     if (typeof input.assertMissionRunFence === 'function') await input.assertMissionRunFence();
+    if (onProviderSelected) {
+      await onProviderSelected({
+        missionId: input.missionId, projectId: input.projectId, planDigest: input.planDigest,
+        taskId: input.taskId, claimId: input.claimId,
+        capability: structuredClone(task.capability), selection: structuredClone(providerSelection)
+      });
+    }
     const writesWorkspace = tool.effects.includes('workspace.write') ||
       tool.effects.includes('workspace.delete') || tool.capabilities.includes('workspace.write');
     if (worker && task.risk === 'write' && !writesWorkspace) {
@@ -306,9 +371,15 @@ export function createMissionTaskDispatcher({
   };
 
   const authorize = async input => {
-    let tool;
-    try { ({ tool } = resolveTool(input.task)); }
-    catch (error) {
+    let tool, resolved, claimKey;
+    try {
+      claimKey = providerClaimKey(input);
+      resolved = selectedProviders.get(claimKey) ?? resolveTool(input.task);
+      tool = resolved.tool;
+      if (selectedProviders.has(claimKey) && tool.availability !== true) {
+        return { allowed: false, reason: 'MISSION_SELECTED_TOOL_PROVIDER_BECAME_UNAVAILABLE' };
+      }
+    } catch (error) {
       return { allowed: false, reason: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? ''))
         ? String(error.message) : 'MISSION_TOOL_BINDING_UNAVAILABLE' };
     }
@@ -318,10 +389,18 @@ export function createMissionTaskDispatcher({
     const taskWithResolvedArguments = { ...input.task, context: { ...input.task.context, toolArguments: args } };
     const validation = validateToolArguments(tool.inputSchema, args);
     if (!validation.ok) return { allowed: false, reason: 'MISSION_TOOL_ARGUMENTS_INVALID' };
-    const decision = await authorizeTask({ ...input, task: taskWithResolvedArguments });
+    const decision = await authorizeTask({
+      ...input, task: taskWithResolvedArguments,
+      toolName: tool.name, toolVersion: tool.version,
+      providerSelection: structuredClone(resolved.providerSelection)
+    });
     if (!decision?.allowed) return decision ?? { allowed: false, reason: 'TASK_POLICY_DENIED' };
     if ((tool.approvalPolicy === 'always' || input.task.requiresApproval) && decision.approved !== true) {
       return { ...decision, allowed: false, reason: 'OWNER_APPROVAL_REQUIRED' };
+    }
+    if (!selectedProviders.has(claimKey)) {
+      selectedProviders.set(claimKey, resolved);
+      if (selectedProviders.size > 256) selectedProviders.delete(selectedProviders.keys().next().value);
     }
     return decision;
   };
