@@ -7,6 +7,13 @@ const MAX_HYPOTHESIS = 1200;
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const sha = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
 const fail = code => { throw new Error(code); };
+const deepFreeze = value => {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    for (const child of Object.values(value)) deepFreeze(child);
+    Object.freeze(value);
+  }
+  return value;
+};
 
 /**
  * Bind competing hypotheses to one already-compiled Mission DAG.
@@ -80,7 +87,7 @@ export function compileWorldCohort({ compiledPlan, worlds } = {}) {
       executionAuthority: 'none'
     }
   };
-  return Object.freeze({ ...payload, digest: sha(payload) });
+  return deepFreeze({ ...payload, digest: sha(payload) });
 }
 
 export function verifyWorldCohort(cohort, { compiledPlan } = {}) {
@@ -90,9 +97,14 @@ export function verifyWorldCohort(cohort, { compiledPlan } = {}) {
       cohort.projectId !== compiledPlan.projectId ||
       cohort.planDigest !== compiledPlan.planDigest ||
       cohort.workspaceMode !== 'isolated_task_snapshot' ||
+      cohort.boundary?.oneMission !== true ||
       cohort.boundary?.policyRemainsSoleAuthority !== true ||
+      cohort.boundary?.executorRemainsExistingMissionExecutor !== true ||
+      cohort.boundary?.independentVerificationRequired !== true ||
+      cohort.boundary?.unknownNeverPromotedToSuccess !== true ||
       cohort.boundary?.actionTaken !== false ||
-      cohort.boundary?.executionAuthority !== 'none') return false;
+      cohort.boundary?.executionAuthority !== 'none' ||
+      !Array.isArray(cohort.worlds) || cohort.worlds.length < 2 || cohort.worlds.length > MAX_WORLDS) return false;
   const { digest, ...payload } = cohort;
   return typeof digest === 'string' && /^[a-f0-9]{64}$/.test(digest) && sha(payload) === digest;
 }
