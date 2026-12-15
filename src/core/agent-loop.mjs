@@ -484,7 +484,8 @@ export async function runAgent({
   const toolFailureForecast=forecastToolFailures({receipts:journal.entries,tools:registeredToolDescriptors,remainingMs:remainingRunMs(),
    registryMetadataAvailable,registryTruncated:registryNames.length>64});
   const toolForecastKey=JSON.stringify(toolFailureForecast.forecasts.map(item=>({
-   toolName:item.toolName,score:item.score,level:item.level,observations:item.observations
+   toolName:item.toolName,score:item.score,level:item.level,forecast:item.forecast,
+   observations:item.observations,riskContext:item.riskContext
   })));
   emit({type:'agent.tool_failure_forecast',step,digest:toolFailureForecast.digest,
    forecasts:toolFailureForecast.forecasts.slice(0,8),coupling:toolFailureForecast.coupling,
