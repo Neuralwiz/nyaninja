@@ -339,8 +339,12 @@ export class RepairCoordinator extends DurableObject {
     if (job.missionTask) {
       const expectedDigest = job.runnerResult?.artifactDigest;
       const read = this.storage.kv.get('nyaninja:runner-artifact-verifier-read:' + job.jobId + ':' + input.verifierId);
-      if (typeof expectedDigest !== 'string' || input.artifactDigest !== expectedDigest ||
-          read?.artifactDigest !== expectedDigest || read?.resultDigest !== job.runnerReceipt?.resultDigest) {
+      if (typeof expectedDigest === 'string') {
+        if (input.artifactDigest !== expectedDigest || read?.artifactDigest !== expectedDigest ||
+            read?.resultDigest !== job.runnerReceipt?.resultDigest) {
+          throw new Error('RUNNER_VERIFIER_ARTIFACT_NOT_READ');
+        }
+      } else if (input.artifactDigest != null || input.status === 'passed') {
         throw new Error('RUNNER_VERIFIER_ARTIFACT_NOT_READ');
       }
     }
