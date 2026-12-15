@@ -11,6 +11,7 @@ import { deriveMissionConcurrencyBudget } from './mission-concurrency-budget.mjs
 import { evaluateMissionTwin as evaluateMissionTwinEvidence } from './mission-twin.mjs';
 import { verifyWorldEvidence } from './world-evidence.mjs';
 import { createToolImmuneController } from './tool-immune-engine.mjs';
+import { createAdversarialExperimentPlan, runAdversarialExperiment } from './adversarial-experiment-engine.mjs';
 import { proposeToolCompositionFromRegistry, assessToolRetirementFromJournal } from './tool-genome.mjs';
 import { deriveAttentionSignalsFromJournal, rankCognitiveAttention } from './cognitive-attention.mjs';
 import { consolidateMissionExperience as consolidateExperience } from '../reality/experience-consolidation.mjs';
@@ -32,7 +33,7 @@ export function createNyaNinjaRuntime({
   runId, journal = null, store = memoryJournalStore(), idempotency = null, verifyPatternProof = null,
   specialists = [], botProfiles = [], projectId = null, missionId = null, attemptId = null, repository = null,
   sourceCommitSha = null, workspaceRevision = null, now = () => new Date(),
-  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null, executeWorkspaceTask = null, projectMemoryStore = null, verifyMissionTwinTrial = null, getMissionConcurrencyTelemetry = null, missionRunnerExecutor = null, missionRunnerCapabilityBindings = [], authorizeToolQuarantine = null, verifyPredictionEvidence = null
+  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null, executeWorkspaceTask = null, projectMemoryStore = null, verifyMissionTwinTrial = null, getMissionConcurrencyTelemetry = null, missionRunnerExecutor = null, missionRunnerCapabilityBindings = [], authorizeToolQuarantine = null, verifyPredictionEvidence = null, executeAdversarialCase = null
 } = {}) {
   if (typeof runId !== 'string' || !runId.trim()) throw new Error('RUNTIME_RUN_ID_REQUIRED');
   if (getMissionConcurrencyTelemetry !== null && typeof getMissionConcurrencyTelemetry !== 'function') throw new Error('RUNTIME_CONCURRENCY_TELEMETRY_PROVIDER_INVALID');
@@ -403,6 +404,34 @@ export function createNyaNinjaRuntime({
       });
     }
   };
+  const createAdversarialPlan = async input => {
+    const plan = createAdversarialExperimentPlan(input);
+    const receipt = await sharedJournal.append({
+      kind: 'cognition', name: 'cognition.adversarial_plan_created', status: 'completed',
+      input: { missionId, projectId, experimentId: plan.experimentId, planDigest: plan.digest },
+      output: { caseCount: plan.cases.length, hypothesis: plan.hypothesis,
+        counterHypothesis: plan.counterHypothesis, productionMutation: false, executionAuthority: 'none' }
+    });
+    return Object.freeze({ plan, journalReceipt: { id: receipt.id, hash: receipt.hash } });
+  };
+  const runAdversarialPlan = async ({ plan, budget } = {}) => {
+    if (typeof executeAdversarialCase !== 'function') throw new Error('RUNTIME_ADVERSARIAL_SANDBOX_NOT_CONNECTED');
+    const result = await runAdversarialExperiment({
+      plan, budget,
+      // The adapter is injected at runtime construction; callers cannot replace it.
+      runCase: executeAdversarialCase
+    });
+    const receipt = await sharedJournal.append({
+      kind: 'cognition', name: 'cognition.adversarial_experiment_completed',
+      status: result.counts.failed > 0 ? 'blocked' : result.complete ? 'completed' : 'unknown',
+      input: { missionId, projectId, experimentId: result.experimentId,
+        planDigest: result.planDigest, resultDigest: result.digest },
+      output: { counts: result.counts, complete: result.complete,
+        productionChanged: false, candidatePromoted: false, executionAuthority: 'none' }
+    });
+    return Object.freeze({ ...result, journalReceipt: { id: receipt.id, hash: receipt.hash } });
+  };
+
   const recordPrediction = async prediction => recordPredictionInJournal({ journal: sharedJournal, prediction });
   const resolvePrediction = async input => resolvePredictionInJournal({
     ...input, journal: sharedJournal, verifyEvidence: verifyPredictionEvidence
@@ -435,6 +464,8 @@ export function createNyaNinjaRuntime({
     findCausalLessons,
     recordPrediction,
     resolvePrediction,
+    createAdversarialPlan,
+    runAdversarialPlan,
     summarizePredictionCalibration,
     evaluateMissionTwin,
     recordWorldEvidence,
