@@ -58,6 +58,33 @@ test('forecasts can inform openness but cannot become observed facts or permissi
   assert.equal(state.boundary.actionTaken, false);
 });
 
+test('feeds verified forecast calibration back into resonance without changing policy', () => {
+  const calibration = {
+    status: 'sample_available', recorded: 24, resolved: 20, pending: 4,
+    meanBrierScore: 0.31, meanLogLoss: 0.62, hitRate: 0.8,
+    confidenceProfile: { expectedCalibrationError: 0.12 }, calibrationClaim: false
+  };
+  const state = buildCoreResonance({ orientation, senseFabric, cognitiveIntent, calibration });
+  assert.equal(state.resonance.forecastCalibration.status, 'sample_available');
+  assert.equal(state.resonance.forecastCalibration.resolved, 20);
+  assert.equal(state.resonance.forecastCalibration.meanBrierScore, 0.31);
+  assert.equal(state.resonance.forecastCalibration.expectedCalibrationError, 0.12);
+  assert.equal(state.resonance.forecastCalibration.policyUpdated, false);
+  assert.equal(verifyCoreResonance(state), true);
+});
+
+test('does not claim calibration from missing or insufficient resolved outcomes', () => {
+  const state = buildCoreResonance({
+    orientation, senseFabric, cognitiveIntent,
+    calibration: { status: 'insufficient_sample', recorded: 3, resolved: 1, pending: 2,
+      meanBrierScore: 0.2, meanLogLoss: 0.3, hitRate: 1,
+      confidenceProfile: { expectedCalibrationError: null }, calibrationClaim: false }
+  });
+  assert.equal(state.resonance.forecastCalibration.status, 'insufficient_sample');
+  assert.equal(state.resonance.forecastCalibration.expectedCalibrationError, null);
+  assert.equal(state.resonance.forecastCalibration.calibrationClaim, false);
+});
+
 test('rejects tampering and any attempt to grant execution authority', () => {
   const state = buildCoreResonance({ orientation, senseFabric, cognitiveIntent });
   assert.equal(verifyCoreResonance({ ...state, boundary: { ...state.boundary, executionAuthority: 'execute' } }), false);
