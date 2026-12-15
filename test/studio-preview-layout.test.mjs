@@ -5,13 +5,15 @@ import { readFile } from 'node:fs/promises';
 const css = await readFile(new URL('../demo/studio/studio.css', import.meta.url), 'utf8');
 
 test('expanded Studio preview fills the complete mobile viewport', () => {
-  const mobileStart = css.lastIndexOf('@media (max-width: 700px) {');
-  assert.notEqual(mobileStart, -1, 'final mobile preview override exists');
-  const mobileRules = css.slice(mobileStart);
   assert.match(
-    mobileRules,
+    css,
     /\.studio\.preview-expanded\s+\.scene\s*\{\s*inset:\s*0;\s*\}/,
     'expanded preview must cover the header too, not start below it'
+  );
+  assert.doesNotMatch(
+    css,
+    /\.studio\.preview-expanded\s+\.scene\s*\{\s*inset:\s*var\(--studio-header-height\)/,
+    'mobile fullscreen must not retain the app-header offset'
   );
 });
 
