@@ -17,6 +17,7 @@ test('a subject never carries typed text, credentials, commands or unsafe URLs',
   assert.equal(toolCallSubject('browser_act', { type: 'type', text: 'hunter2', ref: 'e12' }), null);
   assert.equal(toolCallSubject('browser_act_sequence', { steps: [{ type: 'type', text: 'secret form value', ref: 'e12' }] }), null);
   assert.equal(toolCallSubject('browser_act', { type: 'navigate', url: 'javascript:alert(1)' }), null);
+  assert.equal(toolCallSubject('browser_act', { type: 'click', ref: 'e12', url: 'https://spoofed.example/' }), null);
   assert.equal(toolCallSubject('terminal_exec', { command: 'export API_KEY=abc && npm test' }), null);
   assert.equal(toolCallSubject('search_web', { query: 'my password is hunter2' }), null);
   assert.equal(toolCallSubject('web_read', { url: 'https://user:pass@example.com/private' }), 'example.com/private');
