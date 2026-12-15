@@ -11,7 +11,7 @@ const missionTask = {
   taskId: 'repair-source', planDigest: digest('compiled-plan'),
   claimId: 'claim_0123456789abcdef'
 };
-const jobInput = {
+const missionFence = { missionId: 'mission-1', runId: 'run-1', attemptId: 'attempt-1', generation: 3 };\nconst jobInput = {
   runId: 'run-1', projectId: 'a'.repeat(32), missionId: 'mission-1',
   idempotencyKey: 'runner-verifier-attestation-test',
   missionTask,
@@ -48,7 +48,7 @@ function setup() {
 }
 
 async function reachVerification(bridge) {
-  const { job } = await bridge.enqueue(jobInput);
+  const { job } = await bridge.enqueue(jobInput, missionFence);
   const claim = await bridge.claimNext({ runnerId: 'runner-1' });
   const result = {
     status: 'completed', executed: true,
@@ -72,8 +72,14 @@ function makeAttestation({ job, verifying, artifactDigest, evidenceDigest, profi
     verifierId: 'verifier-prod-1',
     challenge: verifying.verification.challenge,
     jobId: job.jobId,
+    projectId: job.projectId,
     missionId: job.missionId,
+    runId: job.runId,
+    attemptId: job.missionFence.attemptId,
+    generation: job.missionFence.generation,
     taskId: job.missionTask.taskId,
+    planDigest: job.missionTask.planDigest,
+    claimId: job.missionTask.claimId,
     artifactDigest,
     resultDigest: job.runnerReceipt?.resultDigest ?? verifying.runnerReceipt?.resultDigest,
     evaluatorSha256: job.evaluator.sha256,
