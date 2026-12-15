@@ -97,6 +97,21 @@ test('Mission Runner captures the full output snapshot and uploads it before sub
   } finally { await rm(workspacePath, { recursive: true, force: true }); }
 });
 
+test('failed but confirmed Mission execution still uploads its exact candidate for independent diagnosis', async () => {
+  const workspacePath = await mkdtemp(join(tmpdir(), 'nyaninja-runner-failed-'));
+  try {
+    await writeFile(join(workspacePath, 'index.js'), 'export const ok = false;');
+    const state = setup({ missionTask: true, workspacePath, execution: { exitCode: 1 } });
+    const outcome = await runRunnerOnce(state);
+    const upload = state.calls.find(call => call.path.endsWith('/artifact'));
+    const submitted = state.calls.find(call => call.path.endsWith('/result')).body.result;
+    assert.equal(outcome.status, 'result_submitted');
+    assert.ok(upload);
+    assert.equal(submitted.status, 'failed');
+    assert.equal(submitted.artifactDigest, digest('candidate-output'));
+  } finally { await rm(workspacePath, { recursive: true, force: true }); }
+});
+
 test('candidate capture rejects symlinks and changes outside the task write scope', async () => {
   const workspacePath = await mkdtemp(join(tmpdir(), 'nyaninja-runner-capture-'));
   try {
