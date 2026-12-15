@@ -109,7 +109,7 @@ function validateBindings(bindings) {
  * supply schema-validated arguments, never a tool name or executable capability.
  */
 export function createMissionTaskDispatcher({
-  registry, bindings, botProfiles = [], authorizeTask, verifyTask, consumeApproval = null, now, ownerId = 'commander', executeWorkspaceTask = null, createTaskWorkspace = null, integrateTaskWorkspaceResult = null
+  registry, bindings, botProfiles = [], authorizeTask, verifyTask, consumeApproval = null, now, ownerId = 'commander', executeWorkspaceTask = null, createTaskWorkspace = null, integrateTaskWorkspaceResult = null, runnerExecutor = null, runnerCapabilityBindings = []
 } = {}) {
   if (typeof registry?.get !== 'function') fail('MISSION_TOOL_REGISTRY_REQUIRED');
   if (typeof authorizeTask !== 'function' || typeof verifyTask !== 'function') {
@@ -117,6 +117,16 @@ export function createMissionTaskDispatcher({
   }
   const bindingMap = validateBindings(bindings);
   const trustedBotProfiles = normalizeBotProfiles(botProfiles);
+  if (!Array.isArray(runnerCapabilityBindings) || runnerCapabilityBindings.length > 32) fail('MISSION_RUNNER_CAPABILITY_BINDINGS_INVALID');
+  if (runnerCapabilityBindings.length && typeof runnerExecutor?.executeTask !== 'function') fail('MISSION_RUNNER_EXECUTOR_REQUIRED');
+  const runnerCapabilities = new Set();
+  for (const item of runnerCapabilityBindings) {
+    if (!isRecord(item) || typeof item.capabilityId !== 'string' || !/^[a-z][a-z0-9._-]{1,63}$/.test(item.capabilityId) ||
+        typeof item.capabilityVersion !== 'string' || !/^[A-Za-z0-9._+-]{1,64}$/.test(item.capabilityVersion)) fail('MISSION_RUNNER_CAPABILITY_BINDING_INVALID');
+    const key = item.capabilityId + '@' + item.capabilityVersion;
+    if (runnerCapabilities.has(key)) fail('MISSION_RUNNER_CAPABILITY_BINDING_DUPLICATE');
+    runnerCapabilities.add(key);
+  }
 
   const resolveTool = task => {
     const capability = task?.capability;
@@ -141,12 +151,18 @@ export function createMissionTaskDispatcher({
     if (worker && task.risk === 'write' && !writesWorkspace) {
       fail('MISSION_BOT_WRITE_TOOL_REQUIRES_TASK_SNAPSHOT');
     }
-    return { binding, tool, worker };
+    const runnerBound = runnerCapabilities.has(capability?.id + '@' + capability?.version);
+    if (runnerBound && (task.risk !== 'write' || tool.risk !== 'write' ||
+        !task.permissions.includes('workspace.write') ||
+        !(tool.effects.includes('workspace.write') || tool.capabilities.includes('workspace.write')))) {
+      fail('MISSION_RUNNER_TASK_SCOPE_MISMATCH');
+    }
+    return { binding, tool, worker, runnerBound };
   };
 
   const executeTask = async input => {
     const { task, signal, idempotencyKey, dependencyResults } = input;
-    const { tool, worker } = resolveTool(task);
+    const { tool, worker, runnerBound } = resolveTool(task);
     const args = resolveTaskArguments(task, dependencyResults);
     const taskWithResolvedArguments = { ...task, context: { ...task.context, toolArguments: args } };
     const validation = validateToolArguments(tool.inputSchema, args);
@@ -188,7 +204,19 @@ export function createMissionTaskDispatcher({
       fail('MISSION_BOT_WRITE_TOOL_REQUIRES_TASK_SNAPSHOT');
     }
     let output;
-    if (writesWorkspace) {
+    if (runnerBound) {
+      // Runner is an operator-configured execution capability. It receives the
+      // scheduler's claim/fence unchanged and owns the deferred job receipt;
+      // model-authored context cannot select or configure the resolver.
+      output = await runnerExecutor.executeTask({
+        task: structuredClone(taskWithResolvedArguments),
+        signal, idempotencyKey, missionId: input.missionId, projectId: input.projectId,
+        planDigest: input.planDigest, taskId: input.taskId, claimId: input.claimId,
+        ...(input.missionFence ? { missionFence: structuredClone(input.missionFence) } : {}),
+        ...(typeof input.assertMissionRunFence === 'function' ? { assertMissionRunFence: input.assertMissionRunFence } : {}),
+        dependencyResults: structuredClone(dependencyResults ?? {})
+      });
+    } else if (writesWorkspace) {
       // Never let a Mission write tool fall through to a shared project coordinator.
       // The isolated adapter must execute against a private materialization and return
       // its exact candidate diff for review + revision-CAS integration.
@@ -229,6 +257,18 @@ export function createMissionTaskDispatcher({
       output = isolated.output;
     } else {
       output = await tool.execute(structuredClone(args), executionContext);
+    }
+    if (runnerBound) {
+      // Deferred Runner handoff is a scheduler protocol result, not the bound
+      // ToolRegistry tool's domain output. Validate it here and let the scheduler
+      // retain the claim without attempting local verification.
+      if (!isRecord(output) || output.deferred !== true ||
+          typeof output.runnerJobId !== 'string' || !/^[a-f0-9]{32}$/.test(output.runnerJobId) ||
+          (output.leaseMs !== undefined && (!Number.isSafeInteger(output.leaseMs) ||
+            output.leaseMs < 30_000 || output.leaseMs > 15 * 60_000))) {
+        fail('MISSION_RUNNER_DEFERRED_RESULT_INVALID');
+      }
+      return output;
     }
     if (!isRecord(output)) fail('MISSION_TOOL_OUTPUT_INVALID');
     if (tool.outputSchema) {

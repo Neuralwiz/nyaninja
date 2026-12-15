@@ -551,3 +551,65 @@ test('project asset deletion dispatches as an asset-domain side effect, not an i
   assert.deepEqual(order, ['approval', 'execute']);
   assert.deepEqual(calls[0], { assetId: 'hero-main', expectedSha256: 'b'.repeat(64) });
 });
+
+
+test('operator-bound Runner capability receives the scheduler claim and Mission fence without local tool execution', async () => {
+  const calls = [];
+  const runnerExecutor = { executeTask: async input => {
+    calls.push(input);
+    return { deferred: true, runnerJobId: 'e'.repeat(32), leaseMs: 60_000 };
+  } };
+  const tools = new ToolRegistry();
+  tools.register({
+    name: 'workspace_repair', version: '1.0.0', description: 'Bounded workspace repair',
+    risk: 'write', capabilities: ['workspace.write'], effects: ['workspace.write'],
+    inputSchema: { type: 'object', properties: { target: { type: 'string' } }, required: ['target'], additionalProperties: false },
+    execute: async () => { throw new Error('Runner-bound task must not execute locally'); }
+  });
+  const compiledPlan = compileMissionPlan({
+    plan: {
+      schema: 'nyaninja/mission-plan/v1', missionId: 'mission-runner-dispatch', projectId: 'project-1',
+      maxParallelism: 1,
+      tasks: [{
+        id: 'repair', goal: 'Repair the workspace',
+        capability: { id: 'code.repair', version: '1' }, risk: 'write',
+        permissions: ['workspace.write'], dependsOn: [],
+        context: { toolArguments: { target: 'src/example.mjs' } },
+        resultSchema: 'nyaninja/task-result/v1'
+      }]
+    },
+    capabilityProfiles: [{ id: 'code.repair', version: '1', permissions: ['workspace.write'], maxRisk: 'write' }]
+  });
+  const missionFence = { missionId: 'mission-runner-dispatch', runId: 'run-1', attemptId: 'attempt-1', generation: 3 };
+  const app = runtime({
+    missionRunnerExecutor: runnerExecutor,
+    missionRunnerCapabilityBindings: [{ capabilityId: 'code.repair', capabilityVersion: '1' }]
+  });
+  const result = await app.runMissionTaskGraph({
+    compiledPlan, toolRegistry: tools,
+    missionToolBindings: [{
+      capabilityId: 'code.repair', capabilityVersion: '1',
+      toolName: 'workspace_repair', toolVersion: '1.0.0',
+      permissions: ['workspace.write'], toolCapabilities: ['workspace.write']
+    }],
+    missionFence
+  });
+  assert.equal(result.status, 'in_progress');
+  assert.equal(result.reason, 'TASKS_OWNED_BY_ACTIVE_WORKER');
+  assert.equal(result.taskStates.repair.status, 'running');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].taskId, 'repair');
+  assert.equal(calls[0].claimId, result.taskStates.repair.claimId);
+  assert.equal(calls[0].idempotencyKey, 'task_' + (await import('node:crypto')).createHash('sha256')
+    .update('mission-runner-dispatch:' + compiledPlan.planDigest + ':repair').digest('hex').slice(0, 40));
+  assert.deepEqual(calls[0].missionFence, missionFence);
+  assert.deepEqual(calls[0].task.context.toolArguments, { target: 'src/example.mjs' });
+});
+
+test('Runner capability bindings fail closed when no trusted executor is configured', async () => {
+  await assert.rejects(() => runtime({
+    missionRunnerCapabilityBindings: [{ capabilityId: 'code.repair', capabilityVersion: '1' }]
+  }).runMissionTaskGraph({
+    compiledPlan: makePlan(), toolRegistry: registry(), missionToolBindings: bindings
+  }), /MISSION_RUNNER_EXECUTOR_REQUIRED/);
+});
