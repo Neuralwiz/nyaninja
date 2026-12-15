@@ -82,6 +82,17 @@ test('does not let a forecast-only novelty hypothesis drive an observed explorat
   assert.equal(state.intent.primary, 'continue');
 });
 
+test('routes elevated tool-risk forecasts into diagnosis, never automatic blocking', () => {
+  const state = resolveCognitiveIntent({ signals: [
+    { id: 'tool_failure_risk', value: 82, present: false, source: 'tool_failure_forecast',
+      confidence: 20, evidenceKind: 'forecast' }
+  ]});
+  assert.equal(state.intent.primary, 'diagnose_execution');
+  assert.equal(state.intent.evidence.minimumConfidence, 90);
+  assert.equal(state.boundary.executionAuthority, 'none');
+  assert.equal(state.boundary.actionTaken, false);
+});
+
 test('does not silently label unassessed task risk as normal', () => {
   const state = resolveCognitiveIntent();
   assert.equal(state.taskRisk, 'unknown');
