@@ -421,7 +421,10 @@ export class RepairCoordinator extends DurableObject {
     const events = await this.missionStore.listEvents({ projectId, missionId });
     const runIds = [...new Set(events.flatMap(event => [event?.payload?.runId, event?.causationId])
       .filter(id => typeof id === 'string' && /^[A-Za-z0-9_-]{1,160}$/.test(id)))];
-    const erased = { events: 0, memories: 0, runs: runIds.length, journalEntries: 0, checkpoints: 0, toolRecords: 0, permits: 0, tasks: 0, runnerJobs: runnerJobs.erasedJobs, attachments: 0, attachmentObjectsPending: 0 };
+    const erased = { events: 0, memories: 0, runs: runIds.length, journalEntries: 0, checkpoints: 0, toolRecords: 0, permits: 0, tasks: 0, runnerJobs: runnerJobs.erasedJobs, runnerArtifacts: 0, runnerArtifactObjectsPending: 0, attachments: 0, attachmentObjectsPending: 0 };
+    const runnerArtifacts = await this.runnerArtifactStoreFor(projectId).eraseMission({ missionId });
+    erased.runnerArtifacts = runnerArtifacts.erased;
+    erased.runnerArtifactObjectsPending = runnerArtifacts.pending;
     for (const runId of runIds) {
       erased.journalEntries += (await this.journalStore.eraseRun(runId)).erased;
       if ((await this.agentCheckpointStore.clear({ runId })).cleared) erased.checkpoints += 1;
