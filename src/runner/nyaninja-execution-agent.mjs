@@ -960,7 +960,7 @@ export class NyaNinjaExecutionAgent extends Agent {
     return execution;
   }
 
-  async executeBrowserSerial({ code, missionFence, stepId = null } = {}) {
+  async executeBrowserSerial({ code, missionFence, stepId = null, includeRealityCapture = false } = {}) {
     if (typeof code !== "string" || !code.trim() || code.length > MAX_BROWSER_PROGRAM_CHARS) {
       return { status: "error", error: "BROWSER_CODE_INVALID" };
     }
@@ -979,8 +979,37 @@ export class NyaNinjaExecutionAgent extends Agent {
         ? stepId : "browser-step-" + randomUUID();
       this.activeBrowserRealityContext = { fence: structuredClone(missionFence), stepId: observationStepId };
       try {
-        const result = await tool.execute({ code }, { scope: "nyaninja-chat", abortSignal: guard.signal });
+        let result;
+        try {
+          result = await tool.execute({ code }, { scope: "nyaninja-chat", abortSignal: guard.signal });
+        } catch (error) {
+          const message = String(error?.message ?? "Browser execution failed")
+            .replace(/(?:sk|xai)-[A-Za-z0-9_-]{12,}/gi, "[redacted]")
+            .replace(/[A-Za-z0-9+/]{40,}={0,2}/g, "[redacted]")
+            .slice(0, 240);
+          result = { status: "error", error: message };
+        }
         await guard.assertCurrent();
+        if (includeRealityCapture === true) {
+          // Snapshot while still holding the per-project Browser queue; a later run cannot
+          // overwrite this step's observer record before the Mission owner receives it.
+          const view = await this.getBrowserLiveView();
+          const matches = [];
+          for (const target of view?.targets ?? []) {
+            if (typeof target?.targetId !== "string") continue;
+            const snapshot = await this.getBrowserRealityObserverSnapshot({
+              browserSessionId: view.sessionId, targetId: target.targetId
+            });
+            if (snapshot?.stepId === observationStepId) {
+              matches.push({ targetId: target.targetId, pageUrl: target.pageUrl, snapshot });
+            }
+          }
+          return {
+            __nyaninjaExecutionEnvelope: 1,
+            result,
+            browserRealityCapture: { sessionId: view?.sessionId ?? null, matches }
+          };
+        }
         return result;
       } finally { this.activeBrowserRealityContext = null; }
     } catch (error) {
@@ -998,9 +1027,9 @@ export class NyaNinjaExecutionAgent extends Agent {
     });
   }
 
-  async deleteBrowserRealityObserverSnapshot({ browserSessionId, targetId } = {}) {
+  async deleteBrowserRealityObserverSnapshot({ browserSessionId, targetId, stepId } = {}) {
     return deleteBrowserRealityObserverSnapshot({
-      storage: this.ctx.storage, browserSessionId, targetId
+      storage: this.ctx.storage, browserSessionId, targetId, stepId
     });
   }
 
