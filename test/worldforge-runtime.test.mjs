@@ -6,7 +6,7 @@ const worldInput = (id, production = 6) => ({
   id, seed: 3, horizon: 4,
   resources: [{ id: 'energy', unit: 'kWh', storageLossPerTick: 0 }],
   nodes: [
-    { id: 'plant', stocks: { energy: 0 }, production: { energy: production }, demand: {}, capacity: { energy: 100 } },
+    { id: 'plant', stocks: { energy: 0 }, production: { energy: production }, productionVolatility: { energy: 0.15 }, demand: {}, capacity: { energy: 100 } },
     { id: 'village', stocks: { energy: 0 }, production: {}, demand: { energy: 2 }, capacity: { energy: 100 } }
   ],
   flows: [{ id: 'grid', from: 'plant', to: 'village', resource: 'energy', rate: 10, efficiency: 0.9 }]
