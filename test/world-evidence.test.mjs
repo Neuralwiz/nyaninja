@@ -78,3 +78,16 @@ test('rejects altered result and verifier receipt digests', () => {
   tampered.receipts[0].resultDigest = sha('forged-result');
   assert.equal(verifyWorldEvidence(tampered, { compiledPlan: plan, cohort }), false);
 });
+
+test('verifies inner verifier receipts even when the outer envelope is re-sealed', () => {
+  const evidence = sealWorldEvidence({
+    compiledPlan: plan, cohort, worldId: 'world_alpha',
+    run: { runId: 'run-1', attemptId: 'attempt-1', generation: 1 },
+    taskReceipts: [receipt('alpha', sha('result'))]
+  });
+  const tampered = structuredClone(evidence);
+  tampered.receipts[0].verification.receiptDigest = 'f'.repeat(64);
+  const { digest, ...payload } = tampered;
+  tampered.digest = sha(payload);
+  assert.equal(verifyWorldEvidence(tampered, { compiledPlan: plan, cohort }), false);
+});
