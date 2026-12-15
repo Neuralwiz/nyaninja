@@ -4,6 +4,7 @@ import { decodeCanonicalBase64 } from "../core/base64-validation.mjs";
 import { Agent } from "agents";
 import { Browser, browserRun } from "agents/browser";
 import { browserTool } from "agents/browser/ai-sdk";
+import { createBrowserRealityHostObserver, readBrowserRealityObserverSnapshot } from "../reality/browser-reality-observer.mjs";
 import { isUserProjectWorkspacePath } from "../policy/project-workspace-paths.mjs";
 import { assertWorkspaceSnapshotPaths } from "./repository-workspace-preflight.mjs";
 import { MAX_BROWSER_PROGRAM_CHARS } from "../adapters/browser/page-agent.mjs";
@@ -223,8 +224,11 @@ async function runPython(container, script, input) {
  */
 export class NyaNinjaExecutionAgent extends Agent {
   terminalQueue = Promise.resolve();
+  browserRealityHostObserver = createBrowserRealityHostObserver({ storage: this.ctx.storage });
   browser = new Browser({
-    provider: browserRun(this.env.BROWSER, { keepAliveMs: BROWSER_KEEP_ALIVE_MS, ...this.previewHostOptions() })
+    provider: browserRun(this.env.BROWSER, { keepAliveMs: BROWSER_KEEP_ALIVE_MS, ...this.previewHostOptions() }),
+    // Advisory observation only. Mission policy and run fences remain authoritative.
+    hostObserver: tab => this.browserRealityHostObserver(tab)
   });
 
   /**
@@ -973,14 +977,22 @@ export class NyaNinjaExecutionAgent extends Agent {
     } finally { guard?.close(); }
   }
 
+  async getBrowserRealityObserverSnapshot({ browserSessionId, targetId } = {}) {
+    return readBrowserRealityObserverSnapshot({
+      storage: this.ctx.storage, browserSessionId, targetId
+    });
+  }
+
   async getBrowserLiveView() {
     const view = await this.browser.liveView({ mode: "tab" });
     if (!view) return null;
     return {
+      sessionId: typeof view.sessionId === "string" ? view.sessionId : null,
       targets: view.targets
         .filter(target => typeof target.pageUrl === "string" && /^https?:\/\//i.test(target.pageUrl) &&
           typeof target.url === "string" && target.url.startsWith("https://live.browser.run/"))
         .map(target => ({
+          targetId: typeof target.targetId === "string" ? target.targetId : null,
           title: String(target.title ?? "").slice(0, 180),
           pageUrl: target.pageUrl.slice(0, 2000),
           url: target.url
