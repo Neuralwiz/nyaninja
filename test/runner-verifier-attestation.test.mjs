@@ -191,3 +191,23 @@ test('non-Mission Runner jobs retain their legacy verifier contract until the at
   });
   assert.equal(done.state, 'completed');
 });
+
+
+test('Mission verification refuses an identity without an operator-pinned execution profile', async () => {
+  const { bridge } = setup();
+  const { job } = await bridge.enqueue(jobInput);
+  const claim = await bridge.claimNext({ runnerId: 'runner-1' });
+  await bridge.submitResult({
+    jobId: job.jobId, runnerId: 'runner-1', leaseToken: claim.capability.token,
+    result: {
+      status: 'completed', executed: true, sourceCommitSha: job.source.commitSha,
+      evaluatorSha256: job.evaluator.sha256, workspaceSnapshotDigest: job.workspaceSnapshot.manifestSha256,
+      argv: [...job.evaluator.argv], exitCode: 0,
+      startedAt: '2026-12-15T13:00:00.000Z', finishedAt: '2026-12-15T13:01:00.000Z',
+      artifactDigest: digest('candidate'), logsDigest: digest('logs')
+    }
+  });
+  await assert.rejects(() => bridge.beginVerification({
+    jobId: job.jobId, verifierId: 'unconfigured-verifier'
+  }), /RUNNER_VERIFIER_EXECUTION_PROFILE_NOT_CONFIGURED/);
+});
