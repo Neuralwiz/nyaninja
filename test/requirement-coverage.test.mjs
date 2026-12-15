@@ -143,6 +143,21 @@ test('deduplicates identical evidence receipt copies across journal views', asyn
   assert.equal(entries.length, 1);
 });
 
+test('fails closed when identical evidence payload is attached to a conflicting receipt envelope', async () => {
+  const journal = new RunJournal({ runId: 'run-1', projectId: 'project-1', missionId: 'mission-1' });
+  await createEvidenceLedger({ journal }).append({
+    evidenceId: 'ev_envelope_conflict', runId: 'run-1', projectId: 'project-1', missionId: 'mission-1',
+    kind: 'test', status: 'passed', subjectType: 'requirement', subjectId: 'working-door',
+    sourceDigest: contract.sourceDigest, artifactDigest: sha('artifact'), evaluatorDigest: sha('evaluator')
+  });
+  const original = journal.entries.find(entry => entry.kind === 'evidence');
+  const conflictingEnvelope = { ...original, runId: 'run-other' };
+  assert.throws(() => collectMissionEvidenceEntries([
+    journal,
+    { entries: [conflictingEnvelope] }
+  ]), /REQUIREMENT_EVIDENCE_ID_COLLISION/);
+});
+
 test('fails closed when the same evidence ID names conflicting proof across runs', async () => {
   const first = new RunJournal({ runId: 'run-1', projectId: 'project-1', missionId: 'mission-1' });
   const second = new RunJournal({ runId: 'run-2', projectId: 'project-1', missionId: 'mission-1' });
