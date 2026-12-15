@@ -253,8 +253,7 @@ export function createNyaNinjaRuntime({
     if (result.status !== 'completed') {
       const status = String(result.status ?? 'unknown').toUpperCase().replace(/[^A-Z0-9_]/g, '_');
       const reason = String(result.reason ?? 'NO_REASON').toUpperCase().replace(/[^A-Z0-9_]/g, '_').slice(0, 64);
-      const toolEvidence = result.receipts?
-        .filter(receipt => receipt?.kind === 'tool')
+      const toolEvidence = result.receipts?.filter(receipt => receipt?.kind === 'tool')
         .map(receipt => receipt.name + ':' + receipt.status).join(',').slice(0, 160) || 'NO_TOOL_RECEIPTS';
       throw new Error('MISSION_WORKER_AGENT_NOT_COMPLETED:' + status + ':' + reason + ':' + toolEvidence);
     }
