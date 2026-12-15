@@ -157,25 +157,26 @@ export function assessToolRetirement({ toolName, evidence = [] } = {}) {
   const accepted = evidence.filter(item => item && item.toolName === toolName &&
     HASH.test(item.receiptHash ?? '') &&
     (item.kind === 'tool' || item.kind === 'security') &&
-    (item.status === 'failed' || item.status === 'blocked' || item.status === 'unknown'));
+    ['failed', 'blocked', 'unknown', 'not_run', 'in_progress'].includes(item.status));
   const uniqueEvidence = [...new Map(accepted.map(item => [item.receiptHash, {
     receiptHash: item.receiptHash, kind: item.kind, status: item.status
   }])).values()];
   const securityIndicators = uniqueEvidence.filter(item => item.kind === 'security' &&
     ['failed', 'blocked'].includes(item.status)).length;
-  const operationalFailures = uniqueEvidence.filter(item => item.kind === 'tool' &&
-    ['failed', 'blocked'].includes(item.status)).length;
+  const operationalFailures = uniqueEvidence.filter(item => item.kind === 'tool' && item.status === 'failed').length;
+  const policyBlocks = uniqueEvidence.filter(item => item.kind === 'tool' && item.status === 'blocked').length;
   const recommendation = securityIndicators > 0 ? 'quarantine_recommended_pending_trusted_policy_action'
     : operationalFailures >= 3 ? 'restrict_and_review_recommended'
-    : uniqueEvidence.some(item => item.status === 'unknown') ? 'investigate_unknown_outcomes'
+    : uniqueEvidence.some(item => ['unknown', 'not_run', 'in_progress'].includes(item.status)) ? 'investigate_unknown_outcomes'
+    : policyBlocks > 0 ? 'investigate_policy_blocks'
     : 'insufficient_evidence';
   const payload = {
     schema: RETIREMENT_SCHEMA,
     toolName,
     recommendation,
     evidence: uniqueEvidence,
-    observed: { securityIndicators, operationalFailures, unknownOutcomes:
-      uniqueEvidence.filter(item => item.status === 'unknown').length },
+    observed: { securityIndicators, operationalFailures, policyBlocks, unknownOutcomes:
+      uniqueEvidence.filter(item => ['unknown', 'not_run', 'in_progress'].includes(item.status)).length },
     interpretation: {
       receiptHashesAreIntegrityReferencesNotAuthenticityProof: true,
       oneSecurityIndicatorIsNotAnAutomaticRegistryMutation: true,
@@ -271,4 +272,29 @@ export function verifyRegistryCompositionProposal(result) {
       !HASH.test(result.digest ?? '')) return false;
   const { digest, ...payload } = result;
   return sha(payload) === digest;
+}
+
+const SECURITY_TOOL_EVENTS = new Set([
+  'tool.security_violation',
+  'tool.integrity_violation',
+  'tool.unauthorized_effect',
+  'tool.capability_escalation',
+  'tool.policy_bypass_detected'
+]);
+
+/** Derive a retirement assessment only from the existing trusted append-only journal. */
+export function assessToolRetirementFromJournal({ journal, toolName } = {}) {
+  if (!NAME.test(toolName ?? '') || !Array.isArray(journal?.entries)) {
+    throw new Error('TOOL_RETIREMENT_JOURNAL_INPUT_INVALID');
+  }
+  const evidence = journal.entries.filter(entry => {
+    if (!HASH.test(entry?.hash ?? '')) return false;
+    if (entry.kind === 'tool') return entry.name === toolName &&
+      ['failed', 'blocked', 'unknown', 'not_run', 'in_progress'].includes(entry.status);
+    return entry.kind === 'security' && SECURITY_TOOL_EVENTS.has(entry.name) &&
+      entry.input?.toolName === toolName && ['failed', 'blocked', 'unknown'].includes(entry.status);
+  }).slice(-MAX_EVIDENCE).map(entry => ({
+    toolName, kind: entry.kind, status: entry.status, receiptHash: entry.hash
+  }));
+  return assessToolRetirement({ toolName, evidence });
 }
