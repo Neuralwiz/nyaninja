@@ -11,7 +11,9 @@ const projectId = 'b'.repeat(32);
 const planDigest = 'a'.repeat(64);
 const recordBody = {
   schema: 'nyaninja/mission-agent-message/v1',
-  missionId, planDigest, messageId: 'message-001',
+  projectId, missionId, planDigest, taskId: 'inspect_core', claimId: 'claim-123',
+  missionFence: { missionId, runId: 'run-123', attemptId: 'attempt-123', generation: 4 },
+  messageId: 'message-001',
   fromAgentId: 'architect', toAgentId: 'developer',
   type: 'agent.finding', correlationId: 'message-001',
   causationId: null, taskId: 'inspect_core',
