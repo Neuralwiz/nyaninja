@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { verifyWorldModel } from './world-model.mjs';
+import { verifyWorldComparison } from './world-comparison.mjs';
 
 const sha = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const HASH = /^[a-f0-9]{64}$/;
@@ -26,7 +27,7 @@ export function createWorldGameBrief({ model, simulation, comparison = null } = 
       simulation.ticksCompleted > model.horizon || simulation.evidence?.perResourceConservationChecked !== true) {
     throw new Error('WORLDFORGE_GAME_BRIEF_SOURCE_INVALID');
   }
-  if (comparison && (!HASH.test(comparison.digest ?? '') ||
+  if (comparison && (!verifyWorldComparison(comparison) ||
       comparison.baselineDigest !== model.digest && comparison.candidateDigest !== model.digest)) {
     throw new Error('WORLDFORGE_GAME_BRIEF_COMPARISON_INVALID');
   }
