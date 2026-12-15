@@ -118,7 +118,7 @@ export function createBrowserRealityHostObserver({ storage, now = () => Date.now
         } else if (Number.isSafeInteger(viewport?.width) && Number.isSafeInteger(viewport?.height)) {
           record.viewport = { width: viewport.width, height: viewport.height };
         }
-        if (typeof screenshot?.data === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(screenshot.data) && screenshot.data.length <= 1_400_000) {
+        if (typeof screenshot?.data === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(screenshot.data) && screenshot.data.length <= 600_000) {
           record.screenshotBase64 = screenshot.data;
         }
       } catch {
