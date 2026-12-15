@@ -7237,7 +7237,7 @@ export async function handleRepairControlRequest(request, env) {
       rejectMismatchedStaticRunnerIdentity(request, credentialMaps);
       const project = coordinator(env, projectId);
       const runnerId = await requireRunnerCredential(request, project, credentialMaps, env);
-      const body = await readJson(request);
+      const body = await readJson(request, 6 * 1024 * 1024);
       if (!Array.isArray(body.files) || body.files.length < 1 || body.files.length > 300) {
         return response(400, { ok: false, error: 'RUNNER_ARTIFACT_FILE_COUNT_INVALID' });
       }
