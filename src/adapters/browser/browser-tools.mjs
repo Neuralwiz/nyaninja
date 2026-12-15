@@ -245,7 +245,8 @@ export function createBrowserTools({ runBrowser, emit = () => {}, onDocument = n
           attempted: pages.length, excludedLinks: plan.excludedLinks, maxPages: pageLimit,
           policy: plan.policy, screenshot
         };
-        output.auditDigest = createHash('sha256').update(canonicalJson({ ...output, screenshot: undefined })).digest('hex');
+        const { screenshot: _screenshot, ...digestPayload } = output;
+        output.auditDigest = createHash('sha256').update(canonicalJson(digestPayload)).digest('hex');
         emit({ type: 'execution.browser_completed', tool: 'browser_site_audit', status: output.status, success: output.status === 'ok' });
         return output;
       } catch (error) {
