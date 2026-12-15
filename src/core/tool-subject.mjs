@@ -40,7 +40,7 @@ export function toolCallSubject(name, args) {
     return query && !looksSecret(query) ? query : null;
   }
   if (tool === 'web_read' || tool.startsWith('browser_')) {
-    // Browser navigation URLs are nested inside the typed action. Expose only the sanitized
+    // A navigation action carries its URL at the top level. Expose only the sanitized
     // destination (host + path); never inspect click targets, typed values or form selections.
     if (tool === 'browser_act' && args.type === 'navigate') {
       return displayUrl(args.url);
