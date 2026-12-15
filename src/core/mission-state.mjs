@@ -728,7 +728,12 @@ export function reduceMission(current, event) {
     case 'mission.agent_message': {
       const message = payload.message;
       if (!isRecord(message) || message.schema !== 'nyaninja/mission-agent-message/v1' ||
-          message.projectId !== event.projectId || message.missionId !== event.missionId || message.planDigest !== planDigest ||\n          typeof message.taskId !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(message.taskId) ||\n          typeof message.claimId !== 'string' || !/^[A-Za-z0-9_-]{1,160}$/.test(message.claimId) ||\n          !isRecord(message.missionFence) || message.missionFence.missionId !== event.missionId ||\n          typeof message.missionFence.runId !== 'string' || typeof message.missionFence.attemptId !== 'string' ||\n          !Number.isSafeInteger(message.missionFence.generation) || message.missionFence.generation < 1 ||
+          message.projectId !== event.projectId || message.missionId !== event.missionId || message.planDigest !== planDigest ||
+          typeof message.taskId !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(message.taskId) ||
+          typeof message.claimId !== 'string' || !/^[A-Za-z0-9_-]{1,160}$/.test(message.claimId) ||
+          !isRecord(message.missionFence) || message.missionFence.missionId !== event.missionId ||
+          typeof message.missionFence.runId !== 'string' || typeof message.missionFence.attemptId !== 'string' ||
+          !Number.isSafeInteger(message.missionFence.generation) || message.missionFence.generation < 1 ||
           typeof message.messageId !== 'string' || typeof message.fromAgentId !== 'string' ||
           typeof message.toAgentId !== 'string' || typeof message.type !== 'string' ||
           typeof message.messageDigest !== 'string' || !/^[a-f0-9]{64}$/.test(message.messageDigest)) {
