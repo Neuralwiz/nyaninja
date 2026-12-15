@@ -34,3 +34,12 @@ This module is a validation foundation, not a new scheduler or experiment runner
 - Adapt game playtest to accept generated experiments through the same contract while preserving the game-specific authoritative state/evaluator boundary. Keep legacy scenario probes as regression evidence, not the only way to test a new game.
 - Add an independent verifier that consumes evidence references, not model summaries alone.
 - Add self-play only after isolated session identity, budget accounting, and cleanup are proven.
+
+
+## Product Genome binding
+
+The read-only `product-genome.mjs` projection composes the existing project-intelligence profile, product-experience profile, owner-grounded requirement contract and verified Mission run-journal receipts. It does not create another registry or store. Missing source/runtime inputs remain explicitly unavailable; journal integrity is verified, but a journal receipt is not automatically proof of a successful outcome.
+
+A generated experiment may include `productGenomeDigest`. When the trusted expected fence includes that digest, the validator requires an exact match and the pre-execution fence recheck preserves it. This prevents a plan from silently drifting to a different source/product understanding between proposal and execution.
+
+Profile digests establish content consistency only, not provenance or independent truth. Product visual quality and requirement conformance remain unasserted until runtime observations and independent verifiers provide the relevant evidence.
