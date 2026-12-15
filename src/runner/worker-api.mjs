@@ -5144,7 +5144,9 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
               phase: 'model_completed', tone: 'working',
               label: event.responseKind === 'tool_calls'
                 ? 'Nästa steg: ' + (Array.isArray(event.toolNames) && event.toolNames.length ? [...new Set(event.toolNames.map(swedishToolLabel))].join(' · ') : 'verktygssteg')
-                : 'Modellsvar mottaget · kontrollerar resultatet',
+                : 'Modellsvar mottaget · kontrollerar resultatet' +
+                (Number.isFinite(event.telemetry?.firstTextDeltaMs) && event.telemetry.firstTextDeltaMs >= 0
+                  ? ' · första text ' + (Math.round(event.telemetry.firstTextDeltaMs / 100) / 10).toFixed(1) + ' s' : ''),
               step: event.step, toolName: Array.isArray(event.toolNames) ? event.toolNames.join(', ') : null,
               telemetry: event.telemetry ?? null
             });
