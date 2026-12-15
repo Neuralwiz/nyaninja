@@ -5455,6 +5455,11 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
               toolName: event.name ?? null, errorCode: event.reason ?? null,
               diagnostic: 'Tillgängliga alternativ: ' + (Array.isArray(event.alternatives) ? event.alternatives.slice(0, 8).join(', ') : 'inga registrerade')
             });
+            else if (event.type === 'agent.integration_unavailable') send('status', {
+              phase: 'tool_issue', tone: 'error',
+              label: 'GitHub-integrationen är inte konfigurerad på servern · inloggning löser inte detta',
+              toolName: event.toolName ?? null, errorCode: event.reason ?? null
+            });
             else if (event.type === 'agent.connection_required') send('status', {
               phase: 'tool_issue', tone: 'warning',
               label: event.provider === 'github' ? (event.action === 'reconnect' ? 'GitHub-sessionen behöver återanslutas'
@@ -5476,7 +5481,11 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
           }
         });
         let answer;
-        if (result.connectionHandoff?.provider === 'github') {
+        if (result.integrationBlocker?.provider === 'github') {
+          answer = 'GitHub-anslutningen kan inte startas eftersom serverns OAuth- eller krypteringskonfiguration saknas eller är otillgänglig (' +
+            String(result.integrationBlocker.reason || 'GITHUB_INTEGRATION_NOT_CONFIGURED') +
+            '). Det här är ett serverkonfigurationsproblem, inte något som löses genom att du loggar in igen. Inga privata GitHub-åtgärder har utförts.';
+        } else if (result.connectionHandoff?.provider === 'github') {
           const connectionUrl = new URL('/connections.html', request.url);
           connectionUrl.searchParams.set('projectId', projectId);
           const action = result.connectionHandoff.action;
