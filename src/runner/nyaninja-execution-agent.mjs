@@ -993,22 +993,24 @@ export class NyaNinjaExecutionAgent extends Agent {
         if (includeRealityCapture === true) {
           // Snapshot while still holding the per-project Browser queue; a later run cannot
           // overwrite this step's observer record before the Mission owner receives it.
-          const view = await this.getBrowserLiveView();
-          const matches = [];
-          for (const target of view?.targets ?? []) {
-            if (typeof target?.targetId !== "string") continue;
-            const snapshot = await this.getBrowserRealityObserverSnapshot({
-              browserSessionId: view.sessionId, targetId: target.targetId
-            });
-            if (snapshot?.stepId === observationStepId) {
-              matches.push({ targetId: target.targetId, pageUrl: target.pageUrl, snapshot });
+          let browserRealityCapture = { sessionId: null, matches: [] };
+          try {
+            const view = await this.getBrowserLiveView();
+            const matches = [];
+            for (const target of view?.targets ?? []) {
+              if (typeof target?.targetId !== "string") continue;
+              const snapshot = await this.getBrowserRealityObserverSnapshot({
+                browserSessionId: view.sessionId, targetId: target.targetId
+              });
+              if (snapshot?.stepId === observationStepId) {
+                matches.push({ targetId: target.targetId, pageUrl: target.pageUrl, snapshot });
+              }
             }
+            browserRealityCapture = { sessionId: view?.sessionId ?? null, matches };
+          } catch {
+            // Capture telemetry is best-effort; it must never turn a successful browser action into failure.
           }
-          return {
-            __nyaninjaExecutionEnvelope: 1,
-            result,
-            browserRealityCapture: { sessionId: view?.sessionId ?? null, matches }
-          };
+          return { __nyaninjaExecutionEnvelope: 1, result, browserRealityCapture };
         }
         return result;
       } finally { this.activeBrowserRealityContext = null; }
