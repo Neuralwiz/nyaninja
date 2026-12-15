@@ -90,7 +90,7 @@ export function forecastToolFailures({ receipts = [], tools = [], remainingMs = 
         ambiguousRetryRisk, destructiveEffects: tool.effects.filter(effect => DANGEROUS_EFFECTS.has(effect)),
         mutatingEffects: tool.effects.filter(effect => MUTATING_EFFECTS.has(effect)) },
       forecast: budgetConflict ? 'tool_timeout_may_exceed_remaining_run_budget'
-        : ambiguousRetryRisk ? 'unknown_outcome_may_repeat_non_idempotent_side_effect'
+        : ambiguousRetryRisk ? 'if_outcome_becomes_unknown_retry_could_repeat_side_effect'
         : score >= 50 ? 'elevated_risk_exposure_on_reuse'
         : score >= 25 ? 'monitor_next_use' : 'no_strong_recent_warning',
       confidence: history.length >= 6 ? 'moderate' : history.length >= 3 ? 'low' : 'insufficient',
