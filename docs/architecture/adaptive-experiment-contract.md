@@ -78,6 +78,7 @@ The execution agent now uses the Agents SDK `Browser.hostObserver` hook. It reco
 - Network failures are counted, excluding canceled requests.
 - Console events are counted by bounded event type; console arguments and page content are never persisted.
 - At session cleanup, the observer attempts a bounded JPEG viewport capture and viewport measurement. The screenshot is capped at 600 KB of base64, held transiently in the Browser-owning DO until the Mission owner stores it in the private R2 artifact namespace, then the transient copy is deleted. If capture fails, no screenshot evidence is emitted.
+- Network and console evidence currently contains aggregate navigation/failure counts and console event-type counts only; request URLs, headers, response bodies, console arguments and page text are not persisted.
 - The observer record is bound to the exact active Mission/run/attempt/generation and trusted browser-step ID supplied by the execution owner.
 - Persistent screenshot evidence is limited to the exact origin of a trusted project build/preview URL. Ordinary browsing screenshots are discarded after the call and are not written to the project evidence bucket.
 - Page, Network and Runtime event domains are enabled on the host observer connection; the observer does not alter page behavior or authorize actions.
