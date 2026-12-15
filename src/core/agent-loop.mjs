@@ -11,6 +11,7 @@ import {buildShadowThread} from './shadow-thread.mjs';
 import {observeAegis,formatAegisObservation} from './aegis-core.mjs';
 import {observeThermalHorizon,formatThermalHorizon} from './thermal-horizon.mjs';
 import {resolveCognitiveIntent,formatCognitiveIntent} from './cognitive-fabric.mjs';
+import {buildOrientationCore,formatOrientationCore} from './orientation-core.mjs';
 import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const bounded=(value,limit=12000)=>{
@@ -246,7 +247,7 @@ export async function runAgent({
  const previousPhantomReceipt=[...(journal.entries??[])].reverse().find(entry=>entry?.kind==='cognition'&&entry?.name==='phantom.prediction'&&entry?.output?.reflexState?.schema==='nyaninja/reflex-backoff/v1');
  let phantomReflex=previousPhantomReceipt?.output?.reflexState??null,lastPhantomDigest=null;
  let lastAegisStateKey=null;
- let lastThermalStateKey=null,lastCognitiveIntentKey=null;
+ let lastThermalStateKey=null,lastCognitiveIntentKey=null,lastOrientationDigest=null;
  let lastPhantomObservedToolSeq=Number.isSafeInteger(previousPhantomReceipt?.output?.lastToolReceiptSeq)?previousPhantomReceipt.output.lastToolReceiptSeq:0;
  const upsertSystemSelfModel=list=>{
   const index=list.findIndex(message=>message?.role==='system'&&typeof message.content==='string'&&
@@ -542,6 +543,27 @@ export async function runAgent({
     output:{digest:cognitiveIntent.digest,intent:cognitiveIntent.intent,
      signalCount:cognitiveIntent.signals.length,actionTaken:false,executionAuthority:'none'}});
    lastCognitiveIntentKey=cognitiveIntentKey;
+  }
+  // Stable mission orientation resists instruction drift without becoming rigid.
+  // It is rebuilt from the owner goal and journal evidence; it never grants authority.
+  const orientation=buildOrientationCore({runId,goal,receipts:journal.entries,noProgressStreak:stalled});
+  const orientationMessage={role:'system',content:formatOrientationCore(orientation)};
+  const upsertOrientation=list=>{
+   const index=list.findIndex(message=>message?.role==='system'&&typeof message.content==='string'&&
+    message.content.startsWith('MISSION ORIENTATION CORE (stable direction; advisory, not authority):'));
+   if(index>=0)list[index]=orientationMessage;
+   else list.splice(Math.max(0,list.length-1),0,orientationMessage);
+  };
+  upsertOrientation(messages);
+  upsertOrientation(baseMessages);
+  if(orientation.digest!==lastOrientationDigest){
+   await record({kind:'cognition',name:'mission.orientation_state',status:'completed',
+    input:{step,goalDigest:orientation.goalDigest},
+    output:{digest:orientation.digest,posture:orientation.state.posture,
+     uncertainty:orientation.state.uncertainty,stagnation:orientation.state.stagnation,
+     failedCount:orientation.state.failedCount,unknownCount:orientation.state.unknownCount,
+     actionTaken:false,executionAuthority:'none'}});
+   lastOrientationDigest=orientation.digest;
   }
   if(aegisStateKey!==lastAegisStateKey){
    await record({kind:'cognition',name:'aegis.protective_state',status:'completed',
