@@ -79,13 +79,13 @@ export function createDurableObjectRunnerArtifactStore({ storage, bucket, projec
   validate({ storage, bucket, projectId, prefix });
   const rowKey = digest => prefix + 'manifest:' + digest;
   const baseKey = digest => 'projects/' + projectId + '/runner-artifacts/' + digest;
-  const readObject = async (key, expectedDigest, expectedSize) => {
+  const readObject = async (key, expectedDigest, expectedSize, artifactDigest) => {
     const object = await bucket.get(key);
     if (!object) fail('RUNNER_ARTIFACT_OBJECT_MISSING');
     const bytes = new Uint8Array(await new Response(object.body).arrayBuffer());
     if (bytes.byteLength !== expectedSize || sha256(bytes) !== expectedDigest ||
         object.customMetadata?.sha256 !== expectedDigest ||
-        object.customMetadata?.projectId !== projectId) fail('RUNNER_ARTIFACT_OBJECT_INTEGRITY_FAILED');
+        object.customMetadata?.projectId !== projectId || object.customMetadata?.artifactDigest !== artifactDigest) fail('RUNNER_ARTIFACT_OBJECT_INTEGRITY_FAILED');
     return bytes;
   };
 
@@ -108,7 +108,7 @@ export function createDurableObjectRunnerArtifactStore({ storage, bucket, projec
         const existing = await bucket.head(objectKey);
         if (existing) {
           if (existing.size !== file.size || existing.customMetadata?.sha256 !== file.sha256 ||
-              existing.customMetadata?.projectId !== projectId) fail('RUNNER_ARTIFACT_OBJECT_INTEGRITY_CONFLICT');
+              existing.customMetadata?.projectId !== projectId || existing.customMetadata?.artifactDigest !== artifactDigest) fail('RUNNER_ARTIFACT_OBJECT_INTEGRITY_CONFLICT');
         } else {
           await bucket.put(objectKey, file.bytes, {
             httpMetadata: { contentType: file.contentType, cacheControl: 'private, no-store' },
@@ -121,7 +121,8 @@ export function createDurableObjectRunnerArtifactStore({ storage, bucket, projec
       const existingManifest = await bucket.head(manifestKey);
       if (existingManifest) {
         if (existingManifest.size !== manifestBytes.byteLength ||
-            existingManifest.customMetadata?.sha256 !== sha256(manifestBytes)) fail('RUNNER_ARTIFACT_MANIFEST_CONFLICT');
+            existingManifest.customMetadata?.sha256 !== sha256(manifestBytes) ||
+            existingManifest.customMetadata?.artifactDigest !== artifactDigest) fail('RUNNER_ARTIFACT_MANIFEST_CONFLICT');
       } else {
         await bucket.put(manifestKey, manifestBytes, {
           httpMetadata: { contentType: 'application/json', cacheControl: 'private, no-store' },
@@ -152,7 +153,7 @@ export function createDurableObjectRunnerArtifactStore({ storage, bucket, projec
           (jobId !== null && row.jobId !== jobId) ||
           (missionId !== null && row.missionId !== missionId) ||
           (taskId !== null && row.taskId !== taskId)) return null;
-      const manifestBytes = await readObject(row.manifestKey, row.manifestSha256, (await bucket.head(row.manifestKey))?.size);
+      const manifestBytes = await readObject(row.manifestKey, row.manifestSha256, (await bucket.head(row.manifestKey))?.size, artifactDigest);
       let manifest;
       try { manifest = JSON.parse(new TextDecoder().decode(manifestBytes)); } catch { fail('RUNNER_ARTIFACT_MANIFEST_INVALID'); }
       if (manifest.schema !== 'nyaninja/runner-candidate-artifact/v1' ||
@@ -180,7 +181,7 @@ export function createDurableObjectRunnerArtifactStore({ storage, bucket, projec
         if (!DIGEST.test(file.sha256 ?? '') || !Number.isSafeInteger(file.size) ||
             file.size < 0 || file.size > RUNNER_ARTIFACT_MAX_FILE_BYTES) fail('RUNNER_ARTIFACT_MANIFEST_FILE_INVALID');
         const key = baseKey(artifactDigest) + '/files/' + file.sha256;
-        const bytes = await readObject(key, file.sha256, file.size);
+        const bytes = await readObject(key, file.sha256, file.size, artifactDigest);
         totalBytes += bytes.byteLength;
         files.push({ ...file, bytes });
       }
