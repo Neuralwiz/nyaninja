@@ -219,12 +219,26 @@ test('verifier challenge expires even when the verifier signs a fresh timestamp 
   const { job, verifying, artifactDigest } = await reachVerification(bridge);
   advance(11 * 60_000);
   const evidenceDigest = digest('late-verification');
-  const attestation = makeAttestation({
+  const lateIssuedAt = new Date(Date.parse(nowIso) + 11 * 60_000).toISOString();
+  const expiredAttestation = makeAttestation({
     job, verifying, artifactDigest, evidenceDigest, profile, privateKey,
-    overrides: { issuedAt: new Date(Date.parse(nowIso) + 11 * 60_000).toISOString() }
+    overrides: { issuedAt: lateIssuedAt }
   });
   await assert.rejects(() => bridge.completeVerification({
     jobId: job.jobId, verifierId: 'verifier-prod-1', status: 'passed',
-    evaluatorSha256: job.evaluator.sha256, evidenceDigest, artifactDigest, attestation
+    evaluatorSha256: job.evaluator.sha256, evidenceDigest, artifactDigest,
+    attestation: expiredAttestation
   }), /RUNNER_VERIFIER_ATTESTATION_BINDING_INVALID/);
+  const refreshed = await bridge.beginVerification({ jobId: job.jobId, verifierId: 'verifier-prod-1' });
+  assert.notEqual(refreshed.verification.challenge, verifying.verification.challenge);
+  const freshAttestation = makeAttestation({
+    job, verifying: refreshed, artifactDigest, evidenceDigest, profile, privateKey,
+    overrides: { issuedAt: lateIssuedAt }
+  });
+  const completed = await bridge.completeVerification({
+    jobId: job.jobId, verifierId: 'verifier-prod-1', status: 'passed',
+    evaluatorSha256: job.evaluator.sha256, evidenceDigest, artifactDigest,
+    attestation: freshAttestation
+  });
+  assert.equal(completed.state, 'completed');
 });
