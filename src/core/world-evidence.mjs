@@ -64,6 +64,7 @@ export function sealWorldEvidence({
     }
     return {
       taskId: receipt.taskId,
+      status: 'verified',
       resultDigest: receipt.resultDigest,
       verification: {
         status: 'passed',
@@ -123,7 +124,7 @@ export function verifyWorldEvidence(evidence, { compiledPlan, cohort } = {}) {
   if (!world || evidence.strategyDigest !== world.strategyDigest ||
       evidence.receipts.length !== world.taskIds.length ||
       evidence.receipts.some(receipt => {
-        if (!isRecord(receipt) || typeof receipt.taskId !== 'string' || receipt.status !== undefined && receipt.status !== 'verified' ||
+        if (!isRecord(receipt) || typeof receipt.taskId !== 'string' || receipt.status !== 'verified' ||
             receipt.verification?.status !== 'passed' || receipt.verification?.independent !== true ||
             receipt.verification?.resultDigest !== receipt.resultDigest || !validDigest(receipt.resultDigest) ||
             !validDigest(receipt.verification?.snapshotDigest) || !validDigest(receipt.verification?.receiptDigest) ||
