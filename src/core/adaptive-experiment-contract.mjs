@@ -54,7 +54,9 @@ export function validateAdaptiveExperiment(input, {
   if (!isRecord(input) || input.schema !== 'nyaninja/adaptive-experiment/v1') {
     fail('ADAPTIVE_EXPERIMENT_SCHEMA_INVALID');
   }
+  assertKeys(input, ['schema', 'fence', 'planDigest', 'target', 'goal', 'hypothesis', 'preconditions', 'steps', 'observations', 'falsifiers', 'budget'], 'ADAPTIVE_EXPERIMENT_FIELDS_INVALID');
   const fence = input.fence;
+  assertKeys(fence, ['missionId', 'runId', 'attemptId', 'generation'], 'ADAPTIVE_EXPERIMENT_FENCE_MISMATCH');
   if (!isRecord(fence) || !isRecord(expectedFence) ||
       fence.missionId !== expectedFence.missionId ||
       fence.runId !== expectedFence.runId ||
@@ -91,7 +93,7 @@ export function validateAdaptiveExperiment(input, {
   const capabilities = new Set(Array.isArray(allowedCapabilities) ? allowedCapabilities : []);
   const seen = new Set();
   const steps = input.steps.map((step, index) => {
-    if (!isRecord(step) || !ID.test(step.id ?? '') || seen.has(step.id) ||
+    if (!isRecord(step) || Object.keys(step).some(key => !['id', 'capability', 'input'].includes(key)) || !ID.test(step.id ?? '') || seen.has(step.id) ||
         !ID.test(step.capability ?? '') || !capabilities.has(step.capability) ||
         !isRecord(step.input)) fail('ADAPTIVE_EXPERIMENT_STEP_INVALID');
     seen.add(step.id);
@@ -100,11 +102,12 @@ export function validateAdaptiveExperiment(input, {
   });
   if (!Array.isArray(input.observations) || input.observations.length < 1 ||
       input.observations.length > 16 || !input.observations.every(item =>
-        isRecord(item) && ID.test(item.id ?? '') &&
+        isRecord(item) && Object.keys(item).every(key => ['id', 'question'].includes(key)) && ID.test(item.id ?? '') &&
         typeof item.question === 'string' && item.question.trim() && item.question.length <= 500)) {
     fail('ADAPTIVE_EXPERIMENT_OBSERVATIONS_INVALID');
   }
   const budget = input.budget;
+  assertKeys(budget, ['maxSteps', 'maxDurationMs', 'maxEvidenceBytes'], 'ADAPTIVE_EXPERIMENT_BUDGET_INVALID');
   if (!isRecord(budget) || !Number.isSafeInteger(budget.maxDurationMs) ||
       budget.maxDurationMs < 1 || budget.maxDurationMs > maxDurationMs ||
       !Number.isSafeInteger(budget.maxEvidenceBytes) || budget.maxEvidenceBytes < 1024 ||
