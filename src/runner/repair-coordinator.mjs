@@ -12,6 +12,7 @@ import { createDurableObjectMissionTaskStore } from '../core/mission-task-schedu
 import { createDurableObjectMissionRunLeaseStore } from '../core/durable-object-mission-run-lease-store.mjs';
 import { createDurableObjectProjectWorkspaceStore } from '../core/durable-object-project-workspace-store.mjs';
 import { createDurableObjectProjectAssetStore } from '../core/durable-object-project-asset-store.mjs';
+import { createDurableObjectRunnerArtifactStore } from './durable-object-runner-artifact-store.mjs';
 import { createDurableObjectGameAssetBudgetStore } from '../core/durable-object-game-asset-budget-store.mjs';
 import { createDurableObjectMissionCostBudgetStore } from '../core/durable-object-mission-cost-budget-store.mjs';
 import { createDurableObjectMissionAttachmentStore } from '../core/durable-object-mission-attachment-store.mjs';
@@ -80,6 +81,7 @@ export class RepairCoordinator extends DurableObject {
     this.storage = ctx.storage;
     this.runnerDeviceStore = createDurableObjectRunnerDeviceStore({ storage: ctx.storage, prefix: 'nyaninja:runner-devices:' });
     this.assetBucket = env.GAME_ASSETS;
+    this.runnerArtifactStore = createDurableObjectRunnerArtifactStore({ storage: ctx.storage, bucket: this.assetBucket, projectId: env.PROJECT_ID });
     const configuredAssetBudget = env.GAME_ASSET_BUDGET_USD == null
       ? 5 : Number(env.GAME_ASSET_BUDGET_USD);
     if (!Number.isFinite(configuredAssetBudget) || configuredAssetBudget < 0 || configuredAssetBudget > 1000) {
@@ -286,7 +288,40 @@ export class RepairCoordinator extends DurableObject {
       return renewed;
     });
   }
-  submitResult(input) { return this.withRunnerLifecycle(() => this.bridge.submitResult(input)); }
+  async putRunnerArtifact({ jobId, runnerId, leaseToken, files } = {}) {
+    const identity = await this.bridge.authorizeArtifactUpload({ jobId, runnerId, leaseToken });
+    return this.runnerArtifactStore.put({ ...identity, files });
+  }
+  async submitResult(input) {
+    const job = await this.bridge.getJob(input?.jobId);
+    if (!job) throw new Error('RUNNER_JOB_NOT_FOUND');
+    const result = input?.result;
+    if (job.missionTask && result?.status === 'completed') {
+      if (typeof result.artifactDigest !== 'string') throw new Error('RUNNER_MISSION_ARTIFACT_REQUIRED');
+      const artifact = await this.runnerArtifactStore.get({
+        artifactDigest: result.artifactDigest, jobId: job.jobId,
+        missionId: job.missionId, taskId: job.missionTask.taskId
+      });
+      if (!artifact || artifact.manifest.sourceCommitSha !== job.source.commitSha ||
+          artifact.manifest.workspaceSnapshotDigest !== job.workspaceSnapshot?.manifestSha256) {
+        throw new Error('RUNNER_MISSION_ARTIFACT_BINDING_MISMATCH');
+      }
+    }
+    return this.withRunnerLifecycle(() => this.bridge.submitResult(input));
+  }
+  async getRunnerArtifactForVerifier({ jobId, verifierId } = {}) {
+    const job = await this.bridge.getJob(jobId);
+    if (!job) throw new Error('RUNNER_JOB_NOT_FOUND');
+    if (job.state !== 'verifying' || job.verification?.verifierId !== verifierId ||
+        verifierId === job.runnerReceipt?.runnerId) throw new Error('RUNNER_VERIFIER_DENIED');
+    if (!job.runnerResult?.artifactDigest) throw new Error('RUNNER_ARTIFACT_NOT_FOUND');
+    const artifact = await this.runnerArtifactStore.get({
+      artifactDigest: job.runnerResult.artifactDigest, jobId: job.jobId,
+      missionId: job.missionId, taskId: job.missionTask?.taskId ?? null
+    });
+    if (!artifact) throw new Error('RUNNER_ARTIFACT_NOT_FOUND');
+    return artifact;
+  }
   beginVerification(input) { return this.withRunnerLifecycle(() => this.bridge.beginVerification(input)); }
   completeVerification(input) { return this.withRunnerLifecycle(() => this.bridge.completeVerification(input)); }
   getJob(jobId) { return this.bridge.getJob(jobId); }
