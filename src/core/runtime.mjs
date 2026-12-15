@@ -34,6 +34,7 @@ export function createNyaNinjaRuntime({
 } = {}) {
   if (typeof runId !== 'string' || !runId.trim()) throw new Error('RUNTIME_RUN_ID_REQUIRED');
   if (getMissionConcurrencyTelemetry !== null && typeof getMissionConcurrencyTelemetry !== 'function') throw new Error('RUNTIME_CONCURRENCY_TELEMETRY_PROVIDER_INVALID');
+  if (missionWorkerModel !== null && typeof missionWorkerModel?.complete !== 'function') throw new Error('RUNTIME_MISSION_WORKER_MODEL_INVALID');
   const trustedBotProfiles = normalizeBotProfiles(botProfiles);
   const sharedJournal = journal ?? new RunJournal({ runId, store, now, projectId, missionId, attemptId });
   if (sharedJournal.runId && sharedJournal.runId !== runId) throw new Error('RUNTIME_JOURNAL_RUN_MISMATCH');
@@ -226,7 +227,8 @@ export function createNyaNinjaRuntime({
       authorizeTool: async ({ tool: requested }) => {
         await executionContext.assertMissionRunFence?.();
         const allowed = requested.name === tool.name ||
-          requested.name === 'mission_agent_send' || requested.name === 'mission_agent_inbox';
+          requested.name === 'mission_agent_send' || requested.name === 'mission_agent_inbox' ||
+          requested.name === 'update_plan';
         if (!allowed) return { allowed: false, reason: 'MISSION_WORKER_TOOL_NOT_ASSIGNED' };
         if (requested.name === tool.name && requested.risk !== 'read') {
           return { allowed: false, reason: 'MISSION_WORKER_TOOL_RISK_MISMATCH' };
