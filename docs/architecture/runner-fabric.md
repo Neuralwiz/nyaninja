@@ -44,6 +44,22 @@ The in-memory adapter exists only for tests/local development. `src/runner/durab
 - Candidate code, runner output and artifact metadata are untrusted.
 - The runner receipt is a provenance/integrity record, not an independent execution attestation.
 - The independent verifier must run outside the candidate's control and should use a separate ephemeral environment and frozen evaluator.
+
+For Mission-linked Runner jobs, the optional verifier execution-attestation gate strengthens this beyond a distinct `verifierId` and bearer credential. When `RUNNER_REQUIRE_VERIFIER_EXECUTION_ATTESTATION=true`, the Durable Object requires an operator-pinned Ed25519 profile from `VERIFIER_EXECUTION_PROFILES_JSON` for the verifier identity. `beginVerification` issues a one-time random challenge. Completion must carry a signature over the exact job, Mission/task, challenge, artifact digest, Runner result digest, evaluator digest, evidence digest, verifier implementation digest, configured environment/image digest and issue time. The DO verifies the signature, profile digests, challenge freshness and existing verifier artifact-read receipt before marking the job complete.
+
+Example profile shape (use a real Ed25519 SPKI public key and measured/pinned digests; never commit the private key):
+
+```json
+{
+  "verifier-prod-1": {
+    "publicKeySpkiBase64": "<base64 DER SPKI public key>",
+    "implementationSha256": "<64-character verifier implementation SHA-256>",
+    "environmentSha256": "<64-character immutable verifier image/config SHA-256>"
+  }
+}
+```
+
+The same `verifier-prod-1` identity must exist in `VERIFIER_CREDENTIALS_JSON`. Keep the signing private key inside the separately provisioned verifier runtime. This is a key-bound execution profile, not hardware-backed remote attestation or measured boot; it proves possession of the configured key and binds its signed declaration to the exact verification event. The gate remains opt-in until a separate verifier runtime and its key lifecycle are provisioned and tested.
 - The runner process uses the existing Bubblewrap executor: network namespace isolation, read-only snapshot, empty allowlisted environment, resource limits and a hard timeout. A runner deployment still needs host provisioning and secret configuration.
 
 ## Cost and deployment reality
