@@ -318,7 +318,7 @@ export class RepairCoordinator extends DurableObject {
     if (job.state !== 'verifying' || job.verification?.verifierId !== verifierId ||
         verifierId === job.runnerReceipt?.runnerId) throw new Error('RUNNER_VERIFIER_DENIED');
     if (!job.runnerResult?.artifactDigest) throw new Error('RUNNER_ARTIFACT_NOT_FOUND');
-    const artifact = await this.runnerArtifactStore.get({
+    const artifact = await this.runnerArtifactStoreFor(job.projectId).get({
       artifactDigest: job.runnerResult.artifactDigest, jobId: job.jobId,
       missionId: job.missionId, taskId: job.missionTask?.taskId ?? null
     });
