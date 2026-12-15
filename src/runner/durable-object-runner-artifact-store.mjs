@@ -63,10 +63,13 @@ function normalizeIdentity(input, projectId) {
   if (typeof input.taskId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{1,127}$/.test(input.taskId)) fail('RUNNER_ARTIFACT_TASK_ID_INVALID');
   if (typeof input.sourceCommitSha !== 'string' || !/^[a-f0-9]{40,64}$/i.test(input.sourceCommitSha)) fail('RUNNER_ARTIFACT_SOURCE_COMMIT_INVALID');
   if (!DIGEST.test(input.workspaceSnapshotDigest ?? '')) fail('RUNNER_ARTIFACT_WORKSPACE_SNAPSHOT_INVALID');
+  if (typeof input.runnerId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{1,119}$/.test(input.runnerId)) fail('RUNNER_ARTIFACT_RUNNER_ID_INVALID');
+  if (!Number.isSafeInteger(input.attempt) || input.attempt < 1 || input.attempt > 100) fail('RUNNER_ARTIFACT_ATTEMPT_INVALID');
   return {
     projectId, jobId: input.jobId, missionId: input.missionId, taskId: input.taskId,
     sourceCommitSha: input.sourceCommitSha.toLowerCase(),
-    workspaceSnapshotDigest: input.workspaceSnapshotDigest
+    workspaceSnapshotDigest: input.workspaceSnapshotDigest,
+    runnerId: input.runnerId, attempt: input.attempt
   };
 }
 
@@ -134,6 +137,7 @@ export function createDurableObjectRunnerArtifactStore({ storage, bucket, projec
         manifestKey, manifestSha256: sha256(manifestBytes), size: totalBytes,
         projectId, jobId: identity.jobId, missionId: identity.missionId,
         taskId: identity.taskId, workspaceSnapshotDigest: identity.workspaceSnapshotDigest,
+        runnerId: identity.runnerId, attempt: identity.attempt,
         createdAt: new Date().toISOString()
       };
       storage.transactionSync(() => {
@@ -161,6 +165,7 @@ export function createDurableObjectRunnerArtifactStore({ storage, bucket, projec
           manifest.projectId !== projectId || manifest.jobId !== row.jobId ||
           manifest.missionId !== row.missionId || manifest.taskId !== row.taskId ||
           manifest.workspaceSnapshotDigest !== row.workspaceSnapshotDigest ||
+          manifest.runnerId !== row.runnerId || manifest.attempt !== row.attempt ||
           !Array.isArray(manifest.files) || manifest.files.length > RUNNER_ARTIFACT_MAX_FILES ||
           !Array.isArray(manifest.deletedPaths) || manifest.files.length + manifest.deletedPaths.length < 1 ||
           manifest.files.length + manifest.deletedPaths.length > RUNNER_ARTIFACT_MAX_FILES) {
