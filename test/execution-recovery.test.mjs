@@ -17,6 +17,7 @@ test('GitHub authentication failures become a reconnect handoff, not a blind ret
 test('GitHub authorization and server configuration failures are not confused with login', () => {
   assert.equal(classifyExecutionBlocker({ code: 'GITHUB_PERMISSION_DENIED' }).category, 'authorization_required');
   assert.equal(classifyExecutionBlocker({ code: 'GITHUB_REPOSITORY_NOT_GRANTED' }).action, 'grant_repository');
+  assert.equal(classifyExecutionBlocker({ code: 'GITHUB_ACCOUNT_SELECTION_REQUIRED' }).action, 'select_account');
   assert.equal(classifyExecutionBlocker({ code: 'GITHUB_OAUTH_NOT_CONFIGURED' }).category, 'integration_not_configured');
   assert.equal(classifyExecutionBlocker({ code: 'GITHUB_OAUTH_NOT_CONFIGURED' }).safeToRetry, false);
 });
