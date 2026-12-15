@@ -1,15 +1,17 @@
 const fail = code => { throw new Error(code); };
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const MESSAGE_PREFIX = 'mission-agent-message:';
+const sha256 = value => createHash('sha256').update(value).digest('hex');
+import { createHash } from 'node:crypto';
 
 /**
  * Adapts the Agent Bus to the existing atomic Mission event journal.
  * No parallel KV namespace or second source of truth is introduced.
  */
-export function createMissionJournalAgentMessageStore({ missionStore, resolveProjectId } = {}) {
+export function createMissionJournalAgentMessageStore({ missionStore, resolveProjectId, resolveMissionId } = {}) {
   if (typeof missionStore?.getMission !== 'function' ||
       typeof missionStore?.append !== 'function' ||
-      typeof missionStore?.listEvents !== 'function' || typeof resolveProjectId !== 'function') {
+      typeof missionStore?.listEvents !== 'function' || typeof resolveProjectId !== 'function' || typeof resolveMissionId !== 'function') {
     fail('MISSION_AGENT_JOURNAL_STORE_REQUIRED');
   }
 
@@ -18,7 +20,7 @@ export function createMissionJournalAgentMessageStore({ missionStore, resolvePro
         !isRecord(record) || record.schema !== 'nyaninja/mission-agent-message/v1') {
       fail('MISSION_AGENT_JOURNAL_APPEND_INVALID');
     }
-    const expectedKey = MESSAGE_PREFIX + record.missionId + ':' + record.messageId;
+    const expectedKey = MESSAGE_PREFIX + sha256(record.missionId) + ':' + sha256(record.messageId);
     if (key !== expectedKey) fail('MISSION_AGENT_JOURNAL_KEY_MISMATCH');
     const projectId = await resolveProjectId(record.missionId);
     if (typeof projectId !== 'string' || !projectId) fail('MISSION_AGENT_JOURNAL_PROJECT_UNRESOLVED');
@@ -45,8 +47,13 @@ export function createMissionJournalAgentMessageStore({ missionStore, resolvePro
   async function list(prefix) {
     if (typeof prefix !== 'string' || !prefix.startsWith(MESSAGE_PREFIX) ||
         !prefix.endsWith(':')) fail('MISSION_AGENT_JOURNAL_QUERY_INVALID');
-    const missionId = prefix.slice(MESSAGE_PREFIX.length, -1);
-    if (!missionId || missionId.includes(':')) fail('MISSION_AGENT_JOURNAL_QUERY_INVALID');
+    const missionDigest = prefix.slice(MESSAGE_PREFIX.length, -1);
+    if (!/^[a-f0-9]{64}$/.test(missionDigest)) fail('MISSION_AGENT_JOURNAL_QUERY_INVALID');
+    // Resolve only the requested Mission through the trusted resolver; never derive
+    // project identity from untrusted message content.
+    const missionId = await resolveMissionId?.(missionDigest);
+    if (typeof missionId !== 'string' || !missionId) return [];
+    if (sha256(missionId) !== missionDigest) fail('MISSION_AGENT_JOURNAL_MISSION_HASH_MISMATCH');
     const projectId = await resolveProjectId(missionId);
     if (typeof projectId !== 'string' || !projectId) return [];
     const mission = await missionStore.getMission({ projectId, missionId });
