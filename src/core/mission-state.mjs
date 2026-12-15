@@ -30,7 +30,7 @@ export const MISSION_EVENT_TYPES = Object.freeze([
   'mission.approval_denied', 'mission.pause_requested', 'mission.resume_requested',
   'mission.cancel_requested', 'mission.cancelled', 'mission.failed',
   'mission.reconciliation_required', 'mission.reconciled',
-  'mission.message_received', 'mission.assistant_response', 'mission.agent_run_started', 'mission.agent_run_completed', 'mission.agent_activity', 'mission.runner_activity', 'mission.reality_evidence_recorded', 'mission.task_activity', 'mission.repair_capsule_recorded', 'mission.repair_candidate_applied', 'mission.repair_verification_required', 'mission.repair_verification_started', 'mission.repair_check_recorded', 'mission.repair_verification_completed', 'mission.checkpoint_saved'
+  'mission.message_received', 'mission.assistant_response', 'mission.agent_run_started', 'mission.agent_run_completed', 'mission.agent_activity', 'mission.agent_message', 'mission.runner_activity', 'mission.reality_evidence_recorded', 'mission.task_activity', 'mission.repair_capsule_recorded', 'mission.repair_candidate_applied', 'mission.repair_verification_required', 'mission.repair_verification_started', 'mission.repair_check_recorded', 'mission.repair_verification_completed', 'mission.checkpoint_saved'
 ]);
 
 const fail = code => { throw new Error(code); };
@@ -723,6 +723,20 @@ export function reduceMission(current, event) {
       if (payload.episodeSha256 != null && !/^[a-f0-9]{64}$/.test(payload.episodeSha256)) {
         fail('MISSION_REPAIR_EPISODE_DIGEST_INVALID');
       }
+      break;
+    }
+    case 'mission.agent_message': {
+      const message = payload.message;
+      if (!isRecord(message) || message.schema !== 'nyaninja/mission-agent-message/v1' ||
+          message.missionId !== event.missionId || message.planDigest !== planDigest ||
+          typeof message.messageId !== 'string' || typeof message.fromAgentId !== 'string' ||
+          typeof message.toAgentId !== 'string' || typeof message.type !== 'string' ||
+          typeof message.messageDigest !== 'string' || !/^[a-f0-9]{64}$/.test(message.messageDigest)) {
+        fail('MISSION_AGENT_MESSAGE_EVENT_INVALID');
+      }
+      const { messageDigest, ...messageBody } = message;
+      const actualDigest = createHash('sha256').update(canonicalJson(messageBody)).digest('hex');
+      if (actualDigest !== messageDigest) fail('MISSION_AGENT_MESSAGE_EVENT_DIGEST_INVALID');
       break;
     }
     case 'mission.checkpoint_saved':
