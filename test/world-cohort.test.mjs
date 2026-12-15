@@ -54,3 +54,11 @@ test('rejects duplicate strategies and tampered cohort digests', () => {
   assert.equal(verifyWorldCohort({ ...cohort, worlds: [{ ...cohort.worlds[0], hypothesis: 'tampered' }, cohort.worlds[1]] }, { compiledPlan: plan }), false);
   assert.equal(verifyWorldCohort(cohort, { compiledPlan: compile([task('alpha'), task('beta')]) }), true);
 });
+
+test('requires complete task coverage and rejects altered safety boundaries', () => {
+  const largerPlan = compile([task('alpha'), task('beta'), task('gamma')]);
+  assert.throws(() => compileWorldCohort({ compiledPlan: largerPlan, worlds }), /WORLD_COHORT_TASK_COVERAGE_INCOMPLETE/);
+  const plan = compile([task('alpha'), task('beta')]);
+  const cohort = compileWorldCohort({ compiledPlan: plan, worlds });
+  assert.equal(verifyWorldCohort({ ...cohort, boundary: { ...cohort.boundary, independentVerificationRequired: false } }, { compiledPlan: plan }), false);
+});
