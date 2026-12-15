@@ -622,9 +622,11 @@ export function createRunnerBridge({
               attestation.evidenceDigest !== evidenceDigest ||
               attestation.implementationSha256 !== profile.implementationSha256 ||
               attestation.environmentSha256 !== profile.environmentSha256 ||
-              !validTime(attestation.issuedAt) ||
+              !validTime(attestation.issuedAt) || !validTime(current.verification.startedAt) ||
+              Date.parse(attestation.issuedAt) < Date.parse(current.verification.startedAt) - 30_000 ||
               Date.parse(attestation.issuedAt) > Date.parse(time()) + 30_000 ||
               Date.parse(time()) - Date.parse(attestation.issuedAt) > 10 * 60_000 ||
+              Date.parse(time()) - Date.parse(current.verification.startedAt) > 10 * 60_000 ||
               typeof attestation.signature !== 'string' || !/^[A-Za-z0-9_-]{86}$/.test(attestation.signature)) {
             fail('RUNNER_VERIFIER_ATTESTATION_BINDING_INVALID');
           }
