@@ -69,6 +69,6 @@ export function verifyWorldModel(model) {
   if (!model || model.schema !== 'nyaninja/worldforge-model/v1' || !HASH.test(model.digest ?? '') ||
       model.constraints?.noArbitraryCode !== true || model.constraints?.explicitUnits !== true ||
       model.constraints?.conservationAudited !== true) return false;
-  const { digest, ...payload } = model;
+  const { digest, journalReceipt: _journalReceipt, ...payload } = model;
   return sha(payload) === digest;
 }
