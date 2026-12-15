@@ -472,6 +472,36 @@ export async function runAgent({
   };
   upsertAegis(messages);
   upsertAegis(baseMessages);
+  // Predict likely tool failures from bounded receipts and trusted registry metadata.
+  // This forecast never changes availability, permissions or execution.
+  const registeredToolDescriptors=typeof registry.names==='function'
+   ?registry.names().slice(0,64).map(name=>registry.get(name)).filter(Boolean).map(tool=>({
+    name:tool.name,version:tool.version,risk:tool.risk,availability:tool.availability,effects:tool.effects
+   })):[];
+  const toolFailureForecast=forecastToolFailures({receipts:journal.entries,tools:registeredToolDescriptors});
+  const toolForecastKey=JSON.stringify(toolFailureForecast.forecasts.map(item=>({
+   toolName:item.toolName,score:item.score,level:item.level,observations:item.observations
+  })));
+  emit({type:'agent.tool_failure_forecast',step,digest:toolFailureForecast.digest,
+   forecasts:toolFailureForecast.forecasts.slice(0,8),coupling:toolFailureForecast.coupling,
+   coverage:toolFailureForecast.coverage,actionTaken:false,executionAuthority:'none'});
+  const toolForecastMessage={role:'system',content:formatToolFailureForecast(toolFailureForecast)};
+  const upsertToolForecast=list=>{
+   const index=list.findIndex(message=>message?.role==='system'&&typeof message.content==='string'&&
+    message.content.startsWith('TOOL FAILURE FORECAST (bounded heuristic; advisory only):'));
+   if(index>=0)list[index]=toolForecastMessage;
+   else list.splice(Math.max(0,list.length-1),0,toolForecastMessage);
+  };
+  upsertToolForecast(messages);
+  upsertToolForecast(baseMessages);
+  if(toolForecastKey!==lastToolFailureForecastKey){
+   await record({kind:'cognition',name:'tool.failure_forecast',status:'completed',
+    input:{step,source:'bounded_registry_metadata_and_recent_tool_receipts'},
+    output:{digest:toolFailureForecast.digest,forecasts:toolFailureForecast.forecasts.slice(0,8),
+     coupling:toolFailureForecast.coupling,coverage:toolFailureForecast.coverage,
+     actionTaken:false,registryChanged:false,executionBlocked:false,executionAuthority:'none'}});
+   lastToolFailureForecastKey=toolForecastKey;
+  }
   // Thermal Horizon measures cognitive pressure without spending another model call.
   // Its dimensionless index separates uncertainty, stagnation and resource pressure.
   const thermal=observeThermalHorizon({receipts:journal.entries,noProgressStreak:stalled,
@@ -501,7 +531,7 @@ export async function runAgent({
   // Shared-journal agreement is corroboration, never independent verification.
   const latestSenseReceipt=[...(journal.entries??[])].reverse().find(entry=>entry?.kind==='tool'&&Number.isSafeInteger(entry?.seq));
   const senseFabric=buildMissionSenseFabric({
-   thermal,aegis,phantom,resonance:currentResonanceField,shadowThread,
+   thermal,aegis,phantom,resonance:currentResonanceField,shadowThread,toolForecast:toolFailureForecast,
    latestReceiptSeq:Number.isSafeInteger(latestSenseReceipt?.seq)?latestSenseReceipt.seq:null
   });
   const cognitiveIntent=resolveCognitiveIntent({signals:senseFabric.signals,taskRisk:'unknown'});
