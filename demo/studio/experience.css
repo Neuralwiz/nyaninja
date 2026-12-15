@@ -122,6 +122,42 @@ html, body { background:#090a0b; }
   border-color:rgba(139,156,255,.5);
   box-shadow:0 0 0 3px rgba(139,156,255,.09),0 14px 48px -30px rgba(0,0,0,.95);
 }
+
+.attach-screenshot {
+  display:grid;
+  place-items:center;
+  flex:0 0 42px;
+  width:42px;
+  height:42px;
+  margin:0 1px 1px 0;
+  padding:0;
+  border:1px solid transparent;
+  border-radius:12px;
+  background:transparent;
+  color:#8995a5;
+  cursor:pointer;
+  transition:background .16s ease,color .16s ease,border-color .16s ease;
+}
+.attach-screenshot svg {
+  width:19px;
+  height:19px;
+  fill:none;
+  stroke:currentColor;
+  stroke-width:1.65;
+  stroke-linecap:round;
+  stroke-linejoin:round;
+}
+.attach-screenshot:hover:not(:disabled) {
+  border-color:rgba(235,240,248,.09);
+  background:rgba(255,255,255,.045);
+  color:#e4e9f2;
+}
+.attach-screenshot:focus-visible {
+  outline:2px solid rgba(139,156,255,.8);
+  outline-offset:2px;
+}
+.attach-screenshot:disabled { opacity:.35; cursor:not-allowed; }
+#chatImageInput[hidden] { display:none; }
 #commandInput { font-size:15px; line-height:1.55; }
 .studio .send {
   width:44px; min-width:44px; height:44px;
