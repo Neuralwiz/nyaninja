@@ -4,7 +4,8 @@ import { createMissionReplaySnapshot } from './mission-replay-projection.mjs';
 import { createMissionDnaSnapshot, compareMissionDna, buildMissionCausalGraph } from './mission-dna.mjs';
 import { projectMissionSignals, backtraceMissionFailure } from './echo-field.mjs';
 import { analyzeEchoTomography } from './echo-tomography.mjs';
-import { runAgent } from './agent-loop.mjs';
+import { runAgent, runPolicy } from './agent-loop.mjs';
+import { ToolRegistry, validateToolArguments } from './tool-registry.mjs';
 import { runMissionTaskGraph as executeMissionTaskGraph } from './mission-task-scheduler.mjs';
 import { createMissionTaskDispatcher } from './mission-task-dispatcher.mjs';
 import { deriveMissionConcurrencyBudget } from './mission-concurrency-budget.mjs';
@@ -29,7 +30,7 @@ export function createNyaNinjaRuntime({
   runId, journal = null, store = memoryJournalStore(), idempotency = null, verifyPatternProof = null,
   specialists = [], botProfiles = [], projectId = null, missionId = null, attemptId = null, repository = null,
   sourceCommitSha = null, workspaceRevision = null, now = () => new Date(),
-  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null, executeWorkspaceTask = null, projectMemoryStore = null, verifyMissionTwinTrial = null, getMissionConcurrencyTelemetry = null, missionRunnerExecutor = null, missionRunnerCapabilityBindings = [], missionAgentMessaging = null
+  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null, executeWorkspaceTask = null, projectMemoryStore = null, verifyMissionTwinTrial = null, getMissionConcurrencyTelemetry = null, missionRunnerExecutor = null, missionRunnerCapabilityBindings = [], missionAgentMessaging = null, missionWorkerModel = null
 } = {}) {
   if (typeof runId !== 'string' || !runId.trim()) throw new Error('RUNTIME_RUN_ID_REQUIRED');
   if (getMissionConcurrencyTelemetry !== null && typeof getMissionConcurrencyTelemetry !== 'function') throw new Error('RUNTIME_CONCURRENCY_TELEMETRY_PROVIDER_INVALID');
@@ -116,6 +117,153 @@ export function createNyaNinjaRuntime({
     return result;
   };
 
+  const executeMissionBotTask = missionWorkerModel && missionAgentMessaging ? async ({
+    task, tool, arguments: args, executionContext, workerProfile, agentMessaging, signal
+  }) => {
+    if (!workerProfile || workerProfile.maxRisk !== 'read' || task.risk !== 'read' ||
+        tool.risk !== 'read' || tool.approvalPolicy === 'always' || !agentMessaging) {
+      throw new Error('MISSION_BOT_AUTONOMOUS_SCOPE_DENIED');
+    }
+    const workerRunId = runId + ':worker:' + task.id + ':' + executionContext.claimId;
+    const registry = new ToolRegistry();
+    registry.register({
+      name: tool.name, version: tool.version, description: tool.description,
+      risk: tool.risk, approvalPolicy: tool.approvalPolicy,
+      capabilities: [...tool.capabilities], effects: [...tool.effects],
+      inputSchema: tool.inputSchema, ...(tool.outputSchema ? { outputSchema: tool.outputSchema } : {}),
+      timeoutMs: tool.timeoutMs,
+      execute: async (toolArguments, context) => {
+        await executionContext.assertMissionRunFence?.();
+        return tool.execute(structuredClone(toolArguments), {
+          ...executionContext, signal: context.signal,
+          idempotencyKey: context.idempotencyKey, operationId: context.operationId,
+          onEvent: executionContext.onEvent
+        });
+      }
+    });
+    registry.register({
+      name: 'mission_agent_send', version: '1.0.0',
+      description: 'Send a bounded, typed message to another worker assigned to this exact Mission, or broadcast to assigned workers.',
+      risk: 'write', approvalPolicy: 'never',
+      capabilities: ['mission.agent.message.send'], effects: ['mission.agent.message'],
+      inputSchema: {
+        type: 'object',
+        properties: {
+          messageId: { type: 'string', minLength: 1, maxLength: 128 },
+          toAgentId: { type: 'string', minLength: 1, maxLength: 64 },
+          type: { type: 'string', enum: [
+            'task.proposed', 'task.assigned', 'agent.started', 'agent.finding',
+            'agent.question', 'agent.challenge', 'agent.handoff', 'agent.blocked',
+            'agent.result', 'agent.review', 'agent.disagreement', 'agent.consensus'
+          ] },
+          payload: { type: 'object' },
+          correlationId: { type: 'string', maxLength: 128 },
+          causationId: { type: 'string', maxLength: 128 }
+        },
+        required: ['messageId', 'toAgentId', 'type', 'payload'],
+        additionalProperties: false
+      },
+      execute: async (message, context) => {
+        await executionContext.assertMissionRunFence?.();
+        return agentMessaging.send({ ...message });
+      }
+    });
+    registry.register({
+      name: 'mission_agent_inbox', version: '1.0.0',
+      description: 'Read this assigned worker’s Mission-scoped inbox, including direct messages and explicit broadcasts.',
+      risk: 'read', approvalPolicy: 'never',
+      capabilities: ['mission.agent.message.read'], effects: ['mission.agent.message.read'],
+      inputSchema: {
+        type: 'object',
+        properties: {
+          after: { type: 'string', minLength: 1, maxLength: 128 },
+          limit: { type: 'integer', minimum: 1, maximum: 100 }
+        },
+        additionalProperties: false
+      },
+      execute: async (query, context) => {
+        await executionContext.assertMissionRunFence?.();
+        return agentMessaging.list(query);
+      }
+    });
+
+    const workerAnswerPolicy = {
+      async validate(answer, receipts) {
+        let value;
+        try { value = JSON.parse(answer); } catch {
+          return { ok: false, violations: ['MISSION_WORKER_RESULT_JSON_REQUIRED'] };
+        }
+        if (!isRecord(value)) return { ok: false, violations: ['MISSION_WORKER_RESULT_OBJECT_REQUIRED'] };
+        if (tool.outputSchema) {
+          const checked = validateToolArguments(tool.outputSchema, value);
+          if (!checked.ok) return { ok: false, violations: ['MISSION_WORKER_RESULT_SCHEMA_INVALID'] };
+        }
+        const start = workerReceiptStart;
+        const hasToolEvidence = receipts.slice(start).some(receipt =>
+          receipt?.kind === 'tool' && receipt.name === tool.name && receipt.status === 'ok'
+        );
+        if (!hasToolEvidence) return { ok: false, violations: ['MISSION_WORKER_ASSIGNED_TOOL_EVIDENCE_REQUIRED'] };
+        return { ok: true };
+      },
+      async strip() {
+        return JSON.stringify({ status: 'unknown', reason: 'MISSION_WORKER_RESULT_NOT_VERIFIED' });
+      }
+    };
+    const workerReceiptStart = sharedJournal.entries.length;
+    const goal = [
+      'You are a specialist worker inside an existing NyaNinja Mission.',
+      'Your identity, task claim, plan digest and run generation are assigned by the platform. Never impersonate another worker or claim permissions you do not have.',
+      'TASK: ' + task.goal,
+      'TASK CONTEXT: ' + canonicalJson(task.context ?? {}),
+      'Your only domain tool is ' + tool.name + '. Use it for read-only evidence gathering; do not invent results.',
+      'You may use mission_agent_inbox to read relevant findings and mission_agent_send to share concise, source-grounded findings, questions, challenges or handoffs with assigned colleagues.',
+      'Return one JSON object that matches the assigned tool output schema exactly' +
+        (tool.outputSchema ? ': ' + canonicalJson(tool.outputSchema) : '.') +
+        ' The result must be grounded in the tool receipts. No markdown fences or prose outside JSON.'
+    ].join('\n');
+    const result = await runAgent({
+      runId: workerRunId, goal, model: missionWorkerModel, registry,
+      authorizeTool: async ({ tool: requested }) => {
+        await executionContext.assertMissionRunFence?.();
+        const allowed = requested.name === tool.name ||
+          requested.name === 'mission_agent_send' || requested.name === 'mission_agent_inbox';
+        if (!allowed) return { allowed: false, reason: 'MISSION_WORKER_TOOL_NOT_ASSIGNED' };
+        if (requested.name === tool.name && requested.risk !== 'read') {
+          return { allowed: false, reason: 'MISSION_WORKER_TOOL_RISK_MISMATCH' };
+        }
+        return { allowed: true };
+      },
+      answerPolicy: workerAnswerPolicy,
+      journal: sharedJournal, idempotency: idempotency ?? undefined,
+      checkpointStore: agentCheckpointStore ?? undefined, checkpointKey: workerRunId,
+      policy: runPolicy({
+        maxSteps: 6, maxToolCalls: 8, maxCallsPerStep: 3,
+        maxRunMs: 90_000, modelTimeoutMs: 60_000, toolTimeoutMs: 20_000,
+        maxModelRetries: 1
+      }),
+      missionMemory: false,
+      missionIdentity: { projectId: executionContext.projectId, missionId: executionContext.missionId },
+      workerProfiles: [workerProfile],
+      specialistRoster: [{ id: workerProfile.id, role: workerProfile.role, focus: task.goal, mode: 'mission_worker' }],
+      signal,
+      onEvent: event => {
+        try { executionContext.onEvent?.({ ...event, taskId: task.id, missionId: executionContext.missionId }); } catch {}
+      }
+    });
+    if (result.status !== 'completed') throw new Error(result.reason ?? 'MISSION_WORKER_AGENT_NOT_COMPLETED');
+    let output;
+    try { output = JSON.parse(result.answer); } catch { throw new Error('MISSION_WORKER_RESULT_JSON_INVALID'); }
+    if (!isRecord(output)) throw new Error('MISSION_WORKER_RESULT_OBJECT_REQUIRED');
+    if (tool.outputSchema) {
+      const checked = validateToolArguments(tool.outputSchema, output);
+      if (!checked.ok) throw new Error('MISSION_WORKER_RESULT_SCHEMA_INVALID');
+    }
+    if (!sharedJournal.entries.slice(workerReceiptStart).some(receipt =>
+      receipt?.kind === 'tool' && receipt.name === tool.name && receipt.status === 'ok'
+    )) throw new Error('MISSION_WORKER_ASSIGNED_TOOL_EVIDENCE_REQUIRED');
+    return output;
+  } : null;
+
   const runMissionGraph = async (input = {}) => {
     const storeForRun = input.store ?? missionTaskStore;
     const getConcurrencyBudget = typeof getMissionConcurrencyTelemetry === 'function'
@@ -182,7 +330,8 @@ export function createNyaNinjaRuntime({
         integrateTaskWorkspaceResult: integrateTaskWorkspaceForRun,
         runnerExecutor: missionRunnerExecutor,
         runnerCapabilityBindings: missionRunnerCapabilityBindings,
-        missionAgentMessaging
+        missionAgentMessaging,
+        executeMissionBotTask
       });
       result = await dispatcher.run({ ...input, getConcurrencyBudget, store: storeForRun, onEvent });
     } else {
