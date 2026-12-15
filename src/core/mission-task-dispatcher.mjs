@@ -139,7 +139,10 @@ export function createMissionTaskDispatcher({
   const bindingMap = validateBindings(bindings);
   const selectedProviders = new Map();
   const providerClaimKey = input => {
-    const values = [input?.missionId, input?.planDigest, input?.taskId, input?.claimId];
+    // The scheduler authorizes before it creates a task claim. Bind the chosen
+    // provider to the committed Mission/task identity, then carry that choice
+    // unchanged into the subsequently claimed execution.
+    const values = [input?.missionId, input?.planDigest, input?.taskId ?? input?.task?.id];
     if (!values.every(value => typeof value === 'string' && value.length > 0 && value.length <= 256)) {
       fail('MISSION_TOOL_PROVIDER_CLAIM_IDENTITY_INVALID');
     }
