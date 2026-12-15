@@ -109,11 +109,15 @@ function validateBindings(bindings) {
  * supply schema-validated arguments, never a tool name or executable capability.
  */
 export function createMissionTaskDispatcher({
-  registry, bindings, botProfiles = [], authorizeTask, verifyTask, consumeApproval = null, now, ownerId = 'commander', executeWorkspaceTask = null, createTaskWorkspace = null, integrateTaskWorkspaceResult = null, runnerExecutor = null, runnerCapabilityBindings = []
+  registry, bindings, botProfiles = [], authorizeTask, verifyTask, consumeApproval = null, now, ownerId = 'commander', executeWorkspaceTask = null, createTaskWorkspace = null, integrateTaskWorkspaceResult = null, runnerExecutor = null, runnerCapabilityBindings = [], missionAgentMessaging = null, executeMissionBotTask = null
 } = {}) {
   if (typeof registry?.get !== 'function') fail('MISSION_TOOL_REGISTRY_REQUIRED');
   if (typeof authorizeTask !== 'function' || typeof verifyTask !== 'function') {
     fail('MISSION_TASK_ADAPTERS_REQUIRED');
+  }
+  if (executeMissionBotTask !== null && typeof executeMissionBotTask !== 'function') fail('MISSION_BOT_EXECUTOR_INVALID');
+  if (missionAgentMessaging !== null && (typeof missionAgentMessaging?.send !== 'function' || typeof missionAgentMessaging?.list !== 'function')) {
+    fail('MISSION_AGENT_MESSAGING_ADAPTER_INVALID');
   }
   const bindingMap = validateBindings(bindings);
   const trustedBotProfiles = normalizeBotProfiles(botProfiles);
@@ -179,8 +183,30 @@ export function createMissionTaskDispatcher({
         ...(input.missionFence ? { missionFence: structuredClone(input.missionFence) } : {})
       });
     }
+    const agentMessaging = worker && missionAgentMessaging ? Object.freeze({
+      send: message => {
+        if (!isRecord(message) || typeof message.messageId !== 'string' ||
+            typeof message.toAgentId !== 'string' || typeof message.type !== 'string' ||
+            !isRecord(message.payload)) fail('MISSION_AGENT_MESSAGE_INPUT_INVALID');
+        return missionAgentMessaging.send({
+          projectId: input.projectId, missionId: input.missionId,
+          planDigest: input.planDigest, taskId: input.taskId, claimId: input.claimId,
+          missionFence: structuredClone(input.missionFence), fromAgentId: worker.id,
+          messageId: message.messageId, toAgentId: message.toAgentId,
+          type: message.type, payload: structuredClone(message.payload),
+          ...(message.correlationId !== undefined ? { correlationId: message.correlationId } : {}),
+          ...(message.causationId !== undefined ? { causationId: message.causationId } : {})
+        });
+      },
+      list: ({ after = null, limit = 50 } = {}) => missionAgentMessaging.list({
+        projectId: input.projectId, missionId: input.missionId,
+        planDigest: input.planDigest, taskId: input.taskId, claimId: input.claimId,
+        missionFence: structuredClone(input.missionFence), agentId: worker.id, after, limit
+      })
+    }) : null;
     const executionContext = {
       signal,
+      ...(typeof input.onEvent === 'function' ? { onEvent: input.onEvent } : {}),
       idempotencyKey,
       missionId: input.missionId,
       projectId: input.projectId,
@@ -190,9 +216,11 @@ export function createMissionTaskDispatcher({
       ...(input.missionFence ? { missionFence: structuredClone(input.missionFence) } : {}),
       ...(typeof input.assertMissionRunFence === 'function' ? { assertMissionRunFence: input.assertMissionRunFence } : {}),
       capability: structuredClone(task.capability),
+      ...(agentMessaging ? { agentMessaging } : {}),
       ...(worker ? { workerProfile: {
-        id: worker.id, version: worker.version, role: worker.role,
+        id: worker.id, version: worker.version, role: worker.role, description: worker.description,
         mode: worker.mode, maxRisk: worker.maxRisk,
+        capabilities: structuredClone(worker.capabilities), permissions: [...worker.permissions],
         workspaceScope: worker.workspaceScope,
         independentReviewRequired: worker.independentReviewRequired
       } } : {})
@@ -214,7 +242,15 @@ export function createMissionTaskDispatcher({
         planDigest: input.planDigest, taskId: input.taskId, claimId: input.claimId,
         ...(input.missionFence ? { missionFence: structuredClone(input.missionFence) } : {}),
         ...(typeof input.assertMissionRunFence === 'function' ? { assertMissionRunFence: input.assertMissionRunFence } : {}),
-        dependencyResults: structuredClone(dependencyResults ?? {})
+        dependencyResults: structuredClone(dependencyResults ?? {}),
+        ...(agentMessaging ? { agentMessaging } : {}),
+        ...(worker ? { workerProfile: { id: worker.id, version: worker.version, role: worker.role } } : {})
+      });
+    } else if (worker && task.risk === 'read' && typeof executeMissionBotTask === 'function') {
+      output = await executeMissionBotTask({
+        task: structuredClone(taskWithResolvedArguments), tool, arguments: structuredClone(args),
+        executionContext, workerProfile: structuredClone(executionContext.workerProfile),
+        agentMessaging, signal
       });
     } else if (writesWorkspace) {
       // Never let a Mission write tool fall through to a shared project coordinator.
