@@ -219,15 +219,100 @@ export function validateWorldGameRealityObservation(input = {}) {
   return Object.freeze({ ...payload, digest: sha(payload) });
 }
 
+/**
+ * Derive a Reality observation from the actual project_build tool receipt in the
+ * Mission journal. The journal receipt is the source; callers cannot invent
+ * browser/playtest statuses. This is receipt-derived, not an independent release
+ * attestation: the verifier boundary remains explicit.
+ */
+export function createWorldGameRealityObservationFromBuildReceipt({ briefDigest, buildReceipt } = {}) {
+  const validDigest = value => typeof value === 'string' && HASH.test(value);
+  const output = buildReceipt?.output;
+  const artifactDigest = output?.artifactManifest?.artifactDigest;
+  if (!validDigest(briefDigest) || buildReceipt?.kind !== 'tool' ||
+      buildReceipt?.name !== 'project_build' || buildReceipt?.status !== 'ok' ||
+      !validDigest(buildReceipt?.hash) || !validDigest(artifactDigest) ||
+      output?.artifactPreview?.status !== 'available' ||
+      (output.artifactPreview.artifactDigest && output.artifactPreview.artifactDigest !== artifactDigest)) {
+    throw new Error('WORLDFORGE_GAME_BUILD_RECEIPT_INVALID');
+  }
+  const browser = output.browserEvidence ?? {};
+  const audit = output.assetAudit ?? {};
+  const ledger = output.claimLedger ?? null;
+  const browserBound = browser.artifactDigest === artifactDigest;
+  const checks = [];
+  const add = (id, status, value) => checks.push({
+    id, status, evidenceRef: 'mission-journal:' + String(buildReceipt.id),
+    evidenceDigest: sha({ receiptHash: buildReceipt.hash, id, value })
+  });
+  add('build-artifact-identity', 'observed', {
+    artifactDigest, workspaceRevision: output.artifactManifest.workspaceRevision ?? null,
+    planDigest: output.artifactManifest.planDigest ?? null
+  });
+  const auditStatus = audit.status === 'verified' ? 'observed'
+    : audit.status === 'failed' ? 'failed'
+      : audit.status === 'inconclusive' ? 'unknown' : 'not_run';
+  add('asset-manifest-and-usage-audit', auditStatus, {
+    artifactFiles: (output.artifactManifest.files ?? []).map(file => ({
+      path: file.path, sha256: file.sha256
+    })),
+    audit
+  });
+  const browserStatus = !browserBound ? 'unknown'
+    : browser.status === 'inspected' ? 'observed'
+      : browser.status === 'failed' ? 'failed'
+        : browser.status === 'inconclusive' ? 'unknown' : 'not_run';
+  add('browser-runtime-render', browserStatus, browser);
+  const gameplayBound = ledger && ledger.artifactDigest === artifactDigest;
+  const gameplayStatus = !gameplayBound ? 'not_run'
+    : ledger.verdict === 'proven' ? 'observed'
+      : ledger.verdict === 'unplayable' ? 'failed'
+        : ledger.verdict === 'partial' ? 'unknown' : 'not_run';
+  add('gameplay-claim-ledger', gameplayStatus, ledger ?? { status: 'not_run' });
+  const workspaceStatus = output.workspaceIntegrityStatus === 'verified' &&
+    Number.isSafeInteger(output.artifactManifest.workspaceRevision) ? 'observed' : 'unknown';
+  add('source-workspace-identity', workspaceStatus, {
+    workspaceIntegrityStatus: output.workspaceIntegrityStatus ?? 'unknown',
+    workspaceRevision: output.artifactManifest.workspaceRevision ?? null
+  });
+  const status = checks.some(item => item.status === 'failed') ? 'failed'
+    : checks.every(item => item.status === 'observed') ? 'observed'
+      : checks.some(item => item.status === 'unknown') ? 'unknown' : 'not_run';
+  const assetManifestDigest = sha({
+    artifactDigest,
+    assetFiles: (output.artifactManifest.files ?? []).filter(file =>
+      typeof file?.path === 'string' && /(?:^|\\/)assets\\//.test(file.path)),
+    assetAudit: audit
+  });
+  const payload = {
+    schema: 'nyaninja/worldforge-game-reality/v1',
+    briefDigest, buildArtifactDigest: artifactDigest, assetManifestDigest,
+    status, checks,
+    evidenceBoundary: {
+      callerReported: false, missionJournalDerived: true,
+      buildReceiptId: String(buildReceipt.id),
+      buildReceiptHash: buildReceipt.hash,
+      independentlyVerified: false,
+      simulationEvidenceCountedAsRuntime: false,
+      productionPromotion: false
+    },
+    authority: { worldMutated: false, candidatePromoted: false, executionAuthority: 'none' }
+  };
+  return Object.freeze({ ...payload, digest: sha(payload) });
+}
+
 export function verifyWorldGameRealityObservation(observation) {
   if (!observation || observation.schema !== 'nyaninja/worldforge-game-reality/v1' ||
-      observation.evidenceBoundary?.callerReported !== true ||
+      !HASH.test(observation.digest ?? '') ||
       observation.evidenceBoundary?.independentlyVerified !== false ||
       observation.authority?.candidatePromoted !== false ||
       observation.authority?.executionAuthority !== 'none') return false;
-  try {
-    return validateWorldGameRealityObservation(observation).digest === observation.digest;
-  } catch {
-    return false;
-  }
+  const callerReported = observation.evidenceBoundary?.callerReported === true;
+  const missionDerived = observation.evidenceBoundary?.callerReported === false &&
+    observation.evidenceBoundary?.missionJournalDerived === true &&
+    typeof observation.evidenceBoundary?.buildReceiptId === 'string' &&
+    HASH.test(observation.evidenceBoundary?.buildReceiptHash ?? '');
+  if (!callerReported && !missionDerived) return false;
+  const { digest, journalReceipt: _journalReceipt, ...payload } = observation;
+  return sha(payload) === digest;
 }
