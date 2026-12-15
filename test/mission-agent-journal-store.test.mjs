@@ -1,0 +1,82 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { createMissionJournalAgentMessageStore } from '../src/core/mission-agent-journal-store.mjs';
+
+const sha256 = value => createHash('sha256').update(value).digest('hex');
+const missionId = 'mission-123';
+const projectId = 'project-123';
+const planDigest = 'a'.repeat(64);
+const recordBody = {
+  schema: 'nyaninja/mission-agent-message/v1',
+  missionId, planDigest, messageId: 'message-001',
+  fromAgentId: 'architect', toAgentId: 'developer',
+  type: 'agent.finding', correlationId: 'message-001',
+  causationId: null, taskId: 'inspect_core',
+  createdAt: '2026-12-15T12:00:00.000Z',
+  payload: { finding: 'Use the Mission journal as the source of truth.' }
+};
+const record = {
+  ...recordBody,
+  messageDigest: sha256(JSON.stringify(recordBody))
+};
+
+function setup() {
+  const events = [];
+  const missionStore = {
+    async getMission({ projectId: requestedProject, missionId: requestedMission }) {
+      return requestedProject === projectId && requestedMission === missionId
+        ? { projectId, missionId, planDigest } : null;
+    },
+    async append(command) {
+      const prior = events.find(event => event.idempotencyKey === command.idempotencyKey);
+      if (prior) return { created: false, event: structuredClone(prior) };
+      const event = {
+        type: command.type, idempotencyKey: command.idempotencyKey,
+        actor: command.actor, correlationId: command.correlationId,
+        causationId: command.causationId, payload: structuredClone(command.payload)
+      };
+      events.push(event);
+      return { created: true, event: structuredClone(event) };
+    },
+    async listEvents() { return structuredClone(events); }
+  };
+  return {
+    events,
+    adapter: createMissionJournalAgentMessageStore({
+      missionStore,
+      resolveProjectId: async id => id === missionId ? projectId : null,
+      resolveMissionId: async digest => digest === sha256(missionId) ? missionId : null
+    })
+  };
+}
+
+test('journal adapter appends agent messages as ordinary Mission events', async () => {
+  const { adapter, events } = setup();
+  const key = `mission-agent-message:${sha256(missionId)}:${sha256(record.messageId)}`;
+  const result = await adapter.appendIfAbsent(key, record);
+  assert.equal(result.inserted, true);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].type, 'mission.agent_message');
+  assert.equal(events[0].actor.kind, 'capability');
+  assert.deepEqual(events[0].payload.message, record);
+});
+
+test('journal adapter inherits Mission idempotency and rejects key substitution', async () => {
+  const { adapter, events } = setup();
+  const key = `mission-agent-message:${sha256(missionId)}:${sha256(record.messageId)}`;
+  assert.equal((await adapter.appendIfAbsent(key, record)).inserted, true);
+  assert.equal((await adapter.appendIfAbsent(key, record)).inserted, false);
+  assert.equal(events.length, 1);
+  await assert.rejects(adapter.appendIfAbsent(key + 'x', record), /MISSION_AGENT_JOURNAL_KEY_MISMATCH/);
+});
+
+test('journal adapter refuses stale plan bindings and unknown mission lookups', async () => {
+  const { adapter } = setup();
+  const key = `mission-agent-message:${sha256(missionId)}:${sha256(record.messageId)}`;
+  await assert.rejects(
+    adapter.appendIfAbsent(key, { ...record, planDigest: 'b'.repeat(64) }),
+    /MISSION_AGENT_JOURNAL_MISSION_BINDING_INVALID/
+  );
+  assert.deepEqual(await adapter.list(`mission-agent-message:${'c'.repeat(64)}:`), []);
+});
