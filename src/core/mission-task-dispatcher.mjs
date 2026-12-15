@@ -222,13 +222,24 @@ export function createMissionTaskDispatcher({
     return { binding, tool, worker, runnerBound, providerSelection };
   };
 
+  const refreshSelectedProvider = selection => {
+    const current = registry.get(selection?.tool?.name);
+    if (!current || current.version !== selection.tool.version || current.availability !== true) {
+      fail('MISSION_SELECTED_TOOL_PROVIDER_BECAME_UNAVAILABLE');
+    }
+    if (toolContractDigest(current) !== selection.providerSelection.contractSha256) {
+      fail('MISSION_SELECTED_TOOL_PROVIDER_CONTRACT_CHANGED');
+    }
+    return { ...selection, tool: current };
+  };
+
   const executeTask = async input => {
     const { task, signal, idempotencyKey, dependencyResults } = input;
     const claimKey = providerClaimKey(input);
-    const selected = selectedProviders.get(claimKey);
-    if (!selected) fail('MISSION_TOOL_PROVIDER_NOT_AUTHORIZED');
+    const cached = selectedProviders.get(claimKey);
+    if (!cached) fail('MISSION_TOOL_PROVIDER_NOT_AUTHORIZED');
+    const selected = refreshSelectedProvider(cached);
     const { tool, worker, runnerBound, providerSelection } = selected;
-    if (tool.availability !== true) fail('MISSION_SELECTED_TOOL_PROVIDER_BECAME_UNAVAILABLE');
     const args = resolveTaskArguments(task, dependencyResults);
     const taskWithResolvedArguments = { ...task, context: { ...task.context, toolArguments: args } };
     const validation = validateToolArguments(tool.inputSchema, args);
@@ -382,11 +393,9 @@ export function createMissionTaskDispatcher({
     let tool, resolved, claimKey;
     try {
       claimKey = providerClaimKey(input);
-      resolved = selectedProviders.get(claimKey) ?? resolveTool(input.task);
+      const cached = selectedProviders.get(claimKey);
+      resolved = cached ? refreshSelectedProvider(cached) : resolveTool(input.task);
       tool = resolved.tool;
-      if (selectedProviders.has(claimKey) && tool.availability !== true) {
-        return { allowed: false, reason: 'MISSION_SELECTED_TOOL_PROVIDER_BECAME_UNAVAILABLE' };
-      }
     } catch (error) {
       return { allowed: false, reason: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? ''))
         ? String(error.message) : 'MISSION_TOOL_BINDING_UNAVAILABLE' };
