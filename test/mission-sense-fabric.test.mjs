@@ -62,6 +62,16 @@ test('ignores phantom forecasts and maps only actual phantom hotpoints', () => {
   assert.equal(state.pulse.mode, 'watchful');
 });
 
+test('adds elevated tool risk as a forecast, not an observed fact', () => {
+  const state = buildMissionSenseFabric({
+    toolForecast: { forecasts: [{ toolName: 'dangerous_tool', score: 82, level: 'critical' }] }
+  });
+  const risk = state.signals.find(item => item.id === 'tool_failure_risk');
+  assert.equal(risk.evidenceKind, 'forecast');
+  assert.equal(risk.present, false);
+  assert.equal(risk.value, 82);
+});
+
 test('verifies digest, bounds and advisory boundaries', () => {
   const state = buildMissionSenseFabric({ thermal });
   assert.equal(verifyMissionSenseFabric(state), true);
