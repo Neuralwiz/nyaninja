@@ -88,6 +88,7 @@ export function projectRunnerJobToMissionTaskState(job) {
       result: { ...identity, ...(missionArtifactDigest ? { artifactDigest: missionArtifactDigest } : {}) },
       verification: {
         status: 'passed', verifierId: verification.verifierId,
+        ...(verification.attestationRequired === true ? { attestationRequired: true } : {}),
         evaluatorSha256: verification.evaluatorSha256,
         evidenceDigest: verification.evidenceDigest,
         ...(missionArtifactDigest ? { artifactDigest: missionArtifactDigest } : {}),
@@ -111,6 +112,7 @@ export function projectRunnerJobToMissionTaskState(job) {
       result: { ...identity, ...(missionArtifactDigest ? { artifactDigest: missionArtifactDigest } : {}) },
       verification: {
         status: 'failed', verifierId: verification.verifierId,
+        ...(verification.attestationRequired === true ? { attestationRequired: true } : {}),
         evaluatorSha256: verification.evaluatorSha256,
         evidenceDigest: verification.evidenceDigest,
         ...(missionArtifactDigest ? { artifactDigest: missionArtifactDigest } : {}),
@@ -145,6 +147,7 @@ export function buildRunnerMissionTaskSettlementEvent({ job, link, state, taskSt
         taskState.verification?.artifactDigest !== job.artifactDigest ||
         state.verification?.artifactDigest !== job.artifactDigest)) ||
       taskState.verification?.status !== state.verification.status ||
+      taskState.verification?.attestationRequired !== state.verification.attestationRequired ||
       taskState.verification?.verifierId !== state.verification.verifierId ||
       taskState.verification?.evaluatorSha256 !== state.verification.evaluatorSha256 ||
       taskState.verification?.evidenceDigest !== state.verification.evidenceDigest ||
