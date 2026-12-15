@@ -334,6 +334,18 @@ export async function runAgent({
    else emit({type:'agent.checkpoint_cleanup_deferred'});
   } catch { emit({type:'agent.checkpoint_cleanup_deferred'}); }
  };
+ // Suppress a runtime capability after its first deterministic block. Rebuild this set from
+ // checkpointed recovery instructions so a Worker restart cannot cause the same shell retry.
+ const suppressedTools=new Map();
+ for(const message of messages) {
+  if(message?.role!=='system'||typeof message.content!=='string')continue;
+  if(!message.content.startsWith('EXECUTION RECOVERY DECISION'))continue;
+  const toolName=message.content.match(/^Tool: ([a-z][a-z0-9_]{1,63})$/m)?.[1];
+  const reason=message.content.match(/^Reason: ([A-Z0-9_:-]{1,120})$/m)?.[1];
+  const category=message.content.match(/^Classification: ([a-z_]{1,64})$/m)?.[1];
+  if(toolName&&reason&&category!=='invalid_arguments'&&category!=='transient_failure')suppressedTools.set(toolName,reason);
+  if(toolName&&['TOOL_NOT_REGISTERED','TOOL_RUNTIME_UNAVAILABLE','CAPABILITY_NOT_ENABLED_FOR_RUN'].includes(reason))suppressedTools.set(toolName,reason);
+ }
  // Long-mission working memory (opt-in): plan, findings, stall and early-quit guards, context rebase.
  const planTool={...UPDATE_PLAN_TOOL,capabilities:[],effects:[],approvalPolicy:'policy',idempotency:'per_call'};
  const toolsForModel=()=>forceFinal?[]:[...registry.listForModel({capabilities:toolCapabilities}),...(mission?[planTool]:[])];
@@ -541,14 +553,24 @@ export async function runAgent({
    }
    toolCalls++; if(toolCalls>policy.maxToolCalls){await drain();return {status:'blocked',reason:'TOOL_CALL_BUDGET',receipts:allReceipts,journal};}
    const tool=registry.get(call?.name);
+   const requestedToolName=String(call?.name||'unknown');
+   const suppressedReason=suppressedTools.get(requestedToolName);
+   if(suppressedReason) {
+    const recoveryHint='This tool was already blocked in this run ('+suppressedReason+'). The repeated call was suppressed before execution. Choose a different registered capability or explain why no safe alternative exists.';
+    const receipt=await record({kind:'tool',name:requestedToolName,status:'blocked',input:call?.arguments||null,output:{reason:'TOOL_RETRY_SUPPRESSED',previousReason:suppressedReason}});
+    messages.push({role:'tool',name:requestedToolName,toolCallId:call.id,content:bounded({status:'blocked',reason:'TOOL_RETRY_SUPPRESSED',previousReason:suppressedReason,recoveryHint,receipt:receipt.id})});
+    emit({type:'agent.tool_retry_suppressed',name:requestedToolName,reason:suppressedReason});
+    continue;
+   }
    if(tool?.concurrency!=='parallel'){const early=await drain();if(early)return early;}
-   emit({type:'agent.tool_started',step,name:String(call?.name||'unknown'),subject:toolCallSubject(call?.name,call?.arguments),toolPurpose:tool?.description?String(tool.description).slice(0,240):null});
+   emit({type:'agent.tool_started',step,name:requestedToolName,subject:toolCallSubject(call?.name,call?.arguments),toolPurpose:tool?.description?String(tool.description).slice(0,240):null});
    const capabilityDenied=tool&&Array.isArray(toolCapabilities)&&(tool.capabilities.length===0||tool.capabilities.some(capability=>!toolCapabilities.includes(capability)));
    if(!tool||!tool.availability||capabilityDenied||!isPlainObject(call?.arguments)) {
     const toolName=String(call?.name||'unknown');
     const blockedReason=!tool?'TOOL_NOT_REGISTERED':!tool.availability?'TOOL_RUNTIME_UNAVAILABLE':capabilityDenied?'CAPABILITY_NOT_ENABLED_FOR_RUN':'TOOL_ARGUMENTS_INVALID';
     const missingCapabilities=capabilityDenied?(tool?.capabilities??[]).filter(capability=>!toolCapabilities.includes(capability)):[];
     const diagnosis=classifyExecutionBlocker({code:blockedReason,toolName,availabilityReason:tool?.availabilityReason});
+    if(blockedReason!=='TOOL_ARGUMENTS_INVALID')suppressedTools.set(toolName,blockedReason);
     const alternatives=registry.listForModel({capabilities:toolCapabilities}).map(item=>item.name).filter(name=>name!==toolName);
     const recoveryInstruction=buildExecutionRecoveryInstruction({toolName,diagnosis,availableTools:alternatives,missingCapabilities});
     const receipt=await record({kind:'tool',name:toolName,status:'blocked',input:call?.arguments||null,output:{
@@ -784,6 +806,7 @@ export async function runAgent({
     const rawFailure=String(error?.message||'TOOL_EXECUTION_FAILED');
     const failureCode=/^[A-Z0-9_:-]{1,100}$/.test(rawFailure)?rawFailure:'TOOL_EXECUTION_FAILED';
     const diagnosis=classifyExecutionBlocker({code:failureCode,toolName:tool.name,availabilityReason:tool.availabilityReason,message:rawFailure});
+    if(!['invalid_arguments','transient_failure'].includes(diagnosis.category))suppressedTools.set(tool.name,failureCode);
     const alternatives=registry.listForModel({capabilities:toolCapabilities}).map(item=>item.name).filter(name=>name!==tool.name);
     const recoveryInstruction=buildExecutionRecoveryInstruction({toolName:tool.name,diagnosis,availableTools:alternatives});
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
