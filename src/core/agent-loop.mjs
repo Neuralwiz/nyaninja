@@ -416,10 +416,11 @@ export async function runAgent({
    candidateCount:currentResonanceField.candidateCount,dampedCount:currentResonanceField.damped.length,
    analogyCount:currentResonanceField.analogies.length});
   // Shadow Phantom reads receipts and existing run-budget counters; it performs no work of its own.
+  const latestToolReceipt=[...(journal.entries??[])].reverse().find(entry=>entry?.kind==='tool');
   const phantom=observePhantom({
    receipts:journal.entries, noProgressStreak:stalled, elapsedMs:now()-started,
    remainingMs:remainingRunMs(), maxRunMs:policy.maxRunMs, now:now(),
-   progress:stalled===0, previousReflex:phantomReflex
+   progress:latestToolReceipt?.status==='ok', previousReflex:phantomReflex
   });
   phantomReflex=phantom.reflex;
   const shadowThread=buildShadowThread({phantom,resonance:currentResonanceField});
