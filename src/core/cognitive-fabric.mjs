@@ -73,7 +73,8 @@ export function resolveCognitiveIntent({ signals = [], taskRisk = 'unknown', use
   } else if (value('productive_progress') >= 60 && value('evidence_density') >= 50) {
     primary = 'continue';
     rationale = 'Evidence-backed progress is present; continue without unnecessary strategy churn.';
-  } else if (value('novelty_opportunity') >= 60) {
+  } else if (byId.novelty_opportunity?.evidenceKind !== 'forecast' &&
+      (byId.novelty_opportunity?.confidence ?? 0) >= 50 && value('novelty_opportunity') >= 60) {
     primary = 'explore_hypotheses';
     rationale = 'Independent strategy and analogy observers found a bounded alternative worth testing as a hypothesis.';
     curiosity = { breadth: 75, hypothesisGeneration: 80, assumptionChallenge: 70 };
