@@ -218,8 +218,9 @@ export function createMissionTaskDispatcher({
       capability: structuredClone(task.capability),
       ...(agentMessaging ? { agentMessaging } : {}),
       ...(worker ? { workerProfile: {
-        id: worker.id, version: worker.version, role: worker.role,
+        id: worker.id, version: worker.version, role: worker.role, description: worker.description,
         mode: worker.mode, maxRisk: worker.maxRisk,
+        capabilities: structuredClone(worker.capabilities), permissions: [...worker.permissions],
         workspaceScope: worker.workspaceScope,
         independentReviewRequired: worker.independentReviewRequired
       } } : {})
