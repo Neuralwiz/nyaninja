@@ -4,7 +4,7 @@ WorldForge is a simulation capability inside the existing NyaNinja Mission runti
 
 ## Current vertical slice
 
-1. **World model** — declarative nodes, typed resources, stocks, production, demand, capacities and directed flows. Every resource has an explicit unit. Model-authored executable code is not accepted.
+1. **World model** — declarative nodes, typed resources, stocks, production, demand, capacities, directed flows and optional bounded production/demand volatility. Every resource has an explicit unit. Model-authored executable code is not accepted.
 2. **World engine** — deterministic bounded ticks, stable flow ordering and per-resource accounting. Each tick checks:
 
    `opening stock + accepted production = closing stock + consumption + transfer loss + storage loss + spill`
@@ -13,7 +13,7 @@ WorldForge is a simulation capability inside the existing NyaNinja Mission runti
 4. **Paired comparison** — baseline and candidate worlds run the same no-change and stress scenarios. The first version requires matching resource, node and flow identities so every scenario has the same meaning in both worlds.
 5. **Cross-world transfer** — records a principle as a hypothesis bound to a source comparison and a target world digest. It does not copy code, permissions or mutate the target.
 6. **Declarative agent policies** — bounded agents have roles, priorities, measurable goals and threshold rules. The policy engine evaluates only observed numeric metrics, resolves conflicting proposals deterministically, and never executes the proposed actions.
-7. **Paired replications** — baseline and candidate are run with identical scenario sets and identical seeds. Descriptive mean/min/median/max ranges expose seed sensitivity; they are not presented as confidence intervals or statistical significance.
+7. **Paired replications** — baseline and candidate are run with identical scenario sets and identical seeds. Counter-based seeded variability is keyed by seed, tick, node, resource and channel, so each world receives the same exogenous variation for the same coordinates. Descriptive mean/min/median/max ranges expose sensitivity; they are not presented as confidence intervals or statistical significance. Replication refuses to run unless at least one world declares non-zero variability.
 8. **Mission lineage** — models, policies, policy evaluations, simulations, break plans, comparisons, replications and transfer hypotheses are recorded in the existing authoritative Mission journal.
 
 ## Evidence boundaries
@@ -26,7 +26,7 @@ WorldForge is a simulation capability inside the existing NyaNinja Mission runti
 - Digests prove payload integrity, not the authenticity of measurements or the validity of physical assumptions.
 - Resource units are explicit, but the model does not yet include cross-unit conversion, thermodynamic exergy, spatial constraints, agent behavior, ecology, uncertainty distributions or calibrated real-world models.
 - Agent decisions are proposals only. The policy engine does not mutate the simulated world; a separate, explicit transition adapter would be required to apply a proposal in a later simulation.
-- Repeated seeds are deterministic sensitivity checks, not proof of statistical significance or real-world generalization.
+- Repeated seeds are deterministic sensitivity checks only when a model explicitly declares bounded seeded variability. They are not proof of statistical significance or real-world generalization.
 - A candidate world is never accepted, promoted or connected to external effects by WorldForge.
 
 ## Next evidence-backed stages
@@ -35,7 +35,7 @@ WorldForge is a simulation capability inside the existing NyaNinja Mission runti
 - Add typed conversion edges with explicit dimensional analysis and conservation contracts.
 - Connect proposal-only agent policies to a separately verified declarative transition system, with resource budgets and causal receipts for each applied transition.
 - Add population/ecosystem dynamics with explicit birth, death, carrying-capacity and interaction equations; keep them separate from agent-policy behavior until their conservation and stability properties are tested.
-- Add calibrated uncertainty, sensitivity analysis and multiple seeded replications.
+- Calibrate volatility distributions against real datasets; current bounded uniform variation is a synthetic stress model, not an empirically calibrated distribution.
 - Import real datasets and validated domain models; keep synthetic, calibrated, laboratory and operational evidence labels distinct.
 - Build a visual world viewer only after the simulation/evidence contracts remain stable.
 
