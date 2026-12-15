@@ -29,7 +29,8 @@ function makeSnapshot({ repository = 'Neuralwiz/nyaninja', commit = 'c'.repeat(4
     repository, repositoryId: 123, requestedRef: 'main',
     resolvedCommitSha: commit, upstreamTreeSha: 'd'.repeat(40),
     defaultBranch: 'main', files: [{ path: 'src/index.mjs', sha: 'e'.repeat(40), size: 12, mode: '100644' }],
-    fileCount: 1, totalBytes: status === 'ready_with_protected_exclusions' ? 20 : 12,\n    excludedPaths: status === 'ready_with_protected_exclusions' ? ['.env'] : [], unsupportedPaths: [],
+    fileCount: 1, totalBytes: status === 'ready_with_protected_exclusions' ? 20 : 12,
+    excludedPaths: status === 'ready_with_protected_exclusions' ? ['.env'] : [], unsupportedPaths: [],
     complete: true, status
   };
   return {
