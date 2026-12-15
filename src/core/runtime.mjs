@@ -13,6 +13,7 @@ import { verifyWorldEvidence } from './world-evidence.mjs';
 import { createToolImmuneController } from './tool-immune-engine.mjs';
 import { createAdversarialExperimentPlan, runAdversarialExperiment } from './adversarial-experiment-engine.mjs';
 import { createCapabilityExperiment as buildCapabilityExperiment, evaluateCapabilityExperiment as evaluateCapabilityEvidence } from './capability-discovery-lab.mjs';
+import { createCapabilityGap as buildCapabilityGap, verifyCapabilityGap, createCapabilityHypotheses as buildCapabilityHypotheses, assessCapabilityPromotion as assessCapabilityPromotionEvidence } from './capability-development-cycle.mjs';
 import { proposeToolCompositionFromRegistry, assessToolRetirementFromJournal } from './tool-genome.mjs';
 import { deriveAttentionSignalsFromJournal, rankCognitiveAttention } from './cognitive-attention.mjs';
 import { consolidateMissionExperience as consolidateExperience } from '../reality/experience-consolidation.mjs';
@@ -34,10 +35,12 @@ export function createNyaNinjaRuntime({
   runId, journal = null, store = memoryJournalStore(), idempotency = null, verifyPatternProof = null,
   specialists = [], botProfiles = [], projectId = null, missionId = null, attemptId = null, repository = null,
   sourceCommitSha = null, workspaceRevision = null, now = () => new Date(),
-  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null, executeWorkspaceTask = null, projectMemoryStore = null, verifyMissionTwinTrial = null, getMissionConcurrencyTelemetry = null, missionRunnerExecutor = null, missionRunnerCapabilityBindings = [], authorizeToolQuarantine = null, verifyPredictionEvidence = null, executeAdversarialCase = null
+  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null, executeWorkspaceTask = null, projectMemoryStore = null, verifyMissionTwinTrial = null, getMissionConcurrencyTelemetry = null, missionRunnerExecutor = null, missionRunnerCapabilityBindings = [], authorizeToolQuarantine = null, verifyPredictionEvidence = null, executeAdversarialCase = null, verifyCapabilityAttestation = null, verifyCapabilityOwnerApproval = null
 } = {}) {
   if (typeof runId !== 'string' || !runId.trim()) throw new Error('RUNTIME_RUN_ID_REQUIRED');
   if (getMissionConcurrencyTelemetry !== null && typeof getMissionConcurrencyTelemetry !== 'function') throw new Error('RUNTIME_CONCURRENCY_TELEMETRY_PROVIDER_INVALID');
+  if (verifyCapabilityAttestation !== null && typeof verifyCapabilityAttestation !== 'function') throw new Error('RUNTIME_CAPABILITY_ATTESTATION_VERIFIER_INVALID');
+  if (verifyCapabilityOwnerApproval !== null && typeof verifyCapabilityOwnerApproval !== 'function') throw new Error('RUNTIME_CAPABILITY_OWNER_APPROVAL_VERIFIER_INVALID');
   const trustedBotProfiles = normalizeBotProfiles(botProfiles);
   const sharedJournal = journal ?? new RunJournal({ runId, store, now, projectId, missionId, attemptId });
   if (sharedJournal.runId && sharedJournal.runId !== runId) throw new Error('RUNTIME_JOURNAL_RUN_MISMATCH');
@@ -460,6 +463,64 @@ export function createNyaNinjaRuntime({
     return Object.freeze({ ...evaluation, journalReceipt: { id: receipt.id, hash: receipt.hash } });
   };
 
+  const recordCapabilityGap = async input => {
+    const gap = buildCapabilityGap(input);
+    for (const reference of gap.evidence) {
+      const receipt = sharedJournal.entries.find(entry => entry.id === reference.receiptId);
+      if (!receipt || receipt.hash !== reference.receiptHash) throw new Error('CAPABILITY_GAP_EVIDENCE_NOT_IN_MISSION_JOURNAL');
+    }
+    const receipt = await sharedJournal.append({
+      kind: 'cognition', name: 'cognition.capability_gap_recorded', status: 'completed',
+      input: { missionId, projectId, gapId: gap.gapId, capability: gap.capability,
+        taskClass: gap.taskClass, evidenceReceiptIds: gap.evidence.map(item => item.receiptId) },
+      output: { gapDigest: gap.digest, observation: gap.observation,
+        currentCoverage: gap.currentCoverage, executionAuthority: 'none' }
+    });
+    return Object.freeze({ gap, journalReceipt: { id: receipt.id, hash: receipt.hash } });
+  };
+
+  const recordCapabilityHypotheses = async ({ gap, hypotheses } = {}) => {
+    if (!verifyCapabilityGap(gap) || !sharedJournal.entries.some(entry =>
+      entry.name === 'cognition.capability_gap_recorded' && entry.output?.gapDigest === gap.digest)) {
+      throw new Error('CAPABILITY_GAP_NOT_RECORDED_IN_MISSION');
+    }
+    const result = buildCapabilityHypotheses({ gap, hypotheses });
+    const receipt = await sharedJournal.append({
+      kind: 'cognition', name: 'cognition.capability_hypotheses_recorded', status: 'completed',
+      input: { missionId, projectId, gapDigest: gap.digest, hypothesesDigest: result.digest },
+      output: { hypothesisCount: result.hypotheses.length,
+        candidateDigests: result.hypotheses.map(item => item.candidateDigest),
+        strategies: result.hypotheses.map(item => item.strategy),
+        noChangeControlRequired: true, candidateExecution: false, executionAuthority: 'none' }
+    });
+    return Object.freeze({ hypotheses: result, journalReceipt: { id: receipt.id, hash: receipt.hash } });
+  };
+
+  const assessCapabilityPromotion = async ({ evaluation, candidateDigest, independentAttestation, ownerApproval } = {}) => {
+    const evaluationRecorded = sharedJournal.entries.some(entry =>
+      entry.name === 'cognition.capability_experiment_evaluated' &&
+      entry.input?.evaluationDigest === evaluation?.digest &&
+      entry.output?.verdict === evaluation?.verdict);
+    const candidateProposed = sharedJournal.entries.some(entry =>
+      entry.name === 'cognition.capability_hypotheses_recorded' &&
+      entry.output?.candidateDigests?.includes(candidateDigest));
+    if (!evaluationRecorded || !candidateProposed) throw new Error('CAPABILITY_PROMOTION_NOT_BOUND_TO_MISSION_EVIDENCE');
+    const assessment = assessCapabilityPromotionEvidence({
+      evaluation, candidateDigest, independentAttestation, ownerApproval,
+      verifyAttestation: verifyCapabilityAttestation,
+      verifyOwnerApproval: verifyCapabilityOwnerApproval
+    });
+    const receipt = await sharedJournal.append({
+      kind: 'cognition', name: 'cognition.capability_promotion_assessed',
+      status: assessment.recommendation === 'approved_for_separate_registration_review' ? 'completed' : 'unknown',
+      input: { missionId, projectId, evaluationDigest: evaluation.digest, candidateDigest },
+      output: { assessmentDigest: assessment.digest, recommendation: assessment.recommendation,
+        registryChanged: false, candidateRegistered: false, permissionsChanged: false,
+        executionAuthority: 'none' }
+    });
+    return Object.freeze({ ...assessment, journalReceipt: { id: receipt.id, hash: receipt.hash } });
+  };
+
   const recordPrediction = async prediction => recordPredictionInJournal({ journal: sharedJournal, prediction });
   const resolvePrediction = async input => resolvePredictionInJournal({
     ...input, journal: sharedJournal, verifyEvidence: verifyPredictionEvidence
@@ -496,6 +557,9 @@ export function createNyaNinjaRuntime({
     runAdversarialPlan,
     createCapabilityExperiment,
     evaluateCapabilityExperiment,
+    recordCapabilityGap,
+    recordCapabilityHypotheses,
+    assessCapabilityPromotion,
     summarizePredictionCalibration,
     evaluateMissionTwin,
     recordWorldEvidence,
