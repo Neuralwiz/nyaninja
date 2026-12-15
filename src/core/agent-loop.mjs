@@ -474,11 +474,13 @@ export async function runAgent({
   upsertAegis(baseMessages);
   // Predict likely tool failures from bounded receipts and trusted registry metadata.
   // This forecast never changes availability, permissions or execution.
-  const registeredToolDescriptors=typeof registry.names==='function'
-   ?registry.names().slice(0,64).map(name=>registry.get(name)).filter(Boolean).map(tool=>({
-    name:tool.name,version:tool.version,risk:tool.risk,availability:tool.availability,effects:tool.effects
-   })):[];
-  const toolFailureForecast=forecastToolFailures({receipts:journal.entries,tools:registeredToolDescriptors});
+  const registryNames=typeof registry.names==='function'&&typeof registry.get==='function'?registry.names():[];
+  const registryMetadataAvailable=typeof registry.names==='function'&&typeof registry.get==='function';
+  const registeredToolDescriptors=registryNames.slice(0,64).map(name=>registry.get(name)).filter(Boolean).map(tool=>({
+   name:tool.name,version:tool.version,risk:tool.risk,availability:tool.availability,effects:tool.effects
+  }));
+  const toolFailureForecast=forecastToolFailures({receipts:journal.entries,tools:registeredToolDescriptors,
+   registryMetadataAvailable,registryTruncated:registryNames.length>64});
   const toolForecastKey=JSON.stringify(toolFailureForecast.forecasts.map(item=>({
    toolName:item.toolName,score:item.score,level:item.level,observations:item.observations
   })));
