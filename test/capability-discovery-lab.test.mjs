@@ -75,3 +75,22 @@ test('rejects candidate regressions even when success rate rises', () => {
   const result = evaluateCapabilityExperiment({ experiment: experiment(), measurements: rows });
   assert.equal(result.verdict, 'regression_detected');
 });
+
+test('enforces total attempt and cost budgets across every experiment arm', () => {
+  const value = createCapabilityExperiment({
+    experimentId: 'capability-budget-001', capability: 'bounded_reasoning',
+    taskClass: 'unseen structured tasks',
+    hypothesis: 'Candidate improves verified outcomes.',
+    counterHypothesis: 'The apparent gain is noise.',
+    baselineDigest: hash('budget-baseline'), candidateDigest: hash('budget-candidate'),
+    evaluatorDigest: hash('budget-evaluator'),
+    successCriteria: ['holdout gain'], resourceBudget: { maxAttempts: 50, maxCostUnits: 500 }
+  });
+  const rows = measurements().map(item => ({
+    ...item,
+    environmentDigest: item.arm === 'candidate' ? hash('budget-candidate') : hash('budget-baseline'),
+    evaluatorDigest: hash('budget-evaluator')
+  }));
+  assert.throws(() => evaluateCapabilityExperiment({ experiment: value, measurements: rows }),
+    /CAPABILITY_EXPERIMENT_RESOURCE_BUDGET_EXCEEDED/);
+});
