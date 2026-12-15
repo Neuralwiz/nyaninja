@@ -77,9 +77,12 @@ The execution agent now uses the Agents SDK `Browser.hostObserver` hook. It reco
 - Main-frame navigation contributes only the parsed origin; query strings, paths and fragments are not persisted.
 - Network failures are counted, excluding canceled requests.
 - Console events are counted by bounded event type; console arguments and page content are never persisted.
+- At session cleanup, the observer attempts a bounded JPEG viewport capture and viewport measurement. If capture fails, no screenshot evidence is emitted.
+- The observer record is bound to the exact active Mission/run/attempt/generation and trusted browser-step ID supplied by the execution owner.
 - Page, Network and Runtime event domains are enabled on the host observer connection; the observer does not alter page behavior or authorize actions.
+- Browser execution is serialized per project Browser owner so concurrent calls cannot overwrite the active step context.
 - Live View metadata now exposes the Browser Run session ID and exact target IDs for a trusted caller to correlate with observer records.
 
-This is deliberately an **observation buffer**, not yet a Mission Evidence Ledger append. The Browser-owning Durable Object and Mission journal owner are separate. A later Mission-owned bridge must fetch the exact observer record, bind it to the active Mission/run/attempt/generation and step fence, capture immutable artifacts through a trusted artifact store, and then invoke the Browser Reality Evidence Producer. Missing or ambiguous identifiers must produce no evidence. The observer remains advisory and must never be used as an authorization or enforcement boundary.
+The observer remains advisory and must never be used as an authorization or enforcement boundary. The chat-run owner now performs the cross-DO handoff: it reads the exact session/target record, requires exactly one match for the active Mission/run/attempt/generation/step, stores the JPEG in the R2 Browser Reality namespace with digest metadata, and invokes the Browser Reality Evidence Producer against the same hydrated RunJournal used by Product Genome. The journal stores digests and references, not image bytes. Ambiguous tabs, missing observer metadata, absent screenshot, stale fences, or artifact-store mismatches result in no evidence receipt. Every captured screenshot remains `not_run` / `observed_not_verified`; it is not a test pass.
 
 The SDK upgrade is pinned to 0.35.0. This repository does not currently contain a package lockfile; CI uses `npm install` against the pinned `package.json` dependency.
