@@ -165,7 +165,11 @@ export function createMissionTaskDispatcher({
   };
 
   const executeTask = async input => {
-    const { task, signal, idempotencyKey, dependencyResults } = input;\n    const assertMissionRunFenceForTask = typeof assertMissionRunFenceForTask === 'function'\n      ? input.assertMissionRunFence\n      : typeof assertMissionRunFence === 'function' && input.missionFence\n        ? () => assertMissionRunFence(input.missionFence) : null;
+    const { task, signal, idempotencyKey, dependencyResults } = input;
+    const assertMissionRunFenceForTask = typeof input.assertMissionRunFence === 'function'
+      ? input.assertMissionRunFence
+      : typeof assertMissionRunFence === 'function' && input.missionFence
+        ? () => assertMissionRunFence(input.missionFence) : null;
     const { tool, worker, runnerBound } = resolveTool(task);
     const args = resolveTaskArguments(task, dependencyResults);
     const taskWithResolvedArguments = { ...task, context: { ...task.context, toolArguments: args } };
