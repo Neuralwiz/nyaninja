@@ -182,7 +182,20 @@ export function createNyaNinjaRuntime({
         integrateTaskWorkspaceResult: integrateTaskWorkspaceForRun,
         runnerExecutor: missionRunnerExecutor,
         runnerCapabilityBindings: missionRunnerCapabilityBindings,
-        missionAgentMessaging
+        missionAgentMessaging,
+        onProviderSelected: async event => {
+          await sharedJournal.append({
+            kind: 'mission', name: 'mission.tool_provider_selected', status: 'completed',
+            input: {
+              missionId: event.missionId, projectId: event.projectId, planDigest: event.planDigest,
+              taskId: event.taskId, claimId: event.claimId, capability: event.capability
+            },
+            output: {
+              toolName: event.selection.toolName, toolVersion: event.selection.toolVersion,
+              mode: event.selection.mode, candidates: event.selection.candidates
+            }
+          });
+        }
       });
       result = await dispatcher.run({ ...input, getConcurrencyBudget, store: storeForRun, onEvent });
     } else {
