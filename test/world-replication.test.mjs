@@ -43,6 +43,19 @@ test('replication budget, duplicate seeds and invalid seed values fail closed', 
   const baseline = model('baseline', 5);
   const candidate = model('candidate', 7);
   const breakPlan = createWorldBreakPlan({ model: baseline, maxScenarios: 5 });
+  const deterministicBaseline = createWorldModel({ id: 'deterministic-base', seed: 1, horizon: 8,
+    resources: [{ id: 'energy', unit: 'kWh' }],
+    nodes: [{ id: 'plant', stocks: {}, production: { energy: 5 }, demand: {}, capacity: { energy: 100 } }],
+    flows: [] });
+  const deterministicCandidate = createWorldModel({ id: 'deterministic-candidate', seed: 1, horizon: 8,
+    resources: [{ id: 'energy', unit: 'kWh' }],
+    nodes: [{ id: 'plant', stocks: {}, production: { energy: 6 }, demand: {}, capacity: { energy: 100 } }],
+    flows: [] });
+  const deterministicPlan = createWorldBreakPlan({ model: deterministicBaseline, maxScenarios: 1 });
+  assert.throws(() => replicateWorldComparison({
+    baseline: deterministicBaseline, candidate: deterministicCandidate,
+    breakPlan: deterministicPlan, seeds: [1, 2]
+  }), /WORLDFORGE_REPLICATION_VARIABILITY_NOT_CONFIGURED/);
   assert.throws(() => replicateWorldComparison({ baseline, candidate, breakPlan, seeds: [1, 1] }),
     /WORLDFORGE_REPLICATION_SEEDS_INVALID/);
   assert.throws(() => replicateWorldComparison({ baseline, candidate, breakPlan, seeds: [1, -1] }),
