@@ -65,6 +65,11 @@ test('rejects executable payload fields and oversized arbitrary payloads', () =>
   assert.throws(() => validateAdaptiveExperiment(candidate, {
     expectedFence: fence, allowedCapabilities: ['browser.snapshot', 'browser.navigate']
   }), /ADAPTIVE_EXPERIMENT_EXECUTABLE_PAYLOAD_FORBIDDEN/);
+  const oversized = plan();
+  oversized.steps[0].input.note = 'x'.repeat(5000);
+  assert.throws(() => validateAdaptiveExperiment(oversized, {
+    expectedFence: fence, allowedCapabilities: ['browser.snapshot', 'browser.navigate']
+  }), /ADAPTIVE_EXPERIMENT_PAYLOAD_BOUNDS/);
 });
 
 test('rejects missing falsifiers and budget expansion', () => {
@@ -78,6 +83,44 @@ test('rejects missing falsifiers and budget expansion', () => {
   assert.throws(() => validateAdaptiveExperiment(expanded, {
     expectedFence: fence, allowedCapabilities: ['browser.snapshot', 'browser.navigate']
   }), /ADAPTIVE_EXPERIMENT_BUDGET_INVALID/);
+});
+
+
+test('appends a fenced proposal to the existing append-only Mission run journal', async () => {
+  const validated = validateAdaptiveExperiment(plan(), {
+    expectedFence: fence, allowedCapabilities: ['browser.snapshot', 'browser.navigate'], now: 123
+  });
+  const journal = new RunJournal({
+    runId: fence.runId, missionId: fence.missionId, attemptId: fence.attemptId,
+    store: memoryJournalStore()
+  });
+  const receipt = await appendAdaptiveExperimentProposal(journal, validated, fence);
+  assert.equal(receipt.name, 'adaptive_experiment.proposed');
+  assert.equal(receipt.status, 'not_run');
+  assert.equal(receipt.input.contractDigest, validated.digest);
+  assert.equal(await journal.verify(), true);
+  assert.equal(journal.entries.length, 1);
+});
+
+test('refuses to append a proposal to a different run journal', async () => {
+  const validated = validateAdaptiveExperiment(plan(), {
+    expectedFence: fence, allowedCapabilities: ['browser.snapshot', 'browser.navigate'], now: 123
+  });
+  const journal = new RunJournal({
+    runId: 'other-run', missionId: fence.missionId, attemptId: fence.attemptId,
+    store: memoryJournalStore()
+  });
+  await assert.rejects(() => appendAdaptiveExperimentProposal(journal, validated, fence),
+    /ADAPTIVE_EXPERIMENT_JOURNAL_FENCE_MISMATCH/);
+  assert.equal(journal.entries.length, 0);
+});
+
+test('rejects unrecognized top-level contract fields instead of silently ignoring them', () => {
+  const candidate = plan();
+  candidate.executorOverride = 'untrusted';
+  assert.throws(() => validateAdaptiveExperiment(candidate, {
+    expectedFence: fence, allowedCapabilities: ['browser.snapshot', 'browser.navigate']
+  }), /ADAPTIVE_EXPERIMENT_FIELDS_INVALID/);
 });
 
 
