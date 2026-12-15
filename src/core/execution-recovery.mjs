@@ -144,6 +144,10 @@ export function buildExecutionRecoveryInstruction({
     lines.push('The identity is not sufficient for this repository or action. Explain the exact missing repository grant or permission; do not keep retrying and do not bypass the policy.');
   } else if (category === 'integration_not_configured') {
     lines.push('This is a server-side integration configuration problem, not a user login problem. Do not ask the owner to repeatedly sign in.');
+  } else if (category === 'user_selection_required') {
+    lines.push('Ask the owner to select the intended connected GitHub account in NyaNinja Connections. Do not guess which identity to use.');
+  } else if (category === 'integration_not_configured') {
+    lines.push('This is a server-side integration configuration problem, not a user login problem. Do not ask the owner to repeatedly sign in.');
   } else if (category === 'transient_failure') {
     lines.push('A retry is permitted only after a bounded delay or a materially different safe path; never loop immediately.');
   }
