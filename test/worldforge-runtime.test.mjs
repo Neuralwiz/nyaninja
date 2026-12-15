@@ -84,6 +84,9 @@ test('WorldForge creates a data-driven game brief and binds Reality observations
   assert.equal(observation.status, 'observed');
   assert.equal(observation.evidenceBoundary.independentlyVerified, false);
   assert.equal(observation.authority.candidatePromoted, false);
+  const replayed = await runtime.recordWorldGameRealityFromMission({ briefDigest: brief.digest });
+  assert.equal(replayed.reused, true);
+  assert.equal(replayed.journalReceipt.id, observation.journalReceipt.id);
   assert.ok(runtime.journal.entries.some(entry =>
     entry.name === 'cognition.worldforge_game_brief_created' &&
     entry.output?.briefDigest === brief.digest));
