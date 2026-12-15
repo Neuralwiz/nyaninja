@@ -475,7 +475,26 @@ export function createNyaNinjaRuntime({
         evidence: evaluation.evidence, candidatePromoted: false,
         productionChanged: false, permissionsChanged: false, executionAuthority: 'none' }
     });
-    return Object.freeze({ ...evaluation, journalReceipt: { id: receipt.id, hash: receipt.hash } });
+    const learningReceipt = await sharedJournal.append({
+      kind: 'cognition', name: 'cognition.capability_learning_recorded',
+      status: evaluation.verdict === 'capability_gain_supported' ? 'completed' : 'unknown',
+      input: { missionId, projectId, capability: evaluation.capability,
+        taskClass: evaluation.taskClass, experimentDigest: evaluation.experimentDigest,
+        evaluationDigest: evaluation.digest },
+      output: { outcome: evaluation.verdict,
+        holdoutGain: evaluation.comparison.holdoutGain,
+        developmentGain: evaluation.comparison.developmentGain,
+        controlDrift: evaluation.comparison.controlDrift,
+        regressions: evaluation.comparison.candidate.regressions,
+        costUnits: evaluation.comparison.candidate.costUnits,
+        meanLatencyMs: evaluation.comparison.candidate.meanLatencyMs,
+        retainedAsObservation: true, promotedToActiveLesson: false,
+        productionChanged: false, executionAuthority: 'none' }
+    });
+    return Object.freeze({ ...evaluation,
+      journalReceipt: { id: receipt.id, hash: receipt.hash },
+      learningReceipt: { id: learningReceipt.id, hash: learningReceipt.hash },
+      learningStatus: 'observed_not_promoted' });
   };
 
   const inspectCapabilitySurface = async ({ registry } = {}) => {
@@ -490,6 +509,24 @@ export function createNyaNinjaRuntime({
         executableFunctionsIncluded: false, registryChanged: false, executionAuthority: 'none' }
     });
     return Object.freeze({ snapshot, journalReceipt: { id: receipt.id, hash: receipt.hash } });
+  };
+
+  const findCapabilityLearning = async ({ capability, taskClass = null, limit = 20 } = {}) => {
+    if (typeof capability !== 'string' || !capability.trim() || capability.length > 120 ||
+        (taskClass !== null && (typeof taskClass !== 'string' || !taskClass.trim() || taskClass.length > 160)) ||
+        !Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error('CAPABILITY_LEARNING_QUERY_INVALID');
+    return sharedJournal.entries.filter(entry =>
+      entry.name === 'cognition.capability_learning_recorded' &&
+      entry.input?.capability === capability.trim() &&
+      (taskClass === null || entry.input?.taskClass === taskClass.trim()))
+      .slice(-limit).map(entry => Object.freeze({
+        capability: entry.input.capability, taskClass: entry.input.taskClass,
+        experimentDigest: entry.input.experimentDigest, evaluationDigest: entry.input.evaluationDigest,
+        outcome: entry.output.outcome, holdoutGain: entry.output.holdoutGain,
+        developmentGain: entry.output.developmentGain, controlDrift: entry.output.controlDrift,
+        regressions: entry.output.regressions, costUnits: entry.output.costUnits,
+        meanLatencyMs: entry.output.meanLatencyMs, receiptHash: entry.hash
+      }));
   };
 
   const recordCapabilityGap = async input => {
@@ -613,6 +650,7 @@ export function createNyaNinjaRuntime({
     createCapabilityExperiment,
     evaluateCapabilityExperiment,
     inspectCapabilitySurface,
+    findCapabilityLearning,
     recordCapabilityGap,
     recordCapabilityResearch,
     recordCapabilityHypotheses,
