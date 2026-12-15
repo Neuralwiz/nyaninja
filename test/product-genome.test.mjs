@@ -5,6 +5,9 @@ import { createProductGenomeSnapshot, assertProductGenomeSnapshot, appendProduct
 import { RunJournal, memoryJournalStore } from '../src/core/journal.mjs';
 import { validateRequirementContract } from '../src/core/requirement-contract.mjs';
 import { validateGameRequirementContract } from '../src/core/game-requirement-contract.mjs';
+import { createRuntimeTriggeredCaptureBuffer } from '../src/reality/runtime-capture.mjs';
+import { appendRuntimeCaptureEvidence } from '../src/reality/runtime-capture-ledger.mjs';
+import { createEvidenceLedger } from '../src/core/evidence-ledger.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 const missionId = 'mission-genome-1';
@@ -51,6 +54,43 @@ test('composes requirement, source, experience and verified journal evidence wit
   assert.equal(snapshot.realityModel.outcomeVerification, 'not_asserted');
   assert.equal(snapshot.epistemicBoundary.visualQuality, 'not_assessed');
   assert.equal(assertProductGenomeSnapshot(snapshot, { missionId, planDigest }), true);
+});
+
+test('projects typed Runtime Capture evidence into Product Genome without promoting not_run to success', async () => {
+  const journal = new RunJournal({ runId: 'run-genome-runtime', missionId, store: memoryJournalStore() });
+  const buffer = createRuntimeTriggeredCaptureBuffer({
+    capacity: 8, preRollMs: 0, postRollMs: 1, maxFrameBytes: 64, maxRetainedBytes: 4096
+  });
+  const push = (tick, timestampMs, value) => {
+    const data = new Uint8ClampedArray(16);
+    data.fill(value);
+    return buffer.push({
+      tick, timestampMs, frame: { width: 2, height: 2, data },
+      telemetry: { tick, timestampMs, renderer: { fps: 60 } }
+    });
+  };
+  push(0, 0, 10);
+  buffer.trigger({
+    id: 'capture-genome-1', code: 'RUNTIME_STUCK', source: 'RuntimeStateGate',
+    tick: 0, timestampMs: 0, eventSeq: 1, stateDigest: 'a'.repeat(64)
+  });
+  const capture = push(1, 1, 20).completed[0];
+  const ledger = createEvidenceLedger({ journal });
+  const appended = await appendRuntimeCaptureEvidence({
+    ledger, runId: journal.runId, projectId: 'project-genome-runtime', missionId, capture
+  });
+  assert.equal(appended.evidence.status, 'not_run');
+  const snapshot = await createProductGenomeSnapshot({
+    missionId, planDigest, requirementContract, journals: [journal]
+  });
+  assert.equal(snapshot.realityModel.runtimeObservationCount, 1);
+  assert.equal(snapshot.realityModel.evidenceObservationCount, 1);
+  assert.equal(snapshot.realityModel.evidenceObservations[0].subjectType, 'runtime_capture');
+  assert.equal(snapshot.realityModel.evidenceObservations[0].artifactDigest, capture.evidenceSha256);
+  assert.equal(snapshot.realityModel.evidenceObservations[0].status, 'not_run');
+  assert.equal(snapshot.realityModel.passedEvidenceReceiptCount, 0);
+  assert.equal(snapshot.epistemicBoundary.runtimeBehavior, 'observed_not_independently_concluded');
+  assert.equal(snapshot.epistemicBoundary.unknownAndNotRunCountAsPass, false);
 });
 
 test('allows an open product model without assuming missing source or runtime facts', async () => {
