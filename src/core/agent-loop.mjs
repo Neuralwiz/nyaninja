@@ -477,9 +477,11 @@ export async function runAgent({
   const registryNames=typeof registry.names==='function'&&typeof registry.get==='function'?registry.names():[];
   const registryMetadataAvailable=typeof registry.names==='function'&&typeof registry.get==='function';
   const registeredToolDescriptors=registryNames.slice(0,64).map(name=>registry.get(name)).filter(Boolean).map(tool=>({
-   name:tool.name,version:tool.version,risk:tool.risk,availability:tool.availability,effects:tool.effects
+   name:tool.name,version:tool.version,risk:tool.risk,availability:tool.availability,effects:tool.effects,
+   timeoutMs:tool.timeoutMs,pauseRunBudget:tool.pauseRunBudget,idempotency:tool.idempotency,
+   reconciliationAvailable:typeof tool.reconcile==='function'
   }));
-  const toolFailureForecast=forecastToolFailures({receipts:journal.entries,tools:registeredToolDescriptors,
+  const toolFailureForecast=forecastToolFailures({receipts:journal.entries,tools:registeredToolDescriptors,remainingMs:remainingRunMs(),
    registryMetadataAvailable,registryTruncated:registryNames.length>64});
   const toolForecastKey=JSON.stringify(toolFailureForecast.forecasts.map(item=>({
    toolName:item.toolName,score:item.score,level:item.level,observations:item.observations
