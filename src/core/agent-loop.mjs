@@ -340,6 +340,8 @@ export async function runAgent({
  for(const message of messages) {
   if(message?.role!=='system'||typeof message.content!=='string')continue;
   if(!message.content.startsWith('EXECUTION RECOVERY DECISION'))continue;
+  const messageRunId=message.content.match(/^Run: ([A-Za-z0-9._:-]{1,128})$/m)?.[1];
+  if(messageRunId!==runId)continue;
   const toolName=message.content.match(/^Tool: ([a-z][a-z0-9_]{1,63})$/m)?.[1];
   const reason=message.content.match(/^Reason: ([A-Z0-9_:-]{1,120})$/m)?.[1];
   const category=message.content.match(/^Classification: ([a-z_]{1,64})$/m)?.[1];
@@ -573,7 +575,7 @@ export async function runAgent({
     const diagnosis=classifyExecutionBlocker({code:blockedReason,toolName,availabilityReason:tool?.availabilityReason});
     if(blockedReason!=='TOOL_ARGUMENTS_INVALID')suppressedTools.set(toolName,blockedReason);
     const alternatives=registry.listForModel({capabilities:toolCapabilities}).map(item=>item.name).filter(name=>name!==toolName);
-    const recoveryInstruction=buildExecutionRecoveryInstruction({toolName,diagnosis,availableTools:alternatives,missingCapabilities});
+    const recoveryInstruction=buildExecutionRecoveryInstruction({toolName,diagnosis,availableTools:alternatives,missingCapabilities,runId});
     const receipt=await record({kind:'tool',name:toolName,status:'blocked',input:call?.arguments||null,output:{
      reason:blockedReason,classification:diagnosis.category,missingCapabilities,availableAlternatives:alternatives.slice(0,20)
     }});
@@ -809,7 +811,7 @@ export async function runAgent({
     const diagnosis=classifyExecutionBlocker({code:failureCode,toolName:tool.name,availabilityReason:tool.availabilityReason,message:rawFailure});
     if(!['invalid_arguments','transient_failure'].includes(diagnosis.category))suppressedTools.set(tool.name,failureCode);
     const alternatives=registry.listForModel({capabilities:toolCapabilities}).map(item=>item.name).filter(name=>name!==tool.name);
-    const recoveryInstruction=buildExecutionRecoveryInstruction({toolName:tool.name,diagnosis,availableTools:alternatives});
+    const recoveryInstruction=buildExecutionRecoveryInstruction({toolName:tool.name,diagnosis,availableTools:alternatives,runId});
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
      status,error:failureCode,classification:diagnosis.category,diagnostic,receipt:receipt.id,
      availableAlternatives:alternatives.slice(0,20),recoveryHint:recoveryInstruction
