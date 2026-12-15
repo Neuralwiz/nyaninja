@@ -42,6 +42,16 @@ test("maps upstream authentication and rate-limit failures to stable codes", asy
   }
 });
 
+test("maps provider timeouts to a stable timeout code", async () => {
+  await assert.rejects(
+    createAgentModelStream(input, {
+      apiKey: "test-key",
+      fetchImpl: async () => { throw Object.assign(new Error("timed out"), { name:"TimeoutError" }); }
+    }),
+    /MODEL_TIMEOUT/
+  );
+});
+
 test("does not call upstream when the model key is missing", async () => {
   let called = false;
   await assert.rejects(
