@@ -79,7 +79,8 @@ export function createCapabilityHypotheses({ gap, hypotheses = [] } = {}) {
         !text(item.explanation, 1000) || !text(item.prediction, 600) ||
         !HASH.test(item.candidateDigest ?? '') ||
         !Array.isArray(item.sourceDigests) || item.sourceDigests.length > 8 ||
-        !item.sourceDigests.every(value => HASH.test(value))) {
+        !item.sourceDigests.every(value => HASH.test(value)) ||
+        (item.strategy !== 'no_change' && item.sourceDigests.length < 1)) {
       throw new Error('CAPABILITY_HYPOTHESIS_INVALID');
     }
     ids.add(item.id);
@@ -94,7 +95,10 @@ export function createCapabilityHypotheses({ gap, hypotheses = [] } = {}) {
     };
   });
   const strategies = new Set(normalized.map(item => item.strategy));
-  if (!strategies.has('no_change') || normalized.filter(item => item.strategy !== 'no_change').length < 2) {
+  const alternatives = normalized.filter(item => item.strategy !== 'no_change');
+  if (!strategies.has('no_change') || alternatives.length < 2 ||
+      new Set(alternatives.map(item => item.strategy)).size < 2 ||
+      new Set(alternatives.map(item => item.candidateDigest)).size !== alternatives.length) {
     throw new Error('CAPABILITY_HYPOTHESES_REQUIRE_COMPETING_ALTERNATIVES_AND_CONTROL');
   }
   const payload = {
