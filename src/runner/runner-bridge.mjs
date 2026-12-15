@@ -76,8 +76,9 @@ export function projectRunnerJobToMissionTaskState(job) {
     (DIGEST.test(missionArtifactDigest ?? '') && verification?.artifactDigest === missionArtifactDigest);
   const proofFields = ['verifierProfileDigest', 'implementationSha256', 'environmentSha256', 'challengeDigest', 'attestationDigest'];
   const hasExecutionProof = proofFields.some(field => verification?.[field] != null);
-  const executionProofBound = !hasExecutionProof ||
-    proofFields.every(field => DIGEST.test(verification?.[field] ?? ''));
+  const executionProofBound = verification?.attestationRequired === true
+    ? proofFields.every(field => DIGEST.test(verification?.[field] ?? ''))
+    : !hasExecutionProof || proofFields.every(field => DIGEST.test(verification?.[field] ?? ''));
   if (signedResultBound && artifactBound && executionProofBound && job?.state === 'completed' && verification?.status === 'passed' &&
       typeof verification.verifierId === 'string' &&
       typeof verification.evaluatorSha256 === 'string' &&
@@ -147,6 +148,8 @@ export function buildRunnerMissionTaskSettlementEvent({ job, link, state, taskSt
       taskState.verification?.verifierId !== state.verification.verifierId ||
       taskState.verification?.evaluatorSha256 !== state.verification.evaluatorSha256 ||
       taskState.verification?.evidenceDigest !== state.verification.evidenceDigest ||
+      (state.verification.attestationRequired === true &&
+        taskState.verification?.attestationRequired !== true) ||
       (state.verification.verifierProfileDigest && (
         taskState.verification?.verifierProfileDigest !== state.verification.verifierProfileDigest ||
         taskState.verification?.implementationSha256 !== state.verification.implementationSha256 ||
@@ -181,6 +184,7 @@ export function buildRunnerMissionTaskSettlementEvent({ job, link, state, taskSt
       ...(job.missionTask ? { artifactDigest: job.artifactDigest } : {}),
       missionRunFence: job.missionFence ? clone(job.missionFence) : null,
       verificationStatus: state.verification.status,
+      ...(state.verification.attestationRequired === true ? { attestationRequired: true } : {}),
       verifierId: state.verification.verifierId,
       evaluatorSha256: state.verification.evaluatorSha256,
       evidenceDigest: state.verification.evidenceDigest,
@@ -630,7 +634,8 @@ export function createRunnerBridge({
           ...current, state: 'verifying',
           verification: {
             verifierId, startedAt: time(), status: 'not_run',
-            challenge: randomBytes(32).toString('base64url')
+            challenge: randomBytes(32).toString('base64url'),
+            ...(requireVerifierExecutionAttestation && current.missionTask ? { attestationRequired: true } : {})
           }
         };
       });
