@@ -29,7 +29,7 @@ This module is a validation foundation, not a new scheduler or experiment runner
 
 Mission Commander now reads the current project workspace inventory and source files through the existing trusted workspace coordinator and runs both `inspectProjectIntelligence` and `inspectProductExperience`. Their digest-bound profiles are included in the Product Genome snapshot and their digests are recorded in the same journal receipt. If the coordinator does not expose the workspace inventory/read interface, the profile inputs remain explicitly absent; the code does not fabricate them. Profile digests establish content consistency, not source-owner provenance attestation.
 
-This is still not an execution integration: Browser Run and game playtest do not yet consume model-generated experiment contracts, and the Product Genome does not yet include a normalized, cross-product Browser Reality evidence projection. Existing journal receipts are counted and classified, but their presence alone is not proof of runtime behavior or requirement conformance.
+The Product Genome now projects typed Runtime Capture Evidence Ledger observations (`runtime_capture` and `browser_reality`) from the verified Mission journal, including artifact/environment/evaluator digests and bounded references. Their `not_run` status is preserved; they increase observation visibility but never become passed evidence. This connects the existing game/runtime capture ledger to Product Genome without copying frame bytes or creating another journal. It does not yet create a Browser Run capture producer: ordinary Browser Run snapshot/devtools receipts remain tool observations, not a normalized cross-product Reality artifact. Browser Run and game playtest also do not yet consume model-generated experiment contracts. Existing journal receipts are counted and classified, but their presence alone is not proof of runtime behavior or requirement conformance.
 
 ## Remaining integration sequence
 
@@ -37,7 +37,7 @@ This is still not an execution integration: Browser Run and game playtest do not
 - Add a browser adapter that maps only currently available typed browser capabilities to the contract and validates every input with the existing browser action policy.
 - Adapt game playtest to accept generated experiments through the same contract while preserving the game-specific authoritative state/evaluator boundary. Keep legacy scenario probes as regression evidence, not the only way to test a new game.
 - Add an independent verifier that consumes evidence references, not model summaries alone.
-- Add a normalized Browser Reality projection with exact artifact, session, tab, step, viewport and capture provenance; keep DOM/accessibility, screenshot, network, console and app-owned state as distinct evidence types.
+- Add a trusted Browser Run capture producer that persists normalized observation artifacts with exact run/session/tab/step/viewport provenance; keep DOM/accessibility, screenshot, network, console and app-owned state as distinct evidence types. The Product Genome projection is ready to consume typed `browser_reality` evidence receipts once that producer exists.
 - Add self-play only after isolated session identity, budget accounting, and cleanup are proven.
 
 
