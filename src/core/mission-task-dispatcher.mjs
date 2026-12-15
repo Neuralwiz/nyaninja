@@ -210,6 +210,7 @@ export function createMissionTaskDispatcher({
     const providerSelection = Object.freeze({
       toolName: tool.name, toolVersion: tool.version,
       mode: selectedProvider.role,
+      contractSha256: contractDigest,
       candidates: Object.freeze(resolvedProviders.map((provider, index) => Object.freeze({
         toolName: provider.tool.name, toolVersion: provider.tool.version,
         status: provider.tool.availability === true ? 'available' : 'unavailable',
@@ -308,6 +309,7 @@ export function createMissionTaskDispatcher({
         ...(input.missionFence ? { missionFence: structuredClone(input.missionFence) } : {}),
         ...(typeof input.assertMissionRunFence === 'function' ? { assertMissionRunFence: input.assertMissionRunFence } : {}),
         dependencyResults: structuredClone(dependencyResults ?? {}),
+        toolProvider: structuredClone(providerSelection),
         ...(agentMessaging ? { agentMessaging } : {}),
         ...(worker ? { workerProfile: { id: worker.id, version: worker.version, role: worker.role } } : {})
       });
@@ -326,6 +328,7 @@ export function createMissionTaskDispatcher({
       const isolated = await executeWorkspaceTask({
         task: structuredClone(taskWithResolvedArguments),
         tool: { name: tool.name, version: tool.version, risk: tool.risk, effects: [...tool.effects] },
+        toolProvider: structuredClone(providerSelection),
         arguments: structuredClone(args),
         context: executionContext,
         taskWorkspace,
@@ -401,10 +404,10 @@ export function createMissionTaskDispatcher({
     if ((tool.approvalPolicy === 'always' || input.task.requiresApproval) && decision.approved !== true) {
       return { ...decision, allowed: false, reason: 'OWNER_APPROVAL_REQUIRED' };
     }
-    if (!selectedProviders.has(claimKey)) {
-      selectedProviders.set(claimKey, resolved);
-      if (selectedProviders.size > 256) selectedProviders.delete(selectedProviders.keys().next().value);
+    if (!selectedProviders.has(claimKey) && selectedProviders.size >= 512) {
+      return { allowed: false, reason: 'MISSION_TOOL_PROVIDER_SELECTION_BUDGET_EXHAUSTED' };
     }
+    if (!selectedProviders.has(claimKey)) selectedProviders.set(claimKey, resolved);
     return decision;
   };
 
