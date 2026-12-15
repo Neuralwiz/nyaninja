@@ -1140,10 +1140,10 @@ test('Commander records a Product Genome snapshot in the same Mission run journa
     kind: 'tool', name: 'browser.snapshot', status: 'ok',
     input: { missionId: 'mission-1' }, output: { viewport: 'mobile' }
   });
-  const f = fixture({ requirementContract, journal });
+  const f = fixture({ requirementContract, journal, result: { status: 'needs_verification', reason: 'verifier pending' } });
   const bridge = createCommanderMissionBridge({ ...f, registry, bindings, ...adapters });
   const result = await bridge.executeCommitted({ projectId: 'project-1', missionId: 'mission-1' });
-  assert.equal(result.status, 'completed');
+  assert.equal(result.status, 'needs_verification');
   assert.equal(result.productGenome.status, 'recorded');
   assert.match(result.productGenome.digest, /^[a-f0-9]{64}$/);
   assert.equal(result.productGenome.runtimeObservationCount, 1);
