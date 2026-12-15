@@ -2066,35 +2066,31 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     })
     : null;
 
-  const appendBrowserRealityObservation = async ({ fence, stepId, expectedUrl } = {}) => {
+  const appendBrowserRealityObservation = async ({ fence, stepId, expectedUrl, capture } = {}) => {
     if (!browserRealityProducer || !executionAgent) return { status: 'not_recorded', reason: 'BROWSER_REALITY_STORAGE_UNAVAILABLE' };
     let expectedOrigin = null;
     try { const parsed = new URL(expectedUrl); if (['http:', 'https:'].includes(parsed.protocol)) expectedOrigin = parsed.origin; } catch {}
     if (!expectedOrigin) return { status: 'not_recorded', reason: 'BROWSER_REALITY_PROJECT_PREVIEW_ORIGIN_REQUIRED' };
-    const view = await executionAgent.getBrowserLiveView();
-    if (typeof view?.sessionId !== 'string' || !Array.isArray(view.targets)) {
-      return { status: 'not_recorded', reason: 'BROWSER_REALITY_LIVE_VIEW_UNAVAILABLE' };
+    if (typeof capture?.sessionId !== 'string' || !Array.isArray(capture.matches)) {
+      return { status: 'not_recorded', reason: 'BROWSER_REALITY_CAPTURE_HANDOFF_UNAVAILABLE' };
     }
-    const candidates = [];
-    for (const target of view.targets) {
-      if (typeof target?.targetId !== 'string' || typeof target.pageUrl !== 'string') continue;
-      const snapshot = await executionAgent.getBrowserRealityObserverSnapshot({
-        browserSessionId: view.sessionId, targetId: target.targetId
-      });
-      if (snapshot && snapshot.browserSessionId === view.sessionId &&
-          snapshot.targetId === target.targetId && snapshot.stepId === stepId &&
-          snapshot.projectId === fence.projectId && snapshot.missionId === fence.missionId &&
-          snapshot.runId === fence.runId && snapshot.attemptId === fence.attemptId &&
-          snapshot.generation === fence.generation && snapshot.status === 'closed' &&
-          (() => { try { return new URL(target.pageUrl).origin === expectedOrigin; } catch { return false; } })() &&
-          snapshot.screenshotBase64 && snapshot.viewport &&
-          typeof snapshot.capturedAt === 'string') candidates.push({ target, snapshot });
-    }
+    const candidates = capture.matches.filter(match => {
+      const snapshot = match?.snapshot;
+      if (!snapshot || typeof match.targetId !== 'string' || typeof match.pageUrl !== 'string') return false;
+      let sameOrigin = false;
+      try { sameOrigin = new URL(match.pageUrl).origin === expectedOrigin; } catch {}
+      return sameOrigin && snapshot.browserSessionId === capture.sessionId &&
+        snapshot.targetId === match.targetId && snapshot.stepId === stepId &&
+        snapshot.projectId === fence.projectId && snapshot.missionId === fence.missionId &&
+        snapshot.runId === fence.runId && snapshot.attemptId === fence.attemptId &&
+        snapshot.generation === fence.generation && snapshot.status === 'closed' &&
+        snapshot.screenshotBase64 && snapshot.viewport && typeof snapshot.capturedAt === 'string';
+    });
     // Never choose the first tab when the Browser Run session exposes multiple candidates.
     if (candidates.length !== 1) {
       return { status: 'not_recorded', reason: candidates.length ? 'BROWSER_REALITY_TAB_AMBIGUOUS' : 'BROWSER_REALITY_EXACT_TAB_CAPTURE_UNAVAILABLE' };
     }
-    const { target, snapshot } = candidates[0];
+    const { targetId, pageUrl, snapshot } = candidates[0];
     if (!/^[A-Za-z0-9+/]+={0,2}$/.test(snapshot.screenshotBase64)) {
       return { status: 'not_recorded', reason: 'BROWSER_REALITY_SCREENSHOT_ENCODING_INVALID' };
     }
@@ -2115,16 +2111,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       provenance: {
         projectId: fence.projectId, missionId: fence.missionId,
         runId: fence.runId, attemptId: fence.attemptId, generation: fence.generation,
-        browserSessionId: view.sessionId, tabId: target.targetId, stepId,
+        browserSessionId: capture.sessionId, tabId: targetId, stepId,
         capturedAt: snapshot.capturedAt, viewport: snapshot.viewport,
-        url: target.pageUrl, adapterDigest, environmentDigest
+        url: pageUrl, adapterDigest, environmentDigest
       },
       artifacts: [{ type: 'screenshot', bytes, contentType: 'image/jpeg' }]
     });
-    // The durable R2 artifact and journal receipt now own the evidence; drop the transient DO copy.
-    await executionAgent.deleteBrowserRealityObserverSnapshot({
-      browserSessionId: view.sessionId, targetId: target.targetId
-    }).catch(() => undefined);
     emit({
       type: 'browser.reality_observed',
       missionId: fence.missionId, runId: fence.runId,
@@ -2138,10 +2130,15 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     const fence = currentMissionRunFence();
     if (!executionAgent || !fence) throw new Error('BROWSER_REALITY_MISSION_FENCE_REQUIRED');
     const stepId = 'browser-step-' + randomUUID();
-    const result = await executionAgent.executeBrowser({ missionFence: fence, stepId, code });
+    const execution = await executionAgent.executeBrowser({
+      missionFence: fence, stepId, code, includeRealityCapture: true
+    });
+    const envelope = execution?.__nyaninjaExecutionEnvelope === 1;
+    const result = envelope ? execution.result : execution;
+    const capture = envelope ? execution.browserRealityCapture : null;
     try {
       if (expectedUrl) {
-        const reality = await appendBrowserRealityObservation({ fence, stepId, expectedUrl });
+        const reality = await appendBrowserRealityObservation({ fence, stepId, expectedUrl, capture });
         if (reality?.status === 'not_recorded') emit({
           type: 'browser.reality_not_recorded', missionId: fence.missionId,
           runId: fence.runId, stepId, reason: reality.reason
@@ -2154,17 +2151,27 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         reason: String(error?.message ?? 'BROWSER_REALITY_CAPTURE_FAILED').slice(0, 120)
       });
     } finally {
-      // Screenshots from ordinary browsing are never retained as project evidence.
+      // Screenshots from ordinary browsing are discarded; delete only this exact step's buffer.
       try {
-        const view = await executionAgent.getBrowserLiveView();
-        for (const target of view?.targets ?? []) {
-          if (typeof target?.targetId !== 'string') continue;
-          const snapshot = await executionAgent.getBrowserRealityObserverSnapshot({
-            browserSessionId: view.sessionId, targetId: target.targetId
-          });
-          if (snapshot?.stepId === stepId) {
+        let sessionId = capture?.sessionId;
+        let matches = Array.isArray(capture?.matches) ? capture.matches : [];
+        if (typeof sessionId !== 'string') {
+          const view = await executionAgent.getBrowserLiveView();
+          sessionId = view?.sessionId;
+          matches = [];
+          for (const target of view?.targets ?? []) {
+            if (typeof target?.targetId !== 'string') continue;
+            const snapshot = await executionAgent.getBrowserRealityObserverSnapshot({
+              browserSessionId: sessionId, targetId: target.targetId
+            });
+            if (snapshot?.stepId === stepId) matches.push({ targetId: target.targetId });
+          }
+        }
+        if (typeof sessionId === 'string') {
+          for (const match of matches) {
+            if (typeof match?.targetId !== 'string') continue;
             await executionAgent.deleteBrowserRealityObserverSnapshot({
-              browserSessionId: view.sessionId, targetId: target.targetId
+              browserSessionId: sessionId, targetId: match.targetId, stepId
             });
           }
         }
@@ -2172,6 +2179,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     }
     return result;
   };
+
 
   emit({ type: 'agent.persistence', mode: durableProjectReady ? 'durable' : 'ephemeral' });
   const registry = new ToolRegistry();
