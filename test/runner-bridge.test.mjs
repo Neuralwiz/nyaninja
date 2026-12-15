@@ -426,6 +426,7 @@ test('Runner settlement recovery quarantines unresolved runner outcomes', async 
 test('Runner-to-Mission projection accepts only matching terminal verification pairs', () => {
   const base = {
     jobId: 'runner-job-1', resultDigest: digest('result'), receiptDigest: digest('receipt'),
+    artifactDigest: digest('artifact'),
     updatedAt: '2026-12-11T07:00:00.000Z',
     verification: {
       verifierId: 'independent-verifier', evaluatorSha256: digest('evaluator'),
@@ -436,6 +437,7 @@ test('Runner-to-Mission projection accepts only matching terminal verification p
   assert.equal(passed.status, 'completed');
   assert.equal(passed.verification.status, 'passed');
   assert.equal(passed.result.runnerJobId, 'runner-job-1');
+  assert.equal(passed.result.artifactDigest, digest('artifact'));
 
   const failed = projectRunnerJobToMissionTaskState({
     ...base, state: 'failed', verification: { ...base.verification, status: 'failed' }
@@ -462,7 +464,8 @@ test('Runner-to-Mission projection accepts only matching terminal verification p
 test('Runner settlement evidence projects only after exact task claim and all proof digests match', () => {
   const job = {
     jobId: 'runner-job-2', projectId: 'project-1', missionId: 'mission-1',
-    state: 'completed', resultDigest: digest('result-2'), receiptDigest: digest('receipt-2')
+    state: 'completed', resultDigest: digest('result-2'), receiptDigest: digest('receipt-2'),
+    artifactDigest: digest('artifact-2')
   };
   const link = { taskId: 'build', planDigest: digest('plan'), claimId: 'claim-1234567890123456' };
   const state = {
@@ -473,7 +476,7 @@ test('Runner settlement evidence projects only after exact task claim and all pr
   };
   const taskState = {
     status: 'completed', claimId: link.claimId,
-    result: { runnerJobId: job.jobId, resultDigest: job.resultDigest, receiptDigest: job.receiptDigest },
+    result: { runnerJobId: job.jobId, resultDigest: job.resultDigest, receiptDigest: job.receiptDigest, artifactDigest: job.artifactDigest },
     verification: { ...state.verification }
   };
   const event = buildRunnerMissionTaskSettlementEvent({ job, link, state, taskState });
@@ -481,12 +484,16 @@ test('Runner settlement evidence projects only after exact task claim and all pr
   assert.equal(event.payload.activity, 'task_completed');
   assert.equal(event.payload.runnerJobId, job.jobId);
   assert.equal(event.payload.receiptDigest, job.receiptDigest);
+  assert.equal(event.payload.artifactDigest, job.artifactDigest);
   assert.match(event.idempotencyKey, /^mission-runner-settlement:[a-f0-9]{64}$/);
   assert.equal(buildRunnerMissionTaskSettlementEvent({
     job, link: { ...link, claimId: 'different-claim-123456' }, state, taskState
   }), null);
   assert.equal(buildRunnerMissionTaskSettlementEvent({
     job, link, state, taskState: { ...taskState, result: { ...taskState.result, receiptDigest: digest('wrong') } }
+  }), null);
+  assert.equal(buildRunnerMissionTaskSettlementEvent({
+    job, link, state, taskState: { ...taskState, result: { ...taskState.result, artifactDigest: digest('wrong') } }
   }), null);
 });
 
