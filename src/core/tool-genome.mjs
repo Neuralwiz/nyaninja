@@ -33,7 +33,11 @@ function normalizeTool(tool) {
     capabilities: uniqueSorted(tool.capabilities),
     effects: uniqueSorted(tool.effects),
     inputSchemaDigest: tool.inputSchema ? sha(tool.inputSchema) : null,
-    outputSchemaDigest: tool.outputSchema ? sha(tool.outputSchema) : null
+    outputSchemaDigest: tool.outputSchema ? sha(tool.outputSchema) : null,
+    approvalPolicy: tool.approvalPolicy ?? (tool.risk === 'external' ? 'always' : 'policy'),
+    idempotency: tool.idempotency ?? 'required',
+    timeoutMs: Number.isInteger(tool.timeoutMs) ? tool.timeoutMs : null,
+    concurrency: tool.concurrency ?? 'serial'
   };
 }
 
@@ -62,6 +66,7 @@ export function createToolCompositionProposal({
   if (byName.size !== normalized.length || selectedToolNames.some(name => !byName.has(name))) {
     throw new Error('TOOL_COMPOSITION_SOURCE_MISSING_OR_DUPLICATE');
   }
+  if (byName.has(proposedName)) throw new Error('TOOL_COMPOSITION_NAME_COLLISION');
   const selected = selectedToolNames.map(name => byName.get(name));
   const maximumRisk = selected.reduce((risk, tool) => Math.max(risk, RISK[tool.risk]), 0);
   const payload = {
@@ -77,15 +82,36 @@ export function createToolCompositionProposal({
       name: tool.name, version: tool.version,
       capabilities: tool.capabilities, effects: tool.effects,
       inputSchemaDigest: tool.inputSchemaDigest,
-      outputSchemaDigest: tool.outputSchemaDigest
+      outputSchemaDigest: tool.outputSchemaDigest,
+      approvalPolicy: tool.approvalPolicy, idempotency: tool.idempotency,
+      timeoutMs: tool.timeoutMs, concurrency: tool.concurrency
     })),
     minimumInheritedRisk: maximumRisk === 2 ? 'external' : maximumRisk === 1 ? 'write' : 'read',
     proposedRiskClassification: 'pending_independent_effect_analysis',
+    preflight: {
+      warnings: uniqueSorted([
+        ...(selected.some(tool => tool.risk === 'external') ? ['external_source_requires_explicit_owner_approval'] : []),
+        ...(selected.some(tool => tool.effects.some(effect => ['network.write', 'workspace.delete', 'project.asset.delete'].includes(effect))) ? ['high_impact_effect_requires_adversarial_review'] : []),
+        ...(selected.some(tool => !tool.outputSchemaDigest) ? ['source_output_contract_missing'] : []),
+        ...(selected.some(tool => tool.timeoutMs === null) ? ['source_timeout_unbounded_or_unspecified'] : []),
+        ...(expectedCapabilities.some(capability => !selected.some(tool => tool.capabilities.includes(capability))) ? ['new_capability_requires_new_implementation'] : []),
+        ...(expectedEffects.some(effect => !selected.some(tool => tool.effects.includes(effect))) ? ['new_effect_requires_new_implementation_and_policy_review'] : []),
+        ...(selected.length > 4 ? ['composition_complexity_review_required'] : [])
+      ]),
+      sourceTimeoutBudgetMs: selected.every(tool => Number.isInteger(tool.timeoutMs))
+        ? selected.reduce((sum, tool) => sum + tool.timeoutMs, 0) : null,
+      defaultExecutionMode: 'serial_until_independently_proven_safe',
+      approvalRequired: selected.some(tool => tool.risk === 'external' || tool.approvalPolicy === 'always' ||
+        tool.effects.some(effect => ['network.write', 'workspace.delete', 'project.asset.delete'].includes(effect)))
+    },
     rationale: rationale.trim(),
     counterHypothesis: counterHypothesis.trim() || null,
     requiredChecks: [
       'candidate_implementation_isolated_from_production',
       'input_and_output_contracts_are_explicit',
+      'composition_graph_is_acyclic_and_depth_bounded',
+      'timeout_budget_cancellation_and_unknown_outcomes_are_reconciled',
+      'side_effects_are_isolated_and_independently_classified',
       'least_privilege_authority_is_assigned_independently',
       'adversarial_and_regression_tests_pass',
       'independent_verification_attests_exact_candidate_digest',
