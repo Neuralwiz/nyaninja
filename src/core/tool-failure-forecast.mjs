@@ -72,7 +72,7 @@ export function forecastToolFailures({ receipts = [], tools = [], registryMetada
     const level = score >= 75 ? 'critical' : score >= 50 ? 'high' : score >= 25 ? 'watch' : 'low';
     results.push({
       toolName: tool.name, version: tool.version, score, level,
-      observations: { sampleSize: history.length, failures, unknown, failureStreak,
+      observations: { sampleSize: history.length, failures, policyBlocked, cancelled, unknown, failureStreak,
         failureRate: Number(failureRate.toFixed(3)), unknownRate: Number(unknownRate.toFixed(3)) },
       riskContext: { declaredRisk: tool.risk, availability: tool.availability,
         destructiveEffects: tool.effects.filter(effect => DANGEROUS_EFFECTS.has(effect)),
