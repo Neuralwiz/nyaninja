@@ -107,3 +107,58 @@ test('WorldForge game bridge rejects foreign simulation receipts and dishonest o
       status: 'observed', checks: [{ id: 'load', status: 'not_run', evidenceRef: 'not-run' }] }
   }), /WORLDFORGE_GAME_REALITY_STATUS_MISMATCH/);
 });
+
+test('WorldForge derives Reality feedback only from a later project_build Mission receipt', async () => {
+  const runtime = createNyaNinjaRuntime({ runId: 'worldforge-reality-receipt-test' });
+  const model = await runtime.createWorldModel(worldInput('receipt-world'));
+  const simulation = await runtime.simulateWorld({ model });
+  const brief = await runtime.createWorldGameBrief({ model, simulation });
+  const missing = await runtime.recordWorldGameRealityFromMission({ briefDigest: brief.digest });
+  assert.equal(missing.status, 'not_run');
+  assert.equal(missing.reason, 'PROJECT_BUILD_NOT_RUN_AFTER_WORLD_BRIEF');
+
+  const artifactDigest = 'e'.repeat(64);
+  const buildReceipt = await runtime.journal.append({
+    kind: 'tool', name: 'project_build', status: 'ok',
+    input: { includeTests: true },
+    output: {
+      schema: 'nyaninja/project-build-result/v1', status: 'commands_passed',
+      workspaceIntegrityStatus: 'verified',
+      artifactManifest: { schema: 'nyaninja/build-artifact-manifest/v1',
+        artifactDigest, workspaceRevision: 12, planDigest: 'f'.repeat(64),
+        files: [{ path: 'dist/index.html', sha256: '1'.repeat(64) },
+          { path: 'dist/assets/worldforge/node.png', sha256: '2'.repeat(64) }] },
+      artifactPreview: { status: 'available', artifactDigest },
+      browserEvidence: { status: 'inspected', artifactDigest, screenshotCaptured: true },
+      assetAudit: { status: 'verified', checked: 2, verified: 2, failed: 0 },
+      claimLedger: { artifactDigest, verdict: 'proven', summary: { proven: 4, total: 4 } }
+    }
+  });
+  const observation = await runtime.recordWorldGameRealityFromMission({ briefDigest: brief.digest });
+  assert.equal(observation.status, 'observed');
+  assert.equal(observation.buildArtifactDigest, artifactDigest);
+  assert.equal(observation.evidenceBoundary.callerReported, false);
+  assert.equal(observation.evidenceBoundary.missionJournalDerived, true);
+  assert.equal(observation.evidenceBoundary.buildReceiptHash, buildReceipt.hash);
+  assert.equal(observation.evidenceBoundary.independentlyVerified, false);
+  assert.equal(observation.authority.candidatePromoted, false);
+  assert.ok(runtime.journal.entries.some(entry =>
+    entry.name === 'mission.worldforge_game_reality_observed' &&
+    entry.output?.observationDigest === observation.digest));
+});
+
+test('WorldForge Reality feedback refuses build receipts that are not tied to a captured artifact', async () => {
+  const runtime = createNyaNinjaRuntime({ runId: 'worldforge-reality-invalid-build-test' });
+  const model = await runtime.createWorldModel(worldInput('invalid-receipt-world'));
+  const simulation = await runtime.simulateWorld({ model });
+  const brief = await runtime.createWorldGameBrief({ model, simulation });
+  await runtime.journal.append({
+    kind: 'tool', name: 'project_build', status: 'ok',
+    input: {}, output: { schema: 'nyaninja/project-build-result/v1',
+      artifactManifest: { artifactDigest: 'a'.repeat(64), files: [] },
+      artifactPreview: { status: 'unavailable' } }
+  });
+  const result = await runtime.recordWorldGameRealityFromMission({ briefDigest: brief.digest });
+  assert.equal(result.status, 'unknown');
+  assert.equal(result.reason, 'BUILD_EVIDENCE_NOT_VERIFIED');
+});
