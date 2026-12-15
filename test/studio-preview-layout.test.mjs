@@ -4,16 +4,16 @@ import { readFile } from 'node:fs/promises';
 
 const css = await readFile(new URL('../demo/studio/studio.css', import.meta.url), 'utf8');
 
-test('expanded Studio preview fills the complete mobile viewport', () => {
+test('expanded Studio preview has one edge-to-edge scene contract', () => {
   assert.match(
     css,
-    /\.studio\.preview-expanded\s+\.scene\s*\{\s*inset:\s*0;\s*\}/,
-    'expanded preview must cover the header too, not start below it'
+    /\.studio\.preview-expanded\s+\.scene\s*\{[^}]*inset:\s*0;/s,
+    'expanded preview must cover the complete viewport'
   );
   assert.doesNotMatch(
     css,
     /\.studio\.preview-expanded\s+\.scene\s*\{\s*inset:\s*var\(--studio-header-height\)/,
-    'mobile fullscreen must not retain the app-header offset'
+    'no mobile override may reintroduce a header offset'
   );
 });
 
