@@ -1986,8 +1986,6 @@ a.rail-action { text-decoration: none; }
 @media (max-width: 700px) {
   .preview-expand { top: 12px; right: 12px; height: 44px; min-width:44px; }
   .preview-expand span { display: none; }
-  /* Expanded preview is a true edge-to-edge surface on phones; the overlay controls already honor safe areas. */
-  .studio.preview-expanded .scene { inset: 0; }
 }
 
 /* Usage belongs with project tools; only the active-run stop remains in the header. */
