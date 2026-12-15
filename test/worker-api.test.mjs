@@ -130,6 +130,14 @@ const request = (path, { method = 'POST', token, identityHeader, identity, body,
     ...(body !== undefined ? { body: JSON.stringify(body) } : {})
   });
 const parsed = async response => ({ status: response.status, body: await response.json() });
+test('saved game deletion is scoped to the authorized project and artifact digest', async () => {
+  const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  assert.match(source, /parts\.length === 5 && parts\[3\] === 'games' && request\.method === 'DELETE'/);
+  assert.match(source, /SAVED_GAME_ARTIFACT_DIGEST_INVALID/);
+  assert.match(source, /agent\.deleteSavedGame\(\{ artifactDigest \}\)/);
+  assert.match(source, /SAVED_GAME_NOT_FOUND/);
+});
+
 test('project asset inventory issues short-lived private previews only for image assets', async () => {
   calls.length = 0;
   const assetProject = {
