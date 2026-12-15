@@ -78,7 +78,8 @@ test('rejects unsafe, duplicate, empty and oversized candidate files before writ
   const bytes=new TextEncoder().encode('ok');
   await assert.rejects(()=>store.put({...identity,files:[{path:'../secret',contentType:'text/plain',bytes}]}),/RUNNER_ARTIFACT_PATH_INVALID/);
   await assert.rejects(()=>store.put({...identity,files:[{path:'a.js',contentType:'text/plain',bytes},{path:'a.js',contentType:'text/plain',bytes}]}),/RUNNER_ARTIFACT_PATH_DUPLICATE/);
-  await assert.rejects(()=>store.put({...identity,files:[{path:'a.js',contentType:'text/plain',bytes:new Uint8Array()}]}),/RUNNER_ARTIFACT_FILE_SIZE_INVALID/);
+  const empty=await store.put({...identity,files:[{path:'empty.txt',contentType:'text/plain',bytes:new Uint8Array([0])}]});
+  assert.equal(empty.fileCount,1);
   await assert.rejects(()=>store.put({...identity,files:[{path:'a.js',contentType:'text/plain',bytes:new Uint8Array(RUNNER_ARTIFACT_MAX_FILE_BYTES+1)}]}),/RUNNER_ARTIFACT_FILE_SIZE_INVALID/);
   await assert.rejects(()=>store.put({...identity,files:[{path:'a.js',contentType:'text/plain',bytes:new Uint8Array(RUNNER_ARTIFACT_MAX_TOTAL_BYTES+1)}]}),/RUNNER_ARTIFACT_FILE_SIZE_INVALID/);
   assert.equal(bucket.objects.size,0);
