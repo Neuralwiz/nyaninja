@@ -673,3 +673,78 @@ test('assigned workers receive only a claim- and generation-bound Mission messag
   assert.equal(calls[1].input.claimId, calls[0].input.claimId);
   assert.deepEqual(calls[1].input.missionFence, missionFence);
 });
+
+
+test('Mission selects an operator-approved fallback when the primary provider is unavailable and journals the exact choice', async () => {
+  const calls = [];
+  const tools = registry({ execute: async ({ query }) => { calls.push('primary'); return { answer: query }; } });
+  tools.register({
+    ...tools.get('read_probe'),
+    name: 'read_probe_fallback',
+    description: 'Equivalent fallback read capability',
+    execute: async ({ query }) => { calls.push('fallback'); return { answer: 'fallback:' + query }; }
+  });
+  tools.setAvailability('read_probe', false);
+  const app = runtime();
+  const result = await app.runMissionTaskGraph({
+    compiledPlan: makePlan(), toolRegistry: tools,
+    missionToolBindings: [{
+      ...bindings[0],
+      fallbacks: [{ toolName: 'read_probe_fallback', toolVersion: '1.0.0' }]
+    }]
+  });
+  assert.equal(result.status, 'completed');
+  assert.deepEqual(calls, ['fallback']);
+  const selection = app.journal.entries.find(entry => entry.name === 'mission.tool_provider_selected');
+  assert.ok(selection);
+  assert.equal(selection.output.toolName, 'read_probe_fallback');
+  assert.equal(selection.output.mode, 'fallback');
+  assert.equal(selection.output.candidates.length, 2);
+  assert.equal(await app.journal.verify(), true);
+});
+
+test('Mission provider selection is fixed before authorization and never silently switches after approval', async () => {
+  const calls = [];
+  const tools = registry({ execute: async ({ query }) => { calls.push('primary'); return { answer: query }; } });
+  tools.register({
+    ...tools.get('read_probe'),
+    name: 'read_probe_fallback',
+    description: 'Equivalent fallback read capability',
+    execute: async ({ query }) => { calls.push('fallback'); return { answer: query }; }
+  });
+  const result = await runtime({
+    authorizeMissionTask: async () => {
+      tools.setAvailability('read_probe', false);
+      return allow();
+    }
+  }).runMissionTaskGraph({
+    compiledPlan: makePlan(), toolRegistry: tools,
+    missionToolBindings: [{
+      ...bindings[0],
+      fallbacks: [{ toolName: 'read_probe_fallback', toolVersion: '1.0.0' }]
+    }]
+  });
+  assert.equal(result.status, 'unknown');
+  assert.deepEqual(calls, []);
+  assert.match(result.reason, /MISSION_SELECTED_TOOL_PROVIDER_BECAME_UNAVAILABLE/);
+});
+
+test('Mission provider fallbacks must have an identical risk, effect and schema contract', async () => {
+  const tools = registry();
+  tools.register({
+    ...tools.get('read_probe'),
+    name: 'read_probe_incompatible',
+    description: 'Not equivalent',
+    inputSchema: { type: 'object', additionalProperties: true },
+    execute: async () => ({ answer: 'wrong' })
+  });
+  const result = await runtime().runMissionTaskGraph({
+    compiledPlan: makePlan(), toolRegistry: tools,
+    missionToolBindings: [{
+      ...bindings[0],
+      fallbacks: [{ toolName: 'read_probe_incompatible', toolVersion: '1.0.0' }]
+    }]
+  });
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.reason, 'MISSION_TOOL_PROVIDER_CONTRACT_MISMATCH');
+});
