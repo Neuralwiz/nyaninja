@@ -156,7 +156,9 @@ export function buildExecutionRecoveryInstruction({
       ? 'Correct the arguments against the tool schema. A corrected call to this same tool is allowed; do not repeat the invalid payload.'
       : category === 'transient_failure'
         ? 'Do not retry immediately. Consider at most one bounded retry after a meaningful delay, or choose a materially different safe path.'
-        : 'Do not call the same unavailable or failed tool again in this run. Do not blindly repeat the same failed action.',
+        : category === 'capability_unavailable' || category === 'authentication_required' || category === 'authorization_required' || category === 'user_selection_required' || category === 'integration_not_configured'
+          ? 'Do not call the same unavailable or failed tool again in this run. Do not blindly repeat the same failed action.'
+          : 'Do not blindly repeat the same failed action or arguments without new evidence. If the tool itself remains available, a materially different request may be appropriate after inspecting the diagnostic.',
     'Use only tools actually listed in the current runtime tool catalog; tool names or capabilities you remember are not evidence of availability.'
   ];
   if (capabilities.length) lines.push('Missing capabilities: ' + capabilities.join(', '));
