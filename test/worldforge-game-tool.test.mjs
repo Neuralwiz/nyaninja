@@ -32,6 +32,8 @@ test('WorldForge chat tool creates paired simulation, scenario findings and a co
   assert.equal(result.gameBrief.gameDesign.worldSystems[0].resourceId, 'energy');
   assert.ok(result.gameBrief.gameDesign.interactiveControls.some(row => row.eventKind === 'flow_disabled'));
   assert.ok(result.assetSetDraft.assets.length >= 2 && result.assetSetDraft.assets.length <= 6);
+  assert.ok(result.assetSetDraft.styleBible.palette.length >= 3);
+  assert.match(result.assetSetDraft.styleBible.styleId, /^worldforge-/);
   for (const asset of result.assetSetDraft.assets) {
     assert.ok(asset.binding.gameObjectId);
     assert.ok(asset.pathBase.startsWith('public/assets/worldforge/'));
