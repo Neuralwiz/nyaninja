@@ -15,10 +15,13 @@ const spec = {
 };
 function makeCoordinator({ alter = null } = {}) {
   const calls = [];
+  const fences = [];
   return {
     calls,
-    async enqueue(input) {
+    fences,
+    async enqueue(input, missionFence = null) {
       calls.push(structuredClone(input));
+      fences.push(missionFence == null ? null : structuredClone(missionFence));
       const job = {
         jobId: 'e'.repeat(32), projectId: input.projectId, missionId: input.missionId,
         runId: input.runId, missionTask: structuredClone(input.missionTask),
@@ -59,6 +62,7 @@ test('Runner executor builds the exact Mission claim link from scheduler-owned i
   assert.equal(result.deferred, true);
   assert.equal(result.runnerJobId, 'e'.repeat(32));
   assert.equal(coordinator.calls.length, 1);
+  assert.deepEqual(coordinator.fences[0], fence);
   assert.deepEqual(coordinator.calls[0].missionTask, {
     taskId: 'repair', planDigest: '1'.repeat(64), claimId: 'claim_0123456789abcdef'
   });
