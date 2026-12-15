@@ -123,7 +123,7 @@ export function validateBrowserAction(input = {}) {
 }
 
 const word = alternatives => new RegExp('(?<![\\p{L}\\p{N}])(?:' + alternatives + ')(?![\\p{L}\\p{N}])', 'iu');
-const CONSEQUENTIAL_LABEL = word('skicka|send|submit|posta|post|publicera|publish|tweet|dela|share|köp|köpa|buy|purchase|beställ|beställning|order|place order|betala|pay|payment|checkout|kassan|slutför köp|radera|ta bort|delete|remove|erase|bekräfta|confirm|signera|boka|book|reserve|reservera|överför|transfer|swisha|donera|donate|prenumerera|subscribe|unsubscribe|avsluta konto|avsluta prenumeration|cancel subscription|cancel order|close account');
+const CONSEQUENTIAL_LABEL = word('skicka|send|submit|posta|post|publicera|publish|tweet|dela|share|köp|köpa|buy|purchase|beställ|beställning|order|place order|betala|pay|payment|checkout|kassan|slutför köp|radera|ta bort|delete|remove|erase|bekräfta|confirm|signera|boka|book|reserve|reservera|överför|transfer|swisha|donera|donate|prenumerera|subscribe|unsubscribe|avsluta konto|avsluta prenumeration|cancel subscription|cancel order|close account|bet|wager|raise|all-in|all in|ante|stake|fold|satsa|höj|hoj|syn|lägg dig|lagg dig|cashout|cash out|deposit|withdraw|buy chips|purchase chips|top up|recharge');
 const HARMLESS_LABEL = word('cookies?|kakor|sök|search|filter|filtrera|sortera|sort|logga in|log in|sign in');
 /** The label rules, exported so the in-browser sequence program enforces exactly the same policy. */
 export const RISK_LABELS = Object.freeze({ consequential: CONSEQUENTIAL_LABEL, harmless: HARMLESS_LABEL });
