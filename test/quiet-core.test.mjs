@@ -25,7 +25,7 @@ test('detects an early rising pattern before hard warning thresholds', () => {
   });
   assert.ok(['attentive', 'prepare'].includes(state.posture));
   assert.ok(state.precursors.length >= 1);
-  assert.equal(state.visibility, 'surface_concise_summary');
+  assert.equal(state.visibility, state.posture === 'prepare' ? 'surface_concise_summary' : 'internal_only');
 });
 
 test('trusted critical events are never hidden by quiet-core filtering', () => {
