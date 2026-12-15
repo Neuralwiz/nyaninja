@@ -507,7 +507,7 @@ export async function runAgent({
   const senseFabricKey=JSON.stringify({pulse:senseFabric.pulse,signals:senseFabric.signals});
   emit({type:'agent.sensory_pulse',step,digest:senseFabric.digest,pulse:senseFabric.pulse,
    signals:senseFabric.signals,actionTaken:false,executionAuthority:'none'});
-  const cognitiveMessage={role:'system',content:formatMissionSenseFabric(senseFabric)+'\\n'+formatCognitiveIntent(cognitiveIntent)};
+  const cognitiveMessage={role:'system',content:formatMissionSenseFabric(senseFabric)+ '\n' +formatCognitiveIntent(cognitiveIntent)};
   const upsertSenseFabric=list=>{
    const index=list.findIndex(message=>message?.role==='system'&&typeof message.content==='string'&&
     message.content.startsWith('MISSION SENSE FABRIC (shared sensory snapshot; advisory only):'));
