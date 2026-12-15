@@ -60,3 +60,26 @@ test('fails closed without a sandbox adapter and bounds execution', async () => 
   assert.equal(result.complete, false);
   assert.equal(result.results.length, 1);
 });
+
+test('runtime records plans and outcomes in its authoritative journal', async () => {
+  const { createNyaNinjaRuntime } = await import('../src/core/runtime.mjs');
+  const runtime = createNyaNinjaRuntime({
+    runId: 'adversarial-runtime',
+    executeAdversarialCase: async item => ({ status: 'passed', evidenceDigest: 'b'.repeat(64) })
+  });
+  const created = await runtime.createAdversarialPlan({ ...base, maxCases: 4 });
+  const result = await runtime.runAdversarialPlan({
+    plan: created.plan, budget: { maxCases: 4, timeoutMs: 1000 }
+  });
+  assert.equal(result.counts.passed, 4);
+  assert.ok(runtime.journal.entries.some(entry => entry.name === 'cognition.adversarial_plan_created'));
+  assert.ok(runtime.journal.entries.some(entry => entry.name === 'cognition.adversarial_experiment_completed'));
+  assert.equal(await runtime.journal.verify(), true);
+});
+
+test('runtime refuses to run adversarial plans without its trusted sandbox adapter', async () => {
+  const { createNyaNinjaRuntime } = await import('../src/core/runtime.mjs');
+  const runtime = createNyaNinjaRuntime({ runId: 'adversarial-no-adapter' });
+  const { plan } = await runtime.createAdversarialPlan({ ...base, maxCases: 4 });
+  await assert.rejects(runtime.runAdversarialPlan({ plan }), /ADVERSARIAL_SANDBOX_NOT_CONNECTED/);
+});
