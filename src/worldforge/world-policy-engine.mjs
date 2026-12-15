@@ -113,8 +113,10 @@ export function evaluateWorldPolicies({ policySet, observations, generation = 0 
   }
   candidates.sort((a, b) => b.priority - a.priority ||
     a.agentId.localeCompare(b.agentId) || a.ruleId.localeCompare(b.ruleId));
+  const maxDecisions = policySet.limits.maxDecisionsPerEvaluation;
+  const boundedCandidates = candidates.slice(0, maxDecisions);
   const claimed = new Set();
-  const decisions = candidates.map(candidate => {
+  const decisions = boundedCandidates.map(candidate => {
     const key = candidate.action.kind + ':' + candidate.action.targetId;
     const conflict = claimed.has(key);
     if (!conflict) claimed.add(key);
@@ -127,7 +129,8 @@ export function evaluateWorldPolicies({ policySet, observations, generation = 0 
     goalAssessments, decisions, summary: { evaluatedAgents: policySet.agents.length,
       observedGoals: goalAssessments.filter(item => item.status === 'observed').length,
       unknownGoals: goalAssessments.filter(item => item.status === 'unknown').length,
-      matchedRules: candidates.length, proposals: decisions.filter(item => item.status === 'proposal_only').length,
+      matchedRules: candidates.length, decisionsOmittedByBudget: candidates.length - boundedCandidates.length,
+      proposals: decisions.filter(item => item.status === 'proposal_only').length,
       deferredConflicts: decisions.filter(item => item.status === 'deferred_conflict').length },
     evidence: { deterministic: true, missingMetricsAreNotInferred: true,
       proposalsRequireSeparateWorldTransition: true, simulationOnly: true, realWorldValidated: false },
