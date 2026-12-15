@@ -323,6 +323,34 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
       if (!mission.requirementContract) {
         return { status: 'blocked', reason: 'COMMANDER_EXPERIMENT_REQUIREMENT_CONTRACT_UNAVAILABLE', missionId, projectId };
       }
+      if (!await runtime.journal.verify()) fail('COMMANDER_EXPERIMENT_JOURNAL_INTEGRITY_FAILED');
+      const { productGenomeDigest: suppliedGenomeDigest, ...candidateBody } = candidate;
+      const proposalKey = createHash('sha256').update(canonicalJson({
+        projectId, missionId, runId: missionFence.runId, attemptId: missionFence.attemptId,
+        generation: missionFence.generation, planDigest: mission.planDigest, candidate: candidateBody
+      })).digest('hex');
+      const priorProposal = runtime.journal.entries.find(entry =>
+        entry?.name === 'adaptive_experiment.proposed' &&
+        entry.input?.proposalKey === proposalKey);
+      if (priorProposal) {
+        if (suppliedGenomeDigest !== undefined &&
+            suppliedGenomeDigest !== priorProposal.input.productGenomeDigest) {
+          return { status: 'blocked', reason: 'COMMANDER_EXPERIMENT_PRODUCT_GENOME_STALE', missionId, projectId };
+        }
+        const priorGenome = runtime.journal.entries.find(entry =>
+          entry?.name === 'product.genome_snapshot' &&
+          entry.input?.genomeDigest === priorProposal.input.productGenomeDigest);
+        return {
+          status: 'proposed', duplicate: true, missionId, projectId,
+          planDigest: mission.planDigest,
+          productGenomeDigest: priorProposal.input.productGenomeDigest,
+          contractDigest: priorProposal.input.contractDigest,
+          genomeReceipt: priorGenome?.hash ?? null,
+          proposalReceipt: priorProposal.hash,
+          stepCount: priorProposal.input.stepCount,
+          executionStatus: 'not_run'
+        };
+      }
       const snapshot = await createProductGenomeSnapshot({
         missionId, planDigest: mission.planDigest,
         requirementContract: mission.requirementContract,
@@ -333,11 +361,10 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
         generation: missionFence.generation, planDigest: mission.planDigest,
         productGenomeDigest: snapshot.genomeDigest
       };
-      if (candidate.productGenomeDigest !== undefined &&
-          candidate.productGenomeDigest !== snapshot.genomeDigest) {
+      if (suppliedGenomeDigest !== undefined && suppliedGenomeDigest !== snapshot.genomeDigest) {
         return { status: 'blocked', reason: 'COMMANDER_EXPERIMENT_PRODUCT_GENOME_STALE', missionId, projectId };
       }
-      const proposed = { ...candidate, productGenomeDigest: snapshot.genomeDigest };
+      const proposed = { ...candidateBody, productGenomeDigest: snapshot.genomeDigest };
       const validated = validateAdaptiveExperiment(proposed, {
         expectedFence: fence,
         allowedCapabilities: adaptiveExperimentCapabilities,
@@ -351,11 +378,8 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
       const genomeReceipt = existingSnapshot ?? await appendProductGenomeSnapshot(runtime.journal, snapshot, {
         missionId, planDigest: mission.planDigest, runId: runtime.runId
       });
-      const existingProposal = runtime.journal.entries.find(entry =>
-        entry?.name === 'adaptive_experiment.proposed' &&
-        entry.input?.contractDigest === validated.digest);
-      const proposalReceipt = existingProposal ?? await appendAdaptiveExperimentProposal(
-        runtime.journal, validated, fence
+      const proposalReceipt = await appendAdaptiveExperimentProposal(
+        runtime.journal, validated, fence, { proposalKey }
       );
       return {
         status: 'proposed', missionId, projectId, planDigest: mission.planDigest,
