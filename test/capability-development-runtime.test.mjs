@@ -70,6 +70,10 @@ test('runtime binds capability gap, competing hypotheses, evaluation and approva
   );
   const evaluation = await runtime.evaluateCapabilityExperiment({ experiment, measurements });
   assert.equal(evaluation.verdict, 'capability_gain_supported');
+  assert.equal(evaluation.learningStatus, 'observed_not_promoted');
+  const learned = await runtime.findCapabilityLearning({ capability: gap.capability });
+  assert.equal(learned.length, 1);
+  assert.equal(learned[0].outcome, 'capability_gain_supported');
 
   const assessment = await runtime.assessCapabilityPromotion({
     evaluation, candidateDigest,
@@ -98,4 +102,30 @@ test('runtime refuses capability gaps whose evidence is not an exact mission rec
     impact: 'The task cannot be completed.',
     evidence: [{ receiptId: 'r999', receiptHash: hash('invented'), kind: 'verification_gap' }]
   }), /CAPABILITY_GAP_EVIDENCE_NOT_IN_MISSION_JOURNAL/);
+});
+
+test('runtime records unsuccessful capability outcomes as learning rather than deleting them', async () => {
+  const runtime = createNyaNinjaRuntime({ runId: 'capability-cycle-negative' });
+  const { experiment } = await runtime.createCapabilityExperiment({
+    experimentId: 'negative-experiment-001', capability: 'bounded_reasoning',
+    taskClass: 'unseen structured tasks', hypothesis: 'Candidate improves outcomes.',
+    counterHypothesis: 'Candidate regresses on unseen tasks.',
+    baselineDigest: hash('negative-baseline'), candidateDigest: hash('negative-candidate'),
+    evaluatorDigest: hash('negative-evaluator'), successCriteria: ['holdout gain'],
+    resourceBudget: { maxAttempts: 100, maxCostUnits: 500 }
+  });
+  const measurements = ['baseline', 'candidate', 'no_change'].flatMap(arm =>
+    ['development', 'holdout'].map(partition => ({
+      arm, partition,
+      environmentDigest: arm === 'candidate' ? hash('negative-candidate') : hash('negative-baseline'),
+      evaluatorDigest: hash('negative-evaluator'), evidenceDigest: hash(arm + ':' + partition),
+      attempts: 10, verifiedSuccesses: arm === 'candidate' ? 3 : 7,
+      costUnits: 10, latencyMs: 100, regressions: 0
+    }))
+  );
+  const evaluation = await runtime.evaluateCapabilityExperiment({ experiment, measurements });
+  assert.equal(evaluation.verdict, 'candidate_underperforms');
+  const learned = await runtime.findCapabilityLearning({ capability: 'bounded_reasoning' });
+  assert.equal(learned.length, 1);
+  assert.equal(learned[0].outcome, 'candidate_underperforms');
 });
