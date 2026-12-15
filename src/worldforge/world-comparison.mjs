@@ -9,7 +9,7 @@ const sha = value => createHash('sha256').update(JSON.stringify(value)).digest('
 export function compareWorlds({ baseline, candidate, breakPlan } = {}) {
   if (!verifyWorldModel(baseline) || !verifyWorldModel(candidate) ||
       !verifyWorldBreakPlan(breakPlan) || breakPlan.modelDigest !== baseline.digest ||
-      baseline.horizon !== candidate.horizon ||
+      baseline.horizon !== candidate.horizon || baseline.seed !== candidate.seed ||
       baseline.resources.map(item => item.id + ':' + item.unit).join('|') !==
         candidate.resources.map(item => item.id + ':' + item.unit).join('|') ||
       baseline.nodes.map(item => item.id).sort().join('|') !== candidate.nodes.map(item => item.id).sort().join('|') ||
