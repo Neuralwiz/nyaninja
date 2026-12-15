@@ -78,7 +78,10 @@ export async function createProjectNyaNinjaRuntime({
     missionTaskStore,
     projectWorkspaceStore,
     projectMemoryStore,
-    missionAgentMessaging
+    missionAgentMessaging,
+    assertMissionRunFence: typeof coordinator?.assertMissionRunFence === 'function'
+      ? fence => coordinator.assertMissionRunFence(fence)
+      : null
   });
   // Sovereign's diary/scorecard pattern becomes project continuity: only scoped,
   // typed pattern outcomes are restored; candidate cards never become trusted memory.
