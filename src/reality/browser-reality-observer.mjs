@@ -15,7 +15,8 @@ function pageOrigin(value) {
 /**
  * Read-only host-side Browser Run observer.
  * Stores only bounded event metadata; never page text, request URLs, headers,
- * cookies, console arguments, screenshots, or model-authored provenance.
+ * cookies, console arguments, or model-authored provenance. A bounded screenshot is held
+ * transiently in DO storage until the Mission owner persists it to the private R2 artifact namespace.
  */
 export function createBrowserRealityHostObserver({ storage, now = () => Date.now(), getContext = () => null } = {}) {
   if (!storage || typeof storage.put !== 'function' || typeof now !== 'function') {
