@@ -165,6 +165,9 @@ test('image editing rejects unsupported, spoofed or oversized reference assets b
   await assert.rejects(() => editXaiGameImage({
     apiKey: 'key', prompt: 'edit', sourceBytes: Buffer.alloc(4 * 1024 * 1024 + 1), sourceContentType: 'image/png', fetchImpl
   }), /XAI_IMAGE_REFERENCE_SIZE_INVALID/);
+  await assert.rejects(() => editXaiGameImage({
+    apiKey: 'key', prompt: 'edit', sourceBytes: pngBytes, sourceContentType: 'image/png', quality: 'auto', fetchImpl
+  }), /XAI_IMAGE_QUALITY_INVALID/);
   assert.equal(calls, 0);
 });
 
