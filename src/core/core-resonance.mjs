@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { verifyOrientationCore } from './orientation-core.mjs';
 import { verifyMissionSenseFabric } from './mission-sense-fabric.mjs';
 import { verifyCognitiveIntent } from './cognitive-fabric.mjs';
+import { verifyQuietCore } from './quiet-core.mjs';
 
 const SCHEMA = 'nyaninja/core-resonance/v1';
 const sha = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -13,9 +14,9 @@ const find = (signals, id) => signals.find(signal => signal.id === id) ?? null;
  * This is a bounded, multi-dimensional advisory snapshot: it is not emotion,
  * a self-preservation drive, a policy engine, or an execution authority.
  */
-export function buildCoreResonance({ orientation, senseFabric, cognitiveIntent, calibration = null } = {}) {
+export function buildCoreResonance({ orientation, senseFabric, cognitiveIntent, calibration = null, quietCore = null } = {}) {
   if (!verifyOrientationCore(orientation) || !verifyMissionSenseFabric(senseFabric) ||
-      !verifyCognitiveIntent(cognitiveIntent)) {
+      !verifyCognitiveIntent(cognitiveIntent) || (quietCore !== null && !verifyQuietCore(quietCore))) {
     throw new Error('CORE_RESONANCE_INPUT_INVALID');
   }
 
@@ -81,7 +82,9 @@ export function buildCoreResonance({ orientation, senseFabric, cognitiveIntent, 
       observedSignalCount: observed.length,
       forecastSignalCount: forecasts.length,
       maximumObservedRisk: maximumRisk,
-      forecastCalibration: calibrationFeedback
+      forecastCalibration: calibrationFeedback,
+      earlySignalPosture: quietCore?.posture ?? 'unobserved',
+      earlySignalVisibility: quietCore?.visibility ?? 'internal_only'
     },
     interpretation: {
       dimensionsAreProbabilities: false,
@@ -103,7 +106,8 @@ export function buildCoreResonance({ orientation, senseFabric, cognitiveIntent, 
     lineage: {
       orientationDigest: orientation.digest,
       senseFabricDigest: senseFabric.digest,
-      cognitiveIntentDigest: cognitiveIntent.digest
+      cognitiveIntentDigest: cognitiveIntent.digest,
+      quietCoreDigest: quietCore?.digest ?? null
     }
   };
   return Object.freeze({ ...payload, digest: sha(payload) });
@@ -127,7 +131,10 @@ export function verifyCoreResonance(state) {
     dimensions[name].value <= 100 && ['structural', 'heuristic'].includes(dimensions[name].kind) &&
     typeof dimensions[name].basis === 'string' && dimensions[name].basis.length <= 64);
   const lineageValid = ['orientationDigest', 'senseFabricDigest', 'cognitiveIntentDigest']
-    .every(key => /^[a-f0-9]{64}$/.test(state.lineage?.[key] ?? ''));
+    .every(key => /^[a-f0-9]{64}$/.test(state.lineage?.[key] ?? '')) &&
+    (state.lineage?.quietCoreDigest === null || /^[a-f0-9]{64}$/.test(state.lineage?.quietCoreDigest ?? '')) &&
+    ['unobserved', 'quiet', 'attentive', 'prepare', 'urgent_review'].includes(state.resonance?.earlySignalPosture) &&
+    ['internal_only', 'surface_concise_summary', 'surface_urgent'].includes(state.resonance?.earlySignalVisibility);
   return sha(payload) === digest && dimensionsValid && lineageValid &&
     typeof state.mission?.runId === 'string' && state.mission.runId.length > 0 &&
     state.mission.directionAnchor?.status === 'present' && state.mission.directionAnchor?.source === 'owner_approved_goal' &&
