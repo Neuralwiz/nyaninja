@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assertExpectedMissionFence } from '../src/runner/mission-fence.mjs';
+import { assertExpectedMissionFence, isDeferredTaskFenceRejection } from '../src/runner/mission-fence.mjs';
 
 const lease = {
   missionId: 'mission-1', runId: 'run-1', attemptId: 'attempt-1',
@@ -32,4 +32,11 @@ test('rejects a fence from another run or Mission generation', () => {
 test('rejects missing or non-running durable leases when an expected fence is supplied', () => {
   assert.throws(() => assertExpectedMissionFence(null, fence), /RUNNER_MISSION_FENCE_REJECTED/);
   assert.throws(() => assertExpectedMissionFence({ ...lease, status: 'settled' }, fence), /RUNNER_MISSION_FENCE_REJECTED/);
+});
+
+test('only an explicit stale deferred-task fence rejection is terminal', () => {
+  assert.equal(isDeferredTaskFenceRejection(new Error('MISSION_RUN_DEFERRED_TASK_FENCE_REJECTED')), true);
+  assert.equal(isDeferredTaskFenceRejection(new Error('storage temporarily unavailable')), false);
+  assert.equal(isDeferredTaskFenceRejection(new Error('MISSION_RUN_LEASE_INPUT_INVALID')), false);
+  assert.equal(isDeferredTaskFenceRejection(null), false);
 });
