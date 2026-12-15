@@ -109,12 +109,13 @@ function validateBindings(bindings) {
  * supply schema-validated arguments, never a tool name or executable capability.
  */
 export function createMissionTaskDispatcher({
-  registry, bindings, botProfiles = [], authorizeTask, verifyTask, consumeApproval = null, now, ownerId = 'commander', executeWorkspaceTask = null, createTaskWorkspace = null, integrateTaskWorkspaceResult = null, runnerExecutor = null, runnerCapabilityBindings = [], missionAgentMessaging = null
+  registry, bindings, botProfiles = [], authorizeTask, verifyTask, consumeApproval = null, now, ownerId = 'commander', executeWorkspaceTask = null, createTaskWorkspace = null, integrateTaskWorkspaceResult = null, runnerExecutor = null, runnerCapabilityBindings = [], missionAgentMessaging = null, executeMissionBotTask = null
 } = {}) {
   if (typeof registry?.get !== 'function') fail('MISSION_TOOL_REGISTRY_REQUIRED');
   if (typeof authorizeTask !== 'function' || typeof verifyTask !== 'function') {
     fail('MISSION_TASK_ADAPTERS_REQUIRED');
   }
+  if (executeMissionBotTask !== null && typeof executeMissionBotTask !== 'function') fail('MISSION_BOT_EXECUTOR_INVALID');
   if (missionAgentMessaging !== null && (typeof missionAgentMessaging?.send !== 'function' || typeof missionAgentMessaging?.list !== 'function')) {
     fail('MISSION_AGENT_MESSAGING_ADAPTER_INVALID');
   }
@@ -205,6 +206,7 @@ export function createMissionTaskDispatcher({
     }) : null;
     const executionContext = {
       signal,
+      ...(typeof input.onEvent === 'function' ? { onEvent: input.onEvent } : {}),
       idempotencyKey,
       missionId: input.missionId,
       projectId: input.projectId,
@@ -242,6 +244,12 @@ export function createMissionTaskDispatcher({
         dependencyResults: structuredClone(dependencyResults ?? {}),
         ...(agentMessaging ? { agentMessaging } : {}),
         ...(worker ? { workerProfile: { id: worker.id, version: worker.version, role: worker.role } } : {})
+      });
+    } else if (worker && task.risk === 'read' && typeof executeMissionBotTask === 'function') {
+      output = await executeMissionBotTask({
+        task: structuredClone(taskWithResolvedArguments), tool, arguments: structuredClone(args),
+        executionContext, workerProfile: structuredClone(executionContext.workerProfile),
+        agentMessaging, signal
       });
     } else if (writesWorkspace) {
       // Never let a Mission write tool fall through to a shared project coordinator.
