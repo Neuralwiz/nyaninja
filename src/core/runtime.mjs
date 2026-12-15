@@ -35,7 +35,7 @@ export function createNyaNinjaRuntime({
   runId, journal = null, store = memoryJournalStore(), idempotency = null, verifyPatternProof = null,
   specialists = [], botProfiles = [], projectId = null, missionId = null, attemptId = null, repository = null,
   sourceCommitSha = null, workspaceRevision = null, now = () => new Date(),
-  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null, executeWorkspaceTask = null, projectMemoryStore = null, verifyMissionTwinTrial = null, getMissionConcurrencyTelemetry = null, missionRunnerExecutor = null, missionRunnerCapabilityBindings = [], authorizeToolQuarantine = null, verifyPredictionEvidence = null, executeAdversarialCase = null, verifyCapabilityAttestation = null, verifyCapabilityOwnerApproval = null, buildCapabilityCandidateAdapter = null, verifyCapabilityBuildAttestation = null
+  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null, executeWorkspaceTask = null, projectMemoryStore = null, verifyMissionTwinTrial = null, getMissionConcurrencyTelemetry = null, missionRunnerExecutor = null, missionRunnerCapabilityBindings = [], authorizeToolQuarantine = null, verifyPredictionEvidence = null, executeAdversarialCase = null, verifyCapabilityAttestation = null, verifyCapabilityOwnerApproval = null, buildCapabilityCandidateAdapter = null, verifyCapabilityBuildAttestation = null, capabilitySandbox = null
 } = {}) {
   if (typeof runId !== 'string' || !runId.trim()) throw new Error('RUNTIME_RUN_ID_REQUIRED');
   if (getMissionConcurrencyTelemetry !== null && typeof getMissionConcurrencyTelemetry !== 'function') throw new Error('RUNTIME_CONCURRENCY_TELEMETRY_PROVIDER_INVALID');
@@ -43,6 +43,7 @@ export function createNyaNinjaRuntime({
   if (verifyCapabilityOwnerApproval !== null && typeof verifyCapabilityOwnerApproval !== 'function') throw new Error('RUNTIME_CAPABILITY_OWNER_APPROVAL_VERIFIER_INVALID');
   if (buildCapabilityCandidateAdapter !== null && typeof buildCapabilityCandidateAdapter !== 'function') throw new Error('RUNTIME_CAPABILITY_BUILDER_INVALID');
   if (verifyCapabilityBuildAttestation !== null && typeof verifyCapabilityBuildAttestation !== 'function') throw new Error('RUNTIME_CAPABILITY_BUILD_VERIFIER_INVALID');
+  if (capabilitySandbox !== null && (!['probeIsolation', 'probeCandidateExecution', 'evaluateCandidate'].every(method => typeof capabilitySandbox?.[method] === 'function'))) throw new Error('RUNTIME_CAPABILITY_SANDBOX_INVALID');
   const trustedBotProfiles = normalizeBotProfiles(botProfiles);
   const sharedJournal = journal ?? new RunJournal({ runId, store, now, projectId, missionId, attemptId });
   if (sharedJournal.runId && sharedJournal.runId !== runId) throw new Error('RUNTIME_JOURNAL_RUN_MISMATCH');
@@ -618,6 +619,52 @@ export function createNyaNinjaRuntime({
     return Object.freeze({ ...result, journalReceipt: { id: receipt.id, hash: receipt.hash } });
   };
 
+  const probeCapabilitySandbox = async () => {
+    if (!capabilitySandbox) {
+      const receipt = await sharedJournal.append({
+        kind: 'cognition', name: 'cognition.capability_sandbox_probe', status: 'not_run',
+        input: { missionId, projectId },
+        output: { reason: 'CAPABILITY_SANDBOX_NOT_CONNECTED', candidateExecution: false,
+          productionAccess: false, productionMutation: false, executionAuthority: 'none' }
+      });
+      return Object.freeze({ status: 'not_run', reason: 'CAPABILITY_SANDBOX_NOT_CONNECTED',
+        journalReceipt: { id: receipt.id, hash: receipt.hash } });
+    }
+    let infrastructure = null;
+    let candidate = null;
+    try {
+      infrastructure = await capabilitySandbox.probeIsolation();
+      if (infrastructure?.status === 'verified') candidate = await capabilitySandbox.probeCandidateExecution();
+    } catch {
+      infrastructure = infrastructure ?? { status: 'unknown', errorCode: 'CAPABILITY_SANDBOX_PROBE_FAILED' };
+    }
+    const boundary = candidate?.boundaryProbe ?? infrastructure?.boundaryProbe ?? null;
+    const verified = infrastructure?.status === 'verified' &&
+      candidate?.status === 'verified' && candidate?.candidateExecution === true &&
+      boundary?.hostHidden === true && boundary?.workspaceReadOnly === true &&
+      boundary?.networkBlocked === true;
+    const status = verified ? 'completed'
+      : infrastructure?.status === 'failed' || candidate?.status === 'failed' ? 'blocked' : 'unknown';
+    const receipt = await sharedJournal.append({
+      kind: 'cognition', name: 'cognition.capability_sandbox_probe', status,
+      input: { missionId, projectId },
+      output: {
+        infrastructureStatus: infrastructure?.status ?? 'unknown',
+        candidateStatus: candidate?.status ?? 'not_run',
+        candidateExecution: candidate?.candidateExecution === true,
+        boundaryProbe: boundary,
+        artifactDigest: candidate?.artifactDigest ?? null,
+        logsDigest: candidate?.logsDigest ?? null,
+        errorCode: candidate?.errorCode ?? infrastructure?.errorCode ?? null,
+        productionAccess: false, productionMutation: false, executionAuthority: 'none'
+      }
+    });
+    return Object.freeze({ status, infrastructureStatus: infrastructure?.status ?? 'unknown',
+      candidateExecution: candidate?.candidateExecution === true, boundaryProbe: boundary,
+      artifactDigest: candidate?.artifactDigest ?? null, logsDigest: candidate?.logsDigest ?? null,
+      journalReceipt: { id: receipt.id, hash: receipt.hash } });
+  };
+
   const buildCapabilityCandidate = async ({ proposal, gapDigest, researchDigest, hypothesesDigest, hypothesisId, resourceBudget = {} } = {}) => {
     const proposalDigest = proposal?.proposal?.digest;
     if (!verifyRegistryCompositionProposal(proposal)) throw new Error('CAPABILITY_BUILD_PROPOSAL_INVALID');
@@ -773,6 +820,7 @@ export function createNyaNinjaRuntime({
     recordCapabilityHypotheses,
     proposeCapabilityComposition,
     buildCapabilityCandidate,
+    probeCapabilitySandbox,
     assessCapabilityPromotion,
     summarizePredictionCalibration,
     evaluateMissionTwin,
