@@ -1,0 +1,148 @@
+import { createHash } from 'node:crypto';
+import { canonicalJson } from './journal.mjs';
+
+const fail = code => { throw new Error(code); };
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const HASH = /^[a-f0-9]{64}$/;
+const ID = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
+const SENSITIVE_KEY = /(?:password|passwd|secret|token|cookie|authorization|credential|private.?key|session.?storage)/i;
+
+function assertSafePayload(value, depth = 0, count = { value: 0 }) {
+  if (depth > 6 || ++count.value > 500) fail('ADAPTIVE_EXPERIMENT_PAYLOAD_BOUNDS');
+  if (Array.isArray(value)) {
+    if (value.length > 40) fail('ADAPTIVE_EXPERIMENT_PAYLOAD_BOUNDS');
+    for (const item of value) assertSafePayload(item, depth + 1, count);
+    return;
+  }
+  if (isRecord(value)) {
+    const entries = Object.entries(value);
+    if (entries.length > 40) fail('ADAPTIVE_EXPERIMENT_PAYLOAD_BOUNDS');
+    for (const [key, item] of entries) {
+      if (SENSITIVE_KEY.test(key)) fail('ADAPTIVE_EXPERIMENT_SECRET_FIELD_FORBIDDEN');
+      assertSafePayload(item, depth + 1, count);
+    }
+    return;
+  }
+  if (typeof value === 'string' && value.length > 4000) fail('ADAPTIVE_EXPERIMENT_PAYLOAD_BOUNDS');
+  if (value !== null && !['string', 'number', 'boolean', 'undefined'].includes(typeof value)) {
+    fail('ADAPTIVE_EXPERIMENT_PAYLOAD_TYPE_INVALID');
+  }
+  if (typeof value === 'number' && !Number.isFinite(value)) fail('ADAPTIVE_EXPERIMENT_PAYLOAD_TYPE_INVALID');
+}
+
+function digest(value) {
+  return createHash('sha256').update(canonicalJson(value)).digest('hex');
+}
+
+/**
+ * Validate a model-proposed experiment against trusted Mission identity and
+ * adapter capabilities. This validates a plan; it never executes an action.
+ * Adapter-specific input schemas and normal policy/permit checks remain mandatory.
+ */
+export function validateAdaptiveExperiment(input, {
+  expectedFence,
+  allowedCapabilities,
+  now = Date.now(),
+  maxSteps = 32,
+  maxDurationMs = 180_000
+} = {}) {
+  if (!isRecord(input) || input.schema !== 'nyaninja/adaptive-experiment/v1') {
+    fail('ADAPTIVE_EXPERIMENT_SCHEMA_INVALID');
+  }
+  const fence = input.fence;
+  if (!isRecord(fence) || !isRecord(expectedFence) ||
+      fence.missionId !== expectedFence.missionId ||
+      fence.runId !== expectedFence.runId ||
+      fence.attemptId !== expectedFence.attemptId ||
+      fence.generation !== expectedFence.generation ||
+      !ID.test(fence.missionId ?? '') || !ID.test(fence.runId ?? '') ||
+      !ID.test(fence.attemptId ?? '') || !Number.isSafeInteger(fence.generation) ||
+      fence.generation < 1 || !HASH.test(input.planDigest ?? '') ||
+      input.planDigest !== expectedFence.planDigest) {
+    fail('ADAPTIVE_EXPERIMENT_FENCE_MISMATCH');
+  }
+  if (!isRecord(input.target) || !ID.test(input.target.kind ?? '') ||
+      !ID.test(input.target.id ?? '') ||
+      (input.target.origin !== undefined &&
+        (typeof input.target.origin !== 'string' || input.target.origin.length > 300))) {
+    fail('ADAPTIVE_EXPERIMENT_TARGET_INVALID');
+  }
+  if (typeof input.goal !== 'string' || input.goal.trim().length < 8 || input.goal.length > 1200 ||
+      typeof input.hypothesis !== 'string' || input.hypothesis.trim().length < 8 || input.hypothesis.length > 1600) {
+    fail('ADAPTIVE_EXPERIMENT_INTENT_INVALID');
+  }
+  if (!Array.isArray(input.preconditions) || input.preconditions.length > 12 ||
+      !input.preconditions.every(item => typeof item === 'string' && item.trim() && item.length <= 500)) {
+    fail('ADAPTIVE_EXPERIMENT_PRECONDITIONS_INVALID');
+  }
+  if (!Array.isArray(input.falsifiers) || input.falsifiers.length < 1 || input.falsifiers.length > 12 ||
+      !input.falsifiers.every(item => typeof item === 'string' && item.trim() && item.length <= 500)) {
+    fail('ADAPTIVE_EXPERIMENT_FALSIFIERS_REQUIRED');
+  }
+  if (!Array.isArray(input.steps) || input.steps.length < 1 ||
+      input.steps.length > Math.min(64, maxSteps)) fail('ADAPTIVE_EXPERIMENT_STEPS_INVALID');
+  const capabilities = new Set(Array.isArray(allowedCapabilities) ? allowedCapabilities : []);
+  const seen = new Set();
+  const steps = input.steps.map((step, index) => {
+    if (!isRecord(step) || !ID.test(step.id ?? '') || seen.has(step.id) ||
+        !ID.test(step.capability ?? '') || !capabilities.has(step.capability) ||
+        !isRecord(step.input)) fail('ADAPTIVE_EXPERIMENT_STEP_INVALID');
+    seen.add(step.id);
+    assertSafePayload(step.input);
+    return { id: step.id, capability: step.capability, input: structuredClone(step.input) };
+  });
+  if (!Array.isArray(input.observations) || input.observations.length < 1 ||
+      input.observations.length > 16 || !input.observations.every(item =>
+        isRecord(item) && ID.test(item.id ?? '') &&
+        typeof item.question === 'string' && item.question.trim() && item.question.length <= 500)) {
+    fail('ADAPTIVE_EXPERIMENT_OBSERVATIONS_INVALID');
+  }
+  const budget = input.budget;
+  if (!isRecord(budget) || !Number.isSafeInteger(budget.maxDurationMs) ||
+      budget.maxDurationMs < 1 || budget.maxDurationMs > maxDurationMs ||
+      !Number.isSafeInteger(budget.maxEvidenceBytes) || budget.maxEvidenceBytes < 1024 ||
+      budget.maxEvidenceBytes > 16 * 1024 * 1024 ||
+      budget.maxSteps !== steps.length) fail('ADAPTIVE_EXPERIMENT_BUDGET_INVALID');
+  if (!Number.isSafeInteger(now) || now < 0) fail('ADAPTIVE_EXPERIMENT_CLOCK_INVALID');
+
+  const normalized = {
+    schema: input.schema,
+    fence: {
+      missionId: fence.missionId, runId: fence.runId,
+      attemptId: fence.attemptId, generation: fence.generation
+    },
+    planDigest: input.planDigest,
+    target: structuredClone(input.target),
+    goal: input.goal.trim(),
+    hypothesis: input.hypothesis.trim(),
+    preconditions: [...input.preconditions],
+    steps,
+    observations: structuredClone(input.observations),
+    falsifiers: [...input.falsifiers],
+    budget: structuredClone(budget)
+  };
+  return Object.freeze({
+    ...normalized,
+    digest: digest(normalized),
+    validatedAt: now,
+    stepCount: steps.length
+  });
+}
+
+/** Recheck identity immediately before execution; a validated plan is not a permit. */
+export function assertAdaptiveExperimentFence(contract, currentFence) {
+  if (!isRecord(contract) || !isRecord(currentFence) ||
+      contract.fence?.missionId !== currentFence.missionId ||
+      contract.fence?.runId !== currentFence.runId ||
+      contract.fence?.attemptId !== currentFence.attemptId ||
+      contract.fence?.generation !== currentFence.generation ||
+      contract.planDigest !== currentFence.planDigest) {
+    fail('ADAPTIVE_EXPERIMENT_FENCE_STALE');
+  }
+  const { digest: supplied, validatedAt, stepCount, ...body } = contract;
+  if (!HASH.test(supplied ?? '') || digest(body) !== supplied ||
+      stepCount !== body.steps?.length || !Number.isSafeInteger(validatedAt)) {
+    fail('ADAPTIVE_EXPERIMENT_DIGEST_INVALID');
+  }
+  return true;
+}
