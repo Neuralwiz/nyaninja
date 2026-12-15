@@ -90,3 +90,22 @@ test('cross-world transfer remains a hypothesis and never mutates target', () =>
   assert.equal(hypothesis.authority.targetWorldChanged, false);
   assert.equal(hypothesis.authority.permissionsTransferred, false);
 });
+
+test('seeded variability is reproducible per seed and changes outcomes across seeds', () => {
+  const base = fixture();
+  const stochastic = createWorldModel({ ...base, nodes: base.nodes.map(node => ({
+    ...node,
+    productionVolatility: node.production.energy ? { energy: 0.35 } : {},
+    demandVolatility: node.demand.energy ? { energy: 0.2 } : {}
+  })) });
+  const sameSeed = simulateWorld({ model: stochastic });
+  const sameSeedAgain = simulateWorld({ model: stochastic });
+  const otherSeedModel = createWorldModel({ ...stochastic, seed: stochastic.seed + 1 });
+  const otherSeed = simulateWorld({ model: otherSeedModel });
+  assert.equal(sameSeed.digest, sameSeedAgain.digest);
+  assert.notDeepEqual(sameSeed.metrics, otherSeed.metrics);
+  assert.equal(sameSeed.evidence.seededVariabilityConfigured, true);
+  assert.throws(() => createWorldModel({ ...base, nodes: base.nodes.map(node => ({
+    ...node, productionVolatility: node.production.energy ? { energy: 1.1 } : {}
+  })) }), /WORLDFORGE_PRODUCTION_VOLATILITY_INVALID/);
+});
