@@ -6,18 +6,11 @@ const MESSAGE_PREFIX = 'mission-agent-message:';
  * Adapts the Agent Bus to the existing atomic Mission event journal.
  * No parallel KV namespace or second source of truth is introduced.
  */
-export function createMissionJournalAgentMessageStore({ missionStore } = {}) {
+export function createMissionJournalAgentMessageStore({ missionStore, resolveProjectId } = {}) {
   if (typeof missionStore?.getMission !== 'function' ||
       typeof missionStore?.append !== 'function' ||
-      typeof missionStore?.listEvents !== 'function') {
+      typeof missionStore?.listEvents !== 'function' || typeof resolveProjectId !== 'function') {
     fail('MISSION_AGENT_JOURNAL_STORE_REQUIRED');
-  }
-
-  async function resolveMission(missionId) {
-    const matches = [];
-    // Mission IDs are globally unique inside the per-project DO, but the
-    // adapter requires an explicit project resolver to avoid cross-project guessing.
-    return missionId;
   }
 
   async function appendIfAbsent(key, record) {
@@ -27,7 +20,9 @@ export function createMissionJournalAgentMessageStore({ missionStore } = {}) {
     }
     const expectedKey = MESSAGE_PREFIX + record.missionId + ':' + record.messageId;
     if (key !== expectedKey) fail('MISSION_AGENT_JOURNAL_KEY_MISMATCH');
-    const mission = await missionStore.getMissionById?.({ missionId: record.missionId });
+    const projectId = await resolveProjectId(record.missionId);
+    if (typeof projectId !== 'string' || !projectId) fail('MISSION_AGENT_JOURNAL_PROJECT_UNRESOLVED');
+    const mission = await missionStore.getMission({ projectId, missionId: record.missionId });
     if (!mission || mission.missionId !== record.missionId ||
         mission.planDigest !== record.planDigest) {
       fail('MISSION_AGENT_JOURNAL_MISSION_BINDING_INVALID');
@@ -52,7 +47,9 @@ export function createMissionJournalAgentMessageStore({ missionStore } = {}) {
         !prefix.endsWith(':')) fail('MISSION_AGENT_JOURNAL_QUERY_INVALID');
     const missionId = prefix.slice(MESSAGE_PREFIX.length, -1);
     if (!missionId || missionId.includes(':')) fail('MISSION_AGENT_JOURNAL_QUERY_INVALID');
-    const mission = await missionStore.getMissionById?.({ missionId });
+    const projectId = await resolveProjectId(missionId);
+    if (typeof projectId !== 'string' || !projectId) return [];
+    const mission = await missionStore.getMission({ projectId, missionId });
     if (!mission || mission.missionId !== missionId) return [];
     const events = await missionStore.listEvents({
       projectId: mission.projectId, missionId
