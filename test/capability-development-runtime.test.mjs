@@ -47,7 +47,8 @@ test('runtime binds capability gap, competing hypotheses, evaluation and approva
     counterHypothesis: 'The apparent gain is noise.',
     baselineDigest, candidateDigest, evaluatorDigest: hash('evaluator'),
     successCriteria: ['holdout gain', 'no regression'],
-    resourceBudget: { maxAttempts: 100, maxCostUnits: 500 }
+    resourceBudget: { maxAttempts: 100, maxCostUnits: 500 },
+    gapDigest: gap.digest, hypothesesDigest: hypotheses.digest
   });
   const measurements = ['baseline', 'candidate', 'no_change'].flatMap(arm =>
     ['development', 'holdout'].map(partition => ({
