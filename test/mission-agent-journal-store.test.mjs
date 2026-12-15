@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createMissionJournalAgentMessageStore } from '../src/core/mission-agent-journal-store.mjs';
+import { reduceMission } from '../src/core/mission-state.mjs';
+import { canonicalJson } from '../src/core/journal.mjs';
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 const missionId = 'mission-123';
@@ -79,4 +81,34 @@ test('journal adapter refuses stale plan bindings and unknown mission lookups', 
     /MISSION_AGENT_JOURNAL_MISSION_BINDING_INVALID/
   );
   assert.deepEqual(await adapter.list(`mission-agent-message:${'c'.repeat(64)}:`), []);
+});
+
+test('Mission reducer accepts a correctly bound collaboration event without changing Mission state', () => {
+  const message = { ...recordBody };
+  message.messageDigest = sha256(canonicalJson(message));
+  const current = {
+    missionId, projectId, state: 'executing', version: 2, lastSeq: 2,
+    planDigest, messageCount: 0, responseCount: 0, agentRunCount: 0,
+    lastAgentRun: null, lastRepairApplication: null, repairVerification: null,
+    checkpointId: null, pendingApproval: null, compiledPlan: null,
+    capabilityProfileDigest: null, botProfileDigest: null,
+    missionExecutionBindingDigest: null, requirementContract: null,
+    resumeState: null, waitingReason: null
+  };
+  const event = {
+    schema: 'nyaninja/mission-event/v1', eventId: 'event-003',
+    actor: { kind: 'capability', id: 'architect' },
+    correlationId: message.correlationId, causationId: null,
+    idempotencyKey: 'agent-message-003', missionId, projectId,
+    type: 'mission.agent_message', seq: 3, expectedVersion: 2,
+    occurredAt: '2026-12-15T12:00:00.000Z', payload: { message }
+  };
+  const next = reduceMission(current, event);
+  assert.equal(next.state, 'executing');
+  assert.equal(next.version, 3);
+  assert.equal(next.lastEventType, 'mission.agent_message');
+  assert.equal(next.messageCount, 0);
+  assert.throws(() => reduceMission(current, {
+    ...event, payload: { message: { ...message, messageDigest: 'f'.repeat(64) } }
+  }), /MISSION_AGENT_MESSAGE_EVENT_DIGEST_INVALID/);
 });
