@@ -382,8 +382,12 @@ await page.screenshot({ path: resolve(OUTPUT, 'superseded.png') });
 
 // 4. A reloaded session reads like the live one: one quiet line, the real step, no plumbing.
 scenario = 'restore';
-await page.evaluate(() => { const key = Object.keys(localStorage).find(name => name.startsWith('nyaninja.mission.v1:') && !name.endsWith(':confirmed'));
-  localStorage.setItem(key, 'm-restore'); localStorage.setItem(key + ':confirmed', 'm-restore'); });
+await page.evaluate(() => {
+  const key = Object.keys(localStorage).find(name => name.startsWith('nyaninja.mission.v1:') && !name.endsWith(':confirmed'));
+  localStorage.setItem(key, 'm-restore'); localStorage.setItem(key + ':confirmed', 'm-restore');
+  const url = new URL(location.href); url.searchParams.set('mission', 'm-restore');
+  history.replaceState(null, '', url.pathname + url.search + url.hash);
+});
 await page.reload({ waitUntil: 'load' });
 await page.waitForSelector('.chat-message.assistant .turn-work', { state: 'attached', timeout: 10000 });
 const restored = await page.evaluate(() => {

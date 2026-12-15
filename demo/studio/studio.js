@@ -178,6 +178,8 @@ function switchProject(id,{autoplay=null,autoplayUrl=null,newChat=false,draft=nu
   localStorage.setItem("nyaninja.project.v1",id);
   if(localStorage.getItem("nyaninja.project.v1")!==id)throw new Error("PROJECT_SWITCH_NOT_PERSISTED");
  }catch{try{sessionStorage.removeItem("nyaninja.new-project-draft.v1");}catch{}toast("Kunde inte öppna ett separat projekt. Ditt nuvarande projekt är oförändrat.");return false;}
+ // A mission deep link belongs to the project we are leaving; never carry it across projects.
+ const nextUrl=new URL(location.href);nextUrl.searchParams.delete("mission");history.replaceState(null,"",nextUrl.pathname+nextUrl.search+nextUrl.hash);
  location.reload();return true;
 }
 function startNewProject({prompt=null}={}){
@@ -211,10 +213,18 @@ function submitNewProjectPrompt(message,resumed=false){
 }
 const missionStorageKey="nyaninja.mission.v1:"+projectId;
 const missionConfirmationKey=missionStorageKey+":confirmed";
+// A normal visit always opens a clean start screen. History is restored only when
+// the owner explicitly opens a conversation from the rail or supplies ?mission=<id>.
+const requestedStartupMissionId=new URLSearchParams(location.search).get("mission");
 let activeMissionId=(()=>{try{
  const prior=localStorage.getItem(missionStorageKey),confirmed=localStorage.getItem(missionConfirmationKey);
- if(prior&&confirmed===prior&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(prior))return prior;
- localStorage.removeItem(missionStorageKey);localStorage.removeItem(missionConfirmationKey);
+ if(requestedStartupMissionId&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(requestedStartupMissionId)){
+  localStorage.setItem(missionStorageKey,requestedStartupMissionId);
+  localStorage.setItem(missionConfirmationKey,requestedStartupMissionId);
+  return requestedStartupMissionId;
+ }
+ // Keep valid history pointers for diagnostics, but never silently reopen them on a fresh visit.
+ if(prior&&confirmed!==prior){localStorage.removeItem(missionStorageKey);localStorage.removeItem(missionConfirmationKey);}
 }catch{}return null;})();
 /** A paid model run always belongs to a real Mission, including the first chat turn
  * and owner-triggered preview inspections that can happen before the composer is used. */

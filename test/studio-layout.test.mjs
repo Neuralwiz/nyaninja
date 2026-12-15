@@ -340,11 +340,12 @@ test("Studio conversation uses a quiet editorial transcript and a compact mobile
 });
 
 
-test("Studio skips stale unconfirmed mission IDs so initial page load does not issue a guaranteed chat 404", () => {
-  assert.match(html, /const missionConfirmationKey=missionStorageKey\+":confirmed"/);
-  assert.match(html, /confirmed===prior/);
-  assert.match(html, /localStorage\.removeItem\(missionStorageKey\);localStorage\.removeItem\(missionConfirmationKey\)/);
-  assert.match(html, /if\(!activeMissionId\)return false/);
+test("Studio always opens a clean start screen unless a conversation is explicitly requested", () => {
+  assert.match(html, /const requestedStartupMissionId=new URLSearchParams\(location\.search\)\.get\("mission"\)/);
+  assert.match(html, /if\(requestedStartupMissionId&&\/\^\[A-Za-z0-9\]/);
+  assert.match(html, /if\(!activeMissionId\)return false/, "a normal visit has no active Mission to restore");
+  assert.match(html, /void restoreChatSession\(\)\.then\(async\(\)=>\{await resumeFreshProjectDraft\(\);await loadMissionLibrary\(\);\}\)/);
+  assert.match(html, /nextUrl\.searchParams\.delete\("mission"\)/, "switching projects must not carry a previous project's deep link");
   assert.match(html, /localStorage\.setItem\(missionConfirmationKey,activeMissionId\)/);
 });
 
@@ -615,6 +616,9 @@ test("Atlas chat-first experience keeps the conversation calm, readable and prev
   assert.ok(atlas.includes("@media (max-width:700px)"));
   assert.ok(atlas.includes("@media (prefers-reduced-motion:reduce)"));
   assert.doesNotMatch(atlas, /!important/);
+  assert.match(atlas, /\.starters \{ width:min\(100%,620px\); display:grid; grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/, "the start actions form a compact, balanced two-column grid");
+  assert.match(atlas, /\.studio \.ninja-emblem \{ width:34px; opacity:\.68; \}/, "the brand mark stays understated instead of dominating the start screen");
+  assert.match(atlas, /@media \(max-width:360px\)[\s\S]*?\.starters \{ grid-template-columns:1fr; \}/, "very narrow phones retain a readable single-column fallback");
 });
 
 test("Atlas gives long-form answers, code, tables and links a consistent editorial finish", async () => {
