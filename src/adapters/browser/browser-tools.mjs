@@ -216,7 +216,7 @@ export function createBrowserTools({ runBrowser, emit = () => {}, onDocument = n
         firstSnapshot = first.snapshot;
         screenshot = first.screenshot;
         pages.push({ status: 'inspected', ...summarizeWebsiteAuditPage(first.snapshot) });
-        const plan = buildWebsiteAuditPlan(first.snapshot, { maxPages: pageLimit });
+        const plan = buildWebsiteAuditPlan(first.snapshot, { maxPages: pageLimit, allowedOrigin: new URL(startUrl).origin });
         for (const candidate of plan.candidates) {
           const action = validateBrowserAction({ type: 'navigate', url: candidate.url });
           const raw = await runBrowser(buildActProgram(action));
