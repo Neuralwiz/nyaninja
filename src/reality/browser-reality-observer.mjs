@@ -17,7 +17,7 @@ function pageOrigin(value) {
  * Stores only bounded event metadata; never page text, request URLs, headers,
  * cookies, console arguments, screenshots, or model-authored provenance.
  */
-export function createBrowserRealityHostObserver({ storage, now = () => Date.now() } = {}) {
+export function createBrowserRealityHostObserver({ storage, now = () => Date.now(), getContext = () => null } = {}) {
   if (!storage || typeof storage.put !== 'function' || typeof now !== 'function') {
     throw new Error('BROWSER_REALITY_OBSERVER_DEPENDENCIES_INVALID');
   }
@@ -33,14 +33,25 @@ export function createBrowserRealityHostObserver({ storage, now = () => Date.now
       throw new Error('BROWSER_REALITY_OBSERVER_TAB_IDENTITY_UNAVAILABLE');
     }
 
+    const context = getContext();
+    const fence = context?.fence;
+    const missionBinding = fence && typeof fence.projectId === 'string' && typeof fence.missionId === 'string' &&
+      typeof fence.runId === 'string' && typeof fence.attemptId === 'string' && Number.isSafeInteger(fence.generation) &&
+      typeof context.stepId === 'string' ? {
+        projectId: fence.projectId, missionId: fence.missionId, runId: fence.runId,
+        attemptId: fence.attemptId, generation: fence.generation, stepId: context.stepId
+      } : null;
     const key = keyFor(browserSessionId, targetId);
     const record = {
       schema: 'nyaninja/browser-reality-observer/v1',
       browserSessionId, targetId, scope, hostCdpSessionId,
       observer: 'host_observer_advisory',
       status: 'observing',
-      startedAt: now(), updatedAt: now(),
+      ...(missionBinding ?? {}),
+      startedAt: now(), updatedAt: now(), capturedAt: null,
       pageOrigin: null,
+      viewport: null,
+      screenshotBase64: null,
       navigationCount: 0,
       failedNetworkRequestCount: 0,
       consoleEventCount: 0,
@@ -97,6 +108,24 @@ export function createBrowserRealityHostObserver({ storage, now = () => Date.now
       if (closed) return;
       closed = true;
       for (const stop of stops) { try { stop(); } catch {} }
+      try {
+        const [metrics, screenshot] = await Promise.all([
+          tab.send('Page.getLayoutMetrics'),
+          tab.send('Page.captureScreenshot', { format: 'jpeg', quality: 60, fromSurface: true, captureBeyondViewport: false })
+        ]);
+        const viewport = metrics?.cssVisualViewport ?? metrics?.layoutViewport;
+        if (Number.isSafeInteger(viewport?.clientWidth) && Number.isSafeInteger(viewport?.clientHeight)) {
+          record.viewport = { width: viewport.clientWidth, height: viewport.clientHeight };
+        } else if (Number.isSafeInteger(viewport?.width) && Number.isSafeInteger(viewport?.height)) {
+          record.viewport = { width: viewport.width, height: viewport.height };
+        }
+        if (typeof screenshot?.data === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(screenshot.data) && screenshot.data.length <= 1_400_000) {
+          record.screenshotBase64 = screenshot.data;
+        }
+      } catch {
+        // Missing screenshots remain missing; telemetry is not promoted to visual evidence.
+      }
+      record.capturedAt = new Date(now()).toISOString();
       record.status = record.status === 'persistence_error' ? record.status : 'closed';
       await persist();
     };
