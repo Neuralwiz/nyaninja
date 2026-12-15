@@ -67,11 +67,12 @@ export async function recordPrediction({ journal, prediction } = {}) {
     journalReceipt: { id: receipt.id, hash: receipt.hash } });
 }
 
-/** Resolve only against explicit observed evidence; one immutable resolution per forecast. */
-export async function resolvePrediction({ journal, predictionId, outcomeId, evidence } = {}) {
+/** Resolve only after a trusted adapter authenticates the external observation. */
+export async function resolvePrediction({ journal, predictionId, outcomeId, evidence, verifyEvidence } = {}) {
   if (!journal || typeof journal.append !== 'function' || typeof journal.verify !== 'function' ||
       !Array.isArray(journal.entries)) fail('PREDICTION_JOURNAL_REQUIRED');
   if (!await journal.verify()) fail('PREDICTION_JOURNAL_INTEGRITY_INVALID');
+  if (typeof verifyEvidence !== 'function') fail('PREDICTION_TRUSTED_EVIDENCE_VERIFIER_REQUIRED');
   if (!validText(predictionId, 120) || !validText(outcomeId, 80) ||
       !isRecord(evidence) || evidence.kind !== 'observed' ||
       !validText(evidence.ref, 240) || !isDigest(evidence.digest) ||
@@ -88,6 +89,14 @@ export async function resolvePrediction({ journal, predictionId, outcomeId, evid
   if (!Array.isArray(outcomes) || !outcomes.some(item => item.id === outcomeId)) fail('PREDICTION_OUTCOME_UNKNOWN');
   if (Date.parse(evidence.observedAt) < Date.parse(forecast.startedAt) ||
       Date.parse(evidence.observedAt) > Date.parse(forecast.output.expiresAt)) fail('PREDICTION_EVIDENCE_OUTSIDE_HORIZON');
+  let verification;
+  try { verification = await verifyEvidence(Object.freeze({ ...evidence }), Object.freeze({ predictionId, outcomeId })); }
+  catch { fail('PREDICTION_EVIDENCE_VERIFICATION_FAILED'); }
+  if (!isRecord(verification) || verification.verified !== true ||
+      !validText(verification.verifierId, 120) || !isDigest(verification.attestationDigest) ||
+      verification.evidenceDigest !== evidence.digest || verification.sourceRef !== evidence.ref) {
+    fail('PREDICTION_EVIDENCE_VERIFICATION_FAILED');
+  }
   const probability = outcomes.find(item => item.id === outcomeId).probability;
   const predictedOutcomeId = [...outcomes].sort((a, b) => b.probability - a.probability || a.id.localeCompare(b.id))[0].id;
   const correct = predictedOutcomeId === outcomeId;
@@ -99,7 +108,9 @@ export async function resolvePrediction({ journal, predictionId, outcomeId, evid
     input: { predictionId, predictionReceiptHash: forecast.hash },
     output: {
       outcomeId, predictedOutcomeId, correct, probabilityAssigned: probability, brierScore, logLoss,
-      evidence: { kind: 'observed', ref: evidence.ref, digest: evidence.digest, observedAt: evidence.observedAt }
+      evidence: { kind: 'observed', ref: evidence.ref, digest: evidence.digest, observedAt: evidence.observedAt,
+        verification: { verifierId: verification.verifierId, attestationDigest: verification.attestationDigest,
+          evidenceDigest: verification.evidenceDigest, sourceRef: verification.sourceRef } }
     },
     startedAt: evidence.observedAt, finishedAt: evidence.observedAt
   });
@@ -178,7 +189,11 @@ export async function summarizePredictionCalibration({ journal, projectId = null
     if (entry.input?.predictionReceiptHash !== forecast.hash) fail('PREDICTION_RESOLUTION_RECEIPT_MISMATCH');
     if (!Array.isArray(outcomes) || !outcomes.some(item => item.id === outcomeId) ||
         observed?.kind !== 'observed' || !validText(observed.ref, 240) ||
-        !isDigest(observed.digest) || !Number.isFinite(Date.parse(observed.observedAt)) ||
+        !isDigest(observed.digest) || !isRecord(observed.verification) ||
+        !validText(observed.verification.verifierId, 120) ||
+        !isDigest(observed.verification.attestationDigest) ||
+        observed.verification.evidenceDigest !== observed.digest ||
+        observed.verification.sourceRef !== observed.ref || !Number.isFinite(Date.parse(observed.observedAt)) ||
         Date.parse(observed.observedAt) < Date.parse(forecast.startedAt) ||
         Date.parse(observed.observedAt) > Date.parse(forecast.output.expiresAt)) {
       fail('PREDICTION_RESOLUTION_EVIDENCE_INVALID');
