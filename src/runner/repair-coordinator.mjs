@@ -27,6 +27,7 @@ import { createWorldSessionStore } from './world-session-store.mjs';
 import { parseBotProfilesConfig } from '../core/bot-profiles.mjs';
 import { armRunnerReconciliationAlarm } from './runner-lifecycle-alarm.mjs';
 import { assertExpectedMissionFence } from './mission-fence.mjs';
+import { createMissionJournalAgentMessageStore } from '../core/mission-agent-journal-store.mjs';
 import { createMissionAgentBus } from '../core/mission-agent-bus.mjs';
 import { createMissionAgentAuthorization } from '../core/mission-agent-authorization.mjs';
 
