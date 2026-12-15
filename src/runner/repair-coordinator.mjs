@@ -299,11 +299,14 @@ export class RepairCoordinator extends DurableObject {
     const job = await this.bridge.getJob(input?.jobId);
     if (!job) throw new Error('RUNNER_JOB_NOT_FOUND');
     const result = input?.result;
-    if (job.missionTask && result?.status === 'completed') {
-      if (typeof result.artifactDigest !== 'string') throw new Error('RUNNER_MISSION_ARTIFACT_REQUIRED');
+    const requiresCandidate = job.missionTask && ['completed', 'failed'].includes(result?.status);
+    if (requiresCandidate && typeof result?.artifactDigest !== 'string') {
+      throw new Error('RUNNER_MISSION_ARTIFACT_REQUIRED');
+    }
+    if (result?.artifactDigest != null) {
       const artifact = await this.runnerArtifactStoreFor(job.projectId).get({
         artifactDigest: result.artifactDigest, jobId: job.jobId,
-        missionId: job.missionId, taskId: job.missionTask.taskId
+        missionId: job.missionId, taskId: job.missionTask?.taskId ?? null
       });
       if (!artifact || artifact.manifest.sourceCommitSha !== job.source.commitSha ||
           artifact.manifest.workspaceSnapshotDigest !== job.workspaceSnapshot?.manifestSha256) {
