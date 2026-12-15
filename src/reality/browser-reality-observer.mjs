@@ -25,6 +25,8 @@ export function createBrowserRealityHostObserver({ storage, now = () => Date.now
   }
 
   return async function observeBrowserTab(tab) {
+    const context = getContext();
+    if (context?.captureScreenshot !== true) return undefined;
     const browserSessionId = tab?.cdp?.sessionId;
     const targetId = tab?.targetId;
     const scope = tab?.scope;
@@ -35,7 +37,6 @@ export function createBrowserRealityHostObserver({ storage, now = () => Date.now
       throw new Error('BROWSER_REALITY_OBSERVER_TAB_IDENTITY_UNAVAILABLE');
     }
 
-    const context = getContext();
     const fence = context?.fence;
     const missionBinding = fence && typeof fence.projectId === 'string' && typeof fence.missionId === 'string' &&
       typeof fence.runId === 'string' && typeof fence.attemptId === 'string' && Number.isSafeInteger(fence.generation) &&
