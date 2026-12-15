@@ -176,7 +176,7 @@ export class RepairCoordinator extends DurableObject {
 
   async appendRunnerTaskSettlementEvidence(job, link, state, taskState) {
     const event = buildRunnerMissionTaskSettlementEvent({ job, link, state, taskState });
-    if (!event) return false;
+    if (!event) throw new Error('RUNNER_MISSION_SETTLEMENT_EVIDENCE_INVALID');
     await this.missionStore.append({
       projectId: job.projectId,
       missionId: job.missionId,
