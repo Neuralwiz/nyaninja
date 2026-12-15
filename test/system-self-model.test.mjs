@@ -63,6 +63,8 @@ test('self-model reports actual tool availability separately from authorization'
     }]
   });
   assert.equal(model.identity.name, 'NyaNinja');
+  assert.equal(model.resonance.schema, 'nyaninja/resonance-bridge/v1');
+  assert.equal(model.resonance.regulation.policyOverride, false);
   assert.deepEqual(model.identity.activeModel, { provider: 'xai-responses', name: 'grok-4.7' });
   assert.equal(model.run.workspaceRevision, null, 'an unobserved workspace revision stays explicitly unknown');
   assert.equal(model.tools.available.length, 1);
@@ -148,6 +150,7 @@ test('agent receives a refreshed self-model in its actual first model context', 
     item.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL'));
   assert.ok(message);
   assert.match(message.content, /read_project/);
+  assert.match(message.content, /RESONANCE BRIDGE/);
   assert.match(message.content, /\"activeModel\":\{\"provider\":\"xai-responses\",\"name\":\"grok-4.7\"\}/);
   assert.match(message.content, /researcher/);
   assert.match(message.content, /mission_worker/);
