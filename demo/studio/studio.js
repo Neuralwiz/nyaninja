@@ -167,7 +167,7 @@ function titleCurrentProject(title){
  current.title=clean;saveProjects(list);renderProjectTitle();
 }
 renderProjectTitle();
-function switchProject(id,{autoplay=null,autoplayUrl=null,newChat=false,draft=null}={}){
+function switchProject(id,{autoplay=null,autoplayUrl=null,newChat=false,draft=null,missionId=null}={}){
  if(!/^[a-f0-9]{32}$/.test(id))return false;
  if($("#commandForm").classList.contains("busy")){toast("Vänta tills den aktiva körningen är klar.");return false;}
  try{
@@ -178,8 +178,8 @@ function switchProject(id,{autoplay=null,autoplayUrl=null,newChat=false,draft=nu
   localStorage.setItem("nyaninja.project.v1",id);
   if(localStorage.getItem("nyaninja.project.v1")!==id)throw new Error("PROJECT_SWITCH_NOT_PERSISTED");
  }catch{try{sessionStorage.removeItem("nyaninja.new-project-draft.v1");}catch{}toast("Kunde inte öppna ett separat projekt. Ditt nuvarande projekt är oförändrat.");return false;}
- // A mission deep link belongs to the project we are leaving; never carry it across projects.
- const nextUrl=new URL(location.href);nextUrl.searchParams.delete("mission");history.replaceState(null,"",nextUrl.pathname+nextUrl.search+nextUrl.hash);
+ // Only an explicitly selected conversation follows a project switch.
+ setMissionLocation(missionId);
  location.reload();return true;
 }
 function startNewProject({prompt=null}={}){
@@ -213,6 +213,12 @@ function submitNewProjectPrompt(message,resumed=false){
 }
 const missionStorageKey="nyaninja.mission.v1:"+projectId;
 const missionConfirmationKey=missionStorageKey+":confirmed";
+function setMissionLocation(missionId=null){
+ const url=new URL(location.href);
+ if(typeof missionId==="string"&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(missionId))url.searchParams.set("mission",missionId);
+ else url.searchParams.delete("mission");
+ history.replaceState(null,"",url.pathname+url.search+url.hash);
+}
 // A normal visit always opens a clean start screen. History is restored only when
 // the owner explicitly opens a conversation from the rail or supplies ?mission=<id>.
 const requestedStartupMissionId=new URLSearchParams(location.search).get("mission");
@@ -2114,7 +2120,7 @@ let chatMenuRefresh=0;
 function refreshChatMenu(){clearTimeout(chatMenuRefresh);chatMenuRefresh=setTimeout(()=>loadMissionLibrary(),600);}
 function openOtherProjectChat(id,missionId){
  try{localStorage.setItem("nyaninja.mission.v1:"+id,missionId);localStorage.setItem("nyaninja.mission.v1:"+id+":confirmed",missionId);}catch{}
- switchProject(id);
+ switchProject(id,{missionId});
 }
 function afterMenuChoice(){
  setStudioMenu(false,{focus:false});
@@ -2122,8 +2128,9 @@ function afterMenuChoice(){
 }
 async function openSavedMission(missionId){
  const form=$("#commandForm");if(form.classList.contains("busy")){toast("Vänta tills den aktiva körningen är klar.");return;}
- if(missionId===activeMissionId&&$("#chatLog").classList.contains("active")){afterMenuChoice();return;}
  if(typeof missionId!=="string"||!missionLibraryMissions.some(item=>item.missionId===missionId))return;
+ setMissionLocation(missionId);
+ if(missionId===activeMissionId&&$("#chatLog").classList.contains("active")){afterMenuChoice();return;}
  const previousMissionId=activeMissionId;
  activeMissionId=missionId;announceMissionReplayContext();try{localStorage.setItem(missionStorageKey,activeMissionId);localStorage.setItem(missionConfirmationKey,activeMissionId);}catch{}
  chatHistory.length=0;$("#chatLog").replaceChildren();$("#chatLog").classList.remove("active");setGameLibraryOpen(false);resetProgress();buildBoard.clear();
@@ -2141,6 +2148,7 @@ async function openSavedMission(missionId){
 }
 function startNewMission({quiet=false}={}){
  if($("#commandForm").classList.contains("busy")){toast("Vänta tills den aktiva körningen är klar.");return;}
+ setMissionLocation(null);
  const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);
  activeMissionId=crypto.randomUUID?crypto.randomUUID():[...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");
  announceMissionReplayContext();

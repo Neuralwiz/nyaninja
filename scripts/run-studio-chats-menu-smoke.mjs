@@ -114,7 +114,7 @@ async function open(viewport, { mission = 'm-slot' } = {}) {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto(base, { waitUntil: 'load' });
+  await page.goto(base + (mission ? '?mission=' + encodeURIComponent(mission) : ''), { waitUntil: 'load' });
   return { context, page, errors };
 }
 const rows = page => page.$$eval('#missionLibraryList .rail-chat', items => items.map(item => ({ id: item.dataset.missionId, title: item.querySelector('.rail-chat-title')?.textContent, current: item.getAttribute('aria-current') === 'true' })));

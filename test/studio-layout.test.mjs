@@ -345,7 +345,9 @@ test("Studio always opens a clean start screen unless a conversation is explicit
   assert.match(html, /if\(requestedStartupMissionId&&\/\^\[A-Za-z0-9\]/);
   assert.match(html, /if\(!activeMissionId\)return false/, "a normal visit has no active Mission to restore");
   assert.match(html, /void restoreChatSession\(\)\.then\(async\(\)=>\{await resumeFreshProjectDraft\(\);await loadMissionLibrary\(\);\}\)/);
-  assert.match(html, /nextUrl\.searchParams\.delete\("mission"\)/, "switching projects must not carry a previous project's deep link");
+  assert.match(html, /setMissionLocation\(missionId\)/, "an explicitly selected conversation survives a project switch");
+  assert.match(html, /setMissionLocation\(null\)/, "starting a new chat removes the old conversation deep link");
+  assert.match(html, /openOtherProjectChat\(id,missionId\)[\s\S]*?switchProject\(id,\{missionId\}\)/, "opening a chat in another project carries only that explicit Mission");
   assert.match(html, /localStorage\.setItem\(missionConfirmationKey,activeMissionId\)/);
 });
 
