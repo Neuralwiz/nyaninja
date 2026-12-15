@@ -35,12 +35,14 @@ export function createNyaNinjaRuntime({
   runId, journal = null, store = memoryJournalStore(), idempotency = null, verifyPatternProof = null,
   specialists = [], botProfiles = [], projectId = null, missionId = null, attemptId = null, repository = null,
   sourceCommitSha = null, workspaceRevision = null, now = () => new Date(),
-  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null, executeWorkspaceTask = null, projectMemoryStore = null, verifyMissionTwinTrial = null, getMissionConcurrencyTelemetry = null, missionRunnerExecutor = null, missionRunnerCapabilityBindings = [], authorizeToolQuarantine = null, verifyPredictionEvidence = null, executeAdversarialCase = null, verifyCapabilityAttestation = null, verifyCapabilityOwnerApproval = null
+  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null, executeWorkspaceTask = null, projectMemoryStore = null, verifyMissionTwinTrial = null, getMissionConcurrencyTelemetry = null, missionRunnerExecutor = null, missionRunnerCapabilityBindings = [], authorizeToolQuarantine = null, verifyPredictionEvidence = null, executeAdversarialCase = null, verifyCapabilityAttestation = null, verifyCapabilityOwnerApproval = null, buildCapabilityCandidateAdapter = null, verifyCapabilityBuildAttestation = null
 } = {}) {
   if (typeof runId !== 'string' || !runId.trim()) throw new Error('RUNTIME_RUN_ID_REQUIRED');
   if (getMissionConcurrencyTelemetry !== null && typeof getMissionConcurrencyTelemetry !== 'function') throw new Error('RUNTIME_CONCURRENCY_TELEMETRY_PROVIDER_INVALID');
   if (verifyCapabilityAttestation !== null && typeof verifyCapabilityAttestation !== 'function') throw new Error('RUNTIME_CAPABILITY_ATTESTATION_VERIFIER_INVALID');
   if (verifyCapabilityOwnerApproval !== null && typeof verifyCapabilityOwnerApproval !== 'function') throw new Error('RUNTIME_CAPABILITY_OWNER_APPROVAL_VERIFIER_INVALID');
+  if (buildCapabilityCandidateAdapter !== null && typeof buildCapabilityCandidateAdapter !== 'function') throw new Error('RUNTIME_CAPABILITY_BUILDER_INVALID');
+  if (verifyCapabilityBuildAttestation !== null && typeof verifyCapabilityBuildAttestation !== 'function') throw new Error('RUNTIME_CAPABILITY_BUILD_VERIFIER_INVALID');
   const trustedBotProfiles = normalizeBotProfiles(botProfiles);
   const sharedJournal = journal ?? new RunJournal({ runId, store, now, projectId, missionId, attemptId });
   if (sharedJournal.runId && sharedJournal.runId !== runId) throw new Error('RUNTIME_JOURNAL_RUN_MISMATCH');
@@ -606,6 +608,73 @@ export function createNyaNinjaRuntime({
     return Object.freeze({ ...result, journalReceipt: { id: receipt.id, hash: receipt.hash } });
   };
 
+  const buildCapabilityCandidate = async ({ proposalDigest, gapDigest, researchDigest, hypothesesDigest, hypothesisId, resourceBudget = {} } = {}) => {
+    const proposalReceipt = sharedJournal.entries.find(entry =>
+      entry.name === 'cognition.capability_composition_proposed' &&
+      entry.output?.proposalDigest === proposalDigest &&
+      entry.input?.gapDigest === gapDigest &&
+      entry.input?.researchDigest === researchDigest &&
+      entry.input?.hypothesesDigest === hypothesesDigest &&
+      entry.input?.hypothesisId === hypothesisId);
+    if (!proposalReceipt) throw new Error('CAPABILITY_BUILD_PROPOSAL_NOT_IN_MISSION_JOURNAL');
+    const budget = {
+      maxDurationMs: Number.isInteger(resourceBudget.maxDurationMs) ? Math.min(120000, Math.max(1000, resourceBudget.maxDurationMs)) : 30000,
+      maxMemoryMb: Number.isInteger(resourceBudget.maxMemoryMb) ? Math.min(1024, Math.max(64, resourceBudget.maxMemoryMb)) : 256
+    };
+    if (typeof buildCapabilityCandidateAdapter !== 'function') {
+      const receipt = await sharedJournal.append({
+        kind: 'cognition', name: 'cognition.capability_candidate_build', status: 'not_run',
+        input: { missionId, projectId, proposalDigest, gapDigest, researchDigest, hypothesesDigest, hypothesisId, budget },
+        output: { reason: 'CAPABILITY_BUILD_SANDBOX_NOT_CONNECTED',
+          productionAccess: false, productionMutation: false, executionAuthority: 'none' }
+      });
+      return Object.freeze({ status: 'not_run', reason: 'CAPABILITY_BUILD_SANDBOX_NOT_CONNECTED',
+        journalReceipt: { id: receipt.id, hash: receipt.hash } });
+    }
+    let result;
+    try {
+      result = await buildCapabilityCandidateAdapter(Object.freeze({
+        proposalDigest, gapDigest, researchDigest, hypothesesDigest, hypothesisId,
+        mode: 'isolated_candidate_build', productionAccess: false,
+        networkAccess: 'denied_by_contract', budget
+      }));
+    } catch {
+      result = null;
+    }
+    const hashPattern = /^[a-f0-9]{64}$/;
+    const shapeValid = result?.status === 'completed' &&
+      hashPattern.test(result.candidateDigest ?? '') &&
+      hashPattern.test(result.environmentDigest ?? '') &&
+      hashPattern.test(result.buildEvidenceDigest ?? '') &&
+      hashPattern.test(result.isolationAttestationDigest ?? '');
+    let independentlyVerified = false;
+    if (shapeValid && typeof verifyCapabilityBuildAttestation === 'function') {
+      try {
+        independentlyVerified = await verifyCapabilityBuildAttestation(Object.freeze({
+          proposalDigest, gapDigest, researchDigest, hypothesesDigest, hypothesisId,
+          candidateDigest: result.candidateDigest, environmentDigest: result.environmentDigest,
+          buildEvidenceDigest: result.buildEvidenceDigest,
+          isolationAttestationDigest: result.isolationAttestationDigest,
+          productionAccess: false, budget
+        })) === true;
+      } catch {}
+    }
+    const status = independentlyVerified ? 'completed' : 'unknown';
+    const receipt = await sharedJournal.append({
+      kind: 'cognition', name: 'cognition.capability_candidate_build', status,
+      input: { missionId, projectId, proposalDigest, gapDigest, researchDigest, hypothesesDigest, hypothesisId, budget },
+      output: { candidateDigest: shapeValid ? result.candidateDigest : null,
+        environmentDigest: shapeValid ? result.environmentDigest : null,
+        buildEvidenceDigest: shapeValid ? result.buildEvidenceDigest : null,
+        isolationAttestationDigest: shapeValid ? result.isolationAttestationDigest : null,
+        independentlyVerified: independentlyVerified,
+        productionAccess: false, productionMutation: false, executionAuthority: 'none',
+        reason: !shapeValid ? 'BUILD_RESULT_INVALID' : !independentlyVerified ? 'INDEPENDENT_ISOLATION_VERIFICATION_UNAVAILABLE_OR_FAILED' : null }
+    });
+    return Object.freeze({ status, candidateDigest: independentlyVerified ? result.candidateDigest : null,
+      independentlyVerified, journalReceipt: { id: receipt.id, hash: receipt.hash } });
+  };
+
   const assessCapabilityPromotion = async ({ evaluation, candidateDigest, independentAttestation, ownerApproval } = {}) => {
     const evaluationRecorded = sharedJournal.entries.some(entry =>
       entry.name === 'cognition.capability_experiment_evaluated' &&
@@ -680,6 +749,7 @@ export function createNyaNinjaRuntime({
     recordCapabilityResearch,
     recordCapabilityHypotheses,
     proposeCapabilityComposition,
+    buildCapabilityCandidate,
     assessCapabilityPromotion,
     summarizePredictionCalibration,
     evaluateMissionTwin,
