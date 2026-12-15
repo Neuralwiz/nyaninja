@@ -8,6 +8,7 @@ import {classifyExecutionBlocker,buildExecutionRecoveryInstruction} from './exec
 import {buildResonanceField,formatResonanceField} from './resonance-bridge.mjs';
 import {observePhantom,formatPhantomObservation} from './phantom-observer.mjs';
 import {buildShadowThread} from './shadow-thread.mjs';
+import {observeAegis,formatAegisObservation} from './aegis-core.mjs';
 import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const bounded=(value,limit=12000)=>{
@@ -242,6 +243,7 @@ export async function runAgent({
  let currentResonanceField=systemSelfModel.resonance;
  const previousPhantomReceipt=[...(journal.entries??[])].reverse().find(entry=>entry?.kind==='cognition'&&entry?.name==='phantom.prediction'&&entry?.output?.reflexState?.schema==='nyaninja/reflex-backoff/v1');
  let phantomReflex=previousPhantomReceipt?.output?.reflexState??null,lastPhantomDigest=null;
+ let lastAegisStateKey=null;
  let lastPhantomObservedToolSeq=Number.isSafeInteger(previousPhantomReceipt?.output?.lastToolReceiptSeq)?previousPhantomReceipt.output.lastToolReceiptSeq:0;
  const upsertSystemSelfModel=list=>{
   const index=list.findIndex(message=>message?.role==='system'&&typeof message.content==='string'&&
@@ -447,6 +449,29 @@ export async function runAgent({
      forecast:phantom.forecast,hotpoints:phantom.hotpoints,reflex:phantom.reflex.mode,
      shadowHypothesisCount:shadowThread.hypotheses.length,reflexState:phantom.reflex,lastToolReceiptSeq:lastPhantomObservedToolSeq,actionTaken:false}});
    lastPhantomDigest=phantom.digest;
+  }
+    // Aegis observes the same Mission evidence and budgets; it cannot mutate state or authorize work.
+  const aegis=observeAegis({receipts:journal.entries,noProgressStreak:stalled,
+   remainingMs:remainingRunMs(),maxRunMs:policy.maxRunMs});
+  const aegisStateKey=JSON.stringify({containment:aegis.containment,signals:aegis.signals,
+   pressureBand:aegis.pressure>=0.82?'critical':aegis.pressure>=0.58?'high':aegis.pressure>=0.32?'watch':'normal'});
+  emit({type:'agent.aegis_state',step,digest:aegis.digest,pressure:aegis.pressure,
+   containment:aegis.containment,signals:aegis.signals,forecast:aegis.forecast,
+   actionTaken:false,executionAuthority:'none'});
+  const aegisMessage={role:'system',content:formatAegisObservation(aegis)};
+  const upsertAegis=list=>{
+   const index=list.findIndex(message=>message?.role==='system'&&typeof message.content==='string'&&message.content.startsWith('AEGIS CORE (passive protective envelope; not authority):'));
+   if(index>=0)list[index]=aegisMessage;
+   else list.splice(Math.max(0,list.length-1),0,aegisMessage);
+  };
+  upsertAegis(messages);
+  upsertAegis(baseMessages);
+  if(aegisStateKey!==lastAegisStateKey){
+   await record({kind:'cognition',name:'aegis.protective_state',status:'completed',
+    input:{step,source:'bounded_runtime_receipts'},
+    output:{digest:aegis.digest,pressure:aegis.pressure,containment:aegis.containment,
+     signals:aegis.signals,forecast:aegis.forecast,actionTaken:false,executionAuthority:'none'}});
+   lastAegisStateKey=aegisStateKey;
   }
   emit({type:'agent.model_started',step,provider:model.provider??null,model:model.model??null});
   const modelStartedAt=new Date(now()).toISOString(); let response,modelError=null;
