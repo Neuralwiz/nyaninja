@@ -239,7 +239,7 @@ export function createMissionTaskDispatcher({
     const cached = selectedProviders.get(claimKey);
     if (!cached) fail('MISSION_TOOL_PROVIDER_NOT_AUTHORIZED');
     const selected = refreshSelectedProvider(cached);
-    const { tool, worker, runnerBound, providerSelection } = selected;
+    let { tool, worker, runnerBound, providerSelection } = selected;
     const args = resolveTaskArguments(task, dependencyResults);
     const taskWithResolvedArguments = { ...task, context: { ...task.context, toolArguments: args } };
     const validation = validateToolArguments(tool.inputSchema, args);
@@ -305,6 +305,9 @@ export function createMissionTaskDispatcher({
         capability: structuredClone(task.capability), selection: structuredClone(providerSelection)
       });
     }
+    // Approval and journal writes are awaited; recheck the same provider immediately
+    // before dispatch, never switching providers after the approval boundary.
+    tool = refreshSelectedProvider(selected).tool;
     const writesWorkspace = tool.effects.includes('workspace.write') ||
       tool.effects.includes('workspace.delete') || tool.capabilities.includes('workspace.write');
     if (worker && task.risk === 'write' && !writesWorkspace) {
@@ -347,7 +350,8 @@ export function createMissionTaskDispatcher({
         taskWorkspace,
         executeTool: async (isolatedArgs, isolatedContext) => {
           if (typeof input.assertMissionRunFence === 'function') await input.assertMissionRunFence();
-          return tool.execute(
+          const current = refreshSelectedProvider(selected).tool;
+          return current.execute(
             structuredClone(isolatedArgs),
             { ...executionContext, ...isolatedContext, isolatedWorkspace: true, taskWorkspace }
           );
