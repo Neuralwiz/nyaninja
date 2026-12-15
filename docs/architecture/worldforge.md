@@ -17,6 +17,8 @@ WorldForge is a simulation capability inside the existing NyaNinja Mission runti
 8. **World-to-game bridge** — a verified simulation can produce a model-derived game brief: world topology becomes game systems, resource types become asset requests, simulation metrics become gameplay objectives, and disruptions become playtest scenarios. It does not choose a fixed genre or claim assets/builds exist.
 9. **Reality Loop return path** — a brief can accept build-artifact and asset-manifest digests plus per-check browser/playtest/runtime evidence references. Caller-reported observations are journaled separately from simulation evidence and explicitly remain independently unverified until a trusted verifier binds them to actual Browser Run and capture receipts.
 10. **Mission lineage** — models, policies, policy evaluations, simulations, break plans, comparisons, replications, game briefs and Reality observations are recorded in the existing authoritative Mission journal.
+11. **Chat entry point** — `worldforge_design_game` accepts a bounded baseline/candidate pair (same seed and topology), runs paired simulations and adversarial scenarios, and returns a model-derived playable-world brief plus a 2–6 item `assetSetDraft` shaped for the existing `game_asset_generate_set` tool. It does not spend image budget or write files itself.
+12. **Reality return tool** — after `project_build`, `worldforge_record_game_reality` reads the exact later build receipt from the same Mission journal. It binds the artifact digest, asset audit, Browser Run and gameplay claim ledger; caller-supplied statuses cannot replace these receipts. Receipt-derived evidence is not an independent release attestation.
 
 ## Evidence boundaries
 
@@ -39,6 +41,7 @@ WorldForge is a simulation capability inside the existing NyaNinja Mission runti
 - Add population/ecosystem dynamics with explicit birth, death, carrying-capacity and interaction equations; keep them separate from agent-policy behavior until their conservation and stability properties are tested.
 - Calibrate volatility distributions against real datasets; current bounded uniform variation is a synthetic stress model, not an empirically calibrated distribution.
 - Import real datasets and validated domain models; keep synthetic, calibrated, laboratory and operational evidence labels distinct.
+- Ensure generated game source consumes the exact `worldGraph` and typed interaction controls from the brief, then add a small adapter that maps player input into the existing WorldForge scenario event schema.
 - Connect the brief's asset requests to the existing game asset pipeline and Art Bible, retaining source world IDs and manifest hashes in every asset receipt.
 - Connect browser build/playtest receipts and Runtime Capture/Evidence Packet digests directly to Reality observations through trusted receipt adapters; caller-supplied references alone remain unverified.
 - Build a visual world viewer only after the simulation/evidence contracts remain stable.
