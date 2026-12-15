@@ -578,10 +578,17 @@ export function createRunnerBridge({
     async beginVerification({ jobId, verifierId } = {}) {
       assertId(verifierId, 'RUNNER_VERIFIER_ID_REQUIRED', 120);
       return mutate(jobId, current => {
-        if (current.state !== 'result_submitted') fail('RUNNER_VERIFICATION_STATE_CONFLICT');
+        if (!['result_submitted', 'verifying'].includes(current.state)) fail('RUNNER_VERIFICATION_STATE_CONFLICT');
         if (verifierId === current.runnerReceipt?.runnerId) fail('RUNNER_VERIFIER_NOT_INDEPENDENT');
         if (requireVerifierExecutionAttestation && current.missionTask &&
             !trustedVerifierProfiles.has(verifierId)) fail('RUNNER_VERIFIER_EXECUTION_PROFILE_NOT_CONFIGURED');
+        if (current.state === 'verifying') {
+          if (current.verification?.verifierId !== verifierId) fail('RUNNER_VERIFIER_DENIED');
+          const challengeFresh = typeof current.verification?.challenge === 'string' &&
+            validTime(current.verification.startedAt) &&
+            Date.parse(time()) - Date.parse(current.verification.startedAt) <= 10 * 60_000;
+          if (challengeFresh) return null;
+        }
         return {
           ...current, state: 'verifying',
           verification: {
