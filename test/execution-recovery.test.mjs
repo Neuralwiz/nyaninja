@@ -49,3 +49,12 @@ test('unclassified diagnostics remain non-retryable and do not infer provider ac
   assert.equal(diagnosis.provider, null);
   assert.equal(diagnosis.safeToRetry, false);
 });
+
+test('invalid arguments can be corrected while transient errors require bounded retry', () => {
+  const invalid = classifyExecutionBlocker({ code: 'TOOL_ARGUMENTS_INVALID' });
+  assert.equal(invalid.category, 'invalid_arguments');
+  assert.match(buildExecutionRecoveryInstruction({ toolName: 'workspace_search', diagnosis: invalid }), /corrected call to this same tool is allowed/i);
+  const transient = classifyExecutionBlocker({ code: 'NETWORK_TIMEOUT' });
+  assert.equal(transient.category, 'transient_failure');
+  assert.match(buildExecutionRecoveryInstruction({ toolName: 'web_read', diagnosis: transient }), /at most one bounded retry/i);
+});
