@@ -54,3 +54,27 @@ export function resolveGameAssetRunPolicy(input = {}) {
     });
   }
 }
+
+/**
+ * Reconcile a failed operation without conflating preflight/reservation failures
+ * with a failed provider attempt. A returned asset consumes its slot even if
+ * later storage work fails.
+ */
+export function reconcileGameAssetOperationFailure({
+  operationCalls,
+  failedOperationCalls,
+  providerRequestStarted,
+  providerReturnedAsset
+} = {}) {
+  if (!Number.isSafeInteger(operationCalls) || operationCalls < 1 ||
+      !Number.isSafeInteger(failedOperationCalls) || failedOperationCalls < 0 ||
+      typeof providerRequestStarted !== 'boolean' ||
+      typeof providerReturnedAsset !== 'boolean') {
+    throw new Error('GAME_ASSET_OPERATION_STATE_INVALID');
+  }
+  if (providerReturnedAsset) return Object.freeze({ operationCalls, failedOperationCalls });
+  return Object.freeze({
+    operationCalls: operationCalls - 1,
+    failedOperationCalls: failedOperationCalls + (providerRequestStarted ? 1 : 0)
+  });
+}

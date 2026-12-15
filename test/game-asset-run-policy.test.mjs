@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createGameAssetRunPolicy, resolveGameAssetRunPolicy } from '../src/core/game-asset-run-policy.mjs';
+import { createGameAssetRunPolicy, resolveGameAssetRunPolicy, reconcileGameAssetOperationFailure } from '../src/core/game-asset-run-policy.mjs';
 
 test('asset run policy uses bounded defaults for the shared generate/edit operation budget', () => {
   assert.deepEqual(createGameAssetRunPolicy(), {
@@ -38,4 +38,25 @@ test('invalid optional configuration disables paid assets without taking down th
     maxFailedOperationsPerRun: 6
   });
   assert.equal(resolveGameAssetRunPolicy({ maxOperationsPerRun: '8' }).status, 'ready');
+});
+
+test('preflight and reservation failures release the operation slot without charging a provider failure', () => {
+  assert.deepEqual(reconcileGameAssetOperationFailure({
+    operationCalls: 1, failedOperationCalls: 2,
+    providerRequestStarted: false, providerReturnedAsset: false
+  }), { operationCalls: 0, failedOperationCalls: 2 });
+});
+
+test('a failed provider attempt releases its slot and increments only the failure counter', () => {
+  assert.deepEqual(reconcileGameAssetOperationFailure({
+    operationCalls: 3, failedOperationCalls: 1,
+    providerRequestStarted: true, providerReturnedAsset: false
+  }), { operationCalls: 2, failedOperationCalls: 2 });
+});
+
+test('a returned asset consumes its operation slot even if later persistence fails', () => {
+  assert.deepEqual(reconcileGameAssetOperationFailure({
+    operationCalls: 3, failedOperationCalls: 1,
+    providerRequestStarted: true, providerReturnedAsset: true
+  }), { operationCalls: 3, failedOperationCalls: 1 });
 });

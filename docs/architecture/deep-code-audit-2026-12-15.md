@@ -1,0 +1,81 @@
+# Deep code audit — 2026-12-15
+
+## Scope and evidence standard
+
+This first deep pass mapped the complete Git tree (647 entries) and inspected the production Worker entrypoint, the large Worker API composition module, core runtime/agent loop, task graph and dispatcher, runtime target selector, model gateway, Worker environment allowlist, game requirement/guidance modules, Wrangler bindings, relevant tests and the current architecture/capability documentation.
+
+This is a code-path audit, not a claim that every file was line-by-line reviewed or that every feature is deployed. Findings distinguish a concrete implementation defect from an architectural connection that is documented as incomplete. CI and live production status are tracked separately.
+
+## Changes in this audit branch
+
+### 1. Asset-operation policy was internally inconsistent
+
+The Worker counted both image generation and image editing against the same per-run counter, while naming the counter an image/generation limit. The comments and model-facing tool description also said six attempts while the code and tests enforced twelve operations. This made the limit difficult to reason about and could mislead the model about available budget.
+
+The branch now:
+- moves the per-run limit into `src/core/game-asset-run-policy.mjs`;
+- exposes optional operator-owned limits through the explicit Worker environment allowlist;
+- keeps hard ceilings at 12 total operations and 6 failed provider attempts; operator configuration can only lower them;
+- disables paid asset tools for the run when optional policy configuration is malformed, without failing ordinary chat;
+- counts generation and edit as asset operations, exposes neutral `assetOperations*` fields, and retains the old `images*` response fields as compatibility aliases;
+- emits operation metadata while retaining the existing generation metadata for current clients.
+
+### 2. Failure accounting had an asymmetric reservation boundary
+
+Generation reserved project budget before entering its `try/catch`, so a rejected reservation consumed a per-run operation slot. Editing performed reservation inside its `try/catch`, but counted preflight failures and reservation failures as failed provider calls. The two paths therefore treated equivalent failures differently.
+
+The branch now uses a shared, tested reconciliation function:
+- preflight or reservation failure releases the operation slot and does not increment provider-failure count;
+- a provider request that fails releases the slot and increments the bounded failed-attempt counter;
+- once the provider returns an asset, the operation remains consumed even if later persistence fails.
+
+This is accounting only; it does not retry an uncertain provider request.
+
+## High-priority integration gaps found
+
+### A. Runtime target selection is a tested policy module, not a production dispatch path
+
+- `src/core/runtime-target-selection.mjs` implements an engine-neutral, evidence-gated selector.
+- `test/runtime-target-selection.test.mjs` tests selection, proof pins and fail-closed behavior.
+- `docs/architecture/adaptive-runtime-target-selection.md` explicitly says production adapter composition and end-to-end build dispatch are not wired.
+- The production runtime and Worker API do not currently import this selector.
+
+This is a real missing connection, not a reason to add another engine registry. The next safe step is to compose the actual available adapters and their conformance evidence through the existing build/Runner path. Until then, the selector must not be described as choosing an engine in production.
+
+### B. The Agent Model Gateway is exported but not connected inside this Worker
+
+- `src/runner/agent-model-gateway.mjs` exports a Cloudflare `WorkerEntrypoint`.
+- `src/runner/agent-model-contract.mjs` validates a bounded xAI chat-completions payload.
+- `src/runner/worker.mjs` re-exports the gateway, but the current `wrangler.jsonc` has no service binding for it and the production chat path constructs the Responses API adapter separately in `worker-api.mjs`.
+- The contract has a unit test, but no dedicated gateway integration test in the current test tree.
+
+This may be intended for an external Worker service consumer. It should not be deleted or wired into the production chat path until the intended consumer and protocol are confirmed. The immediate cleanup is to label this as an isolated service boundary and test its actual deployment/consumer contract before claiming provider abstraction.
+
+### C. The Worker API composition module remains a large coupling hotspot
+
+`src/runner/worker-api.mjs` is approximately 494 KB and owns HTTP routing, chat run composition, tool registration, browser/game/asset integration, repair orchestration and long system guidance. `test/worker-api.test.mjs` is approximately 221 KB and includes source-text assertions in addition to behavioral tests.
+
+The repository already has a safe extraction plan in `docs/architecture/development-fast-lane.md`. This audit did not perform a broad mechanical split: moving code without extracting and testing each dependency seam risks changing authorization order, SSE protocol, idempotency, cost gates or tool behavior. The next extractions should follow that plan, starting with pure projections and then one capability registration boundary at a time.
+
+## Hardcoding classification
+
+Not every constant is a defect. The review separates:
+
+- **Policy ceilings:** request/body bounds, concurrency caps, retry ceilings, approval rules, protected-path checks and hard cost limits. These should remain deterministic and below the model. Some may be operator-tunable only within a compiled safe range.
+- **Provider configuration:** xAI model IDs and endpoints are explicit current provider choices, not creative templates. Multi-provider selection requires a trusted provider catalog and equivalent contract verification; model-authored provider names must never choose executable providers.
+- **Domain heuristics:** `isGameWorkIntent()` uses a small lexical alias list to catch terse game-only requests. It does not choose a template or engine; the game design contract preserves open-vocabulary genre language. Replacing this with another fixed genre catalogue would make the problem worse.
+- **Creative guidance:** conditional slot/social/game quality guidance is domain guidance, not a predetermined game template. It must remain conditional on owner intent and observed project evidence.
+
+## Repository integration hygiene
+
+At the audit snapshot, the open PR set includes several separate Mission/Agent Collective and hardening branches. PR #125 targets a non-main integration branch (`agent-collective/verified-agent-runtime`), while PRs #130 and #133 separately target main; #99, #101 and #103 report non-mergeable status. These should be reconciled by dependency and exact-head CI before merging; merging them by creation order or closing them solely for tidiness would risk dropping useful work.
+
+PR #135 is also separate and unmerged. This audit branch starts from main commit `921c3306f27157a77853fe8f7bbe87e57d52a515`; it intentionally does not silently absorb the Mission Supervisor or other draft branches.
+
+## Next review slices
+
+1. Complete exact-head CI for the asset-policy/accounting changes.
+2. Review and reconcile the open PR dependency graph and branch ancestry.
+3. Add a tested production adapter-composition seam for runtime target selection, without introducing a second build system.
+4. Extract pure Worker API projections and capability registration seams with route/SSE/authorization contract tests.
+5. Audit the remaining hardcoded values by category; only move true operator policy to bounded configuration. Keep security and evidence invariants deterministic.

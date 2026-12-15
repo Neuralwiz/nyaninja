@@ -2653,7 +2653,8 @@ test('Grok Imagine asset generation is gated on the existing XAI key and writes 
   assert.match(source, /assetOperationsPerRunLimit/);
   // A provider failure returns its operation slot, under a separate bounded failure cap.
   assert.match(source, /MAX_GAME_ASSET_FAILED_OPERATIONS_PER_RUN = gameAssetRunPolicy\.maxFailedOperationsPerRun/);
-  assert.equal(source.match(/if \(!providerReturnedImage\) \{ gameAssetOperationCalls--; gameAssetFailedOperationCalls\+\+; \}/g)?.length, 2);
+  assert.equal(source.match(/reconcileGameAssetOperationFailure\(/g)?.length, 2);
+  assert.match(source, /providerRequestStarted = true/);
   assert.equal(source.match(/gameAssetFailedOperationCalls >= MAX_GAME_ASSET_FAILED_OPERATIONS_PER_RUN/g)?.length, 2);
   assert.match(source, /reserveGameAssetSpend\(MAX_GAME_ASSET_GENERATION_RESERVATION_USD\)/);
   assert.match(source, /reserveGameAssetSpend\(MAX_GAME_ASSET_EDIT_RESERVATION_USD\)/);
