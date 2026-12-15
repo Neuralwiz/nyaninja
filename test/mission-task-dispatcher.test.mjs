@@ -879,6 +879,7 @@ test('Mission runs two specialist workers concurrently, exchanges findings, adds
   const bothResearchToolsStarted = new Promise(resolve => { releaseExecutionBarrier = resolve; });
   const parallelToolStarts = [];
   const verificationCalls = [];
+  const fenceChecks = [];
   const missionAgentMessaging = {
     async send(input) {
       messages.push(structuredClone(input));
@@ -958,7 +959,8 @@ test('Mission runs two specialist workers concurrently, exchanges findings, adds
     verifyMissionTask: async input => {
       verificationCalls.push({ taskId: input.task.id, resultDigest: input.resultDigest });
       return { status: 'passed', resultDigest: input.resultDigest, verifier: 'independent-collective-test-verifier' };
-    }
+    },
+    assertMissionRunFence: async fence => { fenceChecks.push(structuredClone(fence)); return true; }
   });
   const missionFence = {
     missionId: 'mission-collective-test', runId: 'collective-run',
@@ -976,6 +978,8 @@ test('Mission runs two specialist workers concurrently, exchanges findings, adds
   assert.equal(result.taskStates.research_b.verification.status, 'passed');
   assert.equal(result.taskStates.critical_review.verification.status, 'passed');
   assert.equal(verificationCalls.length, 3);
+  assert.ok(fenceChecks.length >= 6, 'the coordinator run fence must be rechecked around worker execution');
+  assert.ok(fenceChecks.every(fence => fence.generation === missionFence.generation && fence.runId === missionFence.runId));
   assert.equal(new Set(verificationCalls.map(call => call.taskId)).size, 3);
   assert.ok(messages.some(message => message.fromAgentId === 'researcher_a' && message.type === 'agent.finding'));
   assert.ok(messages.some(message => message.fromAgentId === 'researcher_b' && message.type === 'agent.finding'));
