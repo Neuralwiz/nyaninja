@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
 
-const fail = code => { throw new Error(code); };
+const fail = code => { throw new Error(code); };\nconst assertKeys = (value, allowed, code) => {\n  if (!isRecord(value) || Object.keys(value).some(key => !allowed.includes(key))) fail(code);\n};
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const HASH = /^[a-f0-9]{64}$/;
 const ID = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
@@ -61,7 +61,7 @@ export function validateAdaptiveExperiment(input, {
       input.planDigest !== expectedFence.planDigest) {
     fail('ADAPTIVE_EXPERIMENT_FENCE_MISMATCH');
   }
-  if (!isRecord(input.target) || !ID.test(input.target.kind ?? '') ||
+  assertKeys(input.target, ['kind', 'id', 'origin'], 'ADAPTIVE_EXPERIMENT_TARGET_INVALID');\n  assertSafePayload(input.target);\n  if (!isRecord(input.target) || !ID.test(input.target.kind ?? '') ||
       !ID.test(input.target.id ?? '') ||
       (input.target.origin !== undefined &&
         (typeof input.target.origin !== 'string' || input.target.origin.length > 300))) {
