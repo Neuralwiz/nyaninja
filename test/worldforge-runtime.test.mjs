@@ -133,7 +133,8 @@ test('WorldForge derives Reality feedback only from a later project_build Missio
           { path: 'dist/assets/worldforge/node.png', sha256: '2'.repeat(64) }] },
       artifactPreview: { status: 'available', artifactDigest },
       worldforgeBinding: { status: 'verified', path: 'worldforge/brief-binding.json',
-        sourceSha256: '3'.repeat(64), briefDigest: brief.digest },
+        sourceSha256: '3'.repeat(64), briefDigest: brief.digest,
+        worldDigest: model.digest, simulationDigest: simulation.digest, comparisonDigest: null },
       browserEvidence: { status: 'inspected', artifactDigest, screenshotCaptured: true },
       assetAudit: { status: 'verified', checked: 2, verified: 2, failed: 0 },
       claimLedger: { artifactDigest, verdict: 'proven', summary: { proven: 4, total: 4 } }
