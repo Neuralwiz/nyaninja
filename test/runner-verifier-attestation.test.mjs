@@ -113,11 +113,17 @@ test('Mission verification requires a configured execution profile and a signed 
     artifactDigest: completed.runnerResult.artifactDigest
   };
   const projected = projectRunnerJobToMissionTaskState(projectionJob);
+  assert.equal(projected.verification.attestationRequired, true);
   assert.equal(projected.verification.attestationDigest, completed.verification.attestationDigest);
+  const { verifierProfileDigest, ...partialVerification } = completed.verification;
+  assert.equal(projectRunnerJobToMissionTaskState({
+    ...projectionJob, verification: { ...partialVerification, verifierProfileDigest: undefined }
+  }).status, 'unknown');
   const settlement = buildRunnerMissionTaskSettlementEvent({
     job: projectionJob, link: missionTask, state: projected,
     taskState: { ...projected, claimId: missionTask.claimId }
   });
+  assert.equal(settlement.payload.attestationRequired, true);
   assert.equal(settlement.payload.attestationDigest, completed.verification.attestationDigest);
   assert.equal(settlement.payload.environmentSha256, profile.environmentSha256);
 });
