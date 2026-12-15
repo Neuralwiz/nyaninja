@@ -81,7 +81,7 @@ export class RepairCoordinator extends DurableObject {
     this.storage = ctx.storage;
     this.runnerDeviceStore = createDurableObjectRunnerDeviceStore({ storage: ctx.storage, prefix: 'nyaninja:runner-devices:' });
     this.assetBucket = env.GAME_ASSETS;
-    this.runnerArtifactStore = createDurableObjectRunnerArtifactStore({ storage: ctx.storage, bucket: this.assetBucket, projectId: env.PROJECT_ID });
+
     const configuredAssetBudget = env.GAME_ASSET_BUDGET_USD == null
       ? 5 : Number(env.GAME_ASSET_BUDGET_USD);
     if (!Number.isFinite(configuredAssetBudget) || configuredAssetBudget < 0 || configuredAssetBudget > 1000) {
@@ -288,9 +288,12 @@ export class RepairCoordinator extends DurableObject {
       return renewed;
     });
   }
+  runnerArtifactStoreFor(projectId) {
+    return createDurableObjectRunnerArtifactStore({ storage: this.storage, bucket: this.assetBucket, projectId });
+  }
   async putRunnerArtifact({ jobId, runnerId, leaseToken, files } = {}) {
     const identity = await this.bridge.authorizeArtifactUpload({ jobId, runnerId, leaseToken });
-    return this.runnerArtifactStore.put({ ...identity, files });
+    return this.runnerArtifactStoreFor(identity.projectId).put({ ...identity, files });
   }
   async submitResult(input) {
     const job = await this.bridge.getJob(input?.jobId);
@@ -298,7 +301,7 @@ export class RepairCoordinator extends DurableObject {
     const result = input?.result;
     if (job.missionTask && result?.status === 'completed') {
       if (typeof result.artifactDigest !== 'string') throw new Error('RUNNER_MISSION_ARTIFACT_REQUIRED');
-      const artifact = await this.runnerArtifactStore.get({
+      const artifact = await this.runnerArtifactStoreFor(job.projectId).get({
         artifactDigest: result.artifactDigest, jobId: job.jobId,
         missionId: job.missionId, taskId: job.missionTask.taskId
       });
