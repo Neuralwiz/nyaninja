@@ -872,6 +872,7 @@ test('Mission runs two specialist workers concurrently, exchanges findings, adds
   });
 
   const messages = [];
+  const inboxReads = [];
   let releaseMessageBarrier;
   const bothResearchMessages = new Promise(resolve => { releaseMessageBarrier = resolve; });
   let releaseExecutionBarrier;
@@ -888,13 +889,12 @@ test('Mission runs two specialist workers concurrently, exchanges findings, adds
     },
     async list(input) {
       await bothResearchMessages;
-      return {
-        messages: messages.filter(message =>
+      const visibleMessages = messages.filter(message =>
           message.fromAgentId !== input.agentId &&
           (message.toAgentId === '*' || message.toAgentId === input.agentId)
-        ),
-        nextCursor: null
-      };
+        );
+      inboxReads.push({ agentId: input.agentId, messages: structuredClone(visibleMessages) });
+      return { messages: visibleMessages, nextCursor: null };
     }
   };
 
@@ -983,10 +983,8 @@ test('Mission runs two specialist workers concurrently, exchanges findings, adds
   assert.equal(modelSteps.get('research_a'), 4);
   assert.equal(modelSteps.get('research_b'), 4);
   assert.equal(modelSteps.get('critical_review'), 4);
-  const reviewInbox = app.journal.entries.find(entry =>
-    entry.kind === 'tool' && entry.name === 'mission_agent_inbox' &&
-    entry.input?.agentId === 'reviewer'
-  );
+  const reviewInbox = inboxReads.find(read => read.agentId === 'reviewer');
   assert.ok(reviewInbox, 'reviewer must read the collective inbox before issuing its review');
+  assert.deepEqual(new Set(reviewInbox.messages.map(message => message.fromAgentId)), new Set(['researcher_a', 'researcher_b']));
   assert.equal(await app.journal.verify(), true);
 });
