@@ -390,7 +390,8 @@ test('terminal Runner verification exposes a minimal Mission-task settlement rec
   await runner.beginVerification({ jobId: job.jobId, verifierId: 'separate-verifier' });
   await runner.completeVerification({
     jobId: job.jobId, verifierId: 'separate-verifier', status: 'passed',
-    evaluatorSha256: job.evaluator.sha256, evidenceDigest: digest('proof')
+    evaluatorSha256: job.evaluator.sha256, evidenceDigest: digest('proof'),
+    artifactDigest: result(claim.job).artifactDigest
   });
   const [record] = await runner.listMissionTaskSettlements();
   assert.equal(record.jobId, job.jobId);
@@ -399,6 +400,8 @@ test('terminal Runner verification exposes a minimal Mission-task settlement rec
   assert.deepEqual(record.missionTask, missionTask);
   assert.equal(record.state, 'completed');
   assert.equal(record.verification.status, 'passed');
+  assert.equal(record.artifactDigest, result(claim.job).artifactDigest);
+  assert.equal(record.verification.artifactDigest, record.artifactDigest);
   const terminalJob = await runner.getJob(job.jobId);
   assert.equal(record.resultDigest, terminalJob.runnerReceipt.resultDigest);
   assert.equal('lease' in record, false);
