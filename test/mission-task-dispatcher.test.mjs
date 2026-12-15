@@ -83,6 +83,7 @@ test('runtime dispatches compiled mission tasks through an exact trusted ToolReg
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0].args, { query: 'status' });
   assert.equal(calls[0].context.taskId, 'inspect');
+  assert.equal(calls[0].context.agentMessaging, undefined);
   assert.match(calls[0].context.idempotencyKey, /^task_[a-f0-9]{40}$/);
   assert.equal(result.taskStates.inspect.verification.status, 'passed');
 });
