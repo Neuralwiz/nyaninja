@@ -108,22 +108,22 @@ export function createBrowserRealityHostObserver({ storage, now = () => Date.now
       if (closed) return;
       closed = true;
       for (const stop of stops) { try { stop(); } catch {} }
-      try {
-        const [metrics, screenshot] = await Promise.all([
-          tab.send('Page.getLayoutMetrics'),
-          tab.send('Page.captureScreenshot', { format: 'jpeg', quality: 60, fromSurface: true, captureBeyondViewport: false })
-        ]);
+      const [metricsResult, screenshotResult] = await Promise.allSettled([
+        tab.send('Page.getLayoutMetrics'),
+        tab.send('Page.captureScreenshot', { format: 'jpeg', quality: 60, fromSurface: true, captureBeyondViewport: false })
+      ]);
+      if (metricsResult.status === 'fulfilled') {
+        const metrics = metricsResult.value;
         const viewport = metrics?.cssVisualViewport ?? metrics?.layoutViewport;
         if (Number.isSafeInteger(viewport?.clientWidth) && Number.isSafeInteger(viewport?.clientHeight)) {
           record.viewport = { width: viewport.clientWidth, height: viewport.clientHeight };
         } else if (Number.isSafeInteger(viewport?.width) && Number.isSafeInteger(viewport?.height)) {
           record.viewport = { width: viewport.width, height: viewport.height };
         }
-        if (typeof screenshot?.data === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(screenshot.data) && screenshot.data.length <= 600_000) {
-          record.screenshotBase64 = screenshot.data;
-        }
-      } catch {
-        // Missing screenshots remain missing; telemetry is not promoted to visual evidence.
+      }
+      const screenshot = screenshotResult.status === 'fulfilled' ? screenshotResult.value : null;
+      if (typeof screenshot?.data === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(screenshot.data) && screenshot.data.length <= 600_000) {
+        record.screenshotBase64 = screenshot.data;
       }
       record.capturedAt = new Date(now()).toISOString();
       record.status = record.status === 'persistence_error' ? record.status : 'closed';
