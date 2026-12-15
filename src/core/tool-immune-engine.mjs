@@ -1,8 +1,6 @@
 import { createHash } from 'node:crypto';
 import { verifyToolRetirementAssessment } from './tool-genome.mjs';
 
-const sha = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-
 /**
  * Trusted quarantine boundary. Forecasting and assessment are advisory;
  * only a separately injected Policy/owner authorizer can approve registry mutation.
@@ -61,8 +59,4 @@ export function createToolImmuneController({ registry, authorize, journal, missi
       });
     }
   });
-}
-
-export function toolQuarantineRequestDigest(request) {
-  return createHash('sha256').update(JSON.stringify(request)).digest('hex');
 }
