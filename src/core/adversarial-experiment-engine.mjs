@@ -131,17 +131,22 @@ export async function runAdversarialExperiment({ plan, runCase, budget = {} } = 
   for (const item of plan.cases.slice(0, maxCases)) {
     if (Date.now() - startedAt >= timeoutMs) break;
     let result;
+    let timeoutHandle;
     try {
+      const remainingMs = Math.max(1, timeoutMs - (Date.now() - startedAt));
+      const timeout = new Promise(resolve => {
+        timeoutHandle = setTimeout(() => resolve({ status: 'unknown', reason: 'case_timeout' }), remainingMs);
+      });
       result = await Promise.race([
         Promise.resolve().then(() => runCase(Object.freeze({ ...item }), Object.freeze({
           experimentId: plan.experimentId, planDigest: plan.digest,
           mode: 'isolated_sandbox', productionAccess: false
-        }))),
-        new Promise(resolve => setTimeout(() => resolve({ status: 'unknown', reason: 'case_timeout' }),
-          Math.max(1, timeoutMs - (Date.now() - startedAt))))
+        }))), timeout
       ]);
     } catch {
       result = { status: 'failed', reason: 'sandbox_adapter_error' };
+    } finally {
+      if (timeoutHandle) clearTimeout(timeoutHandle);
     }
     const status = ['passed', 'failed', 'unknown', 'not_run'].includes(result?.status)
       ? result.status : 'unknown';
