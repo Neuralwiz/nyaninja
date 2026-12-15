@@ -5419,7 +5419,13 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
               }
               for (const source of event.output?.sources ?? []) if (source?.url && !sources.some(item => item.url === source.url)) sources.push(source);
               send('sources', { sources: sources.slice(0, 8) });
-            } else if (event.type === 'agent.capability_unavailable') send('status', {
+            } else if (event.type === 'agent.tool_retry_suppressed') send('status', {
+              phase: 'tool_issue', tone: 'warning',
+              label: 'Upprepat blockerat verktygsanrop stoppades innan körning',
+              toolName: event.name ?? null, errorCode: 'TOOL_RETRY_SUPPRESSED',
+              diagnostic: 'Tidigare blockering: ' + String(event.reason || 'okänd')
+            });
+            else if (event.type === 'agent.capability_unavailable') send('status', {
               phase: 'tool_issue', tone: 'warning',
               label: event.name === 'terminal_exec' ? 'Linux-miljön är inte tillgänglig · väljer en annan faktisk förmåga'
                 : 'Verktyget saknar en tillgänglig körförmåga · väljer en annan väg',
