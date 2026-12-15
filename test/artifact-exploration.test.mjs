@@ -14,12 +14,10 @@ test('exploration intent keeps a fixed profile and drops the raw owner goal', ()
   const platformer = deriveExplorationIntent(`gör ett platformer där man hoppar. ${SECRET}`);
   const shooter = deriveExplorationIntent('ett shooter där man skjuter fiender');
   const puzzle = deriveExplorationIntent('ett pussel med en nyckel');
-  assert.equal(platformer.profile, 'platformer');
-  assert.equal(platformer.objective, 'traverse');
-  assert.equal(shooter.profile, 'shooter');
-  assert.equal(shooter.objective, 'combat');
-  assert.equal(puzzle.profile, 'puzzle');
-  assert.equal(puzzle.objective, 'interact');
+  assert.equal(platformer.profile, 'project-defined');
+  assert.equal(platformer.objective, 'observe');
+  assert.deepEqual(shooter, platformer);
+  assert.deepEqual(puzzle, platformer);
   assert.equal(JSON.stringify(platformer).includes(SECRET), false);
 });
 
@@ -28,20 +26,20 @@ test('an unchanged page rotates away from the last allowlisted key', () => {
   const observation = { text: 'still', canvas: true, controls: [] };
   const offered = explorationActions(observation);
   const first = chooseExplorationAction(observation, [], offered, intent);
-  assert.equal(first.key, 'ArrowRight');
+  assert.equal(first.key, 'ArrowLeft');
   const fingerprint = JSON.stringify({ text: 'still', canvas: true, controls: [] });
   const second = chooseExplorationAction(observation, [{
     action: first, beforeFingerprint: fingerprint, afterFingerprint: fingerprint, changed: false
   }], offered, intent);
-  assert.notEqual(second.key, 'ArrowRight');
+  assert.notEqual(second.key, 'ArrowLeft');
   assert.equal(validExplorationAction(second, offered), true);
-  assert.equal(validExplorationAction({ kind: 'key', key: 'KeyP' }, offered), false);
+  assert.equal(validExplorationAction({ kind: 'key', key: 'Tab' }, offered), false);
   assert.equal(validExplorationAction({ kind: 'key', key: 'ArrowRight', code: 'eval' }, offered), false);
   assert.equal(validExplorationAction({ kind: 'navigate', url: 'https://evil.example' }, offered), false);
 });
 
 test('a visible start control is chosen once, then movement keys take over', () => {
-  const observation = { text: '', canvas: true, controls: [{ id: 'c0', label: 'Start game', visible: true, disabled: false }] };
+  const observation = { text: '', canvas: true, controls: [{ id: 'c0', label: 'Start game', action: 'start', visible: true, disabled: false }] };
   const offered = explorationActions(observation);
   const intent = deriveExplorationIntent('ett spel');
   const action = chooseExplorationAction(observation, [], offered, intent);
@@ -53,9 +51,9 @@ test('a visible start control is chosen once, then movement keys take over', () 
 test('the executable plan is a short allowlisted press sequence and never a pass', () => {
   const plan = planExplorationProbeSteps({ goal: `bygg ett shooter. ${SECRET}`, maxActions: 6 });
   assert.equal(plan.verdict, 'exploration_only');
-  assert.equal(plan.intent.profile, 'shooter');
+  assert.equal(plan.intent.profile, 'project-defined');
   assert.equal(plan.steps.length, 6);
-  assert.equal(plan.steps[0].key, 'KeyW');
+  assert.equal(plan.steps[0].key, 'ArrowLeft');
   assert.equal(new Set(plan.steps.map(step => step.key)).size > 1, true);
   assert.equal(JSON.stringify(plan).includes(SECRET), false);
   assert.doesNotThrow(() => buildArtifactGameplayProbeCode('https://preview.example/game/index.html', plan.steps));
@@ -84,7 +82,7 @@ test('a contract-green probe is sealed as measured exploration and cannot author
 test('the signed artifact is opened, a start control is clicked, and a still page rotates keys', async () => {
   const url = 'https://preview.example/game/index.html';
   let text = 'Start game';
-  let controls = [{ id: 'c0', label: 'Start game', x: 40, y: 50, visible: true, disabled: false }];
+  let controls = [{ id: 'c0', label: 'Start game', action: 'start', x: 40, y: 50, visible: true, disabled: false }];
   const calls = [];
   const executeBrowser = async code => {
     const browser = { cdp: async ({ method, params = {} }) => {
@@ -118,7 +116,7 @@ test('the signed artifact is opened, a start control is clicked, and a still pag
 
 test('a start control that stays on screen is clicked once and a still page rotates keys', async () => {
   const url = 'https://preview.example/game/index.html';
-  const controls = [{ id: 'c0', label: 'Start game', x: 40, y: 50, visible: true, disabled: false }];
+  const controls = [{ id: 'c0', label: 'Start game', action: 'start', x: 40, y: 50, visible: true, disabled: false }];
   const programs = [];
   const executeBrowser = async code => {
     programs.push(code);
@@ -203,7 +201,7 @@ test('a page without a game surface is not measured and a foreign address is ref
   assert.equal(receipt.status, 'not_run');
   assert.equal(receipt.reason, 'NO_OBSERVABLE_GAME_SURFACE');
   assert.throws(() => buildExplorationStepCode('javascript:alert(1)', null, { navigate: true }), /EXPLORATION_URL_INVALID/);
-  assert.throws(() => buildExplorationStepCode('https://preview.example/game/index.html', { kind: 'key', key: 'KeyP' }), /EXPLORATION_ACTION_NOT_ALLOWLISTED/);
+  assert.throws(() => buildExplorationStepCode('https://preview.example/game/index.html', { kind: 'key', key: 'Tab' }), /EXPLORATION_ACTION_NOT_ALLOWLISTED/);
 });
 
 test('exploration evidence bound to another artifact or a foreign key fails closed', () => {
@@ -264,4 +262,28 @@ test('exploration always releases held keys and mouse buttons even after its dea
   assert.match(keyCode, /const release = async \(method, params\) => \{ try \{ await browser\.cdp\([\s\S]*timeoutMs: 500[\s\S]*catch \{\} \};/);
   assert.match(keyCode, /finally \{ await release\("Input\.dispatchKeyEvent", \{ type: "keyUp"/);
   assert.match(clickCode, /finally \{ await release\("Input\.dispatchMouseEvent", \{ type: "mouseReleased"/);
+});
+
+test('genre words never select a hardcoded exploration key profile or objective recipe', () => {
+  const inputs = [
+    'platformer jump run', 'shooter combat', 'Diablo action RPG',
+    'puzzle key switch', 'fishing simulation', 'visual novel dialogue'
+  ];
+  const intents = inputs.map(deriveExplorationIntent);
+  assert.ok(intents.every(intent => intent.profile === 'project-defined' && intent.objective === 'observe'));
+  assert.ok(intents.every(intent => JSON.stringify(intent.preferredKeys) === JSON.stringify(EXPLORATION_KEYS)));
+});
+
+test('only explicit project start/continue hooks are clicked; localized labels are never guessed', () => {
+  const observation = {
+    text: '',
+    canvas: true,
+    controls: [
+      { id: 'c0', label: 'Start game', action: null, visible: true, disabled: false },
+      { id: 'c1', label: 'Iniciar aventura', action: 'start', visible: true, disabled: false }
+    ]
+  };
+  const offered = explorationActions(observation);
+  assert.deepEqual(offered.filter(action => action.kind === 'control'), [{ kind: 'control', id: 'c1' }]);
+  assert.deepEqual(chooseExplorationAction(observation, [], offered), { kind: 'control', id: 'c1' });
 });

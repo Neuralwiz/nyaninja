@@ -11,58 +11,24 @@ import { GAMEPLAY_KEYS } from './artifact-gameplay-probe.mjs';
 
 export const EXPLORATION_SCHEMA = 'nyaninja/artifact-exploration/v1';
 export const EXPLORATION_MAX_ACTIONS = 8;
-export const EXPLORATION_KEYS = Object.freeze([
-  'ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown', 'Space', 'Enter', 'KeyW', 'KeyA', 'KeyS', 'KeyD'
-]);
-const PROFILES = Object.freeze(['platformer', 'shooter', 'arpg', 'puzzle', 'exploration', 'general']);
-const OBJECTIVES = Object.freeze(['combat', 'collect', 'interact', 'explore', 'traverse', 'progress']);
+// Exploration may use ordinary game keys, but never modifier/browser-focus keys.
+export const EXPLORATION_KEYS = Object.freeze(Object.keys(GAMEPLAY_KEYS)
+  .filter(key => !['Tab', 'ShiftLeft'].includes(key)));
 const SHA256 = /^[a-f0-9]{64}$/;
 const CONTROL_ID = /^c(?:[0-9]|1[0-9]|2[0-3])$/;
-const START = /^\s*(?:start|play|spela|börja|starta|new game)(?:[\s!.]+.*)?$/i;
-const PREFERRED = Object.freeze({
-  platformer: ['ArrowRight', 'Space', 'ArrowUp', 'ArrowLeft', 'KeyD', 'KeyW', 'KeyA', 'ArrowDown', 'KeyS', 'Enter'],
-  shooter: ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'Enter', 'ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown'],
-  arpg: ['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown', 'Space', 'Enter', 'KeyW', 'KeyA', 'KeyS', 'KeyD'],
-  puzzle: ['ArrowUp', 'ArrowRight', 'ArrowDown', 'ArrowLeft', 'Enter', 'Space', 'KeyW', 'KeyD', 'KeyS', 'KeyA'],
-  exploration: ['KeyW', 'KeyD', 'KeyS', 'KeyA', 'ArrowUp', 'ArrowRight', 'ArrowDown', 'ArrowLeft', 'Enter', 'Space'],
-  general: ['ArrowRight', 'ArrowUp', 'Space', 'ArrowLeft', 'ArrowDown', 'Enter', 'KeyW', 'KeyD', 'KeyA', 'KeyS']
-});
-const CONTROL_PRIORITY = Object.freeze({
-  combat: ['attack', 'fight', 'fire', 'shoot', 'strike', 'attackera', 'slå'],
-  collect: ['collect', 'pickup', 'loot', 'plocka', 'samla', 'ta upp'],
-  interact: ['interact', 'use', 'open', 'unlock', 'interagera', 'öppna', 'använd'],
-  explore: ['explore', 'continue', 'next', 'map', 'utforska', 'fortsätt'],
-  traverse: ['jump', 'hoppa', 'continue', 'play', 'start'],
-  progress: ['continue', 'play', 'start', 'next', 'spela', 'fortsätt']
-});
+const SAFE_START_ACTIONS = new Set(['start', 'continue']);
 
-function publicIntent(intent) {
-  return {
-    profile: PROFILES.includes(intent?.profile) ? intent.profile : 'general',
-    objective: OBJECTIVES.includes(intent?.objective) ? intent.objective : 'progress'
-  };
+function publicIntent() {
+  return { profile: 'project-defined', objective: 'observe' };
 }
 
-/** Fixed labels only. The raw owner sentence is not returned. */
-export function deriveExplorationIntent(goal = '') {
-  const text = String(goal || '').slice(0, 12_000).toLocaleLowerCase('sv-SE');
-  const profile = /\b(?:platformer|plattform(?:s?spel)?|hopp(?:a|ning)?|jump)\b/u.test(text) ? 'platformer'
-    : /\b(?:shooter|fps|first.person|skjut|skott|vapen)\b/u.test(text) ? 'shooter'
-    : /\b(?:diablo|action.?rpg|arpg|hack.and.slash|rollspel)\b/u.test(text) ? 'arpg'
-    : /\b(?:pussel|puzzle|logik)\b/u.test(text) ? 'puzzle'
-    : /\b(?:utforsk|explor|äventyr|adventure)\b/u.test(text) ? 'exploration'
-    : 'general';
-  const objective = /\b(?:boss|besegra|defeat|fight|combat|strid|attack|attackera|shooter|fps|skjut|fiende|enemy)\b/u.test(text) ? 'combat'
-    : /\b(?:samla|collect|plocka|hämta|loot|föremål|item)\b/u.test(text) ? 'collect'
-    : /\b(?:pussel|puzzle|öppna|unlock|nyckel|switch|spak)\b/u.test(text) ? 'interact'
-    : /\b(?:utforsk|explor|hitta|discover|äventyr)\b/u.test(text) ? 'explore'
-    : /\b(?:hopp|jump|plattform|platformer)\b/u.test(text) ? 'traverse'
-    : 'progress';
+/** The owner goal is deliberately not classified into a genre or action recipe. */
+export function deriveExplorationIntent() {
   return {
-    profile,
-    objective,
-    preferredKeys: PREFERRED[profile],
-    controlPriority: CONTROL_PRIORITY[objective]
+    profile: 'project-defined',
+    objective: 'observe',
+    preferredKeys: EXPLORATION_KEYS,
+    controlPriority: []
   };
 }
 
@@ -78,7 +44,8 @@ export function explorationFingerprint(observation) {
 export function explorationActions(observation) {
   const keys = EXPLORATION_KEYS.map(key => ({ kind: 'key', key }));
   const controls = (Array.isArray(observation?.controls) ? observation.controls : [])
-    .filter(control => control && control.visible !== false && control.disabled !== true && CONTROL_ID.test(control.id))
+    .filter(control => control && control.visible !== false && control.disabled !== true &&
+      CONTROL_ID.test(control.id) && SAFE_START_ACTIONS.has(control.action))
     .slice(0, 6)
     .map(control => ({ kind: 'control', id: control.id }));
   return [...keys, ...controls];
@@ -97,30 +64,27 @@ export function validExplorationAction(action, offered) {
   return false;
 }
 
-/** Deterministic fallback. A start control is clicked at most once, then keys rotate when the page stays still. */
-export function chooseExplorationAction(observation, history, offered, intent = deriveExplorationIntent('')) {
+/** Deterministic, genre-neutral fallback. Only explicit start/continue hooks may be clicked. */
+export function chooseExplorationAction(observation, history, offered, intent = deriveExplorationIntent()) {
   const prior = Array.isArray(history) ? history : [];
   if (!prior.some(step => step?.action?.kind === 'control')) {
-    const labels = (Array.isArray(observation?.controls) ? observation.controls : []).filter(control => control?.visible !== false && control?.disabled !== true);
-    const start = labels.find(control => START.test(String(control?.label || '')));
-    if (start) {
-      const action = (offered || []).find(item => item?.kind === 'control' && item.id === start.id);
-      if (action) return action;
-    }
-    for (const token of intent?.controlPriority || []) {
-      const match = labels.find(control => String(control?.label || '').toLocaleLowerCase('sv-SE').includes(token));
-      const action = match && (offered || []).find(item => item?.kind === 'control' && item.id === match.id);
-      if (action) return action;
-    }
+    const controls = (Array.isArray(observation?.controls) ? observation.controls : [])
+      .filter(control => control?.visible !== false && control?.disabled !== true &&
+        SAFE_START_ACTIONS.has(control?.action));
+    const start = controls[0];
+    const action = start && (offered || []).find(item => item?.kind === 'control' && item.id === start.id);
+    if (action) return action;
   }
   const last = prior.at(-1);
   const unchanged = Boolean(last && last.afterFingerprint === last.beforeFingerprint);
-  const recent = new Set(prior.slice(-3).filter(step => step?.changed !== true).map(step => step?.action?.key).filter(key => EXPLORATION_KEYS.includes(key)));
-  const ordered = (Array.isArray(intent?.preferredKeys) ? intent.preferredKeys : EXPLORATION_KEYS).filter(key => EXPLORATION_KEYS.includes(key));
+  const recent = new Set(prior.slice(-3).filter(step => step?.changed !== true)
+    .map(step => step?.action?.key).filter(key => EXPLORATION_KEYS.includes(key)));
+  const ordered = EXPLORATION_KEYS;
   const pool = unchanged ? ordered.filter(key => !recent.has(key)) : ordered;
   const usable = pool.length ? pool : ordered;
-  const key = usable[prior.length % usable.length] || EXPLORATION_KEYS[prior.length % EXPLORATION_KEYS.length];
-  return (offered || []).find(item => item?.kind === 'key' && item.key === key) || (offered || []).find(item => item?.kind === 'key') || null;
+  const key = usable[prior.length % usable.length] || ordered[prior.length % ordered.length];
+  return (offered || []).find(item => item?.kind === 'key' && item.key === key) ||
+    (offered || []).find(item => item?.kind === 'key') || null;
 }
 
 function acceptedPressSteps(steps) {
@@ -220,7 +184,7 @@ const OBSERVE_EXPRESSION = "JSON.stringify((() => {" +
   "const text = String(document.body && document.body.innerText || '').replace(/\\s+/g, ' ').slice(0, 700);" +
   "const controls = Array.from(document.querySelectorAll('button,[role=\"button\"]')).slice(0, 24).map((element, index) => {" +
   "const rect = element.getBoundingClientRect();" +
-  "return { id: 'c' + index, label: String(element.getAttribute('aria-label') || element.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 48), x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2), visible: visible(element), disabled: !!element.disabled };" +
+  "return { id: 'c' + index, label: String(element.getAttribute('aria-label') || element.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 48), action: element.getAttribute('data-nyaninja-action') || element.getAttribute('data-action') || null, x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2), visible: visible(element), disabled: !!element.disabled };" +
   "}).filter(control => control.visible && !control.disabled && control.x >= 0 && control.y >= 0 && control.x < innerWidth && control.y < innerHeight);" +
   "const canvas = Array.from(document.querySelectorAll('canvas')).some(element => element.width > 0 && element.height > 0 && visible(element));" +
   "return { ready: document.readyState !== 'loading', canvas: canvas, text: text, controls: controls, origin: location.origin, pathname: location.pathname };" +
@@ -302,7 +266,7 @@ function sanitizeObservation(value) {
     if (!control || typeof control !== 'object' || Array.isArray(control)) return [];
     if (!CONTROL_ID.test(control.id) || control.visible === false || control.disabled === true) return [];
     if (!Number.isSafeInteger(control.x) || !Number.isSafeInteger(control.y) || control.x < 0 || control.y < 0 || control.x > 10000 || control.y > 10000) return [];
-    return [{ id: control.id, label: String(control.label || '').slice(0, 48), x: control.x, y: control.y, visible: true, disabled: false }];
+    return [{ id: control.id, label: String(control.label || '').slice(0, 48), action: SAFE_START_ACTIONS.has(control.action) ? control.action : null, x: control.x, y: control.y, visible: true, disabled: false }];
   });
   return {
     ready: value.ready === true,

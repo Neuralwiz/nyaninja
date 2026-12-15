@@ -92,6 +92,12 @@ The same guidance still described a six-call image ceiling even though the share
 
 The guidance and regression tests now match the implemented runtime and budget contract: project-defined state IDs, explicit optional transition policy, 12 operations / six failed provider attempts, and an art anchor selected from the actual game brief. Source discovery guidance now describes the relevant control/update loop and domain logic without assuming every game has a player, combat or collisions.
 
+## Artifact exploration still classified genres into fixed key recipes
+
+The exploration runner converted owner wording into one of six hardcoded profiles (platformer, shooter, ARPG, puzzle, exploration or general), each with a predetermined key order and objective vocabulary. It also guessed a start button from English/Swedish labels. That duplicated the old genre-template behavior after the game design and animation contracts had already become project-defined.
+
+The runner now uses one genre-neutral exploration policy. Its bounded safe key set is derived from the shared keyboard catalog (excluding focus/modifier keys), while start/continue clicks require an explicit `data-nyaninja-action` or `data-action` hook. Localized labels and genre keywords no longer select controls or key sequences. The raw owner goal is not returned or embedded into browser code. Exploration remains explicitly `exploration_only`; this change does not weaken the separate gameplay claim ledger.
+
 ## High-priority integration gaps found
 
 ### A. Runtime target selection is a tested policy module, not a production dispatch path
