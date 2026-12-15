@@ -711,6 +711,7 @@ export function createRunnerBridge({
           verification: {
             verifierId, startedAt: current.verification.startedAt, finishedAt: time(),
             status, evaluatorSha256, evidenceDigest,
+            ...(current.verification.attestationRequired === true ? { attestationRequired: true } : {}),
             ...(artifactDigest ? { artifactDigest } : {}),
             ...(executionProof ?? {})
           }
