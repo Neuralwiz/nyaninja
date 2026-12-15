@@ -189,8 +189,19 @@ export function createWorldGameBrief({ model, simulation, comparison = null } = 
         lossDelta: row.lossDelta
       })),
       playerAgency: 'Player choices are translated into bounded, typed simulation inputs; no arbitrary code or external effects.',
-      failStates: ['resource_shortage', 'capacity_overflow_prevented', 'network_fragmentation', 'unstable_recovery'],
-      successStates: ['balanced_resources', 'demand_met', 'recovery_within_budget', 'resilient_tradeoffs']
+      failStates: [
+        ...(simulation.metrics.unmetDemand > 0 ? ['unmet_resource_demand'] : []),
+        ...(simulation.metrics.spill > 0 ? ['capacity_spill'] : []),
+        ...(model.flows.length ? ['network_disruption'] : []),
+        ...((comparison?.rows ?? []).some(row => row.candidate.unmetDemand > 0) ? ['stress_cascade'] : []),
+        ...(!simulation.metrics.unmetDemand && !simulation.metrics.spill && !model.flows.length ? ['unstable_world_state'] : [])
+      ],
+      successStates: [
+        'resource_ledger_balanced',
+        ...(simulation.metrics.unmetDemand === 0 ? ['baseline_demand_met'] : []),
+        ...(model.flows.length ? ['network_delivery_maintained'] : []),
+        ...((comparison?.rows ?? []).some(row => row.unmetDemandDelta > 0) ? ['stress_resilience_improved'] : [])
+      ]
     },
     assetRequests,
     assetRequestSummary: { total: model.resources.length + model.nodes.length + model.flows.length,
