@@ -105,7 +105,7 @@ test('host observer binds telemetry and screenshot to the active trusted Mission
 
 test('transient observer screenshot can be deleted after durable evidence handoff', async () => {
   const storage = mockStorage();
-  const observer = createBrowserRealityHostObserver({ storage, getContext: () => ({ captureScreenshot: true, stepId: 'browser-step-3' }) });
+  const observer = createBrowserRealityHostObserver({ storage, getContext: () => ({ captureScreenshot: true, stepId: 'browser-step-3', fence: { projectId: 'p'.repeat(32), missionId: 'm', runId: 'r', attemptId: 'a', generation: 1 } }) });
   const cleanup = await observer({
     cdp: { sessionId: 'browser-run-session-3' }, targetId: 'target-3',
     scope: 'nyaninja-chat', sessionId: 'host-cdp-session-3',
