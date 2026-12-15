@@ -74,7 +74,7 @@ test('fails closed when the trusted Policy authorizer is missing', () => {
 test('preserves implementation and requires a new approval for any future reactivation', async () => {
   const state = setup(async request => ({ allowed: true, approved: true, scope: request.scope,
     toolName: request.toolName, toolVersion: request.toolVersion,
-    assessmentDigest: request.assessmentDigest, approvalId: 'owner-approval-2' }));
+    assessmentDigest: request.assessmentDigest, evidenceVerified: true, policyVersion: '1', approvalId: 'owner-approval-2' }));
   await state.controller.quarantine({ toolName: 'unsafe_writer', assessment: state.assessment });
   assert.equal(typeof state.registry.get('unsafe_writer').execute, 'function');
   assert.equal(state.registry.get('unsafe_writer').availability, false);
