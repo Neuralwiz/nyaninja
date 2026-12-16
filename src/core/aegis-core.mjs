@@ -61,7 +61,7 @@ export function observeAegis(input = {}) {
     severity: budgetPressure >= 0.85 ? 'high' : 'elevated', evidence: 'run_budget'
   });
 
-  const containment = pressure >= 0.82 ? 'isolate_and_request_policy_review'
+  const containment = pressure >= 0.68 ? 'isolate_and_request_policy_review'
     : pressure >= 0.58 ? 'throttle_recommendation'
     : pressure >= 0.32 ? 'heightened_observation' : 'normal_observation';
   const signals = hotpoints.slice(0, MAX_HOTPOINTS).map(point => ({
