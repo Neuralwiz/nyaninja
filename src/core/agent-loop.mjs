@@ -391,7 +391,8 @@ export async function runAgent({
     emit({type:'agent.context_rebased',step,beforeChars:size,afterChars:after});
    }
   }
-  const adaptiveContext=adaptiveStrategy.describe({availableTools:registry.listForModel({capabilities:toolCapabilities}),remainingRunMs:remainingRunMs(),maxRunMs:policy.maxRunMs});
+  const adaptiveToolInventory=registry.listForModel({capabilities:toolCapabilities}).map(item=>({...item,risk:registry.get(item.name)?.risk??'unknown'}));
+  const adaptiveContext=adaptiveStrategy.describe({availableTools:adaptiveToolInventory,remainingRunMs:remainingRunMs(),maxRunMs:policy.maxRunMs});
   const adaptiveContextDigest=digest(JSON.stringify(adaptiveContext));
   const adaptiveReceipt=await record({kind:'cognition',name:'adaptive.strategy_snapshot',status:'completed',input:{step,contextDigest:adaptiveContextDigest},output:{availableToolCount:adaptiveContext.availableToolCount,recentFailureCount:adaptiveContext.recentFailures.length,remainingBudgetFraction:adaptiveContext.remainingBudgetFraction}});
   const adaptiveMessage={role:'system',content:'ADAPTIVE STRATEGY CONTEXT (runtime-derived; guidance only, executor policy remains authoritative): '+JSON.stringify({...adaptiveContext,receiptId:adaptiveReceipt.id,contextDigest:adaptiveContextDigest})};
