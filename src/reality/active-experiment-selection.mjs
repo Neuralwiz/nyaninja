@@ -38,7 +38,7 @@ function scoreExperiment(experiment, prior, hypothesisIds) {
   const outcomeIds = new Set();
   const outcomes = experiment.outcomes.map(outcome => {
     if (!object(outcome) || !validId(outcome.id) || outcomeIds.has(outcome.id) ||
-        !Array.isArray(outcome.likelihoods) || outcome.likelihoods.length !== hypothesisIds.length) {
+        !Array.isArray(outcome.likelihoods) || outcome.likelihoods.length !== hypothesisIds.size) {
       fail('ACTIVE_RESEARCH_OUTCOME_INVALID');
     }
     outcomeIds.add(outcome.id);
