@@ -851,3 +851,23 @@ test('durable Mission preserves owner game design and binds it into the requirem
     }]
   }), /MISSION_ACTIVITY_DETAIL_INVALID/);
 });
+
+
+test('adaptive experiment proposals append evidence without changing Mission lifecycle state', () => {
+  let m = planned();
+  const priorState = m.state;
+  const priorPlanDigest = m.planDigest;
+  const priorVersion = m.version;
+  m = apply(m, 'mission.experiment_proposed', {
+    proposalReceiptHash: 'a'.repeat(64),
+    contractDigest: 'b'.repeat(64),
+    productGenomeDigest: 'c'.repeat(64),
+    planDigest: priorPlanDigest,
+    runId: 'run-1', attemptId: 'attempt-1', generation: 1,
+    stepCount: 2, executionStatus: 'not_run'
+  });
+  assert.equal(m.state, priorState);
+  assert.equal(m.planDigest, priorPlanDigest);
+  assert.equal(m.version, priorVersion + 1);
+  assert.equal(m.lastEventType, 'mission.experiment_proposed');
+});
