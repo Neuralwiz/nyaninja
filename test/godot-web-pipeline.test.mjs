@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { canonicalJson } from '../core/journal.mjs';
+import { canonicalJson } from '../src/core/journal.mjs';
 import { runGodotWebPipeline } from '../src/adapters/game/godot-web-pipeline.mjs';
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
