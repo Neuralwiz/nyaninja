@@ -86,11 +86,14 @@ export function compileResearchMemory({ question, cycles, knowledgeGaps = [], ca
         candidate.targetsGapIds.some(id => !gaps.some(gap => gap.id === id)) ||
         !Array.isArray(candidate.discriminates) || candidate.discriminates.length > 6 ||
         !Number.isSafeInteger(candidate.costUnits) || candidate.costUnits < 0 || candidate.costUnits > 100000 ||
-        !['offline','external_data','physical'].includes(candidate.executionClass)) fail('RESEARCH_MEMORY_CANDIDATE_INVALID');
-    const previouslyExecuted = outcomes.some(outcome => outcome.experimentId === candidate.id);
+        !['offline','external_data','physical'].includes(candidate.executionClass) ||
+        (candidate.replicationRationale !== undefined && !nonempty(candidate.replicationRationale, 500))) fail('RESEARCH_MEMORY_CANDIDATE_INVALID');
+    const previouslyExecuted = outcomes.some(outcome => outcome.experimentId === candidate.id) &&
+      !nonempty(candidate.replicationRationale, 500);
     return { id: candidate.id, question: candidate.question, method: candidate.method,
       targetsGapIds: [...new Set(candidate.targetsGapIds)], discriminates: [...new Set(candidate.discriminates)],
-      costUnits: candidate.costUnits, executionClass: candidate.executionClass, previouslyExecuted };
+      costUnits: candidate.costUnits, executionClass: candidate.executionClass,
+      replicationRationale: candidate.replicationRationale ?? null, previouslyExecuted };
   });
   if (new Set(normalizedCandidates.map(v => v.id)).size !== normalizedCandidates.length) fail('RESEARCH_MEMORY_CANDIDATE_DUPLICATE');
 
