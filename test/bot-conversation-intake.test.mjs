@@ -24,6 +24,14 @@ test("new bot conversations load a guided, mobile-first intake", () => {
   assert.match(intake, /materialization är fortfarande not_run/);
   assert.match(intake, /this\.dialog\.close\(\)/);
   assert.doesNotMatch(intake, /\.innerHTML\s*=/);
+  assert.match(intake, /nyaninja\.bot-conversation-context\.v1:/);
+  assert.match(studio, /requestBody\.botConversationContext=botConversationContext/);
+  assert.match(worker, /normalizeBotConversationContext/);
+  assert.match(worker, /getGitHubRepositorySnapshot/);
+  assert.match(worker, /BOT_CONVERSATION_REPOSITORY_SNAPSHOT_MISMATCH/);
+  assert.match(worker, /repositoryPlanningOnly && !new Set/);
+  assert.match(worker, /GITHUB_REPOSITORY_NOT_MATERIALIZED/);
+  assert.match(worker, /BOT CONVERSATION BINDING/);
 });
 
 test("bot conversation intake has restrained desktop and thumb-friendly phone layouts", () => {
