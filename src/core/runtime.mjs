@@ -846,7 +846,7 @@ export function createNyaNinjaRuntime({
             sharedJournal.entries.some(hypothesisEntry => hypothesisEntry.name === 'cognition.capability_hypotheses_recorded' &&
               hypothesisEntry.input?.hypothesesDigest === hypothesesDigest &&
               hypothesisEntry.output?.candidates?.some(candidate => candidate.id === entry.input.hypothesisId &&
-                candidate.candidateDigest === experiment.candidateDigest)))) {
+                candidate.candidateDigest === experiment.candidateDigest))))) {
       throw new Error('CAPABILITY_EXPERIMENT_NOT_BOUND_TO_RESEARCHED_HYPOTHESES');
     }
     const receipt = await sharedJournal.append({
