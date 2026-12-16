@@ -137,7 +137,12 @@ export const RISK_LABELS = Object.freeze({ consequential: CONSEQUENTIAL_LABEL, h
 export function classifyBrowserActionRisk({ action, target = null, pageUrl = '', labels = RISK_LABELS } = {}) {
   const reasons = [];
   const host = (() => { try { return new URL(pageUrl || action?.url || '').host; } catch { return ''; } })();
-  const label = [target?.name, target?.type === 'submit' ? 'submit' : ''].filter(Boolean).join(' ');
+  const targetPath = (() => {
+    if (typeof target?.href !== 'string' || !target.href) return '';
+    try { const url = new URL(target.href, pageUrl); return ['http:', 'https:'].includes(url.protocol) ? url.pathname : ''; }
+    catch { return ''; }
+  })();
+  const label = [target?.name, target?.type === 'submit' ? 'submit' : '', targetPath].filter(Boolean).join(' ');
   const describeTarget = target ? (target.role || 'element') + (target.name ? ' "' + String(target.name).slice(0, 80) + '"' : '') : '';
   if (action?.type === 'type' && target?.sensitive) {
     return { level: 'blocked', reasons: ['SENSITIVE_FIELD_REQUIRES_HANDOFF'], summary: 'Skriva i ett känsligt fält på ' + host };
@@ -155,7 +160,11 @@ export function classifyBrowserActionRisk({ action, target = null, pageUrl = '',
     // Navigation, tabs, disclosures, search and owner-authenticated forms are identifiable from structure.
     const buttonLike = ['button', 'submit', 'menuitem', 'link'].includes(target.role) || target.tag === 'button' ||
       (target.tag === 'input' && ['button', 'submit', 'reset', 'image'].includes(target.type));
-    const structurallyRoutine = (target.role === 'link' && Boolean(target.href)) || target.role === 'tab' ||
+    const safeHttpLink = target.role === 'link' && (() => {
+      try { return ['http:', 'https:'].includes(new URL(target.href, pageUrl).protocol); }
+      catch { return false; }
+    })();
+    const structurallyRoutine = safeHttpLink || target.role === 'tab' ||
       Boolean(target.hasPopup) || target.expanded === true || target.expanded === false ||
       Boolean(target.form?.search) || Boolean(target.form?.password) ||
       (submits && target.form?.method === 'get');
