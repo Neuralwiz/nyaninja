@@ -1997,6 +1997,7 @@ function setGameLibraryOpen(open){
  panel.hidden=!open;toggle.setAttribute("aria-expanded",open?"true":"false");
  if(open){
   setMemoryOpen(false);
+  const bots=$("#botStudio");if(bots){bots.hidden=true;$("#botStudioToggle")?.setAttribute("aria-expanded","false");}
   showChatSurface();
   loadGameLibrary();
  }
@@ -2271,7 +2272,11 @@ function renderMemory(){
 function setMemoryOpen(open){
  const panel=$("#memoryPanel"),toggle=$("#memoryToggle");if(!panel)return;
  panel.hidden=!open;toggle.setAttribute("aria-expanded",open?"true":"false");
- if(open){setGameLibraryOpen(false);showChatSurface();loadMemory();}
+ if(open){
+  setGameLibraryOpen(false);
+  const bots=$("#botStudio");if(bots){bots.hidden=true;$("#botStudioToggle")?.setAttribute("aria-expanded","false");}
+  showChatSurface();loadMemory();
+ }
 }
 $("#memoryToggle").addEventListener("click",()=>{setMemoryOpen($("#memoryPanel").hidden);setStudioMenu(false,{focus:false});if(!$("#memoryPanel").hidden)$("#memoryText").focus();});
 $("#memoryClose").addEventListener("click",()=>{setMemoryOpen(false);$("#commandInput").focus();});
