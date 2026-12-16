@@ -195,6 +195,9 @@ test('export manifest hashes actual WASM/PCK bytes and binds project, source, at
   assert.equal(manifest.fileCount, 4);
   assert.equal(manifest.totalBytes, files.reduce((sum, file) => sum + file.bytes.byteLength, 0));
   assert.equal(manifest.files.find(file => file.path === 'game.wasm').mimeType, 'application/wasm');
+  assert.equal(manifest.loader, 'game.js');
+  assert.equal(manifest.wasm, 'game.wasm');
+  assert.equal(manifest.pack, 'game.pck');
   assert.match(manifest.inventoryDigest, /^[a-f0-9]{64}$/);
   assert.match(manifest.artifactDigest, /^[a-f0-9]{64}$/);
   const reordered = createGodotWebArtifactManifest({ ...input, files: [...files].reverse() });
