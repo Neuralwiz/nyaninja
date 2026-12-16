@@ -124,6 +124,26 @@ function validateSeeds(discoverySeeds, holdoutSeeds) {
       discoverySeeds.some(seed => holdoutSeeds.includes(seed))) fail('ECOSYSTEM_SEED_LEAKAGE');
 }
 
+function aggregateRuns(runs) {
+  const summaries = runs.map(row => row.summary);
+  return {
+    meanFinalPopulation: Number((summaries.reduce((sum, row) => sum + row.totalPopulation, 0) / summaries.length).toFixed(6)),
+    meanLivingSpecies: Number((summaries.reduce((sum, row) => sum + row.livingSpecies, 0) / summaries.length).toFixed(6)),
+    collapseRate: Number((summaries.filter(row => row.outcome === 'ecosystem_collapse').length / summaries.length).toFixed(6)),
+    meanRemainingResources: Number((summaries.reduce((sum, row) => sum + row.remainingResources, 0) / summaries.length).toFixed(6))
+  };
+}
+
+function compareDiscovery(a, b) {
+  const left = a.aggregate;
+  const right = b.aggregate;
+  return left.collapseRate - right.collapseRate ||
+    right.meanLivingSpecies - left.meanLivingSpecies ||
+    right.meanRemainingResources - left.meanRemainingResources ||
+    right.meanFinalPopulation - left.meanFinalPopulation ||
+    a.id.localeCompare(b.id);
+}
+
 export function runEcosystemExperiment({ baseline, candidates, discoverySeeds, holdoutSeeds, maxTicks = 100, pressureSchedule = [] } = {}) {
   validateSeeds(discoverySeeds, holdoutSeeds);
   if (!Array.isArray(candidates) || candidates.length < 1 || candidates.length > 4) fail('ECOSYSTEM_CANDIDATES_INVALID');
@@ -141,27 +161,38 @@ export function runEcosystemExperiment({ baseline, candidates, discoverySeeds, h
   });
   const runArm = (id, world, seeds) => {
     const runs = seeds.map(seed => runEcosystem({ world, seed, maxTicks, pressureSchedule }));
-    const summaries = runs.map(row => row.summary);
-    const body = { id, worldDigest: hash(world), runs: runs.map(row => ({ ...row })), aggregate: {
-      meanFinalPopulation: Number((summaries.reduce((sum, row) => sum + row.totalPopulation, 0) / summaries.length).toFixed(6)),
-      meanLivingSpecies: Number((summaries.reduce((sum, row) => sum + row.livingSpecies, 0) / summaries.length).toFixed(6)),
-      collapseRate: Number((summaries.filter(row => row.outcome === 'ecosystem_collapse').length / summaries.length).toFixed(6)),
-      meanRemainingResources: Number((summaries.reduce((sum, row) => sum + row.remainingResources, 0) / summaries.length).toFixed(6))
-    }
-    };
+    const body = { id, worldDigest: hash(world), runs, aggregate: aggregateRuns(runs) };
     return { ...body, armSha256: hash(body) };
   };
-  const arms = [{ id: 'baseline', world: base }, ...normalizedCandidates.map(row => ({ id: row.id, world: row.world }))];
-  const discovery = arms.map(row => runArm(row.id, row.world, discoverySeeds));
-  const holdout = arms.map(row => runArm(row.id, row.world, holdoutSeeds));
+  const discoveryWorlds = [{ id: 'baseline', world: base }, ...normalizedCandidates.map(row => ({ id: row.id, world: row.world }))];
+  const discovery = discoveryWorlds.map(row => runArm(row.id, row.world, discoverySeeds));
+  const rankedCandidates = discovery.filter(row => row.id !== 'baseline').sort(compareDiscovery);
+  const selected = rankedCandidates[0];
+  const selection = {
+    method: 'lexicographic-resilience/v1',
+    selectedCandidateId: selected.id,
+    selectedWorldDigest: selected.worldDigest,
+    rankedCandidates: rankedCandidates.map((row, index) => ({
+      rank: index + 1, id: row.id, worldDigest: row.worldDigest, discoveryArmSha256: row.armSha256
+    })),
+    basis: ['collapseRate:ascending', 'meanLivingSpecies:descending',
+      'meanRemainingResources:descending', 'meanFinalPopulation:descending', 'id:ascending']
+  };
+  // Holdout is deliberately run only for the baseline and the discovery-selected candidate.
+  const selectedWorld = normalizedCandidates.find(row => row.id === selected.id).world;
+  const holdout = [
+    runArm('baseline', base, holdoutSeeds),
+    runArm(selected.id, selectedWorld, holdoutSeeds)
+  ];
   const body = {
     schema: ECOSYSTEM_EXPERIMENT_SCHEMA,
-    protocol: 'matched-seed-discovery-holdout/v1',
+    protocol: 'discovery-selection-sealed-holdout/v2',
     admission: 'simulation_evidence_only',
     causalLesson: 'not_admitted',
     bounds: { maxTicks, speciesPerWorld: 6, candidates: candidates.length, discoverySeeds: discoverySeeds.length, holdoutSeeds: holdoutSeeds.length },
-    discovery, holdout,
-    caveat: 'This bounded resource-competition model is not a biological simulator, general agent society, game engine, or proof of ecological stability. Holdout results are simulation evidence only.'
+    seedSets: { discovery: [...discoverySeeds], holdout: [...holdoutSeeds] },
+    selection, discovery, holdout,
+    caveat: 'This bounded resource-competition model is not a biological simulator, general agent society, game engine, or proof of ecological stability. Holdout is evaluated only for the baseline and the candidate selected on discovery data; results remain simulation evidence only.'
   };
   return { ...body, experimentSha256: hash(body) };
 }
@@ -169,14 +200,22 @@ export function runEcosystemExperiment({ baseline, candidates, discoverySeeds, h
 export function verifyEcosystemExperiment(result) {
   try {
     if (!result || result.schema !== ECOSYSTEM_EXPERIMENT_SCHEMA ||
+        result.protocol !== 'discovery-selection-sealed-holdout/v2' ||
         result.admission !== 'simulation_evidence_only' || result.causalLesson !== 'not_admitted' ||
         !/^[a-f0-9]{64}$/.test(result.experimentSha256 ?? '')) return false;
     const { experimentSha256, ...body } = result;
     if (hash(body) !== experimentSha256) return false;
-    for (const arm of [...result.discovery, ...result.holdout]) {
+    const { discoverySeeds, holdoutSeeds } = result.seedSets ?? {};
+    validateSeeds(discoverySeeds, holdoutSeeds);
+    if (result.discovery.length !== result.bounds.candidates + 1 || result.holdout.length !== 2 ||
+        result.bounds.discoverySeeds !== discoverySeeds.length ||
+        result.bounds.holdoutSeeds !== holdoutSeeds.length) return false;
+    const verifyArm = arm => {
+      if (!arm || !Array.isArray(arm.runs) || arm.runs.length < 2 || arm.runs.length > 16) return false;
       const { armSha256, ...armBody } = arm;
       if (!/^[a-f0-9]{64}$/.test(armSha256 ?? '') || hash(armBody) !== armSha256) return false;
-      if (!Array.isArray(arm.runs) || arm.runs.length < 2 || arm.runs.length > 16) return false;
+      const seeds = arm.runs.map(run => run?.summary?.seed);
+      if (new Set(seeds).size !== seeds.length) return false;
       for (const run of arm.runs) {
         if (!run || run.schema !== 'nyaninja/reality-ecosystem-run/v1' ||
             !/^[a-f0-9]{64}$/.test(run.evidenceSha256 ?? '') ||
@@ -184,7 +223,39 @@ export function verifyEcosystemExperiment(result) {
         const { evidenceSha256, ...runBody } = run;
         if (hash(runBody) !== evidenceSha256) return false;
       }
+      const expected = aggregateRuns(arm.runs);
+      if (canonical(expected) !== canonical(arm.aggregate)) return false;
+      return true;
+    };
+    if (![...result.discovery, ...result.holdout].every(verifyArm)) return false;
+    const discoveryIds = result.discovery.map(row => row.id);
+    if (new Set(discoveryIds).size !== discoveryIds.length || !discoveryIds.includes('baseline')) return false;
+    const holdoutIds = result.holdout.map(row => row.id);
+    if (holdoutIds[0] !== 'baseline' || holdoutIds[1] !== result.selection?.selectedCandidateId ||
+        new Set(holdoutIds).size !== 2) return false;
+    const discoveryMap = new Map(result.discovery.map(row => [row.id, row]));
+    if (result.selection?.method !== 'lexicographic-resilience/v1' ||
+        !Array.isArray(result.selection.rankedCandidates) ||
+        result.selection.rankedCandidates.length !== result.bounds.candidates) return false;
+    const expectedRanking = result.discovery.filter(row => row.id !== 'baseline').sort(compareDiscovery);
+    if (expectedRanking[0]?.id !== result.selection.selectedCandidateId ||
+        expectedRanking[0]?.worldDigest !== result.selection.selectedWorldDigest) return false;
+    for (let index = 0; index < expectedRanking.length; index += 1) {
+      const expected = expectedRanking[index];
+      const actual = result.selection.rankedCandidates[index];
+      if (actual.rank !== index + 1 || actual.id !== expected.id ||
+          actual.worldDigest !== expected.worldDigest || actual.discoveryArmSha256 !== expected.armSha256) return false;
     }
-    return true;
+    for (const arm of result.discovery) {
+      if (arm.runs.length !== discoverySeeds.length ||
+          canonical(arm.runs.map(run => run.summary.seed)) !== canonical(discoverySeeds)) return false;
+    }
+    for (const arm of result.holdout) {
+      if (arm.runs.length !== holdoutSeeds.length ||
+          canonical(arm.runs.map(run => run.summary.seed)) !== canonical(holdoutSeeds)) return false;
+      if (arm.worldDigest !== discoveryMap.get(arm.id)?.worldDigest) return false;
+    }
+    return result.bounds.maxTicks >= 1 && result.bounds.maxTicks <= 500 &&
+      result.bounds.speciesPerWorld === 6 && result.bounds.candidates >= 1 && result.bounds.candidates <= 4;
   } catch { return false; }
 }
