@@ -21,6 +21,7 @@ import { createWorldBreakPlan as buildWorldBreakPlan, verifyWorldBreakPlan } fro
 import { compareWorlds as compareWorldModels, createWorldTransferHypothesis as buildWorldTransferHypothesis } from '../worldforge/world-comparison.mjs';
 import { createWorldPolicySet as buildWorldPolicySet, evaluateWorldPolicies as evaluateWorldPolicyProposals, verifyWorldPolicyEvaluation, verifyWorldPolicySet } from '../worldforge/world-policy-engine.mjs';
 import { replicateWorldComparison as replicateWorldModels, verifyWorldReplication } from '../worldforge/world-replication.mjs';
+import { createWorldPlayerActionScenario } from '../worldforge/world-player-action.mjs';
 import { createWorldGameBrief as buildWorldGameBrief, verifyWorldGameBrief, validateWorldGameRealityObservation, createWorldGameRealityObservationFromBuildReceipt, verifyWorldGameRealityObservation } from '../worldforge/world-game-bridge.mjs';
 import { createCapabilityGap as buildCapabilityGap, verifyCapabilityGap, createCapabilityHypotheses as buildCapabilityHypotheses, createCapabilityResearchBrief, verifyCapabilityResearchBrief, assessCapabilityPromotion as assessCapabilityPromotionEvidence } from './capability-development-cycle.mjs';
 import { buildToolGenomeSnapshot, proposeToolCompositionFromRegistry, verifyRegistryCompositionProposal, assessToolRetirementFromJournal } from './tool-genome.mjs';
@@ -369,6 +370,25 @@ export function createNyaNinjaRuntime({
         productionMutation: false, executionAuthority: 'none' }
     });
     return Object.freeze({ ...run, journalReceipt: { id: receipt.id, hash: receipt.hash } });
+  };
+
+  const applyWorldPlayerAction = async ({ model, controlId, value, tick = 0, actionId } = {}) => {
+    if (!hasWorldModelReceipt(model)) throw new Error('WORLDFORGE_MODEL_NOT_BOUND_TO_MISSION');
+    const action = createWorldPlayerActionScenario({ model, controlId, value, tick, actionId });
+    const run = await simulateWorld({ model, scenario: action.scenario });
+    const receipt = await sharedJournal.append({
+      kind: 'cognition', name: 'cognition.worldforge_player_action_applied', status: 'completed',
+      input: { missionId, projectId, worldId: model.id, modelDigest: model.digest,
+        actionId: action.actionId, controlId, eventKind: action.event.kind,
+        targetId: action.event.targetId, tick: action.event.tick, value: action.event.value },
+      output: { actionDigest: action.digest, scenarioDigest: run.scenarioDigest,
+        simulationDigest: run.digest, metrics: run.metrics,
+        resourceConservationChecked: run.evidence.perResourceConservationChecked,
+        simulationOnly: true, worldModelMutated: false, externalEffects: false,
+        executionAuthority: 'none' }
+    });
+    return Object.freeze({ ...action, run,
+      journalReceipt: { id: receipt.id, hash: receipt.hash } });
   };
 
   const createWorldGameBrief = async ({ model, simulation, comparison = null } = {}) => {
@@ -1406,6 +1426,7 @@ export function createNyaNinjaRuntime({
     createWorldPolicySet,
     evaluateWorldPolicies,
     simulateWorld,
+    applyWorldPlayerAction,
     createWorldGameBrief,
     recordWorldGameRealityObservation,
     recordWorldGameRealityFromMission,
