@@ -28,7 +28,7 @@ test('caps case generation and rejects malformed or tampered plans', () => {
   const plan = createAdversarialExperimentPlan({ ...base, maxCases: 4 });
   assert.equal(plan.cases.length, 4);
   assert.equal(verifyAdversarialExperimentPlan({ ...plan, hypothesis: 'approved!' }), false);
-  assert.throws(() => createAdversarialExperimentPlan({ ...base, maxCases: 100 }), /BUDGET/);
+  assert.throws(() => createAdversarialExperimentPlan({ ...base, maxCases: 100 }), /INPUT_INVALID/);
 });
 
 test('runs cases sequentially through sandbox adapter and preserves unknown as unknown', async () => {
