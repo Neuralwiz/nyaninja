@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildWebsiteMap } from '../src/adapters/browser/website-intelligence.mjs';
+import { buildWebsiteMap, filterSearchSourcesForIntent } from '../src/adapters/browser/website-intelligence.mjs';
 
 test('website map turns browser observations into bounded semantic affordances', () => {
   const map = buildWebsiteMap({
@@ -42,4 +42,17 @@ test('website map tolerates empty, malformed and oversized observations', () => 
   const map = buildWebsiteMap({ nodes });
   assert.equal(map.affordances.actions.length, 24);
   assert.equal(map.counts.elements, 300);
+});
+
+test('portal discovery filters app directories and unrelated pages, but keeps explicit app-download searches', () => {
+  const sources = [
+    { title: 'Skills Sverige official website', url: 'https://skillssverige.se/' },
+    { title: 'Skills Sverige - Apps on Google Play', url: 'https://play.google.com/store/apps/details?id=se.appbolaget.skills' },
+    { title: 'Arbete och karriär - Luleå kommun', url: 'https://www.lulea.se/arbete-karriar' },
+    { title: 'Login portal', url: 'https://portal.example.org/login' }
+  ];
+  const filtered = filterSearchSourcesForIntent('Skills Sverige officiell inloggning självskattning', sources);
+  assert.deepEqual(filtered.map(source => source.url), ['https://skillssverige.se/']);
+  assert.equal(filterSearchSourcesForIntent('Skills Sverige app Google Play', sources).length, 4);
+  assert.equal(filterSearchSourcesForIntent('best Swedish productivity apps', sources).length, 4);
 });
