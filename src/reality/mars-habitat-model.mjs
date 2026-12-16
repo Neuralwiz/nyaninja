@@ -29,7 +29,7 @@ function validateHabitat(input) {
     [f.capacity,'food.capacity'],[f.initial,'food.initial'],[f.dailyProduction,'food.dailyProduction'],
     ]) {
     const max = key.endsWith('capacity') ? LIMITS.capacity[1] : LIMITS.rate[1];
-    if (!bounded(value, 0, max)) fail('HABITAT_VALUE_INVALID:' + key);
+    if (!bounded(value, key.endsWith('capacity') ? LIMITS.capacity[0] : 0, max)) fail('HABITAT_VALUE_INVALID:' + key);
   }
   for (const [value, key] of [[p.initial,'power'],[w.initial,'water'],[o.initial,'oxygen'],[f.initial,'food']]) {
     const cap = key === 'power' ? p.capacity : key === 'water' ? w.capacity : key === 'oxygen' ? o.capacity : f.capacity;
@@ -181,6 +181,7 @@ export function runHabitatExperiment({ baseline, candidates, scenarios, days = 9
     schema: HABITAT_EXPERIMENT_SCHEMA, protocol: 'matched-scenario-screen/v1',
     admission: 'simulation_evidence_only',
     model: HABITAT_MODEL_SCHEMA, days, scenarioSetDigest: digest(cleanScenarios),
+    inputs: { baseline: base, candidates: normalized, scenarios: cleanScenarios },
     selection: { method: 'lexicographic-criticality/v1', selectedCandidateId: selected.id,
       ranked: ranked.map((row,index) => ({ rank:index+1,id:row.id,metrics:row.metrics,armSha256:row.armSha256 })) },
     arms: discovery,
@@ -205,7 +206,11 @@ export function verifyHabitatExperiment(result) {
           })) return false;
     }
     const selected = result.selection?.selectedCandidateId;
-    return result.arms.some(row => row.id === 'baseline') &&
-      result.arms.some(row => row.id === selected) && result.selection.ranked?.[0]?.id === selected;
+    if (!result.arms.some(row => row.id === 'baseline') ||
+        !result.arms.some(row => row.id === selected) || result.selection.ranked?.[0]?.id !== selected ||
+        !result.inputs?.baseline || !Array.isArray(result.inputs?.candidates) ||
+        !Array.isArray(result.inputs?.scenarios)) return false;
+    const replay = runHabitatExperiment({ ...result.inputs, days: result.days });
+    return canonical(replay) === canonical(result);
   } catch { return false; }
 }
