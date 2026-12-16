@@ -608,3 +608,43 @@ test('a deployment-staged Bot Profile version is activated only by an owner CAS 
   assert.equal((await first.getBotProfile({ id: 'researcher', version: '1.0.0' })).status, 'superseded');
 });
 
+
+
+test('durable Mission store persists adaptive experiment proposal evidence idempotently without changing lifecycle state', async () => {
+  const store = createDurableObjectMissionStore({ storage: fakeStorage(), capabilityProfiles });
+  await store.append(command());
+  await store.append(command({
+    type: 'mission.understanding_started',
+    idempotencyKey: 'understanding-adaptive-proposal',
+    payload: {}
+  }));
+  const committed = await store.append(command({
+    type: 'mission.plan_committed',
+    idempotencyKey: 'plan-adaptive-proposal',
+    payload: { plan: missionPlan() }
+  }));
+  const proposal = command({
+    type: 'mission.experiment_proposed',
+    idempotencyKey: 'adaptive-experiment:' + 'a'.repeat(64),
+    causationId: 'b'.repeat(64),
+    payload: {
+      proposalReceiptHash: 'b'.repeat(64),
+      contractDigest: 'c'.repeat(64),
+      productGenomeDigest: 'd'.repeat(64),
+      planDigest: committed.mission.planDigest,
+      runId: 'run-adaptive-proposal',
+      attemptId: 'attempt-adaptive-proposal',
+      generation: 1,
+      stepCount: 2,
+      executionStatus: 'not_run'
+    }
+  });
+  const first = await store.append(proposal);
+  assert.equal(first.created, true);
+  assert.equal(first.mission.state, 'planned');
+  assert.equal(first.mission.planDigest, committed.mission.planDigest);
+  const duplicate = await store.append(proposal);
+  assert.equal(duplicate.created, false);
+  assert.equal(duplicate.mission.version, first.mission.version);
+  assert.equal((await store.listEvents({ projectId: 'project-1', missionId: 'mission-1' })).length, 4);
+});
