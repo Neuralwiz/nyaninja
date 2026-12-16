@@ -71,7 +71,7 @@ export async function runResearchRoleCycle({ model, question, evidence = [], con
       !Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 180000) fail('RESEARCH_ROLE_CYCLE_INPUT_INVALID');
   const evidenceIds = new Set();
   for (const item of evidence) {
-    if (!isRecord(item) || !validId(item.id) || !validText(item.kind, 64) || !validText(item.description, 1000) ||
+    if (!isRecord(item) || !validId(item.id) || !validText(item.kind, 64) || !validText(item.description, 800) ||
         !['measured','published','derived','assumption','generated','missing'].includes(item.status) ||
         (item.sourceRef !== undefined && item.sourceRef !== null && !validText(item.sourceRef, 512)) ||
         evidenceIds.has(item.id)) fail('RESEARCH_ROLE_CYCLE_EVIDENCE_INVALID');
