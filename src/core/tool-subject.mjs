@@ -2,7 +2,7 @@
  * A short, human-readable subject for a tool call, shown next to the step in the chat
  * ("Söker: everest höjd", "Läser sv.wikipedia.org/wiki/Mount_Everest", "Skriver src/game.js").
  *
- * Only three argument shapes are ever read: a search query, a page URL and a project path.
+ * Only safe display metadata is read: search queries, page URLs, navigation destinations and project paths.
  * Typed text, form values, selectors, commands, headers and anything credential-like are never
  * used, so a subject cannot leak what the agent typed into a page or ran in a terminal.
  */
@@ -38,6 +38,16 @@ export function toolCallSubject(name, args) {
   if (QUERY_TOOLS.has(tool)) {
     const query = clean(args.query ?? args.q, 80);
     return query && !looksSecret(query) ? query : null;
+  }
+  if (tool === 'browser_act') {
+    // A navigation action carries its URL at the top level. Expose only the sanitized
+    // destination (host + path); never inspect click targets, typed values or form selections.
+    return args.type === 'navigate' ? displayUrl(args.url) : null;
+  }
+  if (tool === 'browser_act_sequence') {
+    const navigation = Array.isArray(args.steps)
+      ? [...args.steps].reverse().find(step => step?.type === 'navigate') : null;
+    return navigation ? displayUrl(navigation.url) : null;
   }
   if (tool === 'web_read' || tool.startsWith('browser_')) {
     return displayUrl(args.url ?? args.pageUrl ?? args.startUrl);

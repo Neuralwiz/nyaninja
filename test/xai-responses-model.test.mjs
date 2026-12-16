@@ -28,6 +28,7 @@ test('xAI Responses adapter streams text and converts function calls to runAgent
   assert.equal(captured.body.tools[0].name, 'search_web');
   assert.deepEqual({ kind: result.kind, calls: result.calls }, { kind: 'tool_calls', calls: [{ id: 'call-7', name: 'search_web', arguments: { query: 'latest' } }] });
   assert.equal(result.telemetry.frames, 1);
+  assert.equal(result.telemetry.firstTextDeltaMs, null, 'tool-only responses have no first text delta');
 });
 
 test('xAI Responses adapter returns streamed final text and serializes tool outputs with call IDs', async () => {
@@ -55,6 +56,7 @@ test('xAI Responses adapter returns streamed final text and serializes tool outp
   const { telemetry, ...rest } = result;
   assert.deepEqual(rest, { kind: 'final', text: 'A grounded answer.', usage: null });
   assert.equal(telemetry.frames, 2);
+  assert.ok(Number.isFinite(telemetry.firstTextDeltaMs) && telemetry.firstTextDeltaMs >= 0, 'time to first text is measured from the provider request');
   assert.equal(captured.input[0].content[1].type, 'input_image');
   assert.deepEqual(captured.input[1], { type: 'function_call', call_id: 'call-7', name: 'search_web', arguments: '{"query":"latest"}' });
   assert.deepEqual(captured.input[2], { type: 'function_call_output', call_id: 'call-7', output: '{"found":true}' });
