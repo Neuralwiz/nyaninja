@@ -21,7 +21,7 @@ export function createResearchRoleRunnerTool({ model, emit, maxCyclesPerRun = 1 
       if (typeof model?.complete !== 'function') throw new Error('RESEARCH_ROLE_MODEL_UNAVAILABLE');
       if (cyclesUsed >= maxCyclesPerRun) throw new Error('RESEARCH_ROLE_CYCLE_RUN_LIMIT');
       cyclesUsed += 1;
-      const cycle = await runResearchRoleCycle({ ...input, model });
+      const cycle = await runResearchRoleCycle({ ...input, model, onProgress: event => emit(event) });
       if (!verifyResearchRoleCycle(cycle)) throw new Error('RESEARCH_ROLE_CYCLE_RECEIPT_INVALID');
       const receipt = { ...cycle };
       emit({ type: 'mission.research_role_cycle_completed', status: 'observed',
