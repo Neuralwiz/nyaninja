@@ -1,32 +1,4 @@
-/* NyaNinja Atlas — quiet chat-first surface.
-   A single, intentional product layer: conversation first, live work inline,
-   the game preview only when requested. No new interaction or paid work. */
-:root {
-  --ink-0: #090b0f;
-  --ink-1: #0e1117;
-  --ink-2: #141923;
-  --ink-3: #1b2230;
-  --ink-4: #252e3d;
-  --text-1: #f3f5f9;
-  --text-2: #c7ced9;
-  --text-3: #929dad;
-  --text-4: #707c8d;
-  --accent: #9aaaff;
-  --accent-strong: #bac5ff;
-  --accent-soft: rgba(154,170,255,.105);
-  --accent-line: rgba(154,170,255,.25);
-  --accent-glow: rgba(154,170,255,.12);
-  --primary: #f4f6f8;
-  --primary-hover: #fff;
-  --on-primary: #090a0b;
-  --line-1: rgba(225,233,247,.055);
-  --line-2: rgba(225,233,247,.085);
-  --line-3: rgba(225,233,247,.14);
-  --studio-header-base: 56px;
-  --studio-panel-width: clamp(440px, 52vw, 960px);
-  --chat-max: 860px;
-  --panel-pad: clamp(20px, 4vw, 42px);
-}
+/* Atlas component and conversation polish. Shared design tokens live in studio.css. */
 html, body { background:var(--ink-0); color:var(--text-1); }
 .studio {
   background:
@@ -158,7 +130,7 @@ html, body { background:var(--ink-0); color:var(--text-1); }
   color:#e4e9f2;
 }
 .attach-screenshot:focus-visible {
-  outline:2px solid rgba(139,156,255,.8);
+  outline:2px solid var(--accent-strong);
   outline-offset:2px;
 }
 .attach-screenshot:disabled { opacity:.35; cursor:not-allowed; }
@@ -298,7 +270,7 @@ html, body { background:var(--ink-0); color:var(--text-1); }
 .message-body.markdown blockquote {
   margin-block: 16px;
   padding: 3px 0 3px 16px;
-  border-left: 2px solid rgba(139,156,255,.52);
+  border-left: 2px solid var(--accent-line);
   color: #aeb8c6;
 }
 .message-body.markdown .markdown-table {
@@ -341,7 +313,7 @@ html, body { background:var(--ink-0); color:var(--text-1); }
 .preview-state { max-width: calc(100% - 24px); }
 #commandInput { caret-color: #aab6ff; }
 #commandInput::placeholder { color: #77818e; opacity: 1; }
-::selection { color: #f7f8ff; background: rgba(139,156,255,.32); }
+::selection { color: #f7f8ff; background: var(--accent-soft); }
 @media (max-width:700px) {
   .message-body.markdown pre { padding: 15px 13px; border-radius: 11px; }
   .message-body.markdown table { min-width: 400px; }
