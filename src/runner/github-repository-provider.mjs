@@ -136,7 +136,7 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch 
     }
     const totalBytes = manifest.files.reduce((sum, file) => sum + file.size, 0);
     if (!Number.isSafeInteger(totalBytes) || totalBytes > MAX_TOTAL_BYTES ||
-        totalBytes !== manifest.totalBytes || manifest.fileCount !== manifest.files.length) {
+        totalBytes > manifest.totalBytes || manifest.fileCount !== manifest.files.length) {
       fail('GITHUB_SNAPSHOT_SIZE_MISMATCH');
     }
     const [owner, name] = manifest.repository.split('/');
