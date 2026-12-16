@@ -101,3 +101,21 @@ test('a browser handoff reply is a control signal, not a new mission goal',()=>{
  assert.deepEqual(resolveChatMissionRecovery(rows,'Build a site'),{status:'resume',runId:'run-stable'});
  assert.deepEqual(resolveChatMissionRecovery(rows,'Klar'),{status:'blocked',reason:'MISSION_RECOVERY_REQUIRED'});
 });
+
+test('unknown run outcomes fail closed instead of starting a fresh execution',()=>{
+ for (const status of ['unknown','not_run','timed_out','abandoned','future-status']) {
+  assert.deepEqual(resolveChatMissionRecovery([
+   event('mission.accepted',null,{goal:'Transfer funds'}),
+   event('mission.agent_run_started','run-ambiguous'),
+   event('mission.agent_run_completed','run-ambiguous',{status})
+  ],'Transfer funds'),{status:'blocked',reason:'MISSION_RUN_OUTCOME_UNKNOWN'},status+' must not be treated as a fresh turn');
+ }
+});
+
+test('a completed run without a response remains resumable, not unknown',()=>{
+ assert.deepEqual(resolveChatMissionRecovery([
+  event('mission.accepted',null,{goal:'Build a site'}),
+  event('mission.agent_run_started','run-stable'),
+  event('mission.agent_run_completed','run-stable',{status:'completed'})
+ ],'Build a site'),{status:'resume',runId:'run-stable'});
+});
