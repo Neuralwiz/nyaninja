@@ -4,7 +4,6 @@ const clean = (value, max = 120) => String(value ?? '').replaceAll('\n', ' ').re
 const labelOf = node => clean(node?.name || node?.tag || node?.role || '');
 const boxOf = node => Array.isArray(node?.box) && node.box.length === 4 && node.box.every(Number.isFinite)
   ? node.box.map(value => Math.round(value)) : null;
-const hasAny = (value, terms) => terms.some(term => value.includes(term));
 function safePageUrl(value, max = 500) {
   try {
     const url = new URL(String(value ?? ''));
@@ -91,12 +90,12 @@ export function buildWebsiteMap(snapshot = {}) {
   const forms = [...formGroups.values()].slice(0, 12).map(group => ({
     ...group, fieldRefs: group.fieldRefs.slice(0, 24), submitRefs: group.submitRefs.slice(0, 8)
   }));
-  const text = nodes.map(labelOf).join(' ').toLowerCase();
+  // These are observed structural affordances, not guesses derived from English/Swedish labels.
+  // The model receives the actual headings, labels, forms and screenshot separately and infers page intent.
   const signals = [];
-  if (fields.some(field => field.role === 'searchbox' || field.form?.search) || hasAny(text, ['search', 'sök', 'sok', 'find'])) signals.push('search');
-  if (fields.some(field => field.sensitive || field.form?.password) || hasAny(text, ['sign in', 'log in', 'login', 'password', 'lösenord'])) signals.push('authentication');
-  if (actions.some(action => action.submitsForm) || hasAny(text, ['submit', 'send', 'skicka', 'save', 'spara'])) signals.push('form_submission');
-  if (hasAny(text, ['checkout', 'buy', 'purchase', 'payment', 'köp', 'betala', 'varukorg'])) signals.push('commerce');
+  if (fields.some(field => field.role === 'searchbox' || field.form?.search)) signals.push('search');
+  if (fields.some(field => field.sensitive || field.form?.password)) signals.push('authentication');
+  if (actions.some(action => action.submitsForm)) signals.push('form_submission');
   const planningHints = ['refresh_snapshot_after_navigation_or_material_change'];
   if (blockers.some(item => item.coveredBy || item.disabled)) planningHints.unshift('resolve_overlays_or_disabled_targets_before_interaction');
   if (fields.some(item => item.sensitive)) planningHints.unshift('use_owner_handoff_for_sensitive_input');
@@ -107,13 +106,15 @@ export function buildWebsiteMap(snapshot = {}) {
   if (menus.some(menu => menu.hasPopup || menu.expanded === true)) planningHints.unshift('inspect_menu_expansion_and_controlled_region_before_navigation');
   if (dialogs.length) planningHints.unshift('inspect_active_dialog_and_its_blocking_effect_before_background_actions');
   if (forms.some(form => form.invalidCount > 0)) planningHints.unshift('resolve_invalid_fields_in_their_own_form_before_submission');
-  if (signals.includes('commerce')) planningHints.unshift('treat_purchase_and_payment_as_consequential');
+  if (forms.some(form => form.submitRefs.length > 0 && form.method === 'post' && !form.password && !form.search)) {
+    planningHints.unshift('post_form_submission_requires_owner_approval');
+  }
   return {
     schema: 'nyaninja/website-map/v1',
     page: { title: clean(snapshot?.title, 160), url: safePageUrl(snapshot?.url) },
     coverage: { observedElements: nodes.length, totalElements: Number.isSafeInteger(snapshot?.totalNodes) ? snapshot.totalNodes : nodes.length, truncated: Number.isSafeInteger(snapshot?.totalNodes) && snapshot.totalNodes > nodes.length },
     structure: { headings, landmarks },
-    affordances: { actions, fields, navigation: links, menus, forms, dialogs, signals },
+    affordances: { actions, fields, navigation: links, menus, forms, dialogs, signals, signalBasis: 'observed_structure_only' },
     planningHints: [...new Set(planningHints)],
     blockers,
     frames: frames.slice(0, 12).filter(frame => frame && typeof frame === 'object')

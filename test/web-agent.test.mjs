@@ -130,7 +130,16 @@ test('risk classifier pauses send, buy, delete, post and POST form submits but n
   for (const name of ['Skicka', 'Köp nu', 'Betala 499 kr', 'Ta bort konto', 'Delete', 'Publicera inlägg', 'Post', 'Överför pengar', 'Place order']) {
     assert.equal(level({ name }), 'consequential', name);
   }
-  for (const name of ['Acceptera alla cookies', 'Sök', 'Läs mer', 'Nästa sida', 'Logga in']) assert.equal(level({ name }), 'routine', name);
+  assert.equal(level({ name: 'Sök', submitsForm: true, form: { method: 'get', search: true } }), 'routine');
+  assert.equal(level({ role: 'link', name: 'Läs mer', href: 'https://example.com/read-more' }), 'routine');
+  assert.equal(level({ role: 'link', name: 'Nästa sida', href: 'https://example.com/next' }), 'routine');
+  assert.equal(level({ role: 'link', name: 'Continue', href: 'https://example.com/delete?token=private' }), 'consequential', 'destructive navigation paths are not treated as harmless links');
+  assert.equal(level({ role: 'link', name: 'Continue', href: 'javascript:confirm()' }), 'consequential', 'non-http navigation is never assumed to be safe');
+  assert.equal(level({ name: 'Logga in', form: { method: 'post', password: true, search: false } }), 'routine');
+  assert.equal(level({ name: 'Acceptera alla cookies' }), 'consequential', 'consent controls are not silently accepted');
+  assert.equal(level({ name: 'Rensa listan' }), 'consequential', 'unrecognized destructive verbs must not be routine');
+  assert.equal(level({ name: '続ける' }), 'consequential', 'an unfamiliar locale must fail closed for an unlabeled button action');
+  assert.equal(level({ name: 'Open menu', hasPopup: 'menu', expanded: false }), 'routine', 'a structurally identified disclosure remains autonomous');
   assert.equal(level({ name: 'Fortsätt', submitsForm: true, form: { method: 'post', password: false, search: false } }), 'consequential');
   assert.equal(level({ name: 'Fortsätt', submitsForm: true, form: { method: 'get', password: false, search: true } }), 'routine');
   assert.equal(classifyBrowserActionRisk({ action: { type: 'press', key: 'Enter', ref: 'e2' }, target: { role: 'textbox', name: 'Meddelande', form: { method: 'post' } } }).level, 'consequential');
@@ -213,7 +222,7 @@ test('approval gate binds consequential actions to a single-use owner permit and
   const { store, permits } = permitsFor();
   const projectId = 'a'.repeat(32), missionId = 'mission-1';
   const target = (name, extra = {}) => async () => ({ status: 'completed', result: { type: 'nyaninja_browser_result', nyaninja: { kind: 'target', url: 'https://example.com/cart?x=1', target: { found: true, role: 'button', name, ...extra } } } });
-  assert.deepEqual((await authorizeBrowserAct({ args: { type: 'click', ref: 'e1' }, runBrowser: target('Läs mer'), permits, projectId, missionId })).decision, { allowed: true });
+  assert.deepEqual((await authorizeBrowserAct({ args: { type: 'click', ref: 'e1' }, runBrowser: target('Läs mer', { role: 'link', href: 'https://example.com/read-more' }), permits, projectId, missionId })).decision, { allowed: true });
   const pending = await authorizeBrowserAct({ args: { type: 'click', ref: 'e7' }, runBrowser: target('Köp nu'), permits, projectId, missionId });
   assert.equal(pending.decision.requiresApproval, true);
   assert.match(pending.approvalRequest.summary, /Köp nu/);
@@ -502,7 +511,7 @@ test('page confirmations: no by default, reported as needing approval; yes only 
   assert.deepEqual(validateBrowserAction({ type: 'click', ref: 'e1', acceptDialog: true }), { type: 'click', ref: 'e1', acceptDialog: true });
   assert.throws(() => validateBrowserAction({ type: 'scroll', acceptDialog: true }));
   assert.throws(() => validateBrowserAction({ type: 'click', ref: 'e1', acceptDialog: 'yes' }));
-  const benign = { role: 'button', name: 'Rensa listan' };
+  const benign = { role: 'button', name: 'Öppna meny', hasPopup: 'menu', expanded: false };
   assert.equal(classifyBrowserActionRisk({ action: { type: 'click', ref: 'e1' }, target: benign }).level, 'routine');
   assert.deepEqual(classifyBrowserActionRisk({ action: { type: 'click', ref: 'e1', acceptDialog: true }, target: benign }).reasons, ['ACCEPTS_PAGE_CONFIRMATION']);
   const refused = verifyBrowserAct({ action: { type: 'click', ref: 'e1' }, evidence: { kind: 'act', target: { found: true }, before: state(), after: state({ textDigest: 'changed', dialogs: [{ type: 'confirm', message: 'Radera?', result: 'cancelled' }] }) } });

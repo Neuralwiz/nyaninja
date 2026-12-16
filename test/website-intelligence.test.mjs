@@ -25,7 +25,8 @@ test('website map turns browser observations into bounded semantic affordances',
   assert.ok(map.planningHints.includes('page_map_is_truncated_expand_snapshot_before_claiming_form_or_navigation_completeness'));
   assert.deepEqual(map.affordances.fields.find(field => field.label === 'Search products').box, [10, 20, 200, 30]);
   assert.deepEqual(map.structure.headings.map(item => item.text), ['Checkout']);
-  assert.deepEqual(map.affordances.signals, ['search', 'authentication', 'form_submission', 'commerce']);
+  assert.deepEqual(map.affordances.signals, ['search', 'authentication', 'form_submission']);
+  assert.equal(map.affordances.signalBasis, 'observed_structure_only', 'page intent is not guessed from a fixed language lexicon');
   assert.equal(map.affordances.fields.length, 5);
   const nameField = map.affordances.fields.find(field => field.label === 'Full name');
   assert.deepEqual({ required: nameField.required, invalid: nameField.invalid, minLength: nameField.minLength, maxLength: nameField.maxLength }, { required: true, invalid: true, minLength: 2, maxLength: 80 });
@@ -64,6 +65,7 @@ test('website map links controls, menus, dialogs and form fields into one semant
   assert.deepEqual(map.affordances.actions.find(action => action.ref === 'e8').box, [30, 40, 100, 36]);
   assert.ok(map.planningHints.includes('inspect_menu_expansion_and_controlled_region_before_navigation'));
   assert.ok(map.planningHints.includes('inspect_active_dialog_and_its_blocking_effect_before_background_actions'));
+  assert.ok(map.planningHints.includes('post_form_submission_requires_owner_approval'));
 });
 
 test('website map tolerates empty, malformed and oversized observations', () => {
