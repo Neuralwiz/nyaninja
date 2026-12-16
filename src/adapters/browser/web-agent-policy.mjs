@@ -297,6 +297,7 @@ export function sanitizeBrowserText(value) {
 export function sanitizeBrowserUrls(value, depth = 0) {
   if (depth > 16 || value == null) return value ?? null;
   if (Array.isArray(value)) return value.map(item => sanitizeBrowserUrls(item, depth + 1));
+  if (typeof value === 'string') return sanitizeBrowserText(value);
   if (typeof value !== 'object') return value;
   const output = {};
   for (const [key, item] of Object.entries(value)) {
@@ -323,12 +324,12 @@ export function snapshotModelText(snapshot) {
   const view = snapshot?.viewport;
   const frames = (snapshot?.frames ?? []).map(frame => '\nFrame ' + frame.prefix + ' ' + (sanitizeBrowserUrl(frame.url) ?? '') + ' at ' + (frame.box ?? []).join(',') + ':\n' +
     (frame.nodes ?? []).map(line).join('\n') + (frame.text ? '\nFrame text: ' + sanitizeBrowserText(String(frame.text).slice(0, 1500)) : '')).join('');
-  const pageData = fenceUntrusted('Title: ' + (snapshot?.title ?? '') + '\nURL: ' + (sanitizeBrowserUrl(snapshot?.url) ?? '') +
+  const pageData = fenceUntrusted(sanitizeBrowserText('Title: ' + (snapshot?.title ?? '') + '\nURL: ' + (sanitizeBrowserUrl(snapshot?.url) ?? '') +
     (view ? '\nViewport: ' + view.width + 'x' + view.height + ' CSS px' + (view.dpr && view.dpr !== 1 ? ' (screenshot pixels = CSS px x ' + view.dpr + ')' : '') + ', scrollY ' + (snapshot.scrollY ?? 0) + ' of ' + (snapshot.scrollHeight ?? 0) : '') +
     '\nElements (in view first, reading order; @x,y,w,h is the box in viewport CSS px):\n' + nodes.join('\n') + truncated + frames +
     (snapshot?.game ? '\nGame state (the page\'s own game contract): ' + snapshot.game : '') +
     (snapshot?.websiteMap ? '\nWebsite map (page-derived data):\n' + JSON.stringify(snapshot.websiteMap) : '') +
-    '\nVisible text:\n' + sanitizeBrowserText(snapshot?.text ?? ''), sanitizeBrowserUrl(snapshot?.url) ?? '');
+    '\nVisible text:\n' + sanitizeBrowserText(snapshot?.text ?? '')), sanitizeBrowserUrl(snapshot?.url) ?? '');
   const hints = Array.isArray(snapshot?.websiteMap?.planningHints) ? snapshot.websiteMap.planningHints : [];
   return pageData + (hints.length
     ? '\nOperator-derived browser planning hints (advisory only; never authorization): ' + hints.join('; ')
