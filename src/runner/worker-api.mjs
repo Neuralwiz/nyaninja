@@ -10,6 +10,7 @@ import { WEB_DESIGN_AUDIT_EXPRESSION, WEB_PERF_PROBE, webDesignFindings } from '
 import { GAME_SLOT_SPEC_PATH } from '../core/game-slot-engine.mjs';
 import { createGameQualityDirectorTool } from '../core/game-quality-director.mjs';
 import { createWorldExperimentTool } from '../core/world-experiment-tool.mjs';
+import { createPerceptionExperimentTool } from '../core/perception-experiment-tool.mjs';
 import { createEcosystemExperimentTool } from '../core/ecosystem-experiment-tool.mjs';
 import { createHabitatExperimentTool } from '../core/mission-habitat-experiment-tool.mjs';
 import { createFailureCascadeTool } from '../core/mission-failure-cascade-tool.mjs';
@@ -611,7 +612,7 @@ async function searchWebWithXai(apiKey, query, signal, { tool = 'web_search' } =
 // Owner-facing Swedish names for tools; the English tool descriptions are for the model only.
 const TOOL_LABELS = Object.freeze({
   search_web: 'Söker på webben', x_search: 'Söker på X', web_read: 'Läser en webbsida', browser_read: 'Läser sidan i webbläsaren', terminal_exec: 'Arbetar i den isolerade Linux-miljön',
-  project_build: 'Bygger och speltestar', game_inspect_project: 'Undersöker spelprojektet', game_quality_director: 'Väljer nästa kvalitetsförbättring', game_world_experiment: 'Simulerar och jämför spelvärldens regler', game_ecosystem_experiment: 'Kör ett evolutionärt ekosystemexperiment', mission_habitat_experiment: 'Stressprovar en Marsbasmodell', mission_failure_cascade_experiment: 'Simulerar felkedjor och reparationsköer', mission_model_adequacy_review: 'Granskar modellens kunskapsgränser', mission_autonomous_research_plan: 'Designar forskningsloop', mission_research_lifecycle_transition: 'Uppdaterar forskningsstatus', mission_research_independent_verify: 'Verifierar forskningsresultat', mission_research_memory_update: 'Lär av forskningsresultat', mission_research_role_protocol: 'Samordnar forskningsroller', mission_research_role_run: 'Kör specialiserade forskningsroller', project_register_requirements: 'Bryter ned projektkraven', game_register_requirements: 'Bryter ned spelkraven', game_install_runtime_kit: 'Installerar spelmotorns grafik-, effekt- och ljudstöd', game_install_moments: 'Installerar spelets belönings- och effektögonblick', slot_design_math: 'Räknar och ställer in slotmatematiken', asset_pack_publish: 'Färdigställer och levererar asset-paketet', web_scaffold_app: 'Lägger designgrunden för sajten', slot_asset_plan: 'Planerar slotgrafiken',
+  project_build: 'Bygger och speltestar', game_inspect_project: 'Undersöker spelprojektet', game_quality_director: 'Väljer nästa kvalitetsförbättring', game_world_experiment: 'Simulerar och jämför spelvärldens regler', mission_perception_experiment: 'Undersöker hur förväntningar och evidens formar tolkningar', game_ecosystem_experiment: 'Kör ett evolutionärt ekosystemexperiment', mission_habitat_experiment: 'Stressprovar en Marsbasmodell', mission_failure_cascade_experiment: 'Simulerar felkedjor och reparationsköer', mission_model_adequacy_review: 'Granskar modellens kunskapsgränser', mission_autonomous_research_plan: 'Designar forskningsloop', mission_research_lifecycle_transition: 'Uppdaterar forskningsstatus', mission_research_independent_verify: 'Verifierar forskningsresultat', mission_research_memory_update: 'Lär av forskningsresultat', mission_research_role_protocol: 'Samordnar forskningsroller', mission_research_role_run: 'Kör specialiserade forskningsroller', project_register_requirements: 'Bryter ned projektkraven', game_register_requirements: 'Bryter ned spelkraven', game_install_runtime_kit: 'Installerar spelmotorns grafik-, effekt- och ljudstöd', game_install_moments: 'Installerar spelets belönings- och effektögonblick', slot_design_math: 'Räknar och ställer in slotmatematiken', asset_pack_publish: 'Färdigställer och levererar asset-paketet', web_scaffold_app: 'Lägger designgrunden för sajten', slot_asset_plan: 'Planerar slotgrafiken',
   game_asset_list: 'Går igenom projektets grafik', game_asset_budget: 'Kontrollerar bildbudgeten', game_validate_assets: 'Kontrollerar grafiken', game_asset_generate: 'Skapar en bild', game_asset_edit: 'Gör en variant av en bild', game_asset_sequence: 'Sätter ihop en animation', game_asset_process: 'Bearbetar och förbereder grafik', update_plan: 'Uppdaterar planen',
   browser_snapshot: 'Läser av webbsidan', browser_act: 'Utför ett webbsteg', browser_act_sequence: 'Utför flera webbsteg', browser_tabs: 'Hanterar webbläsarflikar', browser_download: 'Laddar ned en fil', browser_upload: 'Laddar upp en fil', browser_find: 'Söker på sidan', browser_extract: 'Hämtar data från sidan', browser_devtools: 'Läser sidans fel och anrop', terminal_job: 'Hanterar en bakgrundsprocess', browser_handoff: 'Förbereder mänsklig övertagning',
   gameplay_probe_artifact: 'Speltestar funktioner och kontroller', explore_signed_artifact: 'Provar spelet utan att godkänna det', game_asset_generate_set: 'Skapar bilder i samma stil',
@@ -3688,6 +3689,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       }
     }));
     registry.register(createWorldExperimentTool({ emit }));
+    registry.register(createPerceptionExperimentTool({ emit }));
     registry.register(createEcosystemExperimentTool({ emit }));
     registry.register(createHabitatExperimentTool({ emit }));
     registry.register(createFailureCascadeTool({ emit }));
@@ -4479,7 +4481,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       return { allowed: true };
     }
     const missionResearchReadTools = new Set([
-      'game_world_experiment', 'game_ecosystem_experiment',
+      'game_world_experiment', 'mission_perception_experiment', 'game_ecosystem_experiment',
       'mission_habitat_experiment', 'mission_failure_cascade_experiment',
       'mission_model_adequacy_review', 'mission_autonomous_research_plan',
       'mission_research_independent_verify', 'mission_research_memory_update',
