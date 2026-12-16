@@ -128,7 +128,6 @@ export function runWorldExperiment(input = {}) {
     holdoutSeeds: holdout,
     arms
   };
-  const experimentDigest = hash(payload);
   const candidatesSummary = candidates.map(candidate => {
     const summarize = split => {
       const rows = arms.filter(row => row.candidateId === candidate.id && row.split === split);
@@ -145,6 +144,7 @@ export function runWorldExperiment(input = {}) {
     };
     return Object.freeze({ candidateId: candidate.id, discovery: summarize('discovery'), holdout: summarize('holdout') });
   });
+  const experimentDigest = hash({ ...payload, candidatesSummary });
   return Object.freeze({
     ...payload,
     experimentDigest,
@@ -174,7 +174,7 @@ export function verifyWorldExperiment(result) {
     holdoutSeeds: result.holdoutSeeds,
     arms: result.arms
   };
-  return hash(payload) === result.experimentDigest &&
+  return hash({ ...payload, candidatesSummary: result.candidatesSummary }) === result.experimentDigest &&
     result.arms.every(row => row.baseline?.evidenceDigest === hash({
       seed: row.baseline.seed, config: row.baseline.config, maxTicks: row.baseline.maxTicks,
       actions: row.baseline.actions, initialStateDigest: row.baseline.initialStateDigest,
