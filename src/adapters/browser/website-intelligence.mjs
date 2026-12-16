@@ -68,6 +68,8 @@ export function buildWebsiteMap(snapshot = {}) {
 
 const PORTAL_QUERY = /\\b(login|log in|sign in|signin|logga in|inloggning|inlogg|portal|självskattning|self.?assessment|account access)\\b/i;
 const APP_DIRECTORY_QUERY = /\\b(app store|google play|play store|download app|ladda ner app|ios app|android app)\\b/i;
+export const isPortalDiscoveryQuery = query => PORTAL_QUERY.test(String(query ?? ''));
+export const isAppDirectoryQuery = query => APP_DIRECTORY_QUERY.test(String(query ?? ''));
 const APP_DIRECTORY_HOSTS = new Set(['play.google.com', 'apps.apple.com', 'itunes.apple.com']);
 const SEARCH_STOP_WORDS = new Set(['the','and','for','with','from','official','website','webbplats','login','logga','in','inloggning','portal','sverige','sweden','how','where','find','hitta','till','på','och','att','mina','min','mitt']);
 
