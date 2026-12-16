@@ -50,7 +50,7 @@ class BotConversationIntake {
     this.bypass = false;
     this.dialog = this.build();
     document.body.append(this.dialog);
-    window.nyaBotConversationIntake = this;
+    window.nyaBotConversationIntakeReady = true;
     document.addEventListener("click", event => {
       const button = event.target.closest("#newMissionButton");
       if (!button) return;
