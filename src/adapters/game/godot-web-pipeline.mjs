@@ -101,7 +101,7 @@ export async function runGodotWebPipeline({
       ...(runGameplayPlaytest ? { runGameplayPlaytest } : {})
     });
     runtimeStatus = playtest.runtime?.status ?? 'not_run';
-    gameplayStatus = playtest.gameplay?.status ?? 'not_run';
+    gameplayStatus = playtest.gameplayStatus ?? playtest.gameplay?.status ?? 'not_run';
     claimVerdict = playtest.gameplay?.ledger?.verdict ?? playtest.gameplay?.verdict ?? 'unknown';
     const status = runtimeStatus !== 'runtime_ready' ? 'not_ready'
       : gameplayStatus === 'completed' || gameplayStatus === 'completed_with_caveat' ? 'playtest_completed'
