@@ -78,8 +78,28 @@ export function createWorldGameBrief({ model, simulation, comparison = null } = 
     ...model.flows.map(flow => ({ assetId: 'flow-' + slug(flow.id) + '-' + sha(flow.id).slice(0, 6),
       kind: 'vfx', semanticRole: 'resource_transfer_visualization', sourceFlowId: flow.id }))
   ].slice(0, 64);
+  // Stage A is deliberately a small anchor set: two representative world locations
+  // plus the most consequential resource. Secondary props/flows are selected after
+  // the first playable build reveals an actual composition gap.
+  const resourcePriority = model.resources.map(resource => ({
+    resource,
+    demand: model.nodes.reduce((sum, node) => sum + (node.demand[resource.id] ?? 0), 0),
+    production: model.nodes.reduce((sum, node) => sum + (node.production[resource.id] ?? 0), 0)
+  })).sort((a, b) => b.demand - a.demand || b.production - a.production ||
+    a.resource.id.localeCompare(b.resource.id));
+  const primaryResource = resourcePriority[0]?.resource;
+  const consumerNode = model.nodes.filter(node =>
+    Object.values(node.demand).some(value => value > 0))
+    .sort((a, b) => Object.keys(b.demand).length - Object.keys(a.demand).length ||
+      a.id.localeCompare(b.id))[0];
+  const producerNode = model.nodes.filter(node =>
+    Object.values(node.production).some(value => value > 0))
+    .sort((a, b) => Object.keys(b.production).length - Object.keys(a.production).length ||
+      a.id.localeCompare(b.id))[0];
+  const primaryNodes = [...new Map([consumerNode, producerNode, ...model.nodes]
+    .filter(Boolean).map(node => [node.id, node])).values()].slice(0, 2);
   const assetSetItems = [
-    ...model.nodes.slice(0, 3).map(node => {
+    ...primaryNodes.map(node => {
       const id = 'node-' + slug(node.id) + '-' + sha(node.id).slice(0, 6);
       const resourceSummary = resourceIds.map(resourceId => resourceId + ': stock ' +
         (node.stocks[resourceId] ?? 0) + ', production ' + (node.production[resourceId] ?? 0) +
@@ -91,24 +111,16 @@ export function createWorldGameBrief({ model, simulation, comparison = null } = 
           node.id + '". Its functional identity comes from these resource flows: ' + resourceSummary +
           '. Communicate its role through architecture, silhouettes and environmental storytelling. It must be original, game-ready, clearly legible at gameplay scale, and visually consistent with the other assets in this set. Do not add text, labels, UI or invented resource objects.' };
     }),
-    ...model.resources.slice(0, 2).map(resource => {
+    ...(primaryResource ? [(() => {
+      const resource = primaryResource;
       const id = 'resource-' + slug(resource.id) + '-' + sha(resource.id).slice(0, 6);
-      return { assetId: id, kind: 'icon', role: 'Resource indicator: ' + resource.id,
+      return { assetId: id, kind: 'icon', role: 'Primary resource indicator: ' + resource.id,
         binding: { gameObjectId: 'world-resource-' + slug(resource.id) + '-' + sha(resource.id).slice(0, 6) },
         pathBase: 'public/assets/worldforge/' + id,
         prompt: 'Create one instantly recognizable game UI resource icon for "' + resource.id +
-          '" measured in ' + resource.unit + '. The icon represents a measurable resource in a living simulated world. Use a simple bold silhouette, strong small-size readability and no text, numbers, border or background scene.' };
-    }),
-    ...model.flows.slice(0, 1).map(flow => {
-      const id = 'flow-' + slug(flow.id) + '-' + sha(flow.id).slice(0, 6);
-      return { assetId: id, kind: 'vfx', role: 'Resource transfer effect: ' + flow.id,
-        binding: { gameObjectId: 'world-flow-' + slug(flow.id) + '-' + sha(flow.id).slice(0, 6) },
-        pathBase: 'public/assets/worldforge/' + id,
-        prompt: 'Create a readable, restrained real-time game visual effect for the existing transfer link "' +
-          flow.id + '" carrying ' + flow.resource + ' from ' + flow.from + ' to ' + flow.to +
-          '. Its authored efficiency is ' + flow.efficiency + '. Show direction and continuity without implying infinite supply, adding text, or obscuring the world.' };
-    })
-  ].slice(0, 6);
+          '" measured in ' + resource.unit + '. It is the most consequential resource in this world model. Use a simple bold silhouette, strong small-size readability and no text, numbers, border or background scene.' };
+    })()] : [])
+  ];
   const hue = Number.parseInt(sha(model.id).slice(0, 6), 16) % 360;
   const hslHex = (h, s, l) => {
     const k = n => (n + h / 30) % 12;
