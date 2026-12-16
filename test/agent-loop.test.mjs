@@ -44,6 +44,18 @@ test('overall run deadline bounds model calls and prevents retrying beyond the b
  assert.equal(calls,1);
 });
 
+test('provider credit exhaustion blocks without retrying and preserves a resumable checkpoint',async()=>{
+ let calls=0;
+ const model={complete:async()=>{calls++;throw Object.assign(new Error('XAI_CREDITS_EXHAUSTED'),{code:'XAI_CREDITS_EXHAUSTED'});}};
+ const events=[];
+ const result=await runAgent({runId:'model-credit-exhaustion',goal:'Repair the game visuals',model,registry:new ToolRegistry(),authorizeTool:allow,answerPolicy,onEvent:event=>events.push(event)});
+ assert.equal(result.status,'blocked');
+ assert.equal(result.reason,'MODEL_CREDITS_EXHAUSTED');
+ assert.equal(calls,1,'provider credit exhaustion must never be retried');
+ assert.ok(result.journal.entries.some(entry=>entry.kind==='model'&&entry.name==='complete'&&entry.status==='blocked'&&entry.output.error==='XAI_CREDITS_EXHAUSTED'));
+ assert.ok(events.some(event=>event.type==='agent.resource_budget_exhausted'&&event.reason==='XAI_CREDITS_EXHAUSTED'));
+});
+
 test('tool timeout is capped by the remaining run deadline and recorded as unknown',async()=>{
  const registry=new ToolRegistry().register({name:'slow_tool',description:'Wait indefinitely',risk:'read',timeoutMs:1000,execute:async()=>new Promise(()=>{})});
  const model={complete:async()=>({kind:'tool_calls',calls:[{id:'slow-1',name:'slow_tool',arguments:{}}]})};
