@@ -12,6 +12,9 @@ const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/index.html', ['index.html', 'text/html; charset=utf-8']],
   ['/studio.css', ['studio.css', 'text/css; charset=utf-8']],
+  ['/experience.css', ['experience.css', 'text/css; charset=utf-8']],
+  ['/chat/chat.css', ['chat/chat.css', 'text/css; charset=utf-8']],
+  ['/assets.css', ['assets.css', 'text/css; charset=utf-8']],
   ['/studio.js', ['studio.js', 'text/javascript; charset=utf-8']],
   ['/credits.js', ['credits.js', 'text/javascript; charset=utf-8']],
   ['/fonts/geist.woff2', ['fonts/geist.woff2', 'font/woff2']],
@@ -134,6 +137,38 @@ try {
   assert.equal(await page.locator('#studioRail').evaluate(node => node.hidden), true, 'the drawer did not close after Ny chatt');
   assert.equal(await page.locator('#commandInput').evaluate(node => document.activeElement === node), true, 'Ny chatt did not focus the composer');
   report.interactions.chatsMenuDrawer = 'passed';
+
+  // Bot Studio reads the authenticated project's durable registry and never
+  // upgrades "registered" into "ready" without executor + verifier evidence.
+  await page.route('**/v1/projects/*/bots', async route => {
+    const headers = route.request().headers();
+    assert.match(headers['x-nyaninja-project-key'] || '', /^[a-f0-9]{64}$/, 'Bot Registry request must carry the project access key');
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ ok: true, profiles: [{
+        id: 'researcher', version: '1.2.0', role: 'Research specialist',
+        description: 'Collects source-bound facts for the Operator.',
+        mode: 'mission_worker', maxRisk: 'read', workspaceScope: 'none',
+        capabilities: [{ id: 'research', version: '2.0.0' }],
+        permissions: ['web.read'], independentReviewRequired: true,
+        digest: 'a'.repeat(64), status: 'active'
+      }] })
+    });
+  });
+  await page.locator('#studioMenuToggle').click();
+  await page.locator('#botStudioToggle').click();
+  await page.waitForFunction(() => document.querySelector('#botStudioList')?.textContent.includes('Research specialist'));
+  assert.equal(await page.locator('#botStudio').evaluate(node => node.hidden), false, 'Bot Studio did not open');
+  assert.equal(await page.locator('#botStudioToggle').getAttribute('aria-expanded'), 'true', 'Bot Studio toggle state is not synchronized');
+  assert.equal(await page.locator('#botStudioList .bot-profile-state').textContent(), 'Aktiv profil', 'registry status is not shown');
+  assert.match(await page.locator('#botStudioList').textContent(), /Körbarhet kontrolleras separat/, 'Bot Studio must not claim executor/verifier readiness from registry state alone');
+  assert.equal(await page.locator('#botStudioCount').textContent(), '1', 'profile count is incorrect');
+  await page.screenshot({ path: resolve(OUTPUT, 'phone-bot-studio-roster.png') });
+  await page.locator('#botStudioRefresh').click();
+  await page.waitForFunction(() => document.querySelector('#botStudioStatus')?.textContent.includes('1 profilversioner'));
+  report.interactions.botStudioRegistry = 'passed';
+
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(baseUrl, { waitUntil: 'load' });
