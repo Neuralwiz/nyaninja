@@ -12,6 +12,13 @@ test('chat guidance prioritizes natural conversation and evidence-based action',
   assert.match(guidance, /small inline vanilla JavaScript only when it creates a real local interaction/);
   assert.match(guidance, /Never use external scripts, tracking, network calls or external dependencies in a preview/);
   assert.match(guidance, /Web search is enabled/);
+  assert.match(guidance, /AUTHENTICATED WEBSITE TASKS/);
+  assert.match(guidance, /Open the exact site with browser_act navigate/);
+  assert.match(guidance, /call browser_handoff immediately/);
+  assert.match(guidance, /releases the same run and browser session/);
+  assert.match(guidance, /never invent answers/);
+  assert.match(guidance, /explicit approval before final submission/);
+  assert.match(guidance, /Do not emit empty numbered lists/);
 });
 
 test('chat guidance explains that web search remains available when the preference is off', () => {
