@@ -4444,6 +4444,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       'mission_research_role_protocol', 'mission_research_role_run'
     ]);
     if (missionResearchReadTools.has(tool.name)) {
+      if (!projectCoordinator || !missionId || !missionRunStarted) {
+        return { allowed: false, reason: 'MISSION_RESEARCH_JOURNAL_UNAVAILABLE' };
+      }
       if (tool.risk !== 'read' || (tool.capabilities ?? []).length !== 0) {
         return { allowed: false, reason: 'MISSION_RESEARCH_TOOL_POLICY_MISMATCH' };
       }
