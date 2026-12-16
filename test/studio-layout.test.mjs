@@ -388,9 +388,10 @@ test("Bot Studio reads the durable project registry without claiming runtime rea
   assert.match(html, /id="botStudio"[^>]*hidden/);
   assert.match(html, /\/bots/);
   assert.match(html, /x-nyaninja-project-key/);
-  assert.match(html, /profile\.status==="active"\?"Registrerad":"Historisk version"/);
-  assert.match(html, /Körberedskap kräver separat verifierade/);
-  assert.match(html, /körbar verktygskoppling och en separat verifierare/);
+  assert.match(html, /state\.textContent=readinessFresh&&readiness\?\.executionStatus==="ready"\?"Körklar · kontrollerad"/);
+  assert.match(html, /Körberedskap okänd/);
+  assert.match(html, /Ingen färsk runtime-kontroll\. Registrering är inte bevis på körberedskap\./);
+  assert.match(html, /Körberedskap är separat från registreringsstatus/);
   assert.match(experienceCssSource, /\.bot-studio-list/);
   assert.match(experienceCssSource, /@media \(max-width:700px\)[\s\S]*?\.bot-studio-list/);
 });
