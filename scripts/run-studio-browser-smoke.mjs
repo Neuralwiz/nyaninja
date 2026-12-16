@@ -227,7 +227,7 @@ try {
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('#studioRail').evaluate(node => node.hidden), true, 'Escape did not close the chats menu');
   await page.locator('#studioMenuToggle').click();
-  await page.waitForFunction(() => Boolean(window.nyaBotConversationIntake), null, { timeout: 5000 }).catch(() => {
+  await page.waitForFunction(() => window.nyaBotConversationIntakeReady === true, null, { timeout: 5000 }).catch(() => {
     throw new Error('Bot Studio intake did not initialize. Browser errors: ' + JSON.stringify(pageErrors));
   });
   await page.locator('#newMissionButton').click();
