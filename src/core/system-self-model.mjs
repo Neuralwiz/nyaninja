@@ -77,7 +77,8 @@ function missionSnapshot({ registry, missionMemory, missionIdentity, missionExec
     verifiedBindings: catalog.map(item => ({
       capability: { id: safeText(item.capabilityId, 96), version: safeText(item.capabilityVersion, 64) },
       executor: { name: safeText(item.toolName, 64), version: safeText(item.toolVersion, 64), risk: safeText(item.risk, 24) },
-      verifier: { name: safeText(item.verifierToolName, 64), version: safeText(item.verifierToolVersion, 64) }
+      verifier: { name: safeText(item.verifierToolName, 64), version: safeText(item.verifierToolVersion, 64) },
+      permissions: safeList(item.permissions, 32)
     }))
   };
 }
