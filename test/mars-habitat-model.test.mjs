@@ -53,7 +53,7 @@ test('tampered experiment and duplicate scenario identifiers are rejected', () =
   assert.equal(verifyHabitatExperiment({ ...result, days: 31 }), false);
   assert.throws(() => runHabitatExperiment({
     baseline: habitat, candidates: [{ id: 'improved', config: improved }],
-    discoveryScenarios: [discoveryScenarios[0], discoveryScenarios[0]], holdoutScenarios, days: 30
+    discoveryScenarios: [discoveryScenarios[0], discoveryScenarios[0]], holdoutScenarios, days: 60
   }), /HABITAT_SCENARIO_LEAKAGE/);
   assert.throws(() => runHabitatExperiment({
     baseline: habitat, candidates: [{ id: 'improved', config: improved }],
