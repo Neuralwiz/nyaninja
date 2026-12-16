@@ -60,7 +60,7 @@ import { createBuildRepairContext, decideRepairAction } from '../repair/build-re
 import { createCloudflareRepairExecutor } from '../repair/cloudflare-sandbox-executor.mjs';
 import { createBrowserRepairDiagnosticAdapter } from '../adapters/browser/repair-diagnostics.mjs';
 import { resolveBrowserHandoff } from './browser-handoff-target.mjs';
-import { filterSearchSourcesForIntent } from '../adapters/browser/website-intelligence.mjs';
+import { filterSearchSourcesForIntent, isPortalDiscoveryQuery, isAppDirectoryQuery } from '../adapters/browser/website-intelligence.mjs';
 import { resolveTrustedRepairEvaluator } from '../repair/evaluator-registry.mjs';
 import { hasReproducibleBrowserRepairDiagnostics, selectRepairInspectPaths } from '../repair/source-paths.mjs';
 import { createXaiRepairProposalModel } from '../repair/xai-repair-proposal-model.mjs';
@@ -587,7 +587,7 @@ async function searchWebWithXai(apiKey, query, signal, { tool = 'web_search' } =
   const result = await upstream.json();
   const sources = webSources(result, query);
   let answer = responseText(result).slice(0, 6000);
-  if (PORTAL_QUERY.test(String(query ?? '')) && !APP_DIRECTORY_QUERY.test(String(query ?? ''))) {
+  if (isPortalDiscoveryQuery(query) && !isAppDirectoryQuery(query)) {
     const allowed = new Set(sources.map(source => { try { return new URL(source.url).hostname.toLowerCase(); } catch { return ''; } }));
     answer = answer.split('\\n').filter(line => {
       const match = line.match(/https?:\\/\\/[^\\s)\\]}>]+/i);
