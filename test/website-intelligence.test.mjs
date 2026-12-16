@@ -56,3 +56,32 @@ test('portal discovery filters app directories and unrelated pages, but keeps ex
   assert.equal(filterSearchSourcesForIntent('Skills Sverige app Google Play', sources).length, 4);
   assert.equal(filterSearchSourcesForIntent('best Swedish productivity apps', sources).length, 4);
 });
+
+test('portal search preserves an explicit service domain and rejects unrelated domains', () => {
+  const sources = [
+    { title: 'Skills Sverige – logga in', url: 'https://skillssverige.se/logga-in' },
+    { title: 'Arbete och karriär – Luleå kommun', url: 'https://www.lulea.se/arbete-karriar' },
+    { title: 'Skills Sverige app', url: 'https://play.google.com/store/apps/details?id=skills' },
+    { title: 'Login portal', url: 'https://portal.example.org/login' }
+  ];
+  const query = 'kan du logga in på skillssverige.se och fylla i mina självskattningsfrågor';
+  assert.deepEqual(filterSearchSourcesForIntent(query, sources).map(source => source.url), ['https://skillssverige.se/logga-in']);
+});
+
+test('portal discovery requires the service identity when no exact domain was supplied', () => {
+  const sources = [
+    { title: 'Skills Sverige – inloggning', url: 'https://skillssverige.se/login' },
+    { title: 'Arbete och karriär – Luleå kommun', url: 'https://www.lulea.se/arbete-karriar' },
+    { title: 'Generic login portal', url: 'https://portal.example.org/login' }
+  ];
+  assert.deepEqual(filterSearchSourcesForIntent('Skills Sverige officiell inloggning självskattning', sources).map(source => source.url), ['https://skillssverige.se/login']);
+});
+
+test('portal answer sanitizer preserves useful prose and only retains source-backed URLs', async () => {
+  const { sanitizePortalSearchAnswer } = await import('../src/adapters/browser/website-intelligence.mjs');
+  const answer = 'Skills Sverige har en officiell webbplats: https://skillssverige.se/login. Felaktig länk: https://lulea.se/arbete.';
+  const safe = sanitizePortalSearchAnswer('Skills Sverige logga in', answer, [{ url: 'https://skillssverige.se/' }]);
+  assert.match(safe, /Skills Sverige har en officiell webbplats/);
+  assert.match(safe, /https:\/\/skillssverige\.se\/login/);
+  assert.doesNotMatch(safe, /https:\/\/lulea\.se/);
+});
