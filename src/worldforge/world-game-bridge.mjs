@@ -417,7 +417,7 @@ export function createWorldGameRealityObservationFromBuildReceipt({ briefDigest,
   const assetManifestDigest = sha({
     artifactDigest,
     assetFiles: (output.artifactManifest.files ?? []).filter(file =>
-      typeof file?.path === 'string' && /(?:^|\\/)assets\\//.test(file.path)),
+      typeof file?.path === 'string' && /(?:^|\/)assets\//.test(file.path)),
     assetAudit: audit
   });
   const payload = {
