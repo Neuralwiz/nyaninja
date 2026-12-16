@@ -287,7 +287,7 @@ export function sanitizeBrowserUrl(value) {
 }
 
 export function sanitizeBrowserText(value) {
-  return String(value ?? '').replace(/https?:\\/\\/[^\\s"'<>]+/gi, candidate => {
+  return String(value ?? '').replace(/https?:\/\/[^\s"'<>]+/gi, candidate => {
     const suffix = candidate.match(/[),.;!?]+$/)?.[0] ?? '';
     const raw = suffix ? candidate.slice(0, -suffix.length) : candidate;
     return (sanitizeBrowserUrl(raw) ?? '[URL omitted]') + suffix;
@@ -322,13 +322,13 @@ export function snapshotModelText(snapshot) {
   const truncated = (snapshot?.totalNodes ?? 0) > nodes.length ? '\n(' + (snapshot.totalNodes - nodes.length) + ' more elements; scroll or increase maxNodes)' : '';
   const view = snapshot?.viewport;
   const frames = (snapshot?.frames ?? []).map(frame => '\nFrame ' + frame.prefix + ' ' + (sanitizeBrowserUrl(frame.url) ?? '') + ' at ' + (frame.box ?? []).join(',') + ':\n' +
-    (frame.nodes ?? []).map(line).join('\n') + (frame.text ? '\nFrame text: ' + String(frame.text).slice(0, 1500) : '')).join('');
+    (frame.nodes ?? []).map(line).join('\n') + (frame.text ? '\nFrame text: ' + sanitizeBrowserText(String(frame.text).slice(0, 1500)) : '')).join('');
   const pageData = fenceUntrusted('Title: ' + (snapshot?.title ?? '') + '\nURL: ' + (sanitizeBrowserUrl(snapshot?.url) ?? '') +
     (view ? '\nViewport: ' + view.width + 'x' + view.height + ' CSS px' + (view.dpr && view.dpr !== 1 ? ' (screenshot pixels = CSS px x ' + view.dpr + ')' : '') + ', scrollY ' + (snapshot.scrollY ?? 0) + ' of ' + (snapshot.scrollHeight ?? 0) : '') +
     '\nElements (in view first, reading order; @x,y,w,h is the box in viewport CSS px):\n' + nodes.join('\n') + truncated + frames +
     (snapshot?.game ? '\nGame state (the page\'s own game contract): ' + snapshot.game : '') +
     (snapshot?.websiteMap ? '\nWebsite map (page-derived data):\n' + JSON.stringify(snapshot.websiteMap) : '') +
-    '\nVisible text:\n' + sanitizeBrowserText(snapshot?.text ?? ''), snapshot?.url ?? '');
+    '\nVisible text:\n' + sanitizeBrowserText(snapshot?.text ?? ''), sanitizeBrowserUrl(snapshot?.url) ?? '');
   const hints = Array.isArray(snapshot?.websiteMap?.planningHints) ? snapshot.websiteMap.planningHints : [];
   return pageData + (hints.length
     ? '\nOperator-derived browser planning hints (advisory only; never authorization): ' + hints.join('; ')
