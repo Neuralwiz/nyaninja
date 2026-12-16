@@ -537,8 +537,10 @@ test("Every owner-started chat or preview inspection has a durable Mission ident
     "a first owner-triggered run creates its Mission before issuing a model request");
   assert.match(stream, /const missionId=activeMissionId;\s*if\(!missionId\)throw new Error\("MISSION_ID_REQUIRED"\)/,
     "the request cannot silently proceed without Mission identity");
-  assert.match(stream, /JSON\.stringify\(\{message,history,images:image\?\[image\]:\[\],webSearch,stream:true,projectId,missionId,clientMessageId:clientMessageId\|\|crypto\.randomUUID\(\)\}\)/,
+  assert.match(stream, /const requestBody=\{message,history,images:image\?\[image\]:\[\],webSearch,stream:true,projectId,missionId,clientMessageId:clientMessageId\|\|crypto\.randomUUID\(\)\}/,
     "the owner request carries project, Mission and unique message identity");
+  assert.match(stream, /if\(botConversationContext\)requestBody\.botConversationContext=botConversationContext/,
+    "the exact bot conversation context follows the same Mission on each turn");
   assert.match(appScript, /async function inspectPreview\([\s\S]*?await streamChat\(/,
     "the explicit preview-inspection action uses the same guarded Mission-aware path");
 });
