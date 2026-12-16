@@ -54,30 +54,39 @@ export async function waitForGitHubCheck({
       } else {
         const body = await response.json();
         if (!Array.isArray(body?.check_runs)) throw new Error("GITHUB_CI_CHECK_RUNS_INVALID");
-        const byName = new Map();
+        // Keep one latest attempt per check-suite + job name. Different workflows can legitimately
+        // expose the same job name (for example two independent `verify` jobs); never collapse them.
+        const bySuiteAndName = new Map();
         for (const run of body.check_runs
-          .filter(item => item?.app?.slug === "github-actions")
+          .filter(item => item?.app?.slug === "github-actions" && typeof item.name === "string")
           .sort((a, b) => Number(b.id) - Number(a.id))) {
-          if (typeof run.name === "string" && !byName.has(run.name)) byName.set(run.name, run);
+          const suiteId = run.check_suite?.id ?? run.id;
+          const identity = String(suiteId) + ":" + run.name;
+          if (!bySuiteAndName.has(identity)) bySuiteAndName.set(identity, run);
         }
-        const checks = [...byName.values()];
-        const check = byName.get(CHECK_NAME);
+        const checks = [...bySuiteAndName.values()];
+        const verifyChecks = checks.filter(run => run.name === CHECK_NAME);
+        const check = verifyChecks[0] ?? null;
         const failed = checks.find(run => run.status === "completed" &&
           run.conclusion !== "success" && !(run.name !== CHECK_NAME && run.conclusion === "skipped"));
         if (failed) {
           throw new Error("GITHUB_CI_NOT_GREEN:" + failed.name + ":" + String(failed.conclusion ?? "unknown"));
         }
-        const requiredPassed = check?.status === "completed" && check.conclusion === "success";
+        const requiredPassed = verifyChecks.length > 0 && verifyChecks.every(run =>
+          run.status === "completed" && run.conclusion === "success");
         const allTriggeredChecksPassed = checks.every(run =>
           run.status === "completed" && (run.conclusion === "success" || (run.name !== CHECK_NAME && run.conclusion === "skipped")));
         if (requiredPassed && allTriggeredChecksPassed) {
           const ids = checks.map(run => run.id).join(",");
-          log(`GitHub Actions verify and all ${checks.length - 1} other triggered check(s) passed for ${sha.slice(0, 7)} (checks ${ids}).`);
+          log(`GitHub Actions ${verifyChecks.length} required verify check(s) and ${checks.length - verifyChecks.length} other triggered check(s) passed for ${sha.slice(0, 7)} (checks ${ids}).`);
           return { sha, checkRunId: check.id, checkRunIds: checks.map(run => run.id), conclusion: "success" };
         }
         const pending = [
-          !check ? "waiting for GitHub Actions verify to appear" : "GitHub Actions verify is " + String(check.status),
-          ...checks.filter(run => run.status !== "completed").map(run => run.name + " is " + String(run.status))
+          !verifyChecks.length ? "waiting for GitHub Actions verify to appear" :
+            ...verifyChecks.filter(run => run.status !== "completed" || run.conclusion !== "success")
+              .map(run => "GitHub Actions verify #" + run.id + " is " + String(run.status) + (run.conclusion ? "/" + run.conclusion : "")),
+          ...checks.filter(run => run.name !== CHECK_NAME && run.status !== "completed")
+            .map(run => run.name + " is " + String(run.status))
         ];
         lastState = pending.join("; ");
       }
