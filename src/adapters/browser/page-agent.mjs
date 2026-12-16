@@ -992,7 +992,7 @@ const ENGINE = `
       const deadline = Date.now() + action.timeoutMs;
       while (Date.now() < deadline) { const probe = await safeState(stateArg); if (!action.expect?.textIncludes || probe?.containsText) break; await sleep(400); }
     }
-    await settle();
+    if (action.type !== 'wait') await settle({ quietMs: action.type === 'navigate' ? 350 : 220, maxMs: action.type === 'navigate' ? 3500 : 1800 });
     if (action.acceptDialog) { try { await page('arm', { accept: false }); } catch {} }
     const after = await stateIn(ctx, stateArg);
     let visual = null;
