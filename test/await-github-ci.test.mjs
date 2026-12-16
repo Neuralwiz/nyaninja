@@ -55,6 +55,18 @@ test("CI gate waits for every distinct workflow suite that exposes the same veri
   assert.deepEqual(waits, [45_000]);
 });
 
+test("CI gate fails if any distinct verify workflow fails", async () => {
+  const primary = { ...check("completed", "success"), id: 20, check_suite: { id: 100 } };
+  const assets = { ...check("completed", "failure"), id: 30, check_suite: { id: 200 } };
+  await assert.rejects(
+    waitForGitHubCheck({
+      sha: "7".repeat(40), fetcher: async () => response({ check_runs: [primary, assets] }),
+      sleep: async () => {}, now: () => 1, maxWaitMs: 10, pollMs: 1, log: () => {}
+    }),
+    /GITHUB_CI_NOT_GREEN:verify:failure/
+  );
+});
+
 test("CI gate uses the latest attempt within a workflow suite without hiding another verify workflow", async () => {
   const oldAttempt = { ...check("completed", "failure"), id: 10, check_suite: { id: 100 } };
   const latestAttempt = { ...check("completed", "success"), id: 20, check_suite: { id: 100 } };
