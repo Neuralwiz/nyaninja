@@ -90,6 +90,9 @@ test('model search rewrites cannot discard the owner-supplied service domain', (
   const query = constrainPortalSearchQuery('official login portal', 'Logga in på skillssverige.se och fyll i självskattningen');
   assert.match(query, /skillssverige\.se/i);
   assert.match(query, /site:skillssverige\.se/i);
+  const corrected = constrainPortalSearchQuery('login site:lulea.se', 'Logga in på skillssverige.se och fyll i självskattningen');
+  assert.match(corrected, /site:skillssverige\.se/i);
+  assert.doesNotMatch(corrected, /lulea\.se/i);
   assert.deepEqual(filterSearchSourcesForIntent(query, [
     { title: 'Skills Sverige login', url: 'https://skillssverige.se/login' },
     { title: 'Unrelated regional work portal', url: 'https://www.lulea.se/arbete' }
