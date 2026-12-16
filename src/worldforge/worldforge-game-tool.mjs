@@ -160,7 +160,7 @@ export function createWorldForgeGameTool({ runtime, emit = () => {} } = {}) {
           simulationOnly: true, realWorldValidated: false },
         gameBrief,
         nextActions: [
-          { tool: 'game_asset_generate_set', purpose: 'Create the cohesive world-derived asset set using assetSetDraft.' },
+          { tool: 'game_asset_generate_set', purpose: 'Create the focused Stage A 2–3 asset world anchor set using assetSetDraft; do not generate secondary flow effects or extra resource art before the first playable build and visual review.' },
           { tool: 'workspace_write_file', purpose: 'Write gameBrief.projectBindingFile.content verbatim to worldforge/brief-binding.json so the build is bound to this exact world brief.' },
           { tool: 'workspace_write_file', purpose: 'Implement world graph, resource simulation and player controls from gameBrief.' },
           { tool: 'project_build', purpose: 'Build the exact project and run its browser/playtest verification.' },
