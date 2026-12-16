@@ -457,3 +457,34 @@ test('the Worker hosts project chats in the live run host and exposes owner-only
   assert.ok(config.migrations.some(item => item.tag === 'v4' && item.new_sqlite_classes.includes('NyaNinjaChatRunHost')));
   assert.match(worker, /export \{ NyaNinjaChatRunHost \} from '\.\/chat-run-host\.mjs';/);
 });
+
+test('mission deletion cannot race a reserved launch and stop cancels the eventual upstream stream', async () => {
+  const run = fakeRun();
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const { host, storage, calls } = harness({
+    runs: [async () => { await gate; return run.response(); }]
+  });
+
+  const starting = start(host, 'Bygg ett projekt');
+  await settle(12); // reservation exists, but runChat has not returned its stream yet
+  assert.equal(calls.length, 1);
+  const forgottenEarly = await host.forget();
+  assert.equal(forgottenEarly.status, 409, 'forget refuses while the start reservation owns the mission');
+  assert.equal((await storage.get(LIVE_RUN_RECORD_KEY)).status, 'running');
+
+  const stopping = host.stop();
+  await settle();
+  release();
+  const live = await starting;
+  assert.equal(live.status, 200);
+  const stopped = await stopping;
+  assert.equal(stopped.status, 202);
+  assert.equal(run.cancelled, true, 'stop waits for launch then cancels the upstream stream');
+  await settle(12);
+  assert.equal((await storage.get(LIVE_RUN_RECORD_KEY)).status, 'stopped');
+
+  const forgotten = await host.forget();
+  assert.equal(forgotten.status, 200, 'the mission can be forgotten after the run is actually stopped');
+  assert.equal(await storage.get(LIVE_RUN_RECORD_KEY), undefined);
+});
