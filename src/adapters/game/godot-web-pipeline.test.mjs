@@ -30,8 +30,8 @@ const runtimeSelection = {
   }
 };
 async function exportInput() {
-  const project = await readFile(new URL('../../../../test/fixtures/godot-web/vowrot-project.godot', import.meta.url), 'utf8');
-  const presets = await readFile(new URL('../../../../test/fixtures/godot-web/export_presets.cfg', import.meta.url), 'utf8');
+  const project = await readFile(new URL('../../../test/fixtures/godot-web/vowrot-project.godot', import.meta.url), 'utf8');
+  const presets = await readFile(new URL('../../../test/fixtures/godot-web/export_presets.cfg', import.meta.url), 'utf8');
   const files = [
     { path: 'project.godot', content: project, sha256: sha256(project) },
     { path: 'export_presets.cfg', content: presets, sha256: sha256(presets) }
