@@ -132,3 +132,11 @@ The first release should stop after a narrow, reproducible model and honest evid
 ## Mission Failure Cascade Lab
 
 The same Mission/Reality path now includes `mission_failure_cascade_experiment`: a bounded deterministic model of declared component dependency graphs, injected faults, diagnosis delays, limited repair crew-hours and spare-part inventory. It records outage propagation, repair queue states, unresolved faults and replay-verifiable evidence receipts. This is a scenario experiment only: dependency edges and repair parameters are assumptions supplied to the model, not validated physical causality or empirical reliability rates. See `mission-failure-cascade-lab-v1.md` for the contract and explicit limits.
+
+## Model self-critique and experiment design
+
+`mission_model_adequacy_review` adds a bounded metadata-level review before a model is trusted for a question. The model owner declares a versioned domain, operating envelope and units, supported outputs, required inputs and their provenance, known limitations, and current validation evidence. The research question declares its operating point, requested outputs and decision impact.
+
+The reviewer identifies out-of-envelope values, unsupported outputs, missing inputs, weak provenance and declared evidence gaps. It then proposes a deterministic next experiment such as boundary characterization, input-pedigree resolution, model-scope extension, independent benchmark reproduction, sensitivity analysis or counterexample search. It does not execute those proposals or claim quantified information gain. A safety-critical request is always blocked; even a scoped exploratory review is not engineering approval.
+
+This is the first explicit mechanism for saying "the current model cannot answer that yet" and turning the gap into an evidence plan. See `model-adequacy-review-v1.md`. The next research layer should connect these proposals to versioned experiment templates, source-backed parameter records, and Mission requirement-to-proof coverage, while preserving human approval for scope changes and external experiments.
