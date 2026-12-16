@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  classifyBrowserActionRisk, claimsScreenshot, deliverableScreenshot, fenceUntrusted, hasDeliveredScreenshot, snapshotModelText, WEB_AGENT_CREDENTIAL_GUIDANCE,
+  classifyBrowserActionRisk, claimsScreenshot, deliverableScreenshot, fenceUntrusted, hasDeliveredScreenshot, sanitizeBrowserUrl, sanitizeBrowserText, sanitizeBrowserUrls, snapshotModelText, WEB_AGENT_CREDENTIAL_GUIDANCE,
   toolOutcomeTone, validateBrowserAction, verifyBrowserAct
 } from '../src/adapters/browser/web-agent-policy.mjs';
 import { authorizeBrowserAct, createBrowserTools } from '../src/adapters/browser/browser-tools.mjs';
@@ -30,6 +30,23 @@ test('credential guidance routes sensitive dashboard setup through owner handoff
   assert.match(WEB_AGENT_CREDENTIAL_GUIDANCE, /Secrets Store/i);
   assert.match(WEB_AGENT_CREDENTIAL_GUIDANCE, /cannot read Worker environment bindings/i);
   assert.match(WEB_AGENT_CREDENTIAL_GUIDANCE, /never its value/i);
+});
+
+test('model-facing browser evidence removes URL credentials, query strings and fragments', () => {
+  const raw = 'https://owner:password@example.test/account?access_token=secret&session=private#step';
+  assert.equal(sanitizeBrowserUrl(raw), 'https://example.test/account');
+  assert.equal(sanitizeBrowserText('Failed request ' + raw), 'Failed request https://example.test/account');
+  const nested = sanitizeBrowserUrls({ apiCalls: [{ url: raw }], error: 'Could not load ' + raw });
+  assert.equal(JSON.stringify(nested).includes('secret'), false);
+  assert.equal(nested.apiCalls[0].url, 'https://example.test/account');
+  const modelText = snapshotModelText({
+    title: 'Account', url: raw,
+    nodes: [{ ref: 'e1', role: 'link', name: 'Profile', href: raw }],
+    text: 'Current URL ' + raw
+  });
+  assert.equal(modelText.includes('secret'), false);
+  assert.equal(modelText.includes('owner:password'), false);
+  assert.equal(modelText.includes('https://example.test/account'), true);
 });
 
 test('page perception bounds text copied during snapshots, action verification and settle polls', () => {
