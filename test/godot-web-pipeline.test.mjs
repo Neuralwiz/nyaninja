@@ -89,6 +89,7 @@ test('keeps export, immutable publication, runtime and gameplay on one artifact 
     }
   });
   assert.equal(result.status, 'playtest_completed');
+  assert.equal(result.claimVerdict, 'inconclusive');
   assert.equal(result.exportStatus, 'published');
   assert.equal(result.publicationStatus, 'published');
   assert.equal(result.runtimeStatus, 'runtime_ready');
@@ -151,6 +152,9 @@ test('rejects artifact URLs outside the configured isolated runtime origin', asy
     claims: []
   });
   assert.equal(result.status, 'failed');
+  assert.equal(result.exportStatus, 'published');
+  assert.equal(result.publicationStatus, 'published');
+  assert.equal(result.runtimeStatus, 'not_run');
   assert.equal(result.reason, 'GODOT_ARTIFACT_RUNTIME_BINDING_INVALID');
   assert.equal(browserCalls, 0);
 });
