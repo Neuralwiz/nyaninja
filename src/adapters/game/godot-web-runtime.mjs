@@ -251,11 +251,16 @@ export async function runGodotArtifactPlaytest({
     executeBrowser, artifactUrl, artifactDigest: manifest.artifactDigest,
     claims, ownerGoal, requirementContract, slotSpec, emit, maxMs, now
   });
+  // The shared playtester returns { ledger, frames, run } rather than a status.
+  // Record execution completion separately from the ledger's actual verdict.
+  const gameplayStatus = gameplay && typeof gameplay === 'object' && gameplay.ledger
+    ? 'completed' : 'inconclusive';
   return Object.freeze({
     status: 'playtest_completed',
     engine: 'godot',
     artifactDigest: manifest.artifactDigest,
     runtime,
+    gameplayStatus,
     gameplay
   });
 }
