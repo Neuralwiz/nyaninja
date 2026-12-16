@@ -188,8 +188,9 @@ try {
   });
   await page.route('**/v1/projects/*/connections/github/repositories**', async route => {
     assert.match(route.request().headers()['x-nyaninja-project-key'] || '', /^[a-f0-9]{64}$/, 'GitHub repository request must carry the project access key');
+    const accountId = new URL(route.request().url()).searchParams.get('accountId');
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
-      ok: true, accountId: '67890', repositories: [{ id: 987, fullName: 'Neuralwiz/nyaninja', private: true, defaultBranch: 'main' }]
+      ok: true, accountId, repositories: [{ id: 987, fullName: 'Neuralwiz/nyaninja', private: true, defaultBranch: 'main' }]
     }) });
   });
   await page.route('**/v1/projects/*/connections/github/snapshot', async route => {
@@ -225,7 +226,9 @@ try {
   assert.equal(await page.locator('.bot-intake-intro h2').textContent(), 'Vad vill du få gjort?');
   await page.locator('.bot-intake-goal').fill('Granska repot och identifiera de viktigaste förbättringarna.');
   await page.locator('.bot-intake-select[name="bot"]').selectOption('researcher@1.2.0');
+  const accountRefresh = page.waitForResponse(response => response.url().includes('/connections/github/repositories?accountId=67890'));
   await page.locator('.bot-intake-select[name="account"]').selectOption('67890');
+  await accountRefresh;
   await page.locator('.bot-intake-select[name="repository"]').selectOption('Neuralwiz/nyaninja');
   await page.locator('.bot-intake-input[name="ref"]').fill('main');
   await page.screenshot({ path: resolve(OUTPUT, 'phone-new-bot-conversation.png') });
