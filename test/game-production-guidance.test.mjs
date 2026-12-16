@@ -349,3 +349,20 @@ test('game production guidance requires an open-vocabulary owner design contract
     assert.ok(guidance.includes(phrase), 'missing owner design rule: ' + phrase);
   }
 });
+
+test('vertical slice asset production is staged, art-directed and bounded by real evidence and budget', () => {
+  const guidance = gameProductionGuidance();
+  for (const phrase of [
+    'VERTICAL SLICE ASSET STUDIO PIPELINE',
+    'Stage A:',
+    'one cohesive 2–3 item anchor set',
+    'Stage B:',
+    'actual desktop and phone screenshots',
+    'locked Art Bible',
+    'six-call per-run ceiling',
+    'zero-provider-cost procedural sprite atlas',
+    'identity-preserving game_asset_edit variants',
+    'game_asset_sequence',
+    'Asset creation, source integration, browser loading, visible animation and aesthetic cohesion are separate checkpoints'
+  ]) assert.ok(guidance.includes(phrase), 'missing staged asset-production rule: ' + phrase);
+});
