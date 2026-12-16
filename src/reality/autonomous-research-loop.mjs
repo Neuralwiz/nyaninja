@@ -1,0 +1,142 @@
+import { createHash } from 'node:crypto';
+
+export const AUTONOMOUS_RESEARCH_SCHEMA = 'nyaninja/research/autonomous-loop/v1';
+const canonical = value => Array.isArray(value) ? '[' + value.map(canonical).join(',') + ']'
+  : value && typeof value === 'object' ? '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + canonical(value[key])).join(',') + '}'
+  : JSON.stringify(value);
+const sha256 = value => createHash('sha256').update(canonical(value)).digest('hex');
+const fail = code => { throw new Error(code); };
+const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const id = value => typeof value === 'string' && /^[a-z][a-z0-9_-]{1,47}$/.test(value);
+const text = (value, max = 1200) => typeof value === 'string' && value.trim().length > 0 && value.length <= max;
+
+const STATES = new Set(['proposed','approved','running','completed','rejected','blocked']);
+const TERMINAL = new Set(['completed','rejected','blocked']);
+const TRANSITIONS = {
+  proposed: new Set(['approved','rejected','blocked']),
+  approved: new Set(['running','rejected','blocked']),
+  running: new Set(['completed','blocked']),
+  completed: new Set(), rejected: new Set(), blocked: new Set()
+};
+
+/**
+ * Builds a deterministic research protocol from declared agent proposals.
+ * This is a protocol compiler, not an LLM runtime: it does not invent evidence,
+ * run experiments, infer probabilities or authorize external/physical actions.
+ */
+export function planAutonomousResearch(input = {}) {
+  const { question, hypotheses, challenges = [], experiments, evidence = [], budget } = input;
+  if (!text(question, 1200) || !Array.isArray(hypotheses) || hypotheses.length < 2 || hypotheses.length > 6 ||
+      !Array.isArray(challenges) || challenges.length > 24 || !Array.isArray(experiments) ||
+      experiments.length < 1 || experiments.length > 12 || !Array.isArray(evidence) || evidence.length > 128 ||
+      !record(budget) || !Number.isSafeInteger(budget.maxExperiments) || budget.maxExperiments < 1 ||
+      budget.maxExperiments > 12 || !Number.isSafeInteger(budget.maxCostUnits) || budget.maxCostUnits < 0 ||
+      budget.maxCostUnits > 100000) fail('RESEARCH_INPUT_INVALID');
+
+  const evidenceIds = new Set();
+  const normalizedEvidence = evidence.map(item => {
+    if (!record(item) || !id(item.id) || !text(item.kind, 64) || !text(item.description, 1000) ||
+        !['measured','published','derived','assumption','generated','missing'].includes(item.status) ||
+        (item.sourceRef !== undefined && item.sourceRef !== null && !text(item.sourceRef, 512))) fail('RESEARCH_EVIDENCE_INVALID');
+    if (evidenceIds.has(item.id)) fail('RESEARCH_EVIDENCE_DUPLICATE');
+    evidenceIds.add(item.id);
+    return { id: item.id, kind: item.kind, description: item.description, status: item.status, sourceRef: item.sourceRef ?? null };
+  });
+
+  const hypothesisIds = new Set();
+  const normalizedHypotheses = hypotheses.map(item => {
+    if (!record(item) || !id(item.id) || !text(item.claim) || !text(item.rationale) ||
+        !Array.isArray(item.predictions) || item.predictions.length < 1 || item.predictions.length > 8 ||
+        !Array.isArray(item.falsifiers) || item.falsifiers.length < 1 || item.falsifiers.length > 8 ||
+        !Array.isArray(item.evidenceRefs) || item.evidenceRefs.length > 16) fail('RESEARCH_HYPOTHESIS_INVALID');
+    if (hypothesisIds.has(item.id)) fail('RESEARCH_HYPOTHESIS_DUPLICATE');
+    hypothesisIds.add(item.id);
+    if (item.evidenceRefs.some(ref => !evidenceIds.has(ref))) fail('RESEARCH_HYPOTHESIS_EVIDENCE_UNKNOWN');
+    if (item.predictions.some(v => !text(v, 500)) || item.falsifiers.some(v => !text(v, 500))) fail('RESEARCH_HYPOTHESIS_INVALID');
+    return { id: item.id, claim: item.claim, rationale: item.rationale,
+      predictions: [...item.predictions], falsifiers: [...item.falsifiers], evidenceRefs: [...new Set(item.evidenceRefs)] };
+  });
+
+  const normalizedChallenges = challenges.map(item => {
+    if (!record(item) || !id(item.id) || !hypothesisIds.has(item.targetHypothesisId) ||
+        !text(item.counterexample) || !text(item.test, 700) ||
+        (item.evidenceRef !== undefined && item.evidenceRef !== null && !evidenceIds.has(item.evidenceRef))) fail('RESEARCH_CHALLENGE_INVALID');
+    return { id: item.id, targetHypothesisId: item.targetHypothesisId,
+      counterexample: item.counterexample, test: item.test, evidenceRef: item.evidenceRef ?? null };
+  });
+  if (new Set(normalizedChallenges.map(v => v.id)).size !== normalizedChallenges.length) fail('RESEARCH_CHALLENGE_DUPLICATE');
+
+  const normalizedExperiments = experiments.map(item => {
+    if (!record(item) || !id(item.id) || !text(item.question) || !Array.isArray(item.discriminates) ||
+        item.discriminates.length < 1 || item.discriminates.length > 6 ||
+        item.discriminates.some(v => !hypothesisIds.has(v)) || !text(item.method, 1200) ||
+        !Array.isArray(item.requiredEvidence) || item.requiredEvidence.length > 12 ||
+        item.requiredEvidence.some(v => !text(v, 300)) || !Array.isArray(item.acceptanceCriteria) ||
+        item.acceptanceCriteria.length < 1 || item.acceptanceCriteria.length > 12 ||
+        item.acceptanceCriteria.some(v => !record(v) || !id(v.metric) || !['gte','lte','eq'].includes(v.operator) ||
+          typeof v.threshold !== 'number' || !Number.isFinite(v.threshold) || !text(v.unit, 32)) || !text(item.falsification, 700) ||
+        !Number.isSafeInteger(item.costUnits) || item.costUnits < 0 || item.costUnits > 100000 ||
+        !['offline','external_data','physical'].includes(item.executionClass)) fail('RESEARCH_EXPERIMENT_INVALID');
+    return { id: item.id, question: item.question, discriminates: [...new Set(item.discriminates)],
+      method: item.method, requiredEvidence: [...item.requiredEvidence],
+      acceptanceCriteria: item.acceptanceCriteria.map(v => ({ metric: v.metric, operator: v.operator, threshold: v.threshold, unit: v.unit })),
+      falsification: item.falsification,
+      costUnits: item.costUnits, executionClass: item.executionClass };
+  });
+  if (new Set(normalizedExperiments.map(v => v.id)).size !== normalizedExperiments.length) fail('RESEARCH_EXPERIMENT_DUPLICATE');
+
+  const ranked = normalizedExperiments.map(item => {
+    const challengeCoverage = normalizedChallenges.filter(c => item.discriminates.includes(c.targetHypothesisId)).length;
+    const evidenceGaps = item.requiredEvidence.filter(req => !normalizedEvidence.some(e => e.description === req && e.status !== 'missing'));
+    const externalApproval = item.executionClass !== 'offline';
+    const withinBudget = item.costUnits <= budget.maxCostUnits;
+    return { ...item, challengeCoverage, evidenceGaps, withinBudget, requiresHumanApproval: externalApproval,
+      admission: !withinBudget ? 'blocked_budget' : externalApproval ? 'approval_required' : 'proposed' };
+  }).sort((a,b) => Number(b.withinBudget)-Number(a.withinBudget) ||
+    b.challengeCoverage-a.challengeCoverage || a.costUnits-b.costUnits || a.id.localeCompare(b.id));
+
+  const selected = ranked.filter(item => item.withinBudget).slice(0, budget.maxExperiments);
+  const uncovered = normalizedHypotheses.filter(h => !selected.some(e => e.discriminates.includes(h.id))).map(h => h.id);
+  const evidenceGaps = [...new Set(selected.flatMap(e => e.evidenceGaps))];
+  const weakEvidence = normalizedEvidence.filter(e => ['assumption','generated','missing'].includes(e.status)).map(e => e.id);
+  const state = selected.length ? 'proposed' : 'blocked';
+  const body = {
+    schema: AUTONOMOUS_RESEARCH_SCHEMA, question,
+    hypotheses: normalizedHypotheses,
+    adversarialReview: { challenges: normalizedChallenges,
+      unchallengedHypotheses: normalizedHypotheses.filter(h => !normalizedChallenges.some(c => c.targetHypothesisId === h.id)).map(h => h.id) },
+    experimentPlan: { ranked, selected: selected.map(e => e.id), budget: { ...budget }, uncoveredHypotheses: uncovered, evidenceGaps },
+    knowledgeState: { evidence: normalizedEvidence, weakEvidenceRefs: weakEvidence,
+      unknowns: [...new Set([...uncovered.map(id => 'no_selected_experiment_for:' + id), ...evidenceGaps.map(v => 'missing_evidence:' + v)])],
+      conclusion: 'undetermined_until_experiments_are_executed_and_independently_verified' },
+    lifecycle: { state, allowedNext: state === 'proposed' ? ['approved','rejected','blocked'] : [] },
+    policy: { externalDataCollection: 'human_approval_required', physicalActions: 'human_approval_required',
+      paidCalls: 'budget_and_human_approval_required', modelScopeChanges: 'human_approval_required',
+      noEvidencePromotion: true },
+    caveat: 'Agent proposals are unverified inputs. Ranking is deterministic protocol prioritization, not quantified information gain. No experiment was executed and no scientific conclusion is established.'
+  };
+  return { ...body, receiptSha256: sha256(body) };
+}
+
+function normalizedizedUnique(values) { return [...new Set(values.map(v => v.id))]; }
+
+export function transitionResearchLifecycle(current, next, receipts = {}) {
+  if (!STATES.has(current) || !STATES.has(next) || !TRANSITIONS[current].has(next)) fail('RESEARCH_STATE_TRANSITION_INVALID');
+  const validReceipt = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+  if (next === 'approved' && !validReceipt(receipts.approvalReceiptSha256)) fail('RESEARCH_APPROVAL_RECEIPT_REQUIRED');
+  if (next === 'running' && !validReceipt(receipts.executionPermitSha256)) fail('RESEARCH_EXECUTION_PERMIT_REQUIRED');
+  if (next === 'completed' && !validReceipt(receipts.independentVerificationSha256)) fail('RESEARCH_INDEPENDENT_VERIFICATION_REQUIRED');
+  return { from: current, to: next, terminal: TERMINAL.has(next), allowedNext: [...TRANSITIONS[next]],
+    approvalReceiptSha256: receipts.approvalReceiptSha256 ?? null,
+    executionPermitSha256: receipts.executionPermitSha256 ?? null,
+    independentVerificationSha256: receipts.independentVerificationSha256 ?? null };
+}
+
+export function verifyAutonomousResearchPlan(plan) {
+  try {
+    if (!record(plan) || plan.schema !== AUTONOMOUS_RESEARCH_SCHEMA ||
+        typeof plan.receiptSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(plan.receiptSha256)) return false;
+    const { receiptSha256, ...body } = plan;
+    return sha256(body) === receiptSha256;
+  } catch { return false; }
+}

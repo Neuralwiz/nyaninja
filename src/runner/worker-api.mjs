@@ -9,6 +9,16 @@ import { webProductionGuidance } from '../core/web-production-guidance.mjs';
 import { WEB_DESIGN_AUDIT_EXPRESSION, WEB_PERF_PROBE, webDesignFindings } from '../core/web-design-audit.mjs';
 import { GAME_SLOT_SPEC_PATH } from '../core/game-slot-engine.mjs';
 import { createGameQualityDirectorTool } from '../core/game-quality-director.mjs';
+import { createWorldExperimentTool } from '../core/world-experiment-tool.mjs';
+import { createEcosystemExperimentTool } from '../core/ecosystem-experiment-tool.mjs';
+import { createHabitatExperimentTool } from '../core/mission-habitat-experiment-tool.mjs';
+import { createFailureCascadeTool } from '../core/mission-failure-cascade-tool.mjs';
+import { createModelAdequacyReviewTool } from '../core/mission-model-adequacy-tool.mjs';
+import { createAutonomousResearchTool, createResearchLifecycleTool } from '../core/mission-autonomous-research-tools.mjs';
+import { createResearchResultVerifierTool } from '../core/mission-research-verifier-tool.mjs';
+import { createResearchMemoryTool } from '../core/mission-research-memory-tool.mjs';
+import { createResearchRoleProtocolTool } from '../core/mission-research-role-protocol-tool.mjs';
+import { createResearchRoleRunnerTool } from '../core/mission-research-role-runner-tool.mjs';
 import { GAME_MOMENTS_PATH } from '../core/game-moments.mjs';
 import { captureActivePageScreenshot, screenshotDataUrl } from '../core/screenshot-image.mjs';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -33,6 +43,7 @@ import { validateRequirementContract } from '../core/requirement-contract.mjs';
 import { createGameFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, playtestStatusLabel, createGameRuntimeKitTool, createGameMomentsTool, createSlotDesignMathTool, needsClosingRetest, closingRetestReceipt } from './game-proof-integration.mjs';
 import { createNyaNinjaRuntime } from '../core/runtime.mjs';
 import { createXaiResponsesModel } from '../repair/xai-responses-model.mjs';
+import { createOllamaChatModel } from './ollama-chat-model.mjs';
 import { createXaiCredits } from '../core/xai-credits.mjs';
 import { ToolRegistry } from '../core/tool-registry.mjs';
 import { createWorkspaceEditTools } from '../tools/workspace-edit.mjs';
@@ -598,7 +609,7 @@ async function searchWebWithXai(apiKey, query, signal, { tool = 'web_search' } =
 // Owner-facing Swedish names for tools; the English tool descriptions are for the model only.
 const TOOL_LABELS = Object.freeze({
   search_web: 'Söker på webben', x_search: 'Söker på X', web_read: 'Läser en webbsida', browser_read: 'Läser sidan i webbläsaren', terminal_exec: 'Arbetar i den isolerade Linux-miljön',
-  project_build: 'Bygger och speltestar', game_inspect_project: 'Undersöker spelprojektet', game_quality_director: 'Väljer nästa kvalitetsförbättring', project_register_requirements: 'Bryter ned projektkraven', game_register_requirements: 'Bryter ned spelkraven', game_install_runtime_kit: 'Installerar spelmotorns grafik-, effekt- och ljudstöd', game_install_moments: 'Installerar spelets belönings- och effektögonblick', slot_design_math: 'Räknar och ställer in slotmatematiken', asset_pack_publish: 'Färdigställer och levererar asset-paketet', web_scaffold_app: 'Lägger designgrunden för sajten', slot_asset_plan: 'Planerar slotgrafiken',
+  project_build: 'Bygger och speltestar', game_inspect_project: 'Undersöker spelprojektet', game_quality_director: 'Väljer nästa kvalitetsförbättring', game_world_experiment: 'Simulerar och jämför spelvärldens regler', game_ecosystem_experiment: 'Kör ett evolutionärt ekosystemexperiment', mission_habitat_experiment: 'Stressprovar en Marsbasmodell', mission_failure_cascade_experiment: 'Simulerar felkedjor och reparationsköer', mission_model_adequacy_review: 'Granskar modellens kunskapsgränser', mission_autonomous_research_plan: 'Designar forskningsloop', mission_research_lifecycle_transition: 'Uppdaterar forskningsstatus', mission_research_independent_verify: 'Verifierar forskningsresultat', mission_research_memory_update: 'Lär av forskningsresultat', mission_research_role_protocol: 'Samordnar forskningsroller', mission_research_role_run: 'Kör specialiserade forskningsroller', project_register_requirements: 'Bryter ned projektkraven', game_register_requirements: 'Bryter ned spelkraven', game_install_runtime_kit: 'Installerar spelmotorns grafik-, effekt- och ljudstöd', game_install_moments: 'Installerar spelets belönings- och effektögonblick', slot_design_math: 'Räknar och ställer in slotmatematiken', asset_pack_publish: 'Färdigställer och levererar asset-paketet', web_scaffold_app: 'Lägger designgrunden för sajten', slot_asset_plan: 'Planerar slotgrafiken',
   game_asset_list: 'Går igenom projektets grafik', game_asset_budget: 'Kontrollerar bildbudgeten', game_validate_assets: 'Kontrollerar grafiken', game_asset_generate: 'Skapar en bild', game_asset_edit: 'Gör en variant av en bild', game_asset_sequence: 'Sätter ihop en animation', game_asset_process: 'Bearbetar och förbereder grafik', update_plan: 'Uppdaterar planen',
   browser_snapshot: 'Läser av webbsidan', browser_act: 'Utför ett webbsteg', browser_act_sequence: 'Utför flera webbsteg', browser_tabs: 'Hanterar webbläsarflikar', browser_download: 'Laddar ned en fil', browser_upload: 'Laddar upp en fil', browser_find: 'Söker på sidan', browser_extract: 'Hämtar data från sidan', browser_devtools: 'Läser sidans fel och anrop', terminal_job: 'Hanterar en bakgrundsprocess', browser_handoff: 'Förbereder mänsklig övertagning',
   gameplay_probe_artifact: 'Speltestar funktioner och kontroller', explore_signed_artifact: 'Provar spelet utan att godkänna det', game_asset_generate_set: 'Skapar bilder i samma stil',
@@ -2008,9 +2019,17 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         })
       })
     : null;
-  const subNinjaModel = typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim()
-    ? createXaiResponsesModel({ apiKey: env.XAI_API_KEY, maxOutputTokens: 1200, reasoningEffort: 'low', costBudget: missionModelCostBudget })
-    : null;
+  const localModelSelected = env.MODEL_PROVIDER === 'ollama';
+  const createConfiguredChatModel = maxOutputTokens => localModelSelected
+    ? createOllamaChatModel({ baseUrl: env.OLLAMA_BASE_URL, model: env.OLLAMA_MODEL || 'qwen3.5:4b', maxOutputTokens })
+    : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, maxOutputTokens, reasoningEffort: 'low', costBudget: missionModelCostBudget });
+  const subNinjaModel = localModelSelected
+    ? createConfiguredChatModel(1200)
+    : (typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim() ? createConfiguredChatModel(1200) : null);
+  // Research roles stay local-first. Paid xAI use requires an explicit research-only opt-in,
+  // even when the main chat or legacy SubNinja already has an xAI model configured.
+  const researchRoleModel = localModelSelected || env.MISSION_RESEARCH_ALLOW_PAID_MODEL === 'true'
+    ? subNinjaModel : null;
   const subNinjaSpecialists = createSubNinjaSpecialists({ model: subNinjaModel });
   const subNinjaEnabled = subNinjaSpecialists.length > 0;
   const MAX_SUBNINJA_REVIEW_CALLS_PER_RUN = 2;
@@ -2321,6 +2340,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   // Set only while the run itself performs the closing retest after the model has finished.
   let closingRetestRequested = false;
   let lastBuiltRevision = null;
+  if (!localModelSelected && env.XAI_API_KEY) {
   registry.register({
     name: 'search_web',
     description: 'Search the public web for current information. Returns a summary and ranked source URLs. Search finds candidates; it does not verify or read them. For login/self-assessment tasks, preserve any exact domain from the owner, use only first-party service candidates, inspect the service own site before navigating to a sign-in page, and never treat an app listing or unrelated result as a login destination. Follow up with web_read on candidate first-party pages or use browser navigation when JavaScript or interaction is required.',
@@ -2354,6 +2374,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     concurrency: 'parallel',
     execute: async ({ query }, context) => rememberSearch(await searchWebWithXai(env.XAI_API_KEY, query, context.signal, { tool: 'x_search' }))
   });
+  }
+
 
   // Direct HTTP reader for public pages: full text, paginated, cited. Shares one
   // per-run cache so paging through a long document does not refetch it.
@@ -3629,6 +3651,17 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         }
       }
     }));
+    registry.register(createWorldExperimentTool({ emit }));
+    registry.register(createEcosystemExperimentTool({ emit }));
+    registry.register(createHabitatExperimentTool({ emit }));
+    registry.register(createFailureCascadeTool({ emit }));
+    registry.register(createModelAdequacyReviewTool({ emit }));
+    registry.register(createAutonomousResearchTool({ emit }));
+    registry.register(createResearchLifecycleTool({ emit }));
+    registry.register(createResearchResultVerifierTool({ emit }));
+    registry.register(createResearchMemoryTool({ emit }));
+    registry.register(createResearchRoleProtocolTool({ emit }));
+    registry.register(createResearchRoleRunnerTool({ model: researchRoleModel, emit }));
     registry.register(createWebScaffoldTool({ projectCoordinator, emit }));
     registry.register({
       name: 'game_validate_assets',
@@ -3869,7 +3902,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       // Paid image generation is available to the Operator whenever configured; the durable budget governs spend.
       // Do not make the user explicitly request art: the Operator selects paid assets
       // when the game brief needs them, under the existing durable project budget.
-      const imageToolsOffered = shouldOfferGameAssetTools(env.XAI_API_KEY);
+      const imageToolsOffered = !localModelSelected && shouldOfferGameAssetTools(env.XAI_API_KEY);
       // The project's locked art bible (assets/art-bible.json). Unreadable or malformed means "none yet".
       const readProjectArtBible = async () => {
         const file = await projectCoordinator.readWorkspaceFile({ path: ART_BIBLE_PATH, offset: 0, maxChars: 24000 });
@@ -4403,6 +4436,22 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       }
     }
     if (tool.name === 'subninja_review') return subNinjaEnabled ? { allowed: true } : { allowed: false, reason: 'SUBNINJA_SPECIALISTS_UNAVAILABLE' };
+    const missionResearchReadTools = new Set([
+      'game_world_experiment', 'game_ecosystem_experiment',
+      'mission_habitat_experiment', 'mission_failure_cascade_experiment',
+      'mission_model_adequacy_review', 'mission_autonomous_research_plan',
+      'mission_research_independent_verify', 'mission_research_memory_update',
+      'mission_research_role_protocol', 'mission_research_role_run'
+    ]);
+    if (missionResearchReadTools.has(tool.name)) {
+      if (!projectCoordinator || !missionId || !missionRunStarted) {
+        return { allowed: false, reason: 'MISSION_RESEARCH_JOURNAL_UNAVAILABLE' };
+      }
+      if (tool.risk !== 'read' || (tool.capabilities ?? []).length !== 0) {
+        return { allowed: false, reason: 'MISSION_RESEARCH_TOOL_POLICY_MISMATCH' };
+      }
+      return { allowed: true };
+    }
     if (tool.name === 'browser_act' || tool.name === 'browser_upload') {
       if (!executionAgent || !projectCoordinator) return { allowed: false, reason: 'TOOL_CAPABILITY_NOT_ENABLED_OR_PERSISTENCE_UNAVAILABLE' };
       try {
@@ -4727,7 +4776,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       })
     });
   }
-  const model = createXaiResponsesModel({ apiKey: env.XAI_API_KEY, maxOutputTokens: 8192, reasoningEffort: chatReasoningEffort({ message: body.message }), costBudget: missionModelCostBudget });
+  const model = localModelSelected
+    ? createConfiguredChatModel(8192)
+    : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, maxOutputTokens: 8192, reasoningEffort: chatReasoningEffort({ message: body.message }), costBudget: missionModelCostBudget });
   const history = [
     { role: 'system', content: [
       'You are NyaNinja, an autonomous engineering and game-creation agent.',
@@ -4751,6 +4802,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       'For every substantial non-game creation or substantial change in a persistent project, call project_register_requirements before editing. Decompose the complete owner request into distinct, observable objectives using exact contiguous sourceText excerpts, describe measurable outcomes without inventing scope, and include explicit behaviour, integration, quality and delivery constraints. Map every objective to one or more Mission tasks using requirementIds; no objective may silently disappear. Design a real verifier for each objective and bind resulting evidence to the exact task result, plan digest, source digest, artifact digest and evaluator. If trustworthy verification is unavailable, preserve not_run or awaiting_evidence rather than claiming success.',
       'For every substantial game creation request in a persistent project, call game_register_requirements before editing. Decompose the complete owner request into distinct, observable objectives: quote exact contiguous sourceText spans from the original request, describe the intended outcome without inventing features, and include all explicit mechanics, content, constraints and acceptance conditions. Include an open-vocabulary gameDesign contract that preserves the owner’s own genre language, quotes exact evidence for genre and core loop, describes visual direction and forbidden patterns, and marks readiness as ready or needs_clarification. Do not invent a familiar genre when the request is open-ended. The server-side project_build gate blocks game builds until this contract is registered and ready; a ready design is not proof of semantic conformance. Do not rely on the fixed compatibility claim catalogue as the complete requirement set. After inspecting the project and before implementation, design how each objective will be implemented and how it can be observed and tested. Ensure the project testPlan covers every registered objective; if an objective cannot be tested with trustworthy source-owned state and real input, report it as not_run rather than omitting it or inventing a pass.',
       'When a user names an existing game as a reference, use your general learned knowledge to infer its genre, camera, core loop, combat, progression, pacing, mood, visual language and player feedback. Do not rely on a growing list of hardcoded game-name rules. If the reference is ambiguous or genuinely unfamiliar, ask one focused question or use web search when enabled. Translate the reference into a short internal design brief and create an original playable vertical slice; do not copy protected characters, maps, names, art, music or story text.',
+      'MISSION SCIENCE AND HABITAT EXPERIMENTS. When the owner asks to explore a long-duration habitat, Mars/Moon base, remote station or similar closed resource system, first translate the question into explicit assumptions, units, constraints and measurable failure thresholds. For an early conceptual Mars habitat resource-budget comparison, use mission_habitat_experiment only when its exact model fits: power storage/generation, water recovery/use/leakage, oxygen generation/use, food production/use and coarse thermal power availability across matched explicit fault scenarios. Compare a baseline and candidate configurations on the same scenario set; treat the result as L1 conceptual simulation evidence only. Preserve the caveat and never describe it as a life-support design, medical model, safety assessment, NASA-endorsed result or flight qualification. It omits fluid/chemical physics, pressure, partial pressures, detailed thermal dynamics, crew physiology, radiation, gravity, hardware failure mechanics and maintenance/spares. For out-of-scope questions, do not force this model: design a separate explicit model contract and tests first. Never invent engineering constants or external data; distinguish measured values, sourced estimates and assumptions. Any real-world engineering use requires domain-expert review and independent model verification/validation.',
+      'MISSION FAILURE CASCADE LAB. When investigating resilience, cascading subsystem outages, repair priorities, maintenance capacity or spare-part constraints, use mission_failure_cascade_experiment only when the user has supplied or explicitly accepted a component dependency DAG, criticality labels, diagnosis delays, repair-hour estimates, spare inventory and bounded fault scenarios. Treat each dependency edge as a declared model assumption, not discovered physical causality. Report unresolved faults, critical outage days, repair scheduling and scenario coverage. Never invent empirical failure rates or engineering constants, and never describe the result as a digital twin, validated reliability prediction, safety case or flight qualification. Keep it within the existing Mission journal and evidence path.',
+      'AUTONOMOUS RESEARCH LOOP. When a research question has competing explanations, first use mission_research_role_run when a configured model is available. It executes two isolated hypothesis scouts in parallel, then an adversarial reviewer and an experiment designer as four bounded, tool-free model calls. It returns per-role digests and a validated plan; it never falls back from the selected local model to a paid provider. If no model is configured, use mission_research_role_protocol only to describe the roles and state clearly that no model roles ran. Then use mission_autonomous_research_plan to record 2–6 explicit hypotheses, predictions, falsifiers, evidence references, adversarial counterexamples and bounded experiment proposals. Experiments must declare what hypotheses they discriminate, method, required evidence, numeric acceptance criteria with units, falsification condition, cost units and execution class (offline, external_data or physical). Treat rankings as deterministic prioritization, never quantified information gain. Preserve unknowns and weak evidence; use mission_research_independent_verify to recompute each experiment predeclared numeric acceptance criteria from separately supplied observations linked to measured or published evidence. A criteria_satisfied verdict is limited to those criteria and does not authenticate source files or sensor calibration. Only its verification receipt may be supplied when recording a completed lifecycle transition. Never state a scientific conclusion before execution and independent verification. Do not mark a research plan approved, running or completed until a trusted owner-approval and execution-permit verifier is configured. Never invent approval or execution receipt digests. Completion still requires an independent verifier receipt bound to the same plan digest. External data collection, physical actions, paid calls and model-scope changes require human approval. Keep all receipts in the same Mission journal. After each independently verified experiment batch, use mission_research_memory_update with same-plan verification receipts, explicit unresolved gaps and candidate follow-up experiments. Preserve criteria_satisfied, falsified and inconclusive outcomes. The memory tool derives missing-observation and unit-mismatch gaps and ranks candidates by declared gap coverage, not statistical information gain. If no affordable candidate covers a gap, report the exact missing evidence and return a design brief instead of claiming progress.\n\nMISSION MODEL ADEQUACY REVIEW. Before running a model for a consequential research question, use mission_model_adequacy_review when a versioned model manifest and question can be stated. Declare the model domain, supported operating envelope with units, supported outputs, required inputs with explicit provenance (measured, published_estimate, assumption, generated_hypothesis or missing), known limitations and current validation evidence. Supply the intended operating point, requested outputs and decision impact. Treat out-of-envelope values, unsupported outputs, missing inputs and weak provenance as explicit blockers; never silently extrapolate or promote assumptions into facts. The tool only reviews declared metadata and proposes follow-up experiment designs; it does not inspect equations, estimate information gain, validate scientific truth or execute those experiments. A safety-critical request is always outside this reviewer’s approval scope. Keep the receipt in the existing Mission journal.',
       gameProductionGuidance({ slotRequested }),
       webProductionGuidance(),
       'When a game needs multiple related visual assets, prefer game_asset_generate_set over a long chain of isolated image calls. Each set contains two or three items and applies one deliberate shared art direction plus specific per-asset subject prompts. Use referenceAssetId only when a new asset should preserve the identity or visual construction of an earlier character/creature/prop; use independent generation for unrelated environments and objects. Keep the set purposeful, inspect returned asset hashes and bindings, wire the actual game code to generated paths, create verified animation sequences where needed, then rebuild and inspect the exact artifact. The set tool creates real images; it does not automatically wire gameplay, synthesize motion, or prove artistic quality.',
@@ -5037,11 +5091,15 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     })()
   };
 }
+function chatModelConfigured(env) {
+  if (env.MODEL_PROVIDER === 'ollama') return typeof env.OLLAMA_BASE_URL === 'string' && (env.OLLAMA_BASE_URL.startsWith('http://') || env.OLLAMA_BASE_URL.startsWith('https://'));
+  return typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim().length > 0;
+}
 export async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch = null, hostedRunRecoveryProof = null } = {}) {
   if (request.method !== 'POST') return response(405, { ok: false, error: 'METHOD_NOT_ALLOWED' });
   const origin = request.headers.get('origin');
   if (origin && origin !== new URL(request.url).origin) return response(403, { ok: false, error: 'CHAT_ORIGIN_REJECTED' });
-  if (typeof env.XAI_API_KEY !== 'string' || !env.XAI_API_KEY.trim()) return response(503, { ok: false, error: 'XAI_API_KEY_NOT_CONFIGURED' });
+  if (!chatModelConfigured(env)) return response(503, { ok: false, error: env.MODEL_PROVIDER === 'ollama' ? 'OLLAMA_BASE_URL_NOT_CONFIGURED' : 'XAI_API_KEY_NOT_CONFIGURED' });
   const ip = request.headers.get('cf-connecting-ip') || 'unknown';
   const now = Date.now(), prior = chatRate.get(ip);
   if (prior && now - prior.startedAt < 60_000 && prior.count >= 6) return response(429, { ok: false, error: 'CHAT_RATE_LIMITED' });
@@ -5850,7 +5908,7 @@ async function routeChat(request, env) {
   if (request.method !== 'POST' || typeof env.CHAT_RUN_HOST?.getByName !== 'function') return handleXaiChat(request, env);
   const origin = request.headers.get('origin');
   if (origin && origin !== new URL(request.url).origin) return handleXaiChat(request, env);
-  if (typeof env.XAI_API_KEY !== 'string' || !env.XAI_API_KEY.trim()) return handleXaiChat(request, env);
+  if (!chatModelConfigured(env)) return handleXaiChat(request, env);
   const projectKey = request.headers.get('x-nyaninja-project-key');
   let body;
   try { body = await readJson(request.clone(), CHAT_BODY_LIMIT); } catch { return handleXaiChat(request, env); }
