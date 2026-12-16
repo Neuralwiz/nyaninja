@@ -7,6 +7,7 @@ const markup = await readFile(new URL("../demo/studio/index.html", import.meta.u
 const appScript = await readFile(new URL("../demo/studio/studio.js", import.meta.url), "utf8");
 const creditsScript = await readFile(new URL("../demo/studio/credits.js", import.meta.url), "utf8");
 const chatCssSource = await readFile(new URL("../demo/studio/chat/chat.css", import.meta.url), "utf8");
+const experienceCssSource = await readFile(new URL("../demo/studio/experience.css", import.meta.url), "utf8");
 const html = markup + "\n" + await readFile(new URL("../demo/studio/studio.css", import.meta.url), "utf8") + "\n" + appScript;
 const cssSource = await readFile(new URL("../demo/studio/studio.css", import.meta.url), "utf8");
 
@@ -374,8 +375,8 @@ test("Bot Studio reads the durable project registry without claiming runtime rea
   assert.match(html, /profile\.status==="active"\?"Aktiv profil":"Historisk version"/);
   assert.match(html, /Körbarhet kontrolleras separat/);
   assert.match(html, /körbar verktygskoppling och en separat verifierare/);
-  assert.match(css, /\.bot-studio-list/);
-  assert.match(css, /@media \(max-width:700px\)[\s\S]*?\.bot-studio-list/);
+  assert.match(experienceCssSource, /\.bot-studio-list/);
+  assert.match(experienceCssSource, /@media \(max-width:700px\)[\s\S]*?\.bot-studio-list/);
 });
 
 test("Studio conversation uses a quiet editorial transcript and a compact mobile composer", () => {
