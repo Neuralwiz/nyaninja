@@ -50,7 +50,7 @@ export function createHabitatExperimentTool({ emit } = {}) {
     name: 'mission_habitat_experiment',
     description: 'Run a bounded deterministic conceptual Mars-habitat resource-budget experiment. Compare a baseline and 1–4 candidates on matched discovery scenarios, select using discovery metrics only, then evaluate only the baseline and selected candidate on disjoint sealed holdout scenarios. Models power, water, oxygen, food and coarse thermal availability. Read-only, no external effects. Simulation evidence only; not life-support engineering, crew-health assessment, safety certification or flight operations.',
     risk: 'read',
-    version: '1.0.0',
+    version: '2.0.0',
     capabilities: [],
     effects: [],
     inputSchema: {
