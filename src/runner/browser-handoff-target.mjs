@@ -30,3 +30,20 @@ export function selectBrowserHandoffTarget(targets, activePageUrl) {
   }
   return candidates.length === 1 ? candidates[0] : null;
 }
+
+
+/**
+ * Browser Run may lazily create its Live View only after the first browser program.
+ * Observe the active tab first, then resolve the matching owner handoff target.
+ */
+export async function resolveBrowserHandoff({ snapshot, liveView } = {}) {
+  if (typeof snapshot !== 'function' || typeof liveView !== 'function') {
+    throw new Error('BROWSER_HANDOFF_RESOLVER_INVALID');
+  }
+  const activeSnapshot = await snapshot();
+  const view = await liveView();
+  return {
+    view,
+    target: selectBrowserHandoffTarget(view?.targets, activeSnapshot?.snapshot?.url ?? null)
+  };
+}
