@@ -55,7 +55,6 @@ test('self-model reports actual tool availability separately from authorization'
       { id: 'skeptic', role: 'skeptic', focus: 'Challenge assumptions and find counterexamples.', mode: 'read_only_challenge' },
       { id: 'architect', role: 'architect', focus: 'Review architecture and dependencies.', mode: 'read_only_challenge' }
     ],
-    onSystemSelfModel: async snapshot => { persisted = snapshot; },
     workerProfiles: [{
       id: 'researcher', version: '1.0.0', role: 'Research specialist',
       description: 'Collects source-bound facts.', mode: 'mission_worker', maxRisk: 'read',
@@ -132,6 +131,7 @@ test('agent receives a refreshed self-model in its actual first model context', 
     } },
     registry,
     toolCapabilities: ['project.read'],
+    onSystemSelfModel: async snapshot => { persisted = snapshot; },
     workerProfiles: [{
       id: 'researcher', version: '1.0.0', role: 'Research specialist',
       description: 'Collects source-bound facts.', mode: 'mission_worker', maxRisk: 'read',
