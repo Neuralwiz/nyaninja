@@ -62,7 +62,7 @@ function targetFields(input, action, { required, refKey = 'ref', xKey = 'x', yKe
 }
 
 /** Normalize one model-proposed action into the only shapes the browser program accepts. */
-export function validateBrowserAction(input = {}) {
+export function validateBrowserAction(input = {}, { normalizeUrl = normalizeBrowserNavigationUrl } = {}) {
   const type = input.type;
   if (!BROWSER_ACTION_TYPES.includes(type)) fail('BROWSER_ACTION_TYPE_INVALID');
   const action = { type };
@@ -77,7 +77,7 @@ export function validateBrowserAction(input = {}) {
     if (![1, 2].includes(input.clicks)) fail('BROWSER_ACTION_CLICKS_INVALID');
     if (input.clicks === 2) action.clicks = 2;
   }
-  if (type === 'navigate') action.url = normalizeBrowserNavigationUrl(input.url);
+  if (type === 'navigate') action.url = normalizeUrl(input.url);
   if (type === 'type') {
     if (typeof input.text !== 'string') fail('BROWSER_ACTION_TEXT_REQUIRED');
     action.text = input.text;
