@@ -158,3 +158,21 @@ test('rejects artifact URLs outside the configured isolated runtime origin', asy
   assert.equal(result.reason, 'GODOT_ARTIFACT_RUNTIME_BINDING_INVALID');
   assert.equal(browserCalls, 0);
 });
+
+
+test('requires HTTPS for non-local isolated runtime origins', async () => {
+  let browserCalls = 0;
+  const result = await runGodotWebPipeline({
+    exportInput: await exportInput(),
+    executeCommand: async () => ({ status: 'completed', exitCode: 0 }),
+    readExportFiles: async () => exportedFiles(),
+    publishArtifact: async payload => ({ status: 'published', artifactDigest: payload.manifest.artifactDigest }),
+    resolveArtifactUrl: async () => 'http://games.example/index.html',
+    executeBrowser: async () => { browserCalls++; return {}; },
+    runtimeOrigin: 'http://games.example',
+    claims: []
+  });
+  assert.equal(result.status, 'failed');
+  assert.equal(result.reason, 'GODOT_ARTIFACT_RUNTIME_BINDING_INVALID');
+  assert.equal(browserCalls, 0);
+});
