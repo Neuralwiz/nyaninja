@@ -25,6 +25,7 @@ test('chat guidance prioritizes natural conversation and evidence-based action',
   assert.match(guidance, /supplies the exact site\/domain.*navigate there directly first/);
   assert.match(guidance, /documented API URL.*web_read first/);
   assert.match(guidance, /Never invent API routes/);
+  assert.match(guidance, /reconstruct redacted URL query values/);
   assert.match(guidance, /websiteMap\.coverage\.truncated/);
   assert.match(guidance, /take a fresh snapshot and verify the intended state/);
   assert.match(guidance, /Do not emit empty numbered lists/);
