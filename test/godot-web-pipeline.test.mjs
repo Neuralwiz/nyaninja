@@ -88,7 +88,7 @@ test('keeps export, immutable publication, runtime and gameplay on one artifact 
       return { status: 'completed', ledger: { artifactDigest: input.artifactDigest, verdict: 'inconclusive' } };
     }
   });
-  assert.equal(result.status, 'playtested');
+  assert.equal(result.status, 'playtest_completed');
   assert.equal(result.exportStatus, 'published');
   assert.equal(result.publicationStatus, 'published');
   assert.equal(result.runtimeStatus, 'runtime_ready');
