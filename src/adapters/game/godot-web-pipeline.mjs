@@ -93,7 +93,7 @@ export async function runGodotWebPipeline({
     const runtimeStatus = playtest.runtime?.status ?? 'not_run';
     const gameplayStatus = playtest.gameplay?.status ?? 'not_run';
     const status = runtimeStatus !== 'runtime_ready' ? 'not_ready'
-      : gameplayStatus === 'completed' || gameplayStatus === 'completed_with_caveat' ? 'playtested'
+      : gameplayStatus === 'completed' || gameplayStatus === 'completed_with_caveat' ? 'playtest_completed'
       : 'inconclusive';
     emit({ type: 'godot.pipeline_completed', status, artifactDigest, runtimeStatus, gameplayStatus });
     return Object.freeze({
