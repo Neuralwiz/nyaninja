@@ -8,8 +8,8 @@ const prior = [
 ];
 const experiments = [{
   id: 'discriminating_test', costUnits: 2, outcomes: [
-    { id: 'a', likelihoods: [{ hypothesisId: 'hypothesis_a', probability: 0.9 }, { hypothesisId: 'hypothesis_b', probability: 0.1 }] },
-    { id: 'b', likelihoods: [{ hypothesisId: 'hypothesis_a', probability: 0.1 }, { hypothesisId: 'hypothesis_b', probability: 0.9 }] }
+    { id: 'outcome_a', likelihoods: [{ hypothesisId: 'hypothesis_a', probability: 0.9 }, { hypothesisId: 'hypothesis_b', probability: 0.1 }] },
+    { id: 'outcome_b', likelihoods: [{ hypothesisId: 'hypothesis_a', probability: 0.1 }, { hypothesisId: 'hypothesis_b', probability: 0.9 }] }
   ]
 }];
 
