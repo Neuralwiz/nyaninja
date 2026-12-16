@@ -4764,6 +4764,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           verifierToolVersion: verifierTool.version
         }];
       }).slice(0, 32);
+      const capabilityBindingCounts = new Map();
+      for (const binding of missionExecutionCatalog) {
+        capabilityBindingCounts.set(binding.capabilityId, (capabilityBindingCounts.get(binding.capabilityId) ?? 0) + 1);
+      }
+      // A capability ID must resolve to one exact executor/verifier pair; ambiguous aliases stay unavailable.
+      missionExecutionCatalog = missionExecutionCatalog.filter(binding =>
+        capabilityBindingCounts.get(binding.capabilityId) === 1
+      );
 
       missionExecutionReady = missionExecutionCatalog.length > 0;
       const commanderBridge = createCommanderMissionBridge({
