@@ -53,6 +53,20 @@ test('action contract accepts only typed actions with refs and http(s) navigatio
   }
 });
 
+test('test harness URL normalization is explicit and production navigation remains strict', () => {
+  const fixtureNormalizer = value => {
+    const url = new URL(value);
+    if (!['127.0.0.1', 'localhost'].includes(url.hostname) || !url.port || url.username || url.password) {
+      throw new Error('FIXTURE_URL_INVALID');
+    }
+    return url.toString();
+  };
+  assert.equal(validateBrowserAction({ type: 'navigate', url: 'http://127.0.0.1:43123/' }, { normalizeUrl: fixtureNormalizer }).url, 'http://127.0.0.1:43123/');
+  assert.throws(() => validateBrowserAction({ type: 'navigate', url: 'http://127.0.0.1:43123/' }), /BROWSER_ACTION_URL_PORT_BLOCKED/);
+  assert.throws(() => validateBrowserTabs({ action: 'open', url: 'http://localhost:43123/' }), /BROWSER_ACTION_URL_PORT_BLOCKED/);
+  assert.throws(() => validateBrowserDownload({ url: 'http://localhost:43123/' }), /BROWSER_ACTION_URL_PORT_BLOCKED/);
+});
+
 test('navigation rejects local and private targets while preserving the isolated project preview', () => {
   assert.equal(validateBrowserAction({ type: 'navigate', url: 'https://example.com/path#section' }).url, 'https://example.com/path');
   assert.equal(validateBrowserAction({ type: 'navigate', url: 'http://preview.internal/' }).url, 'http://preview.internal/');

@@ -1,0 +1,80 @@
+name: Web agent real Chromium proof
+
+on:
+  pull_request:
+    paths:
+      - 'src/adapters/browser/**'
+      - 'src/runner/browser-handoff-target.mjs'
+      - 'src/runner/worker-api.mjs'
+      - 'src/core/chat-experience.mjs'
+      - 'scripts/run-web-agent-proof.mjs'
+      - 'fixtures/web-agent/**'
+      - 'test/web-agent.test.mjs'
+      - 'test/browser-handoff-target.test.mjs'
+      - 'test/chat-experience.test.mjs'
+      - 'package.json'
+      - '.github/workflows/web-agent-proof.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'src/adapters/browser/**'
+      - 'src/runner/browser-handoff-target.mjs'
+      - 'src/runner/worker-api.mjs'
+      - 'src/core/chat-experience.mjs'
+      - 'scripts/run-web-agent-proof.mjs'
+      - 'fixtures/web-agent/**'
+      - 'test/web-agent.test.mjs'
+      - 'test/browser-handoff-target.test.mjs'
+      - 'test/chat-experience.test.mjs'
+      - 'package.json'
+      - '.github/workflows/web-agent-proof.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nyaninja-web-agent-proof-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web-agent-proof:
+    name: Real Chromium · site isolation on/off
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - name: Cache npm and Chromium downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.npm
+            ~/.cache/ms-playwright
+          key: ${{ runner.os }}-web-agent-chromium-1.65.2-${{ hashFiles('package.json') }}
+          restore-keys: |
+            ${{ runner.os }}-web-agent-chromium-1.65.2-
+      - name: Install project dependencies and pinned Playwright
+        run: npm install --prefer-offline --no-audit --no-fund --no-save --package-lock=false playwright@1.65.2
+      - name: Install Chromium and system libraries
+        run: npx playwright install --with-deps chromium
+      - name: Run exact Browser Run programs in real Chromium (site isolation enabled)
+        run: |
+          CHROME="$(node -e 'console.log(require("playwright").chromium.executablePath())')"
+          node scripts/run-web-agent-proof.mjs --chrome "$CHROME" --out artifacts/web-agent/site-isolation
+      - name: Run exact Browser Run programs in real Chromium (site isolation disabled)
+        run: |
+          CHROME="$(node -e 'console.log(require("playwright").chromium.executablePath())')"
+          node scripts/run-web-agent-proof.mjs --chrome "$CHROME" --no-site-isolation --out artifacts/web-agent/no-site-isolation
+      - name: Upload web-agent proof, screenshots and receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nyaninja-web-agent-proof
+          path: artifacts/web-agent/
+          if-no-files-found: warn
+          retention-days: 14
