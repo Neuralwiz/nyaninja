@@ -200,54 +200,85 @@ test('GitHub snapshot materialization refuses altered blob bytes before workspac
 });
 
 
-test('GitHub provider reads one pinned snapshot blob only after verifying its Git object identity', async () => {
+test('GitHub provider reads only a file bound to the exact verified snapshot manifest', async () => {
   const source = Buffer.from('export const answer = 42;\n', 'utf8');
   const sha = createHash('sha1').update('blob ' + source.length + '\0').update(source).digest('hex');
   const seen = [];
   const provider = createGitHubRepositoryProvider({
     accessToken: 'ghu_test_token_123456',
     fetchImpl: fixtureFetch({
+      '/user/installations?per_page=100&page=1': { installations: [{ id: 7 }] },
+      '/user/installations/7/repositories?per_page=100&page=1': { repositories: [
+        { id: 42, full_name: repo, name: 'NyaNinja', owner: { login: 'Neuralwiz' }, default_branch: 'main' }
+      ] },
+      '/repos/Neuralwiz/NyaNinja': { id: 42, default_branch: 'main' },
+      '/repos/Neuralwiz/NyaNinja/commits/main': { sha: 'a'.repeat(40), commit: { tree: { sha: 'b'.repeat(40) } } },
+      '/repos/Neuralwiz/NyaNinja/git/trees/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb?recursive=1': {
+        truncated: false, tree: [
+          { path: 'src/answer.mjs', mode: '100644', type: 'blob', sha, size: source.length },
+          { path: '.env', mode: '100644', type: 'blob', sha: 'c'.repeat(40), size: 12 }
+        ]
+      },
       ['/repos/Neuralwiz/NyaNinja/git/blobs/' + sha]: {
         sha, encoding: 'base64', size: source.length, content: source.toString('base64')
       }
     }, seen)
   });
-  const result = await provider.readSnapshotFile({
-    repository: repo, file: { path: 'src/answer.mjs', sha, size: source.length }
-  });
+  const snapshot = await provider.createSnapshot({ repository: repo });
+  const result = await provider.readSnapshotFile({ snapshot, path: 'src/answer.mjs' });
   assert.equal(result.verified, true);
   assert.equal(result.content, source.toString('utf8'));
   assert.equal(result.sha, sha);
-  assert.equal(seen.length, 1);
+  assert.equal(result.commitSha, 'a'.repeat(40));
+  await assert.rejects(provider.readSnapshotFile({ snapshot, path: '.env' }), /GITHUB_REPOSITORY_FILE_PATH_DENIED/);
+  await assert.rejects(provider.readSnapshotFile({ snapshot, path: 'src/not-in-manifest.mjs' }), /GITHUB_REPOSITORY_FILE_NOT_IN_SNAPSHOT/);
+  assert.equal(seen.filter(item => item.url.endsWith('/git/blobs/' + sha)).length, 1);
 });
 
-test('GitHub provider rejects altered and non-UTF-8 single-file snapshot blobs', async () => {
-  const expected = Buffer.from('trusted source\n', 'utf8');
-  const sha = createHash('sha1').update('blob ' + expected.length + '\0').update(expected).digest('hex');
+test('GitHub provider rejects tampered and non-UTF-8 blobs from pinned snapshots', async () => {
+  const expected = Buffer.from('safe source\n', 'utf8');
+  const expectedSha = createHash('sha1').update('blob ' + expected.length + '\0').update(expected).digest('hex');
+  const base = {
+    '/user/installations?per_page=100&page=1': { installations: [{ id: 7 }] },
+    '/user/installations/7/repositories?per_page=100&page=1': { repositories: [
+      { id: 42, full_name: repo, name: 'NyaNinja', owner: { login: 'Neuralwiz' }, default_branch: 'main' }
+    ] },
+    '/repos/Neuralwiz/NyaNinja': { id: 42, default_branch: 'main' },
+    '/repos/Neuralwiz/NyaNinja/commits/main': { sha: 'a'.repeat(40), commit: { tree: { sha: 'b'.repeat(40) } } }
+  };
   const altered = createGitHubRepositoryProvider({
     accessToken: 'ghu_test_token_123456',
     fetchImpl: fixtureFetch({
-      ['/repos/Neuralwiz/NyaNinja/git/blobs/' + sha]: {
-        sha, encoding: 'base64', size: expected.length,
-        content: Buffer.from('altered source\n', 'utf8').toString('base64')
+      ...base,
+      '/repos/Neuralwiz/NyaNinja/git/trees/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb?recursive=1': {
+        truncated: false, tree: [{ path: 'src/app.mjs', mode: '100644', type: 'blob', sha: expectedSha, size: expected.length }]
+      },
+      ['/repos/Neuralwiz/NyaNinja/git/blobs/' + expectedSha]: {
+        sha: expectedSha, encoding: 'base64', size: expected.length,
+        content: Buffer.from('bad! source\n', 'utf8').toString('base64')
       }
     })
   });
-  await assert.rejects(altered.readSnapshotFile({
-    repository: repo, file: { path: 'src/app.mjs', sha, size: expected.length }
-  }), /GITHUB_REPOSITORY_FILE_SIZE_MISMATCH|GITHUB_REPOSITORY_FILE_CONTENT_MISMATCH/);
+  const alteredSnapshot = await altered.createSnapshot({ repository: repo });
+  await assert.rejects(altered.readSnapshotFile({ snapshot: alteredSnapshot, path: 'src/app.mjs' }),
+    /GITHUB_REPOSITORY_FILE_CONTENT_MISMATCH/);
 
   const binary = Buffer.from([0xff, 0xfe, 0xfd]);
   const binarySha = createHash('sha1').update('blob ' + binary.length + '\0').update(binary).digest('hex');
   const nonUtf8 = createGitHubRepositoryProvider({
     accessToken: 'ghu_test_token_123456',
     fetchImpl: fixtureFetch({
+      ...base,
+      '/repos/Neuralwiz/NyaNinja/git/trees/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb?recursive=1': {
+        truncated: false, tree: [{ path: 'src/binary.dat', mode: '100644', type: 'blob', sha: binarySha, size: binary.length }]
+      },
       ['/repos/Neuralwiz/NyaNinja/git/blobs/' + binarySha]: {
         sha: binarySha, encoding: 'base64', size: binary.length, content: binary.toString('base64')
       }
     })
   });
-  await assert.rejects(nonUtf8.readSnapshotFile({
-    repository: repo, file: { path: 'src/binary.dat', sha: binarySha, size: binary.length }
-  }), /GITHUB_REPOSITORY_FILE_NOT_UTF8/);
+  const binarySnapshot = await nonUtf8.createSnapshot({ repository: repo });
+  await assert.rejects(nonUtf8.readSnapshotFile({ snapshot: binarySnapshot, path: 'src/binary.dat' }),
+    /GITHUB_REPOSITORY_FILE_NOT_UTF8/);
 });
+
