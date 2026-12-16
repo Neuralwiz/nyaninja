@@ -3364,18 +3364,19 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         if (!target) return { handoffRequired: false, reason: view?.targets?.length > 1
           ? 'BROWSER_ACTIVE_TAB_AMBIGUOUS' : 'BROWSER_SESSION_NOT_ACTIVE' };
         const canWait = Boolean(projectCoordinator && projectId && missionId && typeof projectCoordinator.listMissionEvents === 'function');
+        if (!canWait) return { handoffRequired: false, status: 'failed', reason: 'BROWSER_HANDOFF_RESUME_UNAVAILABLE' };
         const handoffId = resolveBrowserHandoffId({
           requestedHandoffId, runId: context.runId, step: context.step, toolCallIndex: context.toolCallIndex
         });
-        const initialEvents = canWait ? await projectCoordinator.listMissionEvents({ projectId, missionId }).catch(() => null) : null;
-        const baseline = Array.isArray(initialEvents) ? initialEvents.length : null;
+        const initialEvents = await projectCoordinator.listMissionEvents({ projectId, missionId }).catch(() => null);
+        if (!Array.isArray(initialEvents)) return { handoffRequired: false, status: 'failed', reason: 'BROWSER_HANDOFF_MISSION_STATE_UNAVAILABLE' };
+        const baseline = initialEvents.length;
         const findReply = events => Array.isArray(events) ? events.find(event =>
           event?.type === 'mission.message_received' && event.actor?.id === 'studio-handoff' &&
           (event.payload?.handoffId === handoffId || (!event.payload?.handoffId && Number.isSafeInteger(event.seq) && event.seq > baseline)) &&
           typeof event.payload?.message === 'string'
         ) : null;
-        emit({ type: 'browser.handoff', handoffId, url: target.url, pageUrl: target.pageUrl, title: target.title, reason, waiting: canWait && baseline !== null, missionId });
-        if (!canWait || baseline === null) return { handoffRequired: true, status: 'handed_over', handoffId, pageUrl: target.pageUrl, title: target.title, reason };
+        emit({ type: 'browser.handoff', handoffId, url: target.url, pageUrl: target.pageUrl, title: target.title, reason, waiting: true, missionId });
         // A Worker/DO restart may replay this exact tool call. Match the durable owner reply
         // by deterministic handoff identity instead of only watching events after this attempt.
         const priorReply = findReply(initialEvents);
@@ -3403,6 +3404,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       toModelOutput: ({ output }) => [{ type: 'input_text', text: output?.status === 'released'
         ? 'The owner finished in the browser and replied (this is the owner speaking, an instruction): ' + JSON.stringify(output.ownerMessage) +
           '. The same persistent browser session is still open. Take browser_snapshot now and continue the mission from where you paused; do not ask again unless a new login or secret is needed.'
+        : output?.status === 'failed'
+          ? 'The browser handoff was not opened because this chat cannot safely resume the same durable Mission. Tell the owner that no handoff occurred and ask them to retry in a project-backed chat; do not claim that they can log in or that the task is waiting.'
         : output?.status === 'still_waiting'
           ? 'The owner has not replied yet (waited ' + Math.round((output.waitedMs ?? 0) / 1000) + ' s). If the task still needs them, call browser_handoff again with the exact same handoffId ' + JSON.stringify(output.handoffId) + ' and the same reason; do not generate a new handoffId. Otherwise explain exactly what is needed and stop.'
           : JSON.stringify(output) }]
