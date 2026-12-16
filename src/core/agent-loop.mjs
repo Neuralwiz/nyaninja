@@ -435,15 +435,17 @@ export async function runAgent({
    const rawCode=String(modelError?.code||modelError?.message||'MODEL_CALL_FAILED');
    const failureCode=/^[A-Z0-9_:-]{1,120}$/.test(rawCode)?rawCode:'MODEL_CALL_FAILED';
    const budgetExhausted=failureCode==='RUN_TIME_BUDGET';
-   await record({kind:'model',name:'complete',status:cancelled?'cancelled':budgetExhausted?'blocked':'failed',input:{step},output:{
+   const resourceExhausted=failureCode==='XAI_CREDITS_EXHAUSTED'||failureCode==='XAI_SPEND_LIMIT_REACHED';
+   const blocked=budgetExhausted||resourceExhausted;
+   await record({kind:'model',name:'complete',status:cancelled?'cancelled':blocked?'blocked':'failed',input:{step},output:{
     error:failureCode,providerStatus:Number.isInteger(modelError?.status)?modelError.status:null,
     providerCode:typeof modelError?.providerCode==='string'?modelError.providerCode:null,
     requestId:typeof modelError?.requestId==='string'?modelError.requestId:null,
     providerMessage:typeof modelError?.providerMessage==='string'?modelError.providerMessage:null
    },startedAt:modelStartedAt});
-   emit({type:cancelled?'agent.cancelled':budgetExhausted?'agent.run_budget_exhausted':'agent.model_failed',step,reason:failureCode,
+   emit({type:cancelled?'agent.cancelled':budgetExhausted?'agent.run_budget_exhausted':resourceExhausted?'agent.resource_budget_exhausted':'agent.model_failed',step,reason:failureCode,
     providerStatus:Number.isInteger(modelError?.status)?modelError.status:null,providerMessage:typeof modelError?.providerMessage==='string'?modelError.providerMessage:null});
-   return {status:cancelled?'cancelled':budgetExhausted?'blocked':'failed',reason:cancelled?'OWNER_CANCELLED':failureCode,receipts:allReceipts,journal};
+   return {status:cancelled?'cancelled':blocked?'blocked':'failed',reason:cancelled?'OWNER_CANCELLED':resourceExhausted?'MODEL_CREDITS_EXHAUSTED':failureCode,receipts:allReceipts,journal};
   }
   const telemetry=response?.telemetry&&typeof response.telemetry==='object'?response.telemetry:null;
   await record({kind:'model',name:'complete',status:'ok',input:{step},output:{responseKind:response?.kind||'invalid',...(telemetry?{telemetry}:{})},startedAt:modelStartedAt});
