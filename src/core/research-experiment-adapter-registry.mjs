@@ -29,7 +29,8 @@ function getTrustedReadTool(registry, id, version, code) {
   if (typeof version !== 'string' || !version.trim() || version.length > 64) fail(code);
   const tool = registry?.get?.(id);
   if (!tool || tool.name !== id || tool.version !== version || tool.availability !== true ||
-      tool.risk !== 'read' || typeof tool.execute !== 'function' || !isPlainObject(tool.inputSchema)) fail(code);
+      tool.risk !== 'read' || !Array.isArray(tool.effects) || tool.effects.length !== 0 ||
+      typeof tool.execute !== 'function' || !isPlainObject(tool.inputSchema)) fail(code);
   return tool;
 }
 
