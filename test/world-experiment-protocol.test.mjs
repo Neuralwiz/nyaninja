@@ -31,7 +31,7 @@ test('world experiment runs matched, reproducible baseline and candidate arms on
   assert.equal(result.arms.length, 20);
   assert.equal(result.arms.every(row => row.reproducible), true);
   assert.equal(result.arms.every(row => row.baseline.seed === row.treatment.seed), true);
-  assert.equal(result.arms.every(row => row.baseline.actions === row.treatment.actions), false);
+  assert.deepEqual(result.arms[0].baseline.actions, result.arms[0].treatment.actions);
   assert.equal(result.candidatesSummary.length, 2);
   assert.equal(verifyWorldExperiment(result), true);
 });
