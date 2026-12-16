@@ -212,7 +212,7 @@ export function runHabitatExperiment({ baseline, candidates, discoveryScenarios,
 export function verifyHabitatExperiment(result) {
   try {
     if (!result || result.schema !== HABITAT_EXPERIMENT_SCHEMA ||
-        result.protocol !== 'discovery-selection-sealed-holdout/v1' || result.admission !== 'simulation_evidence_only') return false;
+        result.protocol !== 'discovery-selection-sealed-holdout/v2' || result.admission !== 'simulation_evidence_only') return false;
     const { experimentSha256, ...body } = result;
     if (!/^[a-f0-9]{64}$/.test(experimentSha256 ?? '') || digest(body) !== experimentSha256) return false;
     if (!Array.isArray(result.discovery) || result.discovery.length < 2 || result.discovery.length > 5 ||
