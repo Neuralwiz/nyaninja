@@ -119,3 +119,24 @@ test('a completed run without a response remains resumable, not unknown',()=>{
   event('mission.agent_run_completed','run-stable',{status:'completed'})
  ],'Build a site'),{status:'resume',runId:'run-stable'});
 });
+
+test('persisted terminal chat outcomes do not poison the next user turn',()=>{
+ for (const status of ['completed','completed_with_caveat','blocked','awaiting_approval']) {
+  assert.deepEqual(resolveChatMissionRecovery([
+   event('mission.accepted',null,{goal:'Original task'}),
+   event('mission.agent_run_started','run-terminal'),
+   event('mission.agent_run_completed','run-terminal',{status}),
+   event('mission.assistant_response','run-terminal',{message:'Recorded response',status})
+  ],'Next task'),{status:'fresh',runId:null},status+' with a persisted response is terminal');
+ }
+});
+
+test('terminal outcomes without a persisted response resume the same run to finish persistence',()=>{
+ for (const status of ['completed','completed_with_caveat','blocked','awaiting_approval']) {
+  assert.deepEqual(resolveChatMissionRecovery([
+   event('mission.accepted',null,{goal:'Original task'}),
+   event('mission.agent_run_started','run-terminal'),
+   event('mission.agent_run_completed','run-terminal',{status})
+  ],'Original task'),{status:'resume',runId:'run-terminal'},status+' without a response must not be discarded');
+ }
+});
