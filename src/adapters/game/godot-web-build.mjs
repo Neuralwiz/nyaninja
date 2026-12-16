@@ -266,6 +266,7 @@ export function createGodotWebArtifactManifest({
     sourceRevision,
     buildAttemptId,
     engine: 'godot',
+    platform: 'web',
     engineVersion: toolchain.version,
     toolchain: pinnedToolchain,
     renderer,
