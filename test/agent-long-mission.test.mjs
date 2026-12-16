@@ -129,9 +129,13 @@ test('context rebase replaces a huge conversation with a mission brief and keeps
   const brief = afterRebase.find(message => /^MISSION BRIEF/.test(message.content)).content;
   assert.match(brief, /\[>\] 1\. Read 12 sources/);
   assert.match(brief, /r\d+ read_source ok/);
-  assert.equal(afterRebase[afterRebase.length - 1 - 3].role, 'assistant', 'the last step keeps its assistant tool-call message');
-  assert.deepEqual(afterRebase.slice(-3).map(message => message.role), ['tool', 'tool', 'tool']);
-  assert.ok(afterRebase.slice(-3).every(message => message.content.length <= 6000 + 20), 'carried tool results are bounded');
+  const assistantToolCall = afterRebase.find(message => message.role === 'assistant' && Array.isArray(message.toolCalls) && message.toolCalls.length === 3);
+  assert.ok(assistantToolCall, 'the rebased context keeps the assistant tool-call message');
+  const carriedToolResults = afterRebase.filter(message => message.role === 'tool' && message.toolCallId).slice(-3);
+  assert.equal(carriedToolResults.length, 3, 'all three tool results survive the rebase');
+  const resultCallIds = new Set(carriedToolResults.map(message => message.toolCallId));
+  assert.ok(assistantToolCall.toolCalls.every(call => resultCallIds.has(call.id)), 'every carried tool result remains paired with its assistant call');
+  assert.ok(carriedToolResults.every(message => typeof message.content === 'string' && message.content.length <= 6000 + 20), 'carried tool results are bounded');
   assert.ok(contextChars(afterRebase) < 40000);
   assert.ok(events.some(event => event.type === 'agent.context_rebased'));
   assert.equal(await result.journal.verify(), true);
