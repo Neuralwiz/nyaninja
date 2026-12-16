@@ -4,9 +4,30 @@ import { canonicalJson } from './journal.mjs';
 
 import { validateToolArguments } from './tool-registry.mjs';
 import { createEvidenceLedger } from './evidence-ledger.mjs';
+import { createProductGenomeSnapshot, appendProductGenomeSnapshot } from './product-genome.mjs';
+import { inspectProjectIntelligence } from './project-intelligence.mjs';
+import { inspectProductExperience } from './product-experience-intelligence.mjs';
+import { validateAdaptiveExperiment, appendAdaptiveExperimentProposal } from './adaptive-experiment-contract.mjs';
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const fail = code => { throw new Error(code); };
+
+
+/** Read current workspace-backed source profiles; never synthesize a profile from model text. */
+async function inspectMissionProjectProfiles(coordinator) {
+  if (typeof coordinator?.listWorkspaceFiles !== 'function' ||
+      typeof coordinator?.readWorkspaceFile !== 'function') {
+    return { projectProfile: null, experienceProfile: null, status: 'workspace_inventory_unavailable' };
+  }
+  const files = await coordinator.listWorkspaceFiles();
+  if (!Array.isArray(files)) throw new Error('PRODUCT_GENOME_WORKSPACE_INVENTORY_INVALID');
+  const readFile = input => coordinator.readWorkspaceFile(input);
+  const [projectProfile, experienceProfile] = await Promise.all([
+    inspectProjectIntelligence({ files, readFile }),
+    inspectProductExperience({ files, readFile })
+  ]);
+  return { projectProfile, experienceProfile, status: 'inspected_from_current_workspace' };
+}
 
 /** Commit a model-authored plan through the project's authoritative DO compiler. */
 export async function commitCommanderMissionPlan({
@@ -265,14 +286,54 @@ export function createCommanderMissionTaskAdapters({
  * it deliberately does not create another scheduler or infer tool permissions.
  */
 export function createCommanderMissionBridge({ coordinator, runtime, registry, bindings,
-  authorizeTask, verifyTask, consumeApproval = null, ownerId = 'commander' } = {}) {
+  authorizeTask, verifyTask, consumeApproval = null, ownerId = 'commander',
+  adaptiveExperimentBindings = [], adaptiveExperimentMaxSteps = 32,
+  adaptiveExperimentMaxDurationMs = 180_000 } = {}) {
   if (typeof coordinator?.getMission !== 'function' ||
       typeof coordinator?.appendMissionEvent !== 'function') fail('COMMANDER_COORDINATOR_REQUIRED');
   if (typeof runtime?.runMissionTaskGraph !== 'function') fail('COMMANDER_RUNTIME_REQUIRED');
   if (typeof registry?.get !== 'function') fail('COMMANDER_TOOL_REGISTRY_REQUIRED');
   if (!Array.isArray(bindings) || bindings.length === 0) fail('COMMANDER_TOOL_BINDINGS_REQUIRED');
   if (typeof authorizeTask !== 'function' || typeof verifyTask !== 'function') fail('COMMANDER_TASK_ADAPTERS_REQUIRED');
-
+  if (!Array.isArray(adaptiveExperimentBindings) || adaptiveExperimentBindings.length > 64 ||
+      !Number.isSafeInteger(adaptiveExperimentMaxSteps) || adaptiveExperimentMaxSteps < 1 || adaptiveExperimentMaxSteps > 64 ||
+      !Number.isSafeInteger(adaptiveExperimentMaxDurationMs) || adaptiveExperimentMaxDurationMs < 1 ||
+      adaptiveExperimentMaxDurationMs > 900_000) fail('COMMANDER_ADAPTIVE_EXPERIMENT_CONFIG_INVALID');
+  const adaptiveBindingsByCapability = new Map();
+  const ambiguousAdaptiveCapabilities = new Set();
+  for (const binding of adaptiveExperimentBindings) {
+    if (!isRecord(binding) || !/^[a-z][a-z0-9._:-]{1,95}$/.test(binding.capabilityId ?? '') ||
+        typeof binding.capabilityVersion !== 'string' || !binding.capabilityVersion.trim() ||
+        typeof binding.toolName !== 'string' || !binding.toolName.trim() ||
+        typeof binding.toolVersion !== 'string' || !binding.toolVersion.trim() ||
+        typeof binding.verifierToolName !== 'string' || !binding.verifierToolName.trim() ||
+        typeof binding.verifierToolVersion !== 'string' || !binding.verifierToolVersion.trim()) {
+      fail('COMMANDER_ADAPTIVE_EXPERIMENT_BINDING_INVALID');
+    }
+    const tool = registry.get(binding.toolName);
+    const verifierTool = registry.get(binding.verifierToolName);
+    if (!tool || tool.availability !== true || tool.version !== binding.toolVersion ||
+        !tool.inputSchema || typeof tool.inputSchema !== 'object' ||
+        !verifierTool || verifierTool.availability !== true || verifierTool.name === tool.name ||
+        verifierTool.risk !== 'read' || verifierTool.approvalPolicy === 'always' ||
+        verifierTool.version !== binding.verifierToolVersion) {
+      fail('COMMANDER_ADAPTIVE_EXPERIMENT_BINDING_UNAVAILABLE');
+    }
+    if (ambiguousAdaptiveCapabilities.has(binding.capabilityId)) continue;
+    if (adaptiveBindingsByCapability.has(binding.capabilityId)) {
+      adaptiveBindingsByCapability.delete(binding.capabilityId);
+      ambiguousAdaptiveCapabilities.add(binding.capabilityId);
+      continue;
+    }
+    adaptiveBindingsByCapability.set(binding.capabilityId, Object.freeze({
+      capabilityId: binding.capabilityId,
+      capabilityVersion: binding.capabilityVersion,
+      toolName: tool.name,
+      toolVersion: tool.version,
+      verifierToolName: verifierTool.name,
+      verifierToolVersion: verifierTool.version
+    }));
+  }
   const append = ({ projectId, missionId, type, payload, idempotencyKey, causationId }) =>
     coordinator.appendMissionEvent({
       projectId, missionId, type,
@@ -284,6 +345,144 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
     });
 
   return Object.freeze({
+
+    async proposeAdaptiveExperiment({ projectId, missionId, missionFence, candidate } = {}) {
+      if (typeof projectId !== 'string' || !projectId.trim() ||
+          typeof missionId !== 'string' || !missionId.trim() ||
+          !isRecord(missionFence) || !isRecord(candidate)) {
+        fail('COMMANDER_ADAPTIVE_EXPERIMENT_INPUT_INVALID');
+      }
+      if (typeof coordinator.assertMissionRunFence !== 'function') {
+        return { status: 'blocked', reason: 'COMMANDER_MISSION_FENCE_UNAVAILABLE', missionId, projectId };
+      }
+      const journal = runtime.journal;
+      if (!journal || typeof journal.append !== 'function' ||
+          typeof journal.verify !== 'function' || !Array.isArray(journal.entries) ||
+          typeof runtime.runId !== 'string' || runtime.runId !== missionFence.runId ||
+          journal.runId !== runtime.runId || journal.missionId !== missionId ||
+          journal.attemptId !== missionFence.attemptId ||
+          missionFence.projectId !== projectId || missionFence.missionId !== missionId) {
+        return { status: 'blocked', reason: 'COMMANDER_EXPERIMENT_JOURNAL_OR_FENCE_UNAVAILABLE', missionId, projectId };
+      }
+      await coordinator.assertMissionRunFence(missionFence);
+      const mission = await coordinator.getMission({ projectId, missionId });
+      if (!isRecord(mission) || mission.projectId !== projectId || mission.missionId !== missionId) {
+        fail('COMMANDER_MISSION_NOT_FOUND');
+      }
+      if (!verifyCompiledMissionPlan(mission.compiledPlan, { projectId, missionId }) ||
+          mission.planDigest !== mission.compiledPlan.planDigest ||
+          missionFence.missionId !== missionId) {
+        return { status: 'blocked', reason: 'COMMANDER_EXPERIMENT_COMMITTED_PLAN_UNAVAILABLE', missionId, projectId };
+      }
+      if (!mission.requirementContract) {
+        return { status: 'blocked', reason: 'COMMANDER_EXPERIMENT_REQUIREMENT_CONTRACT_UNAVAILABLE', missionId, projectId };
+      }
+      if (!await journal.verify()) fail('COMMANDER_EXPERIMENT_JOURNAL_INTEGRITY_FAILED');
+
+      const profiles = await inspectMissionProjectProfiles(coordinator);
+      const snapshot = await createProductGenomeSnapshot({
+        missionId, planDigest: mission.planDigest,
+        requirementContract: mission.requirementContract,
+        projectProfile: profiles.projectProfile,
+        experienceProfile: profiles.experienceProfile,
+        journals: [journal]
+      });
+      const { productGenomeDigest: suppliedGenomeDigest, ...candidateBody } = candidate;
+      if (suppliedGenomeDigest !== undefined && suppliedGenomeDigest !== snapshot.genomeDigest) {
+        return { status: 'blocked', reason: 'COMMANDER_EXPERIMENT_PRODUCT_GENOME_STALE', missionId, projectId };
+      }
+      const fence = {
+        missionId, runId: missionFence.runId, attemptId: missionFence.attemptId,
+        generation: missionFence.generation, planDigest: mission.planDigest,
+        productGenomeDigest: snapshot.genomeDigest
+      };
+      const validated = validateAdaptiveExperiment({
+        ...candidateBody, productGenomeDigest: snapshot.genomeDigest
+      }, {
+        expectedFence: fence,
+        allowedCapabilities: [...adaptiveBindingsByCapability.keys()],
+        maxSteps: adaptiveExperimentMaxSteps,
+        maxDurationMs: adaptiveExperimentMaxDurationMs
+      });
+
+      const usedBindings = new Map();
+      for (const step of validated.steps) {
+        const binding = adaptiveBindingsByCapability.get(step.capability);
+        const tool = binding ? registry.get(binding.toolName) : null;
+        if (!binding || !tool || tool.availability !== true || tool.version !== binding.toolVersion) {
+          fail('COMMANDER_ADAPTIVE_EXPERIMENT_BINDING_STALE');
+        }
+        const checked = validateToolArguments(tool.inputSchema, step.input);
+        if (!checked.ok) fail('COMMANDER_ADAPTIVE_EXPERIMENT_TOOL_INPUT_INVALID');
+        usedBindings.set(binding.capabilityId, binding);
+      }
+      const adapterBindings = [...usedBindings.values()].sort((a, b) => a.capabilityId.localeCompare(b.capabilityId));
+      const proposalKey = createHash('sha256').update(canonicalJson({
+        projectId, missionId, runId: missionFence.runId, attemptId: missionFence.attemptId,
+        generation: missionFence.generation, planDigest: mission.planDigest,
+        productGenomeDigest: snapshot.genomeDigest, adapterBindings, candidate: candidateBody
+      })).digest('hex');
+      const priorProposal = journal.entries.find(entry =>
+        entry?.name === 'adaptive_experiment.proposed' &&
+        entry.input?.proposalKey === proposalKey);
+      const appendProposalMissionEvent = async ({ proposalReceiptHash, contractDigest, stepCount }) =>
+        append({
+          projectId, missionId, type: 'mission.experiment_proposed',
+          idempotencyKey: 'adaptive-experiment:' + proposalKey,
+          causationId: proposalReceiptHash,
+          payload: {
+            proposalReceiptHash, contractDigest,
+            productGenomeDigest: snapshot.genomeDigest,
+            planDigest: mission.planDigest,
+            runId: missionFence.runId, attemptId: missionFence.attemptId,
+            generation: missionFence.generation, stepCount,
+            executionStatus: 'not_run'
+          }
+        });
+      if (priorProposal) {
+        const priorGenome = journal.entries.find(entry =>
+          entry?.name === 'product.genome_snapshot' &&
+          entry.input?.genomeDigest === snapshot.genomeDigest);
+        await appendProposalMissionEvent({
+          proposalReceiptHash: priorProposal.hash,
+          contractDigest: priorProposal.input.contractDigest,
+          stepCount: priorProposal.input.stepCount
+        });
+        return {
+          status: 'proposed', duplicate: true, missionId, projectId,
+          planDigest: mission.planDigest, productGenomeDigest: snapshot.genomeDigest,
+          contractDigest: priorProposal.input.contractDigest,
+          genomeReceipt: priorGenome?.hash ?? null,
+          proposalReceipt: priorProposal.hash,
+          stepCount: priorProposal.input.stepCount,
+          executionStatus: 'not_run'
+        };
+      }
+
+      await coordinator.assertMissionRunFence(missionFence);
+      const existingSnapshot = journal.entries.find(entry =>
+        entry?.name === 'product.genome_snapshot' &&
+        entry.input?.genomeDigest === snapshot.genomeDigest);
+      const genomeReceipt = existingSnapshot ?? await appendProductGenomeSnapshot(journal, snapshot, {
+        missionId, planDigest: mission.planDigest, runId: runtime.runId
+      });
+      const proposalReceipt = await appendAdaptiveExperimentProposal(
+        journal, validated, fence, { proposalKey, adapterBindings }
+      );
+      await appendProposalMissionEvent({
+        proposalReceiptHash: proposalReceipt.hash,
+        contractDigest: validated.digest,
+        stepCount: validated.stepCount
+      });
+      return {
+        status: 'proposed', missionId, projectId, planDigest: mission.planDigest,
+        productGenomeDigest: snapshot.genomeDigest, contractDigest: validated.digest,
+        genomeReceipt: genomeReceipt.hash, proposalReceipt: proposalReceipt.hash,
+        stepCount: validated.stepCount, executionStatus: 'not_run',
+        profileStatus: profiles.status
+      };
+    },
+
     async executeCommitted({ projectId, missionId, signal = null, onEvent = null, missionFence = null,
       maxRunMs, taskTimeoutMs } = {}) {
       if (typeof projectId !== 'string' || !projectId.trim() ||

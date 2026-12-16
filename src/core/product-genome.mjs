@@ -3,6 +3,8 @@ import { canonicalJson } from './journal.mjs';
 
 const HASH = /^[a-f0-9]{64}$/;
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
+const PRODUCT_RECEIPT_TOOL_NAME = /^(?:browser[._]|runtime[._]|game[._]|gameplay_|playtest[._]|build[._]|test[._]|reality[._]|project_build$|artifact_)/i;
+const RUNTIME_OBSERVATION_TOOL_NAME = /^(?:browser[._]|runtime[._]|game_(?:world_experiment|ecosystem_experiment)|gameplay_|playtest[._]|test[._]|reality[._])/i;
 const fail = code => { throw new Error(code); };
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const sha256 = value => createHash('sha256').update(value).digest('hex');
@@ -99,7 +101,9 @@ export async function createProductGenomeSnapshot({
     if (!await journal.verify()) fail('PRODUCT_GENOME_JOURNAL_INTEGRITY_FAILED');
     for (const entry of journal.entries) {
       // Projection receipts must not feed back into their own digest; proposals are not runtime observations.
-      if (entry?.name === 'product.genome_snapshot' || entry?.name === 'adaptive_experiment.proposed') continue;
+      if (entry?.name === 'product.genome_snapshot' || entry?.name === 'adaptive_experiment.proposed' || entry?.name === 'mission_propose_adaptive_experiment') continue;
+      // Model/planning/chat receipts are not product reality. Keep only evidence and registered runtime/build observations.
+      if (entry?.kind !== 'evidence' && !(entry?.kind === 'tool' && PRODUCT_RECEIPT_TOOL_NAME.test(entry?.name ?? ''))) continue;
       if (entry?.missionId != null && entry.missionId !== missionId) {
         fail('PRODUCT_GENOME_JOURNAL_MISSION_MISMATCH');
       }
@@ -138,7 +142,7 @@ export async function createProductGenomeSnapshot({
   const passedEvidenceReceipts = evidenceReceipts.filter(item => item.status === 'passed');
   const unknownReceipts = receipts.filter(item => ['unknown', 'not_run', 'timed_out', 'cancelled'].includes(item.status));
   const runtimeObservations = receipts.filter(item =>
-    /^(?:browser|runtime|game|playtest|build|test|reality)\./i.test(item.name) ||
+    (RUNTIME_OBSERVATION_TOOL_NAME.test(item.name) && ['ok', 'completed'].includes(item.status)) ||
     (item.kind === 'evidence' && item.evidenceKind === 'observation' &&
       ['runtime_capture', 'browser_reality'].includes(item.subjectType)));
   const evidenceObservations = receipts.filter(item =>

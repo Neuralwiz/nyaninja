@@ -7,7 +7,7 @@ const TERMINAL = new Set(['completed', 'cancelled', 'failed']);
 const ACTIVE = new Set(['accepted', 'understanding', 'planned', 'executing', 'verifying']);
 const RESUMABLE = new Set([...ACTIVE, 'waiting_for_input', 'waiting_for_approval']);
 const RECONCILABLE = new Set(['executing', 'verifying', 'cancelling']);
-const EVIDENCE_ONLY_MISSION_EVENTS = new Set(['mission.runner_activity', 'mission.reality_evidence_recorded', 'mission.task_activity', 'mission.repair_candidate_applied', 'mission.repair_verification_required', 'mission.repair_verification_started', 'mission.repair_check_recorded', 'mission.repair_verification_completed']);
+const EVIDENCE_ONLY_MISSION_EVENTS = new Set(['mission.runner_activity', 'mission.reality_evidence_recorded', 'mission.task_activity', 'mission.repair_candidate_applied', 'mission.repair_verification_required', 'mission.repair_verification_started', 'mission.repair_check_recorded', 'mission.repair_verification_completed', 'mission.experiment_proposed']);
 const REPAIR_VERIFICATION_CHECKS = Object.freeze(['project_build', 'compiled_artifact_browser_run', 'independent_verifier']);
 const MISSION_ACTIVITY_DETAIL_KEYS = new Set([
   'step', 'attempt', 'maxRetries', 'nextAttempt', 'fileCount', 'revision', 'exitCode',
@@ -30,7 +30,7 @@ export const MISSION_EVENT_TYPES = Object.freeze([
   'mission.approval_denied', 'mission.pause_requested', 'mission.resume_requested',
   'mission.cancel_requested', 'mission.cancelled', 'mission.failed',
   'mission.reconciliation_required', 'mission.reconciled',
-  'mission.message_received', 'mission.assistant_response', 'mission.agent_run_started', 'mission.agent_run_completed', 'mission.agent_activity', 'mission.runner_activity', 'mission.reality_evidence_recorded', 'mission.task_activity', 'mission.repair_capsule_recorded', 'mission.repair_candidate_applied', 'mission.repair_verification_required', 'mission.repair_verification_started', 'mission.repair_check_recorded', 'mission.repair_verification_completed', 'mission.checkpoint_saved'
+  'mission.message_received', 'mission.assistant_response', 'mission.agent_run_started', 'mission.agent_run_completed', 'mission.agent_activity', 'mission.runner_activity', 'mission.reality_evidence_recorded', 'mission.task_activity', 'mission.repair_capsule_recorded', 'mission.repair_candidate_applied', 'mission.repair_verification_required', 'mission.repair_verification_started', 'mission.repair_check_recorded', 'mission.repair_verification_completed', 'mission.experiment_proposed', 'mission.checkpoint_saved'
 ]);
 
 const fail = code => { throw new Error(code); };
@@ -722,6 +722,29 @@ export function reduceMission(current, event) {
       }
       if (payload.episodeSha256 != null && !/^[a-f0-9]{64}$/.test(payload.episodeSha256)) {
         fail('MISSION_REPAIR_EPISODE_DIGEST_INVALID');
+      }
+      break;
+    }
+    case 'mission.experiment_proposed': {
+      const proposalReceiptHash = requirePayloadString(payload, 'proposalReceiptHash', 64);
+      const contractDigest = requirePayloadString(payload, 'contractDigest', 64);
+      const productGenomeDigest = requirePayloadString(payload, 'productGenomeDigest', 64);
+      const eventPlanDigest = requirePayloadString(payload, 'planDigest', 64);
+      requirePayloadString(payload, 'runId', 160);
+      requirePayloadString(payload, 'attemptId', 160);
+      if (!/^[a-f0-9]{64}$/.test(proposalReceiptHash) ||
+          !/^[a-f0-9]{64}$/.test(contractDigest) ||
+          !/^[a-f0-9]{64}$/.test(productGenomeDigest) ||
+          !/^[a-f0-9]{64}$/.test(eventPlanDigest) ||
+          eventPlanDigest !== planDigest ||
+          !Number.isSafeInteger(payload.generation) || payload.generation < 1 ||
+          !Number.isSafeInteger(payload.stepCount) || payload.stepCount < 1 || payload.stepCount > 64 ||
+          payload.executionStatus !== 'not_run' ||
+          Object.keys(payload).some(key => ![
+            'proposalReceiptHash', 'contractDigest', 'productGenomeDigest', 'planDigest',
+            'runId', 'attemptId', 'generation', 'stepCount', 'executionStatus'
+          ].includes(key))) {
+        fail('MISSION_EXPERIMENT_PROPOSAL_INVALID');
       }
       break;
     }

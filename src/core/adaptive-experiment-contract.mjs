@@ -9,7 +9,8 @@ const isRecord = value => value !== null && typeof value === 'object' && !Array.
 const HASH = /^[a-f0-9]{64}$/;
 const ID = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
 const SENSITIVE_KEY = /(?:password|passwd|secret|token|cookie|authorization|credential|private.?key|session.?storage)/i;
-const EXECUTABLE_KEY = /^(?:script|code|sourcecode|javascript|eval|expression)$/i;
+const EXECUTABLE_KEY = /^(?:script|code|sourcecode|javascript|eval|expression|commands?|cmd|cmdline|shell(?:command|args)?|command(?:line|text|args)?|argv|scriptpath|executable|runcommand|terminalcommand|bash|powershell|exec)$/i;
+const UNSAFE_KEY = new Set(['__proto__', 'prototype', 'constructor']);
 
 function assertSafePayload(value, depth = 0, count = { value: 0 }) {
   if (depth > 6 || ++count.value > 500) fail('ADAPTIVE_EXPERIMENT_PAYLOAD_BOUNDS');
@@ -22,6 +23,7 @@ function assertSafePayload(value, depth = 0, count = { value: 0 }) {
     const entries = Object.entries(value);
     if (entries.length > 40) fail('ADAPTIVE_EXPERIMENT_PAYLOAD_BOUNDS');
     for (const [key, item] of entries) {
+      if (UNSAFE_KEY.has(key)) fail('ADAPTIVE_EXPERIMENT_UNSAFE_PROPERTY');
       if (SENSITIVE_KEY.test(key)) fail('ADAPTIVE_EXPERIMENT_SECRET_FIELD_FORBIDDEN');
       if (EXECUTABLE_KEY.test(key)) fail('ADAPTIVE_EXPERIMENT_EXECUTABLE_PAYLOAD_FORBIDDEN');
       assertSafePayload(item, depth + 1, count);
@@ -51,6 +53,10 @@ export function validateAdaptiveExperiment(input, {
   maxSteps = 32,
   maxDurationMs = 180_000
 } = {}) {
+  if (!Number.isSafeInteger(maxSteps) || maxSteps < 1 || maxSteps > 64 ||
+      !Number.isSafeInteger(maxDurationMs) || maxDurationMs < 1 || maxDurationMs > 900_000) {
+    fail('ADAPTIVE_EXPERIMENT_LIMITS_INVALID');
+  }
   if (!isRecord(input) || input.schema !== 'nyaninja/adaptive-experiment/v1') {
     fail('ADAPTIVE_EXPERIMENT_SCHEMA_INVALID');
   }
@@ -113,10 +119,15 @@ export function validateAdaptiveExperiment(input, {
     assertSafePayload(step.input);
     return { id: step.id, capability: step.capability, input: structuredClone(step.input) };
   });
+  const observationIds = new Set();
   if (!Array.isArray(input.observations) || input.observations.length < 1 ||
-      input.observations.length > 16 || !input.observations.every(item =>
-        isRecord(item) && Object.keys(item).every(key => ['id', 'question'].includes(key)) && ID.test(item.id ?? '') &&
-        typeof item.question === 'string' && item.question.trim() && item.question.length <= 500)) {
+      input.observations.length > 16 || !input.observations.every(item => {
+        if (!isRecord(item) || Object.keys(item).some(key => !['id', 'question'].includes(key)) ||
+            !ID.test(item.id ?? '') || observationIds.has(item.id) ||
+            typeof item.question !== 'string' || !item.question.trim() || item.question.length > 500) return false;
+        observationIds.add(item.id);
+        return true;
+      })) {
     fail('ADAPTIVE_EXPERIMENT_OBSERVATIONS_INVALID');
   }
   const budget = input.budget;
@@ -176,7 +187,7 @@ export function assertAdaptiveExperimentFence(contract, currentFence) {
  * Append a validated proposal to the existing append-only run journal.
  * The current trusted fence is required; this records intent, not execution.
  */
-export async function appendAdaptiveExperimentProposal(journal, contract, currentFence, { proposalKey = null } = {}) {
+export async function appendAdaptiveExperimentProposal(journal, contract, currentFence, { proposalKey = null, adapterBindings = [] } = {}) {
   assertAdaptiveExperimentFence(contract, currentFence);
   if (!journal || typeof journal.append !== 'function' ||
       journal.runId !== currentFence.runId ||
@@ -185,12 +196,29 @@ export async function appendAdaptiveExperimentProposal(journal, contract, curren
     fail('ADAPTIVE_EXPERIMENT_JOURNAL_FENCE_MISMATCH');
   }
   if (proposalKey !== null && !HASH.test(proposalKey)) fail('ADAPTIVE_EXPERIMENT_PROPOSAL_KEY_INVALID');
+  if (!Array.isArray(adapterBindings) || adapterBindings.length > 64 || !adapterBindings.every(binding =>
+    isRecord(binding) && ID.test(binding.capabilityId ?? '') &&
+    typeof binding.capabilityVersion === 'string' && binding.capabilityVersion.length > 0 && binding.capabilityVersion.length <= 64 &&
+    ID.test(binding.toolName ?? '') && typeof binding.toolVersion === 'string' && binding.toolVersion.length > 0 && binding.toolVersion.length <= 64 &&
+    ID.test(binding.verifierToolName ?? '') && typeof binding.verifierToolVersion === 'string' && binding.verifierToolVersion.length > 0 && binding.verifierToolVersion.length <= 64)) {
+    fail('ADAPTIVE_EXPERIMENT_ADAPTER_BINDINGS_INVALID');
+  }
+  const serializedContract = canonicalJson(contract);
+  if (new TextEncoder().encode(serializedContract).byteLength > 64 * 1024) {
+    fail('ADAPTIVE_EXPERIMENT_CONTRACT_TOO_LARGE');
+  }
+  const bindingManifest = adapterBindings.map(binding => ({
+    capabilityId: binding.capabilityId, capabilityVersion: binding.capabilityVersion,
+    toolName: binding.toolName, toolVersion: binding.toolVersion,
+    verifierToolName: binding.verifierToolName, verifierToolVersion: binding.verifierToolVersion
+  })).sort((a, b) => a.capabilityId.localeCompare(b.capabilityId));
   return journal.append({
     kind: 'event',
     name: 'adaptive_experiment.proposed',
     status: 'not_run',
     input: {
       contractDigest: contract.digest,
+      contract: structuredClone(contract),
       ...(proposalKey ? { proposalKey } : {}),
       planDigest: contract.planDigest,
       ...(contract.productGenomeDigest ? { productGenomeDigest: contract.productGenomeDigest } : {}),
@@ -203,6 +231,7 @@ export async function appendAdaptiveExperimentProposal(journal, contract, curren
       hypothesis: contract.hypothesis,
       stepCount: contract.stepCount,
       capabilities: [...new Set(contract.steps.map(step => step.capability))],
+      adapterBindings: bindingManifest,
       budget: contract.budget
     }
   });
