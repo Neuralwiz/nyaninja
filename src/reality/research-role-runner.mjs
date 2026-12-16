@@ -133,10 +133,13 @@ export async function runResearchRoleCycle({ model, question, evidence = [], con
         lifecycle: plan.lifecycle, policy: plan.policy, caveat: plan.caveat } };
     return { ...body, cycleSha256: sha256(body) };
   } catch (error) {
-    if (controller.signal.aborted && error?.code !== 'RESEARCH_ROLE_CYCLE_TIMEOUT') {
-      const reason = controller.signal.reason?.message;
-      throw new Error(reason === 'RESEARCH_ROLE_CYCLE_TIMEOUT' ? reason : 'RESEARCH_ROLE_CYCLE_ABORTED');
-    }
+    const wasAborted = controller.signal.aborted;
+    const abortReason = controller.signal.reason?.message;
+    // A failed role invalidates the whole cycle. Cancel sibling calls immediately so a
+    // malformed scout response cannot leave another paid/local model request running.
+    if (!wasAborted) controller.abort(new Error('RESEARCH_ROLE_CYCLE_FAILED'));
+    if (wasAborted && abortReason === 'RESEARCH_ROLE_CYCLE_TIMEOUT') throw new Error('RESEARCH_ROLE_CYCLE_TIMEOUT');
+    if (wasAborted && signal?.aborted) throw new Error('RESEARCH_ROLE_CYCLE_ABORTED');
     throw error;
   } finally {
     clearTimeout(timer);
