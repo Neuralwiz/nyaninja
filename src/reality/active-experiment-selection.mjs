@@ -121,6 +121,64 @@ export function selectActiveResearchExperiment({ prior, experiments, maxCostUnit
   return Object.freeze({ ...body, selectionSha256: digest(body) });
 }
 
+
+import { verifyAutonomousResearchPlan } from './autonomous-research-loop.mjs';
+
+export const PLAN_BOUND_ACTIVE_RESEARCH_SCHEMA = 'nyaninja/research/active-selection-plan-bound/v1';
+
+function validateResearchPlanBinding({ plan, prior, experiments, maxCostUnits }) {
+  if (!verifyAutonomousResearchPlan(plan) || !object(plan.experimentPlan) ||
+      !Array.isArray(plan.hypotheses) || !Array.isArray(plan.experimentPlan.ranked) ||
+      !Array.isArray(plan.experimentPlan.selected) || !object(plan.experimentPlan.budget) ||
+      !Number.isSafeInteger(plan.experimentPlan.budget.maxCostUnits) ||
+      !Number.isSafeInteger(maxCostUnits) || maxCostUnits < 0 ||
+      maxCostUnits > plan.experimentPlan.budget.maxCostUnits) {
+    fail('ACTIVE_RESEARCH_PLAN_BINDING_INVALID');
+  }
+  const planHypotheses = new Set(plan.hypotheses.map(item => item?.id));
+  const priorIds = new Set(Array.isArray(prior) ? prior.map(item => item?.hypothesisId) : []);
+  if (planHypotheses.size < 2 || planHypotheses.size !== priorIds.size ||
+      [...planHypotheses].some(id => !priorIds.has(id))) {
+    fail('ACTIVE_RESEARCH_PLAN_HYPOTHESES_MISMATCH');
+  }
+  const selectedIds = new Set(plan.experimentPlan.selected);
+  const candidates = new Map(plan.experimentPlan.ranked.map(item => [item.id, item]));
+  if (!Array.isArray(experiments) || experiments.length < 1 ||
+      experiments.some(experiment => {
+        const candidate = candidates.get(experiment?.id);
+        if (!candidate || !selectedIds.has(experiment.id) ||
+            candidate.costUnits !== experiment.costUnits ||
+            !Array.isArray(candidate.discriminates) ||
+            !Array.isArray(experiment.discriminates)) return true;
+        const expected = new Set(candidate.discriminates);
+        const actual = new Set(experiment.discriminates);
+        return expected.size !== actual.size || [...expected].some(id => !actual.has(id));
+      })) {
+    fail('ACTIVE_RESEARCH_PLAN_CANDIDATE_MISMATCH');
+  }
+}
+
+export function selectPlanBoundActiveResearchExperiment({ plan, prior, experiments, maxCostUnits = 100000 } = {}) {
+  validateResearchPlanBinding({ plan, prior, experiments, maxCostUnits });
+  const selection = selectActiveResearchExperiment({ prior, experiments, maxCostUnits });
+  const body = { schema: PLAN_BOUND_ACTIVE_RESEARCH_SCHEMA,
+    researchPlanSha256: plan.receiptSha256, selection };
+  return Object.freeze({ ...body, receiptSha256: digest(body) });
+}
+
+export function verifyPlanBoundActiveResearchSelection(receipt, plan) {
+  try {
+    if (!object(receipt) || receipt.schema !== PLAN_BOUND_ACTIVE_RESEARCH_SCHEMA ||
+        typeof receipt.receiptSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(receipt.receiptSha256) ||
+        !verifyAutonomousResearchPlan(plan) || receipt.researchPlanSha256 !== plan.receiptSha256 ||
+        !verifyActiveResearchSelection(receipt.selection)) return false;
+    validateResearchPlanBinding({ plan, prior: receipt.selection.prior,
+      experiments: receipt.selection.experimentModels, maxCostUnits: receipt.selection.maxCostUnits });
+    const { receiptSha256, ...body } = receipt;
+    return digest(body) === receiptSha256;
+  } catch { return false; }
+}
+
 export function verifyActiveResearchSelection(selection) {
   try {
     if (!object(selection) || selection.schema !== ACTIVE_RESEARCH_SELECTION_SCHEMA ||
