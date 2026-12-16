@@ -1655,6 +1655,18 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
     ? await projectCoordinator.listMissionEvents({ projectId, missionId })
     : [];
   const isNewMission = !current;
+  const persistedBotContextRaw = priorEvents.find(event =>
+    event?.type === 'mission.accepted' && event.payload?.botConversationContext
+  )?.payload?.botConversationContext ?? null;
+  const persistedBotContext = normalizeBotConversationContext(persistedBotContextRaw);
+  if (!isNewMission && persistedBotContextRaw && botConversationContext &&
+      JSON.stringify(persistedBotContext) !== JSON.stringify(botConversationContext)) {
+    throw new Error('BOT_CONVERSATION_CONTEXT_MISMATCH');
+  }
+  if (!isNewMission && !persistedBotContextRaw && botConversationContext) {
+    throw new Error('BOT_CONVERSATION_CONTEXT_NOT_BOUND_TO_MISSION');
+  }
+  botConversationContext = persistedBotContext ?? botConversationContext;
   const append = (type, payload, idempotencyKey, causationId = runId) =>
     projectCoordinator.appendMissionEvent({
       projectId, missionId, type,
@@ -1755,16 +1767,8 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
     ...(takeoverProof ? { takeoverProof } : {})
   });
   if (!lease?.claimed) throw new Error(lease?.reason || 'MISSION_RUN_LEASE_UNAVAILABLE');
-  const persistedBotContext = priorEvents.find(event =>
-    event?.type === 'mission.accepted' && event.payload?.botConversationContext
-  )?.payload?.botConversationContext ?? botConversationContext;
-  const normalizedPersistedBotContext = normalizeBotConversationContext(persistedBotContext);
-  if (botConversationContext && normalizedPersistedBotContext &&
-      JSON.stringify(botConversationContext) !== JSON.stringify(normalizedPersistedBotContext)) {
-    throw new Error('BOT_CONVERSATION_CONTEXT_MISMATCH');
-  }
   return { missionId, history, events: priorEvents, runId: effectiveRunId, resumed,
-    botConversationContext: normalizedPersistedBotContext,
+    botConversationContext,
     leaseGeneration: lease.generation, images: persistedImage ? [persistedImage] : [] };
 }
 async function appendChatMissionEvent(projectCoordinator, { projectId, missionId, runId, attemptId, type, payload, idempotencyKey = null }) {
