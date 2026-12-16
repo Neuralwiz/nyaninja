@@ -46,7 +46,7 @@ test('role runner executes isolated scouts, adversarial review and experiment de
   assert.equal(model.calls.length, 4);
   const scoutA = model.calls.find(call => call.system.includes('hypothesis_scout_a'));
   const scoutB = model.calls.find(call => call.system.includes('hypothesis_scout_b'));
-  assert.deepEqual(Object.keys(JSON.parse(scoutA.messages ?? JSON.stringify(scoutA.user))).sort(), ['budget','constraints','evidence','question']);
+  assert.deepEqual(Object.keys(scoutA.user).sort(), ['budget','constraints','evidence','question']);
   assert.deepEqual(scoutA.user, scoutB.user);
   assert.equal(cycle.roleExecution.hypothesisScoutContextIsolated, true);
   assert.equal(cycle.plan.hypotheses.length, 2);
