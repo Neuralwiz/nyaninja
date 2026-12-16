@@ -342,7 +342,7 @@ test("Game library groups versions by project and exposes a real owner-authorize
   assert.match(markup, /Spelversioner samlas under sitt projekt/);
 });
 test("Studio reveals both project libraries on mobile and keeps game launch controls horizontal", () => {
-  assert.match(html, /if\(open\)\{setGameLibraryOpen\(false\);showChatSurface\(\);loadMemory\(\);\}/);
+  assert.match(html, /function setMemoryOpen\(open\)\{[\s\S]*?if\(open\)\{[\s\S]*?setGameLibraryOpen\(false\);[\s\S]*?showChatSurface\(\);loadMemory\(\);/);
   assert.equal(decl(".game-library .mission-library-list", "display"), "grid");
   assert.equal(decl(".game-card", "flex-direction"), "column");
 });
@@ -365,6 +365,18 @@ test("Studio lists every conversation per project, continues it in place and del
   assert.match(html, /NyaNinja minns fortfarande projektet/);
 });
 
+
+test("Bot Studio reads the durable project registry without claiming runtime readiness", () => {
+  assert.match(html, /id="botStudioToggle"/);
+  assert.match(html, /id="botStudio"[^>]*hidden/);
+  assert.match(html, /\/bots/);
+  assert.match(html, /x-nyaninja-project-key/);
+  assert.match(html, /profile\.status==="active"\?"Aktiv profil":"Historisk version"/);
+  assert.match(html, /Körbarhet kontrolleras separat/);
+  assert.match(html, /executor och en separat verifierare/);
+  assert.match(css, /\.bot-studio-list/);
+  assert.match(css, /@media \(max-width:700px\)[\s\S]*?\.bot-studio-list/);
+});
 
 test("Studio conversation uses a quiet editorial transcript and a compact mobile composer", () => {
   assert.equal(decl(".chat-message.user", "align-self"), "flex-end");
