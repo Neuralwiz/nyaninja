@@ -41,7 +41,8 @@ WorldForge is a simulation capability inside the existing NyaNinja Mission runti
 - Add population/ecosystem dynamics with explicit birth, death, carrying-capacity and interaction equations; keep them separate from agent-policy behavior until their conservation and stability properties are tested.
 - Calibrate volatility distributions against real datasets; current bounded uniform variation is a synthetic stress model, not an empirically calibrated distribution.
 - Import real datasets and validated domain models; keep synthetic, calibrated, laboratory and operational evidence labels distinct.
-- Ensure generated game source consumes the exact `worldGraph` and typed interaction controls from the brief, then add a small adapter that maps player input into the existing WorldForge scenario event schema.
+- A first typed player-action adapter now maps the brief's production, demand and flow controls into the existing scenario event schema. The Mission runtime can replay one such action through the conservation-checked World Engine and journal the exact action and simulation digests. It is not yet wired to the generated game's browser input loop; that integration still needs an explicit client-to-Mission transport and replay/sequence policy.
+- Ensure generated game source consumes the exact `worldGraph` and typed interaction controls from the brief, then connect the player-action runtime method through a narrow, authenticated game-session adapter.
 - Connect the brief's asset requests to the existing game asset pipeline and Art Bible, retaining source world IDs and manifest hashes in every asset receipt.
 - Connect browser build/playtest receipts and Runtime Capture/Evidence Packet digests directly to Reality observations through trusted receipt adapters; caller-supplied references alone remain unverified.
 - Build a visual world viewer only after the simulation/evidence contracts remain stable.
