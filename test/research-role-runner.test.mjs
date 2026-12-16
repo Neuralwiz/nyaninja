@@ -73,9 +73,11 @@ test('Mission role runner enforces one bounded role cycle per run and journals t
     constraints: ['offline only'], budget };
   const receipt = await tool.execute(input);
   assert.equal(verifyResearchRoleCycle(receipt), true);
-  assert.equal(events.length, 1);
-  assert.equal(events[0].type, 'mission.research_role_cycle_completed');
-  assert.equal(events[0].modelCalls, 4);
+  const completedEvents = events.filter(event => event.type === 'mission.research_role_cycle_completed');
+  assert.equal(completedEvents.length, 1);
+  assert.equal(completedEvents[0].modelCalls, 4);
+  assert.equal(events.filter(event => event.type === 'agent.model_started').length, 4);
+  assert.equal(events.filter(event => event.type === 'agent.model_completed').length, 4);
   assert.equal(model.calls.length, 4);
   await assert.rejects(() => tool.execute(input), /RESEARCH_ROLE_CYCLE_RUN_LIMIT/);
   assert.equal(model.calls.length, 4);
