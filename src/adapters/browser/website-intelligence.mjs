@@ -93,6 +93,22 @@ function portalIdentityTokens(query) {
 export const isPortalDiscoveryQuery = query => PORTAL_QUERY.test(String(query ?? ''));
 export const isAppDirectoryQuery = query => APP_DIRECTORY_QUERY.test(String(query ?? ''));
 
+/** Keep the original owner goal as a hard constraint when the model reformulates a portal search. */
+export function constrainPortalSearchQuery(query, ownerGoal = '') {
+  const proposed = String(query ?? '').trim();
+  const goal = String(ownerGoal ?? '').trim();
+  if (!isPortalDiscoveryQuery(goal) || isAppDirectoryQuery(goal)) return proposed.slice(0, 400);
+  const domains = portalDomainHints(goal);
+  const identity = portalIdentityTokens(goal);
+  const normalizedProposed = normalizeSearchText(proposed);
+  const missingIdentity = identity.filter(token => !normalizedProposed.includes(token));
+  const domainClause = domains.length && !domains.some(domain => proposed.toLowerCase().includes(domain))
+    ? ' site:' + domains[0]
+    : '';
+  const identityClause = missingIdentity.length ? ' ' + missingIdentity.join(' ') : '';
+  return (proposed + identityClause + domainClause).trim().slice(0, 400);
+}
+
 /**
  * Return only plausible first-party candidates for portal discovery.
  * A search result is never itself proof that a domain is official: callers must inspect it.
