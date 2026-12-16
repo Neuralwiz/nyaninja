@@ -1,7 +1,9 @@
 import { runResearchRoleCycle, verifyResearchRoleCycle } from '../reality/research-role-runner.mjs';
 
-export function createResearchRoleRunnerTool({ model, emit } = {}) {
+export function createResearchRoleRunnerTool({ model, emit, maxCyclesPerRun = 1 } = {}) {
   if (typeof emit !== 'function') throw new Error('RESEARCH_ROLE_RUNNER_EMITTER_REQUIRED');
+  if (!Number.isInteger(maxCyclesPerRun) || maxCyclesPerRun < 1 || maxCyclesPerRun > 2) throw new Error('RESEARCH_ROLE_RUNNER_LIMIT_INVALID');
+  let cyclesUsed = 0;
   return {
     name: 'mission_research_role_run',
     description: 'Actually runs four bounded, tool-free specialist model calls: two independent hypothesis scouts in parallel, an adversarial reviewer and an experiment designer. The deterministic compiler validates all proposals. Uses the configured Mission model adapter; no automatic paid-provider fallback. Independent verification and Research Memory remain separate steps.',
@@ -17,6 +19,8 @@ export function createResearchRoleRunnerTool({ model, emit } = {}) {
     }, required: ['question','evidence','budget'], additionalProperties: false },
     execute: async input => {
       if (typeof model?.complete !== 'function') throw new Error('RESEARCH_ROLE_MODEL_UNAVAILABLE');
+      if (cyclesUsed >= maxCyclesPerRun) throw new Error('RESEARCH_ROLE_CYCLE_RUN_LIMIT');
+      cyclesUsed += 1;
       const cycle = await runResearchRoleCycle({ ...input, model });
       if (!verifyResearchRoleCycle(cycle)) throw new Error('RESEARCH_ROLE_CYCLE_RECEIPT_INVALID');
       const receipt = { ...cycle };
