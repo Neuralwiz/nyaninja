@@ -6,9 +6,10 @@ test('website map turns browser observations into bounded semantic affordances',
   const map = buildWebsiteMap({
     title: 'Account checkout',
     url: 'https://shop.example/checkout?session=private',
+    totalNodes: 25,
     nodes: [
       { ref: 'e1', role: 'heading', tag: 'h1', name: 'Checkout' },
-      { ref: 'e2', role: 'searchbox', tag: 'input', name: 'Search products', form: { search: true, method: 'get' } },
+      { ref: 'e2', role: 'searchbox', tag: 'input', name: 'Search products', box: [10, 20, 200, 30], form: { search: true, method: 'get' } },
       { ref: 'e3', role: 'textbox', tag: 'input', inputType: 'password', name: 'Password', sensitive: true, form: { password: true, method: 'post' } },
       { ref: 'e4', role: 'button', name: 'Place order', submitsForm: true },
       { ref: 'e5', role: 'link', name: 'Returns', href: 'https://shop.example/returns' },
@@ -20,6 +21,9 @@ test('website map turns browser observations into bounded semantic affordances',
     frames: [{ prefix: 'f123', title: 'Payment provider', url: 'https://pay.example/frame?token=private#top', nodes: [{ ref: 'f123e1', role: 'textbox', name: 'Card number', sensitive: true }] }]
   });
   assert.equal(map.schema, 'nyaninja/website-map/v1');
+  assert.deepEqual(map.coverage, { observedElements: 10, totalElements: 25, truncated: true });
+  assert.ok(map.planningHints.includes('page_map_is_truncated_expand_snapshot_before_claiming_form_or_navigation_completeness'));
+  assert.deepEqual(map.affordances.fields.find(field => field.label === 'Search products').box, [10, 20, 200, 30]);
   assert.deepEqual(map.structure.headings.map(item => item.text), ['Checkout']);
   assert.deepEqual(map.affordances.signals, ['search', 'authentication', 'form_submission', 'commerce']);
   assert.equal(map.affordances.fields.length, 5);
@@ -50,6 +54,7 @@ test('website map links controls, menus, dialogs and form fields into one semant
   assert.equal(map.affordances.menus[0].expanded, true);
   assert.equal(map.affordances.menus[0].controls, 'account-menu');
   assert.equal(map.affordances.dialogs[0].label, 'Confirm changes');
+  assert.equal(map.affordances.dialogs.length, 1, 'dialog containers and their child controls must not duplicate one dialog');
   assert.equal(map.affordances.forms.length, 1);
   assert.deepEqual(map.affordances.forms[0].fieldRefs, ['e5', 'e6']);
   assert.deepEqual(map.affordances.forms[0].submitRefs, ['e7']);
