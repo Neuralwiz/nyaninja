@@ -52,7 +52,7 @@ test('falsified outcomes create mechanism-discovery gaps rather than being disca
   assert.equal(memory.history.counts.falsified, 1);
   assert.equal(memory.knowledgeGaps[0].id, 'gap_thermal-test_thermal_margin_counterexample');
   assert.equal(memory.nextIteration.selected.length, 0);
-  assert.equal(memory.nextIteration.designBrief.reason, 'No affordable candidate currently covers an unresolved gap.');
+  assert.equal(memory.nextIteration.designBrief.reason, 'No affordable, non-repeated candidate currently covers an unresolved gap.');
 });
 
 test('successful verification closes explicitly linked gaps and memory blocks repeated experiment IDs', () => {
