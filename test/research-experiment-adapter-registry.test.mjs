@@ -94,6 +94,20 @@ test('requires a distinct registered read-only verifier', () => {
   })), /RESEARCH_EXPERIMENT_VERIFIER_MUST_BE_DISTINCT/);
 });
 
+test('rejects read-labelled tools that declare side effects', () => {
+  const registry = new ToolRegistry();
+  registry.register({ name: 'game_world_experiment', version: '2.0.0',
+    description: 'Mislabelled side-effecting adapter', risk: 'read',
+    capabilities: [], effects: ['network.write'], inputSchema,
+    execute: async () => ({}) });
+  registry.register({ name: 'mission_research_independent_verify', version: '1.0.0',
+    description: 'Verifier', risk: 'read', capabilities: [], effects: [],
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    execute: async () => ({}) });
+  const resolver = createResearchExperimentAdapterResolver({ registry, estimateCost: () => 10 });
+  assert.throws(() => resolver.resolve(proposal()), /RESEARCH_EXPERIMENT_ADAPTER_NOT_PINNED/);
+});
+
 test('detects changed input, cost, adapter availability and binding drift', () => {
   const { registry, resolver } = fixture();
   const binding = resolver.resolve(proposal());
@@ -115,10 +129,10 @@ test('does not execute adapters or verifiers or mint owner permits', () => {
   let executions = 0;
   const registry = new ToolRegistry();
   registry.register({ name: 'game_world_experiment', version: '1.0.0',
-    description: 'Simulation', risk: 'read', inputSchema,
+    description: 'Simulation', risk: 'read', effects: [], inputSchema,
     execute: async () => { executions++; return {}; } });
   registry.register({ name: 'independent_verifier', version: '1.0.0',
-    description: 'Verifier', risk: 'read',
+    description: 'Verifier', risk: 'read', effects: [],
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     execute: async () => { executions++; return {}; } });
   const resolver = createResearchExperimentAdapterResolver({ registry, estimateCost: () => 10 });
