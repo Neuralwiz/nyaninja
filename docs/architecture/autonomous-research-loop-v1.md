@@ -16,7 +16,7 @@ The Mission research loop compiles agent-proposed research artifacts into one bo
 2. Validate every evidence reference and every hypothesis/experiment identifier.
 3. Rank experiments deterministically by budget admissibility, adversarial challenge coverage, declared cost and stable identifier. This is prioritization, not estimated information gain.
 4. Keep evidence gaps, weak evidence and uncovered hypotheses explicit.
-5. Record state transitions: `proposed → approved → running → completed`, with `rejected` and `blocked` terminal alternatives. Skipping approval or reopening terminal states is rejected.
+5. Record state transitions: `proposed → approved → running → completed`, with `rejected` and `blocked` terminal alternatives. Approval requires an approval-receipt digest, starting requires an execution-permit digest, and completion requires an independent-verification receipt digest. Skipping gates or reopening terminal states is rejected.
 6. Require human approval before external data collection, physical actions, paid calls or model-scope changes.
 
 ## Safety and scientific limits
