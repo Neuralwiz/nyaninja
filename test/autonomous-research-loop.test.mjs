@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { planAutonomousResearch, verifyAutonomousResearchPlan, transitionResearchLifecycle } from '../src/reality/autonomous-research-loop.mjs';
 import { createAutonomousResearchTool, createResearchLifecycleTool } from '../src/core/mission-autonomous-research-tools.mjs';
+import { independentlyVerifyResearchResult } from '../src/reality/research-result-verifier.mjs';
+import { createResearchResultVerifierTool } from '../src/core/mission-research-verifier-tool.mjs';
 
 const packet = {
   question: 'Which habitat insulation strategy best preserves thermal margin under a declared dust-event scenario?',
@@ -24,16 +26,17 @@ const packet = {
   experiments: [
     { id: 'matched-offline-sim', question: 'Does the candidate improve declared thermal margin?',
       discriminates: ['baseline-insulation','layered-insulation'], method: 'Run matched deterministic scenarios with identical boundary conditions.',
-      requiredEvidence: ['temperature trace'], falsification: 'Candidate fails to improve the predeclared margin.',
+      requiredEvidence: ['temperature trace'], acceptanceCriteria: [{ metric: 'thermal_margin', operator: 'gte', threshold: 5, unit: 'C' }], falsification: 'Candidate fails to improve the predeclared margin.',
       costUnits: 1, executionClass: 'offline' },
     { id: 'field-measurement', question: 'Does the physical assembly match the declared thermal properties?',
       discriminates: ['layered-insulation'], method: 'Collect instrumented thermal measurements.',
-      requiredEvidence: ['calibrated sensor trace'], falsification: 'Measured properties fall outside the declared range.',
+      requiredEvidence: ['calibrated sensor trace'], acceptanceCriteria: [{ metric: 'heat_loss', operator: 'lte', threshold: 2, unit: 'W' }], falsification: 'Measured properties fall outside the declared range.',
       costUnits: 5, executionClass: 'physical' }
   ],
   evidence: [
     { id: 'baseline-test', kind: 'test', description: 'Baseline conceptual run', status: 'derived' },
-    { id: 'published-study', kind: 'paper', description: 'Published insulation estimate', status: 'published', sourceRef: 'paper:rev-2' }
+    { id: 'published-study', kind: 'paper', description: 'Published insulation estimate', status: 'published', sourceRef: 'paper:rev-2' },
+    { id: 'thermal-measurement', kind: 'measurement', description: 'Independent thermal test data', status: 'measured', sourceRef: 'dataset:thermal-17' }
   ],
   budget: { maxExperiments: 2, maxCostUnits: 5 }
 };
@@ -78,4 +81,31 @@ test('Mission tools journal proposal receipts and lifecycle transitions', async 
     current: 'proposed', next: 'approved', approvalReceiptSha256: 'b'.repeat(64), reason: 'Owner approved bounded offline experiment plan.' });
   assert.equal(transition.transition.to, 'approved');
   assert.equal(events[1].type, 'mission.research_lifecycle_transitioned');
+});
+
+test('independent verifier recomputes criteria and refuses untraceable evidence', () => {
+  const plan = planAutonomousResearch(packet);
+  const result = independentlyVerifyResearchResult({ plan, experimentId: 'matched-offline-sim',
+    evaluatorId: 'independent-evaluator-v1',
+    observations: [{ metric: 'thermal_margin', value: 6, unit: 'C', evidenceRef: 'thermal-measurement' }] });
+  assert.equal(result.verdict, 'criteria_satisfied');
+  assert.equal(result.checks[0].status, 'pass');
+  assert.equal(independentlyVerifyResearchResult({ plan, experimentId: 'matched-offline-sim',
+    evaluatorId: 'independent-evaluator-v1',
+    observations: [{ metric: 'thermal_margin', value: 3, unit: 'C', evidenceRef: 'thermal-measurement' }] }).verdict, 'falsified');
+  assert.throws(() => independentlyVerifyResearchResult({ plan, experimentId: 'matched-offline-sim',
+    evaluatorId: 'independent-evaluator-v1',
+    observations: [{ metric: 'thermal_margin', value: 6, unit: 'C', evidenceRef: 'baseline-test' }] }),
+    /RESEARCH_OBSERVATION_EVIDENCE_INSUFFICIENT/);
+});
+
+test('Mission independent verifier journals the recomputed result receipt', async () => {
+  const events = [];
+  const plan = planAutonomousResearch(packet);
+  const tool = createResearchResultVerifierTool({ emit: event => events.push(event) });
+  const result = await tool.execute({ plan, experimentId: 'matched-offline-sim',
+    evaluatorId: 'independent-evaluator-v1',
+    observations: [{ metric: 'thermal_margin', value: 6, unit: 'C', evidenceRef: 'thermal-measurement' }] });
+  assert.equal(events[0].type, 'mission.research_independently_verified');
+  assert.equal(events[0].verificationSha256, result.verificationSha256);
 });
