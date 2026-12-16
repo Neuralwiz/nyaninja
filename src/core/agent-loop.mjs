@@ -293,8 +293,8 @@ export async function runAgent({
    catch { admittedLessons=[]; }
   }
   return rankAdaptiveStrategies({
-   environment,registry,failedToolName:toolName,diagnosis,failedStatus,receipts:allReceipts,
-   admittedLessons,learningScope
+   environment,registry,failedToolName:toolName,diagnosis,failedStatus,failureSignature:failureCode,
+   projectId:projectId??missionIdentity?.projectId,receipts:allReceipts,admittedLessons,learningScope
   });
  };
  await record({

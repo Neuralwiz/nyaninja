@@ -109,7 +109,7 @@ test('causal lessons influence ranking only under an exact admitted scope', () =
   const decision = rankAdaptiveStrategies({
     environment, registry: registryValue, failedToolName: 'browser_read',
     diagnosis: { category: 'transient_failure', stopCurrentPath: false },
-    failedStatus: 'failed', learningScope, admittedLessons: [lesson]
+    failedStatus: 'failed', failureSignature: 'NETWORK_TIMEOUT', projectId: 'project-a', learningScope, admittedLessons: [lesson]
   });
   assert.equal(decision.selected.toolName, 'browser_extract');
   assert.equal(decision.selected.learnedLessonCount, 1);
@@ -120,7 +120,7 @@ test('causal lessons influence ranking only under an exact admitted scope', () =
   const rejected = rankAdaptiveStrategies({
     environment, registry: registryValue, failedToolName: 'browser_read',
     diagnosis: { category: 'transient_failure', stopCurrentPath: false },
-    failedStatus: 'failed', learningScope, admittedLessons: [wrongEnvironment]
+    failedStatus: 'failed', failureSignature: 'NETWORK_TIMEOUT', projectId: 'project-a', learningScope, admittedLessons: [wrongEnvironment]
   });
   assert.equal(rejected.selected.learnedLessonCount, 0);
 });

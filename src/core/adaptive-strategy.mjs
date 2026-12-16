@@ -113,7 +113,7 @@ function receiptHistory(receipts, toolName) {
 
 /** Rank alternatives from actual capabilities, scoped admitted lessons and bounded operation history. */
 export function rankAdaptiveStrategies({
-  environment, registry, failedToolName, diagnosis, failedStatus = 'failed',
+  environment, registry, failedToolName, diagnosis, failedStatus = 'failed', failureSignature = null, projectId = null,
   receipts = [], admittedLessons = [], learningScope = null
 } = {}) {
   if (!environment || environment.schema !== 'nyaninja/adaptive-environment/v1' ||
@@ -123,6 +123,7 @@ export function rankAdaptiveStrategies({
   const exactLearningScope = learningScope &&
     learningScope.environmentDigest === environment.digest &&
     learningScope.taskType === 'adaptive-tool-recovery:' + failedToolName &&
+    learningScope.failureSignature === failureSignature && learningScope.projectId === projectId &&
     DIGEST.test(learningScope.evaluatorDigest ?? '') && DIGEST.test(learningScope.toolchainDigest ?? '') &&
     typeof learningScope.projectId === 'string' && typeof learningScope.failureSignature === 'string'
       ? learningScope : null;
