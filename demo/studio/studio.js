@@ -2314,11 +2314,17 @@ function renderBotCapabilityOptions(){
   select.append(option);
  }
  select.disabled=!botCapabilityBindings.length;
- $("#botCreateSubmit").disabled=!botCapabilityBindings.length||botProfileMutation;
  $("#botCreatePermissions").textContent=botCapabilityBindings.length
   ?"Behörigheter hämtas från vald verifierad koppling: "+botCapabilityBindings[0].permissions.join(", ")
   :"Skapa en ny chatt för att uppdatera runtime-kontrollen. Kapabiliteter visas först när executor och oberoende verifierare har bekräftats.";
  select.onchange=updateBotCapabilityPolicy;
+ syncBotCreateSubmit();
+}
+function syncBotCreateSubmit(){
+ const submit=$("#botCreateSubmit"),select=$("#botCreateForm [name=capability]");
+ if(!submit||!select)return;
+ const selected=botCapabilityBindings.some(item=>select.value===item.capability.id+"@"+item.capability.version);
+ submit.disabled=botProfileMutation||!selected||botReadiness?.freshness!=="fresh"||botReadiness?.missionExecution?.enabled!==true;
 }
 function updateBotCapabilityPolicy(){
  const select=$("#botCreateForm [name=capability]");
@@ -2330,6 +2336,7 @@ function updateBotCapabilityPolicy(){
  $("#botCreatePermissions").textContent=binding
   ?"Behörigheter från verifierad koppling: "+binding.permissions.join(", ")
   :"Välj en kapabilitet för att se dess bundna behörigheter.";
+ syncBotCreateSubmit();
 }
 function setBotCreateOpen(open){
  const panel=$("#botCreatePanel");if(!panel)return;
@@ -2421,7 +2428,7 @@ async function createBotProfile(form){
   await loadBotProfiles();$("#botStudioStatus").textContent="Profilen registrerades. Den är inte automatiskt körklar.";
  }catch(error){
   $("#botStudioStatus").textContent=error.message==="MISSION_BOT_PROFILE_VERSION_ALREADY_EXISTS"?"Den profilversionen finns redan. Välj ett nytt bot-ID.":"Profilen kunde inte registreras: "+String(error.message||"okänt fel").slice(0,120);
- }finally{botProfileMutation=false;submit.disabled=false;submit.textContent="Registrera profil";}
+ }finally{botProfileMutation=false;syncBotCreateSubmit();submit.textContent="Registrera profil";}
 }
 async function retireBotProfile(profile){
  if(botProfileMutation||!profile?.id||!profile?.version)return;
