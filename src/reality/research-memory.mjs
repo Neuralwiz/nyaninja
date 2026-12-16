@@ -57,12 +57,12 @@ export function compileResearchMemory({ question, cycles, knowledgeGaps = [], ca
         if (!gaps.some(gap => gap.id === id)) gaps.push({ id, question: 'What observation is needed to evaluate ' + check.metric + '?',
           reason: check.reason === 'unit_mismatch' ? 'The observed unit did not match the predeclared criterion unit.'
             : 'The required metric observation was absent from the verification packet.',
-          requiredEvidence: ['independent observation for ' + check.metric + ' with declared unit'], priority: 5 });
+          requiredEvidence: ['independent observation for ' + check.metric + ' with declared unit'], resolvesOnMetrics: [check.metric], priority: 5 });
       } else if (check.status === 'fail') {
         const id = 'gap_' + outcome.experimentId + '_' + check.metric + '_counterexample';
         if (!gaps.some(gap => gap.id === id)) gaps.push({ id, question: 'Which mechanism explains the failed ' + check.metric + ' criterion?',
           reason: 'A source-linked observation contradicted the predeclared acceptance criterion; mechanism remains unresolved.',
-          requiredEvidence: ['replicated measurement', 'mechanism-discriminating observation'], priority: 4 });
+          requiredEvidence: ['replicated measurement', 'mechanism-discriminating observation'], resolvesOnMetrics: [check.metric], priority: 4 });
       }
     }
   }
