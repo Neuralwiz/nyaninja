@@ -33,7 +33,7 @@ test('website map turns browser observations into bounded semantic affordances',
   assert.equal(map.blockers.length, 4);
   assert.equal(map.frames[0].nodeCount, 1);
   assert.equal(map.frames[0].url, 'https://pay.example/frame');
-  assert.equal(map.counts.elements, 8);
+  assert.equal(map.counts.elements, 10);
 });
 
 test('website map tolerates empty, malformed and oversized observations', () => {
