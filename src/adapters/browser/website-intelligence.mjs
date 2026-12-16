@@ -72,7 +72,7 @@ const APP_DIRECTORY_HOSTS = new Set(['play.google.com', 'apps.apple.com', 'itune
 const SEARCH_STOP_WORDS = new Set([
   'the','and','for','with','from','official','officiell','officiella','website','webbplats','site','login','logga','loggar','inloggning','inlogg','portal',
   'sverige','sweden','how','where','find','hitta','till','pa','och','att','mina','min','mitt','kan','du','fylla','fyll',
-  'fragor','fraga','jag','om','det','behovs','behövs','självskattning','sjalvskattning','self','assessment','questions',
+  'fragor','fraga','jag','om','det','behovs','behövs','självskattning','sjalvskattning','sjalvskattningsfragor','self','assessment','questions',
   'question','fill','out','complete','my','me','please','could','would','need','to','a','an','is','on','at','in'
 ]);
 const normalizeSearchText = value => String(value ?? '').toLowerCase().normalize('NFD')
