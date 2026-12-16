@@ -27,7 +27,14 @@ export function buildWebsiteMap(snapshot = {}) {
   const actions = nodes.filter(node => ACTION_ROLES.has(node.role) || node.submitsForm === true)
     .slice(0, 24).map(node => ({ ref: node.ref, role: node.role, label: labelOf(node), submitsForm: node.submitsForm === true, disabled: node.disabled === true, offscreen: node.offscreen === true, covered: Boolean(node.covered) }));
   const fields = nodes.filter(node => FIELD_ROLES.has(node.role) || ['input', 'textarea', 'select'].includes(node.tag))
-    .slice(0, 24).map(node => ({ ref: node.ref, role: node.role, label: labelOf(node), inputType: clean(node.inputType, 32), sensitive: node.sensitive === true, disabled: node.disabled === true, offscreen: node.offscreen === true, form: node.form ? { method: clean(node.form.method, 8), search: node.form.search === true, password: node.form.password === true } : null }));
+    .slice(0, 24).map(node => ({
+      ref: node.ref, role: node.role, label: labelOf(node), inputType: clean(node.inputType, 32),
+      sensitive: node.sensitive === true, disabled: node.disabled === true, required: node.required === true, invalid: node.invalid === true,
+      ...(Number.isSafeInteger(node.minLength) && node.minLength >= 0 ? { minLength: node.minLength } : {}),
+      ...(Number.isSafeInteger(node.maxLength) && node.maxLength >= 0 ? { maxLength: node.maxLength } : {}),
+      ...(Array.isArray(node.options) && node.options.length ? { options: node.options.slice(0, 20).map(option => clean(option, 80)) } : {}),
+      offscreen: node.offscreen === true, form: node.form ? { method: clean(node.form.method, 8), search: node.form.search === true, password: node.form.password === true } : null
+    }));
   const links = nodes.filter(node => node.role === 'link' && typeof node.href === 'string' && (node.href.startsWith('https://') || node.href.startsWith('http://')))
     .slice(0, 24).map(node => ({ ref: node.ref, label: labelOf(node), href: safePageUrl(node.href, 500), offscreen: node.offscreen === true })).filter(node => node.href);
   const blockers = nodes.filter(node => node.disabled || node.covered || node.sensitive)
@@ -41,6 +48,8 @@ export function buildWebsiteMap(snapshot = {}) {
   const planningHints = ['refresh_snapshot_after_navigation_or_material_change'];
   if (blockers.some(item => item.coveredBy || item.disabled)) planningHints.unshift('resolve_overlays_or_disabled_targets_before_interaction');
   if (fields.some(item => item.sensitive)) planningHints.unshift('use_owner_handoff_for_sensitive_input');
+  if (fields.some(item => item.required)) planningHints.unshift('complete_required_fields_before_submission');
+  if (fields.some(item => item.invalid)) planningHints.unshift('resolve_field_validation_errors_before_submission');
   if (actions.some(item => item.submitsForm)) planningHints.unshift('verify_form_intent_and_require_owner_approval_before_submission');
   if (signals.includes('commerce')) planningHints.unshift('treat_purchase_and_payment_as_consequential');
   return {
