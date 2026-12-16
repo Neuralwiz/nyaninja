@@ -1,4 +1,5 @@
-import { createHash } from 'node:crypto';
+import { createHash, createHash as createGitHash } from 'node:crypto';
+import { Buffer } from 'node:buffer';
 
 const API = 'https://api.github.com';
 const API_VERSION = '2022-11-28';
@@ -110,6 +111,93 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch 
     return [...repositories.values()].sort((a, b) => a.fullName.localeCompare(b.fullName));
   }
 
+  async function materializeSnapshot({ snapshot, writeFiles } = {}) {
+    if (typeof writeFiles !== 'function' || !snapshot || typeof snapshot !== 'object') {
+      fail('GITHUB_SNAPSHOT_MATERIALIZER_CONFIGURATION_INVALID');
+    }
+    const manifest = snapshot.manifest;
+    if (!manifest || manifest.schema !== 'nyaninja/github-repository-manifest/v1' ||
+        manifest.provider !== 'github' || !validRepository(manifest.repository) ||
+        !/^[a-f0-9]{40,64}$/i.test(manifest.resolvedCommitSha ?? '') ||
+        !/^[a-f0-9]{40,64}$/i.test(manifest.upstreamTreeSha ?? '') ||
+        !Array.isArray(manifest.files) || manifest.files.length > MAX_FILES ||
+        manifest.complete !== true || !Array.isArray(manifest.unsupportedPaths) ||
+        manifest.unsupportedPaths.length !== 0) {
+      fail('GITHUB_SNAPSHOT_NOT_MATERIALIZABLE');
+    }
+    const expectedManifestDigest = createHash('sha256').update(canonicalJson(manifest)).digest('hex');
+    if (snapshot.manifestSha256 !== expectedManifestDigest) fail('GITHUB_SNAPSHOT_MANIFEST_DIGEST_MISMATCH');
+    if (manifest.files.some(file => !safePath(file?.path) ||
+        !/^[a-f0-9]{40}$/i.test(file?.sha ?? '') ||
+        !Number.isSafeInteger(file?.size) || file.size < 0 ||
+        !['100644', '100755'].includes(file?.mode ?? '100644') ||
+        isSensitivePath(file.path))) {
+      fail('GITHUB_SNAPSHOT_FILE_MANIFEST_INVALID');
+    }
+    const totalBytes = manifest.files.reduce((sum, file) => sum + file.size, 0);
+    if (!Number.isSafeInteger(totalBytes) || totalBytes > MAX_TOTAL_BYTES ||
+        totalBytes !== manifest.totalBytes || manifest.fileCount !== manifest.files.length) {
+      fail('GITHUB_SNAPSHOT_SIZE_MISMATCH');
+    }
+    const [owner, name] = manifest.repository.split('/');
+    const base = '/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(name);
+    const files = [];
+    for (const entry of manifest.files) {
+      const blob = await api(base + '/git/blobs/' + encodeURIComponent(entry.sha));
+      if (blob?.sha?.toLowerCase() !== entry.sha.toLowerCase() ||
+          blob?.encoding !== 'base64' || typeof blob.content !== 'string' ||
+          blob.content.length > Math.ceil((entry.size + 2) / 3) * 4 + 8 ||
+          !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?\\s*$/.test(blob.content)) {
+        fail('GITHUB_SNAPSHOT_BLOB_RESPONSE_INVALID');
+      }
+      const compact = blob.content.replace(/\\s/g, '');
+      const bytes = Buffer.from(compact, 'base64');
+      if (bytes.length !== entry.size || bytes.toString('base64') !== compact) {
+        fail('GITHUB_SNAPSHOT_BLOB_SIZE_OR_ENCODING_MISMATCH');
+      }
+      const gitBlobSha = createGitHash('sha1').update('blob ' + bytes.length + '\\0').update(bytes).digest('hex');
+      if (gitBlobSha !== entry.sha.toLowerCase()) fail('GITHUB_SNAPSHOT_BLOB_DIGEST_MISMATCH');
+      files.push(Object.freeze({
+        path: entry.path, mode: entry.mode ?? '100644', size: bytes.length,
+        gitBlobSha, sha256: createHash('sha256').update(bytes).digest('hex'),
+        contentBase64: compact
+      }));
+    }
+    const receipt = {
+      schema: 'nyaninja/github-materialized-snapshot/v1',
+      repository: manifest.repository,
+      repositoryId: manifest.repositoryId,
+      requestedRef: manifest.requestedRef,
+      resolvedCommitSha: manifest.resolvedCommitSha,
+      upstreamTreeSha: manifest.upstreamTreeSha,
+      manifestSha256: expectedManifestDigest,
+      fileCount: files.length,
+      totalBytes,
+      files: files.map(({ path, mode, size, gitBlobSha, sha256 }) =>
+        ({ path, mode, size, gitBlobSha, sha256 }))
+    };
+    const receiptSha256 = createHash('sha256').update(canonicalJson(receipt)).digest('hex');
+    const writeResult = await writeFiles(Object.freeze({
+      repository: manifest.repository,
+      commitSha: manifest.resolvedCommitSha,
+      manifestSha256: expectedManifestDigest,
+      files: Object.freeze(files),
+      receipt: Object.freeze({ ...receipt, receiptSha256 })
+    }));
+    if (writeResult?.committed !== true || writeResult?.durable !== true) {
+      fail('GITHUB_SNAPSHOT_WORKSPACE_COMMIT_UNCONFIRMED');
+    }
+    return Object.freeze({
+      status: 'materialized',
+      repository: manifest.repository,
+      commitSha: manifest.resolvedCommitSha,
+      manifestSha256: expectedManifestDigest,
+      receiptSha256,
+      fileCount: files.length,
+      totalBytes
+    });
+  }
+
   async function createSnapshot({ repository, ref } = {}) {
     if (!validRepository(repository)) fail('GITHUB_REPOSITORY_NAME_INVALID');
     if (ref !== undefined && !validRef(ref)) fail('GITHUB_REPOSITORY_REF_INVALID');
@@ -184,7 +272,7 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch 
     });
   }
 
-  return Object.freeze({ verifyConnection, listAccessibleRepositories, createSnapshot });
+  return Object.freeze({ verifyConnection, listAccessibleRepositories, createSnapshot, materializeSnapshot });
 }
 
 async function tokenRequest({ clientId, clientSecret, body, fetchImpl = fetch } = {}) {
