@@ -38,6 +38,10 @@ test('page perception bounds text copied during snapshots, action verification a
   assert.match(pageSource, /deepText\(6000\)/, 'settle polls must not repeatedly copy an unbounded page');
   assert.match(pageSource, /deepText\(input\.maxText\)/, 'snapshots use their requested text budget');
   assert.match(pageSource, /deepText\(12000\)/, 'action verification has a fixed text budget');
+  assert.match(pageSource, /aria-expanded/, 'menu and disclosure state must be observed');
+  assert.match(pageSource, /aria-haspopup/, 'popup relationships must be observed');
+  assert.match(pageSource, /aria-controls/, 'controlled regions must be linked to their trigger');
+  assert.match(pageSource, /data-nyaninja-ref-seq/, 'semantic form refs remain stable within the browser document');
   assert.match(pageSource, /const deepIncludesText = query =>/, 'explicit text expectations search beyond the bounded context excerpt');
   assert.match(pageSource, /const hints = \[el\.type, el\.autocomplete, el\.name, el\.id, el\.getAttribute\('aria-label'\)/, 'sensitive detection considers all field identifiers and accessible labels');
   assert.match(pageSource, /personnummer\|samordningsnummer\|bankid/, 'national identifiers and BankID fields are routed through owner handoff');
