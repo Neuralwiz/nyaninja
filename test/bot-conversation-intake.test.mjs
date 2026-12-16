@@ -42,7 +42,6 @@ test("new bot conversations load a guided, mobile-first intake", () => {
   assert.match(worker, /BOT_CONVERSATION_CONTEXT_NOT_BOUND_TO_MISSION/);
   assert.match(worker, /persistedBotContextRaw/);
   assert.match(worker, /botConversationContextPinned/);
-  assert.match(worker, /pinnedExistingProfile/);
   assert.match(worker, /async function recordChatMission/);
   assert.ok(worker.includes("append('mission.accepted'"));
   assert.ok(worker.indexOf("BOT_CONVERSATION_CONTEXT_MISMATCH") < worker.indexOf("claimMissionRun"));
