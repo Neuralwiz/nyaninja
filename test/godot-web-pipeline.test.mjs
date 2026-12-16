@@ -88,7 +88,7 @@ test('keeps export, immutable publication, runtime and gameplay on one artifact 
       return { status: 'completed', ledger: { artifactDigest: input.artifactDigest, verdict: 'inconclusive' } };
     }
   });
-  assert.equal(result.status, 'playtest_completed');
+  assert.equal(result.status, 'playtest_completed', JSON.stringify(result));
   assert.equal(result.claimVerdict, 'inconclusive');
   assert.equal(result.exportStatus, 'published');
   assert.equal(result.publicationStatus, 'published');
@@ -114,7 +114,7 @@ test('does not run gameplay when the Godot engine startup handshake is not prove
     claims: [],
     runGameplayPlaytest: async () => { gameplayCalls++; return { status: 'completed' }; }
   });
-  assert.equal(result.status, 'not_ready');
+  assert.equal(result.status, 'not_ready', JSON.stringify(result));
   assert.equal(result.runtimeStatus, 'not_ready');
   assert.equal(result.gameplayStatus, 'not_run');
   assert.equal(gameplayCalls, 0);
