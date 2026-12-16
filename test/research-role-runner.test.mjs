@@ -99,3 +99,21 @@ test('role runner validates budget and evidence before spending model calls', as
     evidence, constraints: [], budget: { maxExperiments: 0, maxCostUnits: 1 } }), /RESEARCH_ROLE_CYCLE_INPUT_INVALID/);
   assert.equal(model.calls.length, 0);
 });
+
+test('a failed independent scout aborts its still-running sibling model call', async () => {
+  let siblingAborted = false;
+  const model = { provider: 'test-local', model: 'qwen-test', async complete({ messages, signal }) {
+    const system = messages[0].content;
+    if (system.includes('hypothesis_scout_a')) throw new Error('SCOUT_A_FAILED');
+    if (system.includes('hypothesis_scout_b')) return new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => {
+        siblingAborted = true;
+        reject(new Error('SIBLING_ABORTED'));
+      }, { once: true });
+    });
+    throw new Error('Unexpected later role should not run');
+  } };
+  await assert.rejects(() => runResearchRoleCycle({ model, question: 'Which thermal controller is more robust?',
+    evidence, constraints: [], budget }), /SCOUT_A_FAILED/);
+  assert.equal(siblingAborted, true);
+});
