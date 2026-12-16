@@ -41,9 +41,9 @@
 
   <section><h2>Formulär</h2>
     <form method="post" action="/submit" id="apply">
-      <label>Namn <input name="fullname" autocomplete="name"></label>
-      <label>E-post <input name="email" type="email"></label>
-      <label>Land <select name="country"><option value="">Välj</option><option value="se">Sverige</option><option value="no">Norge</option></select></label>
+      <label>Namn <input name="fullname" autocomplete="name" required minlength="2" maxlength="80"></label>
+      <label>E-post <input name="email" type="email" required></label>
+      <label>Land <select name="country" required><option value="">Välj</option><option value="se">Sverige</option><option value="no">Norge</option></select></label>
       <label><input type="checkbox" name="terms"> Jag godkänner villkoren</label>
       <label>Lösenord <input type="password" name="password"></label>
       <label>Personnummer <input type="text" name="profile_field" id="personnummer" placeholder="ÅÅÅÅMMDD-XXXX"></label>
