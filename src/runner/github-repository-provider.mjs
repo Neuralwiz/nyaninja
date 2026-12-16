@@ -226,7 +226,7 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch 
         typeof blob.content !== 'string' || blob.content.length > Math.ceil((entry.size + 2) / 3) * 4 + 8) {
       fail('GITHUB_REPOSITORY_FILE_BLOB_MISMATCH');
     }
-    const encoded = blob.content.replace(/\\s+/g, '');
+    const encoded = blob.content.replace(/\s+/g, '');
     if (encoded.length % 4 !== 0 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) {
       fail('GITHUB_REPOSITORY_FILE_ENCODING_INVALID');
     }
@@ -235,14 +235,14 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch 
       fail('GITHUB_REPOSITORY_FILE_SIZE_MISMATCH');
     }
     const gitBlobSha = createHash('sha1')
-      .update('blob ' + bytes.byteLength + '\\0')
+      .update('blob ' + bytes.byteLength + '\0')
       .update(bytes)
       .digest('hex');
     if (gitBlobSha !== entry.sha.toLowerCase()) fail('GITHUB_REPOSITORY_FILE_CONTENT_MISMATCH');
     let text;
     try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
     catch { fail('GITHUB_REPOSITORY_FILE_NOT_UTF8'); }
-    if (text.includes('\\0')) fail('GITHUB_REPOSITORY_FILE_NOT_TEXT');
+    if (text.includes('\0')) fail('GITHUB_REPOSITORY_FILE_NOT_TEXT');
     return Object.freeze({
       repository: manifest.repository,
       commitSha: manifest.resolvedCommitSha,
