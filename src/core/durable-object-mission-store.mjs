@@ -80,6 +80,7 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
   const botRegistryRecordKey = (id, version) =>
     botRegistryPrefix + encodeURIComponent(id) + ':' + encodeURIComponent(version);
   const botRegistryCurrentKey = id => key('bot-registry:current:' + encodeURIComponent(id));
+  const botRuntimeReadinessKey = projectId => key('bot-runtime-readiness:' + sha256(projectId));
   const botRegistryActor = actor => {
     if (!isRecord(actor) || actor.kind !== 'owner' ||
         typeof actor.id !== 'string' || !actor.id.trim() || actor.id.length > 160) {
@@ -193,6 +194,59 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
   };
 
   return Object.freeze({
+    async recordBotRuntimeReadiness({ projectId, selfModel, now = Date.now() } = {}) {
+      if (!PROJECT_ID.test(projectId || '') || !isRecord(selfModel) ||
+          selfModel.schema !== 'nyaninja/system-self-model/v1' ||
+          selfModel.run?.projectId !== projectId ||
+          typeof selfModel.run?.id !== 'string' || !selfModel.run.id ||
+          !/^[a-f0-9]{64}$/.test(selfModel.digest || '') ||
+          !isRecord(selfModel.bots) || !Array.isArray(selfModel.bots.profiles) ||
+          selfModel.bots.profiles.length > 32 ||
+          !isRecord(selfModel.missionExecution) ||
+          !Array.isArray(selfModel.missionExecution.verifiedBindings) ||
+          !Number.isSafeInteger(now) || now < 0) fail('BOT_RUNTIME_READINESS_INVALID');
+      const profiles = selfModel.bots.profiles.map(profile => {
+        if (!isRecord(profile) || typeof profile.id !== 'string' || typeof profile.version !== 'string' ||
+            !['ready', 'blocked'].includes(profile.executionStatus) ||
+            !Array.isArray(profile.blockers) || profile.blockers.length > 24) fail('BOT_RUNTIME_READINESS_PROFILE_INVALID');
+        return {
+          id: profile.id, version: profile.version, role: profile.role ?? null,
+          executionStatus: profile.executionStatus,
+          blockers: profile.blockers.filter(item => typeof item === 'string').slice(0, 24),
+          missingCapabilities: Array.isArray(profile.missingCapabilities) ? profile.missingCapabilities.slice(0, 8) : [],
+          toolBindings: Array.isArray(profile.toolBindings) ? profile.toolBindings.slice(0, 8) : []
+        };
+      });
+      const verifiedBindings = selfModel.missionExecution.verifiedBindings.slice(0, 32);
+      const record = {
+        schema: 'nyaninja/bot-runtime-readiness/v1',
+        projectId,
+        runId: selfModel.run.id,
+        missionId: typeof selfModel.run.missionId === 'string' ? selfModel.run.missionId : null,
+        selfModelDigest: selfModel.digest,
+        observedAt: new Date(now).toISOString(),
+        missionExecution: {
+          enabled: selfModel.missionExecution.enabled === true,
+          reason: typeof selfModel.missionExecution.reason === 'string' ? selfModel.missionExecution.reason : null,
+          verifiedBindings
+        },
+        profiles
+      };
+      if (new TextEncoder().encode(JSON.stringify(record)).byteLength > 48 * 1024) fail('BOT_RUNTIME_READINESS_TOO_LARGE');
+      storage.transactionSync(() => storage.kv.put(botRuntimeReadinessKey(projectId), record));
+      return clone(record);
+    },
+    async getBotRuntimeReadiness({ projectId, now = Date.now(), maxAgeMs = 300000 } = {}) {
+      if (!PROJECT_ID.test(projectId || '') || !Number.isSafeInteger(now) || now < 0 ||
+          !Number.isSafeInteger(maxAgeMs) || maxAgeMs < 1000 || maxAgeMs > 3600000) {
+        fail('BOT_RUNTIME_READINESS_QUERY_INVALID');
+      }
+      const record = storage.kv.get(botRuntimeReadinessKey(projectId));
+      if (!isRecord(record) || record.schema !== 'nyaninja/bot-runtime-readiness/v1' || record.projectId !== projectId) return null;
+      const observed = Date.parse(record.observedAt);
+      const ageMs = Number.isFinite(observed) ? Math.max(0, now - observed) : Number.POSITIVE_INFINITY;
+      return clone({ ...record, freshness: ageMs <= maxAgeMs ? 'fresh' : 'stale', ageMs: Number.isFinite(ageMs) ? ageMs : null });
+    },
     async listBotProfiles({ includeRetired = false, limit = 100 } = {}) {
       if (typeof includeRetired !== 'boolean' || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
         fail('MISSION_BOT_REGISTRY_QUERY_INVALID');
