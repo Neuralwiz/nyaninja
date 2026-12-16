@@ -192,6 +192,7 @@ test('export manifest hashes actual WASM/PCK bytes and binds project, source, at
   };
   const manifest = createGodotWebArtifactManifest(input);
   assert.equal(manifest.schema, 'nyaninja/godot-web-artifact/v1');
+  assert.equal(manifest.platform, 'web');
   assert.equal(manifest.fileCount, 4);
   assert.equal(manifest.totalBytes, files.reduce((sum, file) => sum + file.bytes.byteLength, 0));
   assert.equal(manifest.files.find(file => file.path === 'game.wasm').mimeType, 'application/wasm');
