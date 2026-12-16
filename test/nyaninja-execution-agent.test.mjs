@@ -60,7 +60,10 @@ test('chat wires Linux, browser and user-only handoff tools without exposing Liv
   assert.doesNotMatch(source, /name: 'browser_execute'|sovereign_chess/);
   assert.match(source, /name: 'browser_handoff'/);
   assert.match(source, /type: 'browser\.handoff'/);
-  assert.match(source, /return \{ handoffRequired: true, status: 'handed_over', handoffId, pageUrl: target\.pageUrl, title: target\.title, reason \}/);
+  assert.match(source, /BROWSER_HANDOFF_RESUME_UNAVAILABLE/);
+  assert.match(source, /BROWSER_HANDOFF_MISSION_STATE_UNAVAILABLE/);
+  assert.match(source, /status: 'failed'/);
+  assert.match(source, /waiting: true, missionId/);
   assert.match(source, /return \{ handoffRequired: true, status: 'released', handoffId, ownerMessage, waitedMs: Date\.now\(\) - started, pageUrl: target\.pageUrl, title: target\.title, reason \}/);
   assert.doesNotMatch(source, /return \{[^}]*url: target\.url/);
 });
