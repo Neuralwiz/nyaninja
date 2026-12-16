@@ -104,8 +104,24 @@
       </div>
       <div class="bot-studio-toolbar">
         <div><span class="bot-studio-eyebrow">AKTUELLT PROJEKT</span><strong id="botStudioProject">Specialistregister</strong></div>
-        <button type="button" id="botStudioRefresh">Uppdatera</button>
+        <div class="bot-studio-toolbar-actions"><button type="button" id="botStudioRefresh">Uppdatera</button><button type="button" class="bot-create-button" id="botCreateOpen">+ Skapa bot</button></div>
       </div>
+      <section class="bot-create" id="botCreatePanel" hidden aria-labelledby="botCreateTitle">
+        <div class="bot-create-heading"><div><strong id="botCreateTitle">Skapa specialist</strong><span>En beständig profil med tydliga gränser. Den får inte verktygsåtkomst genom att registreras.</span></div><button type="button" id="botCreateClose" aria-label="Stäng formuläret">×</button></div>
+        <form id="botCreateForm" class="bot-create-form">
+          <label>Bot-ID<input name="id" required minlength="2" maxlength="64" pattern="[a-z][a-z0-9_-]+" placeholder="researcher" autocomplete="off"></label>
+          <label>Namn / roll<input name="role" required maxlength="80" placeholder="Research specialist"></label>
+          <label class="bot-create-wide">Uppdrag och avgränsning<textarea name="description" required maxlength="400" rows="2" placeholder="Samlar källbelagda fakta och redovisar osäkerhet."></textarea></label>
+          <div class="bot-create-row">
+            <label>Kapabilitet-ID<input name="capabilityId" required minlength="2" maxlength="64" pattern="[a-z][a-z0-9._-]+" placeholder="web.research" autocomplete="off"></label>
+            <label>Kapabilitetsversion<input name="capabilityVersion" required maxlength="64" placeholder="1.0.0" autocomplete="off"></label>
+          </div>
+          <label>Behörigheter, kommaseparerade<input name="permissions" required maxlength="600" placeholder="web.read"></label>
+          <label>Högsta risknivå<select name="maxRisk"><option value="read">Läsning – ingen skrivåtkomst</option><option value="write">Skrivning – isolerad uppgiftskopia</option></select></label>
+          <p class="bot-create-policy">Profiler versionshanteras. Verktyg, risk, behörigheter och oberoende verifierare kontrolleras separat vid uppdragskörning. Skrivande bots får endast isolerad arbetsyta.</p>
+          <div class="bot-create-actions"><button type="button" id="botCreateCancel">Avbryt</button><button type="submit" class="bot-create-submit" id="botCreateSubmit">Registrera profil</button></div>
+        </form>
+      </section>
       <p class="mission-library-status" id="botStudioStatus" role="status">Läser projektets bot-register…</p>
       <div class="bot-studio-list" id="botStudioList" aria-live="polite"></div>
       <p class="bot-studio-footnote">En registrerad profil är inte automatiskt körklar. NyaNinja visar inte en bot som redo förrän exakt verktygskoppling och oberoende verifierare har kontrollerats av runtime.</p>
