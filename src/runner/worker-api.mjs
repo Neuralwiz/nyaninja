@@ -59,7 +59,7 @@ import { handleProjectImport } from './project-import.mjs';
 import { createBuildRepairContext, decideRepairAction } from '../repair/build-repair-bridge.mjs';
 import { createCloudflareRepairExecutor } from '../repair/cloudflare-sandbox-executor.mjs';
 import { createBrowserRepairDiagnosticAdapter } from '../adapters/browser/repair-diagnostics.mjs';
-import { resolveBrowserHandoff, selectBrowserHandoffTarget } from './browser-handoff-target.mjs';
+import { resolveBrowserHandoff } from './browser-handoff-target.mjs';
 import { resolveTrustedRepairEvaluator } from '../repair/evaluator-registry.mjs';
 import { hasReproducibleBrowserRepairDiagnostics, selectRepairInspectPaths } from '../repair/source-paths.mjs';
 import { createXaiRepairProposalModel } from '../repair/xai-repair-proposal-model.mjs';
