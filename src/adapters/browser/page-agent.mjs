@@ -114,6 +114,11 @@ export function nyaninjaPage(op, input = {}) {
     return {
       role: clean(el.getAttribute('role'), 40) || implicitRole(el), name: nameOf(el), tag, type,
       disabled: Boolean(el.disabled || el.getAttribute('aria-disabled') === 'true'),
+      required: Boolean(el.required || el.getAttribute('aria-required') === 'true'),
+      invalid: el.getAttribute('aria-invalid') === 'true' || Boolean(el.validity && el.validity.valid === false),
+      minLength: Number.isSafeInteger(el.minLength) && el.minLength >= 0 ? el.minLength : null,
+      maxLength: Number.isSafeInteger(el.maxLength) && el.maxLength >= 0 ? el.maxLength : null,
+      options: tag === 'select' ? Array.from(el.options || []).slice(0, 20).map(option => clean(option.label || option.textContent, 80)).filter(Boolean) : null,
       sensitive: ['input', 'textarea'].includes(tag) && isSensitive(el),
       href: tag === 'a' ? clean(el.href, 300) : null,
       submitsForm: Boolean(form) && ((tag === 'button' && (!type || type === 'submit')) || (tag === 'input' && ['submit', 'image'].includes(type))),
@@ -451,6 +456,11 @@ export function nyaninjaPage(op, input = {}) {
       if ('value' in state) node.value = state.value.slice(0, 80);
       if ('checked' in state) node.checked = state.checked;
       if (info.disabled) node.disabled = true;
+      if (info.required) node.required = true;
+      if (info.invalid) node.invalid = true;
+      if (info.minLength !== null) node.minLength = info.minLength;
+      if (info.maxLength !== null) node.maxLength = info.maxLength;
+      if (info.options?.length) node.options = info.options;
       if (info.sensitive) node.sensitive = true;
       if (info.href) node.href = info.href.slice(0, 160);
       if (info.tag) node.tag = info.tag;
