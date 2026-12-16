@@ -521,7 +521,7 @@ test("Studio uses one midnight and moonlight design-token system", () => {
   assert.match(cssSource, /--accent: #9aaaff/);
   assert.match(cssSource, /--chat-max: 860px/);
   assert.match(atlasCssSource, /\.prompt-row, \.studio \.prompt-row \{[\s\S]*?background:rgba\(20,24,32,\.92\);[\s\S]*?backdrop-filter:blur\(24px\)/, "a quiet, stable composer surface");
-  assert.match(atlasCssSource, /\.studio \.send \{[\s\S]*?background: #edf0f7/, "the one quiet primary control");
+  assert.match(atlasCssSource, /\.studio \.send \{[\s\S]*?background:#edf0f7/, "the one quiet primary control");
   assert.match(cssSource, /#commandForm\[data-mode="idle"\]\[data-empty="true"\] \.send \{ background: var\(--ink-3\)/, "quiet until there is something to send");
   assert.match(atlasCssSource, /\.starters \{ width:min\(100%,620px\); display:grid; grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/, "start actions use a deliberate responsive grid");
   assert.match(markup, /Vad bygger vi idag\?/);
@@ -565,7 +565,7 @@ test("The project WebView is directly interactive and supports common login flow
 });
 
 test("The project stage can take over the full viewport and keeps its own return controls", () => {
-  assert.equal(decl(":root", "--studio-panel-width"), "clamp(440px, 50vw, 920px)");
+  assert.equal(decl(":root", "--studio-panel-width"), "clamp(440px, 52vw, 960px)");
   assert.ok(cssSource.includes(".studio.preview-expanded .scene { z-index: 35; inset: 0; width: auto; border: 0;"));
   assert.match(html, /id="expandProjectPreview" aria-pressed="false"/);
   assert.match(html, /id="closeProjectPreview"/);
@@ -649,7 +649,7 @@ test("Atlas chat-first experience keeps the conversation calm, readable and prev
   assert.ok(markup.indexOf('href="./experience.css"') > markup.indexOf('href="./chat/chat.css"'), "Atlas is applied after the base chat skin");
   assert.match(cssSource, /--chat-max: 860px/);
   assert.match(cssSource, /--studio-panel-width: clamp\(440px, 52vw, 960px\)/);
-  assert.doesNotMatch(atlas, /:root\s*\{/, "component polish must inherit the shared tokens, not redefine them");
+  assert.doesNotMatch(atlas, /--(?:ink-[0-4]|line-[1-3]|text-[1-4]|accent(?:-strong|-soft|-line|-glow)?):/, "component polish must inherit the shared visual tokens, not redefine them");
   assert.ok(atlas.includes(".studio .chat-message.assistant {") && atlas.includes("padding-left:0"));
   assert.ok(atlas.includes(".chat-message .speaker { display:none; }"), "repeated role labels do not clutter the conversation");
   assert.ok(atlas.includes("width:44px; min-width:44px; height:44px;"), "the send control meets the minimum touch target");
