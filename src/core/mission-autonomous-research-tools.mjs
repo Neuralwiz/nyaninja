@@ -1,4 +1,5 @@
 import { planAutonomousResearch, verifyAutonomousResearchPlan, transitionResearchLifecycle } from '../reality/autonomous-research-loop.mjs';
+import { verifyResearchVerificationReceipt } from '../reality/research-result-verifier.mjs';
 
 const object = { type: 'object', additionalProperties: true };
 const array = { type: 'array', maxItems: 128, items: object };
@@ -41,20 +42,21 @@ export function createResearchLifecycleTool({ emit } = {}) {
       reason: { type: 'string', minLength: 1, maxLength: 1000 },
       approvalReceiptSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
       executionPermitSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
-      independentVerificationSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
-      verificationPlanSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
-      verificationVerdict: { type: 'string', enum: ['criteria_satisfied','falsified','inconclusive'] }
+      verificationReceipt: object
     }, required: ['planSha256','current','next','reason'], additionalProperties: false },
     execute: async input => {
-      if (input.next === 'completed' && (input.verificationPlanSha256 !== input.planSha256 ||
-          !['criteria_satisfied','falsified','inconclusive'].includes(input.verificationVerdict))) {
-        throw new Error('RESEARCH_VERIFICATION_RECEIPT_PLAN_MISMATCH');
+      const receipts = { ...input };
+      if (input.next === 'completed') {
+        if (!verifyResearchVerificationReceipt(input.verificationReceipt) ||
+            input.verificationReceipt.planSha256 !== input.planSha256) {
+          throw new Error('RESEARCH_VERIFICATION_RECEIPT_PLAN_MISMATCH');
+        }
+        receipts.independentVerificationSha256 = input.verificationReceipt.verificationSha256;
       }
-      const transition = transitionResearchLifecycle(input.current, input.next, input);
+      const transition = transitionResearchLifecycle(input.current, input.next, receipts);
       const receipt = { schema: 'nyaninja/research/lifecycle-transition/v1',
         planSha256: input.planSha256, transition, reason: input.reason,
-        verificationPlanSha256: input.verificationPlanSha256 ?? null,
-        verificationVerdict: input.verificationVerdict ?? null };
+        verificationSha256: input.verificationReceipt?.verificationSha256 ?? null };
       emit({ type: 'mission.research_lifecycle_transitioned', status: 'observed',
         planSha256: input.planSha256, from: input.current, to: input.next, receipt });
       return receipt;
