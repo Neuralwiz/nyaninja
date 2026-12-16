@@ -23,9 +23,18 @@ The following source-backed capabilities already exist:
 
 Relevant implementation: `src/core/bot-profiles.mjs`, `src/core/mission-task-graph.mjs`, `src/core/mission-task-dispatcher.mjs`, `src/core/mission-task-scheduler.mjs`, `src/core/runtime.mjs`, `src/core/durable-object-mission-store.mjs`, `src/runner/worker-api.mjs`.
 
-## Product gaps that must remain visible
+## Implemented Bot Studio slice and remaining product gaps
 
-A Bot Profile is currently a bounded task-worker identity, not a separate always-on model loop or a fully independent computer. The durable registry exists, but the owner-facing Bot Studio is not yet implemented. Per-bot token/cost budgets, rich handoff/activity UX, routines/schedules and end-to-end production proof for every configured profile are also outstanding.
+The current Bot Studio implementation adds:
+- A project-scoped roster backed by the existing Durable Object Bot Registry.
+- Owner-authorized profile creation and compare-and-set retirement; each identity/version remains immutable.
+- Capability selection only from a fresh runtime self-model that reports an exact executor and independent verifier binding.
+- A persisted, project-scoped runtime readiness snapshot with a verified self-model digest and a five-minute freshness window. Future-dated and stale observations are never presented as current.
+- A mobile-responsive roster that distinguishes **Körklar · kontrollerad**, **Blockerad** and **Körberedskap okänd**. Registry presence alone never means execution readiness.
+
+The runtime factory persists the self-model from the actual Agent loop into the same project Durable Object. This is an observation, not an authorization token: every task is still rechecked by the Mission dispatcher and policy at execution time.
+
+A Bot Profile remains a bounded task-worker identity, not a separate always-on model loop or a fully independent computer. The next product gaps are Bot detail/conversation continuity, visible task assignment and Mission handoffs, Inbox and Activity views, per-bot cost accounting, real-device PWA behavior, routines/schedules and end-to-end production proof for every configured profile.
 
 A profile must not be shown as ready merely because it exists in the registry. Readiness is derived from the exact profile version, capability profile, tool binding, verifier binding, availability, workspace scope and current runtime configuration. The UI must distinguish:
 - Draft: user intent captured, not yet registered/configured.
@@ -124,14 +133,16 @@ Background execution, notifications and iOS install behavior must be tested on r
 
 ## Implementation sequence
 
-### P0 — Truth and readiness
-- Keep the Commander runtime documentation aligned with the actual conditional chat dispatch path.
-- Add a single readiness projection for each Bot Profile from the runtime self-model and durable registry.
-- Test missing/stale executor and verifier bindings, retired profile versions, budget exhaustion and ambiguous task outcomes.
+### P0 — Truth and readiness (implemented; verify before merge)
+- Persist the runtime-derived self-model through the project runtime factory into the same Durable Object.
+- Verify its canonical digest before storing readiness and expire observations after five minutes; future timestamps are stale.
+- Expose the project-scoped readiness snapshot and bind profile creation to its exact verified capability/executor/verifier records.
+- Keep task-time authorization, profile-version pinning and independent verification authoritative; readiness is descriptive only.
 
-### P1 — Bot Studio MVP
-- Build roster, Bot detail, create/edit draft and profile-version history on existing project routes.
-- Make the UI read-only until the owner-authorized profile routes and exact readiness checks succeed.
+### P1 — Bot Studio MVP (first slice implemented)
+- Deliver the project roster, owner-authorized create/retire lifecycle and exact capability selection on existing project routes.
+- Keep profile creation unavailable without a fresh verified binding.
+- Next: profile editing as a new immutable version, profile detail/conversation, and visible Mission assignment/history.
 - Add no new execution engine or persistence service.
 
 ### P2 — Real autonomous work UX
