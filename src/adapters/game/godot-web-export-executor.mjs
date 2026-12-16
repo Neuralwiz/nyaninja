@@ -26,6 +26,7 @@ export async function executeGodotWebExport({
   preferredPresetName = null,
   maxTotalBytes = 256 * 1024 * 1024,
   timeoutMs = 180_000,
+  smokeFrames = 120,
   signal = null
 } = {}) {
   let stage = 'plan';
@@ -35,14 +36,30 @@ export async function executeGodotWebExport({
     if (!SHA256.test(sourceRevision ?? '') || !Number.isSafeInteger(timeoutMs) ||
         timeoutMs < 1000 || timeoutMs > 300_000 ||
         !Number.isSafeInteger(maxTotalBytes) || maxTotalBytes < 1 ||
-        maxTotalBytes > 1024 * 1024 * 1024) fail('GODOT_EXPORT_EXECUTOR_INPUT_INVALID');
+        maxTotalBytes > 1024 * 1024 * 1024 || !Number.isSafeInteger(smokeFrames) ||
+        smokeFrames < 1 || smokeFrames > 3600) fail('GODOT_EXPORT_EXECUTOR_INPUT_INVALID');
     if (signal?.aborted) fail('GODOT_EXPORT_ABORTED');
 
     const plan = createGodotWebBuildPlan({
       files, workspaceDigest, toolchain, runtimeSelection, preferredPresetName
     });
     const completedStages = [];
+    const commands = [];
     for (const command of plan.commands) {
+      commands.push(command);
+      if (command.id === 'import') {
+        // Ninja Forge's headless smoke is a separate proof stage: import success
+        // alone does not establish that the project can start.
+        commands.push(Object.freeze({
+          id: 'smoke',
+          argv: Object.freeze([
+            toolchain.executable, '--headless', '--path', '.', '--quit-after', String(smokeFrames)
+          ]),
+          required: true
+        }));
+      }
+    }
+    for (const command of commands) {
       stage = command.id;
       if (signal?.aborted) fail('GODOT_EXPORT_ABORTED');
       const result = await executeCommand({
@@ -52,18 +69,24 @@ export async function executeGodotWebExport({
         timeoutMs,
         signal
       });
-      if (!isRecord(result) || result.status !== 'completed' || result.exitCode !== 0) {
+      const executionInvalid = !isRecord(result) || result.status !== 'completed' ||
+        result.exitCode !== 0 || result.timedOut === true || result.logTruncated === true ||
+        (Number.isInteger(result.runtimeErrors) && result.runtimeErrors > 0);
+      if (executionInvalid) {
         return Object.freeze({
           schema: 'nyaninja/godot-web-export-result/v1',
           status: 'failed',
           stage,
           reason: typeof result?.reason === 'string' && /^[A-Z0-9_:-]{1,120}$/.test(result.reason)
-            ? result.reason : 'GODOT_EXPORT_COMMAND_FAILED',
+            ? result.reason : command.id === 'smoke' ? 'GODOT_HEADLESS_SMOKE_NOT_CLEAN' : 'GODOT_EXPORT_COMMAND_FAILED',
           planDigest: plan.digest,
           completedStages: Object.freeze(completedStages)
         });
       }
-      completedStages.push(Object.freeze({ id: command.id, status: 'passed', exitCode: 0 }));
+      completedStages.push(Object.freeze({
+        id: command.id, status: 'passed', exitCode: 0,
+        ...(command.id === 'smoke' ? { scope: 'headless-startup-only', frames: smokeFrames } : {})
+      }));
     }
 
     stage = 'capture';
