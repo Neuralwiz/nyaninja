@@ -56,8 +56,14 @@ export async function createProjectNyaNinjaRuntime({
     attemptId: runtimeOptions.attemptId ?? null
   });
   await journal.hydrate();
+  const readinessStoreReady = typeof coordinator?.recordBotRuntimeReadiness === 'function' &&
+    typeof runtimeOptions.projectId === 'string' && runtimeOptions.projectId.trim();
+  const onSystemSelfModel = runtimeOptions.onSystemSelfModel ?? (readinessStoreReady
+    ? selfModel => coordinator.recordBotRuntimeReadiness({ projectId: runtimeOptions.projectId, selfModel })
+    : null);
   const runtime = createNyaNinjaRuntime({
     ...runtimeOptions,
+    onSystemSelfModel,
     runId,
     journal,
     idempotency,
