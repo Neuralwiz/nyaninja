@@ -588,7 +588,6 @@ async function searchWebWithXai(apiKey, query, signal, { tool = 'web_search' } =
   const sources = webSources(result, query);
   let answer = responseText(result).slice(0, 6000);
   if (isPortalDiscoveryQuery(query) && !isAppDirectoryQuery(query)) {
-    const allowed = new Set(sources.map(source => { try { return new URL(source.url).hostname.toLowerCase(); } catch { return ''; } }));
     answer = answer.split('\n').filter(line => {
       const match = line.includes('https://') || line.includes('http://');
       if (!match) return true;
