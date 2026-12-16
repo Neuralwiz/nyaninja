@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runResearchRoleCycle, verifyResearchRoleCycle } from '../src/reality/research-role-runner.mjs';
+import { createResearchRoleRunnerTool } from '../src/core/mission-research-role-runner-tool.mjs';
 
 const evidence = [
   { id: 'sensor-study', kind: 'measurement', description: 'Measured thermal sensor trace', status: 'measured', sourceRef: 'dataset:thermal-1' },
@@ -62,4 +63,20 @@ test('role runner fails closed when a model role returns malformed JSON', async 
     ? { kind: 'final', text: 'not json' } : original(args);
   await assert.rejects(() => runResearchRoleCycle({ model, question: 'Which thermal controller is more robust?',
     evidence, constraints: [], budget }), /RESEARCH_ROLE_JSON_INVALID/);
+});
+
+test('Mission role runner enforces one bounded role cycle per run and journals the receipt', async () => {
+  const model = fakeModel();
+  const events = [];
+  const tool = createResearchRoleRunnerTool({ model, emit: event => events.push(event) });
+  const input = { question: 'Which thermal controller is more robust?', evidence,
+    constraints: ['offline only'], budget };
+  const receipt = await tool.execute(input);
+  assert.equal(verifyResearchRoleCycle(receipt), true);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].type, 'mission.research_role_cycle_completed');
+  assert.equal(events[0].modelCalls, 4);
+  assert.equal(model.calls.length, 4);
+  await assert.rejects(() => tool.execute(input), /RESEARCH_ROLE_CYCLE_RUN_LIMIT/);
+  assert.equal(model.calls.length, 4);
 });
