@@ -31,7 +31,7 @@ test('production project_build gates root Godot projects before the generic buil
   const { readFile } = await import('node:fs/promises');
   const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
   const godotGate = source.indexOf("if (projectEngine.engine === 'godot')");
-  const assetHydration = source.indexOf('loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS');
+  const assetHydration = source.indexOf('loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS', godotGate);
   const genericBuild = source.indexOf('result = await runNinjaBuildPlan({', godotGate);
   assert.ok(godotGate >= 0, 'Godot routing guard must be present');
   assert.ok(assetHydration > godotGate, 'Godot projects must be gated before asset hydration');
