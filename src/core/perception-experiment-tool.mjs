@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { runPerceptionExperiment, verifyPerceptionExperiment } from './perception-lab.mjs';
+import { runPerceptionExperiment, verifyPerceptionExperiment } from '../research/perception-lab.mjs';
 
 const ID = '^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,95}$';
 const distribution = {
