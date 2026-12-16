@@ -38,10 +38,34 @@ export function createResearchLifecycleTool({ emit } = {}) {
       planSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
       current: { type: 'string', enum: ['proposed','approved','running','completed','rejected','blocked'] },
       next: { type: 'string', enum: ['proposed','approved','running','completed','rejected','blocked'] },
-      reason: { type: 'string', minLength: 1, maxLength: 1000 }
+      reason: { type: 'string', minLength: 1, maxLength: 1000 },
+      approvalReceiptSha256: { type: 'string', pattern: '^[a-f0-9]{64}
+      emit({ type: 'mission.research_lifecycle_transitioned', status: 'observed',
+        planSha256: input.planSha256, from: input.current, to: input.next, receipt });
+      return receipt;
+    }
+  };
+}
+ },
+      executionPermitSha256: { type: 'string', pattern: '^[a-f0-9]{64}
+      emit({ type: 'mission.research_lifecycle_transitioned', status: 'observed',
+        planSha256: input.planSha256, from: input.current, to: input.next, receipt });
+      return receipt;
+    }
+  };
+}
+ },
+      independentVerificationSha256: { type: 'string', pattern: '^[a-f0-9]{64}
+      emit({ type: 'mission.research_lifecycle_transitioned', status: 'observed',
+        planSha256: input.planSha256, from: input.current, to: input.next, receipt });
+      return receipt;
+    }
+  };
+}
+ }
     }, required: ['planSha256','current','next','reason'], additionalProperties: false },
     execute: async input => {
-      const transition = transitionResearchLifecycle(input.current, input.next);
+      const transition = transitionResearchLifecycle(input.current, input.next, input);
       const receipt = { schema: 'nyaninja/research/lifecycle-transition/v1',
         planSha256: input.planSha256, transition, reason: input.reason };
       emit({ type: 'mission.research_lifecycle_transitioned', status: 'observed',
