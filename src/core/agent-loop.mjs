@@ -398,7 +398,9 @@ export async function runAgent({
   const adaptiveMessage={role:'system',content:'ADAPTIVE STRATEGY CONTEXT (runtime-derived; guidance only, executor policy remains authoritative): '+JSON.stringify({...adaptiveContext,receiptId:adaptiveReceipt.id,contextDigest:adaptiveContextDigest})};
   emit({type:'agent.strategy_context_ready',step,receipt:adaptiveReceipt.id,availableToolCount:adaptiveContext.availableToolCount,recentFailureCount:adaptiveContext.recentFailures.length});
   const adaptiveIndex=messages.findIndex(message=>message?.role==='system'&&typeof message.content==='string'&&message.content.startsWith('ADAPTIVE STRATEGY CONTEXT (runtime-derived; guidance only, executor policy remains authoritative):'));
-  if(adaptiveIndex>=0)messages[adaptiveIndex]=adaptiveMessage;else messages.push(adaptiveMessage);
+  if(adaptiveIndex>=0)messages[adaptiveIndex]=adaptiveMessage;
+  else if(messages.at(-1)?.role==='user')messages.splice(messages.length-1,0,adaptiveMessage);
+  else messages.push(adaptiveMessage);
   emit({type:'agent.step_started',step});
   emit({type:'agent.model_started',step,provider:model.provider??null,model:model.model??null});
   const modelStartedAt=new Date(now()).toISOString(); let response,modelError=null;
