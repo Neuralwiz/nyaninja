@@ -145,7 +145,7 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch 
     for (const entry of manifest.files) {
       const blob = await api(base + '/git/blobs/' + encodeURIComponent(entry.sha));
       if (blob?.sha?.toLowerCase() !== entry.sha.toLowerCase() ||
-          blob?.encoding !== 'base64' || typeof blob.content !== 'string' ||
+          blob?.encoding !== 'base64' || blob?.size !== entry.size || typeof blob.content !== 'string' ||
           blob.content.length > Math.ceil((entry.size + 2) / 3) * 4 + 8 ||
           !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?\s*$/.test(blob.content)) {
         fail('GITHUB_SNAPSHOT_BLOB_RESPONSE_INVALID');
