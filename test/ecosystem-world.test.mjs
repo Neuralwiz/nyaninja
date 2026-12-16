@@ -1,0 +1,64 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { runEcosystem, runEcosystemExperiment, verifyEcosystemExperiment } from '../src/reality/ecosystem-world.mjs';
+import { createEcosystemExperimentTool } from '../src/core/ecosystem-experiment-tool.mjs';
+
+const baseline = {
+  resourceCapacity: 1000, regeneration: 18,
+  species: [
+    { id: 'grazer', population: 30, consumption: 0.8, reproduction: 0.08, resilience: 0.7 },
+    { id: 'predator', population: 8, consumption: 1.4, reproduction: 0.035, resilience: 0.55 }
+  ]
+};
+const candidate = {
+  resourceCapacity: 1000, regeneration: 22,
+  species: [
+    { id: 'grazer', population: 30, consumption: 0.8, reproduction: 0.075, resilience: 0.82 },
+    { id: 'predator', population: 8, consumption: 1.25, reproduction: 0.035, resilience: 0.62 }
+  ]
+};
+
+test('ecosystem runs are deterministic and bounded', () => {
+  const a = runEcosystem({ world: baseline, seed: 7, maxTicks: 40 });
+  const b = runEcosystem({ world: baseline, seed: 7, maxTicks: 40 });
+  assert.deepEqual(a, b);
+  assert.equal(a.summary.ticks, 40);
+  assert.match(a.evidenceSha256, /^[a-f0-9]{64}$/);
+});
+
+test('matched discovery and holdout experiment verifies and separates seeds', () => {
+  const result = runEcosystemExperiment({
+    baseline, candidates: [{ id: 'resilient', world: candidate }],
+    discoverySeeds: [1, 2], holdoutSeeds: [101, 102], maxTicks: 30,
+    pressureSchedule: [{ tick: 12, pressure: 0.7 }, { tick: 20, pressure: 0.25 }]
+  });
+  assert.equal(verifyEcosystemExperiment(result), true);
+  assert.equal(result.discovery.length, 2);
+  assert.equal(result.holdout.length, 2);
+  assert.equal(result.admission, 'simulation_evidence_only');
+  assert.equal(result.causalLesson, 'not_admitted');
+  assert.equal(verifyEcosystemExperiment({ ...result, holdout: [] }), false);
+});
+
+test('rejects seed leakage, duplicate pressure ticks and unbounded worlds', () => {
+  assert.throws(() => runEcosystemExperiment({
+    baseline, candidates: [{ id: 'resilient', world: candidate }],
+    discoverySeeds: [1, 2], holdoutSeeds: [2, 3]
+  }), /ECOSYSTEM_SEED_LEAKAGE/);
+  assert.throws(() => runEcosystem({ world: baseline, pressureSchedule: [
+    { tick: 2, pressure: 0.2 }, { tick: 2, pressure: 0.3 }
+  ] }), /ECOSYSTEM_PRESSURE_TICK_DUPLICATE/);
+  assert.throws(() => runEcosystem({ world: baseline, maxTicks: 501 }), /ECOSYSTEM_MAX_TICKS_INVALID/);
+});
+
+test('Mission adapter verifies and journals compact evidence', async () => {
+  const events = [];
+  const tool = createEcosystemExperimentTool({ emit: event => events.push(event) });
+  const receipt = await tool.execute({
+    baseline, candidates: [{ id: 'resilient', world: candidate }],
+    discoverySeeds: [3, 4], holdoutSeeds: [103, 104], maxTicks: 20
+  });
+  assert.match(receipt.experimentSha256, /^[a-f0-9]{64}$/);
+  assert.equal(events[0].type, 'gameplay.ecosystem_experiment_observed');
+  assert.equal(events[0].experimentSha256, receipt.experimentSha256);
+});
