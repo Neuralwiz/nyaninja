@@ -111,6 +111,24 @@ export class ToolRegistry {
   if(concurrency==='parallel'&&tool.risk!=='read')throw new Error('TOOL_CONCURRENCY_REQUIRES_READ_RISK');
   const pauseRunBudget=tool.pauseRunBudget===true;
   if(pauseRunBudget&&(tool.risk!=='read'||concurrency!=='serial'))throw new Error('TOOL_BUDGET_PAUSE_REQUIRES_SERIAL_READ');
+  let researchAdapter = null;
+  if (tool.researchAdapter !== undefined) {
+   const adapter = tool.researchAdapter;
+   if (!isPlainObject(adapter) || !TOKEN.test(adapter.id ?? '') ||
+       typeof adapter.version !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9.+-]{0,63}$/.test(adapter.version) ||
+       adapter.version !== version || adapter.executionClass !== 'offline' ||
+       !TOKEN.test(adapter.verifierId ?? '') ||
+       !Number.isSafeInteger(adapter.maxCostUnits) || adapter.maxCostUnits < 1 ||
+       adapter.maxCostUnits > 100000 || typeof adapter.estimateCost !== 'function' ||
+       tool.risk !== 'read' || effects.length !== 0) {
+    throw new Error('TOOL_RESEARCH_ADAPTER_INVALID');
+   }
+   researchAdapter = Object.freeze({
+    id: adapter.id, version: adapter.version, executionClass: adapter.executionClass,
+    verifierId: adapter.verifierId, maxCostUnits: adapter.maxCostUnits,
+    estimateCost: adapter.estimateCost
+   });
+  }
   const inputSchema=deepFreeze(structuredClone(tool.inputSchema??{type:'object'}));
   const outputSchema=tool.outputSchema?deepFreeze(structuredClone(tool.outputSchema)):null;
   if(!APPROVAL_POLICIES.has(approvalPolicy))throw new Error('TOOL_APPROVAL_POLICY_INVALID');
@@ -127,7 +145,8 @@ export class ToolRegistry {
    execute:tool.execute,
    ...(tool.toModelOutput?{toModelOutput:tool.toModelOutput}:{}),
    ...(tool.toReceiptOutput?{toReceiptOutput:tool.toReceiptOutput}:{}),
-   ...(tool.reconcile?{reconcile:tool.reconcile}:{})
+   ...(tool.reconcile?{reconcile:tool.reconcile}:{}),
+   ...(researchAdapter?{researchAdapter}: {})
   }));
   return this;
  }
@@ -144,9 +163,10 @@ export class ToolRegistry {
   return [...this.#tools.values()]
    .filter(tool=>includeUnavailable||tool.availability)
    .filter(tool=>allowed===null||(tool.capabilities.length>0&&tool.capabilities.every(capability=>allowed.has(capability))))
-   .map(({name,version,description,inputSchema,outputSchema,capabilities,effects,approvalPolicy,idempotency,timeoutMs})=>({
+   .map(({name,version,description,inputSchema,outputSchema,capabilities,effects,approvalPolicy,idempotency,timeoutMs,researchAdapter})=>({
     name,version,description,inputSchema,...(outputSchema?{outputSchema}:{}),
-    capabilities,effects,approvalPolicy,idempotency,...(timeoutMs?{timeoutMs}:{})
+    capabilities,effects,approvalPolicy,idempotency,...(timeoutMs?{timeoutMs}:{}),
+    ...(researchAdapter?{researchAdapter:{id:researchAdapter.id,version:researchAdapter.version,executionClass:researchAdapter.executionClass,verifierId:researchAdapter.verifierId,maxCostUnits:researchAdapter.maxCostUnits}}:{})
    }));
  }
  names() { return [...this.#tools.keys()].sort(); }
