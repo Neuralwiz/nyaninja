@@ -2,6 +2,8 @@ const ACTION_ROLES = new Set(['button', 'clickable', 'menuitem', 'tab', 'switch'
 const FIELD_ROLES = new Set(['textbox', 'searchbox', 'combobox', 'listbox', 'checkbox', 'radio', 'slider', 'spinbutton']);
 const clean = (value, max = 120) => String(value ?? '').replaceAll('\n', ' ').replaceAll('\r', ' ').replaceAll('\t', ' ').trim().slice(0, max);
 const labelOf = node => clean(node?.name || node?.tag || node?.role || '');
+const boxOf = node => Array.isArray(node?.box) && node.box.length === 4 && node.box.every(Number.isFinite)
+  ? node.box.map(value => Math.round(value)) : null;
 const hasAny = (value, terms) => terms.some(term => value.includes(term));
 function safePageUrl(value, max = 500) {
   try {
@@ -26,7 +28,7 @@ export function buildWebsiteMap(snapshot = {}) {
     .slice(0, 12).map(node => ({ level: /^h[1-6]$/i.test(node.tag ?? '') ? Number(node.tag[1]) : null, text: labelOf(node), ref: node.ref }));
   const actions = nodes.filter(node => ACTION_ROLES.has(node.role) || node.submitsForm === true)
     .slice(0, 24).map(node => ({
-      ref: node.ref, role: node.role, label: labelOf(node), submitsForm: node.submitsForm === true,
+      ref: node.ref, role: node.role, label: labelOf(node), box: boxOf(node), submitsForm: node.submitsForm === true,
       disabled: node.disabled === true, expanded: typeof node.expanded === 'boolean' ? node.expanded : null,
       hasPopup: clean(node.hasPopup, 24) || null, controls: clean(node.controls, 100) || null,
       selected: node.selected === true, current: clean(node.current, 24) || null,
@@ -35,7 +37,7 @@ export function buildWebsiteMap(snapshot = {}) {
     }));
   const fields = nodes.filter(node => FIELD_ROLES.has(node.role) || ['input', 'textarea', 'select'].includes(node.tag))
     .slice(0, 24).map(node => ({
-      ref: node.ref, role: node.role, label: labelOf(node), inputType: clean(node.inputType, 32),
+      ref: node.ref, role: node.role, label: labelOf(node), box: boxOf(node), inputType: clean(node.inputType, 32),
       sensitive: node.sensitive === true, disabled: node.disabled === true, required: node.required === true, invalid: node.invalid === true,
       ...(Number.isSafeInteger(node.minLength) && node.minLength >= 0 ? { minLength: node.minLength } : {}),
       ...(Number.isSafeInteger(node.maxLength) && node.maxLength >= 0 ? { maxLength: node.maxLength } : {}),
@@ -57,8 +59,19 @@ export function buildWebsiteMap(snapshot = {}) {
       expanded: typeof node.expanded === 'boolean' ? node.expanded : null,
       controls: clean(node.controls, 100) || null, region: node.region?.role || null
     }));
-  const dialogs = nodes.filter(node => ['dialog', 'alertdialog'].includes(node.role) || String(node.tag || '').toLowerCase() === 'dialog')
-    .slice(0, 12).map(node => ({ ref: node.ref, role: node.role, label: labelOf(node), offscreen: node.offscreen === true, covered: Boolean(node.covered) }));
+  const dialogGroups = new Map();
+  for (const node of nodes) {
+    const direct = ['dialog', 'alertdialog'].includes(node.role) || String(node.tag || '').toLowerCase() === 'dialog';
+    const inDialog = node.region?.role === 'dialog';
+    if (!direct && !inDialog) continue;
+    const label = direct ? labelOf(node) : clean(node.region?.label, 80);
+    const key = (direct ? node.ref : 'region') + ':' + label;
+    if (!dialogGroups.has(key)) dialogGroups.set(key, {
+      ref: direct ? node.ref : null, role: direct ? node.role : 'dialog',
+      label: label || 'Unnamed dialog', box: boxOf(node), offscreen: node.offscreen === true, covered: Boolean(node.covered)
+    });
+  }
+  const dialogs = [...dialogGroups.values()].slice(0, 12);
   const formGroups = new Map();
   for (const node of nodes) {
     if (!node.form?.ref) continue;
@@ -90,6 +103,7 @@ export function buildWebsiteMap(snapshot = {}) {
   if (fields.some(item => item.required)) planningHints.unshift('complete_required_fields_before_submission');
   if (fields.some(item => item.invalid)) planningHints.unshift('resolve_field_validation_errors_before_submission');
   if (actions.some(item => item.submitsForm)) planningHints.unshift('verify_form_intent_and_require_owner_approval_before_submission');
+  if (Number.isSafeInteger(snapshot?.totalNodes) && snapshot.totalNodes > nodes.length) planningHints.unshift('page_map_is_truncated_expand_snapshot_before_claiming_form_or_navigation_completeness');
   if (menus.some(menu => menu.hasPopup || menu.expanded === true)) planningHints.unshift('inspect_menu_expansion_and_controlled_region_before_navigation');
   if (dialogs.length) planningHints.unshift('inspect_active_dialog_and_its_blocking_effect_before_background_actions');
   if (forms.some(form => form.invalidCount > 0)) planningHints.unshift('resolve_invalid_fields_in_their_own_form_before_submission');
@@ -97,6 +111,7 @@ export function buildWebsiteMap(snapshot = {}) {
   return {
     schema: 'nyaninja/website-map/v1',
     page: { title: clean(snapshot?.title, 160), url: safePageUrl(snapshot?.url) },
+    coverage: { observedElements: nodes.length, totalElements: Number.isSafeInteger(snapshot?.totalNodes) ? snapshot.totalNodes : nodes.length, truncated: Number.isSafeInteger(snapshot?.totalNodes) && snapshot.totalNodes > nodes.length },
     structure: { headings, landmarks },
     affordances: { actions, fields, navigation: links, menus, forms, dialogs, signals },
     planningHints: [...new Set(planningHints)],
