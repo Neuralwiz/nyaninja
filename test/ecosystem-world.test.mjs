@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { runEcosystem, runEcosystemExperiment, verifyEcosystemExperiment } from '../src/reality/ecosystem-world.mjs';
 import { createEcosystemExperimentTool } from '../src/core/ecosystem-experiment-tool.mjs';
 
@@ -35,9 +36,20 @@ test('matched discovery and holdout experiment verifies and separates seeds', ()
   assert.equal(verifyEcosystemExperiment(result), true);
   assert.equal(result.discovery.length, 2);
   assert.equal(result.holdout.length, 2);
+  assert.deepEqual(result.holdout.map(row => row.id), ['baseline', 'resilient']);
+  assert.equal(result.protocol, 'discovery-selection-sealed-holdout/v2');
+  assert.equal(result.selection.selectedCandidateId, 'resilient');
   assert.equal(result.admission, 'simulation_evidence_only');
   assert.equal(result.causalLesson, 'not_admitted');
   assert.equal(verifyEcosystemExperiment({ ...result, holdout: [] }), false);
+  const tampered = structuredClone(result);
+  tampered.discovery[0].runs[0].summary.totalPopulation += 1;
+  const canonical = value => Array.isArray(value) ? '[' + value.map(canonical).join(',') + ']'
+    : value && typeof value === 'object' ? '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + canonical(value[key])).join(',') + '}'
+    : JSON.stringify(value);
+  const { experimentSha256, ...unsigned } = tampered;
+  tampered.experimentSha256 = createHash('sha256').update(canonical(unsigned)).digest('hex');
+  assert.equal(verifyEcosystemExperiment(tampered), false, 'nested run evidence must be verified independently');
 });
 
 test('rejects seed leakage, duplicate pressure ticks and unbounded worlds', () => {
