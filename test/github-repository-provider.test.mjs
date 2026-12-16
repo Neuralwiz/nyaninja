@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { createGitHubRepositoryProvider, exchangeGitHubUserCode, refreshGitHubUserToken } from '../src/runner/github-repository-provider.mjs';
 
@@ -130,4 +131,70 @@ test('GitHub provider health-check verifies account identity and installed app v
   assert.deepEqual(await provider.verifyConnection(), {
     accountId: '42', login: 'Neuralwiz', installationCount: 2
   });
+});
+
+
+test('GitHub snapshot materialization verifies every Git blob before one durable workspace commit', async () => {
+  const source = Buffer.from('export default 42;\n', 'utf8');
+  const blobSha = createHash('sha1').update('blob ' + source.length + '\0').update(source).digest('hex');
+  const seen = [];
+  const fetchImpl = fixtureFetch({
+    '/user/installations?per_page=100&page=1': { installations: [{ id: 7 }] },
+    '/user/installations/7/repositories?per_page=100&page=1': { repositories: [
+      { id: 42, full_name: repo, name: 'NyaNinja', owner: { login: 'Neuralwiz' }, default_branch: 'main' }
+    ] },
+    '/repos/Neuralwiz/NyaNinja': { id: 42, default_branch: 'main' },
+    '/repos/Neuralwiz/NyaNinja/commits/main': { sha: 'a'.repeat(40), commit: { tree: { sha: 'b'.repeat(40) } } },
+    '/repos/Neuralwiz/NyaNinja/git/trees/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb?recursive=1': {
+      truncated: false, tree: [{ path: 'src/index.mjs', mode: '100644', type: 'blob', sha: blobSha, size: source.length }]
+    },
+    ['/repos/Neuralwiz/NyaNinja/git/blobs/' + blobSha]: {
+      sha: blobSha, encoding: 'base64', size: source.length, content: source.toString('base64')
+    }
+  }, seen);
+  const provider = createGitHubRepositoryProvider({ accessToken: 'ghu_test_token_123456', fetchImpl });
+  const snapshot = await provider.createSnapshot({ repository: repo });
+  let committed;
+  const result = await provider.materializeSnapshot({
+    snapshot,
+    writeFiles: async payload => {
+      committed = payload;
+      return { committed: true, durable: true };
+    }
+  });
+  assert.equal(result.status, 'materialized');
+  assert.equal(result.fileCount, 1);
+  assert.equal(committed.commitSha, 'a'.repeat(40));
+  assert.equal(Buffer.from(committed.files[0].contentBase64, 'base64').toString('utf8'), source.toString('utf8'));
+  assert.equal(committed.files[0].gitBlobSha, blobSha);
+  assert.match(result.receiptSha256, /^[a-f0-9]{64}$/);
+  assert.ok(seen.some(item => item.url.endsWith('/git/blobs/' + blobSha)));
+});
+
+test('GitHub snapshot materialization refuses altered blob bytes before workspace commit', async () => {
+  const expected = Buffer.from('safe source\n', 'utf8');
+  const blobSha = createHash('sha1').update('blob ' + expected.length + '\0').update(expected).digest('hex');
+  const fetchImpl = fixtureFetch({
+    '/user/installations?per_page=100&page=1': { installations: [{ id: 7 }] },
+    '/user/installations/7/repositories?per_page=100&page=1': { repositories: [
+      { id: 42, full_name: repo, name: 'NyaNinja', owner: { login: 'Neuralwiz' }, default_branch: 'main' }
+    ] },
+    '/repos/Neuralwiz/NyaNinja': { id: 42, default_branch: 'main' },
+    '/repos/Neuralwiz/NyaNinja/commits/main': { sha: 'a'.repeat(40), commit: { tree: { sha: 'b'.repeat(40) } } },
+    '/repos/Neuralwiz/NyaNinja/git/trees/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb?recursive=1': {
+      truncated: false, tree: [{ path: 'src/index.mjs', mode: '100644', type: 'blob', sha: blobSha, size: expected.length }]
+    },
+    ['/repos/Neuralwiz/NyaNinja/git/blobs/' + blobSha]: {
+      sha: blobSha, encoding: 'base64', size: expected.length,
+      content: Buffer.from('tampered source\n', 'utf8').toString('base64')
+    }
+  });
+  const provider = createGitHubRepositoryProvider({ accessToken: 'ghu_test_token_123456', fetchImpl });
+  const snapshot = await provider.createSnapshot({ repository: repo });
+  let writerCalled = false;
+  await assert.rejects(provider.materializeSnapshot({
+    snapshot,
+    writeFiles: async () => { writerCalled = true; return { committed: true, durable: true }; }
+  }), /GITHUB_SNAPSHOT_BLOB_SIZE_OR_ENCODING_MISMATCH|GITHUB_SNAPSHOT_BLOB_DIGEST_MISMATCH/);
+  assert.equal(writerCalled, false);
 });
