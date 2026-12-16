@@ -35,7 +35,29 @@ export function createHabitatExperimentTool({ emit } = {}) {
       properties: {
         baseline:habitatSchema,
         candidates:{type:'array',minItems:1,maxItems:4,items:{type:'object',properties:{id:{type:'string',pattern:'^[a-z][a-z0-9_-]{1,31}$'},config:habitatSchema},required:['id','config'],additionalProperties:false}},
-        scenarios:{type:'array',minItems:2,maxItems:16,items:{type:'object',properties:{id:{type:'string',pattern:'^[a-z][a-z0-9_-]{1,31}$'},events:{type:'array',maxItems:32,items:{type:'object',properties:{day:{type:'integer',minimum:1,maximum:365},type:{type:'string',enum:['dust','water_leak','oxygen_fault','food_fault','thermal_fault']},severity:{type:'number',minimum:0,maximum:1}},required:['day','type','severity'],additionalProperties:false}}},required:['id','events'],additionalProperties:false}},
+        discoveryScenarios:{type:'array',minItems:2,maxItems:16,items:{type:'object',properties:{id:{type:'string',pattern:'^[a-z][a-z0-9_-]{1,31}$'},events:{type:'array',maxItems:32,items:{type:'object',properties:{day:{type:'integer',minimum:1,maximum:365},type:{type:'string',enum:['dust','water_leak','oxygen_fault','food_fault','thermal_fault']},severity:{type:'number',minimum:0,maximum:1}},required:['day','type','severity'],additionalProperties:false}}},required:['id','events'],additionalProperties:false}},
+        holdoutScenarios:{type:'array',minItems:2,maxItems:16,items:{type:'object',properties:{id:{type:'string',pattern:'^[a-z][a-z0-9_-]{1,31}
+      },
+      required:['baseline','candidates','discoveryScenarios','holdoutScenarios'],
+      additionalProperties:false
+    },
+    execute: async input => {
+      const result = runHabitatExperiment(input);
+      if (!verifyHabitatExperiment(result)) throw new Error('HABITAT_EXPERIMENT_VERIFICATION_FAILED');
+      const receipt = {
+        schema: result.schema, model: result.model, experimentSha256: result.experimentSha256,
+        admission: result.admission, days: result.days, selection: result.selection,
+        discovery: result.discovery.map(arm => ({ id:arm.id, metrics:arm.metrics, armSha256:arm.armSha256 })),
+        holdout: result.holdout.map(arm => ({ id:arm.id, metrics:arm.metrics, armSha256:arm.armSha256 })),
+        caveat: result.caveat
+      };
+      emit({ type:'mission.habitat_experiment_observed', status:'observed',
+        experimentSha256:result.experimentSha256, model:result.model, receipt });
+      return receipt;
+    }
+  };
+}
+},events:{type:'array',maxItems:32,items:{type:'object',properties:{day:{type:'integer',minimum:1,maximum:365},type:{type:'string',enum:['dust','water_leak','oxygen_fault','food_fault','thermal_fault']},severity:{type:'number',minimum:0,maximum:1}},required:['day','type','severity'],additionalProperties:false}}},required:['id','events'],additionalProperties:false}},
         days:{type:'integer',minimum:1,maximum:365}
       },
       required:['baseline','candidates','scenarios'],
