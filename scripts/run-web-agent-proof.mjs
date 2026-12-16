@@ -22,6 +22,7 @@ import { createBrowserTools, authorizeBrowserAct, authorizeBrowserUpload } from 
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { MAX_BROWSER_PROGRAM_CHARS } from '../src/adapters/browser/page-agent.mjs';
+import { validateBrowserAction } from '../src/adapters/browser/web-agent-policy.mjs';
 
 const args = process.argv.slice(2);
 const opt = (name, def) => { const i = args.indexOf('--' + name); return i >= 0 ? args[i + 1] : def; };
@@ -158,7 +159,17 @@ const runBrowser = async code => {
   }
 };
 
-const tools = Object.fromEntries(createBrowserTools({ runBrowser, files }).map(tool => [tool.name, tool]));
+// The proof's ephemeral loopback servers are test-only. Production createBrowserTools uses
+// normalizeBrowserNavigationUrl and continues to reject all loopback/private destinations.
+const fixtureUrlNormalizer = value => {
+  const url = new URL(String(value));
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password ||
+      !['127.0.0.1', 'localhost'].includes(url.hostname) || !url.port) {
+    throw new Error('WEB_AGENT_PROOF_FIXTURE_URL_INVALID');
+  }
+  return url.toString();
+};
+const tools = Object.fromEntries(createBrowserTools({ runBrowser, files, navigationUrlNormalizer: fixtureUrlNormalizer }).map(tool => [tool.name, tool]));
 const checks = [];
 const check = (name, ok, detail = '') => { checks.push({ name, ok: Boolean(ok), detail }); console.log((ok ? '  ok   ' : '  FAIL ') + name + (detail ? '  — ' + detail : '')); };
 const shots = (label, output) => { if (output?.screenshot?.data) fs.writeFileSync(path.join(out, label + '.jpg'), Buffer.from(output.screenshot.data, 'base64')); };
@@ -172,6 +183,10 @@ const gameScore = async () => JSON.parse((await snapshot('tmp')).snapshot.game ?
 console.log('Chrome ' + (siteIsolation ? 'with' : 'without') + ' site isolation · ' + mainOrigin + ' + ' + crossOrigin);
 try {
   check('navigate', (await act({ type: 'navigate', url: mainOrigin + '/index.html' })).status === 'ok');
+  let productionPolicyBlockedFixture = false;
+  try { validateBrowserAction({ type: 'navigate', url: mainOrigin + '/index.html' }); }
+  catch (error) { productionPolicyBlockedFixture = error?.message === 'BROWSER_ACTION_URL_PORT_BLOCKED'; }
+  check('production URL policy still blocks ephemeral loopback ports', productionPolicyBlockedFixture);
   await new Promise(resolve => setTimeout(resolve, 600));
   let snap = (await snapshot('01-snapshot-marked')).snapshot;
   const s1 = await tools.browser_snapshot.execute({ maxNodes: 200 });
