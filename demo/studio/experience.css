@@ -378,3 +378,39 @@ html, body { background:#090a0b; }
   .studio .chat-message.assistant { max-width: min(100%,88ch); }
   .studio .chat-message.user { max-width: min(76%,720px); }
 }
+
+/* Bot Studio — native-feeling specialist roster, sharing the existing project surface. */
+.bot-studio-toolbar { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:13px 0 3px; border-bottom:1px solid var(--line-1); }
+.bot-studio-toolbar > div { display:flex; flex-direction:column; gap:3px; min-width:0; }
+.bot-studio-eyebrow { color:var(--text-4); font-size:10px; font-weight:650; letter-spacing:.12em; }
+.bot-studio-toolbar strong { color:var(--text-2); font-size:12px; font-weight:550; }
+.bot-studio-toolbar button { min-height:36px; padding:0 12px; border:1px solid var(--line-2); border-radius:10px; background:var(--ink-2); color:var(--text-2); font:inherit; font-size:12px; }
+.bot-studio-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr)); gap:10px; min-height:0; padding:2px; overflow:auto; overscroll-behavior:contain; }
+.bot-profile-card { min-width:0; padding:15px; border:1px solid var(--line-2); border-radius:14px; background:linear-gradient(145deg,rgba(255,255,255,.025),rgba(255,255,255,.008)); }
+.bot-profile-head,.bot-profile-identity,.bot-profile-meta { display:flex; align-items:center; }
+.bot-profile-head { justify-content:space-between; gap:10px; }
+.bot-profile-identity { min-width:0; gap:10px; }
+.bot-profile-icon { display:grid; flex:0 0 38px; width:38px; height:38px; place-items:center; border:1px solid var(--accent-line); border-radius:12px; background:var(--accent-soft); color:var(--accent-strong); font-size:15px; font-weight:650; }
+.bot-profile-names { display:flex; min-width:0; flex-direction:column; gap:3px; }
+.bot-profile-names strong { overflow:hidden; color:var(--text-1); font-size:14px; font-weight:620; text-overflow:ellipsis; white-space:nowrap; }
+.bot-profile-names span,.bot-profile-description,.bot-profile-meta,.bot-profile-readiness { color:var(--text-3); font-size:11px; line-height:1.5; }
+.bot-profile-state { flex:0 0 auto; padding:5px 8px; border:1px solid var(--line-2); border-radius:999px; color:var(--text-3); font-size:10px; white-space:nowrap; }
+.bot-profile-state[data-state="active"] { border-color:var(--accent-line); background:var(--accent-soft); color:var(--accent-strong); }
+.bot-profile-description { margin:13px 0 10px; font-size:12px; line-height:1.55; }
+.bot-profile-meta { flex-wrap:wrap; gap:7px; }
+.bot-profile-meta span,.bot-profile-capabilities span { padding:4px 7px; border:1px solid var(--line-1); border-radius:7px; background:rgba(255,255,255,.018); }
+.bot-profile-capabilities { display:flex; flex-wrap:wrap; gap:5px; margin-top:10px; }
+.bot-profile-capabilities span { color:var(--text-2); font-size:10px; }
+.bot-profile-readiness { margin:11px 0 0; padding-top:9px; border-top:1px solid var(--line-1); font-size:10px; }
+.bot-studio-empty { display:flex; grid-column:1/-1; min-height:220px; flex-direction:column; align-items:center; justify-content:center; padding:28px 18px; text-align:center; }
+.bot-studio-empty-mark { display:grid; width:46px; height:46px; place-items:center; margin-bottom:13px; border:1px solid var(--accent-line); border-radius:15px; background:var(--accent-soft); color:var(--accent-strong); font-size:22px; }
+.bot-studio-empty strong { color:var(--text-1); font-size:15px; font-weight:600; }
+.bot-studio-empty p,.bot-studio-footnote { max-width:460px; color:var(--text-3); font-size:12px; line-height:1.6; }
+.bot-studio-footnote { margin:0; padding:11px 2px 0; border-top:1px solid var(--line-1); font-size:10px; }
+.bot-studio-action { color:var(--accent-strong); }
+.bot-count { min-width:18px; padding:2px 5px; border-radius:999px; background:var(--accent-soft); color:var(--accent-strong); font-size:10px; text-align:center; }
+@media (max-width:700px) {
+ .bot-studio-list { grid-template-columns:1fr; }
+ .bot-profile-card { padding:13px; }
+ .bot-studio-toolbar button { min-height:var(--control-touch); }
+}
