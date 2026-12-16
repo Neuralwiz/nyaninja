@@ -1644,7 +1644,7 @@ export function chatMessageIdempotencyKey({ clientMessageId, message, runId } = 
   return 'chat-message:' + identity + ':' + digest;
 }
 
-async function recordChatMission(projectCoordinator, { projectId, requestedMissionId, message, runId, attemptId, clientMessageId = null, images = [], hostedRunEpoch = null, hostedRunRecoveryProof = null }) {
+async function recordChatMission(projectCoordinator, { projectId, requestedMissionId, message, runId, attemptId, clientMessageId = null, images = [], botConversationContext = null, hostedRunEpoch = null, hostedRunRecoveryProof = null }) {
   let missionId = requestedMissionId || randomUUID();
   let current = await projectCoordinator.getMission({ projectId, missionId });
   if (current && ['completed', 'cancelled', 'failed'].includes(current.state)) {
@@ -1730,7 +1730,8 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
   if (isNewMission) {
     await append('mission.accepted', {
       goal: message,
-      ...(persistedImage ? { imageAttached: true, attachmentId } : {})
+      ...(persistedImage ? { imageAttached: true, attachmentId } : {}),
+      ...(botConversationContext ? { botConversationContext } : {})
     },
       'chat-accepted:' + missionId, missionId);
     current = { state: 'accepted' };
@@ -1754,7 +1755,16 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
     ...(takeoverProof ? { takeoverProof } : {})
   });
   if (!lease?.claimed) throw new Error(lease?.reason || 'MISSION_RUN_LEASE_UNAVAILABLE');
+  const persistedBotContext = priorEvents.find(event =>
+    event?.type === 'mission.accepted' && event.payload?.botConversationContext
+  )?.payload?.botConversationContext ?? botConversationContext;
+  const normalizedPersistedBotContext = normalizeBotConversationContext(persistedBotContext);
+  if (botConversationContext && normalizedPersistedBotContext &&
+      JSON.stringify(botConversationContext) !== JSON.stringify(normalizedPersistedBotContext)) {
+    throw new Error('BOT_CONVERSATION_CONTEXT_MISMATCH');
+  }
   return { missionId, history, events: priorEvents, runId: effectiveRunId, resumed,
+    botConversationContext: normalizedPersistedBotContext,
     leaseGeneration: lease.generation, images: persistedImage ? [persistedImage] : [] };
 }
 async function appendChatMissionEvent(projectCoordinator, { projectId, missionId, runId, attemptId, type, payload, idempotencyKey = null }) {
@@ -1821,8 +1831,29 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const projectCoordinator = durableJournalReady && requestedProjectId && typeof executionKey === 'string'
     ? coordinator(env, projectId) : null;
   const projectOwned = Boolean(requestedProjectId && typeof executionKey === 'string');
-  const botConversationContext = normalizeBotConversationContext(body.botConversationContext);
+  let botConversationContext = normalizeBotConversationContext(body.botConversationContext);
   let repositoryPlanningOnly = false;
+  const executionNamespaceId = requestedProjectId && typeof executionKey === 'string'
+    ? 'exec-' + createHash('sha256').update(requestedProjectId + ':' + executionKey).digest('hex')
+    : null;
+  const executionAgent = executionNamespaceId && env.NYANINJA_EXECUTION
+    ? env.NYANINJA_EXECUTION.getByName(executionNamespaceId)
+    : null;
+  const missionContext = projectCoordinator
+    ? await recordChatMission(projectCoordinator, {
+      projectId,
+      requestedMissionId: body.missionId,
+      message: body.message.trim() || 'Inspect the attached screenshot.',
+      runId, attemptId,
+      clientMessageId: body.clientMessageId ?? null,
+      images,
+      botConversationContext,
+      hostedRunEpoch: hostedRun === true ? hostedRunEpoch : null,
+      hostedRunRecoveryProof: hostedRun === true ? hostedRunRecoveryProof : null
+    })
+    : null;
+  if (missionContext?.images?.length) images = missionContext.images;
+  botConversationContext = missionContext?.botConversationContext ?? botConversationContext;
   if (botConversationContext?.profile) {
     if (!projectCoordinator || typeof projectCoordinator.getBotProfile !== 'function') {
       throw new Error('BOT_CONVERSATION_PROFILE_STORE_UNAVAILABLE');
@@ -1848,29 +1879,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         snapshot.manifestSha256 !== selected.manifestSha256) {
       throw new Error('BOT_CONVERSATION_REPOSITORY_SNAPSHOT_MISMATCH');
     }
-    // GitHub snapshots are manifests only today. Until a server-side importer records
-    // a materialization receipt, this Mission is restricted to planning and research.
     repositoryPlanningOnly = true;
   }
-  const executionNamespaceId = requestedProjectId && typeof executionKey === 'string'
-    ? 'exec-' + createHash('sha256').update(requestedProjectId + ':' + executionKey).digest('hex')
-    : null;
-  const executionAgent = executionNamespaceId && env.NYANINJA_EXECUTION
-    ? env.NYANINJA_EXECUTION.getByName(executionNamespaceId)
-    : null;
-  const missionContext = projectCoordinator
-    ? await recordChatMission(projectCoordinator, {
-      projectId,
-      requestedMissionId: body.missionId,
-      message: body.message.trim() || 'Inspect the attached screenshot.',
-      runId, attemptId,
-      clientMessageId: body.clientMessageId ?? null,
-      images,
-      hostedRunEpoch: hostedRun === true ? hostedRunEpoch : null,
-      hostedRunRecoveryProof: hostedRun === true ? hostedRunRecoveryProof : null
-    })
-    : null;
-  if (missionContext?.images?.length) images = missionContext.images;
   const missionId = missionContext?.missionId ?? null;
   const ownerGoal = (Array.isArray(missionContext?.history)
     ? missionContext.history.find(item => item?.role === 'user' && typeof item.content === 'string')?.content
