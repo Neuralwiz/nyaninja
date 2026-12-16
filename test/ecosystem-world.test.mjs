@@ -79,6 +79,10 @@ test('rejects seed leakage, duplicate pressure ticks and unbounded worlds', () =
   ], discoverySeeds: [1, 2], holdoutSeeds: [3, 4] }), /ECOSYSTEM_CANDIDATE_ID_INVALID/);
 });
 
+test('Mission adapter refuses to run without an append-only journal emitter', () => {
+  assert.throws(() => createEcosystemExperimentTool(), /ECOSYSTEM_EXPERIMENT_EMITTER_REQUIRED/);
+});
+
 test('Mission adapter verifies and journals compact evidence', async () => {
   const events = [];
   const tool = createEcosystemExperimentTool({ emit: event => events.push(event) });
@@ -89,4 +93,10 @@ test('Mission adapter verifies and journals compact evidence', async () => {
   assert.match(receipt.experimentSha256, /^[a-f0-9]{64}$/);
   assert.equal(events[0].type, 'gameplay.ecosystem_experiment_observed');
   assert.equal(events[0].experimentSha256, receipt.experimentSha256);
+  assert.equal(receipt.selection.selectedCandidateId, 'resilient');
+  const brokenJournal = createEcosystemExperimentTool({ emit: () => { throw new Error('journal unavailable'); } });
+  await assert.rejects(() => brokenJournal.execute({
+    baseline, candidates: [{ id: 'resilient', world: candidate }],
+    discoverySeeds: [3, 4], holdoutSeeds: [103, 104], maxTicks: 20
+  }), /journal unavailable/);
 });
