@@ -1,0 +1,52 @@
+import { planAutonomousResearch, verifyAutonomousResearchPlan, transitionResearchLifecycle } from '../reality/autonomous-research-loop.mjs';
+
+const object = { type: 'object', additionalProperties: true };
+const array = { type: 'array', maxItems: 128, items: object };
+export function createAutonomousResearchTool({ emit } = {}) {
+  if (typeof emit !== 'function') throw new Error('RESEARCH_LOOP_EMITTER_REQUIRED');
+  return {
+    name: 'mission_autonomous_research_plan',
+    description: 'Compile competing research hypotheses, adversarial counterexamples, bounded experiment proposals and explicit knowledge gaps into a replayable Mission research protocol. Does not execute experiments or assert scientific conclusions.',
+    risk: 'read', version: '1.0.0', capabilities: [], effects: [],
+    inputSchema: { type: 'object', properties: { question: { type: 'string', minLength: 1, maxLength: 1200 },
+      hypotheses: { type: 'array', minItems: 2, maxItems: 6, items: object },
+      challenges: { type: 'array', maxItems: 24, items: object },
+      experiments: { type: 'array', minItems: 1, maxItems: 12, items: object },
+      evidence: array, budget: object },
+      required: ['question','hypotheses','experiments','evidence','budget'], additionalProperties: false },
+    execute: async input => {
+      const plan = planAutonomousResearch(input);
+      if (!verifyAutonomousResearchPlan(plan)) throw new Error('RESEARCH_PLAN_VERIFICATION_FAILED');
+      const receipt = { schema: plan.schema, receiptSha256: plan.receiptSha256, question: plan.question,
+        hypotheses: plan.hypotheses, adversarialReview: plan.adversarialReview,
+        experimentPlan: plan.experimentPlan, knowledgeState: plan.knowledgeState,
+        lifecycle: plan.lifecycle, policy: plan.policy, caveat: plan.caveat };
+      emit({ type: 'mission.autonomous_research_proposed', status: 'observed',
+        receiptSha256: plan.receiptSha256, receipt });
+      return receipt;
+    }
+  };
+}
+
+export function createResearchLifecycleTool({ emit } = {}) {
+  if (typeof emit !== 'function') throw new Error('RESEARCH_LIFECYCLE_EMITTER_REQUIRED');
+  return {
+    name: 'mission_research_lifecycle_transition',
+    description: 'Record a permitted state transition for an autonomous research plan. This only records lifecycle intent; it does not execute experiments. External data collection, paid calls, physical actions and model-scope changes remain approval-gated.',
+    risk: 'write', version: '1.0.0', capabilities: [], effects: ['mission_journal_append'],
+    inputSchema: { type: 'object', properties: {
+      planSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+      current: { type: 'string', enum: ['proposed','approved','running','completed','rejected','blocked'] },
+      next: { type: 'string', enum: ['proposed','approved','running','completed','rejected','blocked'] },
+      reason: { type: 'string', minLength: 1, maxLength: 1000 }
+    }, required: ['planSha256','current','next','reason'], additionalProperties: false },
+    execute: async input => {
+      const transition = transitionResearchLifecycle(input.current, input.next);
+      const receipt = { schema: 'nyaninja/research/lifecycle-transition/v1',
+        planSha256: input.planSha256, transition, reason: input.reason };
+      emit({ type: 'mission.research_lifecycle_transitioned', status: 'observed',
+        planSha256: input.planSha256, from: input.current, to: input.next, receipt });
+      return receipt;
+    }
+  };
+}
