@@ -13,14 +13,22 @@ test('website map turns browser observations into bounded semantic affordances',
       { ref: 'e4', role: 'button', name: 'Place order', submitsForm: true },
       { ref: 'e5', role: 'link', name: 'Returns', href: 'https://shop.example/returns' },
       { ref: 'e6', role: 'button', name: 'Continue', covered: 'dialog "Consent"' },
-      { ref: 'e7', role: 'button', name: 'Disabled', disabled: true }
+      { ref: 'e7', role: 'button', name: 'Disabled', disabled: true },
+      { ref: 'e8', role: 'textbox', tag: 'input', name: 'Full name', required: true, invalid: true, minLength: 2, maxLength: 80 },
+      { ref: 'e9', role: 'combobox', tag: 'select', name: 'Country', required: true, options: ['Choose', 'Sweden', 'Norway'] }
     ],
     frames: [{ prefix: 'f123', title: 'Payment provider', url: 'https://pay.example/frame?token=private#top', nodes: [{ ref: 'f123e1', role: 'textbox', name: 'Card number', sensitive: true }] }]
   });
   assert.equal(map.schema, 'nyaninja/website-map/v1');
   assert.deepEqual(map.structure.headings.map(item => item.text), ['Checkout']);
   assert.deepEqual(map.affordances.signals, ['search', 'authentication', 'form_submission', 'commerce']);
-  assert.equal(map.affordances.fields.length, 3);
+  assert.equal(map.affordances.fields.length, 5);
+  const nameField = map.affordances.fields.find(field => field.label === 'Full name');
+  assert.deepEqual({ required: nameField.required, invalid: nameField.invalid, minLength: nameField.minLength, maxLength: nameField.maxLength }, { required: true, invalid: true, minLength: 2, maxLength: 80 });
+  const countryField = map.affordances.fields.find(field => field.label === 'Country');
+  assert.deepEqual(countryField.options, ['Choose', 'Sweden', 'Norway']);
+  assert.ok(map.planningHints.includes('complete_required_fields_before_submission'));
+  assert.ok(map.planningHints.includes('resolve_field_validation_errors_before_submission'));
   assert.equal(map.affordances.navigation[0].href, 'https://shop.example/returns');
   assert.equal(map.blockers.length, 4);
   assert.equal(map.frames[0].nodeCount, 1);
