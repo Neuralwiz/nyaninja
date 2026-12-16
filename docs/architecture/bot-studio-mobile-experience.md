@@ -1,0 +1,160 @@
+# Bot Studio and mobile agent experience
+
+## Product direction
+
+NyaNinja should feel like a native-feeling agent workspace, not a conventional website with a chat panel. The primary product objects are persistent specialist Bots and the work they own; chats are the conversational surface for those Bots, not the product's top-level organizing principle.
+
+The experience should combine:
+- Grok Bot's persistent, approachable bot roster and mobile handoff model;
+- Cursor's bounded specialist delegation, isolated parallel work and reusable skills;
+- NyaNinja's defining difference: every meaningful action is policy-bound and every claimed result is tied to verifiable evidence.
+
+Do not copy another product's visual identity or create a separate agent product. This is a new product surface inside the existing NyaNinja Studio and Mission architecture.
+
+## Existing foundations
+
+The following source-backed capabilities already exist:
+- Versioned Bot Profiles with role, capability versions, risk ceiling, permissions, workspace scope and independent-review requirement.
+- A project-owned durable Bot Registry with owner-authorized create/version/retire routes and immutable profile history.
+- Mission plan compilation into a bounded deterministic DAG (up to 24 tasks and four-way parallelism).
+- Mission task dispatch through trusted tool bindings, Bot Profile resolution, authorization, durable task state, isolated task snapshots for write tasks and independent verification.
+- One Operator/RunJournal authority; SubNinja provides read-only challenge specialists rather than another executor.
+- Runtime self-model reports configured profiles and whether their executor/verifier bindings are actually ready.
+
+Relevant implementation: `src/core/bot-profiles.mjs`, `src/core/mission-task-graph.mjs`, `src/core/mission-task-dispatcher.mjs`, `src/core/mission-task-scheduler.mjs`, `src/core/runtime.mjs`, `src/core/durable-object-mission-store.mjs`, `src/runner/worker-api.mjs`.
+
+## Product gaps that must remain visible
+
+A Bot Profile is currently a bounded task-worker identity, not a separate always-on model loop or a fully independent computer. The durable registry exists, but the owner-facing Bot Studio is not yet implemented. Per-bot token/cost budgets, rich handoff/activity UX, routines/schedules and end-to-end production proof for every configured profile are also outstanding.
+
+A profile must not be shown as ready merely because it exists in the registry. Readiness is derived from the exact profile version, capability profile, tool binding, verifier binding, availability, workspace scope and current runtime configuration. The UI must distinguish:
+- Draft: user intent captured, not yet registered/configured.
+- Configured: profile version is stored.
+- Ready: exact executor and independent verifier are available and policy-compatible.
+- Assigned: pinned to a committed Mission task.
+- Running: a durable task claim is active.
+- Awaiting approval: an owner decision is required.
+- Verifying: execution returned, independent verification is pending.
+- Verified: the exact result digest passed its verifier.
+- Blocked / Unknown: unavailable, policy-denied, stale, expired or ambiguous; never presented as success.
+
+## Information architecture
+
+Keep the primary navigation small and task-oriented:
+
+1. **Bots** — the default home and persistent roster.
+2. **Inbox** — approvals, questions, blocked tasks and handoffs requiring the owner's attention.
+3. **Activity** — a chronological, filterable record of current and recent Mission work.
+4. **Projects** — existing project/workspace context and durable artifacts.
+
+On mobile, use a compact bottom navigation and full-screen views. On desktop, adapt the same information architecture to a restrained left rail and content pane. Avoid a permanently visible right-hand Studio panel on narrow screens.
+
+### Bots home
+
+Each Bot entry should show:
+- identity, role and concise purpose;
+- live state (ready, working, waiting, blocked or offline/unconfigured);
+- current assignment and next expected checkpoint;
+- last meaningful artifact/result and its verification state;
+- a direct message/continue affordance.
+
+The roster is user-configurable. Suggested starting roles may include Research, Web Operator, Builder, QA/Skeptic and Project Coordinator, but these are templates only: show them as ready only when real registered capabilities, tools and verifiers support them. Do not hardcode a fake catalogue of agents.
+
+### Bot detail
+
+A Bot has one durable identity and a focused home containing:
+- conversation with that Bot;
+- assigned Missions and task timeline;
+- artifacts and receipts it produced;
+- approved skills/routines;
+- bounded memory/context controls;
+- capability, permission, budget and approval settings.
+
+A new conversation should not erase the Bot's identity or project-scoped context. Continuity should resolve through existing Mission, project memory and evidence stores. Do not add a separate bot database, journal or job engine.
+
+### Create/edit a Bot
+
+Use natural language to describe the role, then show a compact policy preview before registration:
+- objective and task boundaries;
+- exact capability IDs and versions;
+- tools and verifier bindings that will be used;
+- read/write/external risk ceiling;
+- permissions and workspace scope;
+- owner approval requirements;
+- cost/time limits when the runtime budget contract is implemented.
+
+The model may propose a profile, but only trusted registry/configuration can activate it. Missing bindings should produce a useful Draft/Blocked state with the exact missing requirement, not an apparently functional Bot. Profile changes create a new immutable version; committed Missions stay pinned to their original version/digests.
+
+### Mission and handoff experience
+
+A Bot receives a goal. The Operator decides whether to execute directly or compile a Mission DAG and assign bounded specialist tasks. The user should see:
+- the goal and acceptance criteria;
+- which Bot owns each task;
+- dependencies and parallel work;
+- what each worker is currently doing;
+- handoffs with source/result digests;
+- approvals and budget consumption;
+- the verifier's outcome and resulting artifacts.
+
+Bots collaborate through Mission events and explicitly mapped, independently verified task outputs. Do not add unrestricted bot-to-bot chat. Parallel read-only research/review is appropriate; writes to one shared project revision must be isolated or serialized and integrated through the existing CAS/workspace path.
+
+## Mobile-first app experience
+
+The target is a full-screen, installable web app with the visual discipline of a premium mobile program:
+- edge-to-edge dark surfaces, restrained depth, precise typography and one quiet brand accent;
+- no browser-like page framing, oversized hero sections, marketing cards or noisy dashboard chrome;
+- compact top bar showing the current Bot/project and one truthful state;
+- persistent bottom composer on conversation screens, with safe-area and iOS keyboard handling;
+- thumb-sized controls, deliberate transitions and fast navigation between Bots, Inbox and Activity;
+- artifact/result views that open in place and can expand to full-screen;
+- a single clear primary action per state.
+
+The current Studio already has useful foundations (Geist typography, dark tokens, safe-area handling and mobile keyboard logic), but its current header/rail/scene split still reads as a web Studio. Recompose it rather than layering a Bot dashboard over it.
+
+### Installable shell
+
+A PWA shell is a practical first step, not a claim that NyaNinja is a native iOS app:
+- add a web app manifest, app icons, standalone display mode and iOS home-screen metadata;
+- add a carefully scoped service worker for static shell assets only;
+- keep missions, credentials, approvals and task state server-authoritative; never cache private project data or execution responses as public shell assets;
+- use opt-in web push for important approval/blocked/finished notifications where supported;
+- keep execution in Cloudflare/Runner infrastructure, not dependent on the phone staying open.
+
+Background execution, notifications and iOS install behavior must be tested on real devices. A closed mobile app must not be treated as evidence that a task is still running; the UI rehydrates from durable Mission state on return.
+
+## Implementation sequence
+
+### P0 — Truth and readiness
+- Keep the Commander runtime documentation aligned with the actual conditional chat dispatch path.
+- Add a single readiness projection for each Bot Profile from the runtime self-model and durable registry.
+- Test missing/stale executor and verifier bindings, retired profile versions, budget exhaustion and ambiguous task outcomes.
+
+### P1 — Bot Studio MVP
+- Build roster, Bot detail, create/edit draft and profile-version history on existing project routes.
+- Make the UI read-only until the owner-authorized profile routes and exact readiness checks succeed.
+- Add no new execution engine or persistence service.
+
+### P2 — Real autonomous work UX
+- Connect Bot assignment, task events, handoffs, approvals and artifacts to the existing Mission event/replay projection.
+- Add pause/stop/recovery controls only when their durable cross-process semantics are implemented and tested.
+- Add per-bot budget accounting through the existing Mission cost reservation/settlement boundary.
+
+### P3 — App shell and polish
+- Recompose Studio into the Bots/Inbox/Activity/Projects information architecture.
+- Add the PWA manifest, static shell caching, install flow and opt-in notifications.
+- Run desktop and real iPhone browser proofs, including keyboard, safe areas, navigation, reconnect and interrupted Mission recovery.
+
+### P4 — Routines and proactive work
+- Add user-authored schedules/routines only after explicit scope, budget, approval, pause and audit contracts exist.
+- Reuse the existing Mission scheduler and journal. Never create a second autonomous scheduler or let a routine bypass policy.
+
+## Acceptance criteria
+
+- A Bot shown as Ready has a real, current executor and independent verifier binding.
+- Every assigned task is pinned to Bot Profile, capability, tool and verifier versions.
+- No Bot can widen its own permissions or approve its own external action.
+- A dependency receives only digest-checked output from a passed independent verifier.
+- A stopped, expired or ambiguous task never silently replays a side effect.
+- Mobile and desktop show the same durable Bot/Mission state.
+- Closing the app does not stop cloud work; returning to the app rehydrates state from the server.
+- The interface feels like one focused application, not a website with several unrelated panels.
