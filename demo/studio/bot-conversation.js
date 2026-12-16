@@ -139,7 +139,7 @@ class BotConversationIntake {
     bot.replaceChildren(new Option("NyaNinja väljer specialist", ""));
     try {
       const result = await api("/bots");
-      this.profiles = (result.profiles || []).filter(profile => profile && profile.retiredAt == null && profile.active !== false);
+      this.profiles = (result.profiles || []).filter(profile => profile && profile.retiredAt == null && profile.status !== "retired" && profile.active !== false);
       for (const profile of this.profiles) {
         const option = new Option(
           String(profile.role || profile.name || profile.id) + " · v" + String(profile.version || "?"),
