@@ -50,17 +50,6 @@ export function compileResearchMemory({ question, cycles, knowledgeGaps = [], ca
     if (gap.resolvesOnMetrics.some(metric => !validId(metric)) || gap.resolvesOnMetrics.length > 12) fail('RESEARCH_MEMORY_GAP_INVALID');
     return gap;
   });
-  const resolvedGaps = [];
-  const unresolvedGaps = gaps.filter(gap => {
-    const resolution = outcomes.find(outcome => outcome.verdict === 'criteria_satisfied' &&
-      gap.resolvesOnMetrics.length > 0 && gap.resolvesOnMetrics.every(metric =>
-        outcome.checks.some(check => check.metric === metric && check.status === 'pass')));
-    if (!resolution) return true;
-    resolvedGaps.push({ id: gap.id, verificationSha256: resolution.verificationSha256,
-      cycleId: resolution.cycleId, resolvedMetrics: gap.resolvesOnMetrics });
-    return false;
-  });
-  });
   for (const outcome of outcomes) {
     for (const check of outcome.checks) {
       if (check.status === 'unknown') {
@@ -77,6 +66,17 @@ export function compileResearchMemory({ question, cycles, knowledgeGaps = [], ca
       }
     }
   }
+
+  const resolvedGaps = [];
+  const unresolvedGaps = gaps.filter(gap => {
+    const resolution = outcomes.find(outcome => outcome.verdict === 'criteria_satisfied' &&
+      gap.resolvesOnMetrics.length > 0 && gap.resolvesOnMetrics.every(metric =>
+        outcome.checks.some(check => check.metric === metric && check.status === 'pass')));
+    if (!resolution) return true;
+    resolvedGaps.push({ id: gap.id, verificationSha256: resolution.verificationSha256,
+      cycleId: resolution.cycleId, resolvedMetrics: gap.resolvesOnMetrics });
+    return false;
+  });
 
   const normalizedCandidates = candidates.map(candidate => {
     if (!object(candidate) || !validId(candidate.id) || !nonempty(candidate.question) || !nonempty(candidate.method, 1200) ||
