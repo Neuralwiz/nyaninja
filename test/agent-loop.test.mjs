@@ -1128,3 +1128,32 @@ test('blocked terminal runtime is diagnosed and the model receives only real alt
  assert.ok(events.some(event=>event.type==='agent.capability_unavailable'&&event.name==='terminal_exec'&&event.reason==='SHELL_EXECUTION_BLOCKED'));
  assert.ok(events.some(event=>event.type==='agent.tool_retry_suppressed'&&event.name==='terminal_exec'));
 });
+
+test('adaptive strategy suppresses an identical failed action and forces a different approach',async()=>{
+ let modelTurn=0,executions=0;
+ const events=[],seenContexts=[];
+ const registry=new ToolRegistry().register({
+  name:'fragile_inspector',description:'Inspect the same project layer.',risk:'read',
+  capabilities:['workspace.read'],effects:['workspace.read'],
+  execute:async()=>{executions++;throw new Error('INSPECTION_SOURCE_UNAVAILABLE');}
+ }).register({
+  name:'alternate_inspector',description:'Inspect a different evidence layer.',risk:'read',
+  capabilities:['workspace.read'],effects:['workspace.read'],
+  execute:async()=>({observed:'alternate layer'})
+ });
+ const model={complete:async({messages})=>{
+  const adaptive=messages.find(message=>message.role==='system'&&String(message.content).startsWith('ADAPTIVE STRATEGY CONTEXT'));
+  if(adaptive)seenContexts.push(adaptive.content);
+  modelTurn++;
+  if(modelTurn===1)return {kind:'tool_calls',calls:[{id:'fragile-1',name:'fragile_inspector',arguments:{path:'src/game.js'}}]};
+  if(modelTurn===2)return {kind:'tool_calls',calls:[{id:'fragile-2',name:'fragile_inspector',arguments:{path:'src/game.js'}}]};
+  return {kind:'final',text:'The first inspection failed; the identical retry was stopped. A different inspection is required.'};
+ }};
+ const result=await runAgent({runId:'adaptive-repeat',goal:'Inspect the project',model,registry,authorizeTool:allow,answerPolicy,onEvent:event=>events.push(event)});
+ assert.equal(result.status,'completed');
+ assert.equal(executions,1,'the identical failed action must not execute twice');
+ assert.ok(result.receipts.some(receipt=>receipt.name==='fragile_inspector'&&receipt.status==='failed'));
+ assert.ok(result.receipts.some(receipt=>receipt.name==='fragile_inspector'&&receipt.status==='blocked'&&receipt.output.reason==='ADAPTIVE_IDENTICAL_ACTION_SUPPRESSED'));
+ assert.ok(events.some(event=>event.type==='agent.strategy_repeat_suppressed'));
+ assert.ok(seenContexts.some(value=>value.includes('alternate_inspector')));
+});
