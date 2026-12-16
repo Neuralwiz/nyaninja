@@ -82,9 +82,10 @@ export async function waitForGitHubCheck({
           return { sha, checkRunId: check.id, checkRunIds: checks.map(run => run.id), conclusion: "success" };
         }
         const pending = [
-          !verifyChecks.length ? "waiting for GitHub Actions verify to appear" :
-            ...verifyChecks.filter(run => run.status !== "completed" || run.conclusion !== "success")
-              .map(run => "GitHub Actions verify #" + run.id + " is " + String(run.status) + (run.conclusion ? "/" + run.conclusion : "")),
+          ...(verifyChecks.length
+            ? verifyChecks.filter(run => run.status !== "completed" || run.conclusion !== "success")
+              .map(run => "GitHub Actions verify #" + run.id + " is " + String(run.status) + (run.conclusion ? "/" + run.conclusion : ""))
+            : ["waiting for GitHub Actions verify to appear"]),
           ...checks.filter(run => run.name !== CHECK_NAME && run.status !== "completed")
             .map(run => run.name + " is " + String(run.status))
         ];
