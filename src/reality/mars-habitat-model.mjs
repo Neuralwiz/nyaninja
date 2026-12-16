@@ -144,9 +144,10 @@ function simulate(configInput, scenarioInput, days) {
   return { ...body, evidenceSha256: digest(body) };
 }
 
-export function runHabitatExperiment({ baseline, candidates, scenarios, days = 90 } = {}) {
+export function runHabitatExperiment({ baseline, candidates, discoveryScenarios, holdoutScenarios, days = 90 } = {}) {
+  const validSet = rows => Array.isArray(rows) && rows.length >= 2 && rows.length <= 16;
   if (!Array.isArray(candidates) || candidates.length < 1 || candidates.length > 4 ||
-      !Array.isArray(scenarios) || scenarios.length < 2 || scenarios.length > 16) fail('HABITAT_EXPERIMENT_INPUT_INVALID');
+      !validSet(discoveryScenarios) || !validSet(holdoutScenarios)) fail('HABITAT_EXPERIMENT_INPUT_INVALID');
   const base = validateHabitat(baseline);
   const candidateIds = new Set();
   const normalized = candidates.map(row => {
@@ -154,10 +155,13 @@ export function runHabitatExperiment({ baseline, candidates, scenarios, days = 9
     candidateIds.add(row.id);
     return { id: row.id, config: validateHabitat(row.config) };
   });
-  const cleanScenarios = scenarios.map(row => validateScenario(row, days));
-  if (new Set(cleanScenarios.map(row => row.id)).size !== cleanScenarios.length) fail('HABITAT_SCENARIO_ID_DUPLICATE');
-  const runArm = (id, config) => {
-    const runs = cleanScenarios.map(scenario => simulate(config, scenario, days));
+  const discovery = discoveryScenarios.map(row => validateScenario(row, days));
+  const holdout = holdoutScenarios.map(row => validateScenario(row, days));
+  if (new Set(discovery.map(row => row.id)).size !== discovery.length ||
+      new Set(holdout.map(row => row.id)).size !== holdout.length ||
+      discovery.some(row => holdout.some(other => row.id === other.id))) fail('HABITAT_SCENARIO_LEAKAGE');
+  const runArm = (split, id, config, scenarios) => {
+    const runs = scenarios.map(scenario => simulate(config, scenario, days));
     const metrics = {
       criticalScenarioRate: round(runs.filter(row => row.summary.criticalDays > 0).length / runs.length),
       meanCriticalDays: round(runs.reduce((sum, row) => sum + row.summary.criticalDays, 0) / runs.length),
@@ -166,25 +170,32 @@ export function runHabitatExperiment({ baseline, candidates, scenarios, days = 9
       worstFoodReserve: round(Math.min(...runs.map(row => row.summary.minimumReserves.food))),
       worstPowerReserve: round(Math.min(...runs.map(row => row.summary.minimumReserves.power)))
     };
-    const body = { id, configDigest: digest(config), runs, metrics };
+    const body = { split, id, configDigest: digest(config), runs, metrics };
     return { ...body, armSha256: digest(body) };
   };
-  const discovery = [{ id: 'baseline', config: base }, ...normalized].map(row => runArm(row.id, row.config));
-  const ranked = discovery.filter(row => row.id !== 'baseline').sort((a,b) =>
+  const discoveryArms = [{ id: 'baseline', config: base }, ...normalized]
+    .map(row => runArm('discovery', row.id, row.config, discovery));
+  const ranked = discoveryArms.filter(row => row.id !== 'baseline').sort((a,b) =>
     a.metrics.criticalScenarioRate - b.metrics.criticalScenarioRate ||
     a.metrics.meanCriticalDays - b.metrics.meanCriticalDays ||
     Math.min(b.metrics.worstWaterReserve,b.metrics.worstOxygenReserve,b.metrics.worstFoodReserve,b.metrics.worstPowerReserve) -
       Math.min(a.metrics.worstWaterReserve,a.metrics.worstOxygenReserve,a.metrics.worstFoodReserve,a.metrics.worstPowerReserve) ||
     a.id.localeCompare(b.id));
   const selected = ranked[0];
+  const selectedConfig = normalized.find(row => row.id === selected.id).config;
+  const holdoutArms = [
+    runArm('holdout', 'baseline', base, holdout),
+    runArm('holdout', selected.id, selectedConfig, holdout)
+  ];
   const body = {
-    schema: HABITAT_EXPERIMENT_SCHEMA, protocol: 'matched-scenario-screen/v1',
+    schema: HABITAT_EXPERIMENT_SCHEMA, protocol: 'discovery-selection-sealed-holdout/v1',
     admission: 'simulation_evidence_only',
-    model: HABITAT_MODEL_SCHEMA, days, scenarioSetDigest: digest(cleanScenarios),
-    inputs: { baseline: base, candidates: normalized, scenarios: cleanScenarios },
+    model: HABITAT_MODEL_SCHEMA, days,
+    scenarioSets: { discovery: digest(discovery), holdout: digest(holdout) },
+    inputs: { baseline: base, candidates: normalized, discoveryScenarios: discovery, holdoutScenarios: holdout },
     selection: { method: 'lexicographic-criticality/v1', selectedCandidateId: selected.id,
       ranked: ranked.map((row,index) => ({ rank:index+1,id:row.id,metrics:row.metrics,armSha256:row.armSha256 })) },
-    arms: discovery,
+    discovery: discoveryArms, holdout: holdoutArms,
     caveat: 'Conceptual deterministic resource-budget model only. It omits fluid dynamics, pressure, partial pressures, chemical processes, thermal dynamics, crew physiology, hardware behavior, radiation, gravity, detailed maintenance and many coupled effects. Not suitable for life-support design, safety decisions or flight operations.'
   };
   return { ...body, experimentSha256: digest(body) };
@@ -193,11 +204,12 @@ export function runHabitatExperiment({ baseline, candidates, scenarios, days = 9
 export function verifyHabitatExperiment(result) {
   try {
     if (!result || result.schema !== HABITAT_EXPERIMENT_SCHEMA ||
-        result.protocol !== 'matched-scenario-screen/v1' || result.admission !== 'simulation_evidence_only') return false;
+        result.protocol !== 'discovery-selection-sealed-holdout/v1' || result.admission !== 'simulation_evidence_only') return false;
     const { experimentSha256, ...body } = result;
     if (!/^[a-f0-9]{64}$/.test(experimentSha256 ?? '') || digest(body) !== experimentSha256) return false;
-    if (!Array.isArray(result.arms) || result.arms.length < 2 || result.arms.length > 5) return false;
-    for (const arm of result.arms) {
+    if (!Array.isArray(result.discovery) || result.discovery.length < 2 || result.discovery.length > 5 ||
+        !Array.isArray(result.holdout) || result.holdout.length !== 2) return false;
+    for (const arm of [...result.discovery, ...result.holdout]) {
       const { armSha256, ...armBody } = arm;
       if (!/^[a-f0-9]{64}$/.test(armSha256 ?? '') || digest(armBody) !== armSha256 ||
           !Array.isArray(arm.runs) || arm.runs.length < 2 || arm.runs.some(run => {
@@ -206,10 +218,13 @@ export function verifyHabitatExperiment(result) {
           })) return false;
     }
     const selected = result.selection?.selectedCandidateId;
-    if (!result.arms.some(row => row.id === 'baseline') ||
-        !result.arms.some(row => row.id === selected) || result.selection.ranked?.[0]?.id !== selected ||
+    if (result.discovery[0]?.split !== 'discovery' ||
+        result.discovery.filter(row => row.id === 'baseline').length !== 1 ||
+        result.holdout[0]?.id !== 'baseline' || result.holdout[1]?.id !== selected ||
+        result.holdout.some(row => row.split !== 'holdout') ||
+        result.selection.ranked?.[0]?.id !== selected ||
         !result.inputs?.baseline || !Array.isArray(result.inputs?.candidates) ||
-        !Array.isArray(result.inputs?.scenarios)) return false;
+        !Array.isArray(result.inputs?.discoveryScenarios) || !Array.isArray(result.inputs?.holdoutScenarios)) return false;
     const replay = runHabitatExperiment({ ...result.inputs, days: result.days });
     return canonical(replay) === canonical(result);
   } catch { return false; }
