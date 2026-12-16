@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { runEcosystem, runEcosystemExperiment, verifyEcosystemExperiment } from '../src/reality/ecosystem-world.mjs';
+import { runEcosystem, runEcosystemExperiment, stepEcosystem, verifyEcosystemExperiment } from '../src/reality/ecosystem-world.mjs';
 import { createEcosystemExperimentTool } from '../src/core/ecosystem-experiment-tool.mjs';
 
 const baseline = {
@@ -28,13 +28,17 @@ test('ecosystem runs are deterministic and bounded', () => {
 });
 
 test('matched discovery and holdout experiment verifies and separates seeds', () => {
+  const fragile = { resourceCapacity: 1000, regeneration: 8, species: [
+    { id: 'grazer', population: 30, consumption: 1.8, reproduction: 0.015, resilience: 0.1 },
+    { id: 'predator', population: 8, consumption: 2.4, reproduction: 0.01, resilience: 0.1 }
+  ] };
   const result = runEcosystemExperiment({
-    baseline, candidates: [{ id: 'resilient', world: candidate }],
+    baseline, candidates: [{ id: 'resilient', world: candidate }, { id: 'fragile', world: fragile }],
     discoverySeeds: [1, 2], holdoutSeeds: [101, 102], maxTicks: 30,
     pressureSchedule: [{ tick: 12, pressure: 0.7 }, { tick: 20, pressure: 0.25 }]
   });
   assert.equal(verifyEcosystemExperiment(result), true);
-  assert.equal(result.discovery.length, 2);
+  assert.equal(result.discovery.length, 3);
   assert.equal(result.holdout.length, 2);
   assert.deepEqual(result.holdout.map(row => row.id), ['baseline', 'resilient']);
   assert.equal(result.protocol, 'discovery-selection-sealed-holdout/v2');
@@ -61,6 +65,12 @@ test('rejects seed leakage, duplicate pressure ticks and unbounded worlds', () =
     { tick: 2, pressure: 0.2 }, { tick: 2, pressure: 0.3 }
   ] }), /ECOSYSTEM_PRESSURE_TICK_DUPLICATE/);
   assert.throws(() => runEcosystem({ world: baseline, maxTicks: 501 }), /ECOSYSTEM_MAX_TICKS_INVALID/);
+  const corrupted = runEcosystem({ world: baseline, seed: 9, maxTicks: 5 });
+  assert.throws(() => stepEcosystem({
+    ...corrupted, populations: { grazer: -1, predator: 4 }, outcome: 'running',
+    config: baseline, history: [], tick: 0, rngState: 1, resources: 20, seed: 9, maxTicks: 5,
+    schema: 'nyaninja/reality-ecosystem/v1'
+  }), /ECOSYSTEM_STATE_INVALID/);
   assert.throws(() => runEcosystemExperiment({ baseline, candidates: [
     { id: 'same', world: candidate }, { id: 'same', world: { ...candidate, regeneration: 24 } }
   ], discoverySeeds: [1, 2], holdoutSeeds: [3, 4] }), /ECOSYSTEM_CANDIDATE_ID_INVALID/);
