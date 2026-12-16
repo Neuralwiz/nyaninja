@@ -1830,7 +1830,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     const selected = await projectCoordinator.getBotProfile({
       id: botConversationContext.profile.id, version: botConversationContext.profile.version
     });
-    if (!selected || selected.retiredAt != null || selected.status === 'retired' ||
+    if (!selected || selected.status !== 'active' ||
         String(selected.version) !== botConversationContext.profile.version) {
       throw new Error('BOT_CONVERSATION_PROFILE_NOT_ACTIVE');
     }
