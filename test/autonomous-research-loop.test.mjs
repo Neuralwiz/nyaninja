@@ -81,6 +81,18 @@ test('Mission tools journal proposal receipts and lifecycle transitions', async 
     current: 'proposed', next: 'approved', approvalReceiptSha256: 'b'.repeat(64), reason: 'Owner approved bounded offline experiment plan.' });
   assert.equal(transition.transition.to, 'approved');
   assert.equal(events[1].type, 'mission.research_lifecycle_transitioned');
+  const running = await lifecycle.execute({ planSha256: result.receiptSha256, current: 'approved', next: 'running',
+    executionPermitSha256: 'c'.repeat(64), reason: 'Offline experiment permit issued.' });
+  assert.equal(running.transition.to, 'running');
+  const verifier = createResearchResultVerifierTool({ emit: event => events.push(event) });
+  const verification = await verifier.execute({ plan: result, experimentId: 'matched-offline-sim',
+    evaluatorId: 'independent-evaluator-v1',
+    observations: [{ metric: 'thermal_margin', value: 6, unit: 'C', evidenceRef: 'thermal-measurement' }] });
+  const completed = await lifecycle.execute({ planSha256: result.receiptSha256, current: 'running', next: 'completed',
+    verificationReceipt: verification, reason: 'Independent criteria check recorded.' });
+  assert.equal(completed.transition.to, 'completed');
+  assert.equal(completed.verificationSha256, verification.verificationSha256);
+  assert.equal(events.at(-1).type, 'mission.research_lifecycle_transitioned');
 });
 
 test('independent verifier recomputes criteria and refuses untraceable evidence', () => {
