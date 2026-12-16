@@ -9,8 +9,8 @@ Turn the existing Browser Run observation into a compact, deterministic semantic
 buildWebsiteMap(snapshot) produces nyaninja/website-map/v1 with:
 
 - page identity (title and URL);
-- a bounded heading outline;
-- actionable controls and form fields with stable refs;
+- a bounded heading outline and semantic landmarks (navigation, main, header, footer, dialogs and form regions);
+- actionable controls and form fields with stable refs, expansion state, popup type, controlled-region IDs and selected/current state;\n- menus, dialogs and grouped forms that link field refs to their submit controls and summarize required, invalid and sensitive field counts;
 - navigation links;
 - explicit blockers (disabled, covered and sensitive controls);
 - frame summaries;
@@ -30,4 +30,4 @@ The page observer exposes bounded element metadata (tag, input type, form method
 
 ## Limits
 
-This is a deterministic affordance map, not a complete accessibility tree or proof that a control works. Dynamic content can change immediately after observation. Cross-origin frames are summarized only to the extent that Browser Run can inspect them. The Operator must refresh observations after navigation or material page changes and must never treat the map as authorization for consequential actions.
+This is a deterministic semantic/spatial affordance map, not a complete accessibility tree or proof that a control works. Region labels are limited to explicit accessible labels, titles or legends; form grouping uses an ephemeral per-document form reference and never captures field values. Dynamic content can change immediately after observation. Cross-origin frames are summarized only to the extent that Browser Run can inspect them. The Operator must refresh observations after navigation or material page changes and must never treat the map as authorization for consequential actions.
