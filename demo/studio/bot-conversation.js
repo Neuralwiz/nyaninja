@@ -261,7 +261,7 @@ class BotConversationIntake {
         "Börja med att bekräfta uppdragets mål, avgränsning och vilket konkret resultat som ska levereras. Gör inga externa eller produktionspåverkande åtgärder utan separat policykontroll."
       ];
       const firstMessage = lines.join("\n");
-      this.close();
+      this.dialog.close();
       this.bypass = true;
       $("#newMissionButton")?.click();
       requestAnimationFrame(() => {
