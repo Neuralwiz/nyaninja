@@ -40,11 +40,11 @@
 .bot-intake-choices,.bot-intake-account-row { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:13px; }
 .bot-intake-account-row[hidden] { display:none; }
 .bot-intake-repo-status { padding:11px 13px; border:1px solid rgba(220,228,244,.07); border-radius:11px; color:#8e9aaa; background:rgba(255,255,255,.022); font-size:11px; line-height:1.55; }
-.bot-intake-repo-status[data-tone="working"] { color:#aab7ff; border-color:rgba(139,156,255,.2); }
+.bot-intake-repo-status[data-tone="working"] { color:var(--accent, #d98b52); border-color:rgba(217,139,82,.2); }
 .bot-intake-repo-status[data-tone="warning"] { color:#d5b98d; border-color:rgba(207,163,99,.18); }
 .bot-intake-repo-status[data-tone="error"] { color:#e4a0a0; border-color:rgba(221,115,115,.22); }
 .bot-intake-actions { display:flex; align-items:center; justify-content:flex-end; gap:9px; padding-top:2px; }
-.bot-intake-connect { margin-right:auto; color:#9eacff; font-size:11px; text-decoration:none; }
+.bot-intake-connect { margin-right:auto; color:var(--accent, #d98b52); font-size:11px; text-decoration:none; }
 .bot-intake-connect:hover { color: #f4bd8e; text-decoration:underline; text-underline-offset:3px; }
 .bot-intake-cancel,.bot-intake-start { min-height:43px; padding:0 16px; border-radius:11px; font:inherit; font-size:12px; font-weight:650; cursor:pointer; }
 .bot-intake-cancel { border:1px solid rgba(235,240,248,.09); color:#b5bdca; background:transparent; }
@@ -53,7 +53,7 @@
 .bot-intake-start:hover:not(:disabled) { background:#f4bd8e; transform:translateY(-1px); }
 .bot-intake-start:disabled { opacity:.55; cursor:wait; }
 @media(max-width:600px) {
-  .bot-intake { position:fixed; inset:auto 0 0; margin:0; width:100vw; max-height:calc(100dvh - env(safe-area-inset-top)); margin:auto 0 0; border-radius:22px 22px 0 0; border-bottom:0; }
+  .bot-intake { position:fixed; inset:auto 0 0; margin:0; width:100vw; max-height:calc(100dvh - env(safe-area-inset-top)); border-radius:22px 22px 0 0; border-bottom:0; }
   .bot-intake-shell { max-height:calc(100dvh - env(safe-area-inset-top)); padding:20px 18px max(18px,env(safe-area-inset-bottom)); }
   .bot-intake-intro { margin:23px 0 19px; }
   .bot-intake-intro h2 { font-size:29px; }
