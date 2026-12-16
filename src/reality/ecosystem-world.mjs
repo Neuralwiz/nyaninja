@@ -54,9 +54,29 @@ export function createEcosystem({ world, seed = 1, maxTicks = 100 } = {}) {
   };
 }
 
+function assertEcosystemState(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input) ||
+      input.schema !== ECOSYSTEM_SCHEMA || !Number.isSafeInteger(input.seed) ||
+      input.seed < 0 || input.seed > 0xffffffff ||
+      !Number.isSafeInteger(input.maxTicks) || input.maxTicks < 1 || input.maxTicks > 500 ||
+      !Number.isSafeInteger(input.tick) || input.tick < 0 || input.tick >= input.maxTicks ||
+      !Number.isSafeInteger(input.rngState) || input.rngState < 0 || input.rngState > 0xffffffff ||
+      !bounded(input.resources, 0, input.config?.resourceCapacity) ||
+      !Array.isArray(input.history) || input.history.length !== input.tick ||
+      !Array.isArray(input.extinct) || !['running'].includes(input.outcome)) fail('ECOSYSTEM_STATE_INVALID');
+  const config = normalizeWorld(input.config);
+  const expectedIds = config.species.map(row => row.id).sort();
+  const actualIds = Object.keys(input.populations ?? {}).sort();
+  if (canonical(expectedIds) !== canonical(actualIds) ||
+      Object.values(input.populations).some(value => !bounded(value, 0, 1_000_000)) ||
+      input.extinct.some(id => !expectedIds.includes(id)) ||
+      new Set(input.extinct).size !== input.extinct.length) fail('ECOSYSTEM_STATE_INVALID');
+}
+
 export function stepEcosystem(input, { pressure = 0 } = {}) {
+  assertEcosystemState(input);
   const state = clone(input);
-  if (state.schema !== ECOSYSTEM_SCHEMA || state.outcome !== 'running') fail('ECOSYSTEM_NOT_RUNNING');
+  if (state.outcome !== 'running') fail('ECOSYSTEM_NOT_RUNNING');
   if (!bounded(pressure, 0, 1)) fail('ECOSYSTEM_PRESSURE_INVALID');
   const climate = 0.85 + random01(state.rngState) * 0.3;
   state.rngState = (Math.imul(state.rngState ^ 0x9e3779b9, 1664525) + 1013904223) >>> 0;
