@@ -51,6 +51,7 @@ import { createRepositoryRepairTool } from '../repair/repository-repair-tool.mjs
 import { runPolicy } from '../core/agent-loop.mjs';
 import { isUserProjectWorkspacePath } from '../policy/project-workspace-paths.mjs';
 import { runNinjaBuildPlan } from '../build/ninja-build-plan.mjs';
+import { detectProjectEngine } from '../adapters/game/project-engine-detection.mjs';
 import { resolveChatMissionRecovery } from '../core/chat-mission-recovery.mjs';
 import { chatConversationGuidance, chatFailureMessage, ownerVoiceNote, splitAnswerSuggestions } from '../core/chat-experience.mjs';
 import { createProjectMemoryTools, renderProjectMemoryRecords, PROJECT_MEMORY_KINDS } from '../core/project-memory.mjs';
@@ -2701,6 +2702,40 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         if (genreGate.status === 'ready') emit({ type: 'build.genre_gate_passed', ...genreGate });
         const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
         if (!snapshot || !Array.isArray(snapshot.files)) throw new Error('BUILD_WORKSPACE_SNAPSHOT_UNAVAILABLE');
+        // A root project.godot is an explicit engine declaration. Never feed it
+        // into the generic npm/standalone-web builder merely because the model
+        // also created package.json or index.html. The production Godot
+        // toolchain, isolated exporter, immutable publisher and game origin are
+        // not yet configured here, so fail closed with precise not_run stages.
+        const projectEngine = detectProjectEngine(snapshot.files);
+        if (projectEngine.engine === 'godot') {
+          const reason = projectEngine.reason ?? 'GODOT_PRODUCTION_TOOLCHAIN_NOT_CONFIGURED';
+          const readiness = {
+            schema: 'nyaninja/godot-production-readiness/v1',
+            status: 'blocked',
+            engine: 'godot',
+            reason,
+            exportStatus: 'not_run',
+            publicationStatus: 'not_run',
+            runtimeStatus: 'not_run',
+            gameplayStatus: 'not_run'
+          };
+          emit({ type: 'build.godot_adapter_blocked', workspaceRevision: snapshot.revision, ...readiness });
+          return {
+            schema: 'nyaninja/project-build-result/v1',
+            mode: 'engine_adapter',
+            engine: 'godot',
+            status: 'blocked',
+            reason,
+            workspaceRevision: snapshot.revision,
+            workspaceIntegrityStatus: 'unknown',
+            buildCommandStatus: 'not_run',
+            artifactStatus: 'not_captured',
+            browserStatus: 'not_run',
+            gameplayStatus: 'not_run',
+            engineReadiness: readiness
+          };
+        }
         const binaryAssets = await loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId, {
           workspaceFiles: snapshot.files, assetScope: projectAssetScope
         });
