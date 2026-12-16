@@ -123,23 +123,6 @@ try {
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(baseUrl, { waitUntil: 'load' });
-  await page.locator('#studioMenuToggle').click();
-  assert.equal(await page.locator('#studioRail').evaluate(node => node.hidden), false, 'chats menu did not open');
-  await page.waitForFunction(() => document.querySelector('#studioRail').getAnimations().every(animation => animation.playState === 'finished'));
-  await page.screenshot({ path: resolve(OUTPUT, 'phone-chats-menu.png') });
-  const drawer = await page.locator('#studioRail').evaluate(node => { const box = node.getBoundingClientRect(); return { left: box.left, right: box.right, height: box.height }; });
-  assert.ok(drawer.left >= 0 && drawer.right <= 390 && drawer.height > 600, 'phone drawer does not fit the screen: ' + JSON.stringify(drawer));
-  assert.equal(await page.locator('#studioMenuBackdrop').evaluate(node => node.hidden), false, 'phone drawer has no backdrop');
-  await page.keyboard.press('Escape');
-  assert.equal(await page.locator('#studioRail').evaluate(node => node.hidden), true, 'Escape did not close the chats menu');
-  await page.locator('#studioMenuToggle').click();
-  await page.locator('#newMissionButton').click();
-  assert.equal(await page.locator('#studioRail').evaluate(node => node.hidden), true, 'the drawer did not close after Ny chatt');
-  assert.equal(await page.locator('#commandInput').evaluate(node => document.activeElement === node), true, 'Ny chatt did not focus the composer');
-  report.interactions.chatsMenuDrawer = 'passed';
-
-  // Bot Studio exercises the durable owner registry lifecycle; the UI must
-  // preserve the distinction between profile registration and runtime readiness.
   const botRegistry = [{
     id: 'researcher', version: '1.2.0', role: 'Research specialist',
     description: 'Collects source-bound facts for the Operator.',
@@ -197,6 +180,77 @@ try {
       body: JSON.stringify({ ok: true, profiles: botRegistry.filter(profile => profile.status !== 'retired') })
     });
   });
+  await page.route('**/v1/projects/*/connections/github', async route => {
+    assert.match(route.request().headers()['x-nyaninja-project-key'] || '', /^[a-f0-9]{64}$/, 'GitHub connection request must carry the project access key');
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+      ok: true, connections: [{ accountId: '12345', subject: 'neuralwiz', status: 'verified', repositoryAccess: true }]
+    }) });
+  });
+  await page.route('**/v1/projects/*/connections/github/repositories**', async route => {
+    assert.match(route.request().headers()['x-nyaninja-project-key'] || '', /^[a-f0-9]{64}$/, 'GitHub repository request must carry the project access key');
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+      ok: true, accountId: '12345', repositories: [{ id: 987, fullName: 'Neuralwiz/nyaninja', private: true, defaultBranch: 'main' }]
+    }) });
+  });
+  await page.route('**/v1/projects/*/connections/github/snapshot', async route => {
+    const body = route.request().postDataJSON();
+    assert.equal(body.accountId, '12345');
+    assert.equal(body.repository, 'Neuralwiz/nyaninja');
+    assert.equal(body.ref, 'main');
+    await route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({
+      ok: true,
+      snapshot: {
+        snapshotId: '11111111-2222-4333-8444-555555555555',
+        repository: 'Neuralwiz/nyaninja',
+        resolvedCommitSha: 'a'.repeat(40),
+        manifestSha256: 'b'.repeat(64),
+        fileCount: 120
+      },
+      materialization: 'not_run',
+      materializationPreflight: { ready: true, blockers: [] }
+    }) });
+  });
+  await page.locator('#studioMenuToggle').click();
+  assert.equal(await page.locator('#studioRail').evaluate(node => node.hidden), false, 'chats menu did not open');
+  await page.waitForFunction(() => document.querySelector('#studioRail').getAnimations().every(animation => animation.playState === 'finished'));
+  await page.screenshot({ path: resolve(OUTPUT, 'phone-chats-menu.png') });
+  const drawer = await page.locator('#studioRail').evaluate(node => { const box = node.getBoundingClientRect(); return { left: box.left, right: box.right, height: box.height }; });
+  assert.ok(drawer.left >= 0 && drawer.right <= 390 && drawer.height > 600, 'phone drawer does not fit the screen: ' + JSON.stringify(drawer));
+  assert.equal(await page.locator('#studioMenuBackdrop').evaluate(node => node.hidden), false, 'phone drawer has no backdrop');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#studioRail').evaluate(node => node.hidden), true, 'Escape did not close the chats menu');
+  await page.locator('#studioMenuToggle').click();
+  await page.locator('#newMissionButton').click();
+  await page.locator('.bot-intake').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('.bot-intake-intro h2').textContent(), 'Vad vill du få gjort?');
+  await page.locator('.bot-intake-goal').fill('Granska repot och identifiera de viktigaste förbättringarna.');
+  await page.locator('.bot-intake-select[name="bot"]').selectOption('researcher@1.2.0');
+  await page.locator('.bot-intake-select[name="repository"]').selectOption('Neuralwiz/nyaninja');
+  await page.locator('.bot-intake-input[name="ref"]').fill('main');
+  await page.screenshot({ path: resolve(OUTPUT, 'phone-new-bot-conversation.png') });
+  await page.locator('.bot-intake-start').click();
+  await page.locator('.bot-intake').waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => document.querySelector('#commandInput')?.value.includes('Valt GitHub-repository: Neuralwiz/nyaninja'));
+  assert.equal(await page.locator('#studioRail').evaluate(node => node.hidden), true, 'the drawer did not close after creating a bot conversation');
+  assert.equal(await page.locator('#commandInput').evaluate(node => document.activeElement === node), true, 'new bot conversation did not focus the composer');
+  const boundContext = await page.evaluate(() => {
+    const projectId = window.nyaNinjaProjectContext.projectId;
+    const missionId = localStorage.getItem('nyaninja.mission.v1:' + projectId);
+    return JSON.parse(localStorage.getItem('nyaninja.bot-conversation-context.v1:' + projectId + ':' + missionId));
+  });
+  assert.deepEqual(boundContext.profile, { id: 'researcher', version: '1.2.0' }, 'the exact bot profile version was not pinned');
+  assert.deepEqual(boundContext.repository, {
+    repository: 'Neuralwiz/nyaninja',
+    snapshotId: '11111111-2222-4333-8444-555555555555',
+    resolvedCommitSha: 'a'.repeat(40),
+    manifestSha256: 'b'.repeat(64)
+  }, 'the exact repository snapshot was not pinned');
+  assert.match(await page.locator('#commandInput').inputValue(), /materialization är fortfarande not_run/);
+  report.interactions.chatsMenuDrawer = 'passed';
+  report.interactions.botConversationIntake = 'passed';
+
+  // Bot Studio exercises the durable owner registry lifecycle; the UI must
+  // preserve the distinction between profile registration and runtime readiness.
   await page.locator('#studioMenuToggle').click();
   await page.locator('#botStudioToggle').click();
   await page.waitForFunction(() => document.querySelector('#botStudioList')?.textContent.includes('Research specialist'));
