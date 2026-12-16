@@ -169,3 +169,14 @@ Background execution, notifications and iOS install behavior must be tested on r
 - Mobile and desktop show the same durable Bot/Mission state.
 - Closing the app does not stop cloud work; returning to the app rehydrates state from the server.
 - The interface feels like one focused application, not a website with several unrelated panels.
+
+
+## Guided bot conversations
+
+The Studio's new-chat action opens a guided specialist intake instead of immediately creating an empty conversation. The owner states the goal, optionally pins an active bot profile version, and chooses either the current NyaNinja workspace or a GitHub repository available through the project's verified connection. Multiple GitHub accounts are explicit; the owner may also pin a branch/ref.
+
+For a selected bot, the browser carries the exact profile ID/version with the Mission. The Worker resolves that exact version from the project registry and rejects it if it is no longer active. The runtime self-model and Mission compiler remain the execution authority: a profile selection is not itself proof of readiness or permission.
+
+For a selected GitHub repository, the Worker stores and verifies a project-scoped snapshot manifest and exact commit SHA. **This is not yet a source checkout.** Until a complete, verified materialization receipt exists, the Worker puts that Mission in server-enforced planning/research-only mode. Workspace reads/writes, terminal, browser, build and Mission execution tools are denied; a prompt alone is not used as the security boundary. The UI and first message state this limitation explicitly.
+
+The remaining repository integration step is a bounded, staged importer that fetches the exact pinned blob set, classifies text and binary assets, enforces workspace limits and protected-path policy, and records an all-or-nothing materialization receipt before any execution capability can be enabled. Do not remove the planning-only guard until that receipt is verified against the snapshot manifest and active workspace revision.
