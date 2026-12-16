@@ -39,7 +39,7 @@ test("new bot conversations load a guided, mobile-first intake", () => {
   assert.match(worker, /botConversationContextPinned/);
   assert.match(worker, /pinnedExistingProfile/);
   assert.match(worker, /async function recordChatMission/);
-  assert.match(worker, /mission\\.accepted/);
+  assert.ok(worker.includes("append('mission.accepted'"));
   assert.ok(worker.indexOf("BOT_CONVERSATION_CONTEXT_MISMATCH") < worker.indexOf("claimMissionRun"));
   assert.ok(worker.includes('repositoryPlanningOnly: Boolean(botConversationContext?.repository)'));
 });
