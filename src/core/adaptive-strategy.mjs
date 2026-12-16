@@ -86,8 +86,7 @@ export function rankAdaptiveStrategies({
   };
   const stopReason = diagnosis?.stopCurrentPath ? 'owner_or_integration_handoff_required'
     : diagnosis?.category === 'invalid_arguments' ? 'correct_arguments_before_changing_strategy'
-    : failedStatus === 'unknown' && failedTool?.risk !== 'read' ? 'unknown_effect_requires_reconciliation'
-    : failedTool?.risk === 'external' && failedStatus !== 'blocked' ? 'external_effect_requires_reconciliation'
+    : failedStatus !== 'blocked' && failedTool?.risk !== 'read' ? 'non_read_effect_requires_reconciliation'
     : !failedTool ? 'failed_tool_metadata_unavailable' : null;
   if (stopReason) {
     const payload = { ...base, status: 'no_safe_alternative', reason: stopReason, selected: null, alternatives: [] };
@@ -154,7 +153,7 @@ export function formatAdaptiveStrategyInstruction(decision) {
   return [
     'ADAPTIVE STRATEGY ENGINE:',
     'No safe equivalent strategy was selected (' + String(decision.reason || 'unknown') + ').',
-    decision.reason === 'unknown_effect_requires_reconciliation' || decision.reason === 'external_effect_requires_reconciliation'
+    decision.reason === 'non_read_effect_requires_reconciliation'
       ? 'First reconcile the exact prior operation using read-only evidence. Do not repeat or route around an effect whose outcome is unknown.'
       : decision.reason === 'owner_or_integration_handoff_required'
         ? 'Stop this path and request the required owner or integration handoff.'

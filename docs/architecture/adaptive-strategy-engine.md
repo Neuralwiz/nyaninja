@@ -1,0 +1,56 @@
+# Adaptive Strategy Engine
+
+## Purpose
+
+The Adaptive Strategy Engine is a decision layer inside the existing Operator. It does not own a Mission, tool registry, scheduler, permission model, memory store or executor.
+
+It observes the live tool registry, derives a content-addressed runtime capability snapshot, and recommends a materially different registered strategy after a tool failure. The selected alternative remains a recommendation: the ordinary tool schema validation, authorization, idempotency and execution boundaries still run for every call.
+
+## Runtime contract
+
+```text
+trusted ToolRegistry + run capability allowlist
+  -> environment snapshot + digest
+  -> tool operation fails or is unavailable
+  -> classify failure using execution-recovery
+  -> compare candidate capabilities/effects against failed tool
+  -> rank eligible alternatives using bounded same-run tool receipts
+  -> append adaptive.strategy_decision to the same RunJournal
+  -> expose recommendation to the existing agent loop
+  -> normal authorization + execution + independent verification
+```
+
+## Evidence boundaries
+
+- Environment facts come only from the trusted registry and explicit run capability allowlist. Missing bindings remain unknown; the engine does not infer that a browser, shell, repository, account or network is reachable.
+- Candidate routes must be registered, available and allowed by the current run's capability allowlist. A candidate must overlap the failed tool's declared capabilities or effects.
+- Tool receipts describe tool operations, not completion of the owner's objective. Their history may weakly rank operational alternatives, but it is never promoted into a causal lesson or goal-level proof.
+- A non-read operation that fails after execution, or has an unknown outcome, cannot be routed around automatically. Its exact effect must first be reconciled using read-only evidence. External effects retain the same restriction.
+- Authentication, authorization and owner-approval handoffs stop strategy switching. A strategy recommendation cannot grant permission or bypass a human boundary.
+- Cross-run learning remains the responsibility of the existing causal-learning admission path. Only lessons admitted by matched replications, unseen holdout and independent verification may become causal lessons; exact scope matching remains mandatory.
+
+## Continuity
+
+Every decision is appended to the existing hash-chained RunJournal and is therefore part of the same durable Mission history. The existing integrity-checked Agent checkpoint continues to preserve the model continuation point, while the journal preserves strategy decisions and tool receipts. No second checkpoint or strategy-memory database is introduced.
+
+On resume, the runtime hydrates the same journal and checkpoint through the existing project Durable Object adapters. A stale workspace revision still invalidates the old reasoning checkpoint; strategy history does not authorize replay of a possibly completed side effect.
+
+## Current implementation boundary
+
+Implemented in this phase:
+- runtime-derived capability/environment snapshot with SHA-256 digest;
+- deterministic candidate filtering and ranking from registry metadata;
+- same-run tool receipt history with explicit non-proof semantics;
+- conservative no-switch behavior for non-read failures and unknown effects;
+- durable strategy decision receipts in the existing RunJournal;
+- recommendations injected into the existing agent loop, with normal authorization retained;
+- focused unit tests.
+
+Not claimed yet:
+- automatic baseline/candidate execution or causal experiment production;
+- cross-project/global strategy transfer;
+- statistical success probabilities;
+- autonomous changes to policy, tool permissions or approval requirements;
+- universal environment detection beyond configured runtime adapters and registry metadata.
+
+The next safe integration is to expose richer adapter health and environment observations from the existing runtime composition, then connect exact-scope admitted causal lessons where the evaluator and toolchain digests are available.

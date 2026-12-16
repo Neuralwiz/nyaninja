@@ -56,7 +56,7 @@ test('never route around an unknown non-read effect', () => {
     failedStatus: 'unknown'
   });
   assert.equal(decision.selected, null);
-  assert.equal(decision.reason, 'unknown_effect_requires_reconciliation');
+  assert.equal(decision.reason, 'non_read_effect_requires_reconciliation');
 });
 
 test('external effect failures require reconciliation and approval handoff is never bypassed', () => {
@@ -67,7 +67,7 @@ test('external effect failures require reconciliation and approval handoff is ne
     diagnosis: { category: 'transient_failure', stopCurrentPath: false },
     failedStatus: 'failed'
   });
-  assert.equal(unknownExternal.reason, 'external_effect_requires_reconciliation');
+  assert.equal(unknownExternal.reason, 'non_read_effect_requires_reconciliation');
   const auth = rankAdaptiveStrategies({
     environment, registry: registryValue, failedToolName: 'github_push',
     diagnosis: { category: 'authentication_required', stopCurrentPath: true },
