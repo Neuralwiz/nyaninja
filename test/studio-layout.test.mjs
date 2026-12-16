@@ -375,7 +375,7 @@ test("Bot Studio exposes owner-controlled profile creation and retirement throug
   assert.match(html, /expectedCurrentVersion:profile\.version/);
   assert.match(html, /workspaceScope:risk==="write"\?"task_snapshot":"none"/);
   assert.match(html, /independentReviewRequired:true/);
-  assert.match(html, /Verktygs- och verifierarberedskap är ännu inte bekräftad/);
+  assert.match(html, /Profilen registrerades\. Den är inte automatiskt körklar\./);
   assert.match(experienceCssSource, /\.bot-create-form/);
   assert.match(experienceCssSource, /@media \(max-width:700px\)[\s\S]*?\.bot-create-form/);
 });
@@ -385,7 +385,7 @@ test("Bot Studio reads the durable project registry without claiming runtime rea
   assert.match(html, /id="botStudio"[^>]*hidden/);
   assert.match(html, /\/bots/);
   assert.match(html, /x-nyaninja-project-key/);
-  assert.match(html, /profile\\.status==="active"\\?"Registrerad":"Historisk version"/);
+  assert.match(html, /profile\.status==="active"\?"Registrerad":"Historisk version"/);
   assert.match(html, /Körberedskap kräver separat verifierade/);
   assert.match(html, /körbar verktygskoppling och en separat verifierare/);
   assert.match(experienceCssSource, /\.bot-studio-list/);
