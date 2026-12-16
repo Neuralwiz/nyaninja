@@ -22,6 +22,7 @@ let scenario = 'research';
 let releaseResearch = null;
 let chatCalls = 0, historyCalls = 0;
 let liveResearch = null;
+let handoffResponse = null, handoffReleasePayload = null, handoffReleaseMissionId = null;
 const ANSWER = '## Resultat\n\nWikipedia anger **8 849 meter**. Läs mer på [Wikipedia](https://sv.wikipedia.org/wiki/Mount_Everest).\n\n- Första punkten\n- Andra med `kod`\n\n| Källa | Värde |\n| --- | --- |\n| Wikipedia | 8 849 m |\n\n[farlig](javascript:alert(1)) och [Merkurius](https://sv.wikipedia.org/wiki/Merkurius_(planet))';
 
 function sse(res, events, { close = true, dropAfter = false } = {}) {
@@ -134,6 +135,21 @@ const server = createServer(async (req, res) => {
         ['approval_required', { permitId, actionDigest: digest, summary: 'Klicka på button "Submit order" på httpbin.org', toolName: 'browser_act' }],
         ['done', { status: 'awaiting_approval', answer: 'Formuläret är ifyllt. Jag skickar det **inte** förrän du godkänner.', missionId: 'm-appr' }]], { close: false });
     }
+    if (scenario === 'handoff') {
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
+      res.write('event: session\ndata: ' + JSON.stringify({ missionId: payload.missionId }) + '\n\n');
+      res.write('event: handoff\ndata: ' + JSON.stringify({
+        handoffId: 'handoff_0123456789abcdef0123456789abcdef',
+        url: 'https://live.browser.run/session/smoke-token',
+        pageUrl: 'https://skills.example/assessment',
+        title: 'Skills Sverige',
+        reason: 'Logga in för att fortsätta',
+        waiting: true,
+        missionId: payload.missionId
+      }) + '\n\n');
+      handoffResponse = res;
+      return;
+    }
     if (scenario === 'followup') {
       return sse(res, [['done', { status: 'completed', answer: 'Okej, jag lät bli.', missionId: 'm-appr' }]]);
     }
@@ -143,6 +159,29 @@ const server = createServer(async (req, res) => {
     }
   }
   if (path.startsWith('/v1/')) {
+    if (path.endsWith('/handoff/release') && scenario === 'handoff') {
+      handoffReleasePayload = JSON.parse(body || '{}');
+      const match = path.match(/\/missions\/([^/]+)\/handoff\/release$/);
+      handoffReleaseMissionId = decodeURIComponent(match?.[1] || '');
+      log.push('handoff:release:' + String(handoffReleasePayload.handoffId || '') + ':' + String(handoffReleasePayload.message || ''));
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, released: true }));
+      if (handoffResponse) {
+        handoffResponse.write('event: handoff_released\ndata: ' + JSON.stringify({
+          handoffId: handoffReleasePayload.handoffId,
+          ownerMessage: handoffReleasePayload.message,
+          waitedMs: 120
+        }) + '\n\n');
+        handoffResponse.write('event: done\ndata: ' + JSON.stringify({
+          status: 'completed',
+          answer: 'Fortsatte i samma webbläsarsession.',
+          missionId: handoffReleaseMissionId
+        }) + '\n\n');
+        handoffResponse.end();
+        handoffResponse = null;
+      }
+      return;
+    }
     if (liveResearch && path.endsWith('/missions/' + encodeURIComponent(liveResearch.missionId) + '/live')) {
       const after = Number(url.searchParams.get('after') || 0);
       const epoch = url.searchParams.get('epoch') || '';
@@ -433,6 +472,51 @@ await page.waitForTimeout(500);
 const stableProject = await page.evaluate(() => localStorage.getItem('nyaninja.project.v1'));
 check('the restored prompt does not create repeated projects or duplicate chat runs', stableProject === freshState.id && chatRequestIdentities.length === beforeRequests + 1, JSON.stringify({ stableProject, requests: chatRequestIdentities.length - beforeRequests }));
 await page.screenshot({ path: resolve(OUTPUT, 'fresh-project.png') });
+
+// 6. Browser handoff: the real Studio opens Live View from a user click and releases the same Mission.
+scenario = 'handoff'; handoffResponse = null; handoffReleasePayload = null; handoffReleaseMissionId = null;
+await page.evaluate(() => {
+  window.__openedLiveViews = [];
+  window.open = url => { window.__openedLiveViews.push(String(url)); return { closed: false }; };
+  startNewMission();
+});
+const beforeHandoffRequests = chatRequestIdentities.length;
+await send('Logga in på Skills Sverige och fortsätt självskattningen.');
+await page.waitForSelector('.browser-handoff[data-state="waiting"]', { timeout: 10000 });
+const handoffCard = await page.evaluate(() => {
+  const card = document.querySelector('.browser-handoff');
+  return {
+    title: card?._title?.textContent,
+    message: card?._message?.textContent,
+    host: card?._meta?.textContent,
+    status: card?._status?.textContent,
+    buttons: [...card.querySelectorAll('button')].map(button => button.textContent.trim())
+  };
+});
+check('handoff card clearly asks the owner to take over', handoffCard.title === 'Din tur i webbläsaren' && /Logga in/.test(handoffCard.message), JSON.stringify(handoffCard));
+check('handoff card identifies the requested website', handoffCard.host === 'skills.example', handoffCard.host);
+check('handoff offers open, done and cancel controls', handoffCard.buttons.includes('Öppna webbläsaren') && handoffCard.buttons.includes('Jag är klar') && handoffCard.buttons.includes('Avbryt uppdraget'), handoffCard.buttons.join(' | '));
+await page.locator('.browser-handoff .handoff-open').click();
+const openedLiveView = await page.evaluate(() => window.__openedLiveViews[0] || '');
+check('Live View opens only after the owner clicks the handoff button', openedLiveView.startsWith('https://live.browser.run/ui/view?mode=tab'), openedLiveView);
+await page.locator('.browser-handoff .handoff-return').click();
+await new Promise((resolveRelease, rejectRelease) => {
+  const deadline = Date.now() + 5000;
+  const poll = () => {
+    if (handoffReleasePayload) return resolveRelease();
+    if (Date.now() >= deadline) return rejectRelease(new Error('HANDOFF_RELEASE_NOT_RECEIVED'));
+    setTimeout(poll, 10);
+  };
+  poll();
+});
+const expectedHandoffId = 'handoff_0123456789abcdef0123456789abcdef';
+check('owner release sends the exact handoff id and confirmation', handoffReleasePayload?.handoffId === expectedHandoffId && handoffReleasePayload?.message === 'Klar', JSON.stringify(handoffReleasePayload));
+check('owner release targets the same Mission that started the run', handoffReleaseMissionId === chatRequestIdentities.at(-1)?.missionId && chatRequestIdentities.length === beforeHandoffRequests + 1, JSON.stringify({ releaseMission: handoffReleaseMissionId, request: chatRequestIdentities.at(-1) }));
+await page.waitForFunction(() => document.querySelector('.browser-handoff')?.dataset.state === 'released', null, { timeout: 5000 });
+await page.waitForFunction(() => document.querySelector('#commandForm').dataset.mode === 'idle', null, { timeout: 5000 });
+const releasedCard = await page.locator('.browser-handoff').evaluate(card => ({ title: card._title.textContent, status: card._status.textContent }));
+check('Studio confirms control returned to NyaNinja in the same session', releasedCard.title === 'Du är klar · NyaNinja fortsätter' && /samma webbläsarsession/.test(releasedCard.status), JSON.stringify(releasedCard));
+await page.screenshot({ path: resolve(OUTPUT, 'handoff-released.png') });
 
 check('no page errors', errors.length === 0, errors.join(' | '));
 await browser.close(); server.close();
