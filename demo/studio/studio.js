@@ -2288,15 +2288,22 @@ $("#memoryForm").addEventListener("submit",async event=>{
  catch(error){$("#memoryStatus").textContent=MEMORY_ERRORS[error.message]||"Kunde inte spara just nu.";}
  finally{save.disabled=false;}
 });
-/* ── Bot Studio: durable project-owned profile roster ─────────────────────────
- * The registry is authoritative for profile identity/version only. It does not
- * prove executor/verifier readiness; this view deliberately never claims that. */
-let botProfiles=[],botProfilesLoading=false;
-async function botRegistryRequest(){
- const response=await fetch("/v1/projects/"+encodeURIComponent(projectId)+"/bots",{headers:{accept:"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store"});
+/* ── Bot Studio: project-owned profiles, explicit readiness boundary ───────── */
+let botProfiles=[],botProfilesLoading=false,botProfileMutation=false;
+async function botRegistryRequest({method="GET",path="",body=null}={}){
+ const response=await fetch("/v1/projects/"+encodeURIComponent(projectId)+"/bots"+path,{
+  method,headers:{accept:"application/json","content-type":"application/json","x-nyaninja-project-key":projectAccessKey},
+  ...(body?{body:JSON.stringify(body)}:{}),credentials:"same-origin",cache:"no-store"
+ });
  const payload=await response.json().catch(()=>({}));
- if(!response.ok||payload?.ok!==true||!Array.isArray(payload.profiles))throw new Error(payload?.error||"BOT_REGISTRY_READ_FAILED");
- return payload.profiles;
+ if(!response.ok||payload?.ok!==true)throw new Error(payload?.error||"BOT_REGISTRY_REQUEST_FAILED");
+ return payload;
+}
+function setBotCreateOpen(open){
+ const panel=$("#botCreatePanel");if(!panel)return;
+ panel.hidden=!open;
+ if(open)panel.querySelector('[name="id"]').focus();
+ else $("#botCreateOpen").focus();
 }
 function renderBotProfiles(){
  const list=$("#botStudioList");if(!list)return;list.replaceChildren();
@@ -2304,9 +2311,10 @@ function renderBotProfiles(){
  if(!botProfiles.length){
   const empty=document.createElement("div");empty.className="bot-studio-empty";
   const mark=document.createElement("span");mark.className="bot-studio-empty-mark";mark.textContent="✳";
-  const title=document.createElement("strong");title.textContent="Inga registrerade bots ännu";
-  const detail=document.createElement("p");detail.textContent="Här visas projektets versionsstyrda specialister när de har registrerats. En bot måste ha riktiga kapabiliteter, en körbar verktygskoppling och en separat verifierare innan den kan ta uppdrag.";
-  empty.append(mark,title,detail);list.append(empty);return;
+  const title=document.createElement("strong");title.textContent="Ditt specialistteam börjar här";
+  const detail=document.createElement("p");detail.textContent="Skapa en profil för en tydlig arbetsroll. NyaNinja kontrollerar sedan om den har riktiga verktygs- och verifierarkopplingar innan den får ett uppdrag.";
+  const action=document.createElement("button");action.type="button";action.className="bot-create-button";action.textContent="Skapa första boten";action.addEventListener("click",()=>setBotCreateOpen(true));
+  empty.append(mark,title,detail,action);list.append(empty);return;
  }
  for(const profile of botProfiles){
   const card=document.createElement("article");card.className="bot-profile-card";
@@ -2318,7 +2326,7 @@ function renderBotProfiles(){
   const version=document.createElement("span");version.textContent=String(profile.id||"bot").slice(0,64)+" · v"+String(profile.version||"okänd").slice(0,64);
   names.append(name,version);identity.append(icon,names);
   const state=document.createElement("span");state.className="bot-profile-state";state.dataset.state=profile.status==="active"?"active":"inactive";
-  state.textContent=profile.status==="active"?"Aktiv profil":"Historisk version";
+  state.textContent=profile.status==="active"?"Registrerad":"Historisk version";
   head.append(identity,state);
   const description=document.createElement("p");description.className="bot-profile-description";description.textContent=String(profile.description||"").slice(0,400);
   const meta=document.createElement("div");meta.className="bot-profile-meta";
@@ -2329,16 +2337,53 @@ function renderBotProfiles(){
   for(const capability of Array.isArray(profile.capabilities)?profile.capabilities.slice(0,8):[]){
    const chip=document.createElement("span");chip.textContent=String(capability?.id||"kapabilitet").slice(0,64)+" · "+String(capability?.version||"?").slice(0,24);capabilities.append(chip);
   }
-  const note=document.createElement("p");note.className="bot-profile-readiness";note.textContent="Körbarhet kontrolleras separat · registret bekräftar endast profilversionen.";
-  card.append(head,description,meta,capabilities,note);list.append(card);
+  const note=document.createElement("p");note.className="bot-profile-readiness";note.textContent="Profilen är registrerad. Körberedskap kräver separat verifierade executor- och verifierarkopplingar.";
+  card.append(head,description,meta,capabilities,note);
+  if(profile.status==="active"){
+   const retire=document.createElement("button");retire.type="button";retire.className="bot-profile-retire";retire.textContent="Pensionera profil";
+   retire.addEventListener("click",()=>retireBotProfile(profile));card.append(retire);
+  }
+  list.append(card);
  }
 }
 async function loadBotProfiles(){
  if(botProfilesLoading)return;botProfilesLoading=true;
  $("#botStudioStatus").textContent="Hämtar projektets bot-register…";
- try{botProfiles=await botRegistryRequest();$("#botStudioStatus").textContent=botProfiles.length?botProfiles.length+" profilversioner i registret.":"Registret är tillgängligt.";
+ try{const payload=await botRegistryRequest();botProfiles=payload.profiles;$("#botStudioStatus").textContent=botProfiles.length?botProfiles.length+" profilversioner i registret.":"Registret är tillgängligt.";
  }catch(error){botProfiles=[];$("#botStudioStatus").textContent=error.message==="BOT_REGISTRY_UNAVAILABLE"?"Bot-registret är inte tillgängligt i den här miljön.":"Kunde inte läsa bot-registret. Kontrollera projektåtkomsten och försök igen.";}
  finally{botProfilesLoading=false;renderBotProfiles();}
+}
+function parseBotPermissionList(value){
+ const values=value.split(",").map(item=>item.trim()).filter(Boolean);
+ if(!values.length||values.length>32||new Set(values).size!==values.length||values.some(item=>!/^[a-z][a-z0-9._:-]{1,95}$/.test(item)))throw new Error("Ange giltiga, unika behörigheter med kommatecken mellan.");
+ return values;
+}
+async function createBotProfile(form){
+ if(botProfileMutation)return;botProfileMutation=true;
+ const submit=$("#botCreateSubmit");submit.disabled=true;submit.textContent="Registrerar…";
+ try{
+  const data=new FormData(form),risk=data.get("maxRisk")==="write"?"write":"read";
+  const profile={
+   id:String(data.get("id")||"").trim(),version:"1.0.0",
+   role:String(data.get("role")||"").trim(),description:String(data.get("description")||"").trim(),
+   mode:"mission_worker",maxRisk:risk,
+   capabilities:[{id:String(data.get("capabilityId")||"").trim(),version:String(data.get("capabilityVersion")||"").trim()}],
+   permissions:parseBotPermissionList(String(data.get("permissions")||"")),
+   workspaceScope:risk==="write"?"task_snapshot":"none",independentReviewRequired:true
+  };
+  await botRegistryRequest({method:"POST",body:{profile,expectedCurrentVersion:null}});
+  form.reset();setBotCreateOpen(false);$("#botStudioStatus").textContent="Profilen registrerades. Verktygs- och verifierarberedskap är ännu inte bekräftad.";
+  await loadBotProfiles();
+ }catch(error){
+  $("#botStudioStatus").textContent=error.message==="MISSION_BOT_PROFILE_VERSION_ALREADY_EXISTS"?"Den profilversionen finns redan. Välj ett nytt bot-ID.":"Profilen kunde inte registreras: "+String(error.message||"okänt fel").slice(0,120);
+ }finally{botProfileMutation=false;submit.disabled=false;submit.textContent="Registrera profil";}
+}
+async function retireBotProfile(profile){
+ if(botProfileMutation||!profile?.id||!profile?.version)return;
+ botProfileMutation=true;$("#botStudioStatus").textContent="Pensionerar profilversion…";
+ try{await botRegistryRequest({method:"DELETE",path:"/"+encodeURIComponent(profile.id),body:{expectedCurrentVersion:profile.version}});$("#botStudioStatus").textContent="Profilen pensionerades. Befintliga uppdrag behåller sina versionsbundna identiteter.";await loadBotProfiles();}
+ catch(error){$("#botStudioStatus").textContent="Profilen kunde inte pensioneras: "+String(error.message||"okänt fel").slice(0,120);}
+ finally{botProfileMutation=false;}
 }
 function setBotStudioOpen(open){
  const panel=$("#botStudio"),toggle=$("#botStudioToggle");if(!panel)return;
@@ -2348,7 +2393,10 @@ function setBotStudioOpen(open){
 $("#botStudioToggle").addEventListener("click",()=>{setBotStudioOpen($("#botStudio").hidden);setStudioMenu(false,{focus:false});});
 $("#botStudioClose").addEventListener("click",()=>{setBotStudioOpen(false);$("#commandInput").focus();});
 $("#botStudioRefresh").addEventListener("click",loadBotProfiles);
-
+$("#botCreateOpen").addEventListener("click",()=>setBotCreateOpen(true));
+$("#botCreateClose").addEventListener("click",()=>setBotCreateOpen(false));
+$("#botCreateCancel").addEventListener("click",()=>setBotCreateOpen(false));
+$("#botCreateForm").addEventListener("submit",event=>{event.preventDefault();if(event.currentTarget.reportValidity())createBotProfile(event.currentTarget);});
 $("#gameLibraryToggle").addEventListener("click",()=>setGameLibraryOpen($("#gameLibrary").hidden));
 $("#recentGamesAll")?.addEventListener("click",()=>{setGameLibraryOpen(true);$("#gameLibraryClose").focus();});
 $("#gameLibraryClose").addEventListener("click",()=>{setGameLibraryOpen(false);$("#commandInput").focus();});
