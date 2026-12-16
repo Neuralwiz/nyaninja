@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import {
   createCapabilityExperiment, verifyCapabilityExperiment,
   evaluateCapabilityExperiment, verifyCapabilityEvaluation
-} from './capability-discovery-lab.mjs';
+} from '../src/core/capability-discovery-lab.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const experiment = () => createCapabilityExperiment({
