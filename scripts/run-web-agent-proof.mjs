@@ -177,7 +177,9 @@ const node = (snap, predicate) => [...snap.nodes, ...(snap.frames ?? []).flatMap
 const snapshot = async label => { const output = await tools.browser_snapshot.execute({ maxNodes: 200 }); shots(label, output); return output; };
 const act = input => tools.browser_act.execute(input);
 const permitsDenied = { createOwnerPermit: async () => ({ status: 'pending', actionDigest: 'x', expiresAt: null }), consumeOwnerPermit: async () => ({}) };
+const permitsApproved = { createOwnerPermit: async () => ({ status: 'approved', actionDigest: 'approved' }), consumeOwnerPermit: async () => ({ status: 'consumed' }) };
 const gate = input => authorizeBrowserAct({ args: input, runBrowser, permits: permitsDenied, projectId: 'p', missionId: 'm' });
+const approvedTools = Object.fromEntries(createBrowserTools({ runBrowser, files, navigationUrlNormalizer: fixtureUrlNormalizer, permits: permitsApproved, projectId: 'p', missionId: 'm' }).map(tool => [tool.name, tool]));
 const gameScore = async () => JSON.parse((await snapshot('tmp')).snapshot.game ?? '{}');
 
 console.log('Chrome ' + (siteIsolation ? 'with' : 'without') + ' site isolation · ' + mainOrigin + ' + ' + crossOrigin);
@@ -221,8 +223,10 @@ try {
   check('a buy button inside the frame needs owner approval', buy ? Boolean((await gate({ type: 'click', ref: buy.ref })).approvalRequest) : false);
   const typed = mail ? await act({ type: 'type', ref: mail.ref, text: 'ninja@example.com' }) : null;
   check('typing inside a cross-origin frame is verified', typed?.status === 'ok', typed && typed.status + ' ' + typed.reason);
-  check('accepting cookies is routine', accept ? (await gate({ type: 'click', ref: accept.ref })).decision.allowed === true && !(await gate({ type: 'click', ref: accept.ref })).approvalRequest : false);
-  const r3 = accept ? await act({ type: 'click', ref: accept.ref }) : null;
+  const cookieGate = accept ? await gate({ type: 'click', ref: accept.ref }) : null;
+  check('cookie consent requires explicit owner approval', Boolean(cookieGate?.approvalRequest?.reasons?.includes('AMBIGUOUS_ACTIVATION')), cookieGate && JSON.stringify(cookieGate.approvalRequest?.reasons));
+  const r3 = accept && cookieGate?.approvalRequest ? await approvedTools.browser_act.execute({ type: 'click', ref: accept.ref }) : null;
+  check('cookie consent executes only with an approved owner permit', r3?.status === 'ok', r3 && r3.status + ' ' + JSON.stringify(r3.changes));
   check('clicking inside a cross-origin frame is verified', r3?.status === 'ok', r3 && r3.status + ' ' + JSON.stringify(r3.changes));
   check('the frame click reached the page', (await snapshot('tmp')).snapshot.text.includes('Samtycke: ja'));
   check('the active tab is still the page after frame work', (await tools.browser_tabs.execute({ action: 'list' })).tabs.find(tab => tab.active)?.url?.startsWith(mainOrigin));
