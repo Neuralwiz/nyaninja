@@ -44,7 +44,22 @@ export function compileResearchMemory({ question, cycles, knowledgeGaps = [], ca
         gap.requiredEvidence.some(v => !nonempty(v, 200)) || !Number.isInteger(gap.priority) ||
         gap.priority < 1 || gap.priority > 5) fail('RESEARCH_MEMORY_GAP_INVALID');
     return { id: gap.id, question: gap.question, reason: gap.reason,
-      requiredEvidence: [...new Set(gap.requiredEvidence)], priority: gap.priority };
+      requiredEvidence: [...new Set(gap.requiredEvidence)],
+      resolvesOnMetrics: Array.isArray(gap.resolvesOnMetrics) ? [...new Set(gap.resolvesOnMetrics)] : [], priority: gap.priority };
+  }).map(gap => {
+    if (gap.resolvesOnMetrics.some(metric => !validId(metric)) || gap.resolvesOnMetrics.length > 12) fail('RESEARCH_MEMORY_GAP_INVALID');
+    return gap;
+  });
+  const resolvedGaps = [];
+  const unresolvedGaps = gaps.filter(gap => {
+    const resolution = outcomes.find(outcome => outcome.verdict === 'criteria_satisfied' &&
+      gap.resolvesOnMetrics.length > 0 && gap.resolvesOnMetrics.every(metric =>
+        outcome.checks.some(check => check.metric === metric && check.status === 'pass')));
+    if (!resolution) return true;
+    resolvedGaps.push({ id: gap.id, verificationSha256: resolution.verificationSha256,
+      cycleId: resolution.cycleId, resolvedMetrics: gap.resolvesOnMetrics });
+    return false;
+  });
   });
   for (const outcome of outcomes) {
     for (const check of outcome.checks) {
@@ -70,33 +85,37 @@ export function compileResearchMemory({ question, cycles, knowledgeGaps = [], ca
         !Array.isArray(candidate.discriminates) || candidate.discriminates.length > 6 ||
         !Number.isSafeInteger(candidate.costUnits) || candidate.costUnits < 0 || candidate.costUnits > 100000 ||
         !['offline','external_data','physical'].includes(candidate.executionClass)) fail('RESEARCH_MEMORY_CANDIDATE_INVALID');
+    const previouslyExecuted = outcomes.some(outcome => outcome.experimentId === candidate.id);
     return { id: candidate.id, question: candidate.question, method: candidate.method,
       targetsGapIds: [...new Set(candidate.targetsGapIds)], discriminates: [...new Set(candidate.discriminates)],
-      costUnits: candidate.costUnits, executionClass: candidate.executionClass };
+      costUnits: candidate.costUnits, executionClass: candidate.executionClass, previouslyExecuted };
   });
   if (new Set(normalizedCandidates.map(v => v.id)).size !== normalizedCandidates.length) fail('RESEARCH_MEMORY_CANDIDATE_DUPLICATE');
 
   const ranked = normalizedCandidates.map(candidate => {
-    const covered = gaps.filter(gap => candidate.targetsGapIds.includes(gap.id));
+    const covered = unresolvedGaps.filter(gap => candidate.targetsGapIds.includes(gap.id));
     const gapPriority = covered.reduce((sum, gap) => sum + gap.priority, 0);
     const withinBudget = candidate.costUnits <= budget.maxCostUnits;
     return { ...candidate, gapCoverage: covered.length, gapPriority, withinBudget,
-      admission: !withinBudget ? 'blocked_budget' : candidate.executionClass === 'offline' ? 'proposed' : 'approval_required',
-      selectionReason: covered.length ? 'targets_explicit_unresolved_knowledge_gaps' : 'no_gap_coverage' };
+      admission: !withinBudget ? 'blocked_budget' : candidate.previouslyExecuted ? 'blocked_repeat'
+        : candidate.executionClass === 'offline' ? 'proposed' : 'approval_required',
+      selectionReason: candidate.previouslyExecuted ? 'already_executed_in_prior_cycles'
+        : covered.length ? 'targets_explicit_unresolved_knowledge_gaps' : 'no_gap_coverage' };
   }).sort((a,b) => Number(b.withinBudget)-Number(a.withinBudget) || b.gapPriority-a.gapPriority ||
     b.gapCoverage-a.gapCoverage || a.costUnits-b.costUnits || a.id.localeCompare(b.id));
-  const selected = ranked.filter(item => item.withinBudget && item.gapCoverage > 0).slice(0, budget.maxExperiments);
+  const selected = ranked.filter(item => item.withinBudget && !item.previouslyExecuted && item.gapCoverage > 0).slice(0, budget.maxExperiments);
   const successful = outcomes.filter(item => item.verdict === 'criteria_satisfied').length;
   const falsified = outcomes.filter(item => item.verdict === 'falsified').length;
   const inconclusive = outcomes.filter(item => item.verdict === 'inconclusive').length;
   const body = { schema: RESEARCH_MEMORY_SCHEMA, question,
     history: { cycles: [...cycleIds], outcomes, counts: { criteriaSatisfied: successful, falsified, inconclusive } },
-    knowledgeGaps: gaps.sort((a,b) => b.priority-a.priority || a.id.localeCompare(b.id)),
+    knowledgeGaps: unresolvedGaps.sort((a,b) => b.priority-a.priority || a.id.localeCompare(b.id)),
+    resolvedKnowledgeGaps: resolvedGaps,
     nextIteration: { ranked, selected: selected.map(item => item.id),
-      designBrief: selected.length ? null : { reason: gaps.length ? 'No affordable candidate currently covers an unresolved gap.'
+      designBrief: selected.length ? null : { reason: unresolvedGaps.length ? 'No affordable, non-repeated candidate currently covers an unresolved gap.'
         : 'No unresolved knowledge gaps or candidate experiments were supplied.',
-        requiredDesignFeatures: gaps.flatMap(gap => gap.requiredEvidence).slice(0, 16),
-        unresolvedGapIds: gaps.map(gap => gap.id) } },
+        requiredDesignFeatures: unresolvedGaps.flatMap(gap => gap.requiredEvidence).slice(0, 16),
+        unresolvedGapIds: unresolvedGaps.map(gap => gap.id) } },
     interpretation: { successMeans: 'Only the declared numeric criteria were satisfied for the supplied source-linked observations.',
       falsificationMeans: 'At least one declared criterion was contradicted; this is useful evidence, not a failed research process.',
       inconclusiveMeans: 'The available observations could not evaluate all declared criteria; missing or incompatible measurements become explicit gaps.',
