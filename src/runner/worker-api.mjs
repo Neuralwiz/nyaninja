@@ -1775,6 +1775,42 @@ function chatReceiptDigest(receipts) {
   return createHash('sha256').update(JSON.stringify(summary)).digest('hex');
 }
 
+function normalizeBotConversationContext(value) {
+  if (value == null) return null;
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+      value.schema !== 'nyaninja/bot-conversation-context/v1' ||
+      Object.keys(value).some(key => !['schema', 'profile', 'repository'].includes(key))) {
+    throw new Error('BOT_CONVERSATION_CONTEXT_INVALID');
+  }
+  let profile = null;
+  if (value.profile != null) {
+    if (!value.profile || typeof value.profile !== 'object' || Array.isArray(value.profile) ||
+        Object.keys(value.profile).some(key => !['id', 'version'].includes(key)) ||
+        typeof value.profile.id !== 'string' || !/^[a-z][a-z0-9_-]{1,63}$/.test(value.profile.id) ||
+        typeof value.profile.version !== 'string' || !/^[A-Za-z0-9._-]{1,80}$/.test(value.profile.version)) {
+      throw new Error('BOT_CONVERSATION_PROFILE_INVALID');
+    }
+    profile = { id: value.profile.id, version: value.profile.version };
+  }
+  let repository = null;
+  if (value.repository != null) {
+    const source = value.repository;
+    if (!source || typeof source !== 'object' || Array.isArray(source) ||
+        Object.keys(source).some(key => !['repository', 'snapshotId', 'resolvedCommitSha', 'manifestSha256'].includes(key)) ||
+        typeof source.repository !== 'string' || !/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(source.repository) ||
+        typeof source.snapshotId !== 'string' || !/^[a-f0-9-]{36}$/.test(source.snapshotId) ||
+        typeof source.resolvedCommitSha !== 'string' || !/^[a-f0-9]{40,64}$/i.test(source.resolvedCommitSha) ||
+        typeof source.manifestSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(source.manifestSha256)) {
+      throw new Error('BOT_CONVERSATION_REPOSITORY_INVALID');
+    }
+    repository = {
+      repository: source.repository, snapshotId: source.snapshotId,
+      resolvedCommitSha: source.resolvedCommitSha, manifestSha256: source.manifestSha256
+    };
+  }
+  return { schema: value.schema, profile, repository };
+}
+
 async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmit, signal, executionKey, requestUrl, hostedRun = false, hostedRunEpoch = null, hostedRunRecoveryProof = null }) {
   const requestedProjectId = typeof body.projectId === 'string' && /^[a-f0-9]{32}$/.test(body.projectId)
     ? body.projectId : null;
@@ -1785,6 +1821,37 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const projectCoordinator = durableJournalReady && requestedProjectId && typeof executionKey === 'string'
     ? coordinator(env, projectId) : null;
   const projectOwned = Boolean(requestedProjectId && typeof executionKey === 'string');
+  const botConversationContext = normalizeBotConversationContext(body.botConversationContext);
+  let repositoryPlanningOnly = false;
+  if (botConversationContext?.profile) {
+    if (!projectCoordinator || typeof projectCoordinator.getBotProfile !== 'function') {
+      throw new Error('BOT_CONVERSATION_PROFILE_STORE_UNAVAILABLE');
+    }
+    const selected = await projectCoordinator.getBotProfile({
+      id: botConversationContext.profile.id, version: botConversationContext.profile.version
+    });
+    if (!selected || selected.retiredAt != null || selected.status === 'retired' ||
+        String(selected.version) !== botConversationContext.profile.version) {
+      throw new Error('BOT_CONVERSATION_PROFILE_NOT_ACTIVE');
+    }
+  }
+  if (botConversationContext?.repository) {
+    if (!projectCoordinator || typeof projectCoordinator.getGitHubRepositorySnapshot !== 'function') {
+      throw new Error('BOT_CONVERSATION_REPOSITORY_STORE_UNAVAILABLE');
+    }
+    const selected = botConversationContext.repository;
+    const snapshot = await projectCoordinator.getGitHubRepositorySnapshot({
+      projectId, snapshotId: selected.snapshotId
+    });
+    if (!snapshot || snapshot.projectId !== projectId || snapshot.repository !== selected.repository ||
+        snapshot.resolvedCommitSha !== selected.resolvedCommitSha ||
+        snapshot.manifestSha256 !== selected.manifestSha256) {
+      throw new Error('BOT_CONVERSATION_REPOSITORY_SNAPSHOT_MISMATCH');
+    }
+    // GitHub snapshots are manifests only today. Until a server-side importer records
+    // a materialization receipt, this Mission is restricted to planning and research.
+    repositoryPlanningOnly = true;
+  }
   const executionNamespaceId = requestedProjectId && typeof executionKey === 'string'
     ? 'exec-' + createHash('sha256').update(requestedProjectId + ':' + executionKey).digest('hex')
     : null;
@@ -4392,6 +4459,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const authorizeChatTool = async ({ tool, arguments: args }) => {
     await missionLeaseTail;
     if (missionLeaseLost) return { allowed: false, reason: 'MISSION_RUN_LEASE_LOST' };
+    if (repositoryPlanningOnly && !new Set([
+      'search_web', 'x_search', 'web_read', 'subninja_review',
+      'github_connection_check', 'github_list_repositories'
+    ]).has(tool.name)) {
+      return { allowed: false, reason: 'GITHUB_REPOSITORY_NOT_MATERIALIZED' };
+    }
     if (projectCoordinator && missionId) {
       try {
         await projectCoordinator.assertMissionRunFence({
