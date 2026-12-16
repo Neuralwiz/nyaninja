@@ -2323,7 +2323,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   let lastBuiltRevision = null;
   registry.register({
     name: 'search_web',
-    description: 'Search the public web for current information. Returns a summary and ranked source URLs. Search finds candidates; it does not verify or read them. For login/self-assessment tasks, preserve any exact domain from the owner, use only first-party service candidates, inspect the service own site before navigating to a sign-in page, and never treat an app listing or unrelated result as a login destination. Follow up with web_read on candidate first-party pages or use browser navigation when JavaScript or interaction is required.',
+    description: 'Search the public web for current information. Returns a summary and ranked source URLs. Search finds candidates; it does not verify or read them. For login/self-assessment tasks, if the owner supplied an exact domain, navigate to that HTTPS homepage and inspect it before searching; use one domain-constrained search only if its sign-in path is not discoverable. Preserve the owner domain, use first-party candidates, and never treat app listings or unrelated results as login destinations. Follow up with web_read on candidate first-party pages or use browser navigation when JavaScript or interaction is required.',
     risk: 'read',
       version: '1.0.0',
       capabilities: ["web.search"],
