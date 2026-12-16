@@ -63,7 +63,7 @@ function decl(selector, property, media = null) {
 
 test("Studio loads its deferred application script as a separate asset", () => {
   const scripts = [...markup.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
-  assert.equal(scripts.length, 5, 'Sonic, Mission Replay, application, Asset Library and credits scripts are loaded');
+  assert.equal(scripts.length, 6, 'Sonic, Mission Replay, application, bot intake, Asset Library and credits scripts are loaded');
   assert.match(markup, /<script type="module" src="\.\/sonic\.js"><\/script>/);
   assert.doesNotMatch(markup, /creative-studio\.js|creativeStudio|Skapa visuellt/);
   assert.doesNotMatch(cssSource, /\.creative-studio|\.creative-open|\.creative-workspace/);
