@@ -295,9 +295,10 @@ export function sanitizeBrowserText(value) {
 }
 
 export function sanitizeBrowserUrls(value, depth = 0) {
-  if (depth > 16 || value == null) return value ?? null;
-  if (Array.isArray(value)) return value.map(item => sanitizeBrowserUrls(item, depth + 1));
+  if (value == null) return null;
   if (typeof value === 'string') return sanitizeBrowserText(value);
+  if (depth > 16) return null;
+  if (Array.isArray(value)) return value.map(item => sanitizeBrowserUrls(item, depth + 1));
   if (typeof value !== 'object') return value;
   const output = {};
   for (const [key, item] of Object.entries(value)) {
