@@ -98,6 +98,7 @@ export function selectActiveResearchExperiment({ prior, experiments, maxCostUnit
     ids.add(experiment?.id);
     scoreExperiment(experiment, normalizedPrior, hypothesisIds);
     return { id: experiment.id, costUnits: experiment.costUnits,
+      ...(Array.isArray(experiment.discriminates) ? { discriminates: [...new Set(experiment.discriminates)] } : {}),
       outcomes: experiment.outcomes.map(outcome => ({ id: outcome.id,
         likelihoods: outcome.likelihoods.map(item => ({ hypothesisId: item.hypothesisId, probability: item.probability })) })) };
   });
