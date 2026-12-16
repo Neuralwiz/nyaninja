@@ -54,3 +54,30 @@ test('falsified outcomes create mechanism-discovery gaps rather than being disca
   assert.equal(memory.nextIteration.selected.length, 0);
   assert.equal(memory.nextIteration.designBrief.reason, 'No affordable candidate currently covers an unresolved gap.');
 });
+
+test('successful verification closes explicitly linked gaps and memory blocks repeated experiment IDs', () => {
+  const plan = planAutonomousResearch(planInput);
+  const inconclusive = independentlyVerifyResearchResult({ plan, experimentId: 'thermal-test',
+    observations: [{ metric: 'other_metric', value: 4, unit: 'C', evidenceRef: 'measured-data' }], evaluatorId: 'independent-checker' });
+  const successful = independentlyVerifyResearchResult({ plan, experimentId: 'thermal-test',
+    observations: [{ metric: 'thermal_margin', value: 7, unit: 'C', evidenceRef: 'measured-data' }], evaluatorId: 'independent-checker' });
+  const memory = compileResearchMemory({ question: plan.question,
+    cycles: [
+      { cycleId: 'cycle-001', planSha256: plan.receiptSha256, verificationReceipts: [inconclusive] },
+      { cycleId: 'cycle-002', planSha256: plan.receiptSha256, verificationReceipts: [successful] }
+    ],
+    knowledgeGaps: [{ id: 'thermal-margin-gap', question: 'Is the required thermal margin present?',
+      reason: 'The prior experiment lacked the thermal margin observation.',
+      requiredEvidence: ['thermal_margin observation'], resolvesOnMetrics: ['thermal_margin'], priority: 5 }],
+    candidates: [{ id: 'thermal-test', question: 'Repeat the same thermal test.',
+      method: 'Repeat the prior measurement without changing its design.',
+      targetsGapIds: ['thermal-margin-gap'], discriminates: ['baseline','revised'],
+      costUnits: 1, executionClass: 'offline' }],
+    budget: { maxCostUnits: 2, maxExperiments: 1 } });
+  assert.equal(memory.history.counts.criteriaSatisfied, 1);
+  assert.equal(memory.resolvedKnowledgeGaps.length, 1);
+  assert.deepEqual(memory.knowledgeGaps, []);
+  assert.equal(memory.nextIteration.selected.length, 0);
+  assert.equal(memory.nextIteration.ranked[0].admission, 'blocked_repeat');
+  assert.equal(memory.nextIteration.ranked[0].selectionReason, 'already_executed_in_prior_cycles');
+});
