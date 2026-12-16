@@ -70,6 +70,7 @@
     </section>
   </div>
   <div class="rail-foot" role="toolbar" aria-label="Projektverktyg">
+    <button type="button" class="rail-action bot-studio-action" id="botStudioToggle" aria-expanded="false" aria-controls="botStudio"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="7" width="16" height="13" rx="4"/><path d="M12 3v4M8 12h.01M16 12h.01M9 16h6"/></svg><span>Bots</span><span class="bot-count" id="botStudioCount" hidden></span></button>
     <button type="button" class="rail-action rail-library-action" id="gameLibraryToggle" aria-expanded="false" aria-controls="gameLibrary"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="6" width="17" height="12" rx="3.5"/><path d="M8 10.5v3M6.5 12h3"/><circle cx="15.5" cy="11" r=".9"/><circle cx="17.2" cy="13.4" r=".9"/></svg><span class="rail-action-label">Mina spel</span></button>
 
     <details class="rail-tools">
@@ -94,6 +95,20 @@
       <div class="mission-library-heading"><div><strong>Mina spel</strong><span>Spelversioner samlas under sitt projekt. Radera gamla sparade versioner utan att ta bort projektets arbetsfiler.</span></div><button type="button" class="mission-library-close" id="gameLibraryClose" aria-label="Stäng spelbiblioteket">×</button></div>
       <p class="mission-library-status" id="gameLibraryStatus" role="status">Letar efter sparade spel…</p>
       <div class="mission-library-list" id="gameLibraryList"></div>
+    </section>
+
+    <section class="mission-library bot-studio-panel" id="botStudio" hidden aria-label="Specialiserade bots">
+      <div class="mission-library-heading">
+        <div><strong>Bot Studio</strong><span>Specialister med avgränsade uppdrag, verktyg och verifierbara resultat.</span></div>
+        <button type="button" class="mission-library-close" id="botStudioClose" aria-label="Stäng Bot Studio">×</button>
+      </div>
+      <div class="bot-studio-toolbar">
+        <div><span class="bot-studio-eyebrow">AKTUELLT PROJEKT</span><strong id="botStudioProject">Specialistregister</strong></div>
+        <button type="button" id="botStudioRefresh">Uppdatera</button>
+      </div>
+      <p class="mission-library-status" id="botStudioStatus" role="status">Läser projektets bot-register…</p>
+      <div class="bot-studio-list" id="botStudioList" aria-live="polite"></div>
+      <p class="bot-studio-footnote">En registrerad profil är inte automatiskt körklar. NyaNinja visar inte en bot som redo förrän exakt verktygskoppling och oberoende verifierare har kontrollerats av runtime.</p>
     </section>
 
     <section class="mission-library memory-panel" id="memoryPanel" hidden aria-label="Projektminne">
