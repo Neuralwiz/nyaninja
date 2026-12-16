@@ -118,6 +118,7 @@ class BotConversationIntake {
     shell.append(header, intro, form); dialog.append(shell);
     dialog.addEventListener("click", event => { if (event.target === dialog && !this.busy) this.close(); });
     this.fields = { form, goal, bot, repo, account, ref, repoStatus, connect, start, accountRow };
+    account.addEventListener("change", () => this.loadRepositories());
     return dialog;
   }
 
