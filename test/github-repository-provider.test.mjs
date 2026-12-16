@@ -59,6 +59,41 @@ test('GitHub snapshot pins ref to immutable commit and canonical tree manifest',
   assert.ok(seen.some(item => item.url.endsWith('/commits/feature%2Frepair')));
 });
 
+test('GitHub provider reads only exact manifest blobs and verifies Git object digest', async () => {
+  const blobSha = '64a32fd291e405a963aacf964a021809dd206c46';
+  const content = 'ZXhwb3J0IGNvbnN0IGFuc3dlciA9IDQyOwo=';
+  const provider = createGitHubRepositoryProvider({
+    accessToken: 'ghu_test_token_123456',
+    fetchImpl: fixtureFetch({
+      ['/repos/Neuralwiz/NyaNinja/git/blobs/' + blobSha]: {
+        sha: blobSha, size: 26, encoding: 'base64', content
+      }
+    })
+  });
+  const result = await provider.readSnapshotFile({
+    repository: repo,
+    file: { path: 'src/answer.js', sha: blobSha, size: 26 }
+  });
+  assert.equal(result.verified, true);
+  assert.equal(result.content, 'export const answer = 42;\\n');
+  assert.equal(result.sha, blobSha);
+});
+
+test('GitHub provider refuses a blob whose bytes do not match the pinned Git object', async () => {
+  const blobSha = '64a32fd291e405a963aacf964a021809dd206c46';
+  const provider = createGitHubRepositoryProvider({
+    accessToken: 'ghu_test_token_123456',
+    fetchImpl: fixtureFetch({
+      ['/repos/Neuralwiz/NyaNinja/git/blobs/' + blobSha]: {
+        sha: blobSha, size: 26, encoding: 'base64', content: 'c29tZSBvdGhlciBjb250ZW50'
+      }
+    })
+  });
+  await assert.rejects(provider.readSnapshotFile({
+    repository: repo, file: { path: 'src/answer.js', sha: blobSha, size: 26 }
+  }), /GITHUB_REPOSITORY_FILE_SIZE_MISMATCH|GITHUB_REPOSITORY_FILE_CONTENT_MISMATCH/);
+});
+
 test('GitHub provider refuses repositories outside installation grants', async () => {
   const provider = createGitHubRepositoryProvider({ accessToken: 'ghu_test_token_123456',
     fetchImpl: fixtureFetch({
