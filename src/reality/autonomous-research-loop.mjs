@@ -71,11 +71,16 @@ export function planAutonomousResearch(input = {}) {
         item.discriminates.length < 1 || item.discriminates.length > 6 ||
         item.discriminates.some(v => !hypothesisIds.has(v)) || !text(item.method, 1200) ||
         !Array.isArray(item.requiredEvidence) || item.requiredEvidence.length > 12 ||
-        item.requiredEvidence.some(v => !text(v, 300)) || !text(item.falsification, 700) ||
+        item.requiredEvidence.some(v => !text(v, 300)) || !Array.isArray(item.acceptanceCriteria) ||
+        item.acceptanceCriteria.length < 1 || item.acceptanceCriteria.length > 12 ||
+        item.acceptanceCriteria.some(v => !record(v) || !id(v.metric) || !['gte','lte','eq'].includes(v.operator) ||
+          typeof v.threshold !== 'number' || !Number.isFinite(v.threshold) || !text(v.unit, 32)) || !text(item.falsification, 700) ||
         !Number.isSafeInteger(item.costUnits) || item.costUnits < 0 || item.costUnits > 100000 ||
         !['offline','external_data','physical'].includes(item.executionClass)) fail('RESEARCH_EXPERIMENT_INVALID');
     return { id: item.id, question: item.question, discriminates: [...new Set(item.discriminates)],
-      method: item.method, requiredEvidence: [...item.requiredEvidence], falsification: item.falsification,
+      method: item.method, requiredEvidence: [...item.requiredEvidence],
+      acceptanceCriteria: item.acceptanceCriteria.map(v => ({ metric: v.metric, operator: v.operator, threshold: v.threshold, unit: v.unit })),
+      falsification: item.falsification,
       costUnits: item.costUnits, executionClass: item.executionClass };
   });
   if (new Set(normalizedExperiments.map(v => v.id)).size !== normalizedExperiments.length) fail('RESEARCH_EXPERIMENT_DUPLICATE');
