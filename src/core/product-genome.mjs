@@ -143,8 +143,7 @@ export async function createProductGenomeSnapshot({
   const runtimeObservations = receipts.filter(item =>
     (REALITY_TOOL_NAME.test(item.name) && ['ok', 'completed'].includes(item.status)) ||
     (item.kind === 'evidence' && item.evidenceKind === 'observation' &&
-      ['runtime_capture', 'browser_reality'].includes(item.subjectType) &&
-      !['unknown', 'not_run', 'timed_out', 'cancelled'].includes(item.status)));
+      ['runtime_capture', 'browser_reality'].includes(item.subjectType)));
   const evidenceObservations = receipts.filter(item =>
     item.kind === 'evidence' && item.evidenceKind === 'observation' &&
     ['runtime_capture', 'browser_reality'].includes(item.subjectType)).map(item => ({
