@@ -57,7 +57,6 @@ function scoreExperiment(experiment, prior, hypothesisIds) {
     if (!close(total, 1)) fail('ACTIVE_RESEARCH_LIKELIHOOD_NOT_NORMALIZED');
   }
 
-  const priorById = new Map(prior.map(item => [item.hypothesisId, item.probability]));
   const priorEntropy = entropy(prior.map(item => item.probability));
   const predictiveOutcomes = outcomes.map(outcome => {
     const probability = prior.reduce((sum, item) => sum +
