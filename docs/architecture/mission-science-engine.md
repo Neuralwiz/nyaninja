@@ -36,6 +36,19 @@ Do not create a second agent runtime or parallel journal. Mission Science is a d
 
 Every tool must declare its model scope, risk, capabilities and effects. Pure simulation tools remain read-only with no external effects. External hardware, cloud, or operational integrations require separate explicit policy and approval.
 
+## Implemented first slice
+
+The first executable slice now lives in the existing Mission runtime:
+
+- `src/reality/mars-habitat-model.mjs` — bounded deterministic daily resource-budget model.
+- `src/core/mission-habitat-experiment-tool.mjs` — read-only Mission tool with a required journal emitter.
+- `test/mars-habitat-model.test.mjs` — deterministic replay, matched-scenario, tamper and journal tests.
+- `docs/architecture/mars-habitat-resource-model-v1.md` — exact units, assumptions, disturbance semantics and omissions.
+
+The current model compares a baseline and 1–4 candidates against the same explicit scenario set. It tracks stored power, water, oxygen and food reserves, plus a coarse thermal-availability indicator. Fault events cover dust-related generation loss, water leakage, oxygen-generation loss, food-production loss and thermal-availability loss. Its output is explicitly conceptual simulation evidence only. It is not a full habitat model and has no NASA data calibration.
+
+This is a deliberately small first slice. Before using it for any external engineering claim, the next work must add explicit configurable thresholds, parameter provenance, fault/repair and spares/crew-time dynamics, uncertainty analysis, independent benchmark reproduction and comparison against documented test data.
+
 ## First vertical slice: Mars habitat resilience model
 
 Build a deliberately small, inspectable model before attempting a high-fidelity digital twin. Use discrete mission days and explicit resource units.
