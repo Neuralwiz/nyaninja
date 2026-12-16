@@ -45,7 +45,9 @@ function createFixture({ workspaceFiles = [] } = {}) {
     async getMission() { return structuredClone(mission); },
     async appendMissionEvent() { return { created: true }; },
     async assertMissionRunFence(supplied) {
-      assert.deepEqual(supplied, missionFence);
+      if (supplied?.projectId !== projectId || supplied?.missionId !== missionId ||
+          supplied?.runId !== runId || supplied?.attemptId !== attemptId ||
+          supplied?.generation !== generation) throw new Error('MISSION_RUN_FENCE_STALE');
       return true;
     },
     async listWorkspaceFiles() { return structuredClone(workspaceFiles); },
