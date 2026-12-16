@@ -227,8 +227,13 @@ try {
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('#studioRail').evaluate(node => node.hidden), true, 'Escape did not close the chats menu');
   await page.locator('#studioMenuToggle').click();
+  await page.waitForFunction(() => Boolean(window.nyaBotConversationIntake), null, { timeout: 5000 }).catch(() => {
+    throw new Error('Bot Studio intake did not initialize. Browser errors: ' + JSON.stringify(pageErrors));
+  });
   await page.locator('#newMissionButton').click();
-  await page.locator('.bot-intake').waitFor({ state: 'visible' });
+  await page.locator('.bot-intake').waitFor({ state: 'visible' }).catch(() => {
+    throw new Error('Bot Studio intake did not open. Browser errors: ' + JSON.stringify(pageErrors));
+  });
   assert.equal(await page.locator('.bot-intake-intro h2').textContent(), 'Vad vill du få gjort?');
   await page.locator('.bot-intake-goal').fill('Granska repot och identifiera de viktigaste förbättringarna.');
   await page.waitForFunction(() => document.querySelector('.bot-intake-select[name="bot"] option[value="researcher@1.2.0"]'));
