@@ -21,6 +21,7 @@ test('chat guidance prioritizes natural conversation and evidence-based action',
   assert.match(guidance, /websiteMap fields to inspect required\/invalid state, length constraints and select option labels/);
   assert.match(guidance, /take a fresh snapshot and verify each supplied field/);
   assert.match(guidance, /Never submit a form until the owner has reviewed the exact answer set/);
+  assert.match(guidance, /reuse its exact handoffId on every subsequent call/);
   assert.match(guidance, /Do not emit empty numbered lists/);
 });
 

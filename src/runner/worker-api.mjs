@@ -59,7 +59,7 @@ import { handleProjectImport } from './project-import.mjs';
 import { createBuildRepairContext, decideRepairAction } from '../repair/build-repair-bridge.mjs';
 import { createCloudflareRepairExecutor } from '../repair/cloudflare-sandbox-executor.mjs';
 import { createBrowserRepairDiagnosticAdapter } from '../adapters/browser/repair-diagnostics.mjs';
-import { resolveBrowserHandoff } from './browser-handoff-target.mjs';
+import { resolveBrowserHandoff, resolveBrowserHandoffId } from './browser-handoff-target.mjs';
 import { filterSearchSourcesForIntent, isPortalDiscoveryQuery, isAppDirectoryQuery, sanitizePortalSearchAnswer, constrainPortalSearchQuery } from '../adapters/browser/website-intelligence.mjs';
 import { resolveTrustedRepairEvaluator } from '../repair/evaluator-registry.mjs';
 import { hasReproducibleBrowserRepairDiagnostics, selectRepairInspectPaths } from '../repair/source-paths.mjs';
@@ -3335,14 +3335,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     registry.register({ ...createSlotPlaytestTool({ runBrowser, emit }), availability: slotRequested });
     registry.register({
       name: 'browser_handoff',
-      description: 'When a website requires the human to log in, complete MFA/CAPTCHA or enter sensitive information, mint a fresh Cloudflare Live View link and hand control to the user. The link is sent only to the chat UI and MUST NOT be returned to the model or stored.',
+      description: 'When a website requires the human to log in, complete MFA/CAPTCHA or enter sensitive information, mint a fresh Cloudflare Live View link and hand control to the user. If the result is still_waiting, reuse its exact handoffId on the next call. The link is sent only to the chat UI and MUST NOT be returned to the model or stored.',
       risk: 'read',
       version: '1.0.0',
       capabilities: ["browser.handoff"],
       effects: ["browser.handoff"],
       inputSchema: {
         type: 'object',
-        properties: { reason: { type: 'string', maxLength: 500 } },
+        properties: { reason: { type: 'string', maxLength: 500 }, handoffId: { type: 'string', pattern: '^handoff_[a-f0-9]{32}$', maxLength: 40 } },
         additionalProperties: false
       },
       // Freezes this run until the owner answers in the chat (e.g. "klar"), then continues in the same
@@ -3353,7 +3353,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       // Owner time is not agent execution time. The wait remains independently bounded.
       pauseRunBudget: true,
       timeoutMs: HANDOFF_WAIT_MS + 15_000,
-      execute: async ({ reason = 'Webbplatsen behöver din hjälp.' } = {}, context = {}) => {
+      execute: async ({ reason = 'Webbplatsen behöver din hjälp.', handoffId: requestedHandoffId } = {}, context = {}) => {
         // Initialize/observe the persistent Browser Run tab before asking Live View for
         // handoff targets. The first Live View lookup can be empty until Browser Run has
         // executed at least one program in this Mission.
@@ -3364,9 +3364,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         if (!target) return { handoffRequired: false, reason: view?.targets?.length > 1
           ? 'BROWSER_ACTIVE_TAB_AMBIGUOUS' : 'BROWSER_SESSION_NOT_ACTIVE' };
         const canWait = Boolean(projectCoordinator && projectId && missionId && typeof projectCoordinator.listMissionEvents === 'function');
-        const handoffId = 'handoff_' + createHash('sha256')
-          .update([String(context.runId ?? ''), String(context.step ?? 0), String(context.toolCallIndex ?? 0)].join(':'))
-          .digest('hex').slice(0, 32);
+        const handoffId = resolveBrowserHandoffId({
+          requestedHandoffId, runId: context.runId, step: context.step, toolCallIndex: context.toolCallIndex
+        });
         const initialEvents = canWait ? await projectCoordinator.listMissionEvents({ projectId, missionId }).catch(() => null) : null;
         const baseline = Array.isArray(initialEvents) ? initialEvents.length : null;
         const findReply = events => Array.isArray(events) ? events.find(event =>
@@ -3398,13 +3398,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           }
           if (Date.now() - lastNotice >= 20_000) { lastNotice = Date.now(); emit({ type: 'browser.handoff_waiting', waitedMs: Date.now() - started }); }
         }
-        return { handoffRequired: true, status: 'still_waiting', waitedMs: Date.now() - started, pageUrl: target.pageUrl, title: target.title, reason };
+        return { handoffRequired: true, status: 'still_waiting', handoffId, waitedMs: Date.now() - started, pageUrl: target.pageUrl, title: target.title, reason };
       },
       toModelOutput: ({ output }) => [{ type: 'input_text', text: output?.status === 'released'
         ? 'The owner finished in the browser and replied (this is the owner speaking, an instruction): ' + JSON.stringify(output.ownerMessage) +
           '. The same persistent browser session is still open. Take browser_snapshot now and continue the mission from where you paused; do not ask again unless a new login or secret is needed.'
         : output?.status === 'still_waiting'
-          ? 'The owner has not replied yet (waited ' + Math.round((output.waitedMs ?? 0) / 1000) + ' s). If the task still needs them, call browser_handoff again to keep waiting; otherwise explain exactly what is needed and stop.'
+          ? 'The owner has not replied yet (waited ' + Math.round((output.waitedMs ?? 0) / 1000) + ' s). If the task still needs them, call browser_handoff again with the exact same handoffId ' + JSON.stringify(output.handoffId) + ' and the same reason; do not generate a new handoffId. Otherwise explain exactly what is needed and stop.'
           : JSON.stringify(output) }]
     });
   }

@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 /**
  * Select the Live View link for the page that is actually active in Browser Run.
  * A multi-tab session must never silently hand the owner an arbitrary first tab.
@@ -46,4 +48,17 @@ export async function resolveBrowserHandoff({ snapshot, liveView } = {}) {
     view,
     target: selectBrowserHandoffTarget(view?.targets, activeSnapshot?.snapshot?.url ?? null)
   };
+}
+
+const HANDOFF_ID_PATTERN = /^handoff_[a-f0-9]{32}$/;
+
+export function resolveBrowserHandoffId({ requestedHandoffId, runId, step, toolCallIndex } = {}) {
+  if (requestedHandoffId !== undefined && requestedHandoffId !== null) {
+    if (typeof requestedHandoffId !== 'string' || !HANDOFF_ID_PATTERN.test(requestedHandoffId)) {
+      throw new Error('BROWSER_HANDOFF_ID_INVALID');
+    }
+    return requestedHandoffId;
+  }
+  const seed = [String(runId ?? ''), String(step ?? 0), String(toolCallIndex ?? 0)].join(':');
+  return 'handoff_' + createHash('sha256').update(seed).digest('hex').slice(0, 32);
 }
