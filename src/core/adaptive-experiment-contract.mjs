@@ -9,7 +9,7 @@ const isRecord = value => value !== null && typeof value === 'object' && !Array.
 const HASH = /^[a-f0-9]{64}$/;
 const ID = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
 const SENSITIVE_KEY = /(?:password|passwd|secret|token|cookie|authorization|credential|private.?key|session.?storage)/i;
-const EXECUTABLE_KEY = /^(?:script|code|sourcecode|javascript|eval|expression|command|cmd|shell|shellcommand|commandline|argv|scriptpath|executable|runcommand)$/i;
+const EXECUTABLE_KEY = /^(?:script|code|sourcecode|javascript|eval|expression|commands?|cmd|cmdline|shell(?:command|args)?|command(?:line|text|args)?|argv|scriptpath|executable|runcommand|terminalcommand|bash|powershell|exec)$/i;
 const UNSAFE_KEY = new Set(['__proto__', 'prototype', 'constructor']);
 
 function assertSafePayload(value, depth = 0, count = { value: 0 }) {
