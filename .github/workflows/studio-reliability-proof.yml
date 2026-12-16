@@ -1,0 +1,74 @@
+name: Studio real-browser reliability proof
+
+on:
+  pull_request:
+    paths:
+      - 'demo/studio/**'
+      - 'src/core/web-design-audit.mjs'
+      - 'scripts/run-studio-*-smoke.mjs'
+      - 'package.json'
+      - '.github/workflows/studio-reliability-proof.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'demo/studio/**'
+      - 'src/core/web-design-audit.mjs'
+      - 'scripts/run-studio-*-smoke.mjs'
+      - 'package.json'
+      - '.github/workflows/studio-reliability-proof.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nyaninja-studio-reliability-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  studio-reliability:
+    name: Studio · real Chromium · desktop and mobile
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - name: Cache npm and Chromium downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.npm
+            ~/.cache/ms-playwright
+          key: ${{ runner.os }}-studio-chromium-1.65.2-${{ hashFiles('package.json') }}
+          restore-keys: |
+            ${{ runner.os }}-studio-chromium-1.65.2-
+      - name: Install project dependencies and pinned Playwright
+        run: npm install --prefer-offline --no-audit --no-fund --no-save --package-lock=false playwright@1.65.2
+      - name: Install Chromium and system libraries
+        run: npx playwright install --with-deps chromium
+      - name: Resolve the pinned Chromium executable
+        run: echo "STUDIO_SMOKE_CHROME=$(node -e 'console.log(require("playwright").chromium.executablePath())')" >> "$GITHUB_ENV"
+      - name: Verify responsive Studio layout and interactions
+        run: node scripts/run-studio-browser-smoke.mjs
+      - name: Verify chat state, reconnect and approval lifecycle
+        run: node scripts/run-studio-chat-state-smoke.mjs
+      - name: Verify explicit-only execution and credit spending
+        run: node scripts/run-studio-no-autospend-smoke.mjs
+      - name: Verify iOS-style mobile keyboard behavior
+        run: node scripts/run-studio-mobile-keyboard-smoke.mjs
+      - name: Verify conversation navigation and deletion
+        run: node scripts/run-studio-chats-menu-smoke.mjs
+      - name: Verify build board and saved-game presentation
+        run: node scripts/run-studio-build-board-smoke.mjs
+      - name: Upload browser evidence and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nyaninja-studio-reliability-proof
+          path: artifacts/studio-*/
+          if-no-files-found: warn
+          retention-days: 14
