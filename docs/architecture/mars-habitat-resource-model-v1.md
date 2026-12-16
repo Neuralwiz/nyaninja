@@ -31,17 +31,17 @@ The model uses one discrete step per day. Power is allocated in declared priorit
 - food_fault: reduces that day's food production.
 - thermal_fault: reduces the coarse thermal-availability indicator.
 
-Scenarios are explicit and deterministic. Each scenario may contain at most one event per day. The same scenario set is applied to baseline and every candidate, enabling a matched comparison.
+Scenarios are explicit and deterministic. Each scenario may contain at most one event per day. Every candidate and baseline receives the same discovery scenarios. Candidate selection uses discovery results only; the sealed holdout scenario IDs are disjoint, and only the baseline plus discovery-selected candidate are evaluated on holdout.
 
 ## Outputs
 
-Each run records a daily trace digest and minimum reserve ratios for power, water, oxygen, food and coarse thermal availability. Experiment-level metrics report the fraction of scenarios with at least one critical day, mean critical days, and worst reserve ratios. Candidate ordering is deterministic and prioritizes fewer critical scenarios, fewer critical days, then better minimum resource reserves.
+Each run records a daily trace digest and minimum reserve ratios for power, water, oxygen, food and coarse thermal availability. Experiment-level metrics report the fraction of scenarios with at least one critical day, mean critical days, and worst reserve ratios. Candidate ordering is deterministic and prioritizes fewer critical scenarios, fewer critical days, then better minimum resource reserves. Holdout results are evaluation-only and do not alter selection.
 
 A critical day is a screening threshold crossing in this model, not a medical or engineering safety boundary. Thresholds are software-level placeholders and must be justified before any serious external study.
 
 ## Verification and journal
 
-The experiment receipt includes normalized inputs, model identity, scenario-set digest, per-run evidence digests, per-arm digests and an experiment digest. The verifier recomputes the full experiment from the included inputs and compares the canonical result, rather than trusting supplied summary numbers. The Mission adapter requires an emitter and fails closed if the append-only Mission journal cannot record the observation.
+The experiment receipt includes normalized inputs, model identity, separate discovery and holdout scenario-set digests, per-run evidence digests, per-arm digests, selection rationale and an experiment digest. The verifier recomputes the full experiment from the included inputs and compares the canonical result, rather than trusting supplied summary numbers. The Mission adapter requires an emitter and fails closed if the append-only Mission journal cannot record the observation.
 
 ## Explicit omissions
 
