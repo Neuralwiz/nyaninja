@@ -41,7 +41,6 @@ import { runPolicy } from '../core/agent-loop.mjs';
 import { isUserProjectWorkspacePath } from '../policy/project-workspace-paths.mjs';
 import { runNinjaBuildPlan } from '../build/ninja-build-plan.mjs';
 import { resolveChatMissionRecovery } from '../core/chat-mission-recovery.mjs';
-import { createRemoteDurableObjectAgentCheckpointStore } from '../core/durable-object-agent-checkpoint-store.mjs';
 import { chatConversationGuidance, chatFailureMessage, ownerVoiceNote, splitAnswerSuggestions } from '../core/chat-experience.mjs';
 import { createProjectMemoryTools, renderProjectMemoryRecords, PROJECT_MEMORY_KINDS } from '../core/project-memory.mjs';
 import { gameProductionGuidance, slotProductionGuidance, isExplicitSlotRequest } from '../core/game-production-guidance.mjs';
@@ -4815,12 +4814,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     result = await runtime.runAgent({
     runId, goal: body.message.trim() || 'Inspect the attached screenshot and describe the relevant details.',
     history, model, registry,
-    // Persist the actual model/tool continuation in the same project Durable Object that owns the Mission.
-    // runId is reused by chat recovery, so a deploy or owner handoff resumes this exact logical turn.
-    checkpointStore: projectCoordinator && missionId
-      ? createRemoteDurableObjectAgentCheckpointStore({ coordinator: projectCoordinator })
-      : null,
-    checkpointKey: runId,
+
     voiceNote: ownerVoiceNote(body.message),
     missionMemory: true,
     missionIdentity: projectCoordinator && missionId ? { projectId, missionId } : null,
