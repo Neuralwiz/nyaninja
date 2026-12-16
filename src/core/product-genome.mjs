@@ -98,6 +98,8 @@ export async function createProductGenomeSnapshot({
     if (journal.tail && typeof journal.tail.then === 'function') await journal.tail;
     if (!await journal.verify()) fail('PRODUCT_GENOME_JOURNAL_INTEGRITY_FAILED');
     for (const entry of journal.entries) {
+      // Projection receipts must not feed back into their own digest; proposals are not runtime observations.
+      if (entry?.name === 'product.genome_snapshot' || entry?.name === 'adaptive_experiment.proposed') continue;
       if (entry?.missionId != null && entry.missionId !== missionId) {
         fail('PRODUCT_GENOME_JOURNAL_MISSION_MISMATCH');
       }
@@ -136,7 +138,7 @@ export async function createProductGenomeSnapshot({
   const passedEvidenceReceipts = evidenceReceipts.filter(item => item.status === 'passed');
   const unknownReceipts = receipts.filter(item => ['unknown', 'not_run', 'timed_out', 'cancelled'].includes(item.status));
   const runtimeObservations = receipts.filter(item =>
-    /^(?:browser|runtime|game|playtest|build|test|reality|adaptive_experiment)\./i.test(item.name) ||
+    /^(?:browser|runtime|game|playtest|build|test|reality)\./i.test(item.name) ||
     (item.kind === 'evidence' && item.evidenceKind === 'observation' &&
       ['runtime_capture', 'browser_reality'].includes(item.subjectType)));
   const evidenceObservations = receipts.filter(item =>
