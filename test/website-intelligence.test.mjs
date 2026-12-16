@@ -36,8 +36,31 @@ test('website map turns browser observations into bounded semantic affordances',
   assert.equal(map.counts.elements, 10);
 });
 
+test('website map links controls, menus, dialogs and form fields into one semantic page model', () => {
+  const map = buildWebsiteMap({ nodes: [
+    { ref: 'e1', role: 'button', name: 'Account menu', hasPopup: 'menu', expanded: true, controls: 'account-menu', region: { role: 'navigation', label: 'Main navigation' } },
+    { ref: 'e2', role: 'menu', name: 'Account actions', region: { role: 'navigation', label: 'Main navigation' } },
+    { ref: 'e3', role: 'menuitem', name: 'Profile', region: { role: 'navigation', label: 'Main navigation' } },
+    { ref: 'e4', role: 'dialog', name: 'Confirm changes', tag: 'div' },
+    { ref: 'e5', role: 'textbox', tag: 'input', name: 'Email', required: true, form: { ref: 'form0', label: 'Profile details', method: 'post', search: false, password: false } },
+    { ref: 'e6', role: 'textbox', tag: 'input', name: 'Personal number', sensitive: true, form: { ref: 'form0', label: 'Profile details', method: 'post', search: false, password: false } },
+    { ref: 'e7', role: 'button', name: 'Save profile', submitsForm: true, form: { ref: 'form0', label: 'Profile details', method: 'post', search: false, password: false } }
+  ] });
+  assert.equal(map.structure.landmarks[0].role, 'navigation');
+  assert.equal(map.affordances.menus[0].expanded, true);
+  assert.equal(map.affordances.menus[0].controls, 'account-menu');
+  assert.equal(map.affordances.dialogs[0].label, 'Confirm changes');
+  assert.equal(map.affordances.forms.length, 1);
+  assert.deepEqual(map.affordances.forms[0].fieldRefs, ['e5', 'e6']);
+  assert.deepEqual(map.affordances.forms[0].submitRefs, ['e7']);
+  assert.equal(map.affordances.forms[0].requiredCount, 1);
+  assert.equal(map.affordances.forms[0].sensitiveCount, 1);
+  assert.ok(map.planningHints.includes('inspect_menu_expansion_and_controlled_region_before_navigation'));
+  assert.ok(map.planningHints.includes('inspect_active_dialog_and_its_blocking_effect_before_background_actions'));
+});
+
 test('website map tolerates empty, malformed and oversized observations', () => {
-  assert.deepEqual(buildWebsiteMap({}).counts, { elements: 0, actions: 0, fields: 0, links: 0, blockers: 0, frames: 0 });
+  assert.deepEqual(buildWebsiteMap({}).counts, { elements: 0, actions: 0, fields: 0, links: 0, blockers: 0, frames: 0, landmarks: 0, menus: 0, forms: 0, dialogs: 0 });
   const nodes = Array.from({ length: 300 }, (_, index) => ({ ref: 'e' + index, role: 'button', name: 'Action ' + index }));
   const map = buildWebsiteMap({ nodes });
   assert.equal(map.affordances.actions.length, 24);
