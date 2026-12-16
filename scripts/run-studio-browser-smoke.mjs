@@ -138,22 +138,44 @@ try {
   assert.equal(await page.locator('#commandInput').evaluate(node => document.activeElement === node), true, 'Ny chatt did not focus the composer');
   report.interactions.chatsMenuDrawer = 'passed';
 
-  // Bot Studio reads the authenticated project's durable registry and never
-  // upgrades "registered" into "ready" without executor + verifier evidence.
-  await page.route('**/v1/projects/*/bots', async route => {
-    const headers = route.request().headers();
+  // Bot Studio exercises the durable owner registry lifecycle; the UI must
+  // preserve the distinction between profile registration and runtime readiness.
+  const botRegistry = [{
+    id: 'researcher', version: '1.2.0', role: 'Research specialist',
+    description: 'Collects source-bound facts for the Operator.',
+    mode: 'mission_worker', maxRisk: 'read', workspaceScope: 'none',
+    capabilities: [{ id: 'web.research', version: '2.0.0' }],
+    permissions: ['web.read'], independentReviewRequired: true,
+    digest: 'a'.repeat(64), status: 'active'
+  }];
+  await page.route('**/v1/projects/*/bots**', async route => {
+    const request = route.request();
+    const headers = request.headers();
     assert.match(headers['x-nyaninja-project-key'] || '', /^[a-f0-9]{64}$/, 'Bot Registry request must carry the project access key');
+    if (request.method() === 'POST') {
+      const body = request.postDataJSON();
+      assert.equal(body.expectedCurrentVersion, null);
+      assert.equal(body.profile.mode, 'mission_worker');
+      assert.equal(body.profile.independentReviewRequired, true);
+      assert.equal(body.profile.workspaceScope, body.profile.maxRisk === 'write' ? 'task_snapshot' : 'none');
+      const profile = { ...body.profile, digest: 'b'.repeat(64), status: 'active', createdAt: new Date().toISOString() };
+      botRegistry.push(profile);
+      await route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ ok: true, profile }) });
+      return;
+    }
+    if (request.method() === 'DELETE') {
+      const body = request.postDataJSON();
+      const id = decodeURIComponent(new URL(request.url()).pathname.split('/').at(-1));
+      const index = botRegistry.findIndex(profile => profile.id === id && profile.version === body.expectedCurrentVersion);
+      assert.notEqual(index, -1, 'retirement must pin the exact current profile version');
+      botRegistry[index] = { ...botRegistry[index], status: 'retired' };
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, profile: botRegistry[index] }) });
+      return;
+    }
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ ok: true, profiles: [{
-        id: 'researcher', version: '1.2.0', role: 'Research specialist',
-        description: 'Collects source-bound facts for the Operator.',
-        mode: 'mission_worker', maxRisk: 'read', workspaceScope: 'none',
-        capabilities: [{ id: 'research', version: '2.0.0' }],
-        permissions: ['web.read'], independentReviewRequired: true,
-        digest: 'a'.repeat(64), status: 'active'
-      }] })
+      body: JSON.stringify({ ok: true, profiles: botRegistry.filter(profile => profile.status !== 'retired') })
     });
   });
   await page.locator('#studioMenuToggle').click();
@@ -161,15 +183,25 @@ try {
   await page.waitForFunction(() => document.querySelector('#botStudioList')?.textContent.includes('Research specialist'));
   assert.equal(await page.locator('#botStudio').evaluate(node => node.hidden), false, 'Bot Studio did not open');
   assert.equal(await page.locator('#botStudioToggle').getAttribute('aria-expanded'), 'true', 'Bot Studio toggle state is not synchronized');
-  assert.equal(await page.locator('#botStudioList .bot-profile-state').textContent(), 'Aktiv profil', 'registry status is not shown');
-  assert.match(await page.locator('#botStudioList').textContent(), /Körbarhet kontrolleras separat/, 'Bot Studio must not claim executor/verifier readiness from registry state alone');
+  assert.equal(await page.locator('#botStudioList .bot-profile-state').textContent(), 'Registrerad', 'registry status is not shown');
+  assert.match(await page.locator('#botStudioList').textContent(), /Körberedskap kräver separat verifierade/, 'profile registration must not claim executor/verifier readiness');
   assert.equal(await page.locator('#botStudioCount').textContent(), '1', 'profile count is incorrect');
   await page.screenshot({ path: resolve(OUTPUT, 'phone-bot-studio-roster.png') });
-  await page.locator('#botStudioRefresh').click();
-  await page.waitForFunction(() => document.querySelector('#botStudioStatus')?.textContent.includes('1 profilversioner'));
-  report.interactions.botStudioRegistry = 'passed';
-
-
+  await page.locator('#botCreateOpen').click();
+  await page.locator('#botCreateForm [name="id"]').fill('qa-reviewer');
+  await page.locator('#botCreateForm [name="role"]').fill('QA reviewer');
+  await page.locator('#botCreateForm [name="description"]').fill('Challenges implementation claims and reports reproducible failures.');
+  await page.locator('#botCreateForm [name="capabilityId"]').fill('web.research');
+  await page.locator('#botCreateForm [name="capabilityVersion"]').fill('2.0.0');
+  await page.locator('#botCreateForm [name="permissions"]').fill('web.read');
+  await page.locator('#botCreateSubmit').click();
+  await page.waitForFunction(() => document.querySelector('#botStudioList')?.textContent.includes('QA reviewer'));
+  assert.equal(await page.locator('#botStudioCount').textContent(), '2', 'new profile was not loaded from the registry');
+  assert.match(await page.locator('#botStudioStatus').textContent(), /registrerades/);
+  await page.locator('.bot-profile-card:has-text("QA reviewer") .bot-profile-retire').click();
+  await page.waitForFunction(() => document.querySelector('#botStudioList')?.textContent.includes('Research specialist') && !document.querySelector('#botStudioList')?.textContent.includes('QA reviewer'));
+  assert.equal(await page.locator('#botStudioCount').textContent(), '1', 'retired profile remains in active roster');
+  report.interactions.botStudioRegistryLifecycle = 'passed';
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(baseUrl, { waitUntil: 'load' });
   await page.locator('#studioMenuToggle').click();
