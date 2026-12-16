@@ -15,6 +15,10 @@ test("new bot conversations load a guided, mobile-first intake", () => {
   assert.match(markup, /src="\.\/bot-conversation\.js" defer/);
   assert.doesNotThrow(() => new Script(intake, { filename: "demo/studio/bot-conversation.js" }));
   assert.match(intake, /Ditt uppdrag/);
+  assert.match(intake, /title\.id = "botIntakeTitle"/);
+  assert.match(intake, /cancel, start, accountRow/);
+  assert.match(intake, /this\.fields\.cancel\.disabled = value/);
+  assert.match(intake, /repositoryRequest/);
   assert.match(intake, /Specialist/);
   assert.match(intake, /Specialistteam · dela upp och samarbeta/);
   assert.match(intake, /executionMode: mode.value === "team"/);
