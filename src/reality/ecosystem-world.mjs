@@ -129,8 +129,10 @@ export function runEcosystemExperiment({ baseline, candidates, discoverySeeds, h
   if (!Array.isArray(candidates) || candidates.length < 1 || candidates.length > 4) fail('ECOSYSTEM_CANDIDATES_INVALID');
   const base = normalizeWorld(baseline);
   const seen = new Set([hash(base)]);
+  const candidateIds = new Set();
   const normalizedCandidates = candidates.map(row => {
-    if (!row || !/^[a-z][a-z0-9_-]{1,31}$/.test(row.id ?? '') || seen.has(row.id)) fail('ECOSYSTEM_CANDIDATE_ID_INVALID');
+    if (!row || !/^[a-z][a-z0-9_-]{1,31}$/.test(row.id ?? '') || candidateIds.has(row.id)) fail('ECOSYSTEM_CANDIDATE_ID_INVALID');
+    candidateIds.add(row.id);
     const world = normalizeWorld(row.world);
     const digest = hash(world);
     if (seen.has(digest)) fail('ECOSYSTEM_CANDIDATE_UNCHANGED');
