@@ -121,6 +121,8 @@ test('proposes an open-vocabulary experiment through existing Mission, tool regi
   assert.ok(proposal);
   assert.equal(proposal.status, 'not_run');
   assert.equal(proposal.input.productGenomeDigest, result.productGenomeDigest);
+  assert.equal(proposal.input.contract.digest, result.contractDigest);
+  assert.equal(proposal.input.contract.steps[0].input.query, 'navigation');
   assert.equal(proposal.input.adapterBindings[0].capabilityId, 'research');
   assert.equal(proposal.input.adapterBindings[0].toolName, 'read_probe');
   assert.equal(proposal.input.adapterBindings[0].verifierToolName, 'read_verifier');
