@@ -92,3 +92,10 @@ test('role runner emits visible start and completion activity for every speciali
   assert.deepEqual(starts, ['adversarial_reviewer','experiment_designer','hypothesis_scout_a','hypothesis_scout_b']);
   assert.deepEqual(completed, starts);
 });
+
+test('role runner validates budget and evidence before spending model calls', async () => {
+  const model = fakeModel();
+  await assert.rejects(() => runResearchRoleCycle({ model, question: 'Which thermal controller is more robust?',
+    evidence, constraints: [], budget: { maxExperiments: 0, maxCostUnits: 1 } }), /RESEARCH_ROLE_CYCLE_INPUT_INVALID/);
+  assert.equal(model.calls.length, 0);
+});
