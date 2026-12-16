@@ -176,6 +176,26 @@ test('slot quality expectations are derived per game instead of fixed studio thr
 });
 
 
+test('visual repair switches from repeated guesses to evidence-led root-cause tracing',()=>{
+ const guidance=gameProductionGuidance();
+ for(const phrase of [
+  'VISUAL DEFECT ROOT-CAUSE PROTOCOL',
+  'freeze the exact failing artifact digest',
+  'actual asset ID/path/hash',
+  'loader/decoder',
+  'camera projection',
+  'world anchor',
+  'Trace the exact asset from inventory/manifest through source reference and loader',
+  'For keyed magenta sprites',
+  'calculate the ground/foot pivot and world-to-screen transform',
+  'hypothesis as falsified',
+  'After two falsified hypotheses',
+  'CONTRACT REGISTRATION RECOVERY',
+  'retry once',
+  'reuse its verified digest'
+ ]) assert.ok(guidance.includes(phrase),'missing adaptive repair rule: '+phrase);
+});
+
 test('game production loop delegates project-specific next-step decisions to the shared quality director', () => {
   const guidance = gameProductionGuidance();
   for (const phrase of [
