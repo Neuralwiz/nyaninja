@@ -1,3 +1,4 @@
+(()=>{
 const $ = selector => document.querySelector(selector);
 const context = () => window.nyaNinjaProjectContext || {};
 const safe = value => String(value ?? "").replace(/[\u0000-\u001f\u007f]/g, "").trim();
@@ -328,3 +329,5 @@ class BotConversationIntake {
   }
 }
 new BotConversationIntake();
+
+})();
