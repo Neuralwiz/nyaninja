@@ -198,6 +198,60 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch 
     });
   }
 
+  async function readSnapshotFile({ snapshot, path } = {}) {
+    const manifest = snapshot?.manifest;
+    if (!manifest || manifest.schema !== 'nyaninja/github-repository-manifest/v1' ||
+        manifest.provider !== 'github' || !validRepository(manifest.repository) ||
+        !/^[a-f0-9]{40,64}$/i.test(manifest.resolvedCommitSha ?? '') ||
+        manifest.complete !== true || !Array.isArray(manifest.unsupportedPaths) ||
+        manifest.unsupportedPaths.length !== 0 || !Array.isArray(manifest.files) ||
+        manifest.files.length > MAX_FILES) {
+      fail('GITHUB_REPOSITORY_SNAPSHOT_INVALID');
+    }
+    const manifestSha256 = createHash('sha256').update(canonicalJson(manifest)).digest('hex');
+    if (snapshot.manifestSha256 !== manifestSha256 || manifest.fileCount !== manifest.files.length) {
+      fail('GITHUB_REPOSITORY_SNAPSHOT_DIGEST_MISMATCH');
+    }
+    if (!safePath(path) || isSensitivePath(path)) fail('GITHUB_REPOSITORY_FILE_PATH_DENIED');
+    const entry = manifest.files.find(file => file?.path === path);
+    if (!entry || !/^[a-f0-9]{40}$/i.test(entry.sha ?? '') ||
+        !Number.isSafeInteger(entry.size) || entry.size < 0 || entry.size > 256 * 1024) {
+      fail('GITHUB_REPOSITORY_FILE_NOT_IN_SNAPSHOT');
+    }
+    const [owner, name] = manifest.repository.split('/');
+    const blob = await api('/repos/' + encodeURIComponent(owner) + '/' +
+      encodeURIComponent(name) + '/git/blobs/' + encodeURIComponent(entry.sha));
+    if (blob?.sha?.toLowerCase() !== entry.sha.toLowerCase() || blob?.encoding !== 'base64' ||
+        !Number.isSafeInteger(blob?.size) || blob.size !== entry.size ||
+        typeof blob.content !== 'string' || blob.content.length > Math.ceil((entry.size + 2) / 3) * 4 + 8) {
+      fail('GITHUB_REPOSITORY_FILE_BLOB_MISMATCH');
+    }
+    const encoded = blob.content.replace(/\s+/g, '');
+    if (encoded.length % 4 !== 0 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) {
+      fail('GITHUB_REPOSITORY_FILE_ENCODING_INVALID');
+    }
+    const bytes = Buffer.from(encoded, 'base64');
+    if (bytes.byteLength !== entry.size || bytes.toString('base64') !== encoded) {
+      fail('GITHUB_REPOSITORY_FILE_SIZE_MISMATCH');
+    }
+    const gitBlobSha = createHash('sha1')
+      .update('blob ' + bytes.byteLength + '\0')
+      .update(bytes)
+      .digest('hex');
+    if (gitBlobSha !== entry.sha.toLowerCase()) fail('GITHUB_REPOSITORY_FILE_CONTENT_MISMATCH');
+    let text;
+    try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+    catch { fail('GITHUB_REPOSITORY_FILE_NOT_UTF8'); }
+    if (text.includes('\0')) fail('GITHUB_REPOSITORY_FILE_NOT_TEXT');
+    return Object.freeze({
+      repository: manifest.repository,
+      commitSha: manifest.resolvedCommitSha,
+      manifestSha256,
+      path: entry.path, sha: entry.sha.toLowerCase(), size: bytes.byteLength,
+      content: text, encoding: 'utf-8', verified: true
+    });
+  }
+
   async function createSnapshot({ repository, ref } = {}) {
     if (!validRepository(repository)) fail('GITHUB_REPOSITORY_NAME_INVALID');
     if (ref !== undefined && !validRef(ref)) fail('GITHUB_REPOSITORY_REF_INVALID');
@@ -272,7 +326,7 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch 
     });
   }
 
-  return Object.freeze({ verifyConnection, listAccessibleRepositories, createSnapshot, materializeSnapshot });
+  return Object.freeze({ verifyConnection, listAccessibleRepositories, createSnapshot, readSnapshotFile, materializeSnapshot });
 }
 
 async function tokenRequest({ clientId, clientSecret, body, fetchImpl = fetch } = {}) {
