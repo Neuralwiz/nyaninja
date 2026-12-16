@@ -300,14 +300,14 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
       !Number.isSafeInteger(adaptiveExperimentMaxDurationMs) || adaptiveExperimentMaxDurationMs < 1 ||
       adaptiveExperimentMaxDurationMs > 900_000) fail('COMMANDER_ADAPTIVE_EXPERIMENT_CONFIG_INVALID');
   const adaptiveBindingsByCapability = new Map();
+  const ambiguousAdaptiveCapabilities = new Set();
   for (const binding of adaptiveExperimentBindings) {
     if (!isRecord(binding) || !/^[a-z][a-z0-9._:-]{1,95}$/.test(binding.capabilityId ?? '') ||
         typeof binding.capabilityVersion !== 'string' || !binding.capabilityVersion.trim() ||
         typeof binding.toolName !== 'string' || !binding.toolName.trim() ||
         typeof binding.toolVersion !== 'string' || !binding.toolVersion.trim() ||
         typeof binding.verifierToolName !== 'string' || !binding.verifierToolName.trim() ||
-        typeof binding.verifierToolVersion !== 'string' || !binding.verifierToolVersion.trim() ||
-        adaptiveBindingsByCapability.has(binding.capabilityId)) {
+        typeof binding.verifierToolVersion !== 'string' || !binding.verifierToolVersion.trim()) {
       fail('COMMANDER_ADAPTIVE_EXPERIMENT_BINDING_INVALID');
     }
     const tool = registry.get(binding.toolName);
@@ -319,6 +319,12 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
         verifierTool.version !== binding.verifierToolVersion) {
       fail('COMMANDER_ADAPTIVE_EXPERIMENT_BINDING_UNAVAILABLE');
     }
+    if (ambiguousAdaptiveCapabilities.has(binding.capabilityId)) continue;
+    if (adaptiveBindingsByCapability.has(binding.capabilityId)) {
+      adaptiveBindingsByCapability.delete(binding.capabilityId);
+      ambiguousAdaptiveCapabilities.add(binding.capabilityId);
+      continue;
+    }
     adaptiveBindingsByCapability.set(binding.capabilityId, Object.freeze({
       capabilityId: binding.capabilityId,
       capabilityVersion: binding.capabilityVersion,
@@ -328,8 +334,6 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
       verifierToolVersion: verifierTool.version
     }));
   }
-  const adaptiveBindingManifest = [...adaptiveBindingsByCapability.values()];
-
   const append = ({ projectId, missionId, type, payload, idempotencyKey, causationId }) =>
     coordinator.appendMissionEvent({
       projectId, missionId, type,
