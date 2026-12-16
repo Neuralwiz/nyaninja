@@ -2026,6 +2026,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const subNinjaModel = localModelSelected
     ? createConfiguredChatModel(1200)
     : (typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim() ? createConfiguredChatModel(1200) : null);
+  // Research roles stay local-first. Paid xAI use requires an explicit research-only opt-in,
+  // even when the main chat or legacy SubNinja already has an xAI model configured.
+  const researchRoleModel = localModelSelected || env.MISSION_RESEARCH_ALLOW_PAID_MODEL === 'true'
+    ? subNinjaModel : null;
   const subNinjaSpecialists = createSubNinjaSpecialists({ model: subNinjaModel });
   const subNinjaEnabled = subNinjaSpecialists.length > 0;
   const MAX_SUBNINJA_REVIEW_CALLS_PER_RUN = 2;
@@ -3657,7 +3661,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     registry.register(createResearchResultVerifierTool({ emit }));
     registry.register(createResearchMemoryTool({ emit }));
     registry.register(createResearchRoleProtocolTool({ emit }));
-    registry.register(createResearchRoleRunnerTool({ model: subNinjaModel, emit }));
+    registry.register(createResearchRoleRunnerTool({ model: researchRoleModel, emit }));
     registry.register(createWebScaffoldTool({ projectCoordinator, emit }));
     registry.register({
       name: 'game_validate_assets',
