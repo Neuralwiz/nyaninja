@@ -52,6 +52,9 @@ test('rejects seed leakage, duplicate pressure ticks and unbounded worlds', () =
   assert.throws(() => runEcosystemExperiment({ baseline, candidates: [
     { id: 'same', world: candidate }, { id: 'same', world: { ...candidate, regeneration: 24 } }
   ], discoverySeeds: [1, 2], holdoutSeeds: [3, 4] }), /ECOSYSTEM_CANDIDATE_ID_INVALID/);
+  assert.throws(() => runEcosystemExperiment({ baseline, candidates: [
+    { id: 'baseline', world: candidate }
+  ], discoverySeeds: [1, 2], holdoutSeeds: [3, 4] }), /ECOSYSTEM_CANDIDATE_ID_INVALID/);
 });
 
 test('Mission adapter verifies and journals compact evidence', async () => {
