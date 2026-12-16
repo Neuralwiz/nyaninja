@@ -29,10 +29,11 @@ export function createNyaNinjaRuntime({
   runId, journal = null, store = memoryJournalStore(), idempotency = null, verifyPatternProof = null,
   specialists = [], botProfiles = [], projectId = null, missionId = null, attemptId = null, repository = null,
   sourceCommitSha = null, workspaceRevision = null, now = () => new Date(),
-  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null, executeWorkspaceTask = null, projectMemoryStore = null, verifyMissionTwinTrial = null, getMissionConcurrencyTelemetry = null, missionRunnerExecutor = null, missionRunnerCapabilityBindings = []
+  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null, executeWorkspaceTask = null, projectMemoryStore = null, verifyMissionTwinTrial = null, getMissionConcurrencyTelemetry = null, missionRunnerExecutor = null, missionRunnerCapabilityBindings = [], onSystemSelfModel = null
 } = {}) {
   if (typeof runId !== 'string' || !runId.trim()) throw new Error('RUNTIME_RUN_ID_REQUIRED');
   if (getMissionConcurrencyTelemetry !== null && typeof getMissionConcurrencyTelemetry !== 'function') throw new Error('RUNTIME_CONCURRENCY_TELEMETRY_PROVIDER_INVALID');
+  if (onSystemSelfModel !== null && typeof onSystemSelfModel !== 'function') throw new Error('RUNTIME_SELF_MODEL_CALLBACK_INVALID');
   const trustedBotProfiles = normalizeBotProfiles(botProfiles);
   const sharedJournal = journal ?? new RunJournal({ runId, store, now, projectId, missionId, attemptId });
   if (sharedJournal.runId && sharedJournal.runId !== runId) throw new Error('RUNTIME_JOURNAL_RUN_MISMATCH');
@@ -376,7 +377,8 @@ export function createNyaNinjaRuntime({
         sourceCommitSha: input?.sourceCommitSha ?? sourceCommitSha,
         workspaceRevision: input?.workspaceRevision ?? workspaceRevision,
         specialistRoster: specialists.map(specialist => ({ id: specialist.id, role: specialist.role, focus: specialist.focus, mode: specialist.mode })),
-        workerProfiles: trustedBotProfiles
+        workerProfiles: trustedBotProfiles,
+        onSystemSelfModel: input?.onSystemSelfModel ?? onSystemSelfModel ?? undefined
       });
       await evaluateJournalAttention();
       await consolidateMissionExperience();
