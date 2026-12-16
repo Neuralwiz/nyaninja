@@ -582,7 +582,7 @@ export async function runAgent({
      output:adaptive});
     const alternatives=adaptive.alternatives.map(item=>item.toolName);
     const recoveryInstruction=buildExecutionRecoveryInstruction({toolName,diagnosis,availableTools:alternatives,missingCapabilities,runId})+
-     '\\n'+formatAdaptiveStrategyInstruction(adaptive)+'\\nStrategy receipt: '+strategyReceipt.id;
+     '\n'+formatAdaptiveStrategyInstruction(adaptive)+'\nStrategy receipt: '+strategyReceipt.id;
     const receipt=await record({kind:'tool',name:toolName,status:'blocked',input:call?.arguments||null,output:{
      reason:blockedReason,classification:diagnosis.category,missingCapabilities,availableAlternatives:alternatives.slice(0,20)
     }});
@@ -824,7 +824,7 @@ export async function runAgent({
      output:adaptive});
     const alternatives=adaptive.alternatives.map(item=>item.toolName);
     const recoveryInstruction=buildExecutionRecoveryInstruction({toolName:tool.name,diagnosis,availableTools:alternatives,runId})+
-     '\\n'+formatAdaptiveStrategyInstruction(adaptive)+'\\nStrategy receipt: '+strategyReceipt.id;
+     '\n'+formatAdaptiveStrategyInstruction(adaptive)+'\nStrategy receipt: '+strategyReceipt.id;
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
      status,error:failureCode,classification:diagnosis.category,diagnostic,receipt:receipt.id,
      availableAlternatives:alternatives.slice(0,20),recoveryHint:recoveryInstruction
