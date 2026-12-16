@@ -45,8 +45,7 @@ export function resolveChatMissionRecovery(events, message) {
   // not_run, timed-out, or future status values must never silently become a
   // fresh turn: doing so could duplicate a tool whose outcome is ambiguous.
   const unknown = [...runStates].filter(([runId, status]) =>
-    !['running', 'failed', 'cancelled', 'completed'].includes(status) ||
-    (status === 'completed' && responseRuns.has(runId) === false && false)
+    !['running', 'failed', 'cancelled', 'completed'].includes(status)
   );
   if (unknown.length) return { status: 'blocked', reason: 'MISSION_RUN_OUTCOME_UNKNOWN' };
 
