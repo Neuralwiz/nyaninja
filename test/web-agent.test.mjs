@@ -39,6 +39,8 @@ test('page perception bounds text copied during snapshots, action verification a
   assert.match(pageSource, /deepText\(input\.maxText\)/, 'snapshots use their requested text budget');
   assert.match(pageSource, /deepText\(12000\)/, 'action verification has a fixed text budget');
   assert.match(pageSource, /const deepIncludesText = query =>/, 'explicit text expectations search beyond the bounded context excerpt');
+  assert.match(pageSource, /const hints = \[el\.type, el\.autocomplete, el\.name, el\.id, el\.getAttribute\('aria-label'\)/, 'sensitive detection considers all field identifiers and accessible labels');
+  assert.match(pageSource, /personnummer\|samordningsnummer\|bankid/, 'national identifiers and BankID fields are routed through owner handoff');
   assert.match(pageSource, /containsText: input\.expectText \? deepIncludesText\(input\.expectText\)/);
 });
 

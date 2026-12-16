@@ -59,6 +59,7 @@ import { handleProjectImport } from './project-import.mjs';
 import { createBuildRepairContext, decideRepairAction } from '../repair/build-repair-bridge.mjs';
 import { createCloudflareRepairExecutor } from '../repair/cloudflare-sandbox-executor.mjs';
 import { createBrowserRepairDiagnosticAdapter } from '../adapters/browser/repair-diagnostics.mjs';
+import { selectBrowserHandoffTarget } from './browser-handoff-target.mjs';
 import { resolveTrustedRepairEvaluator } from '../repair/evaluator-registry.mjs';
 import { hasReproducibleBrowserRepairDiagnostics, selectRepairInspectPaths } from '../repair/source-paths.mjs';
 import { createXaiRepairProposalModel } from '../repair/xai-repair-proposal-model.mjs';
@@ -3315,7 +3316,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       return executionAgent.executeBrowser({ missionFence: currentMissionRunFence(), code });
     };
     const containerFiles = { write: input => executionAgent.writeContainerFile(input), read: input => executionAgent.readContainerFile(input) };
-    for (const tool of createBrowserTools({ runBrowser, emit, onDocument: rememberPage, files: containerFiles, stagnationGuard: browserStagnationGuard })) registry.register(tool);
+    const browserTools = createBrowserTools({ runBrowser, emit, onDocument: rememberPage, files: containerFiles, stagnationGuard: browserStagnationGuard });
+    for (const tool of browserTools) registry.register(tool);
+    const browserSnapshotTool = browserTools.find(tool => tool.name === 'browser_snapshot');
     // Slot Intelligence plugin: same Browser Run tab and Mission Core, fixed programs, play money only.
     registry.register({ ...createSlotPlaytestTool({ runBrowser, emit }), availability: slotRequested });
     registry.register({
@@ -3340,8 +3343,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       timeoutMs: HANDOFF_WAIT_MS + 15_000,
       execute: async ({ reason = 'Webbplatsen behöver din hjälp.' } = {}, context = {}) => {
         const view = await executionAgent.getBrowserLiveView();
-        const target = view?.targets?.[0];
-        if (!target) return { handoffRequired: false, reason: 'BROWSER_SESSION_NOT_ACTIVE' };
+        // Live View can expose several tabs. Match it to the browser's actual active page;
+        // never hand the owner a different tab merely because it appeared first in the list.
+        const activeSnapshot = await browserSnapshotTool?.execute({ maxNodes: 10, marks: false });
+        const target = selectBrowserHandoffTarget(view?.targets, activeSnapshot?.snapshot?.url);
+        if (!target) return { handoffRequired: false, reason: view?.targets?.length > 1
+          ? 'BROWSER_ACTIVE_TAB_AMBIGUOUS' : 'BROWSER_SESSION_NOT_ACTIVE' };
         const canWait = Boolean(projectCoordinator && projectId && missionId && typeof projectCoordinator.listMissionEvents === 'function');
         const handoffId = 'handoff_' + createHash('sha256')
           .update([String(context.runId ?? ''), String(context.step ?? 0), String(context.toolCallIndex ?? 0)].join(':'))
