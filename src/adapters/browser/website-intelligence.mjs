@@ -25,7 +25,14 @@ export function buildWebsiteMap(snapshot = {}) {
   const headings = nodes.filter(node => node.role === 'heading' || ['h1', 'h2', 'h3'].includes(String(node.tag ?? '').toLowerCase()))
     .slice(0, 12).map(node => ({ level: /^h[1-6]$/i.test(node.tag ?? '') ? Number(node.tag[1]) : null, text: labelOf(node), ref: node.ref }));
   const actions = nodes.filter(node => ACTION_ROLES.has(node.role) || node.submitsForm === true)
-    .slice(0, 24).map(node => ({ ref: node.ref, role: node.role, label: labelOf(node), submitsForm: node.submitsForm === true, disabled: node.disabled === true, offscreen: node.offscreen === true, covered: Boolean(node.covered) }));
+    .slice(0, 24).map(node => ({
+      ref: node.ref, role: node.role, label: labelOf(node), submitsForm: node.submitsForm === true,
+      disabled: node.disabled === true, expanded: typeof node.expanded === 'boolean' ? node.expanded : null,
+      hasPopup: clean(node.hasPopup, 24) || null, controls: clean(node.controls, 100) || null,
+      selected: node.selected === true, current: clean(node.current, 24) || null,
+      region: node.region && typeof node.region === 'object' ? { role: clean(node.region.role, 32), label: clean(node.region.label, 80) || null } : null,
+      offscreen: node.offscreen === true, covered: Boolean(node.covered)
+    }));
   const fields = nodes.filter(node => FIELD_ROLES.has(node.role) || ['input', 'textarea', 'select'].includes(node.tag))
     .slice(0, 24).map(node => ({
       ref: node.ref, role: node.role, label: labelOf(node), inputType: clean(node.inputType, 32),
@@ -33,12 +40,44 @@ export function buildWebsiteMap(snapshot = {}) {
       ...(Number.isSafeInteger(node.minLength) && node.minLength >= 0 ? { minLength: node.minLength } : {}),
       ...(Number.isSafeInteger(node.maxLength) && node.maxLength >= 0 ? { maxLength: node.maxLength } : {}),
       ...(Array.isArray(node.options) && node.options.length ? { options: node.options.slice(0, 20).map(option => clean(option, 80)) } : {}),
-      offscreen: node.offscreen === true, form: node.form ? { method: clean(node.form.method, 8), search: node.form.search === true, password: node.form.password === true } : null
+      offscreen: node.offscreen === true, form: node.form ? {
+        ref: clean(node.form.ref, 48), label: clean(node.form.label, 80) || null,
+        method: clean(node.form.method, 8), search: node.form.search === true, password: node.form.password === true
+      } : null
     }));
   const links = nodes.filter(node => node.role === 'link' && typeof node.href === 'string' && (node.href.startsWith('https://') || node.href.startsWith('http://')))
     .slice(0, 24).map(node => ({ ref: node.ref, label: labelOf(node), href: safePageUrl(node.href, 500), offscreen: node.offscreen === true })).filter(node => node.href);
   const blockers = nodes.filter(node => node.disabled || node.covered || node.sensitive)
     .slice(0, 20).map(node => ({ ref: node.ref, label: labelOf(node), disabled: node.disabled === true, coveredBy: clean(node.covered, 80) || null, sensitive: node.sensitive === true }));
+  const landmarks = [...new Map(nodes.filter(node => node.region?.role)
+    .map(node => [node.region.role + ':' + (node.region.label || ''), { role: clean(node.region.role, 32), label: clean(node.region.label, 80) || null }])).values()].slice(0, 16);
+  const menus = nodes.filter(node => ['menu', 'menubar', 'menuitem'].includes(node.role) || node.hasPopup)
+    .slice(0, 20).map(node => ({
+      ref: node.ref, role: node.role, label: labelOf(node), hasPopup: clean(node.hasPopup, 24) || null,
+      expanded: typeof node.expanded === 'boolean' ? node.expanded : null,
+      controls: clean(node.controls, 100) || null, region: node.region?.role || null
+    }));
+  const dialogs = nodes.filter(node => ['dialog', 'alertdialog'].includes(node.role) || String(node.tag || '').toLowerCase() === 'dialog')
+    .slice(0, 12).map(node => ({ ref: node.ref, role: node.role, label: labelOf(node), offscreen: node.offscreen === true, covered: Boolean(node.covered) }));
+  const formGroups = new Map();
+  for (const node of nodes) {
+    if (!node.form?.ref) continue;
+    let group = formGroups.get(node.form.ref);
+    if (!group) {
+      group = { ref: clean(node.form.ref, 48), label: clean(node.form.label, 80) || null, method: clean(node.form.method, 8), search: node.form.search === true, password: node.form.password === true, fieldRefs: [], submitRefs: [], requiredCount: 0, invalidCount: 0, sensitiveCount: 0 };
+      formGroups.set(node.form.ref, group);
+    }
+    if (FIELD_ROLES.has(node.role) || ['input', 'textarea', 'select'].includes(node.tag)) {
+      group.fieldRefs.push(node.ref);
+      if (node.required) group.requiredCount++;
+      if (node.invalid) group.invalidCount++;
+      if (node.sensitive) group.sensitiveCount++;
+    }
+    if (node.submitsForm) group.submitRefs.push(node.ref);
+  }
+  const forms = [...formGroups.values()].slice(0, 12).map(group => ({
+    ...group, fieldRefs: group.fieldRefs.slice(0, 24), submitRefs: group.submitRefs.slice(0, 8)
+  }));
   const text = nodes.map(labelOf).join(' ').toLowerCase();
   const signals = [];
   if (fields.some(field => field.role === 'searchbox' || field.form?.search) || hasAny(text, ['search', 'sök', 'sok', 'find'])) signals.push('search');
@@ -51,17 +90,20 @@ export function buildWebsiteMap(snapshot = {}) {
   if (fields.some(item => item.required)) planningHints.unshift('complete_required_fields_before_submission');
   if (fields.some(item => item.invalid)) planningHints.unshift('resolve_field_validation_errors_before_submission');
   if (actions.some(item => item.submitsForm)) planningHints.unshift('verify_form_intent_and_require_owner_approval_before_submission');
+  if (menus.some(menu => menu.hasPopup || menu.expanded === true)) planningHints.unshift('inspect_menu_expansion_and_controlled_region_before_navigation');
+  if (dialogs.length) planningHints.unshift('inspect_active_dialog_and_its_blocking_effect_before_background_actions');
+  if (forms.some(form => form.invalidCount > 0)) planningHints.unshift('resolve_invalid_fields_in_their_own_form_before_submission');
   if (signals.includes('commerce')) planningHints.unshift('treat_purchase_and_payment_as_consequential');
   return {
     schema: 'nyaninja/website-map/v1',
     page: { title: clean(snapshot?.title, 160), url: safePageUrl(snapshot?.url) },
-    structure: { headings },
-    affordances: { actions, fields, navigation: links, signals },
+    structure: { headings, landmarks },
+    affordances: { actions, fields, navigation: links, menus, forms, dialogs, signals },
     planningHints: [...new Set(planningHints)],
     blockers,
     frames: frames.slice(0, 12).filter(frame => frame && typeof frame === 'object')
       .map(frame => ({ prefix: clean(frame.prefix, 24), title: clean(frame.title, 100), url: safePageUrl(frame.url, 300), nodeCount: Array.isArray(frame.nodes) ? frame.nodes.length : 0 })),
-    counts: { elements: nodes.length, actions: actions.length, fields: fields.length, links: links.length, blockers: blockers.length, frames: frames.length }
+    counts: { elements: nodes.length, actions: actions.length, fields: fields.length, links: links.length, blockers: blockers.length, frames: frames.length, landmarks: landmarks.length, menus: menus.length, forms: forms.length, dialogs: dialogs.length }
   };
 }
 
