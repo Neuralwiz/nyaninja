@@ -16,6 +16,11 @@ test("new bot conversations load a guided, mobile-first intake", () => {
   assert.doesNotThrow(() => new Script(intake, { filename: "demo/studio/bot-conversation.js" }));
   assert.match(intake, /Ditt uppdrag/);
   assert.match(intake, /Specialist/);
+  assert.match(intake, /Specialistteam · dela upp och samarbeta/);
+  assert.match(intake, /executionMode: mode.value === "team"/);
+  assert.match(intake, /boundContext.executionMode === "team"/);
+  assert.match(worker, /BOT_CONVERSATION_EXECUTION_MODE_INVALID/);
+  assert.match(worker, /OWNER-SELECTED EXECUTION MODE: SPECIALIST TEAM/);
   assert.match(intake, /Repository \/ arbetsyta/);
   assert.match(intake, /\/bots/);
   assert.match(intake, /\/connections\/github\/repositories/);
