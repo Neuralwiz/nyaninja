@@ -49,7 +49,7 @@ test('habitat experiment is deterministic, matched and digest-verifiable', () =>
 });
 
 test('tampered experiment and duplicate scenario identifiers are rejected', () => {
-  const result = runHabitatExperiment({ baseline: habitat, candidates: [{ id: 'improved', config: improved }], discoveryScenarios, holdoutScenarios, days: 30 });
+  const result = runHabitatExperiment({ baseline: habitat, candidates: [{ id: 'improved', config: improved }], discoveryScenarios, holdoutScenarios, days: 60 });
   assert.equal(verifyHabitatExperiment({ ...result, days: 31 }), false);
   assert.throws(() => runHabitatExperiment({
     baseline: habitat, candidates: [{ id: 'improved', config: improved }],
@@ -57,7 +57,7 @@ test('tampered experiment and duplicate scenario identifiers are rejected', () =
   }), /HABITAT_SCENARIO_LEAKAGE/);
   assert.throws(() => runHabitatExperiment({
     baseline: habitat, candidates: [{ id: 'improved', config: improved }],
-    discoveryScenarios: [{ id: 'bad', events: [{ day: 31, type: 'dust', severity: 0.5 }] }, { id: 'other', events: [] }], holdoutScenarios, days: 30
+    discoveryScenarios: [{ id: 'bad', events: [{ day: 61, type: 'dust', severity: 0.5 }] }, { id: 'other', events: [] }], holdoutScenarios, days: 60
   }), /HABITAT_EVENT_INVALID/);
 });
 
