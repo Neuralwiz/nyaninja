@@ -414,3 +414,8 @@ html, body { background:#090a0b; }
  .bot-profile-card { padding:13px; }
  .bot-studio-toolbar button { min-height:var(--control-touch); }
 }
+
+/* Keep the compact short-landscape contract after the experience token layer. */
+@media (min-width:701px) and (max-height:560px) and (orientation:landscape) {
+  :root { --studio-header-base:50px; }
+}
