@@ -41,6 +41,9 @@ test('page perception bounds text copied during snapshots, action verification a
   assert.match(pageSource, /const deepIncludesText = query =>/, 'explicit text expectations search beyond the bounded context excerpt');
   assert.match(pageSource, /const hints = \[el\.type, el\.autocomplete, el\.name, el\.id, el\.getAttribute\('aria-label'\)/, 'sensitive detection considers all field identifiers and accessible labels');
   assert.match(pageSource, /personnummer\|samordningsnummer\|bankid/, 'national identifiers and BankID fields are routed through owner handoff');
+  assert.match(pageSource, /required: Boolean\(el\.required \|\| el\.getAttribute\('aria-required'\) === 'true'\)/, 'required form state is exposed');
+  assert.match(pageSource, /el\.validity && el\.validity\.valid === false/, 'native constraint validity is exposed without validation messages');
+  assert.match(pageSource, /Array\.from\(el\.options \|\| \[\]\)\.slice\(0, 20\)/, 'select options are bounded and labels only');
   assert.match(pageSource, /containsText: input\.expectText \? deepIncludesText\(input\.expectText\)/);
 });
 
