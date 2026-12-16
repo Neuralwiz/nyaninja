@@ -179,3 +179,14 @@ test('rejects invalid trusted contract limits rather than silently disabling bou
     expectedFence: fence, allowedCapabilities: ['browser.snapshot', 'browser.navigate'], maxSteps: 'unbounded'
   }), /ADAPTIVE_EXPERIMENT_LIMITS_INVALID/);
 });
+
+
+test('rejects model-authored shell and command payloads from experiment steps', () => {
+  for (const key of ['command', 'shell', 'argv', 'runCommand']) {
+    const candidate = plan();
+    candidate.steps[0].input[key] = 'npm test';
+    assert.throws(() => validateAdaptiveExperiment(candidate, {
+      expectedFence: fence, allowedCapabilities: ['browser.snapshot', 'browser.navigate']
+    }), /ADAPTIVE_EXPERIMENT_EXECUTABLE_PAYLOAD_FORBIDDEN/);
+  }
+});
