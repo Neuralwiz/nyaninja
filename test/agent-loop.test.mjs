@@ -1155,5 +1155,7 @@ test('adaptive strategy suppresses an identical failed action and forces a diffe
  assert.ok(result.receipts.some(receipt=>receipt.name==='fragile_inspector'&&receipt.status==='failed'));
  assert.ok(result.receipts.some(receipt=>receipt.name==='fragile_inspector'&&receipt.status==='blocked'&&receipt.output.reason==='ADAPTIVE_IDENTICAL_ACTION_SUPPRESSED'));
  assert.ok(events.some(event=>event.type==='agent.strategy_repeat_suppressed'));
+ assert.ok(events.some(event=>event.type==='agent.strategy_context_ready'&&event.receipt));
+ assert.ok(result.receipts.some(receipt=>receipt.kind==='cognition'&&receipt.name==='adaptive.strategy_snapshot'&&receipt.output.availableToolCount>=2));
  assert.ok(seenContexts.some(value=>value.includes('alternate_inspector')));
 });
