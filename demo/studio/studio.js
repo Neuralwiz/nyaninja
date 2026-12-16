@@ -2283,6 +2283,67 @@ $("#memoryForm").addEventListener("submit",async event=>{
  catch(error){$("#memoryStatus").textContent=MEMORY_ERRORS[error.message]||"Kunde inte spara just nu.";}
  finally{save.disabled=false;}
 });
+/* ── Bot Studio: durable project-owned profile roster ─────────────────────────
+ * The registry is authoritative for profile identity/version only. It does not
+ * prove executor/verifier readiness; this view deliberately never claims that. */
+let botProfiles=[],botProfilesLoading=false;
+async function botRegistryRequest(){
+ const response=await fetch("/v1/projects/"+encodeURIComponent(projectId)+"/bots",{headers:{accept:"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store"});
+ const payload=await response.json().catch(()=>({}));
+ if(!response.ok||payload?.ok!==true||!Array.isArray(payload.profiles))throw new Error(payload?.error||"BOT_REGISTRY_READ_FAILED");
+ return payload.profiles;
+}
+function renderBotProfiles(){
+ const list=$("#botStudioList");if(!list)return;list.replaceChildren();
+ const count=$("#botStudioCount");count.hidden=!botProfiles.length;count.textContent=String(botProfiles.length);
+ if(!botProfiles.length){
+  const empty=document.createElement("div");empty.className="bot-studio-empty";
+  const mark=document.createElement("span");mark.className="bot-studio-empty-mark";mark.textContent="✳";
+  const title=document.createElement("strong");title.textContent="Inga registrerade bots ännu";
+  const detail=document.createElement("p");detail.textContent="Här visas projektets versionsstyrda specialister när de har registrerats. En bot måste ha riktiga kapabiliteter, en körbar verktygskoppling och en separat verifierare innan den kan ta uppdrag.";
+  empty.append(mark,title,detail);list.append(empty);return;
+ }
+ for(const profile of botProfiles){
+  const card=document.createElement("article");card.className="bot-profile-card";
+  const head=document.createElement("div");head.className="bot-profile-head";
+  const identity=document.createElement("div");identity.className="bot-profile-identity";
+  const icon=document.createElement("span");icon.className="bot-profile-icon";icon.textContent=(String(profile.role||"B").trim().charAt(0)||"B").toLocaleUpperCase("sv");
+  const names=document.createElement("div");names.className="bot-profile-names";
+  const name=document.createElement("strong");name.textContent=String(profile.role||profile.id||"Specialist").slice(0,80);
+  const version=document.createElement("span");version.textContent=String(profile.id||"bot").slice(0,64)+" · v"+String(profile.version||"okänd").slice(0,64);
+  names.append(name,version);identity.append(icon,names);
+  const state=document.createElement("span");state.className="bot-profile-state";state.dataset.state=profile.status==="active"?"active":"inactive";
+  state.textContent=profile.status==="active"?"Aktiv profil":"Historisk version";
+  head.append(identity,state);
+  const description=document.createElement("p");description.className="bot-profile-description";description.textContent=String(profile.description||"").slice(0,400);
+  const meta=document.createElement("div");meta.className="bot-profile-meta";
+  const risk=document.createElement("span");risk.textContent="Risk: "+({read:"Läsning",write:"Skrivning",external:"Extern"}[profile.maxRisk]||"Okänd");
+  const scope=document.createElement("span");scope.textContent=profile.workspaceScope==="task_snapshot"?"Isolerad arbetsyta":profile.workspaceScope==="none"?"Ingen skrivåtkomst":"Arbetsyta okänd";
+  meta.append(risk,scope);
+  const capabilities=document.createElement("div");capabilities.className="bot-profile-capabilities";
+  for(const capability of Array.isArray(profile.capabilities)?profile.capabilities.slice(0,8):[]){
+   const chip=document.createElement("span");chip.textContent=String(capability?.id||"kapabilitet").slice(0,64)+" · "+String(capability?.version||"?").slice(0,24);capabilities.append(chip);
+  }
+  const note=document.createElement("p");note.className="bot-profile-readiness";note.textContent="Körbarhet kontrolleras separat · registret bekräftar endast profilversionen.";
+  card.append(head,description,meta,capabilities,note);list.append(card);
+ }
+}
+async function loadBotProfiles(){
+ if(botProfilesLoading)return;botProfilesLoading=true;
+ $("#botStudioStatus").textContent="Hämtar projektets bot-register…";
+ try{botProfiles=await botRegistryRequest();$("#botStudioStatus").textContent=botProfiles.length?botProfiles.length+" profilversioner i registret.":"Registret är tillgängligt.";
+ }catch(error){botProfiles=[];$("#botStudioStatus").textContent=error.message==="BOT_REGISTRY_UNAVAILABLE"?"Bot-registret är inte tillgängligt i den här miljön.":"Kunde inte läsa bot-registret. Kontrollera projektåtkomsten och försök igen.";}
+ finally{botProfilesLoading=false;renderBotProfiles();}
+}
+function setBotStudioOpen(open){
+ const panel=$("#botStudio"),toggle=$("#botStudioToggle");if(!panel)return;
+ panel.hidden=!open;toggle.setAttribute("aria-expanded",open?"true":"false");
+ if(open){setGameLibraryOpen(false);setMemoryOpen(false);showChatSurface();loadBotProfiles();}
+}
+$("#botStudioToggle").addEventListener("click",()=>{setBotStudioOpen($("#botStudio").hidden);setStudioMenu(false,{focus:false});});
+$("#botStudioClose").addEventListener("click",()=>{setBotStudioOpen(false);$("#commandInput").focus();});
+$("#botStudioRefresh").addEventListener("click",loadBotProfiles);
+
 $("#gameLibraryToggle").addEventListener("click",()=>setGameLibraryOpen($("#gameLibrary").hidden));
 $("#recentGamesAll")?.addEventListener("click",()=>{setGameLibraryOpen(true);$("#gameLibraryClose").focus();});
 $("#gameLibraryClose").addEventListener("click",()=>{setGameLibraryOpen(false);$("#commandInput").focus();});
