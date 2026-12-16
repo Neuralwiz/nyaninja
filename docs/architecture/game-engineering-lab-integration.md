@@ -126,3 +126,12 @@ This changes the immediate engineering priority. The first artifact-bound build 
 5. Run the existing full CI and the new integration test. Only then call this vertical slice integrated.
 
 The implementation should reuse the existing tool registry, Mission dispatcher, runner executor, artifact manifest, claim ledger and settlement path. Any missing link should be fixed at that seam rather than introducing another orchestration layer.
+
+
+### Confirmed remaining adapter seam
+
+The current `project_build` registration in `src/runner/worker-api.mjs` calls `runNinjaBuildPlan`, captures the resulting artifact, performs Browser Run inspection, and invokes `runArtifactPlaytest` on the exact artifact digest. That is a real, substantial web-game build/playtest path.
+
+However, the presence of `createGodotWebBuildPlan` and `runGodotArtifactPlaytest` does **not** mean the production `project_build` tool currently selects and executes Godot. The inspected registration does not call those Godot adapter entry points. Godot must therefore remain marked as an available adapter implementation with an unproven production composition path until that wiring and its runner toolchain are implemented and tested. Do not label every game build as a Godot build.
+
+This narrows the next implementation milestone further: preserve the proven existing web-game path, and add an explicit, capability-gated Godot route through the same artifact store, browser runtime, playtester, Mission journal and settlement. Selection must be based on the detected project/toolchain and a trusted conformance receipt—not a model-authored string or a genre guess. If the required runner or export template is unavailable, return a structured `not_run`/blocked result; never silently fall back to another engine.
