@@ -5,6 +5,7 @@ import {toolCallSubject} from './tool-subject.mjs';
 import {buildSystemSelfModel,formatSystemSelfModel} from './system-self-model.mjs';
 import {createProgressLedger,describeNoProgress} from './progress-ledger.mjs';
 import {classifyExecutionBlocker,buildExecutionRecoveryInstruction} from './execution-recovery.mjs';
+import { observeAdaptiveEnvironment, rankAdaptiveStrategies, formatAdaptiveStrategyInstruction } from './adaptive-strategy.mjs';
 import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const bounded=(value,limit=12000)=>{
@@ -574,8 +575,14 @@ export async function runAgent({
     const missingCapabilities=capabilityDenied?(tool?.capabilities??[]).filter(capability=>!toolCapabilities.includes(capability)):[];
     const diagnosis=classifyExecutionBlocker({code:blockedReason,toolName,availabilityReason:tool?.availabilityReason});
     if(blockedReason!=='TOOL_ARGUMENTS_INVALID')suppressedTools.set(toolName,blockedReason);
-    const alternatives=registry.listForModel({capabilities:toolCapabilities}).map(item=>item.name).filter(name=>name!==toolName);
-    const recoveryInstruction=buildExecutionRecoveryInstruction({toolName,diagnosis,availableTools:alternatives,missingCapabilities,runId});
+    const environment=observeAdaptiveEnvironment({registry,toolCapabilities});
+    const adaptive=rankAdaptiveStrategies({environment,registry,failedToolName:toolName,diagnosis,failedStatus:'blocked',receipts:allReceipts});
+    const strategyReceipt=await record({kind:'strategy',name:'adaptive.strategy_decision',status:adaptive.selected?'ok':'blocked',
+     input:{failedTool:toolName,reason:blockedReason,environmentDigest:environment.digest},
+     output:adaptive});
+    const alternatives=adaptive.alternatives.map(item=>item.toolName);
+    const recoveryInstruction=buildExecutionRecoveryInstruction({toolName,diagnosis,availableTools:alternatives,missingCapabilities,runId})+
+     '\\n'+formatAdaptiveStrategyInstruction(adaptive)+'\\nStrategy receipt: '+strategyReceipt.id;
     const receipt=await record({kind:'tool',name:toolName,status:'blocked',input:call?.arguments||null,output:{
      reason:blockedReason,classification:diagnosis.category,missingCapabilities,availableAlternatives:alternatives.slice(0,20)
     }});
@@ -810,8 +817,14 @@ export async function runAgent({
     const failureCode=/^[A-Z0-9_:-]{1,100}$/.test(rawFailure)?rawFailure:'TOOL_EXECUTION_FAILED';
     const diagnosis=classifyExecutionBlocker({code:failureCode,toolName:tool.name,availabilityReason:tool.availabilityReason,message:rawFailure});
     if(diagnosis.category==='capability_unavailable')suppressedTools.set(tool.name,failureCode);
-    const alternatives=registry.listForModel({capabilities:toolCapabilities}).map(item=>item.name).filter(name=>name!==tool.name);
-    const recoveryInstruction=buildExecutionRecoveryInstruction({toolName:tool.name,diagnosis,availableTools:alternatives,runId});
+    const environment=observeAdaptiveEnvironment({registry,toolCapabilities});
+    const adaptive=rankAdaptiveStrategies({environment,registry,failedToolName:tool.name,diagnosis,failedStatus:status,receipts:allReceipts});
+    const strategyReceipt=await record({kind:'strategy',name:'adaptive.strategy_decision',status:adaptive.selected?'ok':'blocked',
+     input:{failedTool:tool.name,reason:failureCode,failedStatus:status,environmentDigest:environment.digest},
+     output:adaptive});
+    const alternatives=adaptive.alternatives.map(item=>item.toolName);
+    const recoveryInstruction=buildExecutionRecoveryInstruction({toolName:tool.name,diagnosis,availableTools:alternatives,runId})+
+     '\\n'+formatAdaptiveStrategyInstruction(adaptive)+'\\nStrategy receipt: '+strategyReceipt.id;
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
      status,error:failureCode,classification:diagnosis.category,diagnostic,receipt:receipt.id,
      availableAlternatives:alternatives.slice(0,20),recoveryHint:recoveryInstruction

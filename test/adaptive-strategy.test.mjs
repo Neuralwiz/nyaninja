@@ -1,0 +1,89 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { ToolRegistry } from '../src/core/tool-registry.mjs';
+import {
+  observeAdaptiveEnvironment, rankAdaptiveStrategies, formatAdaptiveStrategyInstruction
+} from '../src/core/adaptive-strategy.mjs';
+
+function registry() {
+  const value = new ToolRegistry();
+  value.register({ name: 'browser_read', description: 'Read page', risk: 'read', capabilities: ['web.read'], effects: ['observe.page'], execute: async () => ({}) });
+  value.register({ name: 'browser_extract', description: 'Extract page', risk: 'read', capabilities: ['web.read'], effects: ['observe.page', 'extract.data'], execute: async () => ({}) });
+  value.register({ name: 'terminal_exec', description: 'Run shell', risk: 'write', capabilities: ['workspace.execute'], effects: ['mutate.workspace'], availability: false, availabilityReason: 'SHELL_EXECUTION_BLOCKED', execute: async () => ({}) });
+  value.register({ name: 'github_push', description: 'Push source', risk: 'external', capabilities: ['repository.write'], effects: ['publish.external'], approvalPolicy: 'always', execute: async () => ({}) });
+  value.register({ name: 'unrelated', description: 'Unrelated', risk: 'read', capabilities: ['weather.read'], effects: ['observe.weather'], execute: async () => ({}) });
+  return value;
+}
+
+test('environment observation is derived from the registry and content addressed', () => {
+  const registryValue = registry();
+  const first = observeAdaptiveEnvironment({ registry: registryValue, toolCapabilities: ['web.read', 'workspace.execute'] });
+  const second = observeAdaptiveEnvironment({ registry: registryValue, toolCapabilities: ['web.read', 'workspace.execute'] });
+  assert.equal(first.digest, second.digest);
+  assert.equal(first.tools.find(item => item.name === 'terminal_exec').eligible, false);
+  assert.equal(first.tools.find(item => item.name === 'unrelated').eligible, false);
+  assert.equal(first.tools.find(item => item.name === 'browser_read').eligible, true);
+});
+
+test('ranks an equivalent safe alternative using capability and effect overlap', () => {
+  const registryValue = registry();
+  const environment = observeAdaptiveEnvironment({ registry: registryValue, toolCapabilities: ['web.read', 'workspace.execute'] });
+  const decision = rankAdaptiveStrategies({
+    environment, registry: registryValue, failedToolName: 'terminal_exec',
+    diagnosis: { category: 'capability_unavailable', stopCurrentPath: false },
+    failedStatus: 'blocked', receipts: [
+      { kind: 'tool', name: 'browser_read', status: 'ok', id: 'r3' },
+      { kind: 'tool', name: 'browser_extract', status: 'failed', id: 'r4' }
+    ]
+  });
+  assert.equal(decision.status, 'no_safe_alternative');
+  const webDecision = rankAdaptiveStrategies({
+    environment, registry: registryValue, failedToolName: 'browser_read',
+    diagnosis: { category: 'capability_unavailable', stopCurrentPath: false },
+    failedStatus: 'failed', receipts: [{ kind: 'tool', name: 'browser_extract', status: 'ok', id: 'r5' }]
+  });
+  assert.equal(webDecision.selected.toolName, 'browser_extract');
+  assert.match(formatAdaptiveStrategyInstruction(webDecision), /browser_extract/);
+  assert.match(formatAdaptiveStrategyInstruction(webDecision), /not proof of goal completion/i);
+});
+
+test('never route around an unknown non-read effect', () => {
+  const registryValue = registry();
+  const environment = observeAdaptiveEnvironment({ registry: registryValue });
+  const decision = rankAdaptiveStrategies({
+    environment, registry: registryValue, failedToolName: 'terminal_exec',
+    diagnosis: { category: 'transient_failure', stopCurrentPath: false },
+    failedStatus: 'unknown'
+  });
+  assert.equal(decision.selected, null);
+  assert.equal(decision.reason, 'unknown_effect_requires_reconciliation');
+});
+
+test('external effect failures require reconciliation and approval handoff is never bypassed', () => {
+  const registryValue = registry();
+  const environment = observeAdaptiveEnvironment({ registry: registryValue });
+  const unknownExternal = rankAdaptiveStrategies({
+    environment, registry: registryValue, failedToolName: 'github_push',
+    diagnosis: { category: 'transient_failure', stopCurrentPath: false },
+    failedStatus: 'failed'
+  });
+  assert.equal(unknownExternal.reason, 'external_effect_requires_reconciliation');
+  const auth = rankAdaptiveStrategies({
+    environment, registry: registryValue, failedToolName: 'github_push',
+    diagnosis: { category: 'authentication_required', stopCurrentPath: true },
+    failedStatus: 'blocked'
+  });
+  assert.equal(auth.reason, 'owner_or_integration_handoff_required');
+});
+
+test('tool receipt history is explicitly not treated as causal or goal-level evidence', () => {
+  const registryValue = registry();
+  const environment = observeAdaptiveEnvironment({ registry: registryValue });
+  const decision = rankAdaptiveStrategies({
+    environment, registry: registryValue, failedToolName: 'browser_read',
+    diagnosis: { category: 'transient_failure', stopCurrentPath: false },
+    failedStatus: 'failed', receipts: [{ kind: 'tool', name: 'browser_extract', status: 'ok', id: 'r8' }]
+  });
+  assert.equal(decision.selected.history.interpretation, 'operational_observation_not_goal_success_proof');
+  assert.equal(decision.learningBoundary, 'cross_run_lessons_require_existing_causal_learning_admission_and_exact_scope_match');
+});
