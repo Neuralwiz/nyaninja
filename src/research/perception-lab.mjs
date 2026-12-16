@@ -27,6 +27,15 @@ function distribution(value, keys, code) {
   if (!(total > 0) || Math.abs(total - 1) > 1e-9) fail(code);
   return Object.fromEntries(expected.map(key => [key, result[key] / total]));
 }
+function likelihoods(value, keys) {
+  if (!isRecord(value)) fail('PERCEPTION_LIKELIHOOD_INVALID');
+  const actual = Object.keys(value).sort();
+  const expected = [...keys].sort();
+  if (actual.length !== expected.length || actual.some((key, index) => key !== expected[index])) fail('PERCEPTION_LIKELIHOOD_INVALID');
+  // Likelihoods are P(observation | hypothesis), not a distribution over hypotheses.
+  // They need not sum to one; renormalizing them would corrupt the marginal evidence.
+  return Object.fromEntries(expected.map(key => [key, probability(value[key], 'PERCEPTION_LIKELIHOOD_INVALID')]));
+}
 function validateTrial(trial) {
   if (!isRecord(trial) || typeof trial.id !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,95}$/.test(trial.id)) fail('PERCEPTION_TRIAL_INVALID');
   if (!Array.isArray(trial.hypotheses) || trial.hypotheses.length < 2 || trial.hypotheses.length > MAX_HYPOTHESES) fail('PERCEPTION_HYPOTHESES_INVALID');
@@ -38,7 +47,7 @@ function validateTrial(trial) {
     hypotheses: [...keys],
     truth: trial.truth,
     prior: distribution(trial.prior, keys, 'PERCEPTION_PRIOR_INVALID'),
-    likelihood: distribution(trial.likelihood, keys, 'PERCEPTION_LIKELIHOOD_INVALID')
+    likelihood: likelihoods(trial.likelihood, keys)
   };
 }
 
@@ -48,7 +57,7 @@ export function bayesianPosterior({ prior, likelihood } = {}) {
   const keys = Object.keys(prior).sort();
   if (keys.length < 2 || keys.length > MAX_HYPOTHESES) fail('PERCEPTION_HYPOTHESES_INVALID');
   const normalizedPrior = distribution(prior, keys, 'PERCEPTION_PRIOR_INVALID');
-  const normalizedLikelihood = distribution(likelihood, keys, 'PERCEPTION_LIKELIHOOD_INVALID');
+  const normalizedLikelihood = likelihoods(likelihood, keys);
   const weights = keys.map(key => normalizedPrior[key] * normalizedLikelihood[key]);
   const evidence = weights.reduce((sum, value) => sum + value, 0);
   if (!(evidence > 0) || !Number.isFinite(evidence)) fail('PERCEPTION_EVIDENCE_ZERO');
