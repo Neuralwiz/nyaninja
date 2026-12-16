@@ -419,3 +419,35 @@ html, body { background:#090a0b; }
 @media (min-width:701px) and (max-height:560px) and (orientation:landscape) {
   :root { --studio-header-base:50px; }
 }
+
+/* Bot Studio creation and lifecycle controls. */
+.bot-studio-toolbar-actions { display:flex; align-items:center; gap:7px; }
+.bot-studio-toolbar-actions button,.bot-create-button { min-height:38px; padding:0 12px; border:1px solid var(--line-2); border-radius:10px; background:var(--ink-2); color:var(--text-2); font:inherit; font-size:12px; }
+.bot-studio-toolbar-actions .bot-create-button,.bot-create-button { border-color:var(--accent-line); background:var(--accent-soft); color:var(--accent-strong); font-weight:600; }
+.bot-create { margin:12px 0; padding:15px; border:1px solid var(--accent-line); border-radius:15px; background:linear-gradient(145deg,var(--accent-soft),rgba(255,255,255,.012)); }
+.bot-create-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:13px; }
+.bot-create-heading > div { display:grid; gap:4px; }
+.bot-create-heading strong { color:var(--text-1); font-size:14px; font-weight:620; }
+.bot-create-heading span,.bot-create-policy { color:var(--text-3); font-size:11px; line-height:1.55; }
+.bot-create-heading > button { width:32px; height:32px; border:1px solid var(--line-2); border-radius:9px; background:transparent; color:var(--text-2); font-size:19px; }
+.bot-create-form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:11px; }
+.bot-create-form label { display:grid; min-width:0; gap:6px; color:var(--text-2); font-size:11px; font-weight:560; }
+.bot-create-form input,.bot-create-form textarea,.bot-create-form select { width:100%; min-width:0; min-height:42px; padding:10px 11px; border:1px solid var(--line-2); border-radius:9px; outline:none; background:var(--ink-1); color:var(--text-1); font:inherit; font-size:13px; }
+.bot-create-form textarea { resize:vertical; }
+.bot-create-form input:focus,.bot-create-form textarea:focus,.bot-create-form select:focus { border-color:var(--accent-strong); }
+.bot-create-wide,.bot-create-policy,.bot-create-actions { grid-column:1/-1; }
+.bot-create-row { display:grid; grid-template-columns:1fr 1fr; gap:9px; }
+.bot-create-policy { margin:0; padding:10px 0 0; border-top:1px solid var(--line-1); }
+.bot-create-actions { display:flex; justify-content:flex-end; gap:8px; }
+.bot-create-actions button { min-height:42px; padding:0 14px; border:1px solid var(--line-2); border-radius:10px; background:var(--ink-2); color:var(--text-2); font:inherit; font-size:12px; }
+.bot-create-actions .bot-create-submit { border-color:var(--accent-line); background:var(--accent-soft); color:var(--accent-strong); font-weight:650; }
+.bot-create-submit:disabled { opacity:.55; }
+.bot-profile-retire { margin-top:12px; padding:7px 10px; border:1px solid var(--line-2); border-radius:8px; background:transparent; color:var(--text-3); font:inherit; font-size:10px; }
+.bot-profile-retire:hover { border-color:var(--danger-line,var(--line-2)); color:var(--text-2); }
+@media (max-width:700px) {
+ .bot-studio-toolbar-actions button { min-height:var(--control-touch); padding-inline:10px; }
+ .bot-create-form { grid-template-columns:1fr; }
+ .bot-create-wide,.bot-create-policy,.bot-create-actions { grid-column:1; }
+ .bot-create-row { grid-template-columns:1fr 1fr; }
+ .bot-create { padding:13px; }
+}
