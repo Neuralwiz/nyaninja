@@ -23,7 +23,7 @@
   --line-2: rgba(225,233,247,.085);
   --line-3: rgba(225,233,247,.14);
   --studio-header-base: 56px;
-  --studio-panel-width: clamp(440px, 51vw, 980px);
+  --studio-panel-width: clamp(440px, 52vw, 960px);
   --chat-max: 860px;
   --panel-pad: clamp(20px, 4vw, 42px);
 }
@@ -51,7 +51,7 @@ html, body { background:var(--ink-0); color:var(--text-1); }
 .prompt-shell { min-height:0; }
 .operator-empty { padding:clamp(20px,5vh,52px) 20px 12px; }
 .identity { width:min(100%,760px); padding:12px 0 24px; }
-.studio .ninja-emblem { width:34px; opacity:.78; filter:none; }
+.studio .ninja-emblem { width:34px; opacity:.68; }
 .home-prompt-title {
   margin-top:17px;
   font-size:clamp(30px,3.6vw,42px);
