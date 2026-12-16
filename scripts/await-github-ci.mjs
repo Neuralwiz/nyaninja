@@ -18,13 +18,15 @@ export async function waitForGitHubCheck({
   now = Date.now,
   log = message => console.log("[ci-gate] " + message),
   maxWaitMs = DEFAULT_MAX_WAIT_MS,
-  pollMs = DEFAULT_POLL_MS
+  pollMs = DEFAULT_POLL_MS,
+  requestTimeoutMs = 10_000
 } = {}) {
   if (typeof sha !== "string" || !/^[0-9a-f]{40}$/i.test(sha)) {
     throw new Error("GITHUB_CI_COMMIT_SHA_INVALID");
   }
   if (!Number.isSafeInteger(maxWaitMs) || maxWaitMs < 1 ||
-      !Number.isSafeInteger(pollMs) || pollMs < 1) {
+      !Number.isSafeInteger(pollMs) || pollMs < 1 ||
+      !Number.isSafeInteger(requestTimeoutMs) || requestTimeoutMs < 1) {
     throw new Error("GITHUB_CI_WAIT_CONFIGURATION_INVALID");
   }
 
@@ -39,7 +41,9 @@ export async function waitForGitHubCheck({
           accept: "application/vnd.github+json",
           "x-github-api-version": "2022-11-28",
           "user-agent": "nyaninja-workers-build"
-        }
+        },
+        // Never let a stalled outbound request pin a Cloudflare build until the outer timeout.
+        signal: AbortSignal.timeout(requestTimeoutMs)
       });
 
       if (!response.ok) {
@@ -79,7 +83,9 @@ export async function waitForGitHubCheck({
       }
     } catch (error) {
       if (String(error?.message ?? error).startsWith("GITHUB_CI_")) throw error;
-      lastState = "GitHub API request failed; retrying";
+      lastState = error?.name === "TimeoutError" || error?.name === "AbortError"
+        ? "GitHub API request timed out; retrying"
+        : "GitHub API request failed; retrying";
     }
 
     const remaining = deadline - now();
