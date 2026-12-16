@@ -225,7 +225,8 @@ export function verifyEcosystemExperiment(result) {
         !/^[a-f0-9]{64}$/.test(result.experimentSha256 ?? '')) return false;
     const { experimentSha256, ...body } = result;
     if (hash(body) !== experimentSha256) return false;
-    const { discoverySeeds, holdoutSeeds } = result.seedSets ?? {};
+    const discoverySeeds = result.seedSets?.discovery;
+    const holdoutSeeds = result.seedSets?.holdout;
     validateSeeds(discoverySeeds, holdoutSeeds);
     if (result.discovery.length !== result.bounds.candidates + 1 || result.holdout.length !== 2 ||
         result.bounds.discoverySeeds !== discoverySeeds.length ||
