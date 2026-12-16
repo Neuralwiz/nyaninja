@@ -98,6 +98,13 @@ class BotConversationIntake {
     repoField.append(repo, element("span", "bot-intake-hint", "GitHub-repos hämtas från projektets verifierade anslutning."));
     choices.append(botField, repoField); form.append(choices);
 
+    const modeField = element("label", "bot-intake-label", "Arbetssätt");
+    const mode = element("select", "bot-intake-select"); mode.name = "mode";
+    mode.append(new Option("En specialist · fokuserat uppdrag", "single"));
+    mode.append(new Option("Specialistteam · dela upp och samarbeta", "team"));
+    modeField.append(mode, element("span", "bot-intake-hint", "Teamläget använder NyaNinjas befintliga Mission Core, med separata uppgifter, beroenden och oberoende granskning där det finns verifierade specialister."));
+    form.append(modeField);
+
     const accountRow = element("div", "bot-intake-account-row");
     const accountField = element("label", "bot-intake-label", "GitHub-konto");
     const account = element("select", "bot-intake-select"); account.name = "account";
@@ -117,7 +124,7 @@ class BotConversationIntake {
     actions.append(connect, cancel, start); form.append(repoStatus, actions);
     shell.append(header, intro, form); dialog.append(shell);
     dialog.addEventListener("click", event => { if (event.target === dialog && !this.busy) this.close(); });
-    this.fields = { form, goal, bot, repo, account, ref, repoStatus, connect, start, accountRow };
+    this.fields = { form, goal, bot, repo, mode, account, ref, repoStatus, connect, start, accountRow };
     account.addEventListener("change", () => this.loadRepositories());
     return dialog;
   }
@@ -207,7 +214,7 @@ class BotConversationIntake {
     this.fields.start.textContent = label || (value ? "Förbereder…" : "Skapa konversation");
   }
   async submit() {
-    const { goal, bot, repo, account, ref, repoStatus } = this.fields;
+    const { goal, bot, repo, mode, account, ref, repoStatus } = this.fields;
     const task = safe(goal.value);
     if (!task || this.busy) return;
     this.setBusy(true, repo.value ? "Låser källversion…" : "Skapar konversation…");
@@ -242,6 +249,9 @@ class BotConversationIntake {
         "Jag vill starta en ny specialistkonversation med följande uppdrag:",
         task,
         "",
+        mode.value === "team"
+          ? "ARBETSSÄTT: SPECIALISTTEAM. Börja med att skapa en tydlig plan i befintliga Mission Core: dela upp målet i oberoende, avgränsade uppgifter, använd parallella läs-/research-/review-uppgifter där det är säkert, och serialisera eller isolera alla skrivningar. Tilldela endast exakta aktiva botprofiler och capability-versioner som runtime-self-modellen visar som körklara. Kräv oberoende verifiering för resultat. Hitta inte på specialister eller verktyg; om Mission-dispatch eller lämpliga verifierare saknas ska du visa blocked/unknown och föreslå nästa säkra steg."
+          : "ARBETSSÄTT: EN SPECIALIST. Håll uppdraget fokuserat och använd den valda profilen om den är körklar.",
         selectedProfile
           ? "Önskad specialistprofil: " + selectedProfile.id + " version " + selectedProfile.version +
             " (" + selectedProfile.label + "). Använd endast denna exakta profilversion i Mission-taskar om den finns i den färska runtime-self-modellen och serverns policy tillåter det. Om den saknas eller inte är körklar: säg det tydligt, välj inte en annan profil i tysthet."
@@ -265,6 +275,7 @@ class BotConversationIntake {
       const projectId = context().projectId;
       const boundContext = {
         schema: "nyaninja/bot-conversation-context/v1",
+        executionMode: mode.value === "team" ? "team" : "single",
         profile: selectedProfile ? { id: selectedProfile.id, version: selectedProfile.version } : null,
         repository: repositoryContext ? {
           repository: repositoryContext.repository,
