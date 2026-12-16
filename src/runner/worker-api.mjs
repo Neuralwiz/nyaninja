@@ -60,6 +60,7 @@ import { createBuildRepairContext, decideRepairAction } from '../repair/build-re
 import { createCloudflareRepairExecutor } from '../repair/cloudflare-sandbox-executor.mjs';
 import { createBrowserRepairDiagnosticAdapter } from '../adapters/browser/repair-diagnostics.mjs';
 import { resolveBrowserHandoff } from './browser-handoff-target.mjs';
+import { filterSearchSourcesForIntent } from '../adapters/browser/website-intelligence.mjs';
 import { resolveTrustedRepairEvaluator } from '../repair/evaluator-registry.mjs';
 import { hasReproducibleBrowserRepairDiagnostics, selectRepairInspectPaths } from '../repair/source-paths.mjs';
 import { createXaiRepairProposalModel } from '../repair/xai-repair-proposal-model.mjs';
@@ -553,7 +554,7 @@ function responseText(result) {
   return (result?.output ?? []).flatMap(item => Array.isArray(item.content) ? item.content : [])
     .filter(item => item.type === 'output_text' || item.type === 'text').map(item => item.text ?? '').join('\n');
 }
-function webSources(result) {
+function webSources(result, query = '') {
   const sources = [];
   for (const item of Array.isArray(result?.output) ? result.output : []) {
     if (item.type !== 'web_search_call') continue;
@@ -563,7 +564,7 @@ function webSources(result) {
       }
     }
   }
-  return sources.slice(0, 12);
+  return filterSearchSourcesForIntent(query, sources).slice(0, 12);
 }
 async function searchWebWithXai(apiKey, query, signal, { tool = 'web_search' } = {}) {
   if (typeof query !== 'string' || !query.trim() || query.length > 400) throw new Error('SEARCH_QUERY_INVALID');
@@ -573,7 +574,7 @@ async function searchWebWithXai(apiKey, query, signal, { tool = 'web_search' } =
     headers: { authorization: 'Bearer ' + apiKey, 'content-type': 'application/json' },
     body: JSON.stringify({
       model: 'grok-4.7',
-      input: [{ role: 'user', content: tool === 'x_search' ? xPrompt + query.trim() : 'Search the web for this query. Return (1) a short factual summary and (2) a numbered list of the 6-10 most relevant, most authoritative results, each as: title — exact URL — one line on why it matters, preferring primary sources (official docs, original reporting, papers, filings) over aggregators. Query: ' + query.trim() }],
+      input: [{ role: 'user', content: tool === 'x_search' ? xPrompt + query.trim() : 'Search the web for this query. Return (1) a short factual summary and (2) a numbered list of the 6-10 most relevant results, each as: title — exact URL — one line on why it matters. For requests to log into a named service, identify the service's official domain first, then locate an official sign-in or participant portal. Do not treat app-store listings, app marketing pages, unrelated municipal pages, search snippets, or third-party directories as login destinations. Never invent a login URL. If the official portal cannot be established, say so and return only relevant official-domain candidates. Prefer primary sources. Query: ' + query.trim() }],
       tools: [{ type: tool }],
       tool_choice: 'auto',
       include: [tool + '_call.action.sources'],
@@ -584,7 +585,18 @@ async function searchWebWithXai(apiKey, query, signal, { tool = 'web_search' } =
   });
   if (!upstream.ok) throw new Error(upstream.status === 429 ? 'XAI_RATE_LIMITED' : tool === 'x_search' ? 'XAI_X_SEARCH_FAILED' : 'XAI_WEB_SEARCH_FAILED');
   const result = await upstream.json();
-  return { answer: responseText(result).slice(0, 6000), sources: webSources(result) };
+  const sources = webSources(result, query);
+  let answer = responseText(result).slice(0, 6000);
+  if (PORTAL_QUERY.test(String(query ?? '')) && !APP_DIRECTORY_QUERY.test(String(query ?? ''))) {
+    const allowed = new Set(sources.map(source => { try { return new URL(source.url).hostname.toLowerCase(); } catch { return ''; } }));
+    answer = answer.split('\\n').filter(line => {
+      const match = line.match(/https?:\\/\\/[^\\s)\\]}>]+/i);
+      if (!match) return true;
+      try { return allowed.has(new URL(match[0]).hostname.toLowerCase()); } catch { return false; }
+    }).join('\\n');
+    if (!sources.length) answer += '\\nNo verified matching official portal URL was found. Do not open app-store listings, unrelated regional pages, or guess a login URL; refine the search or ask the owner.';
+  }
+  return { answer, sources };
 }
 // Owner-facing Swedish names for tools; the English tool descriptions are for the model only.
 const TOOL_LABELS = Object.freeze({
