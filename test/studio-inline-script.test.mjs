@@ -12,7 +12,7 @@ const studio = html + '\n' + source;
 const scripts = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)];
 
 test('Studio external application script is deferred and parses as valid JavaScript', () => {
-  assert.equal(scripts.length, 5, 'Studio loads Sonic, Mission Replay, application, Asset Library and credits scripts');
+  assert.equal(scripts.length, 6, 'Studio loads Sonic, Mission Replay, application, Asset Library and credits scripts');
   assert.match(html, /<script type="module" src="\.\/sonic\.js"><\/script>/);
   assert.match(html, /<script type="module" src="\.\/mission-replay\.js"><\/script>/);
   assert.doesNotMatch(html, /creative-studio\.js|creativeStudio|Skapa visuellt/);
