@@ -36,7 +36,7 @@ export function createFailureCascadeTool({ emit } = {}) {
       if (!verifyFailureCascadeExperiment(result)) throw new Error('CASCADE_EXPERIMENT_VERIFICATION_FAILED');
       const receipt = { schema: result.schema, model: result.model, admission: result.admission,
         experimentSha256: result.experimentSha256, days: result.days, metrics: result.metrics,
-        runs: result.runs.map(run => ({ scenarioDigest: run.scenarioDigest, summary: run.summary,
+        runs: result.runs.map(run => ({ scenarioId: run.summary.scenarioId, scenarioDigest: run.scenarioDigest, summary: run.summary,
           evidenceSha256: run.evidenceSha256 })), caveat: result.caveat };
       emit({ type: 'mission.failure_cascade_experiment_observed', status: 'observed',
         experimentSha256: result.experimentSha256, model: result.model, receipt });
