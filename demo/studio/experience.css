@@ -451,3 +451,9 @@ html, body { background:#090a0b; }
  .bot-create-row { grid-template-columns:1fr 1fr; }
  .bot-create { padding:13px; }
 }
+
+.bot-profile-state[data-state="ready"] { border-color:var(--accent-line); background:var(--accent-soft); color:var(--accent-strong); }
+.bot-profile-state[data-state="blocked"] { border-color:var(--line-2); background:rgba(255,255,255,.035); color:var(--text-2); }
+.bot-profile-state[data-state="unknown"] { color:var(--text-3); }
+.bot-create-permissions { grid-column:1/-1; margin:0; padding:9px 10px; border:1px solid var(--line-1); border-radius:8px; color:var(--text-3); font-size:11px; line-height:1.5; overflow-wrap:anywhere; }
+.bot-create-form select:disabled { opacity:.7; }
