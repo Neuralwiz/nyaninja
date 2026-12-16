@@ -516,6 +516,7 @@ const WORKSPACE_TOOL_CAPABILITIES = Object.freeze([
   'workspace.read', 'workspace.write', 'workspace.history.read', 'workspace.delete'
 ]);
 const MISSION_TOOL_CAPABILITIES = Object.freeze(['mission.plan.commit']);
+const MISSION_EXPERIMENT_TOOL_CAPABILITIES = Object.freeze(['mission.experiment.propose']);
 const MEMORY_TOOL_CAPABILITIES = Object.freeze(['project.memory']);
 const MISSION_EXECUTION_TOOL_CAPABILITIES = Object.freeze(['mission.execute']);
 const EXECUTION_TOOL_CAPABILITIES = Object.freeze([
@@ -4471,6 +4472,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       }
     }
     if (tool.name === 'subninja_review') return subNinjaEnabled ? { allowed: true } : { allowed: false, reason: 'SUBNINJA_SPECIALISTS_UNAVAILABLE' };
+    if (tool.name === 'mission_propose_adaptive_experiment') {
+      if (!missionExecutionReady || !projectCoordinator || !missionRunStarted) {
+        return { allowed: false, reason: 'MISSION_EXPERIMENT_PROPOSAL_UNAVAILABLE' };
+      }
+      return { allowed: true };
+    }
     const missionResearchReadTools = new Set([
       'game_world_experiment', 'game_ecosystem_experiment',
       'mission_habitat_experiment', 'mission_failure_cascade_experiment',
@@ -4569,15 +4576,6 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           }
           emit({ type: 'mission.approval_required', missionId, ...approvalRequest });
         }
-      });
-      const commanderBridge = createCommanderMissionBridge({
-        coordinator: projectCoordinator,
-        runtime,
-        registry,
-        bindings: executionBindings,
-        authorizeTask: missionTaskAdapters.authorizeTask,
-        verifyTask: verifier,
-        consumeApproval: missionTaskAdapters.consumeApproval
       });
       registry.register({
         name: 'mission_commit_plan',
@@ -4766,7 +4764,120 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           verifierToolVersion: verifierTool.version
         }];
       }).slice(0, 32);
+
       missionExecutionReady = missionExecutionCatalog.length > 0;
+      const commanderBridge = createCommanderMissionBridge({
+        coordinator: projectCoordinator,
+        runtime,
+        registry,
+        bindings: executionBindings,
+        authorizeTask: missionTaskAdapters.authorizeTask,
+        verifyTask: verifier,
+        consumeApproval: missionTaskAdapters.consumeApproval,
+        adaptiveExperimentBindings: missionExecutionCatalog
+      });
+      if (missionExecutionReady) registry.register({
+        name: 'mission_propose_adaptive_experiment',
+        description: 'Propose a bounded, falsifiable experiment for the current committed Mission. Use only capabilityId values from the current Mission execution catalog. Include concrete observations, falsifiers and a small explicit budget. The server binds the proposal to the trusted Mission generation, committed plan and current Product Genome, validates each step against the exact registered executor input schema, and journals a digest-bound proposal. This tool only proposes and records intent: it does not execute any step, create permits, or claim a result.',
+        risk: 'write',
+        version: '1.0.0',
+        approvalPolicy: 'never',
+        capabilities: [...MISSION_EXPERIMENT_TOOL_CAPABILITIES],
+        effects: ['mission.proposal'],
+        inputSchema: {
+          type: 'object',
+          properties: {
+            candidate: {
+              type: 'object',
+              properties: {
+                target: {
+                  type: 'object',
+                  properties: {
+                    kind: { type: 'string', minLength: 1, maxLength: 96 },
+                    id: { type: 'string', minLength: 1, maxLength: 160 },
+                    origin: { type: 'string', maxLength: 300 }
+                  },
+                  required: ['kind', 'id'],
+                  additionalProperties: false
+                },
+                goal: { type: 'string', minLength: 8, maxLength: 1200 },
+                hypothesis: { type: 'string', minLength: 8, maxLength: 1600 },
+                preconditions: { type: 'array', maxItems: 12, items: { type: 'string', minLength: 1, maxLength: 500 } },
+                steps: {
+                  type: 'array', minItems: 1, maxItems: 32,
+                  items: {
+                    type: 'object',
+                    properties: {
+                      id: { type: 'string', minLength: 1, maxLength: 128 },
+                      capability: { type: 'string', minLength: 2, maxLength: 96 },
+                      input: { type: 'object' }
+                    },
+                    required: ['id', 'capability', 'input'],
+                    additionalProperties: false
+                  }
+                },
+                observations: {
+                  type: 'array', minItems: 1, maxItems: 16,
+                  items: {
+                    type: 'object',
+                    properties: {
+                      id: { type: 'string', minLength: 1, maxLength: 128 },
+                      question: { type: 'string', minLength: 1, maxLength: 500 }
+                    },
+                    required: ['id', 'question'],
+                    additionalProperties: false
+                  }
+                },
+                falsifiers: { type: 'array', minItems: 1, maxItems: 12, items: { type: 'string', minLength: 1, maxLength: 500 } },
+                budget: {
+                  type: 'object',
+                  properties: {
+                    maxSteps: { type: 'integer', minimum: 1, maximum: 32 },
+                    maxDurationMs: { type: 'integer', minimum: 1, maximum: 180000 },
+                    maxEvidenceBytes: { type: 'integer', minimum: 1024, maximum: 16777216 }
+                  },
+                  required: ['maxSteps', 'maxDurationMs', 'maxEvidenceBytes'],
+                  additionalProperties: false
+                }
+              },
+              required: ['target', 'goal', 'hypothesis', 'preconditions', 'steps', 'observations', 'falsifiers', 'budget'],
+              additionalProperties: false
+            }
+          },
+          required: ['candidate'],
+          additionalProperties: false
+        },
+        execute: async ({ candidate }) => {
+          const missionFence = currentMissionRunFence();
+          if (!missionFence || !missionExecutionReady) {
+            return { status: 'blocked', reason: 'MISSION_EXPERIMENT_PROPOSAL_UNAVAILABLE', missionId };
+          }
+          const mission = await projectCoordinator.getMission({ projectId, missionId });
+          if (!mission?.compiledPlan || typeof mission.planDigest !== 'string') {
+            return { status: 'blocked', reason: 'MISSION_EXPERIMENT_COMMITTED_PLAN_REQUIRED', missionId };
+          }
+          const proposedCandidate = {
+            ...candidate,
+            schema: 'nyaninja/adaptive-experiment/v1',
+            fence: {
+              missionId, runId: missionFence.runId,
+              attemptId: missionFence.attemptId, generation: missionFence.generation
+            },
+            planDigest: mission.planDigest
+          };
+          emit({ type: 'mission.experiment_proposal_started', missionId, planDigest: mission.planDigest });
+          const result = await commanderBridge.proposeAdaptiveExperiment({
+            projectId, missionId, missionFence, candidate: proposedCandidate
+          });
+          emit({
+            type: 'mission.experiment_proposal_completed',
+            missionId, status: result.status, executionStatus: result.executionStatus ?? 'not_run',
+            contractDigest: result.contractDigest ?? null,
+            productGenomeDigest: result.productGenomeDigest ?? null
+          });
+          return result;
+        }
+      });
     }
   }
 
@@ -4919,7 +5030,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       ...(projectCoordinator && projectOwned ? ['github.connection.read', 'github.repositories.read'] : []),
       ...(projectCoordinator && projectOwned && missionId ? MEMORY_TOOL_CAPABILITIES : []),
       ...(executionAgent && projectCoordinator ? EXECUTION_TOOL_CAPABILITIES : []),
-      ...(missionExecutionReady ? [...MISSION_TOOL_CAPABILITIES, ...MISSION_EXECUTION_TOOL_CAPABILITIES] : [])
+      ...(missionExecutionReady ? [...MISSION_TOOL_CAPABILITIES, ...MISSION_EXECUTION_TOOL_CAPABILITIES, ...MISSION_EXPERIMENT_TOOL_CAPABILITIES] : [])
     ],
     authorizeTool: authorizeChatTool,
     answerPolicy: withGameLedgerAnswerPolicy(chatAnswerPolicy({ sourceEvidence: researchEvidence })),
