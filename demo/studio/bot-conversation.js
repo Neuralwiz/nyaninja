@@ -83,7 +83,7 @@ class BotConversationIntake {
 
     const goalLabel = element("label", "bot-intake-label", "Ditt uppdrag");
     const goal = element("textarea", "bot-intake-goal");
-    goal.name = "goal"; goal.required = true; goal.maxLength = 3000; goal.rows = 4;
+    goal.name = "goal"; goal.required = true; goal.maxLength = 2000; goal.rows = 4;
     goal.placeholder = "Exempel: Granska repot, hitta de viktigaste problemen och reparera dem med tester och verifiering…";
     goalLabel.append(goal, element("span", "bot-intake-hint", "Vad är målet, och hur ser ett bra resultat ut?"));
     form.append(goalLabel);
