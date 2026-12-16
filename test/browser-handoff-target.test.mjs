@@ -68,6 +68,14 @@ test('portal discovery search preserves the owner-supplied service and domain co
   assert.ok(source.includes('constrainPortalSearchQuery(query, body.message)'));
 });
 
+test('browser handoff refuses to open Live View without a resumable durable Mission', async () => {
+  const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  assert.match(source, /BROWSER_HANDOFF_RESUME_UNAVAILABLE/);
+  assert.match(source, /BROWSER_HANDOFF_MISSION_STATE_UNAVAILABLE/);
+  assert.match(source, /waiting: true, missionId/);
+  assert.match(source, /cannot safely resume the same durable Mission/);
+});
+
 test('browser_handoff exposes and reuses the stable retry id in its tool contract', async () => {
   const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
   assert.ok(source.includes("handoffId: { type: 'string', pattern: '^handoff_[a-f0-9]{32}$', maxLength: 40 }"));
