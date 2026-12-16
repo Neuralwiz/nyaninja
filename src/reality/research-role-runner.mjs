@@ -51,7 +51,24 @@ export async function runResearchRoleCycle({ model, question, evidence = [], con
   if (!validText(question, 1200) || !Array.isArray(evidence) || evidence.length > 128 ||
       !Array.isArray(constraints) || constraints.length > 32 || constraints.some(v => !validText(v, 500)) ||
       !Array.isArray(knowledgeGaps) || knowledgeGaps.length > 32 ||
+      !isRecord(budget) || !Number.isSafeInteger(budget.maxExperiments) || budget.maxExperiments < 1 ||
+      budget.maxExperiments > 12 || !Number.isSafeInteger(budget.maxCostUnits) ||
+      budget.maxCostUnits < 0 || budget.maxCostUnits > 100000 ||
       !Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 180000) fail('RESEARCH_ROLE_CYCLE_INPUT_INVALID');
+  const evidenceIds = new Set();
+  for (const item of evidence) {
+    if (!isRecord(item) || !validId(item.id) || !validText(item.kind, 64) || !validText(item.description, 1000) ||
+        !['measured','published','derived','assumption','generated','missing'].includes(item.status) ||
+        (item.sourceRef !== undefined && item.sourceRef !== null && !validText(item.sourceRef, 512)) ||
+        evidenceIds.has(item.id)) fail('RESEARCH_ROLE_CYCLE_EVIDENCE_INVALID');
+    evidenceIds.add(item.id);
+  }
+  for (const gap of knowledgeGaps) {
+    if (!isRecord(gap) || !validId(gap.id) || !validText(gap.question) || !validText(gap.reason) ||
+        !Array.isArray(gap.requiredEvidence) || gap.requiredEvidence.length > 8 ||
+        gap.requiredEvidence.some(value => !validText(value, 200)) ||
+        !Number.isInteger(gap.priority) || gap.priority < 1 || gap.priority > 5) fail('RESEARCH_ROLE_CYCLE_GAP_INVALID');
+  }
   const controller = new AbortController();
   const abort = () => controller.abort(signal?.reason ?? new Error('RESEARCH_ROLE_CYCLE_ABORTED'));
   if (signal?.aborted) abort();
