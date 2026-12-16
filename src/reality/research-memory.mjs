@@ -118,7 +118,7 @@ export function compileResearchMemory({ question, cycles, knowledgeGaps = [], ca
     resolvedKnowledgeGaps: resolvedGaps,
     nextIteration: { ranked, selected: selected.map(item => item.id),
       designBrief: selected.length ? null : { reason: unresolvedGaps.length ? 'No affordable, non-repeated candidate currently covers an unresolved gap.'
-        : 'No unresolved knowledge gaps or candidate experiments were supplied.',
+        : 'No unresolved knowledge gaps remain after the verified outcomes; no further experiment is selected.',
         requiredDesignFeatures: unresolvedGaps.flatMap(gap => gap.requiredEvidence).slice(0, 16),
         unresolvedGapIds: unresolvedGaps.map(gap => gap.id) } },
     interpretation: { successMeans: 'Only the declared numeric criteria were satisfied for the supplied source-linked observations.',
