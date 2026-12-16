@@ -36,6 +36,8 @@ test("new bot conversations load a guided, mobile-first intake", () => {
   assert.match(worker, /BOT_CONVERSATION_CONTEXT_MISMATCH/);
   assert.match(worker, /BOT_CONVERSATION_CONTEXT_NOT_BOUND_TO_MISSION/);
   assert.match(worker, /persistedBotContextRaw/);
+  assert.match(worker, /botConversationContextPinned/);
+  assert.match(worker, /pinnedExistingProfile/);
 });
 
 test("bot conversation intake has restrained desktop and thumb-friendly phone layouts", () => {
