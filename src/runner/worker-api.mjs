@@ -1768,7 +1768,7 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
   });
   if (!lease?.claimed) throw new Error(lease?.reason || 'MISSION_RUN_LEASE_UNAVAILABLE');
   return { missionId, history, events: priorEvents, runId: effectiveRunId, resumed,
-    botConversationContext,
+    botConversationContext, botConversationContextPinned: Boolean(persistedBotContextRaw),
     leaseGeneration: lease.generation, images: persistedImage ? [persistedImage] : [] };
 }
 async function appendChatMissionEvent(projectCoordinator, { projectId, missionId, runId, attemptId, type, payload, idempotencyKey = null }) {
@@ -1865,7 +1865,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     const selected = await projectCoordinator.getBotProfile({
       id: botConversationContext.profile.id, version: botConversationContext.profile.version
     });
-    if (!selected || selected.status !== 'active' ||
+    const pinnedExistingProfile = missionContext?.botConversationContextPinned === true;
+    if (!selected || (!pinnedExistingProfile && selected.status !== 'active') ||
         String(selected.version) !== botConversationContext.profile.version) {
       throw new Error('BOT_CONVERSATION_PROFILE_NOT_ACTIVE');
     }
