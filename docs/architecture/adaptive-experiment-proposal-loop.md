@@ -16,7 +16,7 @@ Each proposed step is checked against the exact registered executor tool input s
 
 The Product Genome is a read-only projection, not a second store. It verifies the existing journal chain and keeps source inspection, owner requirements, runtime observations and independent conclusions separate. Missing evidence remains missing; `unknown`, `not_run`, `timed_out` and `cancelled` never count as a pass.
 
-The Product Genome excludes its own `product.genome_snapshot` reference and `adaptive_experiment.proposed` events from its digest input. This avoids self-reference and prevents a proposal from being misclassified as a runtime observation.
+The Product Genome excludes its own `product.genome_snapshot` reference, `adaptive_experiment.proposed` events and the `mission_propose_adaptive_experiment` tool receipt from its digest input. This avoids self-reference and prevents a proposal from being misclassified as a runtime observation.
 
 A proposal receipt records the contract digest, plan and Product Genome digests, exact Mission fence, bounded budget, used capability IDs and exact executor/verifier binding versions. The proposal key includes the Product Genome digest and binding manifest, so an identical proposal under an unchanged source/binding state replays idempotently; changed source or bindings produce a distinct proposal.
 
