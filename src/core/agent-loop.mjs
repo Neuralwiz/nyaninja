@@ -392,7 +392,10 @@ export async function runAgent({
    }
   }
   const adaptiveContext=adaptiveStrategy.describe({availableTools:registry.listForModel({capabilities:toolCapabilities}),remainingRunMs:remainingRunMs(),maxRunMs:policy.maxRunMs});
-  const adaptiveMessage={role:'system',content:'ADAPTIVE STRATEGY CONTEXT (runtime-derived; guidance only, executor policy remains authoritative): '+JSON.stringify(adaptiveContext)};
+  const adaptiveContextDigest=digest(JSON.stringify(adaptiveContext));
+  const adaptiveReceipt=await record({kind:'cognition',name:'adaptive.strategy_snapshot',status:'completed',input:{step,contextDigest:adaptiveContextDigest},output:{availableToolCount:adaptiveContext.availableToolCount,recentFailureCount:adaptiveContext.recentFailures.length,remainingBudgetFraction:adaptiveContext.remainingBudgetFraction}});
+  const adaptiveMessage={role:'system',content:'ADAPTIVE STRATEGY CONTEXT (runtime-derived; guidance only, executor policy remains authoritative): '+JSON.stringify({...adaptiveContext,receiptId:adaptiveReceipt.id,contextDigest:adaptiveContextDigest})};
+  emit({type:'agent.strategy_context_ready',step,receipt:adaptiveReceipt.id,availableToolCount:adaptiveContext.availableToolCount,recentFailureCount:adaptiveContext.recentFailures.length});
   const adaptiveIndex=messages.findIndex(message=>message?.role==='system'&&typeof message.content==='string'&&message.content.startsWith('ADAPTIVE STRATEGY CONTEXT (runtime-derived; guidance only, executor policy remains authoritative):'));
   if(adaptiveIndex>=0)messages[adaptiveIndex]=adaptiveMessage;else messages.push(adaptiveMessage);
   emit({type:'agent.step_started',step});
