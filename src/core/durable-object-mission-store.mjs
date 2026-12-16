@@ -205,6 +205,8 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
           !isRecord(selfModel.missionExecution) ||
           !Array.isArray(selfModel.missionExecution.verifiedBindings) ||
           !Number.isSafeInteger(now) || now < 0) fail('BOT_RUNTIME_READINESS_INVALID');
+      const { digest: selfModelDigest, ...selfModelSnapshot } = selfModel;
+      if (sha256(canonicalJson(selfModelSnapshot)) !== selfModelDigest) fail('BOT_RUNTIME_READINESS_DIGEST_INVALID');
       const profiles = selfModel.bots.profiles.map(profile => {
         if (!isRecord(profile) || typeof profile.id !== 'string' || typeof profile.version !== 'string' ||
             !['ready', 'blocked'].includes(profile.executionStatus) ||
@@ -244,8 +246,9 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
       const record = storage.kv.get(botRuntimeReadinessKey(projectId));
       if (!isRecord(record) || record.schema !== 'nyaninja/bot-runtime-readiness/v1' || record.projectId !== projectId) return null;
       const observed = Date.parse(record.observedAt);
-      const ageMs = Number.isFinite(observed) ? Math.max(0, now - observed) : Number.POSITIVE_INFINITY;
-      return clone({ ...record, freshness: ageMs <= maxAgeMs ? 'fresh' : 'stale', ageMs: Number.isFinite(ageMs) ? ageMs : null });
+      const ageMs = Number.isFinite(observed) ? now - observed : Number.POSITIVE_INFINITY;
+      const fresh = ageMs >= 0 && ageMs <= maxAgeMs;
+      return clone({ ...record, freshness: fresh ? 'fresh' : 'stale', ageMs: Number.isFinite(ageMs) ? ageMs : null });
     },
     async listBotProfiles({ includeRetired = false, limit = 100 } = {}) {
       if (typeof includeRetired !== 'boolean' || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
