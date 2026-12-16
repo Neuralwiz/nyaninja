@@ -6,6 +6,7 @@ import {buildSystemSelfModel,formatSystemSelfModel} from './system-self-model.mj
 import {createProgressLedger,describeNoProgress} from './progress-ledger.mjs';
 import {classifyExecutionBlocker,buildExecutionRecoveryInstruction} from './execution-recovery.mjs';
 import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
+import {createAdaptiveStrategyEngine} from './adaptive-strategy-engine.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const bounded=(value,limit=12000)=>{
  let text; try{text=JSON.stringify(boundedPayload(value,limit));}catch{text='[unserializable output]';}
@@ -341,6 +342,12 @@ export async function runAgent({
  // Suppress a runtime capability after its first deterministic block. Rebuild this set from
  // checkpointed recovery instructions so a Worker restart cannot cause the same shell retry.
  const suppressedTools=new Map();
+ const adaptiveStrategy=createAdaptiveStrategyEngine();
+ for(const receipt of allReceipts) {
+  if(receipt?.kind==='tool'&&['failed','unknown'].includes(receipt.status)&&typeof receipt.name==='string'&&receipt.input&&typeof receipt.input==='object'&&!Array.isArray(receipt.input)) {
+   try { adaptiveStrategy.recordOutcome({toolName:receipt.name,arguments:receipt.input,status:receipt.status,reason:receipt.output?.error??receipt.output?.reason,receiptId:receipt.id}); } catch {}
+  }
+ }
  for(const message of messages) {
   if(message?.role!=='system'||typeof message.content!=='string')continue;
   if(!message.content.startsWith('EXECUTION RECOVERY DECISION'))continue;
@@ -384,6 +391,10 @@ export async function runAgent({
     emit({type:'agent.context_rebased',step,beforeChars:size,afterChars:after});
    }
   }
+  const adaptiveContext=adaptiveStrategy.describe({availableTools:registry.listForModel({capabilities:toolCapabilities}),remainingRunMs:remainingRunMs(),maxRunMs:policy.maxRunMs});
+  const adaptiveMessage={role:'system',content:'ADAPTIVE STRATEGY CONTEXT (runtime-derived; guidance only, executor policy remains authoritative): '+JSON.stringify(adaptiveContext)};
+  const adaptiveIndex=messages.findIndex(message=>message?.role==='system'&&typeof message.content==='string'&&message.content.startsWith('ADAPTIVE STRATEGY CONTEXT (runtime-derived; guidance only, executor policy remains authoritative):'));
+  if(adaptiveIndex>=0)messages[adaptiveIndex]=adaptiveMessage;else messages.push(adaptiveMessage);
   emit({type:'agent.step_started',step});
   emit({type:'agent.model_started',step,provider:model.provider??null,model:model.model??null});
   const modelStartedAt=new Date(now()).toISOString(); let response,modelError=null;
@@ -614,6 +625,15 @@ export async function runAgent({
     const receipt=await record({kind:'tool',name:tool.name,status:'blocked',input:{bytes:serializedArguments.length},output:{reason:'TOOL_INPUT_TOO_LARGE'}});
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({status:'blocked',receipt:receipt.id})}); emit({type:'agent.tool_blocked',name:tool.name}); continue;
    }
+   const adaptiveCheck=adaptiveStrategy.inspectAction({toolName:tool.name,arguments:call.arguments});
+   if(!adaptiveCheck.allowed) {
+    const receipt=await record({kind:'tool',name:tool.name,status:'blocked',input:{actionDigest:adaptiveCheck.actionDigest},output:{reason:adaptiveCheck.reason,previousStatus:adaptiveCheck.previousStatus,previousReason:adaptiveCheck.previousReason,previousReceiptId:adaptiveCheck.previousReceiptId}});
+    const recoveryHint=adaptiveCheck.instruction+' The prior receipt is '+String(adaptiveCheck.previousReceiptId??'unavailable')+'. Choose a different registered tool or a genuinely different evidence-based action.';
+    messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({status:'blocked',reason:adaptiveCheck.reason,previousStatus:adaptiveCheck.previousStatus,previousReason:adaptiveCheck.previousReason,receipt:receipt.id,recoveryHint})});
+    messages.push({role:'system',content:'ADAPTIVE STRATEGY CHANGE REQUIRED: '+recoveryHint});
+    emit({type:'agent.strategy_repeat_suppressed',name:tool.name,reason:adaptiveCheck.reason,previousStatus:adaptiveCheck.previousStatus,receipt:receipt.id});
+    continue;
+   }
    let workspaceRevision = null;
    if (typeof getWorkspaceRevision === 'function') {
     try {
@@ -812,6 +832,7 @@ export async function runAgent({
     await idempotency.update(key,{runId,status,executionId,operationId:key,tool:tool.name,arguments:call.arguments});
     const diagnostic=safeToolDiagnostic(error?.message||error);
     const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{error:diagnostic,idempotencyKey:key,operationId:key,effectState:status==='unknown'?'reconciliation_required':'failed',...(error?.validation?{validation:error.validation}:{})},startedAt:toolStartedAt});
+    if(status==='failed'||status==='unknown')adaptiveStrategy.recordOutcome({toolName:tool.name,arguments:call.arguments,status,reason:diagnostic,receiptId:receipt.id});
     const rawFailure=String(error?.message||'TOOL_EXECUTION_FAILED');
     const failureCode=/^[A-Z0-9_:-]{1,100}$/.test(rawFailure)?rawFailure:'TOOL_EXECUTION_FAILED';
     const diagnosis=classifyExecutionBlocker({code:failureCode,toolName:tool.name,availabilityReason:tool.availabilityReason,message:rawFailure});
