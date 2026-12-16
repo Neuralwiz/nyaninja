@@ -76,10 +76,10 @@ button,input,textarea,select{font-family:var(--font-sans)}
 .mission-library-close,.asset-library-close{border-radius:10px}.asset-library-toolbar button,.memory-save{border-radius:10px}.asset-library-grid{gap:12px}
 @media(min-width:701px){.studio:not(.studio-open) .operator{--chat-gutter:max(28px,calc((100% - var(--chat-max))/2))}}
 @media(max-width:700px){
- :root{--studio-header-base:52px}.studio-header{gap:8px;padding-inline:12px}.studio-brand{gap:7px}.studio-header-state{font-size:11px}
+ :root{--studio-header-base:52px}.studio-header{gap:8px;padding-inline:12px}.studio-brand{gap:7px}.studio-header-state{font-size:12px}
  .operator-empty{padding:12px 16px 6px}.identity{padding:8px 0 12px}.studio .ninja-emblem{width:30px}
  .home-prompt-title{margin-top:14px;font-size:clamp(28px,7.4vw,35px)}.home-sub{max-width:340px;font-size:12.5px}
- .starters{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:19px}.starter{min-height:45px;padding-inline:11px;font-size:11.5px}
+ .starters{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:19px}.starter{min-height:45px;padding-inline:11px;font-size:12px}
  .chat-log{padding:20px 16px 28px}.studio .chat-log.active{gap:23px}.studio .chat-message.user{max-width:90%}
  .prompt-row,.studio .prompt-row{width:calc(100% - 24px);min-height:57px;margin-bottom:max(7px,var(--studio-safe-bottom));padding:7px 8px 7px 12px;border-radius:17px}
  .studio .send{width:44px;min-width:44px;height:44px}.turn-panel{max-height:25dvh}
