@@ -197,7 +197,11 @@ try {
     if (label === 'desktop') {
       if (await page.locator('#studioRail').evaluate(node => node.hidden)) await page.locator('#studioMenuToggle').click();
       await page.locator('#newMissionButton').click();
-      await page.waitForTimeout(300);
+      await page.locator('.bot-intake').waitFor({ state: 'visible', timeout: 3000 });
+      await page.locator('.bot-intake-goal').fill('Starta en ny konversation innan nästa asset pack skapas.');
+      await page.locator('.bot-intake-start').click();
+      await page.locator('.bot-intake').waitFor({ state: 'hidden', timeout: 3000 });
+      await page.waitForFunction(() => document.querySelector('#commandInput')?.value.includes('Starta en ny konversation'));
       check('desktop: a new chat takes the old build off Studio', !(await page.locator('#buildBoard').count()) && !(await page.locator('#gameRoom.building').count()));
     }
     scenario = 'pack';
