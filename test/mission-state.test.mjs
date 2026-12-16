@@ -870,4 +870,10 @@ test('adaptive experiment proposals append evidence without changing Mission lif
   assert.equal(m.planDigest, priorPlanDigest);
   assert.equal(m.version, priorVersion + 1);
   assert.equal(m.lastEventType, 'mission.experiment_proposed');
+  assert.throws(() => apply(m, 'mission.experiment_proposed', {
+    proposalReceiptHash: 'a'.repeat(64), contractDigest: 'b'.repeat(64),
+    productGenomeDigest: 'c'.repeat(64), planDigest: 'd'.repeat(64),
+    runId: 'run-1', attemptId: 'attempt-1', generation: 1,
+    stepCount: 2, executionStatus: 'passed'
+  }), /MISSION_EXPERIMENT_PROPOSAL_INVALID/);
 });
