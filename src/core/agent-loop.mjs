@@ -592,7 +592,7 @@ export async function runAgent({
     if(blockedReason!=='TOOL_ARGUMENTS_INVALID')suppressedTools.set(toolName,blockedReason);
     const adaptive=await chooseAdaptiveStrategy({toolName,diagnosis,failedStatus:'blocked',failureCode:blockedReason});
     const strategyReceipt=await record({kind:'strategy',name:'adaptive.strategy_decision',status:adaptive.selected?'ok':'blocked',
-     input:{failedTool:toolName,reason:blockedReason,environmentDigest:environment.digest},
+     input:{failedTool:toolName,reason:blockedReason,environmentDigest:adaptive.environmentDigest},
      output:adaptive});
     const alternatives=adaptive.alternatives.map(item=>item.toolName);
     const recoveryInstruction=buildExecutionRecoveryInstruction({toolName,diagnosis,availableTools:alternatives,missingCapabilities,runId})+
@@ -833,7 +833,7 @@ export async function runAgent({
     if(diagnosis.category==='capability_unavailable')suppressedTools.set(tool.name,failureCode);
     const adaptive=await chooseAdaptiveStrategy({toolName:tool.name,diagnosis,failedStatus:status,failureCode});
     const strategyReceipt=await record({kind:'strategy',name:'adaptive.strategy_decision',status:adaptive.selected?'ok':'blocked',
-     input:{failedTool:tool.name,reason:failureCode,failedStatus:status,environmentDigest:environment.digest},
+     input:{failedTool:tool.name,reason:failureCode,failedStatus:status,environmentDigest:adaptive.environmentDigest},
      output:adaptive});
     const alternatives=adaptive.alternatives.map(item=>item.toolName);
     const recoveryInstruction=buildExecutionRecoveryInstruction({toolName:tool.name,diagnosis,availableTools:alternatives,runId})+
