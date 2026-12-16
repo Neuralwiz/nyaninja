@@ -295,7 +295,7 @@ class BotConversationIntake {
       $("#newMissionButton")?.click();
       const missionId = localStorage.getItem("nyaninja.mission.v1:" + projectId);
       if (!missionId || missionId === priorMissionId) throw new Error("BOT_CONVERSATION_MISSION_NOT_CREATED");
-      if (boundContext.profile || boundContext.repository) {
+      if (boundContext.profile || boundContext.repository || boundContext.executionMode === "team") {
         localStorage.setItem("nyaninja.bot-conversation-context.v1:" + projectId + ":" + missionId, JSON.stringify(boundContext));
       }
       this.dialog.close();
