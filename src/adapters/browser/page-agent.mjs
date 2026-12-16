@@ -92,9 +92,15 @@ export function nyaninjaPage(op, input = {}) {
     return clean(el.innerText || el.textContent, 120) ||
       clean(el.getAttribute('title') || el.getAttribute('placeholder') || el.getAttribute('name'), 120);
   };
-  const isSensitive = el => String(el.type).toLowerCase() === 'password' ||
-    /cc-|one-time-code|current-password|new-password/.test(String(el.autocomplete || '')) ||
-    /card|cvc|cvv|iban|ssn|personnummer|password|losenord|lösenord/i.test(String(el.name || el.id || ''));
+  const isSensitive = el => {
+    const hints = [el.type, el.autocomplete, el.name, el.id, el.getAttribute('aria-label'),
+      el.getAttribute('placeholder'), nameOf(el),
+      ...(el.labels ? Array.from(el.labels, label => label.innerText || label.textContent) : [])]
+      .filter(Boolean).join(' ').toLowerCase();
+    return String(el.type).toLowerCase() === 'password' ||
+      /cc-|one-time-code|current-password|new-password/.test(String(el.autocomplete || '')) ||
+      /card|cvc|cvv|iban|bic|swift|routing(?:number)?|account(?:number)?|ssn|social.?security|national.?id|personnummer|samordningsnummer|bankid|tax.?id|passport|passnummer|driver.?s.?license|körkort|födelsedatum|birth.?date|date.?of.?birth|verification.?code|engångskod|säkerhetskod|password|passcode|otp|losenord|lösenord|api.?key|access.?token|secret|recovery.?code/i.test(hints);
+  };
   const isVisible = el => {
     const rect = el.getBoundingClientRect();
     if (rect.width < 1 || rect.height < 1) return false;
