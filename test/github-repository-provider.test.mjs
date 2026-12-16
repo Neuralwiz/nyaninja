@@ -282,3 +282,77 @@ test('GitHub provider rejects tampered and non-UTF-8 blobs from pinned snapshots
     /GITHUB_REPOSITORY_FILE_NOT_UTF8/);
 });
 
+
+
+test('GitHub snapshot materialization blocks workspace-incompatible manifests before fetching blobs', async () => {
+  const base = {
+    '/user/installations?per_page=100&page=1': { installations: [{ id: 7 }] },
+    '/user/installations/7/repositories?per_page=100&page=1': { repositories: [
+      { id: 42, full_name: repo, name: 'NyaNinja', owner: { login: 'Neuralwiz' }, default_branch: 'main' }
+    ] },
+    '/repos/Neuralwiz/NyaNinja': { id: 42, default_branch: 'main' },
+    '/repos/Neuralwiz/NyaNinja/commits/main': { sha: 'a'.repeat(40), commit: { tree: { sha: 'b'.repeat(40) } } }
+  };
+  const tooLarge = createGitHubRepositoryProvider({
+    accessToken: 'ghu_test_token_123456',
+    fetchImpl: fixtureFetch({
+      ...base,
+      '/repos/Neuralwiz/NyaNinja/git/trees/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb?recursive=1': {
+        truncated: false, tree: [{ path: 'src/large.mjs', mode: '100644', type: 'blob', sha: 'c'.repeat(40), size: 256 * 1024 + 1 }]
+      }
+    })
+  });
+  const oversizedSnapshot = await tooLarge.createSnapshot({ repository: repo });
+  let writerCalled = false;
+  await assert.rejects(tooLarge.materializeSnapshot({
+    snapshot: oversizedSnapshot,
+    writeFiles: async () => { writerCalled = true; return { committed: true, durable: true }; }
+  }), /GITHUB_SNAPSHOT_WORKSPACE_PREFLIGHT_BLOCKED/);
+  assert.equal(writerCalled, false);
+
+  const collision = createGitHubRepositoryProvider({
+    accessToken: 'ghu_test_token_123456',
+    fetchImpl: fixtureFetch({
+      ...base,
+      '/repos/Neuralwiz/NyaNinja/git/trees/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb?recursive=1': {
+        truncated: false, tree: [
+          { path: 'src/App.mjs', mode: '100644', type: 'blob', sha: 'c'.repeat(40), size: 1 },
+          { path: 'src/app.mjs', mode: '100644', type: 'blob', sha: 'd'.repeat(40), size: 1 }
+        ]
+      }
+    })
+  });
+  const collisionSnapshot = await collision.createSnapshot({ repository: repo });
+  await assert.rejects(collision.materializeSnapshot({
+    snapshot: collisionSnapshot,
+    writeFiles: async () => { writerCalled = true; return { committed: true, durable: true }; }
+  }), /GITHUB_SNAPSHOT_WORKSPACE_PREFLIGHT_BLOCKED/);
+  assert.equal(writerCalled, false);
+});
+
+test('GitHub snapshot materialization rejects binary and non-UTF-8 blobs before workspace commit', async () => {
+  const binary = Buffer.from([0xff, 0xfe, 0xfd]);
+  const sha = createHash('sha1').update('blob ' + binary.length + '\\0').update(binary).digest('hex');
+  const fetchImpl = fixtureFetch({
+    '/user/installations?per_page=100&page=1': { installations: [{ id: 7 }] },
+    '/user/installations/7/repositories?per_page=100&page=1': { repositories: [
+      { id: 42, full_name: repo, name: 'NyaNinja', owner: { login: 'Neuralwiz' }, default_branch: 'main' }
+    ] },
+    '/repos/Neuralwiz/NyaNinja': { id: 42, default_branch: 'main' },
+    '/repos/Neuralwiz/NyaNinja/commits/main': { sha: 'a'.repeat(40), commit: { tree: { sha: 'b'.repeat(40) } } },
+    '/repos/Neuralwiz/NyaNinja/git/trees/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb?recursive=1': {
+      truncated: false, tree: [{ path: 'assets/binary.dat', mode: '100644', type: 'blob', sha, size: binary.length }]
+    },
+    ['/repos/Neuralwiz/NyaNinja/git/blobs/' + sha]: {
+      sha, encoding: 'base64', size: binary.length, content: binary.toString('base64')
+    }
+  });
+  const provider = createGitHubRepositoryProvider({ accessToken: 'ghu_test_token_123456', fetchImpl });
+  const snapshot = await provider.createSnapshot({ repository: repo });
+  let writerCalled = false;
+  await assert.rejects(provider.materializeSnapshot({
+    snapshot,
+    writeFiles: async () => { writerCalled = true; return { committed: true, durable: true }; }
+  }), /GITHUB_SNAPSHOT_FILE_NOT_UTF8/);
+  assert.equal(writerCalled, false);
+});
