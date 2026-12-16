@@ -45,7 +45,7 @@ The first executable slice now lives in the existing Mission runtime:
 - `test/mars-habitat-model.test.mjs` — deterministic replay, matched-scenario, tamper and journal tests.
 - `docs/architecture/mars-habitat-resource-model-v1.md` — exact units, assumptions, disturbance semantics and omissions.
 
-The current model compares a baseline and 1–4 candidates against the same explicit scenario set. It tracks stored power, water, oxygen and food reserves, plus a coarse thermal-availability indicator. Fault events cover dust-related generation loss, water leakage, oxygen-generation loss, food-production loss and thermal-availability loss. Its output is explicitly conceptual simulation evidence only. It is not a full habitat model and has no NASA data calibration.
+The current model compares a baseline and 1–4 candidates on matched discovery scenarios, selects using discovery metrics only, then evaluates only the baseline and selected candidate on a disjoint sealed holdout set. It tracks stored power, water, oxygen and food reserves, plus a coarse thermal-availability indicator. Fault events cover dust-related generation loss, water leakage, oxygen-generation loss, food-production loss and thermal-availability loss. Its output is explicitly conceptual simulation evidence only. It is not a full habitat model and has no NASA data calibration.
 
 This is a deliberately small first slice. Before using it for any external engineering claim, the next work must add explicit configurable thresholds, parameter provenance, fault/repair and spares/crew-time dynamics, uncertainty analysis, independent benchmark reproduction and comparison against documented test data.
 
