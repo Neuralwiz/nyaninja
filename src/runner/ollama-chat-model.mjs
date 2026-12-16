@@ -119,11 +119,17 @@ export function createOllamaChatModel({
           outputTokens: usage?.output_tokens ?? null,
           finishReason: typeof choice.finish_reason === 'string' ? choice.finish_reason : 'unknown'
         };
-        const calls = (message.tool_calls ?? []).map(call => ({
-          id: String(call.id ?? ''),
-          name: call.function?.name,
-          arguments: parseArguments(call.function?.arguments ?? '{}')
-        }));
+        if (!Array.isArray(message.tool_calls ?? []) || (message.tool_calls ?? []).length > 24) {
+          throw new Error('OLLAMA_CHAT_TOOL_CALLS_INVALID');
+        }
+        const calls = (message.tool_calls ?? []).map(call => {
+          const id = typeof call?.id === 'string' ? call.id : '';
+          const name = call?.function?.name;
+          if (!id || id.length > 128 || !/^[a-zA-Z0-9_-]{1,64}$/.test(name ?? '')) {
+            throw new Error('OLLAMA_CHAT_TOOL_CALL_INVALID');
+          }
+          return { id, name, arguments: parseArguments(call.function?.arguments ?? '{}') };
+        });
         if (calls.length) {
           onEvent?.({ type: 'model_progress', phase: 'local_tool_calls', count: calls.length });
           return { kind: 'tool_calls', calls, usage, telemetry };
