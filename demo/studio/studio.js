@@ -1303,7 +1303,16 @@ async function streamChat({message,history,image,webSearch,clientMessageId,signa
  if(!missionId)throw new Error("MISSION_ID_REQUIRED");
  const response=attach
   ?await fetch(liveRunPath(missionId)+"?after="+attach.after+"&epoch="+encodeURIComponent(attach.epoch||""),{headers:{accept:"text/event-stream","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store",signal})
-  :await fetch("/api/chat",{method:"POST",headers:{"content-type":"application/json","x-nyaninja-project-key":projectAccessKey},body:JSON.stringify({message,history,images:image?[image]:[],webSearch,stream:true,projectId,missionId,clientMessageId:clientMessageId||crypto.randomUUID()}),signal});
+  :await (async()=>{
+    let botConversationContext=null;
+    try{
+      const raw=localStorage.getItem("nyaninja.bot-conversation-context.v1:"+projectId+":"+missionId);
+      if(raw)botConversationContext=JSON.parse(raw);
+    }catch{}
+    const requestBody={message,history,images:image?[image]:[],webSearch,stream:true,projectId,missionId,clientMessageId:clientMessageId||crypto.randomUUID()};
+    if(botConversationContext)requestBody.botConversationContext=botConversationContext;
+    return fetch("/api/chat",{method:"POST",headers:{"content-type":"application/json","x-nyaninja-project-key":projectAccessKey},body:JSON.stringify(requestBody),signal});
+  })();
  if(!response.ok){
   let detail={};try{detail=await response.json()}catch{}
   const code=detail.error||"CHAT_REQUEST_FAILED";
