@@ -18,7 +18,7 @@ const LIMITS = Object.freeze({
 
 function validateHabitat(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) fail('HABITAT_CONFIG_INVALID');
-  const required = ['crew', 'power', 'water', 'oxygen', 'food', 'thermal'];
+  const required = ['power', 'water', 'oxygen', 'food', 'thermal'];
   if (required.some(key => !input[key] || typeof input[key] !== 'object')) fail('HABITAT_CONFIG_INVALID');
   const { crew } = input;
   if (!Number.isSafeInteger(crew) || !bounded(crew, ...LIMITS.crew)) fail('HABITAT_CREW_INVALID');
