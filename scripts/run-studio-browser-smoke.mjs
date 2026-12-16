@@ -157,7 +157,9 @@ try {
       assert.equal(body.expectedCurrentVersion, null);
       assert.equal(body.profile.mode, 'mission_worker');
       assert.equal(body.profile.independentReviewRequired, true);
-      assert.equal(body.profile.workspaceScope, body.profile.maxRisk === 'write' ? 'task_snapshot' : 'none');
+      assert.equal(body.profile.workspaceScope, body.profile.maxRisk === 'read' ? 'none' : 'task_snapshot');
+      assert.deepEqual(body.profile.capabilities, [{ id: 'web.research', version: '2.0.0' }]);
+      assert.deepEqual(body.profile.permissions, ['web.read']);
       const profile = { ...body.profile, digest: 'b'.repeat(64), status: 'active', createdAt: new Date().toISOString() };
       botRegistry.push(profile);
       await route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ ok: true, profile }) });
@@ -172,6 +174,23 @@ try {
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, profile: botRegistry[index] }) });
       return;
     }
+    if (new URL(request.url()).pathname.endsWith('/readiness')) {
+      await route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({ ok: true, readiness: {
+          schema: 'nyaninja/bot-runtime-readiness/v1', freshness: 'fresh',
+          missionExecution: { enabled: true, reason: null, verifiedBindings: [{
+            capability: { id: 'web.research', version: '2.0.0' },
+            executor: { name: 'read_web', version: '1.0.0', risk: 'read' },
+            verifier: { name: 'verify_web', version: '1.0.0' }, permissions: ['web.read']
+          }] },
+          profiles: botRegistry.filter(profile => profile.status !== 'retired').map(profile => ({
+            id: profile.id, version: profile.version, executionStatus: 'ready', blockers: []
+          }))
+        } })
+      });
+      return;
+    }
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -183,17 +202,15 @@ try {
   await page.waitForFunction(() => document.querySelector('#botStudioList')?.textContent.includes('Research specialist'));
   assert.equal(await page.locator('#botStudio').evaluate(node => node.hidden), false, 'Bot Studio did not open');
   assert.equal(await page.locator('#botStudioToggle').getAttribute('aria-expanded'), 'true', 'Bot Studio toggle state is not synchronized');
-  assert.equal(await page.locator('#botStudioList .bot-profile-state').textContent(), 'Registrerad', 'registry status is not shown');
-  assert.match(await page.locator('#botStudioList').textContent(), /Körberedskap kräver separat verifierade/, 'profile registration must not claim executor/verifier readiness');
+  assert.equal(await page.locator('#botStudioList .bot-profile-state').textContent(), 'Körklar · kontrollerad', 'runtime readiness projection is not shown');
+  assert.match(await page.locator('#botStudioList').textContent(), /Senast kontrollerad mot aktuell executor/, 'ready status must be tied to the latest runtime observation');
   assert.equal(await page.locator('#botStudioCount').textContent(), '1', 'profile count is incorrect');
   await page.screenshot({ path: resolve(OUTPUT, 'phone-bot-studio-roster.png') });
   await page.locator('#botCreateOpen').click();
   await page.locator('#botCreateForm [name="id"]').fill('qa-reviewer');
   await page.locator('#botCreateForm [name="role"]').fill('QA reviewer');
   await page.locator('#botCreateForm [name="description"]').fill('Challenges implementation claims and reports reproducible failures.');
-  await page.locator('#botCreateForm [name="capabilityId"]').fill('web.research');
-  await page.locator('#botCreateForm [name="capabilityVersion"]').fill('2.0.0');
-  await page.locator('#botCreateForm [name="permissions"]').fill('web.read');
+  await page.locator('#botCreateForm [name="capability"]').selectOption('web.research@2.0.0');
   await page.locator('#botCreateSubmit').click();
   await page.waitForFunction(() => document.querySelector('#botStudioList')?.textContent.includes('QA reviewer'));
   assert.equal(await page.locator('#botStudioCount').textContent(), '2', 'new profile was not loaded from the registry');
