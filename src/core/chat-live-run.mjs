@@ -329,6 +329,11 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
       return json(404, { ok: false, error: 'LIVE_RUN_NOT_FOUND' });
     },
     async stop() {
+      // A start reservation owns the launch before its upstream stream is available.
+      // Wait for that bounded launch to resolve, then cancel the resulting pump below.
+      // Otherwise stop could mark the record stopped while the paid run starts afterward.
+      const pendingStart = starting;
+      if (pendingStart) await pendingStart.promise;
       const record = await storage.get(LIVE_RUN_RECORD_KEY);
       if (pump) {
         pump.stopped = true;
@@ -343,7 +348,9 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
     },
     /** The owner deleted this conversation: drop the retained replay and its record. Refused while a run is live. */
     async forget() {
-      if (pump) return json(409, { ok: false, error: 'MISSION_RUN_ALREADY_ACTIVE' });
+      // Deletion must not race a launch that has reserved the Mission but has not
+      // received its upstream stream yet.
+      if (pump || starting) return json(409, { ok: false, error: 'MISSION_RUN_ALREADY_ACTIVE' });
       await storage.delete(LIVE_RUN_RECORD_KEY);
       endAll('forgotten');
       frames = []; replayBytes = 0; replayFloor = 0; finished = null; epoch = null; seq = 0;
