@@ -115,9 +115,16 @@ export function planAutonomousResearch(input = {}) {
 
 function normalizedizedUnique(values) { return [...new Set(values.map(v => v.id))]; }
 
-export function transitionResearchLifecycle(current, next) {
+export function transitionResearchLifecycle(current, next, receipts = {}) {
   if (!STATES.has(current) || !STATES.has(next) || !TRANSITIONS[current].has(next)) fail('RESEARCH_STATE_TRANSITION_INVALID');
-  return { from: current, to: next, terminal: TERMINAL.has(next), allowedNext: [...TRANSITIONS[next]] };
+  const validReceipt = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+  if (next === 'approved' && !validReceipt(receipts.approvalReceiptSha256)) fail('RESEARCH_APPROVAL_RECEIPT_REQUIRED');
+  if (next === 'running' && !validReceipt(receipts.executionPermitSha256)) fail('RESEARCH_EXECUTION_PERMIT_REQUIRED');
+  if (next === 'completed' && !validReceipt(receipts.independentVerificationSha256)) fail('RESEARCH_INDEPENDENT_VERIFICATION_REQUIRED');
+  return { from: current, to: next, terminal: TERMINAL.has(next), allowedNext: [...TRANSITIONS[next]],
+    approvalReceiptSha256: receipts.approvalReceiptSha256 ?? null,
+    executionPermitSha256: receipts.executionPermitSha256 ?? null,
+    independentVerificationSha256: receipts.independentVerificationSha256 ?? null };
 }
 
 export function verifyAutonomousResearchPlan(plan) {
