@@ -63,9 +63,9 @@ test('handoff ids reject malformed caller-supplied values', () => {
   assert.throws(() => resolveBrowserHandoffId({ requestedHandoffId: 'https://example.com' }), /BROWSER_HANDOFF_ID_INVALID/);
 });
 
-test('portal discovery prompt preserves the official-domain requirement after quoting fix', async () => {
+test('portal discovery search preserves the owner-supplied service and domain constraints', async () => {
   const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
-  assert.ok(source.includes("service's official domain first"));
+  assert.ok(source.includes('constrainPortalSearchQuery(query, body.message)'));
 });
 
 test('browser_handoff exposes and reuses the stable retry id in its tool contract', async () => {
