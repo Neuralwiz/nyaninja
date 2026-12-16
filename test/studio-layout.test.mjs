@@ -367,6 +367,19 @@ test("Studio lists every conversation per project, continues it in place and del
 });
 
 
+test("Bot Studio exposes owner-controlled profile creation and retirement through the durable registry", () => {
+  assert.match(html, /id="botCreateForm"/);
+  assert.match(html, /method:"POST"/);
+  assert.match(html, /method:"DELETE"/);
+  assert.match(html, /expectedCurrentVersion:null/);
+  assert.match(html, /expectedCurrentVersion:profile\.version/);
+  assert.match(html, /workspaceScope:risk==="write"\?"task_snapshot":"none"/);
+  assert.match(html, /independentReviewRequired:true/);
+  assert.match(html, /Verktygs- och verifierarberedskap är ännu inte bekräftad/);
+  assert.match(experienceCssSource, /\.bot-create-form/);
+  assert.match(experienceCssSource, /@media \(max-width:700px\)[\s\S]*?\.bot-create-form/);
+});
+
 test("Bot Studio reads the durable project registry without claiming runtime readiness", () => {
   assert.match(html, /id="botStudioToggle"/);
   assert.match(html, /id="botStudio"[^>]*hidden/);
