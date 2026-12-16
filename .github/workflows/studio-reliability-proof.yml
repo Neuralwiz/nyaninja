@@ -18,6 +18,11 @@ on:
     paths:
       - 'demo/studio/**'
       - 'src/core/web-design-audit.mjs'
+      - 'src/runner/worker-api.mjs'
+      - 'src/runner/chat-run-host.mjs'
+      - 'src/core/chat-live-run.mjs'
+      - 'src/core/chat-mission-recovery.mjs'
+      - 'src/core/mission-replay-projection.mjs'
       - 'scripts/run-studio-*-smoke.mjs'
       - 'package.json'
       - '.github/workflows/studio-reliability-proof.yml'
