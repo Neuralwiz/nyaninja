@@ -9,6 +9,7 @@ import { webProductionGuidance } from '../core/web-production-guidance.mjs';
 import { WEB_DESIGN_AUDIT_EXPRESSION, WEB_PERF_PROBE, webDesignFindings } from '../core/web-design-audit.mjs';
 import { GAME_SLOT_SPEC_PATH } from '../core/game-slot-engine.mjs';
 import { createGameQualityDirectorTool } from '../core/game-quality-director.mjs';
+import { createWorldExperimentTool } from '../core/world-experiment-tool.mjs';
 import { GAME_MOMENTS_PATH } from '../core/game-moments.mjs';
 import { captureActivePageScreenshot, screenshotDataUrl } from '../core/screenshot-image.mjs';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -3629,6 +3630,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         }
       }
     }));
+    registry.register(createWorldExperimentTool({ emit }));
     registry.register(createWebScaffoldTool({ projectCoordinator, emit }));
     registry.register({
       name: 'game_validate_assets',
