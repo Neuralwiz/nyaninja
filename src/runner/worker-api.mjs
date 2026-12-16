@@ -1667,6 +1667,28 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
     throw new Error('BOT_CONVERSATION_CONTEXT_NOT_BOUND_TO_MISSION');
   }
   botConversationContext = persistedBotContext ?? botConversationContext;
+  if (botConversationContext?.profile) {
+    if (typeof projectCoordinator.getBotProfile !== 'function') throw new Error('BOT_CONVERSATION_PROFILE_STORE_UNAVAILABLE');
+    const selected = await projectCoordinator.getBotProfile({
+      id: botConversationContext.profile.id, version: botConversationContext.profile.version
+    });
+    if (!selected || (!persistedBotContextRaw && selected.status !== 'active') ||
+        String(selected.version) !== botConversationContext.profile.version) {
+      throw new Error('BOT_CONVERSATION_PROFILE_NOT_ACTIVE');
+    }
+  }
+  if (botConversationContext?.repository) {
+    if (typeof projectCoordinator.getGitHubRepositorySnapshot !== 'function') throw new Error('BOT_CONVERSATION_REPOSITORY_STORE_UNAVAILABLE');
+    const selected = botConversationContext.repository;
+    const snapshot = await projectCoordinator.getGitHubRepositorySnapshot({
+      projectId, snapshotId: selected.snapshotId
+    });
+    if (!snapshot || snapshot.projectId !== projectId || snapshot.repository !== selected.repository ||
+        snapshot.resolvedCommitSha !== selected.resolvedCommitSha ||
+        snapshot.manifestSha256 !== selected.manifestSha256) {
+      throw new Error('BOT_CONVERSATION_REPOSITORY_SNAPSHOT_MISMATCH');
+    }
+  }
   const append = (type, payload, idempotencyKey, causationId = runId) =>
     projectCoordinator.appendMissionEvent({
       projectId, missionId, type,
@@ -1769,6 +1791,7 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
   if (!lease?.claimed) throw new Error(lease?.reason || 'MISSION_RUN_LEASE_UNAVAILABLE');
   return { missionId, history, events: priorEvents, runId: effectiveRunId, resumed,
     botConversationContext, botConversationContextPinned: Boolean(persistedBotContextRaw),
+    repositoryPlanningOnly: Boolean(botConversationContext?.repository),
     leaseGeneration: lease.generation, images: persistedImage ? [persistedImage] : [] };
 }
 async function appendChatMissionEvent(projectCoordinator, { projectId, missionId, runId, attemptId, type, payload, idempotencyKey = null }) {
@@ -1858,34 +1881,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     : null;
   if (missionContext?.images?.length) images = missionContext.images;
   botConversationContext = missionContext?.botConversationContext ?? botConversationContext;
-  if (botConversationContext?.profile) {
-    if (!projectCoordinator || typeof projectCoordinator.getBotProfile !== 'function') {
-      throw new Error('BOT_CONVERSATION_PROFILE_STORE_UNAVAILABLE');
-    }
-    const selected = await projectCoordinator.getBotProfile({
-      id: botConversationContext.profile.id, version: botConversationContext.profile.version
-    });
-    const pinnedExistingProfile = missionContext?.botConversationContextPinned === true;
-    if (!selected || (!pinnedExistingProfile && selected.status !== 'active') ||
-        String(selected.version) !== botConversationContext.profile.version) {
-      throw new Error('BOT_CONVERSATION_PROFILE_NOT_ACTIVE');
-    }
-  }
-  if (botConversationContext?.repository) {
-    if (!projectCoordinator || typeof projectCoordinator.getGitHubRepositorySnapshot !== 'function') {
-      throw new Error('BOT_CONVERSATION_REPOSITORY_STORE_UNAVAILABLE');
-    }
-    const selected = botConversationContext.repository;
-    const snapshot = await projectCoordinator.getGitHubRepositorySnapshot({
-      projectId, snapshotId: selected.snapshotId
-    });
-    if (!snapshot || snapshot.projectId !== projectId || snapshot.repository !== selected.repository ||
-        snapshot.resolvedCommitSha !== selected.resolvedCommitSha ||
-        snapshot.manifestSha256 !== selected.manifestSha256) {
-      throw new Error('BOT_CONVERSATION_REPOSITORY_SNAPSHOT_MISMATCH');
-    }
-    repositoryPlanningOnly = true;
-  }
+  repositoryPlanningOnly = missionContext?.repositoryPlanningOnly === true;
   const missionId = missionContext?.missionId ?? null;
   const ownerGoal = (Array.isArray(missionContext?.history)
     ? missionContext.history.find(item => item?.role === 'user' && typeof item.content === 'string')?.content
