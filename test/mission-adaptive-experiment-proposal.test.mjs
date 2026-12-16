@@ -41,9 +41,16 @@ function createFixture({ workspaceFiles = [] } = {}) {
     projectId, missionId, state: 'planned', compiledPlan,
     planDigest: compiledPlan.planDigest, requirementContract
   };
+  const missionEvents = [];
+  const missionEventKeys = new Set();
   const coordinator = {
     async getMission() { return structuredClone(mission); },
-    async appendMissionEvent() { return { created: true }; },
+    async appendMissionEvent(event) {
+      if (missionEventKeys.has(event.idempotencyKey)) return { created: false };
+      missionEventKeys.add(event.idempotencyKey);
+      missionEvents.push(structuredClone(event));
+      return { created: true };
+    },
     async assertMissionRunFence(supplied) {
       if (supplied?.projectId !== projectId || supplied?.missionId !== missionId ||
           supplied?.runId !== runId || supplied?.attemptId !== attemptId ||
@@ -87,7 +94,7 @@ function createFixture({ workspaceFiles = [] } = {}) {
       verifierToolName: 'read_verifier', verifierToolVersion: '1.0.0'
     }]
   });
-  return { bridge, journal, executionCalls: () => executionCalls };
+  return { bridge, journal, missionEvents, executionCalls: () => executionCalls };
 }
 
 function candidate() {
@@ -126,6 +133,10 @@ test('proposes an open-vocabulary experiment through existing Mission, tool regi
   assert.equal(proposal.input.adapterBindings[0].capabilityId, 'research');
   assert.equal(proposal.input.adapterBindings[0].toolName, 'read_probe');
   assert.equal(proposal.input.adapterBindings[0].verifierToolName, 'read_verifier');
+  assert.equal(f.missionEvents.length, 1);
+  assert.equal(f.missionEvents[0].type, 'mission.experiment_proposed');
+  assert.equal(f.missionEvents[0].payload.executionStatus, 'not_run');
+  assert.equal(f.missionEvents[0].payload.proposalReceiptHash, proposal.hash);
   assert.equal(await f.journal.verify(), true);
   assert.equal(f.executionCalls(), 0);
 });
@@ -145,6 +156,7 @@ test('replays the same proposal idempotently without self-changing the Product G
   assert.equal(second.contractDigest, first.contractDigest);
   assert.equal(second.proposalReceipt, first.proposalReceipt);
   assert.equal(f.journal.entries.length, entriesAfterFirst);
+  assert.equal(f.missionEvents.length, 1);
 });
 
 test('rejects unregistered capabilities and tool input that fails the registered schema before journaling', async () => {
@@ -160,6 +172,7 @@ test('rejects unregistered capabilities and tool input that fails the registered
     projectId, missionId, missionFence, candidate: malformed
   }), /COMMANDER_ADAPTIVE_EXPERIMENT_TOOL_INPUT_INVALID/);
   assert.equal(f.journal.entries.length, 0);
+  assert.equal(f.missionEvents.length, 0);
 });
 
 test('rejects a stale Mission fence before adding a proposal or genome receipt', async () => {
@@ -171,4 +184,5 @@ test('rejects a stale Mission fence before adding a proposal or genome receipt',
     }
   }), /assert|MISSION|FENCE/);
   assert.equal(f.journal.entries.length, 0);
+  assert.equal(f.missionEvents.length, 0);
 });
