@@ -375,3 +375,15 @@ test('game guidance uses bounded ecosystem experiments without treating simulati
     'actual runtime'
   ]) assert.ok(guidance.includes(phrase), 'missing ecosystem evidence boundary: ' + phrase);
 });
+
+
+test('ecosystem holdout evidence is routed into project-specific quality review', () => {
+  const guidance = gameProductionGuidance();
+  for (const phrase of [
+    'game_ecosystem_experiment',
+    'experimentSha256',
+    'baseline/selected-candidate holdout armSha256 values as simulation evidence',
+    'discovery arms as selection evidence only',
+    'actual runtime'
+  ]) assert.ok(guidance.includes(phrase), 'missing ecosystem-to-quality evidence bridge: ' + phrase);
+});
