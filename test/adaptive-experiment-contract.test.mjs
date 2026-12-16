@@ -159,3 +159,23 @@ test('binds an adaptive experiment to the exact Product Genome digest when suppl
     ...boundFence, productGenomeDigest: 'c'.repeat(64)
   }), /ADAPTIVE_EXPERIMENT_FENCE_STALE/);
 });
+
+
+test('rejects unsafe object keys and duplicate observation identifiers', () => {
+  const unsafe = plan();
+  Object.defineProperty(unsafe.steps[0].input, '__proto__', { value: { polluted: true }, enumerable: true });
+  assert.throws(() => validateAdaptiveExperiment(unsafe, {
+    expectedFence: fence, allowedCapabilities: ['browser.snapshot', 'browser.navigate']
+  }), /ADAPTIVE_EXPERIMENT_UNSAFE_PROPERTY/);
+  const duplicate = plan();
+  duplicate.observations.push({ id: 'route-loaded', question: 'A second ambiguous observation?' });
+  assert.throws(() => validateAdaptiveExperiment(duplicate, {
+    expectedFence: fence, allowedCapabilities: ['browser.snapshot', 'browser.navigate']
+  }), /ADAPTIVE_EXPERIMENT_OBSERVATIONS_INVALID/);
+});
+
+test('rejects invalid trusted contract limits rather than silently disabling bounds', () => {
+  assert.throws(() => validateAdaptiveExperiment(plan(), {
+    expectedFence: fence, allowedCapabilities: ['browser.snapshot', 'browser.navigate'], maxSteps: 'unbounded'
+  }), /ADAPTIVE_EXPERIMENT_LIMITS_INVALID/);
+});
