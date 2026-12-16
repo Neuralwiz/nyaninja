@@ -253,8 +253,24 @@ try {
     manifestSha256: 'b'.repeat(64)
   }, 'the exact repository snapshot was not pinned');
   assert.match(await page.locator('#commandInput').inputValue(), /materialization är fortfarande not_run/);
+  await page.locator('#studioMenuToggle').click();
+  await page.locator('#newMissionButton').click();
+  await page.locator('.bot-intake').waitFor({ state: 'visible' });
+  await page.locator('.bot-intake-goal').fill('Dela upp en större uppgift i verifierbara specialistuppgifter.');
+  await page.locator('.bot-intake-select[name="mode"]').selectOption('team');
+  await page.locator('.bot-intake-start').click();
+  await page.locator('.bot-intake').waitFor({ state: 'hidden' });
+  const teamContext = await page.evaluate(() => {
+    const projectId = window.nyaNinjaProjectContext.projectId;
+    const missionId = localStorage.getItem('nyaninja.mission.v1:' + projectId);
+    return JSON.parse(localStorage.getItem('nyaninja.bot-conversation-context.v1:' + projectId + ':' + missionId));
+  });
+  assert.equal(teamContext.executionMode, 'team', 'specialist team mode was not pinned to its Mission');
+  assert.equal(teamContext.profile, null, 'automatic specialist selection should remain explicit');
+  assert.equal(teamContext.repository, null, 'the current project workspace remains the default');
   report.interactions.chatsMenuDrawer = 'passed';
   report.interactions.botConversationIntake = 'passed';
+  report.interactions.specialistTeamIntake = 'passed';
 
   // Bot Studio exercises the durable owner registry lifecycle; the UI must
   // preserve the distinction between profile registration and runtime readiness.
