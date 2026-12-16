@@ -1,7 +1,6 @@
 const EPSILON = 1e-12;
 const MAX_HYPOTHESES = 32;
 const MAX_TRIALS = 10000;
-const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
 
 function fail(code) { throw new Error(code); }
 function isRecord(value) {
@@ -101,8 +100,8 @@ export function scorePerceptionTrials({ trials, predictions, calibrationBins = 1
     if (ids.has(trial.id)) fail('PERCEPTION_TRIAL_ID_DUPLICATE');
     ids.add(trial.id);
     const expected = bayesianPosterior({ prior: trial.prior, likelihood: trial.likelihood }).posterior;
-    const supplied = distribution(predictions[index]?.posterior, trial.hypotheses, 'PERCEPTION_PREDICTION_INVALID');
     if (predictions[index]?.trialId !== trial.id) fail('PERCEPTION_PREDICTION_ORDER_MISMATCH');
+    const supplied = distribution(predictions[index]?.posterior, trial.hypotheses, 'PERCEPTION_PREDICTION_INVALID');
     for (const key of trial.hypotheses) if (Math.abs(supplied[key] - expected[key]) > 1e-10) fail('PERCEPTION_PREDICTION_MISMATCH');
     const confidence = Math.max(...trial.hypotheses.map(key => supplied[key]));
     const predicted = argmax(supplied, trial.hypotheses);
