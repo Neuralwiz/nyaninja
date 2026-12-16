@@ -76,7 +76,8 @@ test('Mission tools journal proposal receipts and lifecycle transitions', async 
   const result = await planTool.execute(packet);
   assert.equal(events[0].type, 'mission.autonomous_research_proposed');
   assert.equal(events[0].receiptSha256, result.receiptSha256);
-  const lifecycle = createResearchLifecycleTool({ emit: event => events.push(event) });
+  const lifecycle = createResearchLifecycleTool({ emit: event => events.push(event),
+    authorizeTransition: async input => ({ allowed: /^[a-f0-9]{64}$/.test(input.approvalReceiptSha256 ?? input.executionPermitSha256 ?? '') }) });
   const transition = await lifecycle.execute({ planSha256: result.receiptSha256,
     current: 'proposed', next: 'approved', approvalReceiptSha256: 'b'.repeat(64), reason: 'Owner approved bounded offline experiment plan.' });
   assert.equal(transition.transition.to, 'approved');
@@ -120,4 +121,12 @@ test('Mission independent verifier journals the recomputed result receipt', asyn
     observations: [{ metric: 'thermal_margin', value: 6, unit: 'C', evidenceRef: 'thermal-measurement' }] });
   assert.equal(events[0].type, 'mission.research_independently_verified');
   assert.equal(events[0].verificationSha256, result.verificationSha256);
+});
+
+test('research lifecycle transitions stay unavailable without a trusted approval and permit verifier', async () => {
+  const tool = createResearchLifecycleTool({ emit: () => {} });
+  assert.equal(tool.availability, false);
+  await assert.rejects(() => tool.execute({ planSha256: 'a'.repeat(64), current: 'proposed',
+    next: 'approved', approvalReceiptSha256: 'b'.repeat(64), reason: 'Untrusted test request.' }),
+  /RESEARCH_APPROVAL_VERIFIER_UNAVAILABLE/);
 });
