@@ -45,6 +45,7 @@ class BotConversationIntake {
     this.profiles = [];
     this.connections = [];
     this.repositories = [];
+    this.repositoryRequest = 0;
     this.busy = false;
     this.bypass = false;
     this.dialog = this.build();
@@ -76,7 +77,9 @@ class BotConversationIntake {
 
     const intro = element("div", "bot-intake-intro");
     intro.append(element("p", "bot-intake-overline", "NYTT SPECIALISTUPPDRAG"));
-    intro.append(element("h2", "", "Vad vill du få gjort?"));
+    const title = element("h2", "", "Vad vill du få gjort?");
+    title.id = "botIntakeTitle";
+    intro.append(title);
     intro.append(element("p", "", "Beskriv målet med dina egna ord. Välj sedan vem som ska arbeta och vilket projekt uppdraget hör till."));
     const form = element("form", "bot-intake-form");
     form.addEventListener("submit", event => { event.preventDefault(); this.submit(); });
@@ -124,7 +127,7 @@ class BotConversationIntake {
     actions.append(connect, cancel, start); form.append(repoStatus, actions);
     shell.append(header, intro, form); dialog.append(shell);
     dialog.addEventListener("click", event => { if (event.target === dialog && !this.busy) this.close(); });
-    this.fields = { form, goal, bot, repo, mode, account, ref, repoStatus, connect, start, accountRow };
+    this.fields = { form, goal, bot, repo, mode, account, ref, repoStatus, connect, cancel, start, accountRow };
     account.addEventListener("change", () => this.loadRepositories());
     return dialog;
   }
@@ -191,9 +194,14 @@ class BotConversationIntake {
   async loadRepositories() {
     const { account, repo, repoStatus } = this.fields;
     const connection = this.connections.find(item => item.accountId === account.value) || this.connections[0];
+    const requestId = ++this.repositoryRequest;
     if (!connection) return;
+    repo.disabled = true;
+    repoStatus.textContent = "Hämtar tillgängliga repositories…";
+    repoStatus.dataset.tone = "working";
     try {
       const result = await api("/connections/github/repositories?accountId=" + encodeURIComponent(connection.accountId));
+      if (requestId !== this.repositoryRequest || !this.dialog.open) return;
       this.repositories = result.repositories || [];
       repo.replaceChildren(new Option("NyaNinja-projektets arbetsyta", ""));
       for (const item of this.repositories) {
@@ -204,8 +212,11 @@ class BotConversationIntake {
         : "GitHub-kontot har inga repos som NyaNinja har fått åtkomst till.";
       repoStatus.dataset.tone = "neutral";
     } catch (error) {
+      if (requestId !== this.repositoryRequest) return;
       repoStatus.textContent = explain(error.message);
       repoStatus.dataset.tone = "warning";
+    } finally {
+      if (requestId === this.repositoryRequest) repo.disabled = false;
     }
   }
   setBusy(value, label) {
