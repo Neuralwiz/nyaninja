@@ -37,6 +37,7 @@ import { validateRequirementContract } from '../core/requirement-contract.mjs';
 import { createGameFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, playtestStatusLabel, createGameRuntimeKitTool, createGameMomentsTool, createSlotDesignMathTool, needsClosingRetest, closingRetestReceipt } from './game-proof-integration.mjs';
 import { createNyaNinjaRuntime } from '../core/runtime.mjs';
 import { createXaiResponsesModel } from '../repair/xai-responses-model.mjs';
+import { createOllamaChatModel } from './ollama-chat-model.mjs';
 import { createXaiCredits } from '../core/xai-credits.mjs';
 import { ToolRegistry } from '../core/tool-registry.mjs';
 import { createWorkspaceEditTools } from '../tools/workspace-edit.mjs';
@@ -2012,9 +2013,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         })
       })
     : null;
-  const subNinjaModel = typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim()
-    ? createXaiResponsesModel({ apiKey: env.XAI_API_KEY, maxOutputTokens: 1200, reasoningEffort: 'low', costBudget: missionModelCostBudget })
-    : null;
+  const localModelSelected = env.MODEL_PROVIDER === 'ollama';
+  const createConfiguredChatModel = maxOutputTokens => localModelSelected
+    ? createOllamaChatModel({ baseUrl: env.OLLAMA_BASE_URL, model: env.OLLAMA_MODEL || 'qwen3.5:4b', maxOutputTokens })
+    : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, maxOutputTokens, reasoningEffort: 'low', costBudget: missionModelCostBudget });
+  const subNinjaModel = localModelSelected
+    ? createConfiguredChatModel(1200)
+    : (typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim() ? createConfiguredChatModel(1200) : null);
   const subNinjaSpecialists = createSubNinjaSpecialists({ model: subNinjaModel });
   const subNinjaEnabled = subNinjaSpecialists.length > 0;
   const MAX_SUBNINJA_REVIEW_CALLS_PER_RUN = 2;
@@ -2325,6 +2330,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   // Set only while the run itself performs the closing retest after the model has finished.
   let closingRetestRequested = false;
   let lastBuiltRevision = null;
+  if (!localModelSelected && env.XAI_API_KEY) {
   registry.register({
     name: 'search_web',
     description: 'Search the public web for current information. Returns a summary and ranked source URLs. Search finds candidates; it does not verify or read them. For login/self-assessment tasks, preserve any exact domain from the owner, use only first-party service candidates, inspect the service own site before navigating to a sign-in page, and never treat an app listing or unrelated result as a login destination. Follow up with web_read on candidate first-party pages or use browser navigation when JavaScript or interaction is required.',
@@ -2358,6 +2364,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     concurrency: 'parallel',
     execute: async ({ query }, context) => rememberSearch(await searchWebWithXai(env.XAI_API_KEY, query, context.signal, { tool: 'x_search' }))
   });
+  }
+
 
   // Direct HTTP reader for public pages: full text, paginated, cited. Shares one
   // per-run cache so paging through a long document does not refetch it.
@@ -3877,7 +3885,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       // Paid image generation is available to the Operator whenever configured; the durable budget governs spend.
       // Do not make the user explicitly request art: the Operator selects paid assets
       // when the game brief needs them, under the existing durable project budget.
-      const imageToolsOffered = shouldOfferGameAssetTools(env.XAI_API_KEY);
+      const imageToolsOffered = !localModelSelected && shouldOfferGameAssetTools(env.XAI_API_KEY);
       // The project's locked art bible (assets/art-bible.json). Unreadable or malformed means "none yet".
       const readProjectArtBible = async () => {
         const file = await projectCoordinator.readWorkspaceFile({ path: ART_BIBLE_PATH, offset: 0, maxChars: 24000 });
@@ -4735,7 +4743,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       })
     });
   }
-  const model = createXaiResponsesModel({ apiKey: env.XAI_API_KEY, maxOutputTokens: 8192, reasoningEffort: chatReasoningEffort({ message: body.message }), costBudget: missionModelCostBudget });
+  const model = localModelSelected
+    ? createConfiguredChatModel(8192)
+    : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, maxOutputTokens: 8192, reasoningEffort: chatReasoningEffort({ message: body.message }), costBudget: missionModelCostBudget });
   const history = [
     { role: 'system', content: [
       'You are NyaNinja, an autonomous engineering and game-creation agent.',
@@ -5047,11 +5057,15 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     })()
   };
 }
+function chatModelConfigured(env) {
+  if (env.MODEL_PROVIDER === 'ollama') return typeof env.OLLAMA_BASE_URL === 'string' && /^https?:\\/\\//.test(env.OLLAMA_BASE_URL);
+  return typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim().length > 0;
+}
 export async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch = null, hostedRunRecoveryProof = null } = {}) {
   if (request.method !== 'POST') return response(405, { ok: false, error: 'METHOD_NOT_ALLOWED' });
   const origin = request.headers.get('origin');
   if (origin && origin !== new URL(request.url).origin) return response(403, { ok: false, error: 'CHAT_ORIGIN_REJECTED' });
-  if (typeof env.XAI_API_KEY !== 'string' || !env.XAI_API_KEY.trim()) return response(503, { ok: false, error: 'XAI_API_KEY_NOT_CONFIGURED' });
+  if (!chatModelConfigured(env)) return response(503, { ok: false, error: env.MODEL_PROVIDER === 'ollama' ? 'OLLAMA_BASE_URL_NOT_CONFIGURED' : 'XAI_API_KEY_NOT_CONFIGURED' });
   const ip = request.headers.get('cf-connecting-ip') || 'unknown';
   const now = Date.now(), prior = chatRate.get(ip);
   if (prior && now - prior.startedAt < 60_000 && prior.count >= 6) return response(429, { ok: false, error: 'CHAT_RATE_LIMITED' });
@@ -5860,7 +5874,7 @@ async function routeChat(request, env) {
   if (request.method !== 'POST' || typeof env.CHAT_RUN_HOST?.getByName !== 'function') return handleXaiChat(request, env);
   const origin = request.headers.get('origin');
   if (origin && origin !== new URL(request.url).origin) return handleXaiChat(request, env);
-  if (typeof env.XAI_API_KEY !== 'string' || !env.XAI_API_KEY.trim()) return handleXaiChat(request, env);
+  if (!chatModelConfigured(env)) return handleXaiChat(request, env);
   const projectKey = request.headers.get('x-nyaninja-project-key');
   let body;
   try { body = await readJson(request.clone(), CHAT_BODY_LIMIT); } catch { return handleXaiChat(request, env); }
