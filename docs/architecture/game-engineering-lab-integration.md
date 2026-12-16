@@ -103,3 +103,26 @@ Keep model calls out of deterministic evaluation. Use local Ollama/Qwen or anoth
 ## Exit criteria for the Game Engineering Lab
 
 The Lab is considered integrated only when one Mission can recover after interruption and complete inspect → contract → asset → build → runtime → playtest → diagnose → repair → independent verify, with all receipts bound to the same exact artifact lineage. Until then, describe the Lab as partial and report each adapter's conformance status honestly.
+
+
+## Verified implementation already present in main
+
+A closer source-level pass found that part of the end-to-end loop is already implemented more concretely than the initial map suggests. Do not rebuild these components:
+
+- `src/runner/game-proof-integration.mjs` provides a game finish guard, detects writes after the latest build, requests a closing retest, binds the answer policy to the claim ledger, and appends the final test protocol.
+- `src/adapters/game/artifact-playtest.mjs` accepts an explicit artifact digest, executes bounded browser scenarios, and evaluates the resulting claim ledger against that digest.
+- `src/adapters/game/godot-web-runtime.mjs` probes the Godot Web runtime first, then delegates gameplay to the shared artifact playtester with the exact manifest artifact digest. If runtime startup is not proven, gameplay remains `not_run`.
+- `src/adapters/game/godot-web-build.mjs` validates the workspace files, selected runtime target and conformance-pinned toolchain before producing a build plan.
+- `test/game-proof-integration.test.mjs`, `test/godot-web-build.test.mjs` and `test/godot-web-runtime.test.mjs` cover significant parts of these contracts.
+
+This changes the immediate engineering priority. The first artifact-bound build → runtime → browser-playtest chain is not merely a design proposal; substantial code and tests already exist. The next step is to verify the **production composition path**: prove that the actual `project_build` tool uses the selected Godot adapter and shared playtester, that its receipts reach the same Mission settlement/journal, and that recovery preserves artifact identity. Do not claim this is end-to-end production-proven solely from unit tests.
+
+### Next proof gates, in order
+
+1. Trace the registered `project_build` tool from registry composition through adapter selection, isolated runner execution, artifact storage and playtest.
+2. Trace the resulting build and gameplay receipts into the Mission journal and final answer/finish guard.
+3. Add one integration test that exercises the real composition path with a deterministic fake runner/browser, asserting the same artifact digest at build, runtime probe, playtest, ledger and settlement.
+4. Add interruption/recovery coverage between build and playtest, and between playtest and settlement. Recovery must resume or reconcile the same artifact; it must not silently rebuild or bind stale evidence.
+5. Run the existing full CI and the new integration test. Only then call this vertical slice integrated.
+
+The implementation should reuse the existing tool registry, Mission dispatcher, runner executor, artifact manifest, claim ledger and settlement path. Any missing link should be fixed at that seam rather than introducing another orchestration layer.
