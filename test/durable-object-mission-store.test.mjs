@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { canonicalJson } from '../src/core/journal.mjs';
 import { createDurableObjectMissionStore } from '../src/core/durable-object-mission-store.mjs';
 
 function fakeStorage() {
@@ -631,6 +633,8 @@ test('bot runtime readiness is durable, project-scoped and expires to stale inst
       toolBindings: [{ capability: { id: 'research', version: '1.0.0' } }]
     }] }
   };
+  const { digest: _digest, ...snapshot } = selfModel;
+  selfModel.digest = createHash('sha256').update(canonicalJson(snapshot)).digest('hex');
   const saved = await store.recordBotRuntimeReadiness({ projectId: 'project-1', selfModel, now: 10000 });
   assert.equal(saved.schema, 'nyaninja/bot-runtime-readiness/v1');
   assert.equal(saved.profiles[0].executionStatus, 'ready');
@@ -640,6 +644,13 @@ test('bot runtime readiness is durable, project-scoped and expires to stale inst
   assert.equal(fresh.ageMs, 2000);
   const stale = await store.getBotRuntimeReadiness({ projectId: 'project-1', now: 20000, maxAgeMs: 5000 });
   assert.equal(stale.freshness, 'stale');
+  const future = await store.getBotRuntimeReadiness({ projectId: 'project-1', now: 9000, maxAgeMs: 5000 });
+  assert.equal(future.freshness, 'stale', 'a future observation must not be presented as fresh');
+  const tampered = structuredClone(selfModel);
+  tampered.bots.profiles[0].role = 'Forged role';
+  await assert.rejects(() => store.recordBotRuntimeReadiness({
+    projectId: 'project-1', selfModel: tampered, now: 10000
+  }), /BOT_RUNTIME_READINESS_DIGEST_INVALID/);
   assert.equal(await store.getBotRuntimeReadiness({ projectId: 'other-project', now: 12000 }), null);
   await assert.rejects(() => store.recordBotRuntimeReadiness({
     projectId: 'other-project', selfModel, now: 10000
