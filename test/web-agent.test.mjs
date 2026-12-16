@@ -510,3 +510,10 @@ test('find, extract and devtools return their data and a frozen-tab recovery rea
   assert.deepEqual(tools.browser_devtools.toReceiptOutput({ output: devtools }), { status: 'ok', reason: null, url: 'https://example.com/', consoleErrors: 1, pageErrors: 0, failedRequests: 1 });
   assert.equal(toCsv(null, [['a"b', 'c']]), '"a""b",c\r\n');
 });
+
+test('browser action settle budget is adaptive and explicit waits are not followed by a second full settle', async () => {
+  const { buildActProgram } = await import('../src/adapters/browser/page-agent.mjs');
+  const program = buildActProgram({ type: 'click', ref: 'e1' });
+  assert.match(program, /action\.type !== 'wait'/);
+  assert.match(program, /maxMs: action\.type === 'navigate' \? 3500 : 1800/);
+});
