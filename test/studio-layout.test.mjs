@@ -373,7 +373,7 @@ test("Bot Studio reads the durable project registry without claiming runtime rea
   assert.match(html, /x-nyaninja-project-key/);
   assert.match(html, /profile\.status==="active"\?"Aktiv profil":"Historisk version"/);
   assert.match(html, /Körbarhet kontrolleras separat/);
-  assert.match(html, /executor och en separat verifierare/);
+  assert.match(html, /körbar verktygskoppling och en separat verifierare/);
   assert.match(css, /\.bot-studio-list/);
   assert.match(css, /@media \(max-width:700px\)[\s\S]*?\.bot-studio-list/);
 });
