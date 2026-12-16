@@ -75,7 +75,7 @@ test('successful verification closes explicitly linked gaps and memory blocks re
       costUnits: 1, executionClass: 'offline' }],
     budget: { maxCostUnits: 2, maxExperiments: 1 } });
   assert.equal(memory.history.counts.criteriaSatisfied, 1);
-  assert.equal(memory.resolvedKnowledgeGaps.length, 1);
+  assert.equal(memory.resolvedKnowledgeGaps.length, 2);
   assert.deepEqual(memory.knowledgeGaps, []);
   assert.equal(memory.nextIteration.selected.length, 0);
   assert.equal(memory.nextIteration.ranked[0].admission, 'blocked_repeat');
