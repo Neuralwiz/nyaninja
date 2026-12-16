@@ -112,12 +112,9 @@
           <label>Bot-ID<input name="id" required minlength="2" maxlength="64" pattern="[a-z][a-z0-9_-]+" placeholder="researcher" autocomplete="off"></label>
           <label>Namn / roll<input name="role" required maxlength="80" placeholder="Research specialist"></label>
           <label class="bot-create-wide">Uppdrag och avgränsning<textarea name="description" required maxlength="400" rows="2" placeholder="Samlar källbelagda fakta och redovisar osäkerhet."></textarea></label>
-          <div class="bot-create-row">
-            <label>Kapabilitet-ID<input name="capabilityId" required minlength="2" maxlength="64" pattern="[a-z][a-z0-9._-]+" placeholder="web.research" autocomplete="off"></label>
-            <label>Kapabilitetsversion<input name="capabilityVersion" required maxlength="64" placeholder="1.0.0" autocomplete="off"></label>
-          </div>
-          <label>Behörigheter, kommaseparerade<input name="permissions" required maxlength="600" placeholder="web.read"></label>
-          <label>Högsta risknivå<select name="maxRisk"><option value="read">Läsning – ingen skrivåtkomst</option><option value="write">Skrivning – isolerad uppgiftskopia</option></select></label>
+          <label class="bot-create-wide">Verifierad kapabilitet<select name="capability" required disabled><option value="">Läser verifierade kopplingar…</option></select></label>
+          <p class="bot-create-permissions" id="botCreatePermissions">Behörigheter hämtas från den betrodda verktygskopplingen.</p>
+          <label>Högsta risknivå<select name="maxRisk"><option value="read">Läsning – ingen skrivåtkomst</option><option value="write">Skrivning – isolerad uppgiftskopia</option><option value="external">Extern åtgärd – alltid policykontrollerad</option></select></label>
           <p class="bot-create-policy">Profiler versionshanteras. Verktyg, risk, behörigheter och oberoende verifierare kontrolleras separat vid uppdragskörning. Skrivande bots får endast isolerad arbetsyta.</p>
           <div class="bot-create-actions"><button type="button" id="botCreateCancel">Avbryt</button><button type="submit" class="bot-create-submit" id="botCreateSubmit">Registrera profil</button></div>
         </form>
