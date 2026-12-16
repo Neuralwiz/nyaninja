@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildWebsiteMap, filterSearchSourcesForIntent } from '../src/adapters/browser/website-intelligence.mjs';
+import { buildWebsiteMap, filterSearchSourcesForIntent, constrainPortalSearchQuery } from '../src/adapters/browser/website-intelligence.mjs';
 
 test('website map turns browser observations into bounded semantic affordances', () => {
   const map = buildWebsiteMap({
@@ -84,4 +84,19 @@ test('portal answer sanitizer preserves useful prose and only retains source-bac
   assert.match(safe, /Skills Sverige har en officiell webbplats/);
   assert.match(safe, /https:\/\/skillssverige\.se\/login/);
   assert.doesNotMatch(safe, /https:\/\/lulea\.se/);
+});
+
+test('model search rewrites cannot discard the owner-supplied service domain', () => {
+  const query = constrainPortalSearchQuery('official login portal', 'Logga in på skillssverige.se och fyll i självskattningen');
+  assert.match(query, /skillssverige\.se/i);
+  assert.match(query, /site:skillssverige\.se/i);
+  assert.deepEqual(filterSearchSourcesForIntent(query, [
+    { title: 'Skills Sverige login', url: 'https://skillssverige.se/login' },
+    { title: 'Unrelated regional work portal', url: 'https://www.lulea.se/arbete' }
+  ]).map(source => source.url), ['https://skillssverige.se/login']);
+});
+
+test('portal query constraint does not rewrite ordinary research or explicit app searches', () => {
+  assert.equal(constrainPortalSearchQuery('best Swedish games', 'What are the best Swedish games?'), 'best Swedish games');
+  assert.equal(constrainPortalSearchQuery('Skills Sverige app Google Play', 'Find the Skills Sverige app on Google Play'), 'Skills Sverige app Google Play');
 });
