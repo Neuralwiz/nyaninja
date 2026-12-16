@@ -80,3 +80,13 @@ test('Mission role runner enforces one bounded role cycle per run and journals t
   await assert.rejects(() => tool.execute(input), /RESEARCH_ROLE_CYCLE_RUN_LIMIT/);
   assert.equal(model.calls.length, 4);
 });
+
+test('role runner emits visible start and completion activity for every specialist stage', async () => {
+  const events = [];
+  await runResearchRoleCycle({ model: fakeModel(), question: 'Which thermal controller is more robust?',
+    evidence, constraints: [], budget, onProgress: event => events.push(event) });
+  const starts = events.filter(event => event.type === 'agent.model_started').map(event => event.stage).sort();
+  const completed = events.filter(event => event.type === 'agent.model_completed').map(event => event.stage).sort();
+  assert.deepEqual(starts, ['adversarial_reviewer','experiment_designer','hypothesis_scout_a','hypothesis_scout_b']);
+  assert.deepEqual(completed, starts);
+});
