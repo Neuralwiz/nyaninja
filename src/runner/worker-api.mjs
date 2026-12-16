@@ -5058,7 +5058,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   };
 }
 function chatModelConfigured(env) {
-  if (env.MODEL_PROVIDER === 'ollama') return typeof env.OLLAMA_BASE_URL === 'string' && /^https?:\\/\\//.test(env.OLLAMA_BASE_URL);
+  if (env.MODEL_PROVIDER === 'ollama') return typeof env.OLLAMA_BASE_URL === 'string' && (env.OLLAMA_BASE_URL.startsWith('http://') || env.OLLAMA_BASE_URL.startsWith('https://'));
   return typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim().length > 0;
 }
 export async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch = null, hostedRunRecoveryProof = null } = {}) {
