@@ -28,18 +28,18 @@ export function createAdaptiveStrategyEngine({ maxRememberedFailures = 24, maxRe
   const failures = new Map();
   const recent = [];
 
-  const fingerprint = ({ toolName, arguments: args }) => {
+  const fingerprint = ({ toolName, arguments: args, workspaceRevision = null }) => {
     if (!safeName(toolName) || !args || typeof args !== 'object' || Array.isArray(args)) {
       throw new Error('ADAPTIVE_ACTION_IDENTITY_INVALID');
     }
-    return digest(toolName + '\n' + canonical(args));
+    return digest(toolName + '\n' + canonical({ arguments: args, workspaceRevision }));
   };
 
-  function recordOutcome({ toolName, arguments: args, status, reason = null, receiptId = null } = {}) {
+  function recordOutcome({ toolName, arguments: args, workspaceRevision = null, status, reason = null, receiptId = null } = {}) {
     if (!['failed', 'unknown'].includes(status)) return { remembered: false };
-    const actionDigest = fingerprint({ toolName, arguments: args });
+    const actionDigest = fingerprint({ toolName, arguments: args, workspaceRevision });
     const row = {
-      actionDigest, toolName, status,
+      actionDigest, toolName, workspaceRevision, status,
       reason: bounded(reason, 100) || (status === 'unknown' ? 'OUTCOME_UNKNOWN' : 'TOOL_EXECUTION_FAILED'),
       receiptId: bounded(receiptId, 120) || null
     };
@@ -50,8 +50,8 @@ export function createAdaptiveStrategyEngine({ maxRememberedFailures = 24, maxRe
     return { remembered: true, actionDigest };
   }
 
-  function inspectAction({ toolName, arguments: args } = {}) {
-    const actionDigest = fingerprint({ toolName, arguments: args });
+  function inspectAction({ toolName, arguments: args, workspaceRevision = null } = {}) {
+    const actionDigest = fingerprint({ toolName, arguments: args, workspaceRevision });
     const prior = failures.get(actionDigest);
     if (!prior) return { allowed: true, actionDigest, repeat: false };
     return {
