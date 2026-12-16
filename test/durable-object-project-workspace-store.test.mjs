@@ -278,6 +278,14 @@ test('repository snapshot import rejects stale revisions, collisions, unsafe pat
   }));
   assert.equal(store.getRevision(), 0);
 
+  for (const protectedPath of ['.github/workflows/build.yml', 'wrangler.jsonc', 'package-lock.json', '.env.local']) {
+    await assert.rejects(() => store.importRepositorySnapshot({
+      ...identity, expectedRevision: 0,
+      files: [{ path: protectedPath, content: 'blocked' }]
+    }));
+    assert.equal(store.getRevision(), 0);
+  }
+
   await assert.rejects(() => store.importRepositorySnapshot({
     ...identity, expectedRevision: 0,
     files: Array.from({ length: 17 }, (_, index) => ({
