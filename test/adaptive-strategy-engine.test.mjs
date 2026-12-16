@@ -51,3 +51,11 @@ test('configuration and action identity are bounded and validated', () => {
   const engine = createAdaptiveStrategyEngine();
   assert.throws(() => engine.fingerprint({ toolName: 'Bad Tool', arguments: {} }), /ADAPTIVE_ACTION_IDENTITY_INVALID/);
 });
+
+test('a changed workspace revision creates a new strategy action identity', () => {
+  const engine = createAdaptiveStrategyEngine();
+  const action = { toolName: 'workspace_edit_file', arguments: { path: 'src/game.js' }, workspaceRevision: 4 };
+  engine.recordOutcome({ ...action, status: 'failed', reason: 'WRITE_CONFLICT', receiptId: 'receipt-rev-4' });
+  assert.equal(engine.inspectAction(action).allowed, false);
+  assert.equal(engine.inspectAction({ ...action, workspaceRevision: 5 }).allowed, true);
+});
