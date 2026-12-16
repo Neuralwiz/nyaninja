@@ -15,7 +15,9 @@ const assets = new Map([
   ['/experience.css', ['experience.css', 'text/css; charset=utf-8']],
   ['/chat/chat.css', ['chat/chat.css', 'text/css; charset=utf-8']],
   ['/assets.css', ['assets.css', 'text/css; charset=utf-8']],
+  ['/bot-conversation.css', ['bot-conversation.css', 'text/css; charset=utf-8']],
   ['/studio.js', ['studio.js', 'text/javascript; charset=utf-8']],
+  ['/bot-conversation.js', ['bot-conversation.js', 'text/javascript; charset=utf-8']],
   ['/credits.js', ['credits.js', 'text/javascript; charset=utf-8']],
   ['/fonts/geist.woff2', ['fonts/geist.woff2', 'font/woff2']],
   ['/fonts/geist-mono.woff2', ['fonts/geist-mono.woff2', 'font/woff2']]
@@ -91,13 +93,17 @@ try {
         send: rect('.send'),
         sendWhiteSpace: getComputedStyle(document.querySelector('.send')).whiteSpace,
         stylesheetLoaded: [...document.styleSheets].some(sheet => sheet.href?.endsWith('/studio.css')),
+        botStylesheetLoaded: [...document.styleSheets].some(sheet => sheet.href?.endsWith('/bot-conversation.css')),
         scriptLoaded: [...document.scripts].some(script => script.src.endsWith('/studio.js')),
+        botConversationScriptLoaded: [...document.scripts].some(script => script.src.endsWith('/bot-conversation.js')),
         studioToggleVisible: Boolean(studioToggle && getComputedStyle(studioToggle).display !== 'none'),
         studioOpen: document.querySelector('#studio').classList.contains('studio-open')
       };
     });
     assert.equal(metrics.stylesheetLoaded, true, viewport.name + ': stylesheet missing');
+    assert.equal(metrics.botStylesheetLoaded, true, viewport.name + ': Bot Studio stylesheet missing');
     assert.equal(metrics.scriptLoaded, true, viewport.name + ': application script missing');
+    assert.equal(metrics.botConversationScriptLoaded, true, viewport.name + ': Bot Studio conversation script missing');
     assert.ok(metrics.documentWidth <= viewport.width, viewport.name + ': document horizontal overflow');
     assert.ok(metrics.bodyWidth <= viewport.width, viewport.name + ': body horizontal overflow');
     assert.ok(metrics.operator && metrics.operator.width <= viewport.width, viewport.name + ': Operator exceeds viewport');
