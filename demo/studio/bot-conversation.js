@@ -278,10 +278,11 @@ class BotConversationIntake {
         localStorage.setItem(probeKey, "ready");
         localStorage.removeItem(probeKey);
       }
+      const priorMissionId = localStorage.getItem("nyaninja.mission.v1:" + projectId);
       this.bypass = true;
       $("#newMissionButton")?.click();
       const missionId = localStorage.getItem("nyaninja.mission.v1:" + projectId);
-      if (!missionId) throw new Error("BOT_CONVERSATION_MISSION_NOT_CREATED");
+      if (!missionId || missionId === priorMissionId) throw new Error("BOT_CONVERSATION_MISSION_NOT_CREATED");
       if (boundContext.profile || boundContext.repository) {
         localStorage.setItem("nyaninja.bot-conversation-context.v1:" + projectId + ":" + missionId, JSON.stringify(boundContext));
       }
