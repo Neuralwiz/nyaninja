@@ -72,6 +72,18 @@ test('local Ollama adapter fails closed on upstream errors and does not invoke a
   assert.equal(calls, 1);
 });
 
+test('local Ollama adapter rejects malformed tool-call identities', async () => {
+  const model = createOllamaChatModel({
+    fetchImpl: async () => ({ ok: true, json: async () => ({
+      choices: [{ message: { tool_calls: [{ id: '', function: { name: 'workspace_read_file', arguments: '{}' } }] } }]
+    }) })
+  });
+  await assert.rejects(model.complete({
+    messages: [{ role: 'user', content: 'Read a file' }],
+    tools: [{ name: 'workspace_read_file', description: 'Read a file' }]
+  }), /OLLAMA_CHAT_TOOL_CALL_INVALID/);
+});
+
 test('local Ollama adapter enforces its request and timeout configuration', () => {
   assert.throws(() => createOllamaChatModel({ baseUrl: 'file:///tmp/model' }), /OLLAMA_BASE_URL_INVALID/);
   assert.throws(() => createOllamaChatModel({ model: '' }), /OLLAMA_MODEL_INVALID/);
