@@ -30,6 +30,9 @@ test('credential guidance routes sensitive dashboard setup through owner handoff
   assert.match(WEB_AGENT_CREDENTIAL_GUIDANCE, /Secrets Store/i);
   assert.match(WEB_AGENT_CREDENTIAL_GUIDANCE, /cannot read Worker environment bindings/i);
   assert.match(WEB_AGENT_CREDENTIAL_GUIDANCE, /never its value/i);
+  assert.match(WEB_AGENT_CREDENTIAL_GUIDANCE, /navigate directly to that HTTPS first-party homepage/i);
+  assert.match(WEB_AGENT_CREDENTIAL_GUIDANCE, /domain-constrained search_web attempt/i);
+  assert.match(WEB_AGENT_CREDENTIAL_GUIDANCE, /initiated by a sign-in link on the first-party page/i);
 });
 
 test('model-facing browser evidence removes URL credentials, query strings and fragments', () => {
