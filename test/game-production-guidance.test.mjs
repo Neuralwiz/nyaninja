@@ -362,3 +362,16 @@ test('game guidance connects deterministic Reality experiments without overclaim
     'Any asset/source change still requires a fresh build, asset audit and Browser Run evidence'
   ]) assert.ok(guidance.includes(phrase), 'missing Reality integration rule: ' + phrase);
 });
+
+
+test('game guidance uses bounded ecosystem experiments without treating simulation as world truth', () => {
+  const guidance = gameProductionGuidance();
+  for (const phrase of [
+    'BOUNDED ECOSYSTEM EXPERIMENTS',
+    'game_ecosystem_experiment',
+    'disjoint discovery and holdout seeds',
+    'bounded simulation evidence',
+    'not biological truth',
+    'actual runtime'
+  ]) assert.ok(guidance.includes(phrase), 'missing ecosystem evidence boundary: ' + phrase);
+});
