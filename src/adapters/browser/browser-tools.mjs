@@ -245,7 +245,7 @@ export function createBrowserTools({ runBrowser, emit = () => {}, onDocument = n
       return output;
     },
     toModelOutput: ({ output }) => [{ type: 'input_text', text: sanitizeBrowserText('browser_find ' + (output?.status ?? 'failed') + ' (' + (output?.total ?? 0) + ' matches).\n' +
-      fenceUntrusted((output?.matches ?? []).map(match => match.ref + ' ' + match.role + ' "' + match.name + '" @' + (match.box ?? []).join(',') + (match.offscreen ? ' [offscreen]' : '') + (match.frame ? ' [frame ' + match.frame + ']' : '')).join('\n') || '(none)', sanitizeBrowserUrl(output?.url) ?? '') + noticeText(output))) }],
+      fenceUntrusted((output?.matches ?? []).map(match => match.ref + ' ' + match.role + ' "' + match.name + '" @' + (match.box ?? []).join(',') + (match.offscreen ? ' [offscreen]' : '') + (match.frame ? ' [frame ' + match.frame + ']' : '')).join('\n') || '(none)', sanitizeBrowserUrl(output?.url) ?? '') + noticeText(output)) }],
     toReceiptOutput: ({ output }) => sanitizeBrowserUrls({ status: output?.status, reason: output?.reason ?? null, total: output?.total ?? 0, refs: (output?.matches ?? []).map(match => match.ref), url: output?.url ?? null })
   };
 
