@@ -1,0 +1,33 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { Script } from "node:vm";
+
+const markup = await readFile(new URL("../demo/studio/index.html", import.meta.url), "utf8");
+const intake = await readFile(new URL("../demo/studio/bot-conversation.js", import.meta.url), "utf8");
+const styles = await readFile(new URL("../demo/studio/bot-conversation.css", import.meta.url), "utf8");
+
+test("new bot conversations load a guided, mobile-first intake", () => {
+  assert.match(markup, /id="newMissionButton"[\s\S]*?Ny botkonversation/);
+  assert.match(markup, /href="\.\/bot-conversation\.css"/);
+  assert.match(markup, /src="\.\/bot-conversation\.js" defer/);
+  assert.doesNotThrow(() => new Script(intake, { filename: "demo/studio/bot-conversation.js" }));
+  assert.match(intake, /Ditt uppdrag/);
+  assert.match(intake, /Specialist/);
+  assert.match(intake, /Repository \/ arbetsyta/);
+  assert.match(intake, /\/bots/);
+  assert.match(intake, /\/connections\/github\/repositories/);
+  assert.match(intake, /\/connections\/github\/snapshot/);
+  assert.match(intake, /profileOption\.dataset\.version/);
+  assert.match(intake, /materialization är fortfarande not_run/);
+  assert.match(intake, /this\.dialog\.close\(\)/);
+  assert.doesNotMatch(intake, /\.innerHTML\s*=/);
+});
+
+test("bot conversation intake has restrained desktop and thumb-friendly phone layouts", () => {
+  assert.match(styles, /\.bot-intake::backdrop/);
+  assert.match(styles, /\.bot-intake-goal:focus/);
+  assert.match(styles, /@media\(max-width:600px\)/);
+  assert.match(styles, /env\(safe-area-inset-bottom\)/);
+  assert.match(styles, /prefers-reduced-motion:reduce/);
+});
