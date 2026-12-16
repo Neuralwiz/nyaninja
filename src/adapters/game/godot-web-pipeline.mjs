@@ -71,6 +71,10 @@ export async function runGodotWebPipeline({
     publicationStatus = 'published';
     artifactDigest = exported.artifactDigest;
     emit({ type: 'godot.pipeline_export_completed', status: 'published', artifactDigest });
+    // Publication is durable, but cancellation means we must not continue with
+    // runtime URL resolution or browser execution. Preserve the published
+    // artifact receipt while keeping runtime and gameplay explicitly not_run.
+    if (signal?.aborted) fail('GODOT_PIPELINE_ABORTED_AFTER_PUBLICATION');
     const resolved = await resolveArtifactUrl({
       artifactId: exported.publication.artifactId ?? null,
       artifactDigest,
