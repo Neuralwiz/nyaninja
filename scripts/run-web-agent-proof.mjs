@@ -192,6 +192,10 @@ try {
   const s1 = await tools.browser_snapshot.execute({ maxNodes: 200 });
   check('snapshot draws ref marks on the screenshot', s1.marked === true);
   check('snapshot reports viewport', snap.viewport?.width > 0 && snap.viewport?.height > 0, JSON.stringify(snap.viewport));
+  const requiredName = node(snap, item => item.name === 'Namn');
+  check('snapshot exposes required, invalid and length constraints', requiredName?.required === true && requiredName?.invalid === true && requiredName?.minLength === 2 && requiredName?.maxLength === 80, JSON.stringify(requiredName));
+  const countryField = node(snap, item => item.name === 'Land');
+  check('snapshot exposes bounded select option labels without option values', countryField?.required === true && countryField?.options?.includes('Sverige') && countryField?.options?.includes('Norge') && !JSON.stringify(countryField.options).includes('"se"'), JSON.stringify(countryField));
 
   // Shadow DOM
   const inc = node(snap, item => item.name === 'Öka räknaren');
