@@ -183,18 +183,18 @@ try {
   await page.route('**/v1/projects/*/connections/github', async route => {
     assert.match(route.request().headers()['x-nyaninja-project-key'] || '', /^[a-f0-9]{64}$/, 'GitHub connection request must carry the project access key');
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
-      ok: true, connections: [{ accountId: '12345', subject: 'neuralwiz', status: 'verified', repositoryAccess: true }]
+      ok: true, connections: [{ accountId: '12345', subject: 'neuralwiz', status: 'verified', repositoryAccess: true }, { accountId: '67890', subject: 'neuralwiz-work', status: 'verified', repositoryAccess: true }]
     }) });
   });
   await page.route('**/v1/projects/*/connections/github/repositories**', async route => {
     assert.match(route.request().headers()['x-nyaninja-project-key'] || '', /^[a-f0-9]{64}$/, 'GitHub repository request must carry the project access key');
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
-      ok: true, accountId: '12345', repositories: [{ id: 987, fullName: 'Neuralwiz/nyaninja', private: true, defaultBranch: 'main' }]
+      ok: true, accountId: '67890', repositories: [{ id: 987, fullName: 'Neuralwiz/nyaninja', private: true, defaultBranch: 'main' }]
     }) });
   });
   await page.route('**/v1/projects/*/connections/github/snapshot', async route => {
     const body = route.request().postDataJSON();
-    assert.equal(body.accountId, '12345');
+    assert.equal(body.accountId, '67890');
     assert.equal(body.repository, 'Neuralwiz/nyaninja');
     assert.equal(body.ref, 'main');
     await route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({
@@ -225,6 +225,7 @@ try {
   assert.equal(await page.locator('.bot-intake-intro h2').textContent(), 'Vad vill du få gjort?');
   await page.locator('.bot-intake-goal').fill('Granska repot och identifiera de viktigaste förbättringarna.');
   await page.locator('.bot-intake-select[name="bot"]').selectOption('researcher@1.2.0');
+  await page.locator('.bot-intake-select[name="account"]').selectOption('67890');
   await page.locator('.bot-intake-select[name="repository"]').selectOption('Neuralwiz/nyaninja');
   await page.locator('.bot-intake-input[name="ref"]').fill('main');
   await page.screenshot({ path: resolve(OUTPUT, 'phone-new-bot-conversation.png') });
