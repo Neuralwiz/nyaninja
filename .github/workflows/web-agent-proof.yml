@@ -61,7 +61,11 @@ jobs:
       - name: Install project dependencies and pinned Playwright
         run: npm install --prefer-offline --no-audit --no-fund --no-save --package-lock=false playwright@1.65.2
       - name: Install Chromium and system libraries
-        run: npx playwright install --with-deps chromium
+        run: |
+          # The hosted Ubuntu image can carry a Microsoft package feed that returns 403.
+          # Playwright only needs Ubuntu's system packages, so exclude that unrelated feed on this ephemeral runner.
+          sudo find /etc/apt/sources.list.d -maxdepth 1 -type f \( -iname '*microsoft*' -o -iname '*azure*' \) -delete
+          npx playwright install --with-deps chromium
       - name: Run exact Browser Run programs in real Chromium (site isolation enabled)
         run: |
           CHROME="$(node -e 'console.log(require("playwright").chromium.executablePath())')"
