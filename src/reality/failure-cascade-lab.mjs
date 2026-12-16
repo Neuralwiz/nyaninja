@@ -125,11 +125,15 @@ function simulate(config, scenario, days) {
       repairs: [...jobs.values()].sort((a,b) => a.componentId.localeCompare(b.componentId)).map(job => ({
         componentId: job.componentId, faultDay: job.faultDay, diagnosedDay: job.diagnosedDay,
         repairStartedDay: job.repairStartedDay, repairedDay: job.repairedDay,
-        remainingHours: job.remainingHours, spareConsumed: job.spareConsumed
+        remainingHours: job.remainingHours, spareConsumed: job.spareConsumed,
+        status: job.repairedDay !== null ? 'repaired' : day < job.diagnosedDay ? 'diagnosing' :
+          job.repairStartedDay === null && components.get(job.componentId).sparePartId &&
+          spares[components.get(job.componentId).sparePartId] < 1 ? 'awaiting_spare' :
+          job.repairStartedDay === null ? 'queued_for_crew' : 'in_repair'
       })) });
   }
   const unresolved = [...jobs.values()].filter(job => job.repairedDay === null).map(job => job.componentId).sort();
-  const summary = { days, firstOutageDay, outageDays, criticalOutageDays, componentOutageDays,
+  const summary = { scenarioId: scenario.id, days, firstOutageDay, outageDays, criticalOutageDays, componentOutageDays,
     faultsInjected: jobs.size, repairsCompleted: jobs.size - unresolved.length, unresolvedFaults: unresolved };
   const body = { schema: 'nyaninja/reality/failure-cascade-run/v1', configDigest: digest(config),
     scenarioDigest: digest(scenario), summary, traceDigest: digest(trace) };
