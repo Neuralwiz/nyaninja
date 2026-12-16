@@ -1,6 +1,7 @@
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { selectBrowserHandoffTarget } from '../src/runner/browser-handoff-target.mjs';
+import { selectBrowserHandoffTarget, resolveBrowserHandoffId } from '../src/runner/browser-handoff-target.mjs';
 
 const first = { pageUrl: 'https://example.com/first', url: 'https://live.browser.run/first', title: 'First' };
 const second = { pageUrl: 'https://skills.example/assessment?step=2', url: 'https://live.browser.run/second', title: 'Assessment' };
@@ -42,4 +43,35 @@ test('handoff can use a single live tab when snapshot observation is unavailable
     liveView: async () => ({ targets: [first] })
   });
   assert.equal(result.target, first);
+});
+
+test('handoff retries preserve the exact owner-reply correlation id', () => {
+  const id = 'handoff_0123456789abcdef0123456789abcdef';
+  assert.equal(resolveBrowserHandoffId({ requestedHandoffId: id, runId: 'run-1', step: 2, toolCallIndex: 9 }), id);
+  assert.equal(resolveBrowserHandoffId({ requestedHandoffId: id }), id);
+});
+
+test('new handoff ids are deterministic for one tool call and distinct across calls', () => {
+  const first = resolveBrowserHandoffId({ runId: 'run-1', step: 2, toolCallIndex: 9 });
+  assert.match(first, /^handoff_[a-f0-9]{32}$/);
+  assert.equal(resolveBrowserHandoffId({ runId: 'run-1', step: 2, toolCallIndex: 9 }), first);
+  assert.notEqual(resolveBrowserHandoffId({ runId: 'run-1', step: 2, toolCallIndex: 10 }), first);
+});
+
+test('handoff ids reject malformed caller-supplied values', () => {
+  assert.throws(() => resolveBrowserHandoffId({ requestedHandoffId: 'handoff_not-a-digest' }), /BROWSER_HANDOFF_ID_INVALID/);
+  assert.throws(() => resolveBrowserHandoffId({ requestedHandoffId: 'https://example.com' }), /BROWSER_HANDOFF_ID_INVALID/);
+});
+
+test('portal discovery prompt preserves the official-domain requirement after quoting fix', async () => {
+  const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  assert.ok(source.includes("service's official domain first"));
+});
+
+test('browser_handoff exposes and reuses the stable retry id in its tool contract', async () => {
+  const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  assert.ok(source.includes("handoffId: { type: 'string', pattern: '^handoff_[a-f0-9]{32}$', maxLength: 40 }"));
+  assert.ok(source.includes("handoffId: requestedHandoffId"));
+  assert.match(source, /status: 'still_waiting', handoffId,/);
+  assert.ok(source.includes('exact same handoffId'));
 });
