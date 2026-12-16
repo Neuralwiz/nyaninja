@@ -225,10 +225,13 @@ try {
   await page.locator('.bot-intake').waitFor({ state: 'visible' });
   assert.equal(await page.locator('.bot-intake-intro h2').textContent(), 'Vad vill du få gjort?');
   await page.locator('.bot-intake-goal').fill('Granska repot och identifiera de viktigaste förbättringarna.');
+  await page.waitForFunction(() => document.querySelector('.bot-intake-select[name="bot"] option[value="researcher@1.2.0"]'));
   await page.locator('.bot-intake-select[name="bot"]').selectOption('researcher@1.2.0');
+  await page.waitForFunction(() => document.querySelector('.bot-intake-select[name="account"] option[value="67890"]'));
   const accountRefresh = page.waitForResponse(response => response.url().includes('/connections/github/repositories?accountId=67890'));
   await page.locator('.bot-intake-select[name="account"]').selectOption('67890');
   await accountRefresh;
+  await page.waitForFunction(() => document.querySelector('.bot-intake-select[name="repository"] option[value="Neuralwiz/nyaninja"]'));
   await page.locator('.bot-intake-select[name="repository"]').selectOption('Neuralwiz/nyaninja');
   await page.locator('.bot-intake-input[name="ref"]').fill('main');
   await page.screenshot({ path: resolve(OUTPUT, 'phone-new-bot-conversation.png') });
