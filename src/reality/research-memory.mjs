@@ -64,7 +64,7 @@ export function compileResearchMemory({ question, cycles, knowledgeGaps = [], ca
         const id = 'gap_' + outcome.experimentId + '_' + check.metric + '_counterexample';
         if (!gaps.some(gap => gap.id === id)) gaps.push({ id, question: 'Which mechanism explains the failed ' + check.metric + ' criterion?',
           reason: 'A source-linked observation contradicted the predeclared acceptance criterion; mechanism remains unresolved.',
-          requiredEvidence: ['replicated measurement', 'mechanism-discriminating observation'], resolvesOnMetrics: [check.metric], priority: 4 });
+          requiredEvidence: ['replicated measurement', 'mechanism-discriminating observation'], resolvesOnMetrics: [], priority: 4 });
       }
     }
   }
