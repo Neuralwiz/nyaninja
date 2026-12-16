@@ -128,3 +128,7 @@ These levels are not interchangeable with certification. A higher level applies 
 8. **Mission workbench:** visual dependency graph, resource timelines, failure tree, uncertainty and evidence coverage.
 
 The first release should stop after a narrow, reproducible model and honest evidence. It must not pretend to be a complete Mars digital twin.
+
+## Mission Failure Cascade Lab
+
+The same Mission/Reality path now includes `mission_failure_cascade_experiment`: a bounded deterministic model of declared component dependency graphs, injected faults, diagnosis delays, limited repair crew-hours and spare-part inventory. It records outage propagation, repair queue states, unresolved faults and replay-verifiable evidence receipts. This is a scenario experiment only: dependency edges and repair parameters are assumptions supplied to the model, not validated physical causality or empirical reliability rates. See `mission-failure-cascade-lab-v1.md` for the contract and explicit limits.
