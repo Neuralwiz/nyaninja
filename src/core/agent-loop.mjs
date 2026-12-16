@@ -128,7 +128,7 @@ export async function runAgent({
  runId,goal,history=[],model,registry,authorizeTool,answerPolicy,patternEngine=null,toolCapabilities=null,
  journal=new RunJournal({runId,store:memoryJournalStore()}),idempotency=memoryIdempotencyStore(),policy=runPolicy(),now=()=>Date.now(),onEvent=null,signal=null,getWorkspaceRevision=null,
  missionMemory=false,missionIdentity=null,missionExecutionCatalog=[],checkpointStore=null,checkpointKey=runId,finishGuard=null,maxFinishGuardContinuations=2,
- voiceNote=null,repository=null,sourceCommitSha=null,workspaceRevision=null,specialistRoster=[],workerProfiles=[]
+ voiceNote=null,repository=null,sourceCommitSha=null,workspaceRevision=null,specialistRoster=[],workerProfiles=[],onSystemSelfModel=null
 }={}) {
  if(!runId||typeof goal!=='string'||!goal.trim())throw new Error('AGENT_INPUT_INVALID');
  if(typeof model?.complete!=='function'||typeof authorizeTool!=='function'||typeof answerPolicy?.validate!=='function'||
@@ -235,6 +235,10 @@ export async function runAgent({
   runId,model:{provider:model.provider,name:model.model},registry,toolCapabilities,missionMemory,missionIdentity,missionExecutionCatalog,
   journal,policy,specialists:specialistRoster,workerProfiles,repository,sourceCommitSha,workspaceRevision
  });
+ if(typeof onSystemSelfModel==='function') {
+  try { await onSystemSelfModel(structuredClone(systemSelfModel)); }
+  catch { try { onEvent?.({type:'agent.self_model_persistence_failed',reason:'SELF_MODEL_PERSISTENCE_FAILED'}); } catch {} }
+ }
  const systemSelfModelMessage={role:'system',content:formatSystemSelfModel(systemSelfModel)};
  const upsertSystemSelfModel=list=>{
   const index=list.findIndex(message=>message?.role==='system'&&typeof message.content==='string'&&
