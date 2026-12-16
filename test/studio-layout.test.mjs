@@ -9,6 +9,7 @@ const creditsScript = await readFile(new URL("../demo/studio/credits.js", import
 const chatCssSource = await readFile(new URL("../demo/studio/chat/chat.css", import.meta.url), "utf8");
 const html = markup + "\n" + await readFile(new URL("../demo/studio/studio.css", import.meta.url), "utf8") + "\n" + appScript;
 const cssSource = await readFile(new URL("../demo/studio/studio.css", import.meta.url), "utf8");
+const atlasCssSource = await readFile(new URL("../demo/studio/experience.css", import.meta.url), "utf8");
 
 // Minimal CSS reader: lists rules with their (optional) @media condition so
 // layout contracts are checked by rule and value, not by source formatting.
@@ -515,14 +516,14 @@ test("Every owner-started chat or preview inspection has a durable Mission ident
 });
 
 
-test("Studio uses a restrained graphite and warm-lantern product visual system", () => {
-  assert.match(cssSource, /--ink-0: #090a0b/);
-  assert.match(cssSource, /--accent: #d98b52/);
+test("Studio uses one midnight and moonlight design-token system", () => {
+  assert.match(cssSource, /--ink-0: #090b0f/);
+  assert.match(cssSource, /--accent: #9aaaff/);
   assert.match(cssSource, /--chat-max: 860px/);
-  assert.match(cssSource, /\.studio \.prompt-row \{[\s\S]*?background: #111318;[\s\S]*?backdrop-filter: blur\(16px\)/, "a quiet, stable composer surface");
-  assert.match(cssSource, /\.studio \.send \{[\s\S]*?background: var\(--accent\)/, "the one warm primary control");
+  assert.match(atlasCssSource, /\.prompt-row, \.studio \.prompt-row \{[\s\S]*?background:rgba\(20,24,32,\.92\);[\s\S]*?backdrop-filter:blur\(24px\)/, "a quiet, stable composer surface");
+  assert.match(atlasCssSource, /\.studio \.send \{[\s\S]*?background:#edf0f7/, "the one quiet primary control");
   assert.match(cssSource, /#commandForm\[data-mode="idle"\]\[data-empty="true"\] \.send \{ background: var\(--ink-3\)/, "quiet until there is something to send");
-  assert.match(cssSource, /\.starters \{ display: flex; flex-wrap: wrap; justify-content: center/);
+  assert.match(atlasCssSource, /\.starters \{ width:min\(100%,620px\); display:grid; grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/, "start actions use a deliberate responsive grid");
   assert.match(markup, /Vad bygger vi idag\?/);
   assert.match(markup, /Bygg, undersök och förbättra – och se vad som faktiskt blev klart\./);
   // A desktop tool, not a page: breadcrumb, grouped history and one deliberate tools disclosure.
@@ -564,7 +565,7 @@ test("The project WebView is directly interactive and supports common login flow
 });
 
 test("The project stage can take over the full viewport and keeps its own return controls", () => {
-  assert.equal(decl(":root", "--studio-panel-width"), "clamp(440px, 50vw, 920px)");
+  assert.equal(decl(":root", "--studio-panel-width"), "clamp(440px, 52vw, 960px)");
   assert.ok(cssSource.includes(".studio.preview-expanded .scene { z-index: 35; inset: 0; width: auto; border: 0;"));
   assert.match(html, /id="expandProjectPreview" aria-pressed="false"/);
   assert.match(html, /id="closeProjectPreview"/);
@@ -646,14 +647,15 @@ test("Atlas chat-first experience keeps the conversation calm, readable and prev
   const atlas = await readFile(new URL("../demo/studio/experience.css", import.meta.url), "utf8");
   assert.ok(markup.includes('href="./experience.css"'), "the focused experience layer is loaded");
   assert.ok(markup.indexOf('href="./experience.css"') > markup.indexOf('href="./chat/chat.css"'), "Atlas is applied after the base chat skin");
-  assert.ok(atlas.includes("--chat-max: 860px"));
-  assert.ok(atlas.includes("--studio-panel-width: clamp(440px, 52vw, 960px)"));
+  assert.match(cssSource, /--chat-max: 860px/);
+  assert.match(cssSource, /--studio-panel-width: clamp\(440px, 52vw, 960px\)/);
+  assert.doesNotMatch(atlas, /--(?:ink-[0-4]|line-[1-3]|text-[1-4]|accent(?:-strong|-soft|-line|-glow)?):/, "component polish must inherit the shared visual tokens, not redefine them");
   assert.ok(atlas.includes(".studio .chat-message.assistant {") && atlas.includes("padding-left:0"));
   assert.ok(atlas.includes(".chat-message .speaker { display:none; }"), "repeated role labels do not clutter the conversation");
   assert.ok(atlas.includes("width:44px; min-width:44px; height:44px;"), "the send control meets the minimum touch target");
   assert.ok(atlas.includes("font-size:12px;"), "compact mobile labels remain readable");
   assert.ok(atlas.includes("scroll-padding-bottom:36px"));
-  assert.ok(atlas.includes("rgba(139,156,255"));
+  assert.ok(atlas.includes("var(--accent-line)"));
   assert.ok(atlas.includes(".tool-card {") && atlas.includes("background:transparent"));
   assert.ok(atlas.includes("@media (max-width:700px)"));
   assert.ok(atlas.includes("@media (prefers-reduced-motion:reduce)"));
@@ -671,7 +673,7 @@ test("Atlas gives long-form answers, code, tables and links a consistent editori
     [".message-body.markdown pre code", "line-height: 1.75"],
     [".message-body.markdown .markdown-table", "overflow-x: auto"],
     [".message-body.markdown th", "background: rgba(255,255,255,.035)"],
-    [".message-body.markdown blockquote", "border-left: 2px solid rgba(139,156,255,.52)"],
+    [".message-body.markdown blockquote", "border-left: 2px solid var(--accent-line)"],
     [".code-copy:focus-visible", "opacity: 1"],
     ["#commandInput::placeholder", "opacity: 1"],
   ]) {
