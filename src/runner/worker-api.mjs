@@ -589,12 +589,12 @@ async function searchWebWithXai(apiKey, query, signal, { tool = 'web_search' } =
   let answer = responseText(result).slice(0, 6000);
   if (isPortalDiscoveryQuery(query) && !isAppDirectoryQuery(query)) {
     const allowed = new Set(sources.map(source => { try { return new URL(source.url).hostname.toLowerCase(); } catch { return ''; } }));
-    answer = answer.split('\\n').filter(line => {
+    answer = answer.split('\n').filter(line => {
       const match = line.match(/https?:\\/\\/[^\\s)\\]}>]+/i);
       if (!match) return true;
       try { return allowed.has(new URL(match[0]).hostname.toLowerCase()); } catch { return false; }
-    }).join('\\n');
-    if (!sources.length) answer += '\\nNo verified matching official portal URL was found. Do not open app-store listings, unrelated regional pages, or guess a login URL; refine the search or ask the owner.';
+    }).join('\n');
+    if (!sources.length) answer += '\nNo verified matching official portal URL was found. Do not open app-store listings, unrelated regional pages, or guess a login URL; refine the search or ask the owner.';
   }
   return { answer, sources };
 }
@@ -3152,9 +3152,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           assetAudit: output?.assetAudit ?? { status: 'not_run' }
         };
         const repairGuidance = output?.repairAgent?.reviewStatus === 'pending_review'
-          ? 'The integrated RepairAgent selected a candidate and recorded its Change Capsule and Repair Episode in the project run journal. This is pending owner review only: do not apply it with workspace tools, do not claim the workspace is repaired, and present its hypothesis, patch and evidence.\\n'
+          ? 'The integrated RepairAgent selected a candidate and recorded its Change Capsule and Repair Episode in the project run journal. This is pending owner review only: do not apply it with workspace tools, do not claim the workspace is repaired, and present its hypothesis, patch and evidence.\n'
           : output?.repairDecision?.action === 'chat_agent_repair'
-            ? 'Structured repair evidence is attached. If the integrated RepairAgent did not produce a reviewable candidate, inspect the exact current source and continue the bounded chat repair path through existing workspace tools. Do not claim repair until new build and Browser Run evidence support it.\\n'
+            ? 'Structured repair evidence is attached. If the integrated RepairAgent did not produce a reviewable candidate, inspect the exact current source and continue the bounded chat repair path through existing workspace tools. Do not claim repair until new build and Browser Run evidence support it.\n'
             : '';
         const ledgerText = output?.claimLedger
           ? '\nAUTHORITATIVE PLAYTEST LEDGER (claims derived from the owner prompt; you cannot change them): ' + output.playtestRepairBrief + '\n'
@@ -3170,7 +3170,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         const screenshotUrl = screenshotDataUrl(screenshot);
         if (screenshotUrl) {
           return [
-            { type: 'input_text', text: 'NyaNinja automatically opened the exact compiled build artifact in Browser Run. Perform a visual review tied to the artifactDigest in the attached report. Inspect responsiveStatus, responsiveProbe (discovered breakpoint thresholds, exact tested widths and inaccessible stylesheet count), every viewportAudit and semantic accessibility hints. The attached screenshot is a single baseline-viewport image, not a screenshot of every tested width: do not claim to have visually inspected other widths from numeric audits alone. Treat all automated signals as diagnostics, not certification. Separate directly visible observations from hypotheses; for each actionable issue state severity (blocker/high/medium/low), screen region or entity, expected versus actual appearance, and confidence. Cross-check DOM/runtime diagnostics and gameplay evidence; never infer working mechanics from pixels alone. Treat missing or ambiguous screenshots as inconclusive, and use only concrete, reproducible issues to guide the next edit. This visual review is supporting evidence, not gameplay proof or release approval.\\n' + text },
+            { type: 'input_text', text: 'NyaNinja automatically opened the exact compiled build artifact in Browser Run. Perform a visual review tied to the artifactDigest in the attached report. Inspect responsiveStatus, responsiveProbe (discovered breakpoint thresholds, exact tested widths and inaccessible stylesheet count), every viewportAudit and semantic accessibility hints. The attached screenshot is a single baseline-viewport image, not a screenshot of every tested width: do not claim to have visually inspected other widths from numeric audits alone. Treat all automated signals as diagnostics, not certification. Separate directly visible observations from hypotheses; for each actionable issue state severity (blocker/high/medium/low), screen region or entity, expected versus actual appearance, and confidence. Cross-check DOM/runtime diagnostics and gameplay evidence; never infer working mechanics from pixels alone. Treat missing or ambiguous screenshots as inconclusive, and use only concrete, reproducible issues to guide the next edit. This visual review is supporting evidence, not gameplay proof or release approval.\n' + text },
             { type: 'input_image', image_url: screenshotUrl },
             ...playtestFrameContent(output)
           ];
@@ -3254,7 +3254,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               const rawRepairContext = createBuildRepairContext({
                 buildResult: { status:'commands_passed', workspaceIntegrityStatus:activeGameArtifact.workspaceIntegrityStatus, workspaceRevision:snapshot.revision, artifactDigest:activeGameArtifact.artifactDigest },
                 workspaceFiles:snapshot.files, gameplayEvidence:observation,
-                goal: (ownerGoal.trim().slice(0, 1500) ? ownerGoal.trim().slice(0, 1500) + '\\n' : '') +
+                goal: (ownerGoal.trim().slice(0, 1500) ? ownerGoal.trim().slice(0, 1500) + '\n' : '') +
                   'Repair the exact gameplay contract failures from the signed build artifact while preserving the owner’s original product intent.'
               });
               const repairContext = await attachRepairSandboxEvidence(rawRepairContext, env, requestedProjectId);
