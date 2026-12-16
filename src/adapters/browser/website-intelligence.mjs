@@ -88,7 +88,7 @@ function portalDomainHints(query) {
 function portalIdentityTokens(query) {
   const withoutDomains = String(query ?? '').replace(/(?:https?:\/\/)?(?:www\.)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/[^\s]*)?/gi, ' ');
   return normalizeSearchText(withoutDomains).split(/\s+/)
-    .filter(token => token.length >= 3 && !SEARCH_STOP_WORDS.has(token));
+    .filter(token => token.length >= 3 && !SEARCH_STOP_WORDS.has(token) && !token.startsWith('sjalvskattning') && !token.startsWith('inlogg'));
 }
 export const isPortalDiscoveryQuery = query => PORTAL_QUERY.test(String(query ?? ''));
 export const isAppDirectoryQuery = query => APP_DIRECTORY_QUERY.test(String(query ?? ''));
@@ -100,15 +100,17 @@ export function constrainPortalSearchQuery(query, ownerGoal = '') {
   if (!isPortalDiscoveryQuery(goal) || isAppDirectoryQuery(goal)) return proposed.slice(0, 400);
   const domains = portalDomainHints(goal);
   const identity = portalIdentityTokens(goal);
-  const normalizedProposed = normalizeSearchText(proposed);
+  // Remove model-suggested domains first: only an exact domain supplied by the owner may constrain this search.
+  const ownerScopedProposal = domains.length
+    ? proposed.replace(/(?:https?:\/\/)?(?:www\.)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/[^\s]*)?/gi, ' ').trim()
+    : proposed;
+  const normalizedProposed = normalizeSearchText(ownerScopedProposal);
   const missingIdentity = identity.filter(token => !normalizedProposed.includes(token));
-  const domainClause = domains.length && !domains.some(domain => proposed.toLowerCase().includes(domain))
-    ? ' site:' + domains[0]
-    : '';
-  const identityClause = missingIdentity.length ? ' ' + missingIdentity.join(' ') : '';
-  return (proposed + identityClause + domainClause).trim().slice(0, 400);
+  const suffix = (domains.length ? ' site:' + domains[0] : '') +
+    (missingIdentity.length ? ' ' + missingIdentity.join(' ') : '');
+  if (ownerScopedProposal.length + suffix.length <= 400) return (ownerScopedProposal + suffix).trim();
+  return (ownerScopedProposal.slice(0, Math.max(0, 399 - suffix.length)) + suffix).trim().slice(0, 400);
 }
-
 /**
  * Return only plausible first-party candidates for portal discovery.
  * A search result is never itself proof that a domain is official: callers must inspect it.
