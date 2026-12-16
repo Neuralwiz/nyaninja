@@ -371,11 +371,14 @@ test("Bot Studio exposes owner-controlled profile creation and retirement throug
   assert.match(html, /id="botCreateForm"/);
   assert.match(html, /method:"POST"/);
   assert.match(html, /method:"DELETE"/);
+  assert.match(html, /\/readiness/);
+  assert.match(html, /freshness==="fresh"/);
+  assert.match(html, /verifiedBindings/);
   assert.match(html, /expectedCurrentVersion:null/);
   assert.match(html, /expectedCurrentVersion:profile\.version/);
-  assert.match(html, /workspaceScope:risk==="write"\?"task_snapshot":"none"/);
+  assert.match(html, /workspaceScope:risk==="read"\?"none":"task_snapshot"/);
   assert.match(html, /independentReviewRequired:true/);
-  assert.match(html, /Profilen registrerades\. Den är inte automatiskt körklar\./);
+  assert.match(html, /Ingen färsk, verifierad executor\/verifierar-koppling/);
   assert.match(experienceCssSource, /\.bot-create-form/);
   assert.match(experienceCssSource, /@media \(max-width:700px\)[\s\S]*?\.bot-create-form/);
 });
