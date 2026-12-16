@@ -1,6 +1,6 @@
 # Perception Lab: predictive perception, uncertainty and the boundary of experience
 
-Status: **research specification; not yet a registered production experiment adapter**.
+Status: **implemented as a deterministic, read-only Mission experiment adapter; CI verification pending**.
 
 ## Why this belongs in NyaNinja
 
@@ -41,7 +41,7 @@ A simple prediction-error measure can be recorded as the negative log likelihood
 \mathcal{E}(o) = -\log\left(\sum_i P(o \mid H_i)P(H_i)\right)
 ]
 
-The first implementation should use small, enumerable hypothesis spaces and deterministic inputs. No stochastic sampling is needed for the baseline: if noise is introduced later, its seed and generator version must be pinned in the experiment receipt.
+The first implementation uses small, enumerable hypothesis spaces and deterministic inputs. No stochastic sampling is needed for the baseline: if noise is introduced later, its seed and generator version must be pinned in the experiment receipt. The Mission adapter caps each invocation at 64 trials.
 
 ## Initial experiments
 
@@ -149,8 +149,8 @@ The distinction is important: **we can test a model of how beliefs change withou
 1. **Specification (this document):** freeze research questions, hypotheses, metrics and trust boundaries.
 2. **Pure deterministic core:** implement a small Bayesian observer with strict input validation and no network, filesystem or model calls.
 3. **Independent verifier:** recompute posterior distributions and all metrics from raw inputs; add negative controls and tamper tests.
-4. **Typed adapter:** register the exact version in the existing ToolRegistry and connect it to Mission budget, permits and RunJournal.
-5. **Research cycle:** let the Mission propose competing hypotheses and discriminating experiments, execute only admitted experiments, and update research memory from verified outcomes.
+4. **Typed adapter (implemented):** `mission_perception_experiment` is registered in the existing ToolRegistry, admitted only through the existing Mission research-read policy, and emits its digest-bound observation into the existing Mission journal. It is read-only and requires no paid model, external network or physical action.
+5. **Research cycle (next):** let the Mission propose competing hypotheses and discriminating synthetic experiments, execute only admitted experiments, independently verify receipts, and update research memory from verified outcomes.
 6. **Cross-check:** compare the toy model's predictions with published perceptual-psychology findings before making any claim about biological generalization.
 
 Do not skip from a successful toy simulation to claims about brains or consciousness. Each broader claim requires its own data, protocol and independent review.
