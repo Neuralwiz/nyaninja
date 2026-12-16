@@ -33,7 +33,7 @@ export function createResearchLifecycleTool({ emit, authorizeTransition } = {}) 
   if (typeof emit !== 'function') throw new Error('RESEARCH_LIFECYCLE_EMITTER_REQUIRED');
   return {
     name: 'mission_research_lifecycle_transition',
-    description: 'Record a permitted state transition for an autonomous research plan. This only records lifecycle intent; it does not execute experiments. External data collection, paid calls, physical actions and model-scope changes remain approval-gated.',
+    description: 'Record a research-plan lifecycle transition only when a trusted owner-approval and execution-permit verifier is injected. The tool is unavailable by default until that adapter exists; it never executes experiments or authorizes external effects.',
     risk: 'write', version: '1.0.0', capabilities: [], effects: ['mission_journal_append'],
     approvalPolicy: 'always', availability: typeof authorizeTransition === 'function',
     inputSchema: { type: 'object', properties: {
