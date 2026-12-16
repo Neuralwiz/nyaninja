@@ -71,7 +71,7 @@ const APP_DIRECTORY_QUERY = /\b(app store|google play|play store|download app|la
 const APP_DIRECTORY_HOSTS = new Set(['play.google.com', 'apps.apple.com', 'itunes.apple.com']);
 const SEARCH_STOP_WORDS = new Set([
   'the','and','for','with','from','official','officiell','officiella','website','webbplats','site','login','logga','loggar','inloggning','inlogg','portal',
-  'sverige','sweden','how','where','find','hitta','till','pa','och','att','mina','min','mitt','kan','du','fylla','fyll',
+  'how','where','find','hitta','till','pa','och','att','mina','min','mitt','kan','du','fylla','fyll',
   'fragor','fraga','jag','om','det','behovs','behövs','självskattning','sjalvskattning','sjalvskattningsfragor','self','assessment','questions',
   'question','fill','out','complete','my','me','please','could','would','need','to','a','an','is','on','at','in'
 ]);
@@ -146,7 +146,7 @@ export function sanitizePortalSearchAnswer(query, answer, sources = []) {
     const clean = candidate.replace(/[),.;!?]+$/, '');
     try {
       const host = new URL(clean).hostname.toLowerCase();
-      return allowedHosts.has(host) ? candidate : '[URL utelämnad: ej matchande sökresultat]';
+      return [...allowedHosts].some(allowed => host === allowed || host.endsWith('.' + allowed)) ? candidate : '[URL utelämnad: ej matchande sökresultat]';
     } catch { return '[URL utelämnad: ogiltig adress]'; }
   });
 }
