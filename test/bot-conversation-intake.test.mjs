@@ -32,7 +32,7 @@ test("new bot conversations load a guided, mobile-first intake", () => {
   assert.match(worker, /repositoryPlanningOnly && !new Set/);
   assert.match(worker, /GITHUB_REPOSITORY_NOT_MATERIALIZED/);
   assert.match(worker, /BOT CONVERSATION BINDING/);
-  assert.match(worker, /botConversationContext \\? \{ botConversationContext \} : \{\}/);
+  assert.match(worker, /botConversationContext \? \{ botConversationContext \} : \{\}/);
   assert.match(worker, /BOT_CONVERSATION_CONTEXT_MISMATCH/);
   assert.match(worker, /BOT_CONVERSATION_CONTEXT_NOT_BOUND_TO_MISSION/);
   assert.match(worker, /persistedBotContextRaw/);
