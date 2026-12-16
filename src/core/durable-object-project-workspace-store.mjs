@@ -157,6 +157,7 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
           fail('PROJECT_WORKSPACE_REPOSITORY_IMPORT_FILE_INVALID');
         }
         const path = validatePath(file.path);
+        writeAuthorization(path, DEFAULT_WRITE_PATHS);
         const folded = path.toLocaleLowerCase('en-US');
         if (seen.has(folded)) fail('PROJECT_WORKSPACE_REPOSITORY_IMPORT_PATH_COLLISION');
         seen.add(folded);
