@@ -24,7 +24,7 @@
   --line-3: rgba(225,233,247,.14);
   --studio-header-base: 56px;
   --studio-panel-width: clamp(440px, 51vw, 980px);
-  --chat-max: 880px;
+  --chat-max: 860px;
   --panel-pad: clamp(20px, 4vw, 42px);
 }
 html, body { background:var(--ink-0); color:var(--text-1); }
