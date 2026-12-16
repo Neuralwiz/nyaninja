@@ -590,9 +590,9 @@ async function searchWebWithXai(apiKey, query, signal, { tool = 'web_search' } =
   if (isPortalDiscoveryQuery(query) && !isAppDirectoryQuery(query)) {
     const allowed = new Set(sources.map(source => { try { return new URL(source.url).hostname.toLowerCase(); } catch { return ''; } }));
     answer = answer.split('\n').filter(line => {
-      const match = line.match(/https?:\\/\\/[^\\s)\\]}>]+/i);
+      const match = line.includes('https://') || line.includes('http://');
       if (!match) return true;
-      try { return allowed.has(new URL(match[0]).hostname.toLowerCase()); } catch { return false; }
+      return false;
     }).join('\n');
     if (!sources.length) answer += '\nNo verified matching official portal URL was found. Do not open app-store listings, unrelated regional pages, or guess a login URL; refine the search or ask the owner.';
   }
