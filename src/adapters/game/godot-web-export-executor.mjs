@@ -102,6 +102,13 @@ export async function executeGodotWebExport({
         published.artifactDigest !== manifest.artifactDigest) {
       fail('GODOT_EXPORT_PUBLICATION_NOT_CONFIRMED');
     }
+    // The publisher is an injected trust boundary. Re-hash the exact byte objects
+    // after its call so mutation during upload cannot leave a stale manifest claim.
+    const afterPublish = createGodotWebArtifactManifest({
+      files: exported, projectId, sourceRevision, buildAttemptId, toolchain,
+      runtimeSelection, renderer: plan.renderer, threaded: plan.threaded, maxTotalBytes
+    });
+    if (afterPublish.artifactDigest !== manifest.artifactDigest) fail('GODOT_EXPORT_BYTES_MUTATED_DURING_PUBLISH');
     return Object.freeze({
       schema: 'nyaninja/godot-web-export-result/v1',
       status: 'published',
@@ -113,8 +120,8 @@ export async function executeGodotWebExport({
       publication: Object.freeze({
         status: 'published',
         artifactDigest: published.artifactDigest,
-        ...(typeof published.artifactId === 'string' ? { artifactId: published.artifactId } : {}),
-        ...(typeof published.url === 'string' ? { url: published.url } : {})
+        ...(typeof published.artifactId === 'string' && /^[A-Za-z0-9._:-]{1,160}$/.test(published.artifactId)
+          ? { artifactId: published.artifactId } : {})
       }),
       completedStages: Object.freeze(completedStages)
     });
