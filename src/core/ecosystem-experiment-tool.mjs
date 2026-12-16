@@ -31,6 +31,7 @@ export function createEcosystemExperimentTool({ emit = () => {} } = {}) {
         experimentSha256: result.experimentSha256,
         admission: result.admission, causalLesson: result.causalLesson,
         bounds: result.bounds,
+        selection: result.selection,
         discovery: result.discovery.map(row => ({ id: row.id, aggregate: row.aggregate, armSha256: row.armSha256 })),
         holdout: result.holdout.map(row => ({ id: row.id, aggregate: row.aggregate, armSha256: row.armSha256 })),
         caveat: result.caveat
