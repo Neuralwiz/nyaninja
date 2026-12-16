@@ -42,7 +42,8 @@ export function compileResearchMemory({ question, cycles, knowledgeGaps = [], ca
     if (!object(gap) || !validId(gap.id) || !nonempty(gap.question) || !nonempty(gap.reason) ||
         !Array.isArray(gap.requiredEvidence) || gap.requiredEvidence.length > 8 ||
         gap.requiredEvidence.some(v => !nonempty(v, 200)) || !Number.isInteger(gap.priority) ||
-        gap.priority < 1 || gap.priority > 5) fail('RESEARCH_MEMORY_GAP_INVALID');
+        gap.priority < 1 || gap.priority > 5 ||
+        (gap.resolvesOnMetrics !== undefined && !Array.isArray(gap.resolvesOnMetrics))) fail('RESEARCH_MEMORY_GAP_INVALID');
     return { id: gap.id, question: gap.question, reason: gap.reason,
       requiredEvidence: [...new Set(gap.requiredEvidence)],
       resolvesOnMetrics: Array.isArray(gap.resolvesOnMetrics) ? [...new Set(gap.resolvesOnMetrics)] : [], priority: gap.priority };
@@ -50,6 +51,7 @@ export function compileResearchMemory({ question, cycles, knowledgeGaps = [], ca
     if (gap.resolvesOnMetrics.some(metric => !validId(metric)) || gap.resolvesOnMetrics.length > 12) fail('RESEARCH_MEMORY_GAP_INVALID');
     return gap;
   });
+  if (new Set(gaps.map(gap => gap.id)).size !== gaps.length) fail('RESEARCH_MEMORY_GAP_DUPLICATE');
   for (const outcome of outcomes) {
     for (const check of outcome.checks) {
       if (check.status === 'unknown') {
