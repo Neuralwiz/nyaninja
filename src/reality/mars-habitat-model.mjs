@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 
-export const HABITAT_MODEL_SCHEMA = 'nyaninja/reality/mars-habitat/v1';
-export const HABITAT_EXPERIMENT_SCHEMA = 'nyaninja/reality/mars-habitat-experiment/v1';
+export const HABITAT_MODEL_SCHEMA = 'nyaninja/reality/mars-habitat/v2';
+export const HABITAT_EXPERIMENT_SCHEMA = 'nyaninja/reality/mars-habitat-experiment/v2';
 const canonical = value => Array.isArray(value) ? '[' + value.map(canonical).join(',') + ']'
   : value && typeof value === 'object' ? '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + canonical(value[key])).join(',') + '}'
   : JSON.stringify(value);
@@ -54,19 +54,27 @@ function validateScenario(scenario, days) {
       scenario.events.length > 32) fail('HABITAT_SCENARIO_INVALID');
   const seen = new Set();
   for (const event of scenario.events) {
+    const key = event?.day + ':' + event?.type;
     if (!event || !Number.isSafeInteger(event.day) || event.day < 1 || event.day > days ||
-        seen.has(event.day) || !['dust', 'water_leak', 'oxygen_fault', 'food_fault', 'thermal_fault'].includes(event.type) ||
+        seen.has(key) || !['dust', 'water_leak', 'oxygen_fault', 'food_fault', 'thermal_fault'].includes(event.type) ||
         !bounded(event.severity, 0, 1)) fail('HABITAT_EVENT_INVALID');
-    seen.add(event.day);
+    seen.add(key);
   }
-  return structuredClone(scenario);
+  return {
+    ...structuredClone(scenario),
+    events: structuredClone(scenario.events).sort((a, b) => a.day - b.day || a.type.localeCompare(b.type))
+  };
 }
 
 function simulate(configInput, scenarioInput, days) {
   const config = validateHabitat(configInput);
   if (!Number.isSafeInteger(days) || !bounded(days, ...LIMITS.days)) fail('HABITAT_DAYS_INVALID');
   const scenario = validateScenario(scenarioInput, days);
-  const eventByDay = new Map(scenario.events.map(event => [event.day, event]));
+  const eventByDay = new Map();
+  for (const event of scenario.events) {
+    if (!eventByDay.has(event.day)) eventByDay.set(event.day, []);
+    eventByDay.get(event.day).push(event);
+  }
   const state = {
     day: 0, power: config.power.initial, water: config.water.initial,
     oxygen: config.oxygen.initial, food: config.food.initial
@@ -76,9 +84,9 @@ function simulate(configInput, scenarioInput, days) {
   let criticalDays = 0;
   let energyShortfallDays = 0;
   for (let day = 1; day <= days; day += 1) {
-    const event = eventByDay.get(day);
-    const severity = event?.severity ?? 0;
-    const dustDerate = event?.type === 'dust' ? severity : 0;
+    const dayEvents = eventByDay.get(day) ?? [];
+    const severityFor = type => dayEvents.find(event => event.type === type)?.severity ?? 0;
+    const dustDerate = severityFor('dust');
     const generation = config.power.dailyGeneration * (1 - dustDerate);
     const available = state.power + generation;
     const loads = [
@@ -96,10 +104,10 @@ function simulate(configInput, scenarioInput, days) {
     const used = available - remaining;
     const nextPower = Math.min(config.power.capacity, remaining);
     const thermalFraction = powered.thermal * config.thermal.powerEfficiency;
-    const oxygenFault = event?.type === 'oxygen_fault' ? severity : 0;
-    const waterLeak = event?.type === 'water_leak' ? severity : 0;
-    const foodFault = event?.type === 'food_fault' ? severity : 0;
-    const thermalFault = event?.type === 'thermal_fault' ? severity : 0;
+    const oxygenFault = severityFor('oxygen_fault');
+    const waterLeak = severityFor('water_leak');
+    const foodFault = severityFor('food_fault');
+    const thermalFault = severityFor('thermal_fault');
     const waterRecovered = config.water.dailyRecovery * powered.water * config.water.recoveryEfficiency;
     const oxygenGenerated = config.oxygen.dailyGeneration * powered.oxygen * config.oxygen.generationEfficiency * (1 - oxygenFault);
     const foodProduced = config.food.dailyProduction * powered.food * config.food.productionEfficiency * (1 - foodFault);
@@ -126,7 +134,7 @@ function simulate(configInput, scenarioInput, days) {
     }
     if (remaining < 0.000001 && used + 0.000001 < loads.reduce((sum, load) => sum + load.demand, 0)) energyShortfallDays += 1;
     trace.push({
-      day, event: event ? { type: event.type, severity } : null,
+      day, events: dayEvents.map(event => ({ type: event.type, severity: event.severity })),
       generatedPower: round(generation), usedPower: round(used), storedPower: round(state.power),
       recoveredWater: round(waterRecovered), generatedOxygen: round(oxygenGenerated),
       producedFood: round(foodProduced), reserves, critical
@@ -139,7 +147,7 @@ function simulate(configInput, scenarioInput, days) {
       [key, round(Math.min(...trace.map(row => row.reserves[key])))])),
     scenarioId: scenario.id
   };
-  const body = { schema: 'nyaninja/reality/mars-habitat-run/v1', model: HABITAT_MODEL_SCHEMA,
+  const body = { schema: 'nyaninja/reality/mars-habitat-run/v2', model: HABITAT_MODEL_SCHEMA,
     configDigest: digest(config), scenarioDigest: digest(scenario), summary, traceDigest: digest(trace) };
   return { ...body, evidenceSha256: digest(body) };
 }
@@ -188,7 +196,7 @@ export function runHabitatExperiment({ baseline, candidates, discoveryScenarios,
     runArm('holdout', selected.id, selectedConfig, holdout)
   ];
   const body = {
-    schema: HABITAT_EXPERIMENT_SCHEMA, protocol: 'discovery-selection-sealed-holdout/v1',
+    schema: HABITAT_EXPERIMENT_SCHEMA, protocol: 'discovery-selection-sealed-holdout/v2',
     admission: 'simulation_evidence_only',
     model: HABITAT_MODEL_SCHEMA, days,
     scenarioSets: { discovery: digest(discovery), holdout: digest(holdout) },
