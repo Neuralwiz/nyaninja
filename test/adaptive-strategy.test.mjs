@@ -85,7 +85,7 @@ test('tool receipt history is explicitly not treated as causal or goal-level evi
     failedStatus: 'failed', receipts: [{ kind: 'tool', name: 'browser_extract', status: 'ok', id: 'r8' }]
   });
   assert.equal(decision.selected.history.interpretation, 'operational_observation_not_goal_success_proof');
-  assert.equal(decision.learningBoundary, 'cross_run_lessons_require_existing_causal_learning_admission_and_exact_scope_match');
+  assert.equal(decision.learningBoundary, 'causal_lessons_are_admitted_and_exact_scope_matched_not_guessed');
 });
 
 test('causal lessons influence ranking only under an exact admitted scope', () => {
