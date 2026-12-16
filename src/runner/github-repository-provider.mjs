@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Buffer } from 'node:buffer';
+import { assessRepositoryWorkspaceManifest } from './repository-workspace-preflight.mjs';
 
 const API = 'https://api.github.com';
 const API_VERSION = '2022-11-28';
@@ -127,6 +128,8 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch 
     }
     const expectedManifestDigest = createHash('sha256').update(canonicalJson(manifest)).digest('hex');
     if (snapshot.manifestSha256 !== expectedManifestDigest) fail('GITHUB_SNAPSHOT_MANIFEST_DIGEST_MISMATCH');
+    const workspacePreflight = assessRepositoryWorkspaceManifest(manifest);
+    if (!workspacePreflight.ready) fail('GITHUB_SNAPSHOT_WORKSPACE_PREFLIGHT_BLOCKED');
     if (manifest.files.some(file => !safePath(file?.path) ||
         !/^[a-f0-9]{40}$/i.test(file?.sha ?? '') ||
         !Number.isSafeInteger(file?.size) || file.size < 0 ||
@@ -157,6 +160,13 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch 
       }
       const gitBlobSha = createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
       if (gitBlobSha !== entry.sha.toLowerCase()) fail('GITHUB_SNAPSHOT_BLOB_DIGEST_MISMATCH');
+      try {
+        const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+        if (decoded.includes('\0')) fail('GITHUB_SNAPSHOT_FILE_NOT_TEXT');
+      } catch (error) {
+        if (error?.message === 'GITHUB_SNAPSHOT_FILE_NOT_TEXT') throw error;
+        fail('GITHUB_SNAPSHOT_FILE_NOT_UTF8');
+      }
       files.push(Object.freeze({
         path: entry.path, mode: entry.mode ?? '100644', size: bytes.length,
         gitBlobSha, sha256: createHash('sha256').update(bytes).digest('hex'),
