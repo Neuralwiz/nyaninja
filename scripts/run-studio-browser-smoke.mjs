@@ -210,7 +210,9 @@ try {
   await page.locator('#botCreateForm [name="id"]').fill('qa-reviewer');
   await page.locator('#botCreateForm [name="role"]').fill('QA reviewer');
   await page.locator('#botCreateForm [name="description"]').fill('Challenges implementation claims and reports reproducible failures.');
+  assert.equal(await page.locator('#botCreateSubmit').isDisabled(), true, 'profile creation must stay gated until an explicit capability is selected');
   await page.locator('#botCreateForm [name="capability"]').selectOption('web.research@2.0.0');
+  assert.equal(await page.locator('#botCreateSubmit').isDisabled(), false, 'a fresh verified capability should enable profile registration');
   await page.locator('#botCreateSubmit').click();
   await page.waitForFunction(() => document.querySelector('#botStudioList')?.textContent.includes('QA reviewer'));
   assert.equal(await page.locator('#botStudioCount').textContent(), '2', 'new profile was not loaded from the registry');
