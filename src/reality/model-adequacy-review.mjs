@@ -36,7 +36,7 @@ function normalizeManifest(input) {
   const requiredInputs = input.requiredInputs.map(row => {
     if (!isRecord(row) || !validId(row.id) || typeof row.unit !== 'string' ||
         row.unit.length > 32 || !PROVENANCE.has(row.provenance) ||
-        (row.sourceRef !== undefined && (typeof row.sourceRef !== 'string' || row.sourceRef.length > 512))) {
+        (row.sourceRef !== undefined && row.sourceRef !== null && (typeof row.sourceRef !== 'string' || row.sourceRef.length > 512))) {
       fail('MODEL_INPUT_PROVENANCE_INVALID');
     }
     return { id: row.id, unit: row.unit, provenance: row.provenance, sourceRef: row.sourceRef ?? null };
