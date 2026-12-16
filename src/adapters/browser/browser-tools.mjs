@@ -82,7 +82,7 @@ export function createBrowserTools({ runBrowser, emit = () => {}, onDocument = n
     'Actions: navigate(url), click(ref|x,y[,clicks:2]), type(ref,text) or type(text) into the focused element, press(key[,modifiers,holdMs,ref]) with keys Enter/Tab/Escape/arrows/letters/digits (holdMs holds a key for games), ' +
     'select(ref,option), scroll([ref|x,y], direction[, amount]) where x,y scrolls the element under the point with the mouse wheel, hover(ref|x,y), drag(ref|x,y to toRef|toX,toY), wait([timeoutMs, expect.textIncludes]), back, forward, reload. ' +
     'Optional expect.urlIncludes/textIncludes is checked afterwards. Status is ok only when the page observably changed as intended (DOM, URL, focus, the page\'s game state, or for pointer actions a before/after frame comparison); otherwise no_effect, unexpected, stale_ref, blocked (e.g. TARGET_COVERED by a banner or dialog) or failed. ' +
-    'After each action NyaNinja waits until the page is settled (loaded, no requests in flight, content still) — up to 6 s for slow app updates. ' +
+    'After navigation NyaNinja waits briefly for the new page to stabilize; ordinary clicks and typing use a shorter adaptive settle window (usually under 2 s). Use wait only when the page explicitly needs more time. ' +
     'Page dialogs never block: alerts are reported in dialogs, and a "are you sure?" confirm is answered no, giving status needs_approval (PAGE_CONFIRM_DIALOG); if the owner wants it, repeat the action with acceptDialog: true. ' +
     'Sending, buying, deleting, posting, form submissions, accepting page confirmations and clicks into unreadable frames pause automatically for owner approval. Never type passwords or payment data: use browser_handoff.';
   const act = {
