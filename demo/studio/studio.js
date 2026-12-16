@@ -2373,7 +2373,7 @@ async function createBotProfile(form){
   };
   await botRegistryRequest({method:"POST",body:{profile,expectedCurrentVersion:null}});
   form.reset();setBotCreateOpen(false);$("#botStudioStatus").textContent="Profilen registrerades. Verktygs- och verifierarberedskap är ännu inte bekräftad.";
-  await loadBotProfiles();
+  await loadBotProfiles();$("#botStudioStatus").textContent="Profilen registrerades. Den är inte automatiskt körklar.";
  }catch(error){
   $("#botStudioStatus").textContent=error.message==="MISSION_BOT_PROFILE_VERSION_ALREADY_EXISTS"?"Den profilversionen finns redan. Välj ett nytt bot-ID.":"Profilen kunde inte registreras: "+String(error.message||"okänt fel").slice(0,120);
  }finally{botProfileMutation=false;submit.disabled=false;submit.textContent="Registrera profil";}
