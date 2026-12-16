@@ -1,6 +1,6 @@
 import { reviewModelAdequacy, verifyModelAdequacyReview } from '../reality/model-adequacy-review.mjs';
 
-const id = { type: 'string', pattern: '^[a-z][a-z0-9._-]{1,63}$' };
+const id = { type: 'string', pattern: '^[a-z][A-Za-z0-9._-]{1,63}$' };
 const modelSchema = {
   type: 'object',
   properties: {
