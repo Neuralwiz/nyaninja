@@ -123,8 +123,9 @@ export function validateBrowserAction(input = {}, { normalizeUrl = normalizeBrow
 }
 
 const word = alternatives => new RegExp('(?<![\\p{L}\\p{N}])(?:' + alternatives + ')(?![\\p{L}\\p{N}])', 'iu');
-const CONSEQUENTIAL_LABEL = word('skicka|send|submit|posta|post|publicera|publish|tweet|dela|share|köp|köpa|buy|purchase|beställ|beställning|order|place order|betala|pay|payment|checkout|kassan|slutför köp|radera|ta bort|delete|remove|erase|bekräfta|confirm|signera|boka|book|reserve|reservera|överför|transfer|swisha|donera|donate|prenumerera|subscribe|unsubscribe|avsluta konto|avsluta prenumeration|cancel subscription|cancel order|close account');
-const HARMLESS_LABEL = word('cookies?|kakor|sök|search|filter|filtrera|sortera|sort|logga in|log in|sign in');
+const CONSEQUENTIAL_LABEL = word('skicka|send|submit|posta|post|publicera|publish|tweet|dela|share|köp|köpa|buy|purchase|beställ|beställning|order|place order|betala|pay|payment|checkout|kassan|slutför köp|radera|ta bort|delete|remove|erase|rensa|töm|återställ|nollställ|clear|empty|reset|revoke|disconnect|deaktivera|inaktivera|disable|bekräfta|confirm|signera|boka|book|reserve|reservera|överför|transfer|swisha|donera|donate|prenumerera|subscribe|unsubscribe|avsluta konto|avsluta prenumeration|cancel|cancel subscription|cancel order|close account');
+// Only clearly low-impact query controls are label-allowlisted. Other actions are classified from live structure.
+const HARMLESS_LABEL = word('sök|search|filter|filtrera|sortera|sort');
 /** The label rules, exported so the in-browser sequence program enforces exactly the same policy. */
 export const RISK_LABELS = Object.freeze({ consequential: CONSEQUENTIAL_LABEL, harmless: HARMLESS_LABEL });
 
@@ -146,9 +147,21 @@ export function classifyBrowserActionRisk({ action, target = null, pageUrl = '',
   if (activates && target) {
     // A point inside a frame whose content could not be read: what the click would do is unknown, so it is not routine.
     if (target.crossFrame) reasons.push('UNVERIFIABLE_FRAME_TARGET');
-    if (labels.consequential.test(label) && !labels.harmless.test(label)) reasons.push('CONSEQUENTIAL_LABEL');
+    const consequentialLabel = labels.consequential.test(label) && !labels.harmless.test(label);
+    if (consequentialLabel) reasons.push('CONSEQUENTIAL_LABEL');
     const submits = target.submitsForm || (action.type === 'press' && action.key === 'Enter' && target.form);
     if (submits && target.form?.method === 'post' && !target.form.password && !target.form.search) reasons.push('FORM_SUBMIT');
+    // Do not assume an unfamiliar locale, icon-only button, or custom JS control is harmless.
+    // Navigation, tabs, disclosures, search and owner-authenticated forms are identifiable from structure.
+    const buttonLike = ['button', 'submit', 'menuitem', 'link'].includes(target.role) || target.tag === 'button' ||
+      (target.tag === 'input' && ['button', 'submit', 'reset', 'image'].includes(target.type));
+    const structurallyRoutine = (target.role === 'link' && Boolean(target.href)) || target.role === 'tab' ||
+      Boolean(target.hasPopup) || target.expanded === true || target.expanded === false ||
+      Boolean(target.form?.search) || Boolean(target.form?.password) ||
+      (submits && target.form?.method === 'get');
+    if (buttonLike && !structurallyRoutine && !consequentialLabel && !labels.harmless.test(label)) {
+      reasons.push('AMBIGUOUS_ACTIVATION');
+    }
   }
   const where = action && !action.ref && Number.isFinite(action.x) ? ' vid (' + action.x + ', ' + action.y + ')' : '';
   const verb = action?.type === 'press' ? 'Tryck ' + action.key + ' på' : action?.type === 'drag' ? 'Dra' : 'Klicka på';
