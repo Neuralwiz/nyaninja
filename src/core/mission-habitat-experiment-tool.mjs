@@ -14,9 +14,8 @@ const habitatSchema = {
     water: resource({ dailyRecovery: number, recoveryPower: number, recoveryEfficiency: { type:'number', minimum:0, maximum:1 }, dailyCrewUse: number }),
     oxygen: resource({ dailyGeneration: number, generationPower: number, generationEfficiency: { type:'number', minimum:0, maximum:1 }, dailyCrewUse: number }),
     food: resource({ dailyProduction: number, productionPower: number, productionEfficiency: { type:'number', minimum:0, maximum:1 }, dailyCrewUse: number }),
-    thermal: { type:'object', properties: { dailyDemand:number, powerDemand:number, powerEfficiency:{type:'number',minimum:0,maximum:1} },
-      required:['dailyDemand','powerDemand','powerEfficiency'], additionalProperties:false },
-    spareParts: { type:'object', properties:{initial:{type:'number',minimum:0,maximum:10000}},required:['initial'],additionalProperties:false }
+    thermal: { type:'object', properties: { powerDemand:number, powerEfficiency:{type:'number',minimum:0,maximum:1} },
+      required:['powerDemand','powerEfficiency'], additionalProperties:false }
   },
   required:['crew','power','water','oxygen','food','thermal','spareParts'],
   additionalProperties:false
