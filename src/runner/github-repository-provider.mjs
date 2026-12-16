@@ -1,4 +1,4 @@
-import { createHash, createHash as createGitHash } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 
 const API = 'https://api.github.com';
@@ -147,15 +147,15 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch 
       if (blob?.sha?.toLowerCase() !== entry.sha.toLowerCase() ||
           blob?.encoding !== 'base64' || typeof blob.content !== 'string' ||
           blob.content.length > Math.ceil((entry.size + 2) / 3) * 4 + 8 ||
-          !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?\\s*$/.test(blob.content)) {
+          !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?\s*$/.test(blob.content)) {
         fail('GITHUB_SNAPSHOT_BLOB_RESPONSE_INVALID');
       }
-      const compact = blob.content.replace(/\\s/g, '');
+      const compact = blob.content.replace(/\s/g, '');
       const bytes = Buffer.from(compact, 'base64');
       if (bytes.length !== entry.size || bytes.toString('base64') !== compact) {
         fail('GITHUB_SNAPSHOT_BLOB_SIZE_OR_ENCODING_MISMATCH');
       }
-      const gitBlobSha = createGitHash('sha1').update('blob ' + bytes.length + '\\0').update(bytes).digest('hex');
+      const gitBlobSha = createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
       if (gitBlobSha !== entry.sha.toLowerCase()) fail('GITHUB_SNAPSHOT_BLOB_DIGEST_MISMATCH');
       files.push(Object.freeze({
         path: entry.path, mode: entry.mode ?? '100644', size: bytes.length,
