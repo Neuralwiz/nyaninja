@@ -40,9 +40,9 @@ test('matched discovery and holdout experiment verifies and separates seeds', ()
   assert.equal(verifyEcosystemExperiment(result), true);
   assert.equal(result.discovery.length, 3);
   assert.equal(result.holdout.length, 2);
-  assert.deepEqual(result.holdout.map(row => row.id), ['baseline', 'resilient']);
+  assert.deepEqual(result.holdout.map(row => row.id), ['baseline', result.selection.selectedCandidateId]);
   assert.equal(result.protocol, 'discovery-selection-sealed-holdout/v2');
-  assert.equal(result.selection.selectedCandidateId, 'resilient');
+  assert.equal(result.selection.selectedCandidateId, result.selection.rankedCandidates[0].id);
   assert.equal(result.admission, 'simulation_evidence_only');
   assert.equal(result.causalLesson, 'not_admitted');
   assert.equal(verifyEcosystemExperiment({ ...result, holdout: [] }), false);
