@@ -55,6 +55,7 @@ test('self-model reports actual tool availability separately from authorization'
       { id: 'skeptic', role: 'skeptic', focus: 'Challenge assumptions and find counterexamples.', mode: 'read_only_challenge' },
       { id: 'architect', role: 'architect', focus: 'Review architecture and dependencies.', mode: 'read_only_challenge' }
     ],
+    onSystemSelfModel: async snapshot => { persisted = snapshot; },
     workerProfiles: [{
       id: 'researcher', version: '1.0.0', role: 'Research specialist',
       description: 'Collects source-bound facts.', mode: 'mission_worker', maxRisk: 'read',
@@ -102,6 +103,7 @@ test('mission DAG is described only when the exact executor path is available', 
       toolVersion: '1.0.0',
       verifierToolName: 'verify_project',
       verifierToolVersion: '1.0.0',
+      permissions: ['project.read'],
       inputSchema: { type: 'object' }
     }],
     workerProfiles: [{
@@ -119,7 +121,7 @@ test('mission DAG is described only when the exact executor path is available', 
 });
 
 test('agent receives a refreshed self-model in its actual first model context', async () => {
-  let received = null;
+  let received = null, persisted = null;
   const registry = registryFixture();
   const result = await runAgent({
     runId: 'self-model-agent-run',
@@ -140,6 +142,9 @@ test('agent receives a refreshed self-model in its actual first model context', 
     answerPolicy
   });
   assert.equal(result.status, 'completed');
+  assert.equal(persisted?.schema, 'nyaninja/system-self-model/v1');
+  assert.match(persisted?.digest ?? '', /^[a-f0-9]{64}$/);
+  assert.equal(persisted?.bots?.profiles?.[0]?.id, 'researcher');
   const selfModelReceipt = result.receipts.find(receipt => receipt.name === 'system.self_model_snapshot' && receipt.status === 'completed');
   assert.ok(selfModelReceipt);
   assert.equal(selfModelReceipt.output.botProfileCount, 1);
