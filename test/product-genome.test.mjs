@@ -166,3 +166,22 @@ test('records only the Product Genome digest in the existing append-only Mission
   assert.equal(receipt.input.projectProfileDigest, null);
   assert.equal(await journal.verify(), true);
 });
+
+
+test('keeps the Product Genome digest stable when its own snapshot and proposal receipts are appended', async () => {
+  const journal = new RunJournal({ runId: 'run-genome-self-reference', missionId, store: memoryJournalStore() });
+  const first = await createProductGenomeSnapshot({ missionId, planDigest, requirementContract, journals: [journal] });
+  const snapshotReceipt = await appendProductGenomeSnapshot(journal, first, {
+    missionId, planDigest, runId: journal.runId
+  });
+  assert.equal(snapshotReceipt.name, 'product.genome_snapshot');
+  await journal.append({
+    kind: 'event', name: 'adaptive_experiment.proposed', status: 'not_run',
+    input: { contractDigest: 'b'.repeat(64), planDigest }
+  });
+  const second = await createProductGenomeSnapshot({ missionId, planDigest, requirementContract, journals: [journal] });
+  assert.equal(second.genomeDigest, first.genomeDigest);
+  assert.equal(second.realityModel.receiptCount, 0);
+  assert.equal(second.realityModel.runtimeObservationCount, 0);
+  assert.equal(second.epistemicBoundary.runtimeBehavior, 'not_observed');
+});
