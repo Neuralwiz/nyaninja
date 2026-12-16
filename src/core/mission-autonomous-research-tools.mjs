@@ -29,12 +29,13 @@ export function createAutonomousResearchTool({ emit } = {}) {
   };
 }
 
-export function createResearchLifecycleTool({ emit } = {}) {
+export function createResearchLifecycleTool({ emit, authorizeTransition } = {}) {
   if (typeof emit !== 'function') throw new Error('RESEARCH_LIFECYCLE_EMITTER_REQUIRED');
   return {
     name: 'mission_research_lifecycle_transition',
     description: 'Record a permitted state transition for an autonomous research plan. This only records lifecycle intent; it does not execute experiments. External data collection, paid calls, physical actions and model-scope changes remain approval-gated.',
     risk: 'write', version: '1.0.0', capabilities: [], effects: ['mission_journal_append'],
+    approvalPolicy: 'always', availability: typeof authorizeTransition === 'function',
     inputSchema: { type: 'object', properties: {
       planSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
       current: { type: 'string', enum: ['proposed','approved','running','completed','rejected','blocked'] },
@@ -45,6 +46,9 @@ export function createResearchLifecycleTool({ emit } = {}) {
       verificationReceipt: object
     }, required: ['planSha256','current','next','reason'], additionalProperties: false },
     execute: async input => {
+      if (typeof authorizeTransition !== 'function') throw new Error('RESEARCH_APPROVAL_VERIFIER_UNAVAILABLE');
+      const authorization = await authorizeTransition(input);
+      if (authorization?.allowed !== true) throw new Error('RESEARCH_TRANSITION_NOT_AUTHORIZED');
       const receipts = { ...input };
       if (input.next === 'completed') {
         if (!verifyResearchVerificationReceipt(input.verificationReceipt) ||
