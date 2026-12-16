@@ -132,6 +132,7 @@ class BotConversationIntake {
   async open() {
     this.dialog.showModal();
     this.fields.goal.value = "";
+    this.fields.mode.value = "single";
     this.fields.ref.value = "";
     this.fields.repoStatus.textContent = "Kontrollerar botprofiler och GitHub-åtkomst…";
     this.fields.repoStatus.dataset.tone = "working";
@@ -284,7 +285,7 @@ class BotConversationIntake {
           manifestSha256: repositoryContext.manifestSha256
         } : null
       };
-      if (boundContext.profile || boundContext.repository) {
+      if (boundContext.profile || boundContext.repository || boundContext.executionMode === "team") {
         const probeKey = "nyaninja.bot-conversation-context.v1:" + projectId + ":probe";
         localStorage.setItem(probeKey, "ready");
         localStorage.removeItem(probeKey);
