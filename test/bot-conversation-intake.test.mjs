@@ -38,6 +38,10 @@ test("new bot conversations load a guided, mobile-first intake", () => {
   assert.match(worker, /persistedBotContextRaw/);
   assert.match(worker, /botConversationContextPinned/);
   assert.match(worker, /pinnedExistingProfile/);
+  assert.match(worker, /async function recordChatMission[\\s\\S]*?botConversationContext = null/);
+  assert.match(worker, /mission\\.accepted'[\\s\\S]*?botConversationContext \\} : \\{\\}/);
+  assert.ok(worker.indexOf("BOT_CONVERSATION_CONTEXT_MISMATCH") < worker.indexOf("claimMissionRun"));
+  assert.match(worker, /repositoryPlanningOnly: Boolean\\(botConversationContext\\?\\.repository\\)/);
 });
 
 test("bot conversation intake has restrained desktop and thumb-friendly phone layouts", () => {
