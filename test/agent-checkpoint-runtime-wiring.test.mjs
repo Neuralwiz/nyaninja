@@ -8,6 +8,9 @@ test('project runtime persists checkpoints and injects them into the shared Agen
   assert.match(factory, /createRemoteDurableObjectAgentCheckpointStore/);
   assert.match(factory, /agentCheckpointStore\s*=\s*checkpointCoordinatorReady/);
   assert.match(factory, /agentCheckpointStore,/);
+  assert.match(factory, /recordBotRuntimeReadiness/);
+  assert.match(factory, /onSystemSelfModel/);
+  assert.match(factory, /projectId: runtimeOptions\.projectId, selfModel/);
   const start = runtime.indexOf('runAgent: async input =>');
   assert.notEqual(start, -1, 'runtime must expose the shared Agent loop');
   const end = runtime.indexOf('patternEngine,', start);
