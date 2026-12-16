@@ -608,3 +608,40 @@ test('a deployment-staged Bot Profile version is activated only by an owner CAS 
   assert.equal((await first.getBotProfile({ id: 'researcher', version: '1.0.0' })).status, 'superseded');
 });
 
+
+
+test('bot runtime readiness is durable, project-scoped and expires to stale instead of implying live status', async () => {
+  const store = createDurableObjectMissionStore({ storage: fakeStorage() });
+  const selfModel = {
+    schema: 'nyaninja/system-self-model/v1',
+    digest: 'a'.repeat(64),
+    run: { id: 'run-1', projectId: 'project-1', missionId: 'mission-1' },
+    missionExecution: {
+      enabled: true, reason: null,
+      verifiedBindings: [{
+        capability: { id: 'research', version: '1.0.0' },
+        executor: { name: 'read_probe', version: '1.0.0', risk: 'read' },
+        verifier: { name: 'verify_probe', version: '1.0.0' },
+        permissions: ['web.read']
+      }]
+    },
+    bots: { profiles: [{
+      id: 'researcher', version: '1.0.0', role: 'Research specialist',
+      executionStatus: 'ready', blockers: [], missingCapabilities: [],
+      toolBindings: [{ capability: { id: 'research', version: '1.0.0' } }]
+    }] }
+  };
+  const saved = await store.recordBotRuntimeReadiness({ projectId: 'project-1', selfModel, now: 10000 });
+  assert.equal(saved.schema, 'nyaninja/bot-runtime-readiness/v1');
+  assert.equal(saved.profiles[0].executionStatus, 'ready');
+  assert.equal(saved.missionExecution.verifiedBindings[0].permissions[0], 'web.read');
+  const fresh = await store.getBotRuntimeReadiness({ projectId: 'project-1', now: 12000, maxAgeMs: 5000 });
+  assert.equal(fresh.freshness, 'fresh');
+  assert.equal(fresh.ageMs, 2000);
+  const stale = await store.getBotRuntimeReadiness({ projectId: 'project-1', now: 20000, maxAgeMs: 5000 });
+  assert.equal(stale.freshness, 'stale');
+  assert.equal(await store.getBotRuntimeReadiness({ projectId: 'other-project', now: 12000 }), null);
+  await assert.rejects(() => store.recordBotRuntimeReadiness({
+    projectId: 'other-project', selfModel, now: 10000
+  }), /BOT_RUNTIME_READINESS_INVALID/);
+});
