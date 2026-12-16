@@ -25,8 +25,8 @@ trusted ToolRegistry + run capability allowlist
 ## Evidence boundaries
 
 - Environment facts come only from the trusted registry and explicit run capability allowlist. Missing bindings remain unknown; the engine does not infer that a browser, shell, repository, account or network is reachable.
-- Candidate routes must be registered, available and allowed by the current run's capability allowlist. A candidate must overlap the failed tool's declared capabilities or effects.
-- Tool receipts describe tool operations, not completion of the owner's objective. Their history may weakly rank operational alternatives, but it is never promoted into a causal lesson or goal-level proof.
+- Candidate routes must be registered, available and allowed by the current run's capability allowlist. A candidate must overlap the failed tool's declared capabilities or effects, and cannot have a higher registered risk level than the failed tool.
+- Tool receipts describe tool operations, not completion of the owner's objective. Their history may weakly rank operational alternatives, but it is never promoted into a causal lesson or goal-level proof. Failed lesson lookups are recorded distinctly from a successful lookup that found no matching lessons.
 - Cross-run learning uses the existing project-memory-backed `findCausalLessons` path. The engine derives exact project/task/failure/environment/evaluator/toolchain digests and accepts only admitted causal lessons whose intervention ID exactly names the candidate tool and whose discovery and holdout both passed. Lessons only add a bounded ranking signal; they never grant authority or replace current verification.
 - A non-read operation that fails after execution, or has an unknown outcome, cannot be routed around automatically. Its exact effect must first be reconciled using read-only evidence.
 - Authentication, authorization and owner-approval handoffs stop strategy switching. A strategy recommendation cannot grant permission or bypass a human boundary.

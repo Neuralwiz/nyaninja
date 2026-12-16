@@ -4,6 +4,7 @@ import { canonicalJson } from './journal.mjs';
 export const ADAPTIVE_STRATEGY_SCHEMA = 'nyaninja/adaptive-strategy-decision/v1';
 const CAUSAL_LESSON_SCHEMA = 'nyaninja/causal-lesson/v1';
 const DIGEST = /^[a-f0-9]{64}$/;
+const RISK_LEVEL = Object.freeze({ read: 0, write: 1, external: 2, unknown: 3 });
 const safeText = (value, max = 120) => typeof value === 'string' ? value.trim().slice(0, max) : null;
 const safeList = value => Array.isArray(value) ? [...new Set(value.filter(item =>
   typeof item === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,95}$/.test(item)))].sort() : [];
@@ -114,7 +115,7 @@ function receiptHistory(receipts, toolName) {
 /** Rank alternatives from actual capabilities, scoped admitted lessons and bounded operation history. */
 export function rankAdaptiveStrategies({
   environment, registry, failedToolName, diagnosis, failedStatus = 'failed', failureSignature = null, projectId = null,
-  receipts = [], admittedLessons = [], learningScope = null
+  receipts = [], admittedLessons = [], learningScope = null, learningLookupStatus = 'completed'
 } = {}) {
   if (!environment || environment.schema !== 'nyaninja/adaptive-environment/v1' ||
       !DIGEST.test(environment.digest ?? '') || !registry || typeof registry.get !== 'function' ||
@@ -135,9 +136,12 @@ export function rankAdaptiveStrategies({
     failedStatus,
     evidenceSemantics: 'tool_receipts_describe_tool_operations_not_goal_success',
     learningScope: exactLearningScope,
-    learningStatus: exactLearningScope
-      ? (Array.isArray(admittedLessons) && admittedLessons.length ? 'exact_scope_lessons_supplied' : 'exact_scope_lookup_empty')
-      : 'scope_unavailable'
+    learningStatus: !exactLearningScope ? 'scope_unavailable'
+      : learningLookupStatus === 'failed' ? 'lookup_failed'
+      : learningLookupStatus === 'reader_unavailable' ? 'reader_unavailable'
+      : learningLookupStatus === 'completed'
+        ? (Array.isArray(admittedLessons) && admittedLessons.length ? 'exact_scope_lessons_loaded' : 'exact_scope_lookup_empty')
+        : 'lookup_not_attempted'
   };
   const stopReason = diagnosis?.stopCurrentPath ? 'owner_or_integration_handoff_required'
     : diagnosis?.category === 'invalid_arguments' ? 'correct_arguments_before_changing_strategy'
@@ -155,6 +159,7 @@ export function rankAdaptiveStrategies({
     if (name === failedToolName) continue;
     const tool = registry.get(name);
     if (!allowedForRun(tool, enabled)) continue;
+    if ((RISK_LEVEL[tool.risk] ?? RISK_LEVEL.unknown) > (RISK_LEVEL[failedTool.risk] ?? RISK_LEVEL.unknown)) continue;
     const capabilities = safeList(tool.capabilities), effects = safeList(tool.effects);
     const matchingCapabilities = capabilities.filter(value => failedCapabilities.has(value));
     const matchingEffects = effects.filter(value => failedEffects.has(value));
@@ -197,15 +202,19 @@ export function formatAdaptiveStrategyInstruction(decision) {
       'The previous method failed or was unavailable. The best registered equivalent is "' + selected.toolName + '".',
       'Why: ' + selected.matchingCapabilities.join(', ') + (selected.matchingEffects.length ? '; effects: ' + selected.matchingEffects.join(', ') : ''),
       selected.requiresOwnerApproval ? 'This route requires owner approval under its registered risk policy; do not bypass or pre-empt that gate.' : 'The normal trusted authorization gate still applies.',
-      selected.learnedLessonCount > 0
-        ? 'This route also has ' + selected.learnedLessonCount + ' independently admitted causal lesson(s) matching the exact project, task, failure, environment, evaluator and toolchain scope. This is scoped historical evidence, not a guarantee; verify the current result.'
-        : 'Tool-history signals are operational observations only. Do not treat them as causal lessons or proof of task success.',
+      decision.learningStatus === 'lookup_failed' || decision.learningStatus === 'reader_unavailable'
+        ? 'Cross-run causal lesson retrieval was unavailable; no claim is made that no applicable lesson exists.'
+        : selected.learnedLessonCount > 0
+          ? 'This route also has ' + selected.learnedLessonCount + ' independently admitted causal lesson(s) matching the exact project, task, failure, environment, evaluator and toolchain scope. This is scoped historical evidence, not a guarantee; verify the current result.'
+          : 'No exact-scope admitted causal lesson was found. Tool-history signals remain operational observations, not causal lessons or proof of task success.',
       'Use this alternative only if it safely advances the same objective. Re-inspect its result; a successful tool call is not proof of goal completion.'
     ].join('\n');
   }
   return [
     'ADAPTIVE STRATEGY ENGINE:',
     'No safe equivalent strategy was selected (' + String(decision.reason || 'unknown') + ').',
+    ...(decision.learningStatus === 'lookup_failed' || decision.learningStatus === 'reader_unavailable'
+      ? ['Cross-run causal lesson retrieval was unavailable; do not infer that no relevant lesson exists.'] : []),
     decision.reason === 'non_read_effect_requires_reconciliation'
       ? 'First reconcile the exact prior operation using read-only evidence. Do not repeat or route around an effect whose outcome is unknown.'
       : decision.reason === 'owner_or_integration_handoff_required'

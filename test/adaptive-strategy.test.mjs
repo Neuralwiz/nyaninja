@@ -9,6 +9,7 @@ function registry() {
   const value = new ToolRegistry();
   value.register({ name: 'browser_read', description: 'Read page', risk: 'read', capabilities: ['web.read'], effects: ['observe.page'], execute: async () => ({}) });
   value.register({ name: 'browser_extract', description: 'Extract page', risk: 'read', capabilities: ['web.read'], effects: ['observe.page', 'extract.data'], execute: async () => ({}) });
+  value.register({ name: 'browser_write', description: 'Write page', risk: 'write', capabilities: ['web.read'], effects: ['observe.page'], execute: async () => ({}) });
   value.register({ name: 'terminal_exec', description: 'Run shell', risk: 'write', capabilities: ['workspace.execute'], effects: ['mutate.workspace'], availability: false, availabilityReason: 'SHELL_EXECUTION_BLOCKED', execute: async () => ({}) });
   value.register({ name: 'github_push', description: 'Push source', risk: 'external', capabilities: ['repository.write'], effects: ['publish.external'], approvalPolicy: 'always', execute: async () => ({}) });
   value.register({ name: 'unrelated', description: 'Unrelated', risk: 'read', capabilities: ['weather.read'], effects: ['observe.weather'], execute: async () => ({}) });
@@ -43,6 +44,7 @@ test('ranks an equivalent safe alternative using capability and effect overlap',
     failedStatus: 'failed', receipts: [{ kind: 'tool', name: 'browser_extract', status: 'ok', id: 'r5' }]
   });
   assert.equal(webDecision.selected.toolName, 'browser_extract');
+  assert.equal(webDecision.alternatives.some(item => item.toolName === 'browser_write'), false);
   assert.match(formatAdaptiveStrategyInstruction(webDecision), /browser_extract/);
   assert.match(formatAdaptiveStrategyInstruction(webDecision), /not proof of goal completion/i);
 });
@@ -123,6 +125,15 @@ test('causal lessons influence ranking only under an exact admitted scope', () =
     failedStatus: 'failed', failureSignature: 'NETWORK_TIMEOUT', projectId: 'project-a', learningScope, admittedLessons: [wrongEnvironment]
   });
   assert.equal(rejected.selected.learnedLessonCount, 0);
+
+  const lookupFailed = rankAdaptiveStrategies({
+    environment, registry: registryValue, failedToolName: 'browser_read',
+    diagnosis: { category: 'transient_failure', stopCurrentPath: false },
+    failedStatus: 'failed', failureSignature: 'NETWORK_TIMEOUT', projectId: 'project-a', learningScope,
+    learningLookupStatus: 'failed'
+  });
+  assert.equal(lookupFailed.learningStatus, 'lookup_failed');
+  assert.match(formatAdaptiveStrategyInstruction(lookupFailed), /retrieval was unavailable/i);
 });
 
 test('learning scope is deterministic and requires an exact project identity', () => {
