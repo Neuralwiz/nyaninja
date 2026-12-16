@@ -61,21 +61,24 @@ test('executes only the pinned plan commands, captures bytes and publishes the e
     }
   });
   assert.equal(result.status, 'published');
-  assert.deepEqual(calls.map(call => call.commandId), ['import', 'export']);
+  assert.deepEqual(calls.map(call => call.commandId), ['import', 'smoke', 'export']);
   assert.ok(calls.every(call => call.cwd === '/workspace' && call.argv[0] === toolchain.executable));
+  assert.deepEqual(calls[1].argv, [toolchain.executable, '--headless', '--path', '.', '--quit-after', '120']);
+  assert.equal(result.completedStages[1].scope, 'headless-startup-only');
+  assert.equal(result.completedStages[1].frames, 120);
   assert.equal(publications.length, 1);
   assert.equal(publications[0].immutable, true);
   assert.equal(publications[0].manifest.artifactDigest, result.artifactDigest);
   assert.equal(result.manifest.engine, 'godot');
 });
 
-test('does not capture or publish after a failed import/export command', async () => {
+test('does not capture or publish after a failed export command', async () => {
   let captures = 0, publishes = 0;
   const result = await executeGodotWebExport({
     ...await input(),
-    executeCommand: async command => command.commandId === 'import'
-      ? { status: 'completed', exitCode: 0 }
-      : { status: 'failed', exitCode: 1, reason: 'GODOT_EXPORT_FAILED' },
+    executeCommand: async command => command.commandId === 'export'
+      ? { status: 'failed', exitCode: 1, reason: 'GODOT_EXPORT_FAILED' }
+      : { status: 'completed', exitCode: 0 },
     readExportFiles: async () => { captures++; return exported(); },
     publishArtifact: async () => { publishes++; return {}; }
   });
@@ -84,6 +87,42 @@ test('does not capture or publish after a failed import/export command', async (
   assert.equal(result.reason, 'GODOT_EXPORT_FAILED');
   assert.equal(captures, 0);
   assert.equal(publishes, 0);
+});
+
+
+test('a failed or unclean headless smoke blocks export, capture and publication', async () => {
+  const calls = [];
+  let captures = 0, publishes = 0;
+  const result = await executeGodotWebExport({
+    ...await input(),
+    executeCommand: async command => {
+      calls.push(command.commandId);
+      return command.commandId === 'smoke'
+        ? { status: 'completed', exitCode: 0, runtimeErrors: 1 }
+        : { status: 'completed', exitCode: 0 };
+    },
+    readExportFiles: async () => { captures++; return exported(); },
+    publishArtifact: async () => { publishes++; return {}; }
+  });
+  assert.equal(result.status, 'failed');
+  assert.equal(result.stage, 'smoke');
+  assert.equal(result.reason, 'GODOT_HEADLESS_SMOKE_NOT_CLEAN');
+  assert.deepEqual(calls, ['import', 'smoke']);
+  assert.equal(captures, 0);
+  assert.equal(publishes, 0);
+});
+
+test('rejects unsafe smoke frame budgets before invoking the runner', async () => {
+  let calls = 0;
+  const result = await executeGodotWebExport({
+    ...await input(), smokeFrames: 3601,
+    executeCommand: async () => { calls++; return { status: 'completed', exitCode: 0 }; },
+    readExportFiles: async () => exported(),
+    publishArtifact: async () => ({})
+  });
+  assert.equal(result.status, 'failed');
+  assert.equal(result.reason, 'GODOT_EXPORT_EXECUTOR_INPUT_INVALID');
+  assert.equal(calls, 0);
 });
 
 test('rejects a publisher that acknowledges a different artifact digest', async () => {
