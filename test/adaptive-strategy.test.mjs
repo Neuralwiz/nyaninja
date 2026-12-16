@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ToolRegistry } from '../src/core/tool-registry.mjs';
 import {
-  observeAdaptiveEnvironment, rankAdaptiveStrategies, formatAdaptiveStrategyInstruction
+  observeAdaptiveEnvironment, adaptiveStrategyLearningScope, rankAdaptiveStrategies, formatAdaptiveStrategyInstruction
 } from '../src/core/adaptive-strategy.mjs';
 
 function registry() {
@@ -86,4 +86,50 @@ test('tool receipt history is explicitly not treated as causal or goal-level evi
   });
   assert.equal(decision.selected.history.interpretation, 'operational_observation_not_goal_success_proof');
   assert.equal(decision.learningBoundary, 'cross_run_lessons_require_existing_causal_learning_admission_and_exact_scope_match');
+});
+
+test('causal lessons influence ranking only under an exact admitted scope', () => {
+  const registryValue = registry();
+  const environment = observeAdaptiveEnvironment({ registry: registryValue });
+  const learningScope = adaptiveStrategyLearningScope({
+    environment, failedToolName: 'browser_read', failureSignature: 'NETWORK_TIMEOUT', projectId: 'project-a'
+  });
+  const lesson = {
+    schema: 'nyaninja/causal-lesson/v1',
+    lessonId: 'cl_' + 'a'.repeat(40),
+    claim: 'causal_under_declared_conditions',
+    scope: learningScope,
+    intervention: { id: 'browser_extract' },
+    results: { discovery: { thresholdPassed: true }, holdout: { thresholdPassed: true } },
+    provenance: {
+      verifierId: 'independent-verifier', experimentDigest: 'b'.repeat(64),
+      verifierEvidenceDigest: 'c'.repeat(64), verifiedAt: '2026-12-16T10:00:00.000Z'
+    }
+  };
+  const decision = rankAdaptiveStrategies({
+    environment, registry: registryValue, failedToolName: 'browser_read',
+    diagnosis: { category: 'transient_failure', stopCurrentPath: false },
+    failedStatus: 'failed', learningScope, admittedLessons: [lesson]
+  });
+  assert.equal(decision.selected.toolName, 'browser_extract');
+  assert.equal(decision.selected.learnedLessonCount, 1);
+  assert.equal(decision.selected.learningEvidence, 'admitted_exact_scope_causal_lesson');
+  assert.match(formatAdaptiveStrategyInstruction(decision), /independently admitted causal lesson/i);
+
+  const wrongEnvironment = { ...lesson, scope: { ...learningScope, environmentDigest: 'd'.repeat(64) } };
+  const rejected = rankAdaptiveStrategies({
+    environment, registry: registryValue, failedToolName: 'browser_read',
+    diagnosis: { category: 'transient_failure', stopCurrentPath: false },
+    failedStatus: 'failed', learningScope, admittedLessons: [wrongEnvironment]
+  });
+  assert.equal(rejected.selected.learnedLessonCount, 0);
+});
+
+test('learning scope is deterministic and requires an exact project identity', () => {
+  const registryValue = registry();
+  const environment = observeAdaptiveEnvironment({ registry: registryValue });
+  const input = { environment, failedToolName: 'browser_read', failureSignature: 'NETWORK_TIMEOUT', projectId: 'project-a' };
+  assert.deepEqual(adaptiveStrategyLearningScope(input), adaptiveStrategyLearningScope(input));
+  assert.equal(adaptiveStrategyLearningScope({ ...input, projectId: null }), null);
+  assert.equal(adaptiveStrategyLearningScope({ ...input, failedToolName: 'x'.repeat(57) }), null);
 });

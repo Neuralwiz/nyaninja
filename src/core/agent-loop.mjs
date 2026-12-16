@@ -5,7 +5,7 @@ import {toolCallSubject} from './tool-subject.mjs';
 import {buildSystemSelfModel,formatSystemSelfModel} from './system-self-model.mjs';
 import {createProgressLedger,describeNoProgress} from './progress-ledger.mjs';
 import {classifyExecutionBlocker,buildExecutionRecoveryInstruction} from './execution-recovery.mjs';
-import { observeAdaptiveEnvironment, rankAdaptiveStrategies, formatAdaptiveStrategyInstruction } from './adaptive-strategy.mjs';
+import { observeAdaptiveEnvironment, adaptiveStrategyLearningScope, rankAdaptiveStrategies, formatAdaptiveStrategyInstruction } from './adaptive-strategy.mjs';
 import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const bounded=(value,limit=12000)=>{
@@ -126,9 +126,9 @@ function compactToolMessage(message,limit) {
  * Model, authorization and answer-truth adapters are mandatory. External tools are held for approval.
  */
 export async function runAgent({
- runId,goal,history=[],model,registry,authorizeTool,answerPolicy,patternEngine=null,toolCapabilities=null,
+ runId,goal,history=[],model,registry,authorizeTool,answerPolicy,patternEngine=null,toolCapabilities=null,projectId=null,
  journal=new RunJournal({runId,store:memoryJournalStore()}),idempotency=memoryIdempotencyStore(),policy=runPolicy(),now=()=>Date.now(),onEvent=null,signal=null,getWorkspaceRevision=null,
- missionMemory=false,missionIdentity=null,missionExecutionCatalog=[],checkpointStore=null,checkpointKey=runId,finishGuard=null,maxFinishGuardContinuations=2,
+ missionMemory=false,missionIdentity=null,missionExecutionCatalog=[],checkpointStore=null,checkpointKey=runId,findCausalLessons=null,finishGuard=null,maxFinishGuardContinuations=2,
  voiceNote=null,repository=null,sourceCommitSha=null,workspaceRevision=null,specialistRoster=[],workerProfiles=[]
 }={}) {
  if(!runId||typeof goal!=='string'||!goal.trim())throw new Error('AGENT_INPUT_INVALID');
@@ -282,6 +282,21 @@ export async function runAgent({
   upsertGuidance(baseMessages);
  }
  const record=async entry=>{const receipt=await journal.append(entry);allReceipts.push(receipt);return receipt;};
+ const chooseAdaptiveStrategy=async({toolName,diagnosis,failedStatus,failureCode})=>{
+  const environment=observeAdaptiveEnvironment({registry,toolCapabilities});
+  const learningScope=adaptiveStrategyLearningScope({
+   environment,failedToolName:toolName,failureSignature:failureCode,projectId:projectId??missionIdentity?.projectId
+  });
+  let admittedLessons=[];
+  if(learningScope&&typeof findCausalLessons==='function'){
+   try { admittedLessons=await findCausalLessons(learningScope); }
+   catch { admittedLessons=[]; }
+  }
+  return rankAdaptiveStrategies({
+   environment,registry,failedToolName:toolName,diagnosis,failedStatus,receipts:allReceipts,
+   admittedLessons,learningScope
+  });
+ };
  await record({
   kind:'cognition',name:'system.self_model_snapshot',status:'completed',
   input:{schema:systemSelfModel.schema,digest:systemSelfModel.digest,runId},
@@ -575,8 +590,7 @@ export async function runAgent({
     const missingCapabilities=capabilityDenied?(tool?.capabilities??[]).filter(capability=>!toolCapabilities.includes(capability)):[];
     const diagnosis=classifyExecutionBlocker({code:blockedReason,toolName,availabilityReason:tool?.availabilityReason});
     if(blockedReason!=='TOOL_ARGUMENTS_INVALID')suppressedTools.set(toolName,blockedReason);
-    const environment=observeAdaptiveEnvironment({registry,toolCapabilities});
-    const adaptive=rankAdaptiveStrategies({environment,registry,failedToolName:toolName,diagnosis,failedStatus:'blocked',receipts:allReceipts});
+    const adaptive=await chooseAdaptiveStrategy({toolName,diagnosis,failedStatus:'blocked',failureCode:blockedReason});
     const strategyReceipt=await record({kind:'strategy',name:'adaptive.strategy_decision',status:adaptive.selected?'ok':'blocked',
      input:{failedTool:toolName,reason:blockedReason,environmentDigest:environment.digest},
      output:adaptive});
@@ -817,8 +831,7 @@ export async function runAgent({
     const failureCode=/^[A-Z0-9_:-]{1,100}$/.test(rawFailure)?rawFailure:'TOOL_EXECUTION_FAILED';
     const diagnosis=classifyExecutionBlocker({code:failureCode,toolName:tool.name,availabilityReason:tool.availabilityReason,message:rawFailure});
     if(diagnosis.category==='capability_unavailable')suppressedTools.set(tool.name,failureCode);
-    const environment=observeAdaptiveEnvironment({registry,toolCapabilities});
-    const adaptive=rankAdaptiveStrategies({environment,registry,failedToolName:tool.name,diagnosis,failedStatus:status,receipts:allReceipts});
+    const adaptive=await chooseAdaptiveStrategy({toolName:tool.name,diagnosis,failedStatus:status,failureCode});
     const strategyReceipt=await record({kind:'strategy',name:'adaptive.strategy_decision',status:adaptive.selected?'ok':'blocked',
      input:{failedTool:tool.name,reason:failureCode,failedStatus:status,environmentDigest:environment.digest},
      output:adaptive});

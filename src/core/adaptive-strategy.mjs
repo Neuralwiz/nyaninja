@@ -2,27 +2,30 @@ import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
 
 export const ADAPTIVE_STRATEGY_SCHEMA = 'nyaninja/adaptive-strategy-decision/v1';
+const CAUSAL_LESSON_SCHEMA = 'nyaninja/causal-lesson/v1';
 const DIGEST = /^[a-f0-9]{64}$/;
 const safeText = (value, max = 120) => typeof value === 'string' ? value.trim().slice(0, max) : null;
 const safeList = value => Array.isArray(value) ? [...new Set(value.filter(item =>
   typeof item === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,95}$/.test(item)))].sort() : [];
 const hash = value => createHash('sha256').update(value).digest('hex');
+const EVALUATOR_CONTRACT = Object.freeze({
+  schema: ADAPTIVE_STRATEGY_SCHEMA,
+  version: 1,
+  ranking: 'capability-effect-overlap-plus-bounded-tool-history-plus-exact-scope-admitted-causal-lessons',
+  evidence: 'tool-operation-receipts-are-not-goal-proof'
+});
 
 function allowedForRun(tool, enabled) {
   return tool?.availability === true && (!enabled ||
     (tool.capabilities?.length > 0 && tool.capabilities.every(capability => enabled.has(capability))));
 }
 
-/**
- * Snapshot only facts exposed by the trusted runtime registry. Missing adapters stay unknown;
- * this module never guesses that a browser, shell, repository or account is reachable.
- */
+/** Snapshot only facts exposed by the trusted runtime registry. Missing adapters stay unknown. */
 export function observeAdaptiveEnvironment({ registry, toolCapabilities = null } = {}) {
-  if (typeof registry?.names !== 'function' || typeof registry?.get !== 'function') {
-    throw new Error('ADAPTIVE_ENVIRONMENT_REGISTRY_REQUIRED');
-  }
+  if (typeof registry?.names !== 'function' || typeof registry?.get !== 'function') throw new Error('ADAPTIVE_ENVIRONMENT_REGISTRY_REQUIRED');
   const enabled = Array.isArray(toolCapabilities) ? new Set(safeList(toolCapabilities)) : null;
-  const tools = registry.names().sort().slice(0, 128).map(name => {
+  const names = registry.names();
+  const tools = names.slice().sort().slice(0, 128).map(name => {
     const tool = registry.get(name);
     if (!tool) return null;
     return {
@@ -42,11 +45,55 @@ export function observeAdaptiveEnvironment({ registry, toolCapabilities = null }
     schema: 'nyaninja/adaptive-environment/v1',
     capabilityFilter: enabled === null ? 'none_supplied' : 'explicit_allowlist',
     enabledCapabilities: enabled === null ? null : [...enabled].sort(),
-    registeredToolCount: registry.names().length,
-    truncated: registry.names().length > 128,
+    registeredToolCount: names.length,
+    truncated: names.length > 128,
     tools
   };
   return Object.freeze({ ...snapshot, digest: hash(canonicalJson(snapshot)) });
+}
+
+/** Exact project/task/failure/environment/evaluator/toolchain scope for causal-learning lookup. */
+export function adaptiveStrategyLearningScope({ environment, failedToolName, failureSignature, projectId } = {}) {
+  if (!environment || environment.schema !== 'nyaninja/adaptive-environment/v1' ||
+      !DIGEST.test(environment.digest ?? '') ||
+      typeof projectId !== 'string' || !projectId.trim() || projectId.length > 120 ||
+      typeof failedToolName !== 'string' || failedToolName.length > 56 ||
+      !/^[a-z][a-z0-9_]{1,63}$/.test(failedToolName) ||
+      typeof failureSignature !== 'string' || !/^[A-Z0-9_:-]{1,120}$/.test(failureSignature)) return null;
+  const toolchain = environment.tools.map(tool => ({
+    name: tool.name, version: tool.version, risk: tool.risk,
+    capabilities: tool.capabilities, effects: tool.effects
+  }));
+  return Object.freeze({
+    projectId,
+    taskType: 'adaptive-tool-recovery:' + failedToolName,
+    failureSignature,
+    environmentDigest: environment.digest,
+    evaluatorDigest: hash(canonicalJson(EVALUATOR_CONTRACT)),
+    toolchainDigest: hash(canonicalJson(toolchain))
+  });
+}
+
+function admittedLessonsForCandidate(lessons, learningScope, toolName) {
+  if (!learningScope || !Array.isArray(lessons)) return [];
+  return lessons.filter(lesson =>
+    lesson?.schema === CAUSAL_LESSON_SCHEMA &&
+    /^cl_[a-f0-9]{40}$/.test(lesson.lessonId ?? '') &&
+    lesson.claim === 'causal_under_declared_conditions' &&
+    lesson.scope?.projectId === learningScope.projectId &&
+    lesson.scope?.taskType === learningScope.taskType &&
+    lesson.scope?.failureSignature === learningScope.failureSignature &&
+    lesson.scope?.environmentDigest === learningScope.environmentDigest &&
+    lesson.scope?.evaluatorDigest === learningScope.evaluatorDigest &&
+    lesson.scope?.toolchainDigest === learningScope.toolchainDigest &&
+    lesson.intervention?.id === toolName &&
+    lesson.results?.discovery?.thresholdPassed === true &&
+    lesson.results?.holdout?.thresholdPassed === true &&
+    typeof lesson.provenance?.verifierId === 'string' && lesson.provenance.verifierId.trim() &&
+    DIGEST.test(lesson.provenance?.experimentDigest ?? '') &&
+    DIGEST.test(lesson.provenance?.verifierEvidenceDigest ?? '') &&
+    Number.isFinite(Date.parse(lesson.provenance?.verifiedAt ?? ''))
+  ).slice(0, 20);
 }
 
 function receiptHistory(receipts, toolName) {
@@ -55,6 +102,7 @@ function receiptHistory(receipts, toolName) {
     ['ok', 'failed', 'unknown', 'blocked', 'duplicate'].includes(receipt.status)).slice(-12);
   return {
     count: relevant.length,
+    lastStatus: relevant.at(-1)?.status ?? null,
     ok: relevant.filter(item => item.status === 'ok').length,
     failed: relevant.filter(item => item.status === 'failed').length,
     unknown: relevant.filter(item => item.status === 'unknown').length,
@@ -63,26 +111,32 @@ function receiptHistory(receipts, toolName) {
   };
 }
 
-/**
- * Rank alternatives by actual registry capability/effect overlap and bounded tool-receipt history.
- * A tool receipt is an operational observation, never proof that the owner's objective succeeded.
- */
+/** Rank alternatives from actual capabilities, scoped admitted lessons and bounded operation history. */
 export function rankAdaptiveStrategies({
-  environment, registry, failedToolName, diagnosis, failedStatus = 'failed', receipts = []
+  environment, registry, failedToolName, diagnosis, failedStatus = 'failed',
+  receipts = [], admittedLessons = [], learningScope = null
 } = {}) {
   if (!environment || environment.schema !== 'nyaninja/adaptive-environment/v1' ||
       !DIGEST.test(environment.digest ?? '') || !registry || typeof registry.get !== 'function' ||
-      typeof registry.names !== 'function' || typeof failedToolName !== 'string') {
-    throw new Error('ADAPTIVE_STRATEGY_INPUT_INVALID');
-  }
+      typeof registry.names !== 'function' || typeof failedToolName !== 'string') throw new Error('ADAPTIVE_STRATEGY_INPUT_INVALID');
   const failedTool = registry.get(failedToolName);
+  const exactLearningScope = learningScope &&
+    learningScope.environmentDigest === environment.digest &&
+    learningScope.taskType === 'adaptive-tool-recovery:' + failedToolName &&
+    DIGEST.test(learningScope.evaluatorDigest ?? '') && DIGEST.test(learningScope.toolchainDigest ?? '') &&
+    typeof learningScope.projectId === 'string' && typeof learningScope.failureSignature === 'string'
+      ? learningScope : null;
   const base = {
     schema: ADAPTIVE_STRATEGY_SCHEMA,
     environmentDigest: environment.digest,
     failedTool: failedToolName,
     failureCategory: safeText(diagnosis?.category, 64) ?? 'unclassified_failure',
     failedStatus,
-    evidenceSemantics: 'tool_receipts_describe_tool_operations_not_goal_success'
+    evidenceSemantics: 'tool_receipts_describe_tool_operations_not_goal_success',
+    learningScope: exactLearningScope,
+    learningStatus: exactLearningScope
+      ? (Array.isArray(admittedLessons) && admittedLessons.length ? 'exact_scope_lessons_supplied' : 'exact_scope_lookup_empty')
+      : 'scope_unavailable'
   };
   const stopReason = diagnosis?.stopCurrentPath ? 'owner_or_integration_handoff_required'
     : diagnosis?.category === 'invalid_arguments' ? 'correct_arguments_before_changing_strategy'
@@ -92,35 +146,31 @@ export function rankAdaptiveStrategies({
     const payload = { ...base, status: 'no_safe_alternative', reason: stopReason, selected: null, alternatives: [] };
     return Object.freeze({ ...payload, decisionDigest: hash(canonicalJson(payload)) });
   }
-
   const failedCapabilities = new Set(safeList(failedTool.capabilities));
   const failedEffects = new Set(safeList(failedTool.effects));
-  const enabled = environment.capabilityFilter === 'explicit_allowlist'
-    ? new Set(environment.enabledCapabilities ?? []) : null;
+  const enabled = environment.capabilityFilter === 'explicit_allowlist' ? new Set(environment.enabledCapabilities ?? []) : null;
   const candidates = [];
   for (const name of registry.names()) {
     if (name === failedToolName) continue;
     const tool = registry.get(name);
     if (!allowedForRun(tool, enabled)) continue;
-    const capabilities = safeList(tool.capabilities);
-    const effects = safeList(tool.effects);
+    const capabilities = safeList(tool.capabilities), effects = safeList(tool.effects);
     const matchingCapabilities = capabilities.filter(value => failedCapabilities.has(value));
     const matchingEffects = effects.filter(value => failedEffects.has(value));
     if (!matchingCapabilities.length && !matchingEffects.length) continue;
     const history = receiptHistory(receipts, name);
-    if (history.unknown && tool.risk !== 'read') continue;
+    if (history.lastStatus === 'unknown' && tool.risk !== 'read') continue;
+    const learnedLessons = admittedLessonsForCandidate(admittedLessons, exactLearningScope, name);
     const requiresOwnerApproval = tool.risk === 'external' || tool.approvalPolicy === 'always';
     const riskPenalty = tool.risk === 'read' ? 0 : tool.risk === 'write' ? 5 : 12;
     const approvalPenalty = requiresOwnerApproval ? 15 : 0;
+    const causalLessonBonus = Math.min(20, learnedLessons.length * 10);
     const score = matchingCapabilities.length * 100 + matchingEffects.length * 20 +
-      history.ok * 2 - history.failed * 3 - history.unknown * 8 - riskPenalty - approvalPenalty;
+      history.ok * 2 - history.failed * 3 - history.unknown * 8 - riskPenalty - approvalPenalty + causalLessonBonus;
     candidates.push({
-      toolName: name,
-      score,
-      matchingCapabilities,
-      matchingEffects,
-      risk: tool.risk,
-      requiresOwnerApproval,
+      toolName: name, score, matchingCapabilities, matchingEffects, risk: tool.risk, requiresOwnerApproval,
+      learnedLessonCount: learnedLessons.length, learnedLessonIds: learnedLessons.map(lesson => lesson.lessonId),
+      learningEvidence: learnedLessons.length ? 'admitted_exact_scope_causal_lesson' : 'none',
       history: { ...history, interpretation: 'operational_observation_not_goal_success_proof' }
     });
   }
@@ -132,7 +182,7 @@ export function rankAdaptiveStrategies({
     reason: alternatives.length ? 'ranked_by_capability_effect_overlap_and_observed_tool_history' : 'no_registered_authorized_equivalent',
     selected: alternatives[0] ?? null,
     alternatives,
-    learningBoundary: 'cross_run_lessons_require_existing_causal_learning_admission_and_exact_scope_match'
+    learningBoundary: 'causal_lessons_are_admitted_and_exact_scope_matched_not_guessed'
   };
   return Object.freeze({ ...payload, decisionDigest: hash(canonicalJson(payload)) });
 }
@@ -146,8 +196,10 @@ export function formatAdaptiveStrategyInstruction(decision) {
       'The previous method failed or was unavailable. The best registered equivalent is "' + selected.toolName + '".',
       'Why: ' + selected.matchingCapabilities.join(', ') + (selected.matchingEffects.length ? '; effects: ' + selected.matchingEffects.join(', ') : ''),
       selected.requiresOwnerApproval ? 'This route requires owner approval under its registered risk policy; do not bypass or pre-empt that gate.' : 'The normal trusted authorization gate still applies.',
-      'Use this alternative only if it safely advances the same objective. Re-inspect its result; a successful tool call is not proof of goal completion.',
-      'Tool-history signals are operational observations only. Do not treat them as causal lessons or proof of task success.'
+      selected.learnedLessonCount > 0
+        ? 'This route also has ' + selected.learnedLessonCount + ' independently admitted causal lesson(s) matching the exact project, task, failure, environment, evaluator and toolchain scope. This is scoped historical evidence, not a guarantee; verify the current result.'
+        : 'Tool-history signals are operational observations only. Do not treat them as causal lessons or proof of task success.',
+      'Use this alternative only if it safely advances the same objective. Re-inspect its result; a successful tool call is not proof of goal completion.'
     ].join('\n');
   }
   return [

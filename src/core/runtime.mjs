@@ -372,6 +372,8 @@ export function createNyaNinjaRuntime({
         checkpointStore: input?.checkpointStore ?? agentCheckpointStore ?? undefined,
         checkpointKey: input?.checkpointKey ?? input?.runId ?? runId,
         patternEngine,
+        findCausalLessons,
+        projectId: input?.projectId ?? projectId,
         repository: input?.repository ?? repository,
         sourceCommitSha: input?.sourceCommitSha ?? sourceCommitSha,
         workspaceRevision: input?.workspaceRevision ?? workspaceRevision,

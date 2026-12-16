@@ -13,8 +13,10 @@ trusted ToolRegistry + run capability allowlist
   -> environment snapshot + digest
   -> tool operation fails or is unavailable
   -> classify failure using execution-recovery
+  -> derive exact project/task/failure/environment/evaluator/toolchain learning scope
+  -> retrieve admitted causal lessons from existing project memory
   -> compare candidate capabilities/effects against failed tool
-  -> rank eligible alternatives using bounded same-run tool receipts
+  -> rank eligible alternatives using scoped causal lessons + bounded tool receipts
   -> append adaptive.strategy_decision to the same RunJournal
   -> expose recommendation to the existing agent loop
   -> normal authorization + execution + independent verification
@@ -25,9 +27,9 @@ trusted ToolRegistry + run capability allowlist
 - Environment facts come only from the trusted registry and explicit run capability allowlist. Missing bindings remain unknown; the engine does not infer that a browser, shell, repository, account or network is reachable.
 - Candidate routes must be registered, available and allowed by the current run's capability allowlist. A candidate must overlap the failed tool's declared capabilities or effects.
 - Tool receipts describe tool operations, not completion of the owner's objective. Their history may weakly rank operational alternatives, but it is never promoted into a causal lesson or goal-level proof.
-- A non-read operation that fails after execution, or has an unknown outcome, cannot be routed around automatically. Its exact effect must first be reconciled using read-only evidence. External effects retain the same restriction.
+- Cross-run learning uses the existing project-memory-backed `findCausalLessons` path. The engine derives exact project/task/failure/environment/evaluator/toolchain digests and accepts only admitted causal lessons whose intervention ID exactly names the candidate tool and whose discovery and holdout both passed. Lessons only add a bounded ranking signal; they never grant authority or replace current verification.
+- A non-read operation that fails after execution, or has an unknown outcome, cannot be routed around automatically. Its exact effect must first be reconciled using read-only evidence.
 - Authentication, authorization and owner-approval handoffs stop strategy switching. A strategy recommendation cannot grant permission or bypass a human boundary.
-- Cross-run learning remains the responsibility of the existing causal-learning admission path. Only lessons admitted by matched replications, unseen holdout and independent verification may become causal lessons; exact scope matching remains mandatory.
 
 ## Continuity
 
@@ -41,6 +43,8 @@ Implemented in this phase:
 - runtime-derived capability/environment snapshot with SHA-256 digest;
 - deterministic candidate filtering and ranking from registry metadata;
 - same-run tool receipt history with explicit non-proof semantics;
+- exact-scope retrieval of previously admitted causal lessons from existing project memory;
+- bounded ranking influence only for lessons with matching project, task, failure, environment, evaluator and toolchain identity, and a candidate-matching intervention ID;
 - conservative no-switch behavior for non-read failures and unknown effects;
 - durable strategy decision receipts in the existing RunJournal;
 - recommendations injected into the existing agent loop, with normal authorization retained;
@@ -53,4 +57,4 @@ Not claimed yet:
 - autonomous changes to policy, tool permissions or approval requirements;
 - universal environment detection beyond configured runtime adapters and registry metadata.
 
-The next safe integration is to expose richer adapter health and environment observations from the existing runtime composition, then connect exact-scope admitted causal lessons where the evaluator and toolchain digests are available.
+The next safe integration is to produce controlled baseline/treatment experiments for concrete alternative tools using the exported exact-scope contract. No automatic experiment producer or global strategy transfer is claimed.
