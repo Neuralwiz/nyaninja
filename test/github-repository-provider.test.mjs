@@ -201,8 +201,8 @@ test('GitHub snapshot materialization refuses altered blob bytes before workspac
 
 
 test('GitHub provider reads one pinned snapshot blob only after verifying its Git object identity', async () => {
-  const source = Buffer.from('export const answer = 42;\\n', 'utf8');
-  const sha = createHash('sha1').update('blob ' + source.length + '\\0').update(source).digest('hex');
+  const source = Buffer.from('export const answer = 42;\n', 'utf8');
+  const sha = createHash('sha1').update('blob ' + source.length + '\0').update(source).digest('hex');
   const seen = [];
   const provider = createGitHubRepositoryProvider({
     accessToken: 'ghu_test_token_123456',
@@ -222,14 +222,14 @@ test('GitHub provider reads one pinned snapshot blob only after verifying its Gi
 });
 
 test('GitHub provider rejects altered and non-UTF-8 single-file snapshot blobs', async () => {
-  const expected = Buffer.from('trusted source\\n', 'utf8');
-  const sha = createHash('sha1').update('blob ' + expected.length + '\\0').update(expected).digest('hex');
+  const expected = Buffer.from('trusted source\n', 'utf8');
+  const sha = createHash('sha1').update('blob ' + expected.length + '\0').update(expected).digest('hex');
   const altered = createGitHubRepositoryProvider({
     accessToken: 'ghu_test_token_123456',
     fetchImpl: fixtureFetch({
       ['/repos/Neuralwiz/NyaNinja/git/blobs/' + sha]: {
         sha, encoding: 'base64', size: expected.length,
-        content: Buffer.from('altered source\\n', 'utf8').toString('base64')
+        content: Buffer.from('altered source\n', 'utf8').toString('base64')
       }
     })
   });
@@ -238,7 +238,7 @@ test('GitHub provider rejects altered and non-UTF-8 single-file snapshot blobs',
   }), /GITHUB_REPOSITORY_FILE_SIZE_MISMATCH|GITHUB_REPOSITORY_FILE_CONTENT_MISMATCH/);
 
   const binary = Buffer.from([0xff, 0xfe, 0xfd]);
-  const binarySha = createHash('sha1').update('blob ' + binary.length + '\\0').update(binary).digest('hex');
+  const binarySha = createHash('sha1').update('blob ' + binary.length + '\0').update(binary).digest('hex');
   const nonUtf8 = createGitHubRepositoryProvider({
     accessToken: 'ghu_test_token_123456',
     fetchImpl: fixtureFetch({
