@@ -6,6 +6,8 @@ import { Script } from "node:vm";
 const markup = await readFile(new URL("../demo/studio/index.html", import.meta.url), "utf8");
 const intake = await readFile(new URL("../demo/studio/bot-conversation.js", import.meta.url), "utf8");
 const styles = await readFile(new URL("../demo/studio/bot-conversation.css", import.meta.url), "utf8");
+const studio = await readFile(new URL("../demo/studio/studio.js", import.meta.url), "utf8");
+const worker = await readFile(new URL("../src/runner/worker-api.mjs", import.meta.url), "utf8");
 
 test("new bot conversations load a guided, mobile-first intake", () => {
   assert.match(markup, /id="newMissionButton"[\s\S]*?Ny botkonversation/);
