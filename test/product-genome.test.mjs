@@ -185,3 +185,17 @@ test('keeps the Product Genome digest stable when its own snapshot and proposal 
   assert.equal(second.realityModel.runtimeObservationCount, 0);
   assert.equal(second.epistemicBoundary.runtimeBehavior, 'not_observed');
 });
+
+
+test('excludes the proposal tool receipt from its own Product Genome digest', async () => {
+  const journal = new RunJournal({ runId: 'run-genome-proposal-tool', missionId, store: memoryJournalStore() });
+  const first = await createProductGenomeSnapshot({ missionId, planDigest, requirementContract, journals: [journal] });
+  await appendProductGenomeSnapshot(journal, first, { missionId, planDigest, runId: journal.runId });
+  await journal.append({
+    kind: 'tool', name: 'mission_propose_adaptive_experiment', status: 'ok',
+    input: { missionId }, output: { status: 'proposed', executionStatus: 'not_run' }
+  });
+  const second = await createProductGenomeSnapshot({ missionId, planDigest, requirementContract, journals: [journal] });
+  assert.equal(second.genomeDigest, first.genomeDigest);
+  assert.equal(second.realityModel.runtimeObservationCount, 0);
+});
