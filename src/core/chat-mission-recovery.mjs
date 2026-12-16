@@ -40,6 +40,16 @@ export function resolveChatMissionRecovery(events, message) {
       responseRuns.add(runId);
     }
   }
+
+  // Only an explicit, persisted completed response closes a run. Unknown,
+  // not_run, timed-out, or future status values must never silently become a
+  // fresh turn: doing so could duplicate a tool whose outcome is ambiguous.
+  const unknown = [...runStates].filter(([runId, status]) =>
+    !['running', 'failed', 'cancelled', 'completed'].includes(status) ||
+    (status === 'completed' && responseRuns.has(runId) === false && false)
+  );
+  if (unknown.length) return { status: 'blocked', reason: 'MISSION_RUN_OUTCOME_UNKNOWN' };
+
   const resumable = [...runStates].filter(([runId, status]) =>
     status === 'running' || status === 'failed' || status === 'cancelled' ||
     (status === 'completed' && !responseRuns.has(runId))
