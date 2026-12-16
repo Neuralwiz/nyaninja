@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildWebsiteMap, filterSearchSourcesForIntent } from '../src/adapters/browser/website-intelligence.mjs';
+import { buildWebsiteMap, filterSearchSourcesForIntent, constrainPortalSearchQuery } from '../src/adapters/browser/website-intelligence.mjs';
 
 test('website map turns browser observations into bounded semantic affordances', () => {
   const map = buildWebsiteMap({
@@ -55,4 +55,51 @@ test('portal discovery filters app directories and unrelated pages, but keeps ex
   assert.deepEqual(filtered.map(source => source.url), ['https://skillssverige.se/']);
   assert.equal(filterSearchSourcesForIntent('Skills Sverige app Google Play', sources).length, 4);
   assert.equal(filterSearchSourcesForIntent('best Swedish productivity apps', sources).length, 4);
+});
+
+test('portal search preserves an explicit service domain and rejects unrelated domains', () => {
+  const sources = [
+    { title: 'Skills Sverige – logga in', url: 'https://skillssverige.se/logga-in' },
+    { title: 'Arbete och karriär – Luleå kommun', url: 'https://www.lulea.se/arbete-karriar' },
+    { title: 'Skills Sverige app', url: 'https://play.google.com/store/apps/details?id=skills' },
+    { title: 'Login portal', url: 'https://portal.example.org/login' }
+  ];
+  const query = 'kan du logga in på skillssverige.se och fylla i mina självskattningsfrågor';
+  assert.deepEqual(filterSearchSourcesForIntent(query, sources).map(source => source.url), ['https://skillssverige.se/logga-in']);
+});
+
+test('portal discovery requires the service identity when no exact domain was supplied', () => {
+  const sources = [
+    { title: 'Skills Sverige – inloggning', url: 'https://skillssverige.se/login' },
+    { title: 'Arbete och karriär – Luleå kommun', url: 'https://www.lulea.se/arbete-karriar' },
+    { title: 'Generic login portal', url: 'https://portal.example.org/login' }
+  ];
+  assert.deepEqual(filterSearchSourcesForIntent('Skills Sverige officiell inloggning självskattning', sources).map(source => source.url), ['https://skillssverige.se/login']);
+});
+
+test('portal answer sanitizer preserves useful prose and only retains source-backed URLs', async () => {
+  const { sanitizePortalSearchAnswer } = await import('../src/adapters/browser/website-intelligence.mjs');
+  const answer = 'Skills Sverige har en officiell webbplats: https://skillssverige.se/login. Felaktig länk: https://lulea.se/arbete.';
+  const safe = sanitizePortalSearchAnswer('Skills Sverige logga in', answer, [{ url: 'https://skillssverige.se/' }]);
+  assert.match(safe, /Skills Sverige har en officiell webbplats/);
+  assert.match(safe, /https:\/\/skillssverige\.se\/login/);
+  assert.doesNotMatch(safe, /https:\/\/lulea\.se/);
+});
+
+test('model search rewrites cannot discard the owner-supplied service domain', () => {
+  const query = constrainPortalSearchQuery('official login portal', 'Logga in på skillssverige.se och fyll i självskattningen');
+  assert.match(query, /skillssverige\.se/i);
+  assert.match(query, /site:skillssverige\.se/i);
+  const corrected = constrainPortalSearchQuery('login site:lulea.se', 'Logga in på skillssverige.se och fyll i självskattningen');
+  assert.match(corrected, /site:skillssverige\.se/i);
+  assert.doesNotMatch(corrected, /lulea\.se/i);
+  assert.deepEqual(filterSearchSourcesForIntent(query, [
+    { title: 'Skills Sverige login', url: 'https://skillssverige.se/login' },
+    { title: 'Unrelated regional work portal', url: 'https://www.lulea.se/arbete' }
+  ]).map(source => source.url), ['https://skillssverige.se/login']);
+});
+
+test('portal query constraint does not rewrite ordinary research or explicit app searches', () => {
+  assert.equal(constrainPortalSearchQuery('best Swedish games', 'What are the best Swedish games?'), 'best Swedish games');
+  assert.equal(constrainPortalSearchQuery('Skills Sverige app Google Play', 'Find the Skills Sverige app on Google Play'), 'Skills Sverige app Google Play');
 });
