@@ -70,6 +70,33 @@ test("CI gate fails closed when a triggered Browser Proof check fails", async ()
   );
 });
 
+test("CI gate bounds each GitHub API request with an abort timeout", async () => {
+  let signal;
+  const result = await waitForGitHubCheck({
+    sha: "f".repeat(40),
+    fetcher: async (_url, options) => {
+      signal = options.signal;
+      return response({ check_runs: [check("completed", "success")] });
+    },
+    sleep: async () => {},
+    now: () => 1,
+    maxWaitMs: 90_000,
+    pollMs: 45_000,
+    requestTimeoutMs: 7_000,
+    log: () => {}
+  });
+  assert.equal(result.conclusion, "success");
+  assert.ok(signal instanceof AbortSignal);
+  assert.equal(signal.aborted, false);
+});
+
+test("CI gate rejects invalid request timeout configuration", async () => {
+  await assert.rejects(
+    waitForGitHubCheck({ sha: "a".repeat(40), requestTimeoutMs: 0 }),
+    /GITHUB_CI_WAIT_CONFIGURATION_INVALID/
+  );
+});
+
 test("CI gate fails closed when the check is cancelled or fails", async () => {
   for (const conclusion of ["failure", "cancelled", "timed_out", "action_required"]) {
     await assert.rejects(
