@@ -425,10 +425,29 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
       const priorProposal = journal.entries.find(entry =>
         entry?.name === 'adaptive_experiment.proposed' &&
         entry.input?.proposalKey === proposalKey);
+      const appendProposalMissionEvent = async ({ proposalReceiptHash, contractDigest, stepCount }) =>
+        append({
+          projectId, missionId, type: 'mission.experiment_proposed',
+          idempotencyKey: 'adaptive-experiment:' + proposalKey,
+          causationId: proposalReceiptHash,
+          payload: {
+            proposalReceiptHash, contractDigest,
+            productGenomeDigest: snapshot.genomeDigest,
+            planDigest: mission.planDigest,
+            runId: missionFence.runId, attemptId: missionFence.attemptId,
+            generation: missionFence.generation, stepCount,
+            executionStatus: 'not_run'
+          }
+        });
       if (priorProposal) {
         const priorGenome = journal.entries.find(entry =>
           entry?.name === 'product.genome_snapshot' &&
           entry.input?.genomeDigest === snapshot.genomeDigest);
+        await appendProposalMissionEvent({
+          proposalReceiptHash: priorProposal.hash,
+          contractDigest: priorProposal.input.contractDigest,
+          stepCount: priorProposal.input.stepCount
+        });
         return {
           status: 'proposed', duplicate: true, missionId, projectId,
           planDigest: mission.planDigest, productGenomeDigest: snapshot.genomeDigest,
@@ -450,6 +469,11 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
       const proposalReceipt = await appendAdaptiveExperimentProposal(
         journal, validated, fence, { proposalKey, adapterBindings }
       );
+      await appendProposalMissionEvent({
+        proposalReceiptHash: proposalReceipt.hash,
+        contractDigest: validated.digest,
+        stepCount: validated.stepCount
+      });
       return {
         status: 'proposed', missionId, projectId, planDigest: mission.planDigest,
         productGenomeDigest: snapshot.genomeDigest, contractDigest: validated.digest,
