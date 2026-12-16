@@ -4853,6 +4853,20 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       ]
     }] : [])
   ];
+  if (botConversationContext?.profile || botConversationContext?.repository) {
+    const contextNotes = [];
+    if (botConversationContext.profile) {
+      contextNotes.push('OWNER-SELECTED SPECIALIST: use bot profile ' +
+        botConversationContext.profile.id + ' at exact version ' + botConversationContext.profile.version +
+        ' for Mission tasks only when the current runtime self-model and server policy permit it. Never silently substitute another profile.');
+    }
+    if (botConversationContext.repository) {
+      contextNotes.push('OWNER-SELECTED GITHUB REPOSITORY: ' + botConversationContext.repository.repository +
+        ' at commit ' + botConversationContext.repository.resolvedCommitSha +
+        '. The Worker verified this snapshot ID and manifest digest for this project. The manifest is not materialized into the execution workspace. This run is server-restricted to planning and research tools only; workspace, terminal, browser, build and Mission execution tools are denied. Do not claim source inspection, edits, tests or repository execution. Explain that source materialization is required before implementation.');
+    }
+    history.unshift({ role: 'system', content: 'BOT CONVERSATION BINDING:\n' + contextNotes.join('\n') });
+  }
   if (projectCoordinator && missionId && executionAgent) {
     try {
       const repairVerification = createRepairVerificationOrchestrator({
