@@ -7,7 +7,7 @@ const DEFAULT_POLL_MS = 60 * 1000;
 const sleepDefault = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 /**
- * Wait for the authoritative GitHub Actions verify check on this exact commit.
+ * Wait for every GitHub Actions verify check and every triggered workflow on this exact commit.
  * Cloudflare Workers Builds must not deploy a commit whose required CI is
  * missing, cancelled, failed, or timed out.
  */
