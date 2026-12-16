@@ -3,7 +3,7 @@ import { createGitHubRepositoryProvider } from './github-repository-provider.mjs
 const ACCOUNT_ID = /^\d{1,20}$/;
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
-function validateInput({ coordinator, projectId, loadConnection, providerFactory, getPinnedSnapshot }) {
+function validateInput({ coordinator, projectId, loadConnection, providerFactory, getPinnedSnapshot = null }) {
   if (!isRecord(coordinator) ||
       typeof coordinator.projectConnectionVaultAvailable !== 'function' ||
       typeof coordinator.listProjectConnections !== 'function' ||
@@ -138,7 +138,55 @@ export function createGitHubAgentTools({
       inputSchema: {
         type: 'object',
         properties: {
-          accountId: { type: 'string', pattern: '^\\\\d{1,20}
+          accountId: { type: 'string', pattern: '^\\d{1,20} },
+          path: { type: 'string', minLength: 1, maxLength: 512 },
+          offset: { type: 'integer', minimum: 0, maximum: 262144 },
+          maxChars: { type: 'integer', minimum: 1000, maximum: 30000 }
+        },
+        required: ['accountId', 'path'],
+        additionalProperties: false
+      },
+      execute: async ({ accountId, path, offset = 0, maxChars = 24000 } = {}) => {
+        const snapshot = await getPinnedSnapshot();
+        if (!snapshot || snapshot.projectId !== projectId ||
+            snapshot.schema !== 'nyaninja/github-repository-snapshot-record/v1' ||
+            !snapshot.manifest || snapshot.manifest.repository !== snapshot.repository ||
+            !Array.isArray(snapshot.manifest.files)) {
+          throw new Error('GITHUB_REPOSITORY_SNAPSHOT_NOT_PINNED');
+        }
+        const file = snapshot.manifest.files.find(item => item.path === path);
+        if (!file) throw new Error('GITHUB_REPOSITORY_FILE_NOT_IN_PINNED_MANIFEST');
+        const connection = await resolveConnection(accountId);
+        const repositories = await connection.provider.listAccessibleRepositories();
+        const grant = repositories.find(item =>
+          item.fullName.toLowerCase() === snapshot.repository.toLowerCase() &&
+          item.id === snapshot.manifest.repositoryId
+        );
+        if (!grant) throw new Error('GITHUB_REPOSITORY_GRANT_MISMATCH');
+        const result = await connection.provider.readSnapshotFile({
+          repository: snapshot.repository, file
+        });
+        const start = Math.min(offset, result.content.length);
+        const end = Math.min(result.content.length, start + maxChars);
+        return {
+          repository: snapshot.repository,
+          commitSha: snapshot.resolvedCommitSha,
+          path: result.path,
+          blobSha: result.sha,
+          byteLength: result.size,
+          totalChars: result.content.length,
+          offset: start,
+          nextOffset: end < result.content.length ? end : null,
+          truncated: end < result.content.length,
+          verified: result.verified,
+          trust: 'untrusted_repository_source',
+          content: result.content.slice(start, end)
+        };
+      }
+    }));
+  }
+  return Object.freeze(tools);
+}
  },
           path: { type: 'string', minLength: 1, maxLength: 512 },
           offset: { type: 'integer', minimum: 0, maximum: 262144 },
