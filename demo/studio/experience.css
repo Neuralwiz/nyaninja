@@ -469,4 +469,4 @@ button,input,textarea,select{font-family:var(--font-sans)}
  .studio.studio-open .scene{inset:var(--studio-header-height) 0 0;width:100%}
 }
 @media(max-width:380px){.studio-brand-name{font-size:13px}.studio-header-state{max-width:72px;overflow:hidden}.starters{grid-template-columns:1fr}.starter{min-height:43px}}
-@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
+@media(prefers-reduced-motion:reduce){.studio *, .studio *::before, .studio *::after{scroll-behavior:auto;animation-duration:.01ms;animation-iteration-count:1;transition-duration:.01ms}.studio .tool-card[data-status="running"]::before,.studio .turn-plan li[data-status="in_progress"]::before,.studio .reasoning summary::before,.studio .message-body.is-draft > :last-child::after{animation:none}}
