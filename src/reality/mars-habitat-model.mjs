@@ -18,7 +18,7 @@ const LIMITS = Object.freeze({
 
 function validateHabitat(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) fail('HABITAT_CONFIG_INVALID');
-  const required = ['crew', 'power', 'water', 'oxygen', 'food', 'thermal', 'spareParts'];
+  const required = ['crew', 'power', 'water', 'oxygen', 'food', 'thermal'];
   if (required.some(key => !input[key] || typeof input[key] !== 'object')) fail('HABITAT_CONFIG_INVALID');
   const { crew } = input;
   if (!Number.isSafeInteger(crew) || !bounded(crew, ...LIMITS.crew)) fail('HABITAT_CREW_INVALID');
@@ -27,7 +27,7 @@ function validateHabitat(input) {
     [w.capacity,'water.capacity'],[w.initial,'water.initial'],[w.dailyRecovery,'water.dailyRecovery'],
     [o.capacity,'oxygen.capacity'],[o.initial,'oxygen.initial'],[o.dailyGeneration,'oxygen.dailyGeneration'],
     [f.capacity,'food.capacity'],[f.initial,'food.initial'],[f.dailyProduction,'food.dailyProduction'],
-    [t.dailyDemand,'thermal.dailyDemand'],[input.spareParts.initial,'spareParts.initial']]) {
+    ]) {
     const max = key.endsWith('capacity') ? LIMITS.capacity[1] : LIMITS.rate[1];
     if (!bounded(value, 0, max)) fail('HABITAT_VALUE_INVALID:' + key);
   }
@@ -35,7 +35,6 @@ function validateHabitat(input) {
     const cap = key === 'power' ? p.capacity : key === 'water' ? w.capacity : key === 'oxygen' ? o.capacity : f.capacity;
     if (value > cap) fail('HABITAT_INITIAL_EXCEEDS_CAPACITY:' + key);
   }
-  if (!bounded(input.spareParts.initial, ...LIMITS.spareParts)) fail('HABITAT_SPARES_INVALID');
   for (const [value, key] of [[w.recoveryPower,'water.recoveryPower'],[o.generationPower,'oxygen.generationPower'],
     [f.productionPower,'food.productionPower'],[t.powerDemand,'thermal.powerDemand']]) {
     if (!bounded(value, 0, LIMITS.rate[1])) fail('HABITAT_VALUE_INVALID:' + key);
