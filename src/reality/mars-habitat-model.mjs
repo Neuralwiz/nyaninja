@@ -13,7 +13,7 @@ const round = value => Number(value.toFixed(6));
 
 const LIMITS = Object.freeze({
   crew: [1, 12], days: [1, 365], capacity: [0.001, 1_000_000],
-  rate: [0, 100_000], efficiency: [0, 1], spareParts: [0, 10_000]
+  rate: [0, 100_000], efficiency: [0, 1]
 });
 
 function validateHabitat(input) {
@@ -69,7 +69,7 @@ function simulate(configInput, scenarioInput, days) {
   const eventByDay = new Map(scenario.events.map(event => [event.day, event]));
   const state = {
     day: 0, power: config.power.initial, water: config.water.initial,
-    oxygen: config.oxygen.initial, food: config.food.initial, spareParts: config.spareParts.initial
+    oxygen: config.oxygen.initial, food: config.food.initial
   };
   const trace = [];
   let firstCriticalDay = null;
