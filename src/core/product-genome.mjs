@@ -99,7 +99,7 @@ export async function createProductGenomeSnapshot({
     if (!await journal.verify()) fail('PRODUCT_GENOME_JOURNAL_INTEGRITY_FAILED');
     for (const entry of journal.entries) {
       // Projection receipts must not feed back into their own digest; proposals are not runtime observations.
-      if (entry?.name === 'product.genome_snapshot' || entry?.name === 'adaptive_experiment.proposed') continue;
+      if (entry?.name === 'product.genome_snapshot' || entry?.name === 'adaptive_experiment.proposed' || entry?.name === 'mission_propose_adaptive_experiment') continue;
       if (entry?.missionId != null && entry.missionId !== missionId) {
         fail('PRODUCT_GENOME_JOURNAL_MISSION_MISMATCH');
       }
