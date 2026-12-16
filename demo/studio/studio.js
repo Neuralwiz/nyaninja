@@ -2289,7 +2289,7 @@ $("#memoryForm").addEventListener("submit",async event=>{
  finally{save.disabled=false;}
 });
 /* ── Bot Studio: project-owned profiles, explicit readiness boundary ───────── */
-let botProfiles=[],botProfilesLoading=false,botProfileMutation=false;
+let botProfiles=[],botReadiness=null,botCapabilityBindings=[],botProfilesLoading=false,botProfileMutation=false;
 async function botRegistryRequest({method="GET",path="",body=null}={}){
  const response=await fetch("/v1/projects/"+encodeURIComponent(projectId)+"/bots"+path,{
   method,headers:{accept:"application/json","content-type":"application/json","x-nyaninja-project-key":projectAccessKey},
@@ -2299,15 +2299,49 @@ async function botRegistryRequest({method="GET",path="",body=null}={}){
  if(!response.ok||payload?.ok!==true)throw new Error(payload?.error||"BOT_REGISTRY_REQUEST_FAILED");
  return payload;
 }
+function renderBotCapabilityOptions(){
+ const select=$("#botCreateForm [name=capability]");if(!select)return;
+ const fresh=botReadiness?.freshness==="fresh"&&botReadiness?.missionExecution?.enabled===true;
+ botCapabilityBindings=fresh&&Array.isArray(botReadiness.missionExecution.verifiedBindings)
+  ?botReadiness.missionExecution.verifiedBindings.filter(item=>item?.capability?.id&&item?.capability?.version&&item?.executor?.name&&item?.verifier?.name&&Array.isArray(item.permissions)):[];
+ select.replaceChildren();
+ const placeholder=document.createElement("option");placeholder.value="";
+ placeholder.textContent=botCapabilityBindings.length?"Välj verifierad kapabilitet":"Ingen färsk verifierad kapabilitet tillgänglig";
+ select.append(placeholder);
+ for(const binding of botCapabilityBindings){
+  const option=document.createElement("option");option.value=binding.capability.id+"@"+binding.capability.version;
+  option.textContent=binding.capability.id+" · "+binding.capability.version+" — "+binding.executor.name+" / "+binding.verifier.name;
+  select.append(option);
+ }
+ select.disabled=!botCapabilityBindings.length;
+ $("#botCreateSubmit").disabled=!botCapabilityBindings.length||botProfileMutation;
+ $("#botCreatePermissions").textContent=botCapabilityBindings.length
+  ?"Behörigheter hämtas från vald verifierad koppling: "+botCapabilityBindings[0].permissions.join(", ")
+  :"Skapa en ny chatt för att uppdatera runtime-kontrollen. Kapabiliteter visas först när executor och oberoende verifierare har bekräftats.";
+ select.onchange=updateBotCapabilityPolicy;
+}
+function updateBotCapabilityPolicy(){
+ const select=$("#botCreateForm [name=capability]");
+ const binding=botCapabilityBindings.find(item=>select.value===item.capability.id+"@"+item.capability.version);
+ const risk=$("#botCreateForm [name=maxRisk]");
+ const order={read:0,write:1,external:2},minimum=order[binding?.executor?.risk]??2;
+ for(const option of risk.options)option.disabled=(order[option.value]??9)<minimum;
+ if(binding&&order[risk.value]<minimum)risk.value=binding.executor.risk;
+ $("#botCreatePermissions").textContent=binding
+  ?"Behörigheter från verifierad koppling: "+binding.permissions.join(", ")
+  :"Välj en kapabilitet för att se dess bundna behörigheter.";
+}
 function setBotCreateOpen(open){
  const panel=$("#botCreatePanel");if(!panel)return;
  panel.hidden=!open;
- if(open)panel.querySelector('[name="id"]').focus();
+ if(open){renderBotCapabilityOptions();panel.querySelector('[name="id"]').focus();}
  else $("#botCreateOpen").focus();
 }
 function renderBotProfiles(){
  const list=$("#botStudioList");if(!list)return;list.replaceChildren();
  const count=$("#botStudioCount");count.hidden=!botProfiles.length;count.textContent=String(botProfiles.length);
+ const readinessByKey=new Map((botReadiness?.profiles??[]).map(item=>[item.id+"@"+item.version,item]));
+ const readinessFresh=botReadiness?.freshness==="fresh";
  if(!botProfiles.length){
   const empty=document.createElement("div");empty.className="bot-studio-empty";
   const mark=document.createElement("span");mark.className="bot-studio-empty-mark";mark.textContent="✳";
@@ -2325,8 +2359,10 @@ function renderBotProfiles(){
   const name=document.createElement("strong");name.textContent=String(profile.role||profile.id||"Specialist").slice(0,80);
   const version=document.createElement("span");version.textContent=String(profile.id||"bot").slice(0,64)+" · v"+String(profile.version||"okänd").slice(0,64);
   names.append(name,version);identity.append(icon,names);
-  const state=document.createElement("span");state.className="bot-profile-state";state.dataset.state=profile.status==="active"?"active":"inactive";
-  state.textContent=profile.status==="active"?"Registrerad":"Historisk version";
+  const readiness=readinessByKey.get(profile.id+"@"+profile.version);
+  const state=document.createElement("span");state.className="bot-profile-state";
+  state.dataset.state=readinessFresh&&readiness?.executionStatus==="ready"?"ready":readinessFresh&&readiness?.executionStatus==="blocked"?"blocked":"unknown";
+  state.textContent=readinessFresh&&readiness?.executionStatus==="ready"?"Körklar · kontrollerad":readinessFresh&&readiness?.executionStatus==="blocked"?"Blockerad":"Körberedskap okänd";
   head.append(identity,state);
   const description=document.createElement("p");description.className="bot-profile-description";description.textContent=String(profile.description||"").slice(0,400);
   const meta=document.createElement("div");meta.className="bot-profile-meta";
@@ -2337,7 +2373,10 @@ function renderBotProfiles(){
   for(const capability of Array.isArray(profile.capabilities)?profile.capabilities.slice(0,8):[]){
    const chip=document.createElement("span");chip.textContent=String(capability?.id||"kapabilitet").slice(0,64)+" · "+String(capability?.version||"?").slice(0,24);capabilities.append(chip);
   }
-  const note=document.createElement("p");note.className="bot-profile-readiness";note.textContent="Profilen är registrerad. Körberedskap kräver separat verifierade executor- och verifierarkopplingar.";
+  const note=document.createElement("p");note.className="bot-profile-readiness";
+  note.textContent=readinessFresh&&readiness
+   ?readiness.executionStatus==="ready"?"Senast kontrollerad mot aktuell executor och oberoende verifierare.":("Blockerare: "+(readiness.blockers??[]).join(", "))
+   :"Ingen färsk runtime-kontroll. Registrering är inte bevis på körberedskap.";
   card.append(head,description,meta,capabilities,note);
   if(profile.status==="active"){
    const retire=document.createElement("button");retire.type="button";retire.className="bot-profile-retire";retire.textContent="Pensionera profil";
@@ -2349,27 +2388,33 @@ function renderBotProfiles(){
 async function loadBotProfiles(){
  if(botProfilesLoading)return;botProfilesLoading=true;
  $("#botStudioStatus").textContent="Hämtar projektets bot-register…";
- try{const payload=await botRegistryRequest();botProfiles=payload.profiles;$("#botStudioStatus").textContent=botProfiles.length?botProfiles.length+" profilversioner i registret.":"Registret är tillgängligt.";
- }catch(error){botProfiles=[];$("#botStudioStatus").textContent=error.message==="BOT_REGISTRY_UNAVAILABLE"?"Bot-registret är inte tillgängligt i den här miljön.":"Kunde inte läsa bot-registret. Kontrollera projektåtkomsten och försök igen.";}
+ try{
+  const payload=await botRegistryRequest();botProfiles=payload.profiles;
+  try{const readinessPayload=await botRegistryRequest({path:"/readiness"});botReadiness=readinessPayload.readiness??null;}
+  catch{botReadiness=null;}
+  $("#botStudioStatus").textContent=botReadiness?.freshness==="fresh"
+   ?"Runtime-kontroll uppdaterad · "+botProfiles.length+" profiler.":botReadiness?.freshness==="stale"
+    ?"Senaste runtime-kontrollen är för gammal. Öppna en ny chatt för att uppdatera."
+    :"Profiler hämtade · körberedskap väntar på en färsk runtime-kontroll.";
+ }catch(error){botProfiles=[];botReadiness=null;$("#botStudioStatus").textContent=error.message==="BOT_REGISTRY_UNAVAILABLE"?"Bot-registret är inte tillgängligt i den här miljön.":"Kunde inte läsa bot-registret. Kontrollera projektåtkomsten och försök igen.";}
  finally{botProfilesLoading=false;renderBotProfiles();}
-}
-function parseBotPermissionList(value){
- const values=value.split(",").map(item=>item.trim()).filter(Boolean);
- if(!values.length||values.length>32||new Set(values).size!==values.length||values.some(item=>!/^[a-z][a-z0-9._:-]{1,95}$/.test(item)))throw new Error("Ange giltiga, unika behörigheter med kommatecken mellan.");
- return values;
 }
 async function createBotProfile(form){
  if(botProfileMutation)return;botProfileMutation=true;
  const submit=$("#botCreateSubmit");submit.disabled=true;submit.textContent="Registrerar…";
  try{
-  const data=new FormData(form),risk=data.get("maxRisk")==="write"?"write":"read";
+  const data=new FormData(form),risk=String(data.get("maxRisk")||"read"),selected=String(data.get("capability")||"");
+  const binding=botCapabilityBindings.find(item=>selected===item.capability.id+"@"+item.capability.version);
+  if(!binding||botReadiness?.freshness!=="fresh"||botReadiness?.missionExecution?.enabled!==true)throw new Error("Ingen färsk, verifierad executor/verifierar-koppling finns för den valda kapabiliteten.");
+  const order={read:0,write:1,external:2};
+  if((order[risk]??-1)<(order[binding.executor.risk]??99))throw new Error("Botens riskgräns är lägre än den verifierade exekverarens risk.");
   const profile={
    id:String(data.get("id")||"").trim(),version:"1.0.0",
    role:String(data.get("role")||"").trim(),description:String(data.get("description")||"").trim(),
    mode:"mission_worker",maxRisk:risk,
-   capabilities:[{id:String(data.get("capabilityId")||"").trim(),version:String(data.get("capabilityVersion")||"").trim()}],
-   permissions:parseBotPermissionList(String(data.get("permissions")||"")),
-   workspaceScope:risk==="write"?"task_snapshot":"none",independentReviewRequired:true
+   capabilities:[{id:binding.capability.id,version:binding.capability.version}],
+   permissions:[...binding.permissions],
+   workspaceScope:risk==="read"?"none":"task_snapshot",independentReviewRequired:true
   };
   await botRegistryRequest({method:"POST",body:{profile,expectedCurrentVersion:null}});
   form.reset();setBotCreateOpen(false);$("#botStudioStatus").textContent="Profilen registrerades. Verktygs- och verifierarberedskap är ännu inte bekräftad.";
