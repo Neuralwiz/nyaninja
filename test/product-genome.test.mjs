@@ -195,6 +195,14 @@ test('excludes the proposal tool receipt from its own Product Genome digest', as
     kind: 'tool', name: 'mission_propose_adaptive_experiment', status: 'ok',
     input: { missionId }, output: { status: 'proposed', executionStatus: 'not_run' }
   });
+  await journal.append({
+    kind: 'model', name: 'ollama', status: 'completed',
+    input: { purpose: 'adaptive experiment proposal' }, output: { textDigest: 'c'.repeat(64) }
+  });
+  await journal.append({
+    kind: 'tool', name: 'subninja_review', status: 'completed',
+    input: { missionId }, output: { advisory: true }
+  });
   const second = await createProductGenomeSnapshot({ missionId, planDigest, requirementContract, journals: [journal] });
   assert.equal(second.genomeDigest, first.genomeDigest);
   assert.equal(second.realityModel.runtimeObservationCount, 0);
