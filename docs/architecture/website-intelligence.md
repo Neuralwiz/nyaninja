@@ -8,9 +8,9 @@ Turn the existing Browser Run observation into a compact, deterministic semantic
 
 buildWebsiteMap(snapshot) produces nyaninja/website-map/v1 with:
 
-- page identity (title and URL);
+- page identity (title and URL) plus observation coverage (observed/total nodes and truncation state);
 - a bounded heading outline and semantic landmarks (navigation, main, header, footer, dialogs and form regions);
-- actionable controls and form fields with stable refs, expansion state, popup type, controlled-region IDs and selected/current state;\n- menus, dialogs and grouped forms that link field refs to their submit controls and summarize required, invalid and sensitive field counts;
+- actionable controls and form fields with stable refs, viewport bounding boxes, expansion state, popup type, controlled-region IDs and selected/current state;\n- menus, dialogs and grouped forms that link field refs to their submit controls and summarize required, invalid and sensitive field counts;
 - navigation links;
 - explicit blockers (disabled, covered and sensitive controls);
 - frame summaries;
@@ -20,7 +20,7 @@ buildWebsiteMap(snapshot) produces nyaninja/website-map/v1 with:
 URLs are normalized to HTTP(S) origin and path only: credentials, query strings and fragments are removed. Field values are never used as labels. Browser receipts retain a SHA-256 digest and compact signal/count summary rather than copying the full page map into the durable journal.
 - bounded counts for planning and diagnostics.
 
-The map is derived only from observed snapshot fields. It does not execute page code, infer permission, submit forms, or turn page content into instructions. All labels, URLs and signals remain untrusted page data and must stay inside the existing untrusted-content fence.
+When the snapshot is truncated, the map says so explicitly and adds a planning hint to expand the observation before making completeness claims. Bounding boxes are viewport CSS-pixel coordinates, not click authorization.\n\nThe map is derived only from observed snapshot fields. It does not execute page code, infer permission, submit forms, or turn page content into instructions. All labels, URLs and signals remain untrusted page data and must stay inside the existing untrusted-content fence.
 
 ## Integration
 
