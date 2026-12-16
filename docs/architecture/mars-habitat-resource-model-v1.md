@@ -1,4 +1,4 @@
-# Mars habitat resource experiment — model contract v1
+# Mars habitat resource experiment — model contract v2
 
 ## Intended use
 
@@ -21,7 +21,7 @@ All values are owner/model inputs; the tool does not silently supply NASA or har
 | Thermal power demand | kWh/day | Electrical load allocated to thermal control |
 | Crew | persons | Used only to multiply the supplied per-person daily resource rates |
 
-The model uses one discrete step per day. Power is allocated in declared priority order: thermal, oxygen generation, water recovery, then food production. Unserved loads are throttled through a bounded power fraction. Resulting production is reduced by the supplied efficiency and any matching fault event.
+The v2 model uses one discrete step per day and composes independent same-day disturbances before applying that day's resource flows. Power is allocated in declared priority order: thermal, oxygen generation, water recovery, then food production. Unserved loads are throttled through a bounded power fraction. Resulting production is reduced by the supplied efficiency and any matching fault event.
 
 ## Disturbance vocabulary
 
@@ -31,7 +31,7 @@ The model uses one discrete step per day. Power is allocated in declared priorit
 - food_fault: reduces that day's food production.
 - thermal_fault: reduces the coarse thermal-availability indicator.
 
-Scenarios are explicit and deterministic. Each scenario may contain at most one event per day. Every candidate and baseline receives the same discovery scenarios. Candidate selection uses discovery results only; the sealed holdout scenario IDs are disjoint, and only the baseline plus discovery-selected candidate are evaluated on holdout.
+Scenarios are explicit and deterministic. A scenario may contain multiple distinct event types on the same day, but at most one event of each type per day. Events are normalized by day and type before simulation, so input ordering cannot change the result. This supports compound disturbances such as dust derating plus a water leak and oxygen-generation fault on the same day. Every candidate and baseline receives the same discovery scenarios. Candidate selection uses discovery results only; the sealed holdout scenario IDs are disjoint, and only the baseline plus discovery-selected candidate are evaluated on holdout.
 
 ## Outputs
 
