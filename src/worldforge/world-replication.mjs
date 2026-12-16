@@ -88,7 +88,7 @@ export function replicateWorldComparison({
   });
   const payload = { schema: 'nyaninja/worldforge-replication/v1',
     baselineDigest: baseline.digest, candidateDigest: candidate.digest,
-    breakPlanDigest: breakPlan.digest, seeds: [...selectedSeeds], runCount: runs.length,
+    breakPlanDigest: breakPlan.digest, seeds: [...selectedSeeds], runCount: runs.length * 2,
     scenarioRows, runEvidence: runs.map(({ seed, scenarioId, baselineRunDigest, candidateRunDigest }) =>
       ({ seed, scenarioId, baselineRunDigest, candidateRunDigest })),
     evidence: { sameSeedsPairedAcrossWorlds: true, sameScenariosPairedAcrossWorlds: true,
