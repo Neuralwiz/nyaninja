@@ -332,7 +332,7 @@ test('GitHub snapshot materialization blocks workspace-incompatible manifests be
 
 test('GitHub snapshot materialization rejects binary and non-UTF-8 blobs before workspace commit', async () => {
   const binary = Buffer.from([0xff, 0xfe, 0xfd]);
-  const sha = createHash('sha1').update('blob ' + binary.length + '\\0').update(binary).digest('hex');
+  const sha = createHash('sha1').update('blob ' + binary.length + '\0').update(binary).digest('hex');
   const fetchImpl = fixtureFetch({
     '/user/installations?per_page=100&page=1': { installations: [{ id: 7 }] },
     '/user/installations/7/repositories?per_page=100&page=1': { repositories: [
