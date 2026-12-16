@@ -31,6 +31,12 @@ export async function runGodotWebPipeline({
   signal = null,
   runGameplayPlaytest
 } = {}) {
+  let exportStatus = 'not_run';
+  let publicationStatus = 'not_run';
+  let runtimeStatus = 'not_run';
+  let gameplayStatus = 'not_run';
+  let artifactDigest = null;
+  let claimVerdict = 'not_run';
   const base = {
     schema: 'nyaninja/godot-web-pipeline-result/v1',
     engine: 'godot',
@@ -38,7 +44,8 @@ export async function runGodotWebPipeline({
     publicationStatus: 'not_run',
     runtimeStatus: 'not_run',
     gameplayStatus: 'not_run',
-    artifactDigest: null
+    artifactDigest: null,
+    claimVerdict: 'not_run'
   };
   try {
     if (!isRecord(exportInput) || typeof resolveArtifactUrl !== 'function' ||
@@ -49,6 +56,7 @@ export async function runGodotWebPipeline({
     const exported = await executeGodotWebExport({
       ...exportInput, executeCommand, readExportFiles, publishArtifact, signal
     });
+    exportStatus = exported.status;
     if (exported.status !== 'published') {
       emit({ type: 'godot.pipeline_export_completed', status: exported.status, reason: exported.reason ?? null });
       return Object.freeze({
@@ -59,7 +67,9 @@ export async function runGodotWebPipeline({
         export: exported
       });
     }
-    const artifactDigest = exported.artifactDigest;
+    exportStatus = 'published';
+    publicationStatus = 'published';
+    artifactDigest = exported.artifactDigest;
     emit({ type: 'godot.pipeline_export_completed', status: 'published', artifactDigest });
     const resolved = await resolveArtifactUrl({
       artifactId: exported.publication.artifactId ?? null,
@@ -90,8 +100,9 @@ export async function runGodotWebPipeline({
       startupTimeoutMs,
       ...(runGameplayPlaytest ? { runGameplayPlaytest } : {})
     });
-    const runtimeStatus = playtest.runtime?.status ?? 'not_run';
-    const gameplayStatus = playtest.gameplay?.status ?? 'not_run';
+    runtimeStatus = playtest.runtime?.status ?? 'not_run';
+    gameplayStatus = playtest.gameplay?.status ?? 'not_run';
+    claimVerdict = playtest.gameplay?.ledger?.verdict ?? playtest.gameplay?.verdict ?? 'unknown';
     const status = runtimeStatus !== 'runtime_ready' ? 'not_ready'
       : gameplayStatus === 'completed' || gameplayStatus === 'completed_with_caveat' ? 'playtest_completed'
       : 'inconclusive';
@@ -104,6 +115,7 @@ export async function runGodotWebPipeline({
       runtimeStatus,
       gameplayStatus,
       artifactDigest,
+      claimVerdict,
       artifactUrl: parsed.origin + parsed.pathname,
       export: exported,
       playtest
@@ -112,6 +124,6 @@ export async function runGodotWebPipeline({
     const reason = /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? ''))
       ? String(error.message) : 'GODOT_PIPELINE_FAILED';
     emit({ type: 'godot.pipeline_failed', reason });
-    return Object.freeze({ ...base, status: 'failed', reason });
+    return Object.freeze({ ...base, status: 'failed', exportStatus, publicationStatus, runtimeStatus, gameplayStatus, artifactDigest, claimVerdict, reason });
   }
 }
