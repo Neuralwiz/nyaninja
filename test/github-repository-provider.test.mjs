@@ -135,8 +135,8 @@ test('GitHub provider health-check verifies account identity and installed app v
 
 
 test('GitHub snapshot materialization verifies every Git blob before one durable workspace commit', async () => {
-  const source = Buffer.from('export default 42;\\n', 'utf8');
-  const blobSha = createHash('sha1').update('blob ' + source.length + '\\0').update(source).digest('hex');
+  const source = Buffer.from('export default 42;\n', 'utf8');
+  const blobSha = createHash('sha1').update('blob ' + source.length + '\0').update(source).digest('hex');
   const seen = [];
   const fetchImpl = fixtureFetch({
     '/user/installations?per_page=100&page=1': { installations: [{ id: 7 }] },
@@ -172,8 +172,8 @@ test('GitHub snapshot materialization verifies every Git blob before one durable
 });
 
 test('GitHub snapshot materialization refuses altered blob bytes before workspace commit', async () => {
-  const expected = Buffer.from('safe source\\n', 'utf8');
-  const blobSha = createHash('sha1').update('blob ' + expected.length + '\\0').update(expected).digest('hex');
+  const expected = Buffer.from('safe source\n', 'utf8');
+  const blobSha = createHash('sha1').update('blob ' + expected.length + '\0').update(expected).digest('hex');
   const fetchImpl = fixtureFetch({
     '/user/installations?per_page=100&page=1': { installations: [{ id: 7 }] },
     '/user/installations/7/repositories?per_page=100&page=1': { repositories: [
@@ -186,7 +186,7 @@ test('GitHub snapshot materialization refuses altered blob bytes before workspac
     },
     ['/repos/Neuralwiz/NyaNinja/git/blobs/' + blobSha]: {
       sha: blobSha, encoding: 'base64', size: expected.length,
-      content: Buffer.from('tampered source\\n', 'utf8').toString('base64')
+      content: Buffer.from('tampered source\n', 'utf8').toString('base64')
     }
   });
   const provider = createGitHubRepositoryProvider({ accessToken: 'ghu_test_token_123456', fetchImpl });
