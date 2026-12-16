@@ -176,3 +176,34 @@ test('requires HTTPS for non-local isolated runtime origins', async () => {
   assert.equal(result.reason, 'GODOT_ARTIFACT_RUNTIME_BINDING_INVALID');
   assert.equal(browserCalls, 0);
 });
+
+test('does not resolve or start runtime after cancellation during immutable publication', async () => {
+  const controller = new AbortController();
+  let resolverCalls = 0;
+  let browserCalls = 0;
+  let publishedDigest = null;
+  const result = await runGodotWebPipeline({
+    exportInput: await exportInput(),
+    signal: controller.signal,
+    executeCommand: async () => ({ status: 'completed', exitCode: 0 }),
+    readExportFiles: async () => exportedFiles(),
+    publishArtifact: async payload => {
+      publishedDigest = payload.manifest.artifactDigest;
+      controller.abort();
+      return { status: 'published', artifactDigest: publishedDigest, artifactId: 'artifact-cancelled' };
+    },
+    resolveArtifactUrl: async () => { resolverCalls++; return 'https://games.example/index.html'; },
+    executeBrowser: async () => { browserCalls++; return {}; },
+    runtimeOrigin: 'https://games.example',
+    claims: []
+  });
+  assert.equal(result.status, 'failed');
+  assert.equal(result.reason, 'GODOT_PIPELINE_ABORTED_AFTER_PUBLICATION');
+  assert.equal(result.exportStatus, 'published');
+  assert.equal(result.publicationStatus, 'published');
+  assert.equal(result.artifactDigest, publishedDigest);
+  assert.equal(result.runtimeStatus, 'not_run');
+  assert.equal(result.gameplayStatus, 'not_run');
+  assert.equal(resolverCalls, 0);
+  assert.equal(browserCalls, 0);
+});
