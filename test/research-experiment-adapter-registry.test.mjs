@@ -75,9 +75,9 @@ test('validates adapter input against the registered schema before estimating co
 test('model-supplied cost claims never override trusted estimator output', () => {
   let received;
   const { resolver } = fixture({ estimateCost: args => { received = args; return 75_000; } });
-  const binding = resolver.resolve(proposal({ input: { steps: 12, claimedCostMicroUsd: 0 } }));
+  const binding = resolver.resolve(proposal({ claimedCostMicroUsd: 0 }));
   assert.equal(binding.estimatedCostMicroUsd, 75_000);
-  assert.equal(received.input.claimedCostMicroUsd, 0);
+  assert.deepEqual(received.input, { steps: 12 });
 });
 
 test('rejects invalid, non-integer and over-ceiling trusted cost estimates', () => {
