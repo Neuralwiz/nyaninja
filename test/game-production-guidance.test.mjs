@@ -349,3 +349,16 @@ test('game production guidance requires an open-vocabulary owner design contract
     assert.ok(guidance.includes(phrase), 'missing owner design rule: ' + phrase);
   }
 });
+
+
+test('game guidance connects deterministic Reality experiments without overclaiming their scope', () => {
+  const guidance = gameProductionGuidance();
+  for (const phrase of [
+    'REALITY WORLD EXPERIMENTS',
+    'game_world_experiment',
+    'disjoint discovery/holdout seeds',
+    'reproducible simulation evidence only',
+    'do not mark real gameplay, balance, fun, visual quality, ecosystem stability or causal effects verified',
+    'Any asset/source change still requires a fresh build, asset audit and Browser Run evidence'
+  ]) assert.ok(guidance.includes(phrase), 'missing Reality integration rule: ' + phrase);
+});
