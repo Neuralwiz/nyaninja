@@ -50,3 +50,7 @@ WorldForge is a simulation capability inside the existing NyaNinja Mission runti
 ## Authority
 
 WorldForge can create and compare simulation artifacts. It cannot change Mission goals, Policy, production state, tool permissions or external infrastructure. All consequential actions remain under the existing Policy → Executor → Receipt boundary.
+
+## WorldForge visual production stages
+
+The WorldForge game brief now proposes a focused Stage A set of two representative world locations and the most consequential resource icon (two assets for a one-node world, three when two locations exist). It does not generate every node, flow effect and resource icon before a playable scene exists. Additional node/flow effects and interface assets remain discoverable through the world brief and should be selected after the first build and visual review reveals a concrete need. This keeps the initial art set coherent and leaves room inside the same project's paid-call budget for a measured second pass.
