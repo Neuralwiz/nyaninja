@@ -24,3 +24,22 @@ test('handoff rejects malformed or non-Live-View targets', () => {
   assert.equal(selectBrowserHandoffTarget([{ pageUrl: 'https://example.com', url: 'https://evil.example/token' }], 'https://example.com'), null);
   assert.equal(selectBrowserHandoffTarget([], 'https://example.com'), null);
 });
+
+
+test('handoff initializes and snapshots Browser Run before reading Live View targets', async () => {
+  const order = [];
+  const result = await (await import('../src/runner/browser-handoff-target.mjs')).resolveBrowserHandoff({
+    snapshot: async () => { order.push('snapshot'); return { status: 'ok', snapshot: { url: second.pageUrl } }; },
+    liveView: async () => { order.push('live-view'); return { targets: [first, second] }; }
+  });
+  assert.deepEqual(order, ['snapshot', 'live-view']);
+  assert.equal(result.target, second);
+});
+
+test('handoff can use a single live tab when snapshot observation is unavailable', async () => {
+  const result = await (await import('../src/runner/browser-handoff-target.mjs')).resolveBrowserHandoff({
+    snapshot: async () => ({ status: 'failed' }),
+    liveView: async () => ({ targets: [first] })
+  });
+  assert.equal(result.target, first);
+});
