@@ -7,7 +7,7 @@ const canonical = value => Array.isArray(value) ? '[' + value.map(canonical).joi
 const digest = value => createHash('sha256').update(canonical(value)).digest('hex');
 const fail = code => { throw new Error(code); };
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
-const validId = value => typeof value === 'string' && /^[a-z][a-z0-9._-]{1,63}$/.test(value);
+const validId = value => typeof value === 'string' && /^[a-z][A-Za-z0-9._-]{1,63}$/.test(value);
 const EVIDENCE = new Set(['L0','L1','L2','L3','L4','L5']);
 const PROVENANCE = new Set(['measured','published_estimate','assumption','generated_hypothesis','missing']);
 const IMPACT = new Set(['exploratory','engineering','safety_critical']);
