@@ -15,7 +15,8 @@ The existing deterministic research-plan compiler validates the generated hypoth
 - One role cycle per Mission agent run by default.
 - Exactly four model calls per completed cycle; the two scouts execute in parallel.
 - Every role call has no tools and receives a bounded prompt.
-- The configured adapter is used as-is. If Ollama/local Qwen is selected and unavailable, the cycle fails; it does not fall back to xAI. If xAI is selected, the existing Mission model-cost reservation mechanism applies to each call.
+- The configured local Ollama/Qwen adapter is used by default. If it is unavailable, the cycle fails; it does not fall back to xAI.
+- Paid xAI research calls require the explicit research-only setting `MISSION_RESEARCH_ALLOW_PAID_MODEL=true`, even if the main chat or legacy SubNinja already uses xAI. Each call then uses the existing Mission model-cost reservation mechanism.
 - The cycle timeout and cancellation signal cover all four stages.
 - A role cycle is a proposal generator, not an experiment executor. It does not collect external data, perform physical actions or mark a plan approved/running/completed.
 
