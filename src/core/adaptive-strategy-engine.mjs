@@ -89,7 +89,7 @@ export function createAdaptiveStrategyEngine({ maxRememberedFailures = 24, maxRe
       rules: [
         'Choose tools from the live available-tool inventory only; availability is not permission, and the executor still enforces policy.',
         'Use read/inspect tools to establish the current project, artifact and environment before editing when context is missing or stale.',
-        'After a failed action, change the hypothesis or inspection layer; do not repeat the same action with identical arguments.',
+        'After a failed action, change the hypothesis or inspection layer; do not repeat the same exact action with identical arguments.',
         'For unknown writes or external effects, reconcile durable receipts/state before any continuation; never replay blindly.',
         'After mutations, invalidate dependent verification and verify the exact new artifact/workspace revision.',
         'Prefer the smallest useful next action and preserve budget for independent verification.'
