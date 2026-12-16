@@ -46,7 +46,8 @@ test('website map links controls, menus, dialogs and form fields into one semant
     { ref: 'e2', role: 'menu', name: 'Account actions', region: { role: 'navigation', label: 'Main navigation' } },
     { ref: 'e3', role: 'menuitem', name: 'Profile', region: { role: 'navigation', label: 'Main navigation' } },
     { ref: 'e4', role: 'dialog', name: 'Confirm changes', tag: 'div' },
-    { ref: 'e5', role: 'textbox', tag: 'input', name: 'Email', required: true, form: { ref: 'form0', label: 'Profile details', method: 'post', search: false, password: false } },
+    { ref: 'e8', role: 'button', name: 'Confirm', box: [30, 40, 100, 36], region: { role: 'dialog', label: 'Confirm changes' } },
+    { ref: 'e5', role: 'textbox', tag: 'input', name: 'Email', required: true, box: [10, 100, 180, 32], form: { ref: 'form0', label: 'Profile details', method: 'post', search: false, password: false } },
     { ref: 'e6', role: 'textbox', tag: 'input', name: 'Personal number', sensitive: true, form: { ref: 'form0', label: 'Profile details', method: 'post', search: false, password: false } },
     { ref: 'e7', role: 'button', name: 'Save profile', submitsForm: true, form: { ref: 'form0', label: 'Profile details', method: 'post', search: false, password: false } }
   ] });
@@ -60,6 +61,7 @@ test('website map links controls, menus, dialogs and form fields into one semant
   assert.deepEqual(map.affordances.forms[0].submitRefs, ['e7']);
   assert.equal(map.affordances.forms[0].requiredCount, 1);
   assert.equal(map.affordances.forms[0].sensitiveCount, 1);
+  assert.deepEqual(map.affordances.actions.find(action => action.ref === 'e8').box, [30, 40, 100, 36]);
   assert.ok(map.planningHints.includes('inspect_menu_expansion_and_controlled_region_before_navigation'));
   assert.ok(map.planningHints.includes('inspect_active_dialog_and_its_blocking_effect_before_background_actions'));
 });
