@@ -68,25 +68,85 @@ export function buildWebsiteMap(snapshot = {}) {
 
 const PORTAL_QUERY = /\b(login|log in|sign in|signin|logga in|inloggning|inlogg|portal|självskattning|self.?assessment|account access)\b/i;
 const APP_DIRECTORY_QUERY = /\b(app store|google play|play store|download app|ladda ner app|ios app|android app)\b/i;
+const APP_DIRECTORY_HOSTS = new Set(['play.google.com', 'apps.apple.com', 'itunes.apple.com']);
+const SEARCH_STOP_WORDS = new Set([
+  'the','and','for','with','from','official','website','webbplats','login','logga','loggar','inloggning','inlogg','portal',
+  'sverige','sweden','how','where','find','hitta','till','pa','och','att','mina','min','mitt','kan','du','fylla','fyll',
+  'fragor','fraga','jag','om','det','behovs','behövs','självskattning','sjalvskattning','self','assessment','questions',
+  'question','fill','out','complete','my','me','please','could','would','need','to','a','an','is','on','at','in'
+]);
+const normalizeSearchText = value => String(value ?? '').toLowerCase().normalize('NFD')
+  .replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+const hostFromHint = value => {
+  try { return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? value : 'https://' + value).hostname.toLowerCase().replace(/^www\./, ''); }
+  catch { return ''; }
+};
+function portalDomainHints(query) {
+  return [...String(query ?? '').matchAll(/(?:https?:\/\/)?(?:www\.)?((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,})(?:\/[^\s]*)?/gi)]
+    .map(match => hostFromHint(match[1])).filter(Boolean);
+}
+function portalIdentityTokens(query) {
+  const withoutDomains = String(query ?? '').replace(/(?:https?:\/\/)?(?:www\.)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/[^\s]*)?/gi, ' ');
+  return normalizeSearchText(withoutDomains).split(/\s+/)
+    .filter(token => token.length >= 3 && !SEARCH_STOP_WORDS.has(token));
+}
 export const isPortalDiscoveryQuery = query => PORTAL_QUERY.test(String(query ?? ''));
 export const isAppDirectoryQuery = query => APP_DIRECTORY_QUERY.test(String(query ?? ''));
-const APP_DIRECTORY_HOSTS = new Set(['play.google.com', 'apps.apple.com', 'itunes.apple.com']);
-const SEARCH_STOP_WORDS = new Set(['the','and','for','with','from','official','website','webbplats','login','logga','in','inloggning','portal','sverige','sweden','how','where','find','hitta','till','på','och','att','mina','min','mitt']);
 
-/** Keep portal-discovery results tied to the requested service; app listings are not login portals. */
-export function filterSearchSourcesForIntent(query, sources = []) {
+/**
+ * Return only plausible first-party candidates for portal discovery.
+ * A search result is never itself proof that a domain is official: callers must inspect it.
+ */
+export function rankSearchSourcesForIntent(query, sources = []) {
   const list = Array.isArray(sources) ? sources.filter(source => source && typeof source.url === 'string') : [];
-  if (!PORTAL_QUERY.test(String(query ?? '')) || APP_DIRECTORY_QUERY.test(String(query ?? ''))) return list;
-  const tokens = String(query ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .split(/[^a-z0-9]+/).filter(token => token.length >= 3 && !SEARCH_STOP_WORDS.has(token));
-  return list.filter(source => {
+  if (!isPortalDiscoveryQuery(query) || isAppDirectoryQuery(query)) return list.slice(0, 12);
+  const domainHints = portalDomainHints(query);
+  const identityTokens = portalIdentityTokens(query);
+  const ranked = [];
+  for (let index = 0; index < list.length; index++) {
+    const source = list[index];
     let url;
-    try { url = new URL(source.url); } catch { return false; }
-    if (!['http:', 'https:'].includes(url.protocol)) return false;
+    try { url = new URL(source.url); } catch { continue; }
+    if (!['http:', 'https:'].includes(url.protocol)) continue;
     const host = url.hostname.toLowerCase().replace(/^www\./, '');
-    if (APP_DIRECTORY_HOSTS.has(host)) return false;
-    if (!tokens.length) return true;
-    const haystack = (String(source.title ?? '') + ' ' + host).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-    return tokens.some(token => haystack.includes(token));
+    if (APP_DIRECTORY_HOSTS.has(host)) continue;
+    if (domainHints.length && !domainHints.some(domain => host === domain || host.endsWith('.' + domain))) continue;
+    const title = normalizeSearchText(source.title);
+    const searchable = normalizeSearchText(title + ' ' + host);
+    const matchedTokens = identityTokens.filter(token => searchable.includes(token));
+    if (identityTokens.length && matchedTokens.length !== identityTokens.length) continue;
+    const score = (domainHints.length ? 100 : 0) + matchedTokens.length * 10 +
+      (title.includes(identityTokens.join(' ')) && identityTokens.length ? 8 : 0) +
+      (host.split('.').length <= 3 ? 2 : 0);
+    ranked.push({ source: { title: String(source.title || source.url).slice(0, 180), url: url.href }, score, index });
+  }
+  ranked.sort((a, b) => b.score - a.score || a.index - b.index);
+  const seen = new Set();
+  return ranked.filter(item => {
+    const key = item.source.url.replace(/#.*$/, '');
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).slice(0, 8).map(item => item.source);
+}
+
+/** Compatibility name retained for existing callers and tests. */
+export function filterSearchSourcesForIntent(query, sources = []) {
+  return rankSearchSourcesForIntent(query, sources);
+}
+
+/** Keep only URLs backed by the returned search-source set without discarding useful prose. */
+export function sanitizePortalSearchAnswer(query, answer, sources = []) {
+  const text = String(answer ?? '');
+  if (!isPortalDiscoveryQuery(query) || isAppDirectoryQuery(query)) return text;
+  const allowedHosts = new Set((Array.isArray(sources) ? sources : []).map(source => {
+    try { return new URL(source.url).hostname.toLowerCase(); } catch { return ''; }
+  }).filter(Boolean));
+  return text.replace(/https?:\/\/[^\s<>"']+/gi, candidate => {
+    const clean = candidate.replace(/[),.;!?]+$/, '');
+    try {
+      const host = new URL(clean).hostname.toLowerCase();
+      return allowedHosts.has(host) ? candidate : '[URL utelämnad: ej matchande sökresultat]';
+    } catch { return '[URL utelämnad: ogiltig adress]'; }
   });
 }
