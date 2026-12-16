@@ -64,7 +64,7 @@ export function planAutonomousResearch(input = {}) {
     return { id: item.id, targetHypothesisId: item.targetHypothesisId,
       counterexample: item.counterexample, test: item.test, evidenceRef: item.evidenceRef ?? null };
   });
-  if (new Set(normalizedChallenges.map(v => v.id)).size !== normalizedizedUnique(normalizedChallenges).length) fail('RESEARCH_CHALLENGE_DUPLICATE');
+  if (new Set(normalizedChallenges.map(v => v.id)).size !== uniqueIds(normalizedChallenges).length) fail('RESEARCH_CHALLENGE_DUPLICATE');
 
   const normalizedExperiments = experiments.map(item => {
     if (!record(item) || !id(item.id) || !text(item.question) || !Array.isArray(item.discriminates) ||
