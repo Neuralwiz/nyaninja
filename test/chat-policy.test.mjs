@@ -1,0 +1,51 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  chatAgentPolicy, chatReasoningEffort, isQuickBoundedGameRequest,
+  isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools,
+  sourcesReadFromReceipts, swedishToolLabel
+} from '../src/runner/chat-policy.mjs';
+
+test('chat policy keeps bounded-game optimization narrow and backwards compatible', () => {
+  const prompt = 'Skapa ett enkelt Snake-spel med poäng och restart-knapp';
+  assert.equal(isQuickBoundedGameRequest(prompt), true);
+  assert.equal(isQuickArcadeRequest(prompt), true);
+  assert.equal(isQuickBoundedGameRequest('Build a multiplayer open-world game'), false);
+  assert.equal(chatReasoningEffort({ message: prompt }), 'low');
+  assert.equal(chatReasoningEffort({ message: 'Bygg ett stort RPG med berättelse' }), 'medium');
+  assert.equal(chatReasoningEffort({ message: 'Explain DNS' }), null);
+});
+
+test('chat policy preserves mission execution budgets', () => {
+  const quick = chatAgentPolicy({ message: 'Skapa ett enkelt Snake-spel' });
+  const normal = chatAgentPolicy({ message: 'Explain DNS' });
+  assert.equal(quick.maxSteps, 36);
+  assert.equal(quick.maxToolCalls, 56);
+  assert.equal(normal.maxSteps, 100);
+  assert.equal(normal.maxToolCalls, 300);
+});
+
+test('asset scope follows current task and product intent', () => {
+  assert.equal(projectAssetScopeForGoal('Create a Diablo-like game', 'Make armor more detailed'), 'game');
+  assert.equal(projectAssetScopeForGoal('Create a game', 'Build a website for the studio'), 'product');
+  assert.equal(projectAssetScopeForGoal('Create a website', 'Add a game trailer'), 'product');
+});
+
+test('tool labels have stable fallbacks and asset availability is configuration based', () => {
+  assert.equal(swedishToolLabel('browser_act'), 'Utför ett webbsteg');
+  assert.equal(swedishToolLabel('browser_unknown'), 'Arbetar i webbläsaren');
+  assert.equal(shouldOfferGameAssetTools('configured'), true);
+  assert.equal(shouldOfferGameAssetTools(' '), false);
+  assert.equal(shouldOfferGameAssetTools(null), false);
+});
+
+test('read-source projection accepts only successful read receipts and bounds output', () => {
+  const receipts = [
+    { kind: 'tool', status: 'ok', name: 'web_read', output: { status: 'ok', url: 'https://example.com/a', title: 'A', totalChars: 12 } },
+    { kind: 'tool', status: 'failed', name: 'web_read', output: { status: 'ok', url: 'https://example.com/b' } },
+    { kind: 'tool', status: 'ok', name: 'browser_read', output: { status: 'error', url: 'https://example.com/c' } }
+  ];
+  assert.deepEqual(sourcesReadFromReceipts(receipts), [
+    { title: 'A', url: 'https://example.com/a', via: 'web_read', receiptId: null, chars: 12 }
+  ]);
+});
