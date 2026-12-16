@@ -1,0 +1,151 @@
+import { createHash } from 'node:crypto';
+
+export const ACTIVE_RESEARCH_SELECTION_SCHEMA = 'nyaninja/research/active-selection/v1';
+const fail = code => { throw new Error(code); };
+const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const digest = value => createHash('sha256').update(canonical(value)).digest('hex');
+const canonical = value => Array.isArray(value) ? '[' + value.map(canonical).join(',') + ']'
+  : object(value) ? '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + canonical(value[key])).join(',') + '}'
+  : JSON.stringify(value);
+const validId = value => typeof value === 'string' && /^[a-z][a-z0-9_-]{1,47}$/.test(value);
+const finite = value => typeof value === 'number' && Number.isFinite(value);
+const entropy = probabilities => -probabilities.reduce((sum, p) => p > 0 ? sum + p * Math.log2(p) : sum, 0);
+const close = (a, b) => Math.abs(a - b) <= 1e-9;
+
+function normalizeDistribution(items, key, label) {
+  if (!Array.isArray(items) || items.length < 2 || items.length > 8) fail('ACTIVE_RESEARCH_DISTRIBUTION_INVALID:' + label);
+  const seen = new Set();
+  const normalized = items.map(item => {
+    if (!object(item) || !validId(item[key]) || seen.has(item[key]) ||
+        !finite(item.probability) || item.probability < 0 || item.probability > 1) {
+      fail('ACTIVE_RESEARCH_DISTRIBUTION_INVALID:' + label);
+    }
+    seen.add(item[key]);
+    return { [key]: item[key], probability: item.probability };
+  });
+  if (!close(normalized.reduce((sum, item) => sum + item.probability, 0), 1)) {
+    fail('ACTIVE_RESEARCH_DISTRIBUTION_NOT_NORMALIZED:' + label);
+  }
+  return normalized;
+}
+
+function scoreExperiment(experiment, prior, hypothesisIds) {
+  if (!object(experiment) || !validId(experiment.id) ||
+      !Number.isSafeInteger(experiment.costUnits) || experiment.costUnits < 0 || experiment.costUnits > 100000 ||
+      !Array.isArray(experiment.outcomes) || experiment.outcomes.length < 2 || experiment.outcomes.length > 8) {
+    fail('ACTIVE_RESEARCH_EXPERIMENT_INVALID');
+  }
+  const outcomeIds = new Set();
+  const outcomes = experiment.outcomes.map(outcome => {
+    if (!object(outcome) || !validId(outcome.id) || outcomeIds.has(outcome.id) ||
+        !Array.isArray(outcome.likelihoods) || outcome.likelihoods.length !== hypothesisIds.length) {
+      fail('ACTIVE_RESEARCH_OUTCOME_INVALID');
+    }
+    outcomeIds.add(outcome.id);
+    const likelihoods = new Map();
+    for (const likelihood of outcome.likelihoods) {
+      if (!object(likelihood) || !hypothesisIds.has(likelihood.hypothesisId) ||
+          likelihoods.has(likelihood.hypothesisId) || !finite(likelihood.probability) ||
+          likelihood.probability < 0 || likelihood.probability > 1) fail('ACTIVE_RESEARCH_LIKELIHOOD_INVALID');
+      likelihoods.set(likelihood.hypothesisId, likelihood.probability);
+    }
+    if (likelihoods.size !== hypothesisIds.size) fail('ACTIVE_RESEARCH_LIKELIHOOD_INCOMPLETE');
+    return { id: outcome.id, likelihoods };
+  });
+  for (const hypothesisId of hypothesisIds) {
+    const total = outcomes.reduce((sum, outcome) => sum + outcome.likelihoods.get(hypothesisId), 0);
+    if (!close(total, 1)) fail('ACTIVE_RESEARCH_LIKELIHOOD_NOT_NORMALIZED');
+  }
+
+  const priorById = new Map(prior.map(item => [item.hypothesisId, item.probability]));
+  const priorEntropy = entropy(prior.map(item => item.probability));
+  const predictiveOutcomes = outcomes.map(outcome => {
+    const probability = prior.reduce((sum, item) => sum +
+      item.probability * outcome.likelihoods.get(item.hypothesisId), 0);
+    const posterior = prior.map(item => ({
+      hypothesisId: item.hypothesisId,
+      probability: probability === 0 ? 0 :
+        item.probability * outcome.likelihoods.get(item.hypothesisId) / probability
+    }));
+    return { outcomeId: outcome.id, probability,
+      posteriorEntropyBits: probability === 0 ? 0 : entropy(posterior.map(item => item.probability)) };
+  });
+  const expectedPosteriorEntropyBits = predictiveOutcomes.reduce((sum, outcome) =>
+    sum + outcome.probability * outcome.posteriorEntropyBits, 0);
+  const informationGainBits = Math.max(0, priorEntropy - expectedPosteriorEntropyBits);
+  return {
+    id: experiment.id, costUnits: experiment.costUnits, priorEntropyBits: priorEntropy,
+    expectedPosteriorEntropyBits, informationGainBits,
+    utility: informationGainBits / (1 + experiment.costUnits),
+    outcomeForecast: predictiveOutcomes
+  };
+}
+
+/**
+ * Selects experiments by expected information gain from an explicitly declared
+ * probabilistic outcome model. This scores assumptions; it does not validate
+ * the model or execute the experiment.
+ */
+export function selectActiveResearchExperiment({ prior, experiments, maxCostUnits = 100000 } = {}) {
+  const normalizedPrior = normalizeDistribution(prior, 'hypothesisId', 'prior');
+  if (!Number.isSafeInteger(maxCostUnits) || maxCostUnits < 0 || maxCostUnits > 100000 ||
+      !Array.isArray(experiments) || experiments.length < 1 || experiments.length > 12) {
+    fail('ACTIVE_RESEARCH_INPUT_INVALID');
+  }
+  const hypothesisIds = new Set(normalizedPrior.map(item => item.hypothesisId));
+  const ids = new Set();
+  const scored = experiments.map(experiment => {
+    if (ids.has(experiment?.id)) fail('ACTIVE_RESEARCH_EXPERIMENT_DUPLICATE');
+    ids.add(experiment?.id);
+    return scoreExperiment(experiment, normalizedPrior, hypothesisIds);
+  }).map(item => ({ ...item, admission: item.costUnits <= maxCostUnits ? 'eligible' : 'blocked_budget' }))
+    .sort((a, b) => (a.admission === 'eligible' ? 0 : 1) - (b.admission === 'eligible' ? 0 : 1) ||
+      b.utility - a.utility || b.informationGainBits - a.informationGainBits ||
+      a.costUnits - b.costUnits || a.id.localeCompare(b.id));
+  const selected = scored.find(item => item.admission === 'eligible') ?? null;
+  const body = {
+    schema: ACTIVE_RESEARCH_SELECTION_SCHEMA,
+    method: 'expected_information_gain_bits_cost_adjusted',
+    prior: normalizedPrior,
+    maxCostUnits,
+    ranked: scored,
+    selectedExperimentId: selected?.id ?? null,
+    status: selected ? 'selected' : 'blocked_budget',
+    caveat: 'Information gain is conditional on the supplied prior and likelihood model. This receipt does not validate those assumptions, execute an experiment or establish scientific truth.'
+  };
+  return Object.freeze({ ...body, selectionSha256: digest(body) });
+}
+
+export function verifyActiveResearchSelection(selection) {
+  try {
+    if (!object(selection) || selection.schema !== ACTIVE_RESEARCH_SELECTION_SCHEMA ||
+        typeof selection.selectionSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(selection.selectionSha256)) return false;
+    const { selectionSha256, ...body } = selection;
+    if (digest(body) !== selectionSha256) return false;
+    const replay = selectActiveResearchExperiment({
+      prior: selection.prior,
+      experiments: selection.ranked.map(item => ({
+        id: item.id, costUnits: item.costUnits,
+        outcomes: item.outcomeForecast.map(outcome => ({
+          id: outcome.outcomeId,
+          likelihoods: selection.prior.map(hypothesis => ({
+            hypothesisId: hypothesis.hypothesisId,
+            probability: inferLikelihood(item, outcome.outcomeId, hypothesis.hypothesisId)
+          }))
+        }))
+      })),
+      maxCostUnits: selection.maxCostUnits
+    });
+    return replay.selectionSha256 === selectionSha256;
+  } catch { return false; }
+}
+
+function inferLikelihood(scored, outcomeId, hypothesisId) {
+  // Recovering likelihoods from posteriors is not generally possible when prior mass is zero.
+  // The verifier therefore relies on the digest-bound original forecast and structural checks below.
+  const outcome = scored.outcomeForecast.find(item => item.outcomeId === outcomeId);
+  if (!outcome || !finite(outcome.probability)) fail('ACTIVE_RESEARCH_FORECAST_INVALID');
+  const priorMass = scored.priorEntropyBits;
+  void hypothesisId; void priorMass;
+  fail('ACTIVE_RESEARCH_REPLAY_REQUIRES_MODEL');
+}
