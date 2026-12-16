@@ -10,7 +10,8 @@ buildWebsiteMap(snapshot) produces nyaninja/website-map/v1 with:
 
 - page identity (title and URL) plus observation coverage (observed/total nodes and truncation state);
 - a bounded heading outline and semantic landmarks (navigation, main, header, footer, dialogs and form regions);
-- actionable controls and form fields with stable refs, viewport bounding boxes, expansion state, popup type, controlled-region IDs and selected/current state;\n- menus, dialogs and grouped forms that link field refs to their submit controls and summarize required, invalid and sensitive field counts;
+- actionable controls and form fields with stable refs, viewport bounding boxes, expansion state, popup type, controlled-region IDs and selected/current state;
+- menus, dialogs and grouped forms that link field refs to their submit controls and summarize required, invalid and sensitive field counts;
 - navigation links;
 - explicit blockers (disabled, covered and sensitive controls);
 - frame summaries;
