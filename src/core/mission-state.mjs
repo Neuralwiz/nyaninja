@@ -725,6 +725,29 @@ export function reduceMission(current, event) {
       }
       break;
     }
+    case 'mission.experiment_proposed': {
+      const proposalReceiptHash = requirePayloadString(payload, 'proposalReceiptHash', 64);
+      const contractDigest = requirePayloadString(payload, 'contractDigest', 64);
+      const productGenomeDigest = requirePayloadString(payload, 'productGenomeDigest', 64);
+      const eventPlanDigest = requirePayloadString(payload, 'planDigest', 64);
+      requirePayloadString(payload, 'runId', 160);
+      requirePayloadString(payload, 'attemptId', 160);
+      if (!/^[a-f0-9]{64}$/.test(proposalReceiptHash) ||
+          !/^[a-f0-9]{64}$/.test(contractDigest) ||
+          !/^[a-f0-9]{64}$/.test(productGenomeDigest) ||
+          !/^[a-f0-9]{64}$/.test(eventPlanDigest) ||
+          eventPlanDigest !== planDigest ||
+          !Number.isSafeInteger(payload.generation) || payload.generation < 1 ||
+          !Number.isSafeInteger(payload.stepCount) || payload.stepCount < 1 || payload.stepCount > 64 ||
+          payload.executionStatus !== 'not_run' ||
+          Object.keys(payload).some(key => ![
+            'proposalReceiptHash', 'contractDigest', 'productGenomeDigest', 'planDigest',
+            'runId', 'attemptId', 'generation', 'stepCount', 'executionStatus'
+          ].includes(key))) {
+        fail('MISSION_EXPERIMENT_PROPOSAL_INVALID');
+      }
+      break;
+    }
     case 'mission.checkpoint_saved':
       if (!ACTIVE.has(state) && state !== 'paused') fail('MISSION_TRANSITION_DENIED');
       checkpointId = requirePayloadString(payload, 'checkpointId', 256);
