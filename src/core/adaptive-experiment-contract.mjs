@@ -203,6 +203,10 @@ export async function appendAdaptiveExperimentProposal(journal, contract, curren
     ID.test(binding.verifierToolName ?? '') && typeof binding.verifierToolVersion === 'string' && binding.verifierToolVersion.length > 0 && binding.verifierToolVersion.length <= 64)) {
     fail('ADAPTIVE_EXPERIMENT_ADAPTER_BINDINGS_INVALID');
   }
+  const serializedContract = canonicalJson(contract);
+  if (new TextEncoder().encode(serializedContract).byteLength > 64 * 1024) {
+    fail('ADAPTIVE_EXPERIMENT_CONTRACT_TOO_LARGE');
+  }
   const bindingManifest = adapterBindings.map(binding => ({
     capabilityId: binding.capabilityId, capabilityVersion: binding.capabilityVersion,
     toolName: binding.toolName, toolVersion: binding.toolVersion,
@@ -214,6 +218,7 @@ export async function appendAdaptiveExperimentProposal(journal, contract, curren
     status: 'not_run',
     input: {
       contractDigest: contract.digest,
+      contract: structuredClone(contract),
       ...(proposalKey ? { proposalKey } : {}),
       planDigest: contract.planDigest,
       ...(contract.productGenomeDigest ? { productGenomeDigest: contract.productGenomeDigest } : {}),
