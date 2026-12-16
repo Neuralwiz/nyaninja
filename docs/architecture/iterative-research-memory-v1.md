@@ -23,7 +23,7 @@ The compiler never promotes any of these outcomes into a claim of scientific tru
 
 ## Next experiment selection
 
-Candidate experiments must target explicit unresolved gap IDs. They are ranked by declared gap priority and coverage, then cost and stable ID. Over-budget candidates are blocked. External-data and physical experiments remain approval-required. The score is a deterministic gap-coverage heuristic, not estimated information gain.
+Candidate experiments must target explicit unresolved gap IDs. They are ranked by declared gap priority and coverage, then cost and stable ID. Over-budget candidates are blocked. A previously executed experiment ID is not selected again unless the new candidate supplies an explicit replication rationale. External-data and physical experiments remain approval-required. The score is a deterministic gap-coverage heuristic, not estimated information gain.
 
 If no affordable candidate covers a gap, the memory returns a design brief naming the unresolved gap IDs and evidence types needed. The model/agent must propose a new candidate experiment rather than pretending the question has been answered.
 
@@ -33,4 +33,4 @@ The `mission_research_memory_update` tool emits `mission.research_memory_updated
 
 ## Limitations
 
-This v1 stores a bounded snapshot supplied to the tool; it does not yet query and hydrate prior journal history automatically. The caller must pass the relevant prior receipts and gaps. That automatic journal-backed retrieval is the next integration step. The memory is deterministic and auditable, not adaptive statistical learning.
+This v1 stores a bounded snapshot supplied to the tool; it does not yet query and hydrate prior journal history automatically. The caller must pass the relevant prior receipts and gaps. That automatic journal-backed retrieval is the next integration step. Verified criteria can close explicitly metric-linked gaps; inconclusive and falsified results create new gaps. The memory suppresses accidental duplicate experiment IDs but allows deliberate replication with a rationale. The memory is deterministic and auditable, not adaptive statistical learning.
