@@ -262,9 +262,25 @@ class BotConversationIntake {
         "Börja med att bekräfta uppdragets mål, avgränsning och vilket konkret resultat som ska levereras. Gör inga externa eller produktionspåverkande åtgärder utan separat policykontroll."
       ];
       const firstMessage = lines.join("\n");
-      this.dialog.close();
       this.bypass = true;
       $("#newMissionButton")?.click();
+      const projectId = context().projectId;
+      const missionId = localStorage.getItem("nyaninja.mission.v1:" + projectId);
+      if (!missionId) throw new Error("BOT_CONVERSATION_MISSION_NOT_CREATED");
+      const boundContext = {
+        schema: "nyaninja/bot-conversation-context/v1",
+        profile: selectedProfile ? { id: selectedProfile.id, version: selectedProfile.version } : null,
+        repository: repositoryContext ? {
+          repository: repositoryContext.repository,
+          snapshotId: repositoryContext.snapshotId,
+          resolvedCommitSha: repositoryContext.resolvedCommitSha,
+          manifestSha256: repositoryContext.manifestSha256
+        } : null
+      };
+      if (boundContext.profile || boundContext.repository) {
+        localStorage.setItem("nyaninja.bot-conversation-context.v1:" + projectId + ":" + missionId, JSON.stringify(boundContext));
+      }
+      this.dialog.close();
       requestAnimationFrame(() => {
         const input = $("#commandInput");
         if (!input) return;
