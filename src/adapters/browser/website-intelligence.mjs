@@ -66,8 +66,8 @@ export function buildWebsiteMap(snapshot = {}) {
 }
 
 
-const PORTAL_QUERY = /\\b(login|log in|sign in|signin|logga in|inloggning|inlogg|portal|självskattning|self.?assessment|account access)\\b/i;
-const APP_DIRECTORY_QUERY = /\\b(app store|google play|play store|download app|ladda ner app|ios app|android app)\\b/i;
+const PORTAL_QUERY = /\b(login|log in|sign in|signin|logga in|inloggning|inlogg|portal|självskattning|self.?assessment|account access)\b/i;
+const APP_DIRECTORY_QUERY = /\b(app store|google play|play store|download app|ladda ner app|ios app|android app)\b/i;
 export const isPortalDiscoveryQuery = query => PORTAL_QUERY.test(String(query ?? ''));
 export const isAppDirectoryQuery = query => APP_DIRECTORY_QUERY.test(String(query ?? ''));
 const APP_DIRECTORY_HOSTS = new Set(['play.google.com', 'apps.apple.com', 'itunes.apple.com']);
@@ -77,16 +77,16 @@ const SEARCH_STOP_WORDS = new Set(['the','and','for','with','from','official','w
 export function filterSearchSourcesForIntent(query, sources = []) {
   const list = Array.isArray(sources) ? sources.filter(source => source && typeof source.url === 'string') : [];
   if (!PORTAL_QUERY.test(String(query ?? '')) || APP_DIRECTORY_QUERY.test(String(query ?? ''))) return list;
-  const tokens = String(query ?? '').toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g, '')
+  const tokens = String(query ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .split(/[^a-z0-9]+/).filter(token => token.length >= 3 && !SEARCH_STOP_WORDS.has(token));
   return list.filter(source => {
     let url;
     try { url = new URL(source.url); } catch { return false; }
     if (!['http:', 'https:'].includes(url.protocol)) return false;
-    const host = url.hostname.toLowerCase().replace(/^www\\./, '');
+    const host = url.hostname.toLowerCase().replace(/^www\./, '');
     if (APP_DIRECTORY_HOSTS.has(host)) return false;
     if (!tokens.length) return true;
-    const haystack = (String(source.title ?? '') + ' ' + host).toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g, '');
+    const haystack = (String(source.title ?? '') + ' ' + host).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
     return tokens.some(token => haystack.includes(token));
   });
 }
