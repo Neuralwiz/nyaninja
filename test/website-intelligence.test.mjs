@@ -6,9 +6,10 @@ test('website map turns browser observations into bounded semantic affordances',
   const map = buildWebsiteMap({
     title: 'Account checkout',
     url: 'https://shop.example/checkout?session=private',
+    totalNodes: 25,
     nodes: [
       { ref: 'e1', role: 'heading', tag: 'h1', name: 'Checkout' },
-      { ref: 'e2', role: 'searchbox', tag: 'input', name: 'Search products', form: { search: true, method: 'get' } },
+      { ref: 'e2', role: 'searchbox', tag: 'input', name: 'Search products', box: [10, 20, 200, 30], form: { search: true, method: 'get' } },
       { ref: 'e3', role: 'textbox', tag: 'input', inputType: 'password', name: 'Password', sensitive: true, form: { password: true, method: 'post' } },
       { ref: 'e4', role: 'button', name: 'Place order', submitsForm: true },
       { ref: 'e5', role: 'link', name: 'Returns', href: 'https://shop.example/returns' },
@@ -20,6 +21,9 @@ test('website map turns browser observations into bounded semantic affordances',
     frames: [{ prefix: 'f123', title: 'Payment provider', url: 'https://pay.example/frame?token=private#top', nodes: [{ ref: 'f123e1', role: 'textbox', name: 'Card number', sensitive: true }] }]
   });
   assert.equal(map.schema, 'nyaninja/website-map/v1');
+  assert.deepEqual(map.coverage, { observedElements: 10, totalElements: 25, truncated: true });
+  assert.ok(map.planningHints.includes('page_map_is_truncated_expand_snapshot_before_claiming_form_or_navigation_completeness'));
+  assert.deepEqual(map.affordances.fields.find(field => field.label === 'Search products').box, [10, 20, 200, 30]);
   assert.deepEqual(map.structure.headings.map(item => item.text), ['Checkout']);
   assert.deepEqual(map.affordances.signals, ['search', 'authentication', 'form_submission', 'commerce']);
   assert.equal(map.affordances.fields.length, 5);
@@ -36,8 +40,34 @@ test('website map turns browser observations into bounded semantic affordances',
   assert.equal(map.counts.elements, 10);
 });
 
+test('website map links controls, menus, dialogs and form fields into one semantic page model', () => {
+  const map = buildWebsiteMap({ nodes: [
+    { ref: 'e1', role: 'button', name: 'Account menu', hasPopup: 'menu', expanded: true, controls: 'account-menu', region: { role: 'navigation', label: 'Main navigation' } },
+    { ref: 'e2', role: 'menu', name: 'Account actions', region: { role: 'navigation', label: 'Main navigation' } },
+    { ref: 'e3', role: 'menuitem', name: 'Profile', region: { role: 'navigation', label: 'Main navigation' } },
+    { ref: 'e4', role: 'dialog', name: 'Confirm changes', tag: 'div' },
+    { ref: 'e8', role: 'button', name: 'Confirm', box: [30, 40, 100, 36], region: { role: 'dialog', label: 'Confirm changes' } },
+    { ref: 'e5', role: 'textbox', tag: 'input', name: 'Email', required: true, box: [10, 100, 180, 32], form: { ref: 'form0', label: 'Profile details', method: 'post', search: false, password: false } },
+    { ref: 'e6', role: 'textbox', tag: 'input', name: 'Personal number', sensitive: true, form: { ref: 'form0', label: 'Profile details', method: 'post', search: false, password: false } },
+    { ref: 'e7', role: 'button', name: 'Save profile', submitsForm: true, form: { ref: 'form0', label: 'Profile details', method: 'post', search: false, password: false } }
+  ] });
+  assert.equal(map.structure.landmarks[0].role, 'navigation');
+  assert.equal(map.affordances.menus[0].expanded, true);
+  assert.equal(map.affordances.menus[0].controls, 'account-menu');
+  assert.equal(map.affordances.dialogs[0].label, 'Confirm changes');
+  assert.equal(map.affordances.dialogs.length, 1, 'dialog containers and their child controls must not duplicate one dialog');
+  assert.equal(map.affordances.forms.length, 1);
+  assert.deepEqual(map.affordances.forms[0].fieldRefs, ['e5', 'e6']);
+  assert.deepEqual(map.affordances.forms[0].submitRefs, ['e7']);
+  assert.equal(map.affordances.forms[0].requiredCount, 1);
+  assert.equal(map.affordances.forms[0].sensitiveCount, 1);
+  assert.deepEqual(map.affordances.actions.find(action => action.ref === 'e8').box, [30, 40, 100, 36]);
+  assert.ok(map.planningHints.includes('inspect_menu_expansion_and_controlled_region_before_navigation'));
+  assert.ok(map.planningHints.includes('inspect_active_dialog_and_its_blocking_effect_before_background_actions'));
+});
+
 test('website map tolerates empty, malformed and oversized observations', () => {
-  assert.deepEqual(buildWebsiteMap({}).counts, { elements: 0, actions: 0, fields: 0, links: 0, blockers: 0, frames: 0 });
+  assert.deepEqual(buildWebsiteMap({}).counts, { elements: 0, actions: 0, fields: 0, links: 0, blockers: 0, frames: 0, landmarks: 0, menus: 0, forms: 0, dialogs: 0 });
   const nodes = Array.from({ length: 300 }, (_, index) => ({ ref: 'e' + index, role: 'button', name: 'Action ' + index }));
   const map = buildWebsiteMap({ nodes });
   assert.equal(map.affordances.actions.length, 24);

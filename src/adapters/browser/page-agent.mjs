@@ -113,6 +113,18 @@ export function nyaninjaPage(op, input = {}) {
     const type = String(el.getAttribute('type') || '').toLowerCase();
     return {
       role: clean(el.getAttribute('role'), 40) || implicitRole(el), name: nameOf(el), tag, type,
+      expanded: el.hasAttribute('aria-expanded') ? el.getAttribute('aria-expanded') === 'true' : null,
+      hasPopup: clean(el.getAttribute('aria-haspopup'), 24) || null,
+      controls: clean(el.getAttribute('aria-controls'), 100) || null,
+      selected: el.getAttribute('aria-selected') === 'true' || el.getAttribute('aria-checked') === 'true',
+      current: clean(el.getAttribute('aria-current'), 24) || null,
+      region: (() => {
+        const owner = el.closest && el.closest('main,[role="main"],nav,[role="navigation"],header,[role="banner"],footer,[role="contentinfo"],aside,[role="complementary"],[role="dialog"],dialog,[role="menu"],[role="menubar"],form,[role="form"]');
+        if (!owner) return null;
+        const ownerTag = owner.tagName.toLowerCase();
+        const role = clean(owner.getAttribute('role'), 32) || ({ main: 'main', nav: 'navigation', header: 'banner', footer: 'contentinfo', aside: 'complementary', dialog: 'dialog', form: 'form' }[ownerTag] || 'region');
+        return { role, label: clean(owner.getAttribute('aria-label') || owner.getAttribute('title') || owner.querySelector?.('legend')?.textContent, 80) || null };
+      })(),
       disabled: Boolean(el.disabled || el.getAttribute('aria-disabled') === 'true'),
       required: Boolean(el.required || el.getAttribute('aria-required') === 'true'),
       invalid: el.getAttribute('aria-invalid') === 'true' || Boolean(el.validity && el.validity.valid === false),
@@ -123,7 +135,9 @@ export function nyaninjaPage(op, input = {}) {
       href: tag === 'a' ? clean(el.href, 300) : null,
       submitsForm: Boolean(form) && ((tag === 'button' && (!type || type === 'submit')) || (tag === 'input' && ['submit', 'image'].includes(type))),
       form: form ? {
-        method: String(form.getAttribute('method') || 'get').toLowerCase(), action: clean(form.action, 300),
+        ref: prefix + 'form' + Math.max(0, Array.from(form.ownerDocument.forms || []).indexOf(form)),
+        label: clean(form.getAttribute('aria-label') || form.getAttribute('name') || form.id || form.querySelector('legend')?.textContent, 80) || null,
+        method: String(form.getAttribute('method') || 'get').toLowerCase(),
         search: form.getAttribute('role') === 'search' || Boolean(form.querySelector('input[type=search]')),
         password: Boolean(form.querySelector('input[type=password]'))
       } : null
@@ -455,6 +469,12 @@ export function nyaninjaPage(op, input = {}) {
       const state = fieldState(el);
       if ('value' in state) node.value = state.value.slice(0, 80);
       if ('checked' in state) node.checked = state.checked;
+      if (info.expanded !== null) node.expanded = info.expanded;
+      if (info.hasPopup) node.hasPopup = info.hasPopup;
+      if (info.controls) node.controls = info.controls;
+      if (info.selected) node.selected = true;
+      if (info.current) node.current = info.current;
+      if (info.region) node.region = info.region;
       if (info.disabled) node.disabled = true;
       if (info.required) node.required = true;
       if (info.invalid) node.invalid = true;
@@ -465,7 +485,7 @@ export function nyaninjaPage(op, input = {}) {
       if (info.href) node.href = info.href.slice(0, 160);
       if (info.tag) node.tag = info.tag;
       if (info.type) node.inputType = info.type;
-      if (info.form) node.form = { method: info.form.method, search: info.form.search, password: info.form.password };
+      if (info.form) node.form = { ref: info.form.ref, label: info.form.label, method: info.form.method, search: info.form.search, password: info.form.password };
       if (info.submitsForm) node.submitsForm = true;
       if (!item.inView) node.offscreen = true;
       else {

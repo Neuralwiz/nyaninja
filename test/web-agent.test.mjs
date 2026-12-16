@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  classifyBrowserActionRisk, claimsScreenshot, deliverableScreenshot, fenceUntrusted, hasDeliveredScreenshot, snapshotModelText, WEB_AGENT_CREDENTIAL_GUIDANCE,
+  classifyBrowserActionRisk, claimsScreenshot, deliverableScreenshot, fenceUntrusted, hasDeliveredScreenshot, sanitizeBrowserUrl, sanitizeBrowserText, sanitizeBrowserUrls, snapshotModelText, WEB_AGENT_CREDENTIAL_GUIDANCE,
   toolOutcomeTone, validateBrowserAction, verifyBrowserAct
 } from '../src/adapters/browser/web-agent-policy.mjs';
 import { authorizeBrowserAct, createBrowserTools } from '../src/adapters/browser/browser-tools.mjs';
@@ -32,12 +32,33 @@ test('credential guidance routes sensitive dashboard setup through owner handoff
   assert.match(WEB_AGENT_CREDENTIAL_GUIDANCE, /never its value/i);
 });
 
+test('model-facing browser evidence removes URL credentials, query strings and fragments', () => {
+  const raw = 'https://owner:password@example.test/account?access_token=secret&session=private#step';
+  assert.equal(sanitizeBrowserUrl(raw), 'https://example.test/account');
+  assert.equal(sanitizeBrowserText('Failed request ' + raw), 'Failed request https://example.test/account');
+  const nested = sanitizeBrowserUrls({ apiCalls: [{ url: raw }], error: 'Could not load ' + raw });
+  assert.equal(JSON.stringify(nested).includes('secret'), false);
+  assert.equal(nested.apiCalls[0].url, 'https://example.test/account');
+  const modelText = snapshotModelText({
+    title: 'Account', url: raw,
+    nodes: [{ ref: 'e1', role: 'link', name: 'Profile', href: raw }],
+    text: 'Current URL ' + raw
+  });
+  assert.equal(modelText.includes('secret'), false);
+  assert.equal(modelText.includes('owner:password'), false);
+  assert.equal(modelText.includes('https://example.test/account'), true);
+});
+
 test('page perception bounds text copied during snapshots, action verification and settle polls', () => {
   const pageSource = nyaninjaPage.toString();
   assert.match(pageSource, /const deepText = \(maxChars = 12000\)/);
   assert.match(pageSource, /deepText\(6000\)/, 'settle polls must not repeatedly copy an unbounded page');
   assert.match(pageSource, /deepText\(input\.maxText\)/, 'snapshots use their requested text budget');
   assert.match(pageSource, /deepText\(12000\)/, 'action verification has a fixed text budget');
+  assert.match(pageSource, /aria-expanded/, 'menu and disclosure state must be observed');
+  assert.match(pageSource, /aria-haspopup/, 'popup relationships must be observed');
+  assert.match(pageSource, /aria-controls/, 'controlled regions must be linked to their trigger');
+  assert.match(pageSource, /prefix \+ 'form'/, 'form controls share a stable per-document form reference');
   assert.match(pageSource, /const deepIncludesText = query =>/, 'explicit text expectations search beyond the bounded context excerpt');
   assert.match(pageSource, /const hints = \[el\.type, el\.autocomplete, el\.name, el\.id, el\.getAttribute\('aria-label'\)/, 'sensitive detection considers all field identifiers and accessible labels');
   assert.match(pageSource, /personnummer\|samordningsnummer\|bankid/, 'national identifiers and BankID fields are routed through owner handoff');
@@ -222,6 +243,25 @@ test('stagnation guard stops an identical no-effect click before both authorizat
   const output = await act.execute(action);
   assert.equal(output.reason, 'BROWSER_STAGNATION_LIMIT');
   assert.equal(browserCalls, 0, 'a repeated no-effect action must not trigger target inspection or an action run');
+});
+
+test('browser DevTools redacts observed API query secrets from both model output and receipts', async () => {
+  const secretUrl = 'https://example.test/api/profile?access_token=secret&session=private';
+  const tools = Object.fromEntries(createBrowserTools({
+    runBrowser: async () => completed({
+      kind: 'devtools', url: secretUrl,
+      apiCalls: [{ url: secretUrl, status: 200, ms: 12, bytes: 42 }],
+      failedRequests: [{ url: secretUrl, status: 403, error: 'Forbidden at ' + secretUrl }]
+    })
+  }).map(tool => [tool.name, tool]));
+  const output = await tools.browser_devtools.execute();
+  const modelText = tools.browser_devtools.toModelOutput({ output })[0].text;
+  const receipt = tools.browser_devtools.toReceiptOutput({ output });
+  assert.equal(modelText.includes('secret'), false);
+  assert.equal(modelText.includes('private'), false);
+  assert.equal(JSON.stringify(receipt).includes('secret'), false);
+  assert.equal(JSON.stringify(receipt).includes('private'), false);
+  assert.match(modelText, /https:\/\/example\.test\/api/);
 });
 
 test('agent loop pauses before an approval-gated action and re-executes identical per_call observations', async () => {
