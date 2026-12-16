@@ -1816,7 +1816,7 @@ function normalizeBotConversationContext(value) {
   if (value == null) return null;
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
       value.schema !== 'nyaninja/bot-conversation-context/v1' ||
-      Object.keys(value).some(key => !['schema', 'profile', 'repository'].includes(key))) {
+      Object.keys(value).some(key => !['schema', 'executionMode', 'profile', 'repository'].includes(key))) {
     throw new Error('BOT_CONVERSATION_CONTEXT_INVALID');
   }
   let profile = null;
@@ -1845,7 +1845,9 @@ function normalizeBotConversationContext(value) {
       resolvedCommitSha: source.resolvedCommitSha, manifestSha256: source.manifestSha256
     };
   }
-  return { schema: value.schema, profile, repository };
+  const executionMode = value.executionMode ?? 'single';
+  if (!['single', 'team'].includes(executionMode)) throw new Error('BOT_CONVERSATION_EXECUTION_MODE_INVALID');
+  return { schema: value.schema, executionMode, profile, repository };
 }
 
 async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmit, signal, executionKey, requestUrl, hostedRun = false, hostedRunEpoch = null, hostedRunRecoveryProof = null }) {
@@ -4864,8 +4866,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       ]
     }] : [])
   ];
-  if (botConversationContext?.profile || botConversationContext?.repository) {
+  if (botConversationContext?.profile || botConversationContext?.repository || botConversationContext?.executionMode === 'team') {
     const contextNotes = [];
+    if (botConversationContext.executionMode === 'team') {
+      contextNotes.push('OWNER-SELECTED EXECUTION MODE: SPECIALIST TEAM. Use only the existing Mission Core DAG, task leases and dispatch. Decompose the goal into bounded tasks with explicit dependencies and acceptance criteria. Prefer parallel independent read/research/review tasks; isolate or serialize writes. Assign only exact active Bot Profile versions whose capabilities, risk and permissions match each task and are shown ready by the current runtime self-model. Require the independent verifier configured for each capability. Never invent bots, bindings or verifier results. If the Mission runtime cannot support the plan, return blocked/unknown with the precise missing capability instead of pretending delegation occurred.');
+    }
     if (botConversationContext.profile) {
       contextNotes.push('OWNER-SELECTED SPECIALIST: use bot profile ' +
         botConversationContext.profile.id + ' at exact version ' + botConversationContext.profile.version +
