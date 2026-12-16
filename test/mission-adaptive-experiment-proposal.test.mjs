@@ -43,6 +43,7 @@ function createFixture({ workspaceFiles = [] } = {}) {
   };
   const coordinator = {
     async getMission() { return structuredClone(mission); },
+    async appendMissionEvent() { return { created: true }; },
     async assertMissionRunFence(supplied) {
       assert.deepEqual(supplied, missionFence);
       return true;
