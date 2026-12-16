@@ -4679,7 +4679,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           description: String(executorTool.description ?? '').slice(0, 400),
           inputSchema: executorTool.inputSchema,
           verifierToolName: verifierTool.name,
-          verifierToolVersion: verifierTool.version
+          verifierToolVersion: verifierTool.version,
+          permissions: Array.isArray(binding.permissions) ? [...binding.permissions] : []
         }];
       }).slice(0, 32);
       missionExecutionReady = missionExecutionCatalog.length > 0;
@@ -6144,6 +6145,13 @@ export async function handleRepairControlRequest(request, env) {
           typeof project.registerBotProfile !== 'function' ||
           typeof project.retireBotProfile !== 'function') {
         return response(503, { ok: false, error: 'BOT_REGISTRY_UNAVAILABLE' });
+      }
+      if (request.method === 'GET' && parts.length === 5 && parts[4] === 'readiness') {
+        if (typeof project.getBotRuntimeReadiness !== 'function') return response(503, { ok: false, error: 'BOT_RUNTIME_READINESS_UNAVAILABLE' });
+        try {
+          const readiness = await project.getBotRuntimeReadiness({ projectId, maxAgeMs: 300000 });
+          return response(200, { ok: true, projectId, readiness });
+        } catch { return response(503, { ok: false, error: 'BOT_RUNTIME_READINESS_READ_FAILED' }); }
       }
       if (request.method === 'GET' && parts.length === 4) {
         const includeRetired = url.searchParams.get('includeRetired') === 'true';
