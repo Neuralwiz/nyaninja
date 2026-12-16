@@ -81,3 +81,20 @@ test('successful verification closes explicitly linked gaps and memory blocks re
   assert.equal(memory.nextIteration.ranked[0].admission, 'blocked_repeat');
   assert.equal(memory.nextIteration.ranked[0].selectionReason, 'already_executed_in_prior_cycles');
 });
+
+test('Research Memory allows an explicitly justified replication of a prior experiment', () => {
+  const plan = planAutonomousResearch(planInput);
+  const inconclusive = independentlyVerifyResearchResult({ plan, experimentId: 'thermal-test',
+    observations: [{ metric: 'other_metric', value: 4, unit: 'C', evidenceRef: 'measured-data' }], evaluatorId: 'independent-checker' });
+  const memory = compileResearchMemory({ question: plan.question,
+    cycles: [{ cycleId: 'cycle-001', planSha256: plan.receiptSha256, verificationReceipts: [inconclusive] }],
+    candidates: [{ id: 'thermal-test', question: 'Repeat thermal measurement with improved sensor coverage.',
+      method: 'Repeat the same criterion with an independently instrumented sensor channel.',
+      targetsGapIds: ['gap_thermal-test_thermal_margin'], discriminates: ['baseline','revised'],
+      costUnits: 1, executionClass: 'offline',
+      replicationRationale: 'The prior run was inconclusive because the required metric was not observed; this replication adds the missing sensor channel.' }],
+    budget: { maxCostUnits: 2, maxExperiments: 1 } });
+  assert.deepEqual(memory.nextIteration.selected, ['thermal-test']);
+  assert.equal(memory.nextIteration.ranked[0].previouslyExecuted, false);
+  assert.equal(memory.nextIteration.ranked[0].admission, 'proposed');
+});
