@@ -142,9 +142,7 @@ export function runEcosystemExperiment({ baseline, candidates, discoverySeeds, h
   const runArm = (id, world, seeds) => {
     const runs = seeds.map(seed => runEcosystem({ world, seed, maxTicks, pressureSchedule }));
     const summaries = runs.map(row => row.summary);
-    const body = { id, worldDigest: hash(world), runs: runs.map(row => ({
-      seed: row.summary.seed, evidenceSha256: row.evidenceSha256, traceDigest: row.traceDigest, summary: row.summary
-    })), aggregate: {
+    const body = { id, worldDigest: hash(world), runs: runs.map(row => ({ ...row })), aggregate: {
       meanFinalPopulation: Number((summaries.reduce((sum, row) => sum + row.totalPopulation, 0) / summaries.length).toFixed(6)),
       meanLivingSpecies: Number((summaries.reduce((sum, row) => sum + row.livingSpecies, 0) / summaries.length).toFixed(6)),
       collapseRate: Number((summaries.filter(row => row.outcome === 'ecosystem_collapse').length / summaries.length).toFixed(6)),
@@ -178,9 +176,13 @@ export function verifyEcosystemExperiment(result) {
     for (const arm of [...result.discovery, ...result.holdout]) {
       const { armSha256, ...armBody } = arm;
       if (!/^[a-f0-9]{64}$/.test(armSha256 ?? '') || hash(armBody) !== armSha256) return false;
+      if (!Array.isArray(arm.runs) || arm.runs.length < 2 || arm.runs.length > 16) return false;
       for (const run of arm.runs) {
-        if (!/^[a-f0-9]{64}$/.test(run.evidenceSha256 ?? '') ||
+        if (!run || run.schema !== 'nyaninja/reality-ecosystem-run/v1' ||
+            !/^[a-f0-9]{64}$/.test(run.evidenceSha256 ?? '') ||
             !/^[a-f0-9]{64}$/.test(run.traceDigest ?? '')) return false;
+        const { evidenceSha256, ...runBody } = run;
+        if (hash(runBody) !== evidenceSha256) return false;
       }
     }
     return true;
