@@ -20,6 +20,12 @@ test('Bayesian observer normalizes posterior and exposes evidence surprise', () 
   assert.ok(result.predictionError > 0);
 });
 
+test('likelihoods retain their observation-model scale instead of being normalized as a distribution', () => {
+  const result = bayesianPosterior({ prior: { a: 0.5, b: 0.5 }, likelihood: { a: 0.8, b: 0.4 } });
+  assert.ok(Math.abs(result.evidence - 0.6) < 1e-12);
+  assert.ok(Math.abs(result.posterior.a - (2 / 3)) < 1e-12);
+});
+
 test('deterministic experiment returns independently verifiable metrics', () => {
   const experiment = runPerceptionExperiment({ experimentId: 'p01-smoke', trials });
   assert.equal(experiment.status, 'observed');
