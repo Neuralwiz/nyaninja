@@ -79,8 +79,9 @@ export async function runGodotWebPipeline({
     const artifactUrl = typeof resolved === 'string' ? resolved : resolved?.url;
     let parsed;
     try { parsed = new URL(artifactUrl); } catch { fail('GODOT_ARTIFACT_URL_INVALID'); }
-    if (!['https:', 'http:'].includes(parsed.protocol) || parsed.username || parsed.password ||
-        parsed.origin !== runtimeOrigin || parsed.href.length > 4096) {
+    if (!['https:', 'http:'].includes(parsed.protocol) ||
+        (parsed.protocol !== 'https:' && parsed.hostname !== 'localhost') ||
+        parsed.username || parsed.password || parsed.origin !== runtimeOrigin || parsed.href.length > 4096) {
       fail('GODOT_ARTIFACT_RUNTIME_BINDING_INVALID');
     }
     if (signal?.aborted) fail('GODOT_PIPELINE_ABORTED_BEFORE_RUNTIME');
