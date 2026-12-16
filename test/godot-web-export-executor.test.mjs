@@ -115,3 +115,19 @@ test('rejects aborts and missing trusted runner boundaries without side effects'
   assert.equal(aborted.reason, 'GODOT_EXPORT_ABORTED');
   assert.equal(calls, 0);
 });
+
+
+test('detects an artifact publisher that mutates exported bytes during upload', async () => {
+  const files = exported();
+  const result = await executeGodotWebExport({
+    ...await input(),
+    executeCommand: async () => ({ status: 'completed', exitCode: 0 }),
+    readExportFiles: async () => files,
+    publishArtifact: async payload => {
+      files[3].bytes[0] = 9;
+      return { status: 'published', artifactDigest: payload.manifest.artifactDigest };
+    }
+  });
+  assert.equal(result.status, 'failed');
+  assert.equal(result.reason, 'GODOT_EXPORT_BYTES_MUTATED_DURING_PUBLISH');
+});
