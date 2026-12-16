@@ -48,7 +48,26 @@ export function independentlyVerifyResearchResult({ plan, experimentId, observat
 export function verifyResearchVerificationReceipt(receipt) {
   try {
     if (!record(receipt) || receipt.schema !== 'nyaninja/research/independent-verification/v1' ||
-        typeof receipt.verificationSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(receipt.verificationSha256)) return false;
+        typeof receipt.verificationSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(receipt.verificationSha256) ||
+        typeof receipt.planSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(receipt.planSha256) ||
+        !validId(receipt.experimentId) || typeof receipt.evaluatorId !== 'string' ||
+        !receipt.evaluatorId.trim() || receipt.evaluatorId.length > 120 ||
+        !Array.isArray(receipt.checks) || receipt.checks.length < 1 || receipt.checks.length > 12 ||
+        !['criteria_satisfied','falsified','inconclusive'].includes(receipt.verdict)) return false;
+    const seen = new Set();
+    for (const check of receipt.checks) {
+      if (!record(check) || !validId(check.metric) || !['pass','fail','unknown'].includes(check.status) || seen.has(check.metric)) return false;
+      seen.add(check.metric);
+      if (check.status === 'unknown' && !['observation_missing','unit_mismatch'].includes(check.reason)) return false;
+      if (check.status !== 'unknown' && (typeof check.operator !== 'string' ||
+          !['gte','lte','eq'].includes(check.operator) || typeof check.threshold !== 'number' ||
+          !Number.isFinite(check.threshold) || typeof check.observed !== 'number' ||
+          !Number.isFinite(check.observed) || typeof check.unit !== 'string' ||
+          !validId(check.evidenceRef))) return false;
+    }
+    const expectedVerdict = receipt.checks.some(check => check.status === 'fail') ? 'falsified'
+      : receipt.checks.every(check => check.status === 'pass') ? 'criteria_satisfied' : 'inconclusive';
+    if (receipt.verdict !== expectedVerdict) return false;
     const { verificationSha256, ...body } = receipt;
     return digest(body) === verificationSha256;
   } catch { return false; }
