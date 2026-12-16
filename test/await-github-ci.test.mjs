@@ -27,7 +27,7 @@ const workflow = (sha, options = {}) => ({
   head_sha: sha,
   check_suite_id: options.suiteId ?? 17,
   status: options.status ?? "completed",
-  conclusion: options.conclusion ?? "success"
+  conclusion: options.conclusion === undefined ? "success" : options.conclusion
 });
 const fetcherFor = replies => {
   let index = 0;
