@@ -75,7 +75,7 @@ test('GitHub provider reads only exact manifest blobs and verifies Git object di
     file: { path: 'src/answer.js', sha: blobSha, size: 26 }
   });
   assert.equal(result.verified, true);
-  assert.equal(result.content, 'export const answer = 42;\\n');
+  assert.equal(result.content, 'export const answer = 42;\n');
   assert.equal(result.sha, blobSha);
 });
 
