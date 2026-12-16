@@ -77,7 +77,7 @@ test('Mission tools journal proposal receipts and lifecycle transitions', async 
   assert.equal(events[0].type, 'mission.autonomous_research_proposed');
   assert.equal(events[0].receiptSha256, result.receiptSha256);
   const lifecycle = createResearchLifecycleTool({ emit: event => events.push(event),
-    authorizeTransition: async input => ({ allowed: /^[a-f0-9]{64}$/.test(input.approvalReceiptSha256 ?? input.executionPermitSha256 ?? '') }) });
+    authorizeTransition: async input => ({ allowed: /^[a-f0-9]{64}$/.test(input.approvalReceiptSha256 ?? input.executionPermitSha256 ?? input.verificationReceipt?.verificationSha256 ?? '') }) });
   const transition = await lifecycle.execute({ planSha256: result.receiptSha256,
     current: 'proposed', next: 'approved', approvalReceiptSha256: 'b'.repeat(64), reason: 'Owner approved bounded offline experiment plan.' });
   assert.equal(transition.transition.to, 'approved');
