@@ -58,7 +58,11 @@ test('budget overflow blocks selection and unknown evidence references are rejec
 });
 
 test('lifecycle transitions are explicit and cannot skip approval or reopen terminal states', () => {
-  assert.deepEqual(transitionResearchLifecycle('proposed','approved').allowedNext, ['running','rejected','blocked']);
+  const receipt = 'a'.repeat(64);
+  assert.deepEqual(transitionResearchLifecycle('proposed','approved',{ approvalReceiptSha256: receipt }).allowedNext, ['running','rejected','blocked']);
+  assert.throws(() => transitionResearchLifecycle('proposed','approved'), /RESEARCH_APPROVAL_RECEIPT_REQUIRED/);
+  assert.throws(() => transitionResearchLifecycle('approved','running'), /RESEARCH_EXECUTION_PERMIT_REQUIRED/);
+  assert.throws(() => transitionResearchLifecycle('running','completed'), /RESEARCH_INDEPENDENT_VERIFICATION_REQUIRED/);
   assert.throws(() => transitionResearchLifecycle('proposed','running'), /RESEARCH_STATE_TRANSITION_INVALID/);
   assert.throws(() => transitionResearchLifecycle('completed','approved'), /RESEARCH_STATE_TRANSITION_INVALID/);
 });
@@ -71,7 +75,7 @@ test('Mission tools journal proposal receipts and lifecycle transitions', async 
   assert.equal(events[0].receiptSha256, result.receiptSha256);
   const lifecycle = createResearchLifecycleTool({ emit: event => events.push(event) });
   const transition = await lifecycle.execute({ planSha256: result.receiptSha256,
-    current: 'proposed', next: 'approved', reason: 'Owner approved bounded offline experiment plan.' });
+    current: 'proposed', next: 'approved', approvalReceiptSha256: 'b'.repeat(64), reason: 'Owner approved bounded offline experiment plan.' });
   assert.equal(transition.transition.to, 'approved');
   assert.equal(events[1].type, 'mission.research_lifecycle_transitioned');
 });
