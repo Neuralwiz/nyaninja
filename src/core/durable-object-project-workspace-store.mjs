@@ -133,6 +133,130 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
       });
       return clone(result);
     },
+    async importRepositorySnapshot({
+      projectId, snapshotId, repository, commitSha, treeSha, manifestSha256,
+      importId, expectedRevision = 0, files
+    } = {}) {
+      if (typeof projectId !== 'string' || !projectId.trim() || projectId.length > 128 ||
+          typeof snapshotId !== 'string' || !/^[a-f0-9]{32}$/.test(snapshotId) ||
+          typeof repository !== 'string' || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) ||
+          typeof commitSha !== 'string' || !/^[a-f0-9]{40}$/.test(commitSha) ||
+          typeof treeSha !== 'string' || !/^[a-f0-9]{40}$/.test(treeSha) ||
+          typeof manifestSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(manifestSha256) ||
+          typeof importId !== 'string' || !/^[a-f0-9]{64}$/.test(importId) ||
+          !Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
+        fail('PROJECT_WORKSPACE_REPOSITORY_IMPORT_IDENTITY_INVALID');
+      }
+      if (!Array.isArray(files) || files.length < 1 || files.length > MAX_FILES) {
+        fail('PROJECT_WORKSPACE_REPOSITORY_IMPORT_FILE_SET_INVALID');
+      }
+      const seen = new Set();
+      let totalBytes = 0;
+      const normalizedFiles = files.map(file => {
+        if (!file || typeof file !== 'object' || Array.isArray(file)) {
+          fail('PROJECT_WORKSPACE_REPOSITORY_IMPORT_FILE_INVALID');
+        }
+        const path = validatePath(file.path);
+        writeAuthorization(path, DEFAULT_WRITE_PATHS);
+        const folded = path.toLocaleLowerCase('en-US');
+        if (seen.has(folded)) fail('PROJECT_WORKSPACE_REPOSITORY_IMPORT_PATH_COLLISION');
+        seen.add(folded);
+        const size = validateContent(file.content);
+        totalBytes += size;
+        if (totalBytes > MAX_EXECUTION_SNAPSHOT_BYTES) {
+          fail('PROJECT_WORKSPACE_REPOSITORY_IMPORT_SNAPSHOT_TOO_LARGE');
+        }
+        return { path, content: file.content, size, sha256: sha256(file.content) };
+      }).sort((a, b) => a.path.localeCompare(b.path));
+      const identity = { projectId, snapshotId, repository, commitSha, treeSha, manifestSha256 };
+      const importKey = key('repository-import:' + importId);
+      let result;
+      storage.transactionSync(() => {
+        const prior = storage.kv.get(importKey);
+        if (prior !== undefined) {
+          if (JSON.stringify(prior.identity) !== JSON.stringify(identity) ||
+              prior.receipt?.importId !== importId ||
+              sha256(JSON.stringify(Object.fromEntries(Object.entries(prior.receipt).filter(([name]) => name !== 'receiptSha256')))) !== prior.receipt.receiptSha256) {
+            fail('PROJECT_WORKSPACE_REPOSITORY_IMPORT_IDEMPOTENCY_CONFLICT');
+          }
+          result = { ...clone(prior.receipt), replayed: true };
+          return;
+        }
+        const meta = storage.kv.get(metaKey) ?? { revision: 0, fileCount: 0, blobBytes: 0 };
+        if (meta.revision !== expectedRevision) fail('PROJECT_WORKSPACE_CONCURRENT_MODIFICATION');
+        if (meta.revision !== 0 || meta.fileCount !== 0) {
+          fail('PROJECT_WORKSPACE_REPOSITORY_IMPORT_REQUIRES_EMPTY_WORKSPACE');
+        }
+        if (meta.revision + normalizedFiles.length > MAX_REVISION_EVENTS) {
+          fail('PROJECT_WORKSPACE_REVISION_LIMIT');
+        }
+        let additionalBlobBytes = 0;
+        for (const file of normalizedFiles) {
+          if (storage.kv.get(fileKey(file.path)) !== undefined) {
+            fail('PROJECT_WORKSPACE_REPOSITORY_IMPORT_WORKSPACE_NOT_EMPTY');
+          }
+          if (storage.kv.get(blobKey(file.sha256)) === undefined) additionalBlobBytes += file.size;
+        }
+        if (meta.blobBytes + additionalBlobBytes > MAX_BLOB_BYTES) {
+          fail('PROJECT_WORKSPACE_STORAGE_QUOTA');
+        }
+        const importedAt = new Date().toISOString();
+        const imported = [];
+        for (const file of normalizedFiles) {
+          if (storage.kv.get(blobKey(file.sha256)) === undefined) {
+            storage.kv.put(blobKey(file.sha256), file.content);
+            meta.blobBytes += file.size;
+          }
+          const version = 1;
+          const revision = meta.revision + 1;
+          const row = { path: file.path, sha256: file.sha256, size: file.size, version, updatedAt: importedAt, deleted: false };
+          const event = {
+            seq: revision, type: 'repository.snapshot.imported', path: file.path, version,
+            previousSha256: null, sha256: file.sha256, importId, snapshotId,
+            repository, commitSha, manifestSha256, occurredAt: importedAt
+          };
+          storage.kv.put(fileKey(file.path), row);
+          storage.kv.put(historyKey(file.path, version), { ...row, blobKey: blobKey(file.sha256) });
+          storage.kv.put(revisionKey(revision), event);
+          meta.revision = revision;
+          imported.push({ path: file.path, sha256: file.sha256, size: file.size, version, revision });
+        }
+        meta.fileCount = normalizedFiles.length;
+        storage.kv.put(metaKey, meta);
+        const receiptBody = {
+          schema: 'nyaninja/project-repository-import-receipt/v1',
+          status: 'imported', importId, ...identity, previousRevision: expectedRevision,
+          revision: meta.revision, importedAt, totalBytes, files: imported
+        };
+        const receipt = { ...receiptBody, receiptSha256: sha256(JSON.stringify(receiptBody)) };
+        storage.kv.put(importKey, { identity, receipt });
+        result = receipt;
+      });
+      return clone(result);
+    },
+    async getRepositoryImportReceipt({ importId } = {}) {
+      if (typeof importId !== 'string' || !/^[a-f0-9]{64}$/.test(importId)) {
+        fail('PROJECT_WORKSPACE_REPOSITORY_IMPORT_ID_INVALID');
+      }
+      const record = storage.kv.get(key('repository-import:' + importId));
+      if (record === undefined) return null;
+      const receipt = record.receipt;
+      if (!receipt || receipt.importId !== importId ||
+          sha256(JSON.stringify(Object.fromEntries(Object.entries(receipt).filter(([name]) => name !== 'receiptSha256')))) !== receipt.receiptSha256) {
+        fail('PROJECT_WORKSPACE_REPOSITORY_IMPORT_RECEIPT_CORRUPT');
+      }
+      for (const file of receipt.files) {
+        const history = storage.kv.get(historyKey(file.path, file.version));
+        if (!history || history.sha256 !== file.sha256 || history.size !== file.size) {
+          fail('PROJECT_WORKSPACE_REPOSITORY_IMPORT_FILE_RECEIPT_MISMATCH');
+        }
+        const content = readBlob(file.sha256);
+        if (new TextEncoder().encode(content).byteLength !== file.size) {
+          fail('PROJECT_WORKSPACE_REPOSITORY_IMPORT_FILE_RECEIPT_MISMATCH');
+        }
+      }
+      return clone(receipt);
+    },
     async getRepairApplication({ actionDigest } = {}) {
       if (typeof actionDigest !== 'string' || !/^[a-f0-9]{64}$/.test(actionDigest)) {
         fail('PROJECT_WORKSPACE_REPAIR_IDENTITY_INVALID');

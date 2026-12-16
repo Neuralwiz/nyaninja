@@ -213,3 +213,101 @@ test('workspace reference snapshot reads bounded file contents without persistin
   assert.equal(snapshot.files[0].content, ' '.repeat(13000) + "const hero = '/assets/hero.png';");
   assert.equal([...storage.kv.list({ prefix: 'nyaninja:workspace:execution-snapshot:' })].length, 0);
 });
+
+
+test('repository snapshot import is atomic, idempotent and bound to the exact project and commit', async () => {
+  const storage = fakeStorage();
+  const store = createDurableObjectProjectWorkspaceStore({ storage });
+  const identity = {
+    projectId: 'project-alpha',
+    snapshotId: 'a'.repeat(32),
+    repository: 'Neuralwiz/nyaninja',
+    commitSha: 'b'.repeat(40),
+    treeSha: 'c'.repeat(40),
+    manifestSha256: 'd'.repeat(64),
+    importId: 'e'.repeat(64),
+    expectedRevision: 0
+  };
+  const files = [
+    { path: 'src/main.mjs', content: 'export const main = true;' },
+    { path: 'README.md', content: '# Imported project' }
+  ];
+  const first = await store.importRepositorySnapshot({ ...identity, files });
+  assert.equal(first.status, 'imported');
+  assert.equal(first.files.length, 2);
+  assert.equal(first.revision, 2);
+  assert.match(first.receiptSha256, /^[a-f0-9]{64}$/);
+  assert.equal((await store.readFile({ path: 'src/main.mjs' })).content, files[0].content);
+
+  const replay = await store.importRepositorySnapshot({ ...identity, files });
+  assert.equal(replay.replayed, true);
+  assert.equal(replay.receiptSha256, first.receiptSha256);
+  assert.equal(store.getRevision(), 2);
+
+  const receipt = await store.getRepositoryImportReceipt({ importId: identity.importId });
+  assert.equal(receipt.receiptSha256, first.receiptSha256);
+  assert.equal(receipt.commitSha, identity.commitSha);
+  assert.equal(receipt.files.length, 2);
+
+  await assert.rejects(() => store.importRepositorySnapshot({
+    ...identity, projectId: 'project-beta', files
+  }), /PROJECT_WORKSPACE_REPOSITORY_IMPORT_IDEMPOTENCY_CONFLICT/);
+});
+
+test('repository snapshot import rejects stale revisions, collisions, unsafe paths and oversized content without partial writes', async () => {
+  const store = createDurableObjectProjectWorkspaceStore({ storage: fakeStorage() });
+  const identity = {
+    projectId: 'project-alpha', snapshotId: 'a'.repeat(32), repository: 'Neuralwiz/nyaninja',
+    commitSha: 'b'.repeat(40), treeSha: 'c'.repeat(40), manifestSha256: 'd'.repeat(64),
+    importId: 'e'.repeat(64), expectedRevision: 1
+  };
+  await assert.rejects(() => store.importRepositorySnapshot({
+    ...identity, files: [{ path: 'src/main.mjs', content: 'ok' }]
+  }), /PROJECT_WORKSPACE_CONCURRENT_MODIFICATION/);
+  assert.equal(store.getRevision(), 0);
+
+  await assert.rejects(() => store.importRepositorySnapshot({
+    ...identity, expectedRevision: 0,
+    files: [{ path: 'src/App.mjs', content: 'a' }, { path: 'src/app.mjs', content: 'b' }]
+  }), /PROJECT_WORKSPACE_REPOSITORY_IMPORT_PATH_COLLISION/);
+  assert.equal(store.getRevision(), 0);
+
+  await assert.rejects(() => store.importRepositorySnapshot({
+    ...identity, expectedRevision: 0,
+    files: [{ path: '../escape.mjs', content: 'blocked' }]
+  }));
+  assert.equal(store.getRevision(), 0);
+
+  for (const protectedPath of ['.github/workflows/build.yml', 'wrangler.jsonc', 'package-lock.json', '.env.local']) {
+    await assert.rejects(() => store.importRepositorySnapshot({
+      ...identity, expectedRevision: 0,
+      files: [{ path: protectedPath, content: 'blocked' }]
+    }));
+    assert.equal(store.getRevision(), 0);
+  }
+
+  await assert.rejects(() => store.importRepositorySnapshot({
+    ...identity, expectedRevision: 0,
+    files: Array.from({ length: 17 }, (_, index) => ({
+      path: 'src/large-' + index + '.mjs', content: 'x'.repeat(256 * 1024)
+    }))
+  }), /PROJECT_WORKSPACE_REPOSITORY_IMPORT_SNAPSHOT_TOO_LARGE/);
+  assert.equal(store.getRevision(), 0);
+  assert.equal((await store.listFiles()).length, 0);
+});
+
+test('repository snapshot import cannot overwrite a non-empty project workspace', async () => {
+  const store = createDurableObjectProjectWorkspaceStore({ storage: fakeStorage() });
+  await store.writeFile({
+    path: 'src/existing.mjs', content: 'export const existing = true;',
+    mode: 'create', expectedSha256: null
+  });
+  await assert.rejects(() => store.importRepositorySnapshot({
+    projectId: 'project-alpha', snapshotId: 'a'.repeat(32), repository: 'Neuralwiz/nyaninja',
+    commitSha: 'b'.repeat(40), treeSha: 'c'.repeat(40), manifestSha256: 'd'.repeat(64),
+    importId: 'e'.repeat(64), expectedRevision: 1,
+    files: [{ path: 'src/main.mjs', content: 'export const main = true;' }]
+  }), /PROJECT_WORKSPACE_REPOSITORY_IMPORT_REQUIRES_EMPTY_WORKSPACE/);
+  assert.equal(store.getRevision(), 1);
+  assert.equal((await store.listFiles()).length, 1);
+});
