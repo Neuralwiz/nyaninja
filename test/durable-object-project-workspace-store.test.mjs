@@ -280,7 +280,9 @@ test('repository snapshot import rejects stale revisions, collisions, unsafe pat
 
   await assert.rejects(() => store.importRepositorySnapshot({
     ...identity, expectedRevision: 0,
-    files: [{ path: 'src/large.mjs', content: 'x'.repeat(4 * 1024 * 1024 + 1) }]
+    files: Array.from({ length: 17 }, (_, index) => ({
+      path: 'src/large-' + index + '.mjs', content: 'x'.repeat(256 * 1024)
+    }))
   }), /PROJECT_WORKSPACE_REPOSITORY_IMPORT_SNAPSHOT_TOO_LARGE/);
   assert.equal(store.getRevision(), 0);
   assert.equal((await store.listFiles()).length, 0);
