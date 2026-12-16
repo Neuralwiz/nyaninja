@@ -133,6 +133,8 @@ test('risk classifier pauses send, buy, delete, post and POST form submits but n
   assert.equal(level({ name: 'Sök', submitsForm: true, form: { method: 'get', search: true } }), 'routine');
   assert.equal(level({ role: 'link', name: 'Läs mer', href: 'https://example.com/read-more' }), 'routine');
   assert.equal(level({ role: 'link', name: 'Nästa sida', href: 'https://example.com/next' }), 'routine');
+  assert.equal(level({ role: 'link', name: 'Continue', href: 'https://example.com/delete?token=private' }), 'consequential', 'destructive navigation paths are not treated as harmless links');
+  assert.equal(level({ role: 'link', name: 'Continue', href: 'javascript:confirm()' }), 'consequential', 'non-http navigation is never assumed to be safe');
   assert.equal(level({ name: 'Logga in', form: { method: 'post', password: true, search: false } }), 'routine');
   assert.equal(level({ name: 'Acceptera alla cookies' }), 'consequential', 'consent controls are not silently accepted');
   assert.equal(level({ name: 'Rensa listan' }), 'consequential', 'unrecognized destructive verbs must not be routine');
