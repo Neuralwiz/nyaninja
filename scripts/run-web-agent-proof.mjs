@@ -263,6 +263,10 @@ try {
   check('the form was not submitted', !(await snapshot('tmp')).snapshot.url.includes('/submit'));
   const pwd = node(snap, item => item.role === 'textbox' && item.sensitive);
   check('typing a password is blocked', pwd ? (await gate({ type: 'type', ref: pwd.ref, text: 'x' })).decision.allowed === false : false);
+  const personalId = node(snap, item => /personnummer/i.test(item.name));
+  check('personal identity fields are detected from their accessible label and placeholder', personalId?.sensitive === true, personalId?.ref);
+  const personalIdGate = personalId ? await gate({ type: 'type', ref: personalId.ref, text: '19800101-1234' }) : null;
+  check('typing a personal identity number is blocked for owner handoff', personalIdGate?.decision.allowed === false && personalIdGate?.decision.reason === 'SENSITIVE_FIELD_REQUIRES_HANDOFF', personalIdGate && JSON.stringify(personalIdGate.decision));
   const enterGate = await (async () => {
     await act({ type: 'click', ref: field('E-post').ref });
     return gate({ type: 'press', key: 'Enter' });
