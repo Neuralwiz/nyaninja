@@ -94,11 +94,16 @@ export function selectActiveResearchExperiment({ prior, experiments, maxCostUnit
   }
   const hypothesisIds = new Set(normalizedPrior.map(item => item.hypothesisId));
   const ids = new Set();
-  const scored = experiments.map(experiment => {
+  const normalizedExperiments = experiments.map(experiment => {
     if (ids.has(experiment?.id)) fail('ACTIVE_RESEARCH_EXPERIMENT_DUPLICATE');
     ids.add(experiment?.id);
-    return scoreExperiment(experiment, normalizedPrior, hypothesisIds);
-  }).map(item => ({ ...item, admission: item.costUnits <= maxCostUnits ? 'eligible' : 'blocked_budget' }))
+    scoreExperiment(experiment, normalizedPrior, hypothesisIds);
+    return { id: experiment.id, costUnits: experiment.costUnits,
+      outcomes: experiment.outcomes.map(outcome => ({ id: outcome.id,
+        likelihoods: outcome.likelihoods.map(item => ({ hypothesisId: item.hypothesisId, probability: item.probability })) })) };
+  });
+  const scored = normalizedExperiments.map(experiment => scoreExperiment(experiment, normalizedPrior, hypothesisIds))
+    .map(item => ({ ...item, admission: item.costUnits <= maxCostUnits ? 'eligible' : 'blocked_budget' }))
     .sort((a, b) => (a.admission === 'eligible' ? 0 : 1) - (b.admission === 'eligible' ? 0 : 1) ||
       b.utility - a.utility || b.informationGainBits - a.informationGainBits ||
       a.costUnits - b.costUnits || a.id.localeCompare(b.id));
@@ -107,6 +112,7 @@ export function selectActiveResearchExperiment({ prior, experiments, maxCostUnit
     schema: ACTIVE_RESEARCH_SELECTION_SCHEMA,
     method: 'expected_information_gain_bits_cost_adjusted',
     prior: normalizedPrior,
+    experimentModels: normalizedExperiments,
     maxCostUnits,
     ranked: scored,
     selectedExperimentId: selected?.id ?? null,
@@ -124,28 +130,9 @@ export function verifyActiveResearchSelection(selection) {
     if (digest(body) !== selectionSha256) return false;
     const replay = selectActiveResearchExperiment({
       prior: selection.prior,
-      experiments: selection.ranked.map(item => ({
-        id: item.id, costUnits: item.costUnits,
-        outcomes: item.outcomeForecast.map(outcome => ({
-          id: outcome.outcomeId,
-          likelihoods: selection.prior.map(hypothesis => ({
-            hypothesisId: hypothesis.hypothesisId,
-            probability: inferLikelihood(item, outcome.outcomeId, hypothesis.hypothesisId)
-          }))
-        }))
-      })),
+      experiments: selection.experimentModels,
       maxCostUnits: selection.maxCostUnits
     });
     return replay.selectionSha256 === selectionSha256;
   } catch { return false; }
-}
-
-function inferLikelihood(scored, outcomeId, hypothesisId) {
-  // Recovering likelihoods from posteriors is not generally possible when prior mass is zero.
-  // The verifier therefore relies on the digest-bound original forecast and structural checks below.
-  const outcome = scored.outcomeForecast.find(item => item.outcomeId === outcomeId);
-  if (!outcome || !finite(outcome.probability)) fail('ACTIVE_RESEARCH_FORECAST_INVALID');
-  const priorMass = scored.priorEntropyBits;
-  void hypothesisId; void priorMass;
-  fail('ACTIVE_RESEARCH_REPLAY_REQUIRES_MODEL');
 }
