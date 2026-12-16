@@ -245,6 +245,25 @@ test('stagnation guard stops an identical no-effect click before both authorizat
   assert.equal(browserCalls, 0, 'a repeated no-effect action must not trigger target inspection or an action run');
 });
 
+test('browser DevTools redacts observed API query secrets from both model output and receipts', async () => {
+  const secretUrl = 'https://example.test/api/profile?access_token=secret&session=private';
+  const tools = Object.fromEntries(createBrowserTools({
+    runBrowser: async () => completed({
+      kind: 'devtools', url: secretUrl,
+      apiCalls: [{ url: secretUrl, status: 200, ms: 12, bytes: 42 }],
+      failedRequests: [{ url: secretUrl, status: 403, error: 'Forbidden at ' + secretUrl }]
+    })
+  }).map(tool => [tool.name, tool]));
+  const output = await tools.browser_devtools.execute();
+  const modelText = tools.browser_devtools.toModelOutput({ output })[0].text;
+  const receipt = tools.browser_devtools.toReceiptOutput({ output });
+  assert.equal(modelText.includes('secret'), false);
+  assert.equal(modelText.includes('private'), false);
+  assert.equal(JSON.stringify(receipt).includes('secret'), false);
+  assert.equal(JSON.stringify(receipt).includes('private'), false);
+  assert.match(modelText, /https:\/\/example\.test\/api/);
+});
+
 test('agent loop pauses before an approval-gated action and re-executes identical per_call observations', async () => {
   let snapshots = 0, clicks = 0, turn = 0;
   const registry = new ToolRegistry()
