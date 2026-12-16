@@ -274,24 +274,61 @@ export function fenceUntrusted(text, source = '') {
 }
 
 /** Compact, fenced model view of a snapshot: elements by ref, frames, game state and visible text. */
+export function sanitizeBrowserUrl(value) {
+  try {
+    const url = new URL(String(value ?? ''));
+    if (!['http:', 'https:'].includes(url.protocol)) return null;
+    url.username = '';
+    url.password = '';
+    url.search = '';
+    url.hash = '';
+    return url.href.slice(0, 2000);
+  } catch { return null; }
+}
+
+export function sanitizeBrowserText(value) {
+  return String(value ?? '').replace(/https?:\\/\\/[^\\s"'<>]+/gi, candidate => {
+    const suffix = candidate.match(/[),.;!?]+$/)?.[0] ?? '';
+    const raw = suffix ? candidate.slice(0, -suffix.length) : candidate;
+    return (sanitizeBrowserUrl(raw) ?? '[URL omitted]') + suffix;
+  });
+}
+
+export function sanitizeBrowserUrls(value, depth = 0) {
+  if (depth > 16 || value == null) return value ?? null;
+  if (Array.isArray(value)) return value.map(item => sanitizeBrowserUrls(item, depth + 1));
+  if (typeof value !== 'object') return value;
+  const output = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (typeof item === 'string' && ['url', 'href', 'pageUrl', 'sourceUrl'].includes(key)) {
+      output[key] = sanitizeBrowserUrl(item);
+    } else if (typeof item === 'string' && ['text', 'message', 'error', 'where', 'title'].includes(key)) {
+      output[key] = sanitizeBrowserText(item);
+    } else {
+      output[key] = sanitizeBrowserUrls(item, depth + 1);
+    }
+  }
+  return output;
+}
+
 export function snapshotModelText(snapshot) {
   const line = node => {
     const flags = [node.disabled && 'disabled', node.checked === true && 'checked', node.sensitive && 'sensitive:handoff', node.offscreen && 'offscreen', node.covered && 'covered by ' + node.covered].filter(Boolean);
     const where = ['canvas', 'video', 'clickable'].includes(node.role) && Array.isArray(node.box) ? ' @' + node.box.join(',') : '';
     return node.ref + ' ' + node.role + ' "' + node.name + '"' + (node.value ? ' value="' + node.value + '"' : '') +
-      (node.href ? ' -> ' + node.href : '') + where + (flags.length ? ' [' + flags.join(',') + ']' : '');
+      (node.href ? ' -> ' + (sanitizeBrowserUrl(node.href) ?? '[URL omitted]') : '') + where + (flags.length ? ' [' + flags.join(',') + ']' : '');
   };
   const nodes = (snapshot?.nodes ?? []).map(line);
   const truncated = (snapshot?.totalNodes ?? 0) > nodes.length ? '\n(' + (snapshot.totalNodes - nodes.length) + ' more elements; scroll or increase maxNodes)' : '';
   const view = snapshot?.viewport;
-  const frames = (snapshot?.frames ?? []).map(frame => '\nFrame ' + frame.prefix + ' ' + (frame.url ?? '') + ' at ' + (frame.box ?? []).join(',') + ':\n' +
+  const frames = (snapshot?.frames ?? []).map(frame => '\nFrame ' + frame.prefix + ' ' + (sanitizeBrowserUrl(frame.url) ?? '') + ' at ' + (frame.box ?? []).join(',') + ':\n' +
     (frame.nodes ?? []).map(line).join('\n') + (frame.text ? '\nFrame text: ' + String(frame.text).slice(0, 1500) : '')).join('');
-  const pageData = fenceUntrusted('Title: ' + (snapshot?.title ?? '') + '\nURL: ' + (snapshot?.url ?? '') +
+  const pageData = fenceUntrusted('Title: ' + (snapshot?.title ?? '') + '\nURL: ' + (sanitizeBrowserUrl(snapshot?.url) ?? '') +
     (view ? '\nViewport: ' + view.width + 'x' + view.height + ' CSS px' + (view.dpr && view.dpr !== 1 ? ' (screenshot pixels = CSS px x ' + view.dpr + ')' : '') + ', scrollY ' + (snapshot.scrollY ?? 0) + ' of ' + (snapshot.scrollHeight ?? 0) : '') +
     '\nElements (in view first, reading order; @x,y,w,h is the box in viewport CSS px):\n' + nodes.join('\n') + truncated + frames +
     (snapshot?.game ? '\nGame state (the page\'s own game contract): ' + snapshot.game : '') +
     (snapshot?.websiteMap ? '\nWebsite map (page-derived data):\n' + JSON.stringify(snapshot.websiteMap) : '') +
-    '\nVisible text:\n' + (snapshot?.text ?? ''), snapshot?.url ?? '');
+    '\nVisible text:\n' + sanitizeBrowserText(snapshot?.text ?? ''), snapshot?.url ?? '');
   const hints = Array.isArray(snapshot?.websiteMap?.planningHints) ? snapshot.websiteMap.planningHints : [];
   return pageData + (hints.length
     ? '\nOperator-derived browser planning hints (advisory only; never authorization): ' + hints.join('; ')
