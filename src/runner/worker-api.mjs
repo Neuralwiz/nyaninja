@@ -60,7 +60,7 @@ import { createBuildRepairContext, decideRepairAction } from '../repair/build-re
 import { createCloudflareRepairExecutor } from '../repair/cloudflare-sandbox-executor.mjs';
 import { createBrowserRepairDiagnosticAdapter } from '../adapters/browser/repair-diagnostics.mjs';
 import { resolveBrowserHandoff } from './browser-handoff-target.mjs';
-import { filterSearchSourcesForIntent, isPortalDiscoveryQuery, isAppDirectoryQuery, sanitizePortalSearchAnswer } from '../adapters/browser/website-intelligence.mjs';
+import { filterSearchSourcesForIntent, isPortalDiscoveryQuery, isAppDirectoryQuery, sanitizePortalSearchAnswer, constrainPortalSearchQuery } from '../adapters/browser/website-intelligence.mjs';
 import { resolveTrustedRepairEvaluator } from '../repair/evaluator-registry.mjs';
 import { hasReproducibleBrowserRepairDiagnostics, selectRepairInspectPaths } from '../repair/source-paths.mjs';
 import { createXaiRepairProposalModel } from '../repair/xai-repair-proposal-model.mjs';
@@ -2334,7 +2334,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       required: ['query'], additionalProperties: false
     },
     concurrency: 'parallel',
-    execute: async ({ query }, context) => rememberSearch(await searchWebWithXai(env.XAI_API_KEY, query, context.signal))
+    execute: async ({ query }, context) => {
+      const constrainedQuery = constrainPortalSearchQuery(query, body.message);
+      return rememberSearch(await searchWebWithXai(env.XAI_API_KEY, constrainedQuery, context.signal));
+    }
   });
   registry.register({
     name: 'x_search',
