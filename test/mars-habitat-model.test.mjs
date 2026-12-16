@@ -70,3 +70,40 @@ test('Mission adapter requires a journal emitter and records verified evidence',
   assert.equal(events[0].type, 'mission.habitat_experiment_observed');
   assert.equal(events[0].experimentSha256, receipt.experimentSha256);
 });
+
+test('habitat v2 combines independent same-day faults and canonicalizes event order', () => {
+  const compound = {
+    id: 'compound-fault-day',
+    events: [
+      { day: 12, type: 'dust', severity: 0.5 },
+      { day: 12, type: 'water_leak', severity: 0.25 },
+      { day: 12, type: 'oxygen_fault', severity: 0.4 }
+    ]
+  };
+  const input = {
+    baseline: habitat,
+    candidates: [{ id: 'improved', config: improved }],
+    discoveryScenarios: [discoveryScenarios[0], compound],
+    holdoutScenarios,
+    days: 30
+  };
+  const first = runHabitatExperiment(input);
+  const reordered = runHabitatExperiment({
+    ...input,
+    discoveryScenarios: [discoveryScenarios[0], { ...compound, events: [...compound.events].reverse() }]
+  });
+  assert.equal(first.model, 'nyaninja/reality/mars-habitat/v2');
+  assert.equal(first.protocol, 'discovery-selection-sealed-holdout/v2');
+  assert.deepEqual(first, reordered, 'same-day event order must not change the result');
+  assert.equal(verifyHabitatExperiment(first), true);
+  assert.throws(() => runHabitatExperiment({
+    ...input,
+    discoveryScenarios: [discoveryScenarios[0], {
+      id: 'duplicate-fault-kind',
+      events: [
+        { day: 12, type: 'dust', severity: 0.2 },
+        { day: 12, type: 'dust', severity: 0.8 }
+      ]
+    }]
+  }), /HABITAT_EVENT_INVALID/);
+});
