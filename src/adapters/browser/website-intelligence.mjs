@@ -65,7 +65,7 @@ export function buildWebsiteMap(snapshot = {}) {
     const inDialog = node.region?.role === 'dialog';
     if (!direct && !inDialog) continue;
     const label = direct ? labelOf(node) : clean(node.region?.label, 80);
-    const key = (direct ? node.ref : 'region') + ':' + label;
+    const key = label || node.ref;
     if (!dialogGroups.has(key)) dialogGroups.set(key, {
       ref: direct ? node.ref : null, role: direct ? node.role : 'dialog',
       label: label || 'Unnamed dialog', box: boxOf(node), offscreen: node.offscreen === true, covered: Boolean(node.covered)
