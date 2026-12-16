@@ -198,3 +198,56 @@ test('GitHub snapshot materialization refuses altered blob bytes before workspac
   }), /GITHUB_SNAPSHOT_BLOB_SIZE_OR_ENCODING_MISMATCH|GITHUB_SNAPSHOT_BLOB_DIGEST_MISMATCH/);
   assert.equal(writerCalled, false);
 });
+
+
+test('GitHub provider reads one pinned snapshot blob only after verifying its Git object identity', async () => {
+  const source = Buffer.from('export const answer = 42;\\n', 'utf8');
+  const sha = createHash('sha1').update('blob ' + source.length + '\\0').update(source).digest('hex');
+  const seen = [];
+  const provider = createGitHubRepositoryProvider({
+    accessToken: 'ghu_test_token_123456',
+    fetchImpl: fixtureFetch({
+      ['/repos/Neuralwiz/NyaNinja/git/blobs/' + sha]: {
+        sha, encoding: 'base64', size: source.length, content: source.toString('base64')
+      }
+    }, seen)
+  });
+  const result = await provider.readSnapshotFile({
+    repository: repo, file: { path: 'src/answer.mjs', sha, size: source.length }
+  });
+  assert.equal(result.verified, true);
+  assert.equal(result.content, source.toString('utf8'));
+  assert.equal(result.sha, sha);
+  assert.equal(seen.length, 1);
+});
+
+test('GitHub provider rejects altered and non-UTF-8 single-file snapshot blobs', async () => {
+  const expected = Buffer.from('trusted source\\n', 'utf8');
+  const sha = createHash('sha1').update('blob ' + expected.length + '\\0').update(expected).digest('hex');
+  const altered = createGitHubRepositoryProvider({
+    accessToken: 'ghu_test_token_123456',
+    fetchImpl: fixtureFetch({
+      ['/repos/Neuralwiz/NyaNinja/git/blobs/' + sha]: {
+        sha, encoding: 'base64', size: expected.length,
+        content: Buffer.from('altered source\\n', 'utf8').toString('base64')
+      }
+    })
+  });
+  await assert.rejects(altered.readSnapshotFile({
+    repository: repo, file: { path: 'src/app.mjs', sha, size: expected.length }
+  }), /GITHUB_REPOSITORY_FILE_SIZE_MISMATCH|GITHUB_REPOSITORY_FILE_CONTENT_MISMATCH/);
+
+  const binary = Buffer.from([0xff, 0xfe, 0xfd]);
+  const binarySha = createHash('sha1').update('blob ' + binary.length + '\\0').update(binary).digest('hex');
+  const nonUtf8 = createGitHubRepositoryProvider({
+    accessToken: 'ghu_test_token_123456',
+    fetchImpl: fixtureFetch({
+      ['/repos/Neuralwiz/NyaNinja/git/blobs/' + binarySha]: {
+        sha: binarySha, encoding: 'base64', size: binary.length, content: binary.toString('base64')
+      }
+    })
+  });
+  await assert.rejects(nonUtf8.readSnapshotFile({
+    repository: repo, file: { path: 'src/binary.dat', sha: binarySha, size: binary.length }
+  }), /GITHUB_REPOSITORY_FILE_NOT_UTF8/);
+});
