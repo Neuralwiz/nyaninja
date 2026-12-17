@@ -40,7 +40,8 @@ function normalizeMessage(input, senderId, now, idempotencySeed) {
  * This is a communication primitive, not a second agent runtime or permission system.
  */
 export function createMissionAgentMessageTool({
-  coordinator, projectId, missionId, agentId, emit = () => {}, now = () => new Date().toISOString()
+  coordinator, projectId, missionId, agentId, emit = () => {}, now = () => new Date().toISOString(),
+  assertMissionRunFence = null
 } = {}) {
   if (typeof coordinator?.getMission !== 'function' ||
       typeof coordinator?.appendMissionEvent !== 'function' ||
@@ -48,7 +49,8 @@ export function createMissionAgentMessageTool({
   if (typeof projectId !== 'string' || !projectId.trim() || projectId.length > 120 ||
       typeof missionId !== 'string' || !missionId.trim() || missionId.length > 128 ||
       !AGENT_ID.test(agentId ?? '')) fail('MISSION_AGENT_TEAM_IDENTITY_INVALID');
-  if (typeof emit !== 'function' || typeof now !== 'function') fail('MISSION_AGENT_TEAM_ADAPTER_INVALID');
+  if (typeof emit !== 'function' || typeof now !== 'function' ||
+      (assertMissionRunFence !== null && typeof assertMissionRunFence !== 'function')) fail('MISSION_AGENT_TEAM_ADAPTER_INVALID');
 
   return Object.freeze({
     name: 'mission_agent_message',
@@ -77,6 +79,7 @@ export function createMissionAgentMessageTool({
       const mission = await coordinator.getMission({ projectId, missionId });
       if (!mission) fail('MISSION_AGENT_TEAM_NOT_FOUND');
       if (input?.action === 'send') {
+        if (typeof assertMissionRunFence === 'function') await assertMissionRunFence();
         if (mission.state === 'completed' || mission.state === 'failed' || mission.state === 'cancelled') {
           fail('MISSION_AGENT_TEAM_TERMINAL');
         }
