@@ -1,3 +1,5 @@
+import { chatAgentPolicy, chatReasoningEffort, isQuickBoundedGameRequest, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts } from './chat-policy.mjs';
+export { chatAgentPolicy, chatReasoningEffort, isQuickBoundedGameRequest, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts };
 export { publicRepairControlEnvironment } from './worker-environment.mjs';
 import { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildPlayableArtifactEvent, buildArtifactStreamEvents } from './artifact-browser-contract.mjs';
 export { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildPlayableArtifactEvent, buildArtifactStreamEvents };
@@ -621,20 +623,6 @@ const TOOL_LABELS = Object.freeze({
   workspace_list_files: 'Läser projektets filer', workspace_read_file: 'Läser projektfil', workspace_search: 'Söker i projektet', workspace_analyze_project: 'Kartlägger projektets förmågor', repository_repair: 'Undersöker och reparerar projektfel', workspace_analyze_product_experience: 'Analyserar produktens designunderlag', project_asset_budget: 'Kontrollerar projektets assetbudget', project_asset_list: 'Hämtar produktens visuella tillgångar', project_asset_upload: 'Lagrar produktens visuella tillgång', project_visual_asset_generate: 'Skapar produktens visuella tillgång',
   workspace_write_file: 'Skriver kod', workspace_apply_edits: 'Ändrar kod', workspace_delete_file: 'Tar bort projektfil'
 });
-/** Pages the run actually read (web_read/browser_read receipts), deduplicated, newest kept, max 40. */
-export function sourcesReadFromReceipts(receipts) {
-  const seen = new Map();
-  for (const receipt of Array.isArray(receipts) ? receipts : []) {
-    if (receipt?.kind !== 'tool' || receipt.status !== 'ok' || !['web_read', 'browser_read'].includes(receipt.name)) continue;
-    const output = receipt.output ?? {};
-    if (output.status !== 'ok' || typeof output.url !== 'string' || !/^https?:\/\//.test(output.url)) continue;
-    seen.set(output.url, {
-      title: String(output.title || new URL(output.url).hostname).slice(0, 180), url: output.url,
-      via: receipt.name, receiptId: receipt.id ?? null, chars: Number.isSafeInteger(output.totalChars) ? output.totalChars : null
-    });
-  }
-  return [...seen.values()].slice(-40);
-}
 const HANDOFF_WAIT_MS = 270_000;
 const HANDOFF_POLL_MS = 2_000;
 const ASSET_FAILURE_TEXT = Object.freeze({
@@ -651,52 +639,6 @@ export function swedishToolLabel(name) {
     : tool.startsWith('browser_') ? 'Arbetar i webbläsaren' : 'Arbetar');
 }
 
-export function isQuickBoundedGameRequest(message = '') {
-  const value = String(message ?? '').trim();
-  const explicitlySmall = /\b(?:simple|tiny|quick|basic|minimal|one[- ]screen|single[- ]file|one[- ]file|enkelt|enkel|snabbt|en enda skärm)\b/i.test(value);
-  const scopeExpansion = /\b(?:multiplayer|co[- ]?op|open[- ]world|persistent|campaign|quests?|boss(?:es)?|inventory|progression|procedural|3d|online|networked|multiple levels|save system|berättelse|flerspelar|öppen värld)\b/i.test(value);
-  return value.length <= 240 && explicitlySmall && !scopeExpansion && isGameTaskRequest(value);
-}
-// Retain the old export name for callers while removing its title-specific heuristic.
-export const isQuickArcadeRequest = isQuickBoundedGameRequest;
-/** Paid asset tools are available whenever the provider is configured; the Operator decides whether art is actually needed. */
-export function shouldOfferGameAssetTools(apiKey) {
-  return typeof apiKey === 'string' && apiKey.trim().length > 0;
-}
-function isGameTaskRequest(message = '') {
-  return isGameWorkIntent(String(message));
-}
-export function projectAssetScopeForGoal(goal = '', currentMessage = '') {
-  const isProductIntent = value => /\b(?:website|web\s*app|webapp|landing\s*page|dashboard|hemsida|webbsida|webbplats|webbapp|landningssida)\b/i.test(String(value ?? ''));
-  if (isProductIntent(currentMessage) || isProductIntent(goal)) return 'product';
-  if (isGameTaskRequest(currentMessage) || isGameTaskRequest(goal)) return 'game';
-  return 'product';
-}
-/** Keep simple arcade work fast and substantial game work deliberate without the default high-effort delay. */
-export function chatReasoningEffort({ message = '' } = {}) {
-  if (isQuickBoundedGameRequest(message)) return 'low';
-  if (isGameTaskRequest(message)) return 'medium';
-  return null;
-}
-export function chatAgentPolicy({ message = '' } = {}) {
-  const quickGame = isQuickBoundedGameRequest(message);
-  return runPolicy({
-    // Long missions (80–100 steps) are held together by mission working memory: plan,
-    // findings, stall and early-quit guards and context rebase (src/core/mission-memory.mjs).
-    maxSteps: quickGame ? 36 : 100,
-    maxToolCalls: quickGame ? 56 : 300,
-    maxCallsPerStep: 6,
-    maxRunMs: quickGame ? 300_000 : 1_200_000,
-    // Short arcade requests should not inherit the long-form agent's retry budget.
-    // Hard cap per model call; a silent stream is cut after the idle limit instead.
-    modelTimeoutMs: quickGame ? 240_000 : 300_000,
-    modelIdleTimeoutMs: 75_000,
-    maxModelRetries: quickGame ? 1 : 2,
-    maxModelTimeoutRetries: quickGame ? 0 : 1,
-    toolTimeoutMs: quickGame ? 180_000 : 360_000,
-    maxToolInputChars: 56_000
-  });
-}
 export function summarizeProjectOutcome(receipts, goal = '') {
   const rows = Array.isArray(receipts) ? receipts : [];
   const gameRequired = isGameWorkIntent(String(goal));
