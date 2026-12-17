@@ -60,6 +60,55 @@ test('budget overflow blocks selection and unknown evidence references are rejec
   assert.throws(() => planAutonomousResearch({ ...packet, hypotheses: packet.hypotheses.map((h,i) => i ? { ...h, evidenceRefs: ['not-real'] } : h) }), /RESEARCH_HYPOTHESIS_EVIDENCE_UNKNOWN/);
 });
 
+test('required evidence cannot be satisfied by assumptions, generated claims or unlineaged derivations', () => {
+  const input = structuredClone(packet);
+  input.evidence.push(
+    { id: 'temperature-assumption', kind: 'note', description: 'temperature trace', status: 'assumption', sourceRef: 'note:1' },
+    { id: 'temperature-generated', kind: 'model-output', description: 'Temperature Trace', status: 'generated', sourceRef: 'model:1' },
+    { id: 'temperature-derived', kind: 'calculation', description: 'temperature trace ', status: 'derived', sourceRef: 'calc:1' }
+  );
+  const plan = planAutonomousResearch(input);
+  const experiment = plan.experimentPlan.ranked.find(item => item.id === 'matched-offline-sim');
+  assert.deepEqual(experiment.evidenceGaps, ['temperature trace']);
+  assert.equal(experiment.evidenceGapDetails[0].reason, 'evidence_provenance_insufficient');
+  assert.deepEqual(experiment.evidenceGapDetails[0].evidenceRefs,
+    ['temperature-assumption', 'temperature-derived', 'temperature-generated']);
+  assert.equal(plan.knowledgeState.gaps.some(gap =>
+    gap.type === 'required_evidence' && gap.targetId === 'matched-offline-sim'), true);
+  assert.deepEqual(plan.knowledgeState.weakEvidenceRefs.sort(),
+    ['baseline-test', 'temperature-assumption', 'temperature-derived', 'temperature-generated']);
+});
+
+test('only source-linked measurements or publications satisfy exact evidence requirements', () => {
+  const input = structuredClone(packet);
+  input.evidence.push(
+    { id: 'trace-unlinked', kind: 'measurement', description: 'temperature trace', status: 'measured' },
+    { id: 'trace-published', kind: 'paper', description: 'Temperature Trace', status: 'published', sourceRef: 'paper:thermal-3' }
+  );
+  const plan = planAutonomousResearch(input);
+  const experiment = plan.experimentPlan.ranked.find(item => item.id === 'matched-offline-sim');
+  assert.deepEqual(experiment.evidenceGaps, []);
+  assert.deepEqual(experiment.evidenceGapDetails[0], {
+    requirement: 'temperature trace', status: 'satisfied', reason: null,
+    evidenceRefs: ['trace-published']
+  });
+  assert.equal(plan.knowledgeState.gaps.some(gap =>
+    gap.type === 'required_evidence' && gap.targetId === 'matched-offline-sim'), false);
+  assert.equal(verifyAutonomousResearchPlan(plan), true);
+});
+
+test('knowledge gaps identify uncovered hypotheses with stable deterministic IDs', () => {
+  const input = structuredClone(packet);
+  input.budget = { maxExperiments: 1, maxCostUnits: 1 };
+  const first = planAutonomousResearch(input);
+  const second = planAutonomousResearch(input);
+  const coverage = first.knowledgeState.gaps.find(gap => gap.type === 'hypothesis_coverage');
+  assert.ok(coverage);
+  assert.equal(coverage.reason, 'no_selected_experiment_covers_hypothesis');
+  assert.equal(coverage.id, second.knowledgeState.gaps.find(gap => gap.type === 'hypothesis_coverage').id);
+  assert.equal(first.knowledgeState.gaps.every(gap => gap.status === 'open'), true);
+});
+
 test('lifecycle transitions are explicit and cannot skip approval or reopen terminal states', () => {
   const receipt = 'a'.repeat(64);
   assert.deepEqual(transitionResearchLifecycle('proposed','approved',{ approvalReceiptSha256: receipt }).allowedNext, ['running','rejected','blocked']);
