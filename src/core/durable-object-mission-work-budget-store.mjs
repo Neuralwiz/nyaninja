@@ -91,6 +91,9 @@ export function createDurableObjectMissionWorkBudgetStore({
     for (const reservation of Object.values(record.reservations)) {
       if (reservation.status !== 'reserved' || !Number.isFinite(reservation.expiresAtMs) ||
           reservation.expiresAtMs > timestamp) continue;
+      if (!Number.isSafeInteger(record.spentWorkUnits + reservation.amountWorkUnits)) {
+        fail('MISSION_WORK_BUDGET_COUNTER_OVERFLOW');
+      }
       record.reservedWorkUnits -= reservation.amountWorkUnits;
       record.spentWorkUnits += reservation.amountWorkUnits;
       reservation.status = 'settled';
@@ -195,6 +198,9 @@ export function createDurableObjectMissionWorkBudgetStore({
         }
         const chargedWorkUnits = outcome === 'unknown'
           ? Math.max(reservation.amountWorkUnits, actualWorkUnits ?? 0) : actualWorkUnits;
+        if (!Number.isSafeInteger(record.spentWorkUnits + chargedWorkUnits)) {
+          fail('MISSION_WORK_BUDGET_COUNTER_OVERFLOW');
+        }
         record.reservedWorkUnits -= reservation.amountWorkUnits;
         record.spentWorkUnits += chargedWorkUnits;
         reservation.status = 'settled';
