@@ -9,7 +9,8 @@ const MESSAGE_KINDS = new Set(['proposal', 'question', 'evidence', 'challenge', 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 
 function normalizeMessage(input, senderId, now, idempotencySeed) {
-  if (!isRecord(input) || !MESSAGE_KINDS.has(input.kind) ||
+  const allowedFields = new Set(['action', 'toAgentId', 'threadId', 'kind', 'content', 'taskId', 'evidenceRefs']);
+  if (!isRecord(input) || Object.keys(input).some(key => !allowedFields.has(key)) || !MESSAGE_KINDS.has(input.kind) ||
       typeof input.toAgentId !== 'string' || (input.toAgentId !== 'team' && !AGENT_ID.test(input.toAgentId)) ||
       typeof input.threadId !== 'string' || !THREAD_ID.test(input.threadId) ||
       typeof input.content !== 'string' || !input.content.trim() || input.content.length > 6000 ||
