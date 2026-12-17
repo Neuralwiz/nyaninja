@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createMissionInertiaController } from '../src/core/mission-inertia-controller.mjs';
 
 const config = { windowMs: 60000, halfLifeMs: 60000, deepThreshold: 1, freezeThreshold: 2, freezeDurationMs: 30000 };
-const repeatedFailure = { tool: 'terminal', transition: 'STAGNATED', failure: 'TEST_FAILURE' };
+const repeatedFailure = { tool: 'terminal', transition: 'STAGNATED', failure: 'TEST_FAILURE', actionFingerprint: 'a'.repeat(64), fingerprint: 'b'.repeat(64) };
 
 test('repeated identical failures increase inertia and freeze only that strategy', () => {
   const controller = createMissionInertiaController(null, config);
@@ -13,6 +13,7 @@ test('repeated identical failures increase inertia and freeze only that strategy
   assert.equal(decision.allowed, false);
   assert.equal(controller.isFrozen('terminal', 'TEST_FAILURE', 1002), true);
   assert.equal(controller.isFrozen('terminal', 'OTHER_FAILURE', 1002), false);
+  assert.equal(controller.isFrozen('terminal', 'TEST_FAILURE', 1002, 'c'.repeat(64)), false);
 });
 
 test('freeze and inertia survive a checkpoint round trip', () => {
@@ -26,7 +27,7 @@ test('freeze and inertia survive a checkpoint round trip', () => {
 test('verified progress clears a matching freeze and explicitly resumes the strategy', () => {
   const controller = createMissionInertiaController(null, config);
   controller.observe({ transitions: [repeatedFailure, repeatedFailure], nowMs: 1000 });
-  const decision = controller.observe({ transitions: [{ tool: 'terminal', transition: 'RESOLVED', failure: null }], nowMs: 1001 })[0];
+  const decision = controller.observe({ transitions: [{ tool: 'terminal', transition: 'RESOLVED', failure: null, actionFingerprint: 'a'.repeat(64) }], nowMs: 1001 })[0];
   assert.equal(decision.directive, 'RESUME_STRATEGY');
   assert.equal(controller.isFrozen('terminal', 'TEST_FAILURE', 1001), false);
 });
