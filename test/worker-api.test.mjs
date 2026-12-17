@@ -3353,7 +3353,7 @@ test('browser handoff freezes the same run until the owner says "klar", then con
     async listMissionEvents() { return missionEvents.map(event => ({ ...event })); }
   };
   const execution = {
-    async getBrowserLiveView() { return { targets: [{ url: 'https://live.browser.run/session/abc', pageUrl: 'https://bank.example/login', title: 'Logga in' }] }; },
+    async getBrowserLiveView() { return { targets: [{ url: 'https://live.browser.run/session/abc', pageUrl: 'https://bank.example/konto', title: 'Konto' }] }; },
     async executeBrowser() { return { status: 'completed', result: { type: 'nyaninja_browser_result', nyaninja: { kind: 'snapshot', snapshot: { url: 'https://bank.example/konto', title: 'Konto', nodes: [], text: 'Inloggad' } } } }; },
     async executeBrowserScoped(input) { return this.executeBrowser(input); },
     async getBrowserTabScope() { return null; },
