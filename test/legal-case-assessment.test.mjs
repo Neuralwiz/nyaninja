@@ -132,13 +132,13 @@ test('rejects propositions that cite unknown evidence facts or legal sources', (
 
 test('rejects source and proposition records whose content no longer matches their digest', () => {
   const changedSource = base();
-  changedSource.sourceReferences[0].title = 'Tampered source title';
+  changedSource.sourceReferences[0] = { ...changedSource.sourceReferences[0], title: 'Tampered source title' };
   assert.throws(() => createLegalCaseAssessment(changedSource), {
     message: 'LEGAL_CASE_SOURCE_REFERENCE_DIGEST_MISMATCH'
   });
 
   const changedProposition = base();
-  changedProposition.propositions[0].proposition = 'Tampered proposition';
+  changedProposition.propositions[0] = { ...changedProposition.propositions[0], proposition: 'Tampered proposition' };
   assert.throws(() => createLegalCaseAssessment(changedProposition), {
     message: 'LEGAL_CASE_PROPOSITION_DIGEST_MISMATCH'
   });
