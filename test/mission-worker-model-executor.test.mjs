@@ -117,7 +117,7 @@ test('worker model executor refuses write and external tasks before creating a m
   await assert.rejects(() => runtime.executeTask(input({
     task: { ...task, risk: 'external' },
     tool: { ...tool, risk: 'external', effects: ['network.write'] }
-  })), { message: 'MISSION_WORKER_MODEL_TASK_MUST_BE_READ_ONLY' });
+  })), { message: 'MISSION_WORKER_MODEL_TASK_SCOPE_UNSUPPORTED' });
   assert.equal(factoryCalls, 0);
 });
 
