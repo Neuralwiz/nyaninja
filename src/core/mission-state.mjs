@@ -30,7 +30,7 @@ export const MISSION_EVENT_TYPES = Object.freeze([
   'mission.approval_denied', 'mission.pause_requested', 'mission.resume_requested',
   'mission.cancel_requested', 'mission.cancelled', 'mission.failed',
   'mission.reconciliation_required', 'mission.reconciled',
-  'mission.message_received', 'mission.assistant_response', 'mission.agent_run_started', 'mission.agent_run_completed', 'mission.agent_activity', 'mission.runner_activity', 'mission.reality_evidence_recorded', 'mission.task_activity', 'mission.repair_capsule_recorded', 'mission.repair_candidate_applied', 'mission.repair_verification_required', 'mission.repair_verification_started', 'mission.repair_check_recorded', 'mission.repair_verification_completed', 'mission.experiment_proposed', 'mission.checkpoint_saved'
+  'mission.message_received', 'mission.assistant_response', 'mission.agent_message_posted', 'mission.agent_run_started', 'mission.agent_run_completed', 'mission.agent_activity', 'mission.runner_activity', 'mission.reality_evidence_recorded', 'mission.task_activity', 'mission.repair_capsule_recorded', 'mission.repair_candidate_applied', 'mission.repair_verification_required', 'mission.repair_verification_started', 'mission.repair_check_recorded', 'mission.repair_verification_completed', 'mission.experiment_proposed', 'mission.checkpoint_saved'
 ]);
 
 const fail = code => { throw new Error(code); };
@@ -109,6 +109,8 @@ export function reduceMission(current, event) {
       createdAt: event.occurredAt,
       updatedAt: event.occurredAt,
       messageCount: 0,
+      agentMessageCount: 0,
+      lastAgentMessage: null,
       responseCount: 0,
       agentRunCount: 0,
       lastAgentRun: null,
@@ -137,6 +139,8 @@ export function reduceMission(current, event) {
   let resumeState = current.resumeState;
   let waitingReason = current.waitingReason;
   let messageCount = current.messageCount;
+  let agentMessageCount = current.agentMessageCount ?? 0;
+  let lastAgentMessage = current.lastAgentMessage ?? null;
   let responseCount = current.responseCount ?? 0;
   let agentRunCount = current.agentRunCount ?? 0;
   let lastAgentRun = current.lastAgentRun ?? null;
@@ -325,6 +329,31 @@ export function reduceMission(current, event) {
       requirePayloadString(payload, 'message', 8000);
       messageCount += 1;
       break;
+    case 'mission.agent_message_posted': {
+      const message = payload.message;
+      if (!isRecord(message) || message.schema !== 'nyaninja/mission-agent-message/v1' ||
+          typeof message.messageId !== 'string' || !/^am_[a-f0-9]{32}$/.test(message.messageId) ||
+          typeof message.fromAgentId !== 'string' || !/^[a-z][a-z0-9_-]{1,63}$/.test(message.fromAgentId) ||
+          typeof message.toAgentId !== 'string' || !(message.toAgentId === 'team' || /^[a-z][a-z0-9_-]{1,63}$/.test(message.toAgentId)) ||
+          typeof message.threadId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(message.threadId) ||
+          !['proposal', 'question', 'evidence', 'challenge', 'handoff', 'decision', 'status'].includes(message.kind) ||
+          typeof message.content !== 'string' || !message.content.trim() || message.content.length > 6000 ||
+          !validTime(message.createdAt) || !Array.isArray(message.evidenceRefs) || message.evidenceRefs.length > 12 ||
+          message.evidenceRefs.some(ref => typeof ref !== 'string' || !ref.trim() || ref.length > 240) ||
+          (message.taskId != null && (typeof message.taskId !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(message.taskId)))) {
+        fail('MISSION_AGENT_MESSAGE_EVENT_INVALID');
+      }
+      if (event.actor.kind !== 'capability' || event.actor.id !== message.fromAgentId) {
+        fail('MISSION_AGENT_MESSAGE_ACTOR_MISMATCH');
+      }
+      agentMessageCount += 1;
+      lastAgentMessage = {
+        messageId: message.messageId, fromAgentId: message.fromAgentId,
+        toAgentId: message.toAgentId, threadId: message.threadId,
+        kind: message.kind, createdAt: message.createdAt
+      };
+      break;
+    }
     case 'mission.assistant_response':
       if (TERMINAL.has(state)) fail('MISSION_TERMINAL');
       requirePayloadString(payload, 'message', 12000);
@@ -765,6 +794,8 @@ export function reduceMission(current, event) {
     lastSeq: event.seq,
     updatedAt: event.occurredAt,
     messageCount,
+    agentMessageCount,
+    lastAgentMessage,
     responseCount,
     agentRunCount,
     lastAgentRun,
