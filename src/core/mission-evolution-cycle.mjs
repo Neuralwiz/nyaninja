@@ -171,10 +171,15 @@ export function evaluateMissionEvolutionCycle({ cycle, results } = {}) {
     };
   });
   if (seen.size !== expected.size) fail('MISSION_EVOLUTION_RESULTS_INCOMPLETE');
+  // maxCostUnits is a generation-wide budget, not a per-candidate allowance.
+  // Parallel candidates share one finite spend envelope; individually cheap runs
+  // must not collectively exceed the parent Mission's authorized budget.
+  const totalCostUnits = evaluated.reduce((sum, row) => sum + row.costUnits, 0);
+  const generationWithinCostBudget = totalCostUnits <= cycle.budget.maxCostUnits;
   const baselineScore = cycle.baseline[cycle.objective.metric];
   const direction = cycle.objective.direction;
   const improvement = score => direction === 'maximize' ? score - baselineScore : baselineScore - score;
-  const eligible = evaluated.filter(row => row.eligible &&
+  const eligible = evaluated.filter(row => generationWithinCostBudget && row.eligible &&
     improvement(row.score) >= cycle.objective.minImprovement);
   eligible.sort((a, b) => {
     const delta = direction === 'maximize' ? b.score - a.score : a.score - b.score;
@@ -189,6 +194,11 @@ export function evaluateMissionEvolutionCycle({ cycle, results } = {}) {
     selectedCandidateId: winner?.candidateId ?? null,
     baselineScore, selectedScore: winner?.score ?? null,
     improvement: winner ? improvement(winner.score) : null,
+    budget: {
+      maxCostUnits: cycle.budget.maxCostUnits,
+      totalCostUnits,
+      costWithinBudget: generationWithinCostBudget
+    },
     candidates: evaluated.map(row => ({
       candidateId: row.candidateId, candidateSha: row.candidateSha,
       status: row.status, score: row.score, costUnits: row.costUnits, wallMs: row.wallMs,
