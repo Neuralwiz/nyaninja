@@ -82,7 +82,8 @@ function normalizeScenario(input) {
   };
   const leaseFence = input.leaseFence;
   if (!isRecord(leaseFence) ||
-      requireText(leaseFence.missionRunId, identifier, 'MISSION_WORLD_LEASE_ID_INVALID') !== missionId ||
+      requireText(leaseFence.missionId, identifier, 'MISSION_WORLD_LEASE_MISSION_INVALID') !== missionId ||
+      !requireText(leaseFence.runId, identifier, 'MISSION_WORLD_LEASE_RUN_INVALID') ||
       !Number.isSafeInteger(leaseFence.revision) || leaseFence.revision < 1) {
     fail('MISSION_WORLD_LEASE_FENCE_INVALID');
   }
@@ -113,7 +114,7 @@ function normalizeScenario(input) {
     missionId, taskId, candidateId, baseSha, candidateSha,
     world: normalizedWorld, scenario: scenarioBody,
     acceptance: { evaluator, invariants },
-    leaseFence: { missionRunId: leaseFence.missionRunId, revision: leaseFence.revision },
+    leaseFence: { missionId: leaseFence.missionId, runId: leaseFence.runId, revision: leaseFence.revision },
     experimentDigest: sha256(canonicalJson(experimentBody))
   };
   return { ...body, scenarioDigest: sha256(canonicalJson(body)) };
@@ -152,6 +153,8 @@ export function createMissionWorldReceipt({ scenario, execution } = {}) {
   if (!Array.isArray(artifactDigests) || artifactDigests.length > 32 ||
       artifactDigests.some(value => !digestPattern.test(value))) fail('MISSION_WORLD_ARTIFACT_DIGESTS_INVALID');
   const rows = Array.isArray(execution.invariants) ? execution.invariants : [];
+  const rowIds = rows.map(row => isRecord(row) ? row.id : null);
+  if (new Set(rowIds).size !== rowIds.length) fail('MISSION_WORLD_INVARIANT_DUPLICATE_RESULT');
   const byId = new Map(rows.filter(isRecord).map(row => [row.id, row]));
   const invariantResults = scenario.acceptance.invariants.map(expected => {
     const row = byId.get(expected.id);
