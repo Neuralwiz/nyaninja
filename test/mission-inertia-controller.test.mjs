@@ -14,6 +14,8 @@ test('repeated identical failures increase inertia and freeze only that strategy
   assert.equal(controller.isFrozen('terminal', 'TEST_FAILURE', 1002, 'a'.repeat(64)), true);
   assert.equal(controller.isFrozen('terminal', 'OTHER_FAILURE', 1002, 'a'.repeat(64)), false);
   assert.equal(controller.isFrozen('terminal', 'TEST_FAILURE', 1002, 'c'.repeat(64)), false);
+  assert.equal(controller.getActionFreeze('terminal', 'a'.repeat(64), 1002).failure, 'TEST_FAILURE');
+  assert.equal(controller.getActionFreeze('terminal', 'c'.repeat(64), 1002), null);
 });
 
 test('freeze and inertia survive a checkpoint round trip', () => {
