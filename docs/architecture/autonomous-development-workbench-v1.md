@@ -424,3 +424,10 @@ A source inspection of current main shows that NyaNinja already has a meaningful
 - The Reality runtime capture buffer, evidence packet and evidence ledger already provide a place to preserve time-linked frames, telemetry and digest-verified artifacts.
 
 **Integration rule:** the first World Lab slice should adapt these existing contracts into Mission task types and the shared evidence graph. Do not duplicate claim extraction, invent a second game telemetry schema, replace the skeptic ratchet, or treat screenshots as sufficient proof. Extend only where the current stack lacks a versioned scenario manifest, common candidate/base binding, same-seed multi-candidate comparison or Mission-level replay orchestration. Keep all existing genre/claim policy derived from the user's request and project facts, never a hardcoded fallback game.
+
+
+### First World Scenario contract: scope hardening
+
+The initial executable contract now also enforces that a multi-candidate comparison shares one parent Mission, exact base commit and identical lease fence, in addition to the same experiment digest. This prevents a comparison from silently mixing candidates from different source baselines or Mission ownership epochs. The focused tests cover canonical digest verification, tamper detection, same-seed comparability, cross-base/cross-lease rejection, candidate/evaluator identity mismatch, missing telemetry and explicit not_run/unknown outcomes.
+
+The scenario contract creates a structured receipt; it is not itself a runtime attestation. The future trusted World adapter must supply evidence digests from the actual isolated execution and the Mission evidence verifier must validate their provenance. A model-generated receipt or a self-computed digest alone is never sufficient proof that the game really ran.
