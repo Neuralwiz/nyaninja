@@ -58,6 +58,10 @@ test('missing categories, duplicate check IDs and malformed evidence are rejecte
   missing.checks = missing.checks.filter(row => row.category !== 'security');
   assert.equal(evaluateSelfDevelopmentGate(missing).status, 'blocked');
 
+  const empty = input();
+  empty.checks = [];
+  assert.equal(evaluateSelfDevelopmentGate(empty).status, 'blocked');
+
   const duplicate = input();
   duplicate.checks[1].id = duplicate.checks[0].id;
   assert.throws(() => evaluateSelfDevelopmentGate(duplicate), /SELF_DEVELOPMENT_CHECK_INVALID/);
