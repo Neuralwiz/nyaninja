@@ -83,6 +83,7 @@ test('Mission Replay includes evidence records scoped by the nested evidence mis
     name: 'observation',
     status: 'not_run',
     input: {
+      missionId: 'mission-run-scope',
       evidence: {
         schema: 'nyaninja/evidence/v1',
         evidenceId: 'ev_capture_1',
