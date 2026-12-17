@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
 import { runAgent, runPolicy, memoryIdempotencyStore } from './agent-loop.mjs';
 import { ToolRegistry } from './tool-registry.mjs';
+import { normalizeProjectPath, isSensitiveProjectPath } from '../policy/write-scope.mjs';
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const fail = code => { throw new Error(code); };
@@ -31,7 +32,12 @@ export function createMissionWorkerModelExecutor({ modelFactory, journal, messag
       const workspaceWriteTask = task.risk === 'write' && tool.risk === 'write' &&
         tool.name === 'workspace_apply_edits' && tool.effects.includes('workspace.write') &&
         worker.maxRisk === 'write' && worker.workspaceScope === 'task_snapshot' &&
-        isRecord(taskWorkspace) && Array.isArray(taskWorkspace.snapshot?.files) &&
+        isRecord(taskWorkspace) &&
+        taskWorkspace.schema === 'nyaninja/mission-task-workspace/v1' &&
+        taskWorkspace.missionId === input.missionId &&
+        taskWorkspace.taskId === input.taskId &&
+        taskWorkspace.planDigest === input.planDigest &&
+        Array.isArray(taskWorkspace.snapshot?.files) &&
         typeof executeWorkspaceTask === 'function' &&
         Array.isArray(task.context?.workspaceFiles) && task.context.workspaceFiles.length > 0 &&
         task.context.workspaceFiles.length <= 8;
@@ -67,10 +73,12 @@ export function createMissionWorkerModelExecutor({ modelFactory, journal, messag
       if (workspaceWriteTask) {
         let totalChars = 0;
         for (const path of selectedWorkspacePaths) {
-          if (typeof path !== 'string' || !path || path.startsWith('/') || path.includes('\\') ||
-              path.split('/').some(part => !part || part === '.' || part === '..')) {
-            fail('MISSION_WORKER_WORKSPACE_PATH_INVALID');
-          }
+          if (typeof path !== 'string' || !path) fail('MISSION_WORKER_WORKSPACE_PATH_INVALID');
+          try {
+            if (normalizeProjectPath(path) !== path || isSensitiveProjectPath(path)) {
+              fail('MISSION_WORKER_WORKSPACE_PATH_INVALID');
+            }
+          } catch { fail('MISSION_WORKER_WORKSPACE_PATH_INVALID'); }
           const file = snapshotFiles.get(path);
           if (!file) {
             workspaceContext.push({ path, exists: false, sha256: null, content: null });
