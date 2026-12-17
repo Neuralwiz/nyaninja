@@ -130,7 +130,7 @@ test('navigation rejects local and private targets while preserving the isolated
 test('risk classifier pauses send, buy, delete, post and POST form submits but not routine browsing', () => {
   const click = { type: 'click', ref: 'e1' };
   const level = target => classifyBrowserActionRisk({ action: click, target: { role: 'button', ...target }, pageUrl: 'https://example.com/cart' }).level;
-  for (const name of ['Skicka', 'Köp nu', 'Betala 499 kr', 'Ta bort konto', 'Delete', 'Publicera inlägg', 'Post', 'Överför pengar', 'Place order']) {
+  for (const name of ['Skicka', 'Köp nu', 'Betala 499 kr', 'Ta bort konto', 'Delete', 'Publicera inlägg', 'Post', 'Överför pengar', 'Place order', 'Bet', 'Wager', 'Raise', 'Call', 'Check', 'All-in', 'Rebuy', 'Deposit', 'Withdraw', 'Buy chips', 'Satsa', 'Höj', 'Syn', 'Lägg dig']) {
     assert.equal(level({ name }), 'consequential', name);
   }
   assert.equal(level({ name: 'Sök', submitsForm: true, form: { method: 'get', search: true } }), 'routine');
@@ -219,6 +219,13 @@ test('browser tools run fixed programs, verify the result and never report a bro
   assert.ok(programs.every(code => code.startsWith('async () => {') && !code.includes('undefined')));
   assert.match(buildActProgram({ type: 'navigate', url: 'https://example.com/' }), /Page\.navigate/);
   assert.match(buildSnapshotProgram(), /Page\.captureScreenshot/);
+});
+
+test('read-only website audit is exposed in both project-backed and no-file browser sessions', () => {
+  for (const files of [undefined, {}, []]) {
+    const names = createBrowserTools({ runBrowser: async () => ({ status: 'error' }), files }).map(tool => tool.name);
+    assert.ok(names.includes('browser_site_audit'));
+  }
 });
 
 test('approval gate binds consequential actions to a single-use owner permit and fails closed', async () => {
@@ -551,7 +558,7 @@ test('large payloads ride a placeholder envelope that is never shown as a screen
   assert.equal(out.type, 'browser_screenshot');
   assert.equal(out.nyaninja.carrier, true);
   assert.equal(out.nyaninja.html, html);
-  const [, , , , read] = createBrowserTools({ runBrowser: async () => ({ status: 'completed', result: out }) });
+  const read = createBrowserTools({ runBrowser: async () => ({ status: 'completed', result: out }) }).find(tool => tool.name === 'browser_read');
   const output = await read.execute({});
   assert.match(output.text, /Order 1042 levererad/);
 });
