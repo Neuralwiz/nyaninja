@@ -1,19 +1,10 @@
+import { resolveJournalEntryMissionId } from './mission-scope.mjs';
+
 const MAX_REPLAY_ITEMS = 600;
 const DIGEST = /^[a-f0-9]{64}$/;
 
 function fail(code) {
   throw new Error(code);
-}
-
-function resolveMissionId(entry) {
-  // A journal's top-level missionId is run scope; task and evidence records may
-  // carry a narrower missionId and must win for cross-mission run histories.
-  if (typeof entry?.input?.missionId === 'string' && entry.input.missionId) return entry.input.missionId;
-  if (typeof entry?.input?.evidence?.missionId === 'string' && entry.input.evidence.missionId) {
-    return entry.input.evidence.missionId;
-  }
-  if (typeof entry?.missionId === 'string' && entry.missionId) return entry.missionId;
-  return null;
 }
 
 function classifyRecordedEvent(entry) {
@@ -44,7 +35,7 @@ export async function createMissionReplaySnapshot({ journal, missionId, limit = 
   const chainVerified = await journal.verify();
   if (!chainVerified) fail('MISSION_REPLAY_JOURNAL_INTEGRITY_FAILED');
 
-  const matching = journal.entries.filter(entry => resolveMissionId(entry) === missionId);
+  const matching = journal.entries.filter(entry => resolveJournalEntryMissionId(entry) === missionId);
   const selected = matching.slice(-limit);
   const items = selected.map(entry => {
     const validPreviousHash = entry.seq === 1
