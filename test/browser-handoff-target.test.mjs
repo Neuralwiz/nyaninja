@@ -1,10 +1,30 @@
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { selectBrowserHandoffTarget, resolveBrowserHandoffId } from '../src/runner/browser-handoff-target.mjs';
+import { filterBrowserLiveViewTargets, selectBrowserHandoffTarget, resolveBrowserHandoffId } from '../src/runner/browser-handoff-target.mjs';
 
 const first = { pageUrl: 'https://example.com/first', url: 'https://live.browser.run/first', title: 'First' };
 const second = { pageUrl: 'https://skills.example/assessment?step=2', url: 'https://live.browser.run/second', title: 'Assessment' };
+
+
+test('Live View candidates are restricted to the active Mission page and target', () => {
+  const missionTarget = { ...second, targetId: 'target-mission' };
+  const otherMissionTarget = { ...second, targetId: 'target-other-mission' };
+  const candidates = filterBrowserLiveViewTargets(
+    [first, missionTarget, otherMissionTarget], second.pageUrl, 'target-mission'
+  );
+  assert.deepEqual(candidates, [missionTarget]);
+  assert.deepEqual(filterBrowserLiveViewTargets([first, second], null), []);
+  assert.deepEqual(filterBrowserLiveViewTargets([first, second], 'https://other.example/'), []);
+});
+
+test('Live View URL fallback remains ambiguous when two Mission tabs share the same page URL', () => {
+  const a = { ...second, targetId: undefined, url: 'https://live.browser.run/a' };
+  const b = { ...second, targetId: undefined, url: 'https://live.browser.run/b' };
+  const candidates = filterBrowserLiveViewTargets([a, b], second.pageUrl, 'target-mission');
+  assert.equal(candidates.length, 2);
+  assert.equal(selectBrowserHandoffTarget(candidates, second.pageUrl), null);
+});
 
 test('handoff selects the live view matching the active page, not array order', () => {
   assert.equal(selectBrowserHandoffTarget([first, second], 'https://skills.example/assessment?step=2#section'), second);
@@ -14,6 +34,7 @@ test('handoff selects the live view matching the active page, not array order', 
 test('handoff refuses to guess when multiple live tabs cannot be matched', () => {
   assert.equal(selectBrowserHandoffTarget([first, second], null), null);
   assert.equal(selectBrowserHandoffTarget([first, second], 'https://other.example/'), null);
+  assert.equal(selectBrowserHandoffTarget([first], 'https://other.example/'), null, 'a single unrelated tab is not a safe fallback when an active URL is known');
 });
 
 test('handoff may use the only valid live tab when no active URL is available', () => {

@@ -3426,7 +3426,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         // executed at least one program in this Mission.
         const { view, target } = await resolveBrowserHandoff({
           snapshot: async () => browserSnapshotTool?.execute({ maxNodes: 10, marks: false }),
-          liveView: () => executionAgent.getBrowserLiveView()
+          liveView: () => executionAgent.getBrowserLiveView({ missionFence: currentMissionRunFence() })
         });
         if (!target) return { handoffRequired: false, reason: view?.targets?.length > 1
           ? 'BROWSER_ACTIVE_TAB_AMBIGUOUS' : 'BROWSER_SESSION_NOT_ACTIVE' };

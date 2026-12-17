@@ -14,6 +14,7 @@ import {
 import { standaloneArtifactBundle, validateNinjaBuildArtifactBundle } from "../build/ninja-build-plan.mjs";
 import { executeReadOnlyTerminalBatch } from "./terminal-batch-executor.mjs";
 import { createBrowserTabScopeStore } from "./browser-tab-scope-store.mjs";
+import { filterBrowserLiveViewTargets } from "./browser-handoff-target.mjs";
 
 const MAX_TERMINAL_OUTPUT_CHARS = 10_000;
 const MAX_TERMINAL_OUTPUT_BYTES = MAX_TERMINAL_OUTPUT_CHARS * 4;
@@ -1042,20 +1043,39 @@ export class NyaNinjaExecutionAgent extends Agent {
     return this.browserTabScopeStore.clear({ missionFence });
   }
 
-  async getBrowserLiveView() {
-    const view = await this.browser.liveView({ mode: "tab" });
-    if (!view) return null;
-    return {
-      targets: view.targets
-        .filter(target => typeof target.pageUrl === "string" && /^https?:\/\//i.test(target.pageUrl) &&
-          typeof target.url === "string" && target.url.startsWith("https://live.browser.run/"))
-        .map(target => ({
+  getBrowserLiveView({ missionFence } = {}) {
+    return this.runBrowserExclusive(async () => {
+      let guard = null;
+      try {
+        guard = await this.createMissionFenceGuard(missionFence);
+        const scope = await this.browserTabScopeStore.get({ missionFence });
+        if (!scope) return { targets: [], expiresInMs: null };
+        const restored = await this.executeBrowserProgram(buildTabsProgram({
+          op: "restore", targetId: scope.activeTargetId ?? scope.rootTargetId, scope
+        }), guard);
+        const payload = restored?.status === "completed" ? restored.result?.nyaninja : null;
+        if (!payload || payload.error || !payload.scope) {
+          if (payload?.error === "BROWSER_TAB_SCOPE_LOST" || payload?.error === "BROWSER_TAB_SCOPE_UNAVAILABLE") {
+            await this.browserTabScopeStore.clear({ missionFence });
+          }
+          return { targets: [], expiresInMs: null };
+        }
+        await this.browserTabScopeStore.set({ scope: payload.scope, missionFence });
+        const view = await this.browser.liveView({ mode: "tab" });
+        await guard.assertCurrent();
+        if (!view) return null;
+        const targets = filterBrowserLiveViewTargets(
+          view.targets, payload.url, payload.scope.activeTargetId
+        ).map(target => ({
           title: String(target.title ?? "").slice(0, 180),
           pageUrl: target.pageUrl.slice(0, 2000),
           url: target.url
-        })),
-      expiresInMs: view.expiresInMs
-    };
+        }));
+        return { targets, expiresInMs: view.expiresInMs };
+      } catch {
+        return { targets: [], expiresInMs: null };
+      } finally { guard?.close(); }
+    });
   }
 }
 
