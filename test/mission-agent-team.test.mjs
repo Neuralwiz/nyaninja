@@ -60,6 +60,31 @@ test('inbox returns only messages addressed to the agent or team and supports cu
   assert.equal(next.messages.length, 0);
 });
 
+test('multi-task agents can read inbox through the trusted task binding only', async () => {
+  const { coordinator, mission } = fixture();
+  mission.compiledPlan.tasks.push({
+    id: 'architect_review_task',
+    worker: { id: 'architect', version: '1' }
+  });
+  const tool = createMissionAgentMessageTool({
+    coordinator, projectId: 'project', missionId: 'mission', agentId: 'architect'
+  });
+
+  const inbox = await tool.execute({ action: 'inbox', limit: 10 }, {
+    taskId: 'architect_review_task'
+  });
+  assert.equal(inbox.status, 'ok');
+
+  await assert.rejects(
+    () => tool.execute({ action: 'inbox' }),
+    /MISSION_AGENT_TASK_BINDING_REQUIRED/
+  );
+  await assert.rejects(
+    () => tool.execute({ action: 'inbox' }, { taskId: 'builder_task' }),
+    /MISSION_AGENT_TASK_NOT_ASSIGNED/
+  );
+});
+
 test('agent cannot spoof sender identity or message to an unknown profile', async () => {
   const { coordinator } = fixture();
   const tool = createMissionAgentMessageTool({ coordinator, projectId: 'project', missionId: 'mission', agentId: 'architect' });
