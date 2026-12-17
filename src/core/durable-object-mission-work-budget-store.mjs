@@ -10,7 +10,7 @@ const HASH = /^[a-f0-9]{64}$/;
 const KEY_PREFIX = 'nyaninja:mission-compute-work:v1:';
 const fail = code => { throw new Error(code); };
 const digest = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
-const validUnits = value => Number.isSafeInteger(value) && value >= 0 && value <= 1_000_000_000;
+const validUnits = value => Number.isSafeInteger(value) && value >= 0;
 
 function normalizeFence(fence) {
   if (!fence || typeof fence !== 'object' || Array.isArray(fence)) fail('MISSION_WORK_FENCE_INVALID');
