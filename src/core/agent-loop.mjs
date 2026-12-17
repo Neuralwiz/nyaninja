@@ -3,7 +3,7 @@ import {boundedPayload,canonicalJson,memoryJournalStore,RunJournal} from './jour
 import {isPlainObject,validateToolArguments} from './tool-registry.mjs';
 import {toolCallSubject} from './tool-subject.mjs';
 import {buildSystemSelfModel,formatSystemSelfModel} from './system-self-model.mjs';
-import {createProgressLedger,describeNoProgress} from './progress-ledger.mjs';
+import {createProgressLedger,describeNoProgress,progressActionFingerprint} from './progress-ledger.mjs';
 import {createMissionInertiaController} from './mission-inertia-controller.mjs';
 import {classifyExecutionBlocker,buildExecutionRecoveryInstruction} from './execution-recovery.mjs';
 import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
@@ -565,6 +565,21 @@ export async function runAgent({
     const receipt=await record({kind:'tool',name:requestedToolName,status:'blocked',input:call?.arguments||null,output:{reason:'TOOL_RETRY_SUPPRESSED',previousReason:suppressedReason}});
     messages.push({role:'tool',name:requestedToolName,toolCallId:call.id,content:bounded({status:'blocked',reason:'TOOL_RETRY_SUPPRESSED',previousReason:suppressedReason,recoveryHint,receipt:receipt.id})});
     emit({type:'agent.tool_retry_suppressed',name:requestedToolName,reason:suppressedReason});
+    continue;
+   }
+   const actionFingerprint=progressActionFingerprint(requestedToolName,call?.arguments??null);
+   const frozenStrategy=tool?inertiaController.getActionFreeze(requestedToolName,actionFingerprint,now()):null;
+   if(frozenStrategy) {
+    {const early=await drain();if(early)return early;}
+    const receipt=await record({kind:'tool',name:requestedToolName,status:'blocked',input:call?.arguments??null,output:{
+     reason:'MISSION_STRATEGY_FROZEN',strategyId:frozenStrategy.key,failure:frozenStrategy.failure,frozenUntilMs:frozenStrategy.untilMs
+    }});
+    const recoveryHint='This exact tool/action strategy is temporarily frozen after repeated identical failures. Do not retry it. Change the approach or wait for the bounded freeze to expire.';
+    messages.push({role:'tool',name:requestedToolName,toolCallId:call.id,content:bounded({
+     status:'blocked',reason:'MISSION_STRATEGY_FROZEN',strategyId:frozenStrategy.key,
+     failure:frozenStrategy.failure,frozenUntilMs:frozenStrategy.untilMs,recoveryHint,receipt:receipt.id
+    })});
+    emit({type:'agent.strategy_frozen',name:requestedToolName,strategyId:frozenStrategy.key,frozenUntilMs:frozenStrategy.untilMs});
     continue;
    }
    if(tool?.concurrency!=='parallel'){const early=await drain();if(early)return early;}
