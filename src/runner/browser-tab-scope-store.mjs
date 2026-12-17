@@ -84,8 +84,11 @@ export function createBrowserTabScopeStore({ storage, assertMissionRunFence, now
         await assertMissionRunFence(missionFence);
         const key = keyFor(missionFence.missionId);
         const prior = await storage.get(key);
-        if (prior?.version === 1 && prior.projectId === missionFence.projectId &&
-            prior.missionId === missionFence.missionId) {
+        const priorIsLive = prior?.version === 1 && prior.projectId === missionFence.projectId &&
+          prior.missionId === missionFence.missionId && Number.isSafeInteger(prior.expiresAt) &&
+          prior.expiresAt > now();
+        if (prior && !priorIsLive) await storage.delete(key);
+        if (priorIsLive) {
           if (Number.isSafeInteger(prior.generation) && prior.generation > missionFence.generation) {
             throw new Error("BROWSER_TAB_SCOPE_STALE_FENCE");
           }
