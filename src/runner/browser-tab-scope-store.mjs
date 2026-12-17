@@ -82,7 +82,7 @@ export function createBrowserTabScopeStore({ storage, assertMissionRunFence, now
         if (!validFence(missionFence)) throw new Error("MISSION_RUN_FENCE_REQUIRED");
         const normalized = normalizeScope(scope);
         await assertMissionRunFence(missionFence);
-        const key = keyFor(missionFence.missionId);
+        const key = keyFor(missionFence.projectId, missionFence.missionId);
         const prior = await storage.get(key);
         const priorIsLive = prior?.version === 1 && prior.projectId === missionFence.projectId &&
           prior.missionId === missionFence.missionId && Number.isSafeInteger(prior.expiresAt) &&
