@@ -1130,9 +1130,16 @@ export function buildTabsProgram({ op, targetId = null, url = null, scope = null
       }
       if (!changed) break;
     }
-    const allowedTargetIds = [...allowed].filter(id => pages.some(info => info.targetId === id)).slice(0, 64);
+    const liveAllowed = [...allowed].filter(id => id !== rootTargetId && pages.some(info => info.targetId === id));
+    // The run root is the security anchor: never let page ordering or a crowded popup tree evict it.
+    const activeAllowed = active && active !== rootTargetId && allowed.has(active) && pages.some(info => info.targetId === active) ? [active] : [];
+    const allowedTargetIds = [...new Set([rootTargetId, ...activeAllowed, ...liveAllowed])].slice(0, 64);
     scope = { rootTargetId, allowedTargetIds };
-    const tabs = pages.filter(info => allowed.has(info.targetId)).slice(0, 64).map(info => ({
+    const visiblePages = pages.filter(info => allowed.has(info.targetId));
+    const rootPage = visiblePages.find(info => info.targetId === rootTargetId);
+    const activePage = visiblePages.find(info => info.targetId === active && info.targetId !== rootTargetId);
+    const orderedPages = [...(rootPage ? [rootPage] : []), ...(activePage ? [activePage] : []), ...visiblePages.filter(info => info.targetId !== rootTargetId && info.targetId !== active)];
+    const tabs = orderedPages.slice(0, 64).map(info => ({
       targetId: info.targetId, url: String(info.url ?? '').slice(0, 300), title: String(info.title ?? '').slice(0, 160),
       active: info.targetId === active, openedByActive: Boolean(active) && info.openerId === active
     }));
@@ -1148,7 +1155,9 @@ export function buildTabsProgram({ op, targetId = null, url = null, scope = null
     const created = await browser.cdp({ method: 'Target.createTarget', params: { url } });
     const openedTargetId = created?.result?.targetId ?? created?.targetId ?? null;
     if (!openedTargetId) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: 'BROWSER_TAB_OPEN_UNVERIFIED', tabs: initial.tabs, scope: initial.scope } };
-    initial.scope.allowedTargetIds = [...new Set([...initial.scope.allowedTargetIds, openedTargetId])].slice(0, 64);
+    const activeId = initial.tabs.find(tab => tab.active)?.targetId ?? null;
+    const retained = initial.scope.allowedTargetIds.filter(id => id !== initial.scope.rootTargetId && id !== activeId && id !== openedTargetId).slice(-61);
+    initial.scope.allowedTargetIds = [...new Set([initial.scope.rootTargetId, ...(activeId && activeId !== initial.scope.rootTargetId ? [activeId] : []), ...retained, openedTargetId])].slice(0, 64);
     scope = initial.scope;
     await browser.attachToTarget({ targetId: openedTargetId });
   }
