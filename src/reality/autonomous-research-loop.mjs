@@ -21,6 +21,30 @@ const TRANSITIONS = {
 
 const normalizedEvidenceDescription = value => value.trim().toLocaleLowerCase('en-US');
 const gapId = value => 'gap-' + sha256(value).slice(0, 16);
+function buildResearchGraph({ question, hypotheses, challenges, experiments, evidence, gaps }) {
+  const nodes = [
+    { id: 'question:root', type: 'question', status: 'active', label: question },
+    ...hypotheses.map(item => ({ id: 'hypothesis:' + item.id, type: 'hypothesis', status: 'unverified', label: item.claim })),
+    ...evidence.map(item => ({ id: 'evidence:' + item.id, type: 'evidence', status: item.status, label: item.description,
+      provenance: item.sourceRef ? 'source_referenced' : 'source_missing' })),
+    ...experiments.map(item => ({ id: 'experiment:' + item.id, type: 'experiment', status: item.admission, label: item.question })),
+    ...challenges.map(item => ({ id: 'challenge:' + item.id, type: 'challenge', status: 'proposed', label: item.counterexample })),
+    ...gaps.map(item => ({ id: 'gap:' + item.id, type: 'knowledge_gap', status: item.status, label: item.question,
+      reason: item.reason, priority: item.priority }))
+  ].sort((a,b) => a.id.localeCompare(b.id));
+  const edges = [
+    ...hypotheses.flatMap(item => item.evidenceRefs.map(ref => ({ from: 'hypothesis:' + item.id, to: 'evidence:' + ref, relation: 'references' }))),
+    ...challenges.map(item => ({ from: 'challenge:' + item.id, to: 'hypothesis:' + item.targetHypothesisId, relation: 'challenges' })),
+    ...experiments.flatMap(item => item.discriminates.map(ref => ({ from: 'experiment:' + item.id, to: 'hypothesis:' + ref, relation: 'discriminates' }))),
+    ...gaps.flatMap(item => [
+      { from: 'experiment:' + item.targetId, to: 'gap:' + item.id, relation: 'has_gap' },
+      ...item.evidenceRefs.map(ref => ({ from: 'gap:' + item.id, to: 'evidence:' + ref, relation: 'observed_candidate' }))
+    ])
+  ].sort((a,b) => a.from.localeCompare(b.from) || a.relation.localeCompare(b.relation) || a.to.localeCompare(b.to));
+  const body = { schema: 'nyaninja/research/reality-graph/v1', nodes, edges };
+  return { ...body, graphSha256: sha256(body) };
+}
+
 
 /**
  * Required evidence is satisfied only by source-linked measurements or publications.
