@@ -34,7 +34,10 @@ function buildResearchGraph({ question, hypotheses, challenges, experiments, evi
   ].sort((a,b) => a.id.localeCompare(b.id));
   const edges = [
     ...hypotheses.flatMap(item => item.evidenceRefs.map(ref => ({ from: 'hypothesis:' + item.id, to: 'evidence:' + ref, relation: 'references' }))),
-    ...challenges.flatMap(item => [\n      { from: 'challenge:' + item.id, to: 'hypothesis:' + item.targetHypothesisId, relation: 'challenges' },\n      ...(item.evidenceRef ? [{ from: 'challenge:' + item.id, to: 'evidence:' + item.evidenceRef, relation: 'references' }] : [])\n    ]),
+    ...challenges.flatMap(item => [
+      { from: 'challenge:' + item.id, to: 'hypothesis:' + item.targetHypothesisId, relation: 'challenges' },
+      ...(item.evidenceRef ? [{ from: 'challenge:' + item.id, to: 'evidence:' + item.evidenceRef, relation: 'references' }] : [])
+    ]),
     ...experiments.flatMap(item => item.discriminates.map(ref => ({ from: 'experiment:' + item.id, to: 'hypothesis:' + ref, relation: 'discriminates' }))),
     ...gaps.flatMap(item => [
       item.type === 'hypothesis_coverage'
@@ -174,8 +177,10 @@ export function planAutonomousResearch(input = {}) {
   ].sort((a,b) => a.priority-b.priority || a.id.localeCompare(b.id));
   const weakEvidence = normalizedEvidence.filter(e => ['assumption','generated','derived','missing'].includes(e.status)).map(e => e.id);
   const state = selected.length ? 'proposed' : 'blocked';
+  const realityGraph = buildResearchGraph({ question, hypotheses: normalizedHypotheses, challenges: normalizedChallenges,
+    experiments: ranked, evidence: normalizedEvidence, gaps: knowledgeGaps });
   const body = {
-    schema: AUTONOMOUS_RESEARCH_SCHEMA, question,
+    schema: AUTONOMOUS_RESEARCH_SCHEMA, question, realityGraph,
     hypotheses: normalizedHypotheses,
     adversarialReview: { challenges: normalizedChallenges,
       unchallengedHypotheses: normalizedHypotheses.filter(h => !normalizedChallenges.some(c => c.targetHypothesisId === h.id)).map(h => h.id) },
