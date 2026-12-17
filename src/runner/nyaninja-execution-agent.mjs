@@ -6,7 +6,7 @@ import { Browser, browserRun } from "agents/browser";
 import { browserTool } from "agents/browser/ai-sdk";
 import { isUserProjectWorkspacePath } from "../policy/project-workspace-paths.mjs";
 import { assertWorkspaceSnapshotPaths } from "./repository-workspace-preflight.mjs";
-import { MAX_BROWSER_PROGRAM_CHARS } from "../adapters/browser/page-agent.mjs";
+import { buildTabsProgram, MAX_BROWSER_PROGRAM_CHARS } from "../adapters/browser/page-agent.mjs";
 import {
   CONTAINER_FILE_SCRIPT, EXECUTION_CAPACITY_SCRIPT, MAX_DOWNLOAD_BYTES, MAX_RUNNING_JOBS, MAX_UPLOAD_BYTES, TERMINAL_JOB_SCRIPT, TERMINAL_JOB_WRAPPER,
   TERMINAL_SESSION_WRAPPER, readHeadTail, terminalText, validateJobInput, validateTerminalBatchInput
@@ -224,6 +224,7 @@ async function runPython(container, script, input) {
  */
 export class NyaNinjaExecutionAgent extends Agent {
   terminalQueue = Promise.resolve();
+  browserQueue = Promise.resolve();
   browser = new Browser({
     provider: browserRun(this.env.BROWSER, { keepAliveMs: BROWSER_KEEP_ALIVE_MS, ...this.previewHostOptions() })
   });
@@ -951,31 +952,76 @@ export class NyaNinjaExecutionAgent extends Agent {
     return { count: new Set(paths).size };
   }
 
-  async executeBrowser({ code, missionFence } = {}) {
-    if (typeof code !== "string" || !code.trim() || code.length > MAX_BROWSER_PROGRAM_CHARS) {
-      return { status: "error", error: "BROWSER_CODE_INVALID" };
-    }
-    let guard = null;
-    try {
-      guard = await this.createMissionFenceGuard(missionFence);
-      const tool = browserTool({
-        browser: this.browser,
-        loader: this.env.LOADER,
-        scope: "nyaninja-chat",
-        timeoutMs: 120_000
-      });
-      // AI SDK execution options carry AbortSignal to the browser tool. The lease
-      // monitor aborts it on loss; the post-check prevents stale results being accepted.
-      const result = await tool.execute({ code }, { scope: "nyaninja-chat", abortSignal: guard.signal });
-      await guard.assertCurrent();
-      return result;
-    } catch (error) {
-      const message = String(error?.message ?? "Browser execution failed")
-        .replace(/(?:sk|xai)-[A-Za-z0-9_-]{12,}/gi, "[redacted]")
-        .replace(/[A-Za-z0-9+/]{40,}={0,2}/g, "[redacted]")
-        .slice(0, 240);
-      return { status: "error", error: message };
-    } finally { guard?.close(); }
+  runBrowserExclusive(operation) {
+    const execution = this.browserQueue.then(operation);
+    this.browserQueue = execution.catch(() => undefined);
+    return execution;
+  }
+
+  async executeBrowserProgram(code, guard) {
+    const tool = browserTool({
+      browser: this.browser,
+      loader: this.env.LOADER,
+      scope: "nyaninja-chat",
+      timeoutMs: 120_000
+    });
+    const result = await tool.execute({ code }, { scope: "nyaninja-chat", abortSignal: guard.signal });
+    await guard.assertCurrent();
+    return result;
+  }
+
+  browserExecutionError(error) {
+    return String(error?.message ?? "Browser execution failed")
+      .replace(/(?:sk|xai)-[A-Za-z0-9_-]{12,}/gi, "[redacted]")
+      .replace(/[A-Za-z0-9+/]{40,}={0,2}/g, "[redacted]")
+      .slice(0, 240);
+  }
+
+  executeBrowser({ code, missionFence } = {}) {
+    return this.runBrowserExclusive(async () => {
+      if (typeof code !== "string" || !code.trim() || code.length > MAX_BROWSER_PROGRAM_CHARS) {
+        return { status: "error", error: "BROWSER_CODE_INVALID" };
+      }
+      let guard = null;
+      try {
+        guard = await this.createMissionFenceGuard(missionFence);
+        return await this.executeBrowserProgram(code, guard);
+      } catch (error) {
+        return { status: "error", error: this.browserExecutionError(error) };
+      } finally { guard?.close(); }
+    });
+  }
+
+  executeBrowserScoped({ code, missionFence } = {}) {
+    return this.runBrowserExclusive(async () => {
+      if (typeof code !== "string" || !code.trim() || code.length > MAX_BROWSER_PROGRAM_CHARS) {
+        return { status: "error", error: "BROWSER_CODE_INVALID" };
+      }
+      let guard = null;
+      try {
+        guard = await this.createMissionFenceGuard(missionFence);
+        const scope = await this.browserTabScopeStore.get({ missionFence });
+        const preflightCode = scope
+          ? buildTabsProgram({ op: "switch", targetId: scope.activeTargetId ?? scope.rootTargetId, scope })
+          : buildTabsProgram({ op: "new_root" });
+        const preflight = await this.executeBrowserProgram(preflightCode, guard);
+        const payload = preflight?.status === "completed" ? preflight.result?.nyaninja : null;
+        if (!payload || payload.error || !payload.scope) {
+          if (payload?.error === "BROWSER_TAB_SCOPE_LOST" || payload?.error === "BROWSER_TAB_SCOPE_UNAVAILABLE") {
+            await this.browserTabScopeStore.clear({ missionFence });
+          }
+          throw new Error(payload?.error ?? "BROWSER_TAB_SCOPE_PREFLIGHT_FAILED");
+        }
+        await this.browserTabScopeStore.set({ scope: payload.scope, missionFence });
+        const result = await this.executeBrowserProgram(code, guard);
+        if (result?.status === "completed" && result.result?.nyaninja?.recoveredBlockedPage) {
+          await this.browserTabScopeStore.clear({ missionFence });
+        }
+        return result;
+      } catch (error) {
+        return { status: "error", error: this.browserExecutionError(error) };
+      } finally { guard?.close(); }
+    });
   }
 
   async getBrowserTabScope({ missionFence } = {}) {
