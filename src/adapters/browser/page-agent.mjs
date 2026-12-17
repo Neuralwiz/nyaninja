@@ -1144,7 +1144,7 @@ export function buildTabsProgram({ op, targetId = null, url = null, scope = null
       targetId: info.targetId, url: String(info.url ?? '').slice(0, 300), title: String(info.title ?? '').slice(0, 160),
       active: info.targetId === active, openedByActive: Boolean(active) && info.openerId === active
     }));
-    return { tabs, scope };
+    return { tabs, scope, activeTargetId: active };
   };
   if (op === 'adopt_root') {
     const activeInfo = pick(await browser.cdp({ method: 'Target.getTargetInfo', sessionId: 'active' }), 'targetInfo');
@@ -1153,6 +1153,7 @@ export function buildTabsProgram({ op, targetId = null, url = null, scope = null
     scope = { rootTargetId: activeTargetId, allowedTargetIds: [activeTargetId] };
     const adopted = await inspect();
     if (adopted.error) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: adopted.error, tabs: [], scope: null } };
+    if (adopted.activeTargetId !== activeTargetId) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: 'BROWSER_TAB_ROOT_ADOPT_UNVERIFIED', tabs: [], scope: null } };
     const state = await safeState({});
     return finish({ kind: 'tabs', tabs: adopted.tabs, scope: adopted.scope, url: state?.url ?? null, title: state?.title ?? null });
   }
@@ -1165,12 +1166,14 @@ export function buildTabsProgram({ op, targetId = null, url = null, scope = null
     await settle();
     const rooted = await inspect();
     if (rooted.error) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: rooted.error, tabs: [], scope: null } };
+    if (rooted.activeTargetId !== openedTargetId) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: 'BROWSER_TAB_ROOT_ATTACH_UNVERIFIED', tabs: [], scope: null } };
     const state = await safeState({});
     return finish({ kind: 'tabs', tabs: rooted.tabs, scope: rooted.scope, url: state?.url ?? null, title: state?.title ?? null });
   }
   const initial = await inspect();
   if (initial.error) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: initial.error, tabs: [], scope: initial.scope } };
   if (op === 'list') return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', tabs: initial.tabs, scope: initial.scope } };
+  let openedTargetId = null;
   if (op === 'switch' || op === 'restore') {
     const restoreTargetId = op === 'restore' && !initial.scope.allowedTargetIds.includes(targetId)
       ? initial.scope.rootTargetId : targetId;
@@ -1178,7 +1181,7 @@ export function buildTabsProgram({ op, targetId = null, url = null, scope = null
     await browser.attachToTarget({ targetId: restoreTargetId });
   } else if (op === 'open') {
     const created = await browser.cdp({ method: 'Target.createTarget', params: { url } });
-    const openedTargetId = created?.result?.targetId ?? created?.targetId ?? null;
+    openedTargetId = created?.result?.targetId ?? created?.targetId ?? null;
     if (!openedTargetId) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: 'BROWSER_TAB_OPEN_UNVERIFIED', tabs: initial.tabs, scope: initial.scope } };
     const activeId = initial.tabs.find(tab => tab.active)?.targetId ?? null;
     const retained = initial.scope.allowedTargetIds.filter(id => id !== initial.scope.rootTargetId && id !== activeId && id !== openedTargetId).slice(-61);
@@ -1189,6 +1192,8 @@ export function buildTabsProgram({ op, targetId = null, url = null, scope = null
   await settle();
   const final = await inspect();
   if (final.error) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: final.error, tabs: [], scope: final.scope } };
+  if (op === 'switch' && final.activeTargetId !== targetId) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: 'BROWSER_TAB_SWITCH_UNVERIFIED', tabs: final.tabs, scope: final.scope } };
+  if (op === 'open' && final.activeTargetId !== openedTargetId) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: 'BROWSER_TAB_OPEN_UNVERIFIED', tabs: final.tabs, scope: final.scope } };
   const state = await safeState({});
   return finish({ kind: 'tabs', tabs: final.tabs, scope: final.scope, url: state?.url ?? null, title: state?.title ?? null });
 }`;
