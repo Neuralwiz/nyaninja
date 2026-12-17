@@ -90,7 +90,7 @@ export function createMissionWorkerModelExecutor({ modelFactory, journal } = {})
 
       const goal = [
         'You are the specialist assigned to one bounded Mission task.',
-        'Your identity and role are pinned by the committed Mission plan.',
+        'Your identity and role are pinned by the committed Mission plan: ' + worker.id + '@' + worker.version + ' — ' + worker.role + '.',
         'Task objective: ' + task.goal,
         'You have exactly one authorized read-only tool: ' + tool.name + '.',
         'Call that tool exactly once with these exact arguments, without changing, adding or omitting any field:',
