@@ -558,7 +558,7 @@ test('large payloads ride a placeholder envelope that is never shown as a screen
   assert.equal(out.type, 'browser_screenshot');
   assert.equal(out.nyaninja.carrier, true);
   assert.equal(out.nyaninja.html, html);
-  const [, , , , read] = createBrowserTools({ runBrowser: async () => ({ status: 'completed', result: out }) });
+  const read = createBrowserTools({ runBrowser: async () => ({ status: 'completed', result: out }) }).find(tool => tool.name === 'browser_read');
   const output = await read.execute({});
   assert.match(output.text, /Order 1042 levererad/);
 });
