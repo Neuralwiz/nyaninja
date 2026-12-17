@@ -141,3 +141,20 @@ test('a candidate that does not beat the baseline by the required margin is not 
   const decision = evaluateMissionEvolutionCycle({ cycle, results: rows });
   assert.equal(decision.status, 'no_candidate_promoted');
 });
+
+test('generation-wide cost budget blocks individually eligible candidates when combined spend is too high', () => {
+  const cycle = createMissionEvolutionCycle(input({
+    budget: { maxCandidates: 3, maxParallelism: 3, maxCostUnits: 1000, maxWallMs: 300000 }
+  }));
+  const rows = [
+    result('candidate-a', { costUnits: 400, metrics: { verified_tasks_per_cost: 1.1 } }),
+    result('candidate-b', { costUnits: 400, metrics: { verified_tasks_per_cost: 1.2 } }),
+    result('candidate-c', { costUnits: 400, metrics: { verified_tasks_per_cost: 1.3 } })
+  ];
+  const decision = evaluateMissionEvolutionCycle({ cycle, results: rows });
+  assert.equal(decision.status, 'no_candidate_promoted');
+  assert.equal(decision.selectedCandidateId, null);
+  assert.deepEqual(decision.budget, {
+    maxCostUnits: 1000, totalCostUnits: 1200, costWithinBudget: false
+  });
+});
