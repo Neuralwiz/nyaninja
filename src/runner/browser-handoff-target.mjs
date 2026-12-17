@@ -14,6 +14,25 @@ function pageIdentity(value) {
   }
 }
 
+/**
+ * Restrict Live View candidates to the active tab owned by the current Mission.
+ * Prefer an exact CDP target ID when the provider exposes one; otherwise use the
+ * normalized active page URL. An unknown active page must never fall back to all tabs.
+ */
+export function filterBrowserLiveViewTargets(targets, activePageUrl, activeTargetId = null) {
+  const active = pageIdentity(activePageUrl);
+  if (!active || !Array.isArray(targets)) return [];
+  return targets.filter(target => {
+    if (!target || typeof target !== 'object' ||
+        typeof target.pageUrl !== 'string' || pageIdentity(target.pageUrl) !== active ||
+        typeof target.url !== 'string' || !target.url.startsWith('https://live.browser.run/')) return false;
+    if (typeof activeTargetId === 'string' && typeof target.targetId === 'string') {
+      return target.targetId === activeTargetId;
+    }
+    return true;
+  });
+}
+
 export function selectBrowserHandoffTarget(targets, activePageUrl) {
   if (!Array.isArray(targets)) return null;
   const candidates = targets.filter(target =>
