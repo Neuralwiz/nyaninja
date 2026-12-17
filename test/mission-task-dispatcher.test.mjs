@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { ToolRegistry } from '../src/core/tool-registry.mjs';
 import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
@@ -672,4 +673,135 @@ test('assigned read-only worker task runs in its own bounded model loop before i
   assert.equal(toolCalls, 1);
   assert.ok(app.journal.entries.some(entry => entry.name === 'complete' && entry.kind === 'model'));
   assert.ok(app.journal.entries.some(entry => entry.name === 'read_probe' && entry.kind === 'tool' && entry.status === 'ok'));
+});
+
+
+test('assigned coding worker proposes edits that pass independent review and task-workspace CAS integration', async () => {
+  const content = 'export const value = 1;\n';
+  const fileHash = createHash('sha256').update(content).digest('hex');
+  const files = [{ path: 'src/example.mjs', content, sha256: fileHash,
+    size: Buffer.byteLength(content, 'utf8'), version: 1 }];
+  const revision = 0;
+  const manifest = { schema: 'nyaninja/project-execution-snapshot/v1', revision, files: files.map(file => ({
+    path: file.path, sha256: file.sha256, size: file.size, version: file.version
+  })) };
+  const manifestSha256 = createHash('sha256').update(JSON.stringify(manifest)).digest('hex');
+  const snapshotId = createHash('sha256')
+    .update('nyaninja:project-execution-snapshot:v1:' + manifestSha256).digest('hex').slice(0, 32);
+  const snapshot = {
+    schema: 'nyaninja/project-execution-snapshot/v1',
+    snapshotId, revision, manifestSha256, files
+  };
+  let applied = 0;
+  const workspaceStore = {
+    createExecutionSnapshot: async () => ({ snapshotId, revision, manifestSha256 }),
+    readExecutionSnapshot: async () => structuredClone(snapshot),
+    applyEdits: async ({ expectedRevision, edits }) => {
+      assert.equal(expectedRevision, 0);
+      assert.equal(edits.length, 1);
+      applied++;
+      return { revision: 1, batchId: 'batch-1' };
+    },
+    getSnapshot: async () => ({ revision: 0, files })
+  };
+  const botProfiles = [{
+    id: 'builder', version: '1.0.0', role: 'Isolated coding specialist',
+    description: 'Proposes source edits in a task snapshot.',
+    mode: 'mission_worker', maxRisk: 'write',
+    capabilities: [{ id: 'project-write', version: '1' }],
+    permissions: ['workspace.write'], workspaceScope: 'task_snapshot',
+    independentReviewRequired: true
+  }];
+  const capabilityProfiles = [{
+    id: 'project-write', version: '1', permissions: ['workspace.write'], maxRisk: 'write'
+  }];
+  const compiledPlan = compileMissionPlan({
+    plan: {
+      schema: 'nyaninja/mission-plan/v1', missionId: 'mission-coded-worker',
+      projectId: 'project-coded-worker', maxParallelism: 1,
+      tasks: [{
+        id: 'edit-source', goal: 'Add a greet helper to src/example.mjs.',
+        capability: { id: 'project-write', version: '1' }, risk: 'write',
+        permissions: ['workspace.write'], dependsOn: [],
+        context: { toolArguments: {}, workspaceFiles: ['src/example.mjs'] },
+        resultSchema: 'nyaninja/task-result/v1',
+        worker: { id: 'builder', version: '1.0.0' }
+      }]
+    },
+    capabilityProfiles, botProfiles
+  });
+  const newContent = "export const value = 1;\nexport const greet = () => 'hello';\n";
+  const proposed = {
+    edits: [{ path: 'src/example.mjs', expected_sha256: fileHash, new_content: newContent }]
+  };
+  const tools = new ToolRegistry();
+  let sharedToolExecutions = 0;
+  tools.register({
+    name: 'workspace_apply_edits', version: '1.0.0',
+    description: 'Apply edits to a private task snapshot.',
+    risk: 'write', capabilities: ['workspace.write'], effects: ['workspace.write'],
+    inputSchema: {
+      type: 'object', properties: {
+        edits: { type: 'array', minItems: 1, maxItems: 24, items: {
+          type: 'object', properties: {
+            path: { type: 'string' },
+            expected_sha256: { type: ['string', 'null'] },
+            new_content: { type: 'string' }
+          }, required: ['path', 'expected_sha256', 'new_content'], additionalProperties: false
+        } }
+      }, required: ['edits'], additionalProperties: false
+    },
+    execute: async () => { sharedToolExecutions++; throw new Error('shared project tool must not run'); }
+  });
+  let modelCalls = 0;
+  let workspaceAdapterCalls = 0;
+  const app = runtime({
+    botProfiles,
+    projectWorkspaceStore: workspaceStore,
+    executeWorkspaceTask: async input => {
+      workspaceAdapterCalls++;
+      assert.deepEqual(input.arguments, proposed);
+      assert.equal(input.taskWorkspace.baseRevision, 0);
+      return {
+        output: { status: 'candidate_ready' },
+        edits: [{ path: 'src/example.mjs', op: 'replace', expectedSha256: fileHash, content: newContent }],
+        reviewCandidate: async reviewInput => ({
+          status: 'passed', candidateDigest: reviewInput.candidateDigest,
+          reviewer: 'independent-test-reviewer'
+        })
+      };
+    },
+    missionWorkerModelFactory: async identity => {
+      assert.equal(identity.worker.id, 'builder');
+      assert.equal(identity.worker.maxRisk, 'write');
+      return {
+        provider: 'test', model: 'coding-worker-test',
+        complete: async request => {
+          modelCalls++;
+          assert.equal(request.tools.length, 1);
+          assert.equal(request.tools[0].name, 'workspace_apply_edits');
+          if (modelCalls === 1) return {
+            kind: 'tool_calls',
+            calls: [{ id: 'write-call-1', name: 'workspace_apply_edits', arguments: proposed }]
+          };
+          return { kind: 'final', text: 'I proposed the helper in the pinned source file.' };
+        }
+      };
+    }
+  });
+  const result = await app.runMissionTaskGraph({
+    compiledPlan, toolRegistry: tools,
+    missionToolBindings: [{
+      capabilityId: 'project-write', capabilityVersion: '1',
+      toolName: 'workspace_apply_edits', toolVersion: '1.0.0',
+      permissions: ['workspace.write'], toolCapabilities: ['workspace.write']
+    }]
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(result.taskStates['edit-source'].verification.status, 'passed');
+  assert.equal(applied, 1);
+  assert.equal(workspaceAdapterCalls, 1);
+  assert.equal(sharedToolExecutions, 0);
+  assert.equal(modelCalls, 2);
+  assert.equal(app.journal.entries.some(entry => entry.name === 'complete' && entry.kind === 'model'), true);
 });
