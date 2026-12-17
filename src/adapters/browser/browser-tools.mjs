@@ -198,7 +198,7 @@ export function createBrowserTools({ runBrowser, emit = () => {}, onDocument = n
       if (payload?.scope && typeof payload.scope.rootTargetId === 'string' && Array.isArray(payload.scope.allowedTargetIds)) tabScope = payload.scope;
       const output = payload && !payload.error
         ? { status: 'ok', action: request.op, tabs: payload.tabs ?? [], url: payload.url ?? null, title: payload.title ?? null, notice: noticeOf(raw), screenshot: request.op === 'list' ? null : deliverableScreenshot(evidence) }
-        : { status: 'failed', action: request.op, reason: payload?.error ?? safeError(raw), tabs: payload?.tabs ?? [], debug: payload?.debug ?? null, notice: noticeOf(raw), screenshot: null };
+        : { status: 'failed', action: request.op, reason: payload?.error ?? safeError(raw), tabs: payload?.tabs ?? [], notice: noticeOf(raw), screenshot: null };
       emit({ type: 'execution.browser_completed', tool: 'browser_tabs', status: output.status, success: output.status === 'ok' });
       return output;
     },
