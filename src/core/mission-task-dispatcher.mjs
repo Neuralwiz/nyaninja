@@ -165,7 +165,9 @@ export function createMissionTaskDispatcher({
     const taskWithResolvedArguments = { ...task, context: { ...task.context, toolArguments: args } };
     const writesWorkspace = tool.effects.includes('workspace.write') ||
       tool.effects.includes('workspace.delete') || tool.capabilities.includes('workspace.write');
-    const workerProposesWorkspaceEdits = Boolean(worker && task.risk === 'write' && writesWorkspace &&
+    const workerProposesWorkspaceEdits = Boolean(worker && task.risk === 'write' &&
+      writesWorkspace && tool.name === 'workspace_apply_edits' &&
+      Array.isArray(task.context?.workspaceFiles) && task.context.workspaceFiles.length > 0 &&
       typeof executeMissionWorkerTask === 'function');
     if (!workerProposesWorkspaceEdits) {
       const validation = validateToolArguments(tool.inputSchema, args);
