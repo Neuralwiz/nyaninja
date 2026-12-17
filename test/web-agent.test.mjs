@@ -221,6 +221,13 @@ test('browser tools run fixed programs, verify the result and never report a bro
   assert.match(buildSnapshotProgram(), /Page\.captureScreenshot/);
 });
 
+test('read-only website audit is exposed in both project-backed and no-file browser sessions', () => {
+  for (const files of [undefined, {}, []]) {
+    const names = createBrowserTools({ runBrowser: async () => ({ status: 'error' }), files }).map(tool => tool.name);
+    assert.ok(names.includes('browser_site_audit'));
+  }
+});
+
 test('approval gate binds consequential actions to a single-use owner permit and fails closed', async () => {
   const { store, permits } = permitsFor();
   const projectId = 'a'.repeat(32), missionId = 'mission-1';
