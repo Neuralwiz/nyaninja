@@ -487,6 +487,26 @@ test('browser tab ownership is restored when the WebAgent tool bundle is reconst
 });
 
 
+test('a lost Browser Run root clears durable scope and cannot be re-persisted from an error payload', async () => {
+  const root = 'B'.repeat(32);
+  let clears = 0, saves = 0;
+  const tools = Object.fromEntries(createBrowserTools({
+    getTabScope: async () => ({ rootTargetId: root, allowedTargetIds: [root] }),
+    setTabScope: async () => { saves++; },
+    clearTabScope: async () => { clears++; },
+    runBrowser: async () => completed({
+      kind: 'tabs', error: 'BROWSER_TAB_SCOPE_LOST', tabs: [],
+      scope: { rootTargetId: root, allowedTargetIds: [root] }
+    })
+  }).map(tool => [tool.name, tool]));
+  const result = await tools.browser_tabs.execute({ action: 'list' });
+  assert.equal(result.status, 'failed');
+  assert.equal(result.reason, 'BROWSER_TAB_SCOPE_LOST');
+  assert.equal(clears, 1);
+  assert.equal(saves, 0, 'an error response must never resurrect the lost root');
+});
+
+
 test('trusted Browser Run recovery invalidates a stale tab root before the next tab operation', async () => {
   const seen = [];
   let reply = completed({ kind: 'tabs', tabs: [{ targetId: 'B'.repeat(32), active: true }], scope: { rootTargetId: 'B'.repeat(32), allowedTargetIds: ['B'.repeat(32)] } });
