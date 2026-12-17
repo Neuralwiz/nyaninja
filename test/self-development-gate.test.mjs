@@ -72,6 +72,14 @@ test('review must be independent and approved', () => {
   selfReviewed.review.reviewerId = selfReviewed.candidate.authorId;
   assert.throws(() => evaluateSelfDevelopmentGate(selfReviewed), /SELF_DEVELOPMENT_REVIEW_NOT_INDEPENDENT/);
 
+  const sameVerifier = input();
+  sameVerifier.review.reviewerId = sameVerifier.checks[0].verifierId;
+  assert.throws(() => evaluateSelfDevelopmentGate(sameVerifier), /SELF_DEVELOPMENT_REVIEW_NOT_INDEPENDENT/);
+
+  const builderVerified = input();
+  builderVerified.checks[0].verifierId = builderVerified.candidate.authorId;
+  assert.throws(() => evaluateSelfDevelopmentGate(builderVerified), /SELF_DEVELOPMENT_CHECK_INVALID/);
+
   const inconclusive = input();
   inconclusive.review.verdict = 'inconclusive';
   assert.equal(evaluateSelfDevelopmentGate(inconclusive).status, 'blocked');
