@@ -144,8 +144,11 @@ export function createLegalCaseAssessment(input) {
   const assessmentDigest = createHash('sha256').update(canonicalJson(body)).digest('hex');
   return Object.freeze({
     ...body,
+    sourceReferenceDigests: Object.freeze(body.sourceReferenceDigests),
     factReferences: Object.freeze(body.factReferences.map(Object.freeze)),
+    propositionDigests: Object.freeze(body.propositionDigests),
     temporalResolutions: Object.freeze(temporalResolutions),
+    decisionReviewDigests: Object.freeze(body.decisionReviewDigests),
     openQuestions: Object.freeze(body.openQuestions),
     assessmentDigest
   });
