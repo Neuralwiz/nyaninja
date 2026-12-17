@@ -52,14 +52,6 @@ export function createMissionWorkerModelExecutor({ modelFactory, journal, messag
       const workerRunId = 'worker_' + createHash('sha256')
         .update([input.missionId, input.planDigest, input.taskId, input.claimId, worker.id, worker.version].join(':'))
         .digest('hex').slice(0, 40);
-      const model = await modelFactory({
-        worker: structuredClone(worker),
-        missionId: input.missionId,
-        taskId: input.taskId,
-        workerRunId
-      });
-      if (typeof model?.complete !== 'function') fail('MISSION_WORKER_MODEL_UNAVAILABLE');
-
       const workerRegistry = new ToolRegistry();
       let executed = false;
       let output;
@@ -92,6 +84,14 @@ export function createMissionWorkerModelExecutor({ modelFactory, journal, messag
           workspaceContext.push({ path, exists: true, sha256: file.sha256, content: file.content });
         }
       }
+      const model = await modelFactory({
+        worker: structuredClone(worker),
+        missionId: input.missionId,
+        taskId: input.taskId,
+        workerRunId
+      });
+      if (typeof model?.complete !== 'function') fail('MISSION_WORKER_MODEL_UNAVAILABLE');
+
       workerRegistry.register({
         name: tool.name,
         version: tool.version,
