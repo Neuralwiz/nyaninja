@@ -210,7 +210,7 @@ export function createMissionWorkerModelExecutor({ modelFactory, journal, messag
         ...(messageTool ? ['You also have a bounded Mission messaging tool. Use it only to read your assigned team inbox or send a concise message to another worker assigned to this same Mission. Your task identity is bound automatically; never supply a different taskId.'] : []),
         'Do not invent other tools, request broader permissions, or claim work that the tool did not perform.',
         'After the tool returns, summarize only what its result establishes and identify uncertainty.'
-      ].join('\\n\\n');
+      ].join('\n\n');
 
       const pendingEvents = [];
       const emit = event => {
