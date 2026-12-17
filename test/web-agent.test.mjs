@@ -443,6 +443,8 @@ test('tabs: scope is rooted to the current run, includes owned popup descendants
   assert.match(program, /openerId/);
   assert.match(program, /Target\.createTarget/);
   assert.match(program, /const liveAllowed =/);
+  assert.match(program, /op === 'switch' \|\| op === 'restore'/);
+  assert.match(program, /op === 'restore' && !initial\.scope\.allowedTargetIds\.includes\(targetId\)/, 'a vanished active popup falls back to the still-owned root');
   assert.match(buildTabsProgram({ op: 'new_root' }), /Target\.createTarget.*about:blank/);
   assert.match(program, /\[rootTargetId, \.\.\.activeAllowed, \.\.\.liveAllowed\]/, 'the run root is retained before popup descendants');
   assert.match(program, /const orderedPages = \[\.\.\.\(rootPage \? \[rootPage\] : \[\]\)/, 'the root tab remains visible even when browser target ordering changes');
