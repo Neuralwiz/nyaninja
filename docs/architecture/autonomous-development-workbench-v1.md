@@ -696,3 +696,23 @@ The existing Operator loop now composes evidence layers rather than creating a s
 - mission-dependency-impact builds a deterministic relative-import graph from an immutable workspace snapshot and computes direct/transitive dependents plus affected tests for a proposed edit set. mission-task-workspace includes the impact digest and report in the independent-review request and candidate digest.
 
 These are static/source-level aids. The import graph does not claim complete runtime, reflection, package-alias or generated-code coverage. Affected-test discovery is a recommendation to the verifier, not proof those tests ran. Freeze decisions do not revoke capabilities or replace Mission leases. The journal's hash chain detects mutation relative to a trusted tip; it is not a digital signature or external timestamp.
+
+## Mission agent-team communication (December 2026)
+
+The first agent-to-agent communication primitive is implemented in
+`src/core/mission-agent-team.mjs`. It binds sender identity in the trusted
+tool factory, validates typed message kinds (`proposal`, `question`,
+`evidence`, `challenge`, `handoff`, `decision`, `status`), resolves
+recipients against the registered bot profile registry when available, and
+appends messages as `mission.agent_message_posted` events through the existing
+Mission coordinator. Inbox reads are scoped to the recipient/team and support
+sequence cursors. The message event is part of the Mission event log; no second
+chat store or agent runtime is introduced.
+
+This is the durable protocol and tool surface, not yet a claim that the
+production Operator automatically spawns independent model sessions or polls
+all agent inboxes. Runtime registration, task-scheduler handoff, bounded
+agent-to-agent turn budgets, and UI streaming remain the next integration
+steps. A registered profile is not itself proof that it is assigned to a
+particular Mission; production wiring must enforce assignment before exposing
+the tool to a worker.
