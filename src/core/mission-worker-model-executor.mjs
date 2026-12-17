@@ -186,12 +186,20 @@ export function createMissionWorkerModelExecutor({ modelFactory, journal, messag
         outputSchema: {
           type: 'object',
           properties: {
-            path: { type: 'string' }, content: { type: 'string' },
-            sha256: { type: 'string' }, nextOffset: { type: ['integer', 'null'] }
+            path: { type: 'string' }, offset: { type: 'integer' },
+            content: { type: 'string' }, sha256: { type: 'string' },
+            nextOffset: { type: ['integer', 'null'] }
           },
-          required: ['path', 'content', 'sha256', 'nextOffset'],
+          required: ['path', 'offset', 'content', 'sha256', 'nextOffset'],
           additionalProperties: false
         },
+        toReceiptOutput: ({ output }) => ({
+          path: output.path, offset: output.offset, sha256: output.sha256,
+          chars: output.content.length,
+          contentDigest: createHash('sha256').update(output.content).digest('hex'),
+          nextOffset: output.nextOffset
+        }),
+        toModelOutput: ({ output }) => JSON.stringify(output),
         execute: async ({ path, offset = 0, maxChars = 24_000 } = {}) => {
           if (++workspaceReadCalls > 4 || !selectedWorkspacePaths.includes(path) ||
               !Number.isSafeInteger(offset) || offset < 0 ||
@@ -209,7 +217,7 @@ export function createMissionWorkerModelExecutor({ modelFactory, journal, messag
           }
           const content = file.content.slice(offset, offset + maxChars);
           const nextOffset = offset + content.length < file.content.length ? offset + content.length : null;
-          return { path, content, sha256: file.sha256, nextOffset };
+          return { path, offset, content, sha256: file.sha256, nextOffset };
         }
       } : null;
       if (workspaceReadTool) workerRegistry.register(workspaceReadTool);
