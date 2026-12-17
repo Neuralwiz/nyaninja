@@ -4299,7 +4299,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     });
     for (const tool of createWorkspaceEditTools({ projectCoordinator, emit, getMissionRunFence: currentMissionRunFence })) registry.register(tool);
     if (missionId) for (const tool of createProjectMemoryTools({ projectCoordinator, projectId, missionId, getRunId: () => runId, emit })) registry.register(tool);
-    if (missionId) registry.register(createMissionAgentMessageTool({ coordinator: projectCoordinator, projectId, missionId, agentId: 'operator', emit, assertMissionRunFence: assertCurrentMissionRunFence }));
+    if (missionId && typeof projectCoordinator?.getMission === 'function' &&
+        typeof projectCoordinator?.appendMissionEvent === 'function' &&
+        typeof projectCoordinator?.listEvents === 'function') {
+      registry.register(createMissionAgentMessageTool({ coordinator: projectCoordinator, projectId, missionId, agentId: 'operator', emit, assertMissionRunFence: assertCurrentMissionRunFence }));
+    }
     registry.register({
       name: 'workspace_write_file',
       description: 'Create or replace a text file in the persistent project workspace. Creating requires expectedSha256:null; replacing requires the exact current sha256 from a prior read. Never overwrite blindly.',
