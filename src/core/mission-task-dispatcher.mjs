@@ -148,9 +148,6 @@ export function createMissionTaskDispatcher({
     const worker = task.worker ? resolveBotProfile(trustedBotProfiles, task.worker, task) : null;
     const writesWorkspace = tool.effects.includes('workspace.write') ||
       tool.effects.includes('workspace.delete') || tool.capabilities.includes('workspace.write');
-    if (worker && task.risk === 'write' && !writesWorkspace) {
-      fail('MISSION_BOT_WRITE_TOOL_REQUIRES_TASK_SNAPSHOT');
-    }
     const runnerBound = runnerCapabilities.has(capability?.id + '@' + capability?.version);
     if (runnerBound && (task.risk !== 'write' || tool.risk !== 'write' ||
         !task.permissions.includes('workspace.write') ||
