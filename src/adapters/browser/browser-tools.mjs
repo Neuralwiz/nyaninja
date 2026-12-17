@@ -75,6 +75,9 @@ export function createBrowserTools({
     if (evidenceOf(raw)?.nyaninja?.recoveredBlockedPage) {
       tabScope = await getTabScope?.() ?? null;
       tabScopeLoaded = true;
+    } else if (raw?.status === 'error' && ['BROWSER_TAB_SCOPE_LOST', 'BROWSER_TAB_SCOPE_UNAVAILABLE'].includes(raw.error)) {
+      tabScope = null;
+      tabScopeLoaded = false;
     }
     return raw;
   };
