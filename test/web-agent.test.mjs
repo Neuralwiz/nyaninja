@@ -444,6 +444,7 @@ test('tabs: scope is rooted to the current run, includes owned popup descendants
   assert.match(program, /Target\.createTarget/);
   assert.match(program, /const liveAllowed =/);
   assert.match(program, /op === 'switch' \|\| op === 'restore'/);
+  assert.match(program, /op === 'restore' && final\.activeTargetId !== restoreTargetId/, 'reattachment to the Mission target is verified before any action runs');
   assert.match(program, /op === 'restore' && !initial\.scope\.allowedTargetIds\.includes\(targetId\)/, 'a vanished active popup falls back to the still-owned root');
   assert.match(buildTabsProgram({ op: 'new_root' }), /Target\.createTarget.*about:blank/);
   assert.match(buildTabsProgram({ op: 'adopt_root' }), /Target\.getTargetInfo.*active/);
