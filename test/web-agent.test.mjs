@@ -441,7 +441,7 @@ test('tabs: scope is rooted to the current run, includes owned popup descendants
   const program = buildTabsProgram({ op: 'switch', targetId: 'A'.repeat(32), scope: { rootTargetId: 'B'.repeat(32), allowedTargetIds: ['B'.repeat(32)] } });
   assert.match(program, /TAB_OUTSIDE_RUN_SCOPE/);
   assert.match(program, /openerId/);
-  assert.match(program, /Target\\.createTarget/);
+  assert.match(program, /Target\.createTarget/);
   let reply = completed({ kind: 'tabs', tabs: [{ targetId: 'B'.repeat(32), active: true }], scope: { rootTargetId: 'B'.repeat(32), allowedTargetIds: ['B'.repeat(32)] } });
   const tools = Object.fromEntries(createBrowserTools({ runBrowser: async () => reply }).map(tool => [tool.name, tool]));
   const listed = await tools.browser_tabs.execute({ action: 'list' });
@@ -456,7 +456,7 @@ test('tabs: scope is rooted to the current run, includes owned popup descendants
   const output = await act.execute({ type: 'click', ref: 'e9' });
   const modelText = act.toModelOutput({ output })[0].text;
   assert.match(modelText, /Browser notice: New tabs opened by the page/);
-  assert.equal((modelText.match(/<\\/untrusted_page_content>/g) ?? []).length, 1, 'the notice cannot close its fence');
+  assert.equal((modelText.match(/<\/untrusted_page_content>/g) ?? []).length, 1, 'the notice cannot close its fence');
 });
 
 
