@@ -431,7 +431,7 @@ export function validateBrowserUpload(input = {}) {
 export async function authorizeBrowserUpload({ args, runBrowser, permits, projectId, missionId }) {
   let request;
   try { request = validateBrowserUpload(args ?? {}); } catch (error) { return { decision: { allowed: false, reason: error.message } }; }
-  const evidence = evidenceOf(await runScopedBrowser(buildTargetProgram({ ref: request.ref })))?.nyaninja;
+  const evidence = evidenceOf(await runBrowser(buildTargetProgram({ ref: request.ref })))?.nyaninja;
   if (!evidence?.target || evidence.target.found === false) return { decision: { allowed: false, reason: 'BROWSER_TARGET_UNVERIFIABLE' } };
   let host = '';
   try { host = new URL(evidence.url).hostname; } catch {}
@@ -494,7 +494,7 @@ export async function authorizeBrowserAct({ args, runBrowser, permits, projectId
   if (!(TARGET_ACTIONS.has(action.type) && action.ref) && !pointed && !focusedActivation) return { decision: { allowed: true } };
   if (action.type === 'hover') return { decision: { allowed: true } };
   const spec = action.ref ? { ref: action.ref } : pointed ? { x: action.x, y: action.y } : { focused: true };
-  const evidence = evidenceOf(await runScopedBrowser(buildTargetProgram(spec)))?.nyaninja;
+  const evidence = evidenceOf(await runBrowser(buildTargetProgram(spec)))?.nyaninja;
   // Fail closed: if the target cannot be inspected its risk is unknown, so it does not run.
   if (!evidence) return { decision: { allowed: false, reason: 'BROWSER_TARGET_UNVERIFIABLE' } };
   if (focusedActivation && (!evidence.target || evidence.target.found !== true)) return { decision: { allowed: false, reason: 'FOCUSED_TARGET_UNREADABLE' } };
