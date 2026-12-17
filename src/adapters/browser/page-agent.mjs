@@ -1161,9 +1161,11 @@ export function buildTabsProgram({ op, targetId = null, url = null, scope = null
   const initial = await inspect();
   if (initial.error) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: initial.error, tabs: [], scope: initial.scope } };
   if (op === 'list') return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', tabs: initial.tabs, scope: initial.scope } };
-  if (op === 'switch') {
-    if (!initial.scope.allowedTargetIds.includes(targetId)) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: 'TAB_OUTSIDE_RUN_SCOPE', tabs: initial.tabs, scope: initial.scope } };
-    await browser.attachToTarget({ targetId });
+  if (op === 'switch' || op === 'restore') {
+    const restoreTargetId = op === 'restore' && !initial.scope.allowedTargetIds.includes(targetId)
+      ? initial.scope.rootTargetId : targetId;
+    if (!initial.scope.allowedTargetIds.includes(restoreTargetId)) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: 'TAB_OUTSIDE_RUN_SCOPE', tabs: initial.tabs, scope: initial.scope } };
+    await browser.attachToTarget({ targetId: restoreTargetId });
   } else if (op === 'open') {
     const created = await browser.cdp({ method: 'Target.createTarget', params: { url } });
     const openedTargetId = created?.result?.targetId ?? created?.targetId ?? null;
