@@ -50,15 +50,21 @@ export function createMissionInertiaController(state = null, config = {}) {
       const key = keyFor(item.tool, failure);
       const fingerprint = fingerprintFor(item.tool, failure);
       const priorFreeze = frozen.get(key);
-      if (item.transition === 'RESOLVED' || item.transition === 'PROGRESSED') {
-        if (priorFreeze) {
-          frozen.delete(key);
-          decisions.push({ tool: item.tool, failure, fingerprint, strategyId: key, inertia: inertiaFor(fingerprint, nowMs),
+      if (item.transition === 'RESOLVED') {
+        // Progress-ledger RESOLVED events describe a tool/action pair, not the
+        // earlier failure code. Clear the active freeze for that tool rather
+        // than incorrectly looking up a synthetic NO_NEW_EVIDENCE key.
+        const matchingFreeze = priorFreeze ?? [...frozen.values()].find(entry => entry.tool === item.tool);
+        if (matchingFreeze) {
+          frozen.delete(matchingFreeze.key);
+          decisions.push({ tool: item.tool, failure: matchingFreeze.failure, fingerprint: matchingFreeze.fingerprint,
+            strategyId: matchingFreeze.key, inertia: inertiaFor(matchingFreeze.fingerprint, nowMs),
             posture: 'resumed', directive: 'RESUME_STRATEGY', allowed: true, frozenUntilMs: null,
             reason: 'new_verified_progress_cleared_strategy_freeze' });
         }
         continue;
       }
+      if (item.transition === 'PROGRESSED') continue;
       const weight = item.transition === 'REGRESSED' ? 1.5 : item.transition === 'SHIFTED' ? 0.5 : 1;
       history.push({ fingerprint, tool: item.tool, failure, tsMs: nowMs, weight, transition: item.transition });
       while (history.length > cfg.maxHistory) history.shift();
