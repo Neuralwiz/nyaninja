@@ -9,6 +9,7 @@ import {
 const digest = value => String(value).repeat(64).slice(0, 64);
 const input = (overrides = {}) => ({
   missionId: 'mission-evolve-1',
+  projectId: 'project-evolution-lab',
   cycleId: 'generation-1',
   parentInstanceId: 'operator-main',
   baseSha: 'a'.repeat(40),
