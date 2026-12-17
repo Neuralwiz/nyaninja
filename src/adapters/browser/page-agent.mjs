@@ -934,7 +934,7 @@ const ENGINE = `
     }
   };
   const POINTER = new Set(['hover', 'drag']);
-  const pointerish = action => POINTER.has(action.type) || (action.type === 'click' && !action.ref) || (action.type === 'scroll' && Number.isFinite(action.x)) || (action.type === 'press' && !action.ref);
+  const pointerish = action => POINTER.has(action.type) || (action.type === 'click' && !action.ref) || (action.type === 'scroll' && (Number.isFinite(action.x) || Boolean(action.ref))) || (action.type === 'press' && !action.ref);
   const resolvePoint = async (ref, x, y, scroll) => {
     if (ref) { const target = await locate(ref, scroll); return target?.found ? target : { found: false, ref }; }
     const hit = await atPoint(x, y);
@@ -995,13 +995,15 @@ const ENGINE = `
     } else if (action.type === 'select') {
       matched = (await evaluate(ctx, 'select', { ref: action.ref, option: action.option }))?.matched ?? null;
     } else if (action.type === 'scroll') {
-      if (Number.isFinite(action.x)) {
+      if (Number.isFinite(action.x) || target) {
         const view = await page('viewport');
+        const x = Number.isFinite(action.x) ? action.x : target.x;
+        const y = Number.isFinite(action.y) ? action.y : target.y;
         const amount = Number.isFinite(action.amount) ? action.amount : Math.round((view?.height ?? 600) * 0.8);
-        await mouse('mouseMoved', action.x, action.y);
-        await mouse('mouseWheel', action.x, action.y, { deltaX: 0, deltaY: action.direction === 'up' ? -amount : amount });
+        await mouse('mouseMoved', x, y);
+        await mouse('mouseWheel', x, y, { deltaX: 0, deltaY: action.direction === 'up' ? -amount : amount });
         await sleep(300);
-      } else if (!action.ref) await page('scroll', { direction: action.direction ?? 'down' });
+      } else await page('scroll', { direction: action.direction ?? 'down' });
     } else if (action.type === 'back') {
       await page('back');
     } else if (action.type === 'forward') {

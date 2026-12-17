@@ -218,7 +218,7 @@ export function verifyBrowserAct({ action, evidence } = {}) {
     status = value === '[dold]' || value.includes(action.text) || (!action.ref && (changes.content || changes.game)) ? 'ok' : 'no_effect';
   }
   else if (action.type === 'select') status = evidence.matched && after.target?.value === evidence.matched ? 'ok' : 'no_effect';
-  else if (action.type === 'scroll') status = changes.scroll || action.ref || (Number.isFinite(action.x) && (changes.content || changes.visual === true || changes.game)) ? 'ok' : 'no_effect';
+  else if (action.type === 'scroll') status = changes.scroll || changes.target || changes.content || changes.visual === true || changes.game ? 'ok' : 'no_effect';
   else if (action.type === 'wait') status = action.expect?.textIncludes && !after.containsText ? 'timeout' : 'ok';
   else if (action.type === 'back' || action.type === 'forward') status = changes.url ? 'ok' : 'no_effect';
   else if (action.type === 'hover' || action.type === 'drag') status = any || changes.focus ? 'ok' : 'no_effect';
