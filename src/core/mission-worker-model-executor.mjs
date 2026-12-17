@@ -13,7 +13,7 @@ const same = (left, right) => canonicalJson(left) === canonicalJson(right);
  * with the committed task arguments. It cannot choose tools, permissions or scope.
  * Its tool receipts are appended to the parent Mission journal.
  */
-export function createMissionWorkerModelExecutor({ modelFactory, journal } = {}) {
+export function createMissionWorkerModelExecutor({ modelFactory, journal, messageToolFactory = null } = {}) {
   if (typeof modelFactory !== 'function') fail('MISSION_WORKER_MODEL_FACTORY_REQUIRED');
   if (typeof journal?.append !== 'function') fail('MISSION_WORKER_JOURNAL_REQUIRED');
 
@@ -88,12 +88,57 @@ export function createMissionWorkerModelExecutor({ modelFactory, journal } = {})
         }
       });
 
+      const messageTool = typeof messageToolFactory === 'function'
+        ? await messageToolFactory({
+            worker: structuredClone(worker), missionId: input.missionId,
+            projectId: input.projectId, taskId: input.taskId,
+            planDigest: input.planDigest, workerRunId
+          })
+        : null;
+      if (messageTool) {
+        if (messageTool.name !== 'mission_agent_message' || messageTool.risk !== 'write' ||
+            typeof messageTool.execute !== 'function' || !Array.isArray(messageTool.capabilities) ||
+            !Array.isArray(messageTool.effects) || !isRecord(messageTool.inputSchema)) {
+          fail('MISSION_WORKER_MESSAGE_TOOL_INVALID');
+        }
+        let messageCalls = 0;
+        workerRegistry.register({
+          name: messageTool.name,
+          version: messageTool.version ?? '1.0.0',
+          description: messageTool.description,
+          risk: 'write',
+          approvalPolicy: 'never',
+          idempotency: 'required',
+          capabilities: [...messageTool.capabilities],
+          effects: [...messageTool.effects],
+          inputSchema: structuredClone(messageTool.inputSchema),
+          execute: async (messageArgs, callContext) => {
+            if (++messageCalls > 2 || (messageArgs.taskId !== undefined && messageArgs.taskId !== task.id)) {
+              fail('MISSION_WORKER_MESSAGE_SCOPE_INVALID');
+            }
+            if (input.signal?.aborted) fail('MISSION_WORKER_CANCELLED');
+            if (typeof executionContext.assertMissionRunFence === 'function') {
+              await executionContext.assertMissionRunFence();
+            }
+            return messageTool.execute(
+              { ...structuredClone(messageArgs), taskId: task.id },
+              { ...callContext, taskId: task.id, missionId: input.missionId, projectId: input.projectId }
+            );
+          }
+        });
+      }
+      const workerCapabilities = [...new Set([
+        ...tool.capabilities,
+        ...(messageTool?.capabilities ?? [])
+      ])];
+
       const goal = [
         'You are the specialist assigned to one bounded Mission task.',
         'Your identity and role are pinned by the committed Mission plan: ' + worker.id + '@' + worker.version + ' — ' + worker.role + '.',
         'Task objective: ' + task.goal,
-        'You have exactly one authorized read-only tool: ' + tool.name + '.',
-        'Call that tool exactly once with these exact arguments, without changing, adding or omitting any field:',
+        'You have exactly one authorized read-only task tool: ' + tool.name + '.',
+        ...(messageTool ? ['You also have a bounded Mission messaging tool. Use it only to read your assigned team inbox or send a concise message to another worker assigned to this same Mission. Your task identity is bound automatically; never supply a different taskId.'] : []),
+        'Call the task tool exactly once with these exact arguments, without changing, adding or omitting any field:',
         canonicalJson(args),
         'Do not invent other tools, request broader permissions, or claim work that the tool did not perform.',
         'After the tool returns, summarize only what its result establishes and identify uncertainty.'
@@ -138,7 +183,12 @@ export function createMissionWorkerModelExecutor({ modelFactory, journal } = {})
         model,
         registry: workerRegistry,
         authorizeTool: async decision => {
-          if (decision?.tool?.name !== tool.name || !same(decision.arguments, args)) {
+          if (messageTool && decision?.tool?.name === messageTool.name) {
+            if (!isRecord(decision.arguments) ||
+                (decision.arguments.taskId !== undefined && decision.arguments.taskId !== task.id)) {
+              return { allowed: false, reason: 'MISSION_WORKER_MESSAGE_SCOPE_INVALID' };
+            }
+          } else if (decision?.tool?.name !== tool.name || !same(decision.arguments, args)) {
             return { allowed: false, reason: 'MISSION_WORKER_TOOL_CALL_OUT_OF_SCOPE' };
           }
           if (input.signal?.aborted) return { allowed: false, reason: 'MISSION_WORKER_CANCELLED' };
@@ -159,8 +209,8 @@ export function createMissionWorkerModelExecutor({ modelFactory, journal } = {})
         idempotency: memoryIdempotencyStore(),
         policy: runPolicy({
           maxSteps: 3,
-          maxToolCalls: 1,
-          maxCallsPerStep: 1,
+          maxToolCalls: messageTool ? 3 : 1,
+          maxCallsPerStep: messageTool ? 2 : 1,
           maxRunMs: 90_000,
           modelTimeoutMs: 60_000,
           toolTimeoutMs: 30_000,
