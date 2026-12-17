@@ -1193,6 +1193,7 @@ export function buildTabsProgram({ op, targetId = null, url = null, scope = null
   const final = await inspect();
   if (final.error) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: final.error, tabs: [], scope: final.scope } };
   if (op === 'switch' && final.activeTargetId !== targetId) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: 'BROWSER_TAB_SWITCH_UNVERIFIED', tabs: final.tabs, scope: final.scope } };
+  if (op === 'restore' && final.activeTargetId !== restoreTargetId) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: 'BROWSER_TAB_RESTORE_UNVERIFIED', tabs: final.tabs, scope: final.scope } };
   if (op === 'open' && final.activeTargetId !== openedTargetId) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: 'BROWSER_TAB_OPEN_UNVERIFIED', tabs: final.tabs, scope: final.scope } };
   const state = await safeState({});
   return finish({ kind: 'tabs', tabs: final.tabs, scope: final.scope, url: state?.url ?? null, title: state?.title ?? null });
