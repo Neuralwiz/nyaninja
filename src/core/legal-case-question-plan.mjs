@@ -88,7 +88,7 @@ export function createLegalCaseQuestionPlan(input) {
     ]), 'LEGAL_CASE_PLAN_WORK_ITEM_FIELD_UNSUPPORTED');
     if (!ID.test(item.id || '') || ids.has(item.id)) fail('LEGAL_CASE_PLAN_WORK_ITEM_ID_INVALID');
     ids.add(item.id);
-    if (!KINDS.has(item.kind) || !text(item.question, 1200) || !text(item.rationale, 800)) {
+    if (!KINDS.has(item.kind) || !text(item.question, 1200) || !text(item.rationale, 800) ||\n        (item.requiresUserInput !== undefined && typeof item.requiresUserInput !== 'boolean')) {
       fail('LEGAL_CASE_PLAN_WORK_ITEM_INVALID');
     }
     const dependsOn = stringList(item.dependsOn ?? [], 'LEGAL_CASE_PLAN_DEPENDENCIES_INVALID', 8, 64);
