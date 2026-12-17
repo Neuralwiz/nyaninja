@@ -20,10 +20,13 @@ const input = () => ({
     category,
     status: 'passed',
     evidenceDigest: sha(String(index + 2)),
+    baseCommit: 'a'.repeat(40),
+    candidateCommit: 'b'.repeat(40),
+    changeDigest: sha('1'),
     verifierId: 'ci-' + category
   })),
-  review: { verdict: 'approved', reviewerId: 'independent-reviewer', evidenceDigest: sha('6') },
-  rollback: { strategy: 'Restore the pinned base commit and prior deployment.', verified: true, evidenceDigest: sha('7') }
+  review: { verdict: 'approved', reviewerId: 'independent-reviewer', evidenceDigest: sha('6'), baseCommit: 'a'.repeat(40), candidateCommit: 'b'.repeat(40), changeDigest: sha('1') },
+  rollback: { strategy: 'Restore the pinned base commit and prior deployment.', verified: true, evidenceDigest: sha('7'), baseCommit: 'a'.repeat(40), candidateCommit: 'b'.repeat(40), changeDigest: sha('1') }
 });
 
 test('approves only a fully evidenced, independently reviewed candidate with verified rollback', () => {
@@ -82,6 +85,21 @@ test('rollback evidence is mandatory and must be verified', () => {
   const candidate = input();
   candidate.rollback.verified = false;
   assert.throws(() => evaluateSelfDevelopmentGate(candidate), /SELF_DEVELOPMENT_ROLLBACK_NOT_VERIFIED/);
+});
+
+
+test('all check, review and rollback receipts must bind to the exact candidate diff and commits', () => {
+  const staleCheck = input();
+  staleCheck.checks[0].candidateCommit = 'c'.repeat(40);
+  assert.throws(() => evaluateSelfDevelopmentGate(staleCheck), /SELF_DEVELOPMENT_CHECK_INVALID/);
+
+  const staleReview = input();
+  staleReview.review.changeDigest = sha('8');
+  assert.throws(() => evaluateSelfDevelopmentGate(staleReview), /SELF_DEVELOPMENT_REVIEW_CANDIDATE_MISMATCH/);
+
+  const staleRollback = input();
+  staleRollback.rollback.baseCommit = 'c'.repeat(40);
+  assert.throws(() => evaluateSelfDevelopmentGate(staleRollback), /SELF_DEVELOPMENT_ROLLBACK_CANDIDATE_MISMATCH/);
 });
 
 test('the tool exposes a read-only evidence evaluator, never a merge or deploy action', async () => {
