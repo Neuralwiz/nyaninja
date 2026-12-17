@@ -1975,6 +1975,15 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const botProfiles = durableProjectReady && typeof projectCoordinator.listBotProfiles === 'function'
     ? await projectCoordinator.listBotProfiles({ limit: 100 })
     : configuredBotProfiles;
+  const missionWorkerMessageToolFactory = missionId &&
+    typeof projectCoordinator?.getMission === 'function' &&
+    typeof projectCoordinator?.appendMissionEvent === 'function' &&
+    typeof projectCoordinator?.listEvents === 'function'
+    ? ({ worker }) => createMissionAgentMessageTool({
+        coordinator: projectCoordinator, projectId, missionId,
+        agentId: worker.id, emit, assertMissionRunFence: assertCurrentMissionRunFence
+      })
+    : null;
   const missionRunnerBinding = durableProjectReady
     ? createMissionRunnerRuntimeBinding({
       coordinator: projectCoordinator,
@@ -1988,10 +1997,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       missionRunnerExecutor: missionRunnerBinding.runnerExecutor,
       missionRunnerCapabilityBindings: missionRunnerBinding.capabilityBindings,
       missionWorkerModelFactory: () => createConfiguredChatModel(1200),
+      missionWorkerMessageToolFactory,
       ...(executionAgent ? { getMissionConcurrencyTelemetry: () => executionAgent.getMissionConcurrencyTelemetry() } : {})
     })
     : createNyaNinjaRuntime({ runId, projectId, missionId, attemptId, specialists: subNinjaSpecialists, botProfiles,
-      missionWorkerModelFactory: () => createConfiguredChatModel(1200) });
+      missionWorkerModelFactory: () => createConfiguredChatModel(1200), missionWorkerMessageToolFactory });
   emit({ type: 'agent.persistence', mode: durableProjectReady ? 'durable' : 'ephemeral' });
   const registry = new ToolRegistry();
   let gameRequirementContract = null;
