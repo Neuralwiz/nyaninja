@@ -77,7 +77,8 @@ export function createMissionWorkerModelExecutor({ modelFactory, journal } = {})
             // The inner model loop has its own local guard, but must not replace it.
             idempotencyKey: input.idempotencyKey,
             operationId: input.idempotencyKey,
-            executionId: input.claimId,
+            executionId: callContext?.executionId,
+            workerRunId,
             workerProfile: structuredClone(worker)
           });
           if (typeof executionContext.assertMissionRunFence === 'function') {
@@ -98,6 +99,7 @@ export function createMissionWorkerModelExecutor({ modelFactory, journal } = {})
         'After the tool returns, summarize only what its result establishes and identify uncertainty.'
       ].join('\n\n');
 
+      const pendingEvents = [];
       const emit = event => {
         if (typeof input.onEvent !== 'function') return;
         const phase = ({
@@ -112,7 +114,7 @@ export function createMissionWorkerModelExecutor({ modelFactory, journal } = {})
         })[event?.type];
         if (!phase) return;
         try {
-          input.onEvent({
+          pendingEvents.push(Promise.resolve(input.onEvent({
             type: 'mission.worker_model_progress',
             missionId: input.missionId,
             projectId: input.projectId,
@@ -124,11 +126,13 @@ export function createMissionWorkerModelExecutor({ modelFactory, journal } = {})
             phase,
             ...(typeof event.step === 'number' ? { step: event.step } : {}),
             ...(typeof event.reason === 'string' ? { reason: event.reason } : {})
-          });
+          })).catch(() => {}));
         } catch {}
       };
 
-      const result = await runAgent({
+      let result;
+      try {
+        result = await runAgent({
         runId: workerRunId,
         goal,
         model,
@@ -176,7 +180,10 @@ export function createMissionWorkerModelExecutor({ modelFactory, journal } = {})
           workerProfileVersion: worker.version
         },
         now: () => Date.now()
-      });
+        });
+      } finally {
+        await Promise.all(pendingEvents);
+      }
 
       if (result.status !== 'completed' || !executed || !isRecord(output)) {
         fail(result.reason ?? (executed ? 'MISSION_WORKER_MODEL_INCOMPLETE' : 'MISSION_WORKER_TOOL_NOT_EXECUTED'));
