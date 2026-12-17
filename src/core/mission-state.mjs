@@ -346,6 +346,16 @@ export function reduceMission(current, event) {
       if (event.actor.kind !== 'capability' || event.actor.id !== message.fromAgentId) {
         fail('MISSION_AGENT_MESSAGE_ACTOR_MISMATCH');
       }
+      if (message.fromAgentId !== 'operator') {
+        const senderTask = current.compiledPlan?.tasks?.find(task =>
+          task.id === message.taskId && task.worker?.id === message.fromAgentId);
+        if (!senderTask) fail('MISSION_AGENT_SENDER_NOT_ASSIGNED');
+      }
+      if (message.toAgentId !== 'team' && message.toAgentId !== 'operator' &&
+          !current.compiledPlan?.tasks?.some(task => task.worker?.id === message.toAgentId)) {
+        fail('MISSION_AGENT_RECIPIENT_NOT_ASSIGNED');
+      }
+      if (message.fromAgentId !== 'operator' && !message.taskId) fail('MISSION_AGENT_TASK_REQUIRED');
       agentMessageCount += 1;
       lastAgentMessage = {
         messageId: message.messageId, fromAgentId: message.fromAgentId,
