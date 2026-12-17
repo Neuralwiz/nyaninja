@@ -83,7 +83,7 @@ export function createMissionEvolutionCycle(input) {
     ids.add(candidateId); instances.add(instanceId);
     return {
       candidateId, instanceId,
-      hypothesis: text(candidate.hypothesis, /^[\\s\\S]{1,1000}$/, 'MISSION_EVOLUTION_HYPOTHESIS_INVALID', 1000),
+      hypothesis: text(candidate.hypothesis, /^[\s\S]{1,1000}$/, 'MISSION_EVOLUTION_HYPOTHESIS_INVALID', 1000),
       variant: text(candidate.variant, /^[a-z][a-z0-9_.-]{0,63}$/, 'MISSION_EVOLUTION_VARIANT_INVALID')
     };
   });
