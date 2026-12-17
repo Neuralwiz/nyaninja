@@ -127,7 +127,16 @@ export function createMissionWorldScenario(input) {
 export function verifyMissionWorldScenario(scenario) {
   try {
     if (!isRecord(scenario) || scenario.schema !== MISSION_WORLD_SCENARIO_SCHEMA) return false;
-    const { scenarioDigest, ...input } = scenario;
+    const { scenarioDigest, ...stored } = scenario;
+    if (!isRecord(stored.acceptance?.evaluator)) return false;
+    const input = {
+      ...stored,
+      acceptance: {
+        evaluatorId: stored.acceptance.evaluator.id,
+        evaluatorDigest: stored.acceptance.evaluator.digest,
+        invariants: stored.acceptance.invariants
+      }
+    };
     const expected = normalizeScenario(input);
     return scenarioDigest === expected.scenarioDigest &&
       canonicalJson(scenario) === canonicalJson(expected);
