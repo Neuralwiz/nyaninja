@@ -50,6 +50,25 @@ test("browser tab scope can be resumed by a newer lease generation of the same M
   assert.deepEqual(await h.store.get({ missionFence: resumed }), { rootTargetId: popup, allowedTargetIds: [popup], activeTargetId: popup });
 });
 
+test("a same-generation conflicting owner cannot read another run's tab scope", async () => {
+  const rows = new Map();
+  const storage = {
+    get: async key => rows.get(key) ?? null,
+    put: async (key, value) => rows.set(key, structuredClone(value)),
+    delete: async key => rows.delete(key)
+  };
+  const store = createBrowserTabScopeStore({ storage, assertMissionRunFence: async () => {}, now: () => 10_000, ttlMs: 60_000 });
+  await store.set({ scope, missionFence: fence() });
+  await assert.rejects(
+    () => store.get({ missionFence: fence(1, "other-run", "other-attempt") }),
+    /BROWSER_TAB_SCOPE_FENCE_CONFLICT/
+  );
+  await assert.rejects(
+    () => store.get({ missionFence: fence(0, "old-run", "old-attempt") }),
+    /MISSION_RUN_FENCE_REQUIRED/
+  );
+});
+
 test("older or conflicting fences cannot overwrite a newer tab scope", async () => {
   const h = harness();
   await h.store.set({ scope, missionFence: fence() });
