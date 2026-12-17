@@ -78,6 +78,17 @@ test('rejects reservations above the Mission compute-work ceiling', () => {
   assert.equal(store.get({ projectId: 'project-a', missionId: 'mission-a' }).reservedWorkUnits, 0);
 });
 
+test('caps retained reservation records instead of allowing unbounded Mission growth', () => {
+  const store = createDurableObjectMissionWorkBudgetStore({
+    storage: storage(), budgetWorkUnits: 100_000, maxReservations: 1
+  });
+  const proposal = estimate();
+  assert.equal(store.reserve({ fence: fence(), reservationId: id(20), estimate: proposal }).reserved, true);
+  assert.equal(store.reserve({
+    fence: fence({ runId: 'run-b', attemptId: 'attempt-b' }), reservationId: id(21), estimate: proposal
+  }).reason, 'MISSION_WORK_RESERVATION_CAP_REACHED');
+});
+
 test('settles actual work once and detects settlement conflicts', () => {
   const store = createDurableObjectMissionWorkBudgetStore({ storage: storage(), budgetWorkUnits: 100_000 });
   const proposal = estimate();
