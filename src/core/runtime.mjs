@@ -5,6 +5,7 @@ import { createMissionDnaSnapshot, compareMissionDna, buildMissionCausalGraph } 
 import { projectMissionSignals, backtraceMissionFailure } from './echo-field.mjs';
 import { analyzeEchoTomography } from './echo-tomography.mjs';
 import { runAgent } from './agent-loop.mjs';
+import { createMissionWorkerModelExecutor } from './mission-worker-model-executor.mjs';
 import { runMissionTaskGraph as executeMissionTaskGraph } from './mission-task-scheduler.mjs';
 import { createMissionTaskDispatcher } from './mission-task-dispatcher.mjs';
 import { deriveMissionConcurrencyBudget } from './mission-concurrency-budget.mjs';
@@ -29,11 +30,14 @@ export function createNyaNinjaRuntime({
   runId, journal = null, store = memoryJournalStore(), idempotency = null, verifyPatternProof = null,
   specialists = [], botProfiles = [], projectId = null, missionId = null, attemptId = null, repository = null,
   sourceCommitSha = null, workspaceRevision = null, now = () => new Date(),
-  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null, executeWorkspaceTask = null, projectMemoryStore = null, verifyMissionTwinTrial = null, getMissionConcurrencyTelemetry = null, missionRunnerExecutor = null, missionRunnerCapabilityBindings = []
+  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null, executeWorkspaceTask = null, projectMemoryStore = null, verifyMissionTwinTrial = null, getMissionConcurrencyTelemetry = null, missionRunnerExecutor = null, missionRunnerCapabilityBindings = [], missionWorkerModelFactory = null
 } = {}) {
   if (typeof runId !== 'string' || !runId.trim()) throw new Error('RUNTIME_RUN_ID_REQUIRED');
   if (getMissionConcurrencyTelemetry !== null && typeof getMissionConcurrencyTelemetry !== 'function') throw new Error('RUNTIME_CONCURRENCY_TELEMETRY_PROVIDER_INVALID');
   const trustedBotProfiles = normalizeBotProfiles(botProfiles);
+  const missionWorkerModelExecutor = typeof missionWorkerModelFactory === 'function'
+    ? createMissionWorkerModelExecutor({ modelFactory: missionWorkerModelFactory, journal: sharedJournal })
+    : null;
   const sharedJournal = journal ?? new RunJournal({ runId, store, now, projectId, missionId, attemptId });
   if (sharedJournal.runId && sharedJournal.runId !== runId) throw new Error('RUNTIME_JOURNAL_RUN_MISMATCH');
 
@@ -133,7 +137,7 @@ export function createNyaNinjaRuntime({
       const type = typeof event?.type === 'string' && event.type.startsWith('mission.') && /^[a-z_]{1,80}$/.test(event.type.slice(8))
         ? event.type : 'mission.event';
       const allowed = {};
-      for (const key of ['missionId', 'projectId', 'planDigest', 'taskId', 'taskIds', 'permitId', 'toolName', 'actionDigest', 'expiresAt', 'status', 'workerProfileId', 'workerProfileVersion', 'planMaxParallelism', 'effectiveParallelism', 'activeTaskCount', 'source']) {
+      for (const key of ['missionId', 'projectId', 'planDigest', 'taskId', 'taskIds', 'permitId', 'toolName', 'actionDigest', 'expiresAt', 'status', 'workerProfileId', 'workerProfileVersion', 'workerRunId', 'phase', 'planMaxParallelism', 'effectiveParallelism', 'activeTaskCount', 'source']) {
         if (event?.[key] !== undefined) allowed[key] = event[key];
       }
       // Resolve the bot identity from the immutable compiled plan, never from model-authored event text.
@@ -150,7 +154,7 @@ export function createNyaNinjaRuntime({
         if (parentReceiptHash) allowed.parentReceiptHash = parentReceiptHash;
       }
       const output = {};
-      for (const key of ['reason', 'verification', 'resultDigest', 'permitId', 'toolName', 'actionDigest', 'expiresAt', 'status', 'workerProfileId', 'workerProfileVersion', 'planMaxParallelism', 'effectiveParallelism', 'activeTaskCount', 'source']) {
+      for (const key of ['reason', 'verification', 'resultDigest', 'permitId', 'toolName', 'actionDigest', 'expiresAt', 'status', 'workerProfileId', 'workerProfileVersion', 'workerRunId', 'phase', 'planMaxParallelism', 'effectiveParallelism', 'activeTaskCount', 'source']) {
         if (event?.[key] !== undefined) output[key] = event[key];
       }
       const status = type.endsWith('_completed') ? 'completed'
@@ -181,7 +185,10 @@ export function createNyaNinjaRuntime({
         createTaskWorkspace: createTaskWorkspaceForRun,
         integrateTaskWorkspaceResult: integrateTaskWorkspaceForRun,
         runnerExecutor: missionRunnerExecutor,
-        runnerCapabilityBindings: missionRunnerCapabilityBindings
+        runnerCapabilityBindings: missionRunnerCapabilityBindings,
+        executeMissionWorkerTask: missionWorkerModelExecutor
+          ? workerInput => missionWorkerModelExecutor.executeTask({ ...workerInput, onEvent })
+          : null
       });
       result = await dispatcher.run({ ...input, getConcurrencyBudget, store: storeForRun, onEvent });
     } else {
