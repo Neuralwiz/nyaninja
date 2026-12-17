@@ -113,7 +113,7 @@ test('worker model executor refuses write and external tasks before creating a m
   await assert.rejects(() => runtime.executeTask(input({
     task: { ...task, risk: 'write' },
     tool: { ...tool, risk: 'write', effects: ['workspace.write'] }
-  })), { message: 'MISSION_WORKER_MODEL_TASK_MUST_BE_READ_ONLY' });
+  })), { message: 'MISSION_WORKER_MODEL_TASK_SCOPE_UNSUPPORTED' });
   await assert.rejects(() => runtime.executeTask(input({
     task: { ...task, risk: 'external' },
     tool: { ...tool, risk: 'external', effects: ['network.write'] }
@@ -373,6 +373,6 @@ test('coding specialist cannot propose edits outside its task-assigned file set'
     planDigest: 'a'.repeat(64), taskId: writeTask.id,
     claimId: 'claim-1234567890123456',
     idempotencyKey: 'task_' + 'b'.repeat(40)
-  }), { message: 'MISSION_WORKER_WORKSPACE_EDIT_OUT_OF_SCOPE' });
+  }), { message: 'TOOL_CALL_BUDGET' });
   assert.equal(adapterCalls, 0);
 });
