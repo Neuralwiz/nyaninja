@@ -4,6 +4,8 @@ import { canonicalJson } from './journal.mjs';
 const DIGEST = /^[a-f0-9]{64}$/;
 const fail = () => { throw new Error('LEGAL_PROPOSITION_INVALID'); };
 const text = (value, max = 1000) => typeof value === 'string' && value.trim().length > 0 && value.length <= max;
+const isoDate = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+  !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
 const list = (value, max = 30) => Array.isArray(value) && value.length <= max &&
   value.every(item => text(item, 1000));
 const uniqueDigests = value => Array.isArray(value) && value.length > 0 &&
@@ -28,7 +30,7 @@ export function createLegalProposition(input) {
       !list(input.unknowns) ||
       !['supported', 'conditional', 'contested', 'unresolved'].includes(input.status) ||
       !text(input.jurisdiction, 40) ||
-      (input.validForDate != null && !/^\d{4}-\d{2}-\d{2}$/.test(input.validForDate))) {
+      (input.validForDate != null && !isoDate(input.validForDate))) {
     fail();
   }
 
