@@ -21,6 +21,22 @@ The first vertical is Swedish administrative casework. Other domains (Kronofogde
 9. **Human approval** — external email, filing, upload, payment or portal mutation must use the existing Life Admin exact-payload, one-time owner approval gate and provider-verifiable receipt. No model-only permission.
 10. **Audit** — attach compact source/fact/proposition/review digests to the existing Mission journal. Preserve the chain of reasoning and source versions used.
 
+## Typed case-question planning
+
+`src/core/legal-case-question-plan.mjs` compiles model-proposed questions into a bounded, deterministic work plan. The allowed work types are missing-fact clarification, official-source retrieval, date/version resolution, decision examination, contradiction review, next-step options and local draft preparation.
+
+The planner:
+- binds every plan to one tenant, Mission and case;
+- accepts only known fact IDs, source-reference digests and decision IDs;
+- rejects unknown fields, so proposed tool names, permissions and dispatch instructions cannot be smuggled into a work item;
+- validates dependencies and rejects cycles;
+- assigns fixed output contracts and read-only execution mode;
+- marks missing-fact work as requiring an explicit user answer;
+- bounds work to 12 items and a maximum parallelism of 3;
+- emits a deterministic plan digest and immutable projection.
+
+This is a proposal contract, not an executor. The planner does not choose tools, create Mission permits, reserve budget, mutate case state, send email, file documents or make payments. A separate Mission integration must map accepted work items to registered typed capabilities and apply existing policy, budget, lease and verification controls.
+
 ## Evidence and legal-source contract
 
 - Every material legal statement must identify the exact source, document identity, citation/locator, issuer, jurisdiction, version, URI, effective dates, retrieval time and content digest.
