@@ -620,3 +620,26 @@ The long-term loop is:
 **Parent Mission → isolated NyaNinja candidates → shared benchmark and adversarial trials → independent selection → reviewed integration → new pinned baseline → next generation.**
 
 This creates compounding improvement without allowing uncontrolled self-replication, runaway cost or unverifiable self-approval.
+
+
+## First executable Evolution Engine contract
+
+The first code slice is now implemented in `src/core/mission-evolution-cycle.mjs` with tests in `test/mission-evolution-cycle.test.mjs`.
+
+It provides:
+- an immutable, digest-bound generation manifest pinned to one parent Mission, parent instance and base commit;
+- a fixed objective, baseline, acceptance-check set and hard resource limits;
+- two to six uniquely identified child candidates, with no child reusing the parent identity;
+- result binding to the exact candidate instance, candidate SHA and common base SHA;
+- required benchmark and verification digests, a reviewer identity distinct from both candidate and parent, and a fixed set of evidence-bearing checks;
+- bounded cost and wall-time eligibility;
+- deterministic winner selection against the predeclared baseline and minimum improvement threshold;
+- an explicit `candidate_selected_for_review` outcome rather than merge, deployment or self-promotion.
+
+The evaluator is a contract validator and deterministic selector. Hashes supplied in a report are integrity references, not proof that a benchmark or reviewer actually ran. A production adapter must resolve those references to trusted runner receipts and verify their provenance before calling this evaluator. The current module does not provision child Workers/containers, clone repositories, start model sessions, or create credentials. Those are the next runtime integration steps.
+
+### Next integration boundary
+
+Use the existing Mission task graph and scheduler to execute the candidate assignments as bounded parallel tasks under one parent Mission. Each child receives a task-scoped immutable workspace and least-privilege tool profile; the parent owns cancellation, budget and leases. Existing task-workspace CAS and independent review remain the only path for integrating edits. A separate evaluator task consumes verified candidate results, and the final selected diff is prepared as a PR for human review.
+
+Do not let child instances create their own child generations by default. The parent Mission creates the candidate set, the scheduler owns execution, and the policy layer—not a model response—decides whether a new cycle or any write-back is allowed.
