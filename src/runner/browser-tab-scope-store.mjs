@@ -58,9 +58,20 @@ export function createBrowserTabScopeStore({ storage, assertMissionRunFence, now
         if (!record) return null;
         if (record.version !== 1 || record.projectId !== missionFence.projectId ||
             record.missionId !== missionFence.missionId || !Number.isSafeInteger(record.expiresAt) ||
-            record.expiresAt <= now()) {
+            record.expiresAt <= now() || !Number.isSafeInteger(record.generation) ||
+            record.generation < 1 || typeof record.runId !== "string" ||
+            typeof record.attemptId !== "string") {
           await storage.delete(key);
           return null;
+        }
+        // A newer lease generation may resume the same Mission. A record from a future
+        // generation or a different owner within the same generation must never be reused.
+        if (record.generation > missionFence.generation) {
+          throw new Error("BROWSER_TAB_SCOPE_STALE_FENCE");
+        }
+        if (record.generation === missionFence.generation &&
+            (record.runId !== missionFence.runId || record.attemptId !== missionFence.attemptId)) {
+          throw new Error("BROWSER_TAB_SCOPE_FENCE_CONFLICT");
         }
         try { return normalizeScope(record.scope); }
         catch { await storage.delete(key); return null; }
