@@ -192,3 +192,147 @@ test('rejects duplicate IDs and invalid dates', () => {
     message: 'LEGAL_CASE_ASSESSMENT_INVALID'
   });
 });
+
+import { resolveLegalSourceVersion } from '../src/core/legal-temporal-resolver.mjs';
+import { createLegalDecisionReview } from '../src/core/legal-decision-review.mjs';
+
+test('end-to-end: source versions resolve, proposition and decision review bind to case evidence', () => {
+  const makeVersion = (version, effectiveFrom, effectiveTo, contentDigest) =>
+    createLegalSourceReference({
+      schema: 'nyaninja/legal-source/v1',
+      sourceType: 'statute',
+      bindingLevel: 'binding',
+      title: 'Synthetic administrative procedure statute',
+      issuingBody: 'Synthetic legislature',
+      documentId: 'SFS-SYNTH-1',
+      citation: 'SFS-SYNTH-1',
+      jurisdiction: 'SE',
+      version,
+      uri: 'https://example.org/law/synthetic',
+      locator: '§ 1',
+      publishedAt: effectiveFrom,
+      effectiveFrom,
+      effectiveTo,
+      retrievedAt: '2026-12-17T12:00:00Z',
+      contentDigest
+    });
+
+  const older = makeVersion('v1', '2018-01-01', '2020-12-31', '1'.repeat(64));
+  const newer = makeVersion('v2', '2021-01-01', null, '2'.repeat(64));
+  const asOfDate = '2019-06-01';
+  const resolution = resolveLegalSourceVersion({
+    documentId: 'SFS-SYNTH-1',
+    jurisdiction: 'SE',
+    asOfDate,
+    references: [older, newer]
+  });
+  assert.equal(resolution.status, 'resolved');
+  assert.equal(resolution.selectedReferenceDigest, older.referenceDigest);
+
+  const fact = {
+    factId: 'decision-received',
+    tenantId: 'tenant-synthetic',
+    missionId: 'mission-synthetic',
+    caseId: 'case-synthetic',
+    classification: 'source_fact',
+    sourceReferenceDigests: [older.referenceDigest]
+  };
+  const legalProposition = createLegalProposition({
+    schema: 'nyaninja/legal-proposition/v1',
+    kind: 'procedure',
+    proposition: 'The synthetic procedure rule applied on the evidenced event date.',
+    jurisdiction: 'SE',
+    validForDate: asOfDate,
+    sourceReferenceDigests: [older.referenceDigest],
+    supportingFactIds: [fact.factId],
+    applicabilityConditions: ['The synthetic case falls within the instrument scope.'],
+    exceptions: [],
+    counterarguments: ['A special statute may provide a different procedure.'],
+    confidence: 'medium',
+    unknowns: ['Special-law applicability has not yet been resolved.'],
+    status: 'conditional'
+  });
+  const review = createLegalDecisionReview({
+    schema: 'nyaninja/legal-decision-review/v1',
+    caseId: 'case-synthetic',
+    decisionId: 'decision-synthetic',
+    decisionMaker: 'Synthetic public authority',
+    decisionTitle: 'Synthetic decision',
+    decisionDate: asOfDate,
+    receivedDate: null,
+    decisionGrounds: ['Synthetic stated reason'],
+    sourceReferenceDigests: [older.referenceDigest],
+    findings: [{
+      category: 'legal_basis',
+      status: 'supported',
+      issue: 'The historical version is traceable.',
+      supportingFactIds: [fact.factId],
+      sourceReferenceDigests: [older.referenceDigest],
+      analysis: 'The resolver selected the only version effective on the event date.',
+      openQuestions: ['Does a special statute alter the rule?'],
+      proposedNextSteps: ['Check the governing special statute.']
+    }],
+    appealDeadline: { status: 'unverified' },
+    overallAssessment: 'requires_human_review'
+  });
+
+  const assessment = createLegalCaseAssessment({
+    schema: 'nyaninja/legal-case-assessment/v1',
+    tenantId: fact.tenantId,
+    missionId: fact.missionId,
+    caseId: fact.caseId,
+    asOfDate,
+    sourceReferences: [older, newer],
+    factReferences: [fact],
+    propositions: [legalProposition],
+    temporalResolutions: [resolution],
+    decisionReviews: [review],
+    openQuestions: ['Kontrollera eventuell speciallagstiftning.']
+  });
+
+  assert.equal(assessment.temporalResolutions[0].selectedReferenceDigest, older.referenceDigest);
+  assert.deepEqual(assessment.propositionDigests, [legalProposition.propositionDigest]);
+  assert.equal(assessment.decisionReviewDigests.length, 1);
+  assert.equal(assessment.factReferences[0].classification, 'source_fact');
+});
+
+test('end-to-end: overlapping legal versions remain ambiguous and cannot be promoted to selected', () => {
+  const first = createLegalSourceReference({
+    schema: 'nyaninja/legal-source/v1', sourceType: 'statute', bindingLevel: 'binding',
+    title: 'Synthetic law', issuingBody: 'Synthetic legislature', documentId: 'SFS-OVERLAP',
+    citation: 'SFS-OVERLAP', jurisdiction: 'SE', version: 'v1',
+    uri: 'https://example.org/law/overlap', locator: '§ 1',
+    publishedAt: '2020-01-01', effectiveFrom: '2020-01-01', effectiveTo: '2022-12-31',
+    retrievedAt: '2026-12-17T12:00:00Z', contentDigest: '3'.repeat(64)
+  });
+  const second = createLegalSourceReference({
+    schema: 'nyaninja/legal-source/v1', sourceType: 'statute', bindingLevel: 'binding',
+    title: 'Synthetic law', issuingBody: 'Synthetic legislature', documentId: 'SFS-OVERLAP',
+    citation: 'SFS-OVERLAP', jurisdiction: 'SE', version: 'v2',
+    uri: 'https://example.org/law/overlap', locator: '§ 1',
+    publishedAt: '2021-01-01', effectiveFrom: '2021-01-01', effectiveTo: null,
+    retrievedAt: '2026-12-17T12:00:00Z', contentDigest: '4'.repeat(64)
+  });
+  const resolution = resolveLegalSourceVersion({
+    documentId: 'SFS-OVERLAP', jurisdiction: 'SE', asOfDate: '2021-06-01',
+    references: [first, second]
+  });
+  assert.equal(resolution.status, 'ambiguous');
+  assert.equal(resolution.selectedReferenceDigest, undefined);
+
+  const assessment = createLegalCaseAssessment({
+    schema: 'nyaninja/legal-case-assessment/v1',
+    tenantId: 'tenant-overlap',
+    missionId: 'mission-overlap',
+    caseId: 'case-overlap',
+    asOfDate: '2021-06-01',
+    sourceReferences: [first, second],
+    factReferences: [],
+    propositions: [],
+    temporalResolutions: [resolution],
+    decisionReviews: [],
+    openQuestions: ['Vilken version gäller?']
+  });
+  assert.equal(assessment.temporalResolutions[0].status, 'ambiguous');
+  assert.equal('selectedReferenceDigest' in assessment.temporalResolutions[0], false);
+});
