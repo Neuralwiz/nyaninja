@@ -56,6 +56,7 @@ test('rejects missing citation, document identity and content digest', () => {
 test('rejects non-HTTPS and malformed temporal metadata', () => {
   for (const patch of [
     { uri: 'http://example.org/law' },
+    { uri: 'https://user:secret@example.org/law' },
     { publishedAt: '2026-02-31' },
     { effectiveFrom: '2026-13-01' },
     { retrievedAt: 'yesterday' },
