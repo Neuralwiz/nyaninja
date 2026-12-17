@@ -130,7 +130,7 @@ test('navigation rejects local and private targets while preserving the isolated
 test('risk classifier pauses send, buy, delete, post and POST form submits but not routine browsing', () => {
   const click = { type: 'click', ref: 'e1' };
   const level = target => classifyBrowserActionRisk({ action: click, target: { role: 'button', ...target }, pageUrl: 'https://example.com/cart' }).level;
-  for (const name of ['Skicka', 'Köp nu', 'Betala 499 kr', 'Ta bort konto', 'Delete', 'Publicera inlägg', 'Post', 'Överför pengar', 'Place order']) {
+  for (const name of ['Skicka', 'Köp nu', 'Betala 499 kr', 'Ta bort konto', 'Delete', 'Publicera inlägg', 'Post', 'Överför pengar', 'Place order', 'Bet', 'Wager', 'Raise', 'All-in', 'Deposit', 'Withdraw', 'Buy chips', 'Satsa', 'Höj', 'Syn', 'Lägg dig']) {
     assert.equal(level({ name }), 'consequential', name);
   }
   assert.equal(level({ name: 'Sök', submitsForm: true, form: { method: 'get', search: true } }), 'routine');
