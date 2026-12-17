@@ -109,7 +109,7 @@ function validateBindings(bindings) {
  * supply schema-validated arguments, never a tool name or executable capability.
  */
 export function createMissionTaskDispatcher({
-  registry, bindings, botProfiles = [], authorizeTask, verifyTask, consumeApproval = null, now, ownerId = 'commander', executeWorkspaceTask = null, createTaskWorkspace = null, integrateTaskWorkspaceResult = null, runnerExecutor = null, runnerCapabilityBindings = []
+  registry, bindings, botProfiles = [], authorizeTask, verifyTask, consumeApproval = null, now, ownerId = 'commander', executeWorkspaceTask = null, createTaskWorkspace = null, integrateTaskWorkspaceResult = null, runnerExecutor = null, runnerCapabilityBindings = [], executeMissionWorkerTask = null
 } = {}) {
   if (typeof registry?.get !== 'function') fail('MISSION_TOOL_REGISTRY_REQUIRED');
   if (typeof authorizeTask !== 'function' || typeof verifyTask !== 'function') {
@@ -255,6 +255,13 @@ export function createMissionTaskDispatcher({
         fail(integration?.reason ?? 'MISSION_ISOLATED_WORKSPACE_INTEGRATION_REQUIRED');
       }
       output = isolated.output;
+    } else if (worker && task.risk === 'read' && typeof executeMissionWorkerTask === 'function') {
+      output = await executeMissionWorkerTask({
+        task: structuredClone(taskWithResolvedArguments), tool, args: structuredClone(args),
+        executionContext, signal, idempotencyKey, missionId: input.missionId,
+        projectId: input.projectId, planDigest: input.planDigest, taskId: input.taskId,
+        claimId: input.claimId, missionFence: input.missionFence
+      });
     } else {
       output = await tool.execute(structuredClone(args), executionContext);
     }
