@@ -1120,7 +1120,7 @@ export function buildTabsProgram({ op, targetId = null, url = null, scope = null
     }
     const rootTargetId = scope?.rootTargetId ?? active;
     if (!rootTargetId) return { error: 'BROWSER_TAB_SCOPE_UNAVAILABLE', tabs: [], scope: null };
-    if (!pages.some(info => info.targetId === rootTargetId)) return { error: 'BROWSER_TAB_SCOPE_LOST', tabs: [], scope, debug: { rootTargetId, active, pageTargetIds: pages.map(info => ({ targetId: info.targetId, attached: info.attached })) } };
+    if (!pages.some(info => info.targetId === rootTargetId)) return { error: 'BROWSER_TAB_SCOPE_LOST', tabs: [], scope };
     const allowed = new Set(Array.isArray(scope?.allowedTargetIds) ? scope.allowedTargetIds : []);
     allowed.add(rootTargetId);
     for (let pass = 0; pass < 64; pass += 1) {
@@ -1139,7 +1139,7 @@ export function buildTabsProgram({ op, targetId = null, url = null, scope = null
     return { tabs, scope };
   };
   const initial = await inspect();
-  if (initial.error) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: initial.error, tabs: [], scope: initial.scope, debug: initial.debug ?? null } };
+  if (initial.error) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: initial.error, tabs: [], scope: initial.scope } };
   if (op === 'list') return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', tabs: initial.tabs, scope: initial.scope } };
   if (op === 'switch') {
     if (!initial.scope.allowedTargetIds.includes(targetId)) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: 'TAB_OUTSIDE_RUN_SCOPE', tabs: initial.tabs, scope: initial.scope } };
