@@ -1112,9 +1112,15 @@ export function buildTabsProgram({ op, targetId = null, url = null, scope = null
     const pages = infos.filter(info => info.type === 'page');
     let active = null;
     try { active = pick(pick(await browser.cdp({ method: 'Target.getTargetInfo', sessionId: 'active' }), 'targetInfo') ?? {}, 'targetId'); } catch {}
+    // Browser Run can expose an active session whose Target.getTargetInfo identity lags a tab recovery.
+    // Prefer the unique page target actually attached to this CDP session when the reported ID is absent.
+    if (!pages.some(info => info.targetId === active)) {
+      const attachedPages = pages.filter(info => info.attached === true);
+      if (attachedPages.length === 1) active = attachedPages[0].targetId;
+    }
     const rootTargetId = scope?.rootTargetId ?? active;
     if (!rootTargetId) return { error: 'BROWSER_TAB_SCOPE_UNAVAILABLE', tabs: [], scope: null };
-    if (!pages.some(info => info.targetId === rootTargetId)) return { error: 'BROWSER_TAB_SCOPE_LOST', tabs: [], scope, debug: { rootTargetId, active, pageTargetIds: pages.map(info => info.targetId) } };
+    if (!pages.some(info => info.targetId === rootTargetId)) return { error: 'BROWSER_TAB_SCOPE_LOST', tabs: [], scope, debug: { rootTargetId, active, pageTargetIds: pages.map(info => ({ targetId: info.targetId, attached: info.attached })) } };
     const allowed = new Set(Array.isArray(scope?.allowedTargetIds) ? scope.allowedTargetIds : []);
     allowed.add(rootTargetId);
     for (let pass = 0; pass < 64; pass += 1) {
