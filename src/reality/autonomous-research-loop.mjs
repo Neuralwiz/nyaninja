@@ -23,6 +23,47 @@ const normalizedEvidenceDescription = value => value.trim().toLocaleLowerCase('e
 const gapId = value => 'gap-' + sha256(value).slice(0, 16);
 
 /**
+ * Compile a bounded, deterministic graph from declared research inputs.
+ * Edges describe references and test intent, never causal truth or evidentiary support.
+ */
+function compileRealityGraph({ hypotheses, challenges, experiments, evidence, gaps }) {
+  const nodes = [
+    ...hypotheses.map(item => ({ id: 'hypothesis:' + item.id, type: 'hypothesis', label: item.claim, status: 'proposed' })),
+    ...evidence.map(item => ({ id: 'evidence:' + item.id, type: 'evidence', label: item.description,
+      status: item.status, provenance: item.sourceRef ? 'source_referenced' : 'unreferenced' })),
+    ...challenges.map(item => ({ id: 'challenge:' + item.id, type: 'challenge', label: item.counterexample, status: 'proposed' })),
+    ...experiments.map(item => ({ id: 'experiment:' + item.id, type: 'experiment', label: item.question, status: 'proposed' })),
+    ...gaps.map(item => ({ id: item.id, type: 'knowledge_gap', label: item.question, status: item.status,
+      reason: item.reason, priority: item.priority }))
+  ].sort((a,b) => a.id.localeCompare(b.id));
+  const edges = [
+    ...hypotheses.flatMap(hypothesis => hypothesis.evidenceRefs.map(ref => ({
+      from: 'evidence:' + ref, to: 'hypothesis:' + hypothesis.id, relation: 'referenced_by'
+    }))),
+    ...challenges.map(item => ({ from: 'challenge:' + item.id,
+      to: 'hypothesis:' + item.targetHypothesisId, relation: 'challenges' })),
+    ...experiments.flatMap(item => item.discriminates.map(target => ({
+      from: 'experiment:' + item.id, to: 'hypothesis:' + target, relation: 'tests_against'
+    }))),
+    ...gaps.map(item => ({ from: item.id, to: (item.type === 'required_evidence' ? 'experiment:' : 'hypothesis:') + item.targetId,
+      relation: 'blocks_or_limits' })),
+    ...gaps.flatMap(item => item.evidenceRefs.map(ref => ({
+      from: 'evidence:' + ref, to: item.id, relation: 'candidate_context_for'
+    })))
+  ].sort((a,b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to) || a.relation.localeCompare(b.relation));
+  const body = { schema: 'nyaninja/reality-graph/v1', semantics: {
+    referenced_by: 'A hypothesis cites this evidence; citation alone does not establish support.',
+    challenges: 'A proposed counterexample targets a hypothesis; it is not an observed refutation.',
+    tests_against: 'An experiment proposal is intended to discriminate hypotheses; it has not been run.',
+    blocks_or_limits: 'An unresolved gap limits the target; it is not proof that the target is false.',
+    candidate_context_for: 'Existing evidence is associated with a gap but does not necessarily resolve it.'
+  }, nodes, edges, counts: { nodes: nodes.length, edges: edges.length,
+    hypotheses: hypotheses.length, evidence: evidence.length, experiments: experiments.length,
+    openGaps: gaps.filter(item => item.status === 'open').length } };
+  return { ...body, graphSha256: sha256(body) };
+}
+
+/**
  * Required evidence is satisfied only by source-linked measurements or publications.
  * Assumptions, generated claims and unlineaged derivations remain explicit gaps.
  * Matching is deliberately exact after whitespace/case normalization; this function
@@ -155,6 +196,8 @@ export function planAutonomousResearch(input = {}) {
       unchallengedHypotheses: normalizedHypotheses.filter(h => !normalizedChallenges.some(c => c.targetHypothesisId === h.id)).map(h => h.id) },
     experimentPlan: { ranked, selected: selected.map(e => e.id), budget: { ...budget }, uncoveredHypotheses: uncovered, evidenceGaps },
     knowledgeState: { evidence: normalizedEvidence, weakEvidenceRefs: weakEvidence, gaps: knowledgeGaps,
+      realityGraph: compileRealityGraph({ hypotheses: normalizedHypotheses, challenges: normalizedChallenges,
+        experiments: selected, evidence: normalizedEvidence, gaps: knowledgeGaps }),
       unknowns: [...new Set([...uncovered.map(h => 'no_selected_experiment_for:' + h.id), ...evidenceGaps.map(v => 'missing_evidence:' + v)])],
       conclusion: 'undetermined_until_experiments_are_executed_and_independently_verified' },
     lifecycle: { state, allowedNext: state === 'proposed' ? ['approved','rejected','blocked'] : [] },
