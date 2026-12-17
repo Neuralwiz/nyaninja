@@ -91,7 +91,7 @@ The Mission message channel is backed by the existing append-only Mission event 
 - Direct recipients must also be assigned to the same Mission and resolve to the pinned profile version. Team inbox access is limited to assigned workers.
 - The mission.agent_message_posted reducer independently checks sender/task and recipient assignment. This prevents a caller from bypassing the tool adapter by appending a forged event.
 - The Operator remains a distinct owner-facing identity; it is not silently treated as a specialist worker.
-- Assignment does not yet start a separate model session or provide a worker runtime. The next implementation step is a bounded dispatcher that claims only plan-assigned tasks, starts each worker with its own identity and capability profile, and settles results through the existing task lease, journal and verifier.
+- The existing Mission dispatcher now starts a separate bounded `runAgent` model loop for each assigned read-only worker task when the production model factory is configured. Each loop receives one registered read-only tool, must call it once with the exact committed task arguments, has a short step/call/time budget, and writes its model/tool receipts to the parent Mission journal. The worker cannot choose tools, arguments, permissions or task scope. Write tasks continue through the existing isolated task-workspace or Runner path; they are not yet general-purpose independent coding-agent sessions. The scheduler still owns task leases, cancellation, budget and independent verification. Worker-to-worker inbox polling and delegated task creation are not enabled.
 
 ## Workspace group
 
