@@ -91,12 +91,12 @@ test('Mission DNA includes evidence events using the same mission scope as Missi
   const runtime = createNyaNinjaRuntime({ runId: 'dna-run-evidence-scope', missionId: 'run-scope' });
   await runtime.journal.append({
     kind: 'evidence', name: 'observation', status: 'passed',
-    input: { evidence: { missionId: 'mission-evidence', evidenceId: 'ev_1', status: 'passed' } },
+    input: { missionId: 'run-scope', evidence: { missionId: 'mission-evidence', evidenceId: 'ev_1', status: 'passed' } },
     output: { signatureStatus: 'unsigned' }
   });
   await runtime.journal.append({
     kind: 'evidence', name: 'observation', status: 'passed',
-    input: { evidence: { missionId: 'other-mission', evidenceId: 'ev_2', status: 'passed' } },
+    input: { missionId: 'run-scope', evidence: { missionId: 'other-mission', evidenceId: 'ev_2', status: 'passed' } },
     output: { signatureStatus: 'unsigned' }
   });
   const evidenceMission = await createMissionDnaSnapshot({ journal: runtime.journal, missionId: 'mission-evidence' });
