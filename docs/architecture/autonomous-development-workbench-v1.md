@@ -181,3 +181,63 @@ Passing a promotion gate authorizes only the next explicitly configured step. It
 - No automatic merge/deploy from a green unit-test result alone.
 - No claim of 24/7 capability until durable wakeups and stop/recovery behavior are demonstrated in production.
 - No claim of self-improvement when the system has only generated a plan or patch.
+
+
+## Implementation contracts verified against current main
+
+A second source inspection confirms that several foundations are stronger than a high-level inventory suggests. Preserve and compose them; do not replace them with a new subsystem.
+
+### Existing workspace writer enforcement
+
+- `src/core/mission-task-workspace.mjs` already captures immutable task snapshots bound to `missionId`, `taskId`, `planDigest`, workspace revision and manifest digest.
+- `integrateMissionTaskWorkspaceResult` validates every changed path against the pinned file SHA, obtains an independent review for the exact candidate digest and applies the complete edit set with whole-workspace revision CAS.
+- Disjoint parallel task edits can rebase safely when touched paths are unchanged. Overlapping/stale edits are rejected. Integration is idempotent and can be fenced by the active Mission lease.
+- The Mission dispatcher already prevents registered `workspace.write` / `workspace.delete` tools from falling back to ordinary shared-workspace execution. It requires the isolated execution adapter and trusted review/integration path.
+- The built-in isolated `workspace_apply_edits` path is deliberately narrow. Other writers, including arbitrary terminal writes, must not be routed through the original shared Durable Object tool closure.
+- The task-workspace architecture document explicitly says that not every deployed Worker has a configured production `executeWorkspaceTask` materializer. The runtime must continue to fail closed when it is absent.
+
+**Implication:** a parallel Git worktree group should be an adapter over the existing Mission task-workspace boundary, not a second project workspace store. The Git worktree is the task's private writable materialization; its final diff must return through the existing review + CAS boundary or a separately approved GitHub candidate/PR boundary.
+
+### Terminal boundary
+
+- `src/runner/terminal-session.mjs` validates the terminal cwd under `/workspace`, has persistent session cwd/environment and bounded detached jobs.
+- The read-only terminal batch validator explicitly permits only read operations for Git (`status`, `diff`, `log`, `branch`, `rev-parse`, `ls-files`, `remote`, `tag`). It is not a Git mutation API.
+- General terminal execution happens through the isolated execution agent/container path. Git clone, checkout, worktree, commit and push must be authorized by a dedicated trusted operation profile and run inside a Mission-bound isolated checkout, not smuggled through the read-only batch tool.
+
+### GitHub provider boundary
+
+- `src/runner/github-repository-provider.mjs` verifies GitHub account identity and installation grants, resolves refs to immutable commit/tree identities, excludes protected paths, validates complete bounded manifests, and verifies each Git blob before materialization.
+- `src/runner/github-agent-tools.mjs` currently exposes only `github_connection_check` and `github_list_repositories`; both are read-only.
+- The provider's public surface currently includes connection verification, repository listing, snapshot creation, snapshot file reads and snapshot materialization. It does not expose a clone, branch, commit, push, PR or merge operation.
+
+**Implication:** build a separate write-back broker with narrow typed operations and project-vault credential resolution. Do not add a generic arbitrary GitHub HTTP tool or pass the OAuth token into model-visible terminal environment variables.
+
+### Existing task graph and limits
+
+- `src/core/mission-task-graph.mjs` bounds one compiled plan to at most 24 tasks and parallelism of at most 4.
+- `src/core/mission-task-scheduler.mjs` owns leases, task settlement, verification and explicit `unknown` outcomes. The run loop currently has a bounded maximum runtime (up to one hour), and task timeouts are bounded (up to 15 minutes).
+- This is appropriate for a bounded Mission execution, but not itself a 24/7 service. Continuous operation must checkpoint the parent intent and let a durable scheduler wake a new bounded run; it must not increase a single run to an unbounded duration.
+
+**Implication:** parent Mission = durable objective and continuation intent; each wake = a bounded scheduler run; workers = ordinary bounded DAG tasks. Keep the existing graph limits and create another run generation when the parent wakes again.
+
+## Proposed first executable slice
+
+Implement the first end-to-end vertical slice before adding broad autonomy:
+
+1. Create a Mission-owned Git checkout descriptor from a verified GitHub snapshot: repository ID, exact commit SHA, tree SHA, manifest digest, Mission ID, task ID, plan digest and a unique workspace generation.
+2. Materialize a Git-capable checkout in the isolated container using a brokered short-lived credential or a trusted server-side fetch bridge. Verify `git rev-parse HEAD` equals the pinned commit and verify the checked-out tree against the source manifest before permitting writes.
+3. Create exactly two candidate worktrees from that same pinned commit. Both get separate branch names, task leases, budgets and output directories. No shared writable path.
+4. Execute one harmless, deterministic development task in both worktrees (for example, two alternative implementations of a small isolated helper), then run the same test command and compare normalized diffs and resource use.
+5. Produce a candidate receipt that binds the base SHA, candidate SHA, diff digest, command identities, exit codes, test evidence, workspace generation and Mission fence.
+6. Have an independent reviewer inspect the exact candidate diff and test receipts. If any evidence is missing, stale or unknown, no candidate advances.
+7. For the selected candidate, create a PR-only branch through the GitHub write broker. Re-read the base ref immediately before branch creation and stop on base drift. Verify the resulting branch commit and PR head SHA after creation.
+8. Keep merge and deploy disabled in this first slice. Prove clone → two worktrees → execute → test → compare → review → PR before adding merge authority.
+
+Acceptance criteria for this slice:
+- A test fixture proves both worktrees start at exactly the same base commit and cannot write into each other's directories.
+- A simulated worker crash leaves a durable task outcome and does not replay a possibly completed external write.
+- A base-ref movement makes the candidate stale; it is never silently rebased.
+- Credential scanning proves no token appears in environment dumps, shell history, logs, receipts or model-visible outputs.
+- A repeated start request is idempotent and returns the same workspace generation.
+- A failed or inconclusive test cannot produce a PR-ready receipt.
+- The entire flow is observable in the existing Mission journal and chat activity stream; no parallel UI or journal.
