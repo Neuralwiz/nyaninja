@@ -36,6 +36,7 @@ test('workspace group pins all candidates to one exact repository commit and cre
 test('workspace group rejects unpinned refs, unsafe repository paths and invalid toolchain digests', () => {
   assert.throws(() => createMissionGitWorkspaceGroup({ ...valid(), baseSha: 'main' }), { message: 'MISSION_GIT_WORKSPACE_BASE_SHA_INVALID' });
   assert.throws(() => createMissionGitWorkspaceGroup({ ...valid(), repository: '../nyaninja' }), { message: 'MISSION_GIT_WORKSPACE_REPOSITORY_INVALID' });
+  assert.throws(() => createMissionGitWorkspaceGroup({ ...valid(), repository: 'owner/..' }), { message: 'MISSION_GIT_WORKSPACE_REPOSITORY_INVALID' });
   assert.throws(() => createMissionGitWorkspaceGroup({ ...valid(), toolchainDigest: 'latest' }), { message: 'MISSION_GIT_WORKSPACE_TOOLCHAIN_DIGEST_INVALID' });
 });
 
@@ -55,6 +56,9 @@ test('workspace group rejects permission escalation, embedded secrets and invali
   const escalation = valid();
   escalation.candidates[0].permissions.push('production.deploy');
   assert.throws(() => createMissionGitWorkspaceGroup(escalation), { message: 'MISSION_GIT_WORKSPACE_PERMISSION_PROFILE_INVALID' });
+  const unknownCapability = valid();
+  unknownCapability.candidates[0].permissions.push('worker.admin');
+  assert.throws(() => createMissionGitWorkspaceGroup(unknownCapability), { message: 'MISSION_GIT_WORKSPACE_PERMISSION_PROFILE_INVALID' });
   assert.throws(() => createMissionGitWorkspaceGroup({ ...valid(), apiToken: 'must-not-be-here' }), { message: 'MISSION_GIT_WORKSPACE_SECRET_MATERIAL_FORBIDDEN' });
   assert.throws(() => createMissionGitWorkspaceGroup({ ...valid(), budget: { maxCostUnits: 1, maxWallMs: 1, maxParallelism: 5 } }), { message: 'MISSION_GIT_WORKSPACE_BUDGET_INVALID' });
 });
