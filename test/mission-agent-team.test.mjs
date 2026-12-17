@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createMissionAgentMessageTool } from '../src/core/mission-agent-team.mjs';
+import { reduceMission } from '../src/core/mission-state.mjs';
 
 function fixture() {
   const events = [];
@@ -83,4 +84,53 @@ test('invalid message kinds, control characters, and oversized inbox cursors fai
     action: 'send', toAgentId: 'team', threadId: 't', kind: 'freeform', content: 'x'
   }), /MISSION_AGENT_MESSAGE_INVALID/);
   await assert.rejects(() => tool.execute({ action: 'inbox', afterSeq: -1 }), /MISSION_AGENT_INBOX_QUERY_INVALID/);
+});
+
+test('Mission reducer persists agent message metadata without changing execution state', () => {
+  const base = {
+    schema: 'nyaninja/mission-event/v1', eventId: 'event-1',
+    projectId: 'project', missionId: 'mission', seq: 1, expectedVersion: 0,
+    actor: { kind: 'owner', id: 'owner' }, correlationId: 'mission',
+    causationId: null, idempotencyKey: 'accepted', occurredAt: '2026-12-17T20:00:00.000Z',
+    type: 'mission.accepted', payload: { goal: 'Build a coordinated agent team.' }
+  };
+  const accepted = reduceMission(null, base);
+  const event = {
+    ...base, eventId: 'event-2', seq: 2, expectedVersion: 1,
+    actor: { kind: 'capability', id: 'architect' },
+    type: 'mission.agent_message_posted', idempotencyKey: 'message-1',
+    payload: { message: {
+      schema: 'nyaninja/mission-agent-message/v1', messageId: 'am_0123456789abcdef0123456789abcdef',
+      fromAgentId: 'architect', toAgentId: 'builder_a', threadId: 'thread-1',
+      kind: 'challenge', content: 'Please prove both workspaces are isolated.',
+      evidenceRefs: ['receipt:1'], createdAt: '2026-12-17T20:01:00.000Z'
+    } }
+  };
+  const next = reduceMission(accepted, event);
+  assert.equal(next.state, 'accepted');
+  assert.equal(next.agentMessageCount, 1);
+  assert.equal(next.lastAgentMessage.fromAgentId, 'architect');
+  assert.equal(next.lastAgentMessage.toAgentId, 'builder_a');
+  assert.equal(Object.hasOwn(next.lastAgentMessage, 'content'), false);
+});
+
+test('Mission reducer rejects agent-message sender spoofing', () => {
+  const accepted = reduceMission(null, {
+    schema: 'nyaninja/mission-event/v1', eventId: 'event-1',
+    projectId: 'project', missionId: 'mission', seq: 1, expectedVersion: 0,
+    actor: { kind: 'owner', id: 'owner' }, correlationId: 'mission',
+    causationId: null, idempotencyKey: 'accepted', occurredAt: '2026-12-17T20:00:00.000Z',
+    type: 'mission.accepted', payload: { goal: 'Build a coordinated agent team.' }
+  });
+  assert.throws(() => reduceMission(accepted, {
+    schema: 'nyaninja/mission-event/v1', eventId: 'event-2',
+    projectId: 'project', missionId: 'mission', seq: 2, expectedVersion: 1,
+    actor: { kind: 'capability', id: 'builder_a' }, correlationId: 'thread-1',
+    causationId: null, idempotencyKey: 'message-1', occurredAt: '2026-12-17T20:01:00.000Z',
+    type: 'mission.agent_message_posted', payload: { message: {
+      schema: 'nyaninja/mission-agent-message/v1', messageId: 'am_0123456789abcdef0123456789abcdef',
+      fromAgentId: 'architect', toAgentId: 'builder_a', threadId: 'thread-1',
+      kind: 'proposal', content: 'spoof', evidenceRefs: [], createdAt: '2026-12-17T20:01:00.000Z'
+    } }
+  }), /MISSION_AGENT_MESSAGE_ACTOR_MISMATCH/);
 });
