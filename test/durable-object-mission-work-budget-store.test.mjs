@@ -6,6 +6,7 @@ import { estimateResearchExperimentWork } from '../src/core/research-experiment-
 function storage() {
   const rows = new Map();
   return {
+    rows,
     transactionSync(callback) { return callback(); },
     kv: {
       get(key) { return rows.has(key) ? structuredClone(rows.get(key)) : undefined; },
@@ -139,6 +140,8 @@ test('validates ledger configuration and refuses inconsistent stored counters', 
   const store = createDurableObjectMissionWorkBudgetStore({ storage: db, budgetWorkUnits: 100_000 });
   const proposal = estimate();
   store.reserve({ fence: fence(), reservationId: id(11), estimate: proposal });
-  const key = 'nyaninja:mission-compute-work:v1:'; // corrupt storage via the fake adapter's internal key is intentionally unavailable
-  assert.ok(key.length > 0);
+  const [key, record] = [...db.rows.entries()][0];
+  db.rows.set(key, { ...record, reservedWorkUnits: 0 });
+  assert.throws(() => store.get({ projectId: 'project-a', missionId: 'mission-a' }),
+    /MISSION_WORK_BUDGET_RECORD_INVALID/);
 });
