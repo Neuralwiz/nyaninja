@@ -22,7 +22,11 @@ function normalizeScope(scope) {
   if (allowedTargetIds.length > 64 || !allowedTargetIds.includes(scope.rootTargetId)) {
     throw new Error("BROWSER_TAB_SCOPE_ROOT_REQUIRED");
   }
-  return { rootTargetId: scope.rootTargetId, allowedTargetIds };
+  const activeTargetId = scope.activeTargetId == null ? scope.rootTargetId : scope.activeTargetId;
+  if (typeof activeTargetId !== "string" || !TARGET_ID.test(activeTargetId) || !allowedTargetIds.includes(activeTargetId)) {
+    throw new Error("BROWSER_TAB_SCOPE_ACTIVE_TARGET_INVALID");
+  }
+  return { rootTargetId: scope.rootTargetId, allowedTargetIds, activeTargetId };
 }
 
 /**
