@@ -15,9 +15,10 @@ function validRepository(value) {
     value.split('/').every(part => part !== '.' && part !== '..');
 }
 const PROFILE = new Set(['repair', 'feature', 'performance', 'security', 'research']);
-const FORBIDDEN_PERMISSIONS = new Set([
-  'production.deploy', 'production.write', 'github.merge', 'github.admin',
-  'secrets.read', 'secrets.write', 'policy.write', 'factory.approve'
+// Capability allowlist, not a denylist: unknown permissions must never become authority by typo or extension.
+const ALLOWED_CANDIDATE_PERMISSIONS = new Set([
+  'evidence.read', 'runner.execute', 'workspace.read', 'workspace.write',
+  'workspace.snapshot.write', 'git.workspace.read', 'git.workspace.write'
 ]);
 const fail = code => { throw new Error(code); };
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -92,7 +93,7 @@ export function createMissionGitWorkspaceGroup(input = {}) {
         permissions.some(permission => typeof permission !== 'string' ||
           !/^[a-z][a-z0-9_.-]{1,95}$/.test(permission)) ||
         new Set(permissions).size !== permissions.length ||
-        permissions.some(permission => FORBIDDEN_PERMISSIONS.has(permission))) {
+        permissions.some(permission => !ALLOWED_CANDIDATE_PERMISSIONS.has(permission))) {
       fail('MISSION_GIT_WORKSPACE_PERMISSION_PROFILE_INVALID');
     }
     const sortedPermissions = [...permissions].sort();
