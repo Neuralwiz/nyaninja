@@ -349,7 +349,7 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
         const eventStorageKey = eventPrefix(command.missionId) + String(seq).padStart(8, '0');
         storage.kv.put(eventStorageKey, clone(event));
         storage.kv.put(stateKey(command.missionId), clone(mission));
-        if (['mission.accepted', 'mission.message_received', 'mission.assistant_response'].includes(command.type)) {
+        if (['mission.accepted', 'mission.message_received', 'mission.assistant_response', 'mission.agent_message_posted'].includes(command.type)) {
           const pointerKey = projectTimelinePointer(command.projectId, command.missionId);
           const previousIndexKey = storage.kv.get(pointerKey);
           const indexKey = projectTimelineKey(command.projectId, event.occurredAt, event.seq, command.missionId);
