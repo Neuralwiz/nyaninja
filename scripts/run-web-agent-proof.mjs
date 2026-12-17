@@ -403,11 +403,12 @@ try {
 
   // Initialize the run's trusted root before another unrelated root appears.
   const initialTabScope = await tools.browser_tabs.execute({ action: 'list' });
-  check('the current Mission establishes its own root tab', initialTabScope.status === 'ok' && initialTabScope.tabs.some(tab => tab.active));
+  check('the current Mission establishes its own root tab', initialTabScope.status === 'ok' && initialTabScope.tabs.some(tab => tab.active), JSON.stringify(initialTabScope));
   const trustedRootId = initialTabScope.tabs.find(tab => tab.active)?.targetId;
   // A separate root tab is deliberately created outside this Mission's opener tree.
-  const unrelatedRoot = await runBrowser(`async () => { const result = await browser.cdp({ method: 'Target.createTarget', params: { url: ${JSON.stringify(mainOrigin + '/second.html?other-conversation')} } }); await browser.attachToTarget({ targetId: ${JSON.stringify(trustedRootId)} }); return { type: 'nyaninja_browser_result', nyaninja: { kind: 'test', targetId: result?.result?.targetId ?? result?.targetId ?? null } }; }`);
-  const unrelatedRootId = unrelatedRoot?.result?.nyaninja?.targetId;
+  const unrelatedRoot = await send('Target.createTarget', { url: mainOrigin + '/second.html?other-conversation' });
+  const unrelatedRootId = unrelatedRoot?.targetId ?? null;
+
   // New tab from target=_blank: notice, list, switch, read
   snap = (await snapshot('tmp')).snapshot;
   const link = node(snap, item => item.name === 'Öppna andra sidan');
