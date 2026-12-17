@@ -8,7 +8,7 @@ const TASK_ID = /^[a-z][a-z0-9_-]{0,63}$/;
 const MESSAGE_KINDS = new Set(['proposal', 'question', 'evidence', 'challenge', 'handoff', 'decision', 'status']);
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 
-function normalizeMessage(input, senderId, now, idempotencySeed) {
+function normalizeMessage(input, senderId, now, idempotencySeed, taskIdOverride = null) {
   const allowedFields = new Set(['action', 'toAgentId', 'threadId', 'kind', 'content', 'taskId', 'evidenceRefs']);
   if (!isRecord(input) || Object.keys(input).some(key => !allowedFields.has(key)) || !MESSAGE_KINDS.has(input.kind) ||
       typeof input.toAgentId !== 'string' || (input.toAgentId !== 'team' && !AGENT_ID.test(input.toAgentId)) ||
@@ -28,7 +28,7 @@ function normalizeMessage(input, senderId, now, idempotencySeed) {
     threadId: input.threadId,
     kind: input.kind,
     content: input.content.trim(),
-    ...(input.taskId ? { taskId: input.taskId } : {}),
+    ...((input.taskId ?? taskIdOverride) ? { taskId: input.taskId ?? taskIdOverride } : {}),
     evidenceRefs: Object.freeze([...(input.evidenceRefs ?? [])]),
     createdAt: now
   });
@@ -86,10 +86,16 @@ export function createMissionAgentMessageTool({
         const timestamp = now();
         const idempotencyKey = typeof context.idempotencyKey === 'string' && context.idempotencyKey.trim()
           ? context.idempotencyKey : 'agent-message:' + sha256(agentId + ':' + timestamp + ':' + input.threadId);
-        const message = normalizeMessage(input, agentId, timestamp, idempotencyKey);
+        const taskId = input.taskId ?? context.taskId ?? null;
+        const senderAssignment = assertMissionAssignment(mission, agentId, taskId);
+        const message = normalizeMessage(input, agentId, timestamp, idempotencyKey, senderAssignment?.taskId ?? taskId);
         if (message.toAgentId !== 'team') {
+          const recipientAssignments = assignedWorkers(mission, message.toAgentId);
+          if (!recipientAssignments.length) fail('MISSION_AGENT_RECIPIENT_NOT_ASSIGNED');
           if (typeof coordinator.getBotProfile !== 'function') fail('MISSION_AGENT_REGISTRY_UNAVAILABLE');
-          const recipient = await coordinator.getBotProfile({ id: message.toAgentId });
+          const versions = [...new Set(recipientAssignments.map(item => item.version))];
+          if (versions.length !== 1) fail('MISSION_AGENT_RECIPIENT_VERSION_AMBIGUOUS');
+          const recipient = await coordinator.getBotProfile({ id: message.toAgentId, version: versions[0] });
           if (!recipient || recipient.status === 'retired') fail('MISSION_AGENT_RECIPIENT_NOT_REGISTERED');
         }
         const result = await coordinator.appendMissionEvent({
@@ -113,6 +119,7 @@ export function createMissionAgentMessageTool({
         return receipt;
       }
       if (input?.action === 'inbox') {
+        assertMissionAssignment(mission, agentId);
         if (input.threadId != null && (typeof input.threadId !== 'string' || !THREAD_ID.test(input.threadId))) {
           fail('MISSION_AGENT_INBOX_QUERY_INVALID');
         }
