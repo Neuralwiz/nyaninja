@@ -300,8 +300,8 @@ export function createMissionTaskDispatcher({
   };
 
   const authorize = async input => {
-    let tool;
-    try { ({ tool } = resolveTool(input.task)); }
+    let tool, worker;
+    try { ({ tool, worker } = resolveTool(input.task)); }
     catch (error) {
       return { allowed: false, reason: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? ''))
         ? String(error.message) : 'MISSION_TOOL_BINDING_UNAVAILABLE' };
@@ -310,8 +310,16 @@ export function createMissionTaskDispatcher({
     try { args = resolveTaskArguments(input.task, input.dependencyResults); }
     catch (error) { return { allowed: false, reason: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? '')) ? String(error.message) : 'MISSION_TASK_INPUT_BINDING_INVALID' }; }
     const taskWithResolvedArguments = { ...input.task, context: { ...input.task.context, toolArguments: args } };
-    const validation = validateToolArguments(tool.inputSchema, args);
-    if (!validation.ok) return { allowed: false, reason: 'MISSION_TOOL_ARGUMENTS_INVALID' };
+    const writesWorkspace = tool.effects.includes('workspace.write') ||
+      tool.effects.includes('workspace.delete') || tool.capabilities.includes('workspace.write');
+    const workerProposesWorkspaceEdits = Boolean(worker && input.task.risk === 'write' &&
+      writesWorkspace && tool.name === 'workspace_apply_edits' &&
+      Array.isArray(input.task.context?.workspaceFiles) && input.task.context.workspaceFiles.length > 0 &&
+      typeof executeMissionWorkerTask === 'function');
+    if (!workerProposesWorkspaceEdits) {
+      const validation = validateToolArguments(tool.inputSchema, args);
+      if (!validation.ok) return { allowed: false, reason: 'MISSION_TOOL_ARGUMENTS_INVALID' };
+    }
     const decision = await authorizeTask({ ...input, task: taskWithResolvedArguments });
     if (!decision?.allowed) return decision ?? { allowed: false, reason: 'TASK_POLICY_DENIED' };
     if ((tool.approvalPolicy === 'always' || input.task.requiresApproval) && decision.approved !== true) {
