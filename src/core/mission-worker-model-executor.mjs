@@ -204,6 +204,9 @@ export function createMissionWorkerModelExecutor({ modelFactory, journal, messag
           }
           const file = snapshotFiles.get(path);
           if (!file) fail('MISSION_WORKER_WORKSPACE_FILE_NOT_FOUND');
+          if (typeof file.content !== 'string' || typeof file.sha256 !== 'string') {
+            fail('MISSION_WORKER_WORKSPACE_SNAPSHOT_FILE_INVALID');
+          }
           const content = file.content.slice(offset, offset + maxChars);
           const nextOffset = offset + content.length < file.content.length ? offset + content.length : null;
           return { path, content, sha256: file.sha256, nextOffset };
@@ -267,7 +270,7 @@ export function createMissionWorkerModelExecutor({ modelFactory, journal, messag
               'You may change only these task-assigned paths. Snapshot file metadata follows:',
               canonicalJson(workspaceContext),
               ...(workspaceReadTool ? [
-                'Use mission_workspace_read to inspect relevant files in chunks before editing. It can read only the listed paths, at most four chunks of 24,000 characters total per call.',
+                'Use mission_workspace_read to inspect relevant files in chunks before editing. It can read only the listed paths, up to four chunks of 24,000 characters each.',
                 'For existing files use the exact sha256 from the read result as expected_sha256. For a new file use expected_sha256:null.'
               ] : [
                 'Existing file contents are included above. For existing files use the exact sha256 shown above as expected_sha256. For a new file use expected_sha256:null.'
