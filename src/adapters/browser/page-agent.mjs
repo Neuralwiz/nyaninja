@@ -1114,7 +1114,7 @@ export function buildTabsProgram({ op, targetId = null, url = null, scope = null
     try { active = pick(pick(await browser.cdp({ method: 'Target.getTargetInfo', sessionId: 'active' }), 'targetInfo') ?? {}, 'targetId'); } catch {}
     const rootTargetId = scope?.rootTargetId ?? active;
     if (!rootTargetId) return { error: 'BROWSER_TAB_SCOPE_UNAVAILABLE', tabs: [], scope: null };
-    if (!pages.some(info => info.targetId === rootTargetId)) return { error: 'BROWSER_TAB_SCOPE_LOST', tabs: [], scope };
+    if (!pages.some(info => info.targetId === rootTargetId)) return { error: 'BROWSER_TAB_SCOPE_LOST', tabs: [], scope, debug: { rootTargetId, active, pageTargetIds: pages.map(info => info.targetId) } };
     const allowed = new Set(Array.isArray(scope?.allowedTargetIds) ? scope.allowedTargetIds : []);
     allowed.add(rootTargetId);
     for (let pass = 0; pass < 64; pass += 1) {
