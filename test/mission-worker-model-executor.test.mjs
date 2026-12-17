@@ -406,8 +406,11 @@ test('coding specialist reads large assigned files through bounded snapshot chun
       type: 'object', properties: { edits: { type: 'array', minItems: 1, maxItems: 24,
         items: { type: 'object', properties: {
           path: { type: 'string' }, expected_sha256: { type: ['string', 'null'] },
-          new_content: { type: 'string' }
-        }, required: ['path', 'expected_sha256', 'new_content'], additionalProperties: false } } },
+          new_content: { type: 'string' },
+          replace: { type: 'object', properties: {
+            old_string: { type: 'string' }, new_string: { type: 'string' }
+          }, required: ['old_string', 'new_string'], additionalProperties: false }
+        }, required: ['path', 'expected_sha256'], additionalProperties: false } } },
       required: ['edits'], additionalProperties: false
     },
     execute: async () => { throw new Error('shared project write must never execute'); }
@@ -441,7 +444,7 @@ test('coding specialist reads large assigned files through bounded snapshot chun
   });
   const candidate = {
     output: { status: 'candidate_ready' },
-    edits: [{ path: 'src/large.mjs', op: 'replace', expectedSha256: baseHash, content: proposed.edits[0].new_content }],
+    edits: [{ path: 'src/large.mjs', op: 'replace', expectedSha256: baseHash, content: baseContent.replace('x', 'y') }],
     reviewCandidate: async () => ({ status: 'passed' })
   };
   const result = await runtime.executeTask({
