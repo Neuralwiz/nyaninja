@@ -70,6 +70,28 @@ test('requires the rule source and trigger evidence for a verified deadline', ()
   }), /LEGAL_DECISION_REVIEW_INVALID/);
 });
 
+test('accepts a verified deadline only with source and trigger evidence', () => {
+  const review = createLegalDecisionReview({
+    ...base,
+    appealDeadline: {
+      status: 'verified', dueDate: '2026-11-05', triggerDate: '2026-10-15',
+      triggerEvent: 'Decision received', triggerFactId: 'email-received-1',
+      ruleSourceDigest: source, calculationMethod: 'Verified statutory rule and date convention',
+      verificationNote: 'Rule version and receipt date checked against source evidence.'
+    }
+  });
+  assert.equal(review.appealDeadline.status, 'verified');
+  assert.equal(review.appealDeadline.triggerFactId, 'email-received-1');
+  assert.throws(() => createLegalDecisionReview({
+    ...base,
+    appealDeadline: {
+      status: 'verified', dueDate: '2026-10-14', triggerDate: '2026-10-15',
+      triggerEvent: 'Decision received', triggerFactId: 'email-received-1',
+      ruleSourceDigest: source, calculationMethod: 'Verified', verificationNote: 'Checked'
+    }
+  }), /LEGAL_DECISION_REVIEW_INVALID/);
+});
+
 test('rejects impossible dates and unknown overall assessments', () => {
   assert.throws(() => createLegalDecisionReview({ ...base, decisionDate: '2026-02-31' }),
     /LEGAL_DECISION_REVIEW_INVALID/);
