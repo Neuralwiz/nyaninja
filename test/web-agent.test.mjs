@@ -444,7 +444,7 @@ test('tabs: scope is rooted to the current run, includes owned popup descendants
   assert.match(program, /Target\.createTarget/);
   assert.match(program, /const liveAllowed =/);
   assert.match(program, /\[rootTargetId, \.\.\.activeAllowed, \.\.\.liveAllowed\]/, 'the run root is retained before popup descendants');
-  assert.match(program, /const orderedPages = \.\.\.\(rootPage \? \[rootPage\] : \[\]\)/, 'the root tab remains visible even when browser target ordering changes');
+  assert.match(program, /const orderedPages = \[\.\.\.\(rootPage \? \[rootPage\] : \[\]\)/, 'the root tab remains visible even when browser target ordering changes');
   assert.match(program, /const retained = initial\.scope\.allowedTargetIds\.filter\(id => id !== initial\.scope\.rootTargetId/,'opening a new tab retains the root and active tab while making room for the new target');
   let reply = completed({ kind: 'tabs', tabs: [{ targetId: 'B'.repeat(32), active: true }], scope: { rootTargetId: 'B'.repeat(32), allowedTargetIds: ['B'.repeat(32)] } });
   const tools = Object.fromEntries(createBrowserTools({ runBrowser: async () => reply }).map(tool => [tool.name, tool]));
