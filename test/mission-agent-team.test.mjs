@@ -64,8 +64,29 @@ test('agent cannot spoof sender identity or message to an unknown profile', asyn
     threadId: 't', kind: 'proposal', content: 'spoof'
   }), /MISSION_AGENT_MESSAGE_INVALID/);
   await assert.rejects(() => tool.execute({
-    action: 'send', toAgentId: 'ghost', threadId: 't', kind: 'proposal', content: 'hello'
-  }), /MISSION_AGENT_RECIPIENT_NOT_REGISTERED/);
+    action: 'send', toAgentId: 'ghost', threadId: 't', kind: 'proposal', content: 'hello',
+    taskId: 'architect_task'
+  }), /MISSION_AGENT_RECIPIENT_NOT_ASSIGNED/);
+});
+
+test('registered agents cannot message or read a Mission unless the committed plan assigns them', async () => {
+  const { coordinator, mission } = fixture();
+  mission.compiledPlan.tasks = mission.compiledPlan.tasks.filter(task => task.worker.id !== 'architect');
+  const tool = createMissionAgentMessageTool({ coordinator, projectId: 'project', missionId: 'mission', agentId: 'architect' });
+  await assert.rejects(() => tool.execute({
+    action: 'send', toAgentId: 'team', threadId: 'unassigned', kind: 'status',
+    content: 'I am registered but not assigned.', taskId: 'architect_task'
+  }), /MISSION_AGENT_NOT_ASSIGNED/);
+  await assert.rejects(() => tool.execute({ action: 'inbox' }), /MISSION_AGENT_NOT_ASSIGNED/);
+});
+
+test('agents cannot claim another worker task when sending a Mission message', async () => {
+  const { coordinator } = fixture();
+  const tool = createMissionAgentMessageTool({ coordinator, projectId: 'project', missionId: 'mission', agentId: 'architect' });
+  await assert.rejects(() => tool.execute({
+    action: 'send', toAgentId: 'team', threadId: 'wrong-task', kind: 'status',
+    content: 'Wrong task identity.', taskId: 'builder_task'
+  }), /MISSION_AGENT_TASK_NOT_ASSIGNED/);
 });
 
 test('terminal Missions reject new agent messages', async () => {
