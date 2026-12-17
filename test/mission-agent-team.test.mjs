@@ -134,3 +134,15 @@ test('Mission reducer rejects agent-message sender spoofing', () => {
     } }
   }), /MISSION_AGENT_MESSAGE_ACTOR_MISMATCH/);
 });
+
+test('agent message writes require the active Mission run fence', async () => {
+  const { coordinator, events } = fixture();
+  const tool = createMissionAgentMessageTool({
+    coordinator, projectId: 'project', missionId: 'mission', agentId: 'architect',
+    assertMissionRunFence: async () => { throw new Error('MISSION_RUN_FENCE_STALE'); }
+  });
+  await assert.rejects(() => tool.execute({
+    action: 'send', toAgentId: 'team', threadId: 't', kind: 'status', content: 'stale run'
+  }), /MISSION_RUN_FENCE_STALE/);
+  assert.equal(events.length, 0);
+});
