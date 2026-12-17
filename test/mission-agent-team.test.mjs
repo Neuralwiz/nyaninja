@@ -5,7 +5,11 @@ import { reduceMission } from '../src/core/mission-state.mjs';
 
 function fixture() {
   const events = [];
-  const mission = { projectId: 'project', missionId: 'mission', state: 'executing', compiledPlan: { tasks: [\n    { id: 'architect_task', worker: { id: 'architect', version: '1' } },\n    { id: 'builder_task', worker: { id: 'builder_a', version: '1' } },\n    { id: 'skeptic_task', worker: { id: 'skeptic', version: '1' } }\n  ] } };
+  const mission = { projectId: 'project', missionId: 'mission', state: 'executing', compiledPlan: { tasks: [
+    { id: 'architect_task', worker: { id: 'architect', version: '1' } },
+    { id: 'builder_task', worker: { id: 'builder_a', version: '1' } },
+    { id: 'skeptic_task', worker: { id: 'skeptic', version: '1' } }
+  ] } };
   const profiles = new Map([
     ['architect', { id: 'architect', status: 'active' }],
     ['builder_a', { id: 'builder_a', status: 'active' }],
@@ -127,7 +131,12 @@ test('Mission reducer persists agent message metadata without changing execution
       evidenceRefs: ['receipt:1'], createdAt: '2026-12-17T20:01:00.000Z'
     } }
   };
-  const assignedMission = { ...accepted, compiledPlan: { tasks: [\n    { id: 'architect_task', worker: { id: 'architect', version: '1' } },\n    { id: 'builder_task', worker: { id: 'builder_a', version: '1' } }\n  ] } };\n  event.payload.message.taskId = 'architect_task';\n  const next = reduceMission(assignedMission, event);
+  const assignedMission = { ...accepted, compiledPlan: { tasks: [
+    { id: 'architect_task', worker: { id: 'architect', version: '1' } },
+    { id: 'builder_task', worker: { id: 'builder_a', version: '1' } }
+  ] } };
+  event.payload.message.taskId = 'architect_task';
+  const next = reduceMission(assignedMission, event);
   assert.equal(next.state, 'accepted');
   assert.equal(next.agentMessageCount, 1);
   assert.equal(next.lastAgentMessage.fromAgentId, 'architect');
@@ -143,7 +152,11 @@ test('Mission reducer rejects agent-message sender spoofing', () => {
     causationId: null, idempotencyKey: 'accepted', occurredAt: '2026-12-17T20:00:00.000Z',
     type: 'mission.accepted', payload: { goal: 'Build a coordinated agent team.' }
   });
-  const assignedMission = { ...accepted, compiledPlan: { tasks: [\n    { id: 'architect_task', worker: { id: 'architect', version: '1' } },\n    { id: 'builder_task', worker: { id: 'builder_a', version: '1' } }\n  ] } };\n  assert.throws(() => reduceMission(assignedMission, {
+  const assignedMission = { ...accepted, compiledPlan: { tasks: [
+    { id: 'architect_task', worker: { id: 'architect', version: '1' } },
+    { id: 'builder_task', worker: { id: 'builder_a', version: '1' } }
+  ] } };
+  assert.throws(() => reduceMission(assignedMission, {
     schema: 'nyaninja/mission-event/v1', eventId: 'event-2',
     projectId: 'project', missionId: 'mission', seq: 2, expectedVersion: 1,
     actor: { kind: 'capability', id: 'builder_a' }, correlationId: 'thread-1',
