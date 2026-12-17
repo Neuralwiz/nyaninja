@@ -14,7 +14,15 @@ const isRecord = value => value !== null && typeof value === 'object' && !Array.
 const boundedText = (value, max = 500) => typeof value === 'string' && value.trim().length > 0 && value.length <= max;
 const isoDate = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
   !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
-const validHttpsUrl = value => {\n  try { const parsed = new URL(value); return parsed.protocol === 'https:' && !!parsed.hostname && !parsed.username && !parsed.password; }\n  catch { return false; }\n};\nconst isoInstant = value => typeof value === 'string' &&
+const validHttpsUrl = value => {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'https:' && !!parsed.hostname && !parsed.username && !parsed.password;
+  } catch {
+    return false;
+  }
+};
+const isoInstant = value => typeof value === 'string' &&
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(value) &&
   !Number.isNaN(Date.parse(value));
 
