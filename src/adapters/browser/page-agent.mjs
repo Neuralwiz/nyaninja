@@ -1134,7 +1134,8 @@ export function buildTabsProgram({ op, targetId = null, url = null, scope = null
     // The run root is the security anchor: never let page ordering or a crowded popup tree evict it.
     const activeAllowed = active && active !== rootTargetId && allowed.has(active) && pages.some(info => info.targetId === active) ? [active] : [];
     const allowedTargetIds = [...new Set([rootTargetId, ...activeAllowed, ...liveAllowed])].slice(0, 64);
-    scope = { rootTargetId, allowedTargetIds };
+    const activeTargetId = active && allowedTargetIds.includes(active) ? active : rootTargetId;
+    scope = { rootTargetId, allowedTargetIds, activeTargetId };
     const visiblePages = pages.filter(info => allowed.has(info.targetId));
     const rootPage = visiblePages.find(info => info.targetId === rootTargetId);
     const activePage = visiblePages.find(info => info.targetId === active && info.targetId !== rootTargetId);
@@ -1145,6 +1146,18 @@ export function buildTabsProgram({ op, targetId = null, url = null, scope = null
     }));
     return { tabs, scope };
   };
+  if (op === 'new_root') {
+    const created = await browser.cdp({ method: 'Target.createTarget', params: { url: 'about:blank' } });
+    const openedTargetId = created?.result?.targetId ?? created?.targetId ?? null;
+    if (!openedTargetId) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: 'BROWSER_TAB_ROOT_CREATE_UNVERIFIED', tabs: [], scope: null } };
+    scope = { rootTargetId: openedTargetId, allowedTargetIds: [openedTargetId] };
+    await browser.attachToTarget({ targetId: openedTargetId });
+    await settle();
+    const rooted = await inspect();
+    if (rooted.error) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: rooted.error, tabs: [], scope: null } };
+    const state = await safeState({});
+    return finish({ kind: 'tabs', tabs: rooted.tabs, scope: rooted.scope, url: state?.url ?? null, title: state?.title ?? null });
+  }
   const initial = await inspect();
   if (initial.error) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: initial.error, tabs: [], scope: initial.scope } };
   if (op === 'list') return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', tabs: initial.tabs, scope: initial.scope } };
