@@ -79,6 +79,10 @@ function canonicalEvidence(value, strip = true) {
 }
 const fingerprint = (value, strip = true) => { try { return sha(canonicalEvidence(value, strip)); } catch { return 'unserializable'; } };
 
+export function progressActionFingerprint(name, input) {
+ return sha(String(name || 'unknown') + ':' + fingerprint(input, false));
+}
+
 /** A tool can report failure inside an ok receipt: a non-zero exit code, ok:false, a failed status. */
 function failureOf(receipt) {
  const output = receipt?.output;
