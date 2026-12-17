@@ -684,3 +684,15 @@ Private-repository cloning is blocked until a credential broker can provide shor
 The first Git runtime must not push, open PRs, merge, or deploy. Those actions belong to a separate trusted broker and are not exposed as candidate terminal permissions. Candidate permissions are allowlisted; unknown permission names fail closed. A candidate may produce a proposal and evidence, but it cannot approve its own evidence, alter the parent Mission's budget or lease, or promote its own commit.
 
 The unique execution identity is necessary but not sufficient for isolation: the runtime must also prove that no shared writable volume, project snapshot, credential, browser session or mutable journal is shared across candidates. A distinct name alone is not a security proof.
+
+
+## Causal inertia and dependency impact integration (December 2026)
+
+The existing Operator loop now composes evidence layers rather than creating a second agent runtime:
+
+- progress-ledger classifies new observations, repeated failures, regressions and resolutions. Each transition carries a stable, non-secret fingerprint.
+- mission-inertia-controller maintains bounded, decaying failure history in the agent checkpoint. Repeated failure can pause only the matching tool/failure strategy; verified resolution clears that pause. This is strategy guidance, not an authorization grant or a system-wide execution lock.
+- RunJournal accepts validated causal links from a new Mission decision receipt to an earlier receipt in the same run. The causal edge is included in the existing SHA-256 chain and cannot point to an unknown parent.
+- mission-dependency-impact builds a deterministic relative-import graph from an immutable workspace snapshot and computes direct/transitive dependents plus affected tests for a proposed edit set. mission-task-workspace includes the impact digest and report in the independent-review request and candidate digest.
+
+These are static/source-level aids. The import graph does not claim complete runtime, reflection, package-alias or generated-code coverage. Affected-test discovery is a recommendation to the verifier, not proof those tests ran. Freeze decisions do not revoke capabilities or replace Mission leases. The journal's hash chain detects mutation relative to a trusted tip; it is not a digital signature or external timestamp.
