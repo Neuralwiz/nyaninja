@@ -54,13 +54,29 @@ function withImage(text, output, attachImage) {
  * The web agent's only default tools. Each runs a fixed program in the existing persistent
  * Browser Run session; the model supplies typed fields, never code.
  */
-export function createBrowserTools({ runBrowser, emit = () => {}, onDocument = null, files = null, stagnationGuard = createBrowserStagnationGuard(), navigationUrlNormalizer = normalizeBrowserNavigationUrl }) {
-  // In-memory scope belongs to this exact tool bundle / Mission run.
+export function createBrowserTools({
+  runBrowser, emit = () => {}, onDocument = null, files = null,
+  stagnationGuard = createBrowserStagnationGuard(), navigationUrlNormalizer = normalizeBrowserNavigationUrl,
+  getTabScope = null, setTabScope = null, clearTabScope = null
+}) {
+  // Durable scope is Mission-bound; this local copy avoids a storage read on every tool call.
   let tabScope = null;
+  let tabScopeLoaded = false;
+  const loadTabScope = async () => {
+    if (!tabScopeLoaded && typeof getTabScope === 'function') {
+      tabScope = await getTabScope();
+      tabScopeLoaded = true;
+    }
+    return tabScope;
+  };
   const runScopedBrowser = async code => {
     const raw = await runBrowser(code);
     // Browser Run may replace a native-dialog-frozen page. Its trusted recovery marker invalidates the old root.
-    if (evidenceOf(raw)?.nyaninja?.recoveredBlockedPage) tabScope = null;
+    if (evidenceOf(raw)?.nyaninja?.recoveredBlockedPage) {
+      tabScope = null;
+      tabScopeLoaded = true;
+      if (typeof clearTabScope === 'function') await clearTabScope();
+    }
     return raw;
   };
   const snapshot = {
@@ -192,11 +208,22 @@ export function createBrowserTools({ runBrowser, emit = () => {}, onDocument = n
     execute: async input => {
       const request = validateBrowserTabs(input, navigationUrlNormalizer);
       emit({ type: 'execution.browser_started', tool: 'browser_tabs', action: request.op });
+      await loadTabScope();
       const raw = await runScopedBrowser(buildTabsProgram({ ...request, scope: tabScope }));
       const evidence = evidenceOf(raw);
       const payload = evidence?.nyaninja;
-      if (payload?.scope && typeof payload.scope.rootTargetId === 'string' && Array.isArray(payload.scope.allowedTargetIds)) tabScope = payload.scope;
-      const output = payload && !payload.error
+      let scopePersistFailed = false;
+      if (payload?.scope && typeof payload.scope.rootTargetId === 'string' && Array.isArray(payload.scope.allowedTargetIds)) {
+        tabScope = payload.scope;
+        tabScopeLoaded = true;
+        if (typeof setTabScope === 'function') {
+          try { await setTabScope(tabScope); }
+          catch { scopePersistFailed = true; }
+        }
+      }
+      const output = scopePersistFailed
+        ? { status: 'failed', action: request.op, reason: 'BROWSER_TAB_SCOPE_PERSIST_FAILED', tabs: payload?.tabs ?? [], notice: noticeOf(raw), screenshot: null }
+        : payload && !payload.error
         ? { status: 'ok', action: request.op, tabs: payload.tabs ?? [], url: payload.url ?? null, title: payload.title ?? null, notice: noticeOf(raw), screenshot: request.op === 'list' ? null : deliverableScreenshot(evidence) }
         : { status: 'failed', action: request.op, reason: payload?.error ?? safeError(raw), tabs: payload?.tabs ?? [], notice: noticeOf(raw), screenshot: null };
       emit({ type: 'execution.browser_completed', tool: 'browser_tabs', status: output.status, success: output.status === 'ok' });
