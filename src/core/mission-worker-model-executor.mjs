@@ -8,10 +8,10 @@ const fail = code => { throw new Error(code); };
 const same = (left, right) => canonicalJson(left) === canonicalJson(right);
 
 /**
- * Run one plan-assigned, read-only specialist task in its own bounded model loop.
- * The specialist receives exactly one pre-authorized tool and must call it once
- * with the committed task arguments. It cannot choose tools, permissions or scope.
- * Its tool receipts are appended to the parent Mission journal.
+ * Run one plan-assigned specialist task in its own bounded model loop.
+ * Read tasks use one exact pre-authorized tool call. Write tasks may propose one
+ * snapshot-scoped workspace edit through the isolated workspace adapter; the
+ * parent Mission still owns review, CAS integration, leases and cancellation.
  */
 export function createMissionWorkerModelExecutor({ modelFactory, journal, messageToolFactory = null } = {}) {
   if (typeof modelFactory !== 'function') fail('MISSION_WORKER_MODEL_FACTORY_REQUIRED');
@@ -19,17 +19,23 @@ export function createMissionWorkerModelExecutor({ modelFactory, journal, messag
 
   return Object.freeze({
     async executeTask(input = {}) {
-      const { task, tool, args, executionContext } = input;
+      const { task, tool, args, executionContext, taskWorkspace, executeWorkspaceTask } = input;
       const worker = task?.worker;
       if (!isRecord(task) || !isRecord(worker) || !isRecord(args) ||
           !isRecord(executionContext) || typeof tool?.execute !== 'function') {
         fail('MISSION_WORKER_TASK_INPUT_INVALID');
       }
-      if (task.risk !== 'read' || tool.risk !== 'read' ||
-          tool.effects.some(effect => effect.endsWith('.write') || effect.endsWith('.delete')) ||
-          tool.effects.includes('network.write') || tool.effects.includes('external.write')) {
-        fail('MISSION_WORKER_MODEL_TASK_MUST_BE_READ_ONLY');
-      }
+      const readOnlyTask = task.risk === 'read' && tool.risk === 'read' &&
+        !tool.effects.some(effect => effect.endsWith('.write') || effect.endsWith('.delete')) &&
+        !tool.effects.includes('network.write') && !tool.effects.includes('external.write');
+      const workspaceWriteTask = task.risk === 'write' && tool.risk === 'write' &&
+        tool.name === 'workspace_apply_edits' && tool.effects.includes('workspace.write') &&
+        worker.maxRisk === 'write' && worker.workspaceScope === 'task_snapshot' &&
+        isRecord(taskWorkspace) && Array.isArray(taskWorkspace.snapshot?.files) &&
+        typeof executeWorkspaceTask === 'function' &&
+        Array.isArray(task.context?.workspaceFiles) && task.context.workspaceFiles.length > 0 &&
+        task.context.workspaceFiles.length <= 8;
+      if (!readOnlyTask && !workspaceWriteTask) fail('MISSION_WORKER_MODEL_TASK_SCOPE_UNSUPPORTED');
       if (typeof input.missionId !== 'string' || typeof input.taskId !== 'string' ||
           input.taskId !== task.id || typeof input.claimId !== 'string' ||
           typeof input.planDigest !== 'string' || !/^[a-f0-9]{64}$/.test(input.planDigest)) {
@@ -51,11 +57,38 @@ export function createMissionWorkerModelExecutor({ modelFactory, journal, messag
       const workerRegistry = new ToolRegistry();
       let executed = false;
       let output;
+      let workspaceCandidate = null;
+      const selectedWorkspacePaths = workspaceWriteTask ? [...new Set(task.context.workspaceFiles)] : [];
+      if (workspaceWriteTask && selectedWorkspacePaths.length !== task.context.workspaceFiles.length) {
+        fail('MISSION_WORKER_WORKSPACE_PATHS_DUPLICATE');
+      }
+      const snapshotFiles = new Map((taskWorkspace?.snapshot?.files ?? []).map(file => [file.path, file]));
+      const workspaceContext = [];
+      if (workspaceWriteTask) {
+        let totalChars = 0;
+        for (const path of selectedWorkspacePaths) {
+          if (typeof path !== 'string' || !path || path.startsWith('/') || path.includes('\\') ||
+              path.split('/').some(part => !part || part === '.' || part === '..')) {
+            fail('MISSION_WORKER_WORKSPACE_PATH_INVALID');
+          }
+          const file = snapshotFiles.get(path);
+          if (!file) {
+            workspaceContext.push({ path, exists: false, sha256: null, content: null });
+            continue;
+          }
+          if (typeof file.content !== 'string' || file.content.length > 16_000 ||
+              totalChars + file.content.length > 64_000) {
+            fail('MISSION_WORKER_WORKSPACE_CONTEXT_TOO_LARGE');
+          }
+          totalChars += file.content.length;
+          workspaceContext.push({ path, exists: true, sha256: file.sha256, content: file.content });
+        }
+      }
       workerRegistry.register({
         name: tool.name,
         version: tool.version,
         description: tool.description,
-        risk: 'read',
+        risk: workspaceWriteTask ? 'write' : 'read',
         approvalPolicy: 'never',
         idempotency: 'required',
         timeoutMs: tool.timeoutMs ?? 30_000,
@@ -64,23 +97,52 @@ export function createMissionWorkerModelExecutor({ modelFactory, journal, messag
         inputSchema: structuredClone(tool.inputSchema),
         ...(tool.outputSchema ? { outputSchema: structuredClone(tool.outputSchema) } : {}),
         execute: async (workerArgs, callContext) => {
-          if (executed || !same(workerArgs, args)) fail('MISSION_WORKER_TOOL_CALL_OUT_OF_SCOPE');
+          if (executed || (readOnlyTask && !same(workerArgs, args))) {
+            fail('MISSION_WORKER_TOOL_CALL_OUT_OF_SCOPE');
+          }
           if (input.signal?.aborted) fail('MISSION_WORKER_CANCELLED');
           if (typeof executionContext.assertMissionRunFence === 'function') {
             await executionContext.assertMissionRunFence();
           }
+          if (workspaceWriteTask) {
+            if (!Array.isArray(workerArgs?.edits) || workerArgs.edits.some(edit =>
+              !selectedWorkspacePaths.includes(edit?.path) ||
+              (edit?.delete === true && !task.permissions.includes('workspace.delete')))) {
+              fail('MISSION_WORKER_WORKSPACE_EDIT_OUT_OF_SCOPE');
+            }
+          }
           executed = true;
-          output = await tool.execute(structuredClone(workerArgs), {
-            ...executionContext,
-            signal: callContext?.signal ?? input.signal ?? executionContext.signal,
-            // The outer scheduler owns the durable task idempotency identity.
-            // The inner model loop has its own local guard, but must not replace it.
-            idempotencyKey: input.idempotencyKey,
-            operationId: input.idempotencyKey,
-            executionId: callContext?.executionId,
-            workerRunId,
-            workerProfile: structuredClone(worker)
-          });
+          if (workspaceWriteTask) {
+            workspaceCandidate = await executeWorkspaceTask({
+              task: structuredClone(task),
+              tool: { name: tool.name, version: tool.version, risk: tool.risk, effects: [...tool.effects] },
+              arguments: structuredClone(workerArgs),
+              context: {
+                ...executionContext,
+                signal: callContext?.signal ?? input.signal ?? executionContext.signal,
+                idempotencyKey: input.idempotencyKey,
+                workerRunId,
+                workerProfile: structuredClone(worker)
+              },
+              taskWorkspace
+            });
+            if (!isRecord(workspaceCandidate) || !isRecord(workspaceCandidate.output) ||
+                !Array.isArray(workspaceCandidate.edits) ||
+                typeof workspaceCandidate.reviewCandidate !== 'function') {
+              fail('MISSION_WORKER_WORKSPACE_CANDIDATE_INVALID');
+            }
+            output = workspaceCandidate.output;
+          } else {
+            output = await tool.execute(structuredClone(workerArgs), {
+              ...executionContext,
+              signal: callContext?.signal ?? input.signal ?? executionContext.signal,
+              idempotencyKey: input.idempotencyKey,
+              operationId: input.idempotencyKey,
+              executionId: callContext?.executionId,
+              workerRunId,
+              workerProfile: structuredClone(worker)
+            });
+          }
           if (typeof executionContext.assertMissionRunFence === 'function') {
             await executionContext.assertMissionRunFence();
           }
@@ -136,13 +198,19 @@ export function createMissionWorkerModelExecutor({ modelFactory, journal, messag
         'You are the specialist assigned to one bounded Mission task.',
         'Your identity and role are pinned by the committed Mission plan: ' + worker.id + '@' + worker.version + ' — ' + worker.role + '.',
         'Task objective: ' + task.goal,
-        'You have exactly one authorized read-only task tool: ' + tool.name + '.',
+        ...(readOnlyTask
+          ? ['You have exactly one authorized read-only task tool: ' + tool.name + '.', 'Call it exactly once with these exact arguments:', canonicalJson(args)]
+          : [
+              'You may propose one edit batch using only the assigned workspace_apply_edits tool.',
+              'You may change only these task-assigned paths. Existing file contents and exact base hashes follow:',
+              canonicalJson(workspaceContext),
+              'For existing files use the exact sha256 shown above as expected_sha256. For a new file use expected_sha256:null.',
+              'Keep edits small and grounded in the supplied snapshot. Never target any other path or delete a file unless the task explicitly has workspace.delete permission.'
+            ]),
         ...(messageTool ? ['You also have a bounded Mission messaging tool. Use it only to read your assigned team inbox or send a concise message to another worker assigned to this same Mission. Your task identity is bound automatically; never supply a different taskId.'] : []),
-        'Call the task tool exactly once with these exact arguments, without changing, adding or omitting any field:',
-        canonicalJson(args),
         'Do not invent other tools, request broader permissions, or claim work that the tool did not perform.',
         'After the tool returns, summarize only what its result establishes and identify uncertainty.'
-      ].join('\n\n');
+      ].join('\\n\\n');
 
       const pendingEvents = [];
       const emit = event => {
@@ -188,7 +256,8 @@ export function createMissionWorkerModelExecutor({ modelFactory, journal, messag
                 (decision.arguments.taskId !== undefined && decision.arguments.taskId !== task.id)) {
               return { allowed: false, reason: 'MISSION_WORKER_MESSAGE_SCOPE_INVALID' };
             }
-          } else if (decision?.tool?.name !== tool.name || !same(decision.arguments, args)) {
+          } else if (decision?.tool?.name !== tool.name ||
+              (readOnlyTask && !same(decision.arguments, args))) {
             return { allowed: false, reason: 'MISSION_WORKER_TOOL_CALL_OUT_OF_SCOPE' };
           }
           if (input.signal?.aborted) return { allowed: false, reason: 'MISSION_WORKER_CANCELLED' };
@@ -238,7 +307,7 @@ export function createMissionWorkerModelExecutor({ modelFactory, journal, messag
       if (result.status !== 'completed' || !executed || !isRecord(output)) {
         fail(result.reason ?? (executed ? 'MISSION_WORKER_MODEL_INCOMPLETE' : 'MISSION_WORKER_TOOL_NOT_EXECUTED'));
       }
-      return output;
+      return workspaceWriteTask ? workspaceCandidate : output;
     }
   });
 }
