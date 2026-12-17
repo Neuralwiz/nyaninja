@@ -315,3 +315,97 @@ The same lifecycle should accept evidence from existing NyaNinja subsystems:
 3. Add two competing candidates from one pinned Git base and prove isolation, lock behavior, identical evaluator inputs and deterministic selection.
 4. Connect Browser Run diagnostics to the same Repair Episode schema and retest a repaired candidate on an isolated preview.
 5. Route approved candidate output to the PR-only write-back broker and Self-Development gate. Keep merge/deploy disabled until a separate release workflow is proven.
+
+
+## World Lab: game worlds and simulations as parallel verification environments
+
+Game creation and simulation are not a separate product lane. They are additional experiment and verification adapters owned by the same parent Mission, using the existing task graph, RepairLoop, evidence graph, workspace isolation and chat journal.
+
+### What the World Lab is for
+
+A Mission may create or load a bounded interactive world to test a claim that ordinary unit tests or a static browser screenshot cannot establish. Examples include game mechanics (collision, navigation, combat balance, inventory, economy, progression and save/load), UI and interaction (onboarding, menus, input handling, mobile layout and recovery), agent behavior (goal completion, constraint following and recovery), system simulations (queues, resource allocation, scheduling and congestion), and product experiments comparing implementations under the same world and scenario.
+
+The World Lab can generate a small playable game, synthetic world, physics/logic sandbox or deterministic simulation. It must not silently substitute a genre template or claim a generated world represents reality without a stated model and validation boundary.
+
+### One Mission, several evidence lanes
+
+The parent Mission owns one requirement set and fans out bounded tasks through the existing graph:
+
+1. Code lane — unit, integration, security, static and performance checks.
+2. Browser lane — real UI behavior in a SHA-pinned Preview through the existing Browser Run.
+3. World lane — generated or loaded game/simulation, scenario execution, event traces and measured outcomes.
+4. Research lane — external sources, standards, empirical data and model assumptions used to justify the scenario.
+5. Skeptic lane — independent attempts to falsify the result, vary assumptions and find counterexamples.
+
+Each lane writes evidence references into the same Mission journal and requirement-to-proof ledger. The chat shows one coherent Mission timeline with the active experiment, candidate, world/preview identity, latest observations, blockers and next action. Do not create a second chat, separate agent runtime or unrelated world dashboard.
+
+### World and scenario identity
+
+Every run must have a versioned, immutable scenario manifest containing at least:
+
+- Mission ID, task ID, candidate ID and exact candidate/base SHA or content digest;
+- world build digest, engine/runtime version and adapter version;
+- scenario schema/version, initial-state digest and deterministic random seed;
+- time-step, tick/frame limits, simulation speed and resource ceilings;
+- input/action script digest, environment parameters and external data snapshot references;
+- expected invariants, measured metrics, pass/fail thresholds and known model limitations;
+- evaluator identity/digest and the Mission lease/workspace fence.
+
+The same manifest must be replayable. If the engine is nondeterministic, record the nondeterminism source and use bounded repeated trials with a declared statistical method; never pretend a single run is reproducible. A candidate or scenario change creates a new identity rather than mutating old evidence.
+
+### Execution and verification protocol
+
+1. Pin the baseline and capture baseline behavior before changing code.
+2. Define requirements as observable invariants and measurable outcomes before generating the world.
+3. Generate or load the smallest world that can discriminate between competing hypotheses. Keep world generation separate from candidate write scope.
+4. Run baseline and candidate under identical scenario manifests, seeds, initial states, action sequences and resource limits.
+5. Capture structured telemetry: state transitions, event log, terminal state, objective completion, collisions/failures, resource usage, screenshots/video where useful, and artifact digests.
+6. Run adversarial/holdout scenarios chosen independently of the candidate builder. Include boundary values, perturbations, alternate seeds and recovery paths where relevant.
+7. Compare candidate results against the baseline and predeclared acceptance criteria. Preserve negative results and failed runs.
+8. Send confirmed failures into Failure Intelligence and the existing RepairLoop. A repair creates a new candidate; it must rerun the original failing scenario plus relevant holdouts, not merely the newly added test.
+9. Obtain independent review of the exact candidate, world, scenario and evaluator digests before any PR-ready decision.
+
+A green simulation means only that the candidate passed that specific model and scenario. It does not prove real-world correctness. For claims about the physical, legal, medical, financial or social world, require external evidence and an explicit model-validity assessment; simulation is supporting evidence, not a substitute for empirical validation or professional judgment.
+
+### World Lab adapters and game creation
+
+Keep engine-specific behavior behind typed adapters rather than hardcoding one game genre or engine into Mission planning. An adapter may expose capabilities to create/import a world and report its immutable build identity; start/stop/reset a scenario; set seed and initial state; apply a bounded action sequence or controlled agent policy; advance simulation and read structured state; capture telemetry and artifacts; and replay a scenario and compare normalized outcomes.
+
+Game asset generation, editing and animation-sequence tools may provide assets to a world build, but asset generation is not gameplay verification. The build adapter must report which assets were included and their digests. The world runner must be isolated, resource-bounded and unable to access Mission secrets or modify the evaluator. Untrusted project code and generated scripts must execute only after sandbox policy approval.
+
+The first useful vertical slice should be intentionally small: generate a deterministic top-down test arena or similarly simple world, define a measurable navigation/interaction objective, run two competing candidate implementations against the same seed and action script, capture event traces, inject one known failure, and prove that RepairLoop can diagnose, repair and replay the exact failing scenario. Do not start by building a general-purpose game engine.
+
+### Mirror-in-Mirror: nested observation, not recursive autonomy
+
+Extend Planka's Mirror M0 pattern by allowing a Mission-owned test operator to inspect the candidate app from inside its isolated Preview while the owner watches and can take over:
+
+- Outer Mirror: the NyaNinja parent Mission owns the candidate SHA, isolated Preview, Browser Run session, budgets and control lease.
+- Inner Mirror: a fresh test conversation/operator inside the Preview performs only the approved scenario, observes the target app and streams the same Live View.
+- World Mirror: when the target is a game or simulation, the inner operator may observe and interact with the running world through the World Lab adapter. It receives only the scenario contract and scoped actions, not repository credentials or write authority.
+- Return path: observations, failures and artifacts are relayed as redacted, source-bound evidence packets into the parent Mission. The parent RepairLoop may then create a new isolated code candidate and a new Preview/world run.
+
+Every layer has a distinct identity and capability scope. There is one browser-control owner per session, monotonic lease revisions, idempotent starts and explicit human takeover. Returning control requires a fresh observation. A timeout or uncertain prompt submission is recorded as unknown and is reconciled; it is never blindly resubmitted. Inner operators cannot spawn more operators, create worktrees, approve their own findings, alter evaluators or promote candidates. Nesting depth is fixed and bounded.
+
+The same scenario should be replayed after a repair against a newly pinned Preview and, where applicable, the same world build/scenario manifest. Compare before/after receipts rather than relying on a chat summary or visual impression.
+
+### Acceptance criteria for the first World Lab integration
+
+- World creation, execution and replay appear as ordinary typed Mission tasks and receipts in the existing chat/journal.
+- Scenario manifests are immutable and bind candidate, world, engine, seed, actions, evaluator and lease identity.
+- Two candidates receive identical scenario inputs and cannot write to each other's workspaces or the evaluator.
+- Replaying a deterministic scenario produces the same normalized result; nondeterministic runs disclose variance and trial count.
+- A deliberately injected failure is detected, fingerprinted, repaired through the existing RepairLoop and verified by replaying the original scenario.
+- A holdout/adversarial scenario can reject a candidate that only overfits the primary scenario.
+- A stale candidate, changed world digest, evaluator drift, missing telemetry or unknown run cannot pass the evidence gate.
+- Browser Mirror and World Mirror share the Mission identity and control/evidence model; no duplicate chat, recursive agent tree or production self-test.
+- The evidence ledger labels simulation results as model-scoped and does not upgrade them into claims about real-world truth.
+- Merge and deploy remain disabled in this first slice.
+
+### Delivery order
+
+1. Add a Mission World Scenario contract and deterministic fixture tests; do not introduce a new runtime or storage authority.
+2. Add one adapter over the existing isolated task execution boundary and journal, initially supporting create/reset/step/observe/replay.
+3. Prove the two-candidate same-seed experiment and failure-to-RepairLoop-to-same-scenario-retest path.
+4. Attach the World Lab to the existing Browser Run Mirror so a single Mission can test code, UI and interactive world behavior.
+5. Add external-data and model-validity receipts for simulations that make claims beyond the software itself.
+6. Only then add more engines, richer worlds, longer-running simulations and scheduled background experiment campaigns.
