@@ -460,6 +460,21 @@ test('tabs: scope is rooted to the current run, includes owned popup descendants
 });
 
 
+
+test('trusted Browser Run recovery invalidates a stale tab root before the next tab operation', async () => {
+  const seen = [];
+  let reply = completed({ kind: 'tabs', tabs: [{ targetId: 'B'.repeat(32), active: true }], scope: { rootTargetId: 'B'.repeat(32), allowedTargetIds: ['B'.repeat(32)] } });
+  const tools = Object.fromEntries(createBrowserTools({ runBrowser: async program => { seen.push(program); return reply; } }).map(tool => [tool.name, tool]));
+  await tools.browser_tabs.execute({ action: 'list' });
+  reply = completed({ kind: 'act', target: { found: true }, before: state(), after: state({ textDigest: 'recovered' }), recoveredBlockedPage: 'https://example.com/cart' });
+  const action = await tools.browser_act.execute({ type: 'click', ref: 'e1' });
+  assert.equal(action.status, 'ok');
+  reply = completed({ kind: 'tabs', tabs: [{ targetId: 'D'.repeat(32), active: true }], scope: { rootTargetId: 'D'.repeat(32), allowedTargetIds: ['D'.repeat(32)] } });
+  const listed = await tools.browser_tabs.execute({ action: 'list' });
+  assert.equal(listed.status, 'ok');
+  assert.match(seen.at(-1), /let scope = null;/);
+});
+
 test('every fixed browser program fits the size executeBrowser accepts, an upload of the largest file included', () => {
   const programs = [
     buildSnapshotProgram(), buildActProgram({ type: 'drag', x: 1, y: 1, toX: 2, toY: 2 }), buildTargetProgram({ x: 1, y: 1 }), buildTabsProgram({ op: 'list' }), buildReadProgram(),
