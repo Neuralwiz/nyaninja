@@ -61,20 +61,33 @@ export function createLifeAdminApprovedActionGate({
       const permit = await permitStore.get({ permitId, projectId, ownerId, now: now() });
       if (!permit) fail('LIFE_ADMIN_PERMIT_NOT_FOUND');
       if (permit.missionId !== missionId) fail('LIFE_ADMIN_MISSION_MISMATCH');
-      if (permit.status !== 'pending') fail('LIFE_ADMIN_PERMIT_NOT_PENDING');
+      if (!['pending', 'approved'].includes(permit.status)) fail('LIFE_ADMIN_PERMIT_NOT_PENDING');
+      if (permit.status === 'approved' && permit.approvedBy !== authenticatedOwnerId) {
+        fail('LIFE_ADMIN_APPROVER_IDENTITY_MISMATCH');
+      }
       const action = validateAction(permit.action);
       if (await authorizeOwner({ projectId, missionId, ownerId, actionType: action.actionType }) !== true) {
         fail('LIFE_ADMIN_OWNER_AUTHORIZATION_REQUIRED');
       }
 
-      await permitStore.approve({
-        permitId, projectId, missionId, ownerId,
-        actionDigest: permit.actionDigest, approvedBy: authenticatedOwnerId, now: now()
-      });
-      await journal('action_approved', 'approved', {
-        projectId, missionId, permitId, actionDigest: permit.actionDigest,
-        approvedBy: authenticatedOwnerId
-      });
+      if (permit.status === 'pending') {
+        await permitStore.approve({
+          permitId, projectId, missionId, ownerId,
+          actionDigest: permit.actionDigest, approvedBy: authenticatedOwnerId, now: now()
+        });
+        await journal('action_approved', 'approved', {
+          projectId, missionId, permitId, actionDigest: permit.actionDigest,
+          approvedBy: authenticatedOwnerId
+        });
+      } else {
+        // Recover the narrow crash window where durable approval committed but
+        // journaling failed. The same owner must re-authenticate; no new approval
+        // is minted and the permit remains bound to its original immutable action.
+        await journal('action_approval_recovered', 'approved', {
+          projectId, missionId, permitId, actionDigest: permit.actionDigest,
+          approvedBy: authenticatedOwnerId
+        });
+      }
 
       // Consume before dispatch. A crash after this point is unknown; reconcile
       // provider state rather than replaying a possibly completed external action.
