@@ -174,7 +174,8 @@ export function evaluateMissionEvolutionCycle({ cycle, results } = {}) {
   // maxCostUnits is a generation-wide budget, not a per-candidate allowance.
   // Parallel candidates share one finite spend envelope; individually cheap runs
   // must not collectively exceed the parent Mission's authorized budget.
-  const totalCostUnits = evaluated.reduce((sum, row) => sum + row.costUnits, 0);
+  const totalCostUnits = evaluated.reduce((sum, row) =>
+    sum > Number.MAX_SAFE_INTEGER - row.costUnits ? Number.MAX_SAFE_INTEGER : sum + row.costUnits, 0);
   const generationWithinCostBudget = totalCostUnits <= cycle.budget.maxCostUnits;
   const baselineScore = cycle.baseline[cycle.objective.metric];
   const direction = cycle.objective.direction;
