@@ -37,6 +37,7 @@ const record = (value, code, maxBytes = 16384) => {
 export function createMissionEvolutionCycle(input) {
   if (!isRecord(input)) fail('MISSION_EVOLUTION_INPUT_INVALID');
   const missionId = text(input.missionId, ID, 'MISSION_EVOLUTION_MISSION_INVALID');
+  const projectId = text(input.projectId, ID, 'MISSION_EVOLUTION_PROJECT_INVALID');
   const cycleId = text(input.cycleId, ID, 'MISSION_EVOLUTION_CYCLE_ID_INVALID');
   const baseSha = text(input.baseSha, SHA, 'MISSION_EVOLUTION_BASE_SHA_INVALID', 64);
   const parentInstanceId = text(input.parentInstanceId, ID, 'MISSION_EVOLUTION_PARENT_INVALID');
@@ -89,7 +90,7 @@ export function createMissionEvolutionCycle(input) {
   });
   const body = {
     schema: MISSION_EVOLUTION_CYCLE_SCHEMA,
-    missionId, cycleId, parentInstanceId, baseSha,
+    missionId, projectId, cycleId, parentInstanceId, baseSha,
     objective: { metric, direction, minImprovement: objective.minImprovement },
     baseline, acceptance: { requiredChecks: checkIds }, budget: normalizedBudget, candidates: normalizedCandidates
   };
@@ -182,7 +183,7 @@ export function evaluateMissionEvolutionCycle({ cycle, results } = {}) {
   const winner = eligible[0] ?? null;
   const body = {
     schema: MISSION_EVOLUTION_DECISION_SCHEMA,
-    missionId: cycle.missionId, cycleId: cycle.cycleId,
+    missionId: cycle.missionId, projectId: cycle.projectId, cycleId: cycle.cycleId,
     cycleDigest: cycle.cycleDigest, baseSha: cycle.baseSha,
     status: winner ? 'candidate_selected_for_review' : 'no_candidate_promoted',
     selectedCandidateId: winner?.candidateId ?? null,
