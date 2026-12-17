@@ -139,7 +139,10 @@ export function createMissionAgentMessageTool({
         return receipt;
       }
       if (input?.action === 'inbox') {
-        assertMissionAssignment(mission, agentId);
+        // Use the trusted worker task binding; multi-task agents must not
+        // infer which assignment they are acting under.
+        const taskId = input.taskId ?? context.taskId ?? null;
+        assertMissionAssignment(mission, agentId, taskId);
         if (input.threadId != null && (typeof input.threadId !== 'string' || !THREAD_ID.test(input.threadId))) {
           fail('MISSION_AGENT_INBOX_QUERY_INVALID');
         }
