@@ -15,6 +15,7 @@ import { createDurableObjectProjectAssetStore } from '../core/durable-object-pro
 import { createDurableObjectRunnerArtifactStore } from './durable-object-runner-artifact-store.mjs';
 import { createDurableObjectGameAssetBudgetStore } from '../core/durable-object-game-asset-budget-store.mjs';
 import { createDurableObjectMissionCostBudgetStore } from '../core/durable-object-mission-cost-budget-store.mjs';
+import { createDurableObjectMissionWorkBudgetStore } from '../core/durable-object-mission-work-budget-store.mjs';
 import { createDurableObjectMissionAttachmentStore } from '../core/durable-object-mission-attachment-store.mjs';
 import { createDurableObjectProjectMemoryStore } from '../core/project-memory.mjs';
 import { createRunnerBridge, projectRunnerJobToMissionTaskState, buildRunnerMissionTaskSettlementEvent } from './runner-bridge.mjs';
@@ -124,6 +125,15 @@ export class RepairCoordinator extends DurableObject {
     this.missionModelCostBudgetStore = createDurableObjectMissionCostBudgetStore({
       storage: ctx.storage,
       budgetMicroUsd: Math.round(configuredMissionCostBudgetUsd * 1_000_000)
+    });
+    const configuredMissionWorkBudgetUnits = env.MISSION_COMPUTE_WORK_BUDGET_UNITS == null
+      ? 25_000_000 : Number(env.MISSION_COMPUTE_WORK_BUDGET_UNITS);
+    if (!Number.isSafeInteger(configuredMissionWorkBudgetUnits) ||
+        configuredMissionWorkBudgetUnits < 1 || configuredMissionWorkBudgetUnits > 1_000_000_000) {
+      throw new Error('MISSION_COMPUTE_WORK_BUDGET_CONFIG_INVALID');
+    }
+    this.missionComputeWorkBudgetStore = createDurableObjectMissionWorkBudgetStore({
+      storage: ctx.storage, budgetWorkUnits: configuredMissionWorkBudgetUnits
     });
     this.projectOwnerAccessStore = createProjectOwnerAccessStore({ storage: ctx.storage });
     this.worldSessionStore = createWorldSessionStore({ storage: ctx.storage });
@@ -460,6 +470,9 @@ export class RepairCoordinator extends DurableObject {
   reserveMissionModelCost(input) { return this.missionModelCostBudgetStore.reserve(input); }
   settleMissionModelCost(input) { return this.missionModelCostBudgetStore.settle(input); }
   getMissionModelCostBudget(input) { return this.missionModelCostBudgetStore.get(input); }
+  reserveMissionComputeWork(input) { return this.missionComputeWorkBudgetStore.reserve(input); }
+  settleMissionComputeWork(input) { return this.missionComputeWorkBudgetStore.settle(input); }
+  getMissionComputeWorkBudget(input) { return this.missionComputeWorkBudgetStore.get(input); }
 
   listWorkspaceFiles() { return this.projectWorkspaceStore.listFiles(); }
   readWorkspaceFile(input) { return this.projectWorkspaceStore.readFile(input); }
