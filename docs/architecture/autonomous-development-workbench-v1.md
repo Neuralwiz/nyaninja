@@ -1,0 +1,183 @@
+# Autonomous Development Workbench v1
+
+Status: architecture and integration contract. This is a capability inside the existing Mission Core, not a second agent runtime.
+
+## Product objective
+
+An owner should be able to give NyaNinja a development objective and let it work for a bounded, resumable period as a capable human operator would: inspect the ecosystem, research alternatives, clone and compare repositories, create isolated parallel candidates, edit code, run terminal jobs, operate the real browser, diagnose failures, repair, retest, prepare pull requests and continue from durable checkpoints.
+
+The system must distinguish:
+- **can inspect**: read-only repository snapshots and source provenance;
+- **can execute locally**: terminal commands inside a Mission-bound isolated container;
+- **can propose**: candidate diffs, branches and pull requests;
+- **can promote**: merge or deploy only through a separate trusted policy and release gate.
+
+Do not describe a capability as available merely because another repository contains a prototype or because the GitHub connector used by ChatGPT can perform that action outside NyaNinja's own runtime.
+
+## Existing ecosystem capabilities worth reusing
+
+### NyaNinja (current host)
+
+- `src/core/agent-loop.mjs`: model-neutral reasoning/tool loop, checkpoints, tool execution, recovery and budget-aware continuation.
+- `src/core/mission-task-graph.mjs`, `mission-task-scheduler.mjs`, `mission-task-dispatcher.mjs`: bounded DAGs, task leases, dispatch and settlement.
+- `src/core/mission-task-workspace.mjs`: immutable task snapshots, per-task candidate edits, independent review, whole-workspace revision CAS and idempotent integration.
+- `src/core/durable-object-project-workspace-store.mjs`: existing project workspace authority and revision history.
+- `src/runner/terminal-session.mjs`: persistent shell cwd/environment, detached background jobs, process-group stopping, bounded output and file transfer. Current limits include 900-second command timeout, 300-second job wait, six running jobs, and a four-way cap for read-only diagnostic batches.
+- `src/runner/terminal-batch-executor.mjs`: validated shell-free read-only command fan-out with Mission-fence checks.
+- `src/adapters/browser/browser-tools.mjs`: real Browser Run tools for observing and acting on the active page, with scoped tabs, policy and receipts.
+- `src/core/mission-autonomous-research-tools.mjs` and research verifier/memory: external research and source-backed findings.
+- `src/runner/github-repository-provider.mjs`: project-bound GitHub connection, repository grant checks, immutable commit/tree snapshots, blob verification, protected-path exclusions and bounded materialization.
+- `src/runner/github-agent-tools.mjs`: currently exposes only read-only GitHub connection and repository listing to the agent.
+- `src/core/self-development-gate.mjs` (PR #223): proposed fail-closed promotion evidence gate. It must pass CI and review before it is treated as integrated.
+
+### Ninja
+
+- `runtime/sandbox/workspace-operator.mjs` and the sandbox workspace contract: container-backed, bounded workspace operations, idempotency records, cancellation and receipts. This is a useful implementation reference for isolated workspace operators.
+- `src/coding-agent-loop.mjs`: iterative coding/repair loop with bounded patch attempts, compiler diagnostics, integrity checks, repair gates and explicit verification fed back from trusted receipts.
+- `src/parallel-repair-scheduler.mjs`: bounded parallelism and file locks. Reuse the concurrency and lock ideas; do not copy its game/scene-specific policy.
+- `src/mirror.mjs`: an evidence-only relay packet with redaction, hop limit and no external-send authority. This is useful for safely relaying observations between operators, not a repository clone or nested runtime.
+- `runtime/terminal/README.md` is explicit that Ninja's owner terminal is limited to fixed diagnostics; its sandbox execution path is a separate capability. Do not copy the restricted owner terminal as if it were a general coding shell.
+
+### Planka
+
+- `docs/spec/MIRROR-M0.md` defines the valuable "Planka inside Planka" pattern: a private operator starts a real, SHA-pinned isolated Preview, opens it in the existing Browser Run, submits an explicitly approved prompt into a new test conversation, streams the same Live View, supports human takeover, and records source-bound receipts.
+- The Mirror M0 contract requires a durable run object, one browser-control owner at a time, monotonic lease revisions, idempotent start, and no retry after an uncertain Browser Run start or prompt submission.
+- PRs #74, #75 and #76 are an older stacked draft sequence (M0a real Browser Run, M0b relay/evidence, proof-first UI). They are not mainline capabilities and must not be blindly merged. Harvest ideas and tests only after rebasing and validating them against current code.
+- `scripts/grind.sh` demonstrates testing an exact commit in a clean detached Git worktree and binding a verification note to that SHA.
+- `scripts/ko.sh` demonstrates a serialized merge queue: one candidate at a time, rebase on current main, run the exact-commit quality gate, and move main only when the gate passes.
+- `scripts/scout/propose.mjs` demonstrates bounded failure-driven repair proposals, protected paths, a separate cost/failure ledger and a rule that the scout proposes but never approves its own changes.
+
+### Serpent
+
+- `src/core/agent-loop.mjs`: the think → typed tool → execute → verify → continue pattern, append-only hash-chained receipts, deterministic truth policy, approvals, per-run call/step/cost limits and stall detection.
+- The key reusable property is that tool results and final claims are validated against receipts. Model text is not treated as proof.
+
+## What is actually missing in NyaNinja
+
+1. **Git-capable repository checkout.** Current GitHub provider resolves and verifies commit/tree/blob snapshots. It does not expose a full Git clone with history and refs to the terminal. Archive/snapshot materialization is not equivalent to `git clone`.
+2. **Trusted write-back.** The current agent-facing GitHub tools are read-only. There is no complete in-runtime adapter for creating a branch, committing a candidate, opening a PR and safely advancing it.
+3. **Workspace groups.** Per-task immutable workspaces exist, but there is not yet a first-class Mission object coordinating multiple competing Git worktrees over one pinned repository generation.
+4. **Continuous orchestration.** Durable tasks and recovery exist, but a true 24/7 improvement service needs explicit durable continuation intent, wake-up scheduling, lease renewal, idle recovery, budget rollover and stop controls. A chat request ending must not be the scheduler.
+5. **Full Mirror-in-Mirror flow.** Browser Run and website audit exist, but the complete operator → isolated target Preview → target chat → human takeover/return → observed build → candidate repair → same-scenario retest workflow is not yet one end-to-end NyaNinja Mission.
+6. **Cross-repository learning.** Repository snapshots, research memory and Mission DNA exist, but a versioned ecosystem knowledge graph must connect source claims, code symbols, tests, commits, issues, experiments and external publications with provenance.
+
+## Target runtime: one parent Mission, bounded child tasks
+
+The parent Self-Development Mission owns:
+- goal, scope and allowed repositories;
+- pinned base commit for each repository;
+- strategy hypotheses and evaluation criteria;
+- cost/time/concurrency budget;
+- candidate workspace group;
+- current active lease and continuation intent;
+- all receipts and final decision.
+
+Each child task has one bounded responsibility (map architecture, research one question, implement one hypothesis, run a test suite, operate Browser Run, or review one diff). Child tasks do not spawn their own unrestricted orchestrators. A fixed depth of one parent plus bounded worker tasks avoids recursive agent storms and runaway credit spend.
+
+### Workspace group
+
+For each repository and base SHA:
+1. Fetch and verify the repository grant and exact base ref.
+2. Materialize a full Git-capable checkout in a Mission-owned isolated container. Credentials are supplied only by a trusted credential broker; they never enter model context, shell history, candidate environment or receipts.
+3. Create one baseline worktree and N candidate worktrees from the same commit.
+4. Give each candidate a separate branch, worktree path, task identity, budget and file/process limits.
+5. Allow parallel read/research/build/test work. Use per-worktree locks and serialize conflicting writes.
+6. Compare candidates against the same baseline and same test scenarios.
+7. Select one candidate using predeclared acceptance criteria; preserve losing candidates and reasons.
+8. Rebase the selected candidate on the latest authorized base in a fresh worktree, rerun affected checks and review, then create a PR.
+
+Never merge competing candidates directly into each other. Do not silently change a candidate's base commit. A moved base makes the candidate stale and requires a new attempt or an explicitly recorded rebase.
+
+### GitHub write-back broker
+
+Add a separate trusted adapter, not model-authored arbitrary GitHub HTTP:
+- Resolve the project-bound account and exact repository installation grant.
+- Verify repository write permission and configured GitHub App permissions before any mutation.
+- Accept only a Mission-owned candidate identity, pinned base SHA, validated changed-file manifest and digest-bound reviewer receipt.
+- Create a unique Mission/attempt branch from the pinned base; reject default-branch targets.
+- Create blobs/tree/commit from bounded validated text changes, or push a Git commit from a brokered Git transport.
+- Re-read the ref and verify the resulting commit/tree and changed paths.
+- Open a PR containing the baseline SHA, candidate SHA, change digest, requirements, source provenance and verification receipts.
+- Stop on permission changes, base drift, branch collisions, stale Mission fences or unknown API outcomes. Never blindly retry a non-idempotent write.
+- Merge and deployment are separate actions with separate authorization and policy checks.
+
+The write broker must be tested against a mock GitHub API and a dedicated throwaway repository before it is enabled on valuable repositories.
+
+## Mirror-in-Mirror as an actual development test
+
+Use Planka M0 as the reference workflow, but implement it in NyaNinja's existing Mission and Browser Run:
+1. Create a separate preview deployment from a pinned candidate SHA, with isolated storage, auth namespace, secrets and origin.
+2. Verify the preview's reported source SHA through a trusted version endpoint.
+3. Attach one existing Browser Run session to the Mission.
+4. Observe the app before acting; start a fresh test conversation only.
+5. Submit only the Mission-approved test prompt, once. Unknown send outcome is terminal/unknown; never duplicate the prompt.
+6. Stream the same session to the user. Human takeover atomically changes control ownership and invalidates the agent's old lease. Returning control requires a fresh observation.
+7. Capture browser observations, screenshots, console/network failures and app-reported version as evidence.
+8. Convert a confirmed failure into a reproducible test case, implement a candidate repair in a new worktree and rerun the same scenario against the new preview.
+9. Compare before/after behavior and attach the complete proof to the candidate PR.
+
+A target app may be NyaNinja itself, Planka, Ninja or another explicitly granted repository. Never point a self-test at production by default.
+
+## 24/7 operating model
+
+Continuous operation is a deployment feature, not a long model call. It needs a durable scheduler that wakes the parent Mission, renews leases, starts bounded tasks and persists continuation intent before yielding.
+
+Owner-controlled operating modes:
+- **Observe:** inventory, research, report; no code mutation.
+- **Propose:** create candidate plans and diffs; no remote writes.
+- **Develop:** isolated workspace writes and tests; no merge or deploy.
+- **Promote:** PR creation and optional merge/deploy, each requiring the configured approval path.
+
+Required controls:
+- Daily and per-Mission xAI spend caps; unknown cost counts conservatively against the budget.
+- Separate compute/runtime budget, wall-clock ceiling and maximum concurrent workers.
+- Maximum child-task count, maximum parallel worktrees, maximum repair attempts per failure signature and maximum retry/backoff.
+- Quiet hours, pause/resume/stop, emergency kill switch and owner notifications.
+- Circuit breakers for repeated failures, no-progress loops, repeated hypotheses, unstable dependencies, rate limits and provider outages.
+- A heartbeat and durable checkpoint before every sleep/yield; expired leases become unknown until reconciled.
+- Daily digest: work attempted, verified improvements, rejected hypotheses, spend, blockers and next best action.
+- No access to personal accounts, email or external systems merely because a repository token exists.
+
+XAI credits alone do not provide continuous execution. The system also needs configured API credentials, provider rate-limit headroom, Cloudflare compute capacity, durable scheduling, storage, network egress policy and an owner-set budget. The loop must stop cleanly when any required resource is unavailable.
+
+## Improvement selection and anti-regression
+
+Every candidate is evaluated against a pinned baseline:
+- required unit/integration suites;
+- security and permission-boundary tests;
+- browser flows on desktop and mobile where affected;
+- performance and resource measurements where relevant;
+- same-scenario regression replay;
+- independent diff review;
+- requirement-to-proof coverage.
+
+A candidate can be:
+- `approved_for_pr`;
+- `blocked` (missing or unknown evidence);
+- `rejected` (failed check or reviewer rejection);
+- `stale` (base/workspace fence changed);
+- `inconclusive` (measurement or provider outcome unknown).
+
+Passing a promotion gate authorizes only the next explicitly configured step. It does not itself merge or deploy.
+
+## Delivery sequence
+
+1. **Complete current safety gate:** validate PR #223 on its exact head, fix all CI/Studio/browser findings, then integrate only after review.
+2. **Mission workspace group:** add a durable parent-owned group with pinned base, candidate IDs, worktree paths, branch identities, leases, budgets and cleanup receipts. Start with two candidate worktrees.
+3. **Git-capable checkout broker:** preserve Git history and refs without exposing tokens to the container; validate clone/fetch/diff/status in a throwaway repo.
+4. **Git write-back broker:** candidate branch and PR only; no direct main writes. Test permissions, CAS/base drift, idempotency, unknown outcomes and rollback.
+5. **Self-test Preview adapter:** SHA-pinned preview + existing Browser Run + same-session takeover and evidence receipts.
+6. **Research/knowledge graph:** bind internal repository facts and external claims to immutable source identities and versioned lessons.
+7. **Durable 24/7 scheduler:** continuation intent, alarms/wakeups, cost controls, daily report, pause/stop and circuit breakers.
+8. **Expand from NyaNinja to approved Ninja/Planka/Serpent repositories** only after the NyaNinja self-development path is proven end-to-end.
+
+## Non-goals and hard boundaries
+
+- No unbounded recursive agents or self-spawning worker trees.
+- No direct production self-modification.
+- No default-branch pushes from the agent.
+- No credential in model prompts, shell commands, process output, browser pages or journal.
+- No test execution of untrusted repository code before sandbox/policy approval.
+- No automatic merge/deploy from a green unit-test result alone.
+- No claim of 24/7 capability until durable wakeups and stop/recovery behavior are demonstrated in production.
+- No claim of self-improvement when the system has only generated a plan or patch.
