@@ -34,7 +34,7 @@ function buildResearchGraph({ question, hypotheses, challenges, experiments, evi
   ].sort((a,b) => a.id.localeCompare(b.id));
   const edges = [
     ...hypotheses.flatMap(item => item.evidenceRefs.map(ref => ({ from: 'hypothesis:' + item.id, to: 'evidence:' + ref, relation: 'references' }))),
-    ...challenges.map(item => ({ from: 'challenge:' + item.id, to: 'hypothesis:' + item.targetHypothesisId, relation: 'challenges' })),
+    ...challenges.flatMap(item => [\n      { from: 'challenge:' + item.id, to: 'hypothesis:' + item.targetHypothesisId, relation: 'challenges' },\n      ...(item.evidenceRef ? [{ from: 'challenge:' + item.id, to: 'evidence:' + item.evidenceRef, relation: 'references' }] : [])\n    ]),
     ...experiments.flatMap(item => item.discriminates.map(ref => ({ from: 'experiment:' + item.id, to: 'hypothesis:' + ref, relation: 'discriminates' }))),
     ...gaps.flatMap(item => [
       { from: 'experiment:' + item.targetId, to: 'gap:' + item.id, relation: 'has_gap' },
