@@ -74,7 +74,15 @@ The parent Self-Development Mission owns:
 
 Each child task has one bounded responsibility (map architecture, research one question, implement one hypothesis, run a test suite, operate Browser Run, or review one diff). Child tasks do not spawn their own unrestricted orchestrators. A fixed depth of one parent plus bounded worker tasks avoids recursive agent storms and runaway credit spend.
 
-### Workspace group
+### First executable contract: Mission Git workspace groups
+
+The pure module `src/core/mission-git-workspace-group.mjs` defines the immutable input contract for a bounded group of candidate Git workspaces. It binds every candidate to the same repository and full commit SHA, a pinned toolchain digest, one parent Mission, a bounded expiry and shared generation budget. Each candidate receives a deterministic workspace key derived from its Mission/group/candidate identity and base SHA.
+
+The contract rejects duplicate candidate/instance identities, parent-instance reuse, unsupported profiles, embedded secret-like fields, permission escalation and invalid budget/expiry values. It also exposes a fail-closed lifecycle transition guard. This is a validation contract only: it does not provision containers, clone repositories, authenticate a lease, persist state, create Git worktrees or grant credentials. A runtime adapter must do those things and persist every transition as a fenced Mission receipt.
+
+The corresponding tests live in `test/mission-git-workspace-group.test.mjs`. The digest detects accidental or unauthorized mutation only when compared with a trusted stored digest; it is not a signature and does not prove who created the manifest.
+
+## Workspace group
 
 For each repository and base SHA:
 1. Fetch and verify the repository grant and exact base ref.
