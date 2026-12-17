@@ -3,7 +3,7 @@ import { canonicalJson } from './journal.mjs';
 
 const SCHEMA = 'nyaninja/research-experiment-work-estimate/v1';
 const LIMITS = Object.freeze({
-  game_world_experiment: 25_000_000,
+  game_world_experiment: 10_000_000,
   game_ecosystem_experiment: 25_000_000,
   mission_habitat_experiment: 25_000_000,
   mission_failure_cascade_experiment: 25_000_000
