@@ -43,6 +43,7 @@ export function createLegalCaseAssessment(input) {
 
   const factIds = input.factReferences.map(fact => {
     if (!isRecord(fact) || !boundedText(fact.factId, 200) ||
+        fact.tenantId !== input.tenantId || fact.missionId !== input.missionId || fact.caseId !== input.caseId ||
         !['source_fact', 'model_interpretation', 'externally_verified', 'unknown'].includes(fact.classification) ||
         !Array.isArray(fact.sourceReferenceDigests) || fact.sourceReferenceDigests.length > 30 ||
         !fact.sourceReferenceDigests.every(digest => DIGEST.test(digest) && sourceSet.has(digest)) ||
@@ -68,10 +69,14 @@ export function createLegalCaseAssessment(input) {
   if (!unique(propositions)) fail('LEGAL_CASE_PROPOSITION_DUPLICATE');
 
   const temporalResolutions = input.temporalResolutions.map(resolution => {
-    if (!isRecord(resolution) || !['resolved', 'unresolved', 'not_in_force', 'ambiguous'].includes(resolution.status) ||
+    if (!isRecord(resolution) || !boundedText(resolution.documentId, 200) ||
+        !boundedText(resolution.jurisdiction, 40) || !['resolved', 'unresolved', 'not_in_force', 'ambiguous'].includes(resolution.status) ||
         resolution.asOfDate !== input.asOfDate ||
         !Array.isArray(resolution.candidateReferenceDigests) ||
-        !resolution.candidateReferenceDigests.every(digest => sourceSet.has(digest)) ||
+        !resolution.candidateReferenceDigests.every(digest => sourceSet.has(digest) &&
+          input.sourceReferences.some(source => source.referenceDigest === digest &&
+            source.documentId === resolution.documentId &&
+            source.jurisdiction.toUpperCase() === resolution.jurisdiction.toUpperCase())) ||
         (resolution.status === 'resolved' &&
           (!DIGEST.test(resolution.selectedReferenceDigest || '') ||
            !resolution.candidateReferenceDigests.includes(resolution.selectedReferenceDigest))) ||
@@ -114,6 +119,9 @@ export function createLegalCaseAssessment(input) {
     sourceReferenceDigests: [...sourceDigests].sort(),
     factReferences: input.factReferences.map(fact => ({
       factId: fact.factId.trim(),
+      tenantId: input.tenantId.trim(),
+      missionId: input.missionId.trim(),
+      caseId: input.caseId.trim(),
       classification: fact.classification,
       sourceReferenceDigests: [...fact.sourceReferenceDigests].sort()
     })).sort((a, b) => a.factId.localeCompare(b.factId)),
