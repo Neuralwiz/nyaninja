@@ -73,20 +73,21 @@ import { handleProjectImport } from './project-import.mjs';
 import { createBuildRepairContext, decideRepairAction } from '../repair/build-repair-bridge.mjs';
 import { createCloudflareRepairExecutor } from '../repair/cloudflare-sandbox-executor.mjs';
 import { createBrowserRepairDiagnosticAdapter } from '../adapters/browser/repair-diagnostics.mjs';
+import { authorizeBrowserAct, authorizeBrowserUpload, claimsScreenshot, createBrowserStagnationGuard, createBrowserTools, deliverableScreenshot, fenceUntrusted, hasDeliveredScreenshot, readerReceipt, toolOutcomeTone, toolOutputScreenshot, validateBrowserDownload, validateBrowserSequence, validateBrowserTabs, WEB_AGENT_CREDENTIAL_GUIDANCE } from '../adapters/browser/index.mjs';
 import { resolveBrowserHandoff, resolveBrowserHandoffId } from './browser-handoff-target.mjs';
 import { filterSearchSourcesForIntent, isPortalDiscoveryQuery, isAppDirectoryQuery, sanitizePortalSearchAnswer, constrainPortalSearchQuery } from '../adapters/browser/website-intelligence.mjs';
 import { resolveTrustedRepairEvaluator } from '../repair/evaluator-registry.mjs';
 import { hasReproducibleBrowserRepairDiagnostics, selectRepairInspectPaths } from '../repair/source-paths.mjs';
 import { createXaiRepairProposalModel } from '../repair/xai-repair-proposal-model.mjs';
 import { isSensitiveProjectPath } from '../policy/write-scope.mjs';
-import { authorizeBrowserAct, authorizeBrowserUpload, createBrowserTools, validateBrowserDownload, validateBrowserSequence, validateBrowserTabs } from '../adapters/browser/browser-tools.mjs';
-import { createBrowserStagnationGuard } from '../adapters/browser/browser-stagnation-guard.mjs';
+
+
 import { createSlotPlaytestTool } from '../adapters/slots/slot-browser-tool.mjs';
 import { createWorkspaceApplyEditsTool, workspaceEditsChangedPaths } from '../tools/workspace-apply-edits.mjs';
-import { claimsScreenshot, deliverableScreenshot, fenceUntrusted, hasDeliveredScreenshot, toolOutcomeTone, toolOutputScreenshot, WEB_AGENT_CREDENTIAL_GUIDANCE } from '../adapters/browser/web-agent-policy.mjs';
+
 import { readWebPage, readerModelText } from '../adapters/web/web-reader.mjs';
 import { UNBACKED_NOTE, checkAnswerSources, linksIn, sourceCheckSummary, sourceViolations, withoutUnbacked } from '../core/source-check.mjs';
-import { readerReceipt } from '../adapters/browser/browser-tools.mjs';
+
 import { deriveTaskReadiness } from '../core/mission-task-graph.mjs';
 import { canonicalJson, RunJournal } from '../core/journal.mjs';
 import { createMissionReplaySnapshot } from '../core/mission-replay-projection.mjs';
