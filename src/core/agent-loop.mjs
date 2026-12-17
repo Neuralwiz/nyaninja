@@ -850,12 +850,13 @@ export async function runAgent({
    if(transitions.length)emit({type:'agent.progress',step,progressed,counts});
    const inertiaDecisions=inertiaController.observe({transitions,nowMs:now()});
    for(const decision of inertiaDecisions) {
-    const parentReceipt=allReceipts.slice(receiptsBeforeStep).filter(receipt=>receipt.kind==='tool').at(-1);
+    const sourceTransition=transitions.find(item=>item.tool===decision.tool&&item.actionFingerprint===decision.actionFingerprint);
+    const parentReceipt=sourceTransition?.receiptId?allReceipts.find(receipt=>receipt.id===sourceTransition.receiptId):null;
     emit({type:'agent.inertia_decision',step,...decision});
     await record({
      kind:'mission',name:decision.directive==='HOLD_AND_ESCALATE'?'inertia_freeze':decision.directive==='RESUME_STRATEGY'?'inertia_resume':'inertia_probe',
      status:decision.directive==='HOLD_AND_ESCALATE'?'blocked':'ok',
-     input:{step,tool:decision.tool,fingerprint:decision.fingerprint,transition:transitions.find(item=>item.tool===decision.tool)?.transition??'unknown'},
+     input:{step,tool:decision.tool,fingerprint:decision.fingerprint,transition:sourceTransition?.transition??'unknown'},
      output:{inertia:decision.inertia,posture:decision.posture,directive:decision.directive,allowed:decision.allowed,frozenUntilMs:decision.frozenUntilMs,reason:decision.reason},
      ...(parentReceipt?{causal:{parentReceiptId:parentReceipt.id,relation:decision.directive==='RESUME_STRATEGY'?'resumes':'caused_by',fingerprint:decision.fingerprint,strategyId:decision.strategyId,decision:decision.directive}}:{})
     });
