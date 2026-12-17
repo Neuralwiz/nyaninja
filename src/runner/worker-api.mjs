@@ -1987,6 +1987,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       specialists: subNinjaSpecialists, botProfiles,
       missionRunnerExecutor: missionRunnerBinding.runnerExecutor,
       missionRunnerCapabilityBindings: missionRunnerBinding.capabilityBindings,
+      missionWorkerModelFactory: () => createConfiguredChatModel(1200),
       ...(executionAgent ? { getMissionConcurrencyTelemetry: () => executionAgent.getMissionConcurrencyTelemetry() } : {})
     })
     : createNyaNinjaRuntime({ runId, projectId, missionId, attemptId, specialists: subNinjaSpecialists, botProfiles });
