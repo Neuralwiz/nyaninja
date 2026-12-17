@@ -59,6 +59,16 @@ test('workspace group rejects permission escalation, embedded secrets and invali
   assert.throws(() => createMissionGitWorkspaceGroup({ ...valid(), budget: { maxCostUnits: 1, maxWallMs: 1, maxParallelism: 5 } }), { message: 'MISSION_GIT_WORKSPACE_BUDGET_INVALID' });
 });
 
+test('workspace keys are isolated across projects, repositories and toolchains', () => {
+  const first = createMissionGitWorkspaceGroup(valid());
+  const otherProject = createMissionGitWorkspaceGroup({ ...valid(), projectId: 'project-other' });
+  const otherRepository = createMissionGitWorkspaceGroup({ ...valid(), repository: 'Neuralwiz/other' });
+  const otherToolchain = createMissionGitWorkspaceGroup({ ...valid(), toolchainDigest: 'c'.repeat(64) });
+  assert.notEqual(first.candidates[0].workspaceKey, otherProject.candidates[0].workspaceKey);
+  assert.notEqual(first.candidates[0].workspaceKey, otherRepository.candidates[0].workspaceKey);
+  assert.notEqual(first.candidates[0].workspaceKey, otherToolchain.candidates[0].workspaceKey);
+});
+
 test('workspace group digest detects post-creation tampering', () => {
   const group = createMissionGitWorkspaceGroup(valid());
   const tampered = { ...group, candidates: group.candidates.map((candidate, index) =>
