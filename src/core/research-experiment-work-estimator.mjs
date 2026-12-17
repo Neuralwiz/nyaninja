@@ -159,15 +159,15 @@ function validDimensions(adapterId, dimensions, workUnits) {
  * A SHA-256 digest detects mutation; it is not a signature or provenance attestation.
  */
 export function verifyResearchExperimentWorkEstimate(estimate) {
-  if (!exactKeys(estimate, ['schema', 'adapterId', 'estimatorVersion', 'workUnits', 'maxWorkUnits', 'dimensions', 'semantics', 'estimateDigest']) || estimate.schema !== SCHEMA ||
-      !Object.hasOwn(LIMITS, estimate.adapterId) ||
-      estimate.estimatorVersion !== '1.0.0' ||
-      estimate.maxWorkUnits !== LIMITS[estimate.adapterId] ||
-      !integer(estimate.workUnits, 1, estimate.maxWorkUnits) ||
-      estimate.semantics !== SEMANTICS ||
-      typeof estimate.estimateDigest !== 'string' || !/^[a-f0-9]{64}$/.test(estimate.estimateDigest) ||
-      !validDimensions(estimate.adapterId, estimate.dimensions, estimate.workUnits)) return false;
   try {
+    if (!exactKeys(estimate, ['schema', 'adapterId', 'estimatorVersion', 'workUnits', 'maxWorkUnits', 'dimensions', 'semantics', 'estimateDigest']) || estimate.schema !== SCHEMA ||
+        !Object.hasOwn(LIMITS, estimate.adapterId) ||
+        estimate.estimatorVersion !== '1.0.0' ||
+        estimate.maxWorkUnits !== LIMITS[estimate.adapterId] ||
+        !integer(estimate.workUnits, 1, estimate.maxWorkUnits) ||
+        estimate.semantics !== SEMANTICS ||
+        typeof estimate.estimateDigest !== 'string' || !/^[a-f0-9]{64}$/.test(estimate.estimateDigest) ||
+        !validDimensions(estimate.adapterId, estimate.dimensions, estimate.workUnits)) return false;
     const { estimateDigest, ...body } = estimate;
     return digest(body) === estimateDigest;
   } catch {
