@@ -241,3 +241,77 @@ Acceptance criteria for this slice:
 - A repeated start request is idempotent and returns the same workspace generation.
 - A failed or inconclusive test cannot produce a PR-ready receipt.
 - The entire flow is observable in the existing Mission journal and chat activity stream; no parallel UI or journal.
+
+## RepairLoop integration: the improvement engine
+
+RepairLoop is not a second agent runtime and must not be reduced to a one-shot patch generator. NyaNinja already has a substantial repair stack. The Self-Development Mission should orchestrate these existing capabilities through the Mission task graph and workspace boundary, then add only the missing adapters.
+
+### Existing repair capabilities to compose
+
+The current repair implementation includes:
+
+- `src/repair/repair-agent.mjs`: bounded project inspection and candidate generation, write-scope authorization, exact baseline file hashes, bounded edit sets, candidate evaluation, candidate selection, Change Capsules and Repair Episodes.
+- `src/repair/failure-intelligence.mjs`: deterministic, versioned failure fingerprints and evidence-backed, explicitly unconfirmed hypotheses. It proposes falsifiable next diagnostics; it does not declare a root cause or invent confidence.
+- `src/repair/diagnostic-executor.mjs`, sandbox executors and evaluator registry: controlled execution against a pinned evaluator, with execution status, artifact/log digests and sandbox evidence.
+- `src/repair/repair-integrity-guard.mjs`: conservative static checks for risky patch patterns, weakened assertions, skipped tests, swallowed errors, forced successful exits and excessive patch size. This is a preflight guard, not a semantic verifier.
+- `src/repair/candidate-selector.mjs`: rejects candidates with incomplete, failed or untrusted evidence; rechecks the evaluator digest; ranks only eligible candidates using evidence and measured change-surface facts, not model-authored scores.
+- `src/repair/evidence-graph.mjs`, `change-capsule.mjs` and `repair-episode.mjs`: connect baseline, hypotheses, candidate patches, evaluator, decision, promotion/rollback and learning into digest-bound evidence.
+- `src/core/progress-ledger.mjs`: distinguishes new evidence and resolved/shifted failures from repeated activity. Repair retries already classify progress and can stop on repeated stagnation.
+- `src/core/repair-verification-orchestrator.mjs` and `src/runner/repair-coordinator.mjs`: provide verification orchestration and project-scoped Durable Object coordination/journal RPC. Their deployed wiring and end-to-end production behavior must still be verified independently.
+- `src/repair/closed-loop.mjs` and `scripts/run-closed-repair-loop.mjs`: deterministic acceptance harness proving competing candidate evaluation, verifier-tamper rejection, digest-bound selection, temporary promotion and exact rollback. This harness is proof of plumbing, not a production autonomous repair service.
+
+Do not fork these into parallel Mission-specific implementations. Reuse their schemas and deterministic policy functions, and adapt their execution/materialization boundaries where required.
+
+### One shared lifecycle
+
+A Mission repair or improvement task should move through these explicit states:
+
+1. **Observe** — capture the exact repository/base commit, workspace revision, failure or requested outcome, relevant browser/terminal/build receipts and allowed write scope.
+2. **Reproduce** — run the pinned baseline diagnostic with the trusted evaluator. If it cannot be reproduced or the result is unknown, record that and do not pretend a repair is proven.
+3. **Diagnose** — compute Failure Intelligence from normalized evidence. Store competing hypotheses with supporting signals, a predicted observation and a falsification condition. Keep hypotheses unconfirmed until tested.
+4. **Plan experiments** — choose a bounded set of distinct interventions. Start with a small portfolio (normally two candidates, hard maximum six as enforced by the existing repair agent); keep evaluator, baseline and test scenario fixed so results are comparable.
+5. **Build in isolation** — materialize each candidate from the same pinned Mission task snapshot or Git base. Enforce protected/sensitive paths, per-candidate write scope, exact expected file hashes, file locks and independent workspace directories. No candidate can edit another candidate or the evaluator.
+6. **Preflight** — run the repair integrity guard and reject a patch that weakens tests, suppresses checks, exceeds policy or changes protected files. Static approval never substitutes for execution.
+7. **Evaluate** — run candidates through the trusted sandbox/evaluator, including required project tests, fresh holdouts and boundary probes where applicable. Bind every result to candidate digest, baseline, evaluator digest, workspace revision and Mission fence.
+8. **Select or learn** — let the deterministic selector rank only candidates with complete passing evidence. Preserve rejected candidates and reasons. If none qualify, run the baseline differential diagnostic where safe, update Failure Intelligence and feed the result to the next bounded proposal as untrusted context.
+9. **Review and integrate** — obtain independent review of the exact diff. Return the complete edit set through `integrateMissionTaskWorkspaceResult` and its whole-workspace CAS, or through the separately approved GitHub candidate/PR broker. Never promote by copying files into a shared live workspace.
+10. **Retest and close** — rerun the original failing scenario plus relevant regression suites against the integrated candidate. Record promotion and rollback as separate receipts; default both to `not_run` until the corresponding action actually occurs.
+
+### RepairLoop as a first-class Mission task type
+
+Add a typed Mission task contract such as `repair.investigate`, `repair.propose`, `repair.evaluate`, `repair.review` and `repair.integrate`. These are bounded task capabilities, not free-form shell aliases. They should call the existing repair modules through a Mission adapter and emit ordinary Mission receipts into the same journal and chat activity stream.
+
+The adapter must:
+- pass the pinned Mission identity, task identity, plan digest, base SHA, workspace revision and lease fence into every repair operation;
+- map Repair Episode and Change Capsule digests to Mission evidence references without copying raw source or secrets into the journal;
+- persist retry counters, candidate identities, failure fingerprints, evaluator identity and continuation intent so a resumed Mission does not restart completed work;
+- use existing per-task workspaces and CAS integration rather than the repair agent's temporary promotion target for real project changes;
+- serialize conflicting writes with workspace/file locks while allowing bounded independent candidate evaluation;
+- treat worker crash or uncertain external side effects as `unknown`, reconcile before retry, and never replay a potentially completed write;
+- stop on repeated fingerprints, no-progress transitions, budget exhaustion, lease loss, evaluator drift, stale base or missing sandbox guarantees.
+
+### Broaden repair beyond source-code test failures
+
+The same lifecycle should accept evidence from existing NyaNinja subsystems:
+- **Browser/UI repair:** console/network errors, failed interaction assertions, screenshots and reproducible Browser Run steps become a failure case; repair is retested in an isolated SHA-pinned Preview using the same scenario.
+- **Build/runtime repair:** compiler diagnostics, Worker bundle errors, health/version observations and bounded terminal receipts become evaluator inputs.
+- **Agent/tool repair:** repeated tool failures, permission denials, schema mismatches, timeout/unknown outcomes and idempotency conflicts become typed failure families, not vague chat summaries.
+- **Research/architecture improvement:** a hypothesis can be tested as competing code candidates against fixed acceptance criteria, even when there was no initial failing test. The baseline and regression suite remain mandatory so a "new feature" cannot win by breaking existing behavior.
+
+### Non-negotiable evidence and autonomy rules
+
+- A model proposal, generated patch, green-looking log line or successful command text is not proof.
+- `unknown`, `not_run`, timeout, missing evaluator evidence, stale workspace or incomplete holdout evidence never pass.
+- The evaluator and its expected digest are outside candidate write scope. Candidate code cannot edit tests/evaluators to manufacture a pass.
+- Candidate IDs and model-authored scores do not influence eligibility or ranking.
+- A first failed attempt is not automatically progress. Retry only when the evidence supports a meaningfully different experiment; repeated stagnation triggers a circuit breaker.
+- The repair loop may prepare a PR only after independent review and the Self-Development evidence gate. Merge and deploy remain separate, explicitly authorized release actions.
+- The existing local closed-loop harness is an acceptance fixture; production readiness additionally requires a hardened isolated runner, Mission-bound workspace adapter, durable coordinator wiring, credential broker and real-project end-to-end proof.
+
+### Implementation order
+
+1. Add contract tests for the Mission-to-Repair adapter: exact base/evaluator/workspace binding, lease fencing, idempotent resume and unknown-outcome reconciliation.
+2. Adapt one deterministic source repair end-to-end through a Mission task workspace, retaining Change Capsule, Repair Episode and progress-ledger evidence.
+3. Add two competing candidates from one pinned Git base and prove isolation, lock behavior, identical evaluator inputs and deterministic selection.
+4. Connect Browser Run diagnostics to the same Repair Episode schema and retest a repaired candidate on an isolated preview.
+5. Route approved candidate output to the PR-only write-back broker and Self-Development gate. Keep merge/deploy disabled until a separate release workflow is proven.
