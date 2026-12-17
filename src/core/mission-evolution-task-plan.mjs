@@ -98,5 +98,5 @@ export function createMissionEvolutionTaskPlan({
     },
     capabilityProfiles
   });
-  return Object.freeze({ plan, capabilityProfiles: Object.freeze(capabilityProfiles) });
+  const frozenProfiles = capabilityProfiles.map(profile => Object.freeze({\n    ...profile, permissions: Object.freeze([...profile.permissions])\n  }));\n  return Object.freeze({ plan, capabilityProfiles: Object.freeze(frozenProfiles) });
 }
