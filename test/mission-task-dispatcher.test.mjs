@@ -613,3 +613,63 @@ test('Runner capability bindings fail closed when no trusted executor is configu
     compiledPlan: makePlan(), toolRegistry: registry(), missionToolBindings: bindings
   }), /MISSION_RUNNER_EXECUTOR_REQUIRED/);
 });
+
+
+test('assigned read-only worker task runs in its own bounded model loop before independent verification', async () => {
+  const botProfiles = [{
+    id: 'researcher', version: '1.0.0', role: 'Research specialist',
+    description: 'Inspects one bounded source.',
+    mode: 'mission_worker', maxRisk: 'read',
+    capabilities: [{ id: 'research', version: '1' }],
+    permissions: ['web.read'], workspaceScope: 'none'
+  }];
+  const compiledPlan = compileMissionPlan({
+    plan: {
+      schema: 'nyaninja/mission-plan/v1', missionId: 'mission-worker-loop',
+      projectId: 'project-1', maxParallelism: 1,
+      tasks: [{
+        id: 'inspect', goal: 'Inspect the current source.',
+        capability: { id: 'research', version: '1' }, risk: 'read',
+        permissions: ['web.read'], dependsOn: [],
+        worker: { id: 'researcher', version: '1.0.0' },
+        context: { toolArguments: { query: 'status' } },
+        resultSchema: 'nyaninja/mission-task-result/v1'
+      }]
+    },
+    capabilityProfiles: profile,
+    botProfiles
+  });
+  let modelCalls = 0;
+  let toolCalls = 0;
+  const app = runtime({
+    botProfiles,
+    missionWorkerModelFactory: async identity => {
+      assert.equal(identity.worker.id, 'researcher');
+      assert.equal(identity.taskId, 'inspect');
+      return {
+        provider: 'test', model: 'separate-worker-model',
+        complete: async request => {
+          modelCalls++;
+          assert.equal(request.tools.length, 1);
+          assert.equal(request.tools[0].name, 'read_probe');
+          if (modelCalls === 1) return {
+            kind: 'tool_calls',
+            calls: [{ id: 'worker-tool-1', name: 'read_probe', arguments: { query: 'status' } }]
+          };
+          return { kind: 'final', text: 'The assigned read tool returned a result.' };
+        }
+      };
+    }
+  });
+  const result = await app.runMissionTaskGraph({
+    compiledPlan,
+    toolRegistry: registry({ execute: async ({ query }) => { toolCalls++; return { answer: 'found:' + query }; } }),
+    missionToolBindings: bindings
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(result.taskStates.inspect.verification.status, 'passed');
+  assert.equal(modelCalls, 2);
+  assert.equal(toolCalls, 1);
+  assert.ok(app.journal.entries.some(entry => entry.name === 'complete' && entry.kind === 'model'));
+  assert.ok(app.journal.entries.some(entry => entry.name === 'read_probe' && entry.kind === 'tool' && entry.status === 'ok'));
+});
