@@ -524,3 +524,99 @@ The proof is not complete if it only creates a plan, writes a design document or
 7. Add durable scheduled continuation only after pause/resume, unknown reconciliation, budgets and stop controls are proven.
 
 Do not build a free-form recursive swarm, a second scheduler, a second journal, a second workspace authority, an unrestricted shell in the Worker, or a tool that can silently grant itself permissions. Intelligence should grow through better context, experiments, tool composition and verified learning—not through uncontrolled autonomy.
+
+
+## Evolution Engine: a governed fleet of NyaNinja instances
+
+The long-term ambition is to let NyaNinja create and operate multiple isolated NyaNinja instances as development instruments, then use their measured results to improve one shared product. These instances are not independent products competing for authority and are not an unrestricted recursive swarm. They are disposable or resumable Mission workers with different hypotheses, model configurations, toolsets and test environments.
+
+### Instance roles
+
+A fleet may contain:
+- **Evolution Coordinator** — the parent Mission that defines the target, baseline, evaluation protocol, budget and promotion decision.
+- **Architecture Explorer** — maps dependencies, proposes alternative system designs and identifies reuse or consolidation opportunities.
+- **Implementation Instances** — isolated NyaNinja candidates that implement one bounded hypothesis each.
+- **Toolsmith Instances** — build or improve one capability adapter in a sandbox, with no authority to activate it.
+- **Adversarial Instances** — attempt to break candidate behavior, find security gaps, create counterexamples and challenge assumptions.
+- **Benchmark Instances** — run identical, versioned tasks against candidates and collect comparable telemetry.
+- **Integration Instance** — prepares the selected change for the parent repository; it cannot approve or merge its own work.
+
+Roles are contracts and task assignments, not separate long-lived agent frameworks. All instances use the same Mission identity, task graph, evidence journal, policy engine, workspace broker and cost controls.
+
+### A generation is an experiment, not a deployment
+
+Each evolution cycle is immutable and reproducible:
+1. Pin the parent repository commit, dependency lock, model/provider configuration, tool versions and baseline benchmark suite.
+2. Define a measurable objective and pre-register acceptance criteria, security invariants, performance bounds and holdout tasks.
+3. Create a small diverse set of candidate instances from the same baseline. Vary only declared factors (architecture, model, prompt strategy, tool adapter or implementation approach) so comparisons remain interpretable.
+4. Give each candidate a separate workspace, credentials scope, network policy, resource budget and lease.
+5. Run the same public benchmark suite and hidden/holdout tests. Record cost, latency, success rate, regressions, tool errors, recovery behavior and evidence completeness.
+6. Have adversarial instances challenge the strongest candidates, including permission escalation, prompt injection, stale context, interrupted runs and uncertain external side effects.
+7. Re-run promising candidates from a clean checkout and independently reproduce the claimed improvement.
+8. Select a candidate only if it improves the predeclared objective without violating hard safety, reliability or maintainability constraints.
+9. Integrate the selected diff into a fresh parent worktree, rerun affected tests and produce a reviewed PR with complete lineage.
+10. Keep the parent unchanged if evidence is inconclusive. Record rejected hypotheses and why they failed so future cycles do not repeat them blindly.
+
+A higher benchmark score is not enough if the candidate is less secure, harder to maintain, more expensive, or has weaker evidence. Selection is multi-objective and hard safety invariants cannot be traded for speed.
+
+### Instance lineage and identity
+
+Every child instance receives a signed-by-the-trusted-runtime lineage record (not a model-generated claim) containing:
+- parent Mission, generation ID and candidate ID;
+- parent commit and exact source tree digest;
+- candidate commit/tree digest and workspace identity;
+- model/provider and configuration identifiers (never API keys);
+- exact capability and tool versions, policy profile and permissions;
+- benchmark/evaluator versions, seeds, holdout-set identity and environment digest;
+- resource budget, actual usage, timestamps and lease history;
+- source receipts, test outputs, adversarial findings and independent review;
+- promotion, rejection, quarantine or unknown outcome.
+
+This lets the operator answer: which parent created this instance, what code and tools did it use, what did it change, what evidence supports the result, and which descendants inherited it?
+
+### Preventing recursive explosion and correlated mistakes
+
+The fleet is bounded by the parent Mission:
+- maximum generation depth is one by default; a child cannot create grandchildren unless the parent explicitly authorizes a new generation;
+- fixed maximum instance count, concurrency, wall time, token/tool spend and storage per cycle;
+- no self-issued credentials, no privilege inheritance beyond the declared task scope and no access to production secrets by default;
+- no child can change evaluation criteria after seeing results;
+- no candidate can be its own independent verifier or approve its own promotion;
+- no automatic promotion from benchmark score alone;
+- kill switch, pause, cancellation, lease expiry and budget circuit breakers apply to the entire fleet;
+- external AI responses and child reports are untrusted inputs until checked against artifacts and receipts.
+
+Candidate diversity should be deliberate. Running the same model with nearly identical prompts many times can produce correlated errors rather than genuine independent review. Where practical, use different model families, strategies, tools and independent holdout evaluators, while comparing them on exactly the same task and evidence requirements.
+
+### What a NyaNinja instance can actually be
+
+An instance may be:
+- a full isolated checkout of NyaNinja with its own local database and test configuration;
+- a lightweight headless operator using only a subset of capabilities;
+- a specialized tool-development sandbox;
+- a benchmark/replay environment;
+- a temporary Browser Run Preview of one candidate;
+- a persistent but paused child Mission that can be resumed from its journal.
+
+Do not deploy every candidate as a public Worker or give every instance a separate production database. Most candidates should be cheap, private, ephemeral sandboxes. Only selected artifacts move into the main repository; only explicitly approved releases become live deployments.
+
+### First Evolution Engine proof
+
+Start with three isolated candidates, not dozens:
+- Candidate A: improve Mission context reconstruction and cross-repository system mapping.
+- Candidate B: improve capability discovery and safe tool composition.
+- Candidate C: improve independent verification and failure-driven RepairLoop orchestration.
+
+All three start from the same pinned NyaNinja commit and receive the same benchmark tasks. The benchmark includes at least one real repository change, one terminal operation, one Browser Run scenario, one interrupted/resumed Mission, one adversarial input and one failed test that must be repaired and rerun.
+
+The winner is not the most eloquent or the one that produces the largest diff. It is the candidate that completes more of the real tasks correctly, safely, reproducibly and at lower or justified cost, with independent evidence. The first cycle ends with a PR for review—not an automatic production replacement.
+
+### Evolution is a product capability, not self-modifying authority
+
+NyaNinja may research, propose, implement and test improvements to its own code and tools. The trusted runtime owns credentials, policy, promotion and release. A candidate cannot rewrite the evaluator, policy engine, evidence verifier or its own permission boundary and then use that modified boundary to certify itself. Changes to these roots require a separate protected review path and independent tests.
+
+The long-term loop is:
+
+**Parent Mission → isolated NyaNinja candidates → shared benchmark and adversarial trials → independent selection → reviewed integration → new pinned baseline → next generation.**
+
+This creates compounding improvement without allowing uncontrolled self-replication, runaway cost or unverifiable self-approval.
