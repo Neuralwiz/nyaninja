@@ -45,15 +45,15 @@ export function createBrowserTabScopeStore({ storage, assertMissionRunFence, now
     queue = result.catch(() => undefined);
     return result;
   };
-  const keyFor = missionId => "nyaninja:browser-tab-scope:v1:" +
-    createHash("sha256").update(missionId).digest("hex");
+  const keyFor = (projectId, missionId) => "nyaninja:browser-tab-scope:v1:" +
+    createHash("sha256").update(projectId + ":" + missionId).digest("hex");
 
   return {
     get({ missionFence } = {}) {
       return serialize(async () => {
         if (!validFence(missionFence)) throw new Error("MISSION_RUN_FENCE_REQUIRED");
         await assertMissionRunFence(missionFence);
-        const key = keyFor(missionFence.missionId);
+        const key = keyFor(missionFence.projectId, missionFence.missionId);
         const record = await storage.get(key);
         if (!record) return null;
         if (record.version !== 1 || record.projectId !== missionFence.projectId ||
@@ -108,7 +108,7 @@ export function createBrowserTabScopeStore({ storage, assertMissionRunFence, now
       return serialize(async () => {
         if (!validFence(missionFence)) throw new Error("MISSION_RUN_FENCE_REQUIRED");
         await assertMissionRunFence(missionFence);
-        await storage.delete(keyFor(missionFence.missionId));
+        await storage.delete(keyFor(missionFence.projectId, missionFence.missionId));
         return { cleared: true };
       });
     }
