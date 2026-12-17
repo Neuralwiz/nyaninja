@@ -52,6 +52,7 @@ import { createXaiCredits } from '../core/xai-credits.mjs';
 import { ToolRegistry } from '../core/tool-registry.mjs';
 import { createWorkspaceEditTools } from '../tools/workspace-edit.mjs';
 import { createRepositoryRepairTool } from '../repair/repository-repair-tool.mjs';
+import { createSelfDevelopmentGateTool } from '../core/self-development-gate.mjs';
 import { runPolicy } from '../core/agent-loop.mjs';
 import { isUserProjectWorkspacePath } from '../policy/project-workspace-paths.mjs';
 import { runNinjaBuildPlan } from '../build/ninja-build-plan.mjs';
@@ -3438,6 +3439,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       })
     });
     if (executionAgent && missionId) {
+      registry.register(createSelfDevelopmentGateTool());
       registry.register(createRepositoryRepairTool({
         getSnapshot: () => projectCoordinator.getWorkspaceExecutionSnapshot(),
         getFailurePacket: async () => {
