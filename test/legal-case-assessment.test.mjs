@@ -88,6 +88,8 @@ test('creates an immutable case assessment from scoped IDs and verified digests 
   assert.ok(Object.isFrozen(assessment));
   assert.ok(Object.isFrozen(assessment.factReferences));
   assert.ok(Object.isFrozen(assessment.sourceReferenceDigests));
+  assert.ok(Object.isFrozen(assessment.propositionDigests));
+  assert.ok(Object.isFrozen(assessment.decisionReviewDigests));
   assert.ok(Object.isFrozen(assessment.temporalResolutions[0].candidateReferenceDigests));
 });
 
