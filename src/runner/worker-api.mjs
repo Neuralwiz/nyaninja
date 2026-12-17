@@ -3389,7 +3389,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       return executionAgent.executeBrowser({ missionFence: currentMissionRunFence(), code });
     };
     const containerFiles = { write: input => executionAgent.writeContainerFile(input), read: input => executionAgent.readContainerFile(input) };
-    const browserTools = createBrowserTools({ runBrowser, emit, onDocument: rememberPage, files: containerFiles, stagnationGuard: browserStagnationGuard });
+    const browserTools = createBrowserTools({
+      runBrowser, emit, onDocument: rememberPage, files: containerFiles, stagnationGuard: browserStagnationGuard,
+      getTabScope: () => executionAgent.getBrowserTabScope({ missionFence: currentMissionRunFence() }),
+      setTabScope: scope => executionAgent.setBrowserTabScope({ scope, missionFence: currentMissionRunFence() }),
+      clearTabScope: () => executionAgent.clearBrowserTabScope({ missionFence: currentMissionRunFence() })
+    });
     for (const tool of browserTools) registry.register(tool);
     const browserSnapshotTool = browserTools.find(tool => tool.name === 'browser_snapshot');
     // Slot Intelligence plugin: same Browser Run tab and Mission Core, fixed programs, play money only.
