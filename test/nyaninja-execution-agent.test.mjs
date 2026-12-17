@@ -163,6 +163,17 @@ test('Mission browser scope preflight and page action are serialized inside the 
   assert.doesNotMatch(api, /executionAgent\.executeBrowser\(/, 'Worker browser lanes must not bypass Mission-scoped execution');
 });
 
+
+test('Live View handoff is restored and filtered inside the Mission browser queue', async () => {
+  const source = await read('../src/runner/nyaninja-execution-agent.mjs');
+  const api = await read('../src/runner/worker-api.mjs');
+  assert.match(source, /getBrowserLiveView\(\{ missionFence \} = \{\}\)/);
+  assert.match(source, /return this\.runBrowserExclusive\(async \(\) =>/);
+  assert.match(source, /browserTabScopeStore\.get\(\{ missionFence \}\)/);
+  assert.match(source, /filterBrowserLiveViewTargets\(/);
+  assert.match(api, /getBrowserLiveView\(\{ missionFence: currentMissionRunFence\(\) \}\)/);
+});
+
 test('Linux computer image includes the runtimes and development utilities NyaNinja advertises', async () => {
   const dockerfile = await read('../container/Dockerfile');
   assert.match(dockerfile, /node:22/);
