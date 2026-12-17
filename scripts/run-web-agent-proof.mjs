@@ -402,12 +402,6 @@ try {
   await act({ type: 'navigate', url: mainOrigin + '/index.html' });
 
   // Initialize the run's trusted root before another unrelated root appears.
-  const debugActive = await browser.cdp({ method: 'Target.getTargetInfo', sessionId: 'active' });
-  const debugTargets = await browser.cdp({ method: 'Target.getTargets' });
-  console.log('TAB_SCOPE_DEBUG', JSON.stringify({
-    active: debugActive?.targetInfo?.targetId ?? debugActive?.result?.targetInfo?.targetId ?? null,
-    pages: (debugTargets?.targetInfos ?? debugTargets?.result?.targetInfos ?? []).filter(item => item.type === 'page').map(item => ({ id: item.targetId, openerId: item.openerId, url: item.url }))
-  }));
   const initialTabScope = await tools.browser_tabs.execute({ action: 'list' });
   check('the current Mission establishes its own root tab', initialTabScope.status === 'ok' && initialTabScope.tabs.some(tab => tab.active), JSON.stringify(initialTabScope));
   const trustedRootId = initialTabScope.tabs.find(tab => tab.active)?.targetId;
