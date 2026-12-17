@@ -14,6 +14,7 @@ const input = (overrides = {}) => ({
   baseSha: 'a'.repeat(40),
   objective: { metric: 'verified_tasks_per_cost', direction: 'maximize', minImprovement: 0.05 },
   baseline: { verified_tasks_per_cost: 0.70, latency_ms: 900 },
+  acceptance: { requiredChecks: ['security', 'regression', 'behavior'] },
   budget: { maxCandidates: 3, maxParallelism: 3, maxCostUnits: 1000, maxWallMs: 300000 },
   candidates: [
     { candidateId: 'candidate-a', instanceId: 'nya-a', hypothesis: 'Improve mission context reconstruction.', variant: 'context-map' },
@@ -25,10 +26,10 @@ const input = (overrides = {}) => ({
 const result = (candidateId, overrides = {}) => {
   const instanceId = { 'candidate-a': 'nya-a', 'candidate-b': 'nya-b', 'candidate-c': 'nya-c' }[candidateId];
   return {
-    candidateId, candidateSha: ({ 'candidate-a': 'b', 'candidate-b': 'c', 'candidate-c': 'd' }[candidateId]).repeat(40),
+    candidateId, instanceId, candidateSha: ({ 'candidate-a': 'b', 'candidate-b': 'c', 'candidate-c': 'd' }[candidateId]).repeat(40),
     baseSha: 'a'.repeat(40), status: 'completed',
     metrics: { verified_tasks_per_cost: 0.80, latency_ms: 800 },
-    costUnits: 300, benchmarkDigest: digest('e'), verificationDigest: digest('f'),
+    costUnits: 300, wallMs: 120000, benchmarkDigest: digest('e'), verificationDigest: digest('f'),
     independentReviewerId: 'skeptic-reviewer',
     checks: [
       { id: 'security', status: 'passed', evidenceDigest: digest('1') },
@@ -90,6 +91,12 @@ test('selection requires all candidates, same base, complete checks and independ
   assert.throws(() => evaluateMissionEvolutionCycle({
     cycle, results: rows.map((row, index) => index ? row : { ...row, independentReviewerId: row.instanceId })
   }), { message: 'MISSION_EVOLUTION_REVIEW_NOT_INDEPENDENT' });
+  assert.throws(() => evaluateMissionEvolutionCycle({
+    cycle, results: rows.map((row, index) => index ? row : { ...row, instanceId: 'wrong-instance' })
+  }), { message: 'MISSION_EVOLUTION_RESULT_INSTANCE_MISMATCH' });
+  assert.throws(() => evaluateMissionEvolutionCycle({
+    cycle, results: rows.map((row, index) => index ? row : { ...row, checks: row.checks.slice(0, 2) })
+  }), { message: 'MISSION_EVOLUTION_CHECK_SET_MISMATCH' });
 });
 
 test('unknown, not_run, failed checks and over-budget candidates cannot win', () => {
@@ -98,7 +105,8 @@ test('unknown, not_run, failed checks and over-budget candidates cannot win', ()
     result('candidate-a', { status: 'unknown', metrics: { verified_tasks_per_cost: 2 } }),
     result('candidate-b', { checks: [
       { id: 'security', status: 'passed', evidenceDigest: digest('1') },
-      { id: 'regression', status: 'not_run', evidenceDigest: digest('2') }
+      { id: 'regression', status: 'not_run', evidenceDigest: digest('2') },
+      { id: 'behavior', status: 'passed', evidenceDigest: digest('3') }
     ], metrics: { verified_tasks_per_cost: 3 } }),
     result('candidate-c', { costUnits: 1001, metrics: { verified_tasks_per_cost: 4 } })
   ];
