@@ -121,11 +121,23 @@ export function createMissionAgentMessageTool({
         if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
             !Number.isSafeInteger(afterSeq) || afterSeq < 0) fail('MISSION_AGENT_INBOX_QUERY_INVALID');
         const events = await coordinator.listEvents({ projectId, missionId, limit: 500 });
+        // listEvents is intentionally bounded to the newest 500 records. Never
+        // silently pretend that an older cursor saw every message when history
+        // has rolled out of that bounded window.
+        const oldestSeq = events.length ? events[0].seq : null;
+        if (events.length === 500 && Number.isSafeInteger(oldestSeq) && afterSeq < oldestSeq - 1) {
+          return {
+            status: 'cursor_expired',
+            messages: [],
+            nextAfterSeq: afterSeq,
+            oldestAvailableSeq: oldestSeq
+          };
+        }
         const messages = events.filter(event => event.type === 'mission.agent_message_posted' &&
           Number.isSafeInteger(event.seq) && event.seq > afterSeq &&
           (event.payload?.message?.toAgentId === agentId || event.payload?.message?.toAgentId === 'team') &&
           (!input.threadId || event.payload?.message?.threadId === input.threadId))
-          .slice(-limit)
+          .slice(0, limit)
           .map(event => ({ ...event.payload.message, eventSeq: event.seq }));
         return { status: 'ok', messages, nextAfterSeq: messages.at(-1)?.eventSeq ?? afterSeq };
       }
