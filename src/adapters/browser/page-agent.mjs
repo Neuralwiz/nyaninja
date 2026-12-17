@@ -1133,7 +1133,7 @@ export function buildTabsProgram({ op, targetId = null, url = null, scope = null
     return { tabs, scope };
   };
   const initial = await inspect();
-  if (initial.error) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: initial.error, tabs: [], scope: initial.scope } };
+  if (initial.error) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: initial.error, tabs: [], scope: initial.scope, debug: initial.debug ?? null } };
   if (op === 'list') return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', tabs: initial.tabs, scope: initial.scope } };
   if (op === 'switch') {
     if (!initial.scope.allowedTargetIds.includes(targetId)) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: 'TAB_OUTSIDE_RUN_SCOPE', tabs: initial.tabs, scope: initial.scope } };
