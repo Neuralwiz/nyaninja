@@ -73,7 +73,7 @@ import { handleProjectImport } from './project-import.mjs';
 import { createBuildRepairContext, decideRepairAction } from '../repair/build-repair-bridge.mjs';
 import { createCloudflareRepairExecutor } from '../repair/cloudflare-sandbox-executor.mjs';
 import { createBrowserRepairDiagnosticAdapter } from '../adapters/browser/repair-diagnostics.mjs';
-import { authorizeBrowserAct, authorizeBrowserUpload, claimsScreenshot, createBrowserStagnationGuard, createBrowserTools, deliverableScreenshot, fenceUntrusted, hasDeliveredScreenshot, readerReceipt, toolOutcomeTone, toolOutputScreenshot, validateBrowserDownload, validateBrowserSequence, validateBrowserTabs, WEB_AGENT_CREDENTIAL_GUIDANCE } from '../adapters/browser/index.mjs';
+import { authorizeBrowserAct, authorizeBrowserUpload, createMissionScopedBrowserRunner, claimsScreenshot, createBrowserStagnationGuard, createBrowserTools, deliverableScreenshot, fenceUntrusted, hasDeliveredScreenshot, readerReceipt, toolOutcomeTone, toolOutputScreenshot, validateBrowserDownload, validateBrowserSequence, validateBrowserTabs, WEB_AGENT_CREDENTIAL_GUIDANCE } from '../adapters/browser/index.mjs';
 import { resolveBrowserHandoff, resolveBrowserHandoffId } from './browser-handoff-target.mjs';
 import { filterSearchSourcesForIntent, isPortalDiscoveryQuery, isAppDirectoryQuery, sanitizePortalSearchAnswer, constrainPortalSearchQuery } from '../adapters/browser/website-intelligence.mjs';
 import { resolveTrustedRepairEvaluator } from '../repair/evaluator-registry.mjs';
@@ -3389,11 +3389,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       return executionAgent.executeBrowser({ missionFence: currentMissionRunFence(), code });
     };
     const containerFiles = { write: input => executionAgent.writeContainerFile(input), read: input => executionAgent.readContainerFile(input) };
+    const getTabScope = () => executionAgent.getBrowserTabScope({ missionFence: currentMissionRunFence() });
+    const setTabScope = scope => executionAgent.setBrowserTabScope({ scope, missionFence: currentMissionRunFence() });
+    const clearTabScope = () => executionAgent.clearBrowserTabScope({ missionFence: currentMissionRunFence() });
+    const missionScopedRunBrowser = createMissionScopedBrowserRunner({ runBrowser, getTabScope, setTabScope, clearTabScope });
     const browserTools = createBrowserTools({
-      runBrowser, emit, onDocument: rememberPage, files: containerFiles, stagnationGuard: browserStagnationGuard,
-      getTabScope: () => executionAgent.getBrowserTabScope({ missionFence: currentMissionRunFence() }),
-      setTabScope: scope => executionAgent.setBrowserTabScope({ scope, missionFence: currentMissionRunFence() }),
-      clearTabScope: () => executionAgent.clearBrowserTabScope({ missionFence: currentMissionRunFence() })
+      runBrowser: missionScopedRunBrowser, emit, onDocument: rememberPage, files: containerFiles, stagnationGuard: browserStagnationGuard,
+      getTabScope, setTabScope, clearTabScope
     });
     for (const tool of browserTools) registry.register(tool);
     const browserSnapshotTool = browserTools.find(tool => tool.name === 'browser_snapshot');
@@ -4508,7 +4510,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       if (!executionAgent || !projectCoordinator) return { allowed: false, reason: 'TOOL_CAPABILITY_NOT_ENABLED_OR_PERSISTENCE_UNAVAILABLE' };
       try {
         const gate = await (tool.name === 'browser_upload' ? authorizeBrowserUpload : authorizeBrowserAct)({
-          args, runBrowser: code => executionAgent.executeBrowser({ missionFence: currentMissionRunFence(), code }),
+          args, runBrowser: missionScopedRunBrowser,
           permits: projectCoordinator, projectId, missionId, stagnationGuard: browserStagnationGuard
         });
         if (gate.approvalRequest) {
