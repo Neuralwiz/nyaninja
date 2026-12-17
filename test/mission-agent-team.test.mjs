@@ -156,6 +156,31 @@ test('Mission reducer rejects agent-message sender spoofing', () => {
   }), /MISSION_AGENT_MESSAGE_ACTOR_MISMATCH/);
 });
 
+test('Mission reducer rejects a registered but unassigned sender even if its message is otherwise valid', () => {
+  const accepted = reduceMission(null, {
+    schema: 'nyaninja/mission-event/v1', eventId: 'event-1',
+    projectId: 'project', missionId: 'mission', seq: 1, expectedVersion: 0,
+    actor: { kind: 'owner', id: 'owner' }, correlationId: 'mission',
+    causationId: null, idempotencyKey: 'accepted', occurredAt: '2026-12-17T20:00:00.000Z',
+    type: 'mission.accepted', payload: { goal: 'Build a coordinated agent team.' }
+  });
+  const assignedMission = { ...accepted, compiledPlan: { tasks: [
+    { id: 'builder_task', worker: { id: 'builder_a', version: '1' } }
+  ] } };
+  assert.throws(() => reduceMission(assignedMission, {
+    schema: 'nyaninja/mission-event/v1', eventId: 'event-2',
+    projectId: 'project', missionId: 'mission', seq: 2, expectedVersion: 1,
+    actor: { kind: 'capability', id: 'architect' }, correlationId: 'thread-1',
+    causationId: null, idempotencyKey: 'message-1', occurredAt: '2026-12-17T20:01:00.000Z',
+    type: 'mission.agent_message_posted', payload: { message: {
+      schema: 'nyaninja/mission-agent-message/v1', messageId: 'am_0123456789abcdef0123456789abcdef',
+      fromAgentId: 'architect', toAgentId: 'builder_a', threadId: 'thread-1',
+      kind: 'proposal', content: 'I am not assigned to this Mission.',
+      taskId: 'architect_task', evidenceRefs: [], createdAt: '2026-12-17T20:01:00.000Z'
+    } }
+  }), /MISSION_AGENT_SENDER_NOT_ASSIGNED/);
+});
+
 test('agent message writes require the active Mission run fence', async () => {
   const { coordinator, events } = fixture();
   const tool = createMissionAgentMessageTool({
