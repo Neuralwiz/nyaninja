@@ -56,7 +56,8 @@ test('chat wires Linux, browser and user-only handoff tools without exposing Liv
   const source = await read('../src/runner/worker-api.mjs');
   assert.match(source, /name: 'terminal_exec'/);
   assert.match(source, /executionAgent\.executeBrowserScoped\(\{ missionFence: currentMissionRunFence\(\), code \}\)/);
-  assert.match(source, /name: 'browser_tabs'/);
+  assert.match(source, /createBrowserTools/);
+  assert.match(source, /for \(const tool of browserTools\) registry\.register\(tool\)/);
   assert.match(source, /name: 'terminal_job'/);
   assert.doesNotMatch(source, /name: 'browser_execute'|sovereign_chess/);
   assert.match(source, /name: 'browser_handoff'/);
