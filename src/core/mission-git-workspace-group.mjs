@@ -10,6 +10,10 @@ export const MISSION_GIT_WORKSPACE_STATES = Object.freeze([
 const SHA = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/;
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const REPOSITORY = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
+function validRepository(value) {
+  return typeof value === 'string' && REPOSITORY.test(value) &&
+    value.split('/').every(part => part !== '.' && part !== '..');
+}
 const PROFILE = new Set(['repair', 'feature', 'performance', 'security', 'research']);
 const FORBIDDEN_PERMISSIONS = new Set([
   'production.deploy', 'production.write', 'github.merge', 'github.admin',
@@ -49,7 +53,8 @@ export function createMissionGitWorkspaceGroup(input = {}) {
   const projectId = validText(input.projectId, ID, 'MISSION_GIT_WORKSPACE_PROJECT_INVALID');
   const parentInstanceId = validText(input.parentInstanceId, ID, 'MISSION_GIT_WORKSPACE_PARENT_INVALID');
   const groupId = validText(input.groupId, ID, 'MISSION_GIT_WORKSPACE_GROUP_ID_INVALID');
-  const repository = validText(input.repository, REPOSITORY, 'MISSION_GIT_WORKSPACE_REPOSITORY_INVALID');
+  if (!validRepository(input.repository)) fail('MISSION_GIT_WORKSPACE_REPOSITORY_INVALID');
+  const repository = input.repository;
   const baseSha = validText(input.baseSha, SHA, 'MISSION_GIT_WORKSPACE_BASE_SHA_INVALID', 64).toLowerCase();
   const toolchainDigest = validText(input.toolchainDigest, /^[a-f0-9]{64}$/, 'MISSION_GIT_WORKSPACE_TOOLCHAIN_DIGEST_INVALID');
   const createdAt = input.createdAt;
