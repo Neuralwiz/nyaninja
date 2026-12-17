@@ -376,3 +376,89 @@ test('coding specialist cannot propose edits outside its task-assigned file set'
   }), { message: 'TOOL_CALL_BUDGET' });
   assert.equal(adapterCalls, 0);
 });
+
+
+test('coding specialist reads large assigned files through bounded snapshot chunks before proposing edits', async () => {
+  const writeWorker = {
+    id: 'builder', version: '1.0.0', role: 'Snapshot coding specialist',
+    maxRisk: 'write', workspaceScope: 'task_snapshot',
+    permissions: ['workspace.read', 'workspace.write']
+  };
+  const writeTask = {
+    id: 'edit-large-source', goal: 'Inspect the assigned large source file and add a helper.',
+    risk: 'write', permissions: ['workspace.read', 'workspace.write'],
+    context: { workspaceFiles: ['src/large.mjs'] }, worker: writeWorker
+  };
+  const baseContent = 'x'.repeat(30_000);
+  const baseHash = 'd'.repeat(64);
+  const taskWorkspace = {
+    schema: 'nyaninja/mission-task-workspace/v1',
+    missionId: 'mission-1', taskId: writeTask.id, planDigest: 'a'.repeat(64),
+    snapshot: { files: [{ path: 'src/large.mjs', content: baseContent, sha256: baseHash, size: 30_000 }] }
+  };
+  const proposed = {
+    edits: [{ path: 'src/large.mjs', expected_sha256: baseHash, new_content: baseContent + '\nexport const ready = true;\n' }]
+  };
+  const writeTool = {
+    name: 'workspace_apply_edits', version: '1.0.0', description: 'Apply a snapshot-scoped edit.',
+    risk: 'write', capabilities: ['workspace.write'], effects: ['workspace.write'],
+    inputSchema: {
+      type: 'object', properties: { edits: { type: 'array', minItems: 1, maxItems: 24,
+        items: { type: 'object', properties: {
+          path: { type: 'string' }, expected_sha256: { type: ['string', 'null'] },
+          new_content: { type: 'string' }
+        }, required: ['path', 'expected_sha256', 'new_content'], additionalProperties: false } } },
+      required: ['edits'], additionalProperties: false
+    },
+    execute: async () => { throw new Error('shared project write must never execute'); }
+  };
+  let modelCalls = 0;
+  let adapterCalls = 0;
+  const runtime = createMissionWorkerModelExecutor({
+    journal: journal(),
+    modelFactory: async () => ({
+      provider: 'test', model: 'large-file-coding-worker',
+      complete: async request => {
+        modelCalls++;
+        const names = request.tools.map(item => item.name);
+        assert.ok(names.includes('mission_workspace_read'));
+        assert.ok(names.includes('workspace_apply_edits'));
+        if (modelCalls === 1) return {
+          kind: 'tool_calls',
+          calls: [{ id: 'read-1', name: 'mission_workspace_read', arguments: { path: 'src/large.mjs', offset: 0 } }]
+        };
+        if (modelCalls === 2) return {
+          kind: 'tool_calls',
+          calls: [{ id: 'read-2', name: 'mission_workspace_read', arguments: { path: 'src/large.mjs', offset: 24_000 } }]
+        };
+        if (modelCalls === 3) return {
+          kind: 'tool_calls',
+          calls: [{ id: 'write-1', name: 'workspace_apply_edits', arguments: proposed }]
+        };
+        return { kind: 'final', text: 'I inspected both bounded chunks and proposed the helper.' };
+      }
+    })
+  });
+  const candidate = {
+    output: { status: 'candidate_ready' },
+    edits: [{ path: 'src/large.mjs', op: 'replace', expectedSha256: baseHash, content: proposed.edits[0].new_content }],
+    reviewCandidate: async () => ({ status: 'passed' })
+  };
+  const result = await runtime.executeTask({
+    task: writeTask, workerProfile: writeWorker, tool: writeTool, args: {},
+    executionContext: { missionId: 'mission-1', assertMissionRunFence: async () => true },
+    taskWorkspace,
+    executeWorkspaceTask: async input => {
+      adapterCalls++;
+      assert.deepEqual(input.arguments, proposed);
+      return candidate;
+    },
+    missionId: 'mission-1', projectId: 'project-1',
+    planDigest: 'a'.repeat(64), taskId: writeTask.id,
+    claimId: 'claim-1234567890123456',
+    idempotencyKey: 'task_' + 'b'.repeat(40)
+  });
+  assert.equal(result, candidate);
+  assert.equal(modelCalls, 4);
+  assert.equal(adapterCalls, 1);
+});
