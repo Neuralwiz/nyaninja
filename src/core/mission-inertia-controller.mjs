@@ -19,8 +19,10 @@ export function createMissionInertiaController(state = null, config = {}) {
   if (cfg.freezeThreshold <= cfg.deepThreshold) throw new Error('MISSION_INERTIA_CONFIG_INVALID');
   const compatible = isRecord(state) && state.schema === MISSION_INERTIA_SCHEMA;
   const history = (compatible && Array.isArray(state.history) ? state.history : []).filter(item =>
-    isRecord(item) && /^[a-f0-9]{64}$/.test(item.fingerprint ?? '') && safeId(item.tool) &&
-    safeId(item.failure, 64) && Number.isSafeInteger(item.tsMs) && item.tsMs > 0 &&
+    isRecord(item) && /^[a-f0-9]{64}$/.test(item.fingerprint ?? '') &&
+    /^[a-f0-9]{64}$/.test(item.actionFingerprint ?? '') &&
+    safeId(item.key, 240) && safeId(item.tool) && safeId(item.failure, 64) &&
+    Number.isSafeInteger(item.tsMs) && item.tsMs > 0 &&
     typeof item.weight === 'number' && Number.isFinite(item.weight) && item.weight > 0
   ).slice(-cfg.maxHistory);
   const frozen = new Map((compatible && Array.isArray(state.frozen) ? state.frozen : []).filter(item =>
