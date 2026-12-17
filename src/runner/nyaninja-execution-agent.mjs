@@ -13,6 +13,7 @@ import {
 } from "./terminal-session.mjs";
 import { standaloneArtifactBundle, validateNinjaBuildArtifactBundle } from "../build/ninja-build-plan.mjs";
 import { executeReadOnlyTerminalBatch } from "./terminal-batch-executor.mjs";
+import { createBrowserTabScopeStore } from "./browser-tab-scope-store.mjs";
 
 const MAX_TERMINAL_OUTPUT_CHARS = 10_000;
 const MAX_TERMINAL_OUTPUT_BYTES = MAX_TERMINAL_OUTPUT_CHARS * 4;
@@ -280,6 +281,10 @@ export class NyaNinjaExecutionAgent extends Agent {
   constructor(ctx, env) {
     super(ctx, env);
     this.lifecycle.use(this.browser);
+    this.browserTabScopeStore = createBrowserTabScopeStore({
+      storage: ctx.storage,
+      assertMissionRunFence: fence => this.assertMissionRunFence(fence)
+    });
     if (ctx.container?.running) {
       void ctx.blockConcurrencyWhile(() => ctx.container.setInactivityTimeout(TERMINAL_IDLE_TIMEOUT_MS));
     }
@@ -971,6 +976,18 @@ export class NyaNinjaExecutionAgent extends Agent {
         .slice(0, 240);
       return { status: "error", error: message };
     } finally { guard?.close(); }
+  }
+
+  async getBrowserTabScope({ missionFence } = {}) {
+    return this.browserTabScopeStore.get({ missionFence });
+  }
+
+  async setBrowserTabScope({ scope, missionFence } = {}) {
+    return this.browserTabScopeStore.set({ scope, missionFence });
+  }
+
+  async clearBrowserTabScope({ missionFence } = {}) {
+    return this.browserTabScopeStore.clear({ missionFence });
   }
 
   async getBrowserLiveView() {
