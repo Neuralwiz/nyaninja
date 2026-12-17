@@ -36,6 +36,7 @@ test('rejects propositions without source or fact traceability', () => {
   assert.throws(() => createLegalProposition({ ...base, sourceReferenceDigests: [] }), /LEGAL_PROPOSITION_INVALID/);
   assert.throws(() => createLegalProposition({ ...base, supportingFactIds: [] }), /LEGAL_PROPOSITION_INVALID/);
   assert.throws(() => createLegalProposition({ ...base, confidence: 'certain' }), /LEGAL_PROPOSITION_INVALID/);
+  assert.throws(() => createLegalProposition({ ...base, validForDate: '2026-02-31' }), /LEGAL_PROPOSITION_INVALID/);
 });
 
 test('requires uncertainty and counterarguments to be represented explicitly', () => {
