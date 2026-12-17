@@ -30,6 +30,20 @@ The first vertical is Swedish administrative casework. Other domains (Kronofogde
 - Temporal resolution is only a date/version filter. It does not decide hierarchy, territorial/material scope, retroactivity, interpretation or special-law overrides.
 - When sources conflict, preserve each source and explain hierarchy/weight rather than selecting whichever supports the desired outcome.
 
+## Case assessment aggregate
+
+The case-level assessment is a compact projection over the existing Life Admin case and Mission scope. It is not a new case store. It binds:
+- tenant, Mission and case identity;
+- immutable legal source-reference digests;
+- fact IDs with explicit provenance classifications and source digests;
+- legal proposition digests;
+- temporal resolution outcomes for the assessment date;
+- decision-review digests and unresolved questions.
+
+The aggregate stores identifiers and digests, not document text or extracted personal values. Every fact reference must match the exact tenant, Mission and case. Every proposition must resolve to known facts and legal sources. A temporal result may select only a candidate source for the same instrument and jurisdiction. Decision reviews must belong to the same case. Any mismatch fails closed.
+
+This consistency contract does not establish that a fact is true or a proposition legally correct. It makes the evidence graph auditable and prevents unsupported references from being presented as part of the same case.
+
 ## Decision and deadline contract
 
 A decision review records the decision-maker, decision identity/title, decision date, received date when evidenced, stated grounds, source references and structured findings. Assessed findings require both fact IDs and legal source digests. Unsupported concerns stay unassessed.
