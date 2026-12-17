@@ -45,7 +45,8 @@ export function evaluateSelfDevelopmentGate({ candidate, checks, review, rollbac
         !STATUSES.has(check.status) ||
         !SHA256.test(check.evidenceDigest ?? '') ||
         !boundToCandidate(check, candidate) ||
-        typeof check.verifierId !== 'string' || !check.verifierId.trim() || check.verifierId.length > 160) {
+        typeof check.verifierId !== 'string' || !check.verifierId.trim() || check.verifierId.length > 160 ||
+        check.verifierId === candidate.authorId) {
       fail('SELF_DEVELOPMENT_CHECK_INVALID');
     }
     ids.add(check.id);
@@ -67,7 +68,9 @@ export function evaluateSelfDevelopmentGate({ candidate, checks, review, rollbac
       !SHA256.test(review.evidenceDigest ?? '')) {
     fail('SELF_DEVELOPMENT_REVIEW_INVALID');
   }
-  if (review.reviewerId === candidate.authorId) fail('SELF_DEVELOPMENT_REVIEW_NOT_INDEPENDENT');
+  if (review.reviewerId === candidate.authorId || normalizedChecks.some(check => check.verifierId === review.reviewerId)) {
+    fail('SELF_DEVELOPMENT_REVIEW_NOT_INDEPENDENT');
+  }
   if (!boundToCandidate(review, candidate)) {
     fail('SELF_DEVELOPMENT_REVIEW_CANDIDATE_MISMATCH');
   }
