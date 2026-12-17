@@ -47,7 +47,7 @@ export function selectBrowserHandoffTarget(targets, activePageUrl) {
   if (active) {
     const matches = candidates.filter(target => pageIdentity(target.pageUrl) === active);
     if (matches.length === 1) return matches[0];
-    if (matches.length > 1) return null;
+    return null;
   }
   return candidates.length === 1 ? candidates[0] : null;
 }
