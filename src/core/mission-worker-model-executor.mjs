@@ -41,7 +41,16 @@ export function createMissionWorkerModelExecutor({ modelFactory, journal, messag
         typeof executeWorkspaceTask === 'function' &&
         Array.isArray(task.context?.workspaceFiles) && task.context.workspaceFiles.length > 0 &&
         task.context.workspaceFiles.length <= 8;
-      if (!readOnlyTask && !workspaceWriteTask) fail('MISSION_WORKER_MODEL_TASK_SCOPE_UNSUPPORTED');
+      if (!readOnlyTask && !workspaceWriteTask) {
+        // Keep the public contract precise: specialists are read-only unless
+        // the complete task-snapshot write path has been supplied and validated.
+        if (task.risk !== 'read' || tool.risk !== 'read' ||
+            tool.effects.some(effect => effect.endsWith('.write') || effect.endsWith('.delete')) ||
+            tool.effects.includes('network.write') || tool.effects.includes('external.write')) {
+          fail('MISSION_WORKER_MODEL_TASK_MUST_BE_READ_ONLY');
+        }
+        fail('MISSION_WORKER_MODEL_TASK_SCOPE_UNSUPPORTED');
+      }
       if (typeof input.missionId !== 'string' || typeof input.taskId !== 'string' ||
           input.taskId !== task.id || typeof input.claimId !== 'string' ||
           typeof input.planDigest !== 'string' || !/^[a-f0-9]{64}$/.test(input.planDigest)) {
