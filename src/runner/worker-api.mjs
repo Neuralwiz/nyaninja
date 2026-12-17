@@ -99,6 +99,7 @@ import { commitCommanderMissionPlan, createCommanderMissionBridge, createCommand
 import { createRepairVerificationOrchestrator } from '../core/repair-verification-orchestrator.mjs';
 import { createSubNinjaSpecialists, runSubNinjaReview } from '../core/subninja-review.mjs';
 import { parseBotProfilesConfig } from '../core/bot-profiles.mjs';
+import { createMissionAgentMessageTool } from '../core/mission-agent-team.mjs';
 
 const encoder = new TextEncoder();
 const MAX_BODY_BYTES = 64 * 1024;
@@ -4298,6 +4299,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     });
     for (const tool of createWorkspaceEditTools({ projectCoordinator, emit, getMissionRunFence: currentMissionRunFence })) registry.register(tool);
     if (missionId) for (const tool of createProjectMemoryTools({ projectCoordinator, projectId, missionId, getRunId: () => runId, emit })) registry.register(tool);
+    if (missionId) registry.register(createMissionAgentMessageTool({ coordinator: projectCoordinator, projectId, missionId, agentId: 'operator', emit }));
     registry.register({
       name: 'workspace_write_file',
       description: 'Create or replace a text file in the persistent project workspace. Creating requires expectedSha256:null; replacing requires the exact current sha256 from a prior read. Never overwrite blindly.',
