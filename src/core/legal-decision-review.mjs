@@ -33,7 +33,10 @@ export function createLegalDecisionReview(input) {
   const deadline = input.appealDeadline;
   if (deadline.status === 'verified') {
     if (!validDate(deadline.dueDate) || !validDate(deadline.triggerDate) ||
-        !text(deadline.triggerEvent, 300) || !DIGEST.test(deadline.ruleSourceDigest || '') ||
+        deadline.dueDate < deadline.triggerDate ||
+        !text(deadline.triggerEvent, 300) || !text(deadline.triggerFactId, 200) ||
+        !DIGEST.test(deadline.ruleSourceDigest || '') ||
+        !input.sourceReferenceDigests.includes(deadline.ruleSourceDigest) ||
         !text(deadline.calculationMethod, 500) || !text(deadline.verificationNote, 1000)) fail();
   } else if (deadline.dueDate != null || deadline.ruleSourceDigest != null) {
     fail();
