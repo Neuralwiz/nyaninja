@@ -49,6 +49,15 @@ test('competing hypotheses, adversarial challenges and experiment design produce
   assert.equal(plan.experimentPlan.ranked[0].admission, 'proposed');
   assert.equal(plan.experimentPlan.ranked[1].admission, 'approval_required');
   assert.equal(plan.knowledgeState.conclusion, 'undetermined_until_experiments_are_executed_and_independently_verified');
+  const graph = plan.knowledgeState.realityGraph;
+  assert.equal(graph.schema, 'nyaninja/reality-graph/v1');
+  assert.equal(graph.counts.hypotheses, 2);
+  assert.equal(graph.counts.experiments, 2);
+  assert.equal(graph.counts.openGaps, plan.knowledgeState.gaps.length);
+  assert.match(graph.graphSha256, /^[a-f0-9]{64}$/);
+  assert.ok(graph.edges.some(edge => edge.relation === 'referenced_by'));
+  assert.ok(graph.edges.some(edge => edge.relation === 'tests_against'));
+  assert.equal(graph.edges.some(edge => edge.relation === 'supports'), false);
   assert.equal(verifyAutonomousResearchPlan(plan), true);
   assert.equal(verifyAutonomousResearchPlan({ ...plan, lifecycle: { state: 'completed' } }), false);
 });
