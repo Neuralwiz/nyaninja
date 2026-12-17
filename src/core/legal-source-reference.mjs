@@ -38,7 +38,7 @@ export function createLegalSourceReference(input) {
       !boundedText(input.documentId, 200) || !boundedText(input.citation, 500) ||
       !boundedText(input.jurisdiction, 40) || !boundedText(input.version, 120) ||
       typeof input.uri !== 'string' || input.uri.length > 2048 ||
-      !/^https:\/\//i.test(input.uri) || !DIGEST.test(input.contentDigest || '') ||
+      !validHttpsUrl(input.uri) || !DIGEST.test(input.contentDigest || '') ||
       !isoInstant(input.retrievedAt) ||
       (input.publishedAt != null && !isoDate(input.publishedAt)) ||
       (input.effectiveFrom != null && !isoDate(input.effectiveFrom)) ||
