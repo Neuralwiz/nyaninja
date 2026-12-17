@@ -3358,6 +3358,10 @@ test('browser handoff freezes the same run until the owner says "klar", then con
     async executeBrowserScoped(input) { return this.executeBrowser(input); },
     async getBrowserTabScope() { return null; },
     async setBrowserTabScope({ scope }) { return scope; },
+    async clearBrowserTabScope() { return { cleared: true }; },
+    async executeBrowserScoped(input) { return this.executeBrowser(input); },
+    async getBrowserTabScope() { return null; },
+    async setBrowserTabScope({ scope }) { return scope; },
     async clearBrowserTabScope() { return { cleared: true }; }
   };
   const completed = output => new Response('data: ' + JSON.stringify({ type: 'response.completed', response: { model: 'grok-4.7', output } }) + '\n\n', { headers: { 'content-type': 'text/event-stream' } });
