@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { estimateResearchExperimentWork } from '../src/core/research-experiment-work-estimator.mjs';
+import { estimateResearchExperimentWork, verifyResearchExperimentWorkEstimate } from '../src/core/research-experiment-work-estimator.mjs';
 
 const world = {
   maxTicks: 100, candidates: [{}, {}],
@@ -8,7 +8,7 @@ const world = {
   discoverySeeds: [1, 2, 3], holdoutSeeds: [4, 5]
 };
 const ecosystem = {
-  baseline: { species: [{}, {}, {}] }, candidates: [{}, {}],
+  baseline: { species: [{}, {}, {}] }, candidates: [{ world: { species: [{}, {}] } }, { world: { species: [{}, {}, {}, {}] } }],
   discoverySeeds: [1, 2], holdoutSeeds: [3, 4], maxTicks: 50
 };
 const habitat = {
@@ -34,6 +34,8 @@ test('estimates deterministic bounded work for all four registered experiment ad
     assert.equal(estimate.estimatorVersion, '1.0.0');
     assert.match(estimate.estimateDigest, /^[a-f0-9]{64}$/);
     assert.equal(estimate.semantics, 'bounded_dimension_estimate_not_cpu_time_or_usd');
+    assert.equal(verifyResearchExperimentWorkEstimate(estimate), true);
+    assert.equal(verifyResearchExperimentWorkEstimate({ ...estimate, workUnits: estimate.workUnits + 1 }), false);
   }
 });
 
