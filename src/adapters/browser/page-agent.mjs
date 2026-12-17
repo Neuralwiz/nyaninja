@@ -1146,6 +1146,16 @@ export function buildTabsProgram({ op, targetId = null, url = null, scope = null
     }));
     return { tabs, scope };
   };
+  if (op === 'adopt_root') {
+    const activeInfo = pick(await browser.cdp({ method: 'Target.getTargetInfo', sessionId: 'active' }), 'targetInfo');
+    const activeTargetId = activeInfo?.targetId ?? null;
+    if (!activeTargetId) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: 'BROWSER_TAB_ROOT_ADOPT_UNVERIFIED', tabs: [], scope: null } };
+    scope = { rootTargetId: activeTargetId, allowedTargetIds: [activeTargetId] };
+    const adopted = await inspect();
+    if (adopted.error) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: adopted.error, tabs: [], scope: null } };
+    const state = await safeState({});
+    return finish({ kind: 'tabs', tabs: adopted.tabs, scope: adopted.scope, url: state?.url ?? null, title: state?.title ?? null });
+  }
   if (op === 'new_root') {
     const created = await browser.cdp({ method: 'Target.createTarget', params: { url: 'about:blank' } });
     const openedTargetId = created?.result?.targetId ?? created?.targetId ?? null;
