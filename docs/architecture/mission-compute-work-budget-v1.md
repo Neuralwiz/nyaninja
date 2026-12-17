@@ -25,6 +25,7 @@ The ledger binds the reservation to the complete Mission fence, adapter ID, esti
 - An actual overrun is charged, surfaced explicitly, and can exceed the Mission ceiling; it is never hidden by clamping.
 - Settlement is idempotent for the exact same settlement and rejects conflicting settlement attempts.
 - Stored counters are checked against reservation records on every read/write path.
+- Retained reservation records have a configurable hard cap (default 2,048 per Mission) to prevent unbounded Durable Object growth; the ledger fails closed when the cap is reached.
 
 ## Deliberate boundary
 
