@@ -76,6 +76,23 @@ test('competing candidates are comparable only under the same world and scenario
   assert.equal(comparison.candidates[0].candidateId, 'candidate-a');
   assert.equal(comparison.candidates[1].candidateId, 'candidate-b');
 
+  const changedBase = createMissionWorldScenario(input({
+    candidateId: 'candidate-d',
+    candidateSha: '9'.repeat(40),
+    baseSha: '8'.repeat(40)
+  }));
+  assert.throws(() => compareMissionWorldScenarios([first, changedBase]), {
+    message: 'MISSION_WORLD_COMPARISON_SCOPE_MISMATCH'
+  });
+  const changedLease = createMissionWorldScenario(input({
+    candidateId: 'candidate-e',
+    candidateSha: '7'.repeat(40),
+    leaseFence: { missionId: 'mission-42', runId: 'run-42-2', revision: 3 }
+  }));
+  assert.throws(() => compareMissionWorldScenarios([first, changedLease]), {
+    message: 'MISSION_WORLD_COMPARISON_SCOPE_MISMATCH'
+  });
+
   const changedSeed = createMissionWorldScenario(input({
     candidateId: 'candidate-c',
     candidateSha: 'f'.repeat(40),
