@@ -47,7 +47,7 @@ test("browser tab scope can be resumed by a newer lease generation of the same M
   h.setCurrent(resumed);
   assert.deepEqual(await h.store.get({ missionFence: resumed }), scope);
   await h.store.set({ scope: { rootTargetId: popup, allowedTargetIds: [popup], activeTargetId: popup }, missionFence: resumed });
-  assert.deepEqual(await h.store.get({ missionFence: resumed }), { rootTargetId: popup, allowedTargetIds: [popup] });
+  assert.deepEqual(await h.store.get({ missionFence: resumed }), { rootTargetId: popup, allowedTargetIds: [popup], activeTargetId: popup });
 });
 
 test("older or conflicting fences cannot overwrite a newer tab scope", async () => {
