@@ -5,7 +5,7 @@ import { reduceMission } from '../src/core/mission-state.mjs';
 
 function fixture() {
   const events = [];
-  const mission = { projectId: 'project', missionId: 'mission', state: 'executing' };
+  const mission = { projectId: 'project', missionId: 'mission', state: 'executing', compiledPlan: { tasks: [\n    { id: 'architect_task', worker: { id: 'architect', version: '1' } },\n    { id: 'builder_task', worker: { id: 'builder_a', version: '1' } },\n    { id: 'skeptic_task', worker: { id: 'skeptic', version: '1' } }\n  ] } };
   const profiles = new Map([
     ['architect', { id: 'architect', status: 'active' }],
     ['builder_a', { id: 'builder_a', status: 'active' }],
@@ -33,7 +33,7 @@ test('Mission agent messages are durable, typed, and delivered through the exist
   const result = await sent.execute({
     action: 'send', toAgentId: 'builder_a', threadId: 'plan-1',
     kind: 'proposal', content: 'Use two isolated workspaces from the pinned base SHA.',
-    taskId: 'candidate_a', evidenceRefs: ['receipt:1']
+    taskId: 'architect_task', evidenceRefs: ['receipt:1']
   }, { idempotencyKey: 'send-1', taskId: 'architect_task' });
   assert.equal(result.status, 'sent');
   assert.equal(events.length, 1);
@@ -47,8 +47,8 @@ test('inbox returns only messages addressed to the agent or team and supports cu
   const { coordinator } = fixture();
   const architect = createMissionAgentMessageTool({ coordinator, projectId: 'project', missionId: 'mission', agentId: 'architect' });
   const builder = createMissionAgentMessageTool({ coordinator, projectId: 'project', missionId: 'mission', agentId: 'builder_a' });
-  await architect.execute({ action: 'send', toAgentId: 'builder_a', threadId: 't', kind: 'question', content: 'What did the tests show?' });
-  await architect.execute({ action: 'send', toAgentId: 'team', threadId: 't', kind: 'status', content: 'Candidate A is ready.' });
+  await architect.execute({ action: 'send', toAgentId: 'builder_a', threadId: 't', kind: 'question', content: 'What did the tests show?', taskId: 'architect_task' });
+  await architect.execute({ action: 'send', toAgentId: 'team', threadId: 't', kind: 'status', content: 'Candidate A is ready.', taskId: 'architect_task' });
   const inbox = await builder.execute({ action: 'inbox', afterSeq: 0, limit: 10 });
   assert.equal(inbox.messages.length, 2);
   assert.equal(inbox.nextAfterSeq, 2);
@@ -106,7 +106,7 @@ test('Mission reducer persists agent message metadata without changing execution
       evidenceRefs: ['receipt:1'], createdAt: '2026-12-17T20:01:00.000Z'
     } }
   };
-  const next = reduceMission(accepted, event);
+  const assignedMission = { ...accepted, compiledPlan: { tasks: [\n    { id: 'architect_task', worker: { id: 'architect', version: '1' } },\n    { id: 'builder_task', worker: { id: 'builder_a', version: '1' } }\n  ] } };\n  event.payload.message.taskId = 'architect_task';\n  const next = reduceMission(assignedMission, event);
   assert.equal(next.state, 'accepted');
   assert.equal(next.agentMessageCount, 1);
   assert.equal(next.lastAgentMessage.fromAgentId, 'architect');
@@ -122,7 +122,7 @@ test('Mission reducer rejects agent-message sender spoofing', () => {
     causationId: null, idempotencyKey: 'accepted', occurredAt: '2026-12-17T20:00:00.000Z',
     type: 'mission.accepted', payload: { goal: 'Build a coordinated agent team.' }
   });
-  assert.throws(() => reduceMission(accepted, {
+  const assignedMission = { ...accepted, compiledPlan: { tasks: [\n    { id: 'architect_task', worker: { id: 'architect', version: '1' } },\n    { id: 'builder_task', worker: { id: 'builder_a', version: '1' } }\n  ] } };\n  assert.throws(() => reduceMission(assignedMission, {
     schema: 'nyaninja/mission-event/v1', eventId: 'event-2',
     projectId: 'project', missionId: 'mission', seq: 2, expectedVersion: 1,
     actor: { kind: 'capability', id: 'builder_a' }, correlationId: 'thread-1',
@@ -130,7 +130,7 @@ test('Mission reducer rejects agent-message sender spoofing', () => {
     type: 'mission.agent_message_posted', payload: { message: {
       schema: 'nyaninja/mission-agent-message/v1', messageId: 'am_0123456789abcdef0123456789abcdef',
       fromAgentId: 'architect', toAgentId: 'builder_a', threadId: 'thread-1',
-      kind: 'proposal', content: 'spoof', evidenceRefs: [], createdAt: '2026-12-17T20:01:00.000Z'
+      kind: 'proposal', content: 'spoof', taskId: 'architect_task', evidenceRefs: [], createdAt: '2026-12-17T20:01:00.000Z'
     } }
   }), /MISSION_AGENT_MESSAGE_ACTOR_MISMATCH/);
 });
@@ -164,7 +164,7 @@ test('inbox preserves chronological order and returns only the next page', async
   const architect = createMissionAgentMessageTool({ coordinator, projectId: 'project', missionId: 'mission', agentId: 'architect' });
   const builder = createMissionAgentMessageTool({ coordinator, projectId: 'project', missionId: 'mission', agentId: 'builder_a' });
   for (let index = 1; index <= 3; index += 1) {
-    await architect.execute({ action: 'send', toAgentId: 'builder_a', threadId: 'paging', kind: 'status', content: 'message ' + index });
+    await architect.execute({ action: 'send', toAgentId: 'builder_a', threadId: 'paging', kind: 'status', content: 'message ' + index, taskId: 'architect_task' });
   }
   const first = await builder.execute({ action: 'inbox', limit: 2 });
   assert.deepEqual(first.messages.map(message => message.content), ['message 1', 'message 2']);
