@@ -633,7 +633,7 @@ test('assigned read-only worker task runs in its own bounded model loop before i
         permissions: ['web.read'], dependsOn: [],
         worker: { id: 'researcher', version: '1.0.0' },
         context: { toolArguments: { query: 'status' } },
-        resultSchema: 'nyaninja/mission-task-result/v1'
+        resultSchema: 'nyaninja/task-result/v1'
       }]
     },
     capabilityProfiles: profile,
