@@ -73,8 +73,11 @@ export function createMissionWorkerModelExecutor({ modelFactory, journal } = {})
           output = await tool.execute(structuredClone(workerArgs), {
             ...executionContext,
             signal: callContext?.signal ?? input.signal ?? executionContext.signal,
-            idempotencyKey: callContext?.idempotencyKey ?? input.idempotencyKey,
-            operationId: callContext?.operationId ?? input.idempotencyKey,
+            // The outer scheduler owns the durable task idempotency identity.
+            // The inner model loop has its own local guard, but must not replace it.
+            idempotencyKey: input.idempotencyKey,
+            operationId: input.idempotencyKey,
+            executionId: input.claimId,
             workerProfile: structuredClone(worker)
           });
           if (typeof executionContext.assertMissionRunFence === 'function') {
