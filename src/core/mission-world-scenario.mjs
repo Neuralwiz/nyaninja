@@ -201,6 +201,12 @@ export function compareMissionWorldScenarios(scenarios) {
       !scenarios.every(verifyMissionWorldScenario)) fail('MISSION_WORLD_COMPARISON_INPUT_INVALID');
   const digests = new Set(scenarios.map(row => row.experimentDigest));
   if (digests.size !== 1) fail('MISSION_WORLD_COMPARISON_SCENARIO_MISMATCH');
+  const missionIds = new Set(scenarios.map(row => row.missionId));
+  const baseShas = new Set(scenarios.map(row => row.baseSha));
+  const leaseFences = new Set(scenarios.map(row => canonicalJson(row.leaseFence)));
+  if (missionIds.size !== 1 || baseShas.size !== 1 || leaseFences.size !== 1) {
+    fail('MISSION_WORLD_COMPARISON_SCOPE_MISMATCH');
+  }
   if (new Set(scenarios.map(row => row.candidateId)).size !== scenarios.length) {
     fail('MISSION_WORLD_COMPARISON_CANDIDATES_NOT_UNIQUE');
   }
