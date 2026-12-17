@@ -146,8 +146,6 @@ export function createMissionTaskDispatcher({
       fail('MISSION_TOOL_CAPABILITY_BINDING_MISMATCH');
     }
     const worker = task.worker ? resolveBotProfile(trustedBotProfiles, task.worker, task) : null;
-    const writesWorkspace = tool.effects.includes('workspace.write') ||
-      tool.effects.includes('workspace.delete') || tool.capabilities.includes('workspace.write');
     if (worker && task.risk === 'write' && !writesWorkspace) {
       fail('MISSION_BOT_WRITE_TOOL_REQUIRES_TASK_SNAPSHOT');
     }
@@ -165,8 +163,14 @@ export function createMissionTaskDispatcher({
     const { tool, worker, runnerBound } = resolveTool(task);
     const args = resolveTaskArguments(task, dependencyResults);
     const taskWithResolvedArguments = { ...task, context: { ...task.context, toolArguments: args } };
-    const validation = validateToolArguments(tool.inputSchema, args);
-    if (!validation.ok) fail('MISSION_TOOL_ARGUMENTS_INVALID:' + validation.code + ':' + validation.path);
+    const writesWorkspace = tool.effects.includes('workspace.write') ||
+      tool.effects.includes('workspace.delete') || tool.capabilities.includes('workspace.write');
+    const workerProposesWorkspaceEdits = Boolean(worker && task.risk === 'write' && writesWorkspace &&
+      typeof executeMissionWorkerTask === 'function');
+    if (!workerProposesWorkspaceEdits) {
+      const validation = validateToolArguments(tool.inputSchema, args);
+      if (!validation.ok) fail('MISSION_TOOL_ARGUMENTS_INVALID:' + validation.code + ':' + validation.path);
+    }
     if (typeof input.assertMissionRunFence === 'function') await input.assertMissionRunFence();
     if (task.requiresApproval === true || tool.approvalPolicy === 'always' ||
         tool.risk === 'external' || tool.effects.includes('network.write') ||
@@ -228,20 +232,28 @@ export function createMissionTaskDispatcher({
         ...(input.missionFence ? { missionFence: structuredClone(input.missionFence) } : {})
       });
       if (typeof input.assertMissionRunFence === 'function') await input.assertMissionRunFence();
-      const isolated = await executeWorkspaceTask({
-        task: structuredClone(taskWithResolvedArguments),
-        tool: { name: tool.name, version: tool.version, risk: tool.risk, effects: [...tool.effects] },
-        arguments: structuredClone(args),
-        context: executionContext,
-        taskWorkspace,
-        executeTool: async (isolatedArgs, isolatedContext) => {
-          if (typeof input.assertMissionRunFence === 'function') await input.assertMissionRunFence();
-          return tool.execute(
-            structuredClone(isolatedArgs),
-            { ...executionContext, ...isolatedContext, isolatedWorkspace: true, taskWorkspace }
-          );
-        }
-      });
+      const isolated = workerProposesWorkspaceEdits
+        ? await executeMissionWorkerTask({
+            task: structuredClone(taskWithResolvedArguments), tool, args,
+            executionContext, signal, idempotencyKey, missionId: input.missionId,
+            projectId: input.projectId, planDigest: input.planDigest, taskId: input.taskId,
+            claimId: input.claimId, missionFence: input.missionFence,
+            taskWorkspace, executeWorkspaceTask
+          })
+        : await executeWorkspaceTask({
+            task: structuredClone(taskWithResolvedArguments),
+            tool: { name: tool.name, version: tool.version, risk: tool.risk, effects: [...tool.effects] },
+            arguments: structuredClone(args),
+            context: executionContext,
+            taskWorkspace,
+            executeTool: async (isolatedArgs, isolatedContext) => {
+              if (typeof input.assertMissionRunFence === 'function') await input.assertMissionRunFence();
+              return tool.execute(
+                structuredClone(isolatedArgs),
+                { ...executionContext, ...isolatedContext, isolatedWorkspace: true, taskWorkspace }
+              );
+            }
+          });
       if (!isRecord(isolated) || !isRecord(isolated.output) ||
           !Array.isArray(isolated.edits) || typeof isolated.reviewCandidate !== 'function') {
         fail('MISSION_ISOLATED_WORKSPACE_RESULT_INVALID');
