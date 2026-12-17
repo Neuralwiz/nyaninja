@@ -81,7 +81,7 @@ test('selection requires all candidates, same base, complete checks and independ
   const decision = evaluateMissionEvolutionCycle({ cycle, results: rows });
   assert.equal(decision.status, 'candidate_selected_for_review');
   assert.equal(decision.selectedCandidateId, 'candidate-b');
-  assert.equal(decision.improvement, 0.20);
+  assert.ok(Math.abs(decision.improvement - 0.20) < 1e-12);
   assert.match(decision.decisionDigest, /^[a-f0-9]{64}$/);
   assert.throws(() => evaluateMissionEvolutionCycle({ cycle, results: rows.slice(0, 2) }), {
     message: 'MISSION_EVOLUTION_RESULTS_INCOMPLETE'
