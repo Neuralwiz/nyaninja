@@ -431,3 +431,96 @@ A source inspection of current main shows that NyaNinja already has a meaningful
 The initial executable contract now also enforces that a multi-candidate comparison shares one parent Mission, exact base commit and identical lease fence, in addition to the same experiment digest. This prevents a comparison from silently mixing candidates from different source baselines or Mission ownership epochs. The focused tests cover canonical digest verification, tamper detection, same-seed comparability, cross-base/cross-lease rejection, candidate/evaluator identity mismatch, missing telemetry and explicit not_run/unknown outcomes.
 
 The scenario contract creates a structured receipt; it is not itself a runtime attestation. The future trusted World adapter must supply evidence digests from the actual isolated execution and the Mission evidence verifier must validate their provenance. A model-generated receipt or a self-computed digest alone is never sufficient proof that the game really ran.
+
+
+## The Operator Kernel: the capability that takes over the work
+
+The product goal is not to make the owner coordinate an expanding collection of agents and subsystems. NyaNinja must become the coordinating operator that understands the repository and its connected projects, chooses the next useful action, executes bounded work, verifies the result and preserves enough durable context to continue later.
+
+This is a control-plane capability inside the existing Mission Core, not a second agent runtime.
+
+### One operator, many bounded workers
+
+The parent Mission owns the objective, requirement ledger, budget, deadline, risk policy, repository/base identity, continuation state and final evidence. It may delegate bounded tasks to specialist workers (for example researcher, architect, implementer, skeptic, browser tester or release reviewer), but those workers are execution roles—not independent owners of the project.
+
+Every worker receives a scoped task packet containing:
+- the parent Mission and task IDs, plan digest and lease fence;
+- the exact repository, base commit, candidate/workspace identity and allowed paths;
+- the relevant requirement IDs, prior evidence references and explicit unknowns;
+- allowed capability IDs, resource limits, timeouts and expected output schema;
+- the completion test and the condition that requires escalation to the owner.
+
+Workers return structured observations, artifacts and evidence references. They cannot widen their own scope, approve their own work, change the parent objective, grant themselves credentials or promote a candidate. The parent reconciles conflicting reports and decides what to do next.
+
+### Capability fabric and adaptive tools
+
+The operator should discover tools by declared capability and contract—not by guessing tool names or hardcoding intent routes. A capability descriptor must state its version, input/output schema, risk class, effects, required permissions, isolation boundary, idempotency behavior, timeout, cost model and evidence it can produce.
+
+The fabric should expose coherent adapters for:
+- repository intelligence and Git operations: clone/fetch, inspect history, branches, worktrees, diff, commit, push, PR, review and merge;
+- terminal environments: isolated Linux shells and, when available, Windows/PowerShell sessions, each with explicit workspace, process, network and lifetime boundaries;
+- browser/webagent: research, authenticated user-approved sessions, Preview inspection, interaction, screenshots, console/network observations and reproducible browser tests;
+- code/build/test/security/performance tools and deployment health checks;
+- research sources, documentation, APIs and external AI-agent communication;
+- existing NyaNinja systems: Mission graph, task workspace/CAS, RepairLoop, Failure Intelligence, Change Capsules, Reality evidence, game playtester, claim ledger, World Lab and progress ledger.
+
+Adaptive tool improvement means the operator may notice a missing capability, research how to implement it, propose a new adapter or improve an existing one, and test it in an isolated candidate environment. It does not mean a model can silently rewrite a live tool or grant itself new authority. A tool change must pass schema/contract tests, permission and secret-isolation tests, adversarial tests, independent review and a versioned rollout. The tool being modified cannot be the sole verifier of its own replacement. Until promoted, the candidate tool remains unavailable to production Missions.
+
+### Git and terminal must become real operator capabilities
+
+The current read-only GitHub tools and repository snapshot provider are useful inputs but do not constitute a complete Git operator. The target implementation is a Mission-bound Git workspace broker backed by isolated, persistent-enough runner storage.
+
+It should support multiple candidate worktrees from the same pinned base, full Git history when permitted, fetch/compare/rebase, conflict detection, commit creation and PR preparation. Each candidate has its own write scope and immutable identity. A trusted write-back broker validates the diff, policy, approvals and evidence before any push or PR action. Merge and deploy remain separate release actions with explicit authorization.
+
+Terminal commands run only inside the selected isolated workspace. The operator may use PowerShell or a POSIX shell through runner adapters, but must never confuse a read-only diagnostic tool with a write-capable shell. Detached jobs, cancellation, process reconciliation, resource ceilings and uncertain-outcome handling are part of the contract. A timeout after a potentially completed external side effect becomes unknown until reconciled; it is not blindly replayed.
+
+### Webagent and external AI collaboration
+
+The webagent is an execution and observation capability available to the same parent Mission. It can research, inspect a candidate Preview, reproduce a bug, test a user journey and return evidence. Browser control is leased to one owner at a time; the human can take over, and the operator must re-observe before resuming.
+
+The operator may communicate with external AI agents through explicit connectors or supported protocols. Treat every external response as an untrusted proposal: preserve sender and task identity, redact secrets, constrain the requested work, validate returned artifacts, and require independent verification. External agents cannot receive broad repository credentials or approve their own output. Delegation depth, concurrency, spend and message volume are bounded to prevent agent loops and runaway cost.
+
+### Durable continuity: work that survives a single run
+
+A long objective is a durable parent Mission, not one enormous model call. Each wake-up executes a bounded run, persists task transitions and evidence, then records a continuation decision. Durable alarms/scheduling may resume it later, subject to owner-configured budgets, quiet periods, stop/pause controls, lease validity and circuit breakers.
+
+On resume, the operator reconstructs state from the journal and verified artifacts—not from a guessed chat summary. It checks which actions completed, which are still running, which are unknown and which inputs have changed. Completed work is not repeated; stale work is re-planned; uncertain side effects are reconciled first. The owner receives concise reports that distinguish verified progress, blocked work, cost and the next proposed action.
+
+### The operator's decision loop
+
+1. Understand the owner's outcome and turn it into observable requirements; ask only when a missing decision materially changes risk or direction.
+2. Inspect the live system, repository, history, connected tools and prior Mission evidence before proposing architecture.
+3. Build a dependency map and identify the highest-leverage gap rather than starting another side project.
+4. Form competing hypotheses or implementation strategies when uncertainty is material; choose the smallest experiment that can distinguish them.
+5. Create isolated candidate workspaces from one pinned base and execute bounded tasks in parallel where conflicts and resource budgets permit.
+6. Test candidates through the real build, unit/integration/security checks, Browser Run and domain-specific environments. Use independent holdouts and negative controls.
+7. Let the skeptic attempt to falsify the preferred result. Feed reproducible failures into the existing RepairLoop and rerun the original failing scenario after repair.
+8. Select only from candidates with complete, current, independently verified evidence. Preserve rejected candidates and the reasons they failed.
+9. Integrate through workspace CAS or the trusted Git write-back broker, then retest the integrated result.
+10. Continue the parent Mission, or stop and explain the exact blocker. Never report planned, generated or unknown work as completed.
+
+### First acceptance target: one complete takeover mission
+
+The first proof should be one real, bounded mission in which the owner gives NyaNinja a broad but concrete goal and the operator independently:
+- inspects the relevant repository and existing subsystem connections;
+- creates a requirement/dependency map and chooses the highest-value repair or improvement;
+- creates two isolated candidates from the same Git base;
+- uses terminal and repository tools to implement them;
+- runs project tests and a real Browser Run against the exact candidate;
+- asks an independent skeptic to challenge the result;
+- repairs a demonstrated failure and reruns the original test;
+- compares evidence, prepares a reviewed PR and presents a concise decision report.
+
+The proof is not complete if it only creates a plan, writes a design document or returns simulated receipts. It must demonstrate real execution, durable resume, evidence provenance and a safe stop before any unauthorized merge or deployment.
+
+### Implementation sequence and non-goals
+
+1. Map every existing tool and subsystem into a versioned capability registry; identify duplicate or conflicting authorities and retire routes only after migration tests.
+2. Add the Mission-owned operator state/continuation contract and a single dependency/evidence view.
+3. Build the isolated Git workspace and trusted write-back broker; prove clone/worktree/compare/commit/PR preparation without merge authority.
+4. Compose terminal, webagent, research and RepairLoop as typed Mission task adapters.
+5. Prove the two-candidate end-to-end takeover mission above.
+6. Add external-agent communication and adaptive tool proposals behind the same capability, policy and verification boundaries.
+7. Add durable scheduled continuation only after pause/resume, unknown reconciliation, budgets and stop controls are proven.
+
+Do not build a free-form recursive swarm, a second scheduler, a second journal, a second workspace authority, an unrestricted shell in the Worker, or a tool that can silently grant itself permissions. Intelligence should grow through better context, experiments, tool composition and verified learning—not through uncontrolled autonomy.
