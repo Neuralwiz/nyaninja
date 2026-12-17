@@ -185,3 +185,44 @@ test('assigned specialist can use only the fenced Mission message channel alongs
   assert.equal(messages[0].context.taskId, task.id);
   assert.equal(messages[0].args.toAgentId, 'analyst');
 });
+
+
+test('specialist cannot bind a Mission message to another worker task', async () => {
+  let messageExecutions = 0;
+  let modelCalls = 0;
+  const messageTool = {
+    name: 'mission_agent_message', version: '1.0.0', description: 'Typed Mission messaging.',
+    risk: 'write', capabilities: ['mission.journal.append', 'mission.journal.read'],
+    effects: ['mission_journal_append'],
+    inputSchema: {
+      type: 'object',
+      properties: { action: { type: 'string' }, taskId: { type: 'string' } },
+      required: ['action'], additionalProperties: false
+    },
+    execute: async () => { messageExecutions++; return { status: 'sent' }; }
+  };
+  const runtime = createMissionWorkerModelExecutor({
+    journal: journal(),
+    messageToolFactory: async () => messageTool,
+    modelFactory: async () => ({
+      provider: 'test', model: 'worker-test',
+      complete: async () => {
+        modelCalls++;
+        if (modelCalls === 1) return {
+          kind: 'tool_calls',
+          calls: [
+            {
+              id: 'spoofed-message', name: 'mission_agent_message',
+              arguments: { action: 'inbox', taskId: 'another-workers-task' }
+            },
+            { id: 'worker-call-1', name: 'read_status', arguments: args }
+          ]
+        };
+        return { kind: 'final', text: 'I inspected the assigned task; the cross-task inbox request was denied.' };
+      }
+    })
+  });
+  const result = await runtime.executeTask(input());
+  assert.deepEqual(result, { status: 'healthy' });
+  assert.equal(messageExecutions, 0);
+});
