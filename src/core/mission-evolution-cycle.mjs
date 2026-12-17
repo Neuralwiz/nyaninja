@@ -203,7 +203,7 @@ export function evaluateMissionEvolutionCycle({ cycle, results } = {}) {
     candidates: evaluated.map(row => ({
       candidateId: row.candidateId, candidateSha: row.candidateSha,
       status: row.status, score: row.score, costUnits: row.costUnits, wallMs: row.wallMs,
-      eligible: row.eligible, checks: row.checks,
+      eligible: row.eligible && generationWithinCostBudget, checks: row.checks,
       benchmarkDigest: row.benchmarkDigest, verificationDigest: row.verificationDigest,
       independentReviewerId: row.independentReviewerId
     }))
