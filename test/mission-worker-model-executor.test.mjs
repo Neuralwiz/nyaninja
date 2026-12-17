@@ -120,3 +120,68 @@ test('worker model executor refuses write and external tasks before creating a m
   })), { message: 'MISSION_WORKER_MODEL_TASK_MUST_BE_READ_ONLY' });
   assert.equal(factoryCalls, 0);
 });
+
+
+test('assigned specialist can use only the fenced Mission message channel alongside its exact task tool', async () => {
+  const messages = [];
+  let modelCalls = 0;
+  const messageTool = {
+    name: 'mission_agent_message', version: '1.0.0',
+    description: 'Send or read a typed Mission team message.',
+    risk: 'write',
+    capabilities: ['mission.journal.append', 'mission.journal.read'],
+    effects: ['mission_journal_append'],
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['send', 'inbox'] },
+        toAgentId: { type: 'string' },
+        kind: { type: 'string' },
+        content: { type: 'string' },
+        threadId: { type: 'string' },
+        taskId: { type: 'string' }
+      },
+      required: ['action'], additionalProperties: false
+    },
+    execute: async (messageArgs, context) => {
+      messages.push({ args: messageArgs, context });
+      return { status: 'sent', messageId: 'message-1' };
+    }
+  };
+  const runtime = createMissionWorkerModelExecutor({
+    journal: journal(),
+    messageToolFactory: async ({ worker: assignedWorker, taskId }) => {
+      assert.equal(assignedWorker.id, worker.id);
+      assert.equal(taskId, task.id);
+      return messageTool;
+    },
+    modelFactory: async () => ({
+      provider: 'test', model: 'worker-test',
+      complete: async request => {
+        modelCalls++;
+        assert.equal(request.tools.length, 2);
+        if (modelCalls === 1) return {
+          kind: 'tool_calls',
+          calls: [
+            {
+              id: 'message-call-1', name: 'mission_agent_message',
+              arguments: {
+                action: 'send', toAgentId: 'analyst', kind: 'question',
+                content: 'Can you review the source finding?',
+                threadId: 'thread-1'
+              }
+            },
+            { id: 'worker-call-1', name: 'read_status', arguments: args }
+          ]
+        };
+        return { kind: 'final', text: 'I sent a review question and inspected the status.' };
+      }
+    })
+  });
+  const result = await runtime.executeTask(input());
+  assert.deepEqual(result, { status: 'healthy' });
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].args.taskId, task.id);
+  assert.equal(messages[0].context.taskId, task.id);
+  assert.equal(messages[0].args.toAgentId, 'analyst');
+});
