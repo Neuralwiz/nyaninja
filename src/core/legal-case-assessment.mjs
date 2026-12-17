@@ -37,7 +37,9 @@ export function createLegalCaseAssessment(input) {
         !boundedText(source.documentId, 200) || !boundedText(source.jurisdiction, 40)) {
       fail('LEGAL_CASE_SOURCE_REFERENCE_INVALID');
     }
-    return source.referenceDigest;
+    const { referenceDigest, ...record } = source;
+    if (digestOf(record) !== referenceDigest) fail('LEGAL_CASE_SOURCE_REFERENCE_DIGEST_MISMATCH');
+    return referenceDigest;
   });
   if (!unique(sourceDigests)) fail('LEGAL_CASE_SOURCE_REFERENCE_DUPLICATE');
   const sourceSet = new Set(sourceDigests);
@@ -67,7 +69,9 @@ export function createLegalCaseAssessment(input) {
         !proposition.supportingFactIds.every(id => factSet.has(id))) {
       fail('LEGAL_CASE_PROPOSITION_REFERENCE_INVALID');
     }
-    return proposition.propositionDigest;
+    const { propositionDigest, ...record } = proposition;
+    if (digestOf(record) !== propositionDigest) fail('LEGAL_CASE_PROPOSITION_DIGEST_MISMATCH');
+    return propositionDigest;
   });
   if (!unique(propositions)) fail('LEGAL_CASE_PROPOSITION_DUPLICATE');
 
