@@ -58,9 +58,11 @@ export function createLegalCaseAssessment(input) {
   const propositions = input.propositions.map(proposition => {
     if (!isRecord(proposition) || proposition.schema !== 'nyaninja/legal-proposition/v1' ||
         !DIGEST.test(proposition.propositionDigest || '') ||
-        !Array.isArray(proposition.sourceReferenceDigests) ||
+        !Array.isArray(proposition.sourceReferenceDigests) || proposition.sourceReferenceDigests.length === 0 ||
+        !unique(proposition.sourceReferenceDigests) ||
         !proposition.sourceReferenceDigests.every(digest => sourceSet.has(digest)) ||
         !Array.isArray(proposition.supportingFactIds) || proposition.supportingFactIds.length === 0 ||
+        !unique(proposition.supportingFactIds) ||
         !proposition.supportingFactIds.every(id => factSet.has(id))) {
       fail('LEGAL_CASE_PROPOSITION_REFERENCE_INVALID');
     }
@@ -101,10 +103,13 @@ export function createLegalCaseAssessment(input) {
         !Array.isArray(review.sourceReferenceDigests) ||
         !review.sourceReferenceDigests.every(digest => sourceSet.has(digest)) ||
         !Array.isArray(review.findings) ||
-        !review.findings.every(finding =>
-          finding.status === 'unassessed' ||
-          (finding.supportingFactIds.every(id => factSet.has(id)) &&
-           finding.sourceReferenceDigests.every(digest => sourceSet.has(digest))))) {
+        !review.findings.every(finding => isRecord(finding) &&
+          ['supported', 'partly_supported', 'unsupported', 'unassessed', 'not_applicable'].includes(finding.status) &&
+          Array.isArray(finding.supportingFactIds) && Array.isArray(finding.sourceReferenceDigests) &&
+          (finding.status === 'unassessed' ||
+            (finding.supportingFactIds.length > 0 && finding.sourceReferenceDigests.length > 0 &&
+             finding.supportingFactIds.every(id => factSet.has(id)) &&
+             finding.sourceReferenceDigests.every(digest => sourceSet.has(digest)))))) {
       fail('LEGAL_CASE_DECISION_REVIEW_REFERENCE_INVALID');
     }
     return review;
