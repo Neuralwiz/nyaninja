@@ -38,6 +38,8 @@ test("browser tab scope survives tool-bundle reconstruction but remains isolated
   });
   assert.deepEqual(await reconstructed.get({ missionFence: fence() }), scope);
   assert.equal(await reconstructed.get({ missionFence: { ...fence(), missionId: "another-mission" } }), null);
+  assert.equal(await reconstructed.get({ missionFence: { ...fence(), projectId: "d".repeat(32) } }), null,
+    "the same Mission ID in another project must not share a storage key");
 });
 
 test("browser tab scope can be resumed by a newer lease generation of the same Mission", async () => {
