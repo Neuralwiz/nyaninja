@@ -397,7 +397,8 @@ test('coding specialist reads large assigned files through bounded snapshot chun
     snapshot: { files: [{ path: 'src/large.mjs', content: baseContent, sha256: baseHash, size: 30_000 }] }
   };
   const proposed = {
-    edits: [{ path: 'src/large.mjs', expected_sha256: baseHash, new_content: baseContent + '\nexport const ready = true;\n' }]
+    edits: [{ path: 'src/large.mjs', expected_sha256: baseHash,
+      replace: { old_string: 'x', new_string: 'y' } }]
   };
   const writeTool = {
     name: 'workspace_apply_edits', version: '1.0.0', description: 'Apply a snapshot-scoped edit.',
