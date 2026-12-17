@@ -138,7 +138,7 @@ function validDimensions(adapterId, dimensions, workUnits) {
         safeProduct([dimensions.discoveryRuns + dimensions.holdoutRuns, dimensions.maxTicks, 1 + dimensions.speciesPerWorld]) === workUnits;
     case 'mission_habitat_experiment':
       return exactKeys(dimensions, ['discoveryRuns', 'holdoutRuns', 'days', 'maxEventsPerScenario', 'totalDeclaredEvents']) &&
-        integer(dimensions.discoveryRuns, 6, 80) && integer(dimensions.holdoutRuns, 4, 32) &&
+        integer(dimensions.discoveryRuns, 4, 80) && integer(dimensions.holdoutRuns, 4, 32) &&
         integer(dimensions.days, 1, 365) && integer(dimensions.maxEventsPerScenario, 0, 32) &&
         integer(dimensions.totalDeclaredEvents, 0, 1024) &&
         safeProduct([dimensions.discoveryRuns + dimensions.holdoutRuns, dimensions.days, 6 + dimensions.maxEventsPerScenario]) === workUnits;
