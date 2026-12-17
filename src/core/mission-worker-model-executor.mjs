@@ -20,7 +20,7 @@ export function createMissionWorkerModelExecutor({ modelFactory, journal, messag
   return Object.freeze({
     async executeTask(input = {}) {
       const { task, tool, args, executionContext, taskWorkspace, executeWorkspaceTask } = input;
-      const worker = task?.worker;
+      const worker = input.workerProfile ?? task?.worker;
       if (!isRecord(task) || !isRecord(worker) || !isRecord(args) ||
           !isRecord(executionContext) || typeof tool?.execute !== 'function') {
         fail('MISSION_WORKER_TASK_INPUT_INVALID');
