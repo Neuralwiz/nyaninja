@@ -465,6 +465,28 @@ test('tabs: scope is rooted to the current run, includes owned popup descendants
 
 
 
+test('browser tab ownership is restored when the WebAgent tool bundle is reconstructed', async () => {
+  const root = 'B'.repeat(32);
+  const scope = { rootTargetId: root, allowedTargetIds: [root] };
+  let persisted = null, loads = 0, saves = 0;
+  const makeBundle = () => Object.fromEntries(createBrowserTools({
+    getTabScope: async () => { loads++; return persisted; },
+    setTabScope: async value => { saves++; persisted = structuredClone(value); },
+    runBrowser: async program => {
+      if (persisted) assert.ok(program.includes(root), 'the restored root is passed into the next fixed tab program');
+      return completed({ kind: 'tabs', tabs: [{ targetId: root, active: true }], scope });
+    }
+  }).map(tool => [tool.name, tool]));
+  const first = makeBundle();
+  assert.equal((await first.browser_tabs.execute({ action: 'list' })).status, 'ok');
+  assert.deepEqual(persisted, scope);
+  const reconstructed = makeBundle();
+  assert.equal((await reconstructed.browser_tabs.execute({ action: 'list' })).status, 'ok');
+  assert.equal(loads, 2, 'each newly constructed bundle reloads the durable Mission scope');
+  assert.equal(saves, 2, 'each validated scope is written back');
+});
+
+
 test('trusted Browser Run recovery invalidates a stale tab root before the next tab operation', async () => {
   const seen = [];
   let reply = completed({ kind: 'tabs', tabs: [{ targetId: 'B'.repeat(32), active: true }], scope: { rootTargetId: 'B'.repeat(32), allowedTargetIds: ['B'.repeat(32)] } });
