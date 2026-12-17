@@ -37,7 +37,9 @@ function buildResearchGraph({ question, hypotheses, challenges, experiments, evi
     ...challenges.flatMap(item => [\n      { from: 'challenge:' + item.id, to: 'hypothesis:' + item.targetHypothesisId, relation: 'challenges' },\n      ...(item.evidenceRef ? [{ from: 'challenge:' + item.id, to: 'evidence:' + item.evidenceRef, relation: 'references' }] : [])\n    ]),
     ...experiments.flatMap(item => item.discriminates.map(ref => ({ from: 'experiment:' + item.id, to: 'hypothesis:' + ref, relation: 'discriminates' }))),
     ...gaps.flatMap(item => [
-      { from: 'experiment:' + item.targetId, to: 'gap:' + item.id, relation: 'has_gap' },
+      item.type === 'hypothesis_coverage'
+        ? { from: 'hypothesis:' + item.targetId, to: 'gap:' + item.id, relation: 'coverage_gap' }
+        : { from: 'experiment:' + item.targetId, to: 'gap:' + item.id, relation: 'has_gap' },
       ...item.evidenceRefs.map(ref => ({ from: 'gap:' + item.id, to: 'evidence:' + ref, relation: 'observed_candidate' }))
     ])
   ].sort((a,b) => a.from.localeCompare(b.from) || a.relation.localeCompare(b.relation) || a.to.localeCompare(b.to));
