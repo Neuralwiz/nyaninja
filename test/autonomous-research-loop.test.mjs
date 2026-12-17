@@ -109,6 +109,24 @@ test('knowledge gaps identify uncovered hypotheses with stable deterministic IDs
   assert.equal(first.knowledgeState.gaps.every(gap => gap.status === 'open'), true);
 });
 
+
+test('research plans expose a deterministic provenance-aware reality graph without promoting references to proof', () => {
+  const first = planAutonomousResearch(packet);
+  const second = planAutonomousResearch(packet);
+  const graph = first.realityGraph;
+  assert.equal(graph.schema, 'nyaninja/research/reality-graph/v1');
+  assert.equal(graph.graphSha256, second.realityGraph.graphSha256);
+  assert.deepEqual(graph.nodes.map(node => node.id), [...graph.nodes.map(node => node.id)].sort());
+  assert.deepEqual(graph.edges, [...graph.edges].sort((a,b) =>
+    a.from.localeCompare(b.from) || a.relation.localeCompare(b.relation) || a.to.localeCompare(b.to)));
+  assert.ok(graph.edges.some(edge => edge.relation === 'challenges'));
+  assert.ok(graph.edges.some(edge => edge.relation === 'discriminates'));
+  assert.ok(graph.edges.some(edge => edge.relation === 'has_gap'));
+  assert.ok(graph.edges.every(edge => edge.relation !== 'supports'));
+  assert.equal(verifyAutonomousResearchPlan(first), true);
+  assert.equal(verifyAutonomousResearchPlan({ ...first, realityGraph: { ...graph, nodes: [] } }), false);
+});
+
 test('lifecycle transitions are explicit and cannot skip approval or reopen terminal states', () => {
   const receipt = 'a'.repeat(64);
   assert.deepEqual(transitionResearchLifecycle('proposed','approved',{ approvalReceiptSha256: receipt }).allowedNext, ['running','rejected','blocked']);
