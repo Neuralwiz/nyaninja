@@ -36,16 +36,27 @@ function getTrustedReadTool(registry, id, version, code) {
 
 /**
  * Pins a proposed research experiment to exact, trusted ToolRegistry entries.
- * Cost estimation is supplied by trusted application code and must be pure and
- * deterministic. This module validates and binds a proposal; it never grants
- * permission, creates an owner permit, reserves budget, or executes a tool.
+ * Model-cost and deterministic work estimation are separate trusted contracts.
+ * Both estimators must be pure and deterministic. This module binds their
+ * outputs to the exact Mission plan, adapter version and normalized input; it
+ * never grants permission, creates an owner permit, reserves budget, or executes.
  */
 export function createResearchExperimentAdapterResolver({
   registry, estimateCost, costEstimatorId = 'trusted-experiment-estimator',
-  costEstimatorVersion = '1.0.0', maxCostMicroUsd = 5_000_000
+  costEstimatorVersion = '1.0.0', maxCostMicroUsd = 5_000_000,
+  estimateWork, verifyWorkEstimate,
+  workEstimatorId = 'trusted-experiment-work-estimator',
+  workEstimatorVersion = '1.0.0'
 } = {}) {
-  if (typeof registry?.get !== 'function' || typeof estimateCost !== 'function') {
+  if (typeof registry?.get !== 'function' || typeof estimateCost !== 'function' ||
+      (estimateWork !== undefined && (typeof estimateWork !== 'function' ||
+        typeof verifyWorkEstimate !== 'function'))) {
     fail('RESEARCH_EXPERIMENT_RESOLVER_DEPENDENCY_INVALID');
+  }
+  if (estimateWork !== undefined) {
+    assertIdentity(workEstimatorId, 'RESEARCH_EXPERIMENT_WORK_ESTIMATOR_INVALID');
+    if (typeof workEstimatorVersion !== 'string' || !workEstimatorVersion.trim() ||
+        workEstimatorVersion.length > 64) fail('RESEARCH_EXPERIMENT_WORK_ESTIMATOR_INVALID');
   }
   assertIdentity(costEstimatorId, 'RESEARCH_EXPERIMENT_COST_ESTIMATOR_INVALID');
   if (typeof costEstimatorVersion !== 'string' || !costEstimatorVersion.trim() ||
@@ -73,21 +84,37 @@ export function createResearchExperimentAdapterResolver({
     });
     if (!Number.isSafeInteger(estimatedCostMicroUsd) || estimatedCostMicroUsd < 1 ||
         estimatedCostMicroUsd > maxCostMicroUsd) fail('RESEARCH_EXPERIMENT_COST_ESTIMATE_INVALID');
+    let workEstimate;
+    let workEstimator;
+    if (estimateWork) {
+      workEstimate = estimateWork({
+        adapterId, adapterVersion, input: structuredClone(normalizedInput)
+      });
+      if (!isPlainObject(workEstimate) || workEstimate.adapterId !== adapterId ||
+          !Number.isSafeInteger(workEstimate.workUnits) || workEstimate.workUnits < 1 ||
+          typeof workEstimate.estimateDigest !== 'string' || !HASH.test(workEstimate.estimateDigest) ||
+          verifyWorkEstimate(workEstimate) !== true) {
+        fail('RESEARCH_EXPERIMENT_WORK_ESTIMATE_INVALID');
+      }
+      workEstimate = structuredClone(workEstimate);
+      workEstimator = { id: workEstimatorId, version: workEstimatorVersion };
+    }
 
     const body = {
-      schema: 'nyaninja/research-experiment-adapter-binding/v1',
+      schema: 'nyaninja/research-experiment-adapter-binding/v2',
       experimentId, fence: normalizedFence,
       adapter: { id: adapterId, version: adapterVersion, inputSchemaDigest: digest(adapter.inputSchema) },
       verifier: { id: verifierId, version: verifierVersion, inputSchemaDigest: digest(verifier.inputSchema) },
       input: normalizedInput, inputDigest: digest(normalizedInput), estimatedCostMicroUsd,
-      costEstimator: { id: costEstimatorId, version: costEstimatorVersion }
+      costEstimator: { id: costEstimatorId, version: costEstimatorVersion },
+      ...(workEstimate ? { workEstimate, workEstimator } : {})
     };
     return Object.freeze({ ...body, bindingDigest: digest(body) });
   }
 
   function verify(binding) {
     if (!isPlainObject(binding) ||
-        binding.schema !== 'nyaninja/research-experiment-adapter-binding/v1' ||
+        binding.schema !== 'nyaninja/research-experiment-adapter-binding/v2' ||
         !HASH.test(binding.bindingDigest ?? '')) {
       return { ok: false, reason: 'RESEARCH_EXPERIMENT_BINDING_INVALID' };
     }
