@@ -158,6 +158,8 @@ test('Mission browser scope preflight and page action are serialized inside the 
   assert.match(source, /buildTabsProgram\(\{ op: "new_root" \}\)/);
   assert.match(source, /await this\.executeBrowserProgram\(preflightCode, guard\)/);
   assert.match(source, /await this\.executeBrowserProgram\(code, guard\)/);
+  assert.match(source, /buildTabsProgram\(\{ op: "adopt_root" \}\)/, 'a recovered Browser Run page becomes the Mission root');
+  assert.match(source, /browserTabScopeStore\.set\(\{ scope: adoptedPayload\.scope, missionFence \}\)/);
   assert.doesNotMatch(api, /executionAgent\.executeBrowser\(/, 'Worker browser lanes must not bypass Mission-scoped execution');
 });
 
