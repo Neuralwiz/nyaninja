@@ -213,7 +213,16 @@ export function createBrowserTools({
       const evidence = evidenceOf(raw);
       const payload = evidence?.nyaninja;
       let scopePersistFailed = false;
-      if (payload?.scope && typeof payload.scope.rootTargetId === 'string' && Array.isArray(payload.scope.allowedTargetIds)) {
+      const scopeInvalidated = evidence?.nyaninja?.recoveredBlockedPage ||
+        payload?.error === 'BROWSER_TAB_SCOPE_LOST' || payload?.error === 'BROWSER_TAB_SCOPE_UNAVAILABLE';
+      if (scopeInvalidated) {
+        tabScope = null;
+        tabScopeLoaded = true;
+        if (payload?.error && typeof clearTabScope === 'function') {
+          try { await clearTabScope(); }
+          catch { scopePersistFailed = true; }
+        }
+      } else if (payload?.scope && typeof payload.scope.rootTargetId === 'string' && Array.isArray(payload.scope.allowedTargetIds)) {
         tabScope = payload.scope;
         tabScopeLoaded = true;
         if (typeof setTabScope === 'function') {
