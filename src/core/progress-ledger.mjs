@@ -127,7 +127,7 @@ export function createProgressLedger(state = null) {
     else if (before?.failure && failure) transition = before.failure === failure ? 'STAGNATED' : 'SHIFTED';
     // A first attempt that fails is not progress; only a new successful observation is.
     else transition = failure || outcomes.has(outcome) ? 'STAGNATED' : 'PROGRESSED';
-    transitions.push({tool: name, transition, failure: failure ? failure.split(':')[0] : null, fingerprint: sha(actionKey + '|' + (failure ?? 'no-new-evidence')), repeated: before !== undefined});
+    transitions.push({tool: name, transition, failure: failure ? failure.split(':')[0] : null, actionFingerprint: sha(actionKey), fingerprint: sha(actionKey + '|' + (failure ?? 'no-new-evidence')), repeated: before !== undefined});
     outcomes.add(outcome);
     actions.delete(actionKey); actions.set(actionKey, {outcome, failure});
     while (actions.size > MAX_ACTIONS) actions.delete(actions.keys().next().value);
