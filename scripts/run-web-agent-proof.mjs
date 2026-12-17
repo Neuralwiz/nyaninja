@@ -401,16 +401,27 @@ try {
   check('browser_read returns the body of a large page', big.status === 'ok' && /Order 1042 levererad till Malmö/.test(big.text), big.status + ' ' + String(big.text).slice(0, 60));
   await act({ type: 'navigate', url: mainOrigin + '/index.html' });
 
+  // Initialize the run's trusted root before another unrelated root appears.
+  const initialTabScope = await tools.browser_tabs.execute({ action: 'list' });
+  check('the current Mission establishes its own root tab', initialTabScope.status === 'ok' && initialTabScope.tabs.some(tab => tab.active), JSON.stringify(initialTabScope));
+  const trustedRootId = initialTabScope.tabs.find(tab => tab.active)?.targetId;
+  // A separate root tab is deliberately created outside this Mission's opener tree.
+  const unrelatedRoot = await send('Target.createTarget', { url: mainOrigin + '/second.html?other-conversation' });
+  const unrelatedRootId = unrelatedRoot?.targetId ?? null;
+
   // New tab from target=_blank: notice, list, switch, read
   snap = (await snapshot('tmp')).snapshot;
   const link = node(snap, item => item.name === 'Öppna andra sidan');
   const opened = link ? await act({ type: 'click', ref: link.ref }) : null;
   check('a page-opened tab is reported in a notice', /New tabs opened by the page/.test(opened?.notice ?? ''), opened?.notice?.slice(0, 80));
   const listed = await tools.browser_tabs.execute({ action: 'list' });
-  const second = listed.tabs.find(tab => tab.url.endsWith('/second.html'));
-  check('tabs are listed with the opener', Boolean(second?.openedByActive), JSON.stringify(listed.tabs.map(tab => [tab.title, tab.active, tab.openedByActive])));
+  const second = listed.tabs.find(tab => tab.url.endsWith('/second.html') && !tab.url.includes('other-conversation'));
+  check('unrelated root tabs are not exposed to this Mission', !listed.tabs.some(tab => tab.targetId === unrelatedRootId || tab.url.includes('other-conversation')), JSON.stringify(listed.tabs.map(tab => tab.url)));
+  check('owned popup descendants remain listed', Boolean(second?.openedByActive), JSON.stringify(listed.tabs.map(tab => [tab.title, tab.active, tab.openedByActive])));
+  const deniedOther = unrelatedRootId ? await tools.browser_tabs.execute({ action: 'switch', targetId: unrelatedRootId }) : null;
+  check('switching to an unrelated conversation root is rejected', !unrelatedRootId || (deniedOther?.status === 'failed' && deniedOther.reason === 'TAB_OUTSIDE_RUN_SCOPE'));
   const switched = second ? await tools.browser_tabs.execute({ action: 'switch', targetId: second.targetId }) : null;
-  check('switching tabs makes the new tab active', switched?.status === 'ok' && switched.url.endsWith('/second.html'));
+  check('switching to an owned popup makes it active', switched?.status === 'ok' && switched.url.endsWith('/second.html'));
   check('the agent reads the new tab', (await snapshot('05-second-tab')).snapshot.text.includes('Stjärnfall'));
   const back = listed.tabs.find(tab => tab.url.startsWith(mainOrigin + '/index'));
   check('switching back works', (await tools.browser_tabs.execute({ action: 'switch', targetId: back.targetId })).url.startsWith(mainOrigin + '/index'));
