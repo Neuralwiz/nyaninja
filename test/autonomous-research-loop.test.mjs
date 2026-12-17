@@ -99,7 +99,7 @@ test('only source-linked measurements or publications satisfy exact evidence req
 
 test('knowledge gaps identify uncovered hypotheses with stable deterministic IDs', () => {
   const input = structuredClone(packet);
-  input.budget = { maxExperiments: 1, maxCostUnits: 1 };
+  input.budget = { maxExperiments: 1, maxCostUnits: 0 };
   const first = planAutonomousResearch(input);
   const second = planAutonomousResearch(input);
   const coverage = first.knowledgeState.gaps.find(gap => gap.type === 'hypothesis_coverage');
