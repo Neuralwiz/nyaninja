@@ -77,7 +77,7 @@ export function createMissionInertiaController(state = null, config = {}) {
       while (history.length > cfg.maxHistory) history.shift();
       const inertia = inertiaFor(key, nowMs);
       if (priorFreeze && nowMs < priorFreeze.untilMs) {
-        decisions.push({ tool: item.tool, failure, fingerprint, strategyId: key, inertia,
+        decisions.push({ tool: item.tool, failure, fingerprint, actionFingerprint, strategyId: key, inertia,
           posture: 'freeze_and_isolate', directive: 'HOLD_AND_ESCALATE', allowed: false,
           frozenUntilMs: priorFreeze.untilMs, reason: 'strategy_remains_frozen_after_repeated_failure' });
       } else if (inertia >= cfg.freezeThreshold) {
@@ -88,11 +88,11 @@ export function createMissionInertiaController(state = null, config = {}) {
           posture: 'freeze_and_isolate', directive: 'HOLD_AND_ESCALATE', allowed: false,
           frozenUntilMs: untilMs, reason: 'inertia_reached_freeze_threshold' });
       } else if (inertia >= cfg.deepThreshold || item.transition === 'SHIFTED') {
-        decisions.push({ tool: item.tool, failure, fingerprint, strategyId: key, inertia,
+        decisions.push({ tool: item.tool, failure, fingerprint, actionFingerprint, strategyId: key, inertia,
           posture: 'dig_deeper_same_root', directive: 'ALTERNATIVE_PROBE', allowed: true,
           frozenUntilMs: null, reason: 'inertia_requires_a_distinct_probe' });
       } else {
-        decisions.push({ tool: item.tool, failure, fingerprint, strategyId: key, inertia,
+        decisions.push({ tool: item.tool, failure, fingerprint, actionFingerprint, strategyId: key, inertia,
           posture: 'probe_once', directive: 'TRY_PATCH', allowed: true,
           frozenUntilMs: null, reason: 'below_deep_threshold' });
       }
