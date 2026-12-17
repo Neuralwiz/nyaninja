@@ -8,7 +8,7 @@ const TASK_ID = /^[a-z][a-z0-9_-]{0,63}$/;
 const MESSAGE_KINDS = new Set(['proposal', 'question', 'evidence', 'challenge', 'handoff', 'decision', 'status']);
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 
-function normalizeMessage(input, senderId, now) {
+function normalizeMessage(input, senderId, now, idempotencySeed) {
   if (!isRecord(input) || !MESSAGE_KINDS.has(input.kind) ||
       typeof input.toAgentId !== 'string' || (input.toAgentId !== 'team' && !AGENT_ID.test(input.toAgentId)) ||
       typeof input.threadId !== 'string' || !THREAD_ID.test(input.threadId) ||
@@ -21,7 +21,7 @@ function normalizeMessage(input, senderId, now) {
   }
   return Object.freeze({
     schema: 'nyaninja/mission-agent-message/v1',
-    messageId: 'am_' + sha256(senderId + ':' + input.threadId + ':' + input.content + ':' + now).slice(0, 32),
+    messageId: 'am_' + sha256(senderId + ':' + input.threadId + ':' + idempotencySeed).slice(0, 32),
     fromAgentId: senderId,
     toAgentId: input.toAgentId,
     threadId: input.threadId,
@@ -52,7 +52,7 @@ export function createMissionAgentMessageTool({
   return Object.freeze({
     name: 'mission_agent_message',
     description: 'Send a structured message to another registered Mission agent or the whole team, or read the Mission team inbox. Messages are durable Mission events; this tool does not execute tasks or grant permissions.',
-    risk: 'read',
+    risk: 'write',
     version: '1.0.0',
     capabilities: ['mission.journal.append', 'mission.journal.read'],
     effects: ['mission_journal_append'],
@@ -80,13 +80,14 @@ export function createMissionAgentMessageTool({
           fail('MISSION_AGENT_TEAM_TERMINAL');
         }
         const timestamp = now();
-        const message = normalizeMessage(input, agentId, timestamp);
-        if (message.toAgentId !== 'team' && typeof coordinator.getBotProfile === 'function') {
+        const idempotencyKey = typeof context.idempotencyKey === 'string' && context.idempotencyKey.trim()
+          ? context.idempotencyKey : 'agent-message:' + sha256(agentId + ':' + timestamp + ':' + input.threadId);
+        const message = normalizeMessage(input, agentId, timestamp, idempotencyKey);
+        if (message.toAgentId !== 'team') {
+          if (typeof coordinator.getBotProfile !== 'function') fail('MISSION_AGENT_REGISTRY_UNAVAILABLE');
           const recipient = await coordinator.getBotProfile({ id: message.toAgentId });
           if (!recipient || recipient.status === 'retired') fail('MISSION_AGENT_RECIPIENT_NOT_REGISTERED');
         }
-        const idempotencyKey = typeof context.idempotencyKey === 'string' && context.idempotencyKey.trim()
-          ? context.idempotencyKey : 'agent-message:' + message.messageId;
         const result = await coordinator.appendMissionEvent({
           projectId, missionId, type: 'mission.agent_message_posted',
           actor: { kind: 'capability', id: agentId },
@@ -108,6 +109,9 @@ export function createMissionAgentMessageTool({
         return receipt;
       }
       if (input?.action === 'inbox') {
+        if (input.threadId != null && (typeof input.threadId !== 'string' || !THREAD_ID.test(input.threadId))) {
+          fail('MISSION_AGENT_INBOX_QUERY_INVALID');
+        }
         const limit = input.limit ?? 50;
         const afterSeq = input.afterSeq ?? 0;
         if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
