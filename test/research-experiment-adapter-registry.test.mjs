@@ -61,6 +61,15 @@ test('pins exact adapter, verifier, schema, Mission fence, input and trusted est
 });
 
 
+test('requires a trusted work-estimate verifier whenever work estimation is enabled', () => {
+  const registry = new ToolRegistry();
+  assert.throws(() => createResearchExperimentAdapterResolver({
+    registry, estimateCost: () => 10, estimateWork: () => ({
+      adapterId: 'game_world_experiment', workUnits: 1, estimateDigest: 'a'.repeat(64)
+    })
+  }), /RESEARCH_EXPERIMENT_RESOLVER_DEPENDENCY_INVALID/);
+});
+
 test('binds deterministic work units separately from model-cost accounting', () => {
   let costInput, workInput;
   const { resolver } = fixture({
