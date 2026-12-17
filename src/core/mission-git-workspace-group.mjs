@@ -100,7 +100,7 @@ export function createMissionGitWorkspaceGroup(input = {}) {
       candidateId, instanceId, profile,
       hypothesis: validText(candidate.hypothesis, /^[\s\S]{1,1000}$/, 'MISSION_GIT_WORKSPACE_HYPOTHESIS_INVALID', 1000),
       permissions: sortedPermissions,
-      workspaceKey: sha256(canonicalJson({ missionId, groupId, candidateId, instanceId, baseSha }))
+      workspaceKey: sha256(canonicalJson({ schema: 'nyaninja/mission-git-workspace-key/v1', projectId, missionId, repository, groupId, candidateId, instanceId, baseSha, toolchainDigest }))
     };
   });
   const manifest = {
