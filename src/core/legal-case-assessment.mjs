@@ -8,7 +8,8 @@ const boundedText = (value, max = 200) => typeof value === 'string' &&
   value.trim().length > 0 && value.length <= max;
 const validDate = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
   !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
-const unique = values => new Set(values).size === values.length;\nconst digestOf = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
+const unique = values => new Set(values).size === values.length;
+const digestOf = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
 
 /**
  * Build a compact case-level legal assessment from existing Life Admin case
