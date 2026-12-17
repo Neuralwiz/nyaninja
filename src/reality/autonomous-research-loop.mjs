@@ -19,6 +19,34 @@ const TRANSITIONS = {
   completed: new Set(), rejected: new Set(), blocked: new Set()
 };
 
+const normalizedEvidenceDescription = value => value.trim().toLocaleLowerCase('en-US');
+const gapId = value => 'gap-' + sha256(value).slice(0, 16);
+
+/**
+ * Required evidence is satisfied only by source-linked measurements or publications.
+ * Assumptions, generated claims and unlineaged derivations remain explicit gaps.
+ * Matching is deliberately exact after whitespace/case normalization; this function
+ * never uses semantic similarity to promote a claim into evidence.
+ */
+function assessRequiredEvidence(requirement, evidence) {
+  const matches = evidence.filter(item =>
+    normalizedEvidenceDescription(item.description) === normalizedEvidenceDescription(requirement));
+  const admissible = matches.filter(item =>
+    ['measured', 'published'].includes(item.status) && typeof item.sourceRef === 'string' && item.sourceRef.trim());
+  if (admissible.length) return {
+    requirement, status: 'satisfied', reason: null,
+    evidenceRefs: admissible.map(item => item.id).sort()
+  };
+  const reason = matches.length === 0 ? 'required_evidence_not_found'
+    : matches.some(item => ['measured', 'published'].includes(item.status))
+      ? 'source_reference_missing' : 'evidence_provenance_insufficient';
+  return {
+    requirement, status: 'open', reason,
+    evidenceRefs: matches.map(item => item.id).sort(),
+    observedStatuses: [...new Set(matches.map(item => item.status))].sort()
+  };
+}
+
 /**
  * Builds a deterministic research protocol from declared agent proposals.
  * This is a protocol compiler, not an LLM runtime: it does not invent evidence,
@@ -87,18 +115,38 @@ export function planAutonomousResearch(input = {}) {
 
   const ranked = normalizedExperiments.map(item => {
     const challengeCoverage = normalizedChallenges.filter(c => item.discriminates.includes(c.targetHypothesisId)).length;
-    const evidenceGaps = item.requiredEvidence.filter(req => !normalizedEvidence.some(e => e.description === req && e.status !== 'missing'));
+    const evidenceGapDetails = item.requiredEvidence.map(requirement =>
+      assessRequiredEvidence(requirement, normalizedEvidence));
+    const evidenceGaps = evidenceGapDetails.filter(gap => gap.status === 'open').map(gap => gap.requirement);
     const externalApproval = item.executionClass !== 'offline';
     const withinBudget = item.costUnits <= budget.maxCostUnits;
-    return { ...item, challengeCoverage, evidenceGaps, withinBudget, requiresHumanApproval: externalApproval,
+    return { ...item, challengeCoverage, evidenceGaps, evidenceGapDetails, withinBudget, requiresHumanApproval: externalApproval,
       admission: !withinBudget ? 'blocked_budget' : externalApproval ? 'approval_required' : 'proposed' };
   }).sort((a,b) => Number(b.withinBudget)-Number(a.withinBudget) ||
     b.challengeCoverage-a.challengeCoverage || a.costUnits-b.costUnits || a.id.localeCompare(b.id));
 
   const selected = ranked.filter(item => item.withinBudget).slice(0, budget.maxExperiments);
-  const uncovered = normalizedHypotheses.filter(h => !selected.some(e => e.discriminates.includes(h.id))).map(h => h.id);
+  const uncovered = normalizedHypotheses.filter(h => !selected.some(e => e.discriminates.includes(h.id)));
   const evidenceGaps = [...new Set(selected.flatMap(e => e.evidenceGaps))];
-  const weakEvidence = normalizedEvidence.filter(e => ['assumption','generated','missing'].includes(e.status)).map(e => e.id);
+  const knowledgeGaps = [
+    ...selected.flatMap(experiment => experiment.evidenceGapDetails
+      .filter(gap => gap.status === 'open')
+      .map(gap => ({
+        id: gapId(experiment.id + ':' + gap.requirement), type: 'required_evidence',
+        targetId: experiment.id, priority: 1, status: 'open', reason: gap.reason,
+        question: 'What source-linked evidence satisfies: ' + gap.requirement,
+        requiredEvidence: [gap.requirement], evidenceRefs: gap.evidenceRefs,
+        observedStatuses: gap.observedStatuses ?? []
+      }))),
+    ...uncovered.map(hypothesis => ({
+      id: gapId('hypothesis-coverage:' + hypothesis.id), type: 'hypothesis_coverage',
+      targetId: hypothesis.id, priority: 2, status: 'open',
+      reason: 'no_selected_experiment_covers_hypothesis',
+      question: 'Which bounded experiment can discriminate hypothesis ' + hypothesis.id + '?',
+      requiredEvidence: [], evidenceRefs: []
+    }))
+  ].sort((a,b) => a.priority-b.priority || a.id.localeCompare(b.id));
+  const weakEvidence = normalizedEvidence.filter(e => ['assumption','generated','derived','missing'].includes(e.status)).map(e => e.id);
   const state = selected.length ? 'proposed' : 'blocked';
   const body = {
     schema: AUTONOMOUS_RESEARCH_SCHEMA, question,
@@ -106,8 +154,8 @@ export function planAutonomousResearch(input = {}) {
     adversarialReview: { challenges: normalizedChallenges,
       unchallengedHypotheses: normalizedHypotheses.filter(h => !normalizedChallenges.some(c => c.targetHypothesisId === h.id)).map(h => h.id) },
     experimentPlan: { ranked, selected: selected.map(e => e.id), budget: { ...budget }, uncoveredHypotheses: uncovered, evidenceGaps },
-    knowledgeState: { evidence: normalizedEvidence, weakEvidenceRefs: weakEvidence,
-      unknowns: [...new Set([...uncovered.map(id => 'no_selected_experiment_for:' + id), ...evidenceGaps.map(v => 'missing_evidence:' + v)])],
+    knowledgeState: { evidence: normalizedEvidence, weakEvidenceRefs: weakEvidence, gaps: knowledgeGaps,
+      unknowns: [...new Set([...uncovered.map(h => 'no_selected_experiment_for:' + h.id), ...evidenceGaps.map(v => 'missing_evidence:' + v)])],
       conclusion: 'undetermined_until_experiments_are_executed_and_independently_verified' },
     lifecycle: { state, allowedNext: state === 'proposed' ? ['approved','rejected','blocked'] : [] },
     policy: { externalDataCollection: 'human_approval_required', physicalActions: 'human_approval_required',
