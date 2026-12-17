@@ -1990,7 +1990,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       missionWorkerModelFactory: () => createConfiguredChatModel(1200),
       ...(executionAgent ? { getMissionConcurrencyTelemetry: () => executionAgent.getMissionConcurrencyTelemetry() } : {})
     })
-    : createNyaNinjaRuntime({ runId, projectId, missionId, attemptId, specialists: subNinjaSpecialists, botProfiles });
+    : createNyaNinjaRuntime({ runId, projectId, missionId, attemptId, specialists: subNinjaSpecialists, botProfiles,
+      missionWorkerModelFactory: () => createConfiguredChatModel(1200) });
   emit({ type: 'agent.persistence', mode: durableProjectReady ? 'durable' : 'ephemeral' });
   const registry = new ToolRegistry();
   let gameRequirementContract = null;
