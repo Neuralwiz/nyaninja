@@ -238,7 +238,7 @@ export function createMissionTaskDispatcher({
             executionContext, signal, idempotencyKey, missionId: input.missionId,
             projectId: input.projectId, planDigest: input.planDigest, taskId: input.taskId,
             claimId: input.claimId, missionFence: input.missionFence,
-            taskWorkspace, executeWorkspaceTask
+            taskWorkspace, executeWorkspaceTask, workerProfile: worker
           })
         : await executeWorkspaceTask({
             task: structuredClone(taskWithResolvedArguments),
@@ -272,7 +272,7 @@ export function createMissionTaskDispatcher({
         task: structuredClone(taskWithResolvedArguments), tool, args: structuredClone(args),
         executionContext, signal, idempotencyKey, missionId: input.missionId,
         projectId: input.projectId, planDigest: input.planDigest, taskId: input.taskId,
-        claimId: input.claimId, missionFence: input.missionFence
+        claimId: input.claimId, missionFence: input.missionFence, workerProfile: worker
       });
     } else {
       output = await tool.execute(structuredClone(args), executionContext);
