@@ -100,6 +100,20 @@ test("expired tab scope is discarded instead of restoring stale browser targets"
   assert.equal(rows.size, 0);
 });
 
+test("expired future-generation metadata cannot block a fresh Mission lease", async () => {
+  const rows = new Map();
+  let now = 10_000;
+  const store = createBrowserTabScopeStore({
+    storage: { get: async key => rows.get(key) ?? null, put: async (key, value) => rows.set(key, value), delete: async key => rows.delete(key) },
+    assertMissionRunFence: async () => {}, now: () => now, ttlMs: 60_000
+  });
+  await store.set({ scope, missionFence: fence(3, "future-run", "future-attempt") });
+  now = 70_001;
+  const freshScope = { rootTargetId: popup, allowedTargetIds: [popup], activeTargetId: popup };
+  await store.set({ scope: freshScope, missionFence: fence(1, "fresh-run", "fresh-attempt") });
+  assert.deepEqual(await store.get({ missionFence: fence(1, "fresh-run", "fresh-attempt") }), freshScope);
+});
+
 test("clearing tab scope is Mission-fenced", async () => {
   const h = harness();
   await h.store.set({ scope, missionFence: fence() });
