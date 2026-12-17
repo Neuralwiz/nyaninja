@@ -443,6 +443,7 @@ test('tabs: scope is rooted to the current run, includes owned popup descendants
   assert.match(program, /openerId/);
   assert.match(program, /Target\.createTarget/);
   assert.match(program, /const liveAllowed =/);
+  assert.match(buildTabsProgram({ op: 'new_root' }), /Target\\.createTarget.*about:blank/);
   assert.match(program, /\[rootTargetId, \.\.\.activeAllowed, \.\.\.liveAllowed\]/, 'the run root is retained before popup descendants');
   assert.match(program, /const orderedPages = \[\.\.\.\(rootPage \? \[rootPage\] : \[\]\)/, 'the root tab remains visible even when browser target ordering changes');
   assert.match(program, /const retained = initial\.scope\.allowedTargetIds\.filter\(id => id !== initial\.scope\.rootTargetId/,'opening a new tab retains the root and active tab while making room for the new target');
@@ -469,10 +470,12 @@ test('browser tab ownership is restored when the WebAgent tool bundle is reconst
   const root = 'B'.repeat(32);
   const scope = { rootTargetId: root, allowedTargetIds: [root] };
   let persisted = null, loads = 0, saves = 0;
+  const programs = [];
   const makeBundle = () => Object.fromEntries(createBrowserTools({
     getTabScope: async () => { loads++; return persisted; },
     setTabScope: async value => { saves++; persisted = structuredClone(value); },
     runBrowser: async program => {
+      programs.push(program);
       if (persisted) assert.ok(program.includes(root), 'the restored root is passed into the next fixed tab program');
       return completed({ kind: 'tabs', tabs: [{ targetId: root, active: true }], scope });
     }
@@ -483,7 +486,9 @@ test('browser tab ownership is restored when the WebAgent tool bundle is reconst
   const reconstructed = makeBundle();
   assert.equal((await reconstructed.browser_tabs.execute({ action: 'list' })).status, 'ok');
   assert.equal(loads, 2, 'each newly constructed bundle reloads the durable Mission scope');
-  assert.equal(saves, 2, 'each validated scope is written back');
+  assert.equal(saves, 4, 'both preflight and tab operation persist the validated scope');
+  assert.ok(programs[0].includes('const op = "new_root"'), 'a new Mission receives a fresh blank root');
+  assert.ok(programs[2].includes('const op = "switch"'), 'a reconstructed bundle reattaches to the saved Mission-owned tab');
 });
 
 
