@@ -49,6 +49,14 @@ export function createMissionEvolutionCycle(input) {
       objective.minImprovement < 0 || objective.minImprovement > 1e9) fail('MISSION_EVOLUTION_IMPROVEMENT_INVALID');
   const baseline = record(input.baseline, 'MISSION_EVOLUTION_BASELINE_INVALID');
   if (typeof baseline[metric] !== 'number' || !Number.isFinite(baseline[metric])) fail('MISSION_EVOLUTION_BASELINE_METRIC_INVALID');
+  const acceptance = input.acceptance;
+  if (!isRecord(acceptance) || !Array.isArray(acceptance.requiredChecks) ||
+      acceptance.requiredChecks.length < 1 || acceptance.requiredChecks.length > 32) {
+    fail('MISSION_EVOLUTION_ACCEPTANCE_INVALID');
+  }
+  const checkIds = acceptance.requiredChecks.map(id =>
+    text(id, /^[a-z][a-z0-9_-]{0,63}$/, 'MISSION_EVOLUTION_CHECK_ID_INVALID'));
+  if (new Set(checkIds).size !== checkIds.length) fail('MISSION_EVOLUTION_CHECK_DUPLICATE');
   const budget = input.budget;
   if (!isRecord(budget)) fail('MISSION_EVOLUTION_BUDGET_INVALID');
   const normalizedBudget = {
@@ -83,7 +91,7 @@ export function createMissionEvolutionCycle(input) {
     schema: MISSION_EVOLUTION_CYCLE_SCHEMA,
     missionId, cycleId, parentInstanceId, baseSha,
     objective: { metric, direction, minImprovement: objective.minImprovement },
-    baseline, budget: normalizedBudget, candidates: normalizedCandidates
+    baseline, acceptance: { requiredChecks: checkIds }, budget: normalizedBudget, candidates: normalizedCandidates
   };
   return freeze({ ...body, cycleDigest: sha256(canonicalJson(body)) });
 }
@@ -112,6 +120,8 @@ export function evaluateMissionEvolutionCycle({ cycle, results } = {}) {
     const candidate = expected.get(result.candidateId);
     if (!candidate || seen.has(result.candidateId)) fail('MISSION_EVOLUTION_RESULT_IDENTITY_INVALID');
     seen.add(result.candidateId);
+    const instanceId = text(result.instanceId, ID, 'MISSION_EVOLUTION_RESULT_INSTANCE_INVALID');
+    if (instanceId !== candidate.instanceId) fail('MISSION_EVOLUTION_RESULT_INSTANCE_MISMATCH');
     const candidateSha = text(result.candidateSha, SHA, 'MISSION_EVOLUTION_CANDIDATE_SHA_INVALID', 64);
     if (text(result.baseSha, SHA, 'MISSION_EVOLUTION_RESULT_BASE_SHA_INVALID', 64) !== cycle.baseSha) {
       fail('MISSION_EVOLUTION_RESULT_BASE_MISMATCH');
@@ -126,6 +136,8 @@ export function evaluateMissionEvolutionCycle({ cycle, results } = {}) {
     }
     const costUnits = result.costUnits;
     if (!Number.isSafeInteger(costUnits) || costUnits < 0) fail('MISSION_EVOLUTION_COST_INVALID');
+    const wallMs = result.wallMs;
+    if (!Number.isSafeInteger(wallMs) || wallMs < 0) fail('MISSION_EVOLUTION_WALL_TIME_INVALID');
     const metrics = record(result.metrics, 'MISSION_EVOLUTION_METRICS_INVALID', 8192);
     const score = metrics[cycle.objective.metric];
     if (status === 'completed' && (typeof score !== 'number' || !Number.isFinite(score))) {
@@ -133,23 +145,27 @@ export function evaluateMissionEvolutionCycle({ cycle, results } = {}) {
     }
     const checks = result.checks;
     if (!Array.isArray(checks) || checks.length < 1 || checks.length > 32) fail('MISSION_EVOLUTION_CHECKS_INVALID');
-    const checkIds = new Set();
+    const observedCheckIds = new Set();
     const normalizedChecks = checks.map(check => {
       if (!isRecord(check)) fail('MISSION_EVOLUTION_CHECK_INVALID');
       const id = text(check.id, /^[a-z][a-z0-9_-]{0,63}$/, 'MISSION_EVOLUTION_CHECK_ID_INVALID');
-      if (checkIds.has(id)) fail('MISSION_EVOLUTION_CHECK_DUPLICATE');
-      checkIds.add(id);
+      if (observedCheckIds.has(id)) fail('MISSION_EVOLUTION_CHECK_DUPLICATE');
+      observedCheckIds.add(id);
       const checkStatus = ['passed', 'failed', 'unknown', 'not_run'].includes(check.status)
         ? check.status : fail('MISSION_EVOLUTION_CHECK_STATUS_INVALID');
       const evidenceDigest = text(check.evidenceDigest, DIGEST, 'MISSION_EVOLUTION_CHECK_EVIDENCE_INVALID');
       return { id, status: checkStatus, evidenceDigest };
     });
+    if (observedCheckIds.size !== cycle.acceptance.requiredChecks.length ||
+        cycle.acceptance.requiredChecks.some(id => !observedCheckIds.has(id))) {
+      fail('MISSION_EVOLUTION_CHECK_SET_MISMATCH');
+    }
     const passed = status === 'completed' && costUnits <= cycle.budget.maxCostUnits &&
-      normalizedChecks.every(check => check.status === 'passed');
+      wallMs <= cycle.budget.maxWallMs && normalizedChecks.every(check => check.status === 'passed');
     return {
       candidateId: candidate.candidateId, instanceId: candidate.instanceId,
       candidateSha, baseSha: cycle.baseSha, status, metrics, score: typeof score === 'number' ? score : null,
-      costUnits, benchmarkDigest, verificationDigest, independentReviewerId: reviewerId,
+      costUnits, wallMs, benchmarkDigest, verificationDigest, independentReviewerId: reviewerId,
       checks: normalizedChecks, eligible: passed
     };
   });
@@ -174,7 +190,7 @@ export function evaluateMissionEvolutionCycle({ cycle, results } = {}) {
     improvement: winner ? improvement(winner.score) : null,
     candidates: evaluated.map(row => ({
       candidateId: row.candidateId, candidateSha: row.candidateSha,
-      status: row.status, score: row.score, costUnits: row.costUnits,
+      status: row.status, score: row.score, costUnits: row.costUnits, wallMs: row.wallMs,
       eligible: row.eligible, checks: row.checks,
       benchmarkDigest: row.benchmarkDigest, verificationDigest: row.verificationDigest,
       independentReviewerId: row.independentReviewerId
