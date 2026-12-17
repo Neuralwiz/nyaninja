@@ -89,7 +89,7 @@ export function createLegalCaseAssessment(input) {
       asOfDate: resolution.asOfDate,
       status: resolution.status,
       reason: resolution.reason,
-      candidateReferenceDigests: [...resolution.candidateReferenceDigests].sort(),
+      candidateReferenceDigests: Object.freeze([...resolution.candidateReferenceDigests].sort()),
       ...(resolution.status === 'resolved'
         ? { selectedReferenceDigest: resolution.selectedReferenceDigest } : {})
     });
