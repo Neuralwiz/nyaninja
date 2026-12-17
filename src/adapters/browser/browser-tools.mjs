@@ -73,9 +73,8 @@ export function createBrowserTools({
     const raw = await runBrowser(code);
     // Browser Run may replace a native-dialog-frozen page. Its trusted recovery marker invalidates the old root.
     if (evidenceOf(raw)?.nyaninja?.recoveredBlockedPage) {
-      tabScope = null;
+      tabScope = await getTabScope?.() ?? null;
       tabScopeLoaded = true;
-      if (typeof clearTabScope === 'function') await clearTabScope();
     }
     return raw;
   };
@@ -213,8 +212,7 @@ export function createBrowserTools({
       const evidence = evidenceOf(raw);
       const payload = evidence?.nyaninja;
       let scopePersistFailed = false;
-      const scopeInvalidated = evidence?.nyaninja?.recoveredBlockedPage ||
-        payload?.error === 'BROWSER_TAB_SCOPE_LOST' || payload?.error === 'BROWSER_TAB_SCOPE_UNAVAILABLE';
+      const scopeInvalidated = payload?.error === 'BROWSER_TAB_SCOPE_LOST' || payload?.error === 'BROWSER_TAB_SCOPE_UNAVAILABLE';
       if (scopeInvalidated) {
         tabScope = null;
         tabScopeLoaded = true;
