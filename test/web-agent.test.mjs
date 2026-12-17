@@ -563,6 +563,25 @@ test('find, extract and devtools return their data and a frozen-tab recovery rea
   assert.equal(toCsv(null, [['a"b', 'c']]), '"a""b",c\r\n');
 });
 
+
+test('scroll by ref sends a wheel event to the referenced element and cannot report a no-op as success', () => {
+  const program = buildActProgram({ type: 'scroll', ref: 'e12', direction: 'down', amount: 400 });
+  assert.match(program, /action\.type === 'scroll' && \(Number\.isFinite\(action\.x\) \|\| Boolean\(action\.ref\)\)/);
+  assert.match(program, /const x = Number\.isFinite\(action\.x\) \? action\.x : target\.x/);
+  assert.match(program, /mouse\('mouseWheel', x, y/);
+  const unchanged = verifyBrowserAct({
+    action: { type: 'scroll', ref: 'e12', direction: 'down' },
+    evidence: { kind: 'act', target: { found: true }, before: state(), after: state() }
+  });
+  assert.equal(unchanged.status, 'no_effect');
+  assert.equal(unchanged.reason, 'NO_OBSERVABLE_CHANGE');
+  const moved = verifyBrowserAct({
+    action: { type: 'scroll', ref: 'e12', direction: 'down' },
+    evidence: { kind: 'act', target: { found: true }, before: state({ target: { found: true, x: 10, y: 20 } }), after: state({ target: { found: true, x: 10, y: -180 } }) }
+  });
+  assert.equal(moved.status, 'ok');
+});
+
 test('browser action settle budget is adaptive and explicit waits are not followed by a second full settle', async () => {
   const { buildActProgram } = await import('../src/adapters/browser/page-agent.mjs');
   const program = buildActProgram({ type: 'click', ref: 'e1' });
