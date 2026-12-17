@@ -4,7 +4,7 @@ import {
   classifyBrowserActionRisk, claimsScreenshot, deliverableScreenshot, fenceUntrusted, hasDeliveredScreenshot, sanitizeBrowserUrl, sanitizeBrowserText, sanitizeBrowserUrls, snapshotModelText, WEB_AGENT_CREDENTIAL_GUIDANCE,
   toolOutcomeTone, validateBrowserAction, verifyBrowserAct
 } from '../src/adapters/browser/web-agent-policy.mjs';
-import { authorizeBrowserAct, createBrowserTools, createMissionScopedBrowserRunner } from '../src/adapters/browser/browser-tools.mjs';
+import { authorizeBrowserAct, createBrowserTools } from '../src/adapters/browser/browser-tools.mjs';
 import { createBrowserStagnationGuard } from '../src/adapters/browser/browser-stagnation-guard.mjs';
 import { CARRIER_IMAGE, MAX_BROWSER_PROGRAM_CHARS, nyaninjaPage, buildActProgram, buildDevtoolsProgram, buildDownloadProgram, buildExtractProgram, buildFindProgram, buildReadProgram, buildSequenceProgram, buildSnapshotProgram, buildTabsProgram, buildTargetProgram, buildUploadProgram } from '../src/adapters/browser/page-agent.mjs';
 import { RISK_LABELS } from '../src/adapters/browser/web-agent-policy.mjs';
@@ -471,27 +471,24 @@ test('browser tab ownership is restored when the WebAgent tool bundle is reconst
   const scope = { rootTargetId: root, allowedTargetIds: [root] };
   let persisted = null, loads = 0, saves = 0;
   const programs = [];
-  const makeBundle = () => {
-    const getTabScope = async () => { loads++; return persisted; };
-    const setTabScope = async value => { saves++; persisted = structuredClone(value); };
-    const clearTabScope = async () => { persisted = null; };
-    const runBrowser = async program => {
+  const makeBundle = () => Object.fromEntries(createBrowserTools({
+    getTabScope: async () => { loads++; return persisted; },
+    setTabScope: async value => { saves++; persisted = structuredClone(value); },
+    runBrowser: async program => {
       programs.push(program);
       if (persisted) assert.ok(program.includes(root), 'the restored root is passed into the next fixed tab program');
       return completed({ kind: 'tabs', tabs: [{ targetId: root, active: true }], scope });
-    };
-    const missionRunBrowser = createMissionScopedBrowserRunner({ runBrowser, getTabScope, setTabScope, clearTabScope });
-    return Object.fromEntries(createBrowserTools({ runBrowser: missionRunBrowser, getTabScope, setTabScope, clearTabScope }).map(tool => [tool.name, tool]));
-  };
+    }
+  }).map(tool => [tool.name, tool]));
   const first = makeBundle();
   assert.equal((await first.browser_tabs.execute({ action: 'list' })).status, 'ok');
   assert.deepEqual(persisted, scope);
   const reconstructed = makeBundle();
   assert.equal((await reconstructed.browser_tabs.execute({ action: 'list' })).status, 'ok');
-  assert.equal(loads, 4, 'both the tool and scoped runner reload the durable Mission scope');
-  assert.equal(saves, 4, 'both preflight and tab operation persist the validated scope');
-  assert.ok(programs[0].includes('const op = "new_root"'), 'a new Mission receives a fresh blank root');
-  assert.ok(programs[2].includes('const op = "switch"'), 'a reconstructed bundle reattaches to the saved Mission-owned tab');
+  assert.equal(loads, 2, 'each newly constructed bundle reloads the durable Mission scope');
+  assert.equal(saves, 2, 'each tab operation persists the validated scope');
+  assert.ok(programs[0].includes('let scope = null;'), 'the first bundle starts without a saved Mission root');
+  assert.ok(programs[1].includes(root), 'a reconstructed bundle restores the saved Mission-owned root');
 });
 
 
