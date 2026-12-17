@@ -706,7 +706,9 @@ tool factory, validates typed message kinds (`proposal`, `question`,
 recipients against the registered bot profile registry when available, and
 appends messages as `mission.agent_message_posted` events through the existing
 Mission coordinator. Inbox reads are scoped to the recipient/team and support
-sequence cursors. The message event is part of the Mission event log; no second
+sequence cursors. The underlying event scan is bounded to the newest 500 Mission
+events; if a caller's cursor predates that window, the tool returns
+`cursor_expired` rather than silently skipping potentially unread messages. The message event is part of the Mission event log; no second
 chat store or agent runtime is introduced.
 
 The Operator now exposes this tool for Mission-scoped team messages and inbox
