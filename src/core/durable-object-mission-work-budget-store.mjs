@@ -4,6 +4,7 @@ import { verifyResearchExperimentWorkEstimate } from './research-experiment-work
 
 const DEFAULT_BUDGET_WORK_UNITS = 25_000_000;
 const DEFAULT_TTL_MS = 15 * 60_000;
+const DEFAULT_MAX_RESERVATIONS = 2048;
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const UUID = /^[a-f0-9-]{36}$/i;
 const HASH = /^[a-f0-9]{64}$/;
@@ -36,13 +37,16 @@ function normalizeFence(fence) {
  */
 export function createDurableObjectMissionWorkBudgetStore({
   storage, budgetWorkUnits = DEFAULT_BUDGET_WORK_UNITS,
-  reservationTtlMs = DEFAULT_TTL_MS, now = () => Date.now()
+  reservationTtlMs = DEFAULT_TTL_MS, maxReservations = DEFAULT_MAX_RESERVATIONS,
+  now = () => Date.now()
 } = {}) {
   if (typeof storage?.transactionSync !== 'function' ||
       typeof storage?.kv?.get !== 'function' || typeof storage?.kv?.put !== 'function' ||
       !validUnits(budgetWorkUnits) || budgetWorkUnits < 1 ||
       !Number.isSafeInteger(reservationTtlMs) || reservationTtlMs < 30_000 ||
-      reservationTtlMs > 24 * 60 * 60_000 || typeof now !== 'function') {
+      reservationTtlMs > 24 * 60 * 60_000 ||
+      !Number.isSafeInteger(maxReservations) || maxReservations < 1 || maxReservations > 10_000 ||
+      typeof now !== 'function') {
     fail('MISSION_WORK_BUDGET_CONFIG_INVALID');
   }
 
@@ -139,6 +143,11 @@ export function createDurableObjectMissionWorkBudgetStore({
             reason: existing.status === 'reserved' ? null : 'MISSION_WORK_RESERVATION_ALREADY_SETTLED',
             budget: snapshot(record)
           };
+          return;
+        }
+        if (Object.keys(record.reservations).length >= maxReservations) {
+          if (expired) storage.kv.put(key, record);
+          result = { reserved: false, duplicate: false, reason: 'MISSION_WORK_RESERVATION_CAP_REACHED', budget: snapshot(record) };
           return;
         }
         if (record.spentWorkUnits + record.reservedWorkUnits + estimate.workUnits > record.budgetWorkUnits) {
