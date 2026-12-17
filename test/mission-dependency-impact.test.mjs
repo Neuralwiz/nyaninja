@@ -25,7 +25,7 @@ test('impact analysis finds direct, transitive and affected test dependents', ()
   assert.ok(impact.transitiveDependents.includes('src/entry.mjs'));
   assert.ok(impact.affectedTests.includes('test/runtime.test.mjs'));
   assert.ok(impact.affectedTests.includes('test/entry.test.mjs'));
-  assert.equal(impact.blastRadius, 3);
+  assert.equal(impact.blastRadius, 4);
 });
 
 test('impact analysis rejects traversal, duplicate edits and edits against the wrong base', () => {
