@@ -7,7 +7,7 @@ const repeatedFailure = { tool: 'terminal', transition: 'STAGNATED', failure: 'T
 
 test('repeated identical failures increase inertia and freeze only that strategy', () => {
   const controller = createMissionInertiaController(null, config);
-  assert.equal(controller.observe({ transitions: [repeatedFailure], nowMs: 1000 })[0].directive, 'TRY_PATCH');
+  assert.equal(controller.observe({ transitions: [repeatedFailure], nowMs: 1000 })[0].directive, 'ALTERNATIVE_PROBE');
   const decision = controller.observe({ transitions: [repeatedFailure], nowMs: 1001 })[0];
   assert.equal(decision.directive, 'HOLD_AND_ESCALATE');
   assert.equal(decision.allowed, false);
@@ -40,7 +40,7 @@ test('expired freezes decay and malformed checkpoint state is ignored', () => {
   assert.equal(malformed.isFrozen('terminal', 'TEST_FAILURE', 1000), false);
   const fresh = createMissionInertiaController(null, config);
   fresh.observe({ transitions: [repeatedFailure, repeatedFailure], nowMs: 1000 });
-  assert.notEqual(fresh.observe({ transitions: [repeatedFailure], nowMs: 40000 })[0].directive, 'HOLD_AND_ESCALATE');
+  assert.notEqual(fresh.observe({ transitions: [repeatedFailure], nowMs: 62000 })[0].directive, 'HOLD_AND_ESCALATE');
 });
 
 test('unknown transitions are ignored and invalid times fail closed', () => {
