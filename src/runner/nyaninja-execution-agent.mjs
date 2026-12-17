@@ -1015,7 +1015,13 @@ export class NyaNinjaExecutionAgent extends Agent {
         await this.browserTabScopeStore.set({ scope: payload.scope, missionFence });
         const result = await this.executeBrowserProgram(code, guard);
         if (result?.status === "completed" && result.result?.nyaninja?.recoveredBlockedPage) {
-          await this.browserTabScopeStore.clear({ missionFence });
+          const adopted = await this.executeBrowserProgram(buildTabsProgram({ op: "adopt_root" }), guard);
+          const adoptedPayload = adopted?.status === "completed" ? adopted.result?.nyaninja : null;
+          if (!adoptedPayload || adoptedPayload.error || !adoptedPayload.scope) {
+            await this.browserTabScopeStore.clear({ missionFence });
+          } else {
+            await this.browserTabScopeStore.set({ scope: adoptedPayload.scope, missionFence });
+          }
         }
         return result;
       } catch (error) {
