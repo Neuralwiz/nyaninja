@@ -11,8 +11,8 @@ test('repeated identical failures increase inertia and freeze only that strategy
   const decision = controller.observe({ transitions: [repeatedFailure], nowMs: 1001 })[0];
   assert.equal(decision.directive, 'HOLD_AND_ESCALATE');
   assert.equal(decision.allowed, false);
-  assert.equal(controller.isFrozen('terminal', 'TEST_FAILURE', 1002), true);
-  assert.equal(controller.isFrozen('terminal', 'OTHER_FAILURE', 1002), false);
+  assert.equal(controller.isFrozen('terminal', 'TEST_FAILURE', 1002, 'a'.repeat(64)), true);
+  assert.equal(controller.isFrozen('terminal', 'OTHER_FAILURE', 1002, 'a'.repeat(64)), false);
   assert.equal(controller.isFrozen('terminal', 'TEST_FAILURE', 1002, 'c'.repeat(64)), false);
 });
 
