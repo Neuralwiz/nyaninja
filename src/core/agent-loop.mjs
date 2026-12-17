@@ -4,6 +4,7 @@ import {isPlainObject,validateToolArguments} from './tool-registry.mjs';
 import {toolCallSubject} from './tool-subject.mjs';
 import {buildSystemSelfModel,formatSystemSelfModel} from './system-self-model.mjs';
 import {createProgressLedger,describeNoProgress} from './progress-ledger.mjs';
+import {createMissionInertiaController} from './mission-inertia-controller.mjs';
 import {classifyExecutionBlocker,buildExecutionRecoveryInstruction} from './execution-recovery.mjs';
 import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
@@ -139,7 +140,7 @@ export async function runAgent({
  // with the checkpoint so owner handoffs and Worker restarts do not consume it.
  let activeBudgetMs=policy.maxRunMs,activeStartedAt=started;
  let checkpointVersion=0,checkpointSequence=0,nextStep=1,toolCalls=0,stalled=0,openPlanContinuations=0,finishGuardContinuations=0,protocolRecoveries=0,forceFinal=null,timeNoteSent=false,checkpointDisabled=false;
- let progressLedger=createProgressLedger(),lastNoProgress=null;
+ let progressLedger=createProgressLedger(),inertiaController=createMissionInertiaController(),lastNoProgress=null;
  let messages=[...history,{role:'user',content:goal}],mission=missionMemory?createMissionMemory({goal}):null;
  let baseMessages=[...messages],lastStepStart=messages.length;
  let checkpoint=null;
@@ -196,6 +197,7 @@ export async function runAgent({
    toolCalls=Number.isSafeInteger(checkpoint.toolCalls)?checkpoint.toolCalls:0;
    stalled=Number.isSafeInteger(checkpoint.stalled)?checkpoint.stalled:0;
    progressLedger=createProgressLedger(checkpoint.progress);
+   inertiaController=createMissionInertiaController(checkpoint.inertia);
    openPlanContinuations=Number.isSafeInteger(checkpoint.openPlanContinuations)?checkpoint.openPlanContinuations:0;
    forceFinal=checkpoint.forceFinal??null;
    timeNoteSent=checkpoint.timeNoteSent===true;
@@ -311,7 +313,7 @@ export async function runAgent({
    return {
     schema:'nyaninja/agent-checkpoint/v1',runId:checkpointKey,sequence,nextStep:step+1,goalDigest,workspaceRevision,
     messages:structuredClone(savedMessages),baseMessages:structuredClone(checkpointMessages(baseMessages,level)),
-    mission:mission?structuredClone(mission):null,toolCalls,stalled,progress:progressLedger.snapshot(),openPlanContinuations,
+    mission:mission?structuredClone(mission):null,toolCalls,stalled,progress:progressLedger.snapshot(),inertia:inertiaController.snapshot(),openPlanContinuations,
     // The latest step keeps its place counted from the end when older steps were left out.
     forceFinal,timeNoteSent,lastStepStart:Math.max(0,savedMessages.length-(messages.length-lastStepStart)),
     remainingActiveMs:remainingRunMs()
@@ -846,6 +848,23 @@ export async function runAgent({
    // Progress is new evidence, not activity: a repeated result or the same failure again does not count.
    const {progressed,transitions,counts}=progressLedger.observeStep(allReceipts.slice(receiptsBeforeStep));
    if(transitions.length)emit({type:'agent.progress',step,progressed,counts});
+   const inertiaDecisions=inertiaController.observe({transitions,nowMs:now()});
+   for(const decision of inertiaDecisions) {
+    const parentReceipt=allReceipts.slice(receiptsBeforeStep).filter(receipt=>receipt.kind==='tool').at(-1);
+    emit({type:'agent.inertia_decision',step,...decision});
+    await record({
+     kind:'mission',name:decision.directive==='HOLD_AND_ESCALATE'?'inertia_freeze':decision.directive==='RESUME_STRATEGY'?'inertia_resume':'inertia_probe',
+     status:decision.directive==='HOLD_AND_ESCALATE'?'blocked':'ok',
+     input:{step,tool:decision.tool,fingerprint:decision.fingerprint,transition:transitions.find(item=>item.tool===decision.tool)?.transition??'unknown'},
+     output:{inertia:decision.inertia,posture:decision.posture,directive:decision.directive,allowed:decision.allowed,frozenUntilMs:decision.frozenUntilMs,reason:decision.reason},
+     ...(parentReceipt?{causal:{parentReceiptId:parentReceipt.id,relation:decision.directive==='RESUME_STRATEGY'?'resumes':'caused_by',fingerprint:decision.fingerprint,strategyId:decision.strategyId,decision:decision.directive}}:{})
+    });
+    if(decision.directive==='HOLD_AND_ESCALATE') {
+     messages.push({role:'system',content:'INERTIA FREEZE: strategy '+decision.strategyId+' is paused until '+new Date(decision.frozenUntilMs).toISOString()+'. Do not repeat this same failing approach. Escalate the cause, inspect independent evidence, or choose a materially different probe. This is a strategy pause, not a permission grant or a system-wide stop.\n'+planText(mission)});
+    } else if(decision.directive==='RESUME_STRATEGY') {
+     messages.push({role:'system',content:'INERTIA RESUME: new verified progress cleared the pause for '+decision.strategyId+'. Continue only from the current verified state.'});
+    }
+   }
    if(!progressed)lastNoProgress=describeNoProgress(transitions);
    stalled=progressed?0:stalled+1;
    if(stalled===policy.stallNoteAfter) {
