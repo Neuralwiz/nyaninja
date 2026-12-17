@@ -36,8 +36,8 @@ const result = (candidateId, overrides = {}) => {
       { id: 'regression', status: 'passed', evidenceDigest: digest('2') },
       { id: 'behavior', status: 'passed', evidenceDigest: digest('3') }
     ],
-    ...overrides,
-    instanceId
+    instanceId,
+    ...overrides
   };
 };
 
