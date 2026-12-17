@@ -242,7 +242,8 @@ test('assigned coding specialist proposes one bounded edit batch against its pin
   const baseContent = 'export const value = 1;\n';
   const baseHash = 'c'.repeat(64);
   const taskWorkspace = {
-    missionId: 'mission-1', taskId: writeTask.id,
+    schema: 'nyaninja/mission-task-workspace/v1',
+    missionId: 'mission-1', taskId: writeTask.id, planDigest: 'a'.repeat(64),
     snapshot: { files: [{ path: 'src/example.mjs', content: baseContent, sha256: baseHash }] }
   };
   const proposed = {
@@ -363,7 +364,10 @@ test('coding specialist cannot propose edits outside its task-assigned file set'
   await assert.rejects(() => runtime.executeTask({
     task: writeTask, tool, args: {},
     executionContext: { missionId: 'mission-1' },
-    taskWorkspace: { snapshot: { files: [] } },
+    taskWorkspace: {
+      schema: 'nyaninja/mission-task-workspace/v1', missionId: 'mission-1',
+      taskId: writeTask.id, planDigest: 'a'.repeat(64), snapshot: { files: [] }
+    },
     executeWorkspaceTask: async () => { adapterCalls++; return {}; },
     missionId: 'mission-1', projectId: 'project-1',
     planDigest: 'a'.repeat(64), taskId: writeTask.id,
