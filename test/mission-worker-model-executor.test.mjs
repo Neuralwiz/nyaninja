@@ -226,3 +226,149 @@ test('specialist cannot bind a Mission message to another worker task', async ()
   assert.deepEqual(result, { status: 'healthy' });
   assert.equal(messageExecutions, 0);
 });
+
+
+test('assigned coding specialist proposes one bounded edit batch against its pinned task snapshot', async () => {
+  const writeWorker = {
+    id: 'builder', version: '1.0.0', role: 'Isolated coding specialist',
+    maxRisk: 'write', workspaceScope: 'task_snapshot'
+  };
+  const writeTask = {
+    id: 'edit-source', goal: 'Add a safe greeting helper.',
+    risk: 'write', permissions: ['workspace.write'],
+    context: { workspaceFiles: ['src/example.mjs'] },
+    worker: writeWorker
+  };
+  const baseContent = 'export const value = 1;\n';
+  const baseHash = 'c'.repeat(64);
+  const taskWorkspace = {
+    missionId: 'mission-1', taskId: writeTask.id,
+    snapshot: { files: [{ path: 'src/example.mjs', content: baseContent, sha256: baseHash }] }
+  };
+  const proposed = {
+    edits: [{
+      path: 'src/example.mjs', expected_sha256: baseHash,
+      new_content: "export const value = 1;\nexport const greet = () => 'hello';\n"
+    }]
+  };
+  const writeTool = {
+    name: 'workspace_apply_edits', version: '1.0.0',
+    description: 'Propose snapshot-bound workspace edits.',
+    risk: 'write', capabilities: ['workspace.write'], effects: ['workspace.write'],
+    inputSchema: {
+      type: 'object',
+      properties: {
+        edits: {
+          type: 'array', minItems: 1, maxItems: 24,
+          items: {
+            type: 'object',
+            properties: {
+              path: { type: 'string' },
+              expected_sha256: { type: ['string', 'null'] },
+              new_content: { type: 'string' }
+            },
+            required: ['path', 'expected_sha256', 'new_content'],
+            additionalProperties: false
+          }
+        }
+      },
+      required: ['edits'], additionalProperties: false
+    },
+    outputSchema: {
+      type: 'object', properties: { status: { type: 'string' } },
+      required: ['status'], additionalProperties: false
+    },
+    execute: async () => { throw new Error('shared workspace tool must never execute'); }
+  };
+  let adapterCalls = 0;
+  let modelCalls = 0;
+  const candidate = {
+    output: { status: 'candidate_ready' },
+    edits: [{ path: 'src/example.mjs', op: 'replace', expectedSha256: baseHash, content: proposed.edits[0].new_content }],
+    reviewCandidate: async () => ({ status: 'passed' })
+  };
+  const runtime = createMissionWorkerModelExecutor({
+    journal: journal(),
+    modelFactory: async identity => {
+      assert.equal(identity.worker.id, writeWorker.id);
+      return {
+        provider: 'test', model: 'coding-worker-test',
+        complete: async request => {
+          modelCalls++;
+          assert.equal(request.tools.length, 1);
+          assert.equal(request.tools[0].name, 'workspace_apply_edits');
+          if (modelCalls === 1) return {
+            kind: 'tool_calls',
+            calls: [{ id: 'write-call-1', name: 'workspace_apply_edits', arguments: proposed }]
+          };
+          return { kind: 'final', text: 'I proposed the helper in the assigned source file.' };
+        }
+      };
+    }
+  });
+  const result = await runtime.executeTask({
+    task: writeTask, tool: writeTool, args: {},
+    executionContext: { missionId: 'mission-1', assertMissionRunFence: async () => true },
+    taskWorkspace,
+    executeWorkspaceTask: async input => {
+      adapterCalls++;
+      assert.deepEqual(input.arguments, proposed);
+      assert.equal(input.taskWorkspace, taskWorkspace);
+      return candidate;
+    },
+    missionId: 'mission-1', projectId: 'project-1',
+    planDigest: 'a'.repeat(64), taskId: writeTask.id,
+    claimId: 'claim-1234567890123456',
+    idempotencyKey: 'task_' + 'b'.repeat(40)
+  });
+  assert.equal(result, candidate);
+  assert.equal(adapterCalls, 1);
+  assert.equal(modelCalls, 2);
+});
+
+test('coding specialist cannot propose edits outside its task-assigned file set', async () => {
+  const writeWorker = {
+    id: 'builder', version: '1.0.0', role: 'Isolated coding specialist',
+    maxRisk: 'write', workspaceScope: 'task_snapshot'
+  };
+  const writeTask = {
+    id: 'edit-source', goal: 'Edit only the assigned file.',
+    risk: 'write', permissions: ['workspace.write'],
+    context: { workspaceFiles: ['src/example.mjs'] }, worker: writeWorker
+  };
+  const tool = {
+    name: 'workspace_apply_edits', version: '1.0.0', description: 'Snapshot-bound edits.',
+    risk: 'write', capabilities: ['workspace.write'], effects: ['workspace.write'],
+    inputSchema: {
+      type: 'object', properties: {
+        edits: { type: 'array', items: { type: 'object', properties: {
+          path: { type: 'string' }, expected_sha256: { type: ['string', 'null'] },
+          new_content: { type: 'string' }
+        }, required: ['path', 'expected_sha256', 'new_content'], additionalProperties: false } }
+      }, required: ['edits'], additionalProperties: false
+    },
+    execute: async () => { throw new Error('must not execute shared tool'); }
+  };
+  let adapterCalls = 0;
+  const runtime = createMissionWorkerModelExecutor({
+    journal: journal(),
+    modelFactory: async () => ({
+      provider: 'test', model: 'coding-worker-test',
+      complete: async () => ({ kind: 'tool_calls', calls: [{
+        id: 'write-call-1', name: 'workspace_apply_edits',
+        arguments: { edits: [{ path: 'src/private.mjs', expected_sha256: null, new_content: 'unsafe' }] }
+      }] })
+    })
+  });
+  await assert.rejects(() => runtime.executeTask({
+    task: writeTask, tool, args: {},
+    executionContext: { missionId: 'mission-1' },
+    taskWorkspace: { snapshot: { files: [] } },
+    executeWorkspaceTask: async () => { adapterCalls++; return {}; },
+    missionId: 'mission-1', projectId: 'project-1',
+    planDigest: 'a'.repeat(64), taskId: writeTask.id,
+    claimId: 'claim-1234567890123456',
+    idempotencyKey: 'task_' + 'b'.repeat(40)
+  }), { message: 'MISSION_WORKER_WORKSPACE_EDIT_OUT_OF_SCOPE' });
+  assert.equal(adapterCalls, 0);
+});
