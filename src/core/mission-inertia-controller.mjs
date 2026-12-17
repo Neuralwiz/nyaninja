@@ -24,15 +24,17 @@ export function createMissionInertiaController(state = null, config = {}) {
     typeof item.weight === 'number' && Number.isFinite(item.weight) && item.weight > 0
   ).slice(-cfg.maxHistory);
   const frozen = new Map((compatible && Array.isArray(state.frozen) ? state.frozen : []).filter(item =>
-    isRecord(item) && safeId(item.key, 160) && /^[a-f0-9]{64}$/.test(item.fingerprint ?? '') &&
+    isRecord(item) && safeId(item.key, 240) && /^[a-f0-9]{64}$/.test(item.fingerprint ?? '') &&
+    /^[a-f0-9]{64}$/.test(item.actionFingerprint ?? '') &&
     safeId(item.tool) && safeId(item.failure, 64) && Number.isSafeInteger(item.untilMs) && item.untilMs > 0
   ).slice(-cfg.maxFrozen).map(item => [item.key, { ...item }]));
-  const keyFor = (tool, failure) => tool + ':' + failure;
-  const fingerprintFor = (tool, failure) => sha256('nyaninja:mission-inertia:v1:' + keyFor(tool, failure));
-  const inertiaFor = (fingerprint, nowMs) => {
+  const actionKeyFor = (tool, actionFingerprint) => tool + ':' + actionFingerprint;
+  const keyFor = (tool, actionFingerprint, failure) => actionKeyFor(tool, actionFingerprint) + ':' + failure;
+  const fallbackActionFingerprint = tool => sha256('nyaninja:mission-inertia-action:v1:' + tool);
+  const inertiaFor = (key, nowMs) => {
     let score = 0;
     for (const item of history) {
-      if (item.fingerprint !== fingerprint) continue;
+      if (item.key !== key) continue;
       const age = nowMs - item.tsMs;
       if (age < 0 || age > cfg.windowMs) continue;
       score += item.weight * Math.pow(0.5, age / cfg.halfLifeMs);
@@ -47,18 +49,23 @@ export function createMissionInertiaController(state = null, config = {}) {
       if (!isRecord(item) || !safeId(item.tool) ||
           !['RESOLVED', 'SHIFTED', 'PROGRESSED', 'STAGNATED', 'REGRESSED'].includes(item.transition)) continue;
       const failure = safeId(item.failure, 64) ? item.failure : 'NO_NEW_EVIDENCE';
-      const key = keyFor(item.tool, failure);
-      const fingerprint = fingerprintFor(item.tool, failure);
+      const actionFingerprint = /^[a-f0-9]{64}$/.test(item.actionFingerprint ?? '')
+        ? item.actionFingerprint : fallbackActionFingerprint(item.tool);
+      const key = keyFor(item.tool, actionFingerprint, failure);
+      const fingerprint = /^[a-f0-9]{64}$/.test(item.fingerprint ?? '')
+        ? item.fingerprint : sha256('nyaninja:mission-inertia-failure:v1:' + key);
       const priorFreeze = frozen.get(key);
       if (item.transition === 'RESOLVED') {
         // Progress-ledger RESOLVED events describe a tool/action pair, not the
         // earlier failure code. Clear the active freeze for that tool rather
         // than incorrectly looking up a synthetic NO_NEW_EVIDENCE key.
-        const matchingFreeze = priorFreeze ?? [...frozen.values()].find(entry => entry.tool === item.tool);
+        const matchingFreeze = priorFreeze ?? [...frozen.values()].find(entry =>
+          entry.tool === item.tool && entry.actionFingerprint === actionFingerprint);
         if (matchingFreeze) {
           frozen.delete(matchingFreeze.key);
           decisions.push({ tool: item.tool, failure: matchingFreeze.failure, fingerprint: matchingFreeze.fingerprint,
-            strategyId: matchingFreeze.key, inertia: inertiaFor(matchingFreeze.fingerprint, nowMs),
+            actionFingerprint: matchingFreeze.actionFingerprint,
+            strategyId: matchingFreeze.key, inertia: inertiaFor(matchingFreeze.key, nowMs),
             posture: 'resumed', directive: 'RESUME_STRATEGY', allowed: true, frozenUntilMs: null,
             reason: 'new_verified_progress_cleared_strategy_freeze' });
         }
@@ -66,16 +73,16 @@ export function createMissionInertiaController(state = null, config = {}) {
       }
       if (item.transition === 'PROGRESSED') continue;
       const weight = item.transition === 'REGRESSED' ? 1.5 : item.transition === 'SHIFTED' ? 0.5 : 1;
-      history.push({ fingerprint, tool: item.tool, failure, tsMs: nowMs, weight, transition: item.transition });
+      history.push({ key, fingerprint, actionFingerprint, tool: item.tool, failure, tsMs: nowMs, weight, transition: item.transition });
       while (history.length > cfg.maxHistory) history.shift();
-      const inertia = inertiaFor(fingerprint, nowMs);
+      const inertia = inertiaFor(key, nowMs);
       if (priorFreeze && nowMs < priorFreeze.untilMs) {
         decisions.push({ tool: item.tool, failure, fingerprint, strategyId: key, inertia,
           posture: 'freeze_and_isolate', directive: 'HOLD_AND_ESCALATE', allowed: false,
           frozenUntilMs: priorFreeze.untilMs, reason: 'strategy_remains_frozen_after_repeated_failure' });
       } else if (inertia >= cfg.freezeThreshold) {
         const untilMs = nowMs + cfg.freezeDurationMs;
-        frozen.set(key, { key, fingerprint, tool: item.tool, failure, untilMs });
+        frozen.set(key, { key, fingerprint, actionFingerprint, tool: item.tool, failure, untilMs });
         while (frozen.size > cfg.maxFrozen) frozen.delete(frozen.keys().next().value);
         decisions.push({ tool: item.tool, failure, fingerprint, strategyId: key, inertia,
           posture: 'freeze_and_isolate', directive: 'HOLD_AND_ESCALATE', allowed: false,
@@ -94,8 +101,9 @@ export function createMissionInertiaController(state = null, config = {}) {
   };
   return Object.freeze({
     observe,
-    isFrozen(tool, failure = 'NO_NEW_EVIDENCE', nowMs = Date.now()) {
-      const item = frozen.get(keyFor(tool, failure));
+    isFrozen(tool, failure = 'NO_NEW_EVIDENCE', nowMs = Date.now(), actionFingerprint = null) {
+      const action = /^[a-f0-9]{64}$/.test(actionFingerprint ?? '') ? actionFingerprint : fallbackActionFingerprint(tool);
+      const item = frozen.get(keyFor(tool, action, failure));
       return Boolean(item && nowMs < item.untilMs);
     },
     snapshot() {
