@@ -6,7 +6,7 @@ const projectId = "a".repeat(32);
 const missionId = "mission-browser-scope";
 const root = "b".repeat(32);
 const popup = "c".repeat(32);
-const scope = { rootTargetId: root, allowedTargetIds: [root, popup] };
+const scope = { rootTargetId: root, allowedTargetIds: [root, popup], activeTargetId: root };
 const fence = (generation = 1, runId = "run-1", attemptId = "attempt-1") =>
   ({ projectId, missionId, runId, attemptId, generation });
 function harness() {
@@ -46,7 +46,7 @@ test("browser tab scope can be resumed by a newer lease generation of the same M
   const resumed = fence(2, "run-2", "attempt-2");
   h.setCurrent(resumed);
   assert.deepEqual(await h.store.get({ missionFence: resumed }), scope);
-  await h.store.set({ scope: { rootTargetId: popup, allowedTargetIds: [popup] }, missionFence: resumed });
+  await h.store.set({ scope: { rootTargetId: popup, allowedTargetIds: [popup], activeTargetId: popup }, missionFence: resumed });
   assert.deepEqual(await h.store.get({ missionFence: resumed }), { rootTargetId: popup, allowedTargetIds: [popup] });
 });
 
