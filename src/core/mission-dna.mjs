@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
+import { resolveJournalEntryMissionId } from './mission-scope.mjs';
 
 const MAX_EVENTS = 600;
 const HASH = /^[a-f0-9]{64}$/;
@@ -14,16 +15,6 @@ function safeId(value) {
   return typeof value === 'string' && SAFE_ID.test(value) ? value : null;
 }
 
-// Keep Mission DNA's event ownership rules identical to Mission Replay.
-// Evidence records may carry their Mission scope inside input.evidence.
-function resolveMissionId(entry) {
-  if (typeof entry?.input?.missionId === 'string' && entry.input.missionId) return entry.input.missionId;
-  if (typeof entry?.input?.evidence?.missionId === 'string' && entry.input.evidence.missionId) {
-    return entry.input.evidence.missionId;
-  }
-  if (typeof entry?.missionId === 'string' && entry.missionId) return entry.missionId;
-  return null;
-}
 function eventIdentity(item) {
   return canonicalJson({
     kind: item.kind, name: item.name, status: item.status,
@@ -54,7 +45,7 @@ export async function createMissionDnaSnapshot({ journal, missionId, limit = MAX
   if (journal.tail && typeof journal.tail.then === 'function') await journal.tail;
   if (!await journal.verify()) fail('MISSION_DNA_JOURNAL_INTEGRITY_FAILED');
 
-  const matching = journal.entries.filter(entry => resolveMissionId(entry) === missionId);
+  const matching = journal.entries.filter(entry => resolveJournalEntryMissionId(entry) === missionId);
   const selected = matching.slice(-limit);
   const knownHashes = new Set(matching.map(entry => entry.hash).filter(hash => HASH.test(hash ?? '')));
   const events = selected.map(entry => {
