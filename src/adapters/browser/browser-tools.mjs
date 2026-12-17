@@ -69,7 +69,31 @@ export function createBrowserTools({
     }
     return tabScope;
   };
+  const missionScopeEnabled = typeof getTabScope === 'function' && typeof setTabScope === 'function';
+  const ensureMissionTabScope = async () => {
+    if (!missionScopeEnabled) return;
+    await loadTabScope();
+    const program = tabScope
+      ? buildTabsProgram({ op: 'switch', targetId: tabScope.activeTargetId ?? tabScope.rootTargetId, scope: tabScope })
+      : buildTabsProgram({ op: 'new_root' });
+    const raw = await runBrowser(program);
+    const evidence = evidenceOf(raw);
+    const payload = evidence?.nyaninja;
+    if (!payload || payload.error || !payload.scope) {
+      if (payload?.error === 'BROWSER_TAB_SCOPE_LOST' || payload?.error === 'BROWSER_TAB_SCOPE_UNAVAILABLE') {
+        tabScope = null;
+        tabScopeLoaded = true;
+        if (typeof clearTabScope === 'function') await clearTabScope();
+      }
+      throw new Error(payload?.error ?? safeError(raw) ?? 'BROWSER_TAB_SCOPE_PREFLIGHT_FAILED');
+    }
+    tabScope = payload.scope;
+    tabScopeLoaded = true;
+    try { await setTabScope(tabScope); }
+    catch { throw new Error('BROWSER_TAB_SCOPE_PERSIST_FAILED'); }
+  };
   const runScopedBrowser = async code => {
+    await ensureMissionTabScope();
     const raw = await runBrowser(code);
     // Browser Run may replace a native-dialog-frozen page. Its trusted recovery marker invalidates the old root.
     if (evidenceOf(raw)?.nyaninja?.recoveredBlockedPage) {
