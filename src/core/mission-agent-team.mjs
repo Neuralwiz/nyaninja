@@ -35,6 +35,26 @@ function normalizeMessage(input, senderId, now, idempotencySeed, taskIdOverride 
 }
 
 /**
+ * Resolve task assignments only from the immutable, committed Mission plan. A registered bot profile alone
+ * does not grant access to this Mission.
+ */
+function assignedWorkers(mission, agentId) {
+  return (mission?.compiledPlan?.tasks ?? [])
+    .filter(task => task?.worker?.id === agentId)
+    .map(task => ({ taskId: task.id, version: task.worker.version }));
+}
+
+function assertMissionAssignment(mission, agentId, taskId = null) {
+  if (agentId === 'operator') return null;
+  const assignments = assignedWorkers(mission, agentId);
+  if (!assignments.length) fail('MISSION_AGENT_NOT_ASSIGNED');
+  if (taskId == null && assignments.length !== 1) fail('MISSION_AGENT_TASK_BINDING_REQUIRED');
+  const assignment = taskId == null ? assignments[0] : assignments.find(item => item.taskId === taskId);
+  if (!assignment) fail('MISSION_AGENT_TASK_NOT_ASSIGNED');
+  return assignment;
+}
+
+/**
  * Mission-scoped agent-to-agent mailbox over the existing append-only Mission event log.
  * Agent identity is supplied by the trusted tool binding, never by model-authored input.
  * This is a communication primitive, not a second agent runtime or permission system.
