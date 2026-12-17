@@ -1978,7 +1978,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const missionWorkerMessageToolFactory = missionId &&
     typeof projectCoordinator?.getMission === 'function' &&
     typeof projectCoordinator?.appendMissionEvent === 'function' &&
-    typeof projectCoordinator?.listEvents === 'function'
+    typeof projectCoordinator?.listEvents === 'function' &&
+    typeof projectCoordinator?.assertMissionRunFence === 'function'
     ? ({ worker }) => createMissionAgentMessageTool({
         coordinator: projectCoordinator, projectId, missionId,
         agentId: worker.id, emit, assertMissionRunFence: assertCurrentMissionRunFence
