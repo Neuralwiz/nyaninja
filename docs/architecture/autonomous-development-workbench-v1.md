@@ -651,3 +651,36 @@ The evaluator is a contract validator and deterministic selector. Hashes supplie
 Use the existing Mission task graph and scheduler to execute the candidate assignments as bounded parallel tasks under one parent Mission. Each child receives a task-scoped immutable workspace and least-privilege tool profile; the parent owns cancellation, budget and leases. Existing task-workspace CAS and independent review remain the only path for integrating edits. A separate evaluator task consumes verified candidate results, and the final selected diff is prepared as a PR for human review.
 
 Do not let child instances create their own child generations by default. The parent Mission creates the candidate set, the scheduler owns execution, and the policy layer—not a model response—decides whether a new cycle or any write-back is allowed.
+
+
+## Runtime wiring boundary (December 2026)
+
+The first runtime increment should reuse the existing execution-agent/container boundary rather than create a second agent runtime.
+
+### Candidate isolation mapping
+
+- `executionNamespaceFor(projectId, projectKey)` derives a separate `exec-<sha256>` Durable Object name from the project identity and execution key.
+- The Mission workspace-group contract derives a unique `workspaceKey` for every candidate from the parent Mission, group, candidate identity and pinned base SHA.
+- The intended adapter maps each candidate to its own execution-agent identity using that candidate's `workspaceKey`. It must never reuse the owner's ordinary project execution key or a sibling candidate's key.
+- `NyaNinjaExecutionAgent` already owns the container-backed terminal. `executeTerminal` requires a Mission run fence, checks that fence before and during execution, and persists the container snapshot. The Docker image already includes Git and Git LFS.
+- Candidate commands must run only in that candidate's container and must not import or export the parent's mutable project workspace snapshot. Candidate results return as a bounded diff/receipt for independent review.
+
+This is a wiring design, not a claim that the candidate execution adapter is already live. Until that adapter exists, the workspace-group manifest does not create containers or clones.
+
+### First Git runtime scope
+
+1. Parent Mission persists the immutable group manifest and its digest before provisioning.
+2. Provision each candidate under its unique execution identity; record the DO/container identity and lease fence.
+3. For public repositories, clone into a fixed candidate-owned directory, check out the exact full base SHA in detached mode, and verify `git rev-parse HEAD` before marking the workspace ready.
+4. Verify the clone has the expected repository origin, no unexpected worktree, and no pre-existing candidate changes.
+5. Expose bounded operations only: status, log, diff, branch creation inside the candidate clone, fetch of an explicitly pinned ref, and terminal execution under the same Mission fence.
+6. Export a candidate result as a bounded patch plus base SHA, candidate SHA, changed-path manifest and verification receipts. The parent Mission and a distinct evaluator decide whether it may proceed.
+7. Clean up only after a durable stopped/archived receipt; an uncertain cleanup remains unknown and is reconciled before reuse.
+
+Private-repository cloning is blocked until a credential broker can provide short-lived, repository-scoped Git transport without placing credentials in the candidate environment, command line, shell history, process arguments, files or model context. The current GitHub repository provider is read-only and must not be described as a clone credential broker.
+
+### Non-negotiable write-back boundary
+
+The first Git runtime must not push, open PRs, merge, or deploy. Those actions belong to a separate trusted broker and are not exposed as candidate terminal permissions. Candidate permissions are allowlisted; unknown permission names fail closed. A candidate may produce a proposal and evidence, but it cannot approve its own evidence, alter the parent Mission's budget or lease, or promote its own commit.
+
+The unique execution identity is necessary but not sufficient for isolation: the runtime must also prove that no shared writable volume, project snapshot, credential, browser session or mutable journal is shared across candidates. A distinct name alone is not a security proof.
