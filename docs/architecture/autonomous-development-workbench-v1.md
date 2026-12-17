@@ -709,10 +709,12 @@ Mission coordinator. Inbox reads are scoped to the recipient/team and support
 sequence cursors. The message event is part of the Mission event log; no second
 chat store or agent runtime is introduced.
 
-This is the durable protocol and tool surface, not yet a claim that the
-production Operator automatically spawns independent model sessions or polls
-all agent inboxes. Runtime registration, task-scheduler handoff, bounded
-agent-to-agent turn budgets, and UI streaming remain the next integration
-steps. A registered profile is not itself proof that it is assigned to a
-particular Mission; production wiring must enforce assignment before exposing
-the tool to a worker.
+The Operator now exposes this tool for Mission-scoped team messages and inbox
+reads, and the Mission reducer stores message counts plus a compact last-message
+projection. The full message remains in the append-only Mission event log.
+This does not yet spawn independent model sessions or poll inboxes for each
+worker. Per-worker tool binding, proof that each recipient is assigned to the
+current Mission, task-scheduler handoff, bounded agent-to-agent turn budgets,
+and a dedicated chat timeline UI remain next integration steps. A registered
+profile is not itself proof that it is assigned to a particular Mission; the
+worker runtime must enforce that assignment before exposing the mailbox.
