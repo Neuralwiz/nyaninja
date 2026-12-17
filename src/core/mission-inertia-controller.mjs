@@ -103,6 +103,12 @@ export function createMissionInertiaController(state = null, config = {}) {
   };
   return Object.freeze({
     observe,
+    getActionFreeze(tool, actionFingerprint, nowMs = Date.now()) {
+      if (!safeId(tool) || !/^[a-f0-9]{64}$/.test(actionFingerprint ?? '') || !Number.isSafeInteger(nowMs)) return null;
+      const item = [...frozen.values()].find(entry =>
+        entry.tool === tool && entry.actionFingerprint === actionFingerprint && nowMs < entry.untilMs);
+      return item ? { ...item } : null;
+    },
     isFrozen(tool, failure = 'NO_NEW_EVIDENCE', nowMs = Date.now(), actionFingerprint = null) {
       const action = /^[a-f0-9]{64}$/.test(actionFingerprint ?? '') ? actionFingerprint : fallbackActionFingerprint(tool);
       const item = frozen.get(keyFor(tool, action, failure));
