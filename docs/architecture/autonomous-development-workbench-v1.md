@@ -409,3 +409,18 @@ The same scenario should be replayed after a repair against a newly pinned Previ
 4. Attach the World Lab to the existing Browser Run Mirror so a single Mission can test code, UI and interactive world behavior.
 5. Add external-data and model-validity receipts for simulations that make claims beyond the software itself.
 6. Only then add more engines, richer worlds, longer-running simulations and scheduled background experiment campaigns.
+
+
+### Existing game/reality stack to reuse before adding World Lab code
+
+A source inspection of current main shows that NyaNinja already has a meaningful game-verification system. World Lab must compose it rather than invent a competing playtester:
+
+- src/adapters/game/artifact-playtest.mjs builds bounded, typed playtest programs for the exact build artifact, drives real Browser Run/CDP keyboard and mouse input, captures in-game state snapshots and frames, and validates scenario operations.
+- src/core/game-claim-ledger.mjs derives feature claims deterministically from the owner's request and project facts. Each claim maps to a fixed scenario and ends in proven, failed, not_implemented or not_run. A model cannot add or drop claims, and the final answer may call a feature working only when the ledger proves it.
+- src/core/game-runtime-kit.mjs installs NyaKit into generated games: seeded random generation, sprite processing, animation/effects/audio and telemetry about what was actually rendered. This makes asset and animation claims testable rather than trusting a prompt or asset filename.
+- src/reality/game-skeptic-ratchet-bridge.mjs accepts source/artifact-bound good, exploit and fresh-exploit corpora, runs an isolated skeptic ratchet, and emits an evidence-bound result eligible for separate review. Missing execution remains not_run.
+- scripts/run-browser-game-proof.mjs already demonstrates a real Chromium game proof with deterministic game state, runtime capture, Engine Xray collision observations, image artifacts, evidence packets, Mission identity and skeptic-ratchet integration.
+- scripts/run-moments-proof.mjs demonstrates real CDP-driven game moment testing and negative controls; it checks that known broken variants are rejected.
+- The Reality runtime capture buffer, evidence packet and evidence ledger already provide a place to preserve time-linked frames, telemetry and digest-verified artifacts.
+
+**Integration rule:** the first World Lab slice should adapt these existing contracts into Mission task types and the shared evidence graph. Do not duplicate claim extraction, invent a second game telemetry schema, replace the skeptic ratchet, or treat screenshots as sufficient proof. Extend only where the current stack lacks a versioned scenario manifest, common candidate/base binding, same-seed multi-candidate comparison or Mission-level replay orchestration. Keep all existing genre/claim policy derived from the user's request and project facts, never a hardcoded fallback game.
