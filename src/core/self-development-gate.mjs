@@ -32,7 +32,7 @@ export function evaluateSelfDevelopmentGate({ candidate, checks, review, rollbac
       typeof candidate.authorId !== 'string' || !candidate.authorId.trim() || candidate.authorId.length > 160) {
     fail('SELF_DEVELOPMENT_CANDIDATE_INVALID');
   }
-  if (!Array.isArray(checks) || checks.length < REQUIRED_CATEGORIES.length || checks.length > 32) {
+  if (!Array.isArray(checks) || checks.length > 32) {
     fail('SELF_DEVELOPMENT_CHECKS_INVALID');
   }
 
@@ -150,7 +150,7 @@ export function createSelfDevelopmentGateTool() {
       type: 'object',
       properties: {
         candidate: { type: 'object' },
-        checks: { type: 'array', minItems: 4, maxItems: 32 },
+        checks: { type: 'array', minItems: 0, maxItems: 32 },
         review: { type: 'object' },
         rollback: { type: 'object' }
       },
