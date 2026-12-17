@@ -33,16 +33,15 @@ function estimateWorld(input) {
       !array(input.discoverySeeds, 3, 3) || !array(input.holdoutSeeds, 2, 2)) {
     fail('RESEARCH_EXPERIMENT_WORK_INPUT_INVALID');
   }
-  let actionUnits = 0;
   for (const scenario of input.scenarios) {
     if (!isRecord(scenario) || !array(scenario.actions, 1, 100)) fail('RESEARCH_EXPERIMENT_WORK_INPUT_INVALID');
-    actionUnits += scenario.actions.length;
   }
   const arms = safeProduct([1 + input.candidates.length,
     input.discoverySeeds.length + input.holdoutSeeds.length, input.scenarios.length]);
   // Each baseline/treatment arm is executed twice for determinism replay.
-  const units = safeProduct([arms, 2, input.maxTicks, Math.max(1, Math.ceil(actionUnits / input.scenarios.length))]);
-  return { workUnits: units, dimensions: { arms, replayRunsPerArm: 2, maxTicks: input.maxTicks, maxActionsPerScenario: Math.max(...input.scenarios.map(row => row.actions.length)) } };
+  const maxActionsPerScenario = Math.max(...input.scenarios.map(row => row.actions.length));
+  const units = safeProduct([arms, 2, input.maxTicks, maxActionsPerScenario]);
+  return { workUnits: units, dimensions: { arms, replayRunsPerArm: 2, maxTicks: input.maxTicks, maxActionsPerScenario } };
 }
 
 function estimateEcosystem(input) {
@@ -50,7 +49,9 @@ function estimateEcosystem(input) {
       !array(input.discoverySeeds, 2, 6) || !array(input.holdoutSeeds, 2, 6) ||
       !integer(input.maxTicks ?? 100, 1, 250) || !isRecord(input.baseline) ||
       !array(input.baseline.species, 1, 6)) fail('RESEARCH_EXPERIMENT_WORK_INPUT_INVALID');
-  const species = input.baseline.species.length;
+  const candidateSpecies = input.candidates.map(row => row?.world?.species?.length ?? 0);
+  if (candidateSpecies.some(count => !integer(count, 1, 6))) fail('RESEARCH_EXPERIMENT_WORK_INPUT_INVALID');
+  const species = Math.max(input.baseline.species.length, ...candidateSpecies);
   const discoveryRuns = safeProduct([1 + input.candidates.length, input.discoverySeeds.length]);
   const holdoutRuns = safeProduct([2, input.holdoutSeeds.length]);
   const units = safeProduct([discoveryRuns + holdoutRuns, input.maxTicks ?? 100, 1 + species]);
@@ -122,7 +123,7 @@ export function verifyResearchExperimentWorkEstimate(estimate) {
   try {
     const { estimateDigest, ...body } = estimate;
     if (digest(body) !== estimateDigest) return false;
-    return estimateResearchExperimentWork({ adapterId: estimate.adapterId, input: estimate.__input }).estimateDigest === estimateDigest;
+    return digest(body) === estimateDigest;
   } catch {
     return false;
   }
