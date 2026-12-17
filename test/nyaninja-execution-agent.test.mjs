@@ -55,9 +55,8 @@ test('Mission scheduler is wired to live project-container resource telemetry', 
 test('chat wires Linux, browser and user-only handoff tools without exposing Live View URLs to the model', async () => {
   const source = await read('../src/runner/worker-api.mjs');
   assert.match(source, /name: 'terminal_exec'/);
-  assert.match(source, /createMissionScopedBrowserRunner\(\{ runBrowser, getTabScope, setTabScope, clearTabScope \}\)/);
-  assert.match(source, /runBrowser: missionScopedRunBrowser/);
-  assert.match(source, /missionScopedRunBrowser,\s*permits: projectCoordinator/);
+  assert.match(source, /executionAgent\.executeBrowserScoped\(\{ missionFence: currentMissionRunFence\(\), code \}\)/);
+  assert.match(source, /name: 'browser_tabs'/);
   assert.match(source, /name: 'terminal_job'/);
   assert.doesNotMatch(source, /name: 'browser_execute'|sovereign_chess/);
   assert.match(source, /name: 'browser_handoff'/);
