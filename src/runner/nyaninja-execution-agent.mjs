@@ -1002,7 +1002,7 @@ export class NyaNinjaExecutionAgent extends Agent {
         guard = await this.createMissionFenceGuard(missionFence);
         const scope = await this.browserTabScopeStore.get({ missionFence });
         const preflightCode = scope
-          ? buildTabsProgram({ op: "switch", targetId: scope.activeTargetId ?? scope.rootTargetId, scope })
+          ? buildTabsProgram({ op: "restore", targetId: scope.activeTargetId ?? scope.rootTargetId, scope })
           : buildTabsProgram({ op: "new_root" });
         const preflight = await this.executeBrowserProgram(preflightCode, guard);
         const payload = preflight?.status === "completed" ? preflight.result?.nyaninja : null;
