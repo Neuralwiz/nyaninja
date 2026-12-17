@@ -6,6 +6,15 @@ export function canonicalJson(value) {
  if(value&&typeof value==='object') return '{'+Object.keys(value).filter(k=>value[k]!==undefined).sort().map(k=>JSON.stringify(k)+':'+canonicalJson(value[k])).join(',')+'}';
  return JSON.stringify(value??null);
 }
+function normalizeCausal(value, priorEntries) {
+ if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('JOURNAL_CAUSAL_INVALID');
+ const allowed = new Set(['caused_by','resumes','supersedes','contradicts']);
+ if (typeof value.parentReceiptId !== 'string' || !priorEntries.some(entry => entry.id === value.parentReceiptId) ||
+     !allowed.has(value.relation) || typeof value.fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(value.fingerprint) ||
+     typeof value.strategyId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(value.strategyId) ||
+     typeof value.decision !== 'string' || !/^[A-Z_]{1,48}$/.test(value.decision)) throw new Error('JOURNAL_CAUSAL_INVALID');
+ return { parentReceiptId: value.parentReceiptId, relation: value.relation, fingerprint: value.fingerprint, strategyId: value.strategyId, decision: value.decision };
+}
 function assertSignedEvidenceBounded(value, max = 8000, depth = 0, inArray = false, seen = new WeakSet()) {
  if(typeof value==='string') { if(value.length> (inArray?Math.min(max,1200):max)) throw new Error('JOURNAL_SIGNED_PAYLOAD_WOULD_TRUNCATE'); return; }
  if(value===null||typeof value==='number'||typeof value==='boolean'||value===undefined) return;
@@ -65,6 +74,7 @@ export class RunJournal {
     ...(this.projectId?{projectId:this.projectId}:{}),...(this.missionId?{missionId:this.missionId}:{}),
     ...(this.attemptId?{attemptId:this.attemptId}:{}),kind:String(entry.kind||'event').slice(0,40),
     name:String(entry.name||'unknown').slice(0,120),status:String(entry.status||'not_run').slice(0,40),
+    ...(entry.causal ? { causal: normalizeCausal(entry.causal, this.entries) } : {}),
     input:boundedPayload(entry.input??null),output:boundedPayload(entry.output??null),
     startedAt:entry.startedAt||this.now().toISOString(),finishedAt:entry.finishedAt||this.now().toISOString(),previousHash:this.tip
    };
