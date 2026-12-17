@@ -146,3 +146,28 @@ test('agent message writes require the active Mission run fence', async () => {
   }), /MISSION_RUN_FENCE_STALE/);
   assert.equal(events.length, 0);
 });
+
+test('inbox reports cursor expiry instead of silently skipping messages outside the bounded event window', async () => {
+  const { coordinator } = fixture();
+  coordinator.listEvents = async () => Array.from({ length: 500 }, (_, index) => ({
+    type: 'mission.other_event', seq: index + 101, payload: {}
+  }));
+  const tool = createMissionAgentMessageTool({ coordinator, projectId: 'project', missionId: 'mission', agentId: 'architect' });
+  const result = await tool.execute({ action: 'inbox', afterSeq: 0 });
+  assert.equal(result.status, 'cursor_expired');
+  assert.equal(result.oldestAvailableSeq, 101);
+  assert.deepEqual(result.messages, []);
+});
+
+test('inbox preserves chronological order and returns only the next page', async () => {
+  const { coordinator } = fixture();
+  const architect = createMissionAgentMessageTool({ coordinator, projectId: 'project', missionId: 'mission', agentId: 'architect' });
+  const builder = createMissionAgentMessageTool({ coordinator, projectId: 'project', missionId: 'mission', agentId: 'builder_a' });
+  for (let index = 1; index <= 3; index += 1) {
+    await architect.execute({ action: 'send', toAgentId: 'builder_a', threadId: 'paging', kind: 'status', content: 'message ' + index });
+  }
+  const first = await builder.execute({ action: 'inbox', limit: 2 });
+  assert.deepEqual(first.messages.map(message => message.content), ['message 1', 'message 2']);
+  const second = await builder.execute({ action: 'inbox', afterSeq: first.nextAfterSeq, limit: 2 });
+  assert.deepEqual(second.messages.map(message => message.content), ['message 3']);
+});
