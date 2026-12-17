@@ -82,6 +82,17 @@ The contract rejects duplicate candidate/instance identities, parent-instance re
 
 The corresponding tests live in `test/mission-git-workspace-group.test.mjs`. The digest detects accidental or unauthorized mutation only when compared with a trusted stored digest; it is not a signature and does not prove who created the manifest.
 
+### Mission-scoped agent identity and assignment
+
+The Mission message channel is backed by the existing append-only Mission event log. A bot registry entry is not, by itself, authority to participate in a Mission.
+
+- Worker identities are derived from the committed, digest-verified Mission plan (task.worker.id and its pinned profile version).
+- A worker may send only under a task assigned to that identity. If it has multiple assignments, the caller must bind the message to one exact task.
+- Direct recipients must also be assigned to the same Mission and resolve to the pinned profile version. Team inbox access is limited to assigned workers.
+- The mission.agent_message_posted reducer independently checks sender/task and recipient assignment. This prevents a caller from bypassing the tool adapter by appending a forged event.
+- The Operator remains a distinct owner-facing identity; it is not silently treated as a specialist worker.
+- Assignment does not yet start a separate model session or provide a worker runtime. The next implementation step is a bounded dispatcher that claims only plan-assigned tasks, starts each worker with its own identity and capability profile, and settles results through the existing task lease, journal and verifier.
+
 ## Workspace group
 
 For each repository and base SHA:
