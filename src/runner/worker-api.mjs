@@ -621,14 +621,6 @@ const ASSET_FAILURE_TEXT = Object.freeze({
   GAME_ASSET_BUDGET_EXCEEDED: 'bildbudgeten är slut', XAI_IMAGE_MODERATED: 'bildtjänsten avvisade motivet', XAI_IMAGE_TIMEOUT: 'bildtjänsten svarade inte i tid',
   PROJECT_ASSET_PATH_ALREADY_CLAIMED: 'sökvägen används redan'
 });
-export function swedishToolLabel(name) {
-  const tool = String(name ?? '');
-  return TOOL_LABELS[tool] ?? (tool.startsWith('game_asset') ? 'Skapar och binder spelgrafik'
-    : tool.startsWith('gameplay_') ? 'Speltestar funktioner och kontroller'
-    : tool.startsWith('workspace_') ? 'Arbetar med projektfiler'
-    : tool === 'slot_playtest' ? 'Testar slotspelet i webbläsaren'
-    : tool.startsWith('browser_') ? 'Arbetar i webbläsaren' : 'Arbetar');
-}
 
 export function summarizeProjectOutcome(receipts, goal = '') {
   const rows = Array.isArray(receipts) ? receipts : [];
