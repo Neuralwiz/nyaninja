@@ -38,6 +38,11 @@ export function createMissionEvolutionTaskPlan({
   evaluatorCapability, evaluatorPermissions = []
 } = {}) {
   if (!verifyMissionEvolutionCycle(cycle)) fail('MISSION_EVOLUTION_CYCLE_NOT_VERIFIED');
+  if (isRecord(candidateCapability) && isRecord(evaluatorCapability) &&
+      candidateCapability.id === evaluatorCapability.id &&
+      candidateCapability.version === evaluatorCapability.version) {
+    fail('MISSION_EVOLUTION_CAPABILITY_PROFILES_MUST_BE_DISTINCT');
+  }
   const candidate = normalizeCapability(
     candidateCapability, candidatePermissions, 'write', 'MISSION_EVOLUTION_CANDIDATE_CAPABILITY_INVALID'
   );
