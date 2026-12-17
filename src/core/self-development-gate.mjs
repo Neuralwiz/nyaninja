@@ -9,9 +9,10 @@ const isRecord = value => value !== null && typeof value === 'object' && !Array.
 const fail = code => { throw new Error(code); };
 const digest = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
 
-function assertText(value, code, max = 160) {
-  if (typeof value !== 'string' || !value.trim() || value.length > max) fail(code);
-  return value;
+function boundToCandidate(record, candidate) {
+  return typeof record?.baseCommit === 'string' && record.baseCommit.toLowerCase() === candidate.baseCommit.toLowerCase() &&
+    typeof record?.candidateCommit === 'string' && record.candidateCommit.toLowerCase() === candidate.candidateCommit.toLowerCase() &&
+    typeof record?.changeDigest === 'string' && record.changeDigest.toLowerCase() === candidate.changeDigest.toLowerCase();
 }
 
 /**
@@ -43,9 +44,7 @@ export function evaluateSelfDevelopmentGate({ candidate, checks, review, rollbac
         !REQUIRED_CATEGORIES.includes(check.category) ||
         !STATUSES.has(check.status) ||
         !SHA256.test(check.evidenceDigest ?? '') ||
-        check.baseCommit?.toLowerCase() !== candidate.baseCommit.toLowerCase() ||
-        check.candidateCommit?.toLowerCase() !== candidate.candidateCommit.toLowerCase() ||
-        check.changeDigest?.toLowerCase() !== candidate.changeDigest.toLowerCase() ||
+        !boundToCandidate(check, candidate) ||
         typeof check.verifierId !== 'string' || !check.verifierId.trim() || check.verifierId.length > 160) {
       fail('SELF_DEVELOPMENT_CHECK_INVALID');
     }
@@ -69,15 +68,10 @@ export function evaluateSelfDevelopmentGate({ candidate, checks, review, rollbac
     fail('SELF_DEVELOPMENT_REVIEW_INVALID');
   }
   if (review.reviewerId === candidate.authorId) fail('SELF_DEVELOPMENT_REVIEW_NOT_INDEPENDENT');
-  if (review.baseCommit?.toLowerCase() !== candidate.baseCommit.toLowerCase() ||
-      review.candidateCommit?.toLowerCase() !== candidate.candidateCommit.toLowerCase() ||
-      review.changeDigest?.toLowerCase() !== candidate.changeDigest.toLowerCase()) {
+  if (!boundToCandidate(review, candidate)) {
     fail('SELF_DEVELOPMENT_REVIEW_CANDIDATE_MISMATCH');
   }
-  if (!isRecord(rollback) ||
-      rollback.baseCommit?.toLowerCase() !== candidate.baseCommit.toLowerCase() ||
-      rollback.candidateCommit?.toLowerCase() !== candidate.candidateCommit.toLowerCase() ||
-      rollback.changeDigest?.toLowerCase() !== candidate.changeDigest.toLowerCase()) {
+  if (!boundToCandidate(rollback, candidate)) {
     fail('SELF_DEVELOPMENT_ROLLBACK_CANDIDATE_MISMATCH');
   }
 
