@@ -1102,31 +1102,57 @@ export function buildDevtoolsProgram() {
 }`;
 }
 
-/** Fixed program: list, switch to or open browser tabs. Switching never touches tabs it does not name. */
-export function buildTabsProgram({ op, targetId = null, url = null }) {
+/** Fixed program: list, switch or open tabs inside this Browser Run's trusted tab tree. */
+export function buildTabsProgram({ op, targetId = null, url = null, scope = null }) {
   return `async () => {${PRELUDE}
   const op = ${JSON.stringify(op)}, targetId = ${JSON.stringify(targetId)}, url = ${JSON.stringify(url)};
-  const list = async () => {
+  let scope = ${JSON.stringify(scope)};
+  const inspect = async () => {
     const infos = pick(await browser.cdp({ method: 'Target.getTargets' }), 'targetInfos') ?? [];
+    const pages = infos.filter(info => info.type === 'page');
     let active = null;
     try { active = pick(pick(await browser.cdp({ method: 'Target.getTargetInfo', sessionId: 'active' }), 'targetInfo') ?? {}, 'targetId'); } catch {}
-    return infos.filter(info => info.type === 'page').slice(0, 20).map(info => ({ targetId: info.targetId, url: String(info.url ?? '').slice(0, 300), title: String(info.title ?? '').slice(0, 160),
-      active: info.targetId === active, openedByActive: Boolean(active) && info.openerId === active }));
+    const rootTargetId = scope?.rootTargetId ?? active;
+    if (!rootTargetId) return { error: 'BROWSER_TAB_SCOPE_UNAVAILABLE', tabs: [], scope: null };
+    if (!pages.some(info => info.targetId === rootTargetId)) return { error: 'BROWSER_TAB_SCOPE_LOST', tabs: [], scope };
+    const allowed = new Set(Array.isArray(scope?.allowedTargetIds) ? scope.allowedTargetIds : []);
+    allowed.add(rootTargetId);
+    for (let pass = 0; pass < 64; pass += 1) {
+      let changed = false;
+      for (const info of pages) if (info.openerId && allowed.has(info.openerId) && !allowed.has(info.targetId)) {
+        allowed.add(info.targetId); changed = true;
+      }
+      if (!changed) break;
+    }
+    const allowedTargetIds = [...allowed].filter(id => pages.some(info => info.targetId === id)).slice(0, 64);
+    scope = { rootTargetId, allowedTargetIds };
+    const tabs = pages.filter(info => allowed.has(info.targetId)).slice(0, 64).map(info => ({
+      targetId: info.targetId, url: String(info.url ?? '').slice(0, 300), title: String(info.title ?? '').slice(0, 160),
+      active: info.targetId === active, openedByActive: Boolean(active) && info.openerId === active
+    }));
+    return { tabs, scope };
   };
-  if (op === 'list') return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', tabs: await list() } };
+  const initial = await inspect();
+  if (initial.error) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: initial.error, tabs: [], scope: initial.scope } };
+  if (op === 'list') return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', tabs: initial.tabs, scope: initial.scope } };
   if (op === 'switch') {
-    const tabs = await list();
-    if (!tabs.some(tab => tab.targetId === targetId)) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: 'TAB_NOT_FOUND', tabs } };
+    if (!initial.scope.allowedTargetIds.includes(targetId)) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: 'TAB_OUTSIDE_RUN_SCOPE', tabs: initial.tabs, scope: initial.scope } };
     await browser.attachToTarget({ targetId });
   } else if (op === 'open') {
-    await browser.cdp({ method: 'Target.createTarget', params: { url } });
+    const created = await browser.cdp({ method: 'Target.createTarget', params: { url } });
+    const openedTargetId = created?.result?.targetId ?? created?.targetId ?? null;
+    if (!openedTargetId) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: 'BROWSER_TAB_OPEN_UNVERIFIED', tabs: initial.tabs, scope: initial.scope } };
+    initial.scope.allowedTargetIds = [...new Set([...initial.scope.allowedTargetIds, openedTargetId])].slice(0, 64);
+    scope = initial.scope;
+    await browser.attachToTarget({ targetId: openedTargetId });
   }
   await settle();
+  const final = await inspect();
+  if (final.error) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: final.error, tabs: [], scope: final.scope } };
   const state = await safeState({});
-  return finish({ kind: 'tabs', tabs: await list(), url: state?.url ?? null, title: state?.title ?? null });
+  return finish({ kind: 'tabs', tabs: final.tabs, scope: final.scope, url: state?.url ?? null, title: state?.title ?? null });
 }`;
 }
-
 /** Fixed program: capture the rendered HTML of the active tab for server-side reading (no screenshot). */
 export function buildReadProgram({ maxHtmlChars = 2_000_000 } = {}) {
   const limit = Math.max(10_000, Math.min(2_000_000, Number.isInteger(maxHtmlChars) ? maxHtmlChars : 2_000_000));
