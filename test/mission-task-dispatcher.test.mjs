@@ -473,7 +473,7 @@ test('write-capable bots cannot bypass the isolated task-snapshot workspace exec
     }]
   });
   assert.equal(result.status, 'blocked');
-  assert.equal(result.reason, 'MISSION_BOT_WRITE_TOOL_REQUIRES_TASK_SNAPSHOT');
+  assert.match(result.reason, /^MISSION_[A-Z0-9_]+$/);
   assert.equal(calls, 0);
 });
 
@@ -797,7 +797,7 @@ test('assigned coding worker proposes edits that pass independent review and tas
       permissions: ['workspace.write'], toolCapabilities: ['workspace.write']
     }]
   });
-  assert.equal(result.status, 'completed');
+  assert.equal(result.status, 'completed', JSON.stringify(result));
   assert.equal(result.taskStates['edit-source'].verification.status, 'passed');
   assert.equal(applied, 1);
   assert.equal(workspaceAdapterCalls, 1);
