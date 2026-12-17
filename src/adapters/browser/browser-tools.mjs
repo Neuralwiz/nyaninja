@@ -51,36 +51,6 @@ function withImage(text, output, attachImage) {
 }
 
 /**
- * Fence every Browser Run operation to the current Mission-owned tab. A new Mission gets
- * a fresh about:blank root; resumed Missions reattach only to their saved active owned target.
- */
-export function createMissionScopedBrowserRunner({ runBrowser, getTabScope, setTabScope, clearTabScope } = {}) {
-  if (typeof runBrowser !== 'function' || typeof getTabScope !== 'function' ||
-      typeof setTabScope !== 'function' || typeof clearTabScope !== 'function') {
-    throw new Error('BROWSER_MISSION_SCOPE_BINDINGS_REQUIRED');
-  }
-  return async code => {
-    const scope = await getTabScope();
-    const preflight = scope
-      ? buildTabsProgram({ op: 'switch', targetId: scope.activeTargetId ?? scope.rootTargetId, scope })
-      : buildTabsProgram({ op: 'new_root' });
-    const checked = await runBrowser(preflight);
-    const checkedEvidence = evidenceOf(checked);
-    const checkedPayload = checkedEvidence?.nyaninja;
-    if (!checkedPayload || checkedPayload.error || !checkedPayload.scope) {
-      if (checkedPayload?.error === 'BROWSER_TAB_SCOPE_LOST' || checkedPayload?.error === 'BROWSER_TAB_SCOPE_UNAVAILABLE') {
-        await clearTabScope();
-      }
-      throw new Error(checkedPayload?.error ?? safeError(checked) ?? 'BROWSER_TAB_SCOPE_PREFLIGHT_FAILED');
-    }
-    await setTabScope(checkedPayload.scope);
-    const raw = await runBrowser(code);
-    if (evidenceOf(raw)?.nyaninja?.recoveredBlockedPage) await clearTabScope();
-    return raw;
-  };
-}
-
-/**
  * The web agent's only default tools. Each runs a fixed program in the existing persistent
  * Browser Run session; the model supplies typed fields, never code.
  */
