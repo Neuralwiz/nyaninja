@@ -35,10 +35,10 @@ export function createNyaNinjaRuntime({
   if (typeof runId !== 'string' || !runId.trim()) throw new Error('RUNTIME_RUN_ID_REQUIRED');
   if (getMissionConcurrencyTelemetry !== null && typeof getMissionConcurrencyTelemetry !== 'function') throw new Error('RUNTIME_CONCURRENCY_TELEMETRY_PROVIDER_INVALID');
   const trustedBotProfiles = normalizeBotProfiles(botProfiles);
+  const sharedJournal = journal ?? new RunJournal({ runId, store, now, projectId, missionId, attemptId });
   const missionWorkerModelExecutor = typeof missionWorkerModelFactory === 'function'
     ? createMissionWorkerModelExecutor({ modelFactory: missionWorkerModelFactory, journal: sharedJournal })
     : null;
-  const sharedJournal = journal ?? new RunJournal({ runId, store, now, projectId, missionId, attemptId });
   if (sharedJournal.runId && sharedJournal.runId !== runId) throw new Error('RUNTIME_JOURNAL_RUN_MISMATCH');
 
   const patternEngine = createPatternEngine({
