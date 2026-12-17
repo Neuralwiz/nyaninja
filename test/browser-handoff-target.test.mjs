@@ -34,6 +34,7 @@ test('handoff selects the live view matching the active page, not array order', 
 test('handoff refuses to guess when multiple live tabs cannot be matched', () => {
   assert.equal(selectBrowserHandoffTarget([first, second], null), null);
   assert.equal(selectBrowserHandoffTarget([first, second], 'https://other.example/'), null);
+  assert.equal(selectBrowserHandoffTarget([first], 'https://other.example/'), null, 'a single unrelated tab is not a safe fallback when an active URL is known');
 });
 
 test('handoff may use the only valid live tab when no active URL is available', () => {
