@@ -125,3 +125,31 @@ test('unverified provider response is never reported as completed', async () => 
   assert.equal(result.status, 'unknown');
   assert.equal(ctx.events.at(-1).status, 'unknown');
 });
+
+test('same owner can recover if durable approval commits but journal append is interrupted', async () => {
+  const events = [];
+  let failApprovalJournal = true;
+  let executions = 0;
+  const permitStore = createDurableObjectOwnerPermitStore({ storage: mockStorage() });
+  const gate = createLifeAdminApprovedActionGate({
+    permitStore,
+    authorizeOwner: async () => true,
+    execute: async () => { executions++; return { providerMessageId: 'provider-recovered' }; },
+    verifyProviderReceipt: async () => ({ verified: true, receiptDigest: 'f'.repeat(64) }),
+    appendJournal: async event => {
+      if (event.name === 'action_approved' && failApprovalJournal) {
+        failApprovalJournal = false;
+        throw new Error('journal temporarily unavailable');
+      }
+      events.push(structuredClone(event));
+    },
+    now: () => 10_000
+  });
+  const prepared = await gate.prepare({ ...identity, action });
+  const input = { ...identity, permitId: prepared.permitId, authenticatedOwnerId: identity.ownerId };
+  await assert.rejects(() => gate.approveAndExecute(input), /journal temporarily unavailable/);
+  assert.equal(executions, 0);
+  assert.equal((await gate.approveAndExecute(input)).status, 'completed');
+  assert.equal(executions, 1);
+  assert.ok(events.some(event => event.name === 'action_approval_recovered'));
+});
