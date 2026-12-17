@@ -42,6 +42,9 @@ export function createMissionWorkerModelExecutor({ modelFactory, journal, messag
         Array.isArray(task.context?.workspaceFiles) && task.context.workspaceFiles.length > 0 &&
         task.context.workspaceFiles.length <= 8;
       if (!readOnlyTask && !workspaceWriteTask) fail('MISSION_WORKER_MODEL_TASK_SCOPE_UNSUPPORTED');
+      const workspaceReadEnabled = workspaceWriteTask &&
+        Array.isArray(task.permissions) && task.permissions.includes('workspace.read') &&
+        Array.isArray(worker.permissions) && worker.permissions.includes('workspace.read');
       if (typeof input.missionId !== 'string' || typeof input.taskId !== 'string' ||
           input.taskId !== task.id || typeof input.claimId !== 'string' ||
           typeof input.planDigest !== 'string' || !/^[a-f0-9]{64}$/.test(input.planDigest)) {
@@ -74,6 +77,10 @@ export function createMissionWorkerModelExecutor({ modelFactory, journal, messag
           const file = snapshotFiles.get(path);
           if (!file) {
             workspaceContext.push({ path, exists: false, sha256: null, content: null });
+            continue;
+          }
+          if (workspaceReadEnabled) {
+            workspaceContext.push({ path, exists: true, sha256: file.sha256, size: file.size });
             continue;
           }
           if (typeof file.content !== 'string' || file.content.length > 16_000 ||
@@ -158,6 +165,52 @@ export function createMissionWorkerModelExecutor({ modelFactory, journal, messag
         }
       });
 
+      let workspaceReadCalls = 0;
+      const workspaceReadTool = workspaceReadEnabled ? {
+        name: 'mission_workspace_read',
+        version: '1.0.0',
+        description: 'Read a bounded chunk from one file in this task\'s immutable workspace snapshot.',
+        risk: 'read',
+        capabilities: ['workspace.read'],
+        effects: ['workspace.read'],
+        inputSchema: {
+          type: 'object',
+          properties: {
+            path: { type: 'string', minLength: 1, maxLength: 240 },
+            offset: { type: 'integer', minimum: 0 },
+            maxChars: { type: 'integer', minimum: 1, maximum: 24_000 }
+          },
+          required: ['path'],
+          additionalProperties: false
+        },
+        outputSchema: {
+          type: 'object',
+          properties: {
+            path: { type: 'string' }, content: { type: 'string' },
+            sha256: { type: 'string' }, nextOffset: { type: ['integer', 'null'] }
+          },
+          required: ['path', 'content', 'sha256', 'nextOffset'],
+          additionalProperties: false
+        },
+        execute: async ({ path, offset = 0, maxChars = 24_000 } = {}) => {
+          if (++workspaceReadCalls > 4 || !selectedWorkspacePaths.includes(path) ||
+              !Number.isSafeInteger(offset) || offset < 0 ||
+              !Number.isSafeInteger(maxChars) || maxChars < 1 || maxChars > 24_000) {
+            fail('MISSION_WORKER_WORKSPACE_READ_OUT_OF_SCOPE');
+          }
+          if (input.signal?.aborted) fail('MISSION_WORKER_CANCELLED');
+          if (typeof executionContext.assertMissionRunFence === 'function') {
+            await executionContext.assertMissionRunFence();
+          }
+          const file = snapshotFiles.get(path);
+          if (!file) fail('MISSION_WORKER_WORKSPACE_FILE_NOT_FOUND');
+          const content = file.content.slice(offset, offset + maxChars);
+          const nextOffset = offset + content.length < file.content.length ? offset + content.length : null;
+          return { path, content, sha256: file.sha256, nextOffset };
+        }
+      } : null;
+      if (workspaceReadTool) workerRegistry.register(workspaceReadTool);
+
       const messageTool = typeof messageToolFactory === 'function'
         ? await messageToolFactory({
             worker: structuredClone(worker), missionId: input.missionId,
@@ -199,6 +252,7 @@ export function createMissionWorkerModelExecutor({ modelFactory, journal, messag
       }
       const workerCapabilities = [...new Set([
         ...tool.capabilities,
+        ...(workspaceReadTool?.capabilities ?? []),
         ...(messageTool?.capabilities ?? [])
       ])];
 
@@ -210,9 +264,14 @@ export function createMissionWorkerModelExecutor({ modelFactory, journal, messag
           ? ['You have exactly one authorized read-only task tool: ' + tool.name + '.', 'Call it exactly once with these exact arguments:', canonicalJson(args)]
           : [
               'You may propose one edit batch using only the assigned workspace_apply_edits tool.',
-              'You may change only these task-assigned paths. Existing file contents and exact base hashes follow:',
+              'You may change only these task-assigned paths. Snapshot file metadata follows:',
               canonicalJson(workspaceContext),
-              'For existing files use the exact sha256 shown above as expected_sha256. For a new file use expected_sha256:null.',
+              ...(workspaceReadTool ? [
+                'Use mission_workspace_read to inspect relevant files in chunks before editing. It can read only the listed paths, at most four chunks of 24,000 characters total per call.',
+                'For existing files use the exact sha256 from the read result as expected_sha256. For a new file use expected_sha256:null.'
+              ] : [
+                'Existing file contents are included above. For existing files use the exact sha256 shown above as expected_sha256. For a new file use expected_sha256:null.'
+              ]),
               'Keep edits small and grounded in the supplied snapshot. Never target any other path or delete a file unless the task explicitly has workspace.delete permission.'
             ]),
         ...(messageTool ? ['You also have a bounded Mission messaging tool. Use it only to read your assigned team inbox or send a concise message to another worker assigned to this same Mission. Your task identity is bound automatically; never supply a different taskId.'] : []),
@@ -259,7 +318,16 @@ export function createMissionWorkerModelExecutor({ modelFactory, journal, messag
         model,
         registry: workerRegistry,
         authorizeTool: async decision => {
-          if (messageTool && decision?.tool?.name === messageTool.name) {
+          if (workspaceReadTool && decision?.tool?.name === workspaceReadTool.name) {
+            if (!isRecord(decision.arguments) ||
+                !selectedWorkspacePaths.includes(decision.arguments.path) ||
+                (decision.arguments.offset !== undefined &&
+                  (!Number.isSafeInteger(decision.arguments.offset) || decision.arguments.offset < 0)) ||
+                (decision.arguments.maxChars !== undefined &&
+                  (!Number.isSafeInteger(decision.arguments.maxChars) || decision.arguments.maxChars < 1 || decision.arguments.maxChars > 24_000))) {
+              return { allowed: false, reason: 'MISSION_WORKER_WORKSPACE_READ_OUT_OF_SCOPE' };
+            }
+          } else if (messageTool && decision?.tool?.name === messageTool.name) {
             if (!isRecord(decision.arguments) ||
                 (decision.arguments.taskId !== undefined && decision.arguments.taskId !== task.id)) {
               return { allowed: false, reason: 'MISSION_WORKER_MESSAGE_SCOPE_INVALID' };
@@ -285,10 +353,10 @@ export function createMissionWorkerModelExecutor({ modelFactory, journal, messag
         journal,
         idempotency: memoryIdempotencyStore(),
         policy: runPolicy({
-          maxSteps: 3,
-          maxToolCalls: messageTool ? 3 : 1,
-          maxCallsPerStep: messageTool ? 2 : 1,
-          maxRunMs: 90_000,
+          maxSteps: workspaceReadTool ? 8 : 3,
+          maxToolCalls: 1 + (workspaceReadTool ? 4 : 0) + (messageTool ? 2 : 0),
+          maxCallsPerStep: workspaceReadTool ? 3 : (messageTool ? 2 : 1),
+          maxRunMs: workspaceReadTool ? 120_000 : 90_000,
           modelTimeoutMs: 60_000,
           toolTimeoutMs: 30_000,
           maxModelRetries: 0,
