@@ -3354,7 +3354,11 @@ test('browser handoff freezes the same run until the owner says "klar", then con
   };
   const execution = {
     async getBrowserLiveView() { return { targets: [{ url: 'https://live.browser.run/session/abc', pageUrl: 'https://bank.example/login', title: 'Logga in' }] }; },
-    async executeBrowser() { return { status: 'completed', result: { type: 'nyaninja_browser_result', nyaninja: { kind: 'snapshot', snapshot: { url: 'https://bank.example/konto', title: 'Konto', nodes: [], text: 'Inloggad' } } } }; }
+    async executeBrowser() { return { status: 'completed', result: { type: 'nyaninja_browser_result', nyaninja: { kind: 'snapshot', snapshot: { url: 'https://bank.example/konto', title: 'Konto', nodes: [], text: 'Inloggad' } } } }; },
+    async executeBrowserScoped(input) { return this.executeBrowser(input); },
+    async getBrowserTabScope() { return null; },
+    async setBrowserTabScope({ scope }) { return scope; },
+    async clearBrowserTabScope() { return { cleared: true }; }
   };
   const completed = output => new Response('data: ' + JSON.stringify({ type: 'response.completed', response: { model: 'grok-4.7', output } }) + '\n\n', { headers: { 'content-type': 'text/event-stream' } });
   let released = null, handoffId = null;

@@ -443,6 +443,11 @@ test('tabs: scope is rooted to the current run, includes owned popup descendants
   assert.match(program, /openerId/);
   assert.match(program, /Target\.createTarget/);
   assert.match(program, /const liveAllowed =/);
+  assert.match(program, /op === 'switch' \|\| op === 'restore'/);
+  assert.match(program, /op === 'restore' && final\.activeTargetId !== restoreTargetId/, 'reattachment to the Mission target is verified before any action runs');
+  assert.match(program, /op === 'restore' && !initial\.scope\.allowedTargetIds\.includes\(targetId\)/, 'a vanished active popup falls back to the still-owned root');
+  assert.match(buildTabsProgram({ op: 'new_root' }), /Target\.createTarget.*about:blank/);
+  assert.match(buildTabsProgram({ op: 'adopt_root' }), /Target\.getTargetInfo.*active/);
   assert.match(program, /\[rootTargetId, \.\.\.activeAllowed, \.\.\.liveAllowed\]/, 'the run root is retained before popup descendants');
   assert.match(program, /const orderedPages = \[\.\.\.\(rootPage \? \[rootPage\] : \[\]\)/, 'the root tab remains visible even when browser target ordering changes');
   assert.match(program, /const retained = initial\.scope\.allowedTargetIds\.filter\(id => id !== initial\.scope\.rootTargetId/,'opening a new tab retains the root and active tab while making room for the new target');
@@ -463,6 +468,52 @@ test('tabs: scope is rooted to the current run, includes owned popup descendants
   assert.equal((modelText.match(/<\/untrusted_page_content>/g) ?? []).length, 1, 'the notice cannot close its fence');
 });
 
+
+
+test('browser tab ownership is restored when the WebAgent tool bundle is reconstructed', async () => {
+  const root = 'B'.repeat(32);
+  const scope = { rootTargetId: root, allowedTargetIds: [root] };
+  let persisted = null, loads = 0, saves = 0;
+  const programs = [];
+  const makeBundle = () => Object.fromEntries(createBrowserTools({
+    getTabScope: async () => { loads++; return persisted; },
+    setTabScope: async value => { saves++; persisted = structuredClone(value); },
+    runBrowser: async program => {
+      programs.push(program);
+      if (persisted) assert.ok(program.includes(root), 'the restored root is passed into the next fixed tab program');
+      return completed({ kind: 'tabs', tabs: [{ targetId: root, active: true }], scope });
+    }
+  }).map(tool => [tool.name, tool]));
+  const first = makeBundle();
+  assert.equal((await first.browser_tabs.execute({ action: 'list' })).status, 'ok');
+  assert.deepEqual(persisted, scope);
+  const reconstructed = makeBundle();
+  assert.equal((await reconstructed.browser_tabs.execute({ action: 'list' })).status, 'ok');
+  assert.equal(loads, 2, 'each newly constructed bundle reloads the durable Mission scope');
+  assert.equal(saves, 2, 'each tab operation persists the validated scope');
+  assert.ok(programs[0].includes('let scope = null;'), 'the first bundle starts without a saved Mission root');
+  assert.ok(programs[1].includes(root), 'a reconstructed bundle restores the saved Mission-owned root');
+});
+
+
+test('a lost Browser Run root clears durable scope and cannot be re-persisted from an error payload', async () => {
+  const root = 'B'.repeat(32);
+  let clears = 0, saves = 0;
+  const tools = Object.fromEntries(createBrowserTools({
+    getTabScope: async () => ({ rootTargetId: root, allowedTargetIds: [root] }),
+    setTabScope: async () => { saves++; },
+    clearTabScope: async () => { clears++; },
+    runBrowser: async () => completed({
+      kind: 'tabs', error: 'BROWSER_TAB_SCOPE_LOST', tabs: [],
+      scope: { rootTargetId: root, allowedTargetIds: [root] }
+    })
+  }).map(tool => [tool.name, tool]));
+  const result = await tools.browser_tabs.execute({ action: 'list' });
+  assert.equal(result.status, 'failed');
+  assert.equal(result.reason, 'BROWSER_TAB_SCOPE_LOST');
+  assert.equal(clears, 1);
+  assert.equal(saves, 0, 'an error response must never resurrect the lost root');
+});
 
 
 test('trusted Browser Run recovery invalidates a stale tab root before the next tab operation', async () => {

@@ -55,7 +55,9 @@ test('Mission scheduler is wired to live project-container resource telemetry', 
 test('chat wires Linux, browser and user-only handoff tools without exposing Live View URLs to the model', async () => {
   const source = await read('../src/runner/worker-api.mjs');
   assert.match(source, /name: 'terminal_exec'/);
-  assert.match(source, /createBrowserTools\(\{ runBrowser, emit, onDocument: rememberPage, files: containerFiles, stagnationGuard: browserStagnationGuard \}\)/);
+  assert.match(source, /executionAgent\.executeBrowserScoped\(\{ missionFence: currentMissionRunFence\(\), code \}\)/);
+  assert.match(source, /createBrowserTools/);
+  assert.match(source, /for \(const tool of browserTools\) registry\.register\(tool\)/);
   assert.match(source, /name: 'terminal_job'/);
   assert.doesNotMatch(source, /name: 'browser_execute'|sovereign_chess/);
   assert.match(source, /name: 'browser_handoff'/);
@@ -145,6 +147,22 @@ test('remote execution revalidates Mission lease and kills terminal process grou
   assert.match(api, /executeTerminalBatch\(\{ commands \}, snapshot, binaryAssets, currentMissionRunFence\(\)\)/);
   assert.match(api, /manageJob\(request, snapshot, binaryAssets, currentMissionRunFence\(\)\)/);
 });
+
+test('Mission browser scope preflight and page action are serialized inside the execution Durable Object', async () => {
+  const source = await read('../src/runner/nyaninja-execution-agent.mjs');
+  const api = await read('../src/runner/worker-api.mjs');
+  assert.match(source, /browserQueue = Promise\.resolve\(\)/);
+  assert.match(source, /runBrowserExclusive\(operation\)/);
+  assert.match(source, /executeBrowserScoped\(\{ code, missionFence \} = \{\}\)/);
+  assert.match(source, /const scope = await this\.browserTabScopeStore\.get\(\{ missionFence \}\)/);
+  assert.match(source, /buildTabsProgram\(\{ op: "new_root" \}\)/);
+  assert.match(source, /await this\.executeBrowserProgram\(preflightCode, guard\)/);
+  assert.match(source, /await this\.executeBrowserProgram\(code, guard\)/);
+  assert.match(source, /buildTabsProgram\(\{ op: "adopt_root" \}\)/, 'a recovered Browser Run page becomes the Mission root');
+  assert.match(source, /browserTabScopeStore\.set\(\{ scope: adoptedPayload\.scope, missionFence \}\)/);
+  assert.doesNotMatch(api, /executionAgent\.executeBrowser\(/, 'Worker browser lanes must not bypass Mission-scoped execution');
+});
+
 test('Linux computer image includes the runtimes and development utilities NyaNinja advertises', async () => {
   const dockerfile = await read('../container/Dockerfile');
   assert.match(dockerfile, /node:22/);
