@@ -43,6 +43,9 @@ export function evaluateSelfDevelopmentGate({ candidate, checks, review, rollbac
         !REQUIRED_CATEGORIES.includes(check.category) ||
         !STATUSES.has(check.status) ||
         !SHA256.test(check.evidenceDigest ?? '') ||
+        check.baseCommit?.toLowerCase() !== candidate.baseCommit.toLowerCase() ||
+        check.candidateCommit?.toLowerCase() !== candidate.candidateCommit.toLowerCase() ||
+        check.changeDigest?.toLowerCase() !== candidate.changeDigest.toLowerCase() ||
         typeof check.verifierId !== 'string' || !check.verifierId.trim() || check.verifierId.length > 160) {
       fail('SELF_DEVELOPMENT_CHECK_INVALID');
     }
@@ -52,6 +55,9 @@ export function evaluateSelfDevelopmentGate({ candidate, checks, review, rollbac
       category: check.category,
       status: check.status,
       evidenceDigest: check.evidenceDigest.toLowerCase(),
+      baseCommit: check.baseCommit.toLowerCase(),
+      candidateCommit: check.candidateCommit.toLowerCase(),
+      changeDigest: check.changeDigest.toLowerCase(),
       verifierId: check.verifierId
     });
   });
@@ -63,6 +69,17 @@ export function evaluateSelfDevelopmentGate({ candidate, checks, review, rollbac
     fail('SELF_DEVELOPMENT_REVIEW_INVALID');
   }
   if (review.reviewerId === candidate.authorId) fail('SELF_DEVELOPMENT_REVIEW_NOT_INDEPENDENT');
+  if (review.baseCommit?.toLowerCase() !== candidate.baseCommit.toLowerCase() ||
+      review.candidateCommit?.toLowerCase() !== candidate.candidateCommit.toLowerCase() ||
+      review.changeDigest?.toLowerCase() !== candidate.changeDigest.toLowerCase()) {
+    fail('SELF_DEVELOPMENT_REVIEW_CANDIDATE_MISMATCH');
+  }
+  if (!isRecord(rollback) ||
+      rollback.baseCommit?.toLowerCase() !== candidate.baseCommit.toLowerCase() ||
+      rollback.candidateCommit?.toLowerCase() !== candidate.candidateCommit.toLowerCase() ||
+      rollback.changeDigest?.toLowerCase() !== candidate.changeDigest.toLowerCase()) {
+    fail('SELF_DEVELOPMENT_ROLLBACK_CANDIDATE_MISMATCH');
+  }
 
   if (!isRecord(rollback) ||
       typeof rollback.strategy !== 'string' || !rollback.strategy.trim() || rollback.strategy.length > 500 ||
@@ -105,12 +122,18 @@ export function evaluateSelfDevelopmentGate({ candidate, checks, review, rollbac
       verdict: review.verdict,
       reviewerId: review.reviewerId,
       evidenceDigest: review.evidenceDigest.toLowerCase(),
+      baseCommit: review.baseCommit.toLowerCase(),
+      candidateCommit: review.candidateCommit.toLowerCase(),
+      changeDigest: review.changeDigest.toLowerCase(),
       independent: true
     },
     rollback: {
       strategy: rollback.strategy.trim(),
       verified: true,
-      evidenceDigest: rollback.evidenceDigest.toLowerCase()
+      evidenceDigest: rollback.evidenceDigest.toLowerCase(),
+      baseCommit: rollback.baseCommit.toLowerCase(),
+      candidateCommit: rollback.candidateCommit.toLowerCase(),
+      changeDigest: rollback.changeDigest.toLowerCase()
     },
     reasons
   };
