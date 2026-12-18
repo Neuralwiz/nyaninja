@@ -449,7 +449,21 @@ export class RepairCoordinator extends DurableObject {
   claimMissionRun(input) { return this.missionRunLeaseStore.claim(input); }
   authorizeMissionContinuation(input) { return this.missionRunLeaseStore.authorizeContinuation(input); }
   getMissionContinuationAuthorization(input) { return this.missionRunLeaseStore.getContinuationAuthorization(input); }
-  revokeMissionContinuation(input) { return this.missionRunLeaseStore.revokeContinuation(input); }
+  async revokeMissionContinuation(input) {
+    const result = await this.missionRunLeaseStore.revokeContinuation(input);
+    if (result?.revoked) {
+      const authorization = await this.missionRunLeaseStore.getContinuationAuthorization({
+        missionId: input.missionId, now: input.now ?? Date.now()
+      });
+      for (const claim of authorization?.claims ?? []) {
+        if (typeof claim?.claimId !== 'string') continue;
+        this.projectOwnerAccessStore.revokeMissionContinuationHandoff({
+          projectId: claim.projectId, claimId: claim.claimId
+        });
+      }
+    }
+    return result;
+  }
   async claimMissionContinuation(input = {}) {
     const { projectId, missionId, planDigest, previousRunId, previousAttemptId, previousGeneration, now = Date.now() } = input;
     const mission = await this.getMission({ projectId, missionId });
