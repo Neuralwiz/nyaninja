@@ -37,7 +37,7 @@ const OPEN = new Set(['pending', 'in_progress']);
 
 export const UPDATE_PLAN_TOOL = Object.freeze({
   name: 'update_plan',
-  version: '1.0.0',
+  version: '1.1.0',
   description: 'Your working memory for this mission (free: no tool budget). Use it at the start of any multi-step research or engineering task, and whenever the situation changes. For research, create steps such as “search official docs”, “read top sources”, “triangulate conflicts”, “summarize verified facts”. ' +
     '`plan` replaces the whole plan: up to 30 concrete steps, each with a status (pending, in_progress, done, blocked, skipped) and an optional short note; keep exactly one step in_progress. Step IDs remain stable when an unchanged title is moved during replanning; do not rename a step unless its underlying work has materially changed. ' +
     '`findings` appends up to 10 short, evidence-backed facts. Every finding must cite one or more successful tool receipt ids from this run; failed tools, model turns and mission bookkeeping are not evidence. Findings without a valid successful tool receipt are rejected. `observations` appends tool-backed observations, each citing successful tool receipts. These are reports of tool output, not independent proof. `hypotheses` replaces the current unverified hypotheses; each must cite successful tool receipts and must remain labelled as a hypothesis until independently verified. `unknowns` replaces the current open questions; unresolved information must stay unknown rather than being guessed. A new `goal` starts a fresh mission and clears old findings and world model. `nextStep` states what you will do next. ' +
