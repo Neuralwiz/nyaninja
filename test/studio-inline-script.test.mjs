@@ -260,7 +260,7 @@ test('Studio proof receipt stays visually quiet and responsive', () => {
 
 
 test('durable Runner settlements are rendered as visible chat steps, including successful verification', () => {
-  assert.match(source, /"mission\\.task_completed":"runner_task_completed"/);
+  assert.match(source, /"mission\.task_completed":"runner_task_completed"/);
   const start = source.indexOf('case "runner_task_completed":{');
   const end = source.indexOf('case "mission_run_resumed":', start);
   assert.ok(start >= 0 && end > start, 'Runner settlement handler is present');
