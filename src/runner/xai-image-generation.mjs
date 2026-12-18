@@ -30,7 +30,7 @@ function normalizedUsage(usage) {
   const costUsd = typeof directCost === 'number' && Number.isFinite(directCost) && directCost >= 0
     ? directCost
     : typeof ticks === 'number' && Number.isFinite(ticks) && ticks >= 0 ? ticks / 10_000_000_000 : null;
-  return { costUsd };
+  return { costUsd, costSource: 'provider' };
 }
 function imageError(code, usage = null) {
   const error = new Error(code);
@@ -96,7 +96,7 @@ export async function editXaiGameImage({
   if (!response?.ok) {
     let payload = null;
     try { payload = await response.clone().json(); } catch {}
-    throw imageError('XAI_IMAGE_EDIT_HTTP_' + String(response?.status ?? 0), normalizedUsage(payload?.usage) ?? (response?.status === 429 ? { costUsd: 0 } : null));
+    throw imageError('XAI_IMAGE_EDIT_HTTP_' + String(response?.status ?? 0), normalizedUsage(payload?.usage) ?? (response?.status === 429 ? { costUsd: 0, costSource: 'estimate' } : null));
   }
   const contentLength = Number(response.headers?.get?.('content-length'));
   if (Number.isFinite(contentLength) && contentLength > MAX_XAI_IMAGE_RESPONSE_BYTES) {
