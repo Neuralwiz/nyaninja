@@ -198,6 +198,27 @@ test('xAI model reserves mission spend before every provider request and settles
   })), [{ actualMicroUsd: 25_000, costSource: 'provider', outcome: 'completed' }]);
 });
 
+test('xAI model reserves more for large contexts before contacting the provider', async () => {
+  const reservations = [];
+  const model = createXaiResponsesModel({
+    apiKey: 'xai-test-secret',
+    model: 'grok-4.3',
+    maxOutputTokens: 8192,
+    costBudget: {
+      async reserve(input) { reservations.push(input); return { reserved: true }; },
+      async settle() { return { settled: true }; }
+    },
+    fetchImpl: async () => sse({ type: 'response.completed', response: {
+      usage: { cost_in_usd_ticks: 100_000 },
+      output: [{ type: 'message', content: [{ type: 'output_text', text: 'bounded' }] }]
+    } })
+  });
+  await model.complete({ messages: [{ role: 'user', content: 'x'.repeat(100_000) }] });
+  assert.equal(reservations.length, 1);
+  assert.ok(reservations[0].amountMicroUsd > 150_000,
+    'large prompt contexts reserve more than the small-request floor');
+});
+
 test('xAI model fails closed before contacting provider when mission ceiling is exhausted', async () => {
   let requests = 0;
   const model = createXaiResponsesModel({
