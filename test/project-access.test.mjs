@@ -94,23 +94,23 @@ test('Mission continuation handoff rejects wrong mission, claim, generation and 
  store.authorize({projectId,projectKey:ownerKey});
  const wrongMission=store.issueMissionContinuationHandoff(handoffInput({claimId:'claim_wrongmission_123'}));
  assert.equal(store.consumeMissionContinuationHandoff({
-   projectId,missionId:'other-mission',token:wrongMission.token,now:20_000
+   projectId,missionId:'other-mission',token:wrongMission.token,authorizationId,planDigest,claimId:'claim_wrongmission_123',runId,attemptId,generation:7,now:20_000
  }).authorized,false);
  assert.equal(store.consumeMissionContinuationHandoff({
-   projectId,missionId,token:wrongMission.token,now:20_000
+   projectId,missionId,token:wrongMission.token,authorizationId,planDigest,claimId:'claim_wrongmission_123',runId,attemptId,generation:7,now:20_000
  }).authorized,false);
  const wrongClaim=store.issueMissionContinuationHandoff(handoffInput({claimId:'claim_wrongclaim_123'}));
  assert.equal(store.consumeMissionContinuationHandoff({
-   projectId,missionId,token:wrongClaim.token,claimId:'claim_other_123456789',now:20_000
+   projectId,missionId,token:wrongClaim.token,authorizationId,planDigest,claimId:'claim_other_123456789',runId,attemptId,generation:7,now:20_000
  }).authorized,false);
  const wrongGeneration=store.issueMissionContinuationHandoff(handoffInput({claimId:'claim_wronggen_12345'}));
  assert.equal(store.consumeMissionContinuationHandoff({
-   projectId,missionId,token:wrongGeneration.token,generation:8,now:20_000
+   projectId,missionId,token:wrongGeneration.token,authorizationId,planDigest,claimId:'claim_wronggen_12345',runId,attemptId,generation:8,now:20_000
  }).authorized,false);
  const expired=store.issueMissionContinuationHandoff(handoffInput({claimId:'claim_expired_123456',claimDeadlineAt:15_000}));
  assert.equal(expired.expiresAt,15_000);
  assert.equal(store.consumeMissionContinuationHandoff({
-   projectId,missionId,token:expired.token,now:15_000
+   projectId,missionId,token:expired.token,authorizationId,planDigest,claimId:'claim_expired_123456',runId,attemptId,generation:7,now:15_000
  }).authorized,false);
 });
 
@@ -120,7 +120,7 @@ test('Mission continuation handoff can be revoked before consumption and cannot 
  const issued=store.issueMissionContinuationHandoff(handoffInput());
  assert.deepEqual(store.revokeMissionContinuationHandoff({projectId,claimId}),{revoked:true});
  assert.equal(store.consumeMissionContinuationHandoff({
-   projectId,missionId,token:issued.token,now:20_000
+   projectId,missionId,token:issued.token,authorizationId,planDigest,claimId,runId,attemptId,generation:7,now:20_000
  }).authorized,false);
  assert.throws(()=>store.issueMissionContinuationHandoff(handoffInput({
    claimId:'claim_too_late_123456',authorizationExpiresAt:10_000
