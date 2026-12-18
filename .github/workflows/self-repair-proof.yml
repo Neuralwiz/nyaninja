@@ -70,7 +70,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
-          node-version: "22.18.0"
+          node-version: "22.24.0"
       - name: Install bubblewrap
         timeout-minutes: 8
         run: |
@@ -79,7 +79,7 @@ jobs:
           test "$(dpkg-query -W -f='${Version}' bubblewrap)" = '0.11.1-1ubuntu0.3'
           test "$(bwrap --version)" = 'bubblewrap 0.11.1'
           test "$(. /etc/os-release && printf '%s' "$VERSION_ID")" = '26.04'
-          test "$(node --version)" = 'v22.18.0'
+          test "$(node --version)" = 'v22.24.0'
           echo "Runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
       - name: Install Ollama runtime if missing
         timeout-minutes: 10
@@ -195,7 +195,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
-          node-version: "22.18.0"
+          node-version: "22.24.0"
       - name: Install bubblewrap
         run: |
           sudo apt-get update
@@ -203,7 +203,7 @@ jobs:
           test "$(dpkg-query -W -f='${Version}' bubblewrap)" = '0.11.1-1ubuntu0.3'
           test "$(bwrap --version)" = 'bubblewrap 0.11.1'
           test "$(. /etc/os-release && printf '%s' "$VERSION_ID")" = '26.04'
-          test "$(node --version)" = 'v22.18.0'
+          test "$(node --version)" = 'v22.24.0'
           echo "Runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
       - name: Download candidate artifact
         uses: actions/download-artifact@v4
@@ -235,7 +235,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
-          node-version: "22.18.0"
+          node-version: "22.24.0"
       - name: Download candidate artifact
         uses: actions/download-artifact@v4
         with:
@@ -288,7 +288,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
-          node-version: "22.18.0"
+          node-version: "22.24.0"
       - name: Install Bubblewrap
         run: |
           sudo apt-get update
@@ -296,7 +296,7 @@ jobs:
           test "$(dpkg-query -W -f='${Version}' bubblewrap)" = '0.11.1-1ubuntu0.3'
           test "$(bwrap --version)" = 'bubblewrap 0.11.1'
           test "$(. /etc/os-release && printf '%s' "$VERSION_ID")" = '26.04'
-          test "$(node --version)" = 'v22.18.0'
+          test "$(node --version)" = 'v22.24.0'
           echo "Runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
       - name: Download portable proof bundle
         uses: actions/download-artifact@v4
