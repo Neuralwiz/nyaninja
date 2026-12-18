@@ -77,7 +77,7 @@ export function createDurableObjectMissionCostBudgetStore({
   return Object.freeze({
     reserve({ missionId, reservationId, amountMicroUsd = reservationMicroUsd } = {}) {
       if (typeof reservationId !== 'string' || !UUID.test(reservationId) ||
-          !validMicro(amountMicroUsd) || amountMicroUsd < 1 || amountMicroUsd > budgetMicroUsd) {
+          !validMicro(amountMicroUsd) || amountMicroUsd < 1) {
         throw new Error('MISSION_COST_RESERVATION_INVALID');
       }
       const key = keyFor(missionId);
