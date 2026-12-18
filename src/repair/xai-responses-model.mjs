@@ -305,9 +305,10 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
             error.retryable = false;
             throw error;
           }
-        } else if (response.status === 429) {
-          // An explicit HTTP 429 rejected this generation. Release its reservation using
-          // reported usage when present, otherwise a zero-cost rejection estimate.
+        } else if (response.status === 429 ||
+            (response.status === 400 && /policy|guideline|violation/i.test(String(payload?.error?.message ?? payload?.message ?? '')))) {
+          // Explicit rejections are reconciled at their known fee (including the documented
+          // policy-violation fee) instead of charging the full worst-case reservation.
           await settleRejected(reservationId, payload);
           throw providerError(response, payload);
         } else {
