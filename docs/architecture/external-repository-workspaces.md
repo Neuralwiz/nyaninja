@@ -8,13 +8,17 @@ The repository workspace belongs to one Mission and has a pinned source identity
 
 ## Current implementation status
 
-The first provider-control slice is implemented on the existing project Durable Object:
+The provider and materialization path is implemented on the existing project Durable Object and Worker:
 
 - GitHub App user authorization uses a project-bound, single-use OAuth state with a ten-minute expiry.
 - Access and refresh tokens are encrypted by the existing project connection vault; only connection metadata is returned to the browser.
 - The provider lists repositories visible through the user's installations of the GitHub App. A repository must appear in that grant list before it can be snapshotted.
 - A repository snapshot resolves the requested ref to an immutable commit SHA, records the upstream tree SHA, validates tree entries, excludes secret-like paths, and stores a bounded, content-addressed manifest record in the same project Durable Object.
-- Snapshot responses explicitly report `materialization: not_run`. This is a pinned repository manifest, not yet a full source checkout, build, repair, or verification.
+- Snapshot creation remains read-only and reports `materialization: not_run`; it does not silently change the active workspace.
+- An explicit owner-authenticated materialization request fetches every blob from the pinned manifest, verifies Git blob SHA-1, canonical base64, UTF-8 text and SHA-256 content, then imports the complete file set into the existing project workspace in one Durable Object transaction.
+- The import is bound to project, snapshot, repository, commit, tree and manifest identity. It requires the expected empty workspace revision, is idempotent by a deterministic import ID, and cannot overwrite a non-empty workspace.
+- A durable import receipt records the exact file inventory and workspace revision. The Worker reads the receipt and workspace back, verifies every file and only then reports `materialization: verified`. An interrupted response is reconciled from the same receipt instead of blindly repeating the import.
+- The workspace remains execution-blocked while import verification is pending. Unsupported, sensitive, oversized, binary or otherwise incompatible source files fail closed; the policy limits are not weakened to make a repository fit.
 
 Required Worker secrets are `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, and the existing `CONNECTION_VAULT_ENCRYPTION_KEY`. The GitHub App should request only read access to repository metadata and contents, and should be installed only on repositories the user intends NyaNinja to access. Its user authorization callback must be configured as:
 
@@ -28,11 +32,12 @@ The first implemented endpoints are project-owner authenticated:
 - `POST /v1/projects/:projectId/connections/github/snapshot`
 - `GET /v1/projects/:projectId/connections/github/snapshots`
 - `GET /v1/projects/:projectId/connections/github/snapshots/:snapshotId`
+- `POST /v1/projects/:projectId/connections/github/snapshots/:snapshotId/materialize`
 - `DELETE /v1/projects/:projectId/connections/github/:accountId`
 
 The snapshot endpoint now also returns a read-only materialization preflight. It compares every manifest path and size with the current runner import policy and reports blockers before any file is copied. The Linux importer fails closed if a snapshot contains even one path it would otherwise filter out; a partial import can no longer look successful.
 
-The preflight is not a checkout. A result of `ready` means only that the manifest fits the current import limits and path policy; the endpoint still reports `materialization: not_run` until the pinned blobs are fetched, verified and persisted. A `blocked` result must not be sent to the current project-workspace importer.
+The preflight is not a checkout. A result of `ready` means only that the manifest fits the current import limits and path policy. The separate materialization endpoint performs the actual pinned-blob import and receipt/readback verification; a `blocked` result must never be sent to the importer.
 
 ### Real benchmark target: Neuralwiz/agent
 
@@ -42,7 +47,7 @@ The repository exposes a real integration mismatch: its source tree includes `.g
 
 The benchmark's pinned main commit has a successful `Verify Agent build` workflow, which runs `npm test`, `npm run build`, a live Worker health check and a Cloudflare Access protection check. That is baseline evidence from the target repository's own CI, not a NyaNinja reproduction. NyaNinja must still fetch and verify the exact source blobs, create a Mission-bound immutable generation, and reproduce the baseline in its own isolated execution environment before claiming Project Rescue success.
 
-The next integration step is to materialize the pinned manifest's blobs into a dedicated repository snapshot store and bind that generation to a Mission and the existing execution container. No project workspace files are modified by the manifest endpoint.
+The remaining acceptance gap is not basic materialization: it is proving a complete owner-requested Mission from pinned source through isolated execution, repair, independent verification and exact artifact delivery. The materialization endpoint itself does not run repository code, dependency installation, build scripts or deployment commands.
 
 ## Source identity
 

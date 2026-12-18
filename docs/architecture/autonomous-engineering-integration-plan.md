@@ -19,22 +19,15 @@ The goal is to make one ordinary owner request travel through a complete, recove
 - Existing project memory remains a bounded context aid, not a second source of truth.
 - Unknown, interrupted, truncated, stale, not-run or inconclusive outcomes must remain explicit and must never be promoted to success.
 
-## Priority 0: establish the runnable project boundary
+## Completed foundation: receipt-backed repository materialization
 
-GitHub repository snapshots must not be described as runnable checkouts until the complete import is durably committed and read back.
+Issue #178 is implemented in the existing GitHub provider, project Durable Object workspace store and authenticated Worker route. The explicit materialization endpoint revalidates the stored snapshot identity, fetches and verifies every pinned Git blob, applies the existing workspace limits and protected-path policy, and imports atomically with compare-and-swap against the expected empty workspace revision.
 
-Complete the work tracked by issue #178 using the existing workspace:
+The import is idempotent by project, snapshot and manifest digest. Its durable receipt binds the upstream commit/tree, manifest digest, exact file inventory and workspace revision. The Worker independently reads the receipt and workspace back before reporting `materialization: verified`; interrupted responses are reconciled from that same receipt. Pending, partial, unsupported, binary, oversized or unknown imports remain blocked from execution.
 
-1. Revalidate the owner-authorized stored snapshot and canonical manifest digest.
-2. Enforce the workspace's actual limits before writing: 300 files, 256 KiB per text file and 4 MiB total, plus safe paths and protected-file exclusions.
-3. Handle binary files only through the existing private asset path; reject unsupported or non-UTF-8 files rather than corrupting them.
-4. Import atomically with compare-and-swap against the expected workspace revision.
-5. Make the operation idempotent by project, snapshot and manifest digest.
-6. Persist a receipt binding the upstream commit/tree, manifest, exact file inventory and workspace revision.
-7. Read the receipt and workspace back independently before enabling execution.
-8. Keep partial, timed-out or unknown imports blocked pending reconciliation.
+The implementation is covered by provider, Durable Object workspace and Worker-route regression tests. Repository materialization does not execute source code or authorize dependency installation, repair, export or deployment. The end-to-end Mission acceptance run below remains separate and open.
 
-Do not raise quotas simply to make a test pass. If a repository exceeds the current workspace envelope, report the exact limiting dimension and keep it research/read-only until a separately designed scalable workspace implementation exists.
+Do not raise quotas or weaken protected-file rules to make a repository fit. Repositories outside the current workspace envelope remain research/read-only until a separately designed scalable workspace generation is implemented.
 
 ## Priority 1: make the same Mission continue safely
 
@@ -107,10 +100,9 @@ Report sample size and uncertainty. Never compare systems using model self-repor
 
 ## First implementation sequence
 
-1. Inspect and finish the atomic, receipt-backed repository materialization in issue #178.
-2. Extract or expose the trusted continuation adapter and complete issue #134 without replaying chat requests.
-3. Run the issue #59 non-game end-to-end acceptance scenario.
-4. Resolve the production runtime composition in issue #137.
-5. Add the reproducible benchmark suite and use its results to choose the next engineering investment.
+1. Complete the trusted continuation adapter and live-host integration in issue #134 without replaying chat requests; reconcile the exact-identity security work before enabling automatic wakeups.
+2. Run the issue #59 non-game end-to-end acceptance scenario using the already implemented receipt-backed repository materializer.
+3. Resolve the production runtime composition in issue #137, including the actual production consumer or explicit dormant status of AgentModelGateway.
+4. Add the reproducible benchmark suite and use independently verified outcomes to choose the next engineering investment.
 
 This sequence deliberately favors a small number of complete, proven capabilities over a larger number of disconnected agent features.
