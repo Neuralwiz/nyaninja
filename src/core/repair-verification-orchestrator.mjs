@@ -313,7 +313,10 @@ export function createRepairVerificationOrchestrator({
           capsuleSha256: state.capsuleSha256, sourceRevision: state.sourceRevision,
           snapshotDigest, attempt, artifactDigest: null,
           buildEvidenceDigest: null, browserEvidenceDigest: null,
-          browserScreenshotDigest: null, verifierEvidenceDigest: null, checks
+          browserScreenshotDigest: null, verifierEvidenceDigest: null,
+          runnerEvidenceStatus: 'unknown', runnerEvidence: [],
+          runnerEvidenceReason: 'MISSION_RUNNER_EVIDENCE_NOT_CHECKED_AFTER_SNAPSHOT_FAILURE',
+          status: 'unknown', checks
         };
         const finalEvidence = evidenceDigest(delivery);
         await append(projectId, missionId, 'mission.repair_verification_completed', {
