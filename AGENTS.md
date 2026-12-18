@@ -29,18 +29,16 @@
 - When behavior changes, update the smallest authoritative document(s) in the same change. Remove stale claims rather than appending another competing explanation.
 - Documentation-only changes must not claim a production deployment or a new runtime version.
 
-## Deploying (Cloudflare)
+## Production operations
 
-- `wrangler.jsonc` top level is **production**: Worker `nyaninja-repair-control`, custom domain `nyaninja.cryptchat.chat` (declared in config), `workers_dev` off. Never change its name with a name-only config edit. A reviewed rename must transfer all four Durable Object namespaces and cut over the custom domain without losing project state.
-- **One Worker, no staging.** `nyaninja-repair-control` is the only NyaNinja Worker on Cloudflare (there is no `env.staging`, no `nyaninja-staging`, no `production` branch). Test locally and in CI; verify live with `/health`.
-- **Deploy = push to `main`.** GitHub Actions `verify` is the authoritative test gate: it runs the full unit suite, required Bubblewrap integration, repair acceptance and source syntax checks. Cloudflare Workers Builds waits for the `verify` check and every other GitHub Actions check triggered for the exact `WORKERS_CI_COMMIT_SHA` via `node scripts/await-github-ci.mjs` (including Browser Proof when its path filters match); only successful checks proceed to the Cloudflare syntax check and `wrangler deploy --tag <commit>`. A missing, cancelled, failed or timed-out check fails closed; conditionally skipped optional jobs are ignored. Do not run the full `npm test` suite a second time in Cloudflare Builds. GitHub CI skips documentation-only pushes (`docs/**` and Markdown files); test-only changes still run CI. Cloudflare Workers Builds skips docs/test-only changes, so `/health` keeps its tag for those commits by design.
-- **`node scripts/deploy.mjs`** is the verifier (and the emergency direct path). It refuses a dirty tree, anything but the latest `origin/main`, failing tests (Bubblewrap sandbox tests tolerated outside CI), and a production that already runs a commit HEAD does not contain (no going backwards, no deploy fights). It then waits for Workers Builds and checks that `https://nyaninja.cryptchat.chat/health` reports the HEAD commit and the page loads. `--direct` deploys with wrangler itself instead of waiting for Builds (same guards). Never run `wrangler deploy` by hand otherwise; concurrent manual deploys from stale checkouts have overwritten newer production versions.
-- Every version is tagged with its commit; `GET /health` returns `version.tag`. Roll back with `npx wrangler rollback <version-id>` (list: `npx wrangler deployments list`) and report it; afterwards move `production` back only via a new fast-forward fix commit.
-- `POST /api/chat` is limited to 10 requests/min per IP and other `POST /v1/*` to 120/min per IP (Workers rate-limiting bindings).
+- The canonical Worker identity, bindings, persistent resources, and live verification checklist are owned by [Production Worker operations](docs/operations/production-worker.md). Do not duplicate its resource inventory here.
+- Use [Fast, safe development and verification](docs/architecture/development-fast-lane.md) for CI, test tiers, direct-to-main workflow and release reporting.
+- Do not rename or recreate the production Worker, Durable Object namespaces, R2 bucket or rate-limit resources as a cleanup shortcut.
+- Deploy only through the repository's guarded production path after the exact-head checks pass. Never deploy from a stale checkout or run competing manual deployments.
+- After deployment, verify the live health tag and a representative application smoke test. A successful build is not proof of a successful deployment or correct product behavior.
 
 ## Development speed and verification tiers
 
-- Follow [Fast, safe development and verification](docs/architecture/development-fast-lane.md) for the direct-to-main workflow, path-scoped Browser Proof, queue behavior and proportional verification.
 - Routine implementation commits go directly to `main` in small, independently revertible units; use PRs for external review, held changes or risky migrations, not as a mandatory merge ceremony.
 - Do not weaken the exact-SHA `verify` deploy gate. Do not run comprehensive Browser Proof for unrelated Worker API changes; the full unit suite and focused Worker API contract tests remain required, and browser-facing contract changes must explicitly run the relevant browser proof.
 - Documentation-only changes should not consume CI or production build capacity. Keep workflow path filters and this policy synchronized.
