@@ -118,14 +118,14 @@ export async function runXaiSearchRequest({
   const usage = result?.usage;
   const measured = modelCallCost({ model: MODEL, usage });
   const details = usage?.server_side_tool_usage_details;
-  const hasToolCounts = details && typeof details === 'object';
+  const hasXCounts = Number.isFinite(details?.x_posts_fetched) && Number.isFinite(details?.x_users_fetched);
   const webCalls = Number.isFinite(details?.web_search_calls)
     ? details.web_search_calls
     : (Array.isArray(result?.output) ? result.output.filter(item => item?.type === 'web_search_call').length : null);
   const toolMicroUsd = tool === 'web_search'
     ? (webCalls === null ? toolAllowance : webCalls * 5_000)
-    : hasToolCounts
-      ? (Math.max(0, Number(details.x_posts_fetched) || 0) * 5_000 + Math.max(0, Number(details.x_users_fetched) || 0) * 10_000)
+    : hasXCounts
+      ? (Math.max(0, details.x_posts_fetched) * 5_000 + Math.max(0, details.x_users_fetched) * 10_000)
       : toolAllowance;
   const actualMicroUsd = measured.costUsd == null
     ? amountMicroUsd
