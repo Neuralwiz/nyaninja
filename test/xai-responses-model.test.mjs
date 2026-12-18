@@ -27,12 +27,14 @@ test('xAI Responses adapter streams text and converts function calls to runAgent
     }
   });
   const result = await model.complete({
+    runId: 'mission-run-42',
     messages: [{ role: 'user', content: 'Search' }],
     tools: [{ name: 'search_web', description: 'Search', inputSchema: { type: 'object', properties: { query: { type: 'string' } } } }],
     onEvent: event => events.push(event)
   });
   assert.equal(captured.url, 'https://api.x.ai/v1/responses');
   assert.equal(captured.body.model, 'grok-4.7');
+  assert.equal(captured.body.prompt_cache_key, 'nyaninja:mission-run-42');
   assert.equal(captured.body.stream, true);
   assert.equal(captured.body.tools[0].name, 'search_web');
   assert.deepEqual({ kind: result.kind, calls: result.calls }, { kind: 'tool_calls', calls: [{ id: 'call-7', name: 'search_web', arguments: { query: 'latest' } }] });
@@ -205,6 +207,32 @@ test('xAI model reserves mission spend before every provider request and settles
   assert.deepEqual(settlements.map(item => ({
     actualMicroUsd: item.actualMicroUsd, costSource: item.costSource, outcome: item.outcome
   })), [{ actualMicroUsd: 25_000, costSource: 'provider', outcome: 'completed' }]);
+});
+
+
+test('large base64 screenshots use an image-token allowance instead of raw payload bytes', async () => {
+  let reservation;
+  const model = createXaiResponsesModel({
+    apiKey: 'xai-test-secret',
+    model: 'grok-4.3',
+    maxOutputTokens: 64,
+    costBudget: {
+      async reserve(input) { reservation = input; return { reserved: true }; },
+      async settle() { return { settled: true }; }
+    },
+    fetchImpl: async () => sse({ type: 'response.completed', response: {
+      usage: { cost_in_usd_ticks: 100_000 },
+      output: [{ type: 'message', content: [{ type: 'output_text', text: 'seen' }] }]
+    } })
+  });
+  await model.complete({
+    messages: [{ role: 'user', content: [
+      { type: 'input_text', text: 'Inspect this screenshot.' },
+      { type: 'input_image', image_url: 'data:image/jpeg;base64,' + 'A'.repeat(1_000_000), detail: 'high' }
+    ] }]
+  });
+  assert.ok(reservation.amountMicroUsd < 100_000,
+    'a large base64 representation must not be mistaken for hundreds of thousands of text tokens');
 });
 
 test('xAI model reserves more for large contexts before contacting the provider', async () => {
