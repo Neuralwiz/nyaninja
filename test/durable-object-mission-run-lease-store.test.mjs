@@ -252,6 +252,7 @@ test('owner continuation authorization is durable, immutable and explicitly revo
     missionId: identity.missionId, authorizationId: 'authorization-0001', ownerId: 'owner-1', now: 3_000
   }), { revoked: true, reused: false });
   assert.equal((await first.getContinuationAuthorization({ missionId: identity.missionId, now: 3_001 })).effectiveStatus, 'revoked');
+  assert.equal((await continuationAuthorization(second)).authorized, false);
 });
 
 test('continuation atomically advances one generation and duplicate claim IDs are idempotent', async () => {
@@ -387,6 +388,31 @@ test('continuation wakeup limit is consumed once per successful generation only'
   }));
   assert.equal(second.claimed, false);
   assert.equal(second.reason, 'MISSION_CONTINUATION_WAKEUP_LIMIT');
+});
+
+
+test('continuation heartbeat cannot extend beyond the remaining authorized runtime budget', async () => {
+  const db = storage();
+  const store = createDurableObjectMissionRunLeaseStore({ storage: db, leaseMs: 20_000 });
+  await claim(store);
+  await store.settle({ ...identity, generation: 1, status: 'completed', now: 1_500 });
+  await continuationAuthorization(store);
+  const started = await store.claimContinuation(continuationClaim({
+    now: 2_000,
+    budget: { remainingRunMs: 60_000, remainingToolCalls: 10,
+      remainingModelCostMicroUsd: 100_000, requiresPaidModel: true }
+  }));
+  assert.equal(started.claimed, true);
+  assert.equal(started.continuationDeadlineAt, 62_000);
+  assert.deepEqual(await store.heartbeat({
+    missionId: identity.missionId, runId: 'next-run', attemptId: 'next-attempt',
+    generation: 2, now: 59_000
+  }), { renewed: true });
+  assert.equal(Date.parse((await store.get({ missionId: identity.missionId })).leaseExpiresAt), 62_000);
+  assert.deepEqual(await store.heartbeat({
+    missionId: identity.missionId, runId: 'next-run', attemptId: 'next-attempt',
+    generation: 2, now: 62_000
+  }), { renewed: false });
 });
 
 test('Mission erasure removes its persisted continuation authorization', async () => {
