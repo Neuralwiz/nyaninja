@@ -15,7 +15,7 @@ Routing is deterministic and intentionally conservative: it selects a model, not
 
 ## Mission spend ceiling
 
-New Mission cost records default to **USD 1.00**. `MISSION_MODEL_COST_BUDGET_USD` remains the deployment override. Existing Durable Object records keep their already-persisted ceiling; changing the default does not silently rewrite historical Mission budgets.
+New Mission cost records default to **USD 1.00**. `MISSION_MODEL_COST_BUDGET_USD` remains the deployment override. Existing Durable Object records above the active configured ceiling are clamped downward on read/reserve/settlement. A later increase in deployment configuration never silently raises a Mission's already-persisted ceiling.
 
 ## Preflight reservation
 
