@@ -578,10 +578,15 @@ async function searchWebWithXai(apiKey, query, signal, { tool = 'web_search', co
   };
   if (!(cache instanceof Map)) return load();
   let pending = cache.get(cacheKey);
-  if (!pending) {
-    pending = load();
-    cache.set(cacheKey, pending);
+  if (pending) {
+    await pending;
+    return {
+      answer: 'This exact search was already executed earlier in this Mission. Reuse its earlier answer and citations; no additional provider request was made.',
+      sources: [], cost: { costUsd: 0, costSource: 'cached' }, cached: true
+    };
   }
+  pending = load();
+  cache.set(cacheKey, pending);
   try { return await pending; }
   catch (error) {
     // Only an explicit provider 429 is safe to replay. Keep ambiguous outcomes cached
@@ -1644,6 +1649,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     }
   };
   const rememberSearch = result => {
+    if (result?.cached === true) return result;
     const text = String(result?.answer ?? '');
     const urls = [...(Array.isArray(result?.sources) ? result.sources.map(source => source?.url).filter(Boolean) : []), ...linksIn(text)];
     evidenceSearches.push({ text, urls });
