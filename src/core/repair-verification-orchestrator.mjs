@@ -35,6 +35,7 @@ function buildEvidenceSummary(result) {
     browserStatus: result?.browserStatus ?? 'not_run',
     browserArtifactDigest: result?.browserEvidence?.artifactDigest ?? null,
     browserErrorCount: result?.browserEvidence?.errorCount ?? null,
+    browserScreenshotDigest: result?.browserEvidence?.screenshotDigest ?? null,
     reason: result?.reason ?? null
   };
 }
@@ -193,7 +194,9 @@ export function createRepairVerificationOrchestrator({
             buildResult?.artifactManifest?.workspaceRevision === state.sourceRevision &&
             buildResult?.browserEvidence?.readyState === 'complete' &&
             buildResult?.browserEvidence?.screenshotCaptured === true &&
-            buildResult?.browserEvidence?.errorCount === 0;
+            /^[a-f0-9]{64}$/.test(buildResult?.browserEvidence?.screenshotDigest ?? '') &&
+            Number.isSafeInteger(buildResult?.browserEvidence?.errorCount) &&
+            buildResult.browserEvidence.errorCount === 0;
           const browserFailed = browserStatus === 'failed';
           const browserNotRun = browserStatus === 'not_run' || buildResult?.artifactStatus !== 'captured';
           await record('compiled_artifact_browser_run',
@@ -204,7 +207,8 @@ export function createRepairVerificationOrchestrator({
                 status: buildResult?.browserEvidence?.status ?? null,
                 errorCount: buildResult?.browserEvidence?.errorCount ?? null,
                 readyState: buildResult?.browserEvidence?.readyState ?? null,
-                title: buildResult?.browserEvidence?.title ?? null
+                title: buildResult?.browserEvidence?.title ?? null,
+                screenshotDigest: buildResult?.browserEvidence?.screenshotDigest ?? null
               }) } : {}),
               ...(browserPassed ? { artifactDigest } : {}),
               ...(!browserPassed ? { reason: buildResult?.browserEvidence?.reason ?? 'COMPILED_ARTIFACT_BROWSER_RUN_NOT_PROVEN' } : {})
@@ -258,16 +262,25 @@ export function createRepairVerificationOrchestrator({
       }
 
       const status = finalStatus(checks);
-      const finalEvidence = evidenceDigest({
-        actionDigest: state.actionDigest, capsuleSha256: state.capsuleSha256,
-        sourceRevision: state.sourceRevision, snapshotDigest, attempt, checks
-      });
+      const delivery = {
+        schema: 'nyaninja/mission-delivery-evidence/v1',
+        projectId, missionId, actionDigest: state.actionDigest,
+        capsuleSha256: state.capsuleSha256, sourceRevision: state.sourceRevision,
+        snapshotDigest, attempt,
+        artifactDigest: checks.find(check => check.id === 'project_build')?.artifactDigest ?? null,
+        buildEvidenceDigest: checks.find(check => check.id === 'project_build')?.evidenceDigest ?? null,
+        browserEvidenceDigest: checks.find(check => check.id === 'compiled_artifact_browser_run')?.evidenceDigest ?? null,
+        verifierEvidenceDigest: checks.find(check => check.id === 'independent_verifier')?.evidenceDigest ?? null,
+        checks
+      };
+      const finalEvidence = evidenceDigest(delivery);
       await append(projectId, missionId, 'mission.repair_verification_completed', {
-        ...base, evidenceDigest: finalEvidence, status
+        ...base, evidenceDigest: finalEvidence, deliverySchema: delivery.schema,
+        deliveryDigest: finalEvidence, status
       }, 'repair-verification-complete:' + state.actionDigest + ':' + attempt, attempt);
       mission = await coordinator.getMission({ projectId, missionId });
       emit?.({ type: 'repair.verification_completed', missionId, attempt, status });
-      return { status, missionId, attempt, snapshotDigest, checks, finalEvidenceDigest: finalEvidence };
+      return { status, missionId, attempt, snapshotDigest, checks, delivery, deliveryDigest: finalEvidence, finalEvidenceDigest: finalEvidence };
     }
   });
 }
