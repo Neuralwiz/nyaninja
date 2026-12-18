@@ -605,7 +605,8 @@ const ASSET_FAILURE_TEXT = Object.freeze({
   PROJECT_ASSET_PATH_ALREADY_CLAIMED: 'sökvägen används redan'
 });
 
-export { summarizeProjectOutcome } from './project-outcome.mjs';
+import { summarizeProjectOutcome } from './project-outcome.mjs';
+export { summarizeProjectOutcome };
 const SOURCE_VIOLATION = /^(?:UNBACKED_FACT|QUOTE_NOT_ON_READ_PAGE|LINK_NOT_READ):/;
 export function chatAnswerPolicy({ sourceEvidence = null } = {}) {
   const researchEvidence = () => { try { const evidence = sourceEvidence?.(); return evidence?.applies ? evidence : null; } catch { return null; } };
