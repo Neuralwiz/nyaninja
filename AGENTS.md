@@ -13,6 +13,14 @@
 11. No placeholder capabilities, decorative status, duplicate engines or speculative abstractions without a working vertical slice.
 12. Report exact commit SHA, checks run, checks not run, and whether CI/runtime/browser/deployment evidence exists.
 
+## Product and source ownership
+
+- The canonical ownership/reuse rules are in [Ecosystem source-of-truth and selective adaptation](docs/architecture/ecosystem-source-of-truth.md). Read it before cross-repository work or any new agent/browser/runtime capability.
+- NyaNinja WebAgent work always targets this repository. `Neuralwiz/agent` is a frozen legacy experiment, not a runtime dependency or alternate implementation target. Ninja remains a separate product. Serpent and Serpent Omega are reference sources only.
+- Adapt useful invariants into existing NyaNinja Operator, Mission, capability registry, policy, journal, evidence and verifier paths. Never copy a parallel agent loop, Mission state machine, journal, memory store, project registry or scheduler.
+- Every cross-project reuse must document the exact source commit/files, NyaNinja destination path, reuse decision, contract/security mapping, tests and removal of any superseded path. If an existing NyaNinja path already provides the outcome, repair or extend it instead.
+- Do not delete the legacy Agent repository, Worker, custom domain or Durable Object data until the separate retirement gates in the canonical document are satisfied.
+
 ## Deploying (Cloudflare)
 
 - `wrangler.jsonc` top level is **production**: Worker `nyaninja-repair-control`, custom domain `nyaninja.cryptchat.chat` (declared in config), `workers_dev` off. Never change its name with a name-only config edit. A reviewed rename must transfer all four Durable Object namespaces and cut over the custom domain without losing project state.
