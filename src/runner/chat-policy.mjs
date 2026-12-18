@@ -77,7 +77,7 @@ export function chatReasoningEffort({ message = '' } = {}) {
   return null;
 }
 
-export function chatAgentPolicy({ message = '' } = {}) {
+export function chatAgentPolicy({ message = '', modelProvider = 'xai' } = {}) {
   const quickGame = isQuickBoundedGameRequest(message);
   return runPolicy({
     maxSteps: quickGame ? 36 : 100,
@@ -87,7 +87,9 @@ export function chatAgentPolicy({ message = '' } = {}) {
     modelTimeoutMs: quickGame ? 240_000 : 300_000,
     modelIdleTimeoutMs: 75_000,
     maxModelRetries: quickGame ? 1 : 2,
-    maxModelTimeoutRetries: quickGame ? 0 : 1,
+    // Paid provider timeouts are ambiguous: the request may already have been billed.
+    // Local Ollama can safely retry because it does not create another paid API charge.
+    maxModelTimeoutRetries: modelProvider === 'ollama' && !quickGame ? 1 : 0,
     toolTimeoutMs: quickGame ? 180_000 : 360_000,
     maxToolInputChars: 56_000
   });
