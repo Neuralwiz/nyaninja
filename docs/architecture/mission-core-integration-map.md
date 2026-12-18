@@ -200,8 +200,8 @@ PR #249 is the current delivery-evidence candidate. Its initial syntax defect an
 ## Updated verification snapshot (2026-12-18)
 
 - PR #249: exact-head NyaNinja CI passed on `1650b7ac426ebaaba9e77db5c0f4899b0b25ce74` (run [50332716715](https://github.com/Neuralwiz/nyaninja/actions/runs/50332716715)). Keep it draft until the separate evidence/Browser acceptance gates and review are satisfied.
-- PR #250: documentation CI passed on `23d3010d5c8c6e0ff70bc53ff062fc59c7195473` (run [50332767181](https://github.com/Neuralwiz/nyaninja/actions/runs/50332767181)).
-- PR #251: cost-routing checks were running on initial head `44f2fafcc5d9...`; additional hardening commits now require fresh exact-head CI. Do not treat the initial run as validation of those follow-up changes.
+- PR #250: documentation CI passed on the prior head `23d3010d...`; after the latest internal Worker API extraction measurements and PR-convergence update, the current head is `7be5dac41214ee4ef4c5d07c66f9732a8d0bf73a` and needs its own fresh CI run.
+- PR #251: the follow-up hardening now requires the durable Mission budget adapter for production-paid xAI calls, classifies oversized reservations as ceiling refusals, aligns tests with the persisted-ceiling contract, and avoids premium routing on project names alone. Latest head is `60cd7357550311d26fd8e913f54f84d8d06e06b8`; NyaNinja CI and real-browser checks are running on that exact head (runs `50333556683`, `50333556695`, `50333556627`). The Game asset readability check passed (`50333556622`).
 - PR #248: prior CI passed on `2997a271...`; any later integration or rebase requires new checks.
 - No merge or production deployment is implied by these results.
 
