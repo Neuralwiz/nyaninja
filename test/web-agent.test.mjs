@@ -251,6 +251,17 @@ test('approval gate binds consequential actions to a single-use owner permit and
   const approved = await authorizeBrowserAct({ args: { type: 'click', ref: 'e7' }, runBrowser: target('Köp nu'), permits, projectId, missionId });
   assert.equal(approved.decision.allowed, true);
   assert.equal(approved.decision.requiresApproval, undefined);
+  const changedForm = await authorizeBrowserAct({
+    args: { type: 'click', ref: 'e7' },
+    runBrowser: target('Köp nu', { form: { ref: 'form0', method: 'post', controls: [
+      { tag: 'input', type: 'email', name: 'recipient', required: true },
+      { tag: 'button', type: 'submit', name: 'submit' }
+    ] } }),
+    permits, projectId, missionId
+  });
+  assert.equal(changedForm.decision.requiresApproval, true, 'a changed form structure must not inherit the prior approval');
+  const secretFree = JSON.stringify(changedForm.approvalRequest);
+  assert.equal(secretFree.includes('recipient'), false, 'raw form control names never leave the action digest');
   const replay = await authorizeBrowserAct({ args: { type: 'click', ref: 'e7' }, runBrowser: target('Köp nu'), permits, projectId, missionId });
   assert.equal(replay.decision.allowed, false, 'a consumed permit never authorizes a duplicate purchase');
   assert.equal((await authorizeBrowserAct({ args: { type: 'click', ref: 'e7' }, runBrowser: async () => ({ status: 'error' }), permits, projectId, missionId })).decision.allowed, false);
