@@ -82,8 +82,22 @@ export function decideExperimentStop(input) {
 function assertValidStopDecision(decision) {
   if (!isRecord(decision)) fail('EXPERIMENT_STOP_DECISION_REQUIRED');
   const { decisionDigest, ...body } = decision;
+  const validReasons = new Set(['proof_not_established', 'proof_stop', 'boundary_stop', 'emergency_stop']);
+  const expectedAction = body.stop === true
+    ? 'halt_experiment_and_revoke_run_permit'
+    : 'continue_within_existing_budget';
+  const evidence = body.evidenceDigests;
+  const evidenceValid = Array.isArray(evidence) && evidence.length <= 2 &&
+    evidence.every(item => HASH.test(item)) &&
+    (body.reason === 'proof_stop'
+      ? evidence.length === 2 && evidence[0] !== evidence[1]
+      : evidence.length === 0);
   if (!HASH.test(decisionDigest ?? '') || digest(body) !== decisionDigest ||
-      body.schema !== EXPERIMENT_STOP_POLICY || typeof body.stop !== 'boolean') {
+      body.schema !== EXPERIMENT_STOP_POLICY || typeof body.stop !== 'boolean' ||
+      !validReasons.has(body.reason) || body.stop !== (body.reason !== 'proof_not_established') ||
+      body.action !== expectedAction || !evidenceValid ||
+      !ID.test(body.missionId ?? '') || !ID.test(body.experimentId ?? '') ||
+      !HASH.test(body.scopeDigest ?? '') || !HASH.test(body.subjectDigest ?? '')) {
     fail('EXPERIMENT_STOP_DECISION_INVALID');
   }
   return body;
