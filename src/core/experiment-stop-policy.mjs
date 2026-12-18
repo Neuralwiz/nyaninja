@@ -89,6 +89,10 @@ function assertValidStopDecision(decision) {
   return body;
 }
 
+export function assertExperimentStopDecision(decision) {
+  return Object.freeze({ ...assertValidStopDecision(decision) });
+}
+
 export function assertExperimentMayContinue(decision) {
   const body = assertValidStopDecision(decision);
   if (body.stop) fail('EXPERIMENT_ALREADY_STOPPED');
