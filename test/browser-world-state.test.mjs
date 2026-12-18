@@ -84,6 +84,52 @@ test('browser_snapshot exposes bounded World State and journals only its compact
   assert.ok(!JSON.stringify(receipt).includes('value'));
 });
 
+test('snapshot after native-dialog tab recovery starts a fresh observation epoch', async () => {
+  const tools = createBrowserTools({
+    runBrowser: async () => ({
+      status: 'completed',
+      result: { nyaninja: {
+        kind: 'snapshot',
+        recoveredBlockedPage: 'https://example.com/alert.html',
+        snapshot: page([node('recovered')], 'https://example.com/alert.html')
+      } }
+    })
+  });
+  const snapshotTool = tools.find(tool => tool.name === 'browser_snapshot');
+  const output = await snapshotTool.execute({});
+  assert.equal(output.status, 'ok');
+  assert.equal(output.worldState.elements[0].ref, 'recovered');
+  assert.match(output.notice, /replaced it with a fresh tab/);
+  assert.equal(snapshotTool.toReceiptOutput({ output }).worldState.seq, 2);
+});
+
+test('browser action invalidates the prior observation before refs can be reused', async () => {
+  let call = 0;
+  const tools = createBrowserTools({
+    runBrowser: async () => {
+      call++;
+      if (call === 1) return {
+        status: 'completed',
+        result: { nyaninja: { kind: 'snapshot', snapshot: page([node('go')]) } }
+      };
+      return {
+        status: 'completed',
+        result: { nyaninja: {
+          kind: 'act',
+          before: { url: 'https://example.com/catalog', textDigest: 'before', activeRef: null, scrollY: 0 },
+          after: { url: 'https://example.com/next', textDigest: 'after', activeRef: null, scrollY: 0 }
+        } }
+      };
+    }
+  });
+  const snapshotTool = tools.find(tool => tool.name === 'browser_snapshot');
+  const actTool = tools.find(tool => tool.name === 'browser_act');
+  assert.equal((await snapshotTool.execute({})).status, 'ok');
+  const action = await actTool.execute({ type: 'navigate', url: 'https://example.com/next' });
+  assert.equal(action.status, 'ok');
+  assert.equal(snapshotTool.toReceiptOutput({ output: await snapshotTool.execute({}) }).worldState.diff.navigated, false);
+});
+
 test('a late browser response cannot replace a newer in-flight observation', () => {
   const world = new BrowserWorldState();
   const olderRequest = world.beginObservation('active');
