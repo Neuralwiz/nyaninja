@@ -341,7 +341,12 @@ test('continuation authorization cannot be replayed against a different plan or 
   await claim(store);
   await store.settle({ ...identity, generation: 1, status: 'completed', now: 1_500 });
   await continuationAuthorization(store);
-  const wrongPlan = await store.claimContinuation(continuationClaim({ planDigest: 'd'.repeat(64) }));
+  const wrongPlanDigest = 'd'.repeat(64);
+  const wrongPlan = await store.claimContinuation(continuationClaim({
+    planDigest: wrongPlanDigest,
+    checkpoint: { ...continuationEvidence().checkpoint, planDigest: wrongPlanDigest },
+    runnerSettlement: { ...continuationEvidence().runnerSettlement, planDigest: wrongPlanDigest }
+  }));
   assert.equal(wrongPlan.claimed, false);
   assert.equal(wrongPlan.reason, 'MISSION_CONTINUATION_NOT_AUTHORIZED');
   await store.revokeContinuation({
