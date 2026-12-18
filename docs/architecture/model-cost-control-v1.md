@@ -23,7 +23,7 @@ Before every xAI Responses request, the adapter reserves the larger of:
 - the existing minimum reservation (USD 0.15); and
 - a conservative request estimate derived from the UTF-8 byte length of serialized input/tool definitions, the model's published input/output prices, the configured maximum output tokens, long-context pricing and a 25% margin.
 
-The reservation is made before network I/O. If the Mission has insufficient remaining budget, the provider is not contacted. Provider-reported usage wins at settlement; token-derived usage is next; if usage is absent, the full reservation is charged conservatively. An outcome that cannot be established remains reserved and is charged conservatively on expiry.
+The reservation is made before network I/O. If the Mission has insufficient remaining budget, the provider is not contacted. Production Worker model construction also requires the durable Mission budget adapter; if that adapter is unavailable, paid xAI model construction fails closed rather than silently running unmetered. Provider-reported usage wins at settlement; token-derived usage is next; if usage is absent, the full reservation is charged conservatively. An outcome that cannot be established remains reserved and is charged conservatively on expiry.
 
 This is a preflight exposure bound based on the maintained price table, not a guarantee against a provider changing prices or billing rules without notice. Actual provider cost is reconciled and any overrun remains visible.
 
