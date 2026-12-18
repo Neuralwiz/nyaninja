@@ -58,9 +58,15 @@ test('working memory: plan updates are validated, bounded and only cite receipts
   assert.equal(memory.plan.filter(step => step.status === 'in_progress').length, 1, 'only one step stays in progress');
   assert.deepEqual(memory.findings, [{ text: 'Physics 30% faster', receipts: ['r3'] }]);
   assert.deepEqual(result.corrections.sort(), ['ONLY_ONE_STEP_IN_PROGRESS', 'UNKNOWN_RECEIPT_REFERENCES_DROPPED']);
-  for (let index = 0; index < 5; index++) memory = applyPlanUpdate(memory, { findings: Array.from({ length: 10 }, (_, n) => ({ text: 'Finding ' + index + '-' + n })) }).memory;
+  const unsupported = applyPlanUpdate(memory, { findings: [{ text: 'Uncited model claim' }] }, { knownReceiptIds: new Set(['r3']) });
+  assert.equal(unsupported.memory.findings.length, 1, 'uncited claims are not persisted');
+  assert.ok(unsupported.corrections.includes('UNSUPPORTED_FINDING_DROPPED'));
+  for (let index = 0; index < 5; index++) memory = applyPlanUpdate(memory, {
+    findings: Array.from({ length: 10 }, (_, n) => ({ text: 'Finding ' + index + '-' + n, receipts: ['r3'] }))
+  }, { knownReceiptIds: new Set(['r3']) }).memory;
   assert.equal(memory.findings.length, MISSION_LIMITS.findings, 'oldest findings drop beyond the cap');
   assert.equal(memory.findings.at(-1).text, 'Finding 4-9');
+  assert.ok(memory.findings.every(finding => finding.receipts.length > 0), 'every retained finding has successful receipt references');
   memory = applyPlanUpdate(memory, { goal: 'A different mission' }).memory;
   assert.deepEqual([memory.goal, memory.plan.length, memory.findings.length], ['A different mission', 0, 0]);
   assert.equal(remainingPlanText(applyPlanUpdate(memory, { plan: [{ title: 'Write report', status: 'pending' }, { title: 'Done', status: 'done' }] }).memory),
@@ -143,7 +149,7 @@ test('context rebase replaces a huge conversation with a mission brief and keeps
     snapshots.push([...messages]);
     if (turn === 1) return calls(1, plan(['Read 12 sources', 'in_progress'], ['Summarise', 'pending']));
     if (turn <= 5) return calls(turn, ...[1, 2, 3].map(n => ({ name: 'read_source', arguments: { id: turn * 10 + n } })));
-    if (turn === 6) return calls(6, { name: 'update_plan', arguments: { plan: [{ title: 'Read 12 sources', status: 'done' }, { title: 'Summarise', status: 'done' }], findings: [{ text: 'All 12 read' }] } });
+    if (turn === 6) return calls(6, { name: 'update_plan', arguments: { plan: [{ title: 'Read 12 sources', status: 'done' }, { title: 'Summarise', status: 'done' }], findings: [{ text: 'All 12 read', receipts: ['r3'] }] } });
     return { kind: 'final', text: 'Summary.' };
   } };
   const events = [];
@@ -190,7 +196,7 @@ test('a 100-step mission runs end to end with parallel reads, rebases and an int
       const list = [{ name: 'read_source', arguments: { id: turn * 3 } }, { name: 'read_source', arguments: { id: turn * 3 + 1 } }];
       if (turn % 12 === 0) list.push({ name: 'update_plan', arguments: {
         plan: Array.from({ length: 8 }, (_, index) => ({ title: 'Phase ' + (index + 1), status: index + 1 < phase + 1 ? 'done' : index + 1 === phase + 1 ? 'in_progress' : 'pending' })),
-        findings: [{ text: 'Phase ' + phase + ' complete' }]
+        findings: [{ text: 'Phase ' + phase + ' complete', receipts: [String(messages.filter(message => message.role === 'tool' && message.name === 'read_source').at(-1)?.content ?? '').match(/\"receipt\":\"(r[0-9]+)\"/)?.[1] ?? ''] }]
       } });
       return calls(turn, ...list);
     }
