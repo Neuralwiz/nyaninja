@@ -123,17 +123,50 @@ jobs:
       - name: Run the browser exploit → repair → skeptic ratchet
         run: npm run game:browser-proof
 
-      - name: Record the exact revision and successful gate
+      - name: Require the core proof receipts and validate their states
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { readFile, stat } from 'node:fs/promises';
+
+          const required = [
+            'artifacts/exp-001.json',
+            'artifacts/chg-001.json',
+            'artifacts/exp001-chg001-bridge.json',
+            'artifacts/change-capsule.json',
+            'artifacts/studio-layout/studio-layout-proof.json',
+            'artifacts/browser-game-proof.json',
+            'artifacts/browser-game/runtime-capture-proof.json'
+          ];
+          const receipts = {};
+          for (const path of required) {
+            const info = await stat(path);
+            assert.ok(info.isFile() && info.size > 0, 'Missing or empty proof receipt: ' + path);
+            receipts[path] = JSON.parse(await readFile(path, 'utf8'));
+          }
+          assert.equal(receipts['artifacts/exp-001.json'].overall, 'passed');
+          assert.equal(receipts['artifacts/exp001-chg001-bridge.json'].status, 'passed');
+          assert.equal(receipts['artifacts/studio-layout/studio-layout-proof.json'].status, 'passed');
+          assert.equal(receipts['artifacts/browser-game-proof.json'].status, 'passed_pending_human_review',
+            'Browser adversarial proof must retain its human-review requirement.');
+          assert.ok(receipts['artifacts/change-capsule.json'].capsuleSha256);
+          assert.ok(receipts['artifacts/browser-game/runtime-capture-proof.json'].evidenceSha256);
+          process.stdout.write('CORE_PROOF_RECEIPTS_VALIDATED: ' + required.length + '\\n');
+          NODE
+
+      - name: Record the exact revision and automated proof outcome
         if: success()
         run: |
           {
-            echo "# Superior Engineering Loop: PASSED"
+            echo "# Superior Engineering Loop: AUTOMATED PROOFS PASSED"
             echo
             echo "- Commit: `$GITHUB_SHA`"
             echo "- Workflow run: `$GITHUB_RUN_ID`"
-            echo "- Mission-to-Runner-to-artifact chain: covered by the cross-component integration test in `npm test`."
-            echo "- Repair, sandbox, browser and adversarial proofs: all required steps completed."
-            echo "- This is a fixture/local proof. It does not claim a production deploy or a live paid-model E2E run."
+            echo "- Mission-to-Runner-to-artifact chain: passed in the cross-component integration test."
+            echo "- Repair, sandbox, build, Studio, WebAgent and adversarial automated checks: passed."
+            echo "- Required core receipts were present, non-empty and parsed successfully."
+            echo "- Browser adversarial proof remains `passed_pending_human_review`; automated success is not human sign-off or release approval."
+            echo "- This fixture/local gate does not claim a production deploy or a live paid-model E2E run."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the complete proof set and diagnostics
@@ -152,5 +185,5 @@ jobs:
             artifacts/slot-floor/
             artifacts/slot-webagent/
             artifacts/web-agent/
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 14
