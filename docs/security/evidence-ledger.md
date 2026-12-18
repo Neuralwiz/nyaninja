@@ -47,7 +47,7 @@ Runner task settlement is projected into the existing append-only Mission event 
 `runner_ev_<sha256>` evidence identifier under
 `nyaninja/runner-mission-evidence/v1`. Its identity binds the project, Mission, run,
 compiled plan digest, task and claim, Runner job, source commit, Runner payload digest,
-result and signed receipt digests, artifact digest, evaluator and verifier evidence,
+result and signed receipt digests, artifact digest, declared evaluator identity and verifier evidence,
 and the exact Mission run fence (attempt and generation).
 
 The Mission reducer recomputes this identifier from the event payload and rejects
@@ -55,5 +55,7 @@ mismatches. It also requires the fence to match the Mission and run and validate
 attestation digests when attestation is required. This makes the Mission event a
 stable, hash-chained reference to the Runner's own signed receipt and independent
 verification evidence; it does not replace or duplicate the Runner receipt, RunJournal,
-or Evidence Ledger. Settlement remains at-least-once and idempotent through the
-existing Mission event idempotency key and reconciliation cursor.
+or Evidence Ledger. Settlement uses a schema-versioned Mission event idempotency key, so deployments that
+upgrade the evidence contract can append the richer evidence once without conflicting
+with a legacy settlement event. Retries within the same schema remain idempotent through
+the existing reconciliation cursor and Mission event store.
