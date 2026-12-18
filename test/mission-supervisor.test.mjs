@@ -192,6 +192,11 @@ test('all tasks must be independently verified before Mission can complete', () 
   const result = decide({ taskStates: states });
   assert.equal(result.status, 'complete');
   assert.equal(result.reason, 'ALL_MISSION_TASKS_VERIFIED');
+  const alreadyDone = decide({
+    taskStates: states, authorization: null, checkpoint: null,
+    runFence: null, runnerSettlement: null, budget: null
+  });
+  assert.equal(alreadyDone.status, 'complete');
 });
 
 test('runtime budgets cannot exceed the persisted owner authorization ceilings', () => {
