@@ -40,7 +40,9 @@ const authorization = (extra = {}) => ({
 const taskStates = (extra = {}) => ({ ...extra });
 const checkpoint = states => createMissionContinuationCheckpoint({
   projectId: 'project-1', missionId: 'mission-1',
-  planDigest: compiledPlan.planDigest, sequence: 1, taskStates: states
+  planDigest: compiledPlan.planDigest,
+  runId: 'run-1', attemptId: 'attempt-1', generation: 3,
+  sequence: 1, taskStates: states
 });
 const runFence = (extra = {}) => ({
   missionId: 'mission-1', runId: 'run-1', attemptId: 'attempt-1',
@@ -59,7 +61,11 @@ const decide = (options = {}) => {
     authorization: options.authorization ?? authorization(),
     approvalPermit: options.approvalPermit ?? null,
     runFence: options.runFence ?? runFence(),
-    runnerSettlement: options.runnerSettlement ?? { status: 'reconciled' },
+    runnerSettlement: options.runnerSettlement ?? {
+      status: 'reconciled', projectId: 'project-1', missionId: 'mission-1',
+      planDigest: compiledPlan.planDigest, runId: 'run-1',
+      attemptId: 'attempt-1', generation: 3, receiptDigest: 'b'.repeat(64)
+    },
     budget: options.budget ?? budget(),
     now: options.now ?? 1_900_000_000_000
   });
@@ -118,6 +124,18 @@ test('approval state without exact plan-bound permit is blocked', () => {
 
 test('does not dispatch until Runner settlement has been reconciled', () => {
   const result = decide({ runnerSettlement: { status: 'pending' } });
+  assert.equal(result.status, 'wait');
+  assert.equal(result.reason, 'RUNNER_SETTLEMENT_NOT_RECONCILED');
+});
+
+test('Runner settlement must be bound to the exact Mission plan and generation', () => {
+  const result = decide({
+    runnerSettlement: {
+      status: 'reconciled', projectId: 'project-1', missionId: 'mission-1',
+      planDigest: compiledPlan.planDigest, runId: 'run-1',
+      attemptId: 'attempt-1', generation: 2, receiptDigest: 'b'.repeat(64)
+    }
+  });
   assert.equal(result.status, 'wait');
   assert.equal(result.reason, 'RUNNER_SETTLEMENT_NOT_RECONCILED');
 });
