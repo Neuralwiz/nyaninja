@@ -1,0 +1,80 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { BrowserWorldState, compactBrowserWorldObservation } from '../src/adapters/browser/browser-world-state.mjs';
+import { createBrowserTools } from '../src/adapters/browser/browser-tools.mjs';
+
+const page = (nodes, url = 'https://example.com/catalog?session=private') => ({
+  url, title: 'Catalog', totalNodes: nodes.length, nodes
+});
+const node = (ref, patch = {}) => ({
+  ref, role: 'button', name: 'Continue', visible: true, enabled: true, ...patch
+});
+
+test('browser world observation strips URL secrets and never persists field values', () => {
+  const snapshot = page([
+    node('e1', { name: 'Contact person@example.com' }),
+    node('e2', { role: 'textbox', name: 'Search', value: 'private form value' }),
+    node('e3', { role: 'textbox', name: 'Password', value: 'super-secret' })
+  ], 'https://owner:password@example.com/catalog?jwt=signed-secret#account');
+  const result = compactBrowserWorldObservation(snapshot);
+  const serialized = JSON.stringify(result);
+  assert.equal(result.url, 'https://example.com/catalog');
+  assert.match(result.elements[0].name, /\\[email\\]/);
+  assert.ok(!serialized.includes('private form value'));
+  assert.ok(!serialized.includes('super-secret'));
+  assert.ok(!serialized.includes('signed-secret'));
+  assert.ok(!serialized.includes('owner:password'));
+});
+
+test('browser world state diffs navigation, additions, removals and changed controls', () => {
+  const world = new BrowserWorldState();
+  const first = world.observe('active', page([node('a'), node('b')]), 1000);
+  const second = world.observe('active', page([node('b', { enabled: false }), node('c')], 'https://example.com/next'), 2000);
+  assert.equal(first.seq, 1);
+  assert.equal(second.seq, 2);
+  assert.equal(second.diff.navigated, true);
+  assert.deepEqual(second.diff.added, ['c']);
+  assert.deepEqual(second.diff.removed, ['a']);
+  assert.deepEqual(second.diff.changed, ['b']);
+});
+
+test('late observations cannot rewind state and returned snapshots cannot mutate stored state', () => {
+  const world = new BrowserWorldState();
+  world.observe('main', page([node('current')]), 2000);
+  assert.equal(world.observe('main', page([node('stale')]), 1500), null);
+  const copy = world.current('main');
+  copy.elements[0].name = 'tampered';
+  assert.equal(world.current('main').elements[0].name, 'Continue');
+});
+
+test('browser world state bounds tabs and controls and deduplicates refs', () => {
+  const world = new BrowserWorldState();
+  const controls = Array.from({ length: 100 }, (_, i) => node('ref-' + i));
+  controls.unshift(node('duplicate'), node('duplicate'));
+  const observed = world.observe('tab0', page(controls), 1);
+  assert.equal(observed.elements.length, 64);
+  assert.equal(observed.elements.filter(item => item.ref === 'duplicate').length, 1);
+  for (let i = 1; i < 12; i++) world.observe('tab' + i, page([]), i + 1);
+  assert.equal(world.tabs.size, 8);
+  assert.equal(world.current('tab0'), null);
+});
+
+test('browser_snapshot exposes bounded World State and journals only its compact summary', async () => {
+  let call = 0;
+  const tools = createBrowserTools({
+    runBrowser: async () => ({
+      status: 'completed',
+      result: { nyaninja: { kind: 'snapshot', snapshot: page(call++ === 0 ? [node('a')] : [node('a'), node('b')]) } }
+    })
+  });
+  const snapshotTool = tools.find(tool => tool.name === 'browser_snapshot');
+  const first = await snapshotTool.execute({});
+  const second = await snapshotTool.execute({});
+  assert.equal(first.status, 'ok');
+  assert.equal(first.worldState.seq, 1);
+  assert.deepEqual(second.worldState.diff.added, ['b']);
+  const receipt = snapshotTool.toReceiptOutput({ output: second });
+  assert.equal(receipt.worldState.seq, 2);
+  assert.ok(!JSON.stringify(receipt).includes('private'));
+  assert.ok(!JSON.stringify(receipt).includes('value'));
+});
