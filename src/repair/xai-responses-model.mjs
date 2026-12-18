@@ -186,7 +186,7 @@ function modelTelemetry(result, model) {
     reasoningTokens: count(usage.output_tokens_details?.reasoning_tokens)
   };
 }
-export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl = globalThis.fetch, maxOutputTokens = 2048, reasoningEffort = null, costBudget = null, requireCostBudget = false, costReservationMicroUsd = 150_000 } = {}) {
+export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl = globalThis.fetch, maxOutputTokens = 2048, reasoningEffort = null, costBudget = null, requireCostBudget = false, costReservationMicroUsd = 10_000 } = {}) {
   if (typeof apiKey !== 'string' || !apiKey.trim()) throw new Error('XAI_API_KEY_REQUIRED');
   if (typeof fetchImpl !== 'function') throw new Error('XAI_FETCH_REQUIRED');
   if (!Number.isInteger(maxOutputTokens) || maxOutputTokens < 64 || maxOutputTokens > 8192) throw new Error('XAI_OUTPUT_LIMIT_INVALID');
