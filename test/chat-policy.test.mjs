@@ -14,6 +14,8 @@ test('chat policy keeps bounded-game optimization narrow and backwards compatibl
   assert.equal(chatReasoningEffort({ message: prompt }), 'low');
   assert.equal(chatReasoningEffort({ message: 'Bygg ett stort RPG med berättelse' }), 'medium');
   assert.equal(chatReasoningEffort({ message: 'Explain DNS' }), null);
+  assert.equal(chatReasoningEffort({ message: 'What is the latest game engine news?' }), null);
+  assert.equal(chatReasoningEffort({ message: 'Build a multiplayer open-world game' }), 'medium');
 });
 
 test('chat model routing uses the economical model by default and escalates complex engineering', () => {
