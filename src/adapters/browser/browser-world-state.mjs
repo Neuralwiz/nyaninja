@@ -78,18 +78,27 @@ export class BrowserWorldState {
   constructor({ maxTabs = BROWSER_WORLD_LIMITS.tabs } = {}) {
     this.maxTabs = Math.max(1, Math.min(BROWSER_WORLD_LIMITS.tabs, Number.isSafeInteger(maxTabs) ? maxTabs : BROWSER_WORLD_LIMITS.tabs));
     this.tabs = new Map();
+    this.latestTicket = new Map();
     this.sequence = 0;
   }
 
-  observe(tabId, snapshot, observedAt = Date.now()) {
+  beginObservation(tabId = 'active') {
+    const key = typeof tabId === 'string' && tabId.trim() ? tabId.slice(0, 80) : 'active';
+    const ticket = ++this.sequence;
+    this.latestTicket.set(key, ticket);
+    return ticket;
+  }
+
+  observe(tabId, snapshot, observedAt = Date.now(), ticket = null) {
     const key = typeof tabId === 'string' && tabId.trim() ? tabId.slice(0, 80) : 'active';
     const at = Number.isSafeInteger(observedAt) && observedAt >= 0 ? observedAt : Date.now();
     const next = compactBrowserWorldObservation(snapshot);
     if (!next) return null;
     const previous = this.tabs.get(key);
-    if (previous && at < previous.observedAt) return null;
+    if (ticket !== null && this.latestTicket.get(key) !== ticket) return null;
+    if (ticket === null && previous && at < previous.observedAt) return null;
     const entry = {
-      seq: ++this.sequence,
+      seq: ticket ?? ++this.sequence,
       observedAt: at,
       ...next,
       diff: diffObservations(previous, next)
@@ -106,10 +115,12 @@ export class BrowserWorldState {
   }
 
   invalidate(tabId = 'active') {
+    this.latestTicket.delete(tabId);
     return this.tabs.delete(tabId);
   }
 
   clear() {
     this.tabs.clear();
+    this.latestTicket.clear();
   }
 }
