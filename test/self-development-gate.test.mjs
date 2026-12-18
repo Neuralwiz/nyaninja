@@ -129,3 +129,13 @@ test('a digest-bound receipt is deterministic for the same normalized evidence',
   const second = evaluateSelfDevelopmentGate(input());
   assert.equal(first.receiptDigest, second.receiptDigest);
 });
+
+test('review independence is case-insensitive for account identities', () => {
+  const authorCase = input();
+  authorCase.review.reviewerId = 'BUILDER';
+  assert.throws(() => evaluateSelfDevelopmentGate(authorCase), /SELF_DEVELOPMENT_REVIEW_NOT_INDEPENDENT/);
+
+  const verifierCase = input();
+  verifierCase.review.reviewerId = 'CI-TESTS';
+  assert.throws(() => evaluateSelfDevelopmentGate(verifierCase), /SELF_DEVELOPMENT_REVIEW_NOT_INDEPENDENT/);
+});
