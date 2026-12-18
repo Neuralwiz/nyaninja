@@ -76,7 +76,8 @@ test('Superior Engineering Loop proves plan → Runner → durable settlement �
         queuedJob = {
           jobId: 'a'.repeat(32), projectId: input.projectId, missionId: input.missionId,
           runId: input.runId, missionTask: structuredClone(input.missionTask),
-          missionFence: structuredClone(missionFence), payloadDigest: sha('runner-job-payload')
+          missionFence: structuredClone(missionFence), payloadDigest: sha('runner-job-payload'),
+          evaluator: structuredClone(input.evaluator)
         };
         return { job: queuedJob, created: true };
       }
