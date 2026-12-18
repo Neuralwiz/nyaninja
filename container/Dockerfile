@@ -1,4 +1,4 @@
-FROM public.ecr.aws/docker/library/node:22-bookworm-slim
+FROM public.ecr.aws/docker/library/node:22.24.0-bookworm-slim
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV npm_config_update_notifier=false
