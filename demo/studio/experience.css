@@ -182,7 +182,7 @@ body { -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility; }
 .attach-screenshot:focus-visible { outline:2px solid var(--accent-strong);outline-offset:2px; }
 .attach-screenshot:disabled { opacity:.35;cursor:not-allowed; }
 .studio .send {
-  width:44px;min-width:44px;height:44px;border-radius:14px;
+  width:44px; min-width:44px; height:44px; border-radius:14px;
   background:#e9edfa;color:#11151e;box-shadow:0 2px 8px rgba(0,0,0,.18);
   transition:transform .16s,background .16s,opacity .16s;
 }
