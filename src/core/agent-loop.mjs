@@ -352,7 +352,7 @@ export async function runAgent({
  }
  // Long-mission working memory (opt-in): plan, findings, stall and early-quit guards, context rebase.
  const planTool={...UPDATE_PLAN_TOOL,capabilities:[],effects:[],approvalPolicy:'policy',idempotency:'per_call'};
- const toolsForModel=()=>forceFinal?[]:[...registry.listForModel({capabilities:toolCapabilities}),...(mission?[planTool]:[])];
+ const toolsForModel=()=>forceFinal?[]:[...registry.listForModel({capabilities:toolCapabilities}).filter(tool=>!suppressedTools.has(tool.name)),...(mission?[planTool]:[])];
  const withRemainingPlan=text=>mission?String(text??'')+remainingPlanText(mission):text;
  for(let step=nextStep;step<=policy.maxSteps;step++) {
   if(signal?.aborted)return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
