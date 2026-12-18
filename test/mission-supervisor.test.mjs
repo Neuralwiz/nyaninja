@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { canonicalJson } from '../src/core/journal.mjs';
 import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
 import {
   createMissionContinuationCheckpoint,
@@ -91,19 +93,20 @@ test('expired or exhausted continuation authorization fails closed', () => {
 });
 
 test('approval-required Mission waits for its exact durable owner permit', () => {
-  const actionDigest = 'a'.repeat(64);
+  const action = {
+    projectId: 'project-1', missionId: 'mission-1',
+    planDigest: compiledPlan.planDigest, taskId: 'inspect'
+  };
+  const actionDigest = createHash('sha256').update(canonicalJson(action)).digest('hex');
+  const expiresAt = '2035-01-01T00:00:00.000Z';
   const result = decide({
     mission: mission({ state: 'waiting_for_approval', pendingApproval: {
-      planDigest: compiledPlan.planDigest, actionDigest,
+      planDigest: compiledPlan.planDigest, actionDigest, expiresAt,
       permitId: 'permit-1', taskId: 'inspect'
     } }),
     approvalPermit: {
       status: 'pending', projectId: 'project-1', missionId: 'mission-1',
-      ownerId: 'project-1', actionDigest, permitId: 'permit-1',
-      action: {
-        projectId: 'project-1', missionId: 'mission-1',
-        planDigest: compiledPlan.planDigest, taskId: 'inspect'
-      }
+      ownerId: 'project-1', actionDigest, permitId: 'permit-1', expiresAt, action
     },
     authorization: null, checkpoint: null
   });
