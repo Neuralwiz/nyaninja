@@ -29,10 +29,15 @@ test('chat model routing uses the economical model by default and escalates comp
 test('chat policy preserves mission execution budgets', () => {
   const quick = chatAgentPolicy({ message: 'Skapa ett enkelt Snake-spel' });
   const normal = chatAgentPolicy({ message: 'Explain DNS' });
+  const paidNormal = chatAgentPolicy({ message: 'Explain DNS', modelProvider: 'xai' });
+  const localNormal = chatAgentPolicy({ message: 'Explain DNS', modelProvider: 'ollama' });
   assert.equal(quick.maxSteps, 36);
   assert.equal(quick.maxToolCalls, 56);
   assert.equal(normal.maxSteps, 100);
   assert.equal(normal.maxToolCalls, 300);
+  assert.equal(paidNormal.maxModelTimeoutRetries, 0);
+  assert.equal(localNormal.maxModelTimeoutRetries, 1);
+  assert.equal(quick.maxModelTimeoutRetries, 0);
 });
 
 test('asset scope follows current task and product intent', () => {
