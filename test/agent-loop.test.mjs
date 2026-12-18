@@ -453,7 +453,7 @@ test('tool failure diagnostics reach the model and receipts with secrets redacte
  const seen=[];const events=[];let turn=0;
  const registry=new ToolRegistry().register({
   name:'terminal_exec',description:'Run a shell command',risk:'write',
-  execute:async()=>{throw new Error('container snapshot failed: authorization=Bearer super-secret-token');}
+  execute:async()=>{throw new Error('container snapshot failed: authorization=Bearer super-secret-token GITHUB_PAT=github_pat_abcdefghijklmnopqrstuvwxyz DATABASE_URL=postgres://private-user:private-pass@db.example/app');}
  });
  const model={complete:async({messages})=>{
   seen.push(structuredClone(messages));turn++;
@@ -467,7 +467,7 @@ test('tool failure diagnostics reach the model and receipts with secrets redacte
  const feedback=seen[1].find(message=>message.role==='tool'&&message.toolCallId==='terminal-step-1');
  const feedbackText=JSON.stringify(feedback.content);
  assert.match(feedbackText,/container snapshot failed/);
- assert.doesNotMatch(feedbackText,/super-secret-token/);
+ assert.doesNotMatch(feedbackText,/super-secret-token|github_pat_abcdefghijklmnopqrstuvwxyz|private-user|private-pass/);
  assert.ok(events.some(event=>event.type==='agent.tool_failed'&&/container snapshot failed/.test(event.diagnostic)));
  const failed=result.receipts.find(receipt=>receipt.status==='failed');
  assert.match(failed.output.error,/container snapshot failed/);
