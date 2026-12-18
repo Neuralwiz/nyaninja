@@ -237,7 +237,7 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
           // The rejected request is still conservatively accounted before retrying.
           await settleCall(reservationId, reservedMicroUsd, 'conservative_estimate', 'failed');
           effort = null;
-          ({ response, reservationId } = await send());
+          ({ response, reservationId, reservedMicroUsd } = await send());
         }
       } catch (cause) {
         if (signal?.aborted || cause?.code === 'COST_CEILING_EXCEEDED' || cause?.code === 'COST_SETTLEMENT_UNAVAILABLE') throw cause;
