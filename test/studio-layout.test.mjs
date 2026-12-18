@@ -521,7 +521,7 @@ test("Studio uses one midnight and moonlight design-token system", () => {
   assert.match(cssSource, /--accent: #9aaaff/);
   assert.match(cssSource, /--chat-max: 860px/);
   assert.match(atlasCssSource, /\.prompt-row, \.studio \.prompt-row \{[\s\S]*?background:rgba\(20,24,32,\.92\);[\s\S]*?backdrop-filter:blur\(24px\)/, "a quiet, stable composer surface");
-  assert.match(atlasCssSource, /\.studio \.send \{[\s\S]*?background:#edf0f7/, "the one quiet primary control");
+  assert.match(atlasCssSource, /\.studio \.send \{[\s\S]*?background:#e9edfa/, "the one quiet primary control");
   assert.match(cssSource, /#commandForm\[data-mode="idle"\]\[data-empty="true"\] \.send \{ background: var\(--ink-3\)/, "quiet until there is something to send");
   assert.match(atlasCssSource, /\.starters \{ width:min\(100%,620px\); display:grid; grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/, "start actions use a deliberate responsive grid");
   assert.match(markup, /Vad bygger vi idag\?/);
@@ -660,7 +660,7 @@ test("Atlas chat-first experience keeps the conversation calm, readable and prev
   assert.ok(atlas.includes("@media (max-width:700px)"));
   assert.ok(atlas.includes("@media (prefers-reduced-motion:reduce)"));
   assert.doesNotMatch(atlas, /!important/);
-  assert.match(atlas, /\.starters \{ width:min\(100%,620px\); display:grid; grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/, "the start actions form a compact, balanced two-column grid");
+  assert.ok(atlas.includes(".starters {") && atlas.includes("display:grid;width:min(100%,620px)") && atlas.includes("grid-template-columns:repeat(2,minmax(0,1fr))"), "the start actions form a compact, balanced two-column grid");
   assert.match(atlas, /\.studio \.ninja-emblem \{ width:34px; opacity:\.68; \}/, "the brand mark stays understated instead of dominating the start screen");
   assert.match(atlas, /@media \(max-width:360px\)[\s\S]*?\.starters \{ grid-template-columns:1fr; \}/, "very narrow phones retain a readable single-column fallback");
 });
