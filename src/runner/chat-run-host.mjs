@@ -71,10 +71,22 @@ export class NyaNinjaChatRunHost extends DurableObject {
             authorization.revokedAt != null || authorization.expiresAt <= Date.now()) {
           return new Response('{"ok":false,"error":"MISSION_CONTINUATION_AUTHORIZATION_INACTIVE"}', { status: 403 });
         }
+        const lease = await project.getMissionRunLease({ missionId: grant.missionId });
+        const now = Date.now();
+        if (!lease || lease.status !== 'running' || lease.runId !== grant.runId ||
+            lease.attemptId !== grant.attemptId || lease.generation !== grant.generation ||
+            lease.continuationClaimId !== grant.claimId ||
+            !Number.isSafeInteger(lease.continuationDeadlineAt) || lease.continuationDeadlineAt <= now) {
+          return new Response('{"ok":false,"error":"MISSION_CONTINUATION_RUN_FENCE_REJECTED"}', { status: 403 });
+        }
+        const maxRunMs = Math.min(authorization.maxRunMs, lease.continuationDeadlineAt - now);
+        if (maxRunMs < 1_000) {
+          return new Response('{"ok":false,"error":"MISSION_CONTINUATION_WINDOW_TOO_SHORT"}', { status: 409 });
+        }
         const continuation = {
           schema: 'nyaninja/mission-chat-continuation/v1',
           ...consumed.handoff,
-          maxRunMs: authorization.maxRunMs,
+          maxRunMs,
           maxToolCalls: authorization.maxToolCalls,
           maxModelCostMicroUsd: authorization.maxModelCostMicroUsd
         };
