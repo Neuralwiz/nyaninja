@@ -433,7 +433,7 @@ export function reduceMission(current, event) {
         'resultDigest', 'verificationStatus', 'reason',
         'evidenceSchema', 'evidenceId', 'runId', 'sourceCommitSha',
         'payloadDigest', 'receiptDigest', 'artifactDigest', 'missionRunFence',
-        'verifierId', 'evaluatorSha256', 'verificationEvidenceDigest',
+        'verifierId', 'evaluatorId', 'evaluatorSha256', 'verificationEvidenceDigest',
         'attestationRequired', 'verifierProfileDigest', 'implementationSha256',
         'environmentSha256', 'challengeDigest', 'attestationDigest'
       ]);
@@ -475,6 +475,8 @@ export function reduceMission(current, event) {
             !/^[a-f0-9]{64}$/.test(payload.verificationEvidenceDigest ?? '') ||
             typeof payload.verifierId !== 'string' || !payload.verifierId.trim() ||
             payload.verifierId.length > 160 ||
+            typeof payload.evaluatorId !== 'string' || !payload.evaluatorId.trim() ||
+            payload.evaluatorId.length > 160 ||
             typeof payload.attestationRequired !== 'boolean') {
           fail('MISSION_TASK_EVIDENCE_BINDING_INVALID');
         }
@@ -498,6 +500,7 @@ export function reduceMission(current, event) {
           resultDigest: payload.resultDigest,
           receiptDigest: payload.receiptDigest,
           artifactDigest: payload.artifactDigest ?? null,
+          evaluatorId: payload.evaluatorId,
           evaluatorSha256: payload.evaluatorSha256,
           verifierId: payload.verifierId,
           verificationEvidenceDigest: payload.verificationEvidenceDigest,
