@@ -1,13 +1,14 @@
 /* ==========================================================================
-   NyaNinja Studio — design system v5 "Lantern"
-   A night workbench: a lantern-lit stage where the game is built, and a quiet
-   conversation beside it. One stylesheet, one source of truth, in cascade order:
-     1. Fonts & tokens   5. Conversation     9. Libraries & menu
-     2. Base             6. Work trace      10. Preview, toast, utilities
-     3. Shell & header   7. Evidence cards  11. Responsive
-     4. Stage & home     8. Composer        12. Motion preferences (last)
-   Every component has exactly one base rule. Breakpoints change tokens or
-   layout only; they never restyle a component from scratch.
+   NyaNinja Studio — core shell, shared tokens and component foundations.
+   Stylesheet layers are loaded in index.html in this order:
+     1. studio.css     shell, shared tokens and foundational components
+     2. chat/chat.css  live tool activity, plans and run timeline
+     3. assets.css     project asset library
+     4. experience.css final conversation, typography and responsive polish
+
+   Keep global tokens and layout primitives here. Conversation-specific
+   refinements belong in experience.css; streamed activity components belong
+   in chat/chat.css. Prefer editing the owning layer over appending overrides.
    ========================================================================== */
 
 /* 1. Fonts & tokens -------------------------------------------------------- */
