@@ -1,9 +1,11 @@
 # Repair Intelligence v1 — evidence-bounded learning for NyaNinja
 
-Status: active implementation specification; candidate selector, repair episodes, shared-journal integration, Failure Intelligence v1, scoped strategy retrieval and baseline differential diagnostics are implemented  
+Status: **historical implementation specification; source baseline 2026-12-03**  
 Repository: `Neuralwiz/nyaninja`  
-Original source baseline: `548fe57c9a907b11d6df697f8d2fae28341e0f0c`; Repair Intelligence implementation through `a76ab2262c67a48a8764b76b7a11c8f7b877d4a4`  
-Depends on: the existing Repair Agent, Change Capsule, Pattern Engine, Evidence Ledger, sandbox evaluator and self-repair proof workflow.
+Historical source baseline: `548fe57c9a907b11d6df697f8d2fae28341e0f0c`; implementation snapshot through `a76ab2262c67a48a8764b76b7a11c8f7b877d4a4`  
+Depends on the existing Repair Agent, Change Capsule, Pattern Engine, Evidence Ledger, sandbox evaluator and self-repair proof workflow.
+
+> This document preserves the design and source observations from its stated baseline. It is not a live implementation inventory. Re-check the current `main` source, tests and exact CI run before treating any listed capability, recommendation or test status as current. `ARCHITECTURE.md` and the executable contracts take precedence for system-wide ownership and current implementation boundaries.
 
 ## 1. Product decision
 
@@ -453,7 +455,7 @@ Repair Intelligence v1 is complete only when:
 9. Cache hit and performance claims are independently measured.
 10. A full model-generated repair proof runs against the current main SHA, with separate verifier and CAS/rollback evidence.
 
-**Recommended immediate order from the current main: finish Slice D with compatibility-aware retrieval and memory ablation → implement bounded executable experiments (Slice E) → build the Repair Gauntlet (Slice F).** Candidate selection, episodes, fingerprints and the first retrieval integration are already in source; their newest regression tests still need CI confirmation.
+**Historical recommendation (at the source baseline above):** finish Slice D with compatibility-aware retrieval and memory ablation → implement bounded executable experiments (Slice E) → build the Repair Gauntlet (Slice F). Do not use this as a current sprint queue. Reconcile each slice against current `main`, existing tests and the authoritative Mission/Repair implementation before scheduling work.
 
 
 ## Change Capsule v2 — explicit identity, execution and verification boundaries
