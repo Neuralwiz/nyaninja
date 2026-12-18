@@ -54,11 +54,18 @@ test('Superior Engineering Loop proves plan → Runner → durable settlement �
         capability: { id: 'runner.code', version: '1' },
         risk: 'write', permissions: ['workspace.write'], dependsOn: [],
         context: {}, resultSchema: 'nyaninja/task-result/v1'
+      }, {
+        id: 'prepare-verification',
+        goal: 'Consume the verified implementation result and prepare the artifact verification stage.',
+        capability: { id: 'local.audit', version: '1' },
+        risk: 'read', permissions: [], dependsOn: ['implement-and-test'],
+        context: {}, resultSchema: 'nyaninja/task-result/v1'
       }]
     },
-    capabilityProfiles: [{
-      id: 'runner.code', version: '1', permissions: ['workspace.write'], maxRisk: 'write'
-    }]
+    capabilityProfiles: [
+      { id: 'runner.code', version: '1', permissions: ['workspace.write'], maxRisk: 'write' },
+      { id: 'local.audit', version: '1', permissions: [], maxRisk: 'read' }
+    ]
   });
 
   const taskStore = createMemoryMissionTaskStore();
@@ -91,8 +98,13 @@ test('Superior Engineering Loop proves plan → Runner → durable settlement �
   const dispatched = await runMissionTaskGraph({
     compiledPlan, store: taskStore, missionFence: fence,
     authorizeTask: async () => ({ allowed: true, approved: true }),
-    executeTask: input => runnerExecutor.executeTask(input),
-    verifyTask: async () => { throw new Error('Deferred Runner work must be verified by the Runner evaluator.'); }
+    executeTask: input => input.task.id === 'implement-and-test'
+      ? runnerExecutor.executeTask(input)
+      : { preparedFromRunnerArtifact: true, artifactDigest },
+    verifyTask: async ({ resultDigest, task }) => {
+      if (task.id === 'implement-and-test') throw new Error('Deferred Runner work must be verified by the Runner evaluator.');
+      return { status: 'passed', resultDigest, verifier: 'independent-preparation-verifier' };
+    }
   });
   assert.equal(dispatched.status, 'in_progress');
   assert.equal(dispatched.taskStates['implement-and-test'].status, 'running');
@@ -142,12 +154,27 @@ test('Superior Engineering Loop proves plan → Runner → durable settlement �
     { settled: 1, pending: 0, projected: 1 }
   );
 
+  const continued = await runMissionTaskGraph({
+    compiledPlan, store: taskStore, missionFence: fence,
+    authorizeTask: async () => ({ allowed: true, approved: true }),
+    executeTask: async ({ task }) => ({
+      preparedFromRunnerArtifact: true,
+      artifactDigest,
+      taskId: task.id
+    }),
+    verifyTask: async ({ resultDigest }) => ({
+      status: 'passed', resultDigest, verifier: 'independent-preparation-verifier'
+    })
+  });
+  assert.equal(continued.status, 'completed', 'the dependent task may run only after Runner settlement verification');
+
   const settledStates = await taskStore.getTaskStates({
     projectId, missionId, planDigest: compiledPlan.planDigest
   });
   assert.equal(settledStates['implement-and-test'].claimId, queuedJob.missionTask.claimId);
   assert.equal(settledStates['implement-and-test'].verification.status, 'passed');
-  assert.deepEqual(deriveTaskReadiness(compiledPlan, settledStates).map(item => item.status), ['verified']);
+  assert.equal(settledStates['prepare-verification'].verification.status, 'passed');
+  assert.deepEqual(deriveTaskReadiness(compiledPlan, settledStates).map(item => item.status), ['verified', 'verified']);
 
   const activity = projectChatActivityFromEvents(missionEvents, 120, { runId, attemptId });
   assert.equal(activity.length, 1);
@@ -221,6 +248,7 @@ test('Superior Engineering Loop proves plan → Runner → durable settlement �
 
   const wholeChainPassed =
     dispatched.status === 'in_progress' &&
+    continued.status === 'completed' &&
     reconciled.pending === 0 &&
     reconciled.projected === 1 &&
     deriveTaskReadiness(compiledPlan, settledStates).every(item => item.status === 'verified') &&
