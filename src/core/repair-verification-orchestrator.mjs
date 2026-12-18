@@ -35,6 +35,7 @@ function buildEvidenceSummary(result) {
     browserStatus: result?.browserStatus ?? 'not_run',
     browserArtifactDigest: result?.browserEvidence?.artifactDigest ?? null,
     browserErrorCount: result?.browserEvidence?.errorCount ?? null,
+    browserScreenshotDigest: result?.browserEvidence?.screenshotDigest ?? null,
     reason: result?.reason ?? null
   };
 }
@@ -193,6 +194,7 @@ export function createRepairVerificationOrchestrator({
             buildResult?.artifactManifest?.workspaceRevision === state.sourceRevision &&
             buildResult?.browserEvidence?.readyState === 'complete' &&
             buildResult?.browserEvidence?.screenshotCaptured === true &&
+            /^[a-f0-9]{64}$/.test(buildResult?.browserEvidence?.screenshotDigest ?? '') &&
             buildResult?.browserEvidence?.errorCount === 0;
           const browserFailed = browserStatus === 'failed';
           const browserNotRun = browserStatus === 'not_run' || buildResult?.artifactStatus !== 'captured';
@@ -204,7 +206,8 @@ export function createRepairVerificationOrchestrator({
                 status: buildResult?.browserEvidence?.status ?? null,
                 errorCount: buildResult?.browserEvidence?.errorCount ?? null,
                 readyState: buildResult?.browserEvidence?.readyState ?? null,
-                title: buildResult?.browserEvidence?.title ?? null
+                title: buildResult?.browserEvidence?.title ?? null,
+                screenshotDigest: buildResult?.browserEvidence?.screenshotDigest ?? null
               }) } : {}),
               ...(browserPassed ? { artifactDigest } : {}),
               ...(!browserPassed ? { reason: buildResult?.browserEvidence?.reason ?? 'COMPILED_ARTIFACT_BROWSER_RUN_NOT_PROVEN' } : {})
