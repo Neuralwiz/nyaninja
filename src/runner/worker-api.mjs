@@ -560,18 +560,32 @@ function webSources(result, query = '') {
   }
   return filterSearchSourcesForIntent(query, sources).slice(0, 12);
 }
-async function searchWebWithXai(apiKey, query, signal, { tool = 'web_search', costBudget, runId } = {}) {
+async function searchWebWithXai(apiKey, query, signal, { tool = 'web_search', costBudget, runId, cache = null } = {}) {
   if (typeof query !== 'string' || !query.trim() || query.length > 400) throw new Error('SEARCH_QUERY_INVALID');
-  const result = await runXaiSearchRequest({ apiKey, query, signal, tool, costBudget, runId });
-  const sources = webSources(result, query);
-  let answer = sanitizePortalSearchAnswer(query, responseText(result).slice(0, 6000), sources);
-  if (isPortalDiscoveryQuery(query) && !isAppDirectoryQuery(query)) {
-    if (!sources.length) answer += '\nNo plausible first-party portal candidate was found in the returned search sources. Do not open an app-store listing or unrelated page; refine the service identity or ask the owner.';
-    else answer += '\nPortal discovery status: candidate links only, not yet verified official login endpoints. Inspect the first-party service site and follow its own sign-in navigation before opening a login page.';
+  const cacheKey = tool + ':' + query.trim().toLocaleLowerCase('en-US').replace(/\\s+/g, ' ');
+  const load = async () => {
+    const result = await runXaiSearchRequest({ apiKey, query, signal, tool, costBudget, runId });
+    const sources = webSources(result, query);
+    let answer = sanitizePortalSearchAnswer(query, responseText(result).slice(0, 6000), sources);
+    if (isPortalDiscoveryQuery(query) && !isAppDirectoryQuery(query)) {
+      if (!sources.length) answer += '\nNo plausible first-party portal candidate was found in the returned search sources. Do not open an app-store listing or unrelated page; refine the service identity or ask the owner.';
+      else answer += '\nPortal discovery status: candidate links only, not yet verified official login endpoints. Inspect the first-party service site and follow its own sign-in navigation before opening a login page.';
+    }
+    return { answer, sources, cost: result.nyaninjaCost ?? null, ...(isPortalDiscoveryQuery(query) && !isAppDirectoryQuery(query) ? {
+      intent: { kind: 'portal_discovery', status: sources.length ? 'candidates_found' : 'no_matching_candidates', candidatesAreVerified: false }
+    } : {}) };
+  };
+  if (!(cache instanceof Map)) return load();
+  let pending = cache.get(cacheKey);
+  if (!pending) {
+    pending = load();
+    cache.set(cacheKey, pending);
   }
-  return { answer, sources, cost: result.nyaninjaCost ?? null, ...(isPortalDiscoveryQuery(query) && !isAppDirectoryQuery(query) ? {
-    intent: { kind: 'portal_discovery', status: sources.length ? 'candidates_found' : 'no_matching_candidates', candidatesAreVerified: false }
-  } : {}) };
+  try { return await pending; }
+  catch (error) {
+    if (cache.get(cacheKey) === pending) cache.delete(cacheKey);
+    throw error;
+  }
 }
 // Owner-facing Swedish names for tools; the English tool descriptions are for the model only.
 const HANDOFF_WAIT_MS = 270_000;
@@ -1593,7 +1607,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     concurrency: 'parallel',
     execute: async ({ query }, context) => {
       const constrainedQuery = constrainPortalSearchQuery(query, body.message);
-      return rememberSearch(await searchWebWithXai(env.XAI_API_KEY, constrainedQuery, context.signal, { costBudget: missionModelCostBudget, runId: missionId }));
+      return rememberSearch(await searchWebWithXai(env.XAI_API_KEY, constrainedQuery, context.signal, { costBudget: missionModelCostBudget, runId: missionId, cache: xaiSearchCache }));
     }
   });
   registry.register({
@@ -1609,7 +1623,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       required: ['query'], additionalProperties: false
     },
     concurrency: 'parallel',
-    execute: async ({ query }, context) => rememberSearch(await searchWebWithXai(env.XAI_API_KEY, query, context.signal, { tool: 'x_search', costBudget: missionModelCostBudget, runId: missionId }))
+    execute: async ({ query }, context) => rememberSearch(await searchWebWithXai(env.XAI_API_KEY, query, context.signal, { tool: 'x_search', costBudget: missionModelCostBudget, runId: missionId, cache: xaiSearchCache }))
   });
   }
 
@@ -1618,7 +1632,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   // per-run cache so paging through a long document does not refetch it.
   const webReadCache = new Map();
   // Everything this run actually read or searched: the evidence the answer's facts are checked against.
-  const evidencePages = new Map(), evidenceSearches = [];
+  const evidencePages = new Map(), evidenceSearches = [], xaiSearchCache = new Map();
   const rememberPage = doc => {
     if (doc?.url && typeof doc.text === 'string' && doc.text) {
       evidencePages.set(doc.url, { url: doc.url, text: doc.text + (doc.structured?.length ? '\n' + JSON.stringify(doc.structured) : '') });
