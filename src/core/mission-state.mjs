@@ -430,7 +430,10 @@ export function reduceMission(current, event) {
           planDigestValue !== planDigest) fail('MISSION_TASK_ACTIVITY_IDENTITY_INVALID');
       const allowedKeys = new Set([
         'taskId', 'activity', 'planDigest', 'claimId', 'runnerJobId',
-        'resultDigest', 'verificationStatus', 'reason'
+        'resultDigest', 'receiptDigest', 'artifactDigest', 'missionRunFence',
+        'verificationStatus', 'verifierId', 'evaluatorSha256', 'evidenceDigest',
+        'attestationRequired', 'verifierProfileDigest', 'implementationSha256',
+        'environmentSha256', 'challengeDigest', 'attestationDigest', 'reason'
       ]);
       if (Object.keys(payload).some(key => !allowedKeys.has(key))) fail('MISSION_TASK_ACTIVITY_FIELD_UNSUPPORTED');
       if (payload.claimId != null &&
@@ -443,6 +446,33 @@ export function reduceMission(current, event) {
       if (payload.resultDigest != null && !/^[a-f0-9]{64}$/.test(payload.resultDigest)) {
         fail('MISSION_TASK_ACTIVITY_RESULT_DIGEST_INVALID');
       }
+      for (const field of ['receiptDigest', 'artifactDigest', 'evaluatorSha256', 'evidenceDigest',
+        'verifierProfileDigest', 'implementationSha256', 'environmentSha256',
+        'challengeDigest', 'attestationDigest']) {
+        if (payload[field] != null && !/^[a-f0-9]{64}$/.test(payload[field])) {
+          fail('MISSION_TASK_ACTIVITY_' + field.toUpperCase() + '_INVALID');
+        }
+      }
+      if (payload.verifierId != null &&
+          (typeof payload.verifierId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/.test(payload.verifierId))) {
+        fail('MISSION_TASK_ACTIVITY_VERIFIER_INVALID');
+      }
+      if (payload.attestationRequired != null && typeof payload.attestationRequired !== 'boolean') {
+        fail('MISSION_TASK_ACTIVITY_ATTESTATION_INVALID');
+      }
+      if (payload.missionRunFence != null &&
+          (!isRecord(payload.missionRunFence) ||
+           payload.missionRunFence.missionId !== event.missionId ||
+           typeof payload.missionRunFence.runId !== 'string' || !payload.missionRunFence.runId.trim() ||
+           typeof payload.missionRunFence.attemptId !== 'string' || !payload.missionRunFence.attemptId.trim() ||
+           !Number.isSafeInteger(payload.missionRunFence.generation) || payload.missionRunFence.generation < 1)) {
+        fail('MISSION_TASK_ACTIVITY_FENCE_INVALID');
+      }
+      if (payload.attestationRequired === true &&
+          !['verifierProfileDigest', 'implementationSha256', 'environmentSha256', 'challengeDigest', 'attestationDigest']
+            .every(field => /^[a-f0-9]{64}$/.test(payload[field] ?? ''))) {
+        fail('MISSION_TASK_ACTIVITY_ATTESTATION_PROOF_INVALID');
+      }
       if (payload.verificationStatus != null &&
           !['passed', 'failed', 'not_run'].includes(payload.verificationStatus)) {
         fail('MISSION_TASK_ACTIVITY_VERIFICATION_INVALID');
@@ -454,7 +484,10 @@ export function reduceMission(current, event) {
       if (activity === 'task_started' && !payload.claimId) fail('MISSION_TASK_ACTIVITY_CLAIM_REQUIRED');
       if (activity === 'task_deferred' && (!payload.claimId || !payload.runnerJobId)) fail('MISSION_TASK_ACTIVITY_DEFERRED_INVALID');
       if (activity === 'task_completed' &&
-          (!payload.claimId || !payload.resultDigest || !payload.verificationStatus)) {
+          (!payload.claimId || !payload.runnerJobId || !payload.resultDigest ||
+           !payload.receiptDigest || !payload.artifactDigest || !payload.missionRunFence ||
+           payload.verificationStatus !== 'passed' || !payload.verifierId ||
+           !payload.evaluatorSha256 || !payload.evidenceDigest)) {
         fail('MISSION_TASK_ACTIVITY_COMPLETION_INVALID');
       }
       break;
