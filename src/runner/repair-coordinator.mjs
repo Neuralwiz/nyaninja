@@ -346,8 +346,71 @@ export class RepairCoordinator extends DurableObject {
   getMissionRecoverySnapshot(input) { return this.bridge.getMissionRecoverySnapshot(input); }
   authorizeProjectAccess(input) { return this.projectOwnerAccessStore.authorize(input); }
   getProjectExecutionNamespaceId(input) { return this.projectOwnerAccessStore.getExecutionNamespaceId(input); }
-  issueMissionContinuationHandoff(input) { return this.projectOwnerAccessStore.issueMissionContinuationHandoff(input); }
-  consumeMissionContinuationHandoff(input) { return this.projectOwnerAccessStore.consumeMissionContinuationHandoff(input); }
+  async issueMissionContinuationHandoff(input = {}) {
+    const { projectId, missionId, authorizationId, planDigest, claimId, runId, attemptId, generation, now = Date.now() } = input;
+    const authorization = await this.getMissionContinuationAuthorization({ missionId, now });
+    if (!authorization || authorization.enabled !== true || authorization.revokedAt != null ||
+        authorization.authorizationId !== authorizationId || authorization.planDigest !== planDigest ||
+        authorization.expiresAt <= now) {
+      return { issued: false, reason: 'MISSION_HANDOFF_AUTHORIZATION_NOT_ACTIVE' };
+    }
+    const mission = await this.getMission({ projectId, missionId });
+    if (!mission || mission.planDigest !== planDigest || mission.compiledPlan?.planDigest !== planDigest) {
+      return { issued: false, reason: 'MISSION_HANDOFF_PLAN_NOT_CURRENT' };
+    }
+    try {
+      await this.assertMissionContinuationClaim({
+        missionId, authorizationId, planDigest, claimId, runId, attemptId, generation, now
+      });
+    } catch {
+      return { issued: false, reason: 'MISSION_HANDOFF_CLAIM_NOT_ACTIVE' };
+    }
+    const lease = await this.getMissionRunLease({ missionId });
+    if (!Number.isSafeInteger(lease?.continuationDeadlineAt)) {
+      return { issued: false, reason: 'MISSION_HANDOFF_CLAIM_DEADLINE_UNAVAILABLE' };
+    }
+    try {
+      return {
+        issued: true,
+        ...this.projectOwnerAccessStore.issueMissionContinuationHandoff({
+          ...input, authorizationExpiresAt: authorization.expiresAt,
+          claimDeadlineAt: lease.continuationDeadlineAt, now
+        })
+      };
+    } catch (error) {
+      return { issued: false, reason: String(error?.message ?? 'MISSION_HANDOFF_ISSUE_FAILED') };
+    }
+  }
+  async consumeMissionContinuationHandoff(input = {}) {
+    const consumed = this.projectOwnerAccessStore.consumeMissionContinuationHandoff(input);
+    if (!consumed.authorized) return consumed;
+    const handoff = consumed.handoff;
+    const authorization = await this.getMissionContinuationAuthorization({
+      missionId: handoff.missionId, now: input.now ?? Date.now()
+    });
+    if (!authorization || authorization.enabled !== true || authorization.revokedAt != null ||
+        authorization.authorizationId !== handoff.authorizationId ||
+        authorization.planDigest !== handoff.planDigest ||
+        authorization.expiresAt <= (input.now ?? Date.now())) {
+      return { authorized: false, reason: 'MISSION_HANDOFF_AUTHORIZATION_REVOKED_OR_EXPIRED' };
+    }
+    const mission = await this.getMission({ projectId: handoff.projectId, missionId: handoff.missionId });
+    if (!mission || mission.planDigest !== handoff.planDigest ||
+        mission.compiledPlan?.planDigest !== handoff.planDigest) {
+      return { authorized: false, reason: 'MISSION_HANDOFF_PLAN_NOT_CURRENT' };
+    }
+    try {
+      await this.assertMissionContinuationClaim({
+        missionId: handoff.missionId, authorizationId: handoff.authorizationId,
+        planDigest: handoff.planDigest, claimId: handoff.claimId,
+        runId: handoff.runId, attemptId: handoff.attemptId,
+        generation: handoff.generation, now: input.now ?? Date.now()
+      });
+    } catch {
+      return { authorized: false, reason: 'MISSION_HANDOFF_CLAIM_NOT_ACTIVE' };
+    }
+    return consumed;
+  }
   revokeMissionContinuationHandoff(input) { return this.projectOwnerAccessStore.revokeMissionContinuationHandoff(input); }
   createWorldSession(input) { return this.worldSessionStore.create(input); }
   joinWorldSession(input) { return this.worldSessionStore.join(input); }
