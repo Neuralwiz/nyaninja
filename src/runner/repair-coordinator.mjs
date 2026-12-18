@@ -345,6 +345,7 @@ export class RepairCoordinator extends DurableObject {
   getJob(jobId) { return this.bridge.getJob(jobId); }
   getMissionRecoverySnapshot(input) { return this.bridge.getMissionRecoverySnapshot(input); }
   authorizeProjectAccess(input) { return this.projectOwnerAccessStore.authorize(input); }
+  getProjectExecutionNamespaceId(input) { return this.projectOwnerAccessStore.getExecutionNamespaceId(input); }
   createWorldSession(input) { return this.worldSessionStore.create(input); }
   joinWorldSession(input) { return this.worldSessionStore.join(input); }
   getWorldSessionState(input) { return this.worldSessionStore.state(input); }
