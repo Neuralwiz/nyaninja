@@ -101,13 +101,15 @@ export function createBrowserTools({
     }, additionalProperties: false },
     execute: async ({ maxNodes = 150, maxText = 4000, marks = true } = {}) => {
       emit({ type: 'execution.browser_started', tool: 'browser_snapshot' });
+      const observationTicket = browserWorldState.beginObservation('active');
       const raw = await runScopedBrowser(buildSnapshotProgram({ maxNodes, maxText, marks }));
       const evidence = evidenceOf(raw);
       const payload = evidence?.nyaninja;
       const output = payload?.snapshot
         ? (() => {
           const enrichedSnapshot = { ...payload.snapshot, websiteMap: buildWebsiteMap(payload.snapshot) };
-          const worldState = browserWorldState.observe('active', enrichedSnapshot);
+          const worldState = browserWorldState.observe('active', enrichedSnapshot, Date.now(), observationTicket);
+          if (!worldState) return { status: 'stale_observation', reason: 'BROWSER_OBSERVATION_SUPERSEDED', worldState: browserWorldState.current('active'), notice: noticeOf(raw), screenshot: null };
           return { status: 'ok', snapshot: enrichedSnapshot, worldState, marked: payload.marked === true, notice: noticeOf(raw), screenshot: deliverableScreenshot(evidence) };
         })()
         : { status: 'failed', reason: payload?.error ?? safeError(raw), notice: noticeOf(raw), screenshot: null };
