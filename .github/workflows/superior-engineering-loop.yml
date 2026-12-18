@@ -166,7 +166,7 @@ jobs:
             echo "- Mission-to-Runner-to-artifact chain: passed in the cross-component integration test."
             echo "- Repair, sandbox, build, Studio, WebAgent and adversarial automated checks: passed."
             echo "- Required core receipts were present, non-empty and parsed successfully."
-            echo "- Browser adversarial proof remains `passed_pending_human_review`; automated success is not human sign-off or release approval."
+            echo "- Repair bridge and browser adversarial proof remain `passed_pending_human_review`; automated success is not human sign-off or release approval."
             echo "- This fixture/local gate does not claim a production deploy or a live paid-model E2E run."
           } >> "$GITHUB_STEP_SUMMARY"
 
