@@ -523,7 +523,7 @@ test("Studio uses one midnight and moonlight design-token system", () => {
   assert.match(atlasCssSource, /\.prompt-row, \.studio \.prompt-row \{[\s\S]*?background:rgba\(18,21,29,\.94\);[\s\S]*?backdrop-filter:blur\(28px\)/, "a quiet, stable composer surface");
   assert.match(atlasCssSource, /\.studio \.send \{[\s\S]*?background:#e9edfa/, "the one quiet primary control");
   assert.match(cssSource, /#commandForm\[data-mode="idle"\]\[data-empty="true"\] \.send \{ background: var\(--ink-3\)/, "quiet until there is something to send");
-  assert.match(atlasCssSource, /\.starters \{ width:min\(100%,620px\); display:grid; grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/, "start actions use a deliberate responsive grid");
+  assert.match(atlasCssSource, /\.starters \{ display:grid;width:min\(100%,620px\);margin:30px auto 0;gap:9px; grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/, "start actions use a deliberate responsive grid");
   assert.match(markup, /Vad bygger vi idag\?/);
   assert.match(markup, /Bygg, undersök och förbättra – och se vad som faktiskt blev klart\./);
   // A desktop tool, not a page: breadcrumb, grouped history and one deliberate tools disclosure.
@@ -660,8 +660,8 @@ test("Atlas chat-first experience keeps the conversation calm, readable and prev
   assert.ok(atlas.includes("@media (max-width:700px)"));
   assert.ok(atlas.includes("@media (prefers-reduced-motion:reduce)"));
   assert.doesNotMatch(atlas, /!important/);
-  assert.match(atlas, /\.starters \{ width:min\(100%,620px\); display:grid; grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/, "the start actions form a compact, balanced two-column grid");
-  assert.match(atlas, /\.studio \.ninja-emblem \{ width:34px; opacity:\.68; \}/, "the brand mark stays understated instead of dominating the start screen");
+  assert.match(atlas, /\.starters \{ display:grid;width:min\(100%,620px\);margin:30px auto 0;gap:9px; grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/, "the start actions form a compact, balanced two-column grid");
+  assert.match(atlas, /\.studio \.ninja-emblem \{ width:34px;height:34px;margin:0 auto 2px;opacity:\.68; \}/, "the brand mark stays understated instead of dominating the start screen");
   assert.match(atlas, /@media \(max-width:360px\)[\s\S]*?\.starters \{ grid-template-columns:1fr; \}/, "very narrow phones retain a readable single-column fallback");
 });
 
@@ -692,7 +692,7 @@ test("The conversation adapts to its available workspace width, including beside
   assert.match(atlas, /@container conversation \(max-width: 460px\)/);
   assert.match(atlas, /@container conversation \(min-width: 900px\)/);
   assert.match(atlas, /\.studio \.chat-message\.user \{ max-width: 92%; \}/);
-  assert.match(atlas, /\.starters \{ grid-template-columns: 1fr; gap: 6px; \}/);
+  assert.match(atlas, /\.starters \{ grid-template-columns:repeat\(2,minmax\(0,1fr\)\);gap:8px; \}/);
 });
 
 test("The chat composer supports accessible native image selection on phones", async () => {
