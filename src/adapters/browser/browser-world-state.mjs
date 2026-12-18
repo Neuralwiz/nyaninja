@@ -10,9 +10,9 @@ export const BROWSER_WORLD_LIMITS = Object.freeze({
 
 function compactName(value) {
   return sanitizeBrowserText(String(value ?? '').replace(/\s+/g, ' ').trim())
-    .replace(/[\\w.+-]+@[\\w.-]+\\.[a-z]{2,}/gi, '[email]')
-    .replace(/\\b\\d{8,}\\b/g, '[number]')
-    .replace(/(?:github_pat_|gh[pousr]_|(?:xai|sk)-)[A-Za-z0-9_-]{10,}|bearer\\s+\\S{10,}/gi, '[token]')
+    .replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi, '[email]')
+    .replace(/\b\d{8,}\b/g, '[number]')
+    .replace(/(?:github_pat_|gh[pousr]_|(?:xai|sk)-)[A-Za-z0-9_-]{10,}|bearer\s+\S{10,}/gi, '[token]')
     .slice(0, BROWSER_WORLD_LIMITS.nameChars);
 }
 
