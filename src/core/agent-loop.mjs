@@ -651,6 +651,27 @@ export async function runAgent({
    const key='act_'+digest(idempotencyMaterialScoped).slice(0,32);
    let prior=await idempotency.get(key);
    if(prior) {
+    // A checkpoint can outlive a deployment. Never replay a receipt produced under a
+    // different (or legacy, un-fingerprinted) tool contract.
+    if(prior.contractDigest!==tool.contractDigest) {
+     const receipt=await record({
+      kind:'tool',name:tool.name,status:'unknown',input:call.arguments,
+      output:{
+       reason:'TOOL_CONTRACT_CHANGED_DURING_RECOVERY',
+       priorContractDigest:prior.contractDigest??null,
+       currentContractDigest:tool.contractDigest,
+       effectState:'reconciliation_required'
+      }
+     });
+     const recoveryHint='The registered tool contract changed since this operation was recorded. Do not repeat it or rely on its old output. Inspect the current external/project state and reconcile the effect before continuing.';
+     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
+      status:'unknown',reason:'TOOL_CONTRACT_CHANGED_DURING_RECOVERY',
+      priorContractDigest:prior.contractDigest??null,currentContractDigest:tool.contractDigest,
+      recoveryHint,receipt:receipt.id
+     })});
+     emit({type:'agent.tool_contract_mismatch',name:tool.name,receipt:receipt.id});
+     continue;
+    }
     // A provider-backed, read-only reconciliation may prove that an interrupted effect completed.
     // It may never authorize replay; ambiguous or absent evidence leaves the operation unknown.
     if(prior.status==='unknown'&&typeof tool.reconcile==='function') {
