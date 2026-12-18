@@ -108,6 +108,14 @@ const stub = {
   async heartbeatMissionRun() { return { renewed: true }; },
   async assertMissionRunFence() { return { valid: true, generation: 1 }; },
   async settleMissionRun() { return { settled: true }; },
+  async reserveMissionModelCost(input) {
+    calls.push(['reserveMissionModelCost', input]);
+    return { reserved: true, duplicate: false, budget: { budgetMicroUsd: 1_000_000, spentMicroUsd: 0, reservedMicroUsd: input.amountMicroUsd, remainingMicroUsd: 1_000_000 - input.amountMicroUsd } };
+  },
+  async settleMissionModelCost(input) {
+    calls.push(['settleMissionModelCost', input]);
+    return { settled: true, duplicate: false };
+  },
   async getMissionRunLease() { return null; },
   async getWorkspaceSnapshot() { calls.push(['getWorkspaceSnapshot']); return { revision: 1, fileCount: 1, files: [] }; },
   async createWorkspaceExecutionSnapshot() { calls.push(['createWorkspaceExecutionSnapshot']); return { snapshotId: 'b'.repeat(32), revision: 3, manifestSha256: 'c'.repeat(64), fileCount: 1, totalBytes: 18 }; },
