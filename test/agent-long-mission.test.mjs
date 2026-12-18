@@ -200,7 +200,7 @@ test('a 100-step mission runs end to end with parallel reads, rebases and an int
       const list = [{ name: 'read_source', arguments: { id: turn * 3 } }, { name: 'read_source', arguments: { id: turn * 3 + 1 } }];
       if (turn % 12 === 0) list.push({ name: 'update_plan', arguments: {
         plan: Array.from({ length: 8 }, (_, index) => ({ title: 'Phase ' + (index + 1), status: index + 1 < phase + 1 ? 'done' : index + 1 === phase + 1 ? 'in_progress' : 'pending' })),
-        findings: [{ text: 'Phase ' + phase + ' complete', receipts: [String(messages.filter(message => message.role === 'tool' && message.name === 'read_source').at(-1)?.content ?? '').match(/\"receipt\":\"(r[0-9]+)\"/)?.[1] ?? ''] }]
+        findings: [{ text: 'Phase ' + phase + ' complete', receipts: [toolReceipt(messages, 'read_source')] }],
       } });
       return calls(turn, ...list);
     }
