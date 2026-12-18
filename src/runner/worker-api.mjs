@@ -5590,7 +5590,7 @@ async function handleGitHubProjectRoutes(request, env, url, parts, projectId) {
       return response(409, { ok: false, error: 'GITHUB_SNAPSHOT_WORKSPACE_PREFLIGHT_BLOCKED', preflight });
     }
     const importId = createHash('sha256').update(
-      'nyaninja:github-workspace-import:v1\\n' + projectId + '\\n' + snapshotId + '\\n' + record.manifestSha256
+      'nyaninja:github-workspace-import:v1\n' + projectId + '\n' + snapshotId + '\n' + record.manifestSha256
     ).digest('hex');
 
     // A previous request may have committed the atomic import and then lost its HTTP response.
@@ -5642,7 +5642,7 @@ async function handleGitHubProjectRoutes(request, env, url, parts, projectId) {
           let content;
           try { content = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
           catch { throw new Error('GITHUB_SNAPSHOT_FILE_NOT_UTF8'); }
-          if (content.includes('\\0')) throw new Error('GITHUB_SNAPSHOT_FILE_NOT_TEXT');
+          if (content.includes('\0')) throw new Error('GITHUB_SNAPSHOT_FILE_NOT_TEXT');
           return { path: file.path, content };
         });
         const receipt = await project.importWorkspaceRepositorySnapshot({
