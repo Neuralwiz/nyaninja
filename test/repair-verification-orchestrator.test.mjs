@@ -311,7 +311,7 @@ test('delivery cannot be green when a Runner activity has no matching durable se
     type: 'mission.runner_activity',
     payload: {
       jobId: 'a'.repeat(32), state: 'completed',
-      missionTask: { taskId: 'repair-source', planDigest: digest('p'), claimId: 'claim_0123456789abcdef' }
+      missionTask: { taskId: 'repair-source', planDigest: 'd'.repeat(64), claimId: 'claim_0123456789abcdef' }
     }
   }];
   const result = await createRepairVerificationOrchestrator({
