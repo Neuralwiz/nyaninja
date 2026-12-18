@@ -123,6 +123,11 @@ export function decideMissionContinuation({
       : decision('blocked', 'MISSION_APPROVAL_STATE_UNTRUSTED');
   }
 
+  // A verified Mission is complete even if its optional continuation budget has expired.
+  if (readiness.every(item => item.status === 'verified')) {
+    return decision('complete', 'ALL_MISSION_TASKS_VERIFIED', { readiness });
+  }
+
   if (!validateAuthorization(authorization, { missionId: mission.missionId, planDigest: mission.planDigest, now })) {
     return decision('wait', 'AUTONOMOUS_CONTINUATION_NOT_AUTHORIZED_OR_BUDGET_EXHAUSTED');
   }
@@ -187,9 +192,6 @@ export function decideMissionContinuation({
   if (running.length) return decision('wait', 'MISSION_TASKS_STILL_RUNNING', {
     taskIds: running.map(item => item.taskId)
   });
-  if (readiness.every(item => item.status === 'verified')) {
-    return decision('complete', 'ALL_MISSION_TASKS_VERIFIED', { readiness });
-  }
   const ready = readiness.filter(item => item.status === 'ready').map(item => item.taskId);
   if (ready.length) return decision('continue', 'READY_TASKS_AVAILABLE', {
     taskIds: ready.slice(0, mission.compiledPlan.maxParallelism),
