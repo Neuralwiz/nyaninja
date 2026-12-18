@@ -724,9 +724,11 @@ test('a verified Proof-Then-Stop decision aborts the active task and prevents de
       assert.equal(accepted.stopped, true);
       return { shouldNotBeAccepted: true };
     },
-    verifyTask: async ({ resultDigest }) => { verifications++; return { status: 'passed', resultDigest }; }
+    verifyTask: async ({ resultDigest }) => { verifications++; return { status: 'passed', resultDigest }; },
+    verifyExperimentStopDecision: async ({ decision: candidate }) => ({ status: 'passed', decisionDigest: candidate.decisionDigest })
   });
   assert.equal(result.status, 'stopped');
+  assert.equal(result.proofVerified, true);
   assert.equal(result.reason, 'proof_stop');
   assert.equal(result.stopDecision.decisionDigest, decision.decisionDigest);
   assert.equal(executions, 1);
