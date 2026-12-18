@@ -16,6 +16,10 @@ A candidate starts from a recorded baseline. Candidate write paths are technical
 Build and test one vertical slice at a time. Avoid placeholder directories, duplicate registries, parallel job engines and broad dependencies until a demonstrated requirement justifies them.
 
 
+## Ecosystem ownership
+
+The canonical product/repository ownership and selective-reuse rules live in [Ecosystem source-of-truth and selective adaptation](docs/architecture/ecosystem-source-of-truth.md). NyaNinja is the only home of NyaNinja WebAgent. Ninja remains a separate product; Agent is a frozen legacy experiment; Serpent and Serpent Omega are reference sources, not competing runtimes. Any useful ideas must be adapted into the existing NyaNinja Operator/Mission/policy/journal/evidence path, never imported as a second agent stack.
+
 ## Implemented orchestration slice
 
 `src/core/agent-loop.mjs` provides a provider-neutral bounded loop. `ToolRegistry` is the explicit tool surface; `authorizeTool` is mandatory; external-risk actions are held for approval; and `answerPolicy` must validate final prose against the current run's receipts, with one no-tool repair attempt. Exact tool arguments receive deterministic idempotency keys. A tool timeout is recorded as `unknown`, and that action is not automatically repeated. `RunJournal` appends sequence-numbered SHA-256 chained receipts and can hydrate/verify a compatible store. The included store is currently in-memory; durable DO persistence and the actual model/tool adapters remain future integration work.
