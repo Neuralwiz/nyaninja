@@ -323,3 +323,69 @@ test('delivery cannot be green when a Runner activity has no matching durable se
   assert.equal(result.delivery.runnerEvidenceStatus, 'unknown');
   assert.equal(verifyMissionDeliveryEvidence(result.delivery, result.deliveryDigest).valid, false);
 });
+
+test('Runner delivery evidence requires a run-bound fence and strictly ordered journal sequences', async () => {
+  const cases = [
+    { name: 'fence run ID differs from runner run ID', fenceRunId: 'another-run' },
+    { name: 'fence attempt ID is empty', attemptId: '' },
+    { name: 'runner activity sequence is missing', runnerSeq: null },
+    { name: 'settlement does not follow runner activity', settlementSeq: 4 }
+  ];
+  for (const scenario of cases) {
+    const f = fixture({ buildResult: successfulBuild });
+    const missionFence = {
+      missionId: 'mission-1',
+      runId: scenario.fenceRunId ?? 'chat-run-1',
+      attemptId: scenario.attemptId ?? 'attempt-1',
+      generation: 3
+    };
+    const runnerSeq = scenario.runnerSeq === null ? undefined : (scenario.runnerSeq ?? 4);
+    const settlementSeq = scenario.settlementSeq ?? 5;
+    const jobId = 'a'.repeat(32);
+    const receiptDigest = digest('r');
+    const resultDigest = digest('s');
+    const verification = {
+      status: 'passed',
+      verifierId: 'runner-verifier',
+      evaluatorSha256: digest('e'),
+      evidenceDigest: digest('v')
+    };
+    f.coordinator.listMissionEvents = async () => [
+      {
+        projectId: 'project-1', missionId: 'mission-1',
+        ...(runnerSeq === undefined ? {} : { seq: runnerSeq }),
+        type: 'mission.runner_activity',
+        payload: {
+          jobId, state: 'completed', runId: 'chat-run-1',
+          missionFence, sourceCommitSha: 'c'.repeat(40),
+          payloadDigest: digest('p'), receiptDigest,
+          missionTask: {
+            taskId: 'repair-source', planDigest: 'd'.repeat(64),
+            claimId: 'claim_0123456789abcdef'
+          },
+          verification
+        }
+      },
+      {
+        projectId: 'project-1', missionId: 'mission-1', seq: settlementSeq,
+        type: 'mission.task_activity',
+        payload: {
+          activity: 'task_completed', runnerJobId: jobId, receiptDigest,
+          taskId: 'repair-source', planDigest: 'd'.repeat(64),
+          claimId: 'claim_0123456789abcdef', missionRunFence: missionFence,
+          verificationStatus: 'passed', verifierId: 'runner-verifier',
+          evaluatorSha256: digest('e'), evidenceDigest: digest('v'),
+          resultDigest, artifactDigest: digest('d')
+        }
+      }
+    ];
+    const result = await createRepairVerificationOrchestrator({
+      coordinator: f.coordinator, registry: f.registry, verifier: f.verifier,
+      verifierBinding: { capabilityId: 'project.build', capabilityVersion: '1', toolName: 'readonly_build_auditor' }
+    }).run({ projectId: 'project-1', missionId: 'mission-1' });
+    assert.equal(result.delivery.runnerEvidenceStatus, 'unknown', scenario.name);
+    assert.equal(result.delivery.status, 'unknown', scenario.name);
+    assert.equal(verifyMissionDeliveryEvidence(result.delivery, result.deliveryDigest).valid, false, scenario.name);
+  }
+});
+
