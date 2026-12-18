@@ -6522,6 +6522,114 @@ export async function handleRepairControlRequest(request, env) {
         return response(503, { ok: false, error: 'MISSION_REPLAY_UNAVAILABLE' });
       }
     }
+    const missionContinuationRunRoute = /^\/v1\/projects\/[^/]+\/missions\/([^/]+)\/continuation\/run$/.exec(url.pathname);
+    if (missionContinuationRunRoute) {
+      if (request.method !== 'POST') return response(405, { ok: false, error: 'METHOD_NOT_ALLOWED' });
+      const access = await authorizeProjectPreview(request, projectId, env);
+      if (access.response) return access.response;
+      let missionId;
+      try { missionId = decodeURIComponent(missionContinuationRunRoute[1]); }
+      catch { return response(400, { ok: false, error: 'MISSION_ID_INVALID' }); }
+      if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(missionId)) {
+        return response(400, { ok: false, error: 'MISSION_ID_INVALID' });
+      }
+      const project = access.project;
+      const now = Date.now();
+      try {
+        const mission = await project.getMission({ projectId, missionId });
+        if (!mission) return response(404, { ok: false, error: 'MISSION_NOT_FOUND' });
+        const authorization = await project.getMissionContinuationAuthorization({ missionId, now });
+        if (!authorization || authorization.enabled !== true || authorization.revokedAt != null ||
+            authorization.effectiveStatus !== 'enabled' || authorization.expiresAt <= now ||
+            authorization.planDigest !== mission.planDigest) {
+          return response(409, { ok: false, error: 'MISSION_CONTINUATION_NOT_AUTHORIZED' });
+        }
+        const previous = await project.getMissionRunLease({ missionId });
+        if (!previous || previous.status !== 'completed' || previous.planDigest !== mission.planDigest) {
+          return response(409, { ok: false, error: 'MISSION_CONTINUATION_PREVIOUS_RUN_NOT_SETTLED' });
+        }
+        const budgetSnapshot = await project.getMissionModelCostBudget({ missionId });
+        const requiresPaidModel = env.MODEL_PROVIDER !== 'ollama';
+        const budget = {
+          remainingRunMs: authorization.maxRunMs,
+          remainingToolCalls: authorization.maxToolCalls,
+          remainingModelCostMicroUsd: Math.min(
+            authorization.maxModelCostMicroUsd,
+            Number.isSafeInteger(budgetSnapshot?.remainingMicroUsd) ? budgetSnapshot.remainingMicroUsd : 0
+          ),
+          requiresPaidModel
+        };
+        const claimId = randomUUID();
+        const runId = 'mission-' + randomUUID();
+        const attemptId = randomUUID();
+        const claim = await project.claimMissionContinuation({
+          projectId, missionId, authorizationId: authorization.authorizationId,
+          planDigest: mission.planDigest, claimId,
+          previousRunId: previous.runId, previousAttemptId: previous.attemptId,
+          previousGeneration: previous.generation, runId, attemptId, budget, now
+        });
+        if (!claim?.claimed) return response(409, {
+          ok: false, error: claim?.reason || 'MISSION_CONTINUATION_CLAIM_REJECTED',
+          decision: claim?.decision ?? null
+        });
+        const handoff = await project.issueMissionContinuationHandoff({
+          projectId, missionId, authorizationId: authorization.authorizationId,
+          planDigest: mission.planDigest, claimId, runId, attemptId,
+          generation: claim.generation, now
+        });
+        if (!handoff?.issued) {
+          await project.settleMissionRun({
+            missionId, runId, attemptId, generation: claim.generation,
+            status: 'unknown', now: Date.now()
+          });
+          return response(503, { ok: false, error: handoff?.reason || 'MISSION_CONTINUATION_HANDOFF_ISSUE_FAILED' });
+        }
+        const events = await project.listMissionEvents({ projectId, missionId });
+        const originalGoal = missionHistoryFromEvents(events)
+          .find(item => item?.role === 'user' && typeof item.content === 'string')?.content;
+        if (typeof originalGoal !== 'string' || !originalGoal.trim() || originalGoal.length > 4000) {
+          await project.revokeMissionContinuationHandoff({ projectId, claimId });
+          await project.settleMissionRun({
+            missionId, runId, attemptId, generation: claim.generation,
+            status: 'unknown', now: Date.now()
+          });
+          return response(409, { ok: false, error: 'MISSION_CONTINUATION_ORIGINAL_GOAL_UNAVAILABLE' });
+        }
+        const ip = request.headers.get('cf-connecting-ip') || 'unknown';
+        const hosted = await liveRunHost(env, projectId, missionId).fetch('https://live-run/continue', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            url: request.url,
+            headers: { 'cf-connecting-ip': ip, 'x-nyaninja-project-key': access.projectKey },
+            body: {
+              projectId, missionId, message: originalGoal,
+              clientMessageId: 'mission-continuation-' + claimId
+            },
+            handoff: {
+              projectId, missionId, token: handoff.token,
+              authorizationId: authorization.authorizationId,
+              planDigest: mission.planDigest, claimId, runId, attemptId,
+              generation: claim.generation
+            }
+          })
+        });
+        if (!hosted.ok) {
+          await project.settleMissionRun({
+            missionId, runId, attemptId, generation: claim.generation,
+            status: 'unknown', now: Date.now()
+          });
+        }
+        const result = new Response(hosted.body, hosted);
+        if (hosted.ok) result.headers.set('set-cookie', projectAccessCookieHeader(projectId, access.projectKey));
+        return result;
+      } catch (error) {
+        return response(503, {
+          ok: false, error: String(error?.message ?? 'MISSION_CONTINUATION_DISPATCH_FAILED').slice(0, 120)
+        });
+      }
+    }
+
     const missionContinuationRoute = /^\/v1\/projects\/[^/]+\/missions\/([^/]+)\/continuation$/.exec(url.pathname);
     if (missionContinuationRoute && ['GET', 'POST', 'DELETE'].includes(request.method)) {
       const access = await authorizeProjectPreview(request, projectId, env);
