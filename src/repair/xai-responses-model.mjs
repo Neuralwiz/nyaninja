@@ -264,7 +264,10 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
       const settleRejected = async (reservationId, payload) => {
         const usage = payload?.usage ?? payload?.response?.usage;
         const measured = modelCallCost({ model, usage });
-        const actualMicroUsd = measured.costUsd == null ? 0 : Math.max(0, Math.round(measured.costUsd * 1_000_000));
+        const policyViolation = /policy|guideline|violation/i.test(String(payload?.error?.message ?? payload?.message ?? ''));
+        const actualMicroUsd = measured.costUsd == null
+          ? (policyViolation ? 50_000 : 0)
+          : Math.max(0, Math.round(measured.costUsd * 1_000_000));
         const costSource = measured.costSource === 'provider' ? 'provider' : 'estimate';
         await settleCall(reservationId, actualMicroUsd, costSource, 'failed');
       };
