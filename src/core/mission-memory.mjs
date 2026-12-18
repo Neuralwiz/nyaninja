@@ -57,7 +57,7 @@ export const UPDATE_PLAN_TOOL = Object.freeze({
             text: { type: 'string', minLength: 3, maxLength: MISSION_LIMITS.findingChars },
             receipts: { type: 'array', minItems: 1, maxItems: MISSION_LIMITS.receiptRefsPerFinding, items: { type: 'string', minLength: 1, maxLength: 40 } }
           },
-          required: ['text'], additionalProperties: false
+          required: ['text', 'receipts'], additionalProperties: false
         }
       },
       nextStep: { type: 'string', maxLength: MISSION_LIMITS.nextStepChars }
