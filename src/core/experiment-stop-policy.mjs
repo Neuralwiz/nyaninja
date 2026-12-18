@@ -79,13 +79,18 @@ export function decideExperimentStop(input) {
 }
 
 /** Fail closed if a stop decision is missing, malformed or has been altered. */
-export function assertExperimentMayContinue(decision) {
+function assertValidStopDecision(decision) {
   if (!isRecord(decision)) fail('EXPERIMENT_STOP_DECISION_REQUIRED');
   const { decisionDigest, ...body } = decision;
   if (!HASH.test(decisionDigest ?? '') || digest(body) !== decisionDigest ||
       body.schema !== EXPERIMENT_STOP_POLICY || typeof body.stop !== 'boolean') {
     fail('EXPERIMENT_STOP_DECISION_INVALID');
   }
+  return body;
+}
+
+export function assertExperimentMayContinue(decision) {
+  const body = assertValidStopDecision(decision);
   if (body.stop) fail('EXPERIMENT_ALREADY_STOPPED');
   return true;
 }
@@ -96,10 +101,10 @@ export async function appendExperimentStopDecision(journal, decision, {
   missionId,
   experimentId
 } = {}) {
-  assertExperimentMayContinue(decision);
+  const decisionBody = assertValidStopDecision(decision);
   if (!journal || typeof journal.append !== 'function' ||
       typeof runId !== 'string' || !ID.test(runId) ||
-      missionId !== decision.missionId || experimentId !== decision.experimentId ||
+      missionId !== decisionBody.missionId || experimentId !== decisionBody.experimentId ||
       journal.runId !== runId || (journal.missionId && journal.missionId !== missionId)) {
     fail('EXPERIMENT_STOP_JOURNAL_FENCE_MISMATCH');
   }
@@ -107,7 +112,7 @@ export async function appendExperimentStopDecision(journal, decision, {
     kind: 'event',
     name: 'experiment.stop_decision',
     status: decision.stop ? 'failed' : 'not_run',
-    input: { missionId, experimentId, runId, scopeDigest: decision.scopeDigest },
+    input: { missionId, experimentId, runId, scopeDigest: decisionBody.scopeDigest },
     output: { decision: structuredClone(decision), decisionDigest: decision.decisionDigest }
   });
 }
