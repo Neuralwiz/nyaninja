@@ -510,6 +510,12 @@ export function reduceMission(current, event) {
           challengeDigest: payload.challengeDigest ?? null,
           attestationDigest: payload.attestationDigest ?? null
         };
+        const fence = payload.missionRunFence;
+        if (!fence || fence.missionId !== missionId || fence.runId !== payload.runId ||
+            typeof fence.attemptId !== 'string' || !fence.attemptId.trim() ||
+            !Number.isSafeInteger(fence.generation) || fence.generation < 1) {
+          fail('MISSION_TASK_EVIDENCE_FENCE_INVALID');
+        }
         const expectedEvidenceId = 'runner_ev_' +
           createHash('sha256').update(canonicalJson(identity)).digest('hex');
         if (payload.evidenceId !== expectedEvidenceId) fail('MISSION_TASK_EVIDENCE_ID_MISMATCH');
