@@ -1374,7 +1374,8 @@ test('public chat runs the durable agent, invokes web search and forwards screen
     assert.match(stream, /"status":"completed"/);
     assert.equal(callsToXai.length, 3);
     assert.equal(callsToXai[0].url, 'https://api.x.ai/v1/responses');
-    assert.equal(callsToXai[0].body.model, 'grok-4.7');
+    assert.equal(callsToXai[0].body.model, 'grok-4.3');
+    assert.equal(callsToXai[0].body.max_output_tokens, 4096);
     assert.equal(callsToXai[0].body.stream, true);
     assert.equal(callsToXai[0].body.tools[0].name, 'search_web');
     assert.ok(callsToXai[0].body.input.some(item =>
