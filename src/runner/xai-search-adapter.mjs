@@ -94,13 +94,15 @@ export async function runXaiSearchRequest({
   if (!response.ok) {
     let payload = null;
     try { payload = await response.clone().json(); } catch {}
-    if (response.status === 429) {
+    const message = payload?.error?.message ?? payload?.message ?? '';
+    if (response.status === 429 || (response.status === 400 && /policy|guideline|violation/i.test(String(message)))) {
       const measured = modelCallCost({ model: MODEL, usage: payload?.usage ?? payload?.response?.usage });
-      const actualMicroUsd = measured.costUsd == null ? 0 : Math.max(0, Math.round(measured.costUsd * 1_000_000));
+      const actualMicroUsd = measured.costUsd == null
+        ? (response.status === 429 ? 0 : 50_000)
+        : Math.max(0, Math.round(measured.costUsd * 1_000_000));
       await settle(costBudget, reservationId, actualMicroUsd,
         measured.costSource === 'provider' ? 'provider' : 'estimate', 'failed');
     }
-    const message = payload?.error?.message ?? payload?.message ?? '';
     const creditsExhausted = /credits|spending limit/i.test(String(message)) && [402, 403, 429].includes(response.status);
     const code = creditsExhausted ? 'XAI_CREDITS_EXHAUSTED'
       : response.status === 429 ? 'XAI_RATE_LIMITED'
