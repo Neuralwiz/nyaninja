@@ -31,7 +31,7 @@ export const UPDATE_PLAN_TOOL = Object.freeze({
   version: '1.0.0',
   description: 'Your working memory for this mission (free: no tool budget). Use it at the start of any multi-step research or engineering task, and whenever the situation changes. For research, create steps such as “search official docs”, “read top sources”, “triangulate conflicts”, “summarize verified facts”. ' +
     '`plan` replaces the whole plan: up to 30 concrete steps, each with a status (pending, in_progress, done, blocked, skipped) and an optional short note; keep exactly one step in_progress. Step IDs remain stable when an unchanged title is moved during replanning; do not rename a step unless its underlying work has materially changed. ' +
-    '`findings` appends up to 10 short facts you have established, each citing the receipt ids (e.g. r12) that prove it. `nextStep` states what you will do next. A new `goal` starts a fresh mission and clears old findings. ' +
+    '`findings` appends up to 10 short, evidence-backed facts. Every finding must cite one or more successful tool receipt ids from this run; failed tools, model turns and mission bookkeeping are not evidence. Findings without a valid successful tool receipt are rejected. `nextStep` states what you will do next. A new `goal` starts a fresh mission and clears old findings. ' +
     'You cannot finish while steps are pending or in_progress: complete them, or mark them blocked/skipped with a reason. The plan and findings survive context compaction, so record anything you will need later.',
   inputSchema: Object.freeze({
     type: 'object',
