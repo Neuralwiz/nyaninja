@@ -90,7 +90,7 @@ test('verified Runner receipt produces generation-bound continuation evidence on
   assert.equal(beforeDelivery.status, 'pending');
   await runner.flushMissionOutbox({ appendMissionEvent: async () => ({ seq: 1 }) });
   const evidence = await runner.getMissionRunSettlementEvidence(identity);
-  assert.equal(evidence.status, 'reconciled');
+  assert.equal(evidence.status, 'reconciled', evidence.reason);
   assert.equal(evidence.jobCount, 1);
   assert.match(evidence.receiptDigest, /^[a-f0-9]{64}$/);
   const wrongGeneration = await runner.getMissionRunSettlementEvidence({
