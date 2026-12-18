@@ -19,14 +19,16 @@ test('new mission model budgets default to one US dollar', () => {
   assert.equal(store.get({ missionId: 'mission-default' }).budgetMicroUsd, 1_000_000);
 });
 
-test('lower deployment ceilings clamp existing Mission records and never auto-increase them', () => {
+test('deployment budget defaults apply to new Missions without rewriting persisted ceilings', () => {
   const db = storage();
   const original = createDurableObjectMissionCostBudgetStore({ storage: db, budgetMicroUsd: 5_000_000 });
   original.reserve({ missionId: 'mission-existing', reservationId: id(90) });
   const tightened = createDurableObjectMissionCostBudgetStore({ storage: db, budgetMicroUsd: 1_000_000 });
-  assert.equal(tightened.get({ missionId: 'mission-existing' }).budgetMicroUsd, 1_000_000);
+  assert.equal(tightened.get({ missionId: 'mission-existing' }).budgetMicroUsd, 5_000_000);
+  assert.equal(tightened.get({ missionId: 'mission-new' }).budgetMicroUsd, 1_000_000);
   const later = createDurableObjectMissionCostBudgetStore({ storage: db, budgetMicroUsd: 5_000_000 });
-  assert.equal(later.get({ missionId: 'mission-existing' }).budgetMicroUsd, 1_000_000);
+  assert.equal(later.get({ missionId: 'mission-existing' }).budgetMicroUsd, 5_000_000);
+  assert.equal(later.get({ missionId: 'mission-new' }).budgetMicroUsd, 1_000_000);
 });
 
 test('mission model spend reservations are atomic, isolated and idempotent', () => {
@@ -38,6 +40,17 @@ test('mission model spend reservations are atomic, isolated and idempotent', () 
   assert.equal(second.reserve({ missionId: 'mission-a', reservationId: id(2) }).reserved, true);
   assert.equal(first.reserve({ missionId: 'mission-a', reservationId: id(3) }).reason, 'MISSION_COST_CEILING_EXCEEDED');
   assert.equal(first.get({ missionId: 'mission-b' }).reservedMicroUsd, 0);
+});
+
+test('reservation larger than the Mission ceiling is a budget refusal, not malformed input', () => {
+  const store = createDurableObjectMissionCostBudgetStore({
+    storage: storage(), budgetMicroUsd: 100_000, reservationMicroUsd: 50_000
+  });
+  const result = store.reserve({ missionId: 'mission-small', reservationId: id(91), amountMicroUsd: 150_000 });
+  assert.equal(result.reserved, false);
+  assert.equal(result.reason, 'MISSION_COST_CEILING_EXCEEDED');
+  assert.equal(result.budget.reservedMicroUsd, 0);
+  assert.equal(result.budget.spentMicroUsd, 0);
 });
 
 test('settlement reconciles actual provider spend and cannot be applied twice', () => {
