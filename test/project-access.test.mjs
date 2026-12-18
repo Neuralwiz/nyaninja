@@ -42,6 +42,77 @@ test('legacy owner record gains the exact pre-existing execution namespace after
    'exec-'+createHash('sha256').update(projectId+':'+ownerKey).digest('hex'));
 });
 
+const missionId='mission-handoff-test';
+const authorizationId='authorization_1234567890';
+const planDigest='d'.repeat(64);
+const claimId='claim_123456789012345';
+const runId='run_1234567890';
+const attemptId='attempt_1234567890';
+function handoffInput(overrides={}) {
+ return {projectId,missionId,authorizationId,planDigest,claimId,runId,attemptId,
+   generation:7,authorizationExpiresAt:90_000,claimDeadlineAt:80_000,now:10_000,...overrides};
+}
+
+test('Mission continuation handoff is one-time, short-lived and bound to the exact execution identity', () => {
+ const store=createProjectOwnerAccessStore({storage:memoryStorage()});
+ store.authorize({projectId,projectKey:ownerKey});
+ const issued=store.issueMissionContinuationHandoff(handoffInput());
+ assert.equal(issued.expiresAt,70_000);
+ assert.equal(issued.executionNamespaceId,store.getExecutionNamespaceId({projectId}));
+ const accepted=store.consumeMissionContinuationHandoff({
+   projectId,missionId,token:issued.token,authorizationId,planDigest,claimId,runId,attemptId,generation:7,now:20_000
+ });
+ assert.equal(accepted.authorized,true);
+ assert.equal(accepted.handoff.executionNamespaceId,issued.executionNamespaceId);
+ assert.equal(accepted.handoff.generation,7);
+ assert.equal(store.consumeMissionContinuationHandoff({
+   projectId,missionId,token:issued.token,now:20_001
+ }).authorized,false);
+});
+
+test('Mission continuation handoff rejects wrong mission, claim, generation and expiry without allowing replay', () => {
+ const store=createProjectOwnerAccessStore({storage:memoryStorage()});
+ store.authorize({projectId,projectKey:ownerKey});
+ const wrongMission=store.issueMissionContinuationHandoff(handoffInput({claimId:'claim_wrongmission_123'}));
+ assert.equal(store.consumeMissionContinuationHandoff({
+   projectId,missionId:'other-mission',token:wrongMission.token,now:20_000
+ }).authorized,false);
+ assert.equal(store.consumeMissionContinuationHandoff({
+   projectId,missionId,token:wrongMission.token,now:20_000
+ }).authorized,false);
+ const wrongClaim=store.issueMissionContinuationHandoff(handoffInput({claimId:'claim_wrongclaim_123'}));
+ assert.equal(store.consumeMissionContinuationHandoff({
+   projectId,missionId,token:wrongClaim.token,claimId:'claim_other_123456789',now:20_000
+ }).authorized,false);
+ const wrongGeneration=store.issueMissionContinuationHandoff(handoffInput({claimId:'claim_wronggen_12345'}));
+ assert.equal(store.consumeMissionContinuationHandoff({
+   projectId,missionId,token:wrongGeneration.token,generation:8,now:20_000
+ }).authorized,false);
+ const expired=store.issueMissionContinuationHandoff(handoffInput({claimId:'claim_expired_123456',claimDeadlineAt:15_000}));
+ assert.equal(expired.expiresAt,15_000);
+ assert.equal(store.consumeMissionContinuationHandoff({
+   projectId,missionId,token:expired.token,now:15_000
+ }).authorized,false);
+});
+
+test('Mission continuation handoff can be revoked before consumption and cannot outlive owner authorization', () => {
+ const store=createProjectOwnerAccessStore({storage:memoryStorage()});
+ store.authorize({projectId,projectKey:ownerKey});
+ const issued=store.issueMissionContinuationHandoff(handoffInput());
+ assert.deepEqual(store.revokeMissionContinuationHandoff({projectId,claimId}),{revoked:true});
+ assert.equal(store.consumeMissionContinuationHandoff({
+   projectId,missionId,token:issued.token,now:20_000
+ }).authorized,false);
+ assert.throws(()=>store.issueMissionContinuationHandoff(handoffInput({
+   claimId:'claim_too_late_123456',authorizationExpiresAt:10_000
+ })),/MISSION_HANDOFF_ALREADY_EXPIRED/);
+});
+
+test('Mission continuation handoff is not issuable without the owner-bound execution namespace', () => {
+ const store=createProjectOwnerAccessStore({storage:memoryStorage()});
+ assert.throws(()=>store.issueMissionContinuationHandoff(handoffInput()),/MISSION_HANDOFF_EXECUTION_IDENTITY_UNAVAILABLE/);
+});
+
 test('project access credentials fail closed when malformed',()=>{
  const store=createProjectOwnerAccessStore({storage:memoryStorage()});
  assert.equal(store.authorize({projectId,projectKey:'bad'}).authorized,false);
