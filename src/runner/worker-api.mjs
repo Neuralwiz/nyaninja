@@ -12,7 +12,7 @@ import { createProjectAssetDeleteTool } from './project-asset-tools.mjs';
 import { normalizeCreativeStudioComposition } from '../core/creative-studio-composition.mjs';
 import { createWebScaffoldTool } from './web-studio-integration.mjs';
 import { webProductionGuidance } from '../core/web-production-guidance.mjs';
-import { WEB_DESIGN_AUDIT_EXPRESSION, WEB_PERF_PROBE, webDesignFindings } from '../core/web-design-audit.mjs';
+
 import { GAME_SLOT_SPEC_PATH } from '../core/game-slot-engine.mjs';
 import { createGameQualityDirectorTool } from '../core/game-quality-director.mjs';
 import { createWorldExperimentTool } from '../core/world-experiment-tool.mjs';
@@ -42,7 +42,8 @@ import { ART_BIBLE_PATH, parseArtBible, serializeArtBible, styleBibleText as art
 import { createGameSpriteAnimator } from '../core/game-asset-animation-runtime.mjs';
 import { createProjectNyaNinjaRuntime } from './runtime-factory.mjs';
 import { createMissionRunnerRuntimeBinding } from './mission-runner-runtime-binding.mjs';
-import { GAMEPLAY_KEYS, buildArtifactGameplayProbeCode, isProjectResourceError, summarizeArtifactGameplayProbe } from '../adapters/game/artifact-gameplay-probe.mjs';
+import { GAMEPLAY_KEYS, buildArtifactGameplayProbeCode, summarizeArtifactGameplayProbe } from '../adapters/game/artifact-gameplay-probe.mjs';
+
 import { explorationNotRun, explorationStatusLabel, isExplorationOnlyEvidence, runArtifactExploration } from '../adapters/game/artifact-exploration.mjs';
 import { runArtifactPlaytest } from '../adapters/game/artifact-playtest.mjs';
 import { extractGameClaims, compactLedger, ledgerRepairBrief } from '../core/game-claim-ledger.mjs';
@@ -56,7 +57,7 @@ import { createXaiCredits } from '../core/xai-credits.mjs';
 import { ToolRegistry } from '../core/tool-registry.mjs';
 import { createWorkspaceEditTools } from '../tools/workspace-edit.mjs';
 import { createRepositoryRepairTool } from '../repair/repository-repair-tool.mjs';
-import { runPolicy } from '../core/agent-loop.mjs';
+
 import { isUserProjectWorkspacePath } from '../policy/project-workspace-paths.mjs';
 import { runNinjaBuildPlan } from '../build/ninja-build-plan.mjs';
 import { detectProjectEngine } from '../adapters/game/project-engine-detection.mjs';
