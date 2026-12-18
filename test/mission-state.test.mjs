@@ -498,9 +498,9 @@ test('task activity is append-only Mission evidence and may arrive after termina
   m = apply(m, 'mission.completed');
   const terminalVersion = m.version;
   m = apply(m, 'mission.task_activity', {
-    taskId: 'research', activity: 'task_completed',
+    taskId: 'research', activity: 'task_unknown',
     planDigest: m.planDigest, claimId: 'claim-1',
-    resultDigest: 'a'.repeat(64), verificationStatus: 'passed'
+    resultDigest: 'a'.repeat(64), verificationStatus: 'not_run'
   });
   assert.equal(m.state, 'completed');
   assert.equal(m.version, terminalVersion + 1);
