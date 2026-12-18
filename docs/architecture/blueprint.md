@@ -5,6 +5,8 @@ Scope: the first general-purpose product-building system, with websites and web 
 
 This document defines what the system must become. It does not claim that planned adapters, persistence, browser automation, or sandboxing already exist.
 
+**Document ownership:** this is the product-level target architecture and evolution contract. System-wide invariants and repository-wide implementation boundaries live in [`ARCHITECTURE.md`](../../ARCHITECTURE.md); production identity and deployment truth live in [`../operations/production-worker.md`](../operations/production-worker.md); detailed Mission/task lifecycle rules live in [`mission-task-execution.md`](mission-task-execution.md). If this blueprint and an authoritative executable/operational contract differ, the latter governs implementation. Keep this file focused on product outcomes, capability composition and staged evolution—not a second system architecture or status dashboard.
+
 ## 1. Product definition
 
 NyaNinja is an autonomous product evolution system. It should be able to:
