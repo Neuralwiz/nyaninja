@@ -22,6 +22,66 @@ function finalStatus(checks) {
   return statuses.length === CHECKS.length && statuses.every(status => status === 'passed') ? 'passed' : 'unknown';
 }
 
+/**
+ * Independently validates a persisted Mission delivery projection.
+ * The caller supplies the digest stored beside the projection in the journal.
+ * This is deliberately pure: it never upgrades missing or contradictory proof.
+ */
+export function verifyMissionDeliveryEvidence(delivery, expectedDigest, expected = {}) {
+  const unknown = reason => ({ status: 'unknown', valid: false, reason });
+  if (!isRecord(delivery) || delivery.schema !== 'nyaninja/mission-delivery-evidence/v1') {
+    return unknown('MISSION_DELIVERY_SCHEMA_INVALID');
+  }
+  if (!/^[a-f0-9]{64}$/.test(expectedDigest ?? '') ||
+      evidenceDigest(delivery) !== expectedDigest) {
+    return unknown('MISSION_DELIVERY_DIGEST_MISMATCH');
+  }
+  for (const key of ['projectId', 'missionId']) {
+    if (typeof delivery[key] !== 'string' || !delivery[key].trim()) return unknown('MISSION_DELIVERY_IDENTITY_INVALID');
+    if (expected[key] != null && delivery[key] !== expected[key]) return unknown('MISSION_DELIVERY_IDENTITY_MISMATCH');
+  }
+  for (const key of ['actionDigest', 'capsuleSha256', 'snapshotDigest']) {
+    if (!/^[a-f0-9]{64}$/.test(delivery[key] ?? '')) return unknown('MISSION_DELIVERY_' + key.toUpperCase() + '_INVALID');
+  }
+  if (!Number.isSafeInteger(delivery.sourceRevision) || !Number.isSafeInteger(delivery.attempt) || delivery.attempt < 1) {
+    return unknown('MISSION_DELIVERY_REVISION_OR_ATTEMPT_INVALID');
+  }
+  if (expected.sourceRevision != null && delivery.sourceRevision !== expected.sourceRevision) {
+    return unknown('MISSION_DELIVERY_SOURCE_REVISION_MISMATCH');
+  }
+  if (!Array.isArray(delivery.checks) || delivery.checks.length !== CHECKS.length) {
+    return unknown('MISSION_DELIVERY_CHECK_SET_INCOMPLETE');
+  }
+  const byId = new Map();
+  for (const check of delivery.checks) {
+    if (!isRecord(check) || !CHECKS.includes(check.id) || byId.has(check.id) ||
+        !['passed', 'failed', 'unknown', 'not_run'].includes(check.status)) {
+      return unknown('MISSION_DELIVERY_CHECK_INVALID');
+    }
+    byId.set(check.id, check);
+  }
+  if (CHECKS.some(id => !byId.has(id))) return unknown('MISSION_DELIVERY_CHECK_SET_INCOMPLETE');
+  const build = byId.get('project_build');
+  const browser = byId.get('compiled_artifact_browser_run');
+  const verifier = byId.get('independent_verifier');
+  if (build.status === 'passed' && !/^[a-f0-9]{64}$/.test(build.artifactDigest ?? '')) {
+    return unknown('MISSION_DELIVERY_BUILD_ARTIFACT_MISSING');
+  }
+  if (browser.status === 'passed' &&
+      (build.status !== 'passed' || browser.artifactDigest !== build.artifactDigest ||
+       !/^[a-f0-9]{64}$/.test(browser.evidenceDigest ?? ''))) {
+    return unknown('MISSION_DELIVERY_BROWSER_ARTIFACT_BINDING_INVALID');
+  }
+  if (verifier.status === 'passed' &&
+      (browser.status !== 'passed' || verifier.artifactDigest !== build.artifactDigest ||
+       !/^[a-f0-9]{64}$/.test(verifier.verifierDigest ?? '') ||
+       !/^[a-f0-9]{64}$/.test(verifier.verifierResultDigest ?? ''))) {
+    return unknown('MISSION_DELIVERY_VERIFIER_BINDING_INVALID');
+  }
+  const status = finalStatus(CHECKS.map(id => byId.get(id)));
+  return { status, valid: status === 'passed', reason: status === 'passed' ? null : 'MISSION_DELIVERY_NOT_PASSED' };
+}
+
 function buildEvidenceSummary(result) {
   return {
     schema: result?.schema ?? null,
@@ -210,7 +270,7 @@ export function createRepairVerificationOrchestrator({
                 title: buildResult?.browserEvidence?.title ?? null,
                 screenshotDigest: buildResult?.browserEvidence?.screenshotDigest ?? null
               }) } : {}),
-              ...(browserPassed ? { artifactDigest } : {}),
+              ...(browserPassed ? { artifactDigest, screenshotDigest: buildResult.browserEvidence.screenshotDigest } : {}),
               ...(!browserPassed ? { reason: buildResult?.browserEvidence?.reason ?? 'COMPILED_ARTIFACT_BROWSER_RUN_NOT_PROVEN' } : {})
             });
 
@@ -270,6 +330,7 @@ export function createRepairVerificationOrchestrator({
         artifactDigest: checks.find(check => check.id === 'project_build')?.artifactDigest ?? null,
         buildEvidenceDigest: checks.find(check => check.id === 'project_build')?.evidenceDigest ?? null,
         browserEvidenceDigest: checks.find(check => check.id === 'compiled_artifact_browser_run')?.evidenceDigest ?? null,
+        browserScreenshotDigest: checks.find(check => check.id === 'compiled_artifact_browser_run')?.screenshotDigest ?? null,
         verifierEvidenceDigest: checks.find(check => check.id === 'independent_verifier')?.evidenceDigest ?? null,
         checks
       };
