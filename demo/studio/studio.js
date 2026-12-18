@@ -280,12 +280,15 @@ function appendDraft(body,value){
  if(!Number.isFinite(body._shown))body._shown=0;
  if(body._frame)return;
  // Text is revealed at a reading pace that speeds up when the model runs ahead, so it flows instead of jumping.
- const tick=()=>{
+ const tick=timestamp=>{
   body._frame=0;if(!body.classList.contains("is-draft"))return;
   const raw=body._raw||"";
   if(body._shown>=raw.length)return;
-  // Render the newest received text once per animation frame. Do not add a second,
-  // artificial typewriter delay on top of the model's real stream.
+  // Coalesce bursts into at most ~30 Markdown renders per second. The model's
+  // real token stream remains immediate; only DOM reconciliation is throttled.
+  const elapsed=timestamp-(body._lastRenderAt||0);
+  if(body._lastRenderAt&&elapsed<33){body._frame=requestAnimationFrame(tick);return;}
+  body._lastRenderAt=timestamp;
   body._shown=raw.length;
   renderChatMarkdown(body,raw.replace(/\n?[ \t]*\[\[[^\]\n]*\]?\]?[ \t]*$/u,""));followChat();
   if(body._shown<(body._raw||"").length)body._frame=requestAnimationFrame(tick);
@@ -293,7 +296,7 @@ function appendDraft(body,value){
  body._frame=requestAnimationFrame(tick);
 }
 /** Plain text for the body (notices, failures): never a stale draft or Markdown. */
-function setPlainBody(body,text){body._raw="";body._shown=0;body._markdown=undefined;body.classList.remove("is-draft","markdown");body.textContent=text;}
+function setPlainBody(body,text){body._raw="";body._shown=0;body._lastRenderAt=0;body._markdown=undefined;body.classList.remove("is-draft","markdown");body.textContent=text;}
 // Safe Markdown: built only from DOM nodes and textContent, never innerHTML. Links are limited to http(s).
 function safeChatHref(raw){
  const text=String(raw||"").trim();
