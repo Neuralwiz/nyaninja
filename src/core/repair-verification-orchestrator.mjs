@@ -124,8 +124,8 @@ export function verifyMissionDeliveryEvidence(delivery, expectedDigest, expected
     return unknown('MISSION_DELIVERY_VERIFIER_BINDING_INVALID');
   }
   const checkStatusValue = finalStatus(CHECKS.map(id => byId.get(id)));
-  const status = delivery.runnerEvidenceStatus === 'unknown' ? 'unknown'
-    : delivery.runnerEvidenceStatus === 'failed' ? 'failed' : checkStatusValue;
+  const status = checkStatusValue === 'failed' || delivery.runnerEvidenceStatus === 'failed' ? 'failed'
+    : delivery.runnerEvidenceStatus === 'unknown' ? 'unknown' : checkStatusValue;
   if (delivery.status !== status) return unknown('MISSION_DELIVERY_STATUS_MISMATCH');
   return { status, valid: status === 'passed', reason: status === 'passed' ? null : 'MISSION_DELIVERY_NOT_PASSED' };
 }
@@ -475,8 +475,8 @@ export function createRepairVerificationOrchestrator({
         runnerEvidenceStatus: runnerEvidence.status,
         runnerEvidence: runnerEvidence.items,
         runnerEvidenceReason: runnerEvidence.reason,
-        status: runnerEvidence.status === 'unknown' ? 'unknown'
-          : runnerEvidence.status === 'failed' ? 'failed' : status,
+        status: status === 'failed' || runnerEvidence.status === 'failed' ? 'failed'
+          : runnerEvidence.status === 'unknown' ? 'unknown' : status,
         checks
       };
       const finalEvidence = evidenceDigest(delivery);
