@@ -2577,7 +2577,7 @@ test('owner-authorized Mission continuation dispatches a one-time grant to the e
     }
   };
   let dispatched = null;
-  const env = {
+  const continuationEnv = {
     ...env,
     RECEIPT_SIGNING_KEY_CONFIGURED: true,
     REPAIR_COORDINATOR: { getByName() { return project; } },
@@ -2592,7 +2592,7 @@ test('owner-authorized Mission continuation dispatches a one-time grant to the e
     '/missions/' + missionId + '/continuation/run';
   const result = await handleRepairControlRequest(new Request(route, {
     method: 'POST', headers: { 'x-nyaninja-project-key': projectAccessKey }
-  }), env);
+  }), continuationEnv);
   assert.equal(result.status, 200);
   assert.equal(dispatched.url, 'https://live-run/continue');
   assert.equal(dispatched.input.body.message, 'Build the existing project and verify it.');
