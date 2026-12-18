@@ -53,9 +53,36 @@ export function verifyMissionDeliveryEvidence(delivery, expectedDigest, expected
       !Array.isArray(delivery.runnerEvidence)) return unknown('MISSION_DELIVERY_RUNNER_EVIDENCE_INVALID');
   if (delivery.runnerEvidenceStatus === 'unknown') return unknown('MISSION_DELIVERY_RUNNER_EVIDENCE_INCOMPLETE');
   if (delivery.runnerEvidenceStatus === 'failed') return { status: 'failed', valid: false, reason: 'MISSION_DELIVERY_RUNNER_FAILED' };
+  if (delivery.runnerEvidence.length > 64 ||
+      (delivery.runnerEvidenceStatus === 'not_run' && delivery.runnerEvidence.length !== 0)) {
+    return unknown('MISSION_DELIVERY_RUNNER_EVIDENCE_INVALID');
+  }
   if (delivery.runnerEvidenceStatus === 'verified' && delivery.runnerEvidence.length < 1) {
     return unknown('MISSION_DELIVERY_RUNNER_EVIDENCE_EMPTY');
   }
+  if (delivery.runnerEvidenceStatus === 'verified' && delivery.runnerEvidence.some(item =>
+    !isRecord(item) ||
+    typeof item.taskId !== 'string' || !item.taskId.trim() ||
+    !/^[a-f0-9]{64}$/.test(item.planDigest ?? '') ||
+    typeof item.claimId !== 'string' || !item.claimId.trim() ||
+    !/^[a-f0-9]{32}$/.test(item.runnerJobId ?? '') ||
+    !Number.isSafeInteger(item.runnerActivitySeq) || item.runnerActivitySeq < 1 ||
+    !Number.isSafeInteger(item.taskSettlementSeq) || item.taskSettlementSeq < 1 ||
+    typeof item.runId !== 'string' || !item.runId.trim() ||
+    item.missionFence?.missionId !== delivery.missionId ||
+    item.missionFence?.runId !== item.runId ||
+    !Number.isSafeInteger(item.missionFence?.generation) || item.missionFence.generation < 1 ||
+    !/^[a-f0-9]{40,64}$/i.test(item.sourceCommitSha ?? '') ||
+    !/^[a-f0-9]{64}$/.test(item.payloadDigest ?? '') ||
+    !/^[a-f0-9]{64}$/.test(item.resultDigest ?? '') ||
+    !/^[a-f0-9]{64}$/.test(item.receiptDigest ?? '') ||
+    !/^[a-f0-9]{64}$/.test(item.artifactDigest ?? '') ||
+    typeof item.verifierId !== 'string' || !item.verifierId.trim() ||
+    !/^[a-f0-9]{64}$/.test(item.evaluatorSha256 ?? '') ||
+    !/^[a-f0-9]{64}$/.test(item.verifierEvidenceDigest ?? '') ||
+    (item.attestationDigest != null && !/^[a-f0-9]{64}$/.test(item.attestationDigest)) ||
+    (item.verifierProfileDigest != null && !/^[a-f0-9]{64}$/.test(item.verifierProfileDigest))
+  )) return unknown('MISSION_DELIVERY_RUNNER_EVIDENCE_INVALID');
   if (!Array.isArray(delivery.checks) || delivery.checks.length !== CHECKS.length) {
     return unknown('MISSION_DELIVERY_CHECK_SET_INCOMPLETE');
   }
@@ -76,11 +103,17 @@ export function verifyMissionDeliveryEvidence(delivery, expectedDigest, expected
   }
   if (browser.status === 'passed' &&
       (build.status !== 'passed' || browser.artifactDigest !== build.artifactDigest ||
+       browser.artifactDigest !== delivery.artifactDigest ||
+       browser.evidenceDigest !== delivery.browserEvidenceDigest ||
+       build.evidenceDigest !== delivery.buildEvidenceDigest ||
+       browser.screenshotDigest !== delivery.browserScreenshotDigest ||
+       !/^[a-f0-9]{64}$/.test(browser.screenshotDigest ?? '') ||
        !/^[a-f0-9]{64}$/.test(browser.evidenceDigest ?? ''))) {
     return unknown('MISSION_DELIVERY_BROWSER_ARTIFACT_BINDING_INVALID');
   }
   if (verifier.status === 'passed' &&
       (browser.status !== 'passed' || verifier.artifactDigest !== build.artifactDigest ||
+       verifier.evidenceDigest !== delivery.verifierEvidenceDigest ||
        !/^[a-f0-9]{64}$/.test(verifier.verifierDigest ?? '') ||
        !/^[a-f0-9]{64}$/.test(verifier.verifierResultDigest ?? ''))) {
     return unknown('MISSION_DELIVERY_VERIFIER_BINDING_INVALID');
