@@ -2,7 +2,7 @@ import { CHAT_IMAGE, CHAT_IMAGE_LIMIT, chatEvent, chatSseResponse, validChatImag
 import { missionHistoryFromEvents, projectChatMessagesFromEvents, buildProjectMemoryContext } from './project-memory-projection.mjs';
 import { projectChatAgentActivityFromEvent, projectChatActivityFromEvents } from './chat-activity-projection.mjs';
 export { projectChatMessagesFromEvents, buildProjectMemoryContext, projectChatActivityFromEvents };
-import { chatAgentPolicy, chatReasoningEffort, isQuickBoundedGameRequest, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel } from './chat-policy.mjs';
+import { chatAgentPolicy, chatReasoningEffort, chatModelForMessage, isQuickBoundedGameRequest, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel } from './chat-policy.mjs';
 export { chatAgentPolicy, chatReasoningEffort, isQuickBoundedGameRequest, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel };
 export { publicRepairControlEnvironment } from './worker-environment.mjs';
 import { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildPlayableArtifactEvent, buildArtifactStreamEvents } from './artifact-browser-contract.mjs';
@@ -1261,7 +1261,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const localModelSelected = env.MODEL_PROVIDER === 'ollama';
   const createConfiguredChatModel = maxOutputTokens => localModelSelected
     ? createOllamaChatModel({ baseUrl: env.OLLAMA_BASE_URL, model: env.OLLAMA_MODEL || 'qwen3.5:4b', maxOutputTokens })
-    : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, maxOutputTokens, reasoningEffort: 'low', costBudget: missionModelCostBudget });
+    : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, model: 'grok-4.3', maxOutputTokens, reasoningEffort: 'low', costBudget: missionModelCostBudget });
   const subNinjaModel = localModelSelected
     ? createConfiguredChatModel(1200)
     : (typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim() ? createConfiguredChatModel(1200) : null);
@@ -4195,7 +4195,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   }
   const model = localModelSelected
     ? createConfiguredChatModel(8192)
-    : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, maxOutputTokens: 8192, reasoningEffort: chatReasoningEffort({ message: body.message }), costBudget: missionModelCostBudget });
+    : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, model: chatModelForMessage({ message: body.message }), maxOutputTokens: 8192, reasoningEffort: chatReasoningEffort({ message: body.message }), costBudget: missionModelCostBudget });
   const history = [
     { role: 'system', content: [
       'You are NyaNinja, an autonomous engineering and game-creation agent.',
