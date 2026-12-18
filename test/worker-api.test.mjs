@@ -194,7 +194,7 @@ test('chat agent allows a bounded model window and one timeout recovery for long
   assert.equal(policy.modelIdleTimeoutMs, 75_000);
   assert.equal(policy.maxRunMs, 1_200_000);
   assert.equal(policy.maxModelRetries, 2);
-  assert.equal(policy.maxModelTimeoutRetries, 1);
+  assert.equal(policy.maxModelTimeoutRetries, 0);
 });
 
 test('simple arcade creation uses a shorter bounded run budget without affecting ordinary chat', () => {
@@ -1430,11 +1430,11 @@ test('public chat rejects malformed screenshot data before making a paid request
 });
 
 
-test('public chat automatically recovers a transient provider outage and clears partial output', async () => {
+test('public chat retries an explicit provider rate limit and clears partial output', async () => {
  const originalFetch=globalThis.fetch;let callsToXai=0;
  globalThis.fetch=async()=>{
   callsToXai++;
-  if(callsToXai===1)return new Response('temporary upstream failure',{status:502});
+  if(callsToXai===1)return new Response('rate limit exceeded',{status:429,headers:{'retry-after':'0'}});
   return new Response([
    'data: '+JSON.stringify({type:'response.output_text.delta',delta:'Recovered answer.'})+'\n\n',
    'data: '+JSON.stringify({type:'response.completed',response:{model:'grok-4.7',output:[{type:'message',content:[{type:'output_text',text:'Recovered answer.'}]}]}})+'\n\n'
