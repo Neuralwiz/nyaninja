@@ -44,7 +44,7 @@ test('xAI rate limits preserve bounded Retry-After guidance', async () => {
   );
 });
 
-test('xAI 5xx and network failures are retryable, while permanent 4xx are not', async () => {
+test('xAI 5xx and network failures are ambiguous and not automatically retryable', async () => {
   let call = 0;
   const upstream = createXaiResponsesModel({
     apiKey: 'xai-test-secret',
@@ -56,11 +56,11 @@ test('xAI 5xx and network failures are retryable, while permanent 4xx are not', 
   });
   await assert.rejects(
     upstream.complete({ messages: [{ role: 'user', content: 'Build a game' }] }),
-    error => error.code === 'XAI_UPSTREAM_UNAVAILABLE' && error.retryable === true && error.status === 503
+    error => error.code === 'XAI_UPSTREAM_UNAVAILABLE' && error.retryable === false && error.status === 503
   );
   await assert.rejects(
     upstream.complete({ messages: [{ role: 'user', content: 'Build a game' }] }),
-    error => error.code === 'XAI_NETWORK_ERROR' && error.retryable === true
+    error => error.code === 'XAI_NETWORK_ERROR' && error.retryable === false
   );
 });
 
@@ -154,7 +154,7 @@ test('model timeout gets one concise recovery attempt instead of repeating the s
     authorizeTool: allow,
     answerPolicy,
     onEvent: event => events.push(event),
-    policy: runPolicy({ maxModelRetries: 2, retryBaseDelayMs: 0 })
+    policy: runPolicy({ maxModelRetries: 2, maxModelTimeoutRetries: 1, retryBaseDelayMs: 0 })
   });
   assert.equal(calls.length, 2);
   assert.match(calls[1], /CONTINUATION RECOVERY/);
