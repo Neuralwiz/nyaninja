@@ -49,7 +49,7 @@ export async function runXaiSearchRequest({
   if (typeof fetchImpl !== 'function') throw new Error('XAI_FETCH_REQUIRED');
 
   const prompt = tool === 'x_search'
-    ? 'Search X (Twitter) for this query. Return (1) a short summary of what people and official accounts are saying, with dates, and (2) a numbered list of the 6-10 most relevant posts or threads, each as: author — exact post URL — one line on what it says. Prefer official, expert and first-hand accounts; flag rumours as unconfirmed. Query: '
+    ? 'Search X (Twitter) for this query. Return a short summary and up to 8 relevant individual posts, each as: author — exact post URL — one line on what it says. Prefer official, expert and first-hand accounts; flag rumours as unconfirmed. Fetch a thread only when its parent context materially changes interpretation. Query: '
     : 'Search the web for this query. Return a short factual summary and up to 8 relevant results with title, exact URL and why each result matches. For a login or self-assessment task, first identify the named service, preserve any exact domain the user supplied, and search only for that service official site or first-party portal. Distinguish a search candidate from a verified official destination. Never invent a URL. Exclude app-store listings, app marketing pages, unrelated regional authorities and third-party directories as login destinations. If you cannot establish a plausible first-party candidate, say so and ask for the missing service detail rather than browsing unrelated results. Query: ';
   const input = [{ role: 'user', content: prompt + query.trim() }];
   const body = {
@@ -57,7 +57,7 @@ export async function runXaiSearchRequest({
     input,
     tools: [{ type: tool }],
     tool_choice: 'auto',
-    include: [tool + '_call.action.sources'],
+    ...(tool === 'web_search' ? { include: ['web_search_call.action.sources'] } : {}),
     max_output_tokens: MAX_OUTPUT_TOKENS,
     max_turns: tool === 'x_search' ? 2 : 3,
     store: false,
