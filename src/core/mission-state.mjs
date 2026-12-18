@@ -433,7 +433,7 @@ export function reduceMission(current, event) {
         'resultDigest', 'verificationStatus', 'reason',
         'evidenceSchema', 'evidenceId', 'runId', 'sourceCommitSha',
         'payloadDigest', 'receiptDigest', 'artifactDigest', 'missionRunFence',
-        'verifierId', 'evaluatorId', 'evaluatorSha256', 'verificationEvidenceDigest',
+        'verifierId', 'evaluatorId', 'evaluatorSha256', 'evidenceDigest',
         'attestationRequired', 'verifierProfileDigest', 'implementationSha256',
         'environmentSha256', 'challengeDigest', 'attestationDigest'
       ]);
@@ -465,7 +465,7 @@ export function reduceMission(current, event) {
       const runnerEvidenceFields = [
         'evidenceSchema', 'evidenceId', 'runId', 'sourceCommitSha', 'payloadDigest',
         'receiptDigest', 'artifactDigest', 'missionRunFence', 'verifierId', 'evaluatorId',
-        'evaluatorSha256', 'verificationEvidenceDigest', 'attestationRequired',
+        'evaluatorSha256', 'evidenceDigest', 'attestationRequired',
         'verifierProfileDigest', 'implementationSha256', 'environmentSha256',
         'challengeDigest', 'attestationDigest'
       ];
@@ -481,7 +481,7 @@ export function reduceMission(current, event) {
             !/^[a-f0-9]{64}$/.test(payload.payloadDigest ?? '') ||
             !/^[a-f0-9]{64}$/.test(payload.receiptDigest ?? '') ||
             !/^[a-f0-9]{64}$/.test(payload.evaluatorSha256 ?? '') ||
-            !/^[a-f0-9]{64}$/.test(payload.verificationEvidenceDigest ?? '') ||
+            !/^[a-f0-9]{64}$/.test(payload.evidenceDigest ?? '') ||
             typeof payload.verifierId !== 'string' || !payload.verifierId.trim() ||
             payload.verifierId.length > 160 ||
             typeof payload.evaluatorId !== 'string' || !payload.evaluatorId.trim() ||
@@ -512,7 +512,7 @@ export function reduceMission(current, event) {
           evaluatorId: payload.evaluatorId,
           evaluatorSha256: payload.evaluatorSha256,
           verifierId: payload.verifierId,
-          verificationEvidenceDigest: payload.verificationEvidenceDigest,
+          evidenceDigest: payload.evidenceDigest,
           verificationStatus: payload.verificationStatus,
           missionRunFence: payload.missionRunFence ?? null,
           attestationRequired: payload.attestationRequired,
