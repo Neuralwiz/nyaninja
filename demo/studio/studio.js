@@ -627,7 +627,7 @@ const TURN_HISTORY_PHASES={
  "agent.step_started":"thinking","agent.model_started":"model_started","agent.model_progress":"model_progress","agent.model_output_progress":"model_output_progress",
  "agent.model_completed":"model_completed","agent.model_retry":"model_retry","agent.model_failed":"model_failed","agent.answer_ready":"answer",
  "agent.answer_repair_started":"answer_repair_started","agent.answer_repair_completed":"answer_repair_completed","agent.answer_repair_unavailable":"answer_repair_unavailable",
- "agent.cancelled":"cancelled","agent.run_budget_exhausted":"run_budget_exhausted","workspace.write_started":"workspace_write","workspace.append_started":"workspace_write",
+ "agent.cancelled":"cancelled","agent.run_budget_exhausted":"run_budget_exhausted","mission.task_completed":"runner_task_completed","workspace.write_started":"workspace_write","workspace.append_started":"workspace_write",
  "workspace.write_completed":"workspace_saved","project.memory_loaded":"project_memory","project.memory_unavailable":"project_memory","browser.handoff":"handoff_waiting",
  "build.command_started":"build_stage_started","build.command_completed":"build_stage_completed",
  "workspace.asset_set_item_started":"asset_item_started","workspace.asset_set_item_completed":"asset_item_completed",
@@ -677,6 +677,12 @@ function turnEvent(item,payload,{replay=false}={}){
   case "answer_repair_unavailable":addTurnStep(turn,{text:"Svaret kunde inte dubbelkollas helt",state:"warning",at});return;
   case "model_retry":live("Nytt modellförsök · tidigare försök kan ha debiterats");addTurnStep(turn,{text:"Nytt modell-anrop planerat · tidigare försök kan ha medfört kostnad",state:"warning",group:"note",at});return;
   case "model_failed":addTurnStep(turn,{text:plainServerLabel(label)||"AI-motorn svarade inte",state:"failed",group:"note",at});return;
+  case "runner_task_completed":{
+   const taskId=pick("taskId"),runnerJobId=pick("runnerJobId");
+   const text=(plainServerLabel(label)||"Runner-uppgift avslutad")+(taskId?" · "+taskId:"");
+   addTurnStep(turn,{text,state:finishState,group:"runner-task:"+String(taskId||runnerJobId||at),at});
+   return;
+  }
   case "mission_run_resumed":live("Fortsätter där körningen avbröts");addTurnStep(turn,{text:"Fortsatte efter ett avbrott · inget gjordes två gånger",state:"note",group:"note",at});return;
   case "run_budget_exhausted":addTurnStep(turn,{text:"Tiden för körningen tog slut · sparat arbete finns kvar",state:"warning",group:"note",at});return;
   case "stall_detected":live("Byter angreppssätt");addTurnStep(turn,{text:"Kom inte vidare · byter angreppssätt",state:"warning",group:"note",at});return;
