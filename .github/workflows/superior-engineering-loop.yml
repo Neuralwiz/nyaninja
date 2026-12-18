@@ -145,7 +145,8 @@ jobs:
             receipts[path] = JSON.parse(await readFile(path, 'utf8'));
           }
           assert.equal(receipts['artifacts/exp-001.json'].overall, 'passed');
-          assert.equal(receipts['artifacts/exp001-chg001-bridge.json'].status, 'passed');
+          assert.equal(receipts['artifacts/exp001-chg001-bridge.json'].status, 'passed_pending_human_review',
+            'The repair bridge must retain its human-review requirement.');
           assert.equal(receipts['artifacts/studio-layout/studio-layout-proof.json'].status, 'passed');
           assert.equal(receipts['artifacts/browser-game-proof.json'].status, 'passed_pending_human_review',
             'Browser adversarial proof must retain its human-review requirement.');
