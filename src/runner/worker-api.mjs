@@ -4202,9 +4202,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       })
     });
   }
+  const selectedChatModel = chatModelForMessage({ message: ownerGoal + '\n' + body.message });
+  const selectedChatMaxOutputTokens = selectedChatModel === 'grok-4.7' ? 8192 : 4096;
   const model = localModelSelected
     ? createConfiguredChatModel(8192)
-    : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, model: chatModelForMessage({ message: ownerGoal + '\n' + body.message }), maxOutputTokens: 8192, reasoningEffort: chatReasoningEffort({ message: body.message }), costBudget: missionModelCostBudget, requireCostBudget: true });
+    : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, model: selectedChatModel, maxOutputTokens: selectedChatMaxOutputTokens, reasoningEffort: chatReasoningEffort({ message: body.message }), costBudget: missionModelCostBudget, requireCostBudget: true });
   const history = [
     { role: 'system', content: [
       'You are NyaNinja, an autonomous engineering and game-creation agent.',
