@@ -14,6 +14,11 @@ function storage() {
 }
 const id = value => `00000000-0000-4000-8000-${String(value).padStart(12, '0')}`;
 
+test('new mission model budgets default to one US dollar', () => {
+  const store = createDurableObjectMissionCostBudgetStore({ storage: storage() });
+  assert.equal(store.get({ missionId: 'mission-default' }).budgetMicroUsd, 1_000_000);
+});
+
 test('mission model spend reservations are atomic, isolated and idempotent', () => {
   const db = storage();
   const first = createDurableObjectMissionCostBudgetStore({ storage: db, budgetMicroUsd: 300_000, reservationMicroUsd: 150_000 });
