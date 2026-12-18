@@ -791,7 +791,7 @@ export async function runAgent({
     tool:tool.name,arguments:call.arguments
    });
    const controller=new AbortController(); let timer,abortListener;
-   if(signal?.aborted){await drain();await idempotency.update(key,{runId,status:'cancelled',executionId,tool:tool.name,arguments:call.arguments});return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};}
+   if(signal?.aborted){await drain();await idempotency.update(key,{runId,status:'cancelled',executionId,tool:tool.name,contractDigest:tool.contractDigest,arguments:call.arguments});return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};}
    const executionStartedAt=now();
    let activeBudgetResumed=false;
    const resumeActiveBudget=()=>{
