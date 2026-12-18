@@ -58,6 +58,11 @@ export function createProjectOwnerAccessStore({ storage } = {}) {
         return { authorized: false, claimed: false, reason: 'PROJECT_ACCESS_CREDENTIAL_INVALID' };
       }
       const digest = createHash('sha256').update('nyaninja:project-owner:v1:' + projectKey).digest();
+      // Preserve the exact namespace used by existing chats, but store only this
+      // non-secret stable identifier so an authorized Mission continuation can
+      // reconnect to the same execution Durable Object without retaining the key.
+      const executionNamespaceId = 'exec-' + createHash('sha256')
+        .update(projectId + ':' + projectKey).digest('hex');
       let record = null, claimed = false;
       storage.transactionSync(() => {
         record = storage.kv.get(OWNER_KEY) ?? null;
@@ -66,6 +71,7 @@ export function createProjectOwnerAccessStore({ storage } = {}) {
             schema: 'nyaninja/project-owner/v1',
             projectId,
             keySha256: digest.toString('hex'),
+            executionNamespaceId,
             createdAt: new Date().toISOString()
           };
           storage.kv.put(OWNER_KEY, record);
@@ -79,7 +85,29 @@ export function createProjectOwnerAccessStore({ storage } = {}) {
       }
       const expected = Buffer.from(record.keySha256, 'hex');
       const authorized = expected.length === digest.length && timingSafeEqual(expected, digest);
+      if (authorized) {
+        storage.transactionSync(() => {
+          const current = storage.kv.get(OWNER_KEY);
+          if (!current || current.projectId !== projectId || current.keySha256 !== digest.toString('hex')) {
+            throw new Error('PROJECT_EXECUTION_IDENTITY_BINDING_CONFLICT');
+          }
+          if (current.executionNamespaceId != null && current.executionNamespaceId !== executionNamespaceId) {
+            throw new Error('PROJECT_EXECUTION_IDENTITY_BINDING_CONFLICT');
+          }
+          if (current.executionNamespaceId == null) {
+            storage.kv.put(OWNER_KEY, { ...current, executionNamespaceId });
+          }
+          record = storage.kv.get(OWNER_KEY);
+        });
+      }
       return { authorized, claimed: authorized && claimed, reason: authorized ? null : 'PROJECT_ACCESS_DENIED' };
+    },
+    getExecutionNamespaceId({ projectId } = {}) {
+      if (typeof projectId !== 'string' || !PROJECT_ID.test(projectId)) return null;
+      const record = storage.kv.get(OWNER_KEY);
+      return record?.schema === 'nyaninja/project-owner/v1' && record.projectId === projectId &&
+        typeof record.executionNamespaceId === 'string' && /^exec-[a-f0-9]{64}$/.test(record.executionNamespaceId)
+        ? record.executionNamespaceId : null;
     },
     issuePreviewCapability({ projectId, projectKey, now = Date.now(), ttlMs = PREVIEW_CAPABILITY_TTL_MS } = {}) {
       const owner = this.authorize({ projectId, projectKey });
