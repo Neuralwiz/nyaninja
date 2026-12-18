@@ -1,8 +1,6 @@
-## Historical implementation roadmap
-
-> **Reference plan, not the active execution queue.** This long-form roadmap was grounded in the 2026-12-03 repository snapshot below. It preserves useful architecture decisions and acceptance ideas, but its phase status and task ordering are not current. Use `docs/architecture/development-fast-lane.md` for current verification/release gates and inspect current source/issues before selecting work.
-
 # NyaNinja — implementation roadmap to an evidence-driven engineering operator
+
+> **Historical reference plan, not the active execution queue.** This long-form roadmap was grounded in the 2026-12-03 repository snapshot below. It preserves useful architecture decisions and acceptance ideas, but its phase status and task ordering are not current. Use `docs/architecture/development-fast-lane.md` for current verification/release gates and inspect current source/issues before selecting work.
 
 Status: **historical proposed execution plan grounded in the repository snapshot below**  
 Repository: `Neuralwiz/nyaninja`  
