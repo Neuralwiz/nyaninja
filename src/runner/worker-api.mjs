@@ -32,6 +32,7 @@ import { captureActivePageScreenshot, screenshotDataUrl } from '../core/screensh
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { generateXaiGameImage, editXaiGameImage } from './xai-image-generation.mjs';
+import { createMissionAssetCostBudget } from '../core/mission-asset-cost-budget.mjs';
 import { decodeCanonicalBase64 } from '../core/base64-validation.mjs';
 import { auditProjectAssetUsage, collectRenderedAnimationAssetEvidence, collectRenderedSpriteAssetEvidence, referencedProjectAssetPaths } from '../core/project-asset-audit.mjs';
 import { inspectRasterImage, buildGameAssetAnimationSequence } from '../core/game-asset-animation-sequence.mjs';
@@ -1334,69 +1335,28 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const MAX_GAME_ASSET_EDIT_RESERVATION_USD = 0.09;
   let gameAssetGenerationCalls = 0;
   let gameAssetFailedCalls = 0;
+  const missionAssetSpendBudget = missionModelCostBudget &&
+    typeof projectCoordinator?.reserveGameAssetBudget === 'function' &&
+    typeof projectCoordinator?.settleGameAssetBudget === 'function'
+    ? createMissionAssetCostBudget({
+        missionBudget: missionModelCostBudget,
+        projectBudget: {
+          reserve: input => projectCoordinator.reserveGameAssetBudget(input),
+          settle: input => projectCoordinator.settleGameAssetBudget(input)
+        }
+      })
+    : null;
   const reserveGameAssetSpend = async amountUsd => {
-    if (typeof projectCoordinator?.reserveGameAssetBudget !== 'function' ||
-        typeof projectCoordinator?.settleGameAssetBudget !== 'function') {
-      throw new Error('GAME_ASSET_BUDGET_UNAVAILABLE');
-    }
-    if (!missionModelCostBudget) throw new Error('MISSION_COST_BUDGET_UNAVAILABLE');
-    const reservationId = randomUUID();
-    const missionReservationId = randomUUID();
-    const amountMicroUsd = Math.round(amountUsd * 1_000_000);
-    const mission = await missionModelCostBudget.reserve({ reservationId: missionReservationId, amountMicroUsd });
-    if (mission?.reserved !== true) throw new Error('MISSION_COST_CEILING_EXCEEDED');
-    const releaseMissionReservation = async () => {
-      const released = await missionModelCostBudget.settle({
-        reservationId: missionReservationId, actualMicroUsd: 0,
-        costSource: 'estimate', outcome: 'failed'
-      });
-      if (released?.settled !== true && released?.duplicate !== true) {
-        throw new Error('MISSION_COST_SETTLEMENT_UNAVAILABLE');
-      }
-    };
-    let result;
-    try {
-      result = await projectCoordinator.reserveGameAssetBudget({ reservationId, amountUsd });
-    } catch (error) {
-      await releaseMissionReservation();
-      throw error;
-    }
-    if (!result?.reserved) {
-      // The project-wide asset allowance is a secondary category cap. Release the
-      // Mission-wide reservation before refusing the provider call.
-      await releaseMissionReservation();
-      throw new Error(result?.reason || 'GAME_ASSET_BUDGET_EXHAUSTED');
-    }
-    return { reservationId, missionReservationId, amountUsd, amountMicroUsd, settled: false };
+    if (!missionAssetSpendBudget) throw new Error('MISSION_COST_BUDGET_UNAVAILABLE');
+    return missionAssetSpendBudget.reserve({ amountUsd });
   };
   const settleGameAssetSpend = async (reservation, usage, outcome) => {
-    if (!reservation || reservation.settled) return null;
-    const reported = usage?.costUsd;
-    const hasKnownCost = typeof reported === 'number' && Number.isFinite(reported) && reported >= 0;
-    const actualCostUsd = hasKnownCost ? reported : reservation.amountUsd;
-    const projectCostSource = hasKnownCost && usage?.costSource === 'provider'
-      ? 'provider' : 'conservative_estimate';
-    const missionCostSource = hasKnownCost
-      ? (usage?.costSource === 'provider' ? 'provider' : 'estimate')
-      : 'conservative_estimate';
-    const actualMicroUsd = Math.max(0, Math.round(actualCostUsd * 1_000_000));
-    // Both ledgers are settled idempotently. The project ledger is a cumulative
-    // asset-category cap; the Mission ledger is the shared ceiling for every paid call.
-    const missionResult = await missionModelCostBudget.settle({
-      reservationId: reservation.missionReservationId, actualMicroUsd,
-      costSource: missionCostSource, outcome
-    });
-    if (missionResult?.settled !== true && missionResult?.duplicate !== true) {
-      throw new Error('MISSION_COST_SETTLEMENT_UNAVAILABLE');
-    }
-    const result = await projectCoordinator.settleGameAssetBudget({
-      reservationId: reservation.reservationId, actualCostUsd,
-      costSource: projectCostSource, outcome
-    });
-    reservation.settled = true;
-    emit({ type: 'workspace.asset_budget_updated', ...(result?.budget ?? {}),
-      costUsd: actualCostUsd, costSource: projectCostSource });
-    return result;
+    if (!missionAssetSpendBudget || !reservation || reservation.settled) return null;
+    const settled = await missionAssetSpendBudget.settle({ reservation, usage, outcome });
+    emit({ type: 'workspace.asset_budget_updated', ...(settled?.project?.budget ?? {}),
+      costUsd: settled?.actualCostUsd ?? null, costSource: settled?.projectCostSource ?? null,
+      missionCostUsd: settled?.actualCostUsd ?? null, missionCostSource: settled?.missionCostSource ?? null });
+    return settled?.project ?? null;
   };
   const runIntegratedRepair = async ({ snapshot, repairContext }) => {
     const skip = reason => {
