@@ -307,7 +307,7 @@ test('transient model failure is recovered automatically without replaying tools
  const events=[];let calls=0;
  const model={complete:async()=>{
   calls++;
-  if(calls===1)throw new Error('XAI_UPSTREAM_FAILED');
+  if(calls===1){const error=new Error('XAI_RATE_LIMITED');error.retryable=true;throw error;}
   return {kind:'final',text:'Recovered response.'};
  }};
  const result=await runAgent({
@@ -353,7 +353,7 @@ test('model retry budget is bounded and permanent errors are not retried', async
 test('cancellation during automatic recovery is terminal and does not make another model call', async () => {
  const controller=new AbortController();let calls=0;
  const events=[];
- const model={complete:async()=>{calls++;throw new Error('XAI_RATE_LIMITED');}};
+ const model={complete:async()=>{calls++;const error=new Error('XAI_RATE_LIMITED');error.retryable=true;throw error;}};
  const result=await runAgent({
   runId:'run-model-retry-cancel',goal:'Cancel retry safely',
   model,registry:new ToolRegistry(),authorizeTool:allow,answerPolicy,signal:controller.signal,
