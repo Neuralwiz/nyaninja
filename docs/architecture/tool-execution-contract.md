@@ -35,7 +35,7 @@ Timeouts and interrupted mutating calls remain `unknown` until reconciled; they 
 
 ## Context hygiene
 
-Adapters should return a compact model view through `toModelOutput` and a separately bounded receipt view through `toReceiptOutput`. Large DOM trees, screenshots, stack traces and binary data should remain behind bounded references or purpose-built follow-up reads. The compact view should identify:
+Adapters should return a compact model view through `toModelOutput` and a separately bounded receipt view through `toReceiptOutput`. Large DOM trees, screenshots, stack traces and binary data should remain behind bounded references or purpose-built follow-up reads. The Mission loop also applies its tool-observation compaction limit to transformed output on both fresh execution and idempotent replay, while preserving browser image parts. The compact view should identify:
 
 - observed status and a short factual summary;
 - stable element/resource references where follow-up is possible;
