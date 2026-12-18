@@ -383,6 +383,7 @@ export class RepairCoordinator extends DurableObject {
   getMissionContinuationAuthorization(input) { return this.missionRunLeaseStore.getContinuationAuthorization(input); }
   revokeMissionContinuation(input) { return this.missionRunLeaseStore.revokeContinuation(input); }
   claimMissionContinuation(input) { return this.missionRunLeaseStore.claimContinuation(input); }
+  assertMissionContinuationClaim(input) { return this.missionRunLeaseStore.assertContinuationClaim(input); }
   heartbeatMissionRun(input) { return this.missionRunLeaseStore.heartbeat(input); }
   settleMissionRun(input) { return this.missionRunLeaseStore.settle(input); }
   assertMissionRunFence(input) { return this.missionRunLeaseStore.assertFence(input); }
