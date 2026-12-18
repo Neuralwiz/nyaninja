@@ -1345,14 +1345,26 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     const amountMicroUsd = Math.round(amountUsd * 1_000_000);
     const mission = await missionModelCostBudget.reserve({ reservationId: missionReservationId, amountMicroUsd });
     if (mission?.reserved !== true) throw new Error('MISSION_COST_CEILING_EXCEEDED');
-    const result = await projectCoordinator.reserveGameAssetBudget({ reservationId, amountUsd });
-    if (!result?.reserved) {
-      // The project-wide asset allowance is a secondary category cap. Release the
-      // Mission-wide reservation before refusing the provider call.
-      await missionModelCostBudget.settle({
+    const releaseMissionReservation = async () => {
+      const released = await missionModelCostBudget.settle({
         reservationId: missionReservationId, actualMicroUsd: 0,
         costSource: 'estimate', outcome: 'failed'
       });
+      if (released?.settled !== true && released?.duplicate !== true) {
+        throw new Error('MISSION_COST_SETTLEMENT_UNAVAILABLE');
+      }
+    };
+    let result;
+    try {
+      result = await projectCoordinator.reserveGameAssetBudget({ reservationId, amountUsd });
+    } catch (error) {
+      await releaseMissionReservation();
+      throw error;
+    }
+    if (!result?.reserved) {
+      // The project-wide asset allowance is a secondary category cap. Release the
+      // Mission-wide reservation before refusing the provider call.
+      await releaseMissionReservation();
       throw new Error(result?.reason || 'GAME_ASSET_BUDGET_EXHAUSTED');
     }
     return { reservationId, missionReservationId, amountUsd, amountMicroUsd, settled: false };
