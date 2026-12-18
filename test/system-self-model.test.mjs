@@ -162,7 +162,7 @@ test('self-model reflects runtime capability suppression after an execution fail
     description: 'Read project state.',
     risk: 'read',
     capabilities: ['project.read'],
-    execute: async () => { throw new Error('TOOL_RUNTIME_UNAVAILABLE'); }
+    execute: async () => { throw new Error('TERMINAL_RUNTIME_UNAVAILABLE'); }
   });
   let turn = 0;
   let secondContext = null;
@@ -187,6 +187,6 @@ test('self-model reflects runtime capability suppression after an execution fail
     typeof item.content === 'string' && item.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL'));
   assert.ok(message);
   assert.match(message.content, /"runtimeSuppressedCount":1/);
-  assert.match(message.content, /"name":"flaky_reader","reason":"TOOL_RUNTIME_UNAVAILABLE"/);
-  assert.match(message.content, /runtime_suppressed:TOOL_RUNTIME_UNAVAILABLE/);
+  assert.match(message.content, /"name":"flaky_reader","reason":"TERMINAL_RUNTIME_UNAVAILABLE"/);
+  assert.match(message.content, /runtime_suppressed:TERMINAL_RUNTIME_UNAVAILABLE/);
 });
