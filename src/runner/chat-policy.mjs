@@ -61,6 +61,16 @@ export function projectAssetScopeForGoal(goal = '', currentMessage = '') {
 }
 
 /** Keep bounded arcade requests responsive without weakening the normal mission policy. */
+/** Select the economical model by default; reserve the stronger model for genuinely complex work. */
+export function chatModelForMessage({ message = '' } = {}) {
+  const value = String(message ?? '').trim();
+  if (!value || isQuickBoundedGameRequest(value)) return 'grok-4.3';
+  const expertIntent = /\\b(?:architecture|architect|refactor|debug|repair|implement|codebase|repository|security|deploy|autonomous|webagent|mission runtime|end[- ]to[- ]end|full chain|deep dive|complex reasoning|godot|nyaninja|felsök|reparera|omstrukturera|implementera|arkitektur|autonom|djupdyk|verifiera hela kedjan)\\b/i.test(value) ||
+    value.length >= 1200 ||
+    (isGameTaskRequest(value) && !isQuickBoundedGameRequest(value));
+  return expertIntent ? 'grok-4.7' : 'grok-4.3';
+}
+
 export function chatReasoningEffort({ message = '' } = {}) {
   if (isQuickBoundedGameRequest(message)) return 'low';
   if (isGameTaskRequest(message)) return 'medium';
