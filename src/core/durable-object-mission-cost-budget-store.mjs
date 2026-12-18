@@ -97,7 +97,7 @@ export function createDurableObjectMissionCostBudgetStore({
           return;
         }
         if (record.spentMicroUsd + record.reservedMicroUsd + amountMicroUsd > record.budgetMicroUsd) {
-          if (expired) storage.kv.put(key, record);
+          if (expired || budgetClamped) storage.kv.put(key, record);
           result = { reserved: false, duplicate: false, reason: 'MISSION_COST_CEILING_EXCEEDED', budget: snapshot(record) };
           return;
         }
