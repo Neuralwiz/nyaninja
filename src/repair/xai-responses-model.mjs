@@ -305,10 +305,11 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
             error.retryable = false;
             throw error;
           }
-        } else if (response.status === 429 ||
+        } else if ((response.status >= 400 && response.status < 500 && response.status !== 408) ||
             (response.status === 400 && /policy|guideline|violation/i.test(String(payload?.error?.message ?? payload?.message ?? '')))) {
-          // Explicit rejections are reconciled at their known fee (including the documented
-          // policy-violation fee) instead of charging the full worst-case reservation.
+          // Explicit client-side rejections cannot have completed a generation. Reconcile
+          // their known fee (including the documented policy-violation fee) instead of
+          // charging the full worst-case reservation.
           await settleRejected(reservationId, payload);
           throw providerError(response, payload);
         } else {
