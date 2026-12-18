@@ -157,6 +157,33 @@ export function createDurableObjectMissionRunLeaseStore({
      * generation. Repeated claim IDs return the original claim; a different
      * claim cannot race the same completed generation.
      */
+    async assertContinuationClaim(input = {}) {
+      const { missionId, authorizationId, claimId, runId, attemptId, generation, planDigest, now } = input;
+      if (!MISSION_ID.test(missionId || '') || !CLAIM_ID.test(authorizationId || '') ||
+          !CLAIM_ID.test(claimId || '') || !RUN_ID.test(runId || '') ||
+          !ATTEMPT_ID.test(attemptId || '') || !Number.isSafeInteger(generation) ||
+          generation < 1 || !HASH.test(planDigest || '') || !Number.isSafeInteger(now)) {
+        fail('MISSION_CONTINUATION_CLAIM_INVALID');
+      }
+      const lease = storage.kv.get(keyOf(missionId));
+      const authorization = storage.kv.get(continuationKeyOf(missionId));
+      const claim = authorization?.claims?.find(item => item.claimId === claimId);
+      if (!lease || lease.status !== 'running' || lease.missionId !== missionId ||
+          lease.runId !== runId || lease.attemptId !== attemptId ||
+          lease.generation !== generation || lease.continuationClaimId !== claimId ||
+          lease.continuationAuthorizationId !== authorizationId ||
+          lease.planDigest !== planDigest ||
+          !Number.isSafeInteger(lease.continuationDeadlineAt) || lease.continuationDeadlineAt <= now ||
+          Date.parse(lease.leaseExpiresAt) <= now ||
+          !authorization || authorization.enabled !== true || authorization.revokedAt != null ||
+          authorization.authorizationId !== authorizationId || authorization.planDigest !== planDigest ||
+          !claim || claim.runId !== runId || claim.attemptId !== attemptId ||
+          claim.generation !== generation || claim.planDigest !== planDigest) {
+        fail('MISSION_CONTINUATION_CLAIM_REJECTED');
+      }
+      return { valid: true, claim: clone(claim), leaseExpiresAt: lease.leaseExpiresAt };
+    },
+
     async claimContinuation(input = {}) {
       const { missionId, projectId, authorizationId, planDigest, claimId,
         previousRunId, previousAttemptId, previousGeneration,
