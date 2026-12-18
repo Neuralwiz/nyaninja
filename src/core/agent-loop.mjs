@@ -729,11 +729,11 @@ export async function runAgent({
     emit({type:'agent.tool_reused',name:tool.name,status:receipt.status,replayedOutput:prior.status==='completed'&&prior.output!==undefined});
     continue;
    }
-   let decision; try{decision=await authorizeTool({runId,step,tool:{name:tool.name,version:tool.version,risk:tool.risk,capabilities:tool.capabilities,effects:tool.effects,approvalPolicy:tool.approvalPolicy,idempotency:tool.idempotency,timeoutMs:tool.timeoutMs},arguments:call.arguments});}
+   let decision; try{decision=await authorizeTool({runId,step,tool:{name:tool.name,version:tool.version,contractDigest:tool.contractDigest,risk:tool.risk,capabilities:tool.capabilities,effects:tool.effects,approvalPolicy:tool.approvalPolicy,idempotency:tool.idempotency,timeoutMs:tool.timeoutMs},arguments:call.arguments});}
    catch{decision={allowed:false,reason:'POLICY_EVALUATION_FAILED'};}
    if(!decision?.allowed||tool.risk==='external'||tool.approvalPolicy==='always'||decision?.requiresApproval) {
     const status=decision?.allowed?'awaiting_approval':'blocked';
-    await idempotency.create(key,{runId,status:status==='blocked'?'blocked':'pending_approval',tool:tool.name,arguments:call.arguments});
+    await idempotency.create(key,{runId,status:status==='blocked'?'blocked':'pending_approval',tool:tool.name,contractDigest:tool.contractDigest,arguments:call.arguments});
     const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{reason:decision?.reason||(status==='awaiting_approval'?'OWNER_APPROVAL_REQUIRED':'TOOL_POLICY_DENIED'),idempotencyKey:key}});
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({status,receipt:receipt.id})}); emit({type:'agent.tool_blocked',name:tool.name,status});
     if(status==='awaiting_approval'){await drain();}
@@ -764,7 +764,7 @@ export async function runAgent({
    const executionId=randomUUID();
    const toolStartedAt=new Date(now()).toISOString();
    await idempotency.create(key,{runId,
-    status:'started',executionId,operationId:key,startedAt:toolStartedAt,
+    status:'started',executionId,operationId:key,contractDigest:tool.contractDigest,startedAt:toolStartedAt,
     leaseExpiresAt:new Date(now()+toolTimeoutMs+5000).toISOString(),
     tool:tool.name,arguments:call.arguments
    });
@@ -803,8 +803,8 @@ export async function runAgent({
     let receiptOutput=output;
     try { if (typeof tool.toReceiptOutput === 'function') receiptOutput=tool.toReceiptOutput({output}); }
     catch { receiptOutput={status:'output_redacted',reason:'RECEIPT_TRANSFORM_FAILED'}; }
-    await idempotency.update(key,{runId,status:'completed',executionId,tool:tool.name,arguments:call.arguments,output:receiptOutput});
-    const receipt=await record({kind:'tool',name:tool.name,status:'ok',input:call.arguments,output:receiptOutput,startedAt:toolStartedAt});
+    await idempotency.update(key,{runId,status:'completed',executionId,tool:tool.name,contractDigest:tool.contractDigest,arguments:call.arguments,output:receiptOutput});
+    const receipt=await record({kind:'tool',name:tool.name,status:'ok',input:call.arguments,output:{contractDigest:tool.contractDigest,value:receiptOutput},startedAt:toolStartedAt});
     let modelContent=bounded({output:receiptOutput,receipt:receipt.id});
     try {
      if (typeof tool.toModelOutput === 'function') {
@@ -820,9 +820,9 @@ export async function runAgent({
     // A read has no external side effect to reconcile; owner cancellation is a known terminal outcome.
     // Writes and external effects remain unknown because aborting the caller cannot prove rollback.
     const status=interrupted&&tool.risk==='read'?'cancelled':(error?.message==='TOOL_TIMEOUT_UNKNOWN'||error?.message==='RUN_TIME_BUDGET'||error?.message==='TOOL_OUTPUT_SCHEMA_INVALID'||interrupted)?'unknown':'failed';
-    await idempotency.update(key,{runId,status,executionId,operationId:key,tool:tool.name,arguments:call.arguments});
+    await idempotency.update(key,{runId,status,executionId,operationId:key,tool:tool.name,contractDigest:tool.contractDigest,arguments:call.arguments});
     const diagnostic=safeToolDiagnostic(error?.message||error);
-    const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{error:diagnostic,idempotencyKey:key,operationId:key,effectState:status==='unknown'?'reconciliation_required':'failed',...(error?.validation?{validation:error.validation}:{})},startedAt:toolStartedAt});
+    const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{contractDigest:tool.contractDigest,error:diagnostic,idempotencyKey:key,operationId:key,effectState:status==='unknown'?'reconciliation_required':'failed',...(error?.validation?{validation:error.validation}:{})},startedAt:toolStartedAt});
     const rawFailure=String(error?.message||'TOOL_EXECUTION_FAILED');
     const failureCode=/^[A-Z0-9_:-]{1,100}$/.test(rawFailure)?rawFailure:'TOOL_EXECUTION_FAILED';
     const diagnosis=classifyExecutionBlocker({code:failureCode,toolName:tool.name,availabilityReason:tool.availabilityReason,message:rawFailure});
