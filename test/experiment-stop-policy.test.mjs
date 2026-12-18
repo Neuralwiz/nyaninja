@@ -102,3 +102,18 @@ test('journal bridge rejects identity mismatches', async () => {
     runId: 'other-run', missionId: 'mission-1', experimentId: 'experiment-1'
   }), /EXPERIMENT_STOP_JOURNAL_FENCE_MISMATCH/);
 });
+
+test('persists a terminal proof-stop decision without allowing continuation', async () => {
+  const journal = new RunJournal({
+    runId: 'reproduction-run', missionId: 'mission-1', store: memoryJournalStore()
+  });
+  const decision = proven();
+  const entry = await appendExperimentStopDecision(journal, decision, {
+    runId: 'reproduction-run', missionId: 'mission-1', experimentId: 'experiment-1'
+  });
+  assert.equal(entry.name, 'experiment.stop_decision');
+  assert.equal(entry.status, 'failed');
+  assert.equal(entry.output.decision.reason, 'proof_stop');
+  assert.equal(await journal.verify(), true);
+  assert.throws(() => assertExperimentMayContinue(entry.output.decision), /EXPERIMENT_ALREADY_STOPPED/);
+});
