@@ -6,6 +6,24 @@ import {RunJournal,memoryJournalStore,canonicalJson} from '../src/core/journal.m
 import {ToolRegistry,validateToolArguments} from '../src/core/tool-registry.mjs';
 const answerPolicy={validate:async()=>({ok:true}),strip:async text=>text};
 const allow=async()=>({allowed:true});
+test('RunJournal cryptographically binds optional tool contract digests and hydrates them',async()=>{
+ const store=memoryJournalStore();
+ const journal=new RunJournal({runId:'contract-bound-journal',store});
+ const contractDigest='a'.repeat(64);
+ const receipt=await journal.append({
+  kind:'tool',name:'search_web',status:'ok',contractDigest,input:{query:'NyaNinja'},output:{found:true}
+ });
+ assert.equal(receipt.contractDigest,contractDigest);
+ assert.equal(await journal.verify(),true);
+ const hydrated=await new RunJournal({runId:'contract-bound-journal',store}).hydrate();
+ assert.equal(hydrated.entries[0].contractDigest,contractDigest);
+ assert.equal(await hydrated.verify(),true);
+ await assert.rejects(()=>journal.append({
+  kind:'tool',name:'search_web',status:'ok',contractDigest:'not-a-sha256',output:{found:true}
+ }),/JOURNAL_TOOL_CONTRACT_DIGEST_INVALID/);
+ assert.equal(await journal.verify(),true);
+});
+
 test('memory idempotency store mirrors durable execution fencing and terminal transitions',async()=>{
  const store=memoryIdempotencyStore();
  await store.create('op_1',{status:'started',executionId:'exec_1',operationId:'op_1'});
@@ -307,6 +325,7 @@ test('agent preserves provider call IDs across the tool round trip and emits act
  assert.equal(seen[1].some(message=>message.role==='tool'&&message.toolCallId==='call-provider-42'),true);
  assert.ok(events.some(event=>event.type==='agent.tool_started'&&event.name==='search_web'));
  assert.ok(events.some(event=>event.type==='agent.tool_completed'&&event.name==='search_web'));
+ assert.ok(result.receipts.some(receipt=>receipt.kind==='tool'&&receipt.name==='search_web'&&receipt.contractDigest===registry.get('search_web').contractDigest));
 });
 
 
