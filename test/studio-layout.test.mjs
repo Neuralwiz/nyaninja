@@ -707,3 +707,15 @@ test("The chat composer supports accessible native image selection on phones", a
   assert.match(atlas, /\.attach-screenshot:focus-visible/);
   assert.match(atlas, /\.attach-screenshot:disabled/);
 });
+
+
+test("The premium conversation and navigation expose restrained live and focus states", () => {
+  assert.match(atlasCssSource, /\.chat-message\.assistant \.message-body\.is-draft::after/);
+  assert.match(atlasCssSource, /@keyframes nyaninja-stream-caret/);
+  assert.match(atlasCssSource, /\.turn-work\[data-state=working\]>summary/);
+  assert.match(atlasCssSource, /\.rail-chat\[aria-current=true\]/);
+  assert.match(atlasCssSource, /\.rail-chat-open:focus-visible/);
+  assert.match(atlasCssSource, /\.rail-search kbd/);
+  assert.match(atlasCssSource, /\.prompt-row:focus-within/);
+  assert.match(atlasCssSource, /@media \(prefers-reduced-motion:reduce\)[\s\S]*?nyaninja-stream-caret/);
+});
