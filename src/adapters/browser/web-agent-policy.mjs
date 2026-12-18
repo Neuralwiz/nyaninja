@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { BROWSER_KEYS, BROWSER_MODIFIERS } from './page-agent.mjs';
 import { normalizeBrowserNavigationUrl } from './browser-url-policy.mjs';
 
@@ -184,9 +185,29 @@ export function classifyBrowserActionRisk({ action, target = null, pageUrl = '',
 export function browserApprovalAction({ action, target, pageUrl }) {
   let page = '';
   try { const url = new URL(pageUrl); page = url.origin + url.pathname; } catch {}
+  const form = target?.form && typeof target.form === 'object' ? target.form : null;
+  const formShape = form ? {
+    ref: form.ref ?? null, label: form.label ?? null, method: form.method ?? 'get',
+    search: form.search === true, password: form.password === true,
+    controls: (Array.isArray(form.controls) ? form.controls : []).slice(0, 32).map(control => ({
+      tag: String(control?.tag ?? '').slice(0, 16), type: String(control?.type ?? '').slice(0, 24),
+      name: String(control?.name ?? '').slice(0, 80), required: control?.required === true,
+      sensitive: control?.sensitive === true
+    }))
+  } : null;
+  // Bind approval to the form's structure without retaining field values or raw control names.
+  const formShapeDigest = formShape
+    ? createHash('sha256').update(JSON.stringify(formShape)).digest('hex')
+    : null;
   return {
     kind: 'browser.act', page, action,
-    target: target ? { role: target.role ?? null, name: target.name ?? null, href: target.href ?? null, formAction: target.form?.action ?? null, formMethod: target.form?.method ?? null } : null
+    target: target ? {
+      role: target.role ?? null, name: target.name ?? null, href: target.href ?? null,
+      disabled: target.disabled === true, sensitive: target.sensitive === true,
+      submitsForm: target.submitsForm === true,
+      formAction: form?.action ?? null, formMethod: form?.method ?? null,
+      formShapeDigest
+    } : null
   };
 }
 
