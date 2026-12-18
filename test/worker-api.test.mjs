@@ -2450,6 +2450,81 @@ test('Mission Library lists only bounded owner-scoped Mission projections', asyn
   assert.equal(invalidLimit.status, 400);
 });
 
+test('Mission continuation can only be enabled, inspected and revoked with the project owner key', async () => {
+  const missionId = 'mission-continuation';
+  const planDigest = 'a'.repeat(64);
+  const authorization = {
+    schema: 'nyaninja/mission-continuation-authorization/v1',
+    authorizationId: 'authorization-0001', enabled: true, effectiveStatus: 'enabled',
+    expiresAt: Date.now() + 60_000, maxWakeups: 3, usedWakeups: 0,
+    maxRunMs: 120_000, maxToolCalls: 20, maxModelCostMicroUsd: 500_000
+  };
+  const calls = [];
+  const stub = {
+    async authorizeProjectAccess({ projectId, projectKey }) {
+      return { authorized: projectId === previewProjectId && projectKey === projectAccessKey };
+    },
+    async getMission(input) {
+      calls.push(['mission', input]);
+      return { missionId, projectId: previewProjectId, state: 'executing',
+        planDigest, compiledPlan: { planDigest } };
+    },
+    async authorizeMissionContinuation(input) {
+      calls.push(['authorize', input]);
+      return { authorized: true, reused: false, authorization };
+    },
+    async getMissionContinuationAuthorization(input) {
+      calls.push(['get', input]);
+      return authorization;
+    },
+    async revokeMissionContinuation(input) {
+      calls.push(['revoke', input]);
+      return { revoked: true, reused: false };
+    }
+  };
+  const route = 'https://repair.example/v1/projects/' + previewProjectId +
+    '/missions/' + missionId + '/continuation';
+  const api = (method, body = null, key = projectAccessKey) => handleRepairControlRequest(new Request(route, {
+    method,
+    headers: {
+      ...(body ? { 'content-type': 'application/json' } : {}),
+      'x-nyaninja-project-key': key
+    },
+    ...(body ? { body: JSON.stringify(body) } : {})
+  }), { ...env, REPAIR_COORDINATOR: { getByName() { return stub; } } }).then(parsed);
+
+  const unauthorized = await api('POST', {
+    enabled: true, planDigest, expiresAt: Date.now() + 60_000,
+    maxWakeups: 3, maxRunMs: 120_000, maxToolCalls: 20, maxModelCostMicroUsd: 500_000
+  }, 'c'.repeat(64));
+  assert.equal(unauthorized.status, 403);
+
+  const invalidPlan = await api('POST', {
+    enabled: true, planDigest: 'b'.repeat(64), expiresAt: Date.now() + 60_000,
+    maxWakeups: 3, maxRunMs: 120_000, maxToolCalls: 20, maxModelCostMicroUsd: 500_000
+  });
+  assert.equal(invalidPlan.status, 409);
+
+  const enabled = await api('POST', {
+    enabled: true, planDigest, expiresAt: Date.now() + 60_000,
+    maxWakeups: 3, maxRunMs: 120_000, maxToolCalls: 20, maxModelCostMicroUsd: 500_000
+  });
+  assert.equal(enabled.status, 201);
+  assert.equal(enabled.body.continuation.enabled, true);
+  assert.equal(calls.find(item => item[0] === 'authorize')[1].ownerId, previewProjectId);
+  assert.equal(calls.find(item => item[0] === 'authorize')[1].planDigest, planDigest);
+
+  const read = await api('GET');
+  assert.equal(read.status, 200);
+  assert.equal(read.body.continuation.status, 'enabled');
+  assert.equal(read.body.continuation.usedWakeups, 0);
+
+  const revoked = await api('DELETE');
+  assert.equal(revoked.status, 200);
+  assert.equal(revoked.body.revoked, true);
+  assert.equal(calls.find(item => item[0] === 'revoke')[1].ownerId, previewProjectId);
+});
+
 test('owner permit read and approval require the project owner key and exact action digest', async () => {
   const permitId = 'p_' + 'a'.repeat(48);
   const actionDigest = 'b'.repeat(64);
