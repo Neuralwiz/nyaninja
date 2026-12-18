@@ -66,6 +66,9 @@ test('page perception bounds text copied during snapshots, action verification a
   assert.match(pageSource, /aria-haspopup/, 'popup relationships must be observed');
   assert.match(pageSource, /aria-controls/, 'controlled regions must be linked to their trigger');
   assert.match(pageSource, /prefix \+ 'form'/, 'form controls share a stable per-document form reference');
+  assert.match(pageSource, /new URL\(form\.action \|\| location\.href, location\.href\)/, 'approval context receives only the form destination origin and path');
+  assert.match(pageSource, /Array\.from\(form\.elements \|\| \[\]\)\.slice\(0, 32\)/, 'approval context receives a bounded form structure');
+  assert.match(pageSource, /sensitive: \['input', 'textarea'\]\.includes\(String\(control\.tagName \|\| ''\)\.toLowerCase\(\)\) && isSensitive\(control\)/, 'form structure marks sensitive controls without reading their values');
   assert.match(pageSource, /const deepIncludesText = query =>/, 'explicit text expectations search beyond the bounded context excerpt');
   assert.match(pageSource, /const hints = \[el\.type, el\.autocomplete, el\.name, el\.id, el\.getAttribute\('aria-label'\)/, 'sensitive detection considers all field identifiers and accessible labels');
   assert.match(pageSource, /personnummer\|samordningsnummer\|bankid/, 'national identifiers and BankID fields are routed through owner handoff');
