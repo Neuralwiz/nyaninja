@@ -2525,6 +2525,86 @@ test('Mission continuation can only be enabled, inspected and revoked with the p
   assert.equal(calls.find(item => item[0] === 'revoke')[1].ownerId, previewProjectId);
 });
 
+test('owner-authorized Mission continuation dispatches a one-time grant to the existing chat host', async () => {
+  const missionId = 'mission-continuation';
+  const planDigest = 'a'.repeat(64);
+  const authorization = {
+    authorizationId: 'authorization-0001', enabled: true, effectiveStatus: 'enabled',
+    revokedAt: null, expiresAt: Date.now() + 60_000,
+    maxRunMs: 120_000, maxToolCalls: 20, maxModelCostMicroUsd: 500_000
+  };
+  const events = [{ seq: 1, type: 'mission.accepted', payload: { goal: 'Build the existing project and verify it.' } }];
+  const projectCalls = [];
+  const project = {
+    async authorizeProjectAccess({ projectId, projectKey }) {
+      return { authorized: projectId === previewProjectId && projectKey === projectAccessKey };
+    },
+    async getMission(input) {
+      projectCalls.push(['getMission', input]);
+      return { projectId: previewProjectId, missionId, state: 'executing', planDigest, compiledPlan: { planDigest } };
+    },
+    async getMissionContinuationAuthorization(input) {
+      projectCalls.push(['getAuthorization', input]);
+      return authorization;
+    },
+    async getMissionRunLease(input) {
+      projectCalls.push(['getLease', input]);
+      return { status: 'completed', runId: 'prior-run', attemptId: 'prior-attempt', generation: 3 };
+    },
+    async getMissionModelCostBudget(input) {
+      projectCalls.push(['getCostBudget', input]);
+      return { remainingMicroUsd: 300_000 };
+    },
+    async claimMissionContinuation(input) {
+      projectCalls.push(['claim', input]);
+      return { claimed: true, generation: 4 };
+    },
+    async issueMissionContinuationHandoff(input) {
+      projectCalls.push(['issueHandoff', input]);
+      return { issued: true, token: 't'.repeat(43), expiresAt: Date.now() + 30_000 };
+    },
+    async listMissionEvents(input) {
+      projectCalls.push(['listEvents', input]);
+      return events;
+    },
+    async settleMissionRun(input) {
+      projectCalls.push(['settle', input]);
+      return { settled: true };
+    },
+    async revokeMissionContinuationHandoff(input) {
+      projectCalls.push(['revokeHandoff', input]);
+      return { revoked: true };
+    }
+  };
+  let dispatched = null;
+  const env = {
+    ...globalThis.__testEnv,
+    ...{},
+    RECEIPT_SIGNING_KEY_CONFIGURED: true,
+    REPAIR_COORDINATOR: { getByName() { return project; } },
+    CHAT_RUN_HOST: { getByName() { return { async fetch(url, init) {
+      dispatched = { url: String(url), input: JSON.parse(init.body) };
+      return new Response('event: status\\ndata: {"phase":"started"}\\n\\n', {
+        status: 200, headers: { 'content-type': 'text/event-stream; charset=utf-8' }
+      });
+    } }; } }
+  };
+  const route = 'https://repair.example/v1/projects/' + previewProjectId +
+    '/missions/' + missionId + '/continuation/run';
+  const result = await handleRepairControlRequest(new Request(route, {
+    method: 'POST', headers: { 'x-nyaninja-project-key': projectAccessKey }
+  }), env);
+  assert.equal(result.status, 200);
+  assert.equal(dispatched.url, 'https://live-run/continue');
+  assert.equal(dispatched.input.body.message, 'Build the existing project and verify it.');
+  assert.equal(dispatched.input.handoff.generation, 4);
+  assert.equal(dispatched.input.handoff.planDigest, planDigest);
+  assert.equal(dispatched.input.body.clientMessageId, 'mission-continuation-' + dispatched.input.handoff.claimId);
+  assert.equal(projectCalls.find(item => item[0] === 'claim')[1].budget.remainingToolCalls, 20);
+  assert.equal(projectCalls.find(item => item[0] === 'claim')[1].budget.remainingModelCostMicroUsd, 300_000);
+  assert.equal(projectCalls.some(item => item[0] === 'settle'), false);
+});
+
 test('owner permit read and approval require the project owner key and exact action digest', async () => {
   const permitId = 'p_' + 'a'.repeat(48);
   const actionDigest = 'b'.repeat(64);
