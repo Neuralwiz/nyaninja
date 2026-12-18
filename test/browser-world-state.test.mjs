@@ -24,6 +24,7 @@ test('browser world observation strips URL secrets and never persists field valu
   assert.ok(!serialized.includes('super-secret'));
   assert.ok(!serialized.includes('signed-secret'));
   assert.ok(!serialized.includes('owner:password'));
+  assert.ok(!result.elements.some(item => item.ref === 'e3'), 'sensitive controls are not retained even as labels or refs');
 });
 
 test('browser world state diffs navigation, additions, removals and changed controls', () => {
