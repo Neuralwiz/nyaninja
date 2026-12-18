@@ -53,7 +53,7 @@ test('Mission continuation settlement evidence is derived from exact durable Run
   });
   const pending = await runner.getMissionRunSettlementEvidence(identity);
   assert.equal(pending.status, 'pending');
-  assert.equal(pending.reason, 'RUNNER_SETTLEMENT_EVIDENCE_INCOMPLETE');
+  assert.equal(pending.reason, 'RUNNER_SETTLEMENT_RECEIPT_SIGNATURE_INVALID');
 });
 
 test('verified Runner receipt produces generation-bound continuation evidence only after outbox delivery', async () => {
