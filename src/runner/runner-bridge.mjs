@@ -141,6 +141,8 @@ export function buildRunnerMissionTaskSettlementEvent({ job, link, state, taskSt
   const verification = state?.verification;
   if (!job || !link || !verification ||
       !taskState || taskState.status !== 'completed' ||
+      !job.missionTask || job.missionTask.taskId !== link.taskId ||
+      job.missionTask.planDigest !== link.planDigest || job.missionTask.claimId !== link.claimId ||
       taskState.claimId !== link.claimId ||
       taskState.result?.runnerJobId !== job.jobId ||
       taskState.result?.resultDigest !== job.resultDigest ||
@@ -202,7 +204,7 @@ export function buildRunnerMissionTaskSettlementEvent({ job, link, state, taskSt
     evaluatorId: job.evaluator.id,
     evaluatorSha256: verification.evaluatorSha256,
     verifierId: verification.verifierId,
-    verificationEvidenceDigest: verification.evidenceDigest,
+    evidenceDigest: verification.evidenceDigest,
     verificationStatus: verification.status,
     missionRunFence: job.missionFence ? clone(job.missionFence) : null,
     attestationRequired: verification.attestationRequired === true,
@@ -239,7 +241,7 @@ export function buildRunnerMissionTaskSettlementEvent({ job, link, state, taskSt
       verifierId: verification.verifierId,
       evaluatorId: job.evaluator.id,
       evaluatorSha256: verification.evaluatorSha256,
-      verificationEvidenceDigest: verification.evidenceDigest,
+      evidenceDigest: verification.evidenceDigest,
       attestationRequired: evidenceIdentity.attestationRequired,
       verifierProfileDigest: evidenceIdentity.verifierProfileDigest,
       implementationSha256: evidenceIdentity.implementationSha256,
