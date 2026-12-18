@@ -48,7 +48,7 @@ const runFence = (extra = {}) => ({
 });
 const budget = (extra = {}) => ({
   remainingRunMs: 90_000, remainingToolCalls: 20,
-  remainingModelCostMicroUsd: 1_000_000, ...extra
+  remainingModelCostMicroUsd: 1_000_000, requiresPaidModel: false, ...extra
 });
 const decide = (options = {}) => {
   const states = options.taskStates ?? taskStates();
@@ -112,6 +112,17 @@ test('does not dispatch until Runner settlement has been reconciled', () => {
   assert.equal(result.reason, 'RUNNER_SETTLEMENT_NOT_RECONCILED');
 });
 
+test('missing Runner settlement evidence never defaults to reconciled', () => {
+  const states = taskStates();
+  const result = decideMissionContinuation({
+    mission: mission(), taskStates: states, checkpoint: checkpoint(states),
+    authorization: authorization(), runFence: runFence(), budget: budget(),
+    now: 1_900_000_000_000
+  });
+  assert.equal(result.status, 'wait');
+  assert.equal(result.reason, 'RUNNER_SETTLEMENT_NOT_RECONCILED');
+});
+
 test('rejects a stale, mismatched or corrupted checkpoint', () => {
   const states = taskStates();
   assert.equal(decide({ checkpoint: checkpoint(taskStates({ inspect: { status: 'unknown' } })) }).reason,
@@ -170,8 +181,13 @@ test('budget exhaustion stops continuation, while zero paid-model budget can sti
   assert.equal(paid.status, 'stop');
 });
 
-test('completed and cancelled Missions never wake themselves again', () => {
-  assert.equal(decide({ mission: mission({ state: 'completed' }) }).reason, 'MISSION_TERMINAL');
+test('completed Missions require every task to be independently verified before terminal acceptance', () => {
+  const states = taskStates({
+    inspect: { status: 'completed', verification: { status: 'passed' } },
+    summarize: { status: 'completed', verification: { status: 'passed' } }
+  });
+  assert.equal(decide({ mission: mission({ state: 'completed' }), taskStates: states }).reason, 'MISSION_TERMINAL_VERIFIED');
+  assert.equal(decide({ mission: mission({ state: 'completed' }) }).reason, 'MISSION_TERMINAL_PROJECTION_MISMATCH');
   assert.equal(decide({ mission: mission({ state: 'cancelled' }) }).reason, 'MISSION_TERMINAL');
 });
 
