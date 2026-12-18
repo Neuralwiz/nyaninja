@@ -45,6 +45,30 @@ The target is fewer independently authoritative concepts, not necessarily fewer 
 - Mission replay and signal projections: `src/core/mission-replay-projection.mjs`, `src/core/echo-field.mjs`, `src/core/echo-tomography.mjs`.
 - These are projections/evaluators over recorded facts. They must not silently promote model claims or unverified observations into authoritative state.
 
+## Worker API hotspot measurements
+
+A fresh source scan of `main` confirms the file is not merely large; its internal composition is also concentrated:
+
+- `src/runner/worker-api.mjs`: 7,022 lines, 475,489 characters and 98 imports.
+- `runNyaNinjaChat`: begins at line 1,021 and the next top-level function begins at line 4,514 — approximately 3,493 lines of chat/session runtime composition.
+- `handleXaiChat`: begins at line 4,518.
+- Preview/build serving and authorization helpers occupy approximately lines 5,030–5,358.
+- GitHub OAuth and project routes occupy approximately lines 5,381–5,698.
+- `handleRepairControlRequest`: begins at line 5,699 and owns a large mixed dispatch surface through the end of the file.
+- The file has 47 top-level named function declarations in the scan, but many route/tool operations are nested closures and therefore are not reflected in that count.
+
+This changes the extraction order: **do not start by moving the entire HTTP router**. First extract stable capability factories out of the 3,493-line chat composition, with explicit dependencies and no hidden Worker globals. Then separate the route dispatcher by domain. The first candidate slices are:
+
+1. model selection, budget adapter and provider construction;
+2. Browser/WebAgent capability factory and policy;
+3. repository/GitHub capability factory and OAuth boundary;
+4. terminal/Runner capability factory;
+5. build/artifact/preview capability factory;
+6. specialist/research/repair capability factories;
+7. a thin chat-session composition that wires the factories into the existing Agent Loop and Mission.
+
+Each slice must preserve tool names, schemas, approval/risk classification, receipt IDs, event ordering, streaming behavior and Mission identity. Extract one factory per PR, compare before/after registered capability inventories, and run exact-head CI plus the relevant browser/sandbox proof. Do not duplicate the chat loop or create a second runtime factory.
+
 ## Target ownership model
 
 | Plane | Owns | Must not own |
