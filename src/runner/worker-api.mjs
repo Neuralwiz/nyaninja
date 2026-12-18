@@ -1344,15 +1344,16 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const settleGameAssetSpend = async (reservation, usage, outcome) => {
     if (!reservation || reservation.settled) return null;
     const reported = usage?.costUsd;
-    const hasProviderCost = typeof reported === 'number' && Number.isFinite(reported) && reported >= 0;
-    const actualCostUsd = hasProviderCost ? reported : reservation.amountUsd;
+    const hasKnownCost = typeof reported === 'number' && Number.isFinite(reported) && reported >= 0;
+    const costSource = usage?.costSource === 'estimate' ? 'estimate'
+      : hasKnownCost ? 'provider' : 'conservative_estimate';
+    const actualCostUsd = hasKnownCost ? reported : reservation.amountUsd;
     const result = await projectCoordinator.settleGameAssetBudget({
-      reservationId: reservation.reservationId, actualCostUsd,
-      costSource: hasProviderCost ? 'provider' : 'conservative_estimate', outcome
+      reservationId: reservation.reservationId, actualCostUsd, costSource, outcome
     });
     reservation.settled = true;
     emit({ type: 'workspace.asset_budget_updated', ...(result?.budget ?? {}),
-      costUsd: actualCostUsd, costSource: hasProviderCost ? 'provider' : 'conservative_estimate' });
+      costUsd: actualCostUsd, costSource });
     return result;
   };
   const runIntegratedRepair = async ({ snapshot, repairContext }) => {
