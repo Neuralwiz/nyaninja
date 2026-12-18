@@ -1453,7 +1453,7 @@ test('public chat retries an explicit provider rate limit and clears partial out
   const stream=await result.text();
   assert.equal(callsToXai,2);
   assert.match(stream,/event: reset/);
-  assert.match(stream,/Tillfälligt avbrott/);
+  assert.match(stream,/Grok är tillfälligt belastad/);
   assert.match(stream,/Recovered answer/);
   assert.match(stream,/"status":"completed"/);
  }finally{globalThis.fetch=originalFetch;}
@@ -2681,7 +2681,7 @@ test('Grok Imagine asset generation is gated on the existing XAI key and writes 
   assert.match(assetBudgetSource, /GAME_ASSET_BUDGET_SETTLEMENT_UNAVAILABLE/);
   assert.match(assetBudgetSource, /conservative_estimate/);
   assert.match(source, /name: 'game_asset_budget'/);
-  assert.match(source, /GAME_ASSET_BUDGET_EXHAUSTED/);
+  assert.match(assetBudgetSource, /GAME_ASSET_BUDGET_EXHAUSTED/);
   assert.match(source, /PROJECT_ASSET_GENERATION_RUN_LIMIT/);
   assert.match(source, /generationBudget: \{ used: generationNumber, limit: MAX_GAME_ASSET_GENERATIONS_PER_RUN \}/);
   assert.match(source, /durable project asset budget/);
