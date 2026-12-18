@@ -69,7 +69,7 @@ export function createDurableObjectMissionRunLeaseStore({
       validateContinuationLimits(input);
       const key = continuationKeyOf(missionId);
       const immutable = {
-        schema: 'nyaninja/mission-continuation-authorization/v1',
+        schema: 'nyaninja/mission-autonomous-continuation-authorization/v1',
         missionId, projectId, ownerId, authorizationId, planDigest,
         enabled: true, expiresAt: input.expiresAt,
         maxWakeups: input.maxWakeups, maxRunMs: input.maxRunMs,
@@ -197,7 +197,7 @@ export function createDurableObjectMissionRunLeaseStore({
           (hostEpoch != null && !HOST_EPOCH.test(hostEpoch))) {
         fail('MISSION_CONTINUATION_CLAIM_INVALID');
       }
-      if (!checkpoint || checkpoint.integrity !== 'verified' ||
+      if (!checkpoint || checkpoint.integrity !== 'digest_checked' ||
           checkpoint.runId !== previousRunId || checkpoint.attemptId !== previousAttemptId ||
           checkpoint.generation !== previousGeneration || checkpoint.planDigest !== planDigest ||
           !HASH.test(checkpoint.digest || '') || !HASH.test(checkpoint.taskStatesDigest || '')) {
@@ -223,7 +223,7 @@ export function createDurableObjectMissionRunLeaseStore({
       storage.transactionSync(() => {
         const authKey = continuationKeyOf(missionId);
         const authorization = storage.kv.get(authKey);
-        if (!authorization || authorization.schema !== 'nyaninja/mission-continuation-authorization/v1' ||
+        if (!authorization || authorization.schema !== 'nyaninja/mission-autonomous-continuation-authorization/v1' ||
             authorization.enabled !== true || authorization.revokedAt != null ||
             authorization.authorizationId !== authorizationId ||
             authorization.projectId !== projectId || authorization.planDigest !== planDigest ||
