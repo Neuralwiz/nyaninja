@@ -151,6 +151,8 @@ export function createBrowserTools({
       const verdict = evidence ? verifyBrowserAct({ action, evidence: evidence.nyaninja }) : { status: 'failed', reason: safeError(raw) };
       stagnationGuard.record(action, verdict.status);
       const after = evidence?.nyaninja?.after;
+      // The action may have changed the page; the prior observation is no longer current.
+      browserWorldState.invalidate('active');
       const output = {
         status: verdict.status, reason: verdict.reason ?? null, action,
         url: after?.url ?? null, title: after?.title ?? null, changes: verdict.changes ?? null,
