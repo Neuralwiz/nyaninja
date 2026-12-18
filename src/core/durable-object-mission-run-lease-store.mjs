@@ -285,7 +285,7 @@ export function createDurableObjectMissionRunLeaseStore({
           missionId, runId, attemptId, generation, hostEpoch: hostEpoch ?? null,
           status: 'running', leaseExpiresAt, updatedAt: new Date(now).toISOString(),
           continuationClaimId: claimId, continuationAuthorizationId: authorizationId,
-          planDigest
+          continuationDeadlineAt, planDigest
         };
         authorization.usedWakeups += 1;
         authorization.claims = [...authorization.claims, claim].slice(-100);
