@@ -38,3 +38,22 @@ The verifier reports integrity and shared-key MAC status separately. Validity re
 createEvidenceLedger({ journal, signingKey, keyId }) appends through an existing RunJournal.
 
 verifyEvidenceJournal(journal, { verificationKey, expectedKeyId }) checks the journal chain and then verifies evidence MACs. A successful result explicitly leaves semantic validity and sufficiency unestablished.
+
+
+## Runner-to-Mission evidence identity
+
+Runner task settlement is projected into the existing append-only Mission event stream as
+`mission.task_activity`. A successful Runner settlement now carries a deterministic
+`runner_ev_<sha256>` evidence identifier under
+`nyaninja/runner-mission-evidence/v1`. Its identity binds the project, Mission, run,
+compiled plan digest, task and claim, Runner job, source commit, Runner payload digest,
+result and signed receipt digests, artifact digest, evaluator and verifier evidence,
+and the exact Mission run fence (attempt and generation).
+
+The Mission reducer recomputes this identifier from the event payload and rejects
+mismatches. It also requires the fence to match the Mission and run and validates
+attestation digests when attestation is required. This makes the Mission event a
+stable, hash-chained reference to the Runner's own signed receipt and independent
+verification evidence; it does not replace or duplicate the Runner receipt, RunJournal,
+or Evidence Ledger. Settlement remains at-least-once and idempotent through the
+existing Mission event idempotency key and reconciliation cursor.
