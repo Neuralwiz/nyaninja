@@ -9,7 +9,7 @@ export const BROWSER_WORLD_LIMITS = Object.freeze({
 });
 
 function compactName(value) {
-  return sanitizeBrowserText(String(value ?? '').replace(/\\s+/g, ' ').trim()).slice(0, BROWSER_WORLD_LIMITS.nameChars);
+  return sanitizeBrowserText(String(value ?? '').replace(/\s+/g, ' ').trim()).slice(0, BROWSER_WORLD_LIMITS.nameChars);
 }
 
 function compactUrl(value) {
