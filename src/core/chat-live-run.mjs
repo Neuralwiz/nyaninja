@@ -193,8 +193,9 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
     const runEpoch = randomId();
     // Only metadata is kept: no project key and no request body outlive the request they belong to.
     const startedAt = now();
-    const maxWallClockMs = continuation?.maxRunMs ??
-      (Number.isSafeInteger(rules.maxWallClockMs) && rules.maxWallClockMs > 0
+    const maxWallClockMs = continuation
+      ? Math.min(continuation.maxRunMs, continuation.continuationDeadlineAt - startedAt)
+      : (Number.isSafeInteger(rules.maxWallClockMs) && rules.maxWallClockMs > 0
         ? rules.maxWallClockMs : LIVE_RUN_RULES.maxWallClockMs);
     const next = { epoch: runEpoch, status: 'running', startedAt, deadlineAt: startedAt + maxWallClockMs, message, clientMessageId, requestFingerprint };
     await storage.put(LIVE_RUN_RECORD_KEY, next);
@@ -255,6 +256,7 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
         typeof continuation.claimId !== 'string' || typeof continuation.runId !== 'string' ||
         typeof continuation.attemptId !== 'string' || !Number.isSafeInteger(continuation.generation) ||
         !Number.isSafeInteger(continuation.maxRunMs) || continuation.maxRunMs < 1_000 || continuation.maxRunMs > 15 * 60_000 ||
+        !Number.isSafeInteger(continuation.continuationDeadlineAt) || continuation.continuationDeadlineAt <= now() + 999 ||
         !Number.isSafeInteger(continuation.maxToolCalls) || continuation.maxToolCalls < 1 || continuation.maxToolCalls > 500 ||
         !Number.isSafeInteger(continuation.maxModelCostMicroUsd) || continuation.maxModelCostMicroUsd < 0 ||
         continuation.maxModelCostMicroUsd > 100_000_000 ||
