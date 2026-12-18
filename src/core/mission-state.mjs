@@ -773,8 +773,38 @@ export function reduceMission(current, event) {
           !/^[a-f0-9]{64}$/.test(evidenceDigest) || !consistent) {
         fail('MISSION_REPAIR_VERIFICATION_COMPLETION_INVALID');
       }
+      let deliveryProjection = null;
+      let deliveryStatus = null;
+      if (payload.delivery !== undefined) {
+        if (!isRecord(payload.delivery) ||
+            payload.delivery.schema !== 'nyaninja/mission-delivery-evidence/v1' ||
+            payload.delivery.projectId !== event.projectId ||
+            payload.delivery.missionId !== event.missionId ||
+            payload.delivery.actionDigest !== actionDigest ||
+            payload.delivery.capsuleSha256 !== capsuleSha256 ||
+            payload.delivery.sourceRevision !== repairVerification.sourceRevision ||
+            payload.deliveryDigest !== evidenceDigest ||
+            payload.deliverySchema !== payload.delivery.schema ||
+            !['passed', 'failed', 'unknown', 'not_run'].includes(payload.deliveryStatus) ||
+            payload.delivery.status !== payload.deliveryStatus ||
+            createHash('sha256').update(canonicalJson(payload.delivery)).digest('hex') !== evidenceDigest ||
+            canonicalJson(payload.delivery.checks) !== canonicalJson(repairVerification.checks.map(check => ({
+              id: check.id, status: check.status, ...(check.evidenceDigest ? { evidenceDigest: check.evidenceDigest } : {}),
+              ...(check.artifactDigest ? { artifactDigest: check.artifactDigest } : {}),
+              ...(check.verifierDigest ? { verifierDigest: check.verifierDigest } : {}),
+              ...(check.verifierResultDigest ? { verifierResultDigest: check.verifierResultDigest } : {}),
+              ...(check.reason ? { reason: check.reason } : {}),
+              ...(check.verifierId ? { verifierId: check.verifierId } : {})
+            }))) ||
+            canonicalJson(payload.delivery).length > 128000) {
+          fail('MISSION_REPAIR_DELIVERY_PROJECTION_INVALID');
+        }
+        deliveryProjection = Object.freeze(structuredClone(payload.delivery));
+        deliveryStatus = payload.deliveryStatus;
+      }
       repairVerification = Object.freeze({
-        ...repairVerification, status, completedAt: event.occurredAt, finalEvidenceDigest: evidenceDigest
+        ...repairVerification, status, completedAt: event.occurredAt, finalEvidenceDigest: evidenceDigest,
+        ...(deliveryProjection ? { delivery: deliveryProjection, deliveryDigest: evidenceDigest, deliveryStatus } : {})
       });
       break;
     }
