@@ -1,5 +1,7 @@
 # Autonomous Research Loop v1
 
+> This is the overview and scientific-integrity contract for research inside the existing Mission runtime. See [Executable Specialist Research Cycle v1](executable-specialist-research-cycle-v1.md) for the concrete call sequence and [Specialist Research Role Protocol v1](specialist-research-role-protocol-v1.md) for role-isolation rules. Do not create a parallel research scheduler, agent runtime or memory store.
+
 The research loop is implemented inside the existing NyaNinja Mission runtime. It is not a second agent platform.
 
 ## Specialist role execution
