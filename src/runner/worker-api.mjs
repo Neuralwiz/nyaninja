@@ -1082,7 +1082,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     }
     const events = await projectCoordinator.listMissionEvents({ projectId, missionId: body.missionId });
     const history = missionHistoryFromEvents(events);
-    const originalGoal = history.find(item => item?.role === 'user' && typeof item.content === 'string')?.content;
+    const originalGoal = events.find(event =>
+      event?.type === 'mission.accepted' && typeof event.payload?.goal === 'string'
+    )?.payload.goal ?? mission.goal;
     if (typeof originalGoal !== 'string' || !originalGoal.trim() || body.message !== originalGoal) {
       throw new Error('MISSION_CONTINUATION_ORIGINAL_GOAL_MISMATCH');
     }
@@ -1133,9 +1135,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   }
   if (missionContext?.images?.length) images = missionContext.images;
   const missionId = missionContext?.missionId ?? null;
-  const ownerGoal = (Array.isArray(missionContext?.history)
-    ? missionContext.history.find(item => item?.role === 'user' && typeof item.content === 'string')?.content
-    : null) || (typeof body.message === 'string' ? body.message : '');
+  const ownerGoal = missionContinuation
+    ? body.message
+    : ((Array.isArray(missionContext?.history)
+      ? missionContext.history.find(item => item?.role === 'user' && typeof item.content === 'string')?.content
+      : null) || (typeof body.message === 'string' ? body.message : ''));
   const projectAssetScope = projectAssetScopeForGoal(ownerGoal, body.message);
   const slotRequested = isExplicitSlotRequest(ownerGoal) || isExplicitSlotRequest(body.message);
   const ownerApprovalRequests = [];
@@ -6727,8 +6731,9 @@ export async function handleRepairControlRequest(request, env) {
           return response(503, { ok: false, error: handoff?.reason || 'MISSION_CONTINUATION_HANDOFF_ISSUE_FAILED' });
         }
         const events = await project.listMissionEvents({ projectId, missionId });
-        const originalGoal = missionHistoryFromEvents(events)
-          .find(item => item?.role === 'user' && typeof item.content === 'string')?.content;
+        const originalGoal = events.find(event =>
+          event?.type === 'mission.accepted' && typeof event.payload?.goal === 'string'
+        )?.payload.goal ?? mission.goal;
         if (typeof originalGoal !== 'string' || !originalGoal.trim() || originalGoal.length > 4000) {
           await project.revokeMissionContinuationHandoff({ projectId, claimId });
           await project.settleMissionRun({
