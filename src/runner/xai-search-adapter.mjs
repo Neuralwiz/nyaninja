@@ -95,10 +95,12 @@ export async function runXaiSearchRequest({
     let payload = null;
     try { payload = await response.clone().json(); } catch {}
     const message = payload?.error?.message ?? payload?.message ?? '';
-    if (response.status === 429 || (response.status === 400 && /policy|guideline|violation/i.test(String(message)))) {
+    if ((response.status >= 400 && response.status < 500 && response.status !== 408) ||
+        (response.status === 400 && /policy|guideline|violation/i.test(String(message)))) {
       const measured = modelCallCost({ model: MODEL, usage: payload?.usage ?? payload?.response?.usage });
+      const policyViolation = response.status === 400 && /policy|guideline|violation/i.test(String(message));
       const actualMicroUsd = measured.costUsd == null
-        ? (response.status === 429 ? 0 : 50_000)
+        ? (policyViolation ? 50_000 : 0)
         : Math.max(0, Math.round(measured.costUsd * 1_000_000));
       await settle(costBudget, reservationId, actualMicroUsd,
         measured.costSource === 'provider' ? 'provider' : 'estimate', 'failed');
