@@ -864,9 +864,11 @@ export function buildSnapshotProgram({ maxNodes = 150, maxText = 4000, marks = t
   try { snapshot = await page('snapshot', ${JSON.stringify({ maxNodes, maxText: boundedMaxText })}); } catch (error) { return { type: 'nyaninja_browser_result', nyaninja: { kind: 'snapshot', error: 'PAGE_NOT_READABLE' } }; }
   if (!snapshot || typeof snapshot !== 'object' || !Array.isArray(snapshot.nodes)) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'snapshot', error: 'PAGE_NOT_READABLE' } };
   snapshot.frames = [];
-  for (const ctx of await frames()) {
+  const frameContexts = await frames();
+  const frameTextBudget = Math.max(250, Math.min(4000, Math.floor(${boundedMaxText} / Math.max(1, frameContexts.length))));
+  for (const ctx of frameContexts) {
     try {
-      const sub = await evaluate(ctx, 'snapshot', { maxNodes: ${Math.max(20, Math.floor(maxNodes / 3))}, maxText: 1500, prefix: ctx.prefix, offsetX: ctx.ox, offsetY: ctx.oy,
+      const sub = await evaluate(ctx, 'snapshot', { maxNodes: ${Math.max(20, Math.floor(maxNodes / 3))}, maxText: frameTextBudget, prefix: ctx.prefix, offsetX: ctx.ox, offsetY: ctx.oy,
         topHeight: snapshot.viewport?.height, topWidth: snapshot.viewport?.width });
       if (sub && Array.isArray(sub.nodes)) snapshot.frames.push({ prefix: ctx.prefix, url: sub.url, title: sub.title, nodes: sub.nodes, totalNodes: sub.totalNodes, text: sub.text,
         box: [Math.round(ctx.ox), Math.round(ctx.oy), Math.round(ctx.width), Math.round(ctx.height)] });
