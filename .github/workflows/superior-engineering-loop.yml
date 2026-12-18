@@ -1,0 +1,150 @@
+name: Superior Engineering Loop · full-chain proof
+
+# One on-demand gate that runs the existing engineering proofs in dependency order.
+# It uses fixture/local evaluators only; live production E2E (which can spend model credits)
+# remains a separate explicit workflow.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nyaninja-superior-engineering-loop-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  full-chain:
+    name: Mission → Runner → repair → build → browser → independent proof
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - name: Checkout the exact revision under test
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+
+      - name: Cache npm and Chromium
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.npm
+            ~/.cache/ms-playwright
+          key: ${{ runner.os }}-nyaninja-superior-loop-chromium-1.65.2-${{ hashFiles('package.json') }}
+          restore-keys: |
+            ${{ runner.os }}-nyaninja-superior-loop-chromium-1.65.2-
+
+      - name: Install project dependencies
+        run: npm install --prefer-offline --no-audit --no-fund
+
+      - name: Install the required isolated repair sandbox
+        run: |
+          if command -v bwrap >/dev/null 2>&1; then
+            bwrap --version
+          else
+            sudo apt-get update
+            sudo apt-get install -y bubblewrap
+          fi
+
+      - name: Verify the full unit and cross-component integration suite
+        env:
+          NYANINJA_REQUIRE_BWRAP: '1'
+        run: npm test
+
+      - name: Run Experiment 001 through the production repair adapter
+        env:
+          NYANINJA_MODEL_MODE: fixture
+        run: npm run repair:exp001-to-chg001
+
+      - name: Run the closed repair loop and verify its Change Capsule
+        run: npm run repair:acceptance
+
+      - name: Install pinned Playwright and Chromium
+        run: |
+          npm install --prefer-offline --no-save --package-lock=false playwright@1.65.2
+          npx playwright install --with-deps chromium
+          echo "STUDIO_SMOKE_CHROME=$(node -e 'console.log(require("playwright").chromium.executablePath())')" >> "$GITHUB_ENV"
+
+      - name: Verify Studio desktop and mobile browser behavior
+        run: npm run studio:browser-smoke
+
+      - name: Verify chat reconnect, activity, and approval lifecycle
+        run: npm run studio:chat-state-smoke
+
+      - name: Verify execution is explicit and never auto-spends model credits
+        run: npm run studio:no-autospend-smoke
+
+      - name: Verify Studio build board and saved games
+        run: npm run studio:build-board-smoke
+
+      - name: Verify mobile keyboard and composer behavior
+        run: npm run studio:mobile-keyboard-smoke
+
+      - name: Verify project and chat isolation, continuation, and deletion
+        run: npm run studio:chats-menu-smoke
+
+      - name: Verify real game asset readability
+        run: npm run game:readability-proof
+
+      - name: Verify slot floor against flawed and sound fixtures
+        run: npm run slot:floor-proof
+
+      - name: Verify WebAgent slot playtests against exact browser programs
+        run: npm run slot:webagent-proof
+
+      - name: Verify real game moments on desktop and phone
+        run: npm run game:moments-proof
+
+      - name: Verify slot rounds, replay, and cheating-game rejection
+        run: npm run slot:rounds-proof
+
+      - name: Verify generated web apps with Vite and design audit
+        run: npm run web:design-proof
+
+      - name: Verify WebAgent in real Chromium with site isolation
+        run: node scripts/run-web-agent-proof.mjs --chrome "$STUDIO_SMOKE_CHROME" --out artifacts/web-agent/site-isolation
+
+      - name: Verify WebAgent in real Chromium without site isolation
+        run: node scripts/run-web-agent-proof.mjs --chrome "$STUDIO_SMOKE_CHROME" --no-site-isolation --out artifacts/web-agent/no-site-isolation
+
+      - name: Run the browser exploit → repair → skeptic ratchet
+        run: npm run game:browser-proof
+
+      - name: Record the exact revision and successful gate
+        if: success()
+        run: |
+          {
+            echo "# Superior Engineering Loop: PASSED"
+            echo
+            echo "- Commit: `$GITHUB_SHA`"
+            echo "- Workflow run: `$GITHUB_RUN_ID`"
+            echo "- Mission-to-Runner-to-artifact chain: covered by the cross-component integration test in `npm test`."
+            echo "- Repair, sandbox, browser and adversarial proofs: all required steps completed."
+            echo "- This is a fixture/local proof. It does not claim a production deploy or a live paid-model E2E run."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the complete proof set and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nyaninja-superior-engineering-loop-${{ github.sha }}
+          path: |
+            artifacts/exp-001.json
+            artifacts/chg-001.json
+            artifacts/exp001-chg001-bridge.json
+            artifacts/change-capsule.json
+            artifacts/studio-*/
+            artifacts/browser-game-proof.json
+            artifacts/browser-game/
+            artifacts/slot-floor/
+            artifacts/slot-webagent/
+            artifacts/web-agent/
+          if-no-files-found: warn
+          retention-days: 14
