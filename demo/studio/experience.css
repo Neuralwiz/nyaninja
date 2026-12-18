@@ -142,6 +142,7 @@ body { -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility; }
 .message-body.markdown h2 { font-size:20px;margin:26px 0 11px; }
 .message-body.markdown h3 { font-size:16px;margin:20px 0 9px; }
 .message-body.markdown a { color:#b4c1ff;text-decoration-color:rgba(180,193,255,.34);text-underline-offset:3px; }
+.message-body.markdown a:hover { color:#e0e5ff;text-decoration-color:currentColor; }
 .code-copy:focus-visible { opacity:1; }
 .message-body.markdown :is(ul,ol) { padding-left:1.35em; }
 .message-body.markdown li { margin:.35em 0;padding-left:.15em; }
