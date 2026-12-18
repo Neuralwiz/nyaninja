@@ -47,7 +47,8 @@ function validateStore(store) {
 export async function runMissionTaskGraph({
   compiledPlan, store, executeTask, verifyTask, signal = null, onEvent = null,
   authorizeTask, getConcurrencyBudget = null, now = () => Date.now(), maxRunMs = 15 * 60_000, taskTimeoutMs = 3 * 60_000,
-  leaseGraceMs = 15_000, ownerId = 'operator', missionFence = null, assertMissionRunFence = null
+  leaseGraceMs = 15_000, ownerId = 'operator', missionFence = null, assertMissionRunFence = null,
+  verifyExperimentStopDecision = null
 } = {}) {
   if (!verifyCompiledMissionPlan(compiledPlan)) fail('MISSION_COMPILED_PLAN_INVALID');
   validateStore(store);
@@ -63,6 +64,7 @@ export async function runMissionTaskGraph({
   if (signal?.aborted) runAbortController.abort();
   else signal?.addEventListener('abort', abortFromOwner, { once: true });
   let experimentStopDecision = null;
+  let stopVerificationPromise = null;
   const reportExperimentStop = decision => {
     const verified = assertExperimentStopDecision(decision);
     if (!verified.stop) fail('MISSION_EXPERIMENT_STOP_NOT_TERMINAL');
@@ -70,6 +72,15 @@ export async function runMissionTaskGraph({
     if (!experimentStopDecision) {
       experimentStopDecision = clone(decision);
       runAbortController.abort();
+      stopVerificationPromise = Promise.resolve().then(async () => {
+        if (typeof verifyExperimentStopDecision !== 'function') return false;
+        const result = await verifyExperimentStopDecision({
+          decision: clone(decision), missionId: compiledPlan.missionId,
+          experimentId: verified.experimentId, scopeDigest: verified.scopeDigest,
+          subjectDigest: verified.subjectDigest
+        });
+        return result === true || (isRecord(result) && result.status === 'passed' && result.decisionDigest === verified.decisionDigest);
+      }).catch(() => false);
       void emit({ type: 'mission.experiment_stopped', reason: verified.reason, experimentId: verified.experimentId, decisionDigest: verified.decisionDigest });
     }
     return Object.freeze({ accepted: true, stopped: true, decisionDigest: verified.decisionDigest });
@@ -85,7 +96,7 @@ export async function runMissionTaskGraph({
   if (!isRecord(states)) fail('MISSION_TASK_STORE_STATE_INVALID');
 
   while (true) {
-    if (experimentStopDecision) return { status: 'stopped', reason: experimentStopDecision.reason, stopDecision: clone(experimentStopDecision), taskStates: states };
+    if (experimentStopDecision) return { status: 'stopped', reason: experimentStopDecision.reason, proofVerified: await (stopVerificationPromise ?? Promise.resolve(false)), stopDecision: clone(experimentStopDecision), taskStates: states };
     if (signal?.aborted) return { status: 'cancelled', reason: 'OWNER_CANCELLED', taskStates: states };
     if (remaining() <= 0) return { status: 'blocked', reason: 'MISSION_RUN_BUDGET_EXHAUSTED', taskStates: states };
 
@@ -295,7 +306,7 @@ export async function runMissionTaskGraph({
     }));
 
     states = await store.getTaskStates({ missionId: compiledPlan.missionId, projectId: compiledPlan.projectId, planDigest: compiledPlan.planDigest });
-    if (experimentStopDecision) return { status: 'stopped', reason: experimentStopDecision.reason, stopDecision: clone(experimentStopDecision), taskStates: states, outcomes };
+    if (experimentStopDecision) return { status: 'stopped', reason: experimentStopDecision.reason, proofVerified: await (stopVerificationPromise ?? Promise.resolve(false)), stopDecision: clone(experimentStopDecision), taskStates: states, outcomes };
     if (!outcomes.some(item => item.claimed)) {
       const approval = outcomes.find(item => item.status === 'awaiting_approval');
       if (approval) return { status: 'awaiting_approval', taskId: approval.taskId, reason: approval.reason, taskStates: states };
