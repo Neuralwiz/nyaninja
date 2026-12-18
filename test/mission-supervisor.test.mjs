@@ -57,6 +57,7 @@ const decide = (options = {}) => {
     taskStates: states,
     checkpoint: options.checkpoint ?? checkpoint(states),
     authorization: options.authorization ?? authorization(),
+    approvalPermit: options.approvalPermit ?? null,
     runFence: options.runFence ?? runFence(),
     runnerSettlement: options.runnerSettlement ?? { status: 'reconciled' },
     budget: options.budget ?? budget(),
@@ -83,12 +84,17 @@ test('expired or exhausted continuation authorization fails closed', () => {
   assert.equal(decide({ authorization: authorization({ usedWakeups: 8 }) }).status, 'wait');
 });
 
-test('approval-required Mission waits for its exact pending owner permit', () => {
+test('approval-required Mission waits for its exact durable owner permit', () => {
+  const actionDigest = 'a'.repeat(64);
   const result = decide({
     mission: mission({ state: 'waiting_for_approval', pendingApproval: {
-      status: 'pending', planDigest: compiledPlan.planDigest,
+      planDigest: compiledPlan.planDigest, actionDigest,
       permitId: 'permit-1', taskId: 'inspect'
     } }),
+    approvalPermit: {
+      status: 'pending', projectId: 'project-1', missionId: 'mission-1',
+      planDigest: compiledPlan.planDigest, actionDigest, permitId: 'permit-1'
+    },
     authorization: null, checkpoint: null
   });
   assert.equal(result.status, 'wait');
