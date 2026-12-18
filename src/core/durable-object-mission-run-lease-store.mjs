@@ -268,11 +268,15 @@ export function createDurableObjectMissionRunLeaseStore({
           return;
         }
         const generation = previousGeneration + 1;
-        const effectiveRunMs = Math.min(authorization.maxRunMs, budget.remainingRunMs);\n        const continuationDeadlineAt = now + effectiveRunMs;\n        const leaseExpiresAt = new Date(Math.min(now + leaseMs, continuationDeadlineAt)).toISOString();
+        const effectiveRunMs = Math.min(authorization.maxRunMs, budget.remainingRunMs);
+        const continuationDeadlineAt = now + effectiveRunMs;
+        const leaseExpiresAt = new Date(Math.min(now + leaseMs, continuationDeadlineAt)).toISOString();
         const claim = {
           claimId, missionId, projectId, planDigest,
           previousRunId, previousAttemptId, previousGeneration,
-          runId, attemptId, generation, checkpointDigest: checkpoint.digest,\n          continuationDeadlineAt, remainingToolCalls: budget.remainingToolCalls,\n          remainingModelCostMicroUsd: budget.remainingModelCostMicroUsd,
+          runId, attemptId, generation, checkpointDigest: checkpoint.digest,
+          continuationDeadlineAt, remainingToolCalls: budget.remainingToolCalls,
+          remainingModelCostMicroUsd: budget.remainingModelCostMicroUsd,
           runnerSettlementDigest: settlement.status === 'reconciled' ? settlement.receiptDigest : null,
           claimedAt: now, leaseExpiresAt
         };
