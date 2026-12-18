@@ -30,6 +30,32 @@ const bridge = (options = {}) => createRunnerBridge({
   maxAttempts: options.maxAttempts ?? 2
 });
 
+test('Mission continuation settlement evidence is derived from exact durable Runner records', async () => {
+  const runner = bridge();
+  const identity = {
+    projectId: 'project-1', missionId: 'mission-1',
+    planDigest: digest('compiled-plan'), runId: 'run-1',
+    attemptId: 'attempt-1', generation: 4
+  };
+  assert.deepEqual(await runner.getMissionRunSettlementEvidence(identity), {
+    status: 'none', ...identity
+  });
+
+  await runner.enqueue({
+    ...base(),
+    missionTask: {
+      taskId: 'task-1', planDigest: identity.planDigest,
+      claimId: 'claim_0123456789abcdef'
+    }
+  }, {
+    missionId: identity.missionId, runId: identity.runId,
+    attemptId: identity.attemptId, generation: identity.generation
+  });
+  const pending = await runner.getMissionRunSettlementEvidence(identity);
+  assert.equal(pending.status, 'pending');
+  assert.equal(pending.reason, 'RUNNER_SETTLEMENT_EVIDENCE_INCOMPLETE');
+});
+
 test('enqueue is idempotent and rejects a reused key with different work', async () => {
   const runner = bridge();
   const first = await runner.enqueue(base());
