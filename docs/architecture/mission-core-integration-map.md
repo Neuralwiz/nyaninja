@@ -154,7 +154,8 @@ Additional scope observations:
 - #162 currently reports non-mergeable against main and is stale relative to newer Worker API changes. Rebase and re-run all tests before considering it.
 - #234 is a one-file cleanup and should not be treated as an independent architectural milestone.
 - #167 is broad and includes Bot Studio plus runtime/Worker API changes; its latest observed branch has a successful CI run on a prior head, but it must be revalidated after integration.
-- #219 and #220 have identical two-file scope; do not merge both blindly.
+- #219 and #220 have identical two-file scope but implement two competing research graph builders. #219's provenance-aware graph includes a question root, explicit hypothesis/evidence references, challenge-to-evidence links and typed knowledge-gap edges. #220's alternative graph adds explicit relation semantics but uses a second graph schema and a different edge direction/vocabulary. Keep one canonical graph projection; combine the useful semantic descriptions with the richer provenance lineage, and never expose both graph formats as parallel authorities.
+- #251 adds safer model routing and Mission cost reservations. Its budget store must distinguish a request whose calculated reservation exceeds the Mission ceiling from malformed reservation input; both must fail before provider I/O, but the former should surface as a normal ceiling refusal. The production Worker must also fail closed when its durable Mission cost-budget adapter is unavailable.
 - #146 is a large experimental surface (69 changed files) and must be decomposed into capability slices with independent holdout evidence before integration.
 
 The PR count and statuses are a snapshot. Re-query GitHub before making merge or deployment decisions.
@@ -170,7 +171,15 @@ The repository has multiple open branches changing overlapping Mission, Runner, 
 - keep a PR draft if any required proof is pending, failed or belongs to an older SHA;
 - do not merge or deploy based on a green check from a different commit.
 
-PR #249 is the current delivery-evidence candidate. Its first observed CI failure was a literal escaped newline accidentally inserted into the Mission reducer's screenshot-digest guard. That defect was corrected on its feature branch. The next exact-head run then exposed a test fixture whose Runner activity referenced a different plan digest than the active Mission, so the collector correctly ignored it and the test failed to exercise the missing-settlement path. The fixture is now bound to the Mission's actual plan digest on head `1650b7ac...`; its exact-head CI is queued. The contract is not accepted until that run passes.
+PR #249 is the current delivery-evidence candidate. Its initial syntax defect and two subsequent fixture/contract failures were corrected on the feature branch. The Runner activity fixture now uses the active Mission plan digest, and the snapshot-failure envelope explicitly preserves `unknown` Runner evidence. Exact-head NyaNinja CI passed on `1650b7ac...` (run `50332716715`). This is a useful unit/integration milestone, not proof of production deployment or of all separate Browser/Build evidence paths; those still require the full delivery gauntlet.
+
+## Updated verification snapshot (2026-12-18)
+
+- PR #249: exact-head NyaNinja CI passed on `1650b7ac426ebaaba9e77db5c0f4899b0b25ce74` (run [50332716715](https://github.com/Neuralwiz/nyaninja/actions/runs/50332716715)). Keep it draft until the separate evidence/Browser acceptance gates and review are satisfied.
+- PR #250: documentation CI passed on `23d3010d5c8c6e0ff70bc53ff062fc59c7195473` (run [50332767181](https://github.com/Neuralwiz/nyaninja/actions/runs/50332767181)).
+- PR #251: cost-routing checks were running on initial head `44f2fafcc5d9...`; additional hardening commits now require fresh exact-head CI. Do not treat the initial run as validation of those follow-up changes.
+- PR #248: prior CI passed on `2997a271...`; any later integration or rebase requires new checks.
+- No merge or production deployment is implied by these results.
 
 ## Safe migration sequence
 
