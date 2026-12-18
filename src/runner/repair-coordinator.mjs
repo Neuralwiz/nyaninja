@@ -29,6 +29,7 @@ import { parseBotProfilesConfig } from '../core/bot-profiles.mjs';
 import { armRunnerReconciliationAlarm } from './runner-lifecycle-alarm.mjs';
 import { assertExpectedMissionFence, isDeferredTaskFenceRejection } from './mission-fence.mjs';
 import { reconcileRunnerTaskSettlements } from './runner-mission-settlement.mjs';
+import { createMissionContinuationCheckpoint } from '../core/mission-supervisor.mjs';
 
 function missionCapabilityProfilesFromEnvironment(env) {
   const encoded = env.MISSION_CAPABILITY_PROFILES_JSON;
@@ -382,7 +383,38 @@ export class RepairCoordinator extends DurableObject {
   authorizeMissionContinuation(input) { return this.missionRunLeaseStore.authorizeContinuation(input); }
   getMissionContinuationAuthorization(input) { return this.missionRunLeaseStore.getContinuationAuthorization(input); }
   revokeMissionContinuation(input) { return this.missionRunLeaseStore.revokeContinuation(input); }
-  claimMissionContinuation(input) { return this.missionRunLeaseStore.claimContinuation(input); }
+  async claimMissionContinuation(input = {}) {
+    const { projectId, missionId, planDigest, previousRunId, previousAttemptId, previousGeneration } = input;
+    const mission = await this.getMission({ projectId, missionId });
+    if (!mission || mission.planDigest !== planDigest ||
+        mission.compiledPlan?.planDigest !== planDigest) {
+      return { claimed: false, reason: 'MISSION_CONTINUATION_PLAN_NOT_CURRENT' };
+    }
+    const lease = await this.missionRunLeaseStore.get({ missionId });
+    if (!lease || lease.status !== 'completed' || lease.runId !== previousRunId ||
+        lease.attemptId !== previousAttemptId || lease.generation !== previousGeneration) {
+      return { claimed: false, reason: 'MISSION_CONTINUATION_PREVIOUS_RUN_FENCE_MISMATCH' };
+    }
+    const taskStates = await this.getMissionTaskStates({ projectId, missionId, planDigest });
+    const events = await this.listMissionEvents({ projectId, missionId, limit: 500 });
+    if (!Array.isArray(events) || events.length >= 500) {
+      return { claimed: false, reason: 'MISSION_CONTINUATION_CHECKPOINT_HISTORY_INCOMPLETE' };
+    }
+    const sequence = Math.max(1, ...events.map(event => Number.isSafeInteger(event?.seq) ? event.seq : 0));
+    const checkpoint = createMissionContinuationCheckpoint({
+      projectId, missionId, planDigest, runId: previousRunId,
+      attemptId: previousAttemptId, generation: previousGeneration, sequence, taskStates
+    });
+    const runnerSettlement = await this.bridge.getMissionRunSettlementEvidence({
+      projectId, missionId, planDigest, runId: previousRunId,
+      attemptId: previousAttemptId, generation: previousGeneration
+    });
+    return this.missionRunLeaseStore.claimContinuation({
+      ...input,
+      checkpoint,
+      runnerSettlement
+    });
+  }
   assertMissionContinuationClaim(input) { return this.missionRunLeaseStore.assertContinuationClaim(input); }
   heartbeatMissionRun(input) { return this.missionRunLeaseStore.heartbeat(input); }
   settleMissionRun(input) { return this.missionRunLeaseStore.settle(input); }
