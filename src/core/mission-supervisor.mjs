@@ -115,7 +115,7 @@ export function decideMissionContinuation({
     return decision('blocked', 'MISSION_CONTINUATION_BUDGET_UNAVAILABLE');
   }
   if (budget.remainingRunMs === 0 || budget.remainingToolCalls === 0 ||
-      budget.remainingModelCostMicroUsd === 0) {
+      (budget.remainingModelCostMicroUsd === 0 && budget.requiresPaidModel === true)) {
     return decision('stop', 'MISSION_CONTINUATION_BUDGET_EXHAUSTED', {
       remainingRunMs: budget.remainingRunMs,
       remainingToolCalls: budget.remainingToolCalls,
