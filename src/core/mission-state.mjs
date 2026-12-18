@@ -392,7 +392,7 @@ export function reduceMission(current, event) {
           !/^[a-f0-9]{40,64}$/i.test(payload.sourceCommitSha ?? '') ||
           !/^[a-f0-9]{64}$/.test(payload.sourceDigest ?? '') ||
           !/^[a-f0-9]{64}$/.test(payload.evaluatorDigest ?? '') ||
-          (payload.artifactDigest != null && !/^[a-f0-9]{64}$/.test(payload.artifactDigest)) ||\n          (payload.screenshotDigest != null && !/^[a-f0-9]{64}$/.test(payload.screenshotDigest)) ||
+          (payload.artifactDigest != null && !/^[a-f0-9]{64}$/.test(payload.artifactDigest)) ||\n          (payload.screenshotDigest != null && !/^[a-f0-9]{64}$/.test(payload.screenshotDigest)) ||\n          (payload.screenshotDigest != null && !/^[a-f0-9]{64}$/.test(payload.screenshotDigest)) ||
           !['passed', 'failed', 'not_run', 'unknown', 'needs_human'].includes(payload.status)) {
         fail('MISSION_REALITY_EVIDENCE_INVALID');
       }
