@@ -60,7 +60,7 @@ const decide = (options = {}) => {
     mission: options.mission ?? mission(),
     taskStates: states,
     checkpoint: options.checkpoint ?? checkpoint(states),
-    authorization: options.authorization ?? authorization(),
+    authorization: Object.hasOwn(options, 'authorization') ? options.authorization : authorization(),
     approvalPermit: options.approvalPermit ?? null,
     runFence: options.runFence ?? runFence(),
     runnerSettlement: options.runnerSettlement ?? {
