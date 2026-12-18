@@ -21,6 +21,14 @@
 - Every cross-project reuse must document the exact source commit/files, NyaNinja destination path, reuse decision, contract/security mapping, tests and removal of any superseded path. If an existing NyaNinja path already provides the outcome, repair or extend it instead.
 - Do not delete the legacy Agent repository, Worker, custom domain or Durable Object data until the separate retirement gates in the canonical document are satisfied.
 
+## Documentation discipline
+
+- Treat source code, tests, Wrangler configuration and the active CI workflow as implementation evidence. A README, roadmap, design document or old commit is not proof that a feature is connected or live.
+- Keep `README.md` concise and user-facing. Put operational rules here, security boundaries in `SECURITY.md`, and detailed architecture/contracts in the relevant `docs/` document.
+- Before changing a documented capability, verify its current entry point, adapter/bindings, tests and deployment prerequisites. Label designed, implemented, connected, tested, live and independently verified as distinct states.
+- When behavior changes, update the smallest authoritative document(s) in the same change. Remove stale claims rather than appending another competing explanation.
+- Documentation-only changes must not claim a production deployment or a new runtime version.
+
 ## Deploying (Cloudflare)
 
 - `wrangler.jsonc` top level is **production**: Worker `nyaninja-repair-control`, custom domain `nyaninja.cryptchat.chat` (declared in config), `workers_dev` off. Never change its name with a name-only config edit. A reviewed rename must transfer all four Durable Object namespaces and cut over the custom domain without losing project state.
