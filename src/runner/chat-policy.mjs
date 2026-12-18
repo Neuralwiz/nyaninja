@@ -65,7 +65,7 @@ export function projectAssetScopeForGoal(goal = '', currentMessage = '') {
 export function chatModelForMessage({ message = '' } = {}) {
   const value = String(message ?? '').trim();
   if (!value || isQuickBoundedGameRequest(value)) return 'grok-4.3';
-  const expertIntent = /\\b(?:architecture|architect|refactor|debug|repair|implement|codebase|repository|security|deploy|autonomous|webagent|mission runtime|end[- ]to[- ]end|full chain|deep dive|complex reasoning|godot|nyaninja|felsök|reparera|omstrukturera|implementera|arkitektur|autonom|djupdyk|verifiera hela kedjan)\\b/i.test(value) ||
+  const expertIntent = /\b(?:architecture|architect|refactor|debug|repair|implement|codebase|repository|security|deploy|autonomous|webagent|mission runtime|end[- ]to[- ]end|full chain|deep dive|complex reasoning|godot|nyaninja|felsök|reparera|omstrukturera|implementera|arkitektur|autonom|djupdyk|verifiera hela kedjan)\b/i.test(value) ||
     value.length >= 1200 ||
     (isGameTaskRequest(value) && !isQuickBoundedGameRequest(value));
   return expertIntent ? 'grok-4.7' : 'grok-4.3';
