@@ -1,11 +1,5 @@
 /** Execute validated, shell-free read-only diagnostics with bounded fan-out and stable result ordering. */
-import { MAX_TERMINAL_BATCH_PARALLELISM } from './terminal-session.mjs';
-const redact = value => String(value ?? '')
-  .replace(/Bearer\s+[^\s,;]+/gi, 'Bearer [redacted]')
-  .replace(/(?:xai-|sk-)[A-Za-z0-9_-]{12,}/gi, '[redacted]')
-  .replace(/([?&](?:token|key|secret|signature)=)[^&\s]+/gi, '$1[redacted]')
-  .replace(/((?:api[_-]?key|token|secret|password|authorization|cookie)\s*[:=]\s*)[^\s,;]+/gi, '$1[redacted]');
-
+import { MAX_TERMINAL_BATCH_PARALLELISM, redactTerminalOutput } from './terminal-session.mjs';
 export async function executeReadOnlyTerminalBatch({
   container, commands, readHeadTail, terminalText, maxOutputBytes, maxParallelism = MAX_TERMINAL_BATCH_PARALLELISM,
   signal = null, assertCurrent = async () => {}, terminateProcessGroup = async () => {}
@@ -44,7 +38,7 @@ export async function executeReadOnlyTerminalBatch({
       return {
         id: item.id, command: item.command, cwd: item.cwd,
         exitCode, success: exitCode === 0,
-        stdout: redact(terminalText(stdoutCaptured)), stderr: redact(terminalText(stderrCaptured)),
+        stdout: redactTerminalOutput(terminalText(stdoutCaptured)), stderr: redactTerminalOutput(terminalText(stderrCaptured)),
         outputTruncated: stdoutCaptured.truncated || stderrCaptured.truncated,
         ...(exitCode === 124 ? { timedOut: true } : {})
       };

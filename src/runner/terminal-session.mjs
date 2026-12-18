@@ -44,7 +44,7 @@ export const TERMINAL_JOB_WRAPPER = [
 
 /** Background jobs live in the container: start detached, inspect, wait for text/port/exit, stop the whole group. */
 export const TERMINAL_JOB_SCRIPT = String.raw`
-import json, os, sys, time, signal, subprocess, re
+import json, os, sys, time, signal, subprocess
 data = json.load(sys.stdin)
 root = os.environ.get('NYANINJA_STATE', '/root/.nyaninja') + '/jobs'
 os.makedirs(root, exist_ok=True)
@@ -121,17 +121,18 @@ def running_count():
     return n
 def wait(i, seconds, pattern, since):
     deadline = time.time() + seconds
-    try: regex = re.compile(pattern) if pattern else None
-    except re.error: regex = re.compile(re.escape(pattern))
+    # waitFor is a literal log marker, not a user-supplied regular expression.
+    # This avoids regex injection and catastrophic backtracking on attacker-controlled output.
+    needle = pattern if pattern else None
     meta = load(i)
     matched = False
     while True:
         info = describe(i)
-        if regex:
+        if needle:
             chunk = tail(i, 2000000, since)
-            if regex.search(chunk['text']): matched = True; break
+            if needle in chunk['text']: matched = True; break
         if info['state'] != 'running': break
-        if meta.get('port') and not regex and info.get('listening'): break
+        if meta.get('port') and not needle and info.get('listening'): break
         if time.time() >= deadline: break
         time.sleep(0.5)
     return matched
@@ -317,6 +318,18 @@ export async function readHeadTail(stream, headBytes, tailBytes) {
   let tailJoined = join(tail, tailSize);
   if (tailJoined.byteLength > tailBytes) tailJoined = tailJoined.subarray(tailJoined.byteLength - tailBytes);
   return { head: decoder.decode(join(head, headSize)), tail: decoder.decode(tailJoined), totalBytes: total, truncated: total > headSize + tailJoined.byteLength };
+}
+
+/**
+ * Redact common credential forms before terminal output enters model context, receipts or chat events.
+ * This is a defense-in-depth display filter, not a substitute for keeping secrets out of the runner.
+ */
+export function redactTerminalOutput(value) {
+  return String(value ?? '')
+    .replace(/Bearer\s+[^\s,;]+/gi, 'Bearer [redacted]')
+    .replace(/\b(?:xai-|sk-|gh[pousr]_|github_pat_)[A-Za-z0-9_-]{12,}/gi, '[redacted]')
+    .replace(/([?&](?:token|key|secret|signature)=)[^&\s]+/gi, '$1[redacted]')
+    .replace(/((?:[A-Z0-9_]*(?:API[_-]?KEY|ACCESS[_-]?KEY|SECRET|TOKEN|PASSWORD|PRIVATE[_-]?KEY|AUTHORIZATION|COOKIE|DATABASE[_-]?URL|DSN)[A-Z0-9_]*|api[_-]?key|token|secret|password|authorization|cookie)\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;]+)/gi, '$1[redacted]');
 }
 
 /** The head and tail of an output stream as one bounded text, marking what was left out. */
