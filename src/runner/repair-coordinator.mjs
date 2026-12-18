@@ -379,6 +379,10 @@ export class RepairCoordinator extends DurableObject {
   settleMissionTask(input) { return this.withRunnerLifecycle(() => this.missionTaskStore.settleTask(input)); }
   renewMissionTaskLease(input) { return this.withRunnerLifecycle(() => this.missionTaskStore.renewTaskLease(input)); }
   claimMissionRun(input) { return this.missionRunLeaseStore.claim(input); }
+  authorizeMissionContinuation(input) { return this.missionRunLeaseStore.authorizeContinuation(input); }
+  getMissionContinuationAuthorization(input) { return this.missionRunLeaseStore.getContinuationAuthorization(input); }
+  revokeMissionContinuation(input) { return this.missionRunLeaseStore.revokeContinuation(input); }
+  claimMissionContinuation(input) { return this.missionRunLeaseStore.claimContinuation(input); }
   heartbeatMissionRun(input) { return this.missionRunLeaseStore.heartbeat(input); }
   settleMissionRun(input) { return this.missionRunLeaseStore.settle(input); }
   assertMissionRunFence(input) { return this.missionRunLeaseStore.assertFence(input); }
@@ -418,6 +422,7 @@ export class RepairCoordinator extends DurableObject {
       .filter(([, value]) => value?.missionId === missionId);
     for (const [key] of verifierReads) this.storage.kv.delete(key);
     const lease = await this.missionRunLeaseStore.erase({ missionId, now });
+    await this.missionRunLeaseStore.eraseContinuation({ missionId });
     if (!lease.erased) return { ok: false, error: lease.reason };
     const events = await this.missionStore.listEvents({ projectId, missionId });
     const runIds = [...new Set(events.flatMap(event => [event?.payload?.runId, event?.causationId])
