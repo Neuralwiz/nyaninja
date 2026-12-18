@@ -4630,7 +4630,7 @@ function chatModelConfigured(env) {
   if (env.MODEL_PROVIDER === 'ollama') return typeof env.OLLAMA_BASE_URL === 'string' && (env.OLLAMA_BASE_URL.startsWith('http://') || env.OLLAMA_BASE_URL.startsWith('https://'));
   return typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim().length > 0;
 }
-export async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch = null, hostedRunRecoveryProof = null } = {}) {
+export async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch = null, hostedRunRecoveryProof = null, missionContinuation = null } = {}) {
   if (request.method !== 'POST') return response(405, { ok: false, error: 'METHOD_NOT_ALLOWED' });
   const origin = request.headers.get('origin');
   if (origin && origin !== new URL(request.url).origin) return response(403, { ok: false, error: 'CHAT_ORIGIN_REJECTED' });
@@ -4643,6 +4643,12 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
   try { body = await readJson(request, CHAT_BODY_LIMIT); }
   catch (error) { return errorResponse(error); }
   if (body.projectId != null && (typeof body.projectId !== 'string' || !/^[a-f0-9]{32}$/.test(body.projectId))) return response(400, { ok: false, error: 'CHAT_PROJECT_ID_INVALID' });
+  if (missionContinuation != null && (
+    missionContinuation.schema !== 'nyaninja/mission-chat-continuation/v1' ||
+    missionContinuation.projectId !== body.projectId || missionContinuation.missionId !== body.missionId ||
+    typeof missionContinuation.claimId !== 'string' ||
+    body.clientMessageId !== 'mission-continuation-' + missionContinuation.claimId
+  )) return response(403, { ok: false, error: 'MISSION_CONTINUATION_GRANT_INVALID' });
   const executionKey = request.headers.get('x-nyaninja-project-key');
   if (executionKey != null && !/^[a-f0-9]{64}$/.test(executionKey)) return response(400, { ok: false, error: 'CHAT_PROJECT_KEY_INVALID' });
   if (body.projectId != null) {
@@ -4672,7 +4678,7 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
   // Every model call (chat, tools, search, image generation) runs inside this handler, so this is the one gate:
   // spending xAI credits requires a message the owner sent into a project mission, with its own message id.
   // Nothing that merely loads a page, views a run or reconnects can satisfy this.
-  if (body.projectId == null || body.missionId == null || body.clientMessageId == null) {
+  if (body.projectId == null || body.missionId == null || (body.clientMessageId == null && !missionContinuation)) {
     return response(400, { ok: false, error: 'MODEL_CALL_REQUIRES_USER_MISSION', message: 'Modellanrop kräver ett meddelande du själv skickat i ett uppdrag.' });
   }
   chatRate.set(ip, prior && now - prior.startedAt < 60_000
@@ -4722,7 +4728,7 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
       try {
         send('status', { phase: 'agent_start', label: 'NyaNinja startar agentkörningen' });
         const result = await runNyaNinjaChat({
-          body, images, webSearch: body.webSearch === true, env, ip, hostedRun, hostedRunEpoch, hostedRunRecoveryProof,
+          body, images, webSearch: body.webSearch === true, env, ip, hostedRun, hostedRunEpoch, hostedRunRecoveryProof, missionContinuation,
           signal: runController.signal,
           executionKey,
           requestUrl: request.url,
