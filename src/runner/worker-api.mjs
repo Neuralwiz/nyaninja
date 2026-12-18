@@ -5592,12 +5592,20 @@ async function handleGitHubProjectRoutes(request, env, url, parts, projectId) {
     const importId = createHash('sha256').update(
       'nyaninja:github-workspace-import:v1\n' + projectId + '\n' + snapshotId + '\n' + record.manifestSha256
     ).digest('hex');
+    const receiptMatchesSnapshot = receipt =>
+      receipt?.projectId === projectId && receipt?.snapshotId === snapshotId &&
+      receipt?.repository === record.repository && receipt?.commitSha === record.resolvedCommitSha &&
+      receipt?.treeSha === record.manifest.upstreamTreeSha &&
+      receipt?.manifestSha256 === record.manifestSha256;
 
     // A previous request may have committed the atomic import and then lost its HTTP response.
     // Reconcile that exact receipt before making another network request to GitHub.
     const priorReceipt = await project.getWorkspaceRepositoryImportReceipt({ importId });
     if (priorReceipt) {
       const verified = await project.verifyWorkspaceRepositoryImportReceipt({ importId });
+      if (!receiptMatchesSnapshot(verified.receipt)) {
+        throw new Error('PROJECT_WORKSPACE_REPOSITORY_IMPORT_IDENTITY_MISMATCH');
+      }
       const workspace = await project.getWorkspaceSnapshot();
       const imported = verified.receipt.files;
       const actual = [...(workspace?.files ?? [])].sort((a, b) => a.path.localeCompare(b.path));
@@ -5657,6 +5665,9 @@ async function handleGitHubProjectRoutes(request, env, url, parts, projectId) {
       }
     });
     const verified = await project.verifyWorkspaceRepositoryImportReceipt({ importId });
+    if (!receiptMatchesSnapshot(verified.receipt)) {
+      throw new Error('PROJECT_WORKSPACE_REPOSITORY_IMPORT_IDENTITY_MISMATCH');
+    }
     const workspace = await project.getWorkspaceSnapshot();
     const imported = verified.receipt.files;
     const actual = [...(workspace?.files ?? [])].sort((a, b) => a.path.localeCompare(b.path));
