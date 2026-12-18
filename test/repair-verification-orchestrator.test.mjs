@@ -9,7 +9,7 @@ function fixture({ revision = 12, status = 'awaiting_verification', buildResult 
   const checks = ['project_build', 'compiled_artifact_browser_run', 'independent_verifier']
     .map(id => ({ id, status: 'not_run' }));
   let mission = {
-    projectId: 'project-1', missionId: 'mission-1',
+    projectId: 'project-1', missionId: 'mission-1', planDigest: digest('p'),
     repairVerification: {
       actionDigest: digest('a'), capsuleSha256: digest('b'), sourceRevision: 12,
       attempt: 0, status, startedAt: null, checks
@@ -299,4 +299,25 @@ test('delivery integrity verifier rejects missing, duplicate, or wrong-revision 
     'MISSION_DELIVERY_CHECK_INVALID');
   assert.equal(verifyMissionDeliveryEvidence(delivery, receiptDigest, { sourceRevision: 13 }).reason,
     'MISSION_DELIVERY_SOURCE_REVISION_MISMATCH');
+});
+
+
+test('delivery cannot be green when a Runner activity has no matching durable settlement', async () => {
+  const f = fixture({ buildResult: successfulBuild });
+  f.coordinator.listMissionEvents = async () => [{
+    projectId: 'project-1', missionId: 'mission-1', seq: 4,
+    type: 'mission.runner_activity',
+    payload: {
+      jobId: 'a'.repeat(32), state: 'completed',
+      missionTask: { taskId: 'repair-source', planDigest: digest('p'), claimId: 'claim_0123456789abcdef' }
+    }
+  }];
+  const result = await createRepairVerificationOrchestrator({
+    coordinator: f.coordinator, registry: f.registry, verifier: f.verifier,
+    verifierBinding: { capabilityId: 'project.build', capabilityVersion: '1', toolName: 'readonly_build_auditor' }
+  }).run({ projectId: 'project-1', missionId: 'mission-1' });
+  assert.equal(result.status, 'passed');
+  assert.equal(result.deliveryStatus, 'unknown');
+  assert.equal(result.delivery.runnerEvidenceStatus, 'unknown');
+  assert.equal(verifyMissionDeliveryEvidence(result.delivery, result.deliveryDigest).valid, false);
 });
