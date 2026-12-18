@@ -863,14 +863,17 @@ export function createRunnerBridge({
             job.runnerResult.artifactDigest === verification?.artifactDigest);
         const outboxSettled = Array.isArray(job.missionOutbox) &&
           job.missionOutbox.every(entry => entry.deliveredAt != null);
-        if (!exactFence || !resultBound || !verificationBound || !verifierIndependent ||
-            !artifactBound || !outboxSettled ||
-            typeof verification?.evaluatorSha256 !== 'string' ||
-            typeof verification?.evidenceDigest !== 'string') {
-          return {
-            status: 'pending', projectId, missionId, planDigest, runId, attemptId, generation,
-            reason: 'RUNNER_SETTLEMENT_EVIDENCE_INCOMPLETE'
-          };
+        const pendingReason = !exactFence ? 'RUNNER_SETTLEMENT_FENCE_MISMATCH'
+          : !signatureValid ? 'RUNNER_SETTLEMENT_RECEIPT_SIGNATURE_INVALID'
+          : !resultBound ? 'RUNNER_SETTLEMENT_RESULT_BINDING_INVALID'
+          : !verificationBound ? 'RUNNER_SETTLEMENT_VERIFICATION_INCOMPLETE'
+          : !verifierIndependent ? 'RUNNER_SETTLEMENT_VERIFIER_NOT_INDEPENDENT'
+          : !artifactBound ? 'RUNNER_SETTLEMENT_ARTIFACT_BINDING_INVALID'
+          : !outboxSettled ? 'RUNNER_SETTLEMENT_OUTBOX_PENDING'
+          : typeof verification?.evaluatorSha256 !== 'string' || typeof verification?.evidenceDigest !== 'string'
+            ? 'RUNNER_SETTLEMENT_VERIFICATION_EVIDENCE_MISSING' : null;
+        if (pendingReason) {
+          return { status: 'pending', projectId, missionId, planDigest, runId, attemptId, generation, reason: pendingReason };
         }
         rows.push({
           jobId: job.jobId,
