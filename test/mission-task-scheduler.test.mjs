@@ -274,6 +274,31 @@ test('Durable Object task store enforces claim ownership and refuses expired-lea
   assert.equal(states.build.reason, 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN');
 });
 
+
+test('memory task store preserves the scheduler claim identity in terminal task states', async () => {
+  const store = createMemoryMissionTaskStore();
+  const identity = { projectId: 'p1', missionId: 'm1', planDigest: 'a'.repeat(64), taskId: 'build' };
+  const now = Date.now();
+  await store.claimTask({ ...identity, ownerId: 'operator', maxParallelism: 1,
+    claimId: 'claim-memory-terminal', leaseExpiresAt: new Date(now + 60_000).toISOString(), now });
+  await store.settleTask({ ...identity, claimId: 'claim-memory-terminal', now: now + 1,
+    state: { status: 'completed', resultDigest: 'b'.repeat(64), verification: { status: 'passed' } } });
+  const states = await store.getTaskStates(identity);
+  assert.equal(states.build.claimId, 'claim-memory-terminal');
+});
+
+test('Durable Object task store exposes the exact claim identity after terminal settlement', async () => {
+  const store = createDurableObjectMissionTaskStore({ storage: fakeStorage() });
+  const identity = { projectId: 'p1', missionId: 'm1', planDigest: 'a'.repeat(64), taskId: 'build' };
+  const now = 1000;
+  await store.claimTask({ ...identity, ownerId: 'operator', maxParallelism: 1,
+    claimId: 'claim-durable-terminal', leaseExpiresAt: new Date(now + 60_000).toISOString(), now });
+  await store.settleTask({ ...identity, claimId: 'claim-durable-terminal', now: now + 1,
+    state: { status: 'completed', resultDigest: 'b'.repeat(64), verification: { status: 'passed' } } });
+  const states = await store.getTaskStates(identity);
+  assert.equal(states.build.claimId, 'claim-durable-terminal');
+});
+
 test('durable task claims reject expired and unbounded leases before writing state', async () => {
   const store = createDurableObjectMissionTaskStore({ storage: fakeStorage() });
   const base = {
