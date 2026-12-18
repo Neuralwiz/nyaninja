@@ -49,6 +49,13 @@ export function verifyMissionDeliveryEvidence(delivery, expectedDigest, expected
   if (expected.sourceRevision != null && delivery.sourceRevision !== expected.sourceRevision) {
     return unknown('MISSION_DELIVERY_SOURCE_REVISION_MISMATCH');
   }
+  if (!['verified', 'not_run', 'unknown', 'failed'].includes(delivery.runnerEvidenceStatus) ||
+      !Array.isArray(delivery.runnerEvidence)) return unknown('MISSION_DELIVERY_RUNNER_EVIDENCE_INVALID');
+  if (delivery.runnerEvidenceStatus === 'unknown') return unknown('MISSION_DELIVERY_RUNNER_EVIDENCE_INCOMPLETE');
+  if (delivery.runnerEvidenceStatus === 'failed') return { status: 'failed', valid: false, reason: 'MISSION_DELIVERY_RUNNER_FAILED' };
+  if (delivery.runnerEvidenceStatus === 'verified' && delivery.runnerEvidence.length < 1) {
+    return unknown('MISSION_DELIVERY_RUNNER_EVIDENCE_EMPTY');
+  }
   if (!Array.isArray(delivery.checks) || delivery.checks.length !== CHECKS.length) {
     return unknown('MISSION_DELIVERY_CHECK_SET_INCOMPLETE');
   }
@@ -80,6 +87,82 @@ export function verifyMissionDeliveryEvidence(delivery, expectedDigest, expected
   }
   const status = finalStatus(CHECKS.map(id => byId.get(id)));
   return { status, valid: status === 'passed', reason: status === 'passed' ? null : 'MISSION_DELIVERY_NOT_PASSED' };
+}
+
+function collectRunnerDeliveryEvidence(events, mission, projectId, missionId) {
+  if (!Array.isArray(events)) return { status: 'unknown', items: [], reason: 'MISSION_RUNNER_EVIDENCE_UNAVAILABLE' };
+  const scoped = events.filter(event => event?.projectId === projectId && event?.missionId === missionId);
+  const runners = new Map();
+  const settlements = [];
+  for (const event of scoped) {
+    const payload = event?.payload;
+    if (event.type === 'mission.runner_activity' &&
+        payload?.missionTask?.planDigest === mission?.planDigest) {
+      const prior = runners.get(payload.jobId);
+      if (!prior || (event.seq ?? 0) > (prior.seq ?? 0)) runners.set(payload.jobId, event);
+    }
+    if (event.type === 'mission.task_activity' && payload?.activity === 'task_completed' &&
+        payload?.planDigest === mission?.planDigest) settlements.push(event);
+  }
+  if (!runners.size && !settlements.length) return { status: 'not_run', items: [], reason: null };
+  if (!runners.size || !settlements.length) return { status: 'unknown', items: [], reason: 'MISSION_RUNNER_SETTLEMENT_PAIR_MISSING' };
+  const items = [];
+  let failed = false;
+  for (const [jobId, runnerEvent] of runners) {
+    const runner = runnerEvent.payload;
+    if (runner.state === 'failed') { failed = true; continue; }
+    const settlementEvent = settlements.find(event => {
+      const task = event.payload;
+      return task.runnerJobId === jobId &&
+        task.receiptDigest === runner.receiptDigest &&
+        task.taskId === runner.missionTask?.taskId &&
+        task.claimId === runner.missionTask?.claimId &&
+        task.planDigest === runner.missionTask?.planDigest &&
+        canonicalJson(task.missionRunFence) === canonicalJson(runner.missionFence) &&
+        task.verificationStatus === runner.verification?.status &&
+        task.verifierId === runner.verification?.verifierId &&
+        task.evaluatorSha256 === runner.verification?.evaluatorSha256 &&
+        task.evidenceDigest === runner.verification?.evidenceDigest;
+    });
+    const verification = runner.verification;
+    const valid = runner.state === 'completed' && settlementEvent &&
+      /^[a-f0-9]{64}$/.test(runner.payloadDigest ?? '') &&
+      /^[a-f0-9]{40}$/i.test(runner.sourceCommitSha ?? '') &&
+      /^[a-f0-9]{64}$/.test(runner.receiptDigest ?? '') &&
+      /^[a-f0-9]{64}$/.test(settlementEvent.payload.resultDigest ?? '') &&
+      /^[a-f0-9]{64}$/.test(settlementEvent.payload.artifactDigest ?? '') &&
+      verification?.status === 'passed' &&
+      /^[a-f0-9]{64}$/.test(verification.evidenceDigest ?? '') &&
+      /^[a-f0-9]{64}$/.test(verification.evaluatorSha256 ?? '') &&
+      runner.missionFence?.missionId === missionId &&
+      Number.isSafeInteger(runner.missionFence?.generation) && runner.missionFence.generation > 0;
+    if (!valid) continue;
+    items.push({
+      taskId: runner.missionTask.taskId,
+      planDigest: runner.missionTask.planDigest,
+      claimId: runner.missionTask.claimId,
+      runnerJobId: jobId,
+      runnerActivitySeq: runnerEvent.seq ?? null,
+      taskSettlementSeq: settlementEvent.seq ?? null,
+      runId: runner.runId,
+      missionFence: runner.missionFence,
+      sourceCommitSha: runner.sourceCommitSha,
+      payloadDigest: runner.payloadDigest,
+      resultDigest: settlementEvent.payload.resultDigest,
+      receiptDigest: runner.receiptDigest,
+      artifactDigest: settlementEvent.payload.artifactDigest,
+      verifierId: verification.verifierId,
+      evaluatorSha256: verification.evaluatorSha256,
+      verifierEvidenceDigest: verification.evidenceDigest,
+      attestationDigest: verification.attestationDigest ?? null,
+      verifierProfileDigest: verification.verifierProfileDigest ?? null
+    });
+  }
+  if (failed) return { status: 'failed', items, reason: 'MISSION_RUNNER_JOB_FAILED' };
+  if (items.length !== runners.size || settlements.length !== runners.size) {
+    return { status: 'unknown', items, reason: 'MISSION_RUNNER_SETTLEMENT_BINDING_INCOMPLETE' };
+  }
+  return { status: 'verified', items, reason: null };
 }
 
 function buildEvidenceSummary(result) {
@@ -329,6 +412,15 @@ export function createRepairVerificationOrchestrator({
       }
 
       const status = finalStatus(checks);
+      let runnerEvidence = { status: 'unknown', items: [], reason: 'MISSION_RUNNER_EVIDENCE_UNAVAILABLE' };
+      if (typeof coordinator.listMissionEvents === 'function') {
+        try {
+          const events = await coordinator.listMissionEvents({ projectId, missionId });
+          runnerEvidence = collectRunnerDeliveryEvidence(events, mission, projectId, missionId);
+        } catch {
+          runnerEvidence = { status: 'unknown', items: [], reason: 'MISSION_RUNNER_EVIDENCE_UNAVAILABLE' };
+        }
+      }
       const delivery = {
         schema: 'nyaninja/mission-delivery-evidence/v1',
         projectId, missionId, actionDigest: state.actionDigest,
