@@ -33,7 +33,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y bubblewrap ffmpeg
       - name: Install project dependencies and pinned Wrangler
-        run: npm install --no-save --package-lock=false --prefer-offline --no-audit --no-fund --no-progress wrangler@4.172.1
+        run: npm install --no-save --prefer-offline --no-audit --no-fund --no-progress wrangler@4.172.1
       - name: Run video adapter contract and real sandbox integration tests
         env:
           NYANINJA_REQUIRE_BWRAP: '1'
