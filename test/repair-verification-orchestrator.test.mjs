@@ -84,6 +84,9 @@ test('orchestrator builds and inspects the exact repair revision, then records a
   assert.equal(result.delivery.artifactDigest, digest('d'));
   assert.equal(result.delivery.browserEvidenceDigest.length, 64);
   assert.equal(result.deliveryDigest, result.finalEvidenceDigest);
+  const completed = f.events.find(event => event.type === 'mission.repair_verification_completed');
+  assert.equal(completed.payload.delivery.schema, 'nyaninja/mission-delivery-evidence/v1');
+  assert.equal(completed.payload.deliveryDigest, result.deliveryDigest);
   const verifierCheck = result.checks[2];
   assert.equal(verifierCheck.artifactDigest, digest('d'));
   assert.equal(verifierCheck.verifierDigest, digest('e'));
