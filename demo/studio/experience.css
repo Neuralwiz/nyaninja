@@ -135,7 +135,7 @@ body { -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility; }
 .message-body.markdown h2 { font-size:20px;margin:26px 0 11px; }
 .message-body.markdown h3 { font-size:16px;margin:20px 0 9px; }
 .message-body.markdown a { color:#b4c1ff;text-decoration-color:rgba(180,193,255,.34);text-underline-offset:3px; }
-.message-body.markdown a:hover { color:#e0e5ff;text-decoration-color:currentColor; }
+.message-body.markdown a:hover { color:#e0e5ff;text-decoration-color: currentColor; }
 .message-body.markdown a:hover { color:#e0e5ff;text-decoration-color:currentColor; }
 .message-body.markdown :is(ul,ol) { padding-left:1.35em; }
 .message-body.markdown li { margin:.35em 0;padding-left:.15em; }
@@ -164,7 +164,7 @@ body { -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility; }
 .mission-plan-card,.browser-handoff,.evidence-card,.result-card { border-color:var(--line-2);border-radius:14px;box-shadow:none; }
 
 /* Composer: a single floating command surface with a clear focus state. */
-.prompt-row,.studio .prompt-row {
+.prompt-row, .studio .prompt-row {
   width:min(900px,calc(100% - 2 * var(--chat-gutter)));min-height:64px;
   margin:auto auto max(16px,var(--studio-safe-bottom));padding:9px 10px 9px 14px;
   border:1px solid rgba(223,231,247,.115);border-radius:19px;
