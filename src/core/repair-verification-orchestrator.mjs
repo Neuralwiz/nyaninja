@@ -434,6 +434,11 @@ export function createRepairVerificationOrchestrator({
         browserEvidenceDigest: checks.find(check => check.id === 'compiled_artifact_browser_run')?.evidenceDigest ?? null,
         browserScreenshotDigest: checks.find(check => check.id === 'compiled_artifact_browser_run')?.screenshotDigest ?? null,
         verifierEvidenceDigest: checks.find(check => check.id === 'independent_verifier')?.evidenceDigest ?? null,
+        runnerEvidenceStatus: runnerEvidence.status,
+        runnerEvidence: runnerEvidence.items,
+        runnerEvidenceReason: runnerEvidence.reason,
+        status: runnerEvidence.status === 'unknown' ? 'unknown'
+          : runnerEvidence.status === 'failed' ? 'failed' : status,
         checks
       };
       const finalEvidence = evidenceDigest(delivery);
