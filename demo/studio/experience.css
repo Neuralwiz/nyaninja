@@ -51,6 +51,8 @@ body { -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility; }
 }
 .studio-header-state i { width:6px;height:6px;box-shadow:0 0 0 3px rgba(97,217,170,.09); }
 
+.prompt-shell { container-name:conversation;container-type:inline-size; }
+
 /* Home: deliberate editorial composition, not a stack of generic dashboard tiles. */
 .operator { background:transparent; }
 .operator-empty { align-items:center;justify-content:center;padding:clamp(22px,5vh,58px) var(--chat-gutter) 18px; }
