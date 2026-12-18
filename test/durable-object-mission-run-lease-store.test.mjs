@@ -275,6 +275,27 @@ test('continuation atomically advances one generation and duplicate claim IDs ar
   assert.equal((await first.getContinuationAuthorization({ missionId: identity.missionId })).usedWakeups, 1);
 });
 
+test('continuation claim verification requires the exact active authorization and generation', async () => {
+  const store = createDurableObjectMissionRunLeaseStore({ storage: storage() });
+  await claim(store);
+  await store.settle({ ...identity, generation: 1, status: 'completed', now: 1_500 });
+  await continuationAuthorization(store);
+  const started = await store.claimContinuation(continuationClaim());
+  const proof = {
+    missionId: identity.missionId, authorizationId: 'authorization-0001',
+    claimId: 'continuation-claim-0001', runId: 'next-run', attemptId: 'next-attempt',
+    generation: 2, planDigest: continuationPlanDigest, now: 2_100
+  };
+  assert.equal((await store.assertContinuationClaim(proof)).valid, true);
+  await assert.rejects(() => store.assertContinuationClaim({ ...proof, generation: 1 }),
+    /MISSION_CONTINUATION_CLAIM_REJECTED/);
+  await store.revokeContinuation({
+    missionId: identity.missionId, authorizationId: 'authorization-0001', ownerId: 'owner-1', now: 2_200
+  });
+  await assert.rejects(() => store.assertContinuationClaim(proof), /MISSION_CONTINUATION_CLAIM_REJECTED/);
+  assert.equal(started.generation, 2);
+});
+
 test('continuation refuses concurrent or stale claims for the same completed generation', async () => {
   const db = storage();
   const store = createDurableObjectMissionRunLeaseStore({ storage: db });
