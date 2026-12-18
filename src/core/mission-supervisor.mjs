@@ -49,6 +49,7 @@ export function decideMissionContinuation({
   taskStates,
   checkpoint,
   authorization,
+  approvalPermit = null,
   runFence,
   runnerSettlement,
   budget,
@@ -90,14 +91,21 @@ export function decideMissionContinuation({
       ? decision('complete', 'MISSION_TERMINAL_VERIFIED', { readiness })
       : decision('blocked', 'MISSION_TERMINAL_PROJECTION_MISMATCH', { readiness });
   }
-  if (!['planned', 'executing', 'waiting_for_approval'].includes(mission.state)) {
+  if (!['planned', 'executing', 'verifying', 'waiting_for_approval'].includes(mission.state)) {
     return decision('blocked', 'MISSION_STATE_NOT_CONTINUABLE', { missionState: mission.state ?? null });
   }
   if (mission.state === 'waiting_for_approval') {
     const approval = mission.pendingApproval;
-    return approval?.status === 'pending' &&
-      approval.planDigest === mission.planDigest &&
-      typeof approval.permitId === 'string'
+    const exactPermit = isRecord(approvalPermit) &&
+      approvalPermit.status === 'pending' &&
+      approvalPermit.projectId === mission.projectId &&
+      approvalPermit.missionId === mission.missionId &&
+      approvalPermit.permitId === approval?.permitId &&
+      approvalPermit.actionDigest === approval?.actionDigest &&
+      approvalPermit.actionDigest != null &&
+      approvalPermit.planDigest === mission.planDigest &&
+      approval?.planDigest === mission.planDigest;
+    return exactPermit
       ? decision('wait', 'OWNER_APPROVAL_REQUIRED', { taskId: approval.taskId ?? null, permitId: approval.permitId })
       : decision('blocked', 'MISSION_APPROVAL_STATE_UNTRUSTED');
   }
