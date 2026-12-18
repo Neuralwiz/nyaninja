@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { canonicalJson } from './journal.mjs';
 
 const NAME=/^[a-z][a-z0-9_]{1,63}$/;
 const RISKS=new Set(['read','write','external']);
@@ -29,7 +30,7 @@ export function toolContractDigest(tool) {
   inputSchema:tool.inputSchema??{type:'object'},
   outputSchema:tool.outputSchema??null
  };
- return createHash('sha256').update(JSON.stringify(contract)).digest('hex');
+ return createHash('sha256').update(canonicalJson(contract)).digest('hex');
 }
 
 /** Validate the bounded JSON-Schema subset used at the trusted executor boundary. */
