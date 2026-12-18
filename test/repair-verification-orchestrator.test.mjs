@@ -91,6 +91,22 @@ test('orchestrator builds and inspects the exact repair revision, then records a
   assert.equal(verifierEvent.payload.verifierResultDigest, verifierCheck.verifierResultDigest);
 });
 
+test('orchestrator refuses to write verification evidence after the Mission execution fence is lost', async () => {
+  const f = fixture({ buildResult: successfulBuild });
+  let fenceChecks = 0;
+  const result = await createRepairVerificationOrchestrator({
+    coordinator: f.coordinator, registry: f.registry, verifier: f.verifier,
+    verifierBinding: { capabilityId: 'project.build', capabilityVersion: '1', toolName: 'readonly_build_auditor' },
+    assertExecutionFence: async () => {
+      fenceChecks += 1;
+      if (fenceChecks > 1) throw new Error('MISSION_RUN_FENCE_LOST');
+    }
+  }).run({ projectId: 'project-1', missionId: 'mission-1' });
+  assert.equal(result.status, 'unknown');
+  assert.equal(f.events.length, 0, 'a stale execution cannot append durable verification events');
+  assert.ok(fenceChecks >= 2);
+});
+
 test('orchestrator never verifies a different workspace revision', async () => {
   const f = fixture({ revision: 13, buildResult: successfulBuild });
   const result = await createRepairVerificationOrchestrator({
