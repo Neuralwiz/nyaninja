@@ -104,6 +104,28 @@ test('update_plan is offered only to long missions, costs no tool budget and is 
   assert.equal(plain.status, 'completed');
 });
 
+test('failed tool receipts cannot be promoted into persistent mission findings', async () => {
+  const { reg } = registry({ failing: true });
+  let turn = 0;
+  const model = { complete: async ({ messages }) => {
+    turn++;
+    if (turn === 1) return calls(1, plan(['Read unavailable source', 'in_progress'], ['Report', 'pending']));
+    if (turn === 2) return calls(2, { name: 'read_source', arguments: { id: 404 } });
+    if (turn === 3) return calls(3, { name: 'update_plan', arguments: {
+      plan: [{ title: 'Read unavailable source', status: 'blocked', note: 'Source unavailable' }, { title: 'Report', status: 'done' }],
+      findings: [{ text: 'The unavailable source confirms the claim', receipts: [toolReceipt(messages, 'read_source')] }]
+    } });
+    return { kind: 'final', text: 'The source could not be read, so its contents are unknown.' };
+  } };
+  const result = await runAgent({ runId: 'failed-evidence', goal: 'Read a source', model, registry: reg, authorizeTool: allow,
+    answerPolicy, missionMemory: true, policy: runPolicy({ maxSteps: 10, maxToolCalls: 5 }) });
+  assert.equal(result.status, 'completed');
+  assert.equal(result.mission.findings.length, 0, 'a failed read cannot substantiate a finding');
+  const updateReceipt = result.receipts.find(receipt => receipt.kind === 'mission' && receipt.name === 'update_plan' && receipt.output?.corrections?.includes('UNSUPPORTED_FINDING_DROPPED'));
+  assert.ok(updateReceipt, 'the journal records why the unsupported finding was dropped');
+  assert.equal(await result.journal.verify(), true);
+});
+
 test('the agent cannot quit early while its plan has open steps', async () => {
   const { reg } = registry();
   const transcript = [];
