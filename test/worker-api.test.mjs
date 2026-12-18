@@ -1382,6 +1382,11 @@ test('public chat runs the durable agent, invokes web search and forwards screen
     ));
     assert.deepEqual(callsToXai[1].body.tools, [{ type: 'web_search' }]);
     assert.equal(callsToXai[1].body.store, false);
+    assert.equal(callsToXai[1].body.max_turns, 3);
+    assert.equal(callsToXai[1].body.prompt_cache_key, 'nyaninja:guard-mission-0001:search:web_search');
+    assert.ok(callsToXai[1].headers['x-client-request-id']);
+    assert.ok(calls.some(([name, input]) => name === 'reserveMissionModelCost' && input?.missionId === 'guard-mission-0001'));
+    assert.ok(calls.some(([name, input]) => name === 'settleMissionModelCost' && input?.reservationId === callsToXai[1].headers['x-client-request-id']));
     assert.equal(callsToXai[2].body.input.some(item => item.type === 'function_call' && item.call_id === 'call-search-1'), true);
     assert.equal(callsToXai[2].body.input.some(item => item.type === 'function_call_output' && item.call_id === 'call-search-1'), true);
     assert.ok(journalRows.size >= 2);
