@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { modelCallCost } from '../core/xai-credits.mjs';
+import { modelCallCost, XAI_TEXT_PRICES } from '../core/xai-credits.mjs';
 function parseSseFrame(frame) {
   let data = '';
   for (const line of frame.split(/\r?\n/)) if (line.startsWith('data:')) data += (data ? '\n' : '') + line.slice(5).trim();
@@ -165,17 +165,27 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
   if (reasoningEffort !== null && !['low', 'medium', 'high'].includes(reasoningEffort)) throw new Error('XAI_REASONING_EFFORT_INVALID');
   if (costBudget !== null && (typeof costBudget.reserve !== 'function' || typeof costBudget.settle !== 'function')) throw new Error('XAI_COST_BUDGET_ADAPTER_INVALID');
   if (!Number.isSafeInteger(costReservationMicroUsd) || costReservationMicroUsd < 1 || costReservationMicroUsd > 1_000_000_000) throw new Error('XAI_COST_RESERVATION_INVALID');
-  const reserveCall = async () => {
+  const reserveCall = async ({ messages, tools }) => {
     if (!costBudget) return null;
+    // UTF-8 bytes conservatively bound text-token count. Reserve against the full request
+    // and maximum output before contacting the provider, so large contexts cannot silently
+    // overrun the Mission ceiling.
+    const inputBytes = new TextEncoder().encode(JSON.stringify({
+      input: responseInput(messages), tools: responseTools(tools)
+    })).byteLength;
+    const price = XAI_TEXT_PRICES[model] ?? { input: 2, output: 6, longAt: 200_000, longMultiplier: 2 };
+    const multiplier = inputBytes >= price.longAt ? price.longMultiplier : 1;
+    const calculated = Math.ceil((inputBytes * price.input + maxOutputTokens * price.output) * multiplier * 1.25);
+    const amountMicroUsd = Math.max(costReservationMicroUsd, calculated);
     const reservationId = randomUUID();
-    const reservation = await costBudget.reserve({ reservationId, amountMicroUsd: costReservationMicroUsd });
+    const reservation = await costBudget.reserve({ reservationId, amountMicroUsd });
     if (reservation?.reserved !== true) {
       const error = new Error('COST_CEILING_EXCEEDED');
       error.code = 'COST_CEILING_EXCEEDED';
       error.budget = reservation?.budget ?? null;
       throw error;
     }
-    return reservationId;
+    return { reservationId, amountMicroUsd };
   };
   const settleCall = async (reservationId, actualMicroUsd, costSource, outcome = 'completed') => {
     if (!costBudget || !reservationId) return;
@@ -195,7 +205,9 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
     async complete({ messages, tools = [], signal, onEvent } = {}) {
       const definitions = responseTools(tools);
       const send = async () => {
-        const reservationId = await reserveCall();
+        const reservation = await reserveCall({ messages, tools });
+        const reservationId = reservation?.reservationId ?? null;
+        const reservedMicroUsd = reservation?.amountMicroUsd ?? costReservationMicroUsd;
         try {
           const response = await fetchImpl('https://api.x.ai/v1/responses', {
             method: 'POST',
@@ -207,7 +219,7 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
             }),
             signal
           });
-          return { response, reservationId };
+          return { response, reservationId, reservedMicroUsd };
         } catch (cause) {
           // A request may have reached the provider even when the transport failed.
           // Keep the reservation open; expiry charges it conservatively as unknown.
@@ -218,12 +230,12 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
           throw error;
         }
       };
-      let response, reservationId;
+      let response, reservationId, reservedMicroUsd;
       try {
-        ({ response, reservationId } = await send());
+        ({ response, reservationId, reservedMicroUsd } = await send());
         if (response.status === 400 && effort) {
           // The rejected request is still conservatively accounted before retrying.
-          await settleCall(reservationId, costReservationMicroUsd, 'conservative_estimate', 'failed');
+          await settleCall(reservationId, reservedMicroUsd, 'conservative_estimate', 'failed');
           effort = null;
           ({ response, reservationId } = await send());
         }
@@ -243,7 +255,7 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
       const result = await readResponseStream(response, onEvent, signal);
       const baseTelemetry = modelTelemetry(result, model);
       const actualMicroUsd = baseTelemetry.costUsd == null
-        ? costReservationMicroUsd : Math.max(0, Math.round(baseTelemetry.costUsd * 1_000_000));
+        ? reservedMicroUsd : Math.max(0, Math.round(baseTelemetry.costUsd * 1_000_000));
       const costSource = baseTelemetry.costSource === 'provider' ? 'provider'
         : baseTelemetry.costSource === 'estimate' ? 'estimate' : 'conservative_estimate';
       await settleCall(reservationId, actualMicroUsd, costSource);
