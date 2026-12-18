@@ -516,6 +516,10 @@ test('Runner settlement evidence projects only after exact task claim and all pr
   assert.equal(buildRunnerMissionTaskSettlementEvent({
     job, link, state, taskState: { ...taskState, result: { ...taskState.result, receiptDigest: digest('wrong') } }
   }), null);
+  assert.equal(buildRunnerMissionTaskSettlementEvent({
+    job: { ...job, evaluator: { ...job.evaluator, sha256: digest('different-evaluator') } },
+    link, state, taskState
+  }), null);
 });
 
 
