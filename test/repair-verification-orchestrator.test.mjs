@@ -144,6 +144,8 @@ test('orchestrator durably records unknown when the workspace snapshot cannot be
   assert.equal(f.events.at(-1).type, 'mission.repair_verification_completed');
   assert.equal(f.events.at(-1).payload.status, 'unknown');
   assert.equal(result.delivery.schema, 'nyaninja/mission-delivery-evidence/v1');
+  assert.equal(result.delivery.runnerEvidenceStatus, 'unknown');
+  assert.equal(result.delivery.status, 'unknown');
   assert.equal(result.deliveryDigest, f.events.at(-1).payload.deliveryDigest);
   assert.equal(verifyMissionDeliveryEvidence(result.delivery, result.deliveryDigest).status, 'unknown');
 });
