@@ -80,12 +80,12 @@ export function createDurableObjectMissionRunLeaseStore({
       storage.transactionSync(() => {
         const prior = storage.kv.get(key);
         if (prior?.authorizationId === authorizationId) {
-          const same = Object.keys(immutable).every(field => prior[field] === immutable[field]);
-          if (!same) fail('MISSION_CONTINUATION_AUTHORIZATION_CONFLICT');
           if (prior.revokedAt != null || prior.expiresAt <= now || prior.enabled !== true) {
             result = { authorized: false, reason: 'MISSION_CONTINUATION_AUTHORIZATION_INACTIVE' };
             return;
           }
+          const same = Object.keys(immutable).every(field => prior[field] === immutable[field]);
+          if (!same) fail('MISSION_CONTINUATION_AUTHORIZATION_CONFLICT');
           result = { authorized: true, reused: true, authorization: clone(prior) };
           return;
         }
