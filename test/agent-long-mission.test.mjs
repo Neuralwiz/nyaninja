@@ -150,7 +150,9 @@ test('failed tool receipts cannot be promoted into persistent mission findings',
     if (turn === 2) return calls(2, { name: 'read_source', arguments: { id: 404 } });
     if (turn === 3) return calls(3, { name: 'update_plan', arguments: {
       plan: [{ title: 'Read unavailable source', status: 'blocked', note: 'Source unavailable' }, { title: 'Report', status: 'done' }],
-      findings: [{ text: 'The unavailable source confirms the claim', receipts: [toolReceipt(messages, 'read_source')] }]
+      findings: [{ text: 'The unavailable source confirms the claim', receipts: [toolReceipt(messages, 'read_source')] }],
+      observations: [{ text: 'The failed source read proves the claim', receipts: [toolReceipt(messages, 'read_source')] }],
+      hypotheses: [{ text: 'The failed source read may prove the claim', receipts: [toolReceipt(messages, 'read_source')] }]
     } });
     return { kind: 'final', text: 'The source could not be read, so its contents are unknown.' };
   } };
@@ -158,6 +160,8 @@ test('failed tool receipts cannot be promoted into persistent mission findings',
     answerPolicy, missionMemory: true, policy: runPolicy({ maxSteps: 10, maxToolCalls: 5 }) });
   assert.equal(result.status, 'completed');
   assert.equal(result.mission.findings.length, 0, 'a failed read cannot substantiate a finding');
+  assert.equal(result.mission.worldModel.observations.length, 0, 'a failed read cannot become an observation');
+  assert.equal(result.mission.worldModel.hypotheses.length, 0, 'a failed read cannot substantiate a hypothesis');
   const updateReceipt = result.receipts.find(receipt => receipt.kind === 'mission' && receipt.name === 'update_plan' && receipt.output?.corrections?.includes('UNSUPPORTED_FINDING_DROPPED'));
   assert.ok(updateReceipt, 'the journal records why the unsupported finding was dropped');
   assert.equal(await result.journal.verify(), true);
