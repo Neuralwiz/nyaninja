@@ -20,7 +20,16 @@ export const MISSION_LIMITS = Object.freeze({
   findingChars: 400,
   nextStepChars: 300,
   goalChars: 600,
-  receiptRefsPerFinding: 6
+  receiptRefsPerFinding: 6,
+  observations: 24,
+  observationsPerUpdate: 8,
+  observationChars: 400,
+  hypotheses: 16,
+  hypothesesPerUpdate: 6,
+  hypothesisChars: 400,
+  unknowns: 16,
+  unknownsPerUpdate: 8,
+  unknownChars: 240
 });
 
 export const PLAN_STATUSES = Object.freeze(['pending', 'in_progress', 'done', 'blocked', 'skipped']);
@@ -31,7 +40,7 @@ export const UPDATE_PLAN_TOOL = Object.freeze({
   version: '1.0.0',
   description: 'Your working memory for this mission (free: no tool budget). Use it at the start of any multi-step research or engineering task, and whenever the situation changes. For research, create steps such as “search official docs”, “read top sources”, “triangulate conflicts”, “summarize verified facts”. ' +
     '`plan` replaces the whole plan: up to 30 concrete steps, each with a status (pending, in_progress, done, blocked, skipped) and an optional short note; keep exactly one step in_progress. Step IDs remain stable when an unchanged title is moved during replanning; do not rename a step unless its underlying work has materially changed. ' +
-    '`findings` appends up to 10 short, evidence-backed facts. Every finding must cite one or more successful tool receipt ids from this run; failed tools, model turns and mission bookkeeping are not evidence. Findings without a valid successful tool receipt are rejected. `nextStep` states what you will do next. A new `goal` starts a fresh mission and clears old findings. ' +
+    '`findings` appends up to 10 short, evidence-backed facts. Every finding must cite one or more successful tool receipt ids from this run; failed tools, model turns and mission bookkeeping are not evidence. Findings without a valid successful tool receipt are rejected. `observations` appends tool-backed observations, each citing successful tool receipts. These are reports of tool output, not independent proof. `hypotheses` replaces the current unverified hypotheses; each must cite successful tool receipts and must remain labelled as a hypothesis until independently verified. `unknowns` replaces the current open questions; unresolved information must stay unknown rather than being guessed. A new `goal` starts a fresh mission and clears old findings and world model. `nextStep` states what you will do next. ' +
     'You cannot finish while steps are pending or in_progress: complete them, or mark them blocked/skipped with a reason. The plan and findings survive context compaction, so record anything you will need later.',
   inputSchema: Object.freeze({
     type: 'object',
@@ -60,6 +69,32 @@ export const UPDATE_PLAN_TOOL = Object.freeze({
           required: ['text', 'receipts'], additionalProperties: false
         }
       },
+      observations: {
+        type: 'array', maxItems: MISSION_LIMITS.observationsPerUpdate,
+        items: {
+          type: 'object',
+          properties: {
+            text: { type: 'string', minLength: 3, maxLength: MISSION_LIMITS.observationChars },
+            receipts: { type: 'array', minItems: 1, maxItems: MISSION_LIMITS.receiptRefsPerFinding, items: { type: 'string', minLength: 1, maxLength: 40 } }
+          },
+          required: ['text', 'receipts'], additionalProperties: false
+        }
+      },
+      hypotheses: {
+        type: 'array', maxItems: MISSION_LIMITS.hypothesesPerUpdate,
+        items: {
+          type: 'object',
+          properties: {
+            text: { type: 'string', minLength: 3, maxLength: MISSION_LIMITS.hypothesisChars },
+            receipts: { type: 'array', minItems: 1, maxItems: MISSION_LIMITS.receiptRefsPerFinding, items: { type: 'string', minLength: 1, maxLength: 40 } }
+          },
+          required: ['text', 'receipts'], additionalProperties: false
+        }
+      },
+      unknowns: {
+        type: 'array', maxItems: MISSION_LIMITS.unknownsPerUpdate,
+        items: { type: 'string', minLength: 3, maxLength: MISSION_LIMITS.unknownChars }
+      },
       nextStep: { type: 'string', maxLength: MISSION_LIMITS.nextStepChars }
     },
     additionalProperties: false
@@ -69,7 +104,7 @@ export const UPDATE_PLAN_TOOL = Object.freeze({
 const clean = (value, max) => String(value ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim().slice(0, max);
 
 export function createMissionMemory({ goal = '' } = {}) {
-  return { goal: clean(goal, MISSION_LIMITS.goalChars), plan: [], findings: [], nextStep: '', updates: 0 };
+  return { goal: clean(goal, MISSION_LIMITS.goalChars), plan: [], findings: [], worldModel: { observations: [], hypotheses: [], unknowns: [] }, nextStep: '', updates: 0 };
 }
 
 export function openSteps(memory) {
@@ -82,12 +117,13 @@ export function openSteps(memory) {
  * findings from citing receipts that do not exist.
  */
 export function applyPlanUpdate(memory, update = {}, { knownReceiptIds = new Set() } = {}) {
-  const next = { ...memory, plan: [...memory.plan], findings: [...memory.findings], updates: memory.updates + 1 };
+  const next = { ...memory, plan: [...memory.plan], findings: [...memory.findings], worldModel: { observations: [...(memory.worldModel?.observations ?? [])], hypotheses: [...(memory.worldModel?.hypotheses ?? [])], unknowns: [...(memory.worldModel?.unknowns ?? [])] }, updates: memory.updates + 1 };
   const corrections = [];
   if (typeof update.goal === 'string' && clean(update.goal, MISSION_LIMITS.goalChars) && clean(update.goal, MISSION_LIMITS.goalChars) !== next.goal) {
     next.goal = clean(update.goal, MISSION_LIMITS.goalChars);
     next.findings = [];
     next.plan = [];
+    next.worldModel = { observations: [], hypotheses: [], unknowns: [] };
   }
   if (Array.isArray(update.plan)) {
     // Replanning may reorder or refine the DAG. Preserve identity for unchanged work
@@ -138,11 +174,65 @@ export function applyPlanUpdate(memory, update = {}, { knownReceiptIds = new Set
       corrections.push('OLDEST_FINDINGS_DROPPED');
     }
   }
+  if (Array.isArray(update.observations)) {
+    const incoming = [];
+    for (const observation of update.observations.slice(0, MISSION_LIMITS.observationsPerUpdate)) {
+      const text = clean(observation?.text, MISSION_LIMITS.observationChars);
+      if (!text) continue;
+      const cited = [...new Set((Array.isArray(observation.receipts) ? observation.receipts : []).map(ref => clean(ref, 40)).filter(Boolean))];
+      const receipts = cited.filter(ref => knownReceiptIds.has(ref)).slice(0, MISSION_LIMITS.receiptRefsPerFinding);
+      if (receipts.length < cited.length) corrections.push('WORLD_UNKNOWN_RECEIPT_REFERENCES_DROPPED');
+      if (!receipts.length) { corrections.push('WORLD_UNSUPPORTED_OBSERVATION_DROPPED'); continue; }
+      incoming.push({ text, receipts });
+    }
+    const seen = new Set(next.worldModel.observations.map(item => item.text.toLowerCase()));
+    for (const observation of incoming) {
+      if (seen.has(observation.text.toLowerCase())) continue;
+      seen.add(observation.text.toLowerCase());
+      next.worldModel.observations.push(observation);
+    }
+    if (next.worldModel.observations.length > MISSION_LIMITS.observations) {
+      next.worldModel.observations = next.worldModel.observations.slice(-MISSION_LIMITS.observations);
+      corrections.push('OLDEST_WORLD_OBSERVATIONS_DROPPED');
+    }
+  }
+  if (Array.isArray(update.hypotheses)) {
+    const hypotheses = [];
+    for (const hypothesis of update.hypotheses.slice(0, MISSION_LIMITS.hypothesesPerUpdate)) {
+      const text = clean(hypothesis?.text, MISSION_LIMITS.hypothesisChars);
+      if (!text) continue;
+      const cited = [...new Set((Array.isArray(hypothesis.receipts) ? hypothesis.receipts : []).map(ref => clean(ref, 40)).filter(Boolean))];
+      const receipts = cited.filter(ref => knownReceiptIds.has(ref)).slice(0, MISSION_LIMITS.receiptRefsPerFinding);
+      if (receipts.length < cited.length) corrections.push('WORLD_UNKNOWN_RECEIPT_REFERENCES_DROPPED');
+      if (!receipts.length) { corrections.push('WORLD_UNSUPPORTED_HYPOTHESIS_DROPPED'); continue; }
+      if (!hypotheses.some(item => item.text.toLowerCase() === text.toLowerCase())) hypotheses.push({ text, receipts });
+    }
+    if (hypotheses.length || update.hypotheses.length === 0) next.worldModel.hypotheses = hypotheses;
+    else corrections.push('WORLD_PRIOR_HYPOTHESES_PRESERVED');
+  }
+  if (Array.isArray(update.unknowns)) {
+    next.worldModel.unknowns = [...new Set(update.unknowns.slice(0, MISSION_LIMITS.unknownsPerUpdate)
+      .map(value => clean(value, MISSION_LIMITS.unknownChars)).filter(Boolean))].slice(0, MISSION_LIMITS.unknowns);
+  }
   if (typeof update.nextStep === 'string') next.nextStep = clean(update.nextStep, MISSION_LIMITS.nextStepChars);
   return { memory: next, corrections };
 }
 
 const mark = { pending: '[ ]', in_progress: '[>]', done: '[x]', blocked: '[!]', skipped: '[-]' };
+
+export function worldModelText(memory) {
+  const world = memory?.worldModel ?? {};
+  const observations = (world.observations ?? []).map((item, index) =>
+    (index + 1) + '. ' + item.text + ' [' + item.receipts.join(', ') + ']').join('\\n');
+  const hypotheses = (world.hypotheses ?? []).map((item, index) =>
+    (index + 1) + '. HYPOTHESIS (unverified): ' + item.text + ' [' + item.receipts.join(', ') + ']').join('\\n');
+  const unknowns = (world.unknowns ?? []).map((item, index) => (index + 1) + '. ' + item).join('\\n');
+  return [
+    observations ? 'World observations (tool-reported, not independently verified):\\n' + observations : '',
+    hypotheses ? 'Unverified hypotheses (never present these as facts):\\n' + hypotheses : '',
+    unknowns ? 'Open uncertainties (unknown, not assumed false):\\n' + unknowns : ''
+  ].filter(Boolean).join('\\n');
+}
 
 export function planText(memory) {
   const plan = memory.plan.map(step => mark[step.status] + ' ' + step.id + '. ' + step.title + (step.note ? ' — ' + step.note : '')).join('\n');
@@ -151,6 +241,7 @@ export function planText(memory) {
     'Goal: ' + (memory.goal || '(not set)'),
     'Plan:\n' + (plan || '(no plan yet)'),
     findings ? 'Findings:\n' + findings : '',
+    worldModelText(memory),
     memory.nextStep ? 'Next step: ' + memory.nextStep : ''
   ].filter(Boolean).join('\n');
 }
