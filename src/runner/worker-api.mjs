@@ -1096,7 +1096,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         '. Treat missing, unknown or unverified task evidence as incomplete.'
     });
     const latestUserEvent = [...events].reverse().find(event =>
-      event?.type === 'mission.accepted' || event?.type === 'mission.message_received'
+      (event?.type === 'mission.accepted' || event?.type === 'mission.message_received') &&
+      typeof event?.payload?.attachmentId === 'string'
     );
     let continuationImages = [];
     const attachmentId = latestUserEvent?.payload?.attachmentId;
