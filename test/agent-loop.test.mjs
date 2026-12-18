@@ -468,10 +468,12 @@ test('tool failure diagnostics reach the model and receipts with secrets redacte
  const feedbackText=JSON.stringify(feedback.content);
  assert.match(feedbackText,/container snapshot failed/);
  assert.doesNotMatch(feedbackText,/super-secret-token|github_pat_abcdefghijklmnopqrstuvwxyz|private-user|private-pass/);
- assert.ok(events.some(event=>event.type==='agent.tool_failed'&&/container snapshot failed/.test(event.diagnostic)));
+ const failedEvent=events.find(event=>event.type==='agent.tool_failed'&&/container snapshot failed/.test(event.diagnostic));
+ assert.ok(failedEvent);
+ assert.doesNotMatch(failedEvent.diagnostic,/super-secret-token|github_pat_abcdefghijklmnopqrstuvwxyz|private-user|private-pass/);
  const failed=result.receipts.find(receipt=>receipt.status==='failed');
  assert.match(failed.output.error,/container snapshot failed/);
- assert.doesNotMatch(failed.output.error,/super-secret-token/);
+ assert.doesNotMatch(failed.output.error,/super-secret-token|github_pat_abcdefghijklmnopqrstuvwxyz|private-user|private-pass/);
 });
 
 test('bounded agent loop completes a 50-action mission without exhausting its configured horizon',async()=>{
