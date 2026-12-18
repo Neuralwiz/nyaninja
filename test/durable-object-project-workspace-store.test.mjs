@@ -220,7 +220,7 @@ test('repository snapshot import is atomic, idempotent and bound to the exact pr
   const store = createDurableObjectProjectWorkspaceStore({ storage });
   const identity = {
     projectId: 'project-alpha',
-    snapshotId: 'a'.repeat(32),
+    snapshotId: '12345678-1234-4234-8234-123456789abc',
     repository: 'Neuralwiz/nyaninja',
     commitSha: 'b'.repeat(40),
     treeSha: 'c'.repeat(40),
@@ -238,6 +238,7 @@ test('repository snapshot import is atomic, idempotent and bound to the exact pr
   assert.equal(first.revision, 2);
   assert.match(first.receiptSha256, /^[a-f0-9]{64}$/);
   assert.equal((await store.readFile({ path: 'src/main.mjs' })).content, files[0].content);
+  await assert.rejects(() => store.createExecutionSnapshot(), /PROJECT_WORKSPACE_REPOSITORY_IMPORT_VERIFICATION_PENDING/);
 
   const replay = await store.importRepositorySnapshot({ ...identity, files });
   assert.equal(replay.replayed, true);
@@ -248,6 +249,12 @@ test('repository snapshot import is atomic, idempotent and bound to the exact pr
   assert.equal(receipt.receiptSha256, first.receiptSha256);
   assert.equal(receipt.commitSha, identity.commitSha);
   assert.equal(receipt.files.length, 2);
+  const verified = await store.verifyRepositoryImportReceipt({ importId: identity.importId });
+  assert.equal(verified.verification.status, 'verified');
+  assert.equal(verified.verification.receiptSha256, first.receiptSha256);
+  assert.equal((await store.createExecutionSnapshot()).fileCount, 2);
+  const verifiedReplay = await store.verifyRepositoryImportReceipt({ importId: identity.importId });
+  assert.equal(verifiedReplay.verification.receiptSha256, first.receiptSha256);
 
   await assert.rejects(() => store.importRepositorySnapshot({
     ...identity, projectId: 'project-beta', files
