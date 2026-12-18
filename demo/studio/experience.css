@@ -124,23 +124,22 @@ html, body {
 }
 .starter {
   display: flex;
-  min-height: 46px;
+  min-height: 44px;
   align-items: center;
   justify-content: flex-start;
   gap: 11px;
-  padding: 0 14px;
-  border: 1px solid var(--line-2);
-  border-radius: 12px;
-  background: rgba(255, 255, 255, .022);
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
   color: var(--text-2);
   font-size: 12.5px;
   font-weight: 520;
   text-align: left;
-  transition: background .16s ease, border-color .16s ease, color .16s ease;
+  transition: background .16s ease, color .16s ease;
 }
 .starter:hover {
-  border-color: var(--accent-line);
-  background: var(--accent-soft);
+  background: rgba(255,255,255,.045);
   color: var(--text-1);
 }
 .starter:focus-visible {
@@ -187,7 +186,12 @@ html, body {
   display: none;
 }
 .studio .message-body.markdown {
-  line-height: 1.68;
+  line-height: 1.72;
+}
+.studio .chat-message.assistant .message-body {
+  max-width: 80ch;
+  font-size: 15px;
+  line-height: 1.72;
 }
 .message-body.markdown {
   color: #e4e8ee;
@@ -555,6 +559,10 @@ html, body {
   }
   .studio .chat-message.assistant {
     padding-left: 0;
+  }
+  .studio .chat-message.assistant .message-body {
+    font-size: 14.5px;
+    line-height: 1.7;
   }
   .prompt-row, .studio .prompt-row {
     width: calc(100% - 24px);
