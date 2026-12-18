@@ -65,7 +65,7 @@ export function projectAssetScopeForGoal(goal = '', currentMessage = '') {
 function isGameEngineeringIntent(value = '') {
   const text = String(value ?? '');
   return (isGameTaskRequest(text) &&
-    /\b(?:build|create|develop|design|implement|engineer|optimize|repair|refactor|skapa|bygg|utveckla|designa|implementera|optimera|reparera)\b/i.test(text)) ||
+    /\b(?:build|create|develop|design|implement|engineer|optimize|repair|refactor|skapa|bygg|gör(?:a)?|utveckla|designa|implementera|optimera|reparera)\b/i.test(text)) ||
     /\b(?:multiplayer|open[- ]world|procedural generation|physics system|game engine architecture|3d game|full game production)\b/i.test(text);
 }
 
