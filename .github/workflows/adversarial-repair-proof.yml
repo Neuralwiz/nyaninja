@@ -33,7 +33,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
-          node-version: "22.18.0"
+          node-version: "22.24.0"
       - name: Install Bubblewrap
         timeout-minutes: 8
         run: |
@@ -156,7 +156,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
-          node-version: "22.18.0"
+          node-version: "22.24.0"
       - name: Install Bubblewrap
         run: |
           sudo apt-get update
@@ -191,7 +191,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
-          node-version: "22.18.0"
+          node-version: "22.24.0"
       - name: Download candidate proof
         uses: actions/download-artifact@v4
         with:
