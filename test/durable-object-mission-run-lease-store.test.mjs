@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDurableObjectMissionRunLeaseStore } from '../src/core/durable-object-mission-run-lease-store.mjs';
+import { createMissionContinuationCheckpoint } from '../src/core/mission-supervisor.mjs';
 
 function storage() {
   let rows = new Map();
@@ -11,7 +12,8 @@ function storage() {
     },
     kv: {
       get(key) { return rows.has(key) ? structuredClone(rows.get(key)) : undefined; },
-      put(key, value) { rows.set(key, structuredClone(value)); }
+      put(key, value) { rows.set(key, structuredClone(value)); },
+      delete(key) { rows.delete(key); }
     }
   };
 }
@@ -201,4 +203,255 @@ test('deferred Runner fence does not revive an expired running Mission lease', a
   await assert.rejects(() => store.assertDeferredTaskFence({
     ...identity, generation: owner.generation, now: 11_001
   }), /MISSION_RUN_DEFERRED_TASK_FENCE_REJECTED/);
+});
+
+const continuationPlanDigest = 'a'.repeat(64);
+const continuationAuthorization = (store, overrides = {}) => store.authorizeContinuation({
+  missionId: identity.missionId, projectId: 'project-1', ownerId: 'owner-1',
+  authorizationId: 'authorization-0001', planDigest: continuationPlanDigest,
+  enabled: true, expiresAt: 100_000, now: 1_000,
+  maxWakeups: 3, maxRunMs: 120_000, maxToolCalls: 20,
+  maxModelCostMicroUsd: 500_000, ...overrides
+});
+const continuationCheckpoint = (runId, attemptId, generation, taskStates = {}) =>
+  createMissionContinuationCheckpoint({
+    projectId: 'project-1', missionId: identity.missionId,
+    planDigest: continuationPlanDigest, runId, attemptId, generation,
+    sequence: generation, taskStates
+  });
+const continuationEvidence = (overrides = {}) => ({
+  checkpoint: continuationCheckpoint(identity.runId, identity.attemptId, 1),
+  runnerSettlement: {
+    status: 'none', projectId: 'project-1', missionId: identity.missionId,
+    planDigest: continuationPlanDigest, runId: identity.runId,
+    attemptId: identity.attemptId, generation: 1, receiptDigest: null
+  },
+  budget: {
+    remainingRunMs: 60_000, remainingToolCalls: 10,
+    remainingModelCostMicroUsd: 100_000, requiresPaidModel: true
+  },
+  ...overrides
+});
+const continuationClaim = (overrides = {}) => ({
+  missionId: identity.missionId, projectId: 'project-1',
+  authorizationId: 'authorization-0001', planDigest: continuationPlanDigest,
+  claimId: 'continuation-claim-0001',
+  previousRunId: identity.runId, previousAttemptId: identity.attemptId, previousGeneration: 1,
+  runId: 'next-run', attemptId: 'next-attempt', hostEpoch: 'next-host-epoch',
+  now: 2_000, ...continuationEvidence(), ...overrides
+});
+
+test('owner continuation authorization is durable, immutable and explicitly revocable', async () => {
+  const db = storage();
+  const first = createDurableObjectMissionRunLeaseStore({ storage: db });
+  const second = createDurableObjectMissionRunLeaseStore({ storage: db });
+  const saved = await continuationAuthorization(first);
+  assert.equal(saved.authorized, true);
+  assert.equal(saved.authorization.schema, 'nyaninja/mission-autonomous-continuation-authorization/v1');
+  assert.equal(saved.authorization.usedWakeups, 0);
+  assert.equal((await second.getContinuationAuthorization({ missionId: identity.missionId, now: 2_000 })).effectiveStatus, 'enabled');
+  assert.equal((await continuationAuthorization(second)).reused, true);
+  await assert.rejects(() => continuationAuthorization(second, { maxWakeups: 4 }), /MISSION_CONTINUATION_AUTHORIZATION_CONFLICT/);
+  assert.deepEqual(await second.revokeContinuation({
+    missionId: identity.missionId, authorizationId: 'authorization-0001', ownerId: 'owner-1', now: 3_000
+  }), { revoked: true, reused: false });
+  assert.equal((await first.getContinuationAuthorization({ missionId: identity.missionId, now: 3_001 })).effectiveStatus, 'revoked');
+  assert.equal((await continuationAuthorization(second)).authorized, false);
+});
+
+test('continuation atomically advances one generation and duplicate claim IDs are idempotent', async () => {
+  const db = storage();
+  const first = createDurableObjectMissionRunLeaseStore({ storage: db });
+  await claim(first);
+  await first.settle({ ...identity, generation: 1, status: 'completed', now: 1_500 });
+  await continuationAuthorization(first);
+  const second = createDurableObjectMissionRunLeaseStore({ storage: db });
+  const result = await second.claimContinuation(continuationClaim());
+  assert.equal(result.claimed, true);
+  assert.equal(result.reused, false);
+  assert.equal(result.generation, 2);
+  assert.equal((await second.get({ missionId: identity.missionId })).status, 'running');
+  assert.equal((await second.get({ missionId: identity.missionId })).continuationClaimId, 'continuation-claim-0001');
+  const duplicate = await first.claimContinuation(continuationClaim());
+  assert.equal(duplicate.claimed, true);
+  assert.equal(duplicate.reused, true);
+  assert.equal(duplicate.generation, 2);
+  assert.equal((await first.getContinuationAuthorization({ missionId: identity.missionId })).usedWakeups, 1);
+});
+
+test('continuation claim verification requires the exact active authorization and generation', async () => {
+  const store = createDurableObjectMissionRunLeaseStore({ storage: storage() });
+  await claim(store);
+  await store.settle({ ...identity, generation: 1, status: 'completed', now: 1_500 });
+  await continuationAuthorization(store);
+  const started = await store.claimContinuation(continuationClaim());
+  const proof = {
+    missionId: identity.missionId, authorizationId: 'authorization-0001',
+    claimId: 'continuation-claim-0001', runId: 'next-run', attemptId: 'next-attempt',
+    generation: 2, planDigest: continuationPlanDigest, now: 2_100
+  };
+  assert.equal((await store.assertContinuationClaim(proof)).valid, true);
+  await assert.rejects(() => store.assertContinuationClaim({ ...proof, generation: 1 }),
+    /MISSION_CONTINUATION_CLAIM_REJECTED/);
+  await store.revokeContinuation({
+    missionId: identity.missionId, authorizationId: 'authorization-0001', ownerId: 'owner-1', now: 2_200
+  });
+  await assert.rejects(() => store.assertContinuationClaim(proof), /MISSION_CONTINUATION_CLAIM_REJECTED/);
+  assert.equal(started.generation, 2);
+});
+
+test('continuation refuses concurrent or stale claims for the same completed generation', async () => {
+  const db = storage();
+  const store = createDurableObjectMissionRunLeaseStore({ storage: db });
+  await claim(store);
+  await store.settle({ ...identity, generation: 1, status: 'completed', now: 1_500 });
+  await continuationAuthorization(store);
+  const accepted = await store.claimContinuation(continuationClaim());
+  assert.equal(accepted.claimed, true);
+  const competing = await store.claimContinuation(continuationClaim({
+    claimId: 'continuation-claim-0002', runId: 'other-run', attemptId: 'other-attempt'
+  }));
+  assert.equal(competing.claimed, false);
+  assert.equal(competing.reason, 'MISSION_CONTINUATION_PREVIOUS_RUN_FENCE_MISMATCH');
+  assert.equal((await store.getContinuationAuthorization({ missionId: identity.missionId })).usedWakeups, 1);
+});
+
+test('continuation refuses untrusted checkpoints and unreconciled Runner work', async () => {
+  const store = createDurableObjectMissionRunLeaseStore({ storage: storage() });
+  await claim(store);
+  await store.settle({ ...identity, generation: 1, status: 'completed', now: 1_500 });
+  await continuationAuthorization(store);
+  const badCheckpoint = await store.claimContinuation(continuationClaim({
+    claimId: 'continuation-claim-checkpoint',
+    checkpoint: { ...continuationEvidence().checkpoint, integrity: 'legacy_unverified' }
+  }));
+  assert.equal(badCheckpoint.reason, 'MISSION_CONTINUATION_CHECKPOINT_UNTRUSTED');
+  const tamperedCheckpoint = await store.claimContinuation(continuationClaim({
+    claimId: 'continuation-claim-tampered',
+    checkpoint: { ...continuationEvidence().checkpoint, taskStatesDigest: 'f'.repeat(64) }
+  }));
+  assert.equal(tamperedCheckpoint.reason, 'MISSION_CONTINUATION_CHECKPOINT_UNTRUSTED');
+  const unsettledRunner = await store.claimContinuation(continuationClaim({
+    claimId: 'continuation-claim-runner',
+    runnerSettlement: { status: 'pending' }
+  }));
+  assert.equal(unsettledRunner.reason, 'MISSION_CONTINUATION_RUNNER_NOT_RECONCILED');
+  assert.equal((await store.getContinuationAuthorization({ missionId: identity.missionId })).usedWakeups, 0);
+});
+
+test('continuation enforces explicit owner authorization, expiry, wakeup count and budget ceilings', async () => {
+  const db = storage();
+  const store = createDurableObjectMissionRunLeaseStore({ storage: db });
+  await claim(store);
+  await store.settle({ ...identity, generation: 1, status: 'completed', now: 1_500 });
+  await continuationAuthorization(store);
+  const tooMuch = await store.claimContinuation(continuationClaim({
+    claimId: 'continuation-claim-budget',
+    budget: { remainingRunMs: 60_000, remainingToolCalls: 21,
+      remainingModelCostMicroUsd: 100_000, requiresPaidModel: true }
+  }));
+  assert.equal(tooMuch.reason, 'MISSION_CONTINUATION_BUDGET_EXCEEDS_AUTHORIZATION');
+  const exhausted = await store.claimContinuation(continuationClaim({
+    claimId: 'continuation-claim-empty',
+    budget: { remainingRunMs: 0, remainingToolCalls: 10,
+      remainingModelCostMicroUsd: 100_000, requiresPaidModel: true }
+  }));
+  assert.equal(exhausted.reason, 'MISSION_CONTINUATION_BUDGET_EXHAUSTED');
+  const noPaidBudget = await store.claimContinuation(continuationClaim({
+    claimId: 'continuation-claim-paid',
+    budget: { remainingRunMs: 60_000, remainingToolCalls: 10,
+      remainingModelCostMicroUsd: 0, requiresPaidModel: true }
+  }));
+  assert.equal(noPaidBudget.reason, 'MISSION_CONTINUATION_BUDGET_EXHAUSTED');
+  assert.equal((await store.getContinuationAuthorization({ missionId: identity.missionId })).usedWakeups, 0);
+});
+
+test('continuation authorization cannot be replayed against a different plan or revoked authorization', async () => {
+  const db = storage();
+  const store = createDurableObjectMissionRunLeaseStore({ storage: db });
+  await claim(store);
+  await store.settle({ ...identity, generation: 1, status: 'completed', now: 1_500 });
+  await continuationAuthorization(store);
+  const wrongPlanDigest = 'd'.repeat(64);
+  const wrongPlan = await store.claimContinuation(continuationClaim({
+    planDigest: wrongPlanDigest,
+    checkpoint: { ...continuationEvidence().checkpoint, planDigest: wrongPlanDigest },
+    runnerSettlement: { ...continuationEvidence().runnerSettlement, planDigest: wrongPlanDigest }
+  }));
+  assert.equal(wrongPlan.claimed, false);
+  assert.equal(wrongPlan.reason, 'MISSION_CONTINUATION_NOT_AUTHORIZED');
+  await store.revokeContinuation({
+    missionId: identity.missionId, authorizationId: 'authorization-0001', ownerId: 'owner-1', now: 1_800
+  });
+  const revoked = await store.claimContinuation(continuationClaim());
+  assert.equal(revoked.claimed, false);
+  assert.equal(revoked.reason, 'MISSION_CONTINUATION_NOT_AUTHORIZED');
+});
+
+test('continuation wakeup limit is consumed once per successful generation only', async () => {
+  const db = storage();
+  const store = createDurableObjectMissionRunLeaseStore({ storage: db });
+  await claim(store);
+  await store.settle({ ...identity, generation: 1, status: 'completed', now: 1_500 });
+  await continuationAuthorization(store, { maxWakeups: 1 });
+  const first = await store.claimContinuation(continuationClaim());
+  assert.equal(first.claimed, true);
+  await store.settle({
+    missionId: identity.missionId, runId: 'next-run', attemptId: 'next-attempt',
+    generation: 2, status: 'completed', now: 3_000
+  });
+  const second = await store.claimContinuation(continuationClaim({
+    claimId: 'continuation-claim-0002',
+    previousRunId: 'next-run', previousAttemptId: 'next-attempt', previousGeneration: 2,
+    runId: 'third-run', attemptId: 'third-attempt',
+    checkpoint: continuationCheckpoint('next-run', 'next-attempt', 2),
+    runnerSettlement: {
+      status: 'none', projectId: 'project-1', missionId: identity.missionId,
+      planDigest: continuationPlanDigest, runId: 'next-run',
+      attemptId: 'next-attempt', generation: 2, receiptDigest: null
+    },
+    now: 4_000
+  }));
+  assert.equal(second.claimed, false);
+  assert.equal(second.reason, 'MISSION_CONTINUATION_WAKEUP_LIMIT');
+});
+
+
+test('continuation heartbeat cannot extend beyond the remaining authorized runtime budget', async () => {
+  const db = storage();
+  const store = createDurableObjectMissionRunLeaseStore({ storage: db, leaseMs: 20_000 });
+  await claim(store);
+  await store.settle({ ...identity, generation: 1, status: 'completed', now: 1_500 });
+  await continuationAuthorization(store);
+  const started = await store.claimContinuation(continuationClaim({
+    now: 2_000,
+    budget: { remainingRunMs: 60_000, remainingToolCalls: 10,
+      remainingModelCostMicroUsd: 100_000, requiresPaidModel: true }
+  }));
+  assert.equal(started.claimed, true);
+  assert.equal(started.continuationDeadlineAt, 62_000);
+  assert.deepEqual(await store.heartbeat({
+    missionId: identity.missionId, runId: 'next-run', attemptId: 'next-attempt',
+    generation: 2, now: 21_000
+  }), { renewed: true });
+  assert.deepEqual(await store.heartbeat({
+    missionId: identity.missionId, runId: 'next-run', attemptId: 'next-attempt',
+    generation: 2, now: 40_000
+  }), { renewed: true });
+  assert.deepEqual(await store.heartbeat({
+    missionId: identity.missionId, runId: 'next-run', attemptId: 'next-attempt',
+    generation: 2, now: 59_000
+  }), { renewed: true });
+  assert.equal(Date.parse((await store.get({ missionId: identity.missionId })).leaseExpiresAt), 62_000);
+  assert.deepEqual(await store.heartbeat({
+    missionId: identity.missionId, runId: 'next-run', attemptId: 'next-attempt',
+    generation: 2, now: 62_000
+  }), { renewed: false });
+});
+
+test('Mission erasure removes its persisted continuation authorization', async () => {
+  const store = createDurableObjectMissionRunLeaseStore({ storage: storage() });
+  await continuationAuthorization(store);
+  assert.deepEqual(await store.eraseContinuation({ missionId: identity.missionId }), { erased: true });
+  assert.equal(await store.getContinuationAuthorization({ missionId: identity.missionId }), null);
 });
