@@ -6,8 +6,9 @@ This change makes the existing Mission model-cost ledger more conservative and r
 
 ## Routing
 
-- Ordinary chat and bounded small-game requests use `grok-4.3`.
-- Explicitly complex engineering, architecture, repair, security, autonomous-agent and non-trivial game work use `grok-4.7`.
+- Ordinary chat and bounded small-game requests use `grok-4.3` with a 4,096-token output ceiling.
+- Explicitly complex engineering, architecture, repair, security, cost audits and non-trivial game work use `grok-4.7` with an 8,192-token output ceiling.
+- Project names alone do not trigger the expensive model; routing follows task complexity and explicit engineering/audit intent.
 - Existing local Ollama selection remains local and does not silently fall back to xAI.
 - Paid research-role calls remain opt-in through `MISSION_RESEARCH_ALLOW_PAID_MODEL=true`.
 
@@ -20,7 +21,7 @@ New Mission cost records default to **USD 1.00**. `MISSION_MODEL_COST_BUDGET_USD
 ## Preflight reservation
 
 Before every xAI Responses request, the adapter reserves the larger of:
-- the existing minimum reservation (USD 0.15); and
+- the minimum reservation floor (USD 0.01); and
 - a conservative request estimate derived from serialized text/tool input, a separate per-image token allowance (so base64 screenshot bytes are not miscounted as text tokens), the model's published input/output prices, the configured maximum output tokens, long-context pricing and a 25% margin.
 
 The reservation is made before network I/O. If the Mission has insufficient remaining budget, the provider is not contacted. Production Worker model construction also requires the durable Mission budget adapter; if that adapter is unavailable, paid xAI model construction fails closed rather than silently running unmetered. Provider-reported usage wins at settlement; token-derived usage is next; if usage is absent, the full reservation is charged conservatively. An outcome that cannot be established remains reserved and is charged conservatively on expiry.
