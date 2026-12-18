@@ -98,16 +98,16 @@ node scripts/deploy.mjs --direct
 
 Never deploy from a stale checkout or bypass the release gates. After deployment, verify the live `/health` commit tag and a representative application smoke test. See [AGENTS.md — Deploying](AGENTS.md#deploying-cloudflare).
 
-## Documentation map
+## Documentation
 
-- [AGENTS.md](AGENTS.md) — engineering, repository ownership and deployment rules.
-- [SECURITY.md](SECURITY.md) — threat boundaries, enforced controls, known gaps and vulnerability reporting.
-- [Implementation roadmap](docs/architecture/implementation-roadmap.md) — sequencing and acceptance gates.
-- [Mission task execution](docs/architecture/mission-task-execution.md) — plan, task, lease and verifier contracts.
-- [Runner Bridge operations](docs/architecture/runner-bridge-operations.md) — runner lifecycle and production-readiness boundary.
-- [Repair agent](docs/architecture/repair-agent.md) — model-driven repair orchestration and adapter limits.
-- [Evidence Ledger](docs/security/evidence-ledger.md) — evidence integrity and authenticity limits.
-- [Autonomous Game Engineering Benchmark](docs/experiments/autonomous-game-engineering-benchmark.md) — controlled and unfamiliar-project evaluation.
-- [Mission and collaboration charter](docs/strategy/mission-and-collaboration-charter.md) — long-term direction and stewardship.
+Keep the documentation set small and authoritative:
 
-NyaNinja's status should always be reported against the exact commit, checks, bindings and live deployment evidence—not inferred from this overview.
+- [AGENTS.md](AGENTS.md) — engineering rules, repository ownership and contributor workflow.
+- [SECURITY.md](SECURITY.md) — security boundaries, enforced controls, known gaps and vulnerability reporting.
+- [Production Worker operations](docs/operations/production-worker.md) — canonical Cloudflare resources, bindings and production checks.
+- [Development and verification](docs/architecture/development-fast-lane.md) — CI, test tiers and release gates.
+- [Mission task execution](docs/architecture/mission-task-execution.md) — the detailed contract for the Mission scheduler and verified task lifecycle.
+
+Other files under `docs/` are focused technical references, not additional top-level sources of truth. Keep them only while they explain a distinct implementation or acceptance contract; prefer updating an existing reference over creating another document.
+
+NyaNinja's status must be reported against the exact commit, checks, bindings and live deployment evidence—not inferred from this overview.
