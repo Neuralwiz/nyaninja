@@ -235,17 +235,19 @@ test('a resumed started tool call is durably marked unknown and never replayed',
 test('legacy completed receipts and changed contracts are never replayed',async()=>{
  for(const priorFields of [
   {status:'completed',output:{charged:true}},
-  {status:'completed',contractDigest:'old-contract-digest',output:{charged:true}}
+  {status:'completed',contractDigest:'old-contract-digest',output:{charged:true}},
+  {status:'unknown',contractDigest:'old-contract-digest',output:{charged:true},recoveryReason:'EXECUTION_LEASE_EXPIRED_OUTCOME_UNKNOWN'}
  ]) {
   const runId='run-contract-recovery-'+(priorFields.contractDigest?'changed':'legacy');
   const toolName='charge_invoice',args={invoice:'invoice-legacy'};
   const key='act_'+createHash('sha256').update(runId+':'+toolName+':'+canonicalJson(args)).digest('hex').slice(0,32);
   const store=memoryIdempotencyStore();
   await store.create(key,{...priorFields,executionId:'previous-execution',operationId:key,tool:toolName,arguments:args});
-  let executions=0;
+  let executions=0,reconciliations=0;
   const registry=new ToolRegistry().register({
    name:toolName,description:'Charge one invoice',risk:'write',
-   execute:async()=>{executions++;return {charged:true};}
+   execute:async()=>{executions++;return {charged:true};},
+   reconcile:async()=>{reconciliations++;return {status:'completed',output:{charged:true},evidence:{observed:true}};}
   });
   const events=[];
   const model={complete:async()=>({kind:'tool_calls',calls:[{name:toolName,arguments:args}]})};
@@ -254,6 +256,7 @@ test('legacy completed receipts and changed contracts are never replayed',async(
    idempotency:store,onEvent:event=>events.push(event),policy:runPolicy({maxSteps:1})
   });
   assert.equal(executions,0);
+  assert.equal(reconciliations,0);
   assert.ok(result.receipts.some(receipt=>receipt.status==='unknown'));
   assert.ok(events.some(event=>event.type==='agent.tool_contract_mismatch'));
   assert.deepEqual((await store.get(key)).output,{charged:true});
@@ -267,7 +270,7 @@ test('an unexpired tool lease is reported in progress and is not stolen by a con
  await store.create(key,{
   status:'started',executionId:'active-execution',
   leaseExpiresAt:new Date(Date.now()+60_000).toISOString(),
-  tool:toolName,arguments:args
+  contractDigest:'old-contract-digest',tool:toolName,arguments:args
  });
  let executions=0;
  const registry=new ToolRegistry().register({
