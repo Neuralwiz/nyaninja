@@ -223,15 +223,15 @@ const mark = { pending: '[ ]', in_progress: '[>]', done: '[x]', blocked: '[!]', 
 export function worldModelText(memory) {
   const world = memory?.worldModel ?? {};
   const observations = (world.observations ?? []).map((item, index) =>
-    (index + 1) + '. ' + item.text + ' [' + item.receipts.join(', ') + ']').join('\\n');
+    (index + 1) + '. ' + item.text + ' [' + item.receipts.join(', ') + ']').join('\n');
   const hypotheses = (world.hypotheses ?? []).map((item, index) =>
-    (index + 1) + '. HYPOTHESIS (unverified): ' + item.text + ' [' + item.receipts.join(', ') + ']').join('\\n');
-  const unknowns = (world.unknowns ?? []).map((item, index) => (index + 1) + '. ' + item).join('\\n');
+    (index + 1) + '. HYPOTHESIS (unverified): ' + item.text + ' [' + item.receipts.join(', ') + ']').join('\n');
+  const unknowns = (world.unknowns ?? []).map((item, index) => (index + 1) + '. ' + item).join('\n');
   return [
-    observations ? 'World observations (tool-reported, not independently verified):\\n' + observations : '',
-    hypotheses ? 'Unverified hypotheses (never present these as facts):\\n' + hypotheses : '',
-    unknowns ? 'Open uncertainties (unknown, not assumed false):\\n' + unknowns : ''
-  ].filter(Boolean).join('\\n');
+    observations ? 'World observations (tool-reported, not independently verified):\n' + observations : '',
+    hypotheses ? 'Unverified hypotheses (never present these as facts):\n' + hypotheses : '',
+    unknowns ? 'Open uncertainties (unknown, not assumed false):\n' + unknowns : ''
+  ].filter(Boolean).join('\n');
 }
 
 export function planText(memory) {
