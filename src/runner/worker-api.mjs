@@ -5574,6 +5574,116 @@ async function handleGitHubProjectRoutes(request, env, url, parts, projectId) {
     }
     return response(200, { ok: true, snapshots: await project.listGitHubRepositorySnapshots({ projectId, limit }) });
   }
+  if (parts.length === 8 && parts[5] === 'snapshots' && parts[7] === 'materialize' && request.method === 'POST') {
+    const origin = request.headers.get('origin');
+    if (origin && origin !== url.origin) return response(403, { ok: false, error: 'GITHUB_REPOSITORY_ORIGIN_REJECTED' });
+    const body = await readJson(request, 4 * 1024);
+    if (Object.keys(body ?? {}).some(key => key !== 'accountId') ||
+        (body?.accountId !== undefined && typeof body.accountId !== 'string')) {
+      return response(400, { ok: false, error: 'GITHUB_SNAPSHOT_MATERIALIZATION_INPUT_INVALID' });
+    }
+    const snapshotId = parts[6];
+    const record = await project.getGitHubRepositorySnapshot({ projectId, snapshotId });
+    if (!record) return response(404, { ok: false, error: 'GITHUB_REPOSITORY_SNAPSHOT_NOT_FOUND' });
+    const preflight = assessRepositoryWorkspaceManifest(record.manifest);
+    if (!preflight.ready) {
+      return response(409, { ok: false, error: 'GITHUB_SNAPSHOT_WORKSPACE_PREFLIGHT_BLOCKED', preflight });
+    }
+    const importId = createHash('sha256').update(
+      'nyaninja:github-workspace-import:v1\n' + projectId + '\n' + snapshotId + '\n' + record.manifestSha256
+    ).digest('hex');
+    const receiptMatchesSnapshot = receipt =>
+      receipt?.projectId === projectId && receipt?.snapshotId === snapshotId &&
+      receipt?.repository === record.repository && receipt?.commitSha === record.resolvedCommitSha &&
+      receipt?.treeSha === record.manifest.upstreamTreeSha &&
+      receipt?.manifestSha256 === record.manifestSha256;
+
+    // A previous request may have committed the atomic import and then lost its HTTP response.
+    // Reconcile that exact receipt before making another network request to GitHub.
+    const priorReceipt = await project.getWorkspaceRepositoryImportReceipt({ importId });
+    if (priorReceipt) {
+      const verified = await project.verifyWorkspaceRepositoryImportReceipt({ importId });
+      if (!receiptMatchesSnapshot(verified.receipt)) {
+        throw new Error('PROJECT_WORKSPACE_REPOSITORY_IMPORT_IDENTITY_MISMATCH');
+      }
+      const workspace = await project.getWorkspaceSnapshot();
+      const imported = verified.receipt.files;
+      const actual = [...(workspace?.files ?? [])].sort((a, b) => a.path.localeCompare(b.path));
+      if (workspace?.revision !== verified.receipt.revision || actual.length !== imported.length ||
+          imported.some((file, index) => actual[index]?.path !== file.path ||
+            actual[index]?.sha256 !== file.sha256 || actual[index]?.size !== file.size)) {
+        throw new Error('PROJECT_WORKSPACE_REPOSITORY_IMPORT_READBACK_MISMATCH');
+      }
+      return response(200, {
+        ok: true, materialization: 'verified', replayed: true,
+        snapshotId, importId, repository: verified.receipt.repository,
+        commitSha: verified.receipt.commitSha, manifestSha256: verified.receipt.manifestSha256,
+        workspaceRevision: verified.receipt.revision, fileCount: imported.length,
+        totalBytes: verified.receipt.totalBytes, receiptSha256: verified.receipt.receiptSha256
+      });
+    }
+
+    const connections = (await project.listProjectConnections({ projectId }))
+      .filter(item => item.provider === 'github');
+    const accountId = body.accountId ?? (connections.length === 1 ? connections[0].accountId : null);
+    if (!accountId) return response(400, { ok: false, error: 'GITHUB_ACCOUNT_SELECTION_REQUIRED' });
+    const loaded = await loadGitHubConnection(project, projectId, accountId, env);
+    const provider = createGitHubRepositoryProvider({ accessToken: loaded.credentials.accessToken });
+    await provider.materializeSnapshot({
+      snapshot: { manifest: record.manifest, manifestSha256: record.manifestSha256 },
+      writeFiles: async payload => {
+        if (payload.repository !== record.repository || payload.commitSha !== record.resolvedCommitSha ||
+            payload.manifestSha256 !== record.manifestSha256 || !Array.isArray(payload.files)) {
+          throw new Error('GITHUB_SNAPSHOT_MATERIALIZATION_IDENTITY_MISMATCH');
+        }
+        const files = payload.files.map(file => {
+          if (typeof file?.contentBase64 !== 'string' || typeof file.path !== 'string' ||
+              !Number.isSafeInteger(file.size) || typeof file.sha256 !== 'string' ||
+              !/^[a-f0-9]{64}$/.test(file.sha256)) {
+            throw new Error('GITHUB_SNAPSHOT_MATERIALIZATION_FILE_INVALID');
+          }
+          const bytes = Buffer.from(file.contentBase64, 'base64');
+          if (bytes.toString('base64') !== file.contentBase64 || bytes.byteLength !== file.size ||
+              createHash('sha256').update(bytes).digest('hex') !== file.sha256) {
+            throw new Error('GITHUB_SNAPSHOT_MATERIALIZATION_FILE_DIGEST_MISMATCH');
+          }
+          let content;
+          try { content = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+          catch { throw new Error('GITHUB_SNAPSHOT_FILE_NOT_UTF8'); }
+          if (content.includes('\0')) throw new Error('GITHUB_SNAPSHOT_FILE_NOT_TEXT');
+          return { path: file.path, content };
+        });
+        const receipt = await project.importWorkspaceRepositorySnapshot({
+          projectId, snapshotId, repository: payload.repository,
+          commitSha: payload.commitSha, treeSha: record.manifest.upstreamTreeSha,
+          manifestSha256: payload.manifestSha256, importId, expectedRevision: 0, files
+        });
+        if (receipt?.status !== 'imported' || receipt.importId !== importId) {
+          throw new Error('PROJECT_WORKSPACE_REPOSITORY_IMPORT_COMMIT_UNCONFIRMED');
+        }
+        return { committed: true, durable: true };
+      }
+    });
+    const verified = await project.verifyWorkspaceRepositoryImportReceipt({ importId });
+    if (!receiptMatchesSnapshot(verified.receipt)) {
+      throw new Error('PROJECT_WORKSPACE_REPOSITORY_IMPORT_IDENTITY_MISMATCH');
+    }
+    const workspace = await project.getWorkspaceSnapshot();
+    const imported = verified.receipt.files;
+    const actual = [...(workspace?.files ?? [])].sort((a, b) => a.path.localeCompare(b.path));
+    if (workspace?.revision !== verified.receipt.revision || actual.length !== imported.length ||
+        imported.some((file, index) => actual[index]?.path !== file.path ||
+          actual[index]?.sha256 !== file.sha256 || actual[index]?.size !== file.size)) {
+      throw new Error('PROJECT_WORKSPACE_REPOSITORY_IMPORT_READBACK_MISMATCH');
+    }
+    return response(201, {
+      ok: true, materialization: 'verified', replayed: false,
+      snapshotId, importId, repository: verified.receipt.repository,
+      commitSha: verified.receipt.commitSha, manifestSha256: verified.receipt.manifestSha256,
+      workspaceRevision: verified.receipt.revision, fileCount: imported.length,
+      totalBytes: verified.receipt.totalBytes, receiptSha256: verified.receipt.receiptSha256
+    });
+  }
   if (parts.length === 7 && parts[5] === 'snapshots' && request.method === 'GET') {
     const snapshotId = parts[6];
     const record = await project.getGitHubRepositorySnapshot({ projectId, snapshotId });

@@ -474,6 +474,9 @@ export class RepairCoordinator extends DurableObject {
   settleMissionComputeWork(input) { return this.missionComputeWorkBudgetStore.settle(input); }
   getMissionComputeWorkBudget(input) { return this.missionComputeWorkBudgetStore.get(input); }
 
+  importWorkspaceRepositorySnapshot(input) { return this.projectWorkspaceStore.importRepositorySnapshot(input); }
+  getWorkspaceRepositoryImportReceipt(input) { return this.projectWorkspaceStore.getRepositoryImportReceipt(input); }
+  verifyWorkspaceRepositoryImportReceipt(input) { return this.projectWorkspaceStore.verifyRepositoryImportReceipt(input); }
   listWorkspaceFiles() { return this.projectWorkspaceStore.listFiles(); }
   readWorkspaceFile(input) { return this.projectWorkspaceStore.readFile(input); }
   readWorkspaceFileVersion(input) { return this.projectWorkspaceStore.readFileVersion(input); }
