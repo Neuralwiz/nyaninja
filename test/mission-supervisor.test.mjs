@@ -152,6 +152,14 @@ test('all tasks must be independently verified before Mission can complete', () 
   assert.equal(result.reason, 'ALL_MISSION_TASKS_VERIFIED');
 });
 
+test('runtime budgets cannot exceed the persisted owner authorization ceilings', () => {
+  const result = decide({
+    budget: budget({ remainingToolCalls: 31 })
+  });
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.reason, 'MISSION_CONTINUATION_BUDGET_EXCEEDS_AUTHORIZATION');
+});
+
 test('budget exhaustion stops continuation, while zero paid-model budget can still allow local work', () => {
   const exhausted = decide({ budget: budget({ remainingRunMs: 0 }) });
   assert.equal(exhausted.status, 'stop');
