@@ -85,7 +85,10 @@ export function verifyMissionDeliveryEvidence(delivery, expectedDigest, expected
        !/^[a-f0-9]{64}$/.test(verifier.verifierResultDigest ?? ''))) {
     return unknown('MISSION_DELIVERY_VERIFIER_BINDING_INVALID');
   }
-  const status = finalStatus(CHECKS.map(id => byId.get(id)));
+  const checkStatusValue = finalStatus(CHECKS.map(id => byId.get(id)));
+  const status = delivery.runnerEvidenceStatus === 'unknown' ? 'unknown'
+    : delivery.runnerEvidenceStatus === 'failed' ? 'failed' : checkStatusValue;
+  if (delivery.status !== status) return unknown('MISSION_DELIVERY_STATUS_MISMATCH');
   return { status, valid: status === 'passed', reason: status === 'passed' ? null : 'MISSION_DELIVERY_NOT_PASSED' };
 }
 
