@@ -57,7 +57,7 @@ const successfulBuild = {
   artifactStatus: 'captured',
   artifactManifest: { workspaceRevision: 12, artifactDigest: digest('d') },
   browserStatus: 'inspected',
-  browserEvidence: { artifactDigest: digest('d'), status: 'inspected', errorCount: 0, readyState: 'complete', screenshotCaptured: true }
+  browserEvidence: { artifactDigest: digest('d'), status: 'inspected', errorCount: 0, readyState: 'complete', screenshotCaptured: true, screenshotDigest: digest('s') }
 };
 
 test('orchestrator builds and inspects the exact repair revision, then records an independent verifier pass', async () => {
@@ -215,12 +215,31 @@ test('independent verifier receives a digest bound to both build and browser evi
       browserStatus: 'inspected',
       browserArtifactDigest: digest('d'),
       browserErrorCount: 0,
+      browserScreenshotDigest: digest('s'),
       reason: null
     },
     browser: successfulBuild.browserEvidence
   });
   assert.equal(verifierInput.resultDigest, result.checks[2].verifierResultDigest);
   assert.equal(result.checks[2].verifierDigest, digest('e'));
+});
+
+test('orchestrator refuses browser proof when screenshot bytes have no matching digest', async () => {
+  const f = fixture({ buildResult: {
+    ...successfulBuild,
+    browserEvidence: { ...successfulBuild.browserEvidence, screenshotDigest: null }
+  } });
+  let verifierCalls = 0;
+  const result = await createRepairVerificationOrchestrator({
+    coordinator: f.coordinator, registry: f.registry,
+    verifier: async input => { verifierCalls += 1; return f.verifier(input); },
+    verifierBinding: { capabilityId: 'project.build', capabilityVersion: '1', toolName: 'readonly_build_auditor' }
+  }).run({ projectId: 'project-1', missionId: 'mission-1' });
+  assert.equal(result.status, 'unknown');
+  assert.equal(result.checks[0].status, 'passed');
+  assert.equal(result.checks[1].status, 'unknown');
+  assert.equal(result.checks[2].status, 'not_run');
+  assert.equal(verifierCalls, 0);
 });
 
 test('independent verifier cannot pass without a valid verifier implementation digest', async () => {
