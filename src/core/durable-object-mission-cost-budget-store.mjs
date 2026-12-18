@@ -51,9 +51,6 @@ export function createDurableObjectMissionCostBudgetStore({
         typeof record.reservations !== 'object' || Array.isArray(record.reservations)) {
       throw new Error('MISSION_COST_BUDGET_RECORD_INVALID');
     }
-    // A lower deployment ceiling clamps older Mission records downward. Raising the
-    // configured ceiling never silently increases a budget already persisted for a Mission.
-    if (record.budgetMicroUsd > budgetMicroUsd) record.budgetMicroUsd = budgetMicroUsd;
     return record;
   };
   const expire = (record, timestamp) => {
@@ -83,21 +80,19 @@ export function createDurableObjectMissionCostBudgetStore({
       const key = keyFor(missionId);
       let result;
       storage.transactionSync(() => {
-        const rawRecord = storage.kv.get(key) ?? empty();
-        const record = validateRecord(rawRecord);
-        const budgetClamped = record.budgetMicroUsd !== rawRecord.budgetMicroUsd;
+        const record = validateRecord(storage.kv.get(key) ?? empty());
         const timestamp = now();
         if (!Number.isFinite(timestamp)) throw new Error('MISSION_COST_CLOCK_INVALID');
         const expired = expire(record, timestamp);
         const existing = record.reservations[reservationId];
         if (existing) {
           if (existing.amountMicroUsd !== amountMicroUsd) throw new Error('MISSION_COST_RESERVATION_CONFLICT');
-          if (expired || budgetClamped) storage.kv.put(key, record);
+          if (expired) storage.kv.put(key, record);
           result = { reserved: existing.status === 'reserved', duplicate: true, reason: existing.status === 'reserved' ? null : 'MISSION_COST_RESERVATION_ALREADY_SETTLED', budget: snapshot(record) };
           return;
         }
         if (record.spentMicroUsd + record.reservedMicroUsd + amountMicroUsd > record.budgetMicroUsd) {
-          if (expired || budgetClamped) storage.kv.put(key, record);
+          if (expired) storage.kv.put(key, record);
           result = { reserved: false, duplicate: false, reason: 'MISSION_COST_CEILING_EXCEEDED', budget: snapshot(record) };
           return;
         }
@@ -124,15 +119,12 @@ export function createDurableObjectMissionCostBudgetStore({
       const key = keyFor(missionId);
       let result;
       storage.transactionSync(() => {
-        const rawRecord = storage.kv.get(key);
-        const record = validateRecord(rawRecord);
-        const budgetClamped = record.budgetMicroUsd !== rawRecord.budgetMicroUsd;
+        const record = validateRecord(storage.kv.get(key));
         const reservation = record.reservations[reservationId];
         if (!reservation) throw new Error('MISSION_COST_RESERVATION_NOT_FOUND');
         const timestamp = now();
         if (!Number.isFinite(timestamp)) throw new Error('MISSION_COST_CLOCK_INVALID');
         if (reservation.status === 'settled') {
-          if (budgetClamped) storage.kv.put(key, record);
           result = { settled: false, duplicate: true, budget: snapshot(record) };
           return;
         }
@@ -159,12 +151,10 @@ export function createDurableObjectMissionCostBudgetStore({
       const key = keyFor(missionId);
       let result;
       storage.transactionSync(() => {
-        const rawRecord = storage.kv.get(key) ?? empty();
-        const record = validateRecord(rawRecord);
-        const budgetClamped = record.budgetMicroUsd !== rawRecord.budgetMicroUsd;
+        const record = validateRecord(storage.kv.get(key) ?? empty());
         const timestamp = now();
         if (!Number.isFinite(timestamp)) throw new Error('MISSION_COST_CLOCK_INVALID');
-        if (expire(record, timestamp) || budgetClamped) storage.kv.put(key, record);
+        if (expire(record, timestamp)) storage.kv.put(key, record);
         result = snapshot(record);
       });
       return structuredClone(result);
