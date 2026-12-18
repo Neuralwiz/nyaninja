@@ -279,7 +279,7 @@ function appendDraft(body,value){
  body._raw=prior+next;body.classList.add("is-draft");
  if(!Number.isFinite(body._shown))body._shown=0;
  if(body._frame)return;
- // Text is revealed at a reading pace that speeds up when the model runs ahead, so it flows instead of jumping.
+ // Streamed text is reconciled in bounded animation frames without delaying model output.
  const tick=timestamp=>{
   body._frame=0;if(!body.classList.contains("is-draft"))return;
   const raw=body._raw||"";
@@ -631,7 +631,7 @@ const TURN_HISTORY_PHASES={
  "agent.model_completed":"model_completed","agent.model_retry":"model_retry","agent.model_failed":"model_failed","agent.answer_ready":"answer",
  "agent.answer_repair_started":"answer_repair_started","agent.answer_repair_completed":"answer_repair_completed","agent.answer_repair_unavailable":"answer_repair_unavailable",
  "agent.cancelled":"cancelled","agent.run_budget_exhausted":"run_budget_exhausted","mission.task_completed":"runner_task_completed","workspace.write_started":"workspace_write","workspace.append_started":"workspace_write",
- "workspace.write_completed":"workspace_saved","mission.task_completed":"runner_task_completed","project.memory_loaded":"project_memory","project.memory_unavailable":"project_memory","browser.handoff":"handoff_waiting",
+ "workspace.write_completed":"workspace_saved","project.memory_loaded":"project_memory","project.memory_unavailable":"project_memory","browser.handoff":"handoff_waiting",
  "build.command_started":"build_stage_started","build.command_completed":"build_stage_completed",
  "workspace.asset_set_item_started":"asset_item_started","workspace.asset_set_item_completed":"asset_item_completed",
  "workspace.asset_set_item_failed":"asset_item_failed","workspace.asset_set_item_skipped":"asset_item_skipped",
