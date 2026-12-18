@@ -1,0 +1,175 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
+import {
+  createMissionContinuationCheckpoint,
+  decideMissionContinuation
+} from '../src/core/mission-supervisor.mjs';
+
+const capabilityProfiles = [
+  { id: 'research', version: '1.0.0', permissions: ['web.read'], maxRisk: 'read' }
+];
+const compiledPlan = compileMissionPlan({
+  plan: {
+    schema: 'nyaninja/mission-plan/v1',
+    projectId: 'project-1',
+    missionId: 'mission-1',
+    maxParallelism: 2,
+    tasks: [
+      { id: 'inspect', goal: 'Inspect the project', capability: { id: 'research', version: '1.0.0' },
+        risk: 'read', permissions: ['web.read'], dependsOn: [], context: { scope: 'bounded' },
+        resultSchema: 'nyaninja/specialist-result/v1' },
+      { id: 'summarize', goal: 'Summarize the findings', capability: { id: 'research', version: '1.0.0' },
+        risk: 'read', permissions: ['web.read'], dependsOn: ['inspect'], context: { scope: 'bounded' },
+        resultSchema: 'nyaninja/specialist-result/v1' }
+    ]
+  },
+  capabilityProfiles
+});
+const mission = (extra = {}) => ({
+  projectId: 'project-1', missionId: 'mission-1',
+  state: 'executing', planDigest: compiledPlan.planDigest, compiledPlan, ...extra
+});
+const authorization = (extra = {}) => ({
+  schema: 'nyaninja/mission-autonomous-continuation-authorization/v1',
+  enabled: true, missionId: 'mission-1', planDigest: compiledPlan.planDigest,
+  expiresAt: 2_000_000_000_000, maxWakeups: 8, usedWakeups: 1,
+  maxRunMs: 120_000, maxToolCalls: 30, maxModelCostMicroUsd: 2_000_000,
+  ...extra
+});
+const taskStates = (extra = {}) => ({ ...extra });
+const checkpoint = states => createMissionContinuationCheckpoint({
+  projectId: 'project-1', missionId: 'mission-1',
+  planDigest: compiledPlan.planDigest, sequence: 1, taskStates: states
+});
+const runFence = (extra = {}) => ({
+  missionId: 'mission-1', runId: 'run-1', attemptId: 'attempt-1',
+  generation: 3, status: 'completed', ...extra
+});
+const budget = (extra = {}) => ({
+  remainingRunMs: 90_000, remainingToolCalls: 20,
+  remainingModelCostMicroUsd: 1_000_000, ...extra
+});
+const decide = (options = {}) => {
+  const states = options.taskStates ?? taskStates();
+  return decideMissionContinuation({
+    mission: options.mission ?? mission(),
+    taskStates: states,
+    checkpoint: options.checkpoint ?? checkpoint(states),
+    authorization: options.authorization ?? authorization(),
+    runFence: options.runFence ?? runFence(),
+    runnerSettlement: options.runnerSettlement ?? { status: 'reconciled' },
+    budget: options.budget ?? budget(),
+    now: options.now ?? 1_900_000_000_000
+  });
+};
+
+test('continues only when a verified checkpoint, explicit opt-in, reconciled Runner and live completed fence agree', () => {
+  const result = decide();
+  assert.equal(result.status, 'continue');
+  assert.equal(result.reason, 'READY_TASKS_AVAILABLE');
+  assert.deepEqual(result.taskIds, ['inspect']);
+  assert.equal(result.generationToSupersede, 3);
+});
+
+test('does not continue when autonomous continuation has not been explicitly authorized', () => {
+  const result = decide({ authorization: null });
+  assert.equal(result.status, 'wait');
+  assert.equal(result.reason, 'AUTONOMOUS_CONTINUATION_NOT_AUTHORIZED_OR_BUDGET_EXHAUSTED');
+});
+
+test('expired or exhausted continuation authorization fails closed', () => {
+  assert.equal(decide({ authorization: authorization({ expiresAt: 1 }) }).status, 'wait');
+  assert.equal(decide({ authorization: authorization({ usedWakeups: 8 }) }).status, 'wait');
+});
+
+test('approval-required Mission waits for its exact pending owner permit', () => {
+  const result = decide({
+    mission: mission({ state: 'waiting_for_approval', pendingApproval: {
+      status: 'pending', planDigest: compiledPlan.planDigest,
+      permitId: 'permit-1', taskId: 'inspect'
+    } }),
+    authorization: null, checkpoint: null
+  });
+  assert.equal(result.status, 'wait');
+  assert.equal(result.reason, 'OWNER_APPROVAL_REQUIRED');
+  assert.equal(result.permitId, 'permit-1');
+});
+
+test('approval state without exact plan-bound permit is blocked', () => {
+  const result = decide({
+    mission: mission({ state: 'waiting_for_approval', pendingApproval: {
+      status: 'pending', planDigest: 'f'.repeat(64), permitId: 'permit-1'
+    } })
+  });
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.reason, 'MISSION_APPROVAL_STATE_UNTRUSTED');
+});
+
+test('does not dispatch until Runner settlement has been reconciled', () => {
+  const result = decide({ runnerSettlement: { status: 'pending' } });
+  assert.equal(result.status, 'wait');
+  assert.equal(result.reason, 'RUNNER_SETTLEMENT_NOT_RECONCILED');
+});
+
+test('rejects a stale, mismatched or corrupted checkpoint', () => {
+  const states = taskStates();
+  assert.equal(decide({ checkpoint: checkpoint(taskStates({ inspect: { status: 'unknown' } })) }).reason,
+    'MISSION_CONTINUATION_CHECKPOINT_UNTRUSTED');
+  assert.equal(decide({ checkpoint: { ...checkpoint(states), planDigest: 'f'.repeat(64) } }).status, 'blocked');
+});
+
+test('rejects stale or mismatched run generations', () => {
+  assert.equal(decide({ runFence: runFence({ status: 'running' }) }).reason,
+    'MISSION_CONTINUATION_RUN_FENCE_UNAVAILABLE');
+  assert.equal(decide({ runFence: runFence({ generation: 0 }) }).status, 'blocked');
+});
+
+test('unknown task outcomes are never retried as ready work', () => {
+  const states = taskStates({ inspect: { status: 'unknown', reason: 'TOOL_OUTCOME_UNKNOWN' } });
+  const result = decide({ taskStates: states });
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.reason, 'MISSION_TASK_GRAPH_BLOCKED');
+  assert.equal(result.taskStatus, 'unknown');
+});
+
+test('failed and unverified tasks are routed to block or verification, never dispatch', () => {
+  const failed = taskStates({ inspect: { status: 'failed', reason: 'BUILD_FAILED' } });
+  assert.equal(decide({ taskStates: failed }).status, 'blocked');
+  const unverified = taskStates({ inspect: { status: 'completed' } });
+  const result = decide({ taskStates: unverified });
+  assert.equal(result.status, 'verify');
+  assert.equal(result.taskId, 'inspect');
+});
+
+test('all tasks must be independently verified before Mission can complete', () => {
+  const states = taskStates({
+    inspect: { status: 'completed', verification: { status: 'passed' } },
+    summarize: { status: 'completed', verification: { status: 'passed' } }
+  });
+  const result = decide({ taskStates: states });
+  assert.equal(result.status, 'complete');
+  assert.equal(result.reason, 'ALL_MISSION_TASKS_VERIFIED');
+});
+
+test('budget exhaustion stops continuation, while zero paid-model budget can still allow local work', () => {
+  const exhausted = decide({ budget: budget({ remainingRunMs: 0 }) });
+  assert.equal(exhausted.status, 'stop');
+  assert.equal(exhausted.reason, 'MISSION_CONTINUATION_BUDGET_EXHAUSTED');
+  const local = decide({ budget: budget({ remainingModelCostMicroUsd: 0, requiresPaidModel: false }) });
+  assert.equal(local.status, 'continue');
+  const paid = decide({ budget: budget({ remainingModelCostMicroUsd: 0, requiresPaidModel: true }) });
+  assert.equal(paid.status, 'stop');
+});
+
+test('completed and cancelled Missions never wake themselves again', () => {
+  assert.equal(decide({ mission: mission({ state: 'completed' }) }).reason, 'MISSION_TERMINAL');
+  assert.equal(decide({ mission: mission({ state: 'cancelled' }) }).reason, 'MISSION_TERMINAL');
+});
+
+test('malformed committed plans and unknown task states fail closed', () => {
+  assert.throws(() => decide({ mission: mission({ planDigest: 'f'.repeat(64) }) }),
+    /MISSION_SUPERVISOR_INPUT_INVALID/);
+  const states = taskStates({ rogue: { status: 'completed' } });
+  assert.equal(decide({ taskStates: states }).reason, 'MISSION_TASK_STATE_UNTRUSTED');
+});
