@@ -651,25 +651,37 @@ export async function runAgent({
    const key='act_'+digest(idempotencyMaterialScoped).slice(0,32);
    let prior=await idempotency.get(key);
    if(prior) {
-    // A checkpoint can outlive a deployment. Never replay a receipt produced under a
-    // different (or legacy, un-fingerprinted) tool contract.
-    if(prior.contractDigest!==tool.contractDigest) {
+    // A checkpoint can outlive a deployment. A known, changed contract must never
+    // replay its old receipt. Legacy completed records are also unsafe to replay.
+    // Legacy started records still pass through lease recovery: an active lease remains
+    // in_progress, while an expired lease becomes unknown without re-execution.
+    const hasPriorContractDigest=typeof prior.contractDigest==='string'&&prior.contractDigest.length>0;
+    const contractChanged=hasPriorContractDigest&&prior.contractDigest!==tool.contractDigest;
+    const legacyCompletedWithoutContract=!hasPriorContractDigest&&prior.status==='completed';
+    if(contractChanged||legacyCompletedWithoutContract) {
+     const recoveryReason=contractChanged?'TOOL_CONTRACT_CHANGED_DURING_RECOVERY':'LEGACY_RECEIPT_WITHOUT_CONTRACT_IDENTITY';
+     await idempotency.update(key,{
+      runId,status:'unknown',executionId:prior.executionId??null,operationId:prior.operationId??key,
+      tool:tool.name,arguments:call.arguments,
+      ...(hasPriorContractDigest?{contractDigest:prior.contractDigest}:{}),
+      recoveryReason
+     });
      const receipt=await record({
       kind:'tool',name:tool.name,status:'unknown',input:call.arguments,
       output:{
-       reason:'TOOL_CONTRACT_CHANGED_DURING_RECOVERY',
+       reason:recoveryReason,
        priorContractDigest:prior.contractDigest??null,
        currentContractDigest:tool.contractDigest,
        effectState:'reconciliation_required'
       }
      });
-     const recoveryHint='The registered tool contract changed since this operation was recorded. Do not repeat it or rely on its old output. Inspect the current external/project state and reconcile the effect before continuing.';
+     const recoveryHint='Do not repeat this operation or rely on its old output. Inspect the current external/project state and reconcile the effect before continuing.';
      messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
-      status:'unknown',reason:'TOOL_CONTRACT_CHANGED_DURING_RECOVERY',
+      status:'unknown',reason:recoveryReason,
       priorContractDigest:prior.contractDigest??null,currentContractDigest:tool.contractDigest,
       recoveryHint,receipt:receipt.id
      })});
-     emit({type:'agent.tool_contract_mismatch',name:tool.name,receipt:receipt.id});
+     emit({type:'agent.tool_contract_mismatch',name:tool.name,reason:recoveryReason,receipt:receipt.id});
      continue;
     }
     // A provider-backed, read-only reconciliation may prove that an interrupted effect completed.
