@@ -247,6 +247,7 @@ test('owner continuation authorization is durable, immutable and explicitly revo
   const second = createDurableObjectMissionRunLeaseStore({ storage: db });
   const saved = await continuationAuthorization(first);
   assert.equal(saved.authorized, true);
+  assert.equal(saved.authorization.schema, 'nyaninja/mission-autonomous-continuation-authorization/v1');
   assert.equal(saved.authorization.usedWakeups, 0);
   assert.equal((await second.getContinuationAuthorization({ missionId: identity.missionId, now: 2_000 })).effectiveStatus, 'enabled');
   assert.equal((await continuationAuthorization(second)).reused, true);
