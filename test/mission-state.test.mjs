@@ -518,6 +518,73 @@ test('task activity is append-only Mission evidence and may arrive after termina
 });
 
  
+test('runner Mission evidence identity binds source, artifact, verifier, claim and exact fence', () => {
+  const m = planned();
+  const identity = {
+    schema: 'nyaninja/runner-mission-evidence/v1',
+    projectId: m.projectId,
+    missionId: m.missionId,
+    runId: 'run-1',
+    taskId: 'research',
+    planDigest: m.planDigest,
+    claimId: 'claim-1234567890123456',
+    runnerJobId: 'a'.repeat(32),
+    sourceCommitSha: 'b'.repeat(40),
+    payloadDigest: 'c'.repeat(64),
+    resultDigest: 'd'.repeat(64),
+    receiptDigest: 'e'.repeat(64),
+    artifactDigest: 'f'.repeat(64),
+    evaluatorSha256: '1'.repeat(64),
+    verifierId: 'independent-verifier',
+    verificationEvidenceDigest: '2'.repeat(64),
+    verificationStatus: 'passed',
+    missionRunFence: { missionId: m.missionId, runId: 'run-1', attemptId: 'attempt-1', generation: 4 },
+    attestationRequired: false,
+    verifierProfileDigest: null,
+    implementationSha256: null,
+    environmentSha256: null,
+    challengeDigest: null,
+    attestationDigest: null
+  };
+  const payload = {
+    activity: 'task_completed',
+    evidenceSchema: identity.schema,
+    evidenceId: 'runner_ev_' + createHash('sha256').update(canonicalJson(identity)).digest('hex'),
+    taskId: identity.taskId,
+    planDigest: identity.planDigest,
+    claimId: identity.claimId,
+    runnerJobId: identity.runnerJobId,
+    runId: identity.runId,
+    sourceCommitSha: identity.sourceCommitSha,
+    payloadDigest: identity.payloadDigest,
+    resultDigest: identity.resultDigest,
+    receiptDigest: identity.receiptDigest,
+    artifactDigest: identity.artifactDigest,
+    missionRunFence: identity.missionRunFence,
+    verificationStatus: identity.verificationStatus,
+    verifierId: identity.verifierId,
+    evaluatorSha256: identity.evaluatorSha256,
+    verificationEvidenceDigest: identity.verificationEvidenceDigest,
+    attestationRequired: false,
+    verifierProfileDigest: null,
+    implementationSha256: null,
+    environmentSha256: null,
+    challengeDigest: null,
+    attestationDigest: null
+  };
+  const accepted = apply(m, 'mission.task_activity', payload);
+  assert.equal(accepted.lastEventType, 'mission.task_activity');
+  assert.throws(() => apply(m, 'mission.task_activity', {
+    ...payload, receiptDigest: '9'.repeat(64)
+  }), /MISSION_TASK_EVIDENCE_ID_MISMATCH/);
+  assert.throws(() => apply(m, 'mission.task_activity', {
+    ...payload, missionRunFence: { ...identity.missionRunFence, generation: 3 }
+  }), /MISSION_TASK_EVIDENCE_ID_MISMATCH/);
+  assert.throws(() => apply(m, 'mission.task_activity', {
+    ...payload, missionRunFence: { ...identity.missionRunFence, runId: 'other-run' }
+  }), /MISSION_TASK_EVIDENCE_FENCE_INVALID/);
+});
+
 test('applied repair and its verification requirement are accepted as correlated Mission evidence', () => {
   let m = start();
   const actionDigest = 'a'.repeat(64), capsuleSha256 = 'b'.repeat(64);
