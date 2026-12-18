@@ -188,13 +188,15 @@ test('project preview URL is derived from the active Worker origin and exact pro
   );
 });
 
-test('chat agent allows a bounded model window and one timeout recovery for long-form project generation', () => {
+test('paid chat keeps a bounded model window without replaying ambiguous provider timeouts', () => {
   const policy = chatAgentPolicy();
   assert.equal(policy.modelTimeoutMs, 300_000);
   assert.equal(policy.modelIdleTimeoutMs, 75_000);
   assert.equal(policy.maxRunMs, 1_200_000);
   assert.equal(policy.maxModelRetries, 2);
   assert.equal(policy.maxModelTimeoutRetries, 0);
+  const local = chatAgentPolicy({ message: 'Build a complex game', modelProvider: 'ollama' });
+  assert.equal(local.maxModelTimeoutRetries, 1, 'local inference can safely use one timeout continuation');
 });
 
 test('simple arcade creation uses a shorter bounded run budget without affecting ordinary chat', () => {
