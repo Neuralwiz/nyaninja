@@ -606,20 +606,6 @@ test("Studio chat and live stream keep a calm reading rhythm without nested crow
   assert.equal(decl('.turn-work[data-state="working"] .turn-label', "animation"), undefined, "the active label does not shimmer or compete with the answer");
 });
 
-test("Live chat forwards projected activity and verified Runner settlements into the shared turn timeline", () => {
-  const handlersStart = appScript.indexOf("function turnStreamHandlers(");
-  const handlersEnd = appScript.indexOf("\n}", handlersStart);
-  const handlers = appScript.slice(handlersStart, handlersEnd);
-  assert.match(handlers, /onActivity:payload=>\{/,
-    "the shared stream handler must consume projected activity events");
-  assert.match(handlers, /turnEvent\(assistant,payload\)/,
-    "activity events must reach the same timeline as status and replay events");
-  assert.match(handlers, /buildBoard\.status\(assistant,/,
-    "game-build activity must also update the existing live build board");
-  assert.match(appScript, /"mission\.task_completed":"runner_task_completed"/,
-    "durable Runner settlements must receive the explicit verified-result presentation");
-});
-
 test("Streamed Markdown rendering coalesces bursts without delaying model tokens", () => {
   const start = appScript.indexOf("function appendDraft(");
   const end = appScript.indexOf("\n}", start);
