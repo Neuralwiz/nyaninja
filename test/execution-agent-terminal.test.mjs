@@ -78,6 +78,25 @@ test('the chat terminal is a persistent session whose long output keeps its real
   } finally { cleanup(); }
 });
 
+test('terminal execution and background-job logs redact credential-shaped output before returning to tools', { skip: !usable }, async () => {
+  const { agent, cleanup } = localComputer();
+  const missionFence = { projectId: 'a'.repeat(32), missionId: 'terminal-redaction', runId: 'terminal-redaction-run', attemptId: 'terminal-redaction-attempt', generation: 1 };
+  try {
+    const command = "printf '%s\\n' 'Bearer very-secret-bearer-token' 'API_KEY=private-terminal-value' 'ordinary-output'";
+    const foreground = await agent.executeTerminalSerial({ command, session: true }, null, [], missionFence);
+    assert.doesNotMatch(foreground.stdout, /very-secret-bearer-token|private-terminal-value/);
+    assert.match(foreground.stdout, /ordinary-output/);
+
+    const background = await agent.manageJobSerial({
+      op: 'start', id: 'jfaceb00c', command, waitSeconds: 2
+    });
+    assert.equal(background.status, 'ok');
+    assert.doesNotMatch(background.job.command, /very-secret-bearer-token|private-terminal-value/);
+    assert.doesNotMatch(background.log.text, /very-secret-bearer-token|private-terminal-value/);
+    assert.match(background.log.text, /ordinary-output/);
+  } finally { cleanup(); }
+});
+
 test('a background server becomes the browser preview, is reachable through preview.internal and stops cleanly', { skip: !usable }, async () => {
   const { agent, rows, cleanup } = localComputer();
   try {

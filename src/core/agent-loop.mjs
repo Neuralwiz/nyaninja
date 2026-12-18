@@ -1,4 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto';
+import {redactSensitiveText} from './secret-redaction.mjs';
 import {boundedPayload,canonicalJson,memoryJournalStore,RunJournal} from './journal.mjs';
 import {isPlainObject,validateToolArguments} from './tool-registry.mjs';
 import {toolCallSubject} from './tool-subject.mjs';
@@ -37,13 +38,7 @@ const wait=(ms,signal=null)=>new Promise((resolve,reject)=>{
  timer=setTimeout(()=>{cleanup();resolve();},ms);
  signal?.addEventListener('abort',abort,{once:true});
 });
-const safeToolDiagnostic=value=>String(value??'TOOL_EXECUTION_FAILED')
- .replace(/Bearer\s+[^\s,;]+/gi,'Bearer [redacted]')
- .replace(/(?:sk|xai)-[A-Za-z0-9_-]{12,}/gi,'[redacted]')
- .replace(/([?&](?:token|key|secret|signature)=)[^&\s]+/gi,'$1[redacted]')
- .replace(/(authorization|api[_-]?key|token|secret)(\s*[:=]\s*)[^\s,;]+/gi,'$1$2[redacted]')
- .replace(/[A-Za-z0-9+\/]{64,}={0,2}/g,'[redacted]')
- .slice(0,1000);
+const safeToolDiagnostic=value=>redactSensitiveText(value??'TOOL_EXECUTION_FAILED').slice(0,1000);
 export function memoryIdempotencyStore() {
  const rows=new Map();
  return {

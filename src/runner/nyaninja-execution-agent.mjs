@@ -9,7 +9,7 @@ import { assertWorkspaceSnapshotPaths } from "./repository-workspace-preflight.m
 import { buildTabsProgram, MAX_BROWSER_PROGRAM_CHARS } from "../adapters/browser/page-agent.mjs";
 import {
   CONTAINER_FILE_SCRIPT, EXECUTION_CAPACITY_SCRIPT, MAX_DOWNLOAD_BYTES, MAX_RUNNING_JOBS, MAX_UPLOAD_BYTES, TERMINAL_JOB_SCRIPT, TERMINAL_JOB_WRAPPER,
-  TERMINAL_SESSION_WRAPPER, readHeadTail, terminalText, validateJobInput, validateTerminalBatchInput
+  TERMINAL_SESSION_WRAPPER, readHeadTail, redactTerminalOutput, terminalText, validateJobInput, validateTerminalBatchInput
 } from "./terminal-session.mjs";
 import { standaloneArtifactBundle, validateNinjaBuildArtifactBundle } from "../build/ninja-build-plan.mjs";
 import { executeReadOnlyTerminalBatch } from "./terminal-batch-executor.mjs";
@@ -553,8 +553,8 @@ export class NyaNinjaExecutionAgent extends Agent {
       guard.close();
       throw error;
     }
-    const stdout = { text: terminalText(stdoutCaptured), truncated: stdoutCaptured.truncated };
-    const stderr = { text: terminalText(stderrCaptured), truncated: stderrCaptured.truncated };
+    const stdout = { text: redactTerminalOutput(terminalText(stdoutCaptured)), truncated: stdoutCaptured.truncated };
+    const stderr = { text: redactTerminalOutput(terminalText(stderrCaptured)), truncated: stderrCaptured.truncated };
     let sessionCwd = null;
     if (session) {
       try {
@@ -687,7 +687,21 @@ export class NyaNinjaExecutionAgent extends Agent {
       preview = { port, url: "http://preview.internal/", listening, loopbackOnly, reachable: probe.reachable === true, ...(probe.status ? { httpStatus: probe.status } : {}),
         ...(loopbackOnly ? { hint: "The server listens on 127.0.0.1 only; restart it bound to 0.0.0.0 (e.g. --host 0.0.0.0)." } : {}) };
     }
-    return { status: "ok", ...result, ...(preview ? { preview } : {}), ...(workspaceImport ? { workspaceImport } : {}) };
+    const safeLog = result.log && typeof result.log.text === "string"
+      ? { ...result.log, text: redactTerminalOutput(result.log.text) } : result.log;
+    const safeJob = result.job && typeof result.job.command === "string"
+      ? { ...result.job, command: redactTerminalOutput(result.job.command) } : result.job;
+    const safeJobs = Array.isArray(result.jobs) ? result.jobs.map(job =>
+      job && typeof job.command === "string" ? { ...job, command: redactTerminalOutput(job.command) } : job
+    ) : result.jobs;
+    return {
+      status: "ok", ...result,
+      ...(safeLog ? { log: safeLog } : {}),
+      ...(safeJob ? { job: safeJob } : {}),
+      ...(safeJobs ? { jobs: safeJobs } : {}),
+      ...(preview ? { preview } : {}),
+      ...(workspaceImport ? { workspaceImport } : {})
+    };
   }
 
   /** Write bounded bytes into the container (downloads, /tmp); never into the text workspace. */

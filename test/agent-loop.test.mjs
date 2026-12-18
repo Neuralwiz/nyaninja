@@ -467,7 +467,7 @@ test('tool failure diagnostics reach the model and receipts with secrets redacte
  const seen=[];const events=[];let turn=0;
  const registry=new ToolRegistry().register({
   name:'terminal_exec',description:'Run a shell command',risk:'write',
-  execute:async()=>{throw new Error('container snapshot failed: authorization=Bearer super-secret-token');}
+  execute:async()=>{throw new Error('container snapshot failed: authorization=Bearer super-secret-token GITHUB_PAT=github_pat_abcdefghijklmnopqrstuvwxyz DATABASE_URL=postgres://private-user:private-pass@db.example/app');}
  });
  const model={complete:async({messages})=>{
   seen.push(structuredClone(messages));turn++;
@@ -481,11 +481,13 @@ test('tool failure diagnostics reach the model and receipts with secrets redacte
  const feedback=seen[1].find(message=>message.role==='tool'&&message.toolCallId==='terminal-step-1');
  const feedbackText=JSON.stringify(feedback.content);
  assert.match(feedbackText,/container snapshot failed/);
- assert.doesNotMatch(feedbackText,/super-secret-token/);
- assert.ok(events.some(event=>event.type==='agent.tool_failed'&&/container snapshot failed/.test(event.diagnostic)));
+ assert.doesNotMatch(feedbackText,/super-secret-token|github_pat_abcdefghijklmnopqrstuvwxyz|private-user|private-pass/);
+ const failedEvent=events.find(event=>event.type==='agent.tool_failed'&&/container snapshot failed/.test(event.diagnostic));
+ assert.ok(failedEvent);
+ assert.doesNotMatch(failedEvent.diagnostic,/super-secret-token|github_pat_abcdefghijklmnopqrstuvwxyz|private-user|private-pass/);
  const failed=result.receipts.find(receipt=>receipt.status==='failed');
  assert.match(failed.output.error,/container snapshot failed/);
- assert.doesNotMatch(failed.output.error,/super-secret-token/);
+ assert.doesNotMatch(failed.output.error,/super-secret-token|github_pat_abcdefghijklmnopqrstuvwxyz|private-user|private-pass/);
 });
 
 test('bounded agent loop completes a 50-action mission without exhausting its configured horizon',async()=>{

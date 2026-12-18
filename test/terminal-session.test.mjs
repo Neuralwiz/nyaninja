@@ -23,6 +23,27 @@ const run = (env, cwd, command, explicitCwd = '') => {
 const python = (env, script, input) => JSON.parse(spawnSync('python3', ['-c', script], { env, input: JSON.stringify(input), encoding: 'utf8' }).stdout);
 const streamOf = chunks => new ReadableStream({ start(controller) { for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk)); controller.close(); } });
 
+test('terminal output redacts common credential forms without changing ordinary text', async () => {
+  const { redactTerminalOutput } = await import('../src/runner/terminal-session.mjs');
+  const input = [
+    'Bearer very-secret-bearer-token',
+    'xai-abcdefghijklmnop123456',
+    'ghp_abcdefghijklmnopqrstuvwxyz123456',
+    'GITHUB_PAT=github_pat_abcdefghijklmnopqrstuvwxyz',
+    'API_KEY="quoted secret value"',
+    'AWS_SECRET_ACCESS_KEY=aws-private-value',
+    'DATABASE_URL=postgres://private-user:private-pass@db.example/app',
+    'PRIVATE_KEY="private-key-material"',
+    'https://example.test/?token=private-value&ok=1',
+    'ordinary build completed'
+  ].join('\n');
+  const output = redactTerminalOutput(input);
+  assert.doesNotMatch(output, /very-secret-bearer-token|xai-abcdefghijklmnop123456|ghp_abcdefghijklmnopqrstuvwxyz123456|github_pat_abcdefghijklmnopqrstuvwxyz|quoted secret value|private-value|aws-private-value|postgres:\/\/private-user|private-key-material/);
+  assert.match(output, /Bearer \[redacted\]/);
+  assert.match(output, /API_KEY=\[redacted\]/);
+  assert.match(output, /ordinary build completed/);
+});
+
 test('output keeps the beginning and the real end of a long run and never cancels the stream', async () => {
   let cancelled = false;
   const lines = Array.from({ length: 5000 }, (_, i) => 'line ' + i + '\n');
@@ -153,6 +174,26 @@ test('container file moves write only to downloads or /tmp and read bounded file
     assert.equal(python(process.env, CONTAINER_FILE_SCRIPT, { op: 'read', path: target, maxBytes: 4 }).error, 'CONTAINER_FILE_TOO_LARGE');
     assert.equal(Buffer.from(python(process.env, CONTAINER_FILE_SCRIPT, { op: 'read', path: target, maxBytes: 100 }).contentBase64, 'base64').toString(), 'a,b\n1,2\n');
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('background waitFor treats model-provided markers as literal text, never executable regex', { skip: !hasPython }, () => {
+  const { root, env } = sandbox();
+  try {
+    const job = input => python(env, TERMINAL_JOB_SCRIPT, { wrapper: TERMINAL_JOB_WRAPPER, maxRunning: 2, ...input });
+    const literal = job({
+      op: 'start', id: 'jliteral01', command: "printf 'ready-now\\n'",
+      waitFor: 'ready.*', waitSeconds: 2
+    });
+    assert.equal(literal.job.state, 'exited');
+    assert.equal(literal.matched, false, 'regex metacharacters must not act as a pattern');
+    assert.match(literal.log.text, /ready-now/);
+
+    const exact = job({
+      op: 'start', id: 'jliteral02', command: "printf 'ready.*\\n'",
+      waitFor: 'ready.*', waitSeconds: 2
+    });
+    assert.equal(exact.matched, true, 'the exact marker must be recognized');
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 test('job requests are typed: ids, ports, waits and patterns are bounded', () => {

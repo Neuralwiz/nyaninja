@@ -4,6 +4,8 @@
  * and bounded file moves between the browser and the container. Pure module: the execution agent runs these
  * scripts inside the isolated Linux container; nothing here touches Worker secrets.
  */
+import { redactSensitiveText } from '../core/secret-redaction.mjs';
+
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
 export const MAX_TERMINAL_OUTPUT_CHARS = 10_000;
@@ -44,7 +46,7 @@ export const TERMINAL_JOB_WRAPPER = [
 
 /** Background jobs live in the container: start detached, inspect, wait for text/port/exit, stop the whole group. */
 export const TERMINAL_JOB_SCRIPT = String.raw`
-import json, os, sys, time, signal, subprocess, re
+import json, os, sys, time, signal, subprocess
 data = json.load(sys.stdin)
 root = os.environ.get('NYANINJA_STATE', '/root/.nyaninja') + '/jobs'
 os.makedirs(root, exist_ok=True)
@@ -121,17 +123,18 @@ def running_count():
     return n
 def wait(i, seconds, pattern, since):
     deadline = time.time() + seconds
-    try: regex = re.compile(pattern) if pattern else None
-    except re.error: regex = re.compile(re.escape(pattern))
+    # waitFor is a literal log marker, not a user-supplied regular expression.
+    # This avoids regex injection and catastrophic backtracking on attacker-controlled output.
+    needle = pattern if pattern else None
     meta = load(i)
     matched = False
     while True:
         info = describe(i)
-        if regex:
+        if needle:
             chunk = tail(i, 2000000, since)
-            if regex.search(chunk['text']): matched = True; break
+            if needle in chunk['text']: matched = True; break
         if info['state'] != 'running': break
-        if meta.get('port') and not regex and info.get('listening'): break
+        if meta.get('port') and not needle and info.get('listening'): break
         if time.time() >= deadline: break
         time.sleep(0.5)
     return matched
@@ -318,6 +321,9 @@ export async function readHeadTail(stream, headBytes, tailBytes) {
   if (tailJoined.byteLength > tailBytes) tailJoined = tailJoined.subarray(tailJoined.byteLength - tailBytes);
   return { head: decoder.decode(join(head, headSize)), tail: decoder.decode(tailJoined), totalBytes: total, truncated: total > headSize + tailJoined.byteLength };
 }
+
+/** Backwards-compatible terminal export backed by the shared core redactor. */
+export const redactTerminalOutput = redactSensitiveText;
 
 /** The head and tail of an output stream as one bounded text, marking what was left out. */
 export function terminalText(captured, maxChars = MAX_TERMINAL_OUTPUT_CHARS) {
