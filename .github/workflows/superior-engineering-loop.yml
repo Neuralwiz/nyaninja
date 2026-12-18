@@ -6,6 +6,12 @@ name: Superior Engineering Loop · full-chain proof
 
 on:
   workflow_dispatch:
+  # Run the complete gate when its definition changes on main.
+  # Normal code pushes do not trigger this expensive, broad proof suite.
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/superior-engineering-loop.yml'
 
 permissions:
   contents: read
