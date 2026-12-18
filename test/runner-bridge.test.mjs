@@ -43,14 +43,13 @@ test('Mission continuation settlement evidence is derived from exact durable Run
 
   await runner.enqueue({
     ...base(),
-    missionFence: {
-      missionId: identity.missionId, runId: identity.runId,
-      attemptId: identity.attemptId, generation: identity.generation
-    },
     missionTask: {
       taskId: 'task-1', planDigest: identity.planDigest,
       claimId: 'claim_0123456789abcdef'
     }
+  }, {
+    missionId: identity.missionId, runId: identity.runId,
+    attemptId: identity.attemptId, generation: identity.generation
   });
   const pending = await runner.getMissionRunSettlementEvidence(identity);
   assert.equal(pending.status, 'pending');
