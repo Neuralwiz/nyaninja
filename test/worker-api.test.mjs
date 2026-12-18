@@ -569,11 +569,17 @@ test('HTTP handler receives an allowlist that excludes the receipt signing secre
     VERIFIER_CREDENTIALS_JSON: env.VERIFIER_CREDENTIALS_JSON,
     REPAIR_COORDINATOR: env.REPAIR_COORDINATOR,
     NYANINJA_EXECUTION: { getByName() { return {}; } },
+    MODEL_PROVIDER: 'ollama',
+    OLLAMA_BASE_URL: 'http://127.0.0.1:11434',
+    OLLAMA_MODEL: 'qwen3.5:4b',
     RUNNER_RECEIPT_SIGNING_KEY: 'must-not-enter-http-handler'
   });
   assert.equal(sanitized.OPERATOR_API_TOKEN, operatorToken);
   assert.equal(sanitized.REPAIR_COORDINATOR, env.REPAIR_COORDINATOR);
   assert.ok(sanitized.NYANINJA_EXECUTION);
+  assert.equal(sanitized.MODEL_PROVIDER, 'ollama');
+  assert.equal(sanitized.OLLAMA_BASE_URL, 'http://127.0.0.1:11434');
+  assert.equal(sanitized.OLLAMA_MODEL, 'qwen3.5:4b');
   assert.equal(Object.hasOwn(sanitized, 'RUNNER_RECEIPT_SIGNING_KEY'), false);
 });
 
