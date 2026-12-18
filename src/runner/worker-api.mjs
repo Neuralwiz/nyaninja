@@ -6680,6 +6680,7 @@ export async function handleRepairControlRequest(request, env) {
       }
       const project = access.project;
       const now = Date.now();
+      let pendingClaim = null;
       try {
         const mission = await project.getMission({ projectId, missionId });
         if (!mission) return response(404, { ok: false, error: 'MISSION_NOT_FOUND' });
@@ -6718,6 +6719,7 @@ export async function handleRepairControlRequest(request, env) {
           ok: false, error: claim?.reason || 'MISSION_CONTINUATION_CLAIM_REJECTED',
           decision: claim?.decision ?? null
         });
+        pendingClaim = { missionId, claimId, runId, attemptId, generation: claim.generation };
         const handoff = await project.issueMissionContinuationHandoff({
           projectId, missionId, authorizationId: authorization.authorizationId,
           planDigest: mission.planDigest, claimId, runId, attemptId,
@@ -6728,6 +6730,7 @@ export async function handleRepairControlRequest(request, env) {
             missionId, runId, attemptId, generation: claim.generation,
             status: 'unknown', now: Date.now()
           });
+          pendingClaim = null;
           return response(503, { ok: false, error: handoff?.reason || 'MISSION_CONTINUATION_HANDOFF_ISSUE_FAILED' });
         }
         const events = await project.listMissionEvents({ projectId, missionId });
@@ -6740,6 +6743,7 @@ export async function handleRepairControlRequest(request, env) {
             missionId, runId, attemptId, generation: claim.generation,
             status: 'unknown', now: Date.now()
           });
+          pendingClaim = null;
           return response(409, { ok: false, error: 'MISSION_CONTINUATION_ORIGINAL_GOAL_UNAVAILABLE' });
         }
         const ip = request.headers.get('cf-connecting-ip') || 'unknown';
@@ -6769,6 +6773,7 @@ export async function handleRepairControlRequest(request, env) {
             missionId, runId, attemptId, generation: claim.generation,
             status: 'unknown', now: Date.now()
           });
+          pendingClaim = null;
           return response(503, {
             ok: false, error: String(error?.message ?? 'MISSION_CONTINUATION_HOST_UNAVAILABLE').slice(0, 120)
           });
@@ -6780,10 +6785,21 @@ export async function handleRepairControlRequest(request, env) {
             status: 'unknown', now: Date.now()
           });
         }
+        pendingClaim = null;
         const result = new Response(hosted.body, hosted);
         if (hosted.ok) result.headers.set('set-cookie', projectAccessCookieHeader(projectId, access.projectKey));
         return result;
       } catch (error) {
+        if (pendingClaim) {
+          try { await project.revokeMissionContinuationHandoff({ projectId, claimId: pendingClaim.claimId }); } catch {}
+          try {
+            await project.settleMissionRun({
+              missionId: pendingClaim.missionId, runId: pendingClaim.runId,
+              attemptId: pendingClaim.attemptId, generation: pendingClaim.generation,
+              status: 'unknown', now: Date.now()
+            });
+          } catch {}
+        }
         return response(503, {
           ok: false, error: String(error?.message ?? 'MISSION_CONTINUATION_DISPATCH_FAILED').slice(0, 120)
         });
