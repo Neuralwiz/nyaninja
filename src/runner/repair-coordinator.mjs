@@ -390,6 +390,29 @@ export class RepairCoordinator extends DurableObject {
         mission.compiledPlan?.planDigest !== planDigest) {
       return { claimed: false, reason: 'MISSION_CONTINUATION_PLAN_NOT_CURRENT' };
     }
+    const authorization = await this.missionRunLeaseStore.getContinuationAuthorization({ missionId, now });
+    const priorClaim = authorization?.claims?.find(item => item.claimId === input.claimId);
+    if (priorClaim) {
+      const sameIdentity = priorClaim.projectId === projectId && priorClaim.missionId === missionId &&
+        priorClaim.planDigest === planDigest && priorClaim.previousRunId === previousRunId &&
+        priorClaim.previousAttemptId === previousAttemptId &&
+        priorClaim.previousGeneration === previousGeneration &&
+        priorClaim.runId === input.runId && priorClaim.attemptId === input.attemptId;
+      if (!sameIdentity) throw new Error('MISSION_CONTINUATION_CLAIM_IDEMPOTENCY_CONFLICT');
+      if (authorization.enabled !== true || authorization.revokedAt != null ||
+          authorization.expiresAt <= now) {
+        return { claimed: false, reason: 'MISSION_CONTINUATION_NOT_AUTHORIZED' };
+      }
+      const currentLease = await this.missionRunLeaseStore.get({ missionId });
+      if (currentLease?.status === 'running' &&
+          currentLease.runId === priorClaim.runId &&
+          currentLease.attemptId === priorClaim.attemptId &&
+          currentLease.generation === priorClaim.generation &&
+          currentLease.continuationClaimId === priorClaim.claimId) {
+        return { claimed: true, reused: true, ...priorClaim };
+      }
+      return { claimed: false, reason: 'MISSION_CONTINUATION_CLAIM_ALREADY_SETTLED' };
+    }
     const lease = await this.missionRunLeaseStore.get({ missionId });
     if (!lease || lease.status !== 'completed' || lease.runId !== previousRunId ||
         lease.attemptId !== previousAttemptId || lease.generation !== previousGeneration) {
