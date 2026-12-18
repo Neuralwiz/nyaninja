@@ -14,6 +14,7 @@ const responseFor = (payload, { status = 200, ok = true, contentLength = null } 
   ok,
   status,
   headers: { get(name) { return name === 'content-length' ? contentLength : null; } },
+  clone() { return this; },
   async json() { return payload; }
 });
 
@@ -96,6 +97,18 @@ test('generation fails closed on moderation, HTTP errors, missing image data and
     apiKey: 'key', prompt: 'test',
     fetchImpl: async () => responseFor({ data: [{ b64_json: oversized.toString('base64'), mime_type: 'image/png' }] })
   }), /XAI_IMAGE_SIZE_OR_ENCODING_INVALID/);
+});
+
+
+test('failed image responses preserve provider-reported usage for accurate budget settlement', async () => {
+  await assert.rejects(() => generateXaiGameImage({
+    apiKey: 'key', prompt: 'test',
+    fetchImpl: async () => responseFor({
+      usage: { cost_in_usd_ticks: 500_000_000 },
+      error: { message: 'request rejected' }
+    }, { status: 400, ok: false })
+  }), error => error.code === 'XAI_IMAGE_GENERATION_HTTP_400' &&
+    error.retryable === false && error.usage?.costUsd === 0.05);
 });
 
 test('generation validates prompt and model controls before making a provider request', async () => {
