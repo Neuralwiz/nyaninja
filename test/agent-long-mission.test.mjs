@@ -10,6 +10,10 @@ const answerPolicy = { validate: async () => ({ ok: true }), strip: async text =
 const allow = async () => ({ allowed: true });
 const plan = (...steps) => ({ name: 'update_plan', arguments: { plan: steps.map(([title, status]) => ({ title, status })) } });
 const calls = (step, ...list) => ({ kind: 'tool_calls', calls: list.map((call, index) => ({ id: 's' + step + '-' + index, ...call })) });
+const toolReceipt = (messages, name) => {
+  const message = [...messages].reverse().find(item => item?.role === 'tool' && item.name === name);
+  return String(message?.content ?? '').match(/"receipt":"(r[0-9]+)"/)?.[1] ?? '';
+};
 
 function registry({ failing = false, payloadChars = 200 } = {}) {
   let reads = 0;
@@ -83,7 +87,7 @@ test('update_plan is offered only to long missions, costs no tool budget and is 
     turn++;
     if (turn === 1) return calls(1, plan(['Read source', 'in_progress'], ['Answer', 'pending']));
     if (turn === 2) return calls(2, { name: 'read_source', arguments: { id: 1 } });
-    if (turn === 3) return calls(3, { name: 'update_plan', arguments: { plan: [{ title: 'Read source', status: 'done' }, { title: 'Answer', status: 'done' }], findings: [{ text: 'Source 1 read', receipts: ['r4'] }] } });
+    if (turn === 3) return calls(3, { name: 'update_plan', arguments: { plan: [{ title: 'Read source', status: 'done' }, { title: 'Answer', status: 'done' }], findings: [{ text: 'Source 1 read', receipts: [toolReceipt(messages, 'read_source')] }] } });
     return { kind: 'final', text: 'Done.' };
   } };
   const result = await runAgent({ runId: 'plan-tool', goal: 'Read one source', model, registry: reg, authorizeTool: allow, answerPolicy,
@@ -149,7 +153,7 @@ test('context rebase replaces a huge conversation with a mission brief and keeps
     snapshots.push([...messages]);
     if (turn === 1) return calls(1, plan(['Read 12 sources', 'in_progress'], ['Summarise', 'pending']));
     if (turn <= 5) return calls(turn, ...[1, 2, 3].map(n => ({ name: 'read_source', arguments: { id: turn * 10 + n } })));
-    if (turn === 6) return calls(6, { name: 'update_plan', arguments: { plan: [{ title: 'Read 12 sources', status: 'done' }, { title: 'Summarise', status: 'done' }], findings: [{ text: 'All 12 read', receipts: ['r3'] }] } });
+    if (turn === 6) return calls(6, { name: 'update_plan', arguments: { plan: [{ title: 'Read 12 sources', status: 'done' }, { title: 'Summarise', status: 'done' }], findings: [{ text: 'All 12 read', receipts: [toolReceipt(messages, 'read_source')] }] } });
     return { kind: 'final', text: 'Summary.' };
   } };
   const events = [];
