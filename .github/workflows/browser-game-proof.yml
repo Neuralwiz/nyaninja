@@ -121,7 +121,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '22.16.0'
+          node-version: '22.24.0'
       - name: Cache npm and Playwright browser downloads
         uses: actions/cache@v4
         with:
