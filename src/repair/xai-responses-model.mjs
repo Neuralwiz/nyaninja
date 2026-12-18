@@ -105,6 +105,34 @@ function responseInput(messages) {
   }
   return input;
 }
+function requestInputUpperBound(messages, tools) {
+  let imageCount = 0;
+  const stripImagePayloads = value => {
+    if (Array.isArray(value)) return value.map(stripImagePayloads);
+    if (!value || typeof value !== 'object') return value;
+    if (value.type === 'input_image') {
+      imageCount++;
+      return { type: 'input_image', detail: value.detail ?? null };
+    }
+    const output = {};
+    for (const [key, item] of Object.entries(value)) {
+      if (key === 'image_url' && typeof item === 'string') {
+        imageCount++;
+        output[key] = '[image payload omitted from text estimate]';
+      } else {
+        output[key] = stripImagePayloads(item);
+      }
+    }
+    return output;
+  };
+  // Text bytes conservatively bound text tokens; raw base64 image bytes do not.
+  // Reserve a fixed image-token allowance instead of treating every base64 character as a token.
+  const textBytes = new TextEncoder().encode(JSON.stringify({
+    input: stripImagePayloads(responseInput(messages)), tools: responseTools(tools)
+  })).byteLength;
+  return textBytes + imageCount * 8192;
+}
+
 function retryAfterMs(response) {
   const value = response.headers?.get?.('retry-after');
   if (!value) return null;
@@ -171,9 +199,7 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
     // UTF-8 bytes conservatively bound text-token count. Reserve against the full request
     // and maximum output before contacting the provider, so large contexts cannot silently
     // overrun the Mission ceiling.
-    const inputBytes = new TextEncoder().encode(JSON.stringify({
-      input: responseInput(messages), tools: responseTools(tools)
-    })).byteLength;
+    const inputBytes = requestInputUpperBound(messages, tools);
     const price = XAI_TEXT_PRICES[model] ?? { input: 2, output: 6, longAt: 200_000, longMultiplier: 2 };
     const multiplier = inputBytes >= price.longAt ? price.longMultiplier : 1;
     const calculated = Math.ceil((inputBytes * price.input + maxOutputTokens * price.output) * multiplier * 1.25);
@@ -203,7 +229,7 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
   let effort = reasoningEffort;
   return Object.freeze({
     provider: 'xai-responses', model,
-    async complete({ messages, tools = [], signal, onEvent } = {}) {
+    async complete({ runId, messages, tools = [], signal, onEvent } = {}) {
       const definitions = responseTools(tools);
       const send = async () => {
         const reservation = await reserveCall({ messages, tools });
@@ -215,6 +241,7 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
             headers: { authorization: 'Bearer ' + apiKey, 'content-type': 'application/json' },
             body: JSON.stringify({
               model, input: responseInput(messages), max_output_tokens: maxOutputTokens,
+              ...(typeof runId === 'string' && runId.trim() ? { prompt_cache_key: ('nyaninja:' + runId).slice(0, 128) } : {}),
               ...(effort ? { reasoning: { effort } } : {}),
               store: false, stream: true, ...(definitions.length ? { tools: definitions, tool_choice: 'auto' } : {})
             }),
