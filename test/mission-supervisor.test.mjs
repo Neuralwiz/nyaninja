@@ -93,7 +93,11 @@ test('approval-required Mission waits for its exact durable owner permit', () =>
     } }),
     approvalPermit: {
       status: 'pending', projectId: 'project-1', missionId: 'mission-1',
-      planDigest: compiledPlan.planDigest, actionDigest, permitId: 'permit-1'
+      ownerId: 'project-1', actionDigest, permitId: 'permit-1',
+      action: {
+        projectId: 'project-1', missionId: 'mission-1',
+        planDigest: compiledPlan.planDigest, taskId: 'inspect'
+      }
     },
     authorization: null, checkpoint: null
   });
