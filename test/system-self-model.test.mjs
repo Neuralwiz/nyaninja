@@ -154,3 +154,39 @@ test('agent receives a refreshed self-model in its actual first model context', 
   assert.match(message.content, /trusted authorizer/);
   assert.equal(received.at(-1).role, 'user');
 });
+
+test('self-model reflects runtime capability suppression after an execution failure', async () => {
+  const registry = new ToolRegistry().register({
+    name: 'flaky_reader',
+    version: '1.0.0',
+    description: 'Read project state.',
+    risk: 'read',
+    capabilities: ['project.read'],
+    execute: async () => { throw new Error('TOOL_RUNTIME_UNAVAILABLE'); }
+  });
+  let turn = 0;
+  let secondContext = null;
+  const model = {
+    complete: async input => {
+      turn += 1;
+      if (turn === 1) return { kind: 'tool_calls', calls: [{ id: 'flaky-1', name: 'flaky_reader', arguments: {} }] };
+      secondContext = input.messages;
+      return { kind: 'final', text: 'The reader became unavailable, so I did not retry it.' };
+    }
+  };
+  const result = await runAgent({
+    runId: 'self-model-runtime-suppression',
+    goal: 'Read the project state.',
+    model, registry, toolCapabilities: ['project.read'],
+    authorizeTool: allow, answerPolicy,
+    policy: runPolicy({ maxSteps: 3, maxToolCalls: 2 })
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(turn, 2, 'the model should recover without retrying the suppressed tool');
+  const message = secondContext.find(item => item.role === 'system' &&
+    typeof item.content === 'string' && item.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL'));
+  assert.ok(message);
+  assert.match(message.content, /"runtimeSuppressedCount":1/);
+  assert.match(message.content, /"name":"flaky_reader","reason":"TOOL_RUNTIME_UNAVAILABLE"/);
+  assert.match(message.content, /runtime_suppressed:TOOL_RUNTIME_UNAVAILABLE/);
+});
