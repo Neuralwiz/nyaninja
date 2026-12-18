@@ -78,3 +78,14 @@ test('browser_snapshot exposes bounded World State and journals only its compact
   assert.ok(!JSON.stringify(receipt).includes('private'));
   assert.ok(!JSON.stringify(receipt).includes('value'));
 });
+
+test('a late browser response cannot replace a newer in-flight observation', () => {
+  const world = new BrowserWorldState();
+  const olderRequest = world.beginObservation('active');
+  const newerRequest = world.beginObservation('active');
+  const newer = world.observe('active', page([node('newer')]), 3000, newerRequest);
+  const stale = world.observe('active', page([node('older')]), 4000, olderRequest);
+  assert.equal(newer.seq, newerRequest);
+  assert.equal(stale, null);
+  assert.equal(world.current('active').elements[0].ref, 'newer');
+});
