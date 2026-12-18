@@ -212,7 +212,8 @@ const server = createServer(async (req, res) => {
           item(1, 'agent.model_started', 'Grok analyserar nästa steg', {}),
           item(2, 'agent.tool_started', 'Läser sidan i webbläsaren', { toolName: 'browser_read', subject: 'news.ycombinator.com' }),
           item(3, 'agent.tool_completed', 'Läser sidan i webbläsaren · klart', { toolName: 'browser_read', subject: 'news.ycombinator.com' }, 'success'),
-          item(4, 'agent.answer_ready', 'Agenten har ett svar att lämna', {}, 'success')] }));
+          item(4, 'agent.answer_ready', 'Agenten har ett svar att lämna', {}, 'success'),
+          item(5, 'mission.task_completed', 'Runner-uppgift verifierad', { taskId: 'task-build', runnerJobId: 'runner-job-123', verificationStatus: 'passed' }, 'success')] }));
     }
     if (path.endsWith('/chat')) {
       historyCalls++;
@@ -435,8 +436,8 @@ const restored = await page.evaluate(() => {
     steps: [...turn.querySelectorAll('.turn-step')].map(li => li.dataset.state + ':' + li.querySelector('.turn-step-label').textContent),
     text: document.querySelector('#chatLog').innerText, header: document.querySelector('#headerOperatorState').textContent };
 });
-check('restored turn is one quiet summary line', restored.label === 'Läste news.ycombinator.com' && restored.meta === '' && restored.state === 'success', restored.label + ' · ' + restored.meta);
-check('restored steps keep their subject', restored.steps.join(' | ') === 'done:Läser news.ycombinator.com', restored.steps.join(' | '));
+check('restored turn is one quiet summary line', restored.label === 'Läste news.ycombinator.com, ett steg till' && restored.meta === '' && restored.state === 'success', restored.label + ' · ' + restored.meta);
+check('restored steps keep their subject and show the verified Runner task', restored.steps.join(' | ') === 'done:Läser news.ycombinator.com | done:Runner-uppgift verifierad · task-build', restored.steps.join(' | '));
 check('restored chat has no plumbing', !/Projektminne|Grok|Agenten har/.test(restored.text));
 check('header is ready after reload', restored.header.trim() === 'Redo', restored.header);
 await page.screenshot({ path: resolve(OUTPUT, 'restored.png') });

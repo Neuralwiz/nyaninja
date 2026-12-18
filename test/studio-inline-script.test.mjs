@@ -257,3 +257,16 @@ test('Studio proof receipt stays visually quiet and responsive', () => {
   assert.match(css, /\.mission-proof-list/);
   assert.match(css, /@media \(max-width: 700px\) \{\s*\.mission-proof-card/);
 });
+
+
+test('durable Runner settlements are rendered as visible chat steps, including successful verification', () => {
+  assert.match(source, /"mission\.task_completed":"runner_task_completed"/);
+  const start = source.indexOf('case "runner_task_completed":{');
+  const end = source.indexOf('case "mission_run_resumed":', start);
+  assert.ok(start >= 0 && end > start, 'Runner settlement handler is present');
+  const handler = source.slice(start, end);
+  assert.match(handler, /pick\("taskId"\)/);
+  assert.match(handler, /pick\("runnerJobId"\)/);
+  assert.match(handler, /addTurnStep\(turn,\{text,state:finishState,group:"runner-task:/);
+  assert.match(handler, /return;/);
+});
