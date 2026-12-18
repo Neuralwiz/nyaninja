@@ -10,7 +10,7 @@ import { projectChatActivityFromEvents } from '../src/runner/chat-activity-proje
 import { createRepairVerificationOrchestrator } from '../src/core/repair-verification-orchestrator.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
-const projectId = 'project-engineering-loop';
+const projectId = 'd'.repeat(32);
 const missionId = 'mission-engineering-loop';
 const runId = 'chat-run-engineering-loop';
 const attemptId = 'attempt-engineering-loop';
