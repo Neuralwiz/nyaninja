@@ -232,6 +232,34 @@ test('a resumed started tool call is durably marked unknown and never replayed',
  assert.ok(result.receipts.some(receipt=>receipt.status==='unknown'));
 });
 
+test('legacy completed receipts and changed contracts are never replayed',async()=>{
+ for(const priorFields of [
+  {status:'completed',output:{charged:true}},
+  {status:'completed',contractDigest:'old-contract-digest',output:{charged:true}}
+ ]) {
+  const runId='run-contract-recovery-'+(priorFields.contractDigest?'changed':'legacy');
+  const toolName='charge_invoice',args={invoice:'invoice-legacy'};
+  const key='act_'+createHash('sha256').update(runId+':'+toolName+':'+canonicalJson(args)).digest('hex').slice(0,32);
+  const store=memoryIdempotencyStore();
+  await store.create(key,{...priorFields,executionId:'previous-execution',operationId:key,tool:toolName,arguments:args});
+  let executions=0;
+  const registry=new ToolRegistry().register({
+   name:toolName,description:'Charge one invoice',risk:'write',
+   execute:async()=>{executions++;return {charged:true};}
+  });
+  const events=[];
+  const model={complete:async()=>({kind:'tool_calls',calls:[{name:toolName,arguments:args}]})};
+  const result=await runAgent({
+   runId,goal:'Recover without repeating a prior charge',model,registry,authorizeTool:allow,answerPolicy,
+   idempotency:store,onEvent:event=>events.push(event),policy:runPolicy({maxSteps:1})
+  });
+  assert.equal(executions,0);
+  assert.ok(result.receipts.some(receipt=>receipt.status==='unknown'));
+  assert.ok(events.some(event=>event.type==='agent.tool_contract_mismatch'));
+  assert.deepEqual((await store.get(key)).output,{charged:true});
+ }
+});
+
 test('an unexpired tool lease is reported in progress and is not stolen by a concurrent run',async()=>{
  const runId='run-live-lease',toolName='write_record',args={id:'record-2'};
  const key='act_'+createHash('sha256').update(runId+':'+toolName+':'+canonicalJson(args)).digest('hex').slice(0,32);
