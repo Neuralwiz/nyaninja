@@ -585,6 +585,11 @@ test('runner Mission evidence identity binds source, artifact, verifier, claim a
   assert.throws(() => apply(m, 'mission.task_activity', {
     ...payload, missionRunFence: { ...identity.missionRunFence, runId: 'other-run' }
   }), /MISSION_TASK_EVIDENCE_FENCE_INVALID/);
+  assert.throws(() => apply(m, 'mission.task_activity', {
+    taskId: 'research', activity: 'task_completed', planDigest: m.planDigest,
+    claimId: 'claim-1234567890123456', resultDigest: 'd'.repeat(64),
+    verificationStatus: 'passed', sourceCommitSha: identity.sourceCommitSha
+  }), /MISSION_TASK_EVIDENCE_BINDING_INVALID/);
 });
 
 test('applied repair and its verification requirement are accepted as correlated Mission evidence', () => {
