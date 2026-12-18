@@ -583,7 +583,9 @@ async function searchWebWithXai(apiKey, query, signal, { tool = 'web_search', co
   }
   try { return await pending; }
   catch (error) {
-    if (cache.get(cacheKey) === pending) cache.delete(cacheKey);
+    // Only an explicit provider 429 is safe to replay. Keep ambiguous outcomes cached
+    // for this Mission so a model tool-loop cannot unknowingly submit the same paid search twice.
+    if (error?.retryable === true && cache.get(cacheKey) === pending) cache.delete(cacheKey);
     throw error;
   }
 }
