@@ -180,6 +180,8 @@ export function buildRunnerMissionTaskSettlementEvent({ job, link, state, taskSt
       typeof link.claimId !== 'string' || !DIGEST.test(link.planDigest) ||
       !DIGEST.test(job.resultDigest ?? '') || !DIGEST.test(job.receiptDigest ?? '') ||
       !DIGEST.test(verification.evaluatorSha256 ?? '') ||
+      verification.evaluatorSha256 !== job.evaluator?.sha256 ||
+      typeof job.evaluator?.id !== 'string' || !job.evaluator.id.trim() ||
       !DIGEST.test(verification.evidenceDigest ?? '') ||
       typeof verification.verifierId !== 'string' || !verification.verifierId.trim()) return null;
 
@@ -197,6 +199,7 @@ export function buildRunnerMissionTaskSettlementEvent({ job, link, state, taskSt
     resultDigest: job.resultDigest,
     receiptDigest: job.receiptDigest,
     artifactDigest: job.missionTask ? job.artifactDigest : null,
+    evaluatorId: job.evaluator.id,
     evaluatorSha256: verification.evaluatorSha256,
     verifierId: verification.verifierId,
     verificationEvidenceDigest: verification.evidenceDigest,
@@ -234,6 +237,7 @@ export function buildRunnerMissionTaskSettlementEvent({ job, link, state, taskSt
       missionRunFence: evidenceIdentity.missionRunFence,
       verificationStatus: verification.status,
       verifierId: verification.verifierId,
+      evaluatorId: job.evaluator.id,
       evaluatorSha256: verification.evaluatorSha256,
       verificationEvidenceDigest: verification.evidenceDigest,
       attestationRequired: evidenceIdentity.attestationRequired,
