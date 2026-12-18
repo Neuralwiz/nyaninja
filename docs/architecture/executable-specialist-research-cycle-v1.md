@@ -1,5 +1,7 @@
 # Executable Specialist Research Cycle v1
 
+> This is the concise runtime behavior reference for the specialist research cycle. The broader design and scientific limitations are described in [Autonomous Research Loop v1](autonomous-research-loop-v1.md); role isolation requirements are specified in [Specialist Research Role Protocol v1](specialist-research-role-protocol-v1.md). These are contracts for one Mission runtime, not three separate subsystems.
+
 ## Runtime behavior
 
 `mission_research_role_run` uses the model adapter already selected by the current Mission runtime. It performs four bounded, tool-free calls:
