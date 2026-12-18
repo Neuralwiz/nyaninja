@@ -13,7 +13,7 @@ function validateCheckpoint(checkpoint, { projectId, missionId, planDigest, task
       checkpoint.projectId !== projectId || checkpoint.missionId !== missionId ||
       checkpoint.planDigest !== planDigest ||
       !Number.isSafeInteger(checkpoint.sequence) || checkpoint.sequence < 1 ||
-      checkpoint.integrity !== 'verified' || !DIGEST.test(checkpoint.digest ?? '')) return false;
+      checkpoint.integrity !== 'digest_checked' || !DIGEST.test(checkpoint.digest ?? '')) return false;
   try {
     if (checkpoint.taskStatesDigest !== sha256(canonicalJson(taskStates))) return false;
     const { digest, ...body } = checkpoint;
@@ -50,7 +50,7 @@ export function decideMissionContinuation({
   checkpoint,
   authorization,
   runFence,
-  runnerSettlement = { status: 'reconciled' },
+  runnerSettlement,
   budget,
   now = Date.now()
 } = {}) {
@@ -78,8 +78,17 @@ export function decideMissionContinuation({
     ...extra
   });
 
-  if (['completed', 'cancelled', 'failed', 'erased'].includes(mission.state)) {
+  let readiness;
+  try { readiness = deriveTaskReadiness(mission.compiledPlan, taskStates); }
+  catch { return decision('blocked', 'MISSION_TASK_STATE_UNTRUSTED'); }
+
+  if (['cancelled', 'failed', 'erased'].includes(mission.state)) {
     return decision('stop', 'MISSION_TERMINAL', { missionState: mission.state });
+  }
+  if (mission.state === 'completed') {
+    return readiness.every(item => item.status === 'verified')
+      ? decision('complete', 'MISSION_TERMINAL_VERIFIED', { readiness })
+      : decision('blocked', 'MISSION_TERMINAL_PROJECTION_MISMATCH', { readiness });
   }
   if (!['planned', 'executing', 'waiting_for_approval'].includes(mission.state)) {
     return decision('blocked', 'MISSION_STATE_NOT_CONTINUABLE', { missionState: mission.state ?? null });
@@ -112,7 +121,8 @@ export function decideMissionContinuation({
   if (!isRecord(budget) ||
       !Number.isSafeInteger(budget.remainingRunMs) || budget.remainingRunMs < 0 ||
       !Number.isSafeInteger(budget.remainingToolCalls) || budget.remainingToolCalls < 0 ||
-      !Number.isSafeInteger(budget.remainingModelCostMicroUsd) || budget.remainingModelCostMicroUsd < 0) {
+      !Number.isSafeInteger(budget.remainingModelCostMicroUsd) || budget.remainingModelCostMicroUsd < 0 ||
+      typeof budget.requiresPaidModel !== 'boolean') {
     return decision('blocked', 'MISSION_CONTINUATION_BUDGET_UNAVAILABLE');
   }
   if (budget.remainingRunMs > authorization.maxRunMs ||
@@ -128,10 +138,6 @@ export function decideMissionContinuation({
       remainingModelCostMicroUsd: budget.remainingModelCostMicroUsd
     });
   }
-
-  let readiness;
-  try { readiness = deriveTaskReadiness(mission.compiledPlan, taskStates); }
-  catch { return decision('blocked', 'MISSION_TASK_STATE_UNTRUSTED'); }
 
   const failed = readiness.find(item =>
     ['failed', 'cancelled', 'blocked', 'verification_failed', 'unknown'].includes(item.status)
@@ -176,7 +182,7 @@ export function createMissionContinuationCheckpoint({
   const body = {
     schema: 'nyaninja/mission-continuation-checkpoint/v1',
     projectId, missionId, planDigest, sequence,
-    integrity: 'verified',
+    integrity: 'digest_checked',
     taskStatesDigest: sha256(canonicalJson(taskStates))
   };
   return Object.freeze({ ...body, digest: sha256(canonicalJson(body)) });
