@@ -102,8 +102,14 @@ export function createBrowserTools({
     }, additionalProperties: false },
     execute: async ({ maxNodes = 150, maxText = 4000, marks = true } = {}) => {
       emit({ type: 'execution.browser_started', tool: 'browser_snapshot' });
-      const observationTicket = browserWorldState.beginObservation('active');
+      let observationTicket = browserWorldState.beginObservation('active');
       const raw = await runScopedBrowser(buildSnapshotProgram({ maxNodes, maxText, marks }));
+      // Recovery clears the old observation tickets along with the old tab state. The snapshot
+      // returned by this same Browser Run call belongs to the replacement tab, so give it a
+      // fresh ticket rather than misclassifying valid recovery evidence as stale.
+      if (evidenceOf(raw)?.nyaninja?.recoveredBlockedPage) {
+        observationTicket = browserWorldState.beginObservation('active');
+      }
       const evidence = evidenceOf(raw);
       const payload = evidence?.nyaninja;
       const output = payload?.snapshot
