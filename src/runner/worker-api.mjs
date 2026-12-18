@@ -4325,7 +4325,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           return snapshot?.revision;
         }
       : null,
-    policy: chatAgentPolicy({ message: body.message }),
+    policy: chatAgentPolicy({ message: body.message, modelProvider: localModelSelected ? 'ollama' : 'xai' }),
     onEvent: emit, signal
   });
     // Close the loop deterministically: never stop a game mission on source the playtester never saw.
