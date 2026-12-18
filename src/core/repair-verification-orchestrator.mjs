@@ -47,6 +47,7 @@ function buildEvidenceSummary(result) {
  */
 export function createRepairVerificationOrchestrator({
   coordinator, registry, verifier = null, verifierBinding = null, emit = null,
+  assertExecutionFence = null,
   now = () => Date.now(), staleAfterMs = 5 * 60_000
 } = {}) {
   if (typeof coordinator?.getMission !== 'function' ||
@@ -55,8 +56,12 @@ export function createRepairVerificationOrchestrator({
   if (typeof registry?.get !== 'function') fail('REPAIR_VERIFICATION_REGISTRY_REQUIRED');
   if (typeof now !== 'function' || !Number.isSafeInteger(staleAfterMs) || staleAfterMs < 30_000) fail('REPAIR_VERIFICATION_CONFIG_INVALID');
 
-  const append = (projectId, missionId, type, payload, idempotencyKey, attempt) =>
-    coordinator.appendMissionEvent({
+  const assertCurrentExecution = async () => {
+    if (typeof assertExecutionFence === 'function') await assertExecutionFence();
+  };
+  const append = async (projectId, missionId, type, payload, idempotencyKey, attempt) => {
+    await assertCurrentExecution();
+    return coordinator.appendMissionEvent({
       projectId, missionId, type,
       actor: { kind: 'system', id: 'repair-verification-orchestrator' },
       correlationId: missionId,
@@ -65,11 +70,13 @@ export function createRepairVerificationOrchestrator({
       payload: { actionDigest: payload.actionDigest, capsuleSha256: payload.capsuleSha256, ...payload,
         ...(attempt == null ? {} : { attempt }) }
     });
+  };
 
   return Object.freeze({
     async run({ projectId, missionId, signal = null } = {}) {
       if (typeof projectId !== 'string' || !projectId.trim() ||
           typeof missionId !== 'string' || !missionId.trim()) fail('REPAIR_VERIFICATION_MISSION_IDENTITY_REQUIRED');
+      await assertCurrentExecution();
       let mission = await coordinator.getMission({ projectId, missionId });
       let state = mission?.repairVerification;
       if (!state || !['awaiting_verification', 'running'].includes(state.status)) {
@@ -161,6 +168,7 @@ export function createRepairVerificationOrchestrator({
           await record('compiled_artifact_browser_run', 'not_run', { reason: 'PROJECT_BUILD_TOOL_UNAVAILABLE' });
         } else {
           try {
+            await assertCurrentExecution();
             buildResult = await buildTool.execute({ includeTests: true }, {
               signal, projectId, missionId,
               idempotencyKey: 'repair-verification-build:' + state.actionDigest + ':' + attempt
@@ -228,6 +236,7 @@ export function createRepairVerificationOrchestrator({
               risk: 'read', permissions: [], context: { toolArguments: {} }
             };
             try {
+              await assertCurrentExecution();
               const verified = await verifier({
                 task, result: verifierInput,
                 resultDigest, missionId, projectId, planDigest: state.actionDigest, signal
