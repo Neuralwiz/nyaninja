@@ -2670,6 +2670,11 @@ test('Grok Imagine asset generation is gated on the existing XAI key and writes 
   assert.match(source, /try \{\s*budgetReservation = await reserveGameAssetSpend\(MAX_GAME_ASSET_GENERATION_RESERVATION_USD\)/);
   assert.match(source, /reserveGameAssetSpend\(MAX_GAME_ASSET_GENERATION_RESERVATION_USD\)/);
   assert.match(source, /reserveGameAssetSpend\(MAX_GAME_ASSET_EDIT_RESERVATION_USD\)/);
+  assert.match(source, /missionModelCostBudget\.reserve\(\{ reservationId: missionReservationId, amountMicroUsd \}\)/);
+  assert.match(source, /missionModelCostBudget\.settle\(\{/);
+  assert.match(source, /MISSION_COST_CEILING_EXCEEDED/);
+  assert.match(source, /project-wide asset allowance is a secondary category cap/);
+  assert.match(source, /MISSION_COST_SETTLEMENT_UNAVAILABLE/);
   assert.match(source, /name: 'game_asset_budget'/);
   assert.match(source, /GAME_ASSET_BUDGET_EXHAUSTED/);
   assert.match(source, /PROJECT_ASSET_GENERATION_RUN_LIMIT/);
