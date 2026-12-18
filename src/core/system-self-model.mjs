@@ -10,9 +10,13 @@ const safeList = (value, max = 64) => Array.isArray(value)
   ? [...new Set(value.filter(item => typeof item === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,95}$/.test(item)))].slice(0, max).sort()
   : [];
 
-function toolSnapshot(registry, toolCapabilities) {
+function toolSnapshot(registry, toolCapabilities, runtimeUnavailableTools = []) {
   const names = typeof registry?.names === 'function' ? registry.names() : [];
   const allowed = Array.isArray(toolCapabilities) ? new Set(safeList(toolCapabilities, 128)) : null;
+  const suppressed = new Map((Array.isArray(runtimeUnavailableTools) ? runtimeUnavailableTools : [])
+    .filter(item => item && typeof item.name === 'string' && /^[a-z][a-z0-9_]{1,63}$/.test(item.name) &&
+      typeof item.reason === 'string' && /^[A-Z0-9_:-]{1,120}$/.test(item.reason))
+    .slice(0, MAX_TOOLS).map(item => [item.name, item.reason]));
   const available = [], unavailable = [];
   for (const name of names.slice(0, MAX_TOOLS)) {
     const tool = registry.get(name);
@@ -22,6 +26,8 @@ function toolSnapshot(registry, toolCapabilities) {
     const reasons = [];
     if (tool.availability !== true) reasons.push('registry_unavailable');
     if (missingCapabilities) reasons.push('capability_not_enabled_for_run');
+    const runtimeUnavailableReason = suppressed.get(name) ?? null;
+    if (runtimeUnavailableReason) reasons.push('runtime_suppressed:' + runtimeUnavailableReason);
     const row = {
       name: safeText(tool.name, 64) ?? name,
       version: safeText(tool.version, 64) ?? 'unknown',
@@ -41,6 +47,8 @@ function toolSnapshot(registry, toolCapabilities) {
     registeredCount: names.length,
     listedCount: Math.min(names.length, MAX_TOOLS),
     truncated: names.length > MAX_TOOLS,
+    runtimeSuppressedCount: suppressed.size,
+    runtimeSuppressed: [...suppressed].map(([name, reason]) => ({ name, reason })),
     capabilityFilter: allowed === null ? 'none_supplied' : 'explicit_allowlist',
     enabledCapabilities: allowed === null ? null : [...allowed].sort(),
     available,
@@ -109,9 +117,9 @@ export function buildSystemSelfModel({
   runId, model = null, registry, toolCapabilities = null, missionMemory = false,
   missionIdentity = null, missionExecutionCatalog = [], journal = null,
   policy = {}, specialists = [], workerProfiles = [], repository = null, sourceCommitSha = null,
-  workspaceRevision = null
+  workspaceRevision = null, runtimeUnavailableTools = []
 } = {}) {
-  const toolCatalog = toolSnapshot(registry, toolCapabilities);
+  const toolCatalog = toolSnapshot(registry, toolCapabilities, runtimeUnavailableTools);
   const missionExecutionState = missionSnapshot({ registry, missionMemory, missionIdentity, missionExecutionCatalog, toolCapabilities });
   const verifiedBindingByCapability = new Map(missionExecutionState.verifiedBindings.map(binding =>
     [binding.capability.id + '@' + binding.capability.version, binding]));
