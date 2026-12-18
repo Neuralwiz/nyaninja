@@ -520,10 +520,11 @@ test("Studio uses one midnight and moonlight design-token system", () => {
   assert.match(cssSource, /--ink-0: #090b0f/);
   assert.match(cssSource, /--accent: #9aaaff/);
   assert.match(cssSource, /--chat-max: 860px/);
-  assert.match(atlasCssSource, /\.prompt-row, \.studio \.prompt-row \{[\s\S]*?background:rgba\(20,24,32,\.92\);[\s\S]*?backdrop-filter:blur\(24px\)/, "a quiet, stable composer surface");
-  assert.match(atlasCssSource, /\.studio \.send \{[\s\S]*?background:#edf0f7/, "the one quiet primary control");
+  const atlasPresentation = atlasCssSource.replace(/\s+/g, " ");
+  assert.match(atlasPresentation, /\.prompt-row, \.studio \.prompt-row \{[^}]*background: rgba\(20, 24, 32, \.92\);[^}]*backdrop-filter: blur\(24px\)/, "a quiet, stable composer surface");
+  assert.match(atlasPresentation, /\.studio \.send \{[^}]*background: #edf0f7/, "the one quiet primary control");
   assert.match(cssSource, /#commandForm\[data-mode="idle"\]\[data-empty="true"\] \.send \{ background: var\(--ink-3\)/, "quiet until there is something to send");
-  assert.match(atlasCssSource, /\.starters \{ width:min\(100%,620px\); display:grid; grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/, "start actions use a deliberate responsive grid");
+  assert.match(atlasPresentation, /\.starters \{ width: min\(100%, 620px\); display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/, "start actions use a deliberate responsive grid");
   assert.match(markup, /Vad bygger vi idag\?/);
   assert.match(markup, /Bygg, undersök och förbättra – och se vad som faktiskt blev klart\./);
   // A desktop tool, not a page: breadcrumb, grouped history and one deliberate tools disclosure.
