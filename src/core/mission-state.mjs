@@ -392,7 +392,8 @@ export function reduceMission(current, event) {
           !/^[a-f0-9]{40,64}$/i.test(payload.sourceCommitSha ?? '') ||
           !/^[a-f0-9]{64}$/.test(payload.sourceDigest ?? '') ||
           !/^[a-f0-9]{64}$/.test(payload.evaluatorDigest ?? '') ||
-          (payload.artifactDigest != null && !/^[a-f0-9]{64}$/.test(payload.artifactDigest)) ||\n          (payload.screenshotDigest != null && !/^[a-f0-9]{64}$/.test(payload.screenshotDigest)) ||\n          (payload.screenshotDigest != null && !/^[a-f0-9]{64}$/.test(payload.screenshotDigest)) ||
+          (payload.artifactDigest != null && !/^[a-f0-9]{64}$/.test(payload.artifactDigest)) ||
+          (payload.screenshotDigest != null && !/^[a-f0-9]{64}$/.test(payload.screenshotDigest)) ||\n          (payload.screenshotDigest != null && !/^[a-f0-9]{64}$/.test(payload.screenshotDigest)) ||\n          (payload.screenshotDigest != null && !/^[a-f0-9]{64}$/.test(payload.screenshotDigest)) ||
           !['passed', 'failed', 'not_run', 'unknown', 'needs_human'].includes(payload.status)) {
         fail('MISSION_REALITY_EVIDENCE_INVALID');
       }
@@ -748,7 +749,7 @@ export function reduceMission(current, event) {
       const checks = repairVerification.checks.map(check => check.id === checkId ? Object.freeze({
         id: checkId, status: payload.status, attempt: payload.attempt,
         evidenceDigest: payload.evidenceDigest ?? null, artifactDigest: payload.artifactDigest ?? null,
-        verifierDigest: payload.verifierDigest ?? null, verifierResultDigest: payload.verifierResultDigest ?? null,
+        screenshotDigest: payload.screenshotDigest ?? null, verifierDigest: payload.verifierDigest ?? null, verifierResultDigest: payload.verifierResultDigest ?? null,
         reason: payload.reason ?? null, verifierId: payload.verifierId ?? null
       }) : check);
       repairVerification = Object.freeze({ ...repairVerification, checks: Object.freeze(checks) });
