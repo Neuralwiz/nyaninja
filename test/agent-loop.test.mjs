@@ -322,6 +322,20 @@ test('transient model failure is recovered automatically without replaying tools
  assert.equal(events.filter(event=>event.type==='agent.model_retry').length,1);
 });
 
+test('ambiguous paid provider failures are not automatically retried', async () => {
+ let calls=0;const events=[];
+ const model={complete:async()=>{calls++;const error=new Error('XAI_NETWORK_ERROR');error.retryable=false;throw error;}};
+ const result=await runAgent({
+  runId:'run-ambiguous-provider-failure',goal:'Do not duplicate a potentially billed request',
+  model,registry:new ToolRegistry(),authorizeTool:allow,answerPolicy,
+  policy:runPolicy({maxModelRetries:3,retryBaseDelayMs:1}),
+  onEvent:event=>events.push(event)
+ });
+ assert.equal(result.status,'failed');
+ assert.equal(calls,1);
+ assert.equal(events.some(event=>event.type==='agent.model_retry'),false);
+});
+
 test('model retry budget is bounded and permanent errors are not retried', async () => {
  let calls=0;const events=[];
  const model={complete:async()=>{calls++;throw new Error('XAI_API_KEY_INVALID');}};
