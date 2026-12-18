@@ -17,6 +17,7 @@ function fixture({ revision = 12, status = 'awaiting_verification', buildResult 
   };
   const coordinator = {
     async getMission() { return structuredClone(mission); },
+    async listMissionEvents() { return []; },
     async getWorkspaceExecutionSnapshot() {
       return { revision, files: [{ path: 'index.html', sha256: digest('c'), version: 3 }] };
     },
@@ -284,7 +285,7 @@ test('delivery integrity verifier rejects missing, duplicate, or wrong-revision 
     schema: 'nyaninja/mission-delivery-evidence/v1',
     projectId: 'project-1', missionId: 'mission-1',
     actionDigest: digest('a'), capsuleSha256: digest('b'), snapshotDigest: digest('c'),
-    sourceRevision: 12, attempt: 1,
+    sourceRevision: 12, attempt: 1, runnerEvidenceStatus: 'not_run', runnerEvidence: [], status: 'not_run',
     checks: [
       { id: 'project_build', status: 'not_run' },
       { id: 'project_build', status: 'not_run' },
