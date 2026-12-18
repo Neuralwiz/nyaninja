@@ -1063,7 +1063,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         missionContinuationAuthorization.authorizationId !== missionContinuation.authorizationId ||
         missionContinuationAuthorization.planDigest !== missionContinuation.planDigest ||
         missionContinuationAuthorization.expiresAt <= now ||
-        missionContinuationAuthorization.maxRunMs !== missionContinuation.maxRunMs ||
+        missionContinuation.maxRunMs > missionContinuationAuthorization.maxRunMs ||
         missionContinuationAuthorization.maxToolCalls !== missionContinuation.maxToolCalls ||
         missionContinuationAuthorization.maxModelCostMicroUsd !== missionContinuation.maxModelCostMicroUsd) {
       throw new Error('MISSION_CONTINUATION_AUTHORIZATION_INACTIVE');
@@ -1077,7 +1077,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     const lease = await projectCoordinator.getMissionRunLease({ missionId: body.missionId });
     if (!lease || lease.status !== 'running' || lease.runId !== missionContinuation.runId ||
         lease.attemptId !== missionContinuation.attemptId || lease.generation !== missionContinuation.generation ||
-        lease.continuationClaimId !== missionContinuation.claimId) {
+        lease.continuationClaimId !== missionContinuation.claimId ||
+        !Number.isSafeInteger(lease.continuationDeadlineAt) ||
+        missionContinuation.maxRunMs > lease.continuationDeadlineAt - now) {
       throw new Error('MISSION_CONTINUATION_RUN_FENCE_REJECTED');
     }
     const events = await projectCoordinator.listMissionEvents({ projectId, missionId: body.missionId });
