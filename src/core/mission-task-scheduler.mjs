@@ -59,10 +59,7 @@ export async function runMissionTaskGraph({
       typeof ownerId !== 'string' || !ownerId.trim() || ownerId.length > 160) fail('MISSION_TASK_POLICY_INVALID');
 
   const startedAt = now();
-  const runAbortController = new AbortController();
-  const abortFromOwner = () => runAbortController.abort();
-  if (signal?.aborted) runAbortController.abort();
-  else signal?.addEventListener('abort', abortFromOwner, { once: true });
+  const experimentAbortController = new AbortController();
   let experimentStopDecision = null;
   let stopVerificationPromise = null;
   const reportExperimentStop = decision => {
@@ -71,7 +68,7 @@ export async function runMissionTaskGraph({
     if (verified.missionId !== compiledPlan.missionId) fail('MISSION_EXPERIMENT_STOP_MISSION_MISMATCH');
     if (!experimentStopDecision) {
       experimentStopDecision = clone(decision);
-      runAbortController.abort();
+      experimentAbortController.abort();
       stopVerificationPromise = Promise.resolve().then(async () => {
         if (typeof verifyExperimentStopDecision !== 'function') return false;
         const result = await verifyExperimentStopDecision({
@@ -85,7 +82,7 @@ export async function runMissionTaskGraph({
     }
     return Object.freeze({ accepted: true, stopped: true, decisionDigest: verified.decisionDigest });
   };
-  const executionSignal = runAbortController.signal;
+  const executionSignal = experimentAbortController.signal;
   // Await async Mission observers so task transitions are persisted before execution advances.
   const emit = async event => {
     try { await onEvent?.({ missionId: compiledPlan.missionId, projectId: compiledPlan.projectId, planDigest: compiledPlan.planDigest, ...event }); }
@@ -191,9 +188,13 @@ export async function runMissionTaskGraph({
       await emit({ type: 'mission.task_started', taskId, claimId });
       const controller = new AbortController();
       let timer;
-      const abortFromParent = () => controller.abort();
-      if (executionSignal.aborted) controller.abort();
-      else executionSignal.addEventListener('abort', abortFromParent, { once: true });
+      const abortFromExperiment = () => controller.abort();
+      const abortFromOwner = () => controller.abort();
+      if (executionSignal.aborted || signal?.aborted) controller.abort();
+      else {
+        executionSignal.addEventListener('abort', abortFromExperiment, { once: true });
+        signal?.addEventListener('abort', abortFromOwner, { once: true });
+      }
       let rejectAborted;
       const aborted = new Promise((_, reject) => {
         rejectAborted = () => reject(new Error('MISSION_TASK_ABORTED'));
@@ -300,7 +301,8 @@ export async function runMissionTaskGraph({
         return { taskId, claimed: true, status: cancelledBeforeExecution ? 'cancelled' : definitiveRejection ? 'blocked' : 'unknown', reason };
       } finally {
         clearTimeout(timer);
-        executionSignal.removeEventListener('abort', abortFromParent);
+        executionSignal.removeEventListener('abort', abortFromExperiment);
+        signal?.removeEventListener('abort', abortFromOwner);
         if (rejectAborted) controller.signal.removeEventListener('abort', rejectAborted);
       }
     }));
