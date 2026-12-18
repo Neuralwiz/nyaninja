@@ -189,7 +189,8 @@ test('xAI model reserves mission spend before every provider request and settles
   const model = createXaiResponsesModel({
     apiKey: 'xai-test-secret',
     costBudget,
-    costReservationMicroUsd: 150_000,
+    costReservationMicroUsd: 10_000,
+    maxOutputTokens: 64,
     fetchImpl: async () => {
       requests++;
       return sse({ type: 'response.completed', response: {
@@ -202,7 +203,7 @@ test('xAI model reserves mission spend before every provider request and settles
   assert.equal(result.text, 'budgeted');
   assert.equal(requests, 1);
   assert.equal(reservations.length, 1);
-  assert.equal(reservations[0].amountMicroUsd, 150_000);
+  assert.equal(reservations[0].amountMicroUsd, 10_000);
   assert.match(reservations[0].reservationId, /^[a-f0-9-]{36}$/);
   assert.deepEqual(settlements.map(item => ({
     actualMicroUsd: item.actualMicroUsd, costSource: item.costSource, outcome: item.outcome
