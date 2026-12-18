@@ -9,7 +9,7 @@ function fixture({ revision = 12, status = 'awaiting_verification', buildResult 
   const checks = ['project_build', 'compiled_artifact_browser_run', 'independent_verifier']
     .map(id => ({ id, status: 'not_run' }));
   let mission = {
-    projectId: 'project-1', missionId: 'mission-1', planDigest: digest('p'),
+    projectId: 'project-1', missionId: 'mission-1', planDigest: 'd'.repeat(64),
     repairVerification: {
       actionDigest: digest('a'), capsuleSha256: digest('b'), sourceRevision: 12,
       attempt: 0, status, startedAt: null, checks
