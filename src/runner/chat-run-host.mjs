@@ -10,7 +10,7 @@ import { handleXaiChat, publicRepairControlEnvironment } from './worker-api.mjs'
 export class NyaNinjaChatRunHost extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
-    this.env = env;
+    this.repairCoordinator = env.REPAIR_COORDINATOR;
     this.host = createChatLiveRunHost({
       storage: ctx.storage,
       runChat: ({ url, headers, body, epoch, recoveryProof, missionContinuation }) => handleXaiChat(
@@ -49,7 +49,7 @@ export class NyaNinjaChatRunHost extends DurableObject {
         return new Response('{"ok":false,"error":"MISSION_CONTINUATION_GRANT_INVALID"}', { status: 400 });
       }
       try {
-        const namespace = this.env.REPAIR_COORDINATOR;
+        const namespace = this.repairCoordinator;
         if (typeof namespace?.getByName !== 'function') throw new Error('MISSION_CONTINUATION_COORDINATOR_UNAVAILABLE');
         const project = namespace.getByName(grant.projectId);
         const consumed = await project.consumeMissionContinuationHandoff({
