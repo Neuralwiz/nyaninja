@@ -21,6 +21,34 @@ function registry({ failing = false, payloadChars = 200 } = {}) {
   return { reg, reads: () => reads };
 }
 
+test('adaptive replanning preserves step identity across reorder and allocates new IDs monotonically', () => {
+  let memory = createMissionMemory({ goal: 'Build and verify a browser task' });
+  memory = applyPlanUpdate(memory, { plan: [
+    { title: 'Inspect the target site', status: 'done' },
+    { title: 'Implement the change', status: 'in_progress' },
+    { title: 'Verify the result', status: 'pending' }
+  ] }).memory;
+  const originalIds = Object.fromEntries(memory.plan.map(step => [step.title, step.id]));
+
+  memory = applyPlanUpdate(memory, { plan: [
+    { title: 'Verify the result', status: 'in_progress', note: 'New evidence changed the next priority' },
+    { title: 'Inspect the target site', status: 'done' },
+    { title: 'Implement the change', status: 'pending' },
+    { title: 'Run an adversarial check', status: 'pending' }
+  ] }).memory;
+
+  assert.equal(memory.plan.find(step => step.title === 'Inspect the target site').id, originalIds['Inspect the target site']);
+  assert.equal(memory.plan.find(step => step.title === 'Implement the change').id, originalIds['Implement the change']);
+  assert.equal(memory.plan.find(step => step.title === 'Verify the result').id, originalIds['Verify the result']);
+  assert.equal(memory.plan.find(step => step.title === 'Run an adversarial check').id, 4);
+  assert.equal(new Set(memory.plan.map(step => step.id)).size, memory.plan.length);
+
+  memory = applyPlanUpdate(memory, { goal: 'A new unrelated mission', plan: [
+    { title: 'Start fresh', status: 'in_progress' }
+  ] }).memory;
+  assert.equal(memory.plan[0].id, 1, 'a new goal starts a new plan identity space');
+});
+
 test('working memory: plan updates are validated, bounded and only cite receipts that exist', () => {
   let memory = createMissionMemory({ goal: 'Research Godot 4.5' });
   const tooMany = Array.from({ length: 40 }, (_, index) => ({ title: 'Step ' + index, status: index < 2 ? 'in_progress' : 'pending' }));
