@@ -73,18 +73,18 @@ test('xAI Responses adapter returns streamed final text and serializes tool outp
 });
 
 
-test('xAI Responses adapter classifies provider-incomplete streams as retryable', async () => {
+test('xAI Responses adapter marks incomplete streams as ambiguous and not automatically retryable', async () => {
   const model = createXaiResponsesModel({
     apiKey: 'xai-test-secret',
     fetchImpl: async () => sse({ type: 'response.incomplete', response: { status: 'incomplete' } })
   });
   await assert.rejects(
     model.complete({ messages: [{ role: 'user', content: 'Continue' }] }),
-    error => error.code === 'XAI_RESPONSE_INCOMPLETE' && error.retryable === true
+    error => error.code === 'XAI_RESPONSE_INCOMPLETE' && error.retryable === false
   );
 });
 
-test('xAI Responses adapter normalizes mid-stream transport failures for bounded retry', async () => {
+test('xAI Responses adapter marks mid-stream transport failures as ambiguous and not automatically retryable', async () => {
   const model = createXaiResponsesModel({
     apiKey: 'xai-test-secret',
     fetchImpl: async () => new Response(new ReadableStream({
@@ -93,7 +93,7 @@ test('xAI Responses adapter normalizes mid-stream transport failures for bounded
   });
   await assert.rejects(
     model.complete({ messages: [{ role: 'user', content: 'Continue' }] }),
-    error => error.code === 'XAI_NETWORK_ERROR' && error.retryable === true
+    error => error.code === 'XAI_NETWORK_ERROR' && error.retryable === false
   );
 });
 
@@ -268,7 +268,48 @@ test('xAI model fails closed before contacting provider when mission ceiling is 
   assert.equal(requests, 0);
 });
 
-test('xAI reasoning fallback reserves and conservatively settles each provider attempt', async () => {
+
+test('xAI explicit HTTP 429 releases its reservation and remains safe to retry', async () => {
+  const settlements = [];
+  const model = createXaiResponsesModel({
+    apiKey: 'xai-test-secret',
+    costBudget: {
+      async reserve() { return { reserved: true }; },
+      async settle(input) { settlements.push(input); return { settled: true }; }
+    },
+    fetchImpl: async () => new Response('{"error":{"message":"rate limit exceeded"}}', {
+      status: 429, headers: { 'content-type': 'application/json', 'retry-after': '0' }
+    })
+  });
+  await assert.rejects(
+    model.complete({ messages: [{ role: 'user', content: 'Retry later' }] }),
+    error => error.code === 'XAI_RATE_LIMITED' && error.retryable === true
+  );
+  assert.deepEqual(settlements.map(item => ({
+    actualMicroUsd: item.actualMicroUsd, costSource: item.costSource, outcome: item.outcome
+  })), [{ actualMicroUsd: 0, costSource: 'estimate', outcome: 'failed' }]);
+});
+
+test('generic HTTP 400 is not retried as a reasoning-parameter fallback', async () => {
+  let requests = 0;
+  const model = createXaiResponsesModel({
+    apiKey: 'xai-test-secret',
+    reasoningEffort: 'low',
+    fetchImpl: async () => {
+      requests++;
+      return new Response('{"error":{"code":"invalid_request","param":"input","message":"invalid input"}}', {
+        status: 400, headers: { 'content-type': 'application/json' }
+      });
+    }
+  });
+  await assert.rejects(
+    model.complete({ messages: [{ role: 'user', content: 'Bad request' }] }),
+    error => error.code === 'XAI_REQUEST_REJECTED' && error.retryable === false
+  );
+  assert.equal(requests, 1);
+});
+
+test('xAI reasoning fallback is limited to a positively identified unsupported reasoning parameter', async () => {
   const reservations = [], settlements = [];
   let requests = 0;
   const stream = 'data: ' + JSON.stringify({ type: 'response.completed', response: {
@@ -285,7 +326,7 @@ test('xAI reasoning fallback reserves and conservatively settles each provider a
     fetchImpl: async () => {
       requests++;
       return requests === 1
-        ? new Response('{"error":{"code":"invalid_request"}}', { status: 400 })
+        ? new Response('{"error":{"code":"unsupported_parameter","param":"reasoning.effort","message":"reasoning.effort is not supported"}}', { status: 400 })
         : new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
     }
   });
@@ -293,6 +334,6 @@ test('xAI reasoning fallback reserves and conservatively settles each provider a
   assert.equal(result.text, 'ok');
   assert.equal(reservations.length, 2);
   assert.equal(settlements.length, 2);
-  assert.deepEqual(settlements.map(item => item.costSource), ['conservative_estimate', 'estimate']);
-  assert.deepEqual(settlements.map(item => item.actualMicroUsd), [150_000, 80]);
+  assert.deepEqual(settlements.map(item => item.costSource), ['estimate', 'estimate']);
+  assert.deepEqual(settlements.map(item => item.actualMicroUsd), [0, 80]);
 });
