@@ -169,7 +169,8 @@ export function decideMissionContinuation({
   }
 
   const failed = readiness.find(item =>
-    ['failed', 'cancelled', 'blocked', 'verification_failed', 'unknown'].includes(item.status)
+    ['failed', 'cancelled', 'verification_failed', 'unknown'].includes(item.status) ||
+    (item.status === 'blocked' && !String(item.reason ?? '').startsWith('DEPENDENCY_NOT_VERIFIED:'))
   );
   if (failed) return decision('blocked', 'MISSION_TASK_GRAPH_BLOCKED', {
     taskId: failed.taskId, taskStatus: failed.status, detail: failed.reason
@@ -177,6 +178,10 @@ export function decideMissionContinuation({
   const unverified = readiness.find(item => item.status === 'needs_verification');
   if (unverified) return decision('verify', 'MISSION_TASK_REQUIRES_VERIFICATION', {
     taskId: unverified.taskId, readiness
+  });
+  const blocked = readiness.find(item => item.status === 'blocked');
+  if (blocked) return decision('blocked', 'MISSION_TASK_GRAPH_BLOCKED', {
+    taskId: blocked.taskId, taskStatus: blocked.status, detail: blocked.reason
   });
   const running = readiness.filter(item => item.status === 'running');
   if (running.length) return decision('wait', 'MISSION_TASKS_STILL_RUNNING', {
