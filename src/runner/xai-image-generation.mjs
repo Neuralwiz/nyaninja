@@ -96,7 +96,7 @@ export async function editXaiGameImage({
   if (!response?.ok) {
     let payload = null;
     try { payload = await response.clone().json(); } catch {}
-    throw imageError('XAI_IMAGE_EDIT_HTTP_' + String(response?.status ?? 0), normalizedUsage(payload?.usage));
+    throw imageError('XAI_IMAGE_EDIT_HTTP_' + String(response?.status ?? 0), normalizedUsage(payload?.usage) ?? (response?.status === 429 ? { costUsd: 0 } : null));
   }
   const contentLength = Number(response.headers?.get?.('content-length'));
   if (Number.isFinite(contentLength) && contentLength > MAX_XAI_IMAGE_RESPONSE_BYTES) {
@@ -170,7 +170,7 @@ export async function generateXaiGameImage({
   if (!response?.ok) {
     let payload = null;
     try { payload = await response.clone().json(); } catch {}
-    throw imageError('XAI_IMAGE_GENERATION_HTTP_' + String(response?.status ?? 0), normalizedUsage(payload?.usage));
+    throw imageError('XAI_IMAGE_GENERATION_HTTP_' + String(response?.status ?? 0), normalizedUsage(payload?.usage) ?? (response?.status === 429 ? { costUsd: 0 } : null));
   }
   const contentLength = Number(response.headers?.get?.('content-length'));
   if (Number.isFinite(contentLength) && contentLength > MAX_XAI_IMAGE_RESPONSE_BYTES) {
