@@ -204,8 +204,10 @@ test('browser tools run fixed programs, verify the result and never report a bro
   reply = completed({ kind: 'act', target: { found: true }, before: state(), after: state() });
   assert.equal((await act.execute({ type: 'click', ref: 'e4' })).status, 'no_effect');
   reply = completed({ kind: 'snapshot', snapshot: { url: 'https://example.com/', title: 'Example', nodes: [{ ref: 'e1', role: 'link', name: 'More' }], totalNodes: 1, text: 'Example Domain' } });
-  const observed = await snapshot.execute({});
+  assert.deepEqual(snapshot.inputSchema.properties.maxText, { type: 'integer', minimum: 1000, maximum: 20000 });
+  const observed = await snapshot.execute({ maxText: 9000 });
   assert.equal(observed.status, 'ok');
+  assert.match(programs.at(-1), /\\\"maxText\\\":9000/);
   assert.equal(snapshot.toReceiptOutput({ output: observed }).screenshot.delivered, true);
   assert.equal(observed.snapshot.websiteMap.schema, 'nyaninja/website-map/v1');
   const receipt = snapshot.toReceiptOutput({ output: observed });
