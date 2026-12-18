@@ -1,29 +1,221 @@
-.asset-library-backdrop{position:fixed;z-index:80;inset:0;background:rgba(2,4,8,.62);backdrop-filter:blur(8px)}
-.asset-library{position:fixed;z-index:81;inset:calc(var(--studio-header-height,56px) + 12px) 18px 18px auto;width:min(760px,calc(100vw - 36px));display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--line-2);border-radius:20px;background:var(--ink-1);box-shadow:0 24px 90px rgba(0,0,0,.5);color:var(--text-1)}
-.asset-library[hidden],.asset-library-backdrop[hidden]{display:none}
-.asset-library-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:22px 24px 14px;border-bottom:1px solid var(--line-1)}
-.asset-library-eyebrow{color:var(--text-4);font-size:10px;font-weight:700;letter-spacing:.14em}
-.asset-library-head h2{margin:5px 0 3px;font-size:22px;letter-spacing:-.04em}
-.asset-library-head p{margin:0;color:var(--text-3);font-size:13px}
-.asset-library-close{width:38px;height:38px;border:0;border-radius:12px;background:var(--ink-3);color:var(--text-2);font-size:25px;line-height:1}
-.asset-library-budget{display:flex;align-items:center;gap:12px;padding:12px 24px;border-bottom:1px solid var(--line-1);font-size:12px}
-.asset-budget-label{color:var(--text-3)}.asset-budget-value{font-size:14px}.asset-budget-detail{color:var(--text-4)}
-.asset-library-toolbar{display:flex;align-items:center;justify-content:space-between;padding:12px 24px 4px;color:var(--text-3);font-size:12px}
-.asset-library-toolbar button,.asset-card-actions button{min-height:34px;padding:0 12px;border:1px solid var(--line-2);border-radius:10px;background:transparent;color:var(--text-2);font:inherit}
-.asset-library-toolbar button:hover,.asset-card-actions button:hover{border-color:var(--accent-line);color:var(--accent-strong)}
-.asset-library-status{margin:10px 24px;color:var(--text-3);font-size:13px}
-.asset-library-grid{min-height:0;flex:1;overflow:auto;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;gap:12px;padding:8px 24px 20px}
-.asset-card{min-width:0;overflow:hidden;border:1px solid var(--line-1);border-radius:14px;background:var(--ink-2)}
-.asset-card-media{display:grid;place-items:center;aspect-ratio:16/9;overflow:hidden;background:var(--ink-0);color:var(--text-4);font-size:12px}
-.asset-card-media img{width:100%;height:100%;object-fit:contain}
-.asset-file-icon{padding:16px;text-align:center}
-.asset-card-details{display:flex;flex-direction:column;gap:5px;padding:12px}
-.asset-card-title{overflow:hidden;font-size:13px;text-overflow:ellipsis;white-space:nowrap}
-.asset-card-identity,.asset-card-meta,.asset-card-hash{color:var(--text-4);font-size:11px}
-.asset-card-path{overflow-wrap:anywhere;color:var(--text-3);font-size:10px}
-.asset-card-hash{font-family:var(--font-mono)}
-.asset-card-actions{padding-top:5px}
-.asset-card-actions button{width:100%;min-height:38px}
-.asset-library-footnote{margin:0;padding:12px 24px 16px;border-top:1px solid var(--line-1);color:var(--text-4);font-size:11px;line-height:1.55}
-@media(max-width:700px){.asset-library{inset:0;width:100%;border:0;border-radius:0;padding-top:env(safe-area-inset-top,0);padding-bottom:env(safe-area-inset-bottom,0)}.asset-library-head{padding:18px 16px 12px}.asset-library-budget{padding:11px 16px}.asset-library-toolbar{padding:10px 16px 2px}.asset-library-status{margin:10px 16px}.asset-library-grid{grid-template-columns:1fr;gap:10px;padding:8px 16px 16px}.asset-card{display:grid;grid-template-columns:112px minmax(0,1fr)}.asset-card-media{aspect-ratio:1/1;min-height:112px}.asset-card-details{padding:10px}.asset-library-footnote{padding:10px 16px 14px}}
-@media(prefers-reduced-motion:reduce){.asset-library-backdrop{backdrop-filter:none}}
+.asset-library-backdrop {
+  position:fixed;
+  z-index:80;
+  inset:0;
+  background:rgba(2,4,8,.62);
+  backdrop-filter:blur(8px)
+}
+.asset-library {
+  position:fixed;
+  z-index:81;
+  inset:calc(var(--studio-header-height,56px) + 12px) 18px 18px auto;
+  width:min(760px,calc(100vw - 36px));
+  display:flex;
+  flex-direction:column;
+  overflow:hidden;
+  border:1px solid var(--line-2);
+  border-radius:20px;
+  background:var(--ink-1);
+  box-shadow:0 24px 90px rgba(0,0,0,.5);
+  color:var(--text-1)
+}
+.asset-library[hidden],.asset-library-backdrop[hidden] {
+  display:none
+}
+.asset-library-head {
+  display:flex;
+  align-items:flex-start;
+  justify-content:space-between;
+  gap:16px;
+  padding:22px 24px 14px;
+  border-bottom:1px solid var(--line-1)
+}
+.asset-library-eyebrow {
+  color:var(--text-4);
+  font-size:10px;
+  font-weight:700;
+  letter-spacing:.14em
+}
+.asset-library-head h2 {
+  margin:5px 0 3px;
+  font-size:22px;
+  letter-spacing:-.04em
+}
+.asset-library-head p {
+  margin:0;
+  color:var(--text-3);
+  font-size:13px
+}
+.asset-library-close {
+  width:38px;
+  height:38px;
+  border:0;
+  border-radius:12px;
+  background:var(--ink-3);
+  color:var(--text-2);
+  font-size:25px;
+  line-height:1
+}
+.asset-library-budget {
+  display:flex;
+  align-items:center;
+  gap:12px;
+  padding:12px 24px;
+  border-bottom:1px solid var(--line-1);
+  font-size:12px
+}
+.asset-budget-label {
+  color:var(--text-3)
+}
+.asset-budget-value {
+  font-size:14px
+}
+.asset-budget-detail {
+  color:var(--text-4)
+}
+.asset-library-toolbar {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  padding:12px 24px 4px;
+  color:var(--text-3);
+  font-size:12px
+}
+.asset-library-toolbar button,.asset-card-actions button {
+  min-height:34px;
+  padding:0 12px;
+  border:1px solid var(--line-2);
+  border-radius:10px;
+  background:transparent;
+  color:var(--text-2);
+  font:inherit
+}
+.asset-library-toolbar button:hover,.asset-card-actions button:hover {
+  border-color:var(--accent-line);
+  color:var(--accent-strong)
+}
+.asset-library-status {
+  margin:10px 24px;
+  color:var(--text-3);
+  font-size:13px
+}
+.asset-library-grid {
+  min-height:0;
+  flex:1;
+  overflow:auto;
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  align-content:start;
+  gap:12px;
+  padding:8px 24px 20px
+}
+.asset-card {
+  min-width:0;
+  overflow:hidden;
+  border:1px solid var(--line-1);
+  border-radius:14px;
+  background:var(--ink-2)
+}
+.asset-card-media {
+  display:grid;
+  place-items:center;
+  aspect-ratio:16/9;
+  overflow:hidden;
+  background:var(--ink-0);
+  color:var(--text-4);
+  font-size:12px
+}
+.asset-card-media img {
+  width:100%;
+  height:100%;
+  object-fit:contain
+}
+.asset-file-icon {
+  padding:16px;
+  text-align:center
+}
+.asset-card-details {
+  display:flex;
+  flex-direction:column;
+  gap:5px;
+  padding:12px
+}
+.asset-card-title {
+  overflow:hidden;
+  font-size:13px;
+  text-overflow:ellipsis;
+  white-space:nowrap
+}
+.asset-card-identity,.asset-card-meta,.asset-card-hash {
+  color:var(--text-4);
+  font-size:11px
+}
+.asset-card-path {
+  overflow-wrap:anywhere;
+  color:var(--text-3);
+  font-size:10px
+}
+.asset-card-hash {
+  font-family:var(--font-mono)
+}
+.asset-card-actions {
+  padding-top:5px
+}
+.asset-card-actions button {
+  width:100%;
+  min-height:38px
+}
+.asset-library-footnote {
+  margin:0;
+  padding:12px 24px 16px;
+  border-top:1px solid var(--line-1);
+  color:var(--text-4);
+  font-size:11px;
+  line-height:1.55
+}
+@media(max-width:700px) {
+  .asset-library {
+    inset:0;
+    width:100%;
+    border:0;
+    border-radius:0;
+    padding-top:env(safe-area-inset-top,0);
+    padding-bottom:env(safe-area-inset-bottom,0)
+  }
+  .asset-library-head {
+    padding:18px 16px 12px
+  }
+  .asset-library-budget {
+    padding:11px 16px
+  }
+  .asset-library-toolbar {
+    padding:10px 16px 2px
+  }
+  .asset-library-status {
+    margin:10px 16px
+  }
+  .asset-library-grid {
+    grid-template-columns:1fr;
+    gap:10px;
+    padding:8px 16px 16px
+  }
+  .asset-card {
+    display:grid;
+    grid-template-columns:112px minmax(0,1fr)
+  }
+  .asset-card-media {
+    aspect-ratio:1/1;
+    min-height:112px
+  }
+  .asset-card-details {
+    padding:10px
+  }
+  .asset-library-footnote {
+    padding:10px 16px 14px
+  }
+}
+@media(prefers-reduced-motion:reduce) {
+  .asset-library-backdrop {
+    backdrop-filter:none
+  }
+}
