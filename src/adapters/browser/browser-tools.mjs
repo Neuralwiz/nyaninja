@@ -115,7 +115,9 @@ export function createBrowserTools({
       return output;
     },
     toModelOutput: ({ output }) => output?.status === 'ok'
-      ? withImage('browser_snapshot ok. Use refs from this snapshot with browser_act or browser_act_sequence' + (output.marked ? '; the screenshot shows each ref as a labelled box' : '') + '.\n' + snapshotModelText(output.snapshot) + noticeText(output), output, true)
+      ? withImage('browser_snapshot ok. Use refs from this snapshot with browser_act or browser_act_sequence' + (output.marked ? '; the screenshot shows each ref as a labelled box' : '') + '.\n' +
+        (output.worldState ? 'Browser World State: ' + JSON.stringify({ seq: output.worldState.seq, digest: output.worldState.digest, observedAt: output.worldState.observedAt, totalElements: output.worldState.totalElements, diff: output.worldState.diff }) + '\n' : '') +
+        snapshotModelText(output.snapshot) + noticeText(output), output, true)
       : [{ type: 'input_text', text: JSON.stringify({ status: output?.status, reason: output?.reason }) + noticeText(output) }],
     toReceiptOutput: ({ output }) => browserReceipt(output)
   };
