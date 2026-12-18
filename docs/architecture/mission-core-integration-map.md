@@ -170,7 +170,7 @@ The repository has multiple open branches changing overlapping Mission, Runner, 
 - keep a PR draft if any required proof is pending, failed or belongs to an older SHA;
 - do not merge or deploy based on a green check from a different commit.
 
-PR #249 is the current delivery-evidence candidate. Its first observed CI failure was a literal escaped newline accidentally inserted into the Mission reducer's screenshot-digest guard. That defect was corrected on its feature branch; the new head must pass CI before the delivery contract is accepted.
+PR #249 is the current delivery-evidence candidate. Its first observed CI failure was a literal escaped newline accidentally inserted into the Mission reducer's screenshot-digest guard. That defect was corrected on its feature branch. The next exact-head run then exposed a test fixture whose Runner activity referenced a different plan digest than the active Mission, so the collector correctly ignored it and the test failed to exercise the missing-settlement path. The fixture is now bound to the Mission's actual plan digest on head `1650b7ac...`; its exact-head CI is queued. The contract is not accepted until that run passes.
 
 ## Safe migration sequence
 
