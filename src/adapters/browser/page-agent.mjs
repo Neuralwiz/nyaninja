@@ -138,6 +138,7 @@ export function nyaninjaPage(op, input = {}) {
         ref: prefix + 'form' + Math.max(0, Array.from(form.ownerDocument.forms || []).indexOf(form)),
         label: clean(form.getAttribute('aria-label') || form.getAttribute('name') || form.id || form.querySelector('legend')?.textContent, 80) || null,
         method: String(form.getAttribute('method') || 'get').toLowerCase(),
+        action: (() => { try { const url = new URL(form.action || location.href, location.href); return url.origin + url.pathname; } catch { return null; } })(),
         search: form.getAttribute('role') === 'search' || Boolean(form.querySelector('input[type=search]')),
         password: Boolean(form.querySelector('input[type=password]')),
         // Structural metadata only: never collect values, checked state, or selected form data.
