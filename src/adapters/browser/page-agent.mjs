@@ -139,7 +139,15 @@ export function nyaninjaPage(op, input = {}) {
         label: clean(form.getAttribute('aria-label') || form.getAttribute('name') || form.id || form.querySelector('legend')?.textContent, 80) || null,
         method: String(form.getAttribute('method') || 'get').toLowerCase(),
         search: form.getAttribute('role') === 'search' || Boolean(form.querySelector('input[type=search]')),
-        password: Boolean(form.querySelector('input[type=password]'))
+        password: Boolean(form.querySelector('input[type=password]')),
+        // Structural metadata only: never collect values, checked state, or selected form data.
+        controls: Array.from(form.elements || []).slice(0, 32).map(control => ({
+          tag: String(control.tagName || '').toLowerCase(),
+          type: String(control.getAttribute?.('type') || '').toLowerCase(),
+          name: clean(control.getAttribute?.('name') || control.id || '', 80),
+          required: Boolean(control.required || control.getAttribute?.('aria-required') === 'true'),
+          sensitive: ['input', 'textarea'].includes(String(control.tagName || '').toLowerCase()) && isSensitive(control)
+        }))
       } : null
     };
   };
