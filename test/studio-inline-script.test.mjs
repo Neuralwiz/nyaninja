@@ -154,7 +154,7 @@ test('turn steps describe the actual work and never the plumbing around it', () 
     assert.match(quiet, new RegExp('"' + phase + '"'), phase + ' must stay out of the chat');
   }
   const handlers = source.slice(source.indexOf('function turnStreamHandlers'), source.indexOf('function addChatMessage'));
-  assert.doesNotMatch(handlers, /onActivity/, 'live activity duplicates status and is not rendered');
+  assert.doesNotMatch(handlers, /onActivity/, 'projected activity remains deduplicated against the visible status timeline');
 });
 
 test('one composer button is always the right action: Skicka, Stoppa or Klar', () => {
