@@ -290,8 +290,6 @@ body { -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility; }
   .studio .studio-rail { overscroll-behavior:contain; }
   .rail-chat button,.rail-projects button,.rail-tools-item { min-height:44px; }
   .studio .chat-message.assistant .message-body.is-draft::after { height:1em; }
-
-@media (max-width:700px) {
   :root { --studio-header-base:56px; }
   .studio .studio-header { gap:8px;padding-inline:12px; }
   .studio-menu-toggle { width:36px;height:36px; }
@@ -353,8 +351,6 @@ body { -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility; }
 @media (prefers-reduced-motion:reduce) {
   .studio .chat-message.assistant .message-body.is-draft::after { animation:none;opacity:1; }
   .rail-chat,.attach-screenshot,.studio .send { transition:none; }
-
-@media (prefers-reduced-motion:reduce) {
   .starter,.studio-header,.prompt-row,.studio .send,.rail-chat button,.message-body.markdown a { transition:none; }
   .operator-empty .identity { transform:none; }
 }
