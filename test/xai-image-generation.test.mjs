@@ -84,7 +84,7 @@ test('generation fails closed on moderation, HTTP errors, missing image data and
   await assert.rejects(() => generateXaiGameImage({
     apiKey: 'key', prompt: 'test',
     fetchImpl: async () => responseFor({}, { status: 429, ok: false })
-  }), /XAI_IMAGE_GENERATION_HTTP_429/);
+  }), error => error.code === 'XAI_IMAGE_GENERATION_HTTP_429' && error.usage?.costUsd === 0);
 
   await assert.rejects(() => generateXaiGameImage({
     apiKey: 'key', prompt: 'test',
