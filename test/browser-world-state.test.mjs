@@ -19,8 +19,7 @@ test('browser world observation strips URL secrets and never persists field valu
   const result = compactBrowserWorldObservation(snapshot);
   const serialized = JSON.stringify(result);
   assert.equal(result.url, 'https://example.com/catalog');
-  assert.match(result.elements[0].name, /\[email\]/);
-  assert.match(result.elements[0].name, /\\[email\\]/);
+  assert.ok(result.elements[0].name.includes('[email]'));
   const redacted = compactBrowserWorldObservation(page([node('safe', { name: 'Contact person@example.com number 123456789 token xai-1234567890abcdefghijk' })]));
   assert.ok(redacted.elements[0].name.includes('[email]'));
   assert.ok(redacted.elements[0].name.includes('[number]'));
