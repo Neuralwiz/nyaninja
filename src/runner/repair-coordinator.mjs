@@ -432,7 +432,6 @@ export class RepairCoordinator extends DurableObject {
       projectId, missionId, planDigest, runId: previousRunId,
       attemptId: previousAttemptId, generation: previousGeneration
     });
-    const authorization = await this.missionRunLeaseStore.getContinuationAuthorization({ missionId, now });
     const decision = decideMissionContinuation({
       mission, taskStates, checkpoint, authorization,
       runFence: lease, runnerSettlement,
