@@ -804,7 +804,7 @@ export async function runAgent({
     try { if (typeof tool.toReceiptOutput === 'function') receiptOutput=tool.toReceiptOutput({output}); }
     catch { receiptOutput={status:'output_redacted',reason:'RECEIPT_TRANSFORM_FAILED'}; }
     await idempotency.update(key,{runId,status:'completed',executionId,tool:tool.name,contractDigest:tool.contractDigest,arguments:call.arguments,output:receiptOutput});
-    const receipt=await record({kind:'tool',name:tool.name,status:'ok',input:call.arguments,output:{contractDigest:tool.contractDigest,value:receiptOutput},startedAt:toolStartedAt});
+    const receipt=await record({kind:'tool',name:tool.name,status:'ok',input:call.arguments,output:receiptOutput,startedAt:toolStartedAt});
     let modelContent=bounded({output:receiptOutput,receipt:receipt.id});
     try {
      if (typeof tool.toModelOutput === 'function') {
@@ -822,7 +822,7 @@ export async function runAgent({
     const status=interrupted&&tool.risk==='read'?'cancelled':(error?.message==='TOOL_TIMEOUT_UNKNOWN'||error?.message==='RUN_TIME_BUDGET'||error?.message==='TOOL_OUTPUT_SCHEMA_INVALID'||interrupted)?'unknown':'failed';
     await idempotency.update(key,{runId,status,executionId,operationId:key,tool:tool.name,contractDigest:tool.contractDigest,arguments:call.arguments});
     const diagnostic=safeToolDiagnostic(error?.message||error);
-    const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{contractDigest:tool.contractDigest,error:diagnostic,idempotencyKey:key,operationId:key,effectState:status==='unknown'?'reconciliation_required':'failed',...(error?.validation?{validation:error.validation}:{})},startedAt:toolStartedAt});
+    const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{error:diagnostic,idempotencyKey:key,operationId:key,effectState:status==='unknown'?'reconciliation_required':'failed',...(error?.validation?{validation:error.validation}:{})},startedAt:toolStartedAt});
     const rawFailure=String(error?.message||'TOOL_EXECUTION_FAILED');
     const failureCode=/^[A-Z0-9_:-]{1,100}$/.test(rawFailure)?rawFailure:'TOOL_EXECUTION_FAILED';
     const diagnosis=classifyExecutionBlocker({code:failureCode,toolName:tool.name,availabilityReason:tool.availabilityReason,message:rawFailure});
