@@ -6738,25 +6738,38 @@ export async function handleRepairControlRequest(request, env) {
           return response(409, { ok: false, error: 'MISSION_CONTINUATION_ORIGINAL_GOAL_UNAVAILABLE' });
         }
         const ip = request.headers.get('cf-connecting-ip') || 'unknown';
-        const hosted = await liveRunHost(env, projectId, missionId).fetch('https://live-run/continue', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            url: request.url,
-            headers: { 'cf-connecting-ip': ip, 'x-nyaninja-project-key': access.projectKey },
-            body: {
-              projectId, missionId, message: originalGoal,
-              clientMessageId: 'mission-continuation-' + claimId
-            },
-            handoff: {
-              projectId, missionId, token: handoff.token,
-              authorizationId: authorization.authorizationId,
-              planDigest: mission.planDigest, claimId, runId, attemptId,
-              generation: claim.generation
-            }
-          })
-        });
+        let hosted;
+        try {
+          hosted = await liveRunHost(env, projectId, missionId).fetch('https://live-run/continue', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              url: request.url,
+              headers: { 'cf-connecting-ip': ip, 'x-nyaninja-project-key': access.projectKey },
+              body: {
+                projectId, missionId, message: originalGoal,
+                clientMessageId: 'mission-continuation-' + claimId
+              },
+              handoff: {
+                projectId, missionId, token: handoff.token,
+                authorizationId: authorization.authorizationId,
+                planDigest: mission.planDigest, claimId, runId, attemptId,
+                generation: claim.generation
+              }
+            })
+          });
+        } catch (error) {
+          await project.revokeMissionContinuationHandoff({ projectId, claimId });
+          await project.settleMissionRun({
+            missionId, runId, attemptId, generation: claim.generation,
+            status: 'unknown', now: Date.now()
+          });
+          return response(503, {
+            ok: false, error: String(error?.message ?? 'MISSION_CONTINUATION_HOST_UNAVAILABLE').slice(0, 120)
+          });
+        }
         if (!hosted.ok) {
+          await project.revokeMissionContinuationHandoff({ projectId, claimId });
           await project.settleMissionRun({
             missionId, runId, attemptId, generation: claim.generation,
             status: 'unknown', now: Date.now()
