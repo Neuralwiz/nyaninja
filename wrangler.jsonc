@@ -11,7 +11,7 @@
   ],
   "limits": { "cpu_ms": 120000 },
   "observability": {
-    "enabled": true, "head_sampling_rate": 1,
+    "enabled": true, "head_sampling_rate": 1, "redact_query_string": true,
     "logs": { "enabled": true, "head_sampling_rate": 1, "invocation_logs": true },
     "traces": { "enabled": true, "head_sampling_rate": 0.1 }
   },
