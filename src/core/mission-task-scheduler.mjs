@@ -407,7 +407,10 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
           leaseExpired = true;
           return;
         }
-        storage.kv.put(key, { taskId: input.taskId, claimId: input.claimId, state: clone(input.state) });
+        // Preserve the claim identity in the state projection as well as the row envelope.
+        // Downstream Runner evidence builders consume getTaskStates(), not raw storage rows.
+        storage.kv.put(key, { taskId: input.taskId, claimId: input.claimId,
+          state: { ...clone(input.state), claimId: input.claimId } });
         settled = true;
       });
       if (leaseExpired) fail('MISSION_TASK_LEASE_EXPIRED');
@@ -522,7 +525,9 @@ export function createMemoryMissionTaskStore() {
         row.state = { status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN' };
         fail('MISSION_TASK_LEASE_EXPIRED');
       }
-      row.state = clone(input.state);
+      // Keep the scheduler-owned claim identity in the projected terminal state.
+      // Runner settlement evidence is bound to this exact claim after reconciliation.
+      row.state = { ...clone(input.state), claimId: input.claimId };
       row.claimId = input.claimId;
       return { settled: true };
     }
