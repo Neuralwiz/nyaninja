@@ -30,7 +30,7 @@ export const UPDATE_PLAN_TOOL = Object.freeze({
   name: 'update_plan',
   version: '1.0.0',
   description: 'Your working memory for this mission (free: no tool budget). Use it at the start of any multi-step research or engineering task, and whenever the situation changes. For research, create steps such as “search official docs”, “read top sources”, “triangulate conflicts”, “summarize verified facts”. ' +
-    '`plan` replaces the whole plan: up to 30 concrete steps, each with a status (pending, in_progress, done, blocked, skipped) and an optional short note; keep exactly one step in_progress. ' +
+    '`plan` replaces the whole plan: up to 30 concrete steps, each with a status (pending, in_progress, done, blocked, skipped) and an optional short note; keep exactly one step in_progress. Step IDs remain stable when an unchanged title is moved during replanning; do not rename a step unless its underlying work has materially changed. ' +
     '`findings` appends up to 10 short facts you have established, each citing the receipt ids (e.g. r12) that prove it. `nextStep` states what you will do next. A new `goal` starts a fresh mission and clears old findings. ' +
     'You cannot finish while steps are pending or in_progress: complete them, or mark them blocked/skipped with a reason. The plan and findings survive context compaction, so record anything you will need later.',
   inputSchema: Object.freeze({
@@ -90,12 +90,30 @@ export function applyPlanUpdate(memory, update = {}, { knownReceiptIds = new Set
     next.plan = [];
   }
   if (Array.isArray(update.plan)) {
-    next.plan = update.plan.slice(0, MISSION_LIMITS.planSteps).map((step, index) => ({
-      id: index + 1,
-      title: clean(step.title, MISSION_LIMITS.stepTitleChars),
-      status: PLAN_STATUSES.includes(step.status) ? step.status : 'pending',
-      ...(step.note ? { note: clean(step.note, MISSION_LIMITS.stepNoteChars) } : {})
-    })).filter(step => step.title);
+    // Replanning may reorder or refine the DAG. Preserve identity for unchanged work
+    // and allocate new monotonic IDs instead of silently renumbering every later step.
+    const priorByTitle = new Map();
+    let nextId = 1;
+    for (const prior of next.plan) {
+      if (Number.isSafeInteger(prior?.id) && prior.id > 0) nextId = Math.max(nextId, prior.id + 1);
+      const key = clean(prior?.title, MISSION_LIMITS.stepTitleChars).toLowerCase();
+      if (!key || !Number.isSafeInteger(prior?.id) || prior.id < 1) continue;
+      const ids = priorByTitle.get(key) ?? [];
+      ids.push(prior.id);
+      priorByTitle.set(key, ids);
+    }
+    next.plan = update.plan.slice(0, MISSION_LIMITS.planSteps).map(step => {
+      const title = clean(step.title, MISSION_LIMITS.stepTitleChars);
+      const key = title.toLowerCase();
+      const priorIds = priorByTitle.get(key);
+      const id = priorIds?.length ? priorIds.shift() : nextId++;
+      return {
+        id,
+        title,
+        status: PLAN_STATUSES.includes(step.status) ? step.status : 'pending',
+        ...(step.note ? { note: clean(step.note, MISSION_LIMITS.stepNoteChars) } : {})
+      };
+    }).filter(step => step.title);
     const active = next.plan.filter(step => step.status === 'in_progress');
     if (active.length > 1) {
       for (const step of active.slice(1)) step.status = 'pending';
