@@ -1330,16 +1330,40 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   };
 
   const durableProjectReady = Boolean(durableJournalReady && projectCoordinator);
+  let continuationReservedMicroUsd = 0;
+  const continuationReservations = new Map();
   const missionModelCostBudget = projectCoordinator && missionId &&
     typeof projectCoordinator.reserveMissionModelCost === 'function' &&
     typeof projectCoordinator.settleMissionModelCost === 'function'
     ? Object.freeze({
-        reserve: ({ reservationId, amountMicroUsd }) => projectCoordinator.reserveMissionModelCost({
-          missionId, reservationId, amountMicroUsd
-        }),
-        settle: ({ reservationId, actualMicroUsd, costSource, outcome }) => projectCoordinator.settleMissionModelCost({
-          missionId, reservationId, actualMicroUsd, costSource, outcome
-        })
+        reserve: async ({ reservationId, amountMicroUsd }) => {
+          if (missionContinuationAuthorization &&
+              (!Number.isSafeInteger(amountMicroUsd) || amountMicroUsd < 1 ||
+               continuationReservedMicroUsd + amountMicroUsd > missionContinuationAuthorization.maxModelCostMicroUsd)) {
+            return { reserved: false, duplicate: false, reason: 'MISSION_CONTINUATION_MODEL_COST_LIMIT' };
+          }
+          const result = await projectCoordinator.reserveMissionModelCost({
+            missionId, reservationId, amountMicroUsd
+          });
+          if (result?.reserved === true && missionContinuationAuthorization) {
+            continuationReservedMicroUsd += amountMicroUsd;
+            continuationReservations.set(reservationId, amountMicroUsd);
+          }
+          return result;
+        },
+        settle: async ({ reservationId, actualMicroUsd, costSource, outcome }) => {
+          const result = await projectCoordinator.settleMissionModelCost({
+            missionId, reservationId, actualMicroUsd, costSource, outcome
+          });
+          if (result?.settled === true && missionContinuationAuthorization) {
+            const reserved = continuationReservations.get(reservationId);
+            if (Number.isSafeInteger(reserved)) {
+              continuationReservedMicroUsd = Math.max(0, continuationReservedMicroUsd - reserved + actualMicroUsd);
+              continuationReservations.delete(reservationId);
+            }
+          }
+          return result;
+        }
       })
     : null;
   const localModelSelected = env.MODEL_PROVIDER === 'ollama';
@@ -3805,8 +3829,15 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   let missionExecutionCatalog = [];
   let missionRepairVerifier = null;
   let missionRepairVerifierBinding = null;
+  let continuationToolCalls = 0;
   const authorizeChatTool = async ({ tool, arguments: args }) => {
     await missionLeaseTail;
+    if (missionContinuationAuthorization) {
+      if (continuationToolCalls >= missionContinuationAuthorization.maxToolCalls) {
+        return { allowed: false, reason: 'MISSION_CONTINUATION_TOOL_CALL_LIMIT' };
+      }
+      continuationToolCalls += 1;
+    }
     if (missionLeaseLost) return { allowed: false, reason: 'MISSION_RUN_LEASE_LOST' };
     if (projectCoordinator && missionId) {
       try {
