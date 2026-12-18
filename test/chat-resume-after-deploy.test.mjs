@@ -22,8 +22,10 @@ test('a run killed by a deploy is resumable only with a host-bound termination p
 
 test('chat recovery reuses privately persisted image attachments and exposes missing ones honestly', async () => {
   const api = await read('../src/runner/worker-api.mjs');
+  const projection = await read('../src/runner/project-memory-projection.mjs');
   const studio = await read('../demo/studio/studio.js');
-  assert.ok(api.includes("attachmentAvailable: /^[a-f0-9]{64}$/.test(payload.attachmentId ?? '')"));
+  assert.match(api, /projectChatMessagesFromEvents/);
+  assert.ok(projection.includes("attachmentAvailable: /^[a-f0-9]{64}$/.test(payload.attachmentId ?? '')"));
   assert.match(api, /imageAvailable: latestUser\.attachmentAvailable === true/);
   assert.match(studio, /pendingRun\?\.imageAttached===true&&pendingRun\.imageAvailable!==true/);
   assert.doesNotMatch(studio, /pendingRun\.status!==\"resume\"\|\|pendingRun\.imageAttached/);
