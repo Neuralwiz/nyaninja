@@ -1,6 +1,7 @@
-# NyaNinja capability map
+# NyaNinja capability map — historical snapshot
 
-Audit base: `main` at `584f1ac6d4687b8e511353f04d7516c63e77b5d6` (2026-12-07).
+> **Snapshot, not live status.** This map was audited against `main` at `584f1ac6d4687b8e511353f04d7516c63e77b5d6` (2026-12-07). It is retained as a useful implementation map, but later changes may have altered paths and maturity. Refresh it from current source and evidence before using it for release or deployment decisions.
+
 This is a code-path audit, not a claim that every path is deployed or independently proven. A source file, adapter, test fixture and live production capability are four different evidence levels.
 
 ## Executive assessment
