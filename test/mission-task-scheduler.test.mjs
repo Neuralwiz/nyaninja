@@ -694,3 +694,42 @@ test('completed-generation Runner task writes are rejected after a new Mission g
     missionFence: oldFence
   }), /MISSION_RUN_FENCE_REJECTED/);
 });
+
+
+test('a verified Proof-Then-Stop decision aborts the active task and prevents dependent dispatch', async () => {
+  const { EXPERIMENT_STOP_POLICY, decideExperimentStop } = await import('../src/core/experiment-stop-policy.mjs');
+  const compiled = plan([task('probe'), task('continue', ['probe'])]);
+  const scopeDigest = 'a'.repeat(64);
+  const subjectDigest = 'b'.repeat(64);
+  const makeReceipt = (role, runId, producerId, trustDomain, evidenceDigest) => ({
+    role, status: 'passed', claimId: 'boundary-crossed', scopeDigest, subjectDigest,
+    runId, producerId, trustDomain, evidenceDigest
+  });
+  const decision = decideExperimentStop({
+    schema: EXPERIMENT_STOP_POLICY, missionId: 'm1', experimentId: 'exp-1',
+    scopeDigest, subjectDigest, boundaryViolation: false, emergency: false,
+    proof: {
+      claimId: 'boundary-crossed',
+      reproduction: makeReceipt('reproduction', 'run-a', 'producer-a', 'domain-a', 'c'.repeat(64)),
+      independentVerification: makeReceipt('independent_verification', 'run-b', 'producer-b', 'domain-b', 'd'.repeat(64))
+    }
+  });
+  let executions = 0;
+  let verifications = 0;
+  const result = await runMissionTaskGraph({
+    compiledPlan: compiled, store: createMemoryMissionTaskStore(), authorizeTask: allow,
+    executeTask: async ({ reportExperimentStop }) => {
+      executions++;
+      const accepted = reportExperimentStop(decision);
+      assert.equal(accepted.stopped, true);
+      return { shouldNotBeAccepted: true };
+    },
+    verifyTask: async ({ resultDigest }) => { verifications++; return { status: 'passed', resultDigest }; }
+  });
+  assert.equal(result.status, 'stopped');
+  assert.equal(result.reason, 'proof_stop');
+  assert.equal(result.stopDecision.decisionDigest, decision.decisionDigest);
+  assert.equal(executions, 1);
+  assert.equal(verifications, 0);
+  assert.equal(result.taskStates.continue, undefined);
+});
