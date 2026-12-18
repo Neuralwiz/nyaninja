@@ -2536,7 +2536,7 @@ test('owner-authorized Mission continuation dispatches a one-time grant to the e
   const planDigest = 'a'.repeat(64);
   const authorization = {
     authorizationId: 'authorization-0001', enabled: true, effectiveStatus: 'enabled',
-    revokedAt: null, expiresAt: Date.now() + 60_000,
+    planDigest, revokedAt: null, expiresAt: Date.now() + 60_000,
     maxRunMs: 120_000, maxToolCalls: 20, maxModelCostMicroUsd: 500_000
   };
   const events = [{ seq: 1, type: 'mission.accepted', payload: { goal: 'Build the existing project and verify it.' } }];
