@@ -2615,6 +2615,7 @@ test('owner approval applies only the exact repair candidate through workspace C
 test('Grok Imagine asset generation is gated on the existing XAI key and writes through the R2 asset store', async () => {
   const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
   const activitySource = await readFile(new URL('../src/runner/chat-activity-projection.mjs', import.meta.url), 'utf8');
+  const assetBudgetSource = await readFile(new URL('../src/core/mission-asset-cost-budget.mjs', import.meta.url), 'utf8');
   assert.match(source, /name: 'game_asset_generate'/);
   assert.match(source, /name: 'project_visual_asset_generate'/);
   assert.match(source, /name: 'project_asset_list'/);
@@ -2671,11 +2672,12 @@ test('Grok Imagine asset generation is gated on the existing XAI key and writes 
   assert.match(source, /try \{\s*budgetReservation = await reserveGameAssetSpend\(MAX_GAME_ASSET_GENERATION_RESERVATION_USD\)/);
   assert.match(source, /reserveGameAssetSpend\(MAX_GAME_ASSET_GENERATION_RESERVATION_USD\)/);
   assert.match(source, /reserveGameAssetSpend\(MAX_GAME_ASSET_EDIT_RESERVATION_USD\)/);
-  assert.match(source, /missionModelCostBudget\.reserve\(\{ reservationId: missionReservationId, amountMicroUsd \}\)/);
-  assert.match(source, /missionModelCostBudget\.settle\(\{/);
-  assert.match(source, /MISSION_COST_CEILING_EXCEEDED/);
-  assert.match(source, /project-wide asset allowance is a secondary category cap/);
-  assert.match(source, /MISSION_COST_SETTLEMENT_UNAVAILABLE/);
+  assert.match(source, /createMissionAssetCostBudget/);
+  assert.match(assetBudgetSource, /MISSION_COST_CEILING_EXCEEDED/);
+  assert.match(assetBudgetSource, /cumulative asset-only limit/);
+  assert.match(assetBudgetSource, /MISSION_COST_SETTLEMENT_UNAVAILABLE/);
+  assert.match(assetBudgetSource, /GAME_ASSET_BUDGET_SETTLEMENT_UNAVAILABLE/);
+  assert.match(assetBudgetSource, /conservative_estimate/);
   assert.match(source, /name: 'game_asset_budget'/);
   assert.match(source, /GAME_ASSET_BUDGET_EXHAUSTED/);
   assert.match(source, /PROJECT_ASSET_GENERATION_RUN_LIMIT/);
