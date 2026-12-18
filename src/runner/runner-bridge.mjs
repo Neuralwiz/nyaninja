@@ -804,6 +804,94 @@ export function createRunnerBridge({
       };
     },
 
+    /**
+     * Build a trusted, generation-scoped settlement summary from durable Runner
+     * records. Callers never get to assert that a run had no Runner work or
+     * supply a made-up receipt digest.
+     */
+    async getMissionRunSettlementEvidence({ projectId, missionId, planDigest, runId, attemptId, generation } = {}) {
+      if (typeof projectId !== 'string' || !projectId.trim() ||
+          typeof missionId !== 'string' || !missionId.trim() ||
+          !DIGEST.test(planDigest ?? '') ||
+          typeof runId !== 'string' || !runId.trim() ||
+          typeof attemptId !== 'string' || !attemptId.trim() ||
+          !Number.isSafeInteger(generation) || generation < 1) {
+        fail('RUNNER_MISSION_SETTLEMENT_EVIDENCE_INPUT_INVALID');
+      }
+      const jobs = (await store.list('runner-job:')).filter(job =>
+        job.projectId === projectId && job.missionId === missionId && job.runId === runId
+      );
+      if (jobs.length === 0) {
+        return { status: 'none', projectId, missionId, planDigest, runId, attemptId, generation };
+      }
+      const rows = [];
+      for (const job of jobs) {
+        const receipt = job.runnerReceipt;
+        const verification = job.verification;
+        const exactFence = isRecord(job.missionFence) &&
+          job.missionFence.missionId === missionId &&
+          job.missionFence.runId === runId &&
+          job.missionFence.attemptId === attemptId &&
+          job.missionFence.generation === generation;
+        const signatureValid = isRecord(receipt) && typeof receipt.signature === 'string' &&
+          DIGEST.test(receipt.signature) && (() => {
+            const expected = Buffer.from(hmac(signingKey, receiptBytes(receipt)), 'hex');
+            const actual = Buffer.from(receipt.signature, 'hex');
+            return expected.length === actual.length && timingSafeEqual(expected, actual);
+          })();
+        const resultBound = signatureValid &&
+          receipt.schema === RUNNER_RECEIPT_SCHEMA &&
+          receipt.jobId === job.jobId &&
+          receipt.projectId === projectId && receipt.missionId === missionId &&
+          receipt.runId === runId && receipt.payloadDigest === job.payloadDigest &&
+          receipt.resultDigest === job.resultDigest &&
+          receipt.resultDigest === sha256(canonicalJson(job.runnerResult)) &&
+          receipt.runnerId === job.runnerReceipt?.runnerId &&
+          receipt.attempt === job.attempt &&
+          receipt.sourceCommitSha === job.source.commitSha &&
+          receipt.evaluatorSha256 === job.evaluator.sha256 &&
+          receipt.workspaceSnapshotDigest === (job.workspaceSnapshot?.manifestSha256 ?? null) &&
+          canonicalJson(receipt.missionFence) === canonicalJson(job.missionFence) &&
+          canonicalJson(receipt.result) === canonicalJson(job.runnerResult);
+        const verificationBound = (job.state === 'completed' && verification?.status === 'passed') ||
+          (job.state === 'failed' && verification?.status === 'failed');
+        const verifierIndependent = typeof verification?.verifierId === 'string' &&
+          verification.verifierId !== receipt?.runnerId;
+        const artifactBound = !job.missionTask ||
+          (job.missionTask.planDigest === planDigest &&
+            DIGEST.test(job.runnerResult?.artifactDigest ?? '') &&
+            job.runnerResult.artifactDigest === verification?.artifactDigest);
+        const outboxSettled = Array.isArray(job.missionOutbox) &&
+          job.missionOutbox.every(entry => entry.deliveredAt != null);
+        if (!exactFence || !resultBound || !verificationBound || !verifierIndependent ||
+            !artifactBound || !outboxSettled ||
+            typeof verification?.evaluatorSha256 !== 'string' ||
+            typeof verification?.evidenceDigest !== 'string') {
+          return {
+            status: 'pending', projectId, missionId, planDigest, runId, attemptId, generation,
+            reason: 'RUNNER_SETTLEMENT_EVIDENCE_INCOMPLETE'
+          };
+        }
+        rows.push({
+          jobId: job.jobId,
+          receiptDigest: sha256(canonicalJson(receipt)),
+          resultDigest: receipt.resultDigest,
+          artifactDigest: job.runnerResult?.artifactDigest ?? null,
+          verificationStatus: verification.status,
+          verifierId: verification.verifierId,
+          evaluatorSha256: verification.evaluatorSha256,
+          evidenceDigest: verification.evidenceDigest,
+          updatedAt: job.updatedAt
+        });
+      }
+      rows.sort((left, right) => left.jobId.localeCompare(right.jobId));
+      return {
+        status: 'reconciled', projectId, missionId, planDigest, runId, attemptId, generation,
+        jobCount: rows.length,
+        receiptDigest: sha256(canonicalJson(rows))
+      };
+    },
+
     async getMissionRecoverySnapshot({ missionId } = {}) {
       assertId(missionId, 'RUNNER_MISSION_ID_REQUIRED');
       const jobs = await store.list('runner-job:');
