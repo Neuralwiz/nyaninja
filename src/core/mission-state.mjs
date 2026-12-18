@@ -488,8 +488,8 @@ export function reduceMission(current, event) {
         }
         const identity = {
           schema: payload.evidenceSchema,
-          projectId,
-          missionId,
+          projectId: current.projectId,
+          missionId: current.missionId,
           runId: payload.runId,
           taskId,
           planDigest: planDigestValue,
@@ -514,7 +514,7 @@ export function reduceMission(current, event) {
           attestationDigest: payload.attestationDigest ?? null
         };
         const fence = payload.missionRunFence;
-        if (!fence || fence.missionId !== missionId || fence.runId !== payload.runId ||
+        if (!fence || fence.missionId !== current.missionId || fence.runId !== payload.runId ||
             typeof fence.attemptId !== 'string' || !fence.attemptId.trim() ||
             !Number.isSafeInteger(fence.generation) || fence.generation < 1) {
           fail('MISSION_TASK_EVIDENCE_FENCE_INVALID');
