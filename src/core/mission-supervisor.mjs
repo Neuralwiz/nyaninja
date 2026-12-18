@@ -96,14 +96,19 @@ export function decideMissionContinuation({
   }
   if (mission.state === 'waiting_for_approval') {
     const approval = mission.pendingApproval;
+    const action = approvalPermit?.action;
     const exactPermit = isRecord(approvalPermit) &&
       approvalPermit.status === 'pending' &&
       approvalPermit.projectId === mission.projectId &&
       approvalPermit.missionId === mission.missionId &&
+      approvalPermit.ownerId === mission.projectId &&
       approvalPermit.permitId === approval?.permitId &&
       approvalPermit.actionDigest === approval?.actionDigest &&
       approvalPermit.actionDigest != null &&
-      approvalPermit.planDigest === mission.planDigest &&
+      isRecord(action) && action.projectId === mission.projectId &&
+      action.missionId === mission.missionId &&
+      action.planDigest === mission.planDigest &&
+      action.taskId === approval?.taskId &&
       approval?.planDigest === mission.planDigest;
     return exactPermit
       ? decision('wait', 'OWNER_APPROVAL_REQUIRED', { taskId: approval.taskId ?? null, permitId: approval.permitId })
