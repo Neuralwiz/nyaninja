@@ -111,6 +111,21 @@ export function createDurableObjectMissionRunLeaseStore({
       return result;
     },
 
+    async eraseContinuation({ missionId } = {}) {
+      if (!MISSION_ID.test(missionId || '') || typeof storage.kv?.delete !== 'function') {
+        fail('MISSION_CONTINUATION_ERASURE_INVALID');
+      }
+      let erased = false;
+      storage.transactionSync(() => {
+        const key = continuationKeyOf(missionId);
+        if (storage.kv.get(key) !== undefined) {
+          storage.kv.delete(key);
+          erased = true;
+        }
+      });
+      return { erased };
+    },
+
     async revokeContinuation({ missionId, authorizationId, ownerId, now = Date.now() } = {}) {
       if (typeof ownerId !== 'string' || !ownerId.trim() || !Number.isSafeInteger(now)) {
         fail('MISSION_CONTINUATION_REVOCATION_INVALID');
