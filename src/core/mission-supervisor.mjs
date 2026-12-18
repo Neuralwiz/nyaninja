@@ -1,0 +1,177 @@
+import { createHash } from 'node:crypto';
+import { canonicalJson } from './journal.mjs';
+import { deriveTaskReadiness, verifyCompiledMissionPlan } from './mission-task-graph.mjs';
+
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const sha256 = value => createHash('sha256').update(value).digest('hex');
+const fail = code => { throw new Error(code); };
+const DIGEST = /^[a-f0-9]{64}$/;
+
+function validateCheckpoint(checkpoint, { projectId, missionId, planDigest, taskStates }) {
+  if (!isRecord(checkpoint) ||
+      checkpoint.schema !== 'nyaninja/mission-continuation-checkpoint/v1' ||
+      checkpoint.projectId !== projectId || checkpoint.missionId !== missionId ||
+      checkpoint.planDigest !== planDigest ||
+      !Number.isSafeInteger(checkpoint.sequence) || checkpoint.sequence < 1 ||
+      checkpoint.integrity !== 'verified' ||
+      checkpoint.taskStatesDigest !== sha256(canonicalJson(taskStates)) ||
+      !DIGEST.test(checkpoint.digest ?? '')) return false;
+  const { digest, ...body } = checkpoint;
+  return sha256(canonicalJson(body)) === digest;
+}
+
+function validateAuthorization(authorization, { missionId, planDigest, now }) {
+  if (!isRecord(authorization) ||
+      authorization.schema !== 'nyaninja/mission-autonomous-continuation-authorization/v1' ||
+      authorization.enabled !== true ||
+      authorization.missionId !== missionId ||
+      authorization.planDigest !== planDigest ||
+      !Number.isSafeInteger(authorization.expiresAt) || authorization.expiresAt <= now ||
+      !Number.isSafeInteger(authorization.maxWakeups) || authorization.maxWakeups < 1 || authorization.maxWakeups > 100 ||
+      !Number.isSafeInteger(authorization.usedWakeups) || authorization.usedWakeups < 0 ||
+      authorization.usedWakeups >= authorization.maxWakeups ||
+      !Number.isSafeInteger(authorization.maxRunMs) || authorization.maxRunMs < 1_000 || authorization.maxRunMs > 15 * 60_000 ||
+      !Number.isSafeInteger(authorization.maxToolCalls) || authorization.maxToolCalls < 1 || authorization.maxToolCalls > 500 ||
+      !Number.isSafeInteger(authorization.maxModelCostMicroUsd) || authorization.maxModelCostMicroUsd < 0 ||
+      authorization.maxModelCostMicroUsd > 100_000_000) return false;
+  return true;
+}
+
+/**
+ * Pure, fail-closed supervisor decision over already-persisted Mission facts.
+ * It never claims tasks, calls models, consumes permits, or dispatches work.
+ * The caller must persist the decision/intent and re-check the live fence before
+ * performing any continuation side effect.
+ */
+export function decideMissionContinuation({
+  mission,
+  taskStates,
+  checkpoint,
+  authorization,
+  runFence,
+  runnerSettlement = { status: 'reconciled' },
+  budget,
+  now = Date.now()
+} = {}) {
+  if (!isRecord(mission) || typeof mission.projectId !== 'string' || !mission.projectId.trim() ||
+      typeof mission.missionId !== 'string' || !mission.missionId.trim() ||
+      !isRecord(mission.compiledPlan) || typeof mission.planDigest !== 'string' ||
+      !DIGEST.test(mission.planDigest) ||
+      mission.compiledPlan.planDigest !== mission.planDigest ||
+      !verifyCompiledMissionPlan(mission.compiledPlan, {
+        projectId: mission.projectId, missionId: mission.missionId
+      }) || !isRecord(taskStates) || !Number.isFinite(now)) {
+    fail('MISSION_SUPERVISOR_INPUT_INVALID');
+  }
+
+  const identity = {
+    projectId: mission.projectId,
+    missionId: mission.missionId,
+    planDigest: mission.planDigest
+  };
+  const decision = (status, reason, extra = {}) => ({
+    schema: 'nyaninja/mission-supervisor-decision/v1',
+    ...identity,
+    status,
+    reason,
+    ...extra
+  });
+
+  if (['completed', 'cancelled', 'failed', 'erased'].includes(mission.state)) {
+    return decision('stop', 'MISSION_TERMINAL', { missionState: mission.state });
+  }
+  if (!['planned', 'executing', 'waiting_for_approval'].includes(mission.state)) {
+    return decision('blocked', 'MISSION_STATE_NOT_CONTINUABLE', { missionState: mission.state ?? null });
+  }
+  if (mission.state === 'waiting_for_approval') {
+    const approval = mission.pendingApproval;
+    return approval?.status === 'pending' &&
+      approval.planDigest === mission.planDigest &&
+      typeof approval.permitId === 'string'
+      ? decision('wait', 'OWNER_APPROVAL_REQUIRED', { taskId: approval.taskId ?? null, permitId: approval.permitId })
+      : decision('blocked', 'MISSION_APPROVAL_STATE_UNTRUSTED');
+  }
+
+  if (!validateAuthorization(authorization, { missionId: mission.missionId, planDigest: mission.planDigest, now })) {
+    return decision('wait', 'AUTONOMOUS_CONTINUATION_NOT_AUTHORIZED_OR_BUDGET_EXHAUSTED');
+  }
+  if (!validateCheckpoint(checkpoint, { ...identity, taskStates })) {
+    return decision('blocked', 'MISSION_CONTINUATION_CHECKPOINT_UNTRUSTED');
+  }
+  if (!isRecord(runFence) || runFence.missionId !== mission.missionId ||
+      !['completed'].includes(runFence.status) ||
+      typeof runFence.runId !== 'string' || !runFence.runId.trim() ||
+      typeof runFence.attemptId !== 'string' || !runFence.attemptId.trim() ||
+      !Number.isSafeInteger(runFence.generation) || runFence.generation < 1) {
+    return decision('blocked', 'MISSION_CONTINUATION_RUN_FENCE_UNAVAILABLE');
+  }
+  if (!isRecord(runnerSettlement) || !['reconciled', 'none'].includes(runnerSettlement.status)) {
+    return decision('wait', 'RUNNER_SETTLEMENT_NOT_RECONCILED');
+  }
+  if (!isRecord(budget) ||
+      !Number.isSafeInteger(budget.remainingRunMs) || budget.remainingRunMs < 0 ||
+      !Number.isSafeInteger(budget.remainingToolCalls) || budget.remainingToolCalls < 0 ||
+      !Number.isSafeInteger(budget.remainingModelCostMicroUsd) || budget.remainingModelCostMicroUsd < 0) {
+    return decision('blocked', 'MISSION_CONTINUATION_BUDGET_UNAVAILABLE');
+  }
+  if (budget.remainingRunMs === 0 || budget.remainingToolCalls === 0 ||
+      budget.remainingModelCostMicroUsd === 0) {
+    return decision('stop', 'MISSION_CONTINUATION_BUDGET_EXHAUSTED', {
+      remainingRunMs: budget.remainingRunMs,
+      remainingToolCalls: budget.remainingToolCalls,
+      remainingModelCostMicroUsd: budget.remainingModelCostMicroUsd
+    });
+  }
+
+  let readiness;
+  try { readiness = deriveTaskReadiness(mission.compiledPlan, taskStates); }
+  catch { return decision('blocked', 'MISSION_TASK_STATE_UNTRUSTED'); }
+
+  const failed = readiness.find(item =>
+    ['failed', 'cancelled', 'blocked', 'verification_failed', 'unknown'].includes(item.status)
+  );
+  if (failed) return decision('blocked', 'MISSION_TASK_GRAPH_BLOCKED', {
+    taskId: failed.taskId, taskStatus: failed.status, detail: failed.reason
+  });
+  const unverified = readiness.find(item => item.status === 'needs_verification');
+  if (unverified) return decision('verify', 'MISSION_TASK_REQUIRES_VERIFICATION', {
+    taskId: unverified.taskId, readiness
+  });
+  const running = readiness.filter(item => item.status === 'running');
+  if (running.length) return decision('wait', 'MISSION_TASKS_STILL_RUNNING', {
+    taskIds: running.map(item => item.taskId)
+  });
+  if (readiness.every(item => item.status === 'verified')) {
+    return decision('complete', 'ALL_MISSION_TASKS_VERIFIED', { readiness });
+  }
+  const ready = readiness.filter(item => item.status === 'ready').map(item => item.taskId);
+  if (ready.length) return decision('continue', 'READY_TASKS_AVAILABLE', {
+    taskIds: ready.slice(0, mission.compiledPlan.maxParallelism),
+    generationToSupersede: runFence.generation,
+    authorizationWakeupsRemaining: authorization.maxWakeups - authorization.usedWakeups,
+    budget: {
+      remainingRunMs: budget.remainingRunMs,
+      remainingToolCalls: budget.remainingToolCalls,
+      remainingModelCostMicroUsd: budget.remainingModelCostMicroUsd
+    }
+  });
+  return decision('wait', 'MISSION_DEPENDENCIES_NOT_READY', { readiness });
+}
+
+export function createMissionContinuationCheckpoint({
+  projectId, missionId, planDigest, sequence, taskStates
+} = {}) {
+  if (typeof projectId !== 'string' || !projectId.trim() ||
+      typeof missionId !== 'string' || !missionId.trim() ||
+      !DIGEST.test(planDigest ?? '') ||
+      !Number.isSafeInteger(sequence) || sequence < 1 || !isRecord(taskStates)) {
+    fail('MISSION_CONTINUATION_CHECKPOINT_INPUT_INVALID');
+  }
+  const body = {
+    schema: 'nyaninja/mission-continuation-checkpoint/v1',
+    projectId, missionId, planDigest, sequence,
+    integrity: 'verified',
+    taskStatesDigest: sha256(canonicalJson(taskStates))
+  };
+  return Object.freeze({ ...body, digest: sha256(canonicalJson(body)) });
+}
