@@ -20,6 +20,8 @@ function compactUrl(value) {
   return sanitizeBrowserUrl(value) ?? null;
 }
 
+const SENSITIVE_LABEL = /(?:password|passwd|lösenord|login.?code|one.?time|otp|2fa|secret|token|api.?key|credential|access.?key|auth.?code|cvv|cvc|card.?number|bankid|personnummer|samordningsnummer|private.?key)/i;
+
 function compactElements(snapshot) {
   const candidates = [
     ...(Array.isArray(snapshot?.nodes) ? snapshot.nodes : []),
@@ -29,11 +31,15 @@ function compactElements(snapshot) {
   const result = [];
   for (const node of candidates) {
     if (!node || typeof node.ref !== 'string' || !node.ref || seen.has(node.ref)) continue;
+    const role = compactName(node.role || node.tag || 'element').toLowerCase().slice(0, 32);
+    const name = compactName(node.name);
+    const fieldLike = /^(?:textbox|input|textarea|select|combobox|field)$/.test(role) || /^(?:input|textarea|select)$/.test(String(node.tag || '').toLowerCase());
+    if (fieldLike && SENSITIVE_LABEL.test(name)) continue;
     seen.add(node.ref);
     result.push({
       ref: node.ref.slice(0, 32),
-      role: compactName(node.role || node.tag || 'element').toLowerCase().slice(0, 32),
-      name: compactName(node.name),
+      role,
+      name,
       visible: node.visible !== false && node.offscreen !== true,
       enabled: node.enabled !== false,
       ...(node.covered === true ? { covered: true } : {})
