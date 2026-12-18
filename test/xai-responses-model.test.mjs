@@ -6,6 +6,15 @@ const sse = payload => new Response('data: ' + JSON.stringify(payload) + '\n\n',
   headers: { 'content-type': 'text/event-stream' }
 });
 
+test('production-paid model construction fails closed without a durable Mission budget', () => {
+  assert.throws(
+    () => createXaiResponsesModel({ apiKey: 'xai-test-secret', requireCostBudget: true }),
+    error => error.message === 'XAI_COST_BUDGET_REQUIRED'
+  );
+  assert.doesNotThrow(() => createXaiResponsesModel({ apiKey: 'xai-test-secret' }),
+    'standalone adapter tests and explicitly unmanaged local callers retain the opt-out');
+});
+
 test('xAI Responses adapter streams text and converts function calls to runAgent protocol', async () => {
   let captured, events = [];
   const model = createXaiResponsesModel({
