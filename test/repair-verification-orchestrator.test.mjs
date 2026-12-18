@@ -57,7 +57,7 @@ const successfulBuild = {
   artifactStatus: 'captured',
   artifactManifest: { workspaceRevision: 12, artifactDigest: digest('d') },
   browserStatus: 'inspected',
-  browserEvidence: { artifactDigest: digest('d'), status: 'inspected', errorCount: 0, readyState: 'complete', screenshotCaptured: true, screenshotDigest: digest('s') }
+  browserEvidence: { artifactDigest: digest('d'), status: 'inspected', errorCount: 0, readyState: 'complete', screenshotCaptured: true, screenshotDigest: digest('f') }
 };
 
 test('orchestrator builds and inspects the exact repair revision, then records an independent verifier pass', async () => {
@@ -231,7 +231,7 @@ test('independent verifier receives a digest bound to both build and browser evi
       browserStatus: 'inspected',
       browserArtifactDigest: digest('d'),
       browserErrorCount: 0,
-      browserScreenshotDigest: digest('s'),
+      browserScreenshotDigest: digest('f'),
       reason: null
     },
     browser: successfulBuild.browserEvidence
