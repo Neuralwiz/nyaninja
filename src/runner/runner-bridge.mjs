@@ -213,7 +213,7 @@ export function buildRunnerMissionTaskSettlementEvent({ job, link, state, taskSt
     attestationDigest: verification.attestationDigest ?? null
   };
   const evidenceId = 'runner_ev_' + sha256(canonicalJson(evidenceIdentity));
-  const idempotencyKey = 'mission-runner-settlement:' + sha256(canonicalJson({
+  const idempotencyKey = 'mission-runner-settlement:v1:' + sha256(canonicalJson({
     projectId: job.projectId, missionId: job.missionId,
     planDigest: link.planDigest, taskId: link.taskId, claimId: link.claimId
   }));
