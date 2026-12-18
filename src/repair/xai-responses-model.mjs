@@ -18,7 +18,7 @@ function streamFailure(event) {
     : 'XAI_RESPONSE_FAILED';
   const error = new Error(code);
   error.code = code;
-  error.retryable = ['XAI_RATE_LIMITED', 'XAI_UPSTREAM_UNAVAILABLE', 'XAI_RESPONSE_FAILED'].includes(code);
+  error.retryable = false; // Stream failures may already have incurred provider cost.
   if (typeof providerCode === 'string' && /^[A-Za-z0-9_.:-]{1,80}$/.test(providerCode)) {
     error.providerCode = providerCode;
   }
@@ -49,7 +49,7 @@ async function readResponseStream(response, onEvent, signal = null) {
         else if (event.type === 'response.created' || event.type === 'response.in_progress') onEvent?.({ type: 'model_progress', phase: event.type });
         else if (event.type === 'response.completed') finalResponse = event.response ?? event;
         else if (event.type === 'response.incomplete') {
-          const error = new Error('XAI_RESPONSE_INCOMPLETE'); error.code = 'XAI_RESPONSE_INCOMPLETE'; error.retryable = true; throw error;
+          const error = new Error('XAI_RESPONSE_INCOMPLETE'); error.code = 'XAI_RESPONSE_INCOMPLETE'; error.retryable = false; throw error;
         }
         else if (event.type === 'response.failed' || event.type === 'error') throw streamFailure(event);
       }
@@ -63,13 +63,13 @@ async function readResponseStream(response, onEvent, signal = null) {
     try { await reader.cancel(error); } catch {}
     if (signal?.aborted || (typeof error?.code === 'string' && error.code.startsWith('XAI_'))) throw error;
     const normalized = new Error('XAI_NETWORK_ERROR');
-    normalized.code = 'XAI_NETWORK_ERROR'; normalized.retryable = true;
+    normalized.code = 'XAI_NETWORK_ERROR'; normalized.retryable = false;
     throw normalized;
   } finally { reader.releaseLock(); }
   if (!finalResponse) {
     const error = new Error('XAI_RESPONSE_INCOMPLETE');
     error.code = 'XAI_RESPONSE_INCOMPLETE';
-    error.retryable = true;
+    error.retryable = false;
     throw error;
   }
   finalResponse.streamStats = { ...stats, durationMs: Date.now() - startedAt, types: Object.fromEntries(Object.entries(stats.types).slice(0, 20)) };
@@ -131,7 +131,7 @@ function providerError(response, payload) {
   const error = new Error(finalCode);
   error.code = finalCode;
   error.status = status || null;
-  error.retryable = ['XAI_RATE_LIMITED', 'XAI_UPSTREAM_UNAVAILABLE'].includes(code);
+  error.retryable = finalCode === 'XAI_RATE_LIMITED';
   error.retryAfterMs = retryAfterMs(response);
   const providerCode = payload?.error?.code ?? payload?.code ?? null;
   if (typeof providerCode === 'string' && /^[A-Za-z0-9_.:-]{1,80}$/.test(providerCode)) {
@@ -227,30 +227,66 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
           if (signal?.aborted) throw cause;
           const error = new Error('XAI_NETWORK_ERROR');
           error.code = 'XAI_NETWORK_ERROR';
-          error.retryable = true;
+          error.retryable = false;
           throw error;
         }
+      };
+      const parseErrorPayload = async response => {
+        try { return await response.clone().json(); } catch { return null; }
+      };
+      const settleRejected = async (reservationId, payload) => {
+        const usage = payload?.usage ?? payload?.response?.usage;
+        const measured = modelCallCost({ model, usage });
+        const actualMicroUsd = measured.costUsd == null ? 0 : Math.max(0, Math.round(measured.costUsd * 1_000_000));
+        const costSource = measured.costSource === 'provider' ? 'provider' : 'estimate';
+        await settleCall(reservationId, actualMicroUsd, costSource, 'failed');
+      };
+      const isEffortParameterRejection = payload => {
+        const param = String(payload?.error?.param ?? payload?.param ?? '').toLowerCase();
+        const message = String(payload?.error?.message ?? payload?.message ?? '').toLowerCase();
+        return ['reasoning.effort', 'reasoning_effort'].includes(param) ||
+          (/reasoning(?:\.effort)?/.test(message) && /(unsupported|not supported|unknown parameter|invalid parameter)/.test(message));
       };
       let response, reservationId, reservedMicroUsd;
       try {
         ({ response, reservationId, reservedMicroUsd } = await send());
-        if (response.status === 400 && effort) {
-          // The rejected request is still conservatively accounted before retrying.
-          await settleCall(reservationId, reservedMicroUsd, 'conservative_estimate', 'failed');
-          effort = null;
-          ({ response, reservationId, reservedMicroUsd } = await send());
-        }
       } catch (cause) {
-        if (signal?.aborted || cause?.code === 'COST_CEILING_EXCEEDED' || cause?.code === 'COST_SETTLEMENT_UNAVAILABLE') throw cause;
-        if (cause?.code === 'XAI_NETWORK_ERROR') throw cause;
+        if (signal?.aborted || cause?.code === 'COST_CEILING_EXCEEDED' ||
+            cause?.code === 'COST_SETTLEMENT_UNAVAILABLE' || cause?.code === 'XAI_NETWORK_ERROR') throw cause;
         const error = new Error('XAI_NETWORK_ERROR');
         error.code = 'XAI_NETWORK_ERROR';
-        error.retryable = true;
+        error.retryable = false;
         throw error;
       }
       if (!response.ok) {
-        let payload = null;
-        try { payload = await response.clone().json(); } catch {}
+        const payload = await parseErrorPayload(response);
+        // Retry only a positively identified unsupported reasoning parameter. A generic 400
+        // (including prompt/policy errors) must not cause the same paid request to be sent again.
+        if (response.status === 400 && effort && isEffortParameterRejection(payload)) {
+          await settleRejected(reservationId, payload);
+          effort = null;
+          try {
+            ({ response, reservationId, reservedMicroUsd } = await send());
+          } catch (cause) {
+            if (signal?.aborted || cause?.code === 'COST_CEILING_EXCEEDED' ||
+                cause?.code === 'COST_SETTLEMENT_UNAVAILABLE' || cause?.code === 'XAI_NETWORK_ERROR') throw cause;
+            const error = new Error('XAI_NETWORK_ERROR');
+            error.code = 'XAI_NETWORK_ERROR';
+            error.retryable = false;
+            throw error;
+          }
+        } else if (response.status === 429) {
+          // An explicit HTTP 429 rejected this generation. Release its reservation using
+          // reported usage when present, otherwise a zero-cost rejection estimate.
+          await settleRejected(reservationId, payload);
+          throw providerError(response, payload);
+        } else {
+          throw providerError(response, payload);
+        }
+      }
+      if (!response.ok) {
+        const payload = await parseErrorPayload(response);
+        if (response.status === 429) await settleRejected(reservationId, payload);
         throw providerError(response, payload);
       }
       const result = await readResponseStream(response, onEvent, signal);
