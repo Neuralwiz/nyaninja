@@ -233,11 +233,17 @@ export async function runAgent({
  }
  // Give the model a live, bounded map of the actual runtime after checkpoint recovery.
  // This is descriptive context only; tool authorization remains enforced at every call.
- const systemSelfModel=buildSystemSelfModel({
-  runId,model:{provider:model.provider,name:model.model},registry,toolCapabilities,missionMemory,missionIdentity,missionExecutionCatalog,
-  journal,policy,specialists:specialistRoster,workerProfiles,repository,sourceCommitSha,workspaceRevision
- });
- const systemSelfModelMessage={role:'system',content:formatSystemSelfModel(systemSelfModel)};
+ let systemSelfModelMessage={role:'system',content:''};
+ const refreshSystemSelfModel=()=>{
+  const snapshot=buildSystemSelfModel({
+   runId,model:{provider:model.provider,name:model.model},registry,toolCapabilities,missionMemory,missionIdentity,missionExecutionCatalog,
+   journal,policy,specialists:specialistRoster,workerProfiles,repository,sourceCommitSha,workspaceRevision,
+   runtimeUnavailableTools:[...suppressedTools].map(([name,reason])=>({name,reason}))
+  });
+  systemSelfModelMessage={role:'system',content:formatSystemSelfModel(snapshot)};
+  upsertSystemSelfModel(messages);
+  upsertSystemSelfModel(baseMessages);
+ };
  const upsertSystemSelfModel=list=>{
   const index=list.findIndex(message=>message?.role==='system'&&typeof message.content==='string'&&
    message.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL (runtime-derived; not permission):'));
