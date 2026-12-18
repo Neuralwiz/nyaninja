@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  chatAgentPolicy, chatReasoningEffort, isQuickBoundedGameRequest,
+  chatAgentPolicy, chatReasoningEffort, chatModelForMessage, isQuickBoundedGameRequest,
   isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools,
   sourcesReadFromReceipts, swedishToolLabel
 } from '../src/runner/chat-policy.mjs';
@@ -14,6 +14,13 @@ test('chat policy keeps bounded-game optimization narrow and backwards compatibl
   assert.equal(chatReasoningEffort({ message: prompt }), 'low');
   assert.equal(chatReasoningEffort({ message: 'Bygg ett stort RPG med berättelse' }), 'medium');
   assert.equal(chatReasoningEffort({ message: 'Explain DNS' }), null);
+});
+
+test('chat model routing uses the economical model by default and escalates complex engineering', () => {
+  assert.equal(chatModelForMessage({ message: 'Explain DNS' }), 'grok-4.3');
+  assert.equal(chatModelForMessage({ message: 'Skapa ett enkelt Snake-spel' }), 'grok-4.3');
+  assert.equal(chatModelForMessage({ message: 'Refactor the NyaNinja agent-model gateway and verify the full chain' }), 'grok-4.7');
+  assert.equal(chatModelForMessage({ message: 'Build a multiplayer open-world game' }), 'grok-4.7');
 });
 
 test('chat policy preserves mission execution budgets', () => {
