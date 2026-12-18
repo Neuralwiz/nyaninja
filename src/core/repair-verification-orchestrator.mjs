@@ -175,8 +175,15 @@ function collectRunnerDeliveryEvidence(events, mission, projectId, missionId) {
       verification?.status === 'passed' &&
       /^[a-f0-9]{64}$/.test(verification.evidenceDigest ?? '') &&
       /^[a-f0-9]{64}$/.test(verification.evaluatorSha256 ?? '') &&
+      typeof runner.runId === 'string' && runner.runId.trim().length > 0 &&
       runner.missionFence?.missionId === missionId &&
-      Number.isSafeInteger(runner.missionFence?.generation) && runner.missionFence.generation > 0;
+      runner.missionFence?.runId === runner.runId &&
+      typeof runner.missionFence?.attemptId === 'string' &&
+      runner.missionFence.attemptId.trim().length > 0 &&
+      runner.missionFence.attemptId.length <= 160 &&
+      Number.isSafeInteger(runner.missionFence?.generation) && runner.missionFence.generation > 0 &&
+      Number.isSafeInteger(runnerEvent.seq) && runnerEvent.seq > 0 &&
+      Number.isSafeInteger(settlementEvent.seq) && settlementEvent.seq > runnerEvent.seq;
     if (!valid) continue;
     items.push({
       taskId: runner.missionTask.taskId,
