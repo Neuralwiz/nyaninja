@@ -282,7 +282,7 @@ export async function runAgent({
   upsertGuidance(messages);
   upsertGuidance(baseMessages);
  }
- const record=async entry=>{const receipt=await journal.append(entry);allReceipts.push(receipt);return receipt;};
+ const record=async entry=>{const registeredTool=entry?.kind==='tool'?registry.get(entry.name):null;const journalEntry=registeredTool?.contractDigest?{...entry,contractDigest:registeredTool.contractDigest}:entry;const receipt=await journal.append(journalEntry);allReceipts.push(receipt);return receipt;};
  await record({
   kind:'cognition',name:'system.self_model_snapshot',status:'completed',
   input:{schema:systemSelfModel.schema,digest:systemSelfModel.digest,runId},
