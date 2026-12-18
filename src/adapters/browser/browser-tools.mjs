@@ -129,7 +129,7 @@ export function createBrowserTools({
       const raw = await runScopedBrowser(buildActProgram(action));
       const evidence = evidenceOf(raw);
       const verdict = evidence ? verifyBrowserAct({ action, evidence: evidence.nyaninja }) : { status: 'failed', reason: safeError(raw) };
-      stagnationGuard.record(action, verdict.status);
+      stagnationGuard.record(action, verdict.status, verdict.changes);
       const after = evidence?.nyaninja?.after;
       const output = {
         status: verdict.status, reason: verdict.reason ?? null, action,
