@@ -858,9 +858,10 @@ const PRELUDE = `
 
 /** Fixed program: observe the active tab, including shadow DOM and frames, with labelled marks on the screenshot. */
 export function buildSnapshotProgram({ maxNodes = 150, maxText = 4000, marks = true } = {}) {
+  const boundedMaxText = Math.max(1000, Math.min(20000, Math.floor(Number(maxText) || 4000)));
   return `async () => {${PRELUDE}
   let snapshot = null;
-  try { snapshot = await page('snapshot', ${JSON.stringify({ maxNodes, maxText })}); } catch (error) { return { type: 'nyaninja_browser_result', nyaninja: { kind: 'snapshot', error: 'PAGE_NOT_READABLE' } }; }
+  try { snapshot = await page('snapshot', ${JSON.stringify({ maxNodes, maxText: boundedMaxText })}); } catch (error) { return { type: 'nyaninja_browser_result', nyaninja: { kind: 'snapshot', error: 'PAGE_NOT_READABLE' } }; }
   if (!snapshot || typeof snapshot !== 'object' || !Array.isArray(snapshot.nodes)) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'snapshot', error: 'PAGE_NOT_READABLE' } };
   snapshot.frames = [];
   for (const ctx of await frames()) {
