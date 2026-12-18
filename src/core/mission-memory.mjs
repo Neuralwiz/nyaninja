@@ -55,7 +55,7 @@ export const UPDATE_PLAN_TOOL = Object.freeze({
           type: 'object',
           properties: {
             text: { type: 'string', minLength: 3, maxLength: MISSION_LIMITS.findingChars },
-            receipts: { type: 'array', maxItems: MISSION_LIMITS.receiptRefsPerFinding, items: { type: 'string', maxLength: 40 } }
+            receipts: { type: 'array', minItems: 1, maxItems: MISSION_LIMITS.receiptRefsPerFinding, items: { type: 'string', minLength: 1, maxLength: 40 } }
           },
           required: ['text'], additionalProperties: false
         }
@@ -124,10 +124,14 @@ export function applyPlanUpdate(memory, update = {}, { knownReceiptIds = new Set
     for (const finding of update.findings.slice(0, MISSION_LIMITS.findingsPerUpdate)) {
       const text = clean(finding.text, MISSION_LIMITS.findingChars);
       if (!text) continue;
-      const cited = (Array.isArray(finding.receipts) ? finding.receipts : []).map(ref => clean(ref, 40)).filter(Boolean);
-      const receipts = cited.filter(ref => knownReceiptIds.has(ref));
+      const cited = [...new Set((Array.isArray(finding.receipts) ? finding.receipts : []).map(ref => clean(ref, 40)).filter(Boolean))];
+      const receipts = cited.filter(ref => knownReceiptIds.has(ref)).slice(0, MISSION_LIMITS.receiptRefsPerFinding);
       if (receipts.length < cited.length) corrections.push('UNKNOWN_RECEIPT_REFERENCES_DROPPED');
-      next.findings.push({ text, receipts: [...new Set(receipts)].slice(0, MISSION_LIMITS.receiptRefsPerFinding) });
+      if (!receipts.length) {
+        corrections.push('UNSUPPORTED_FINDING_DROPPED');
+        continue;
+      }
+      next.findings.push({ text, receipts });
     }
     if (next.findings.length > MISSION_LIMITS.findings) {
       next.findings = next.findings.slice(-MISSION_LIMITS.findings);
