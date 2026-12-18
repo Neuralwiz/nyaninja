@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { canonicalJson } from './journal.mjs';
+import { analyzeMissionDependencyImpact } from './mission-dependency-impact.mjs';
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 const fail = code => { throw new Error(code); };
@@ -108,22 +109,24 @@ export async function integrateMissionTaskWorkspaceResult({
   }));
   if (expectedWorkspaceDigest !== taskWorkspace.workspaceDigest) fail('MISSION_TASK_WORKSPACE_DIGEST_MISMATCH');
   const normalized = normalizeEdits(edits, snapshot);
+  const impact = analyzeMissionDependencyImpact({ files: snapshot.files, edits: normalized });
   const candidateDigest = sha256(canonicalJson({
     schema: 'nyaninja/mission-task-candidate/v1',
     missionId: taskWorkspace.missionId, taskId: taskWorkspace.taskId,
     planDigest: taskWorkspace.planDigest, workspaceDigest: taskWorkspace.workspaceDigest,
     baseRevision: taskWorkspace.baseRevision, baseSnapshotDigest: taskWorkspace.baseSnapshotDigest,
+    impactDigest: impact.digest,
     edits: normalized
   }));
   const review = await reviewCandidate({
     missionId: taskWorkspace.missionId, taskId: taskWorkspace.taskId,
     planDigest: taskWorkspace.planDigest, workspaceDigest: taskWorkspace.workspaceDigest,
     baseRevision: taskWorkspace.baseRevision, baseSnapshotDigest: taskWorkspace.baseSnapshotDigest,
-    candidateDigest, edits: structuredClone(normalized)
+    candidateDigest, impact: structuredClone(impact), edits: structuredClone(normalized)
   });
   if (!isRecord(review) || review.status !== 'passed' || review.candidateDigest !== candidateDigest ||
       typeof review.reviewer !== 'string' || !review.reviewer.trim() || review.reviewer.length > 120) {
-    return { status: 'rejected', reason: 'MISSION_TASK_CANDIDATE_REVIEW_NOT_PASSED', candidateDigest };
+    return { status: 'rejected', reason: 'MISSION_TASK_CANDIDATE_REVIEW_NOT_PASSED', candidateDigest, impact };
   }
 
   const batchId = sha256('nyaninja:mission-task-integration:v1:' +
@@ -139,7 +142,7 @@ export async function integrateMissionTaskWorkspaceResult({
         ...(missionFence ? { missionRunFence: missionFence } : {})
       });
       return {
-        status: 'integrated', candidateDigest, reviewer: review.reviewer,
+        status: 'integrated', candidateDigest, reviewer: review.reviewer, impact,
         baseRevision: taskWorkspace.baseRevision, revision: receipt.revision,
         rebased: expectedRevision !== taskWorkspace.baseRevision,
         receipt

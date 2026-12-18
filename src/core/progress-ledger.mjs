@@ -79,6 +79,10 @@ function canonicalEvidence(value, strip = true) {
 }
 const fingerprint = (value, strip = true) => { try { return sha(canonicalEvidence(value, strip)); } catch { return 'unserializable'; } };
 
+export function progressActionFingerprint(name, input) {
+ return sha(String(name || 'unknown') + ':' + fingerprint(input, false));
+}
+
 /** A tool can report failure inside an ok receipt: a non-zero exit code, ok:false, a failed status. */
 function failureOf(receipt) {
  const output = receipt?.output;
@@ -127,7 +131,7 @@ export function createProgressLedger(state = null) {
     else if (before?.failure && failure) transition = before.failure === failure ? 'STAGNATED' : 'SHIFTED';
     // A first attempt that fails is not progress; only a new successful observation is.
     else transition = failure || outcomes.has(outcome) ? 'STAGNATED' : 'PROGRESSED';
-    transitions.push({tool: name, transition, failure: failure ? failure.split(':')[0] : null, repeated: before !== undefined});
+    transitions.push({tool: name, transition, failure: failure ? failure.split(':')[0] : null, receiptId: typeof receipt.id === 'string' ? receipt.id : null, actionFingerprint: sha(actionKey), fingerprint: sha(actionKey + '|' + (failure ?? 'no-new-evidence')), repeated: before !== undefined});
     outcomes.add(outcome);
     actions.delete(actionKey); actions.set(actionKey, {outcome, failure});
     while (actions.size > MAX_ACTIONS) actions.delete(actions.keys().next().value);

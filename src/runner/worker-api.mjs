@@ -99,6 +99,7 @@ import { commitCommanderMissionPlan, createCommanderMissionBridge, createCommand
 import { createRepairVerificationOrchestrator } from '../core/repair-verification-orchestrator.mjs';
 import { createSubNinjaSpecialists, runSubNinjaReview } from '../core/subninja-review.mjs';
 import { parseBotProfilesConfig } from '../core/bot-profiles.mjs';
+import { createMissionAgentMessageTool } from '../core/mission-agent-team.mjs';
 
 const encoder = new TextEncoder();
 const MAX_BODY_BYTES = 64 * 1024;
@@ -1974,6 +1975,16 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const botProfiles = durableProjectReady && typeof projectCoordinator.listBotProfiles === 'function'
     ? await projectCoordinator.listBotProfiles({ limit: 100 })
     : configuredBotProfiles;
+  const missionWorkerMessageToolFactory = missionId &&
+    typeof projectCoordinator?.getMission === 'function' &&
+    typeof projectCoordinator?.appendMissionEvent === 'function' &&
+    typeof projectCoordinator?.listEvents === 'function' &&
+    typeof projectCoordinator?.assertMissionRunFence === 'function'
+    ? ({ worker }) => createMissionAgentMessageTool({
+        coordinator: projectCoordinator, projectId, missionId,
+        agentId: worker.id, emit, assertMissionRunFence: assertCurrentMissionRunFence
+      })
+    : null;
   const missionRunnerBinding = durableProjectReady
     ? createMissionRunnerRuntimeBinding({
       coordinator: projectCoordinator,
@@ -1986,9 +1997,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       specialists: subNinjaSpecialists, botProfiles,
       missionRunnerExecutor: missionRunnerBinding.runnerExecutor,
       missionRunnerCapabilityBindings: missionRunnerBinding.capabilityBindings,
+      missionWorkerModelFactory: () => createConfiguredChatModel(1200),
+      missionWorkerMessageToolFactory,
       ...(executionAgent ? { getMissionConcurrencyTelemetry: () => executionAgent.getMissionConcurrencyTelemetry() } : {})
     })
-    : createNyaNinjaRuntime({ runId, projectId, missionId, attemptId, specialists: subNinjaSpecialists, botProfiles });
+    : createNyaNinjaRuntime({ runId, projectId, missionId, attemptId, specialists: subNinjaSpecialists, botProfiles,
+      missionWorkerModelFactory: () => createConfiguredChatModel(1200), missionWorkerMessageToolFactory });
   emit({ type: 'agent.persistence', mode: durableProjectReady ? 'durable' : 'ephemeral' });
   const registry = new ToolRegistry();
   let gameRequirementContract = null;
@@ -4298,6 +4312,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     });
     for (const tool of createWorkspaceEditTools({ projectCoordinator, emit, getMissionRunFence: currentMissionRunFence })) registry.register(tool);
     if (missionId) for (const tool of createProjectMemoryTools({ projectCoordinator, projectId, missionId, getRunId: () => runId, emit })) registry.register(tool);
+    if (missionId && typeof projectCoordinator?.getMission === 'function' &&
+        typeof projectCoordinator?.appendMissionEvent === 'function' &&
+        typeof projectCoordinator?.listEvents === 'function') {
+      registry.register(createMissionAgentMessageTool({ coordinator: projectCoordinator, projectId, missionId, agentId: 'operator', emit, assertMissionRunFence: assertCurrentMissionRunFence }));
+    }
     registry.register({
       name: 'workspace_write_file',
       description: 'Create or replace a text file in the persistent project workspace. Creating requires expectedSha256:null; replacing requires the exact current sha256 from a prior read. Never overwrite blindly.',

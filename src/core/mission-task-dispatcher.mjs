@@ -109,7 +109,7 @@ function validateBindings(bindings) {
  * supply schema-validated arguments, never a tool name or executable capability.
  */
 export function createMissionTaskDispatcher({
-  registry, bindings, botProfiles = [], authorizeTask, verifyTask, consumeApproval = null, now, ownerId = 'commander', executeWorkspaceTask = null, createTaskWorkspace = null, integrateTaskWorkspaceResult = null, runnerExecutor = null, runnerCapabilityBindings = []
+  registry, bindings, botProfiles = [], authorizeTask, verifyTask, consumeApproval = null, now, ownerId = 'commander', executeWorkspaceTask = null, createTaskWorkspace = null, integrateTaskWorkspaceResult = null, runnerExecutor = null, runnerCapabilityBindings = [], executeMissionWorkerTask = null
 } = {}) {
   if (typeof registry?.get !== 'function') fail('MISSION_TOOL_REGISTRY_REQUIRED');
   if (typeof authorizeTask !== 'function' || typeof verifyTask !== 'function') {
@@ -165,8 +165,16 @@ export function createMissionTaskDispatcher({
     const { tool, worker, runnerBound } = resolveTool(task);
     const args = resolveTaskArguments(task, dependencyResults);
     const taskWithResolvedArguments = { ...task, context: { ...task.context, toolArguments: args } };
-    const validation = validateToolArguments(tool.inputSchema, args);
-    if (!validation.ok) fail('MISSION_TOOL_ARGUMENTS_INVALID:' + validation.code + ':' + validation.path);
+    const writesWorkspace = tool.effects.includes('workspace.write') ||
+      tool.effects.includes('workspace.delete') || tool.capabilities.includes('workspace.write');
+    const workerProposesWorkspaceEdits = Boolean(worker && task.risk === 'write' &&
+      writesWorkspace && tool.name === 'workspace_apply_edits' &&
+      Array.isArray(task.context?.workspaceFiles) && task.context.workspaceFiles.length > 0 &&
+      typeof executeMissionWorkerTask === 'function');
+    if (!workerProposesWorkspaceEdits) {
+      const validation = validateToolArguments(tool.inputSchema, args);
+      if (!validation.ok) fail('MISSION_TOOL_ARGUMENTS_INVALID:' + validation.code + ':' + validation.path);
+    }
     if (typeof input.assertMissionRunFence === 'function') await input.assertMissionRunFence();
     if (task.requiresApproval === true || tool.approvalPolicy === 'always' ||
         tool.risk === 'external' || tool.effects.includes('network.write') ||
@@ -198,8 +206,6 @@ export function createMissionTaskDispatcher({
       } } : {})
     };
     if (typeof input.assertMissionRunFence === 'function') await input.assertMissionRunFence();
-    const writesWorkspace = tool.effects.includes('workspace.write') ||
-      tool.effects.includes('workspace.delete') || tool.capabilities.includes('workspace.write');
     if (worker && task.risk === 'write' && !writesWorkspace) {
       fail('MISSION_BOT_WRITE_TOOL_REQUIRES_TASK_SNAPSHOT');
     }
@@ -228,20 +234,28 @@ export function createMissionTaskDispatcher({
         ...(input.missionFence ? { missionFence: structuredClone(input.missionFence) } : {})
       });
       if (typeof input.assertMissionRunFence === 'function') await input.assertMissionRunFence();
-      const isolated = await executeWorkspaceTask({
-        task: structuredClone(taskWithResolvedArguments),
-        tool: { name: tool.name, version: tool.version, risk: tool.risk, effects: [...tool.effects] },
-        arguments: structuredClone(args),
-        context: executionContext,
-        taskWorkspace,
-        executeTool: async (isolatedArgs, isolatedContext) => {
-          if (typeof input.assertMissionRunFence === 'function') await input.assertMissionRunFence();
-          return tool.execute(
-            structuredClone(isolatedArgs),
-            { ...executionContext, ...isolatedContext, isolatedWorkspace: true, taskWorkspace }
-          );
-        }
-      });
+      const isolated = workerProposesWorkspaceEdits
+        ? await executeMissionWorkerTask({
+            task: structuredClone(taskWithResolvedArguments), tool, args,
+            executionContext, signal, idempotencyKey, missionId: input.missionId,
+            projectId: input.projectId, planDigest: input.planDigest, taskId: input.taskId,
+            claimId: input.claimId, missionFence: input.missionFence,
+            taskWorkspace, executeWorkspaceTask, workerProfile: worker
+          })
+        : await executeWorkspaceTask({
+            task: structuredClone(taskWithResolvedArguments),
+            tool: { name: tool.name, version: tool.version, risk: tool.risk, effects: [...tool.effects] },
+            arguments: structuredClone(args),
+            context: executionContext,
+            taskWorkspace,
+            executeTool: async (isolatedArgs, isolatedContext) => {
+              if (typeof input.assertMissionRunFence === 'function') await input.assertMissionRunFence();
+              return tool.execute(
+                structuredClone(isolatedArgs),
+                { ...executionContext, ...isolatedContext, isolatedWorkspace: true, taskWorkspace }
+              );
+            }
+          });
       if (!isRecord(isolated) || !isRecord(isolated.output) ||
           !Array.isArray(isolated.edits) || typeof isolated.reviewCandidate !== 'function') {
         fail('MISSION_ISOLATED_WORKSPACE_RESULT_INVALID');
@@ -255,6 +269,13 @@ export function createMissionTaskDispatcher({
         fail(integration?.reason ?? 'MISSION_ISOLATED_WORKSPACE_INTEGRATION_REQUIRED');
       }
       output = isolated.output;
+    } else if (worker && task.risk === 'read' && typeof executeMissionWorkerTask === 'function') {
+      output = await executeMissionWorkerTask({
+        task: structuredClone(taskWithResolvedArguments), tool, args: structuredClone(args),
+        executionContext, signal, idempotencyKey, missionId: input.missionId,
+        projectId: input.projectId, planDigest: input.planDigest, taskId: input.taskId,
+        claimId: input.claimId, missionFence: input.missionFence, workerProfile: worker
+      });
     } else {
       output = await tool.execute(structuredClone(args), executionContext);
     }
@@ -279,8 +300,8 @@ export function createMissionTaskDispatcher({
   };
 
   const authorize = async input => {
-    let tool;
-    try { ({ tool } = resolveTool(input.task)); }
+    let tool, worker;
+    try { ({ tool, worker } = resolveTool(input.task)); }
     catch (error) {
       return { allowed: false, reason: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? ''))
         ? String(error.message) : 'MISSION_TOOL_BINDING_UNAVAILABLE' };
@@ -289,8 +310,16 @@ export function createMissionTaskDispatcher({
     try { args = resolveTaskArguments(input.task, input.dependencyResults); }
     catch (error) { return { allowed: false, reason: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? '')) ? String(error.message) : 'MISSION_TASK_INPUT_BINDING_INVALID' }; }
     const taskWithResolvedArguments = { ...input.task, context: { ...input.task.context, toolArguments: args } };
-    const validation = validateToolArguments(tool.inputSchema, args);
-    if (!validation.ok) return { allowed: false, reason: 'MISSION_TOOL_ARGUMENTS_INVALID' };
+    const writesWorkspace = tool.effects.includes('workspace.write') ||
+      tool.effects.includes('workspace.delete') || tool.capabilities.includes('workspace.write');
+    const workerProposesWorkspaceEdits = Boolean(worker && input.task.risk === 'write' &&
+      writesWorkspace && tool.name === 'workspace_apply_edits' &&
+      Array.isArray(input.task.context?.workspaceFiles) && input.task.context.workspaceFiles.length > 0 &&
+      typeof executeMissionWorkerTask === 'function');
+    if (!workerProposesWorkspaceEdits) {
+      const validation = validateToolArguments(tool.inputSchema, args);
+      if (!validation.ok) return { allowed: false, reason: 'MISSION_TOOL_ARGUMENTS_INVALID' };
+    }
     const decision = await authorizeTask({ ...input, task: taskWithResolvedArguments });
     if (!decision?.allowed) return decision ?? { allowed: false, reason: 'TASK_POLICY_DENIED' };
     if ((tool.approvalPolicy === 'always' || input.task.requiresApproval) && decision.approved !== true) {
