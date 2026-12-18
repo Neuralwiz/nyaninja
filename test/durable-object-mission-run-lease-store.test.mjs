@@ -214,7 +214,7 @@ const continuationAuthorization = (store, overrides = {}) => store.authorizeCont
 });
 const continuationEvidence = (overrides = {}) => ({
   checkpoint: {
-    integrity: 'verified', runId: identity.runId, attemptId: identity.attemptId,
+    integrity: 'digest_checked', runId: identity.runId, attemptId: identity.attemptId,
     generation: 1, planDigest: continuationPlanDigest,
     digest: 'b'.repeat(64), taskStatesDigest: 'c'.repeat(64)
   },
@@ -396,7 +396,7 @@ test('continuation wakeup limit is consumed once per successful generation only'
     previousRunId: 'next-run', previousAttemptId: 'next-attempt', previousGeneration: 2,
     runId: 'third-run', attemptId: 'third-attempt',
     checkpoint: {
-      integrity: 'verified', runId: 'next-run', attemptId: 'next-attempt',
+      integrity: 'digest_checked', runId: 'next-run', attemptId: 'next-attempt',
       generation: 2, planDigest: continuationPlanDigest,
       digest: 'e'.repeat(64), taskStatesDigest: 'f'.repeat(64)
     },
