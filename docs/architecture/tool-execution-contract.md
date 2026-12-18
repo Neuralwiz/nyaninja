@@ -16,7 +16,7 @@ Every registered tool exposes a SHA-256 `contractDigest` over the versioned, exe
 
 The digest is stable for the same contract and deliberately excludes runtime availability. A tool becoming temporarily unavailable does not change what the tool means. A change to executable semantics or its schema does change the digest.
 
-The model-facing tool descriptor exposes this digest. The trusted authorization call and idempotency record also receive it, so policy and recovery adapters can bind decisions to the exact registered contract. The digest is an identity/provenance value, not a signature, permission, or proof that a handler is safe.
+The model-facing tool descriptor exposes this digest. The trusted authorization call and idempotency record also receive it, so policy and recovery adapters can bind decisions to the exact registered contract. The digest is an identity/provenance value, not a signature, permission, or proof that a handler is safe. On recovery, an idempotency record with a missing or different contract digest is treated as unknown: the loop will not replay the old result or execute the operation again under changed semantics.
 
 ## Execution boundary
 
