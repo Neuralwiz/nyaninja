@@ -86,3 +86,24 @@ test('Mission causal graph keeps references outside a bounded window unresolved'
   assert.equal(graph.edges.length, 0);
   assert.equal(graph.unresolvedReferences.length, 2);
 });
+
+test('Mission DNA includes evidence events using the same mission scope as Mission Replay', async () => {
+  const runtime = createNyaNinjaRuntime({ runId: 'dna-run-evidence-scope', missionId: 'run-scope' });
+  await runtime.journal.append({
+    kind: 'evidence', name: 'observation', status: 'passed',
+    input: { missionId: 'run-scope', evidence: { missionId: 'mission-evidence', evidenceId: 'ev_1', status: 'passed' } },
+    output: { signatureStatus: 'unsigned' }
+  });
+  await runtime.journal.append({
+    kind: 'evidence', name: 'observation', status: 'passed',
+    input: { missionId: 'run-scope', evidence: { missionId: 'other-mission', evidenceId: 'ev_2', status: 'passed' } },
+    output: { signatureStatus: 'unsigned' }
+  });
+  const evidenceMission = await createMissionDnaSnapshot({ journal: runtime.journal, missionId: 'mission-evidence' });
+  const otherMission = await createMissionDnaSnapshot({ journal: runtime.journal, missionId: 'other-mission' });
+  const runScope = await createMissionDnaSnapshot({ journal: runtime.journal, missionId: 'run-scope' });
+  assert.equal(evidenceMission.eventCount, 1);
+  assert.equal(evidenceMission.events[0].name, 'observation');
+  assert.equal(otherMission.eventCount, 1);
+  assert.equal(runScope.eventCount, 0);
+});

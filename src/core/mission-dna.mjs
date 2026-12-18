@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
+import { resolveJournalEntryMissionId } from './mission-scope.mjs';
 
 const MAX_EVENTS = 600;
 const HASH = /^[a-f0-9]{64}$/;
@@ -13,6 +14,7 @@ function fail(code) { throw new Error(code); }
 function safeId(value) {
   return typeof value === 'string' && SAFE_ID.test(value) ? value : null;
 }
+
 function eventIdentity(item) {
   return canonicalJson({
     kind: item.kind, name: item.name, status: item.status,
@@ -43,9 +45,7 @@ export async function createMissionDnaSnapshot({ journal, missionId, limit = MAX
   if (journal.tail && typeof journal.tail.then === 'function') await journal.tail;
   if (!await journal.verify()) fail('MISSION_DNA_JOURNAL_INTEGRITY_FAILED');
 
-  const matching = journal.entries.filter(entry =>
-    (entry?.input?.missionId ?? entry?.missionId ?? null) === missionId
-  );
+  const matching = journal.entries.filter(entry => resolveJournalEntryMissionId(entry) === missionId);
   const selected = matching.slice(-limit);
   const knownHashes = new Set(matching.map(entry => entry.hash).filter(hash => HASH.test(hash ?? '')));
   const events = selected.map(entry => {
@@ -76,7 +76,6 @@ export async function createMissionDnaSnapshot({ journal, missionId, limit = MAX
       })
     });
   });
-  const identities = events.map(eventIdentity);
   const body = {
     schema: 'nyaninja/mission-dna/v1', missionId,
     source: 'verified-run-journal', chainIntegrity: 'verified',
