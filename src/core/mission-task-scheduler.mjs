@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
 import { deriveTaskReadiness, selectReadyTasks, verifyCompiledMissionPlan } from './mission-task-graph.mjs';
+import { assertExperimentStopDecision } from './experiment-stop-policy.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -57,6 +58,23 @@ export async function runMissionTaskGraph({
       typeof ownerId !== 'string' || !ownerId.trim() || ownerId.length > 160) fail('MISSION_TASK_POLICY_INVALID');
 
   const startedAt = now();
+  const runAbortController = new AbortController();
+  const abortFromOwner = () => runAbortController.abort();
+  if (signal?.aborted) runAbortController.abort();
+  else signal?.addEventListener('abort', abortFromOwner, { once: true });
+  let experimentStopDecision = null;
+  const reportExperimentStop = decision => {
+    const verified = assertExperimentStopDecision(decision);
+    if (!verified.stop) fail('MISSION_EXPERIMENT_STOP_NOT_TERMINAL');
+    if (verified.missionId !== compiledPlan.missionId) fail('MISSION_EXPERIMENT_STOP_MISSION_MISMATCH');
+    if (!experimentStopDecision) {
+      experimentStopDecision = clone(decision);
+      runAbortController.abort();
+      void emit({ type: 'mission.experiment_stopped', reason: verified.reason, experimentId: verified.experimentId, decisionDigest: verified.decisionDigest });
+    }
+    return Object.freeze({ accepted: true, stopped: true, decisionDigest: verified.decisionDigest });
+  };
+  const executionSignal = runAbortController.signal;
   // Await async Mission observers so task transitions are persisted before execution advances.
   const emit = async event => {
     try { await onEvent?.({ missionId: compiledPlan.missionId, projectId: compiledPlan.projectId, planDigest: compiledPlan.planDigest, ...event }); }
@@ -67,6 +85,7 @@ export async function runMissionTaskGraph({
   if (!isRecord(states)) fail('MISSION_TASK_STORE_STATE_INVALID');
 
   while (true) {
+    if (experimentStopDecision) return { status: 'stopped', reason: experimentStopDecision.reason, stopDecision: clone(experimentStopDecision), taskStates: states };
     if (signal?.aborted) return { status: 'cancelled', reason: 'OWNER_CANCELLED', taskStates: states };
     if (remaining() <= 0) return { status: 'blocked', reason: 'MISSION_RUN_BUDGET_EXHAUSTED', taskStates: states };
 
@@ -162,8 +181,8 @@ export async function runMissionTaskGraph({
       const controller = new AbortController();
       let timer;
       const abortFromParent = () => controller.abort();
-      if (signal?.aborted) controller.abort();
-      else signal?.addEventListener('abort', abortFromParent, { once: true });
+      if (executionSignal.aborted) controller.abort();
+      else executionSignal.addEventListener('abort', abortFromParent, { once: true });
       let rejectAborted;
       const aborted = new Promise((_, reject) => {
         rejectAborted = () => reject(new Error('MISSION_TASK_ABORTED'));
@@ -191,7 +210,8 @@ export async function runMissionTaskGraph({
           ...(missionFence ? { missionFence } : {}),
           ...(typeof assertMissionRunFence === 'function' ? { assertMissionRunFence } : {}),
           idempotencyKey: 'task_' + digest(compiledPlan.missionId + ':' + compiledPlan.planDigest + ':' + taskId).slice(0, 40),
-          signal: controller.signal
+          signal: controller.signal,
+          reportExperimentStop
           });
         });
         const rawResult = await Promise.race([execution, timeout, aborted]);
@@ -269,12 +289,13 @@ export async function runMissionTaskGraph({
         return { taskId, claimed: true, status: cancelledBeforeExecution ? 'cancelled' : definitiveRejection ? 'blocked' : 'unknown', reason };
       } finally {
         clearTimeout(timer);
-        signal?.removeEventListener('abort', abortFromParent);
+        executionSignal.removeEventListener('abort', abortFromParent);
         if (rejectAborted) controller.signal.removeEventListener('abort', rejectAborted);
       }
     }));
 
     states = await store.getTaskStates({ missionId: compiledPlan.missionId, projectId: compiledPlan.projectId, planDigest: compiledPlan.planDigest });
+    if (experimentStopDecision) return { status: 'stopped', reason: experimentStopDecision.reason, stopDecision: clone(experimentStopDecision), taskStates: states, outcomes };
     if (!outcomes.some(item => item.claimed)) {
       const approval = outcomes.find(item => item.status === 'awaiting_approval');
       if (approval) return { status: 'awaiting_approval', taskId: approval.taskId, reason: approval.reason, taskStates: states };
