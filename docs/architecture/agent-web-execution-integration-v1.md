@@ -1,6 +1,8 @@
-# NyaNinja ↔ Agent: shared Mission and delegated web execution
+# NyaNinja ↔ Agent: shared Mission and delegated web execution — superseded
 
-Status: architecture contract / implementation not yet connected.
+> **Superseded design proposal. Do not implement or use as the current architecture.** The 2026-12-18 repository retirement audit establishes that `Neuralwiz/agent` is a separate standalone Worker and must not be deployed or imported as NyaNinja's WebAgent. NyaNinja WebAgent belongs inside `Neuralwiz/nyaninja` and must use its existing Operator, Mission, policy, browser adapter and RunJournal. This file is retained only to explain the rejected delegation design. See [Agent repository retirement audit](agent-repo-retirement-audit.md) and [WebAgent browser architecture](web-agent-v1.md).
+
+Status: historical proposal; superseded by the repository ownership decision.
 
 ## Decision
 
