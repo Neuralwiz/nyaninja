@@ -128,6 +128,37 @@ Do not rewrite the 7,022-line API handler in one pass. Extract by route family b
 
 Each extracted route module receives explicit dependencies. It must not import the Worker singleton or create its own runtime, Mission, journal or store. The entrypoint remains a thin router/composition root.
 
+## Live PR overlap observed on 2026-12-18
+
+The repository had 16 open PRs at the time of this inventory. The following overlaps are based on the actual changed-file lists, not title similarity:
+
+| PRs | Shared files / concern | Required treatment |
+|---|---|---|
+| #249 and #248 | `repair-verification-orchestrator.mjs`, `superior-engineering-loop.integration.test.mjs` | Rebase/sequence the delivery verifier contract with Browser-world-state changes; do not merge both heads independently without resolving the shared contract. |
+| #249 and #248 and #241 | `superior-engineering-loop.integration.test.mjs` | Keep one canonical full-chain fixture and integrate each capability's assertions into it. |
+| #248 and #241 | `worker-api.mjs`, `studio.js`, `studio-inline-script.test.mjs` | Explicitly sequence API and chat activity changes; avoid last-writer-wins merges. |
+| #248 and #241 and #162 | `agent-loop.mjs` / `worker-api.mjs` | One owner for runtime composition and one coordinated API extraction path. |
+| #219 and #220 | `autonomous-research-loop.mjs`, its test | Competing changes to the exact same research lifecycle. Compare behavior and keep one implementation, not two sequentially layered variants. |
+| #241 and #133 | `mission-supervisor.mjs`, `mission-state.mjs`, `mission-task-scheduler.mjs`, `runtime.mjs`, `worker-api.mjs`, related tests | Resolve supervisor ownership and state transitions together. Avoid two supervisors or two Mission authorities. |
+| #167 and #248 | `agent-loop.mjs`, `system-self-model.mjs`, `runtime.mjs`, `worker-api.mjs`, Studio assets/tests | Bot Studio must consume the canonical runtime/capability model rather than introducing a second agent roster or self-model. |
+| #167 and #241 | `studio.js`, `worker-api.mjs`, `repair-coordinator.mjs`, `runtime.mjs` | Merge chat/continuation changes through the same Mission activity projection and runtime composition. |
+| #162 and #234 | `worker-api.mjs` | The unused-import cleanup is subordinate to the larger Worker policy refactor; apply cleanup after rebasing the refactor, not as a competing stale edit. |
+| #162 and #223 and #167 and #146 and #140 and #136 and #133 | `worker-api.mjs` | This file is a shared integration hotspot. Route extraction must be coordinated; no PR should independently rewrite large sections from an old base. |
+| #146 and #167 and #133 | `runtime.mjs`, `agent-loop.mjs`, `system-self-model.mjs`, `game-production-guidance.mjs` | Treat Resonance/WorldForge and Bot Studio as extensions of the existing runtime, behind evidence-gated capability contracts. |
+
+Additional scope observations:
+
+- #249 is narrowly scoped to the Mission delivery verifier/reducer and its integration tests; its first head failed because a literal escaped newline corrupted `mission-state.mjs`. That syntax defect was fixed. The next exact-head run exposed three contract/fixture failures, which are being corrected on the same branch.
+- #248 has a successful CI run on the observed head `2997a271...`, including the WebAgent Chromium and Studio/game proof workflows. This does not certify later rebases or shared files.
+- #241 adds durable Mission continuation/supervisor behavior and touches the same Worker API, Runner bridge and full-chain fixture as adjacent work.
+- #162 currently reports non-mergeable against main and is stale relative to newer Worker API changes. Rebase and re-run all tests before considering it.
+- #234 is a one-file cleanup and should not be treated as an independent architectural milestone.
+- #167 is broad and includes Bot Studio plus runtime/Worker API changes; its latest observed branch has a successful CI run on a prior head, but it must be revalidated after integration.
+- #219 and #220 have identical two-file scope; do not merge both blindly.
+- #146 is a large experimental surface (69 changed files) and must be decomposed into capability slices with independent holdout evidence before integration.
+
+The PR count and statuses are a snapshot. Re-query GitHub before making merge or deployment decisions.
+
 ## PR convergence policy
 
 The repository has multiple open branches changing overlapping Mission, Runner, Browser, agent-loop and Worker API surfaces. Before merge:
