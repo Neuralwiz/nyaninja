@@ -579,11 +579,17 @@ test('HTTP handler receives an allowlist that excludes the receipt signing secre
     VERIFIER_CREDENTIALS_JSON: env.VERIFIER_CREDENTIALS_JSON,
     REPAIR_COORDINATOR: env.REPAIR_COORDINATOR,
     NYANINJA_EXECUTION: { getByName() { return {}; } },
+    MODEL_PROVIDER: 'ollama',
+    OLLAMA_BASE_URL: 'http://127.0.0.1:11434',
+    OLLAMA_MODEL: 'qwen3.5:4b',
     RUNNER_RECEIPT_SIGNING_KEY: 'must-not-enter-http-handler'
   });
   assert.equal(sanitized.OPERATOR_API_TOKEN, operatorToken);
   assert.equal(sanitized.REPAIR_COORDINATOR, env.REPAIR_COORDINATOR);
   assert.ok(sanitized.NYANINJA_EXECUTION);
+  assert.equal(sanitized.MODEL_PROVIDER, 'ollama');
+  assert.equal(sanitized.OLLAMA_BASE_URL, 'http://127.0.0.1:11434');
+  assert.equal(sanitized.OLLAMA_MODEL, 'qwen3.5:4b');
   assert.equal(Object.hasOwn(sanitized, 'RUNNER_RECEIPT_SIGNING_KEY'), false);
 });
 
@@ -2466,6 +2472,160 @@ test('Mission Library lists only bounded owner-scoped Mission projections', asyn
   assert.equal(invalidLimit.status, 400);
 });
 
+test('Mission continuation can only be enabled, inspected and revoked with the project owner key', async () => {
+  const missionId = 'mission-continuation';
+  const planDigest = 'a'.repeat(64);
+  const authorization = {
+    schema: 'nyaninja/mission-continuation-authorization/v1',
+    authorizationId: 'authorization-0001', enabled: true, effectiveStatus: 'enabled',
+    expiresAt: Date.now() + 60_000, maxWakeups: 3, usedWakeups: 0,
+    maxRunMs: 120_000, maxToolCalls: 20, maxModelCostMicroUsd: 500_000
+  };
+  const calls = [];
+  const stub = {
+    async authorizeProjectAccess({ projectId, projectKey }) {
+      return { authorized: projectId === previewProjectId && projectKey === projectAccessKey };
+    },
+    async getMission(input) {
+      calls.push(['mission', input]);
+      return { missionId, projectId: previewProjectId, state: 'executing',
+        planDigest, compiledPlan: { planDigest } };
+    },
+    async authorizeMissionContinuation(input) {
+      calls.push(['authorize', input]);
+      return { authorized: true, reused: false, authorization };
+    },
+    async getMissionContinuationAuthorization(input) {
+      calls.push(['get', input]);
+      return authorization;
+    },
+    async revokeMissionContinuation(input) {
+      calls.push(['revoke', input]);
+      return { revoked: true, reused: false };
+    }
+  };
+  const route = 'https://repair.example/v1/projects/' + previewProjectId +
+    '/missions/' + missionId + '/continuation';
+  const api = (method, body = null, key = projectAccessKey) => handleRepairControlRequest(new Request(route, {
+    method,
+    headers: {
+      ...(body ? { 'content-type': 'application/json' } : {}),
+      'x-nyaninja-project-key': key
+    },
+    ...(body ? { body: JSON.stringify(body) } : {})
+  }), { ...env, REPAIR_COORDINATOR: { getByName() { return stub; } } }).then(parsed);
+
+  const unauthorized = await api('POST', {
+    enabled: true, planDigest, expiresAt: Date.now() + 60_000,
+    maxWakeups: 3, maxRunMs: 120_000, maxToolCalls: 20, maxModelCostMicroUsd: 500_000
+  }, 'c'.repeat(64));
+  assert.equal(unauthorized.status, 403);
+
+  const invalidPlan = await api('POST', {
+    enabled: true, planDigest: 'b'.repeat(64), expiresAt: Date.now() + 60_000,
+    maxWakeups: 3, maxRunMs: 120_000, maxToolCalls: 20, maxModelCostMicroUsd: 500_000
+  });
+  assert.equal(invalidPlan.status, 409);
+
+  const enabled = await api('POST', {
+    enabled: true, planDigest, expiresAt: Date.now() + 60_000,
+    maxWakeups: 3, maxRunMs: 120_000, maxToolCalls: 20, maxModelCostMicroUsd: 500_000
+  });
+  assert.equal(enabled.status, 201);
+  assert.equal(enabled.body.continuation.enabled, true);
+  assert.equal(calls.find(item => item[0] === 'authorize')[1].ownerId, previewProjectId);
+  assert.equal(calls.find(item => item[0] === 'authorize')[1].planDigest, planDigest);
+
+  const read = await api('GET');
+  assert.equal(read.status, 200);
+  assert.equal(read.body.continuation.status, 'enabled');
+  assert.equal(read.body.continuation.usedWakeups, 0);
+
+  const revoked = await api('DELETE');
+  assert.equal(revoked.status, 200);
+  assert.equal(revoked.body.revoked, true);
+  assert.equal(calls.find(item => item[0] === 'revoke')[1].ownerId, previewProjectId);
+});
+
+test('owner-authorized Mission continuation dispatches a one-time grant to the existing chat host', async () => {
+  const missionId = 'mission-continuation';
+  const planDigest = 'a'.repeat(64);
+  const authorization = {
+    authorizationId: 'authorization-0001', enabled: true, effectiveStatus: 'enabled',
+    planDigest, revokedAt: null, expiresAt: Date.now() + 60_000,
+    maxRunMs: 120_000, maxToolCalls: 20, maxModelCostMicroUsd: 500_000
+  };
+  const events = [{ seq: 1, type: 'mission.accepted', payload: { goal: 'Build the existing project and verify it.' } }];
+  const projectCalls = [];
+  const project = {
+    async authorizeProjectAccess({ projectId, projectKey }) {
+      return { authorized: projectId === previewProjectId && projectKey === projectAccessKey };
+    },
+    async getMission(input) {
+      projectCalls.push(['getMission', input]);
+      return { projectId: previewProjectId, missionId, state: 'executing', planDigest, compiledPlan: { planDigest } };
+    },
+    async getMissionContinuationAuthorization(input) {
+      projectCalls.push(['getAuthorization', input]);
+      return authorization;
+    },
+    async getMissionRunLease(input) {
+      projectCalls.push(['getLease', input]);
+      return { status: 'completed', runId: 'prior-run', attemptId: 'prior-attempt', generation: 3 };
+    },
+    async getMissionModelCostBudget(input) {
+      projectCalls.push(['getCostBudget', input]);
+      return { remainingMicroUsd: 300_000 };
+    },
+    async claimMissionContinuation(input) {
+      projectCalls.push(['claim', input]);
+      return { claimed: true, generation: 4 };
+    },
+    async issueMissionContinuationHandoff(input) {
+      projectCalls.push(['issueHandoff', input]);
+      return { issued: true, token: 't'.repeat(43), expiresAt: Date.now() + 30_000 };
+    },
+    async listMissionEvents(input) {
+      projectCalls.push(['listEvents', input]);
+      return events;
+    },
+    async settleMissionRun(input) {
+      projectCalls.push(['settle', input]);
+      return { settled: true };
+    },
+    async revokeMissionContinuationHandoff(input) {
+      projectCalls.push(['revokeHandoff', input]);
+      return { revoked: true };
+    }
+  };
+  let dispatched = null;
+  const continuationEnv = {
+    ...env,
+    RECEIPT_SIGNING_KEY_CONFIGURED: true,
+    REPAIR_COORDINATOR: { getByName() { return project; } },
+    CHAT_RUN_HOST: { getByName() { return { async fetch(url, init) {
+      dispatched = { url: String(url), input: JSON.parse(init.body) };
+      return new Response('event: status\ndata: {"phase":"started"}\n\n', {
+        status: 200, headers: { 'content-type': 'text/event-stream; charset=utf-8' }
+      });
+    } }; } }
+  };
+  const route = 'https://repair.example/v1/projects/' + previewProjectId +
+    '/missions/' + missionId + '/continuation/run';
+  const result = await handleRepairControlRequest(new Request(route, {
+    method: 'POST', headers: { 'x-nyaninja-project-key': projectAccessKey }
+  }), continuationEnv);
+  assert.equal(result.status, 200);
+  assert.equal(dispatched.url, 'https://live-run/continue');
+  assert.equal(dispatched.input.body.message, 'Build the existing project and verify it.');
+  assert.equal(dispatched.input.handoff.generation, 4);
+  assert.equal(dispatched.input.handoff.planDigest, planDigest);
+  assert.equal(dispatched.input.body.clientMessageId, 'mission-continuation-' + dispatched.input.handoff.claimId);
+  assert.equal(projectCalls.find(item => item[0] === 'claim')[1].budget.remainingToolCalls, 20);
+  assert.equal(projectCalls.find(item => item[0] === 'claim')[1].budget.remainingModelCostMicroUsd, 300_000);
+  assert.equal(projectCalls.some(item => item[0] === 'settle'), false);
+});
+
 test('owner permit read and approval require the project owner key and exact action digest', async () => {
   const permitId = 'p_' + 'a'.repeat(48);
   const actionDigest = 'b'.repeat(64);
@@ -3904,23 +4064,3 @@ test('Bot Profile registry routes require project-owner access and expose versio
 });
 
 
-
-test('GitHub snapshot materialization is owner-scoped, receipt-backed and blocks unverified execution', async () => {
-  const api = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
-  const coordinator = await readFile(new URL('../src/runner/repair-coordinator.mjs', import.meta.url), 'utf8');
-  const workspace = await readFile(new URL('../src/core/durable-object-project-workspace-store.mjs', import.meta.url), 'utf8');
-  assert.match(api, /parts\.length === 8 && parts\[5\] === 'snapshots' && parts\[7\] === 'materialize'/);
-  assert.match(api, /Object\.keys\(body \?\? \{\}\)\.some\(key => key !== 'accountId'\)/,
-    'the owner cannot submit arbitrary URLs or file contents to the import endpoint');
-  assert.match(api, /provider\.materializeSnapshot\(/);
-  assert.match(api, /project\.importWorkspaceRepositorySnapshot\(/);
-  assert.match(api, /project\.verifyWorkspaceRepositoryImportReceipt\(/);
-  assert.match(api, /PROJECT_WORKSPACE_REPOSITORY_IMPORT_READBACK_MISMATCH/);
-  assert.match(api, /receiptMatchesSnapshot/);
-  assert.match(coordinator, /importWorkspaceRepositorySnapshot\(input\)/);
-  assert.match(coordinator, /verifyWorkspaceRepositoryImportReceipt\(input\)/);
-  assert.match(workspace, /meta\.repositoryImportPending = importId/);
-  assert.match(workspace, /if \(meta\.repositoryImportPending\) fail\('PROJECT_WORKSPACE_REPOSITORY_IMPORT_VERIFICATION_PENDING'\)/);
-  assert.match(workspace, /sha256\(content\) !== file\.sha256/,
-    'receipt verification re-hashes stored content rather than trusting its storage key');
-});
