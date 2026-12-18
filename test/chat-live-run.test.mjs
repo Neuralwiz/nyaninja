@@ -71,6 +71,48 @@ function reader(response) {
 const body = (message, extra = {}) => ({ message, projectId: 'a'.repeat(32), missionId: 'm-1', clientMessageId: 'client-message-0001', images: [], ...extra });
 const start = (host, message = 'Bygg ett slotspel', extra) => host.start({ url: 'https://nyaninja.test/api/chat', headers: { 'cf-connecting-ip': '1.2.3.4', 'x-nyaninja-project-key': 'k'.repeat(64) }, body: body(message, extra) });
 
+test('a consumed Mission continuation grant reaches the existing host with its bounded wall clock', async () => {
+  const run = fakeRun();
+  const { host, calls, storage, alarms } = harness({ runs: [run] });
+  const claimId = 'claim-1234567890abcdef';
+  const continuation = {
+    schema: 'nyaninja/mission-chat-continuation/v1',
+    projectId: 'a'.repeat(32), missionId: 'm-1',
+    authorizationId: 'authorization-123456',
+    planDigest: 'b'.repeat(64), claimId,
+    runId: 'mission-run-123456', attemptId: 'attempt-123456',
+    generation: 4, maxRunMs: 45_000, maxToolCalls: 12, maxModelCostMicroUsd: 250_000
+  };
+  const response = await host.start({
+    url: 'https://nyaninja.test/api/chat', headers: {},
+    body: body('Original owner objective', { clientMessageId: 'mission-continuation-' + claimId }),
+    continuation
+  });
+  assert.equal(response.status, 200);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].missionContinuation, continuation);
+  const record = await storage.get(LIVE_RUN_RECORD_KEY);
+  assert.equal(record.deadlineAt, 46_000);
+  assert.equal(alarms[0], Math.min(1_000 + LIVE_RUN_RULES.watchdogMs, 46_000));
+  await response.body.cancel();
+});
+
+test('the chat host rejects malformed continuation grants before any model launch', async () => {
+  const { host, calls } = harness();
+  const rejected = await host.start({
+    url: 'https://nyaninja.test/api/chat', headers: {},
+    body: body('Original owner objective', { clientMessageId: 'mission-continuation-claim-1234567890abcdef' }),
+    continuation: {
+      schema: 'nyaninja/mission-chat-continuation/v1',
+      projectId: 'a'.repeat(32), missionId: 'm-1',
+      claimId: 'claim-1234567890abcdef', maxRunMs: 0
+    }
+  });
+  assert.equal(rejected.status, 403);
+  assert.equal((await rejected.json()).error, 'MISSION_CONTINUATION_GRANT_INVALID');
+  assert.equal(calls.length, 0);
+});
+
 test('the run belongs to the host: a subscriber that disconnects only stops listening', async () => {
   const run = fakeRun();
   const { host, storage } = harness({ runs: [run] });
