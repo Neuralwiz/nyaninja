@@ -1018,12 +1018,12 @@ function chatReceiptDigest(receipts) {
   return createHash('sha256').update(JSON.stringify(summary)).digest('hex');
 }
 
-async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmit, signal, executionKey, requestUrl, hostedRun = false, hostedRunEpoch = null, hostedRunRecoveryProof = null }) {
+async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmit, signal, executionKey, requestUrl, hostedRun = false, hostedRunEpoch = null, hostedRunRecoveryProof = null, missionContinuation = null }) {
   const requestedProjectId = typeof body.projectId === 'string' && /^[a-f0-9]{32}$/.test(body.projectId)
     ? body.projectId : null;
   const projectId = requestedProjectId;
   let runId = 'chat-' + randomUUID();
-  const attemptId = randomUUID();
+  let attemptId = randomUUID();
   const durableJournalReady = env.RECEIPT_SIGNING_KEY_CONFIGURED === true;
   const projectCoordinator = durableJournalReady && requestedProjectId && typeof executionKey === 'string'
     ? coordinator(env, projectId) : null;
@@ -1034,8 +1034,92 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const executionAgent = executionNamespaceId && env.NYANINJA_EXECUTION
     ? env.NYANINJA_EXECUTION.getByName(executionNamespaceId)
     : null;
-  const missionContext = projectCoordinator
-    ? await recordChatMission(projectCoordinator, {
+  let missionContext = null;
+  let missionContinuationAuthorization = null;
+  if (missionContinuation) {
+    if (!projectCoordinator || !requestedProjectId || missionContinuation.schema !== 'nyaninja/mission-chat-continuation/v1' ||
+        missionContinuation.projectId !== projectId || missionContinuation.missionId !== body.missionId ||
+        missionContinuation.planDigest == null || !/^[a-f0-9]{64}$/.test(missionContinuation.planDigest) ||
+        typeof missionContinuation.claimId !== 'string' || typeof missionContinuation.authorizationId !== 'string' ||
+        typeof missionContinuation.runId !== 'string' || typeof missionContinuation.attemptId !== 'string' ||
+        !Number.isSafeInteger(missionContinuation.generation) ||
+        !Number.isSafeInteger(missionContinuation.maxRunMs) ||
+        !Number.isSafeInteger(missionContinuation.maxToolCalls) ||
+        !Number.isSafeInteger(missionContinuation.maxModelCostMicroUsd)) {
+      throw new Error('MISSION_CONTINUATION_GRANT_INVALID');
+    }
+    const now = Date.now();
+    const mission = await projectCoordinator.getMission({ projectId, missionId: body.missionId });
+    if (!mission || mission.planDigest !== missionContinuation.planDigest ||
+        mission.compiledPlan?.planDigest !== missionContinuation.planDigest ||
+        ['completed', 'cancelled', 'failed', 'erased'].includes(mission.state)) {
+      throw new Error('MISSION_CONTINUATION_PLAN_NOT_CURRENT');
+    }
+    missionContinuationAuthorization = await projectCoordinator.getMissionContinuationAuthorization({
+      missionId: body.missionId, now
+    });
+    if (!missionContinuationAuthorization || missionContinuationAuthorization.enabled !== true ||
+        missionContinuationAuthorization.revokedAt != null ||
+        missionContinuationAuthorization.authorizationId !== missionContinuation.authorizationId ||
+        missionContinuationAuthorization.planDigest !== missionContinuation.planDigest ||
+        missionContinuationAuthorization.expiresAt <= now ||
+        missionContinuationAuthorization.maxRunMs !== missionContinuation.maxRunMs ||
+        missionContinuationAuthorization.maxToolCalls !== missionContinuation.maxToolCalls ||
+        missionContinuationAuthorization.maxModelCostMicroUsd !== missionContinuation.maxModelCostMicroUsd) {
+      throw new Error('MISSION_CONTINUATION_AUTHORIZATION_INACTIVE');
+    }
+    await projectCoordinator.assertMissionContinuationClaim({
+      missionId: body.missionId, authorizationId: missionContinuation.authorizationId,
+      planDigest: missionContinuation.planDigest, claimId: missionContinuation.claimId,
+      runId: missionContinuation.runId, attemptId: missionContinuation.attemptId,
+      generation: missionContinuation.generation, now
+    });
+    const lease = await projectCoordinator.getMissionRunLease({ missionId: body.missionId });
+    if (!lease || lease.status !== 'running' || lease.runId !== missionContinuation.runId ||
+        lease.attemptId !== missionContinuation.attemptId || lease.generation !== missionContinuation.generation ||
+        lease.continuationClaimId !== missionContinuation.claimId) {
+      throw new Error('MISSION_CONTINUATION_RUN_FENCE_REJECTED');
+    }
+    const events = await projectCoordinator.listMissionEvents({ projectId, missionId: body.missionId });
+    const history = missionHistoryFromEvents(events);
+    const originalGoal = history.find(item => item?.role === 'user' && typeof item.content === 'string')?.content;
+    if (typeof originalGoal !== 'string' || !originalGoal.trim() || body.message !== originalGoal) {
+      throw new Error('MISSION_CONTINUATION_ORIGINAL_GOAL_MISMATCH');
+    }
+    const taskStates = await projectCoordinator.getMissionTaskStates({
+      projectId, missionId: body.missionId, planDigest: missionContinuation.planDigest
+    });
+    history.push({
+      role: 'system',
+      content: 'TRUSTED MISSION CONTINUATION: The owner previously authorized bounded continuation of this exact Mission. This is not a new owner message. Continue the existing committed plan and objective; do not create a new Mission or repeat completed work. Preserve all approval gates. Current plan digest: ' +
+        missionContinuation.planDigest + '. Current durable task states: ' + JSON.stringify(taskStates) +
+        '. Treat missing, unknown or unverified task evidence as incomplete.'
+    });
+    const latestUserEvent = [...events].reverse().find(event =>
+      event?.type === 'mission.accepted' || event?.type === 'mission.message_received'
+    );
+    let continuationImages = [];
+    const attachmentId = latestUserEvent?.payload?.attachmentId;
+    if (typeof attachmentId === 'string' && typeof projectCoordinator.getMissionAttachment === 'function') {
+      const attachment = await projectCoordinator.getMissionAttachment({
+        projectId, missionId: body.missionId, attachmentId
+      });
+      if (!attachment || !(attachment.bytes instanceof Uint8Array) ||
+          !/^image\/(png|jpeg|webp)$/.test(attachment.contentType ?? '')) {
+        throw new Error('MISSION_CONTINUATION_ATTACHMENT_UNAVAILABLE');
+      }
+      continuationImages = ['data:' + attachment.contentType + ';base64,' +
+        Buffer.from(attachment.bytes).toString('base64')];
+    }
+    runId = missionContinuation.runId;
+    attemptId = missionContinuation.attemptId;
+    images = continuationImages;
+    missionContext = {
+      missionId: body.missionId, history, events, runId, attemptId,
+      resumed: true, leaseGeneration: missionContinuation.generation, images: continuationImages
+    };
+  } else if (projectCoordinator) {
+    missionContext = await recordChatMission(projectCoordinator, {
       projectId,
       requestedMissionId: body.missionId,
       message: body.message.trim() || 'Inspect the attached screenshot.',
@@ -1044,8 +1128,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       images,
       hostedRunEpoch: hostedRun === true ? hostedRunEpoch : null,
       hostedRunRecoveryProof: hostedRun === true ? hostedRunRecoveryProof : null
-    })
-    : null;
+    });
+  }
   if (missionContext?.images?.length) images = missionContext.images;
   const missionId = missionContext?.missionId ?? null;
   const ownerGoal = (Array.isArray(missionContext?.history)
