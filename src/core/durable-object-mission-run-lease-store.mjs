@@ -198,6 +198,21 @@ export function createDurableObjectMissionRunLeaseStore({
           (hostEpoch != null && !HOST_EPOCH.test(hostEpoch))) {
         fail('MISSION_CONTINUATION_CLAIM_INVALID');
       }
+      // Check the durable owner authorization before inspecting caller-supplied evidence.
+      // The transactional check below remains authoritative and closes revocation/race windows;
+      // this preflight only ensures an unauthorized request cannot learn checkpoint-validation
+      // outcomes or be misreported as a malformed checkpoint.
+      const currentAuthorization = storage.kv.get(continuationKeyOf(missionId));
+      if (!currentAuthorization ||
+          currentAuthorization.schema !== 'nyaninja/mission-autonomous-continuation-authorization/v1' ||
+          currentAuthorization.enabled !== true || currentAuthorization.revokedAt != null ||
+          currentAuthorization.authorizationId !== authorizationId ||
+          currentAuthorization.projectId !== projectId ||
+          currentAuthorization.planDigest !== planDigest ||
+          currentAuthorization.expiresAt <= now) {
+        return { claimed: false, reason: 'MISSION_CONTINUATION_NOT_AUTHORIZED' };
+      }
+
       let checkpointValid = false;
       try {
         if (checkpoint?.schema === 'nyaninja/mission-continuation-checkpoint/v1' &&
