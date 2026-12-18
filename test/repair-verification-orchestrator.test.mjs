@@ -57,7 +57,7 @@ const successfulBuild = {
   artifactStatus: 'captured',
   artifactManifest: { workspaceRevision: 12, artifactDigest: digest('d') },
   browserStatus: 'inspected',
-  browserEvidence: { artifactDigest: digest('d'), status: 'inspected', errorCount: 0, readyState: 'complete', screenshotCaptured: true }
+  browserEvidence: { artifactDigest: digest('d'), status: 'inspected', errorCount: 0, readyState: 'complete', screenshotCaptured: true, screenshotDigest: digest('s') }
 };
 
 test('orchestrator builds and inspects the exact repair revision, then records an independent verifier pass', async () => {
@@ -80,6 +80,10 @@ test('orchestrator builds and inspects the exact repair revision, then records a
   assert.equal(f.events[0].payload.sourceRevision, 12);
   assert.equal(f.events[0].payload.snapshotDigest.length, 64);
   assert.equal(f.getMission().repairVerification.status, 'passed');
+  assert.equal(result.delivery.schema, 'nyaninja/mission-delivery-evidence/v1');
+  assert.equal(result.delivery.artifactDigest, digest('d'));
+  assert.equal(result.delivery.browserEvidenceDigest.length, 64);
+  assert.equal(result.deliveryDigest, result.finalEvidenceDigest);
   const verifierCheck = result.checks[2];
   assert.equal(verifierCheck.artifactDigest, digest('d'));
   assert.equal(verifierCheck.verifierDigest, digest('e'));
@@ -215,6 +219,7 @@ test('independent verifier receives a digest bound to both build and browser evi
       browserStatus: 'inspected',
       browserArtifactDigest: digest('d'),
       browserErrorCount: 0,
+      browserScreenshotDigest: digest('s'),
       reason: null
     },
     browser: successfulBuild.browserEvidence
