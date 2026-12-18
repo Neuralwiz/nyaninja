@@ -63,6 +63,7 @@ export class RunJournal {
  append(entry) { const pending=this.tail.then(()=>this.#append(entry)); this.tail=pending.catch(()=>{}); return pending; }
  async #append(entry) {
   if(entry?.kind==='evidence' && entry?.output?.signature) { assertSignedEvidenceBounded(entry.input); assertSignedEvidenceBounded(entry.output); }
+  if(entry?.contractDigest!==undefined&&(typeof entry.contractDigest!=='string'||!/^[a-f0-9]{64}$/.test(entry.contractDigest))) throw new Error('JOURNAL_TOOL_CONTRACT_DIGEST_INVALID');
   // Multiple Worker instances can hydrate the same run concurrently. The DO store's
   // append-if-absent is the cross-instance serialization point; on contention, hydrate
   // the winner's receipt and retry from its new tip rather than corrupting the chain.
@@ -75,7 +76,7 @@ export class RunJournal {
     ...(this.attemptId?{attemptId:this.attemptId}:{}),kind:String(entry.kind||'event').slice(0,40),
     name:String(entry.name||'unknown').slice(0,120),status:String(entry.status||'not_run').slice(0,40),
     ...(entry.causal ? { causal: normalizeCausal(entry.causal, this.entries) } : {}),
-    ...(entry.contractDigest!==undefined?(()=>{if(typeof entry.contractDigest!=='string'||!/^[a-f0-9]{64}$/.test(entry.contractDigest))throw new Error('JOURNAL_TOOL_CONTRACT_DIGEST_INVALID');return {contractDigest:entry.contractDigest};})():{}),
+    ...(entry.contractDigest!==undefined?{contractDigest:entry.contractDigest}:{}),
     input:boundedPayload(entry.input??null),output:boundedPayload(entry.output??null),
     startedAt:entry.startedAt||this.now().toISOString(),finishedAt:entry.finishedAt||this.now().toISOString(),previousHash:this.tip
    };
