@@ -1,5 +1,7 @@
 # Mission Science Engine
 
+> **Scope:** this is the domain-specific Mars habitat experiment and model contract. The broader scientific engineering methodology, evidence gates and future typed-system-graph direction are described in [Autonomous Science & Mission Engineering](autonomous-science-mission-engineering-v1.md). This file owns the concrete Mars model/tool slice and its limitations; it does not define a second Mission runtime. Current implementation claims must be checked against the named source files and tests below.
+
 ## Purpose
 
 NyaNinja should grow from a game/world experiment runner into a general, evidence-carrying environment for designing and stress-testing complex missions. The first serious reference problem is a crewed Mars surface habitat, because it forces multiple tightly coupled subsystems to survive for long periods with delayed resupply, constrained mass and power, imperfect repairs, and uncertain environmental conditions.
