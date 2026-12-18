@@ -228,6 +228,29 @@ test('xAI model reserves more for large contexts before contacting the provider'
     'large prompt contexts reserve more than the small-request floor');
 });
 
+test('oversized context is refused before xAI when its worst-case reservation exceeds the Mission budget', async () => {
+  let requests = 0, reservedAmount = 0;
+  const model = createXaiResponsesModel({
+    apiKey: 'xai-test-secret',
+    model: 'grok-4.3',
+    maxOutputTokens: 8192,
+    costBudget: {
+      async reserve(input) {
+        reservedAmount = input.amountMicroUsd;
+        return { reserved: false, reason: 'MISSION_COST_CEILING_EXCEEDED' };
+      },
+      async settle() { throw new Error('must not settle'); }
+    },
+    fetchImpl: async () => { requests++; return sse({ type: 'response.completed', response: { output: [] } }); }
+  });
+  await assert.rejects(
+    model.complete({ messages: [{ role: 'user', content: 'x'.repeat(400_000) }] }),
+    error => error.code === 'COST_CEILING_EXCEEDED'
+  );
+  assert.ok(reservedAmount > 1_000_000, 'the conservative reservation exceeds the one-dollar Mission ceiling');
+  assert.equal(requests, 0, 'the provider is never contacted when the reservation cannot fit');
+});
+
 test('xAI model fails closed before contacting provider when mission ceiling is exhausted', async () => {
   let requests = 0;
   const model = createXaiResponsesModel({
