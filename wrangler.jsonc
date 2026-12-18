@@ -1,5 +1,9 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
+  // This is the single NyaNinja production Worker. Keep this script name stable:
+  // its Durable Object namespaces own persistent Mission/chat/runner state.
+  // Do not create a second `nyaninja` Worker or rename this script without a
+  // separately reviewed Durable Object data/identity migration plan.
   "name": "nyaninja-repair-control",
   "main": "src/runner/worker.mjs",
   "compatibility_date": "2026-12-03",
