@@ -25,6 +25,7 @@ test('deployment budget defaults apply to new Missions without rewriting persist
   original.reserve({ missionId: 'mission-existing', reservationId: id(90) });
   const tightened = createDurableObjectMissionCostBudgetStore({ storage: db, budgetMicroUsd: 1_000_000 });
   assert.equal(tightened.get({ missionId: 'mission-existing' }).budgetMicroUsd, 5_000_000);
+  assert.equal(tightened.reserve({ missionId: 'mission-new', reservationId: id(92) }).reserved, true);
   assert.equal(tightened.get({ missionId: 'mission-new' }).budgetMicroUsd, 1_000_000);
   const later = createDurableObjectMissionCostBudgetStore({ storage: db, budgetMicroUsd: 5_000_000 });
   assert.equal(later.get({ missionId: 'mission-existing' }).budgetMicroUsd, 5_000_000);
