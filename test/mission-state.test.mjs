@@ -877,3 +877,42 @@ test('adaptive experiment proposals append evidence without changing Mission lif
     stepCount: 2, executionStatus: 'passed'
   }), /MISSION_EXPERIMENT_PROPOSAL_INVALID/);
 });
+
+
+test('Runner task completion accepts the complete receipt and attestation binding', () => {
+  const mission = planned();
+  const payload = {
+    activity: 'task_completed',
+    taskId: 'repair-source',
+    planDigest: mission.planDigest,
+    claimId: 'claim_0123456789abcdef',
+    runnerJobId: 'a'.repeat(32),
+    resultDigest: 'b'.repeat(64),
+    receiptDigest: 'c'.repeat(64),
+    artifactDigest: 'd'.repeat(64),
+    missionRunFence: {
+      missionId: mission.missionId, runId: 'run-1', attemptId: 'attempt-1', generation: 3
+    },
+    verificationStatus: 'passed',
+    verifierId: 'verifier-prod-1',
+    evaluatorSha256: 'e'.repeat(64),
+    evidenceDigest: 'f'.repeat(64),
+    attestationRequired: true,
+    verifierProfileDigest: '1'.repeat(64),
+    implementationSha256: '2'.repeat(64),
+    environmentSha256: '3'.repeat(64),
+    challengeDigest: '4'.repeat(64),
+    attestationDigest: '5'.repeat(64)
+  };
+  const result = apply(mission, 'mission.task_activity', payload);
+  assert.equal(result.lastEventType, 'mission.task_activity');
+  assert.throws(() => apply(mission, 'mission.task_activity', {
+    ...payload, receiptDigest: 'not-a-digest'
+  }), /MISSION_TASK_ACTIVITY_RECEIPTDIGEST_INVALID/);
+  assert.throws(() => apply(mission, 'mission.task_activity', {
+    ...payload, missionRunFence: { ...payload.missionRunFence, generation: 0 }
+  }), /MISSION_TASK_ACTIVITY_FENCE_INVALID/);
+  assert.throws(() => apply(mission, 'mission.task_activity', {
+    ...payload, attestationDigest: undefined
+  }), /MISSION_TASK_ACTIVITY_ATTESTATION_PROOF_INVALID/);
+});
