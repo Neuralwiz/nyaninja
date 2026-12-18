@@ -3891,6 +3891,7 @@ test('GitHub snapshot materialization is owner-scoped, receipt-backed and blocks
   assert.match(api, /project\.importWorkspaceRepositorySnapshot\(/);
   assert.match(api, /project\.verifyWorkspaceRepositoryImportReceipt\(/);
   assert.match(api, /PROJECT_WORKSPACE_REPOSITORY_IMPORT_READBACK_MISMATCH/);
+  assert.match(api, /receiptMatchesSnapshot/);
   assert.match(coordinator, /importWorkspaceRepositorySnapshot\(input\)/);
   assert.match(coordinator, /verifyWorkspaceRepositoryImportReceipt\(input\)/);
   assert.match(workspace, /meta\.repositoryImportPending = importId/);
