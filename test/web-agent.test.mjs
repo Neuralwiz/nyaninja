@@ -224,6 +224,11 @@ test('browser tools run fixed programs, verify the result and never report a bro
   assert.match(model[0].text, /e1 link "More"/);
   assert.ok(programs.every(code => code.startsWith('async () => {') && !code.includes('undefined')));
   assert.match(buildActProgram({ type: 'navigate', url: 'https://example.com/' }), /Page\.navigate/);
+  const staleTargetProgram = buildActProgram({ type: 'click', ref: 'e12' });
+  assert.ok(staleTargetProgram.includes('TARGET_STALE'));
+  assert.ok(staleTargetProgram.includes('if (target.disabled)'));
+  assert.ok(staleTargetProgram.includes('SENSITIVE_FIELD_REQUIRES_HANDOFF'));
+  assert.ok(staleTargetProgram.includes('TARGET_COVERED'));
   assert.match(buildSnapshotProgram(), /Page\.captureScreenshot/);
 });
 
