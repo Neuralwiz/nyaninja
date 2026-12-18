@@ -1,6 +1,8 @@
-# NyaNinja current-state audit
+# NyaNinja current-state audit — historical snapshot
 
-Audit base: main after the 2026-12-04 content-addressed build-artifact, live-stream and execution-reliability updates. This document separates code-level integration, CI evidence and production deployment; none of those states should be conflated.
+> **Snapshot, not live status.** This audit reflects the repository state after the 2026-12-04 content-addressed build-artifact, live-stream and execution-reliability updates. It is retained as historical engineering context and must not be used to assert what is connected, passing or deployed on today's `main`. Re-check current source, exact-head CI and production evidence before relying on any row below.
+
+Audit base: `main` after the 2026-12-04 updates. This document separates code-level integration, CI evidence and production deployment; none of those states should be conflated.
 
 ## What is connected in the Worker-backed product path
 
