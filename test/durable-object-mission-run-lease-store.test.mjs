@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDurableObjectMissionRunLeaseStore } from '../src/core/durable-object-mission-run-lease-store.mjs';
+import { createMissionContinuationCheckpoint } from '../src/core/mission-supervisor.mjs';
 
 function storage() {
   let rows = new Map();
@@ -212,12 +213,14 @@ const continuationAuthorization = (store, overrides = {}) => store.authorizeCont
   maxWakeups: 3, maxRunMs: 120_000, maxToolCalls: 20,
   maxModelCostMicroUsd: 500_000, ...overrides
 });
+const continuationCheckpoint = (runId, attemptId, generation, taskStates = {}) =>
+  createMissionContinuationCheckpoint({
+    projectId: 'project-1', missionId: identity.missionId,
+    planDigest: continuationPlanDigest, runId, attemptId, generation,
+    sequence: generation, taskStates
+  });
 const continuationEvidence = (overrides = {}) => ({
-  checkpoint: {
-    integrity: 'digest_checked', runId: identity.runId, attemptId: identity.attemptId,
-    generation: 1, planDigest: continuationPlanDigest,
-    digest: 'b'.repeat(64), taskStatesDigest: 'c'.repeat(64)
-  },
+  checkpoint: continuationCheckpoint(identity.runId, identity.attemptId, 1),
   runnerSettlement: {
     status: 'none', projectId: 'project-1', missionId: identity.missionId,
     planDigest: continuationPlanDigest, runId: identity.runId,
@@ -395,11 +398,7 @@ test('continuation wakeup limit is consumed once per successful generation only'
     claimId: 'continuation-claim-0002',
     previousRunId: 'next-run', previousAttemptId: 'next-attempt', previousGeneration: 2,
     runId: 'third-run', attemptId: 'third-attempt',
-    checkpoint: {
-      integrity: 'digest_checked', runId: 'next-run', attemptId: 'next-attempt',
-      generation: 2, planDigest: continuationPlanDigest,
-      digest: 'e'.repeat(64), taskStatesDigest: 'f'.repeat(64)
-    },
+    checkpoint: continuationCheckpoint('next-run', 'next-attempt', 2),
     runnerSettlement: {
       status: 'none', projectId: 'project-1', missionId: identity.missionId,
       planDigest: continuationPlanDigest, runId: 'next-run',
