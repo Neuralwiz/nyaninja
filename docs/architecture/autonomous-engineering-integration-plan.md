@@ -1,0 +1,116 @@
+# Autonomous Engineering: integration and acceptance plan
+
+## Purpose
+
+This document defines the next integration milestone for NyaNinja's existing engineering runtime. It is an execution contract over the current Mission, task, workspace, Runner, policy, verification and journal systems. It does not authorize a parallel agent framework or a production rollout.
+
+The goal is to make one ordinary owner request travel through a complete, recoverable engineering loop:
+
+`request -> requirements -> committed Mission plan -> isolated project workspace -> authorized execution -> independent verification -> repair/resume -> exact artifact delivery`
+
+## Current repository boundaries to preserve
+
+- Mission Core and its event journal remain authoritative for mission lifecycle and durable state.
+- The committed task graph remains the source of task dependencies and dispatch readiness.
+- Existing leases, run-generation fences, capability policy, owner approvals, cost reservations and idempotency remain the only execution authority.
+- Runner Bridge remains the boundary for deferred/local execution and signed settlement receipts.
+- The existing project Durable Object workspace remains the workspace owner; do not add another workspace database or snapshot store.
+- RunJournal / Evidence Ledger remains the proof source. Chat activity, task completion, screenshots and model prose are not substitutes for independently verified requirement evidence.
+- Existing project memory remains a bounded context aid, not a second source of truth.
+- Unknown, interrupted, truncated, stale, not-run or inconclusive outcomes must remain explicit and must never be promoted to success.
+
+## Priority 0: establish the runnable project boundary
+
+GitHub repository snapshots must not be described as runnable checkouts until the complete import is durably committed and read back.
+
+Complete the work tracked by issue #178 using the existing workspace:
+
+1. Revalidate the owner-authorized stored snapshot and canonical manifest digest.
+2. Enforce the workspace's actual limits before writing: 300 files, 256 KiB per text file and 4 MiB total, plus safe paths and protected-file exclusions.
+3. Handle binary files only through the existing private asset path; reject unsupported or non-UTF-8 files rather than corrupting them.
+4. Import atomically with compare-and-swap against the expected workspace revision.
+5. Make the operation idempotent by project, snapshot and manifest digest.
+6. Persist a receipt binding the upstream commit/tree, manifest, exact file inventory and workspace revision.
+7. Read the receipt and workspace back independently before enabling execution.
+8. Keep partial, timed-out or unknown imports blocked pending reconciliation.
+
+Do not raise quotas simply to make a test pass. If a repository exceeds the current workspace envelope, report the exact limiting dimension and keep it research/read-only until a separately designed scalable workspace implementation exists.
+
+## Priority 1: make the same Mission continue safely
+
+Complete the durable continuation work tracked by issue #134. Use the existing Durable Object alarm only as a wake-up mechanism, not as a second scheduler.
+
+A continuation must be bound to the exact project, Mission, committed plan digest, run ID, attempt ID, generation fence and settled Runner receipt. Before dispatch it must reload authoritative state and re-check:
+
+- current Mission generation and lease;
+- committed plan and dependency readiness;
+- durable checkpoint integrity;
+- task state and settlement receipt;
+- remaining time, step, tool and cumulative cost budgets;
+- approval and capability requirements;
+- journal integrity and missing proof.
+
+The continuation must be idempotent across duplicate alarms and crashes at every persistence boundary. It must never replay the public chat-start request, raw chat body, paid tool call or an operation whose outcome is unknown. A pending owner approval remains paused. Production deployment, publishing, destructive operations and external writes remain separately authorized.
+
+## Priority 2: prove one complete non-game engineering task
+
+Use issue #59 as the acceptance target. Run one real owner-authored request for a small web application, API or library through the ordinary production chat and Mission path.
+
+The run must demonstrate:
+
+1. Exact owner requirements are registered and their source digest is retained.
+2. Every requirement is mapped to committed tasks; unknown and omitted mappings are rejected.
+3. The project is materialized from an exact pinned repository snapshot, or created in the existing project workspace with an explicit revision.
+4. Tasks execute through the normal capability, lease, approval, budget and Runner boundaries.
+5. At least one realistic repair or interrupted-resume path is exercised without repeating verified work.
+6. Tests and browser checks run against the exact resulting artifact.
+7. An independent verifier evaluates each mapped task.
+8. The existing journal contains evidence bound to the source, plan, task result, artifact and evaluator digests.
+9. The authenticated API and Studio show the same proof projection.
+10. CI artifacts preserve reproducible logs, receipts and screenshots.
+
+A successful chat answer or green unit-test suite alone does not satisfy this acceptance target.
+
+## Priority 3: close production composition gaps
+
+Resolve issue #137 after the workspace and Mission boundaries above are stable:
+
+- Runtime selection must use pinned adapter identity/version, capability manifest, environment digest and verified conformance receipt.
+- Build and Runner dispatch must use the same selected adapter identity and digest.
+- Missing, stale, ambiguous or incompatible adapters must fail closed; no silent fallback.
+- Decide whether AgentModelGateway is the single production model-provider boundary or remains explicitly dormant. If integrated, it must reuse existing Mission budget reservation/settlement, idempotency, policy, cancellation and receipt paths.
+- Do not claim Godot or any other runtime is production-ready until real export, packaging, launch and independent verification pass.
+
+## Priority 4: benchmark only verified outcomes
+
+After the end-to-end non-game acceptance run passes, establish a small, reproducible benchmark suite over representative repository tasks. Keep benchmark fixtures separate from production state.
+
+Each task should have a pinned repository revision, owner-grounded acceptance criteria, bounded environment, deterministic setup and independent evaluator. Compare model and agent configurations on:
+
+- task success under independent evaluation;
+- regression rate and test preservation;
+- requirement coverage and artifact correctness;
+- recovery after interruption;
+- unnecessary retries and duplicate side effects;
+- owner interventions and approval pauses;
+- wall-clock time and actual model/tool cost.
+
+Report sample size and uncertainty. Never compare systems using model self-reported success, raw token count or unverified chat output. Preserve failed and inconclusive runs so improvements cannot be obtained by dropping hard cases.
+
+## Release gates
+
+- No merge based only on documentation or unit tests when a runtime integration test is required.
+- Run focused tests for each changed boundary, then the full repository CI on the exact PR head.
+- Verify that all required checks belong to the exact head SHA.
+- No production deploy until the exact merged commit has passed the repository's required CI and the deployment target is confirmed.
+- No autonomous production mutation. The owner remains the approval authority for externally visible or destructive actions.
+
+## First implementation sequence
+
+1. Inspect and finish the atomic, receipt-backed repository materialization in issue #178.
+2. Extract or expose the trusted continuation adapter and complete issue #134 without replaying chat requests.
+3. Run the issue #59 non-game end-to-end acceptance scenario.
+4. Resolve the production runtime composition in issue #137.
+5. Add the reproducible benchmark suite and use its results to choose the next engineering investment.
+
+This sequence deliberately favors a small number of complete, proven capabilities over a larger number of disconnected agent features.
