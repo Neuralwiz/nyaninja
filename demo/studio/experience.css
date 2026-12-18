@@ -120,7 +120,6 @@ body { -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility; }
   background:linear-gradient(145deg,#1b202b,#151922);color:#eef1f7;
   box-shadow:0 10px 28px -28px #000;
 }
-.studio .chat-message.assistant { max-width:min(100%,86ch);padding-left:0; }
 .studio .chat-message.assistant .message-body.is-draft::after {
   content:"";display:inline-block;width:1.5px;height:1.08em;margin-left:3px;
   vertical-align:-.13em;border-radius:2px;background:#b9c5ff;
@@ -128,6 +127,7 @@ body { -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility; }
   animation:nyaninja-stream-caret 1.05s steps(2,end) infinite;
 }
 @keyframes nyaninja-stream-caret { 0%,48% { opacity:1; } 49%,100% { opacity:.18; } }
+.studio .chat-message.assistant { max-width:min(100%,86ch);padding-left:0; }
 .chat-message .speaker { display:none; }
 .chat-message.assistant::before { display:none; }
 .studio .chat-message.assistant .message-body,
@@ -160,20 +160,20 @@ body { -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility; }
 /* Work trace is a quiet instrument panel, never a pile of glowing cards. */
 .turn-work,.activity-group { margin:8px 0 12px;border:0;background:transparent; }
 .turn-work>summary { color:#9da8ba;transition:color .16s; }
-.turn-work>summary:hover { color:#dce3f0; }
 .turn-work[open]>summary { color:#d5dcf2; }
 .turn-work[data-state=working]>summary { color:#c2ccf2; }
 .turn-work[data-state=success]>summary { color:#a5d9c4; }
 .turn-work[data-state=error]>summary,.turn-work[data-state=warning]>summary { color:#e4b7a5; }
 .turn-panel { scrollbar-width:thin;scrollbar-color:rgba(180,192,220,.2) transparent; }
 .turn-step { padding-block:3px; }
+.turn-work>summary:hover { color:#dce3f0; }
 .turn-panel { max-height:min(30dvh,260px);margin:9px 0 3px;padding:3px 0;background:linear-gradient(rgba(225,233,247,.11),rgba(225,233,247,.11)) 3px 0/1px 100% no-repeat; }
 .turn-step { min-height:27px;color:#8793a5; }
 .tool-card { border:0;border-bottom:1px solid rgba(225,233,247,.055);border-radius:0;background:transparent;box-shadow:none; }
 .tool-card:last-child { border-bottom:0; }
-.tool-card:hover { background:rgba(255,255,255,.025); }
 .tool-card { padding:9px 10px; }
 .tool-card:focus-within { background:rgba(154,174,255,.045); }
+.tool-card:hover { background:rgba(255,255,255,.025); }
 .mission-plan-card,.browser-handoff,.evidence-card,.result-card { border-color:var(--line-2);border-radius:14px;box-shadow:none; }
 
 /* Composer: a single floating command surface with a clear focus state. */
@@ -186,15 +186,13 @@ body { -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility; }
   backdrop-filter:blur(28px) saturate(155%);-webkit-backdrop-filter:blur(28px) saturate(155%);
   transition:border-color .18s,background .18s,box-shadow .18s;
 }
-.prompt-row:focus-within {
 .prompt-row { position:relative; }
-.prompt-row:focus-within { border-color:rgba(164,181,255,.42); }
 .attach-screenshot { transition:background .18s,color .18s,transform .18s; }
 .attach-screenshot:active { transform:scale(.94); }
 .studio .send:active:not(:disabled) { transform:scale(.94); }
 #commandInput::selection { color:#f7f8ff;background:rgba(154,174,255,.28); }
 .chat-attachment { border:1px solid rgba(225,233,247,.1);border-radius:12px;background:rgba(18,21,29,.94);backdrop-filter:blur(20px); }
-
+.prompt-row:focus-within {
   border-color:rgba(164,181,255,.36);background:rgba(20,24,34,.98);
   box-shadow:0 0 0 3px rgba(154,174,255,.065),0 22px 68px -42px #000,inset 0 1px rgba(255,255,255,.04);
 }
@@ -204,9 +202,6 @@ body { -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility; }
 .attach-screenshot:hover:not(:disabled) { background:rgba(255,255,255,.05);color:#e4e9f4; }
 .attach-screenshot:focus-visible { outline:2px solid var(--accent-strong);outline-offset:2px; }
 .attach-screenshot:disabled { opacity:.35;cursor:not-allowed; }
-.studio .send:active:not(:disabled) { transform:scale(.94); }
-#commandInput { caret-color:#c4ceff; }
-#commandInput::selection { color:#f7f8ff;background:rgba(154,174,255,.28); }
 .studio .send {
   width:44px; min-width:44px; height:44px; border-radius:14px;
   background:#e9edfa;color:#11151e;box-shadow:0 2px 8px rgba(0,0,0,.18);
@@ -217,11 +212,10 @@ body { -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility; }
 .chat-attachment { margin-inline:var(--chat-gutter); }
 
 /* Navigation drawer: a focused workspace switcher, with advanced tools tucked away. */
-.studio .studio-rail {
-.studio .studio-rail { isolation:isolate;overflow:hidden; }
 .rail-scroll { scrollbar-width:thin;scrollbar-color:rgba(180,192,220,.16) transparent; }
 .rail-scroll::-webkit-scrollbar { width:5px; }
 .rail-scroll::-webkit-scrollbar-thumb { border-radius:8px;background:rgba(180,192,220,.16); }
+.studio .studio-rail {
   top:calc(var(--studio-header-height) + 10px);bottom:max(12px,var(--studio-safe-bottom));left:12px;
   width:min(340px,calc(100vw - 24px));gap:13px;padding:13px;
   border:1px solid rgba(225,233,247,.1);border-radius:19px;
@@ -243,14 +237,9 @@ body { -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility; }
 .rail-search input:focus { background:transparent;box-shadow:none; }
 .rail-section { padding-top:5px; }
 .rail-heading { margin:9px 9px 7px;color:#788497;font-size:12px;font-weight:700;letter-spacing:.12em;text-transform:uppercase; }
-.rail-heading { padding-top:16px;color:#778397;font-size:10px;letter-spacing:.14em; }
 .rail-chats,.rail-projects { gap:3px; }
 .rail-chat button,.rail-projects button { min-height:42px;border-radius:11px;color:#b9c2d0;transition:background .16s,color .16s; }
 .rail-chat button:hover,.rail-projects button:hover { background:rgba(255,255,255,.045);color:#f2f4fa; }
-.rail-chat[aria-current=true] { background:rgba(154,174,255,.085);box-shadow:inset 0 0 0 1px rgba(164,181,255,.12); }
-.rail-chat { border:1px solid transparent;transition:background .18s,border-color .18s,transform .18s; }
-.rail-chat[aria-current=true] { border-color:rgba(164,181,255,.12);background:linear-gradient(105deg,rgba(154,174,255,.105),rgba(154,174,255,.035));box-shadow:inset 2px 0 #9eafff; }
-.rail-chat[aria-current=true]::before { display:none; }
 .rail-chat-open { color:#bfc8d7; }
 .rail-chat[aria-current=true] .rail-chat-open { color:#eef1ff; }
 .rail-chat-open:focus-visible,.rail-projects button:focus-visible,.rail-tools>summary:focus-visible,.rail-foot .rail-action:focus-visible { outline:2px solid rgba(164,181,255,.72);outline-offset:2px; }
@@ -259,6 +248,7 @@ body { -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility; }
 .rail-tools-item { color:#aeb8c8; }
 .rail-tools-item:hover { background:rgba(255,255,255,.045);color:#f0f3f9; }
 .studio .studio-rail button:active { transform:scale(.99); }
+.rail-chat[aria-current=true] { background:rgba(154,174,255,.085);box-shadow:inset 0 0 0 1px rgba(164,181,255,.12); }
 .rail-foot { gap:7px;padding-top:10px;border-top:1px solid var(--line-1); }
 .rail-foot .rail-action {
   min-height:40px;border:1px solid transparent;border-radius:11px;
@@ -297,10 +287,11 @@ body { -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility; }
   .operator-empty .identity { transform:translateY(-1.5vh); }
 }
 @media (max-width:700px) {
-@media (max-width:700px) {
   .studio .studio-rail { overscroll-behavior:contain; }
   .rail-chat button,.rail-projects button,.rail-tools-item { min-height:44px; }
   .studio .chat-message.assistant .message-body.is-draft::after { height:1em; }
+
+@media (max-width:700px) {
   :root { --studio-header-base:56px; }
   .studio .studio-header { gap:8px;padding-inline:12px; }
   .studio-menu-toggle { width:36px;height:36px; }
@@ -360,9 +351,10 @@ body { -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility; }
   .studio .chat-message.assistant { max-width:min(100%,88ch); }
 }
 @media (prefers-reduced-motion:reduce) {
-@media (prefers-reduced-motion:reduce) {
   .studio .chat-message.assistant .message-body.is-draft::after { animation:none;opacity:1; }
   .rail-chat,.attach-screenshot,.studio .send { transition:none; }
+
+@media (prefers-reduced-motion:reduce) {
   .starter,.studio-header,.prompt-row,.studio .send,.rail-chat button,.message-body.markdown a { transition:none; }
   .operator-empty .identity { transform:none; }
 }
