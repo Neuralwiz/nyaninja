@@ -280,6 +280,16 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
         if (meta.repositoryImportPending !== importId) {
           fail('PROJECT_WORKSPACE_REPOSITORY_IMPORT_VERIFICATION_PENDING');
         }
+        if (meta.revision !== receipt.revision || meta.fileCount !== receipt.files.length) {
+          fail('PROJECT_WORKSPACE_REPOSITORY_IMPORT_READBACK_MISMATCH');
+        }
+        for (const file of receipt.files) {
+          const current = storage.kv.get(fileKey(file.path));
+          if (!current || current.deleted === true || current.sha256 !== file.sha256 ||
+              current.size !== file.size || current.version !== file.version) {
+            fail('PROJECT_WORKSPACE_REPOSITORY_IMPORT_READBACK_MISMATCH');
+          }
+        }
         verification = {
           schema: 'nyaninja/project-repository-import-verification/v1',
           status: 'verified', importId, receiptSha256: receipt.receiptSha256,
