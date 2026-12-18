@@ -20,6 +20,9 @@ test('tool contract digest is stable and independent of runtime availability', (
  assert.match(first, /^[a-f0-9]{64}$/);
  assert.equal(first, second);
  assert.equal(first, toolContractDigest(definition({ availability: false })));
+ const schemaA = { type: 'object', properties: { alpha: { type: 'string' }, beta: { type: 'integer' } } };
+ const schemaB = { properties: { beta: { type: 'integer' }, alpha: { type: 'string' } }, type: 'object' };
+ assert.equal(toolContractDigest(definition({ inputSchema: schemaA })), toolContractDigest(definition({ inputSchema: schemaB })));
 });
 
 test('tool contract digest changes when executable semantics or schemas change', () => {
