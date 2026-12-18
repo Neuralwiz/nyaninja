@@ -187,7 +187,7 @@ export function browserApprovalAction({ action, target, pageUrl }) {
   try { const url = new URL(pageUrl); page = url.origin + url.pathname; } catch {}
   const form = target?.form && typeof target.form === 'object' ? target.form : null;
   const formShape = form ? {
-    ref: form.ref ?? null, label: form.label ?? null, method: form.method ?? 'get',
+    ref: form.ref ?? null, label: form.label ?? null, method: form.method ?? 'get', action: form.action ?? null,
     search: form.search === true, password: form.password === true,
     controls: (Array.isArray(form.controls) ? form.controls : []).slice(0, 32).map(control => ({
       tag: String(control?.tag ?? '').slice(0, 16), type: String(control?.type ?? '').slice(0, 24),
