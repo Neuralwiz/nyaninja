@@ -392,7 +392,7 @@ export function reduceMission(current, event) {
           !/^[a-f0-9]{40,64}$/i.test(payload.sourceCommitSha ?? '') ||
           !/^[a-f0-9]{64}$/.test(payload.sourceDigest ?? '') ||
           !/^[a-f0-9]{64}$/.test(payload.evaluatorDigest ?? '') ||
-          (payload.artifactDigest != null && !/^[a-f0-9]{64}$/.test(payload.artifactDigest)) ||
+          (payload.artifactDigest != null && !/^[a-f0-9]{64}$/.test(payload.artifactDigest)) ||\n          (payload.screenshotDigest != null && !/^[a-f0-9]{64}$/.test(payload.screenshotDigest)) ||
           !['passed', 'failed', 'not_run', 'unknown', 'needs_human'].includes(payload.status)) {
         fail('MISSION_REALITY_EVIDENCE_INVALID');
       }
@@ -788,14 +788,19 @@ export function reduceMission(current, event) {
             !['passed', 'failed', 'unknown', 'not_run'].includes(payload.deliveryStatus) ||
             payload.delivery.status !== payload.deliveryStatus ||
             createHash('sha256').update(canonicalJson(payload.delivery)).digest('hex') !== evidenceDigest ||
-            canonicalJson(payload.delivery.checks) !== canonicalJson(repairVerification.checks.map(check => ({
-              id: check.id, status: check.status, ...(check.evidenceDigest ? { evidenceDigest: check.evidenceDigest } : {}),
-              ...(check.artifactDigest ? { artifactDigest: check.artifactDigest } : {}),
-              ...(check.verifierDigest ? { verifierDigest: check.verifierDigest } : {}),
-              ...(check.verifierResultDigest ? { verifierResultDigest: check.verifierResultDigest } : {}),
-              ...(check.reason ? { reason: check.reason } : {}),
-              ...(check.verifierId ? { verifierId: check.verifierId } : {})
-            }))) ||
+            !Array.isArray(payload.delivery.checks) ||
+            payload.delivery.checks.length !== repairVerification.checks.length ||
+            payload.delivery.checks.some((check, index) => {
+              const persisted = repairVerification.checks[index];
+              return check?.id !== persisted.id || check?.status !== persisted.status ||
+                (check?.evidenceDigest ?? null) !== persisted.evidenceDigest ||
+                (check?.artifactDigest ?? null) !== persisted.artifactDigest ||
+                (check?.screenshotDigest ?? null) !== persisted.screenshotDigest ||
+                (check?.verifierDigest ?? null) !== persisted.verifierDigest ||
+                (check?.verifierResultDigest ?? null) !== persisted.verifierResultDigest ||
+                (check?.reason ?? null) !== persisted.reason ||
+                (check?.verifierId ?? null) !== persisted.verifierId;
+            }) ||
             canonicalJson(payload.delivery).length > 128000) {
           fail('MISSION_REPAIR_DELIVERY_PROJECTION_INVALID');
         }
