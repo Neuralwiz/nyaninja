@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '../src/core/journal.mjs';
 import { reduceMission, isMissionTerminal } from '../src/core/mission-state.mjs';
+import { buildRunnerMissionTaskSettlementEvent } from '../src/runner/runner-bridge.mjs';
 
 let clock = 0;
 const time = () => new Date(Date.UTC(2026, 0, 1, 0, 0, clock++)).toISOString();
@@ -915,4 +916,37 @@ test('Runner task completion accepts the complete receipt and attestation bindin
   assert.throws(() => apply(mission, 'mission.task_activity', {
     ...payload, attestationDigest: undefined
   }), /MISSION_TASK_ACTIVITY_ATTESTATION_PROOF_INVALID/);
+});
+
+
+test('the real Runner settlement event is accepted by the canonical Mission reducer', () => {
+  const mission = planned();
+  const sha = char => char.repeat(64);
+  const link = { taskId: 'repair-source', planDigest: mission.planDigest, claimId: 'claim_0123456789abcdef' };
+  const missionFence = {
+    missionId: mission.missionId, runId: 'run-1', attemptId: 'attempt-1', generation: 2
+  };
+  const verification = {
+    status: 'passed', verifierId: 'verifier-prod-1', attestationRequired: true,
+    evaluatorSha256: sha('a'), evidenceDigest: sha('b'), artifactDigest: sha('c'),
+    verifierProfileDigest: sha('d'), implementationSha256: sha('e'),
+    environmentSha256: sha('f'), challengeDigest: sha('1'), attestationDigest: sha('2')
+  };
+  const job = {
+    jobId: '3'.repeat(32), projectId: mission.projectId, missionId: mission.missionId,
+    resultDigest: sha('4'), receiptDigest: sha('5'), artifactDigest: sha('c'),
+    missionTask: link, missionFence
+  };
+  const taskState = {
+    status: 'completed', claimId: link.claimId,
+    result: { runnerJobId: job.jobId, resultDigest: job.resultDigest,
+      receiptDigest: job.receiptDigest, artifactDigest: job.artifactDigest },
+    verification
+  };
+  const event = buildRunnerMissionTaskSettlementEvent({
+    job, link, state: { verification }, taskState
+  });
+  assert.ok(event);
+  const result = apply(mission, event.type, event.payload);
+  assert.equal(result.lastEventType, 'mission.task_activity');
 });
