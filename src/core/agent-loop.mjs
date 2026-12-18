@@ -651,41 +651,6 @@ export async function runAgent({
    const key='act_'+digest(idempotencyMaterialScoped).slice(0,32);
    let prior=await idempotency.get(key);
    if(prior) {
-    // A provider-backed, read-only reconciliation may prove that an interrupted effect completed.
-    // It may never authorize replay; ambiguous or absent evidence leaves the operation unknown.
-    if(prior.status==='unknown'&&typeof tool.reconcile==='function') {
-     let reconciliation=null;
-     try { reconciliation=await tool.reconcile(call.arguments,{runId,operationId:prior.operationId??key,executionId:prior.executionId??null,idempotencyKey:key,signal}); }
-     catch { reconciliation=null; }
-     let evidenceBytes=Infinity;
-     try {
-      if(reconciliation?.evidence&&typeof reconciliation.evidence==='object'&&!Array.isArray(reconciliation.evidence)) {
-       evidenceBytes=new TextEncoder().encode(JSON.stringify(reconciliation.evidence)).byteLength;
-      }
-     } catch { evidenceBytes=Infinity; }
-     if(reconciliation?.status==='completed'&&evidenceBytes>0&&evidenceBytes<=4000&&reconciliation.output!==undefined) {
-      const validation=tool.outputSchema?validateToolArguments(tool.outputSchema,reconciliation.output):{ok:true};
-      if(validation.ok) {
-       const receiptOutput=typeof tool.toReceiptOutput==='function'?(()=>{try{return tool.toReceiptOutput({output:reconciliation.output,reconciled:true});}catch{return {status:'output_redacted',reason:'RECEIPT_TRANSFORM_FAILED'};}})():reconciliation.output;
-       // A receipt adapter is trusted code, but its result still has to be durable JSON.
-       // Never turn an unknown external effect into "completed" if the persisted receipt is lossy.
-       let receiptBytes=Infinity;
-       try {
-        if(receiptOutput!==undefined) receiptBytes=new TextEncoder().encode(JSON.stringify(receiptOutput)).byteLength;
-       } catch { receiptBytes=Infinity; }
-       if(receiptBytes>0&&receiptBytes<=64*1024) {
-        try {
-         await idempotency.update(key,{...prior,status:'completed',output:structuredClone(receiptOutput),reconciliation:{status:'completed',evidence:structuredClone(reconciliation.evidence),observedAt:new Date(now()).toISOString()}});
-         prior=await idempotency.get(key)??{...prior,status:'unknown'};
-         emit({type:'agent.tool_reconciled',name:tool.name,operationId:key,status:prior.status});
-        } catch {
-         // A concurrent recovery or storage failure is not proof of completion.
-         prior=await idempotency.get(key)??prior;
-        }
-       }
-      }
-     }
-    }
     if(prior.status==='started') {
      const leaseExpiry=Date.parse(prior.leaseExpiresAt??'');
      if(Number.isFinite(leaseExpiry)&&leaseExpiry>now()) {
@@ -733,6 +698,41 @@ export async function runAgent({
      })});
      emit({type:'agent.tool_contract_mismatch',name:tool.name,reason:recoveryReason,receipt:receipt.id});
      continue;
+    }
+    // A provider-backed, read-only reconciliation may prove that an interrupted effect completed.
+    // It may never authorize replay; ambiguous or absent evidence leaves the operation unknown.
+    if(prior.status==='unknown'&&typeof tool.reconcile==='function') {
+     let reconciliation=null;
+     try { reconciliation=await tool.reconcile(call.arguments,{runId,operationId:prior.operationId??key,executionId:prior.executionId??null,idempotencyKey:key,signal}); }
+     catch { reconciliation=null; }
+     let evidenceBytes=Infinity;
+     try {
+      if(reconciliation?.evidence&&typeof reconciliation.evidence==='object'&&!Array.isArray(reconciliation.evidence)) {
+       evidenceBytes=new TextEncoder().encode(JSON.stringify(reconciliation.evidence)).byteLength;
+      }
+     } catch { evidenceBytes=Infinity; }
+     if(reconciliation?.status==='completed'&&evidenceBytes>0&&evidenceBytes<=4000&&reconciliation.output!==undefined) {
+      const validation=tool.outputSchema?validateToolArguments(tool.outputSchema,reconciliation.output):{ok:true};
+      if(validation.ok) {
+       const receiptOutput=typeof tool.toReceiptOutput==='function'?(()=>{try{return tool.toReceiptOutput({output:reconciliation.output,reconciled:true});}catch{return {status:'output_redacted',reason:'RECEIPT_TRANSFORM_FAILED'};}})():reconciliation.output;
+       // A receipt adapter is trusted code, but its result still has to be durable JSON.
+       // Never turn an unknown external effect into "completed" if the persisted receipt is lossy.
+       let receiptBytes=Infinity;
+       try {
+        if(receiptOutput!==undefined) receiptBytes=new TextEncoder().encode(JSON.stringify(receiptOutput)).byteLength;
+       } catch { receiptBytes=Infinity; }
+       if(receiptBytes>0&&receiptBytes<=64*1024) {
+        try {
+         await idempotency.update(key,{...prior,status:'completed',output:structuredClone(receiptOutput),reconciliation:{status:'completed',evidence:structuredClone(reconciliation.evidence),observedAt:new Date(now()).toISOString()}});
+         prior=await idempotency.get(key)??{...prior,status:'unknown'};
+         emit({type:'agent.tool_reconciled',name:tool.name,operationId:key,status:prior.status});
+        } catch {
+         // A concurrent recovery or storage failure is not proof of completion.
+         prior=await idempotency.get(key)??prior;
+        }
+       }
+      }
+     }
     }
     const priorReceiptStatus={
      completed:'duplicate',
