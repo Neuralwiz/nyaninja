@@ -81,7 +81,8 @@ test('a consumed Mission continuation grant reaches the existing host with its b
     authorizationId: 'authorization-123456',
     planDigest: 'b'.repeat(64), claimId,
     runId: 'mission-run-123456', attemptId: 'attempt-123456',
-    generation: 4, maxRunMs: 45_000, maxToolCalls: 12, maxModelCostMicroUsd: 250_000
+    generation: 4, maxRunMs: 45_000, continuationDeadlineAt: 46_000,
+    maxToolCalls: 12, maxModelCostMicroUsd: 250_000
   };
   const response = await host.start({
     url: 'https://nyaninja.test/api/chat', headers: {},
