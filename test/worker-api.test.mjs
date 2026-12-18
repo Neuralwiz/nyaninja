@@ -2600,6 +2600,7 @@ test('owner approval applies only the exact repair candidate through workspace C
 
 test('Grok Imagine asset generation is gated on the existing XAI key and writes through the R2 asset store', async () => {
   const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  const activitySource = await readFile(new URL('../src/runner/chat-activity-projection.mjs', import.meta.url), 'utf8');
   assert.match(source, /name: 'game_asset_generate'/);
   assert.match(source, /name: 'project_visual_asset_generate'/);
   assert.match(source, /name: 'project_asset_list'/);
@@ -2613,9 +2614,9 @@ test('Grok Imagine asset generation is gated on the existing XAI key and writes 
   assert.match(source, /maxLength: 48000/);
   assert.ok(source.includes('decodeCanonicalBase64(contentBase64, 36 * 1024)'));
   assert.match(source, /registry\.register\(createGameAssetSetTool/);
-  assert.match(source, /workspace\.asset_set_item_started/);
-  assert.match(source, /workspace\.asset_set_item_completed/);
-  assert.match(source, /workspace\.asset_set_completed/);
+  assert.match(activitySource, /workspace\.asset_set_item_started/);
+  assert.match(activitySource, /workspace\.asset_set_item_completed/);
+  assert.match(activitySource, /workspace\.asset_set_completed/);
   assert.match(source, /createGameAssetSetTool/);
   assert.match(source, /outputKind/);
   assert.match(source, /outputRole/);
@@ -2842,16 +2843,17 @@ test('R2 binary asset hydration fails closed when the stored object hash does no
 
 test('mission activity writer persists mechanic-level gameplay and asset-audit evidence', async () => {
   const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
-  assert.match(source, /details\.mechanicResults = event\.mechanicResults/);
-  assert.match(source, /details\.assetAudit = \{/);
+  const activitySource = await readFile(new URL('../src/runner/chat-activity-projection.mjs', import.meta.url), 'utf8');
+  assert.match(activitySource, /details\.mechanicResults = event\.mechanicResults/);
+  assert.match(activitySource, /details\.assetAudit = \{/);
   assert.match(source, /mechanicResults: observation\.gameplayContract\?\.checks/);
   assert.match(source, /'build\.project_asset_audit_completed'/);
-  assert.match(source, /missingReferenceCount: Number\.isSafeInteger\(event\.missingReferenceCount\)/);
+  assert.match(activitySource, /missingReferenceCount: Number\.isSafeInteger\(event\.missingReferenceCount\)/);
   assert.match(source, /gameObjectNotFoundCount: \(assetAudit\.items/);
   assert.match(source, /invalidAnimationBindingCount: \(assetAudit\.items/);
-  assert.match(source, /'inconclusive','not_run','not_applicable'/);
-  assert.match(source, /animationNotObservedCount: Number\.isSafeInteger\(event\.auditSummary\?\.animationNotObservedCount\)/);
-  assert.match(source, /details\.assetAudit = \{/);
+  assert.match(activitySource, /'inconclusive','not_run','not_applicable'/);
+  assert.match(activitySource, /animationNotObservedCount: Number\.isSafeInteger\(event\.auditSummary\?\.animationNotObservedCount\)/);
+  assert.match(activitySource, /details\.assetAudit = \{/);
 });
 
 test('mission activity replay includes gameplay proof, asset identity and repair decisions', () => {
@@ -3131,6 +3133,7 @@ test('exploration of a signed artifact cannot satisfy or cancel the gameplay con
 
 test('project_build and explore_signed_artifact run the live lane, and Studio cannot treat it as proof', async () => {
   const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  const activitySource = await readFile(new URL('../src/runner/chat-activity-projection.mjs', import.meta.url), 'utf8');
   const build = source.slice(source.indexOf("name: 'project_build'"), source.indexOf("name: 'explore_signed_artifact'"));
   assert.match(build, /runArtifactExploration\(/);
   assert.match(build, /maxActions: 4/);
@@ -3140,7 +3143,7 @@ test('project_build and explore_signed_artifact run the live lane, and Studio ca
   assert.match(tool, /runArtifactExploration\(/);
   assert.match(tool, /LATEST_SIGNED_BUILD_ARTIFACT_UNAVAILABLE/);
   assert.match(source, /phase: 'exploration'/);
-  assert.match(source, /'gameplay\.exploration_started', 'gameplay\.exploration_completed'/);
+  assert.match(activitySource, /'gameplay\.exploration_started', 'gameplay\.exploration_completed'/);
   const studio = await readFile(new URL('../demo/studio/studio.js', import.meta.url), 'utf8');
   const board = studio.slice(studio.indexOf('const buildBoard='), studio.indexOf('return {status,ledger,finish,clear}'));
   assert.match(board, /phase==="exploration"/);
