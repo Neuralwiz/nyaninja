@@ -8,6 +8,7 @@ const STATUSES = new Set(['passed', 'failed', 'unknown', 'not_run']);
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const fail = code => { throw new Error(code); };
 const digest = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
+const identityKey = value => value.trim().toLocaleLowerCase('en-US');
 
 function boundToCandidate(record, candidate) {
   return typeof record?.baseCommit === 'string' &&
@@ -49,7 +50,7 @@ export function evaluateSelfDevelopmentGate({ candidate, checks, review, rollbac
         !SHA256.test(check.evidenceDigest ?? '') ||
         !boundToCandidate(check, candidate) ||
         typeof check.verifierId !== 'string' || !check.verifierId.trim() ||
-        check.verifierId.length > 160 || check.verifierId === candidate.authorId) {
+        check.verifierId.length > 160 || identityKey(check.verifierId) === identityKey(candidate.authorId)) {
       fail('SELF_DEVELOPMENT_CHECK_INVALID');
     }
     ids.add(check.id);
@@ -71,8 +72,8 @@ export function evaluateSelfDevelopmentGate({ candidate, checks, review, rollbac
       review.reviewerId.length > 160 || !SHA256.test(review.evidenceDigest ?? '')) {
     fail('SELF_DEVELOPMENT_REVIEW_INVALID');
   }
-  if (review.reviewerId === candidate.authorId ||
-      normalizedChecks.some(check => check.verifierId === review.reviewerId)) {
+  if (identityKey(review.reviewerId) === identityKey(candidate.authorId) ||
+      normalizedChecks.some(check => identityKey(check.verifierId) === identityKey(review.reviewerId))) {
     fail('SELF_DEVELOPMENT_REVIEW_NOT_INDEPENDENT');
   }
   if (!boundToCandidate(review, candidate)) fail('SELF_DEVELOPMENT_REVIEW_CANDIDATE_MISMATCH');
