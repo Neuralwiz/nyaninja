@@ -32,3 +32,16 @@ The canonical product/repository ownership and selective-reuse rules live in [Ec
 ## Runner Bridge
 
 `src/runner/runner-bridge.mjs` defines a provider-neutral job lifecycle with idempotent enqueue, versioned atomic claims, expiring job-scoped capabilities, bounded retries, source/evaluator-bound results, bridge-signed receipts and a separate verifier identity. The in-memory store is a test/reference adapter; a SQLite-backed Durable Object storage adapter is implemented but not deployed. Neither adapter executes code, authenticates a deployed poll endpoint, provides a sandbox or independently attests runner claims. See `docs/architecture/runner-fabric.md`.
+
+## Documentation authority and maturity
+
+This file records the small set of system-wide architecture invariants. It is not a feature inventory or a deployment attestation.
+
+- `README.md` is the entry point and links to the operational and verification contracts.
+- `AGENTS.md` governs repository work; `SECURITY.md` governs security boundaries and reporting.
+- `docs/operations/production-worker.md` is authoritative for production Worker identity, bindings and live checks.
+- `docs/architecture/development-fast-lane.md` is authoritative for CI, test tiers and release gates.
+- `docs/architecture/mission-task-execution.md` is the detailed Mission/task lifecycle contract.
+- Dated audits, capability maps and roadmaps are point-in-time records. Their dates and inspected SHAs define their scope; they must not be treated as current state without a fresh source, test and deployment check.
+
+When documents disagree, prefer current executable code and its tests for implementation, the named operational contracts for their respective domains, and the newest verified evidence for status. A design document never proves that a capability is connected or deployed. Update an existing authoritative document rather than creating another index or parallel plan.
