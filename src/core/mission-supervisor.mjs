@@ -7,11 +7,13 @@ const sha256 = value => createHash('sha256').update(value).digest('hex');
 const fail = code => { throw new Error(code); };
 const DIGEST = /^[a-f0-9]{64}$/;
 
-function validateCheckpoint(checkpoint, { projectId, missionId, planDigest, taskStates }) {
+function validateCheckpoint(checkpoint, { projectId, missionId, planDigest, taskStates, runFence }) {
   if (!isRecord(checkpoint) ||
       checkpoint.schema !== 'nyaninja/mission-continuation-checkpoint/v1' ||
       checkpoint.projectId !== projectId || checkpoint.missionId !== missionId ||
       checkpoint.planDigest !== planDigest ||
+      checkpoint.runId !== runFence?.runId || checkpoint.attemptId !== runFence?.attemptId ||
+      checkpoint.generation !== runFence?.generation ||
       !Number.isSafeInteger(checkpoint.sequence) || checkpoint.sequence < 1 ||
       checkpoint.integrity !== 'digest_checked' || !DIGEST.test(checkpoint.digest ?? '')) return false;
   try {
@@ -118,7 +120,7 @@ export function decideMissionContinuation({
   if (!validateAuthorization(authorization, { missionId: mission.missionId, planDigest: mission.planDigest, now })) {
     return decision('wait', 'AUTONOMOUS_CONTINUATION_NOT_AUTHORIZED_OR_BUDGET_EXHAUSTED');
   }
-  if (!validateCheckpoint(checkpoint, { ...identity, taskStates })) {
+  if (!validateCheckpoint(checkpoint, { ...identity, taskStates, runFence })) {
     return decision('blocked', 'MISSION_CONTINUATION_CHECKPOINT_UNTRUSTED');
   }
   if (!isRecord(runFence) || runFence.missionId !== mission.missionId ||
@@ -128,7 +130,15 @@ export function decideMissionContinuation({
       !Number.isSafeInteger(runFence.generation) || runFence.generation < 1) {
     return decision('blocked', 'MISSION_CONTINUATION_RUN_FENCE_UNAVAILABLE');
   }
-  if (!isRecord(runnerSettlement) || !['reconciled', 'none'].includes(runnerSettlement.status)) {
+  if (!isRecord(runnerSettlement) || !['reconciled', 'none'].includes(runnerSettlement.status) ||
+      runnerSettlement.projectId !== mission.projectId ||
+      runnerSettlement.missionId !== mission.missionId ||
+      runnerSettlement.planDigest !== mission.planDigest ||
+      runnerSettlement.runId !== runFence.runId ||
+      runnerSettlement.attemptId !== runFence.attemptId ||
+      runnerSettlement.generation !== runFence.generation ||
+      (runnerSettlement.status === 'reconciled' && !DIGEST.test(runnerSettlement.receiptDigest ?? '')) ||
+      (runnerSettlement.status === 'none' && runnerSettlement.receiptDigest != null)) {
     return decision('wait', 'RUNNER_SETTLEMENT_NOT_RECONCILED');
   }
   if (!isRecord(budget) ||
@@ -184,17 +194,20 @@ export function decideMissionContinuation({
 }
 
 export function createMissionContinuationCheckpoint({
-  projectId, missionId, planDigest, sequence, taskStates
+  projectId, missionId, planDigest, runId, attemptId, generation, sequence, taskStates
 } = {}) {
   if (typeof projectId !== 'string' || !projectId.trim() ||
       typeof missionId !== 'string' || !missionId.trim() ||
       !DIGEST.test(planDigest ?? '') ||
+      typeof runId !== 'string' || !runId.trim() ||
+      typeof attemptId !== 'string' || !attemptId.trim() ||
+      !Number.isSafeInteger(generation) || generation < 1 ||
       !Number.isSafeInteger(sequence) || sequence < 1 || !isRecord(taskStates)) {
     fail('MISSION_CONTINUATION_CHECKPOINT_INPUT_INVALID');
   }
   const body = {
     schema: 'nyaninja/mission-continuation-checkpoint/v1',
-    projectId, missionId, planDigest, sequence,
+    projectId, missionId, planDigest, runId, attemptId, generation, sequence,
     integrity: 'digest_checked',
     taskStatesDigest: sha256(canonicalJson(taskStates))
   };
