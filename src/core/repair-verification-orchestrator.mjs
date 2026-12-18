@@ -464,7 +464,7 @@ export function createRepairVerificationOrchestrator({
       }
       const delivery = {
         schema: 'nyaninja/mission-delivery-evidence/v1',
-        projectId, missionId, actionDigest: state.actionDigest,
+        projectId, missionId, planDigest: mission.planDigest ?? null, actionDigest: state.actionDigest,
         capsuleSha256: state.capsuleSha256, sourceRevision: state.sourceRevision,
         snapshotDigest, attempt,
         artifactDigest: checks.find(check => check.id === 'project_build')?.artifactDigest ?? null,
