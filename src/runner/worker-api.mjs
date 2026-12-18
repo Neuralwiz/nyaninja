@@ -3338,7 +3338,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               // repeated failures have their own cap and the durable USD budget still applies.
               if (!providerRequestStarted) gameAssetGenerationCalls--;
               else if (!providerReturnedImage) { gameAssetGenerationCalls--; gameAssetFailedCalls++; }
-              if (budgetReservation) await settleGameAssetSpend(budgetReservation, null, 'failed');
+              if (budgetReservation) await settleGameAssetSpend(budgetReservation, error?.usage ?? null, 'failed');
               emit({ type: 'workspace.asset_generation_failed', assetId, code: String(error?.message ?? 'XAI_IMAGE_GENERATION_FAILED').slice(0, 120) });
               throw error;
             }
@@ -3481,7 +3481,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               // repeated failures have their own cap and the durable USD budget still applies.
               if (!providerRequestStarted) gameAssetGenerationCalls--;
               else if (!providerReturnedImage) { gameAssetGenerationCalls--; gameAssetFailedCalls++; }
-              if (budgetReservation) await settleGameAssetSpend(budgetReservation, null, 'failed');
+              if (budgetReservation) await settleGameAssetSpend(budgetReservation, error?.usage ?? null, 'failed');
               emit({ type: 'workspace.asset_edit_failed', assetId,
                 code: String(error?.message ?? 'XAI_IMAGE_EDIT_FAILED').slice(0, 120) });
               throw error;
