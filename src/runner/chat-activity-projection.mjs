@@ -385,6 +385,58 @@ export function projectChatAgentActivityFromEvent(event, {
 export function projectChatActivityFromEvents(events, limit = 120, filter = {}) {
   const projected = [];
   for (const event of Array.isArray(events) ? events : []) {
+    // Runner task settlements are durable Mission events, not agent-activity
+    // batches. Project only the verified settlement contract and bind it to
+    // the requested run/attempt so old or unrelated Runner work cannot leak
+    // into the currently displayed chat activity.
+    if (event?.type === 'mission.task_activity') {
+      const runnerPayload = event.payload ?? {};
+      const fence = runnerPayload.missionRunFence;
+      if (runnerPayload.activity !== 'task_completed' ||
+          !fence || typeof fence !== 'object' ||
+          typeof fence.runId !== 'string' || typeof fence.attemptId !== 'string') continue;
+      if (typeof filter.runId === 'string' && fence.runId !== filter.runId) continue;
+      if (typeof filter.attemptId === 'string' && fence.attemptId !== filter.attemptId) continue;
+      if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(runnerPayload.taskId ?? '') ||
+          !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(runnerPayload.runnerJobId ?? '') ||
+          !/^[a-f0-9]{64}$/.test(runnerPayload.planDigest ?? '') ||
+          !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(runnerPayload.claimId ?? '') ||
+          !/^[a-f0-9]{64}$/.test(runnerPayload.resultDigest ?? '') ||
+          !/^[a-f0-9]{64}$/.test(runnerPayload.receiptDigest ?? '') ||
+          !['passed', 'failed'].includes(runnerPayload.verificationStatus)) continue;
+      const verified = runnerPayload.verificationStatus === 'passed';
+      const details = {
+        taskId: runnerPayload.taskId,
+        runnerJobId: runnerPayload.runnerJobId,
+        planDigest: runnerPayload.planDigest,
+        claimId: runnerPayload.claimId,
+        resultDigest: runnerPayload.resultDigest,
+        receiptDigest: runnerPayload.receiptDigest,
+        verificationStatus: runnerPayload.verificationStatus
+      };
+      if (typeof runnerPayload.artifactDigest === 'string' && /^[a-f0-9]{64}$/.test(runnerPayload.artifactDigest)) {
+        details.artifactDigest = runnerPayload.artifactDigest;
+      }
+      if (typeof runnerPayload.verifierId === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/.test(runnerPayload.verifierId)) {
+        details.verifierId = runnerPayload.verifierId;
+      }
+      for (const key of ['evaluatorSha256', 'evidenceDigest', 'verifierProfileDigest',
+        'implementationSha256', 'environmentSha256', 'challengeDigest', 'attestationDigest']) {
+        if (typeof runnerPayload[key] === 'string' && /^[a-f0-9]{64}$/.test(runnerPayload[key])) {
+          details[key] = runnerPayload[key];
+        }
+      }
+      if (runnerPayload.attestationRequired === true) details.attestationRequired = true;
+      projected.push({
+        id: String(event.eventId ?? 'runner-task-' + String(event.seq ?? projected.length)) + ':runner-task',
+        kind: 'mission.task_completed',
+        tone: verified ? 'success' : 'error',
+        label: verified ? 'Runner-uppgift verifierad' : 'Runner-uppgift klar · verifieringen misslyckades',
+        occurredAt: event.occurredAt ?? null,
+        details
+      });
+      continue;
+    }
     if (event?.type !== 'mission.agent_activity') continue;
     const payload = event.payload ?? {};
     if (typeof filter.runId === 'string' && payload.runId !== filter.runId) continue;
