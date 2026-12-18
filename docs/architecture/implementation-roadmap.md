@@ -1,6 +1,10 @@
+## Historical implementation roadmap
+
+> **Reference plan, not the active execution queue.** This long-form roadmap was grounded in the 2026-12-03 repository snapshot below. It preserves useful architecture decisions and acceptance ideas, but its phase status and task ordering are not current. Use `docs/architecture/development-fast-lane.md` for current verification/release gates and inspect current source/issues before selecting work.
+
 # NyaNinja — implementation roadmap to an evidence-driven engineering operator
 
-Status: **proposed execution plan grounded in the repository snapshot below**  
+Status: **historical proposed execution plan grounded in the repository snapshot below**  
 Repository: `Neuralwiz/nyaninja`  
 Snapshot inspected for the original roadmap: `548fe57c9a907b11d6df697f8d2fae28341e0f0c` (2026-12-03). The current Core–Adapter–Product boundary implementation is recorded in the later sections and at commit `ee4f0fda826f996fd8b17ff6d388548fee56c4b1`.  
 Purpose: turn the existing trust, repair and experiment foundations into one usable, durable, reality-tested engineering system.
