@@ -1337,19 +1337,38 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     typeof projectCoordinator.settleMissionModelCost === 'function'
     ? Object.freeze({
         reserve: async ({ reservationId, amountMicroUsd }) => {
-          if (missionContinuationAuthorization &&
-              (!Number.isSafeInteger(amountMicroUsd) || amountMicroUsd < 1 ||
-               continuationReservedMicroUsd + amountMicroUsd > missionContinuationAuthorization.maxModelCostMicroUsd)) {
-            return { reserved: false, duplicate: false, reason: 'MISSION_CONTINUATION_MODEL_COST_LIMIT' };
-          }
-          const result = await projectCoordinator.reserveMissionModelCost({
-            missionId, reservationId, amountMicroUsd
-          });
-          if (result?.reserved === true && missionContinuationAuthorization) {
+          if (missionContinuationAuthorization) {
+            const priorReservation = continuationReservations.get(reservationId);
+            if (Number.isSafeInteger(priorReservation)) {
+              if (priorReservation !== amountMicroUsd) {
+                return { reserved: false, duplicate: true, reason: 'MISSION_CONTINUATION_RESERVATION_CONFLICT' };
+              }
+              return projectCoordinator.reserveMissionModelCost({ missionId, reservationId, amountMicroUsd });
+            }
+            if (!Number.isSafeInteger(amountMicroUsd) || amountMicroUsd < 1 ||
+                continuationReservedMicroUsd + amountMicroUsd > missionContinuationAuthorization.maxModelCostMicroUsd) {
+              return { reserved: false, duplicate: false, reason: 'MISSION_CONTINUATION_MODEL_COST_LIMIT' };
+            }
+            // Reserve the local continuation ceiling before awaiting the durable budget store,
+            // so parallel model calls cannot race past the per-wakeup limit.
             continuationReservedMicroUsd += amountMicroUsd;
             continuationReservations.set(reservationId, amountMicroUsd);
+            try {
+              const result = await projectCoordinator.reserveMissionModelCost({
+                missionId, reservationId, amountMicroUsd
+              });
+              if (result?.reserved !== true) {
+                continuationReservedMicroUsd = Math.max(0, continuationReservedMicroUsd - amountMicroUsd);
+                continuationReservations.delete(reservationId);
+              }
+              return result;
+            } catch (error) {
+              continuationReservedMicroUsd = Math.max(0, continuationReservedMicroUsd - amountMicroUsd);
+              continuationReservations.delete(reservationId);
+              throw error;
+            }
           }
-          return result;
+          return projectCoordinator.reserveMissionModelCost({ missionId, reservationId, amountMicroUsd });
         },
         settle: async ({ reservationId, actualMicroUsd, costSource, outcome }) => {
           const result = await projectCoordinator.settleMissionModelCost({
@@ -4675,9 +4694,9 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
   const images = Array.isArray(body.images) ? body.images : [];
   if (images.length > 1 || images.some(image => !validChatImage(image))) return response(400, { ok: false, error: 'CHAT_IMAGES_INVALID' });
   if (body.webSearch != null && typeof body.webSearch !== 'boolean') return response(400, { ok: false, error: 'CHAT_WEB_SEARCH_INVALID' });
-  // Every model call (chat, tools, search, image generation) runs inside this handler, so this is the one gate:
-  // spending xAI credits requires a message the owner sent into a project mission, with its own message id.
-  // Nothing that merely loads a page, views a run or reconnects can satisfy this.
+  // Every model call (chat, tools, search, image generation) runs inside this handler.
+  // It requires either a new owner-authored Mission message or a consumed, exact-bound
+  // continuation capability. Loading, viewing, reconnecting or arbitrary client data cannot qualify.
   if (body.projectId == null || body.missionId == null || (body.clientMessageId == null && !missionContinuation)) {
     return response(400, { ok: false, error: 'MODEL_CALL_REQUIRES_USER_MISSION', message: 'Modellanrop kräver ett meddelande du själv skickat i ett uppdrag.' });
   }
@@ -6666,7 +6685,8 @@ export async function handleRepairControlRequest(request, env) {
           return response(409, { ok: false, error: 'MISSION_CONTINUATION_NOT_AUTHORIZED' });
         }
         const previous = await project.getMissionRunLease({ missionId });
-        if (!previous || previous.status !== 'completed' || previous.planDigest !== mission.planDigest) {
+        if (!previous || previous.status !== 'completed' || !previous.runId || !previous.attemptId ||
+            !Number.isSafeInteger(previous.generation)) {
           return response(409, { ok: false, error: 'MISSION_CONTINUATION_PREVIOUS_RUN_NOT_SETTLED' });
         }
         const budgetSnapshot = await project.getMissionModelCostBudget({ missionId });
