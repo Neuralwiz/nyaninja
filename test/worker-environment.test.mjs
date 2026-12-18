@@ -13,6 +13,9 @@ test('HTTP edge exposes only the explicit repair-control environment allowlist',
     CHAT_RUN_HOST: {},
     GAME_ASSETS: {},
     CF_VERSION_METADATA: {},
+    MODEL_PROVIDER: 'ollama',
+    OLLAMA_BASE_URL: 'http://127.0.0.1:11434',
+    OLLAMA_MODEL: 'qwen3.5:4b',
     XAI_API_KEY: 'xai-key',
     XAI_MANAGEMENT_KEY: 'management-key',
     XAI_TEAM_ID: 'team-id',
@@ -26,8 +29,8 @@ test('HTTP edge exposes only the explicit repair-control environment allowlist',
   const exposed = publicRepairControlEnvironment(env);
   assert.equal(Object.isFrozen(exposed), true);
   assert.deepEqual(Object.keys(exposed).sort(), [
-    'CHAT_RUN_HOST', 'CF_VERSION_METADATA', 'GAME_ASSETS', 'GITHUB_APP_CLIENT_ID',
-    'GITHUB_APP_CLIENT_SECRET', 'NYANINJA_EXECUTION', 'NYANINJA_REPAIR_SANDBOX',
+    'CHAT_RUN_HOST', 'CF_VERSION_METADATA', 'GAME_ASSETS', 'GITHUB_APP_CLIENT_ID', 'MODEL_PROVIDER',
+    'GITHUB_APP_CLIENT_SECRET', 'NYANINJA_EXECUTION', 'NYANINJA_REPAIR_SANDBOX', 'OLLAMA_BASE_URL', 'OLLAMA_MODEL',
     'OPERATOR_API_TOKEN', 'RECEIPT_SIGNING_KEY_CONFIGURED', 'REPAIR_COORDINATOR',
     'RUNNER_CREDENTIALS_JSON', 'VERIFIER_CREDENTIALS_JSON', 'XAI_API_KEY',
     'XAI_MANAGEMENT_KEY', 'XAI_TEAM_ID'

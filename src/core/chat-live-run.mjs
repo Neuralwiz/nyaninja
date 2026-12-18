@@ -188,18 +188,20 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
     endAll('paused');
   }
 
-  /** The only way a model run begins: called from start(), i.e. from a message the owner sent. */
-  async function launch({ url, headers, requestBody, message, clientMessageId, requestFingerprint, recoveryProof }) {
+  /** A model run begins only from an owner message or an exact, consumed Mission continuation grant. */
+  async function launch({ url, headers, requestBody, message, clientMessageId, requestFingerprint, recoveryProof, continuation = null }) {
     const runEpoch = randomId();
     // Only metadata is kept: no project key and no request body outlive the request they belong to.
     const startedAt = now();
-    const maxWallClockMs = Number.isSafeInteger(rules.maxWallClockMs) && rules.maxWallClockMs > 0
-      ? rules.maxWallClockMs : LIVE_RUN_RULES.maxWallClockMs;
+    const maxWallClockMs = continuation
+      ? Math.min(continuation.maxRunMs, continuation.continuationDeadlineAt - startedAt)
+      : (Number.isSafeInteger(rules.maxWallClockMs) && rules.maxWallClockMs > 0
+        ? rules.maxWallClockMs : LIVE_RUN_RULES.maxWallClockMs);
     const next = { epoch: runEpoch, status: 'running', startedAt, deadlineAt: startedAt + maxWallClockMs, message, clientMessageId, requestFingerprint };
     await storage.put(LIVE_RUN_RECORD_KEY, next);
     await setAlarm(Math.min(now() + rules.watchdogMs, next.deadlineAt));
     let response;
-    try { response = await runChat({ url, headers, body: requestBody, epoch: runEpoch, recoveryProof: recoveryProof ?? null }); }
+    try { response = await runChat({ url, headers, body: requestBody, epoch: runEpoch, recoveryProof: recoveryProof ?? null, missionContinuation: continuation }); }
     catch (error) { response = json(503, { ok: false, error: 'LIVE_RUN_START_FAILED', message: String(error?.message ?? error).slice(0, 160) }); }
     if (!isEventStream(response)) {
       // Rejected before any agent step (auth, validation, rate limit): nothing to keep alive.
@@ -244,8 +246,22 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
 
   return {
     /** Starts a run, or attaches to the identical one already running. Returns the subscriber stream or the rejection. */
-    async start({ url, headers, body }) {
+    async start({ url, headers, body, continuation = null }) {
       if (!body || typeof body.message !== 'string') return json(400, { ok: false, error: 'CHAT_MESSAGE_INVALID' });
+      if (continuation != null && (
+        continuation.schema !== 'nyaninja/mission-chat-continuation/v1' ||
+        continuation.projectId !== body.projectId || continuation.missionId !== body.missionId ||
+        typeof continuation.authorizationId !== 'string' || typeof continuation.planDigest !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(continuation.planDigest) ||
+        typeof continuation.claimId !== 'string' || typeof continuation.runId !== 'string' ||
+        typeof continuation.attemptId !== 'string' || !Number.isSafeInteger(continuation.generation) ||
+        !Number.isSafeInteger(continuation.maxRunMs) || continuation.maxRunMs < 1_000 || continuation.maxRunMs > 15 * 60_000 ||
+        !Number.isSafeInteger(continuation.continuationDeadlineAt) || continuation.continuationDeadlineAt <= now() + 999 ||
+        !Number.isSafeInteger(continuation.maxToolCalls) || continuation.maxToolCalls < 1 || continuation.maxToolCalls > 500 ||
+        !Number.isSafeInteger(continuation.maxModelCostMicroUsd) || continuation.maxModelCostMicroUsd < 0 ||
+        continuation.maxModelCostMicroUsd > 100_000_000 ||
+        body.clientMessageId !== 'mission-continuation-' + continuation.claimId
+      )) return json(403, { ok: false, error: 'MISSION_CONTINUATION_GRANT_INVALID' });
       const fingerprint = await fingerprintRequest(body);
       const record = await storage.get(LIVE_RUN_RECORD_KEY);
       if (pump) {
@@ -305,7 +321,8 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
         message: body.message,
         clientMessageId: body.clientMessageId ?? null,
         requestFingerprint: fingerprint,
-        recoveryProof
+        recoveryProof,
+        continuation
       }).catch(error => ({ response: json(503, { ok: false, error: 'LIVE_RUN_START_FAILED', message: String(error?.message ?? error).slice(0, 160) }) }))
         .then(result => ({ ...result, epoch }));
       const result = await reservation.promise;

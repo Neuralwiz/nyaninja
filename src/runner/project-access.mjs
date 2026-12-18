@@ -5,6 +5,12 @@ const PROJECT_ID = /^[a-f0-9]{32}$/;
 const PROJECT_KEY = /^[a-f0-9]{64}$/;
 const OWNER_KEY = 'nyaninja:project-owner:v1';
 const PREVIEW_CAPABILITY_KEY = 'nyaninja:project-preview-capability:v1';
+const MISSION_HANDOFF_KEY = 'nyaninja:mission-continuation-handoff:v1';
+const HANDOFF_TTL_MS = 60_000;
+const MISSION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const RUN_ID = /^[A-Za-z0-9_-]{1,160}$/;
+const CLAIM_ID = /^[A-Za-z0-9_-]{16,160}$/;
+const HASH = /^[a-f0-9]{64}$/;
 const PREVIEW_CAPABILITY_TTL_MS = 15 * 60 * 1000;
 
 export function projectAccessCookieName(projectId) {
@@ -58,6 +64,11 @@ export function createProjectOwnerAccessStore({ storage } = {}) {
         return { authorized: false, claimed: false, reason: 'PROJECT_ACCESS_CREDENTIAL_INVALID' };
       }
       const digest = createHash('sha256').update('nyaninja:project-owner:v1:' + projectKey).digest();
+      // Preserve the exact namespace used by existing chats, but store only this
+      // non-secret stable identifier so an authorized Mission continuation can
+      // reconnect to the same execution Durable Object without retaining the key.
+      const executionNamespaceId = 'exec-' + createHash('sha256')
+        .update(projectId + ':' + projectKey).digest('hex');
       let record = null, claimed = false;
       storage.transactionSync(() => {
         record = storage.kv.get(OWNER_KEY) ?? null;
@@ -66,6 +77,7 @@ export function createProjectOwnerAccessStore({ storage } = {}) {
             schema: 'nyaninja/project-owner/v1',
             projectId,
             keySha256: digest.toString('hex'),
+            executionNamespaceId,
             createdAt: new Date().toISOString()
           };
           storage.kv.put(OWNER_KEY, record);
@@ -79,7 +91,126 @@ export function createProjectOwnerAccessStore({ storage } = {}) {
       }
       const expected = Buffer.from(record.keySha256, 'hex');
       const authorized = expected.length === digest.length && timingSafeEqual(expected, digest);
+      if (authorized) {
+        storage.transactionSync(() => {
+          const current = storage.kv.get(OWNER_KEY);
+          if (!current || current.projectId !== projectId || current.keySha256 !== digest.toString('hex')) {
+            throw new Error('PROJECT_EXECUTION_IDENTITY_BINDING_CONFLICT');
+          }
+          if (current.executionNamespaceId != null && current.executionNamespaceId !== executionNamespaceId) {
+            throw new Error('PROJECT_EXECUTION_IDENTITY_BINDING_CONFLICT');
+          }
+          if (current.executionNamespaceId == null) {
+            storage.kv.put(OWNER_KEY, { ...current, executionNamespaceId });
+          }
+          record = storage.kv.get(OWNER_KEY);
+        });
+      }
       return { authorized, claimed: authorized && claimed, reason: authorized ? null : 'PROJECT_ACCESS_DENIED' };
+    },
+    getExecutionNamespaceId({ projectId } = {}) {
+      if (typeof projectId !== 'string' || !PROJECT_ID.test(projectId)) return null;
+      const record = storage.kv.get(OWNER_KEY);
+      return record?.schema === 'nyaninja/project-owner/v1' && record.projectId === projectId &&
+        typeof record.executionNamespaceId === 'string' && /^exec-[a-f0-9]{64}$/.test(record.executionNamespaceId)
+        ? record.executionNamespaceId : null;
+    },
+    issueMissionContinuationHandoff(input = {}) {
+      const { projectId, missionId, authorizationId, planDigest, claimId, runId,
+        attemptId, generation, authorizationExpiresAt, claimDeadlineAt, now = Date.now() } = input;
+      if (typeof projectId !== 'string' || !PROJECT_ID.test(projectId) ||
+          !MISSION_ID.test(missionId || '') || !CLAIM_ID.test(authorizationId || '') ||
+          !HASH.test(planDigest || '') || !CLAIM_ID.test(claimId || '') ||
+          !RUN_ID.test(runId || '') || !RUN_ID.test(attemptId || '') ||
+          !Number.isSafeInteger(generation) || generation < 1 ||
+          !Number.isSafeInteger(authorizationExpiresAt) || !Number.isSafeInteger(claimDeadlineAt) ||
+          !Number.isSafeInteger(now) || now < 0) throw new Error('MISSION_HANDOFF_INPUT_INVALID');
+      const executionNamespaceId = this.getExecutionNamespaceId({ projectId });
+      if (!executionNamespaceId) throw new Error('MISSION_HANDOFF_EXECUTION_IDENTITY_UNAVAILABLE');
+      const expiresAt = Math.min(now + HANDOFF_TTL_MS, authorizationExpiresAt, claimDeadlineAt);
+      if (expiresAt <= now) throw new Error('MISSION_HANDOFF_ALREADY_EXPIRED');
+      const token = randomBytes(32).toString('base64url');
+      const tokenSha256 = createHash('sha256')
+        .update('nyaninja:mission-continuation-handoff:v1:' + projectId + ':' + token).digest('hex');
+      const binding = {
+        projectId, missionId, authorizationId, planDigest, claimId, runId,
+        attemptId, generation, executionNamespaceId, tokenSha256, expiresAt, issuedAt: now
+      };
+      storage.transactionSync(() => {
+        const prior = storage.kv.get(MISSION_HANDOFF_KEY);
+        let handoffs = prior?.schema === 'nyaninja/mission-continuation-handoffs/v1' &&
+          prior.projectId === projectId && Array.isArray(prior.handoffs)
+          ? prior.handoffs.filter(item => Number.isSafeInteger(item?.expiresAt) && item.expiresAt > now)
+          : [];
+        handoffs = handoffs.filter(item => item.claimId !== claimId);
+        handoffs.push(binding);
+        if (handoffs.length > 32) handoffs = handoffs.slice(-32);
+        storage.kv.put(MISSION_HANDOFF_KEY, {
+          schema: 'nyaninja/mission-continuation-handoffs/v1', projectId, handoffs
+        });
+      });
+      return { token, expiresAt, executionNamespaceId };
+    },
+    consumeMissionContinuationHandoff(input = {}) {
+      const { projectId, missionId, token, authorizationId, planDigest, claimId,
+        runId, attemptId, generation, now = Date.now() } = input;
+      if (typeof projectId !== 'string' || !PROJECT_ID.test(projectId) ||
+          !MISSION_ID.test(missionId || '') || typeof token !== 'string' ||
+          !/^[A-Za-z0-9_-]{43}$/.test(token) || !CLAIM_ID.test(authorizationId || '') ||
+          !HASH.test(planDigest || '') || !CLAIM_ID.test(claimId || '') ||
+          !RUN_ID.test(runId || '') || !RUN_ID.test(attemptId || '') ||
+          !Number.isSafeInteger(generation) || generation < 1 ||
+          !Number.isSafeInteger(now) || now < 0) {
+        return { authorized: false, reason: 'MISSION_HANDOFF_INVALID' };
+      }
+      const tokenSha256 = createHash('sha256')
+        .update('nyaninja:mission-continuation-handoff:v1:' + projectId + ':' + token).digest('hex');
+      let consumed = null;
+      storage.transactionSync(() => {
+        const prior = storage.kv.get(MISSION_HANDOFF_KEY);
+        if (prior?.schema !== 'nyaninja/mission-continuation-handoffs/v1' ||
+            prior.projectId !== projectId || !Array.isArray(prior.handoffs)) return;
+        const remaining = [];
+        for (const item of prior.handoffs) {
+          if (item?.tokenSha256 === tokenSha256) {
+            if (item.expiresAt > now && item.projectId === projectId &&
+                item.missionId === missionId && item.authorizationId === authorizationId &&
+                item.planDigest === planDigest && item.claimId === claimId &&
+                item.runId === runId && item.attemptId === attemptId &&
+                item.generation === generation) consumed = item;
+            // A presented token is removed even when its bindings are wrong: no probing/retry.
+            continue;
+          }
+          if (Number.isSafeInteger(item?.expiresAt) && item.expiresAt > now) remaining.push(item);
+        }
+        storage.kv.put(MISSION_HANDOFF_KEY, {
+          schema: 'nyaninja/mission-continuation-handoffs/v1', projectId, handoffs: remaining
+        });
+      });
+      if (!consumed) return { authorized: false, reason: 'MISSION_HANDOFF_EXPIRED_REPLAYED_OR_MISMATCHED' };
+      const currentNamespaceId = this.getExecutionNamespaceId({ projectId });
+      if (!currentNamespaceId || currentNamespaceId !== consumed.executionNamespaceId) {
+        return { authorized: false, reason: 'MISSION_HANDOFF_EXECUTION_IDENTITY_CHANGED' };
+      }
+      const { tokenSha256: _tokenSha256, ...handoff } = consumed;
+      return { authorized: true, handoff };
+    },
+    revokeMissionContinuationHandoff({ projectId, claimId } = {}) {
+      if (typeof projectId !== 'string' || !PROJECT_ID.test(projectId) || !CLAIM_ID.test(claimId || '')) {
+        throw new Error('MISSION_HANDOFF_REVOCATION_INPUT_INVALID');
+      }
+      let revoked = false;
+      storage.transactionSync(() => {
+        const prior = storage.kv.get(MISSION_HANDOFF_KEY);
+        if (prior?.schema !== 'nyaninja/mission-continuation-handoffs/v1' || prior.projectId !== projectId ||
+            !Array.isArray(prior.handoffs)) return;
+        const handoffs = prior.handoffs.filter(item => {
+          if (item.claimId === claimId) { revoked = true; return false; }
+          return true;
+        });
+        storage.kv.put(MISSION_HANDOFF_KEY, { ...prior, handoffs });
+      });
+      return { revoked };
     },
     issuePreviewCapability({ projectId, projectKey, now = Date.now(), ttlMs = PREVIEW_CAPABILITY_TTL_MS } = {}) {
       const owner = this.authorize({ projectId, projectKey });

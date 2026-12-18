@@ -14,6 +14,124 @@ test('project access key is atomically claimed and subsequent requests are owner
  assert.deepEqual(store.authorize({projectId,projectKey:otherKey}),{authorized:false,claimed:false,reason:'PROJECT_ACCESS_DENIED'});
  assert.deepEqual(store.authorize({projectId:'d'.repeat(32),projectKey:ownerKey}),{authorized:false,claimed:false,reason:'PROJECT_ACCESS_DENIED'});
 });
+test('authorized owner binds the existing execution namespace without retaining the project key', () => {
+ const storage=memoryStorage();
+ const store=createProjectOwnerAccessStore({storage});
+ assert.equal(store.getExecutionNamespaceId({projectId}),null);
+ const expected='exec-'+createHash('sha256').update(projectId+':'+ownerKey).digest('hex');
+ assert.equal(store.authorize({projectId,projectKey:ownerKey}).authorized,true);
+ assert.equal(store.getExecutionNamespaceId({projectId}),expected);
+ assert.equal(store.authorize({projectId,projectKey:otherKey}).authorized,false);
+ assert.equal(store.getExecutionNamespaceId({projectId}),expected);
+ const ownerRecord=storage.kv.get('nyaninja:project-owner:v1');
+ assert.equal(ownerRecord.executionNamespaceId,expected);
+ assert.equal(JSON.stringify(ownerRecord).includes(ownerKey),false);
+ assert.equal(store.getExecutionNamespaceId({projectId:'d'.repeat(32)}),null);
+});
+
+test('legacy owner record gains the exact pre-existing execution namespace after owner proof', () => {
+ const storage=memoryStorage();
+ const store=createProjectOwnerAccessStore({storage});
+ const keySha256=createHash('sha256').update('nyaninja:project-owner:v1:'+ownerKey).digest('hex');
+ storage.kv.put('nyaninja:project-owner:v1',{schema:'nyaninja/project-owner/v1',projectId,keySha256,createdAt:new Date(0).toISOString()});
+ assert.equal(store.getExecutionNamespaceId({projectId}),null);
+ assert.equal(store.authorize({projectId,projectKey:otherKey}).authorized,false);
+ assert.equal(store.getExecutionNamespaceId({projectId}),null);
+ assert.equal(store.authorize({projectId,projectKey:ownerKey}).authorized,true);
+ assert.equal(store.getExecutionNamespaceId({projectId}),
+   'exec-'+createHash('sha256').update(projectId+':'+ownerKey).digest('hex'));
+});
+
+const missionId='mission-handoff-test';
+const authorizationId='authorization_1234567890';
+const planDigest='d'.repeat(64);
+const claimId='claim_123456789012345';
+const runId='run_1234567890';
+const attemptId='attempt_1234567890';
+function handoffInput(overrides={}) {
+ return {projectId,missionId,authorizationId,planDigest,claimId,runId,attemptId,
+   generation:7,authorizationExpiresAt:90_000,claimDeadlineAt:80_000,now:10_000,...overrides};
+}
+
+test('Mission continuation handoff is one-time, short-lived and bound to the exact execution identity', () => {
+ const store=createProjectOwnerAccessStore({storage:memoryStorage()});
+ store.authorize({projectId,projectKey:ownerKey});
+ const issued=store.issueMissionContinuationHandoff(handoffInput());
+ assert.equal(issued.expiresAt,70_000);
+ assert.equal(issued.executionNamespaceId,store.getExecutionNamespaceId({projectId}));
+ const accepted=store.consumeMissionContinuationHandoff({
+   projectId,missionId,token:issued.token,authorizationId,planDigest,claimId,runId,attemptId,generation:7,now:20_000
+ });
+ assert.equal(accepted.authorized,true);
+ assert.equal(accepted.handoff.executionNamespaceId,issued.executionNamespaceId);
+ assert.equal(accepted.handoff.generation,7);
+ assert.equal(store.consumeMissionContinuationHandoff({
+   projectId,missionId,token:issued.token,now:20_001
+ }).authorized,false);
+});
+
+test('Mission continuation handoff requires every immutable claim binding at consumption', () => {
+ const store=createProjectOwnerAccessStore({storage:memoryStorage()});
+ store.authorize({projectId,projectKey:ownerKey});
+ const missing=store.issueMissionContinuationHandoff(handoffInput({claimId:'claim_missing_fields_123'}));
+ assert.equal(store.consumeMissionContinuationHandoff({
+   projectId,missionId,token:missing.token,now:20_000
+ }).authorized,false);
+
+ const changed=store.issueMissionContinuationHandoff(handoffInput({claimId:'claim_changed_fields_123'}));
+ assert.equal(store.consumeMissionContinuationHandoff({
+   projectId,missionId,token:changed.token,authorizationId,planDigest,
+   claimId:'claim_other_fields_123',runId,attemptId,generation:7,now:20_000
+ }).authorized,false);
+ assert.equal(store.consumeMissionContinuationHandoff({
+   projectId,missionId,token:changed.token,authorizationId,planDigest,
+   claimId:'claim_changed_fields_123',runId,attemptId,generation:7,now:20_001
+ }).authorized,false,'a mismatched presentation consumes the one-time token');
+});
+
+test('Mission continuation handoff rejects wrong mission, claim, generation and expiry without allowing replay', () => {
+ const store=createProjectOwnerAccessStore({storage:memoryStorage()});
+ store.authorize({projectId,projectKey:ownerKey});
+ const wrongMission=store.issueMissionContinuationHandoff(handoffInput({claimId:'claim_wrongmission_123'}));
+ assert.equal(store.consumeMissionContinuationHandoff({
+   projectId,missionId:'other-mission',token:wrongMission.token,authorizationId,planDigest,claimId:'claim_wrongmission_123',runId,attemptId,generation:7,now:20_000
+ }).authorized,false);
+ assert.equal(store.consumeMissionContinuationHandoff({
+   projectId,missionId,token:wrongMission.token,authorizationId,planDigest,claimId:'claim_wrongmission_123',runId,attemptId,generation:7,now:20_000
+ }).authorized,false);
+ const wrongClaim=store.issueMissionContinuationHandoff(handoffInput({claimId:'claim_wrongclaim_123'}));
+ assert.equal(store.consumeMissionContinuationHandoff({
+   projectId,missionId,token:wrongClaim.token,authorizationId,planDigest,claimId:'claim_other_123456789',runId,attemptId,generation:7,now:20_000
+ }).authorized,false);
+ const wrongGeneration=store.issueMissionContinuationHandoff(handoffInput({claimId:'claim_wronggen_12345'}));
+ assert.equal(store.consumeMissionContinuationHandoff({
+   projectId,missionId,token:wrongGeneration.token,authorizationId,planDigest,claimId:'claim_wronggen_12345',runId,attemptId,generation:8,now:20_000
+ }).authorized,false);
+ const expired=store.issueMissionContinuationHandoff(handoffInput({claimId:'claim_expired_123456',claimDeadlineAt:15_000}));
+ assert.equal(expired.expiresAt,15_000);
+ assert.equal(store.consumeMissionContinuationHandoff({
+   projectId,missionId,token:expired.token,authorizationId,planDigest,claimId:'claim_expired_123456',runId,attemptId,generation:7,now:15_000
+ }).authorized,false);
+});
+
+test('Mission continuation handoff can be revoked before consumption and cannot outlive owner authorization', () => {
+ const store=createProjectOwnerAccessStore({storage:memoryStorage()});
+ store.authorize({projectId,projectKey:ownerKey});
+ const issued=store.issueMissionContinuationHandoff(handoffInput());
+ assert.deepEqual(store.revokeMissionContinuationHandoff({projectId,claimId}),{revoked:true});
+ assert.equal(store.consumeMissionContinuationHandoff({
+   projectId,missionId,token:issued.token,authorizationId,planDigest,claimId,runId,attemptId,generation:7,now:20_000
+ }).authorized,false);
+ assert.throws(()=>store.issueMissionContinuationHandoff(handoffInput({
+   claimId:'claim_too_late_123456',authorizationExpiresAt:10_000
+ })),/MISSION_HANDOFF_ALREADY_EXPIRED/);
+});
+
+test('Mission continuation handoff is not issuable without the owner-bound execution namespace', () => {
+ const store=createProjectOwnerAccessStore({storage:memoryStorage()});
+ assert.throws(()=>store.issueMissionContinuationHandoff(handoffInput()),/MISSION_HANDOFF_EXECUTION_IDENTITY_UNAVAILABLE/);
+});
+
 test('project access credentials fail closed when malformed',()=>{
  const store=createProjectOwnerAccessStore({storage:memoryStorage()});
  assert.equal(store.authorize({projectId,projectKey:'bad'}).authorized,false);
