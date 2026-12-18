@@ -87,6 +87,7 @@ export class NyaNinjaChatRunHost extends DurableObject {
           schema: 'nyaninja/mission-chat-continuation/v1',
           ...consumed.handoff,
           maxRunMs,
+          continuationDeadlineAt: lease.continuationDeadlineAt,
           maxToolCalls: authorization.maxToolCalls,
           maxModelCostMicroUsd: authorization.maxModelCostMicroUsd
         };
