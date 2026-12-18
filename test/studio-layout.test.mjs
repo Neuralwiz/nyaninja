@@ -608,22 +608,22 @@ test("Studio chat and live stream keep a calm reading rhythm without nested crow
 
 test("Live chat forwards projected activity and verified Runner settlements into the shared turn timeline", () => {
   const handlersStart = appScript.indexOf("function turnStreamHandlers(");
-  const handlersEnd = appScript.indexOf("\\n}", handlersStart);
+  const handlersEnd = appScript.indexOf("\n}", handlersStart);
   const handlers = appScript.slice(handlersStart, handlersEnd);
-  assert.match(handlers, /onActivity:payload=>turnEvent\\(assistant,payload\\)/,
+  assert.match(handlers, /onActivity:payload=>turnEvent\(assistant,payload\)/,
     "projected activity events must reach the same timeline as status and replay events");
-  assert.match(appScript, /"mission\\.task_completed":"runner_task_completed"/,
+  assert.match(appScript, /"mission\.task_completed":"runner_task_completed"/,
     "durable Runner settlements must receive the explicit verified-result presentation");
 });
 
 test("Streamed Markdown rendering coalesces bursts without delaying model tokens", () => {
   const start = appScript.indexOf("function appendDraft(");
-  const end = appScript.indexOf("\\n}", start);
+  const end = appScript.indexOf("\n}", start);
   const draft = appScript.slice(start, end);
   assert.match(draft, /const tick=timestamp=>/);
   assert.match(draft, /elapsed<33/,
     "DOM reconciliation is bounded to about 30 renders per second during token bursts");
-  assert.match(draft, /requestAnimationFrame\\(tick\\)/);
+  assert.match(draft, /requestAnimationFrame\(tick\)/);
   assert.doesNotMatch(draft, /setTimeout/,
     "the UI must not add an artificial typewriter delay to the model's real stream");
 });
@@ -672,19 +672,19 @@ test("Atlas chat-first experience keeps the conversation calm, readable and prev
   assert.match(cssSource, /--chat-max: 860px/);
   assert.match(cssSource, /--studio-panel-width: clamp\(440px, 52vw, 960px\)/);
   assert.doesNotMatch(atlas, /--(?:ink-[0-4]|line-[1-3]|text-[1-4]|accent(?:-strong|-soft|-line|-glow)?):/, "component polish must inherit the shared visual tokens, not redefine them");
-  assert.ok(atlas.includes(".studio .chat-message.assistant {") && atlas.includes("padding-left:0"));
-  assert.ok(atlas.includes(".chat-message .speaker { display:none; }"), "repeated role labels do not clutter the conversation");
-  assert.ok(atlas.includes("width:44px; min-width:44px; height:44px;"), "the send control meets the minimum touch target");
-  assert.ok(atlas.includes("font-size:12px;"), "compact mobile labels remain readable");
-  assert.ok(atlas.includes("scroll-padding-bottom:36px"));
-  assert.ok(atlas.includes("var(--accent-line)"));
-  assert.ok(atlas.includes(".tool-card {") && atlas.includes("background:transparent"));
-  assert.ok(atlas.includes("@media (max-width:700px)"));
-  assert.ok(atlas.includes("@media (prefers-reduced-motion:reduce)"));
+  assert.match(atlas, /\\.studio \\.chat-message\\.assistant \\{[^}]*padding-left: 0/);
+  assert.match(atlas, /\\.chat-message \\.speaker \\{\\s*display: none;/, "repeated role labels do not clutter the conversation");
+  assert.match(atlas, /width: 44px;\\s*min-width: 44px;\\s*height: 44px;/, "the send control meets the minimum touch target");
+  assert.match(atlas, /font-size: 12px;/, "compact mobile labels remain readable");
+  assert.match(atlas, /scroll-padding-bottom: 36px/);
+  assert.match(atlas, /var\\(--accent-line\\)/);
+  assert.match(atlas, /\\.tool-card \\{[^}]*background: transparent/);
+  assert.match(atlas, /@media\\s*\\(max-width: 700px\\)/);
+  assert.match(atlas, /@media\\s*\\(prefers-reduced-motion: reduce\\)/);
   assert.doesNotMatch(atlas, /!important/);
-  assert.match(atlas, /\.starters \{ width:min\(100%,620px\); display:grid; grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/, "the start actions form a compact, balanced two-column grid");
-  assert.match(atlas, /\.studio \.ninja-emblem \{ width:34px; opacity:\.68; \}/, "the brand mark stays understated instead of dominating the start screen");
-  assert.match(atlas, /@media \(max-width:360px\)[\s\S]*?\.starters \{ grid-template-columns:1fr; \}/, "very narrow phones retain a readable single-column fallback");
+  assert.match(atlas, /\\.starters \\{[^}]*width: min\\(100%, 620px\\);[^}]*display: grid;[^}]*grid-template-columns: repeat\\(2, minmax\\(0, 1fr\\)\\)/, "the start actions form a compact, balanced two-column grid");
+  assert.match(atlas, /\\.studio \\.ninja-emblem \\{[^}]*width: 34px;[^}]*opacity: \\.68;/, "the brand mark stays understated instead of dominating the start screen");
+  assert.match(atlas, /@media\\s*\\(max-width: 360px\\)[\\s\\S]*?\\.starters \\{\\s*grid-template-columns: 1fr;/, "very narrow phones retain a readable single-column fallback");
 });
 
 test("Atlas gives long-form answers, code, tables and links a consistent editorial finish", async () => {
