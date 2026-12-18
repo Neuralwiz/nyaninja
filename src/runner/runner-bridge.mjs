@@ -846,6 +846,11 @@ export function createRunnerBridge({
           receipt.runId === runId && receipt.payloadDigest === job.payloadDigest &&
           receipt.resultDigest === job.resultDigest &&
           receipt.resultDigest === sha256(canonicalJson(job.runnerResult)) &&
+          receipt.runnerId === job.runnerReceipt?.runnerId &&
+          receipt.attempt === job.attempt &&
+          receipt.sourceCommitSha === job.source.commitSha &&
+          receipt.evaluatorSha256 === job.evaluator.sha256 &&
+          receipt.workspaceSnapshotDigest === (job.workspaceSnapshot?.manifestSha256 ?? null) &&
           canonicalJson(receipt.missionFence) === canonicalJson(job.missionFence) &&
           canonicalJson(receipt.result) === canonicalJson(job.runnerResult);
         const verificationBound = (job.state === 'completed' && verification?.status === 'passed') ||
