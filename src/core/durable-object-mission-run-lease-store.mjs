@@ -40,7 +40,213 @@ export function createDurableObjectMissionRunLeaseStore({
     if (!RUN_ID.test(input.runId || '') || !ATTEMPT_ID.test(input.attemptId || '') ||
         !Number.isFinite(input.now)) fail('MISSION_RUN_LEASE_INPUT_INVALID');
   };
+
+  const continuationKeyOf = missionId =>
+    prefix + 'continuation:' + createHash('sha256').update(missionId).digest('hex');
+  const HASH = /^[a-f0-9]{64}$/;
+  const CLAIM_ID = /^[A-Za-z0-9_-]{16,160}$/;
+  const validateContinuationLimits = value => {
+    if (!Number.isSafeInteger(value.maxWakeups) || value.maxWakeups < 1 || value.maxWakeups > 100 ||
+        !Number.isSafeInteger(value.maxRunMs) || value.maxRunMs < 1_000 || value.maxRunMs > 15 * 60_000 ||
+        !Number.isSafeInteger(value.maxToolCalls) || value.maxToolCalls < 1 || value.maxToolCalls > 500 ||
+        !Number.isSafeInteger(value.maxModelCostMicroUsd) || value.maxModelCostMicroUsd < 0 ||
+        value.maxModelCostMicroUsd > 100_000_000) fail('MISSION_CONTINUATION_LIMITS_INVALID');
+  };
   return Object.freeze({
+    /**
+     * Persist an explicit owner opt-in for automatic continuation. The caller
+     * must authenticate the owner before invoking this method; this store
+     * makes the resulting authorization durable and plan-bound.
+     */
+    async authorizeContinuation(input = {}) {
+      const { missionId, projectId, ownerId, authorizationId, planDigest, now } = input;
+      if (!MISSION_ID.test(missionId || '') || !MISSION_ID.test(projectId || '') ||
+          typeof ownerId !== 'string' || !ownerId.trim() || ownerId.length > 160 ||
+          !CLAIM_ID.test(authorizationId || '') || !HASH.test(planDigest || '') ||
+          input.enabled !== true || !Number.isSafeInteger(now) || now < 0 ||
+          !Number.isSafeInteger(input.expiresAt) || input.expiresAt <= now ||
+          input.expiresAt > now + 30 * 24 * 60 * 60_000) fail('MISSION_CONTINUATION_AUTHORIZATION_INVALID');
+      validateContinuationLimits(input);
+      const key = continuationKeyOf(missionId);
+      const immutable = {
+        schema: 'nyaninja/mission-continuation-authorization/v1',
+        missionId, projectId, ownerId, authorizationId, planDigest,
+        enabled: true, expiresAt: input.expiresAt,
+        maxWakeups: input.maxWakeups, maxRunMs: input.maxRunMs,
+        maxToolCalls: input.maxToolCalls,
+        maxModelCostMicroUsd: input.maxModelCostMicroUsd
+      };
+      let result;
+      storage.transactionSync(() => {
+        const prior = storage.kv.get(key);
+        if (prior?.authorizationId === authorizationId) {
+          const same = Object.keys(immutable).every(field => prior[field] === immutable[field]);
+          if (!same) fail('MISSION_CONTINUATION_AUTHORIZATION_CONFLICT');
+          result = { authorized: true, reused: true, authorization: clone(prior) };
+          return;
+        }
+        if (prior?.enabled === true && prior.expiresAt > now && prior.revokedAt == null) {
+          result = { authorized: false, reason: 'MISSION_CONTINUATION_AUTHORIZATION_ALREADY_ACTIVE' };
+          return;
+        }
+        const authorization = {
+          ...immutable, usedWakeups: 0, createdAt: now,
+          version: (Number.isSafeInteger(prior?.version) ? prior.version : 0) + 1,
+          claims: []
+        };
+        storage.kv.put(key, authorization);
+        result = { authorized: true, reused: false, authorization: clone(authorization) };
+      });
+      return clone(result);
+    },
+
+    async getContinuationAuthorization({ missionId, now = Date.now() } = {}) {
+      const row = storage.kv.get(continuationKeyOf(missionId));
+      if (row === undefined) return null;
+      const result = clone(row);
+      if (result.enabled === true && result.expiresAt <= now && result.revokedAt == null) {
+        result.effectiveStatus = 'expired';
+      } else result.effectiveStatus = result.revokedAt != null ? 'revoked'
+        : result.enabled ? 'enabled' : 'disabled';
+      return result;
+    },
+
+    async revokeContinuation({ missionId, authorizationId, ownerId, now = Date.now() } = {}) {
+      if (typeof ownerId !== 'string' || !ownerId.trim() || !Number.isSafeInteger(now)) {
+        fail('MISSION_CONTINUATION_REVOCATION_INVALID');
+      }
+      let result;
+      storage.transactionSync(() => {
+        const key = continuationKeyOf(missionId);
+        const prior = storage.kv.get(key);
+        if (!prior || prior.authorizationId !== authorizationId || prior.ownerId !== ownerId) {
+          result = { revoked: false, reason: 'MISSION_CONTINUATION_AUTHORIZATION_NOT_FOUND' };
+          return;
+        }
+        if (prior.revokedAt != null) {
+          result = { revoked: true, reused: true };
+          return;
+        }
+        storage.kv.put(key, { ...prior, enabled: false, revokedAt: now, version: prior.version + 1 });
+        result = { revoked: true, reused: false };
+      });
+      return clone(result);
+    },
+
+    /**
+     * Atomically consumes one authorized wakeup and advances the Mission run
+     * generation. Repeated claim IDs return the original claim; a different
+     * claim cannot race the same completed generation.
+     */
+    async claimContinuation(input = {}) {
+      const { missionId, projectId, authorizationId, planDigest, claimId,
+        previousRunId, previousAttemptId, previousGeneration,
+        runId, attemptId, hostEpoch, checkpoint, runnerSettlement, budget, now } = input;
+      if (!MISSION_ID.test(missionId || '') || !MISSION_ID.test(projectId || '') ||
+          !CLAIM_ID.test(claimId || '') || !HASH.test(planDigest || '') ||
+          !RUN_ID.test(previousRunId || '') || !ATTEMPT_ID.test(previousAttemptId || '') ||
+          !Number.isSafeInteger(previousGeneration) || previousGeneration < 1 ||
+          !RUN_ID.test(runId || '') || !ATTEMPT_ID.test(attemptId || '') ||
+          !Number.isSafeInteger(now) || now < 0 ||
+          (hostEpoch != null && !HOST_EPOCH.test(hostEpoch))) {
+        fail('MISSION_CONTINUATION_CLAIM_INVALID');
+      }
+      if (!checkpoint || checkpoint.integrity !== 'verified' ||
+          checkpoint.runId !== previousRunId || checkpoint.attemptId !== previousAttemptId ||
+          checkpoint.generation !== previousGeneration || checkpoint.planDigest !== planDigest ||
+          !HASH.test(checkpoint.digest || '') || !HASH.test(checkpoint.taskStatesDigest || '')) {
+        return { claimed: false, reason: 'MISSION_CONTINUATION_CHECKPOINT_UNTRUSTED' };
+      }
+      const settlement = runnerSettlement;
+      if (!settlement || !['reconciled', 'none'].includes(settlement.status) ||
+          settlement.projectId !== projectId || settlement.missionId !== missionId ||
+          settlement.planDigest !== planDigest || settlement.runId !== previousRunId ||
+          settlement.attemptId !== previousAttemptId || settlement.generation !== previousGeneration ||
+          (settlement.status === 'reconciled' && !HASH.test(settlement.receiptDigest || '')) ||
+          (settlement.status === 'none' && settlement.receiptDigest != null)) {
+        return { claimed: false, reason: 'MISSION_CONTINUATION_RUNNER_NOT_RECONCILED' };
+      }
+      if (!budget || !Number.isSafeInteger(budget.remainingRunMs) || budget.remainingRunMs < 0 ||
+          !Number.isSafeInteger(budget.remainingToolCalls) || budget.remainingToolCalls < 0 ||
+          !Number.isSafeInteger(budget.remainingModelCostMicroUsd) || budget.remainingModelCostMicroUsd < 0 ||
+          typeof budget.requiresPaidModel !== 'boolean') {
+        return { claimed: false, reason: 'MISSION_CONTINUATION_BUDGET_UNAVAILABLE' };
+      }
+
+      let result;
+      storage.transactionSync(() => {
+        const authKey = continuationKeyOf(missionId);
+        const authorization = storage.kv.get(authKey);
+        if (!authorization || authorization.schema !== 'nyaninja/mission-continuation-authorization/v1' ||
+            authorization.enabled !== true || authorization.revokedAt != null ||
+            authorization.authorizationId !== authorizationId ||
+            authorization.projectId !== projectId || authorization.planDigest !== planDigest ||
+            authorization.expiresAt <= now) {
+          result = { claimed: false, reason: 'MISSION_CONTINUATION_NOT_AUTHORIZED' };
+          return;
+        }
+        const priorClaim = authorization.claims.find(item => item.claimId === claimId);
+        if (priorClaim) {
+          if (priorClaim.runId !== runId || priorClaim.attemptId !== attemptId ||
+              priorClaim.previousGeneration !== previousGeneration ||
+              priorClaim.checkpointDigest !== checkpoint.digest) {
+            fail('MISSION_CONTINUATION_CLAIM_IDEMPOTENCY_CONFLICT');
+          }
+          result = { claimed: true, reused: true, ...clone(priorClaim) };
+          return;
+        }
+        if (authorization.usedWakeups >= authorization.maxWakeups) {
+          result = { claimed: false, reason: 'MISSION_CONTINUATION_WAKEUP_LIMIT' };
+          return;
+        }
+        if (budget.remainingRunMs === 0 || budget.remainingToolCalls === 0 ||
+            (budget.requiresPaidModel && budget.remainingModelCostMicroUsd === 0)) {
+          result = { claimed: false, reason: 'MISSION_CONTINUATION_BUDGET_EXHAUSTED' };
+          return;
+        }
+        if (budget.remainingRunMs > authorization.maxRunMs ||
+            budget.remainingToolCalls > authorization.maxToolCalls ||
+            budget.remainingModelCostMicroUsd > authorization.maxModelCostMicroUsd) {
+          result = { claimed: false, reason: 'MISSION_CONTINUATION_BUDGET_EXCEEDS_AUTHORIZATION' };
+          return;
+        }
+        const leaseKey = keyOf(missionId);
+        const prior = storage.kv.get(leaseKey);
+        if (!prior || prior.status !== 'completed' || prior.runId !== previousRunId ||
+            prior.attemptId !== previousAttemptId || prior.generation !== previousGeneration) {
+          result = { claimed: false, reason: 'MISSION_CONTINUATION_PREVIOUS_RUN_FENCE_MISMATCH' };
+          return;
+        }
+        if (prior.erasing === true) {
+          result = { claimed: false, reason: 'MISSION_ERASURE_IN_PROGRESS' };
+          return;
+        }
+        const generation = previousGeneration + 1;
+        const leaseExpiresAt = new Date(now + Math.min(leaseMs, authorization.maxRunMs)).toISOString();
+        const claim = {
+          claimId, missionId, projectId, planDigest,
+          previousRunId, previousAttemptId, previousGeneration,
+          runId, attemptId, generation, checkpointDigest: checkpoint.digest,
+          runnerSettlementDigest: settlement.status === 'reconciled' ? settlement.receiptDigest : null,
+          claimedAt: now, leaseExpiresAt
+        };
+        const nextLease = {
+          schema: 'nyaninja/mission-run-lease/v3',
+          missionId, runId, attemptId, generation, hostEpoch: hostEpoch ?? null,
+          status: 'running', leaseExpiresAt, updatedAt: new Date(now).toISOString(),
+          continuationClaimId: claimId, continuationAuthorizationId: authorizationId,
+          planDigest
+        };
+        authorization.usedWakeups += 1;
+        authorization.claims = [...authorization.claims, claim].slice(-100);
+        authorization.version += 1;
+        storage.kv.put(authKey, authorization);
+        storage.kv.put(leaseKey, nextLease);
+        result = { claimed: true, reused: false, ...claim };
+      });
+      return clone(result);
+    },
+
     async claim(input = {}) {
       validateInput(input);
       let result;
