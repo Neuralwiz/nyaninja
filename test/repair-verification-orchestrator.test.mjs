@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createRepairVerificationOrchestrator } from '../src/core/repair-verification-orchestrator.mjs';
+import { createRepairVerificationOrchestrator, verifyMissionDeliveryEvidence } from '../src/core/repair-verification-orchestrator.mjs';
 
 const digest = value => String(value).repeat(64).slice(0, 64);
 
@@ -83,6 +83,8 @@ test('orchestrator builds and inspects the exact repair revision, then records a
   assert.equal(result.delivery.schema, 'nyaninja/mission-delivery-evidence/v1');
   assert.equal(result.delivery.artifactDigest, digest('d'));
   assert.equal(result.delivery.browserEvidenceDigest.length, 64);
+  assert.equal(result.delivery.browserScreenshotDigest, digest('s'));
+  assert.equal(result.delivery.checks[1].screenshotDigest, digest('s'));
   assert.equal(result.deliveryDigest, result.finalEvidenceDigest);
   const completed = f.events.find(event => event.type === 'mission.repair_verification_completed');
   assert.equal(completed.payload.delivery.schema, 'nyaninja/mission-delivery-evidence/v1');
@@ -241,4 +243,56 @@ test('independent verifier cannot pass without a valid verifier implementation d
   assert.equal(result.status, 'unknown');
   assert.equal(result.checks[2].status, 'unknown');
   assert.equal(result.checks[2].reason, 'INDEPENDENT_VERIFIER_NOT_PROVEN');
+});
+
+
+test('persisted Mission delivery receipt can be independently revalidated', async () => {
+  const f = fixture({ buildResult: successfulBuild });
+  const result = await createRepairVerificationOrchestrator({
+    coordinator: f.coordinator, registry: f.registry, verifier: f.verifier,
+    verifierBinding: { capabilityId: 'project.build', capabilityVersion: '1', toolName: 'readonly_build_auditor' }
+  }).run({ projectId: 'project-1', missionId: 'mission-1' });
+  assert.deepEqual(verifyMissionDeliveryEvidence(result.delivery, result.deliveryDigest, {
+    projectId: 'project-1', missionId: 'mission-1', sourceRevision: 12
+  }), { status: 'passed', valid: true, reason: null });
+});
+
+test('delivery integrity verifier rejects altered evidence and cross-artifact browser proof', async () => {
+  const f = fixture({ buildResult: successfulBuild });
+  const result = await createRepairVerificationOrchestrator({
+    coordinator: f.coordinator, registry: f.registry, verifier: f.verifier,
+    verifierBinding: { capabilityId: 'project.build', capabilityVersion: '1', toolName: 'readonly_build_auditor' }
+  }).run({ projectId: 'project-1', missionId: 'mission-1' });
+  const tampered = structuredClone(result.delivery);
+  tampered.checks[1].artifactDigest = digest('x');
+  assert.equal(verifyMissionDeliveryEvidence(tampered, result.deliveryDigest).reason,
+    'MISSION_DELIVERY_DIGEST_MISMATCH');
+  const forged = structuredClone(result.delivery);
+  forged.checks[1].artifactDigest = digest('x');
+  const { createHash } = await import('node:crypto');
+  const { canonicalJson } = await import('../src/core/journal.mjs');
+  const forgedDigest = createHash('sha256').update(canonicalJson(forged)).digest('hex');
+  assert.equal(verifyMissionDeliveryEvidence(forged, forgedDigest).reason,
+    'MISSION_DELIVERY_BROWSER_ARTIFACT_BINDING_INVALID');
+});
+
+test('delivery integrity verifier rejects missing, duplicate, or wrong-revision checks', () => {
+  const delivery = {
+    schema: 'nyaninja/mission-delivery-evidence/v1',
+    projectId: 'project-1', missionId: 'mission-1',
+    actionDigest: digest('a'), capsuleSha256: digest('b'), snapshotDigest: digest('c'),
+    sourceRevision: 12, attempt: 1,
+    checks: [
+      { id: 'project_build', status: 'not_run' },
+      { id: 'project_build', status: 'not_run' },
+      { id: 'independent_verifier', status: 'not_run' }
+    ]
+  };
+  const { createHash } = await import('node:crypto');
+  const { canonicalJson } = await import('../src/core/journal.mjs');
+  const receiptDigest = createHash('sha256').update(canonicalJson(delivery)).digest('hex');
+  assert.equal(verifyMissionDeliveryEvidence(delivery, receiptDigest).reason,
+    'MISSION_DELIVERY_CHECK_INVALID');
+  assert.equal(verifyMissionDeliveryEvidence(delivery, receiptDigest, { sourceRevision: 13 }).reason,
+    'MISSION_DELIVERY_SOURCE_REVISION_MISMATCH');
 });
