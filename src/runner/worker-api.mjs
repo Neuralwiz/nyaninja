@@ -1261,7 +1261,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const localModelSelected = env.MODEL_PROVIDER === 'ollama';
   const createConfiguredChatModel = maxOutputTokens => localModelSelected
     ? createOllamaChatModel({ baseUrl: env.OLLAMA_BASE_URL, model: env.OLLAMA_MODEL || 'qwen3.5:4b', maxOutputTokens })
-    : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, model: 'grok-4.3', maxOutputTokens, reasoningEffort: 'low', costBudget: missionModelCostBudget });
+    : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, model: 'grok-4.3', maxOutputTokens, reasoningEffort: 'low', costBudget: missionModelCostBudget, requireCostBudget: true });
   const subNinjaModel = localModelSelected
     ? createConfiguredChatModel(1200)
     : (typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim() ? createConfiguredChatModel(1200) : null);
@@ -4195,7 +4195,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   }
   const model = localModelSelected
     ? createConfiguredChatModel(8192)
-    : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, model: chatModelForMessage({ message: ownerGoal + '\n' + body.message }), maxOutputTokens: 8192, reasoningEffort: chatReasoningEffort({ message: body.message }), costBudget: missionModelCostBudget });
+    : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, model: chatModelForMessage({ message: ownerGoal + '\n' + body.message }), maxOutputTokens: 8192, reasoningEffort: chatReasoningEffort({ message: body.message }), costBudget: missionModelCostBudget, requireCostBudget: true });
   const history = [
     { role: 'system', content: [
       'You are NyaNinja, an autonomous engineering and game-creation agent.',
