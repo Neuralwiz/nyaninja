@@ -57,7 +57,7 @@ body { -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility; }
 .operator-empty .identity {
   width:min(100%,720px);margin:auto;padding:20px 0 24px;text-align:center;
 }
-.studio .ninja-emblem { width:38px;height:38px;margin:0 auto 2px;opacity:.82; }
+.studio .ninja-emblem { width:34px;height:34px;margin:0 auto 2px;opacity:.68; }
 .studio .ninja-emblem svg { width:100%;height:100%; }
 .ninja-emblem::before { display:none; }
 .home-prompt-title {
