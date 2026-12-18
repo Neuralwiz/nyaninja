@@ -4,6 +4,8 @@
  * and bounded file moves between the browser and the container. Pure module: the execution agent runs these
  * scripts inside the isolated Linux container; nothing here touches Worker secrets.
  */
+import { redactSensitiveText } from '../core/secret-redaction.mjs';
+
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
 export const MAX_TERMINAL_OUTPUT_CHARS = 10_000;
@@ -320,17 +322,8 @@ export async function readHeadTail(stream, headBytes, tailBytes) {
   return { head: decoder.decode(join(head, headSize)), tail: decoder.decode(tailJoined), totalBytes: total, truncated: total > headSize + tailJoined.byteLength };
 }
 
-/**
- * Redact common credential forms before terminal output enters model context, receipts or chat events.
- * This is a defense-in-depth display filter, not a substitute for keeping secrets out of the runner.
- */
-export function redactTerminalOutput(value) {
-  return String(value ?? '')
-    .replace(/Bearer\s+[^\s,;]+/gi, 'Bearer [redacted]')
-    .replace(/\b(?:xai-|sk-|gh[pousr]_|github_pat_)[A-Za-z0-9_-]{12,}/gi, '[redacted]')
-    .replace(/([?&](?:token|key|secret|signature)=)[^&\s]+/gi, '$1[redacted]')
-    .replace(/((?:[A-Z0-9_]*(?:API[_-]?KEY|ACCESS[_-]?KEY|SECRET|TOKEN|PASSWORD|PRIVATE[_-]?KEY|AUTHORIZATION|COOKIE|DATABASE[_-]?URL|DSN)[A-Z0-9_]*|api[_-]?key|token|secret|password|authorization|cookie)\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;]+)/gi, '$1[redacted]');
-}
+/** Backwards-compatible terminal export backed by the shared core redactor. */
+export const redactTerminalOutput = redactSensitiveText;
 
 /** The head and tail of an output stream as one bounded text, marking what was left out. */
 export function terminalText(captured, maxChars = MAX_TERMINAL_OUTPUT_CHARS) {
