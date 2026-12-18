@@ -112,7 +112,7 @@ test('browser action invalidates the prior observation before refs can be reused
         status: 'completed',
         result: { nyaninja: { kind: 'snapshot', snapshot: page([node('go')]) } }
       };
-      return {
+      if (call === 2) return {
         status: 'completed',
         result: { nyaninja: {
           kind: 'act',
@@ -120,6 +120,7 @@ test('browser action invalidates the prior observation before refs can be reused
           after: { url: 'https://example.com/next', textDigest: 'after', activeRef: null, scrollY: 0 }
         } }
       };
+      return { status: 'completed', result: { nyaninja: { kind: 'snapshot', snapshot: page([node('fresh')], 'https://example.com/next') } } };
     }
   });
   const snapshotTool = tools.find(tool => tool.name === 'browser_snapshot');
@@ -127,7 +128,10 @@ test('browser action invalidates the prior observation before refs can be reused
   assert.equal((await snapshotTool.execute({})).status, 'ok');
   const action = await actTool.execute({ type: 'navigate', url: 'https://example.com/next' });
   assert.equal(action.status, 'ok');
-  assert.equal(snapshotTool.toReceiptOutput({ output: await snapshotTool.execute({}) }).worldState.diff.navigated, false);
+  const refreshed = await snapshotTool.execute({});
+  assert.equal(refreshed.status, 'ok');
+  assert.equal(refreshed.worldState.diff.navigated, false, 'a post-action observation starts a fresh comparison baseline');
+  assert.deepEqual(refreshed.worldState.diff.added, ['fresh']);
 });
 
 test('a late browser response cannot replace a newer in-flight observation', () => {
