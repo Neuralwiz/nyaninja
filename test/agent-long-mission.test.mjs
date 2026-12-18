@@ -119,7 +119,7 @@ test('update_plan is offered only to long missions, costs no tool budget and is 
     turn++;
     if (turn === 1) return calls(1, plan(['Read source', 'in_progress'], ['Answer', 'pending']));
     if (turn === 2) return calls(2, { name: 'read_source', arguments: { id: 1 } });
-    if (turn === 3) return calls(3, { name: 'update_plan', arguments: { plan: [{ title: 'Read source', status: 'done' }, { title: 'Answer', status: 'done' }], findings: [{ text: 'Source 1 read', receipts: [toolReceipt(messages, 'read_source')] }] } });
+    if (turn === 3) return calls(3, { name: 'update_plan', arguments: { plan: [{ title: 'Read source', status: 'done' }, { title: 'Answer', status: 'done' }], findings: [{ text: 'Source 1 read', receipts: [toolReceipt(messages, 'read_source')] }], observations: [{ text: 'The source reader returned source 1 successfully', receipts: [toolReceipt(messages, 'read_source')] }], hypotheses: [{ text: 'The source may contain the answer needed for the task', receipts: [toolReceipt(messages, 'read_source')] }], unknowns: ['Whether the source fully answers the task'] } });
     return { kind: 'final', text: 'Done.' };
   } };
   const result = await runAgent({ runId: 'plan-tool', goal: 'Read one source', model, registry: reg, authorizeTool: allow, answerPolicy,
@@ -127,6 +127,9 @@ test('update_plan is offered only to long missions, costs no tool budget and is 
   assert.equal(result.status, 'completed', 'two plan updates did not consume the single tool call');
   assert.ok(seenTools[0].includes('update_plan'));
   assert.equal(result.mission.plan.every(step => step.status === 'done'), true);
+  assert.equal(result.mission.worldModel.observations.length, 1);
+  assert.equal(result.mission.worldModel.hypotheses.length, 1);
+  assert.equal(result.mission.worldModel.unknowns[0], 'Whether the source fully answers the task');
   assert.equal(result.receipts.filter(receipt => receipt.kind === 'mission' && receipt.name === 'update_plan').length, 2);
   assert.ok(events.some(event => event.type === 'agent.plan_updated' && event.openSteps === 2));
   assert.equal(await result.journal.verify(), true);
