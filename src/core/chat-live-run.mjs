@@ -188,7 +188,7 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
     endAll('paused');
   }
 
-  /** The only way a model run begins: called from start(), i.e. from a message the owner sent. */
+  /** A model run begins only from an owner message or an exact, consumed Mission continuation grant. */
   async function launch({ url, headers, requestBody, message, clientMessageId, requestFingerprint, recoveryProof, continuation = null }) {
     const runEpoch = randomId();
     // Only metadata is kept: no project key and no request body outlive the request they belong to.
