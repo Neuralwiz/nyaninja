@@ -56,6 +56,49 @@ test('Mission continuation settlement evidence is derived from exact durable Run
   assert.equal(pending.reason, 'RUNNER_SETTLEMENT_EVIDENCE_INCOMPLETE');
 });
 
+test('verified Runner receipt produces generation-bound continuation evidence only after outbox delivery', async () => {
+  const runner = bridge();
+  const identity = {
+    projectId: 'project-1', missionId: 'mission-1',
+    planDigest: digest('compiled-plan'), runId: 'run-1',
+    attemptId: 'attempt-1', generation: 4
+  };
+  const fence = {
+    missionId: identity.missionId, runId: identity.runId,
+    attemptId: identity.attemptId, generation: identity.generation
+  };
+  await runner.enqueue({
+    ...base(),
+    missionTask: {
+      taskId: 'task-1', planDigest: identity.planDigest,
+      claimId: 'claim_0123456789abcdef'
+    }
+  }, fence);
+  const claim = await runner.claimNext({ runnerId: 'runner-a' });
+  const submitted = await runner.submitResult({
+    jobId: claim.job.jobId, runnerId: 'runner-a', leaseToken: claim.capability.token,
+    result: result(claim.job)
+  });
+  await runner.beginVerification({ jobId: claim.job.jobId, verifierId: 'holdout-verifier' });
+  await runner.completeVerification({
+    jobId: claim.job.jobId, verifierId: 'holdout-verifier', status: 'passed',
+    evaluatorSha256: claim.job.evaluator.sha256,
+    evidenceDigest: digest('independent-checks'),
+    artifactDigest: submitted.runnerResult.artifactDigest
+  });
+  const beforeDelivery = await runner.getMissionRunSettlementEvidence(identity);
+  assert.equal(beforeDelivery.status, 'pending');
+  await runner.flushMissionOutbox({ appendMissionEvent: async () => ({ seq: 1 }) });
+  const evidence = await runner.getMissionRunSettlementEvidence(identity);
+  assert.equal(evidence.status, 'reconciled');
+  assert.equal(evidence.jobCount, 1);
+  assert.match(evidence.receiptDigest, /^[a-f0-9]{64}$/);
+  const wrongGeneration = await runner.getMissionRunSettlementEvidence({
+    ...identity, generation: identity.generation + 1
+  });
+  assert.equal(wrongGeneration.status, 'pending');
+});
+
 test('enqueue is idempotent and rejects a reused key with different work', async () => {
   const runner = bridge();
   const first = await runner.enqueue(base());
