@@ -444,7 +444,7 @@ export function createRepairVerificationOrchestrator({
       const finalEvidence = evidenceDigest(delivery);
       await append(projectId, missionId, 'mission.repair_verification_completed', {
         ...base, evidenceDigest: finalEvidence, deliverySchema: delivery.schema,
-        deliveryDigest: finalEvidence, delivery, status
+        deliveryDigest: finalEvidence, delivery, deliveryStatus: delivery.status, status
       }, 'repair-verification-complete:' + state.actionDigest + ':' + attempt, attempt);
       mission = await coordinator.getMission({ projectId, missionId });
       emit?.({ type: 'repair.verification_completed', missionId, attempt, status });
