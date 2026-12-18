@@ -148,9 +148,6 @@ export function createMissionTaskDispatcher({
     const worker = task.worker ? resolveBotProfile(trustedBotProfiles, task.worker, task) : null;
     const writesWorkspace = tool.effects.includes('workspace.write') ||
       tool.effects.includes('workspace.delete') || tool.capabilities.includes('workspace.write');
-    if (worker && task.risk === 'write' && !writesWorkspace) {
-      fail('MISSION_BOT_WRITE_TOOL_REQUIRES_TASK_SNAPSHOT');
-    }
     const runnerBound = runnerCapabilities.has(capability?.id + '@' + capability?.version);
     if (runnerBound && (task.risk !== 'write' || tool.risk !== 'write' ||
         !task.permissions.includes('workspace.write') ||
@@ -316,6 +313,11 @@ export function createMissionTaskDispatcher({
       writesWorkspace && tool.name === 'workspace_apply_edits' &&
       Array.isArray(input.task.context?.workspaceFiles) && input.task.context.workspaceFiles.length > 0 &&
       typeof executeMissionWorkerTask === 'function');
+    // Reject unsupported specialist writes during authorization, so the task is
+    // recorded as blocked rather than entering execution and becoming unknown.
+    if (worker && input.task.risk === 'write' && !writesWorkspace) {
+      return { allowed: false, reason: 'MISSION_BOT_WRITE_TOOL_REQUIRES_TASK_SNAPSHOT' };
+    }
     if (!workerProposesWorkspaceEdits) {
       const validation = validateToolArguments(tool.inputSchema, args);
       if (!validation.ok) return { allowed: false, reason: 'MISSION_TOOL_ARGUMENTS_INVALID' };

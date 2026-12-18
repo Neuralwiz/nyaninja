@@ -41,7 +41,16 @@ export function createMissionWorkerModelExecutor({ modelFactory, journal, messag
         typeof executeWorkspaceTask === 'function' &&
         Array.isArray(task.context?.workspaceFiles) && task.context.workspaceFiles.length > 0 &&
         task.context.workspaceFiles.length <= 8;
-      if (!readOnlyTask && !workspaceWriteTask) fail('MISSION_WORKER_MODEL_TASK_SCOPE_UNSUPPORTED');
+      if (!readOnlyTask && !workspaceWriteTask) {
+        // Specialists are read-only unless the complete, validated task-snapshot
+        // write path is present. Keep the denial reason precise for unsafe tasks.
+        if (task.risk !== 'read' || tool.risk !== 'read' ||
+            tool.effects.some(effect => effect.endsWith('.write') || effect.endsWith('.delete')) ||
+            tool.effects.includes('network.write') || tool.effects.includes('external.write')) {
+          fail('MISSION_WORKER_MODEL_TASK_MUST_BE_READ_ONLY');
+        }
+        fail('MISSION_WORKER_MODEL_TASK_SCOPE_UNSUPPORTED');
+      }
       const workspaceReadEnabled = workspaceWriteTask &&
         Array.isArray(task.permissions) && task.permissions.includes('workspace.read') &&
         Array.isArray(worker.permissions) && worker.permissions.includes('workspace.read');
