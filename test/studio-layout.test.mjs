@@ -610,8 +610,12 @@ test("Live chat forwards projected activity and verified Runner settlements into
   const handlersStart = appScript.indexOf("function turnStreamHandlers(");
   const handlersEnd = appScript.indexOf("\n}", handlersStart);
   const handlers = appScript.slice(handlersStart, handlersEnd);
-  assert.match(handlers, /onActivity:payload=>turnEvent\(assistant,payload\)/,
-    "projected activity events must reach the same timeline as status and replay events");
+  assert.match(handlers, /onActivity:payload=>\\{/,
+    "the shared stream handler must consume projected activity events");
+  assert.match(handlers, /turnEvent\\(assistant,payload\\)/,
+    "activity events must reach the same timeline as status and replay events");
+  assert.match(handlers, /buildBoard\\.status\\(assistant,/,
+    "game-build activity must also update the existing live build board");
   assert.match(appScript, /"mission\.task_completed":"runner_task_completed"/,
     "durable Runner settlements must receive the explicit verified-result presentation");
 });
