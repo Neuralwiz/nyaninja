@@ -2,32 +2,6 @@
    One quiet hierarchy across home, conversation, navigation and build evidence.
    Structural behaviour and all existing IDs remain owned by the production runtime. */
 
-:root {
-  --ink-0:#08090c;
-  --ink-1:#0d0f14;
-  --ink-2:#12151c;
-  --ink-3:#191e28;
-  --ink-4:#232a37;
-  --line-1:rgba(224,231,245,.055);
-  --line-2:rgba(224,231,245,.09);
-  --line-3:rgba(224,231,245,.15);
-  --text-1:#f4f6fb;
-  --text-2:#c8ced9;
-  --text-3:#8993a3;
-  --text-4:#626d7e;
-  --accent:#a7b5ff;
-  --accent-strong:#c5ceff;
-  --accent-soft:rgba(154,174,255,.09);
-  --accent-line:rgba(164,181,255,.24);
-  --accent-glow:rgba(154,174,255,.11);
-  --ok:#61d9aa;
-  --warn:#f2ad78;
-  --bad:#ff7f8e;
-  --radius-sm:11px;
-  --radius-md:15px;
-  --radius-lg:20px;
-  --shadow-pop:0 28px 90px rgba(0,0,0,.58);
-}
 
 html,body { background:#08090c; color:var(--text-1); }
 body { -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility; }
@@ -95,8 +69,8 @@ body { -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility; }
   max-width:440px;margin:13px auto 0;color:#8f99a9;
   font-size:14px;line-height:1.7;letter-spacing:-.01em;
 }
-.starters {
-  width:min(100%,620px);margin:30px auto 0;gap:9px;
+ .starters {
+  display:grid;width:min(100%,620px);margin:30px auto 0;gap:9px;
   grid-template-columns:repeat(2,minmax(0,1fr));
 }
 .starter {
@@ -134,6 +108,7 @@ body { -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility; }
 .studio .chat-log {
   padding:clamp(28px,5vh,54px) var(--chat-gutter) 32px;
   scrollbar-color:rgba(180,192,220,.17) transparent;
+  scroll-padding-bottom:36px;
 }
 .studio .chat-log.active { gap:clamp(26px,3.8vh,38px); }
 .studio .chat-message { font-size:15px;line-height:1.78;letter-spacing:-.008em; }
@@ -202,6 +177,8 @@ body { -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility; }
 #commandInput::placeholder { color:#798496;opacity:1; }
 .attach-screenshot { width:42px;height:42px;flex:0 0 42px;border-radius:12px;color:#8d9ab0; }
 .attach-screenshot:hover:not(:disabled) { background:rgba(255,255,255,.05);color:#e4e9f4; }
+.attach-screenshot:focus-visible { outline:2px solid var(--accent-strong);outline-offset:2px; }
+.attach-screenshot:disabled { opacity:.35;cursor:not-allowed; }
 .studio .send {
   width:44px;min-width:44px;height:44px;border-radius:14px;
   background:#e9edfa;color:#11151e;box-shadow:0 2px 8px rgba(0,0,0,.18);
@@ -321,10 +298,20 @@ body { -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility; }
   .starters { gap:7px; }
   .starter { min-height:47px;font-size:11px;padding-inline:9px; }
 }
-@media (max-width:350px) {
+@media (max-width:360px) {
   .starters { grid-template-columns:1fr; }
 }
+@container conversation (max-width: 680px) {
+  .studio .chat-message.user { max-width:92%; }
+  .prompt-row,.studio .prompt-row { width:calc(100% - 24px);margin-inline:auto; }
+}
+@container conversation (max-width: 460px) {
+  .starters { grid-template-columns:repeat(2,minmax(0,1fr));gap:8px; }
+}
+@container conversation (min-width: 900px) {
+  .studio .chat-message.assistant { max-width:min(100%,88ch); }
+}
 @media (prefers-reduced-motion:reduce) {
-  .starter,.studio-header,.prompt-row,.studio .send,.rail-chat button { transition:none; }
+  .starter,.studio-header,.prompt-row,.studio .send,.rail-chat button,.message-body.markdown a { transition:none; }
   .operator-empty .identity { transform:none; }
 }
