@@ -413,7 +413,8 @@ export async function runAgent({
      ? Math.max(0,policy.maxModelTimeoutRetries) : 1;
     const retryLimit=error?.message==='MODEL_TIMEOUT'
      ? Math.min(policy.maxModelRetries,timeoutRetryLimit) : policy.maxModelRetries;
-    if(error?.message==='AGENT_ABORTED'||error?.message==='RUN_TIME_BUDGET'||error?.retryable===false||!RETRYABLE_MODEL_ERRORS.has(error?.message)||attempt>=retryLimit)break;
+    const explicitlyRetryable=error?.retryable===true||(error?.message==='MODEL_TIMEOUT'&&timeoutRetryLimit>0);
+    if(error?.message==='AGENT_ABORTED'||error?.message==='RUN_TIME_BUDGET'||!explicitlyRetryable||!RETRYABLE_MODEL_ERRORS.has(error?.message)||attempt>=retryLimit)break;
     if(error?.message==='MODEL_TIMEOUT') {
      messages.push({role:'system',content:'CONTINUATION RECOVERY: The previous model request timed out. Treat every existing tool message and durable receipt as authoritative; some actions may already have completed before this continuation began. Never repeat an acknowledged action or infer success beyond its receipt. Re-read the latest tool outputs and continue with one concise, concrete next action. If the task is too broad for one response, make the next safe increment rather than restarting the task.'});
     }
