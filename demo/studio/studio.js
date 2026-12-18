@@ -1064,12 +1064,6 @@ function turnStreamHandlers(assistant,body,onDone){
   onDelta:text=>appendDraft(body,text),
   onStatus:(label,state={})=>{turnEvent(assistant,{...state,label});buildBoard.status(assistant,{...state,label});},
   onHeartbeat:()=>noteTurnSignal(assistant),
-  onActivity:payload=>{
-   turnEvent(assistant,payload);
-   const raw=String(payload?.phase||payload?.kind||"");
-   const phase=TURN_HISTORY_PHASES[raw]||raw.toLowerCase().replace(/\\./g,"_");
-   buildBoard.status(assistant,{...payload,...(payload?.details||{}),phase});
-  },
   onArtifact:payload=>{if(typeof payload?.artifactUrl==="string"){assistant._gameArtifactUrl=payload.artifactUrl;showProjectPreview(null,payload.artifactUrl);}},
   onPlan:payload=>renderMissionPlan(assistant,payload),
   onApprovalRequired:payload=>{renderOwnerApproval(assistant,payload);followChat();},
