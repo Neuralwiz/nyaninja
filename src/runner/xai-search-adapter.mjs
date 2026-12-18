@@ -3,7 +3,7 @@ import { modelCallCost, XAI_TEXT_PRICES } from '../core/xai-credits.mjs';
 
 const MODEL = 'grok-4.7';
 const MAX_OUTPUT_TOKENS = 1200;
-const TOOL_ALLOWANCE_MICRO_USD = Object.freeze({ web_search: 25_000, x_search: 50_000 });
+const TOOL_ALLOWANCE_MICRO_USD = Object.freeze({ web_search: 20_000, x_search: 150_000 });
 
 function makeError(code, { status = null, retryable = false, retryAfterMs = null } = {}) {
   const error = new Error(code);
@@ -59,7 +59,7 @@ export async function runXaiSearchRequest({
     tool_choice: 'auto',
     include: [tool + '_call.action.sources'],
     max_output_tokens: MAX_OUTPUT_TOKENS,
-    max_turns: 3,
+    max_turns: tool === 'x_search' ? 2 : 3,
     store: false,
     ...(typeof runId === 'string' && runId.trim()
       ? { prompt_cache_key: ('nyaninja:' + runId + ':search:' + tool).slice(0, 128) } : {})
@@ -115,13 +115,23 @@ export async function runXaiSearchRequest({
   let result;
   try { result = await response.json(); }
   catch { throw makeError('XAI_SEARCH_RESPONSE_INVALID'); }
-  const measured = modelCallCost({ model: MODEL, usage: result?.usage });
+  const usage = result?.usage;
+  const measured = modelCallCost({ model: MODEL, usage });
+  const details = usage?.server_side_tool_usage_details;
+  const hasToolCounts = details && typeof details === 'object';
+  const webCalls = Number.isFinite(details?.web_search_calls)
+    ? details.web_search_calls
+    : (Array.isArray(result?.output) ? result.output.filter(item => item?.type === 'web_search_call').length : null);
+  const toolMicroUsd = tool === 'web_search'
+    ? (webCalls === null ? toolAllowance : webCalls * 5_000)
+    : hasToolCounts
+      ? (Math.max(0, Number(details.x_posts_fetched) || 0) * 5_000 + Math.max(0, Number(details.x_users_fetched) || 0) * 10_000)
+      : toolAllowance;
   const actualMicroUsd = measured.costUsd == null
     ? amountMicroUsd
     : Math.max(0, Math.round(measured.costUsd * 1_000_000)) +
-      (measured.costSource === 'provider' ? 0 : toolAllowance);
-  const costSource = measured.costSource === 'provider' ? 'provider'
-    : measured.costSource === 'estimate' ? 'conservative_estimate' : 'conservative_estimate';
+      (measured.costSource === 'provider' ? 0 : toolMicroUsd);
+  const costSource = measured.costSource === 'provider' ? 'provider' : 'conservative_estimate';
   await settle(costBudget, reservationId, actualMicroUsd, costSource, 'completed');
   return {
     ...result,
