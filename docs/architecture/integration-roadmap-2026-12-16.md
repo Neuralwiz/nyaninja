@@ -1,6 +1,8 @@
-# Integration roadmap — 2026-12-16
+# Integration roadmap — 2026-12-16 snapshot
 
-This note records the next integration tranche against the current `main` architecture. It is intentionally conservative: an open PR, a green historical check, or a merged commit is not by itself proof that a feature is deployed or operational.
+> **Historical planning snapshot.** PR states and workflow results below describe only what was observed on 2026-12-16. Do not use this note to decide what is currently open, merge-ready, deployed or still missing. Re-check GitHub against the current `main` head before acting.
+
+This note records the integration tranche identified against the `main` architecture on 2026-12-16. An open PR, a green historical check, or a merged commit is not by itself proof that a feature is deployed or operational.
 
 ## Current verified integration direction
 
