@@ -2,6 +2,8 @@
 
 Status: proposed architecture for the existing NyaNinja Mission/Reality runtime.
 
+> **Scope:** this is the cross-domain scientific-method and systems-engineering target contract. The concrete Mars habitat model, experiment tool and failure-cascade lab are specified in [Mission Science Engine](mission-science-engine.md) and its linked model contracts. Keep generic requirements, hazards, model admissibility and evidence gates here; do not duplicate the Mars model's implementation inventory or create a separate science runtime.
+
 ## Purpose
 
 Turn a mission question into an auditable engineering investigation:
