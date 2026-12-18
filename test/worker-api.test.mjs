@@ -2578,13 +2578,12 @@ test('owner-authorized Mission continuation dispatches a one-time grant to the e
   };
   let dispatched = null;
   const env = {
-    ...globalThis.__testEnv,
-    ...{},
+    ...env,
     RECEIPT_SIGNING_KEY_CONFIGURED: true,
     REPAIR_COORDINATOR: { getByName() { return project; } },
     CHAT_RUN_HOST: { getByName() { return { async fetch(url, init) {
       dispatched = { url: String(url), input: JSON.parse(init.body) };
-      return new Response('event: status\\ndata: {"phase":"started"}\\n\\n', {
+      return new Response('event: status\ndata: {"phase":"started"}\n\n', {
         status: 200, headers: { 'content-type': 'text/event-stream; charset=utf-8' }
       });
     } }; } }
