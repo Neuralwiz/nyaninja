@@ -43,7 +43,7 @@ search_web and x_search previously called the xAI Responses API directly without
 
 ## Image generation
 
-Grok Imagine generation/editing already uses a separate durable project asset budget (default USD 5 per project), distinct from the USD 1 new-Mission text/search budget. Provider usage is preserved on error responses when present; explicit HTTP 429 rejections release the reservation at zero estimated cost. A budget denial or local preflight failure no longer consumes one of the run's image-generation slots or the provider-failure allowance.
+Grok Imagine generation/editing now reserves against the **same Mission-wide cost ceiling** as chat and paid search before provider I/O. The project still retains its separate durable asset-category allowance (default USD 5 per project) as a cumulative cross-Mission cap; it is a subordinate category limit, not a second Mission spend authority. Both reservations must succeed before the provider is contacted, and a category-cap refusal releases the Mission reservation. Generation reserves USD 0.08 (the maximum 2K/medium output rate); editing reserves USD 0.09 (2K/medium output plus the USD 0.01 input-image fee). These bounds follow xAI's published pricing and should be reviewed when the provider price table changes. Provider-reported usage wins at settlement; an ambiguous outcome is charged at the full reservation on conservative expiry. A budget denial or local preflight failure does not consume one of the run's image-generation slots or the provider-failure allowance.
 
 ## Capability policy
 
