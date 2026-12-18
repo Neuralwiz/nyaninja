@@ -563,9 +563,9 @@ export async function runAgent({
     const applied=applyPlanUpdate(mission,call.arguments,{knownReceiptIds:new Set(allReceipts.filter(receipt=>receipt.kind==='tool'&&receipt.status==='ok').map(receipt=>receipt.id))});
     mission=applied.memory;
     const open=openSteps(mission).length;
-    const receipt=await record({kind:'mission',name:'update_plan',status:'ok',input:{step},output:{goal:mission.goal,plan:mission.plan,findings:mission.findings.length,nextStep:mission.nextStep,corrections:applied.corrections}});
-    messages.push({role:'tool',name:'update_plan',toolCallId:call.id,content:bounded({status:'ok',receipt:receipt.id,openSteps:open,findings:mission.findings.length,corrections:applied.corrections})});
-    emit({type:'agent.plan_updated',step,goal:mission.goal,plan:mission.plan,findings:mission.findings.length,nextStep:mission.nextStep,openSteps:open});
+    const receipt=await record({kind:'mission',name:'update_plan',status:'ok',input:{step},output:{goal:mission.goal,plan:mission.plan,findings:mission.findings.length,worldModel:mission.worldModel,nextStep:mission.nextStep,corrections:applied.corrections}});
+    messages.push({role:'tool',name:'update_plan',toolCallId:call.id,content:bounded({status:'ok',receipt:receipt.id,openSteps:open,findings:mission.findings.length,worldModel:{observations:mission.worldModel.observations.length,hypotheses:mission.worldModel.hypotheses.length,unknowns:mission.worldModel.unknowns.length},corrections:applied.corrections})});
+    emit({type:'agent.plan_updated',step,goal:mission.goal,plan:mission.plan,findings:mission.findings.length,worldModel:{observations:mission.worldModel.observations.length,hypotheses:mission.worldModel.hypotheses.length,unknowns:mission.worldModel.unknowns.length},nextStep:mission.nextStep,openSteps:open});
     continue;
    }
    toolCalls++; if(toolCalls>policy.maxToolCalls){await drain();return {status:'blocked',reason:'TOOL_CALL_BUDGET',receipts:allReceipts,journal};}
