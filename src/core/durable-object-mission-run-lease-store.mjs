@@ -178,6 +178,7 @@ export function createDurableObjectMissionRunLeaseStore({
           Date.parse(lease.leaseExpiresAt) <= now ||
           !authorization || authorization.enabled !== true || authorization.revokedAt != null ||
           authorization.authorizationId !== authorizationId || authorization.planDigest !== planDigest ||
+          !Number.isSafeInteger(authorization.expiresAt) || authorization.expiresAt <= now ||
           !claim || claim.runId !== runId || claim.attemptId !== attemptId ||
           claim.generation !== generation || claim.planDigest !== planDigest) {
         fail('MISSION_CONTINUATION_CLAIM_REJECTED');
@@ -295,7 +296,14 @@ export function createDurableObjectMissionRunLeaseStore({
         }
         const generation = previousGeneration + 1;
         const effectiveRunMs = Math.min(authorization.maxRunMs, budget.remainingRunMs);
-        const continuationDeadlineAt = now + effectiveRunMs;
+        // The persisted owner authorization is a hard wall-clock boundary, not just a
+        // gate for creating the claim. A run may never outlive the authorization that
+        // permitted it, even when its run/tool/model budgets have remaining capacity.
+        const continuationDeadlineAt = Math.min(now + effectiveRunMs, authorization.expiresAt);
+        if (continuationDeadlineAt <= now) {
+          result = { claimed: false, reason: 'MISSION_CONTINUATION_NOT_AUTHORIZED' };
+          return;
+        }
         const leaseExpiresAt = new Date(Math.min(now + leaseMs, continuationDeadlineAt)).toISOString();
         const claim = {
           claimId, missionId, projectId, planDigest,
