@@ -326,6 +326,11 @@ test('continuation refuses untrusted checkpoints and unreconciled Runner work', 
     checkpoint: { ...continuationEvidence().checkpoint, integrity: 'legacy_unverified' }
   }));
   assert.equal(badCheckpoint.reason, 'MISSION_CONTINUATION_CHECKPOINT_UNTRUSTED');
+  const tamperedCheckpoint = await store.claimContinuation(continuationClaim({
+    claimId: 'continuation-claim-tampered',
+    checkpoint: { ...continuationEvidence().checkpoint, taskStatesDigest: 'f'.repeat(64) }
+  }));
+  assert.equal(tamperedCheckpoint.reason, 'MISSION_CONTINUATION_CHECKPOINT_UNTRUSTED');
   const unsettledRunner = await store.claimContinuation(continuationClaim({
     claimId: 'continuation-claim-runner',
     runnerSettlement: { status: 'pending' }
