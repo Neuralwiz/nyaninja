@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { runAgent, runPolicy } from '../src/core/agent-loop.mjs';
 import { ToolRegistry } from '../src/core/tool-registry.mjs';
 import {
-  MISSION_LIMITS, applyPlanUpdate, contextChars, createMissionMemory, missionBrief, openSteps, receiptDigest, remainingPlanText
+  MISSION_LIMITS, applyPlanUpdate, contextChars, createMissionMemory, missionBrief, openSteps, receiptDigest, remainingPlanText, worldModelText
 } from '../src/core/mission-memory.mjs';
 
 const answerPolicy = { validate: async () => ({ ok: true }), strip: async text => text };
@@ -77,12 +77,44 @@ test('working memory: plan updates are validated, bounded and only cite receipts
     '\n\nÅterstående plan (skriv "fortsätt" så tar jag vid här):\n- Write report');
 });
 
+test('mission world model separates observations, hypotheses and unknowns', () => {
+  let memory = createMissionMemory({ goal: 'Inspect an unfamiliar application' });
+  const result = applyPlanUpdate(memory, {
+    observations: [
+      { text: 'The application exposes a health endpoint', receipts: ['r3'] },
+      { text: 'A guessed fact with no receipt', receipts: ['r999'] }
+    ],
+    hypotheses: [
+      { text: 'The health endpoint may reflect the full application state', receipts: ['r3'] },
+      { text: 'Uncited speculation', receipts: [] }
+    ],
+    unknowns: ['Whether the health endpoint checks downstream dependencies', 'Whether authentication is required']
+  }, { knownReceiptIds: new Set(['r3']) });
+  memory = result.memory;
+  assert.deepEqual(memory.worldModel.observations, [{ text: 'The application exposes a health endpoint', receipts: ['r3'] }]);
+  assert.deepEqual(memory.worldModel.hypotheses, [{ text: 'The health endpoint may reflect the full application state', receipts: ['r3'] }]);
+  assert.equal(memory.worldModel.unknowns.length, 2);
+  assert.ok(result.corrections.includes('WORLD_UNSUPPORTED_OBSERVATION_DROPPED'));
+  assert.ok(result.corrections.includes('WORLD_UNSUPPORTED_HYPOTHESIS_DROPPED'));
+  const summary = worldModelText(memory);
+  assert.match(summary, /tool-reported, not independently verified/);
+  assert.match(summary, /HYPOTHESIS \(unverified\)/);
+  assert.match(summary, /Open uncertainties/);
+  assert.doesNotMatch(summary, /Uncited speculation/);
+
+  const revised = applyPlanUpdate(memory, { hypotheses: [], unknowns: ['Only one unresolved question remains'] }).memory;
+  assert.equal(revised.worldModel.hypotheses.length, 0, 'resolved hypotheses can be removed');
+  assert.deepEqual(revised.worldModel.unknowns, ['Only one unresolved question remains']);
+  const fresh = applyPlanUpdate(revised, { goal: 'A separate task' }).memory;
+  assert.deepEqual(fresh.worldModel, { observations: [], hypotheses: [], unknowns: [] });
+});
+
 test('update_plan is offered only to long missions, costs no tool budget and is journaled', async () => {
   const { reg } = registry();
   const seenTools = [];
   const events = [];
   let turn = 0;
-  const model = { complete: async ({ tools }) => {
+  const model = { complete: async ({ tools, messages }) => {
     seenTools.push(tools.map(tool => tool.name));
     turn++;
     if (turn === 1) return calls(1, plan(['Read source', 'in_progress'], ['Answer', 'pending']));
