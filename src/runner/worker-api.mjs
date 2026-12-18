@@ -1044,6 +1044,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         typeof missionContinuation.runId !== 'string' || typeof missionContinuation.attemptId !== 'string' ||
         !Number.isSafeInteger(missionContinuation.generation) ||
         !Number.isSafeInteger(missionContinuation.maxRunMs) ||
+        !Number.isSafeInteger(missionContinuation.continuationDeadlineAt) ||
         !Number.isSafeInteger(missionContinuation.maxToolCalls) ||
         !Number.isSafeInteger(missionContinuation.maxModelCostMicroUsd)) {
       throw new Error('MISSION_CONTINUATION_GRANT_INVALID');
@@ -1079,7 +1080,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         lease.attemptId !== missionContinuation.attemptId || lease.generation !== missionContinuation.generation ||
         lease.continuationClaimId !== missionContinuation.claimId ||
         !Number.isSafeInteger(lease.continuationDeadlineAt) ||
-        missionContinuation.maxRunMs > lease.continuationDeadlineAt - now) {
+        lease.continuationDeadlineAt <= now ||
+        missionContinuation.continuationDeadlineAt !== lease.continuationDeadlineAt) {
       throw new Error('MISSION_CONTINUATION_RUN_FENCE_REJECTED');
     }
     const events = await projectCoordinator.listMissionEvents({ projectId, missionId: body.missionId });
