@@ -13,7 +13,7 @@ export class NyaNinjaChatRunHost extends DurableObject {
     this.env = env;
     this.host = createChatLiveRunHost({
       storage: ctx.storage,
-      runChat: ({ url, headers, body, epoch, recoveryProof }) => handleXaiChat(
+      runChat: ({ url, headers, body, epoch, recoveryProof, missionContinuation }) => handleXaiChat(
         new Request(url, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body }),
         publicRepairControlEnvironment(env),
         // The host launches a run only when none is running for this mission (see chat-live-run start()).
