@@ -662,7 +662,7 @@ test("Atlas chat-first experience keeps the conversation calm, readable and prev
   assert.doesNotMatch(atlas, /!important/);
   assert.doesNotMatch(atlas, /Final interaction pass|Composer micro-interactions/);
   assert.ok(atlas.includes(".starters {") && atlas.includes("display:grid;width:min(100%,620px)") && atlas.includes("grid-template-columns:repeat(2,minmax(0,1fr))"), "the start actions form a compact, balanced two-column grid");
-  assert.match(atlas, /\.studio \.ninja-emblem \{ width:34px; opacity:\.68; \}/, "the brand mark stays understated instead of dominating the start screen");
+  assert.ok(atlas.includes(".studio .ninja-emblem { width:34px;height:34px;") && atlas.includes("opacity:.68"), "the brand mark stays understated instead of dominating the start screen");
   assert.match(atlas, /@media \(max-width:360px\)[\s\S]*?\.starters \{ grid-template-columns:1fr; \}/, "very narrow phones retain a readable single-column fallback");
 });
 
