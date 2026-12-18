@@ -231,16 +231,22 @@ export async function runAgent({
   baseMessages=[...messages];
   lastStepStart=messages.length;
  }
+ // Runtime suppression is recovered below and reflected in the live self-model.
+ const suppressedTools=new Map();
  // Give the model a live, bounded map of the actual runtime after checkpoint recovery.
  // This is descriptive context only; tool authorization remains enforced at every call.
- let systemSelfModelMessage={role:'system',content:''};
+ let systemSelfModel=buildSystemSelfModel({
+  runId,model:{provider:model.provider,name:model.model},registry,toolCapabilities,missionMemory,missionIdentity,missionExecutionCatalog,
+  journal,policy,specialists:specialistRoster,workerProfiles,repository,sourceCommitSha,workspaceRevision
+ });
+ let systemSelfModelMessage={role:'system',content:formatSystemSelfModel(systemSelfModel)};
  const refreshSystemSelfModel=()=>{
-  const snapshot=buildSystemSelfModel({
+  systemSelfModel=buildSystemSelfModel({
    runId,model:{provider:model.provider,name:model.model},registry,toolCapabilities,missionMemory,missionIdentity,missionExecutionCatalog,
    journal,policy,specialists:specialistRoster,workerProfiles,repository,sourceCommitSha,workspaceRevision,
    runtimeUnavailableTools:[...suppressedTools].map(([name,reason])=>({name,reason}))
   });
-  systemSelfModelMessage={role:'system',content:formatSystemSelfModel(snapshot)};
+  systemSelfModelMessage={role:'system',content:formatSystemSelfModel(systemSelfModel)};
   upsertSystemSelfModel(messages);
   upsertSystemSelfModel(baseMessages);
  };
@@ -344,7 +350,6 @@ export async function runAgent({
  };
  // Suppress a runtime capability after its first deterministic block. Rebuild this set from
  // checkpointed recovery instructions so a Worker restart cannot cause the same shell retry.
- const suppressedTools=new Map();
  for(const message of messages) {
   if(message?.role!=='system'||typeof message.content!=='string')continue;
   if(!message.content.startsWith('EXECUTION RECOVERY DECISION'))continue;
@@ -360,6 +365,7 @@ export async function runAgent({
  const planTool={...UPDATE_PLAN_TOOL,capabilities:[],effects:[],approvalPolicy:'policy',idempotency:'per_call'};
  const toolsForModel=()=>forceFinal?[]:[...registry.listForModel({capabilities:toolCapabilities}).filter(tool=>!suppressedTools.has(tool.name)),...(mission?[planTool]:[])];
  const withRemainingPlan=text=>mission?String(text??'')+remainingPlanText(mission):text;
+ refreshSystemSelfModel();
  for(let step=nextStep;step<=policy.maxSteps;step++) {
   if(signal?.aborted)return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
   if(policy.maxContextImages>=0&&retireOldToolImages(messages,policy.maxContextImages)>0)emit({type:'agent.context_images_retired',step});
@@ -400,6 +406,7 @@ export async function runAgent({
     let outputStarted=false;
     // Deep in a run the context is mostly English tool output; a short note, sent with every call after the
     // first and never stored, keeps what the owner reads in the owner's language and voice.
+    refreshSystemSelfModel();
     const callMessages=typeof voiceNote==='string'&&voiceNote&&step>1?[...messages,{role:'system',content:voiceNote}]:messages;
     response=await withTimeout((innerSignal,touch)=>model.complete({
      runId,step,messages:callMessages,tools:toolsForModel(),signal:innerSignal,
