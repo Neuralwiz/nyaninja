@@ -10,13 +10,14 @@ import { handleXaiChat, publicRepairControlEnvironment } from './worker-api.mjs'
 export class NyaNinjaChatRunHost extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
+    this.env = env;
     this.host = createChatLiveRunHost({
       storage: ctx.storage,
       runChat: ({ url, headers, body, epoch, recoveryProof }) => handleXaiChat(
         new Request(url, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body }),
         publicRepairControlEnvironment(env),
         // The host launches a run only when none is running for this mission (see chat-live-run start()).
-        { hostedRun: true, hostedRunEpoch: epoch, hostedRunRecoveryProof: recoveryProof }
+        { hostedRun: true, hostedRunEpoch: epoch, hostedRunRecoveryProof: recoveryProof, missionContinuation }
       ),
       setAlarm: at => ctx.storage.setAlarm(at),
       waitUntil: promise => ctx.waitUntil(promise)
@@ -29,6 +30,62 @@ export class NyaNinjaChatRunHost extends DurableObject {
       let input;
       try { input = await request.json(); } catch { return new Response('{"ok":false,"error":"LIVE_RUN_INPUT_INVALID"}', { status: 400 }); }
       return this.host.start(input);
+    }
+    if (url.pathname === '/continue' && request.method === 'POST') {
+      let input;
+      try { input = await request.json(); } catch { return new Response('{"ok":false,"error":"LIVE_RUN_INPUT_INVALID"}', { status: 400 }); }
+      const grant = input?.handoff;
+      const body = input?.body;
+      if (!grant || typeof grant.token !== 'string' ||
+          !/^[a-f0-9]{32}$/.test(grant.projectId ?? '') ||
+          typeof grant.missionId !== 'string' ||
+          typeof grant.authorizationId !== 'string' ||
+          !/^[a-f0-9]{64}$/.test(grant.planDigest ?? '') ||
+          typeof grant.claimId !== 'string' || typeof grant.runId !== 'string' ||
+          typeof grant.attemptId !== 'string' || !Number.isSafeInteger(grant.generation) ||
+          body?.projectId !== grant.projectId || body?.missionId !== grant.missionId ||
+          body?.clientMessageId !== 'mission-continuation-' + grant.claimId ||
+          typeof body?.message !== 'string' || !body.message.trim()) {
+        return new Response('{"ok":false,"error":"MISSION_CONTINUATION_GRANT_INVALID"}', { status: 400 });
+      }
+      try {
+        const namespace = this.env.REPAIR_COORDINATOR;
+        if (typeof namespace?.getByName !== 'function') throw new Error('MISSION_CONTINUATION_COORDINATOR_UNAVAILABLE');
+        const project = namespace.getByName(grant.projectId);
+        const consumed = await project.consumeMissionContinuationHandoff({
+          projectId: grant.projectId, missionId: grant.missionId, token: grant.token,
+          authorizationId: grant.authorizationId, planDigest: grant.planDigest,
+          claimId: grant.claimId, runId: grant.runId, attemptId: grant.attemptId,
+          generation: grant.generation, now: Date.now()
+        });
+        if (!consumed?.authorized) {
+          return new Response(JSON.stringify({ ok: false, error: consumed?.reason || 'MISSION_CONTINUATION_HANDOFF_REJECTED' }), {
+            status: 403, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
+          });
+        }
+        const authorization = await project.getMissionContinuationAuthorization({
+          missionId: grant.missionId, now: Date.now()
+        });
+        if (!authorization || authorization.authorizationId !== grant.authorizationId ||
+            authorization.planDigest !== grant.planDigest || authorization.enabled !== true ||
+            authorization.revokedAt != null || authorization.expiresAt <= Date.now()) {
+          return new Response('{"ok":false,"error":"MISSION_CONTINUATION_AUTHORIZATION_INACTIVE"}', { status: 403 });
+        }
+        const continuation = {
+          schema: 'nyaninja/mission-chat-continuation/v1',
+          ...consumed.handoff,
+          maxRunMs: authorization.maxRunMs,
+          maxToolCalls: authorization.maxToolCalls,
+          maxModelCostMicroUsd: authorization.maxModelCostMicroUsd
+        };
+        return this.host.start({
+          url: input.url, headers: input.headers, body, continuation
+        });
+      } catch (error) {
+        return new Response(JSON.stringify({
+          ok: false, error: String(error?.message ?? 'MISSION_CONTINUATION_HANDOFF_FAILED').slice(0, 120)
+        }), { status: 503, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+      }
     }
     if (url.pathname === '/live' && request.method === 'GET') {
       const after = Number(url.searchParams.get('after') ?? 0);
