@@ -183,15 +183,22 @@ export function createRepairVerificationOrchestrator({
             'repair-verification-check:' + state.actionDigest + ':' + id + ':' + attempt, attempt);
           checks.push({ id, status: 'unknown', reason: snapshotFailure });
         }
-        const finalEvidence = evidenceDigest({
-          actionDigest: state.actionDigest, capsuleSha256: state.capsuleSha256,
-          sourceRevision: state.sourceRevision, snapshotDigest, attempt, checks
-        });
+        const delivery = {
+          schema: 'nyaninja/mission-delivery-evidence/v1',
+          projectId, missionId, actionDigest: state.actionDigest,
+          capsuleSha256: state.capsuleSha256, sourceRevision: state.sourceRevision,
+          snapshotDigest, attempt, artifactDigest: null,
+          buildEvidenceDigest: null, browserEvidenceDigest: null,
+          browserScreenshotDigest: null, verifierEvidenceDigest: null, checks
+        };
+        const finalEvidence = evidenceDigest(delivery);
         await append(projectId, missionId, 'mission.repair_verification_completed', {
-          ...base, evidenceDigest: finalEvidence, status: 'unknown'
+          ...base, evidenceDigest: finalEvidence, deliverySchema: delivery.schema,
+          deliveryDigest: finalEvidence, delivery, status: 'unknown'
         }, 'repair-verification-complete:' + state.actionDigest + ':' + attempt, attempt);
         emit?.({ type: 'repair.verification_completed', missionId, attempt, status: 'unknown', reason: snapshotFailure });
-        return { status: 'unknown', reason: snapshotFailure, missionId, attempt, snapshotDigest, checks };
+        return { status: 'unknown', reason: snapshotFailure, missionId, attempt, snapshotDigest,
+          checks, delivery, deliveryDigest: finalEvidence, finalEvidenceDigest: finalEvidence };
       }
       await append(projectId, missionId, 'mission.repair_verification_started', {
         ...base, snapshotDigest
