@@ -19,6 +19,16 @@ test('new mission model budgets default to one US dollar', () => {
   assert.equal(store.get({ missionId: 'mission-default' }).budgetMicroUsd, 1_000_000);
 });
 
+test('lower deployment ceilings clamp existing Mission records and never auto-increase them', () => {
+  const db = storage();
+  const original = createDurableObjectMissionCostBudgetStore({ storage: db, budgetMicroUsd: 5_000_000 });
+  original.reserve({ missionId: 'mission-existing', reservationId: id(90) });
+  const tightened = createDurableObjectMissionCostBudgetStore({ storage: db, budgetMicroUsd: 1_000_000 });
+  assert.equal(tightened.get({ missionId: 'mission-existing' }).budgetMicroUsd, 1_000_000);
+  const later = createDurableObjectMissionCostBudgetStore({ storage: db, budgetMicroUsd: 5_000_000 });
+  assert.equal(later.get({ missionId: 'mission-existing' }).budgetMicroUsd, 1_000_000);
+});
+
 test('mission model spend reservations are atomic, isolated and idempotent', () => {
   const db = storage();
   const first = createDurableObjectMissionCostBudgetStore({ storage: db, budgetMicroUsd: 300_000, reservationMicroUsd: 150_000 });
