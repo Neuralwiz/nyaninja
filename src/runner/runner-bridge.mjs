@@ -844,7 +844,7 @@ export function createRunnerBridge({
           receipt.jobId === job.jobId &&
           receipt.projectId === projectId && receipt.missionId === missionId &&
           receipt.runId === runId && receipt.payloadDigest === job.payloadDigest &&
-          receipt.resultDigest === job.resultDigest &&
+          receipt.resultDigest === job.runnerReceipt?.resultDigest &&
           receipt.resultDigest === sha256(canonicalJson(job.runnerResult)) &&
           receipt.runnerId === job.runnerReceipt?.runnerId &&
           receipt.attempt === job.attempt &&
