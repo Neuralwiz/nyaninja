@@ -436,7 +436,7 @@ const restored = await page.evaluate(() => {
     steps: [...turn.querySelectorAll('.turn-step')].map(li => li.dataset.state + ':' + li.querySelector('.turn-step-label').textContent),
     text: document.querySelector('#chatLog').innerText, header: document.querySelector('#headerOperatorState').textContent };
 });
-check('restored turn is one quiet summary line', restored.label === 'Läste news.ycombinator.com' && restored.meta === '' && restored.state === 'success', restored.label + ' · ' + restored.meta);
+check('restored turn is one quiet summary line', restored.label === 'Läste news.ycombinator.com, ett steg till' && restored.meta === '' && restored.state === 'success', restored.label + ' · ' + restored.meta);
 check('restored steps keep their subject and show the verified Runner task', restored.steps.join(' | ') === 'done:Läser news.ycombinator.com | done:Runner-uppgift verifierad · task-build', restored.steps.join(' | '));
 check('restored chat has no plumbing', !/Projektminne|Grok|Agenten har/.test(restored.text));
 check('header is ready after reload', restored.header.trim() === 'Redo', restored.header);
