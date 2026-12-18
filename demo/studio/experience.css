@@ -320,3 +320,114 @@ body { -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility; }
   .starter,.studio-header,.prompt-row,.studio .send,.rail-chat button,.message-body.markdown a { transition:none; }
   .operator-empty .identity { transform:none; }
 }
+
+/* Final interaction pass: make the live response feel intentional, not mechanically typed. */
+.studio .chat-message.assistant .message-body.is-draft::after {
+  content:"";
+  display:inline-block;
+  width:1.5px;
+  height:1.08em;
+  margin-left:3px;
+  vertical-align:-.13em;
+  border-radius:2px;
+  background:#b9c5ff;
+  box-shadow:0 0 9px rgba(164,181,255,.28);
+  animation:nyaninja-stream-caret 1.05s steps(2,end) infinite;
+}
+@keyframes nyaninja-stream-caret {
+  0%,48% { opacity:1; }
+  49%,100% { opacity:.18; }
+}
+.turn-work[open]>summary { color:#d5dcf2; }
+.turn-work[data-state=working]>summary { color:#c2ccf2; }
+.turn-work[data-state=success]>summary { color:#a5d9c4; }
+.turn-work[data-state=error]>summary,
+.turn-work[data-state=warning]>summary { color:#e4b7a5; }
+.turn-panel {
+  scrollbar-width:thin;
+  scrollbar-color:rgba(180,192,220,.2) transparent;
+}
+.turn-step { padding-block:3px; }
+.tool-card { padding:9px 10px; }
+.tool-card:focus-within { background:rgba(154,174,255,.045); }
+.message-body.markdown :is(a,button):focus-visible {
+  outline:2px solid rgba(164,181,255,.75);
+  outline-offset:3px;
+  border-radius:4px;
+}
+
+/* The drawer is a temporary command centre: calm hierarchy, clear active context. */
+.studio .studio-rail {
+  isolation:isolate;
+  overflow:hidden;
+}
+.rail-scroll {
+  scrollbar-width:thin;
+  scrollbar-color:rgba(180,192,220,.16) transparent;
+}
+.rail-scroll::-webkit-scrollbar { width:5px; }
+.rail-scroll::-webkit-scrollbar-thumb { border-radius:8px; background:rgba(180,192,220,.16); }
+.rail-heading {
+  padding-top:16px;
+  color:#778397;
+  font-size:10px;
+  letter-spacing:.14em;
+}
+.rail-chat {
+  border:1px solid transparent;
+  transition:background .18s,border-color .18s,transform .18s;
+}
+.rail-chat[aria-current=true] {
+  border-color:rgba(164,181,255,.12);
+  background:linear-gradient(105deg,rgba(154,174,255,.105),rgba(154,174,255,.035));
+  box-shadow:inset 2px 0 #9eafff;
+}
+.rail-chat[aria-current=true]::before { display:none; }
+.rail-chat-open { color:#bfc8d7; }
+.rail-chat[aria-current=true] .rail-chat-open { color:#eef1ff; }
+.rail-chat-open:focus-visible,.rail-projects button:focus-visible,
+.rail-tools>summary:focus-visible,.rail-foot .rail-action:focus-visible {
+  outline:2px solid rgba(164,181,255,.72);
+  outline-offset:2px;
+}
+.rail-search kbd {
+  min-width:20px;
+  height:20px;
+  display:grid;
+  place-items:center;
+  border:1px solid rgba(225,233,247,.1);
+  border-radius:6px;
+  color:#79869a;
+  background:rgba(255,255,255,.025);
+  font:10px var(--font-mono);
+}
+.rail-foot { padding-top:12px; }
+.rail-foot .credits-chip { border:1px solid rgba(225,233,247,.07); }
+.rail-tools-menu { gap:3px; }
+.rail-tools-item { color:#aeb8c8; }
+.rail-tools-item:hover { background:rgba(255,255,255,.045);color:#f0f3f9; }
+.studio .studio-rail button:active { transform:scale(.99); }
+
+/* Composer micro-interactions: clear focus, steady attachment and deliberate send affordance. */
+.prompt-row { position:relative; }
+.prompt-row:focus-within { border-color:rgba(164,181,255,.42); }
+.attach-screenshot { transition:background .18s,color .18s,transform .18s; }
+.attach-screenshot:active { transform:scale(.94); }
+.studio .send:active:not(:disabled) { transform:scale(.94); }
+#commandInput { caret-color:#c4ceff; }
+#commandInput::selection { color:#f7f8ff;background:rgba(154,174,255,.28); }
+.chat-attachment {
+  border:1px solid rgba(225,233,247,.1);
+  border-radius:12px;
+  background:rgba(18,21,29,.94);
+  backdrop-filter:blur(20px);
+}
+@media (max-width:700px) {
+  .studio .studio-rail { overscroll-behavior:contain; }
+  .rail-chat button,.rail-projects button,.rail-tools-item { min-height:44px; }
+  .studio .chat-message.assistant .message-body.is-draft::after { height:1em; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .studio .chat-message.assistant .message-body.is-draft::after { animation:none;opacity:1; }
+  .rail-chat,.attach-screenshot,.studio .send { transition:none; }
+}
