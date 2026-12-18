@@ -13,11 +13,12 @@ function validateCheckpoint(checkpoint, { projectId, missionId, planDigest, task
       checkpoint.projectId !== projectId || checkpoint.missionId !== missionId ||
       checkpoint.planDigest !== planDigest ||
       !Number.isSafeInteger(checkpoint.sequence) || checkpoint.sequence < 1 ||
-      checkpoint.integrity !== 'verified' ||
-      checkpoint.taskStatesDigest !== sha256(canonicalJson(taskStates)) ||
-      !DIGEST.test(checkpoint.digest ?? '')) return false;
-  const { digest, ...body } = checkpoint;
-  return sha256(canonicalJson(body)) === digest;
+      checkpoint.integrity !== 'verified' || !DIGEST.test(checkpoint.digest ?? '')) return false;
+  try {
+    if (checkpoint.taskStatesDigest !== sha256(canonicalJson(taskStates))) return false;
+    const { digest, ...body } = checkpoint;
+    return sha256(canonicalJson(body)) === digest;
+  } catch { return false; }
 }
 
 function validateAuthorization(authorization, { missionId, planDigest, now }) {
@@ -113,6 +114,11 @@ export function decideMissionContinuation({
       !Number.isSafeInteger(budget.remainingToolCalls) || budget.remainingToolCalls < 0 ||
       !Number.isSafeInteger(budget.remainingModelCostMicroUsd) || budget.remainingModelCostMicroUsd < 0) {
     return decision('blocked', 'MISSION_CONTINUATION_BUDGET_UNAVAILABLE');
+  }
+  if (budget.remainingRunMs > authorization.maxRunMs ||
+      budget.remainingToolCalls > authorization.maxToolCalls ||
+      budget.remainingModelCostMicroUsd > authorization.maxModelCostMicroUsd) {
+    return decision('blocked', 'MISSION_CONTINUATION_BUDGET_EXCEEDS_AUTHORIZATION');
   }
   if (budget.remainingRunMs === 0 || budget.remainingToolCalls === 0 ||
       (budget.remainingModelCostMicroUsd === 0 && budget.requiresPaidModel === true)) {
