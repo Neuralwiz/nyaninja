@@ -1,5 +1,7 @@
 # Specialist Research Role Protocol v1
 
+> This document defines role isolation and information boundaries only. The executable call sequence is documented in [Executable Specialist Research Cycle v1](executable-specialist-research-cycle-v1.md), and the wider research-loop contract is in [Autonomous Research Loop v1](autonomous-research-loop-v1.md). All roles execute within the existing Mission; this is not a separate agent runtime.
+
 The role protocol defines a staged research workflow inside the existing Mission. It is an information-boundary contract, not an independent agent runtime.
 
 ## Roles
