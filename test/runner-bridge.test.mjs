@@ -507,6 +507,7 @@ test('Runner settlement evidence projects only after exact task claim and all pr
   assert.equal(event.payload.sourceCommitSha, job.source.commitSha);
   assert.equal(event.payload.payloadDigest, job.payloadDigest);
   assert.equal(event.payload.evaluatorId, job.evaluator.id);
+  assert.equal(event.payload.evidenceDigest, state.verification.evidenceDigest);
   assert.match(event.payload.evidenceId, /^runner_ev_[a-f0-9]{64}$/);
   assert.equal(event.payload.evidenceSchema, 'nyaninja/runner-mission-evidence/v1');
   assert.match(event.idempotencyKey, /^mission-runner-settlement:v1:[a-f0-9]{64}$/);
