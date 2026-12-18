@@ -67,9 +67,8 @@ export function buildReplaySequence(events = [], intervalMs = 115) {
 }
 
 function installMissionReplay() {
-  const header = document.getElementById("studioHeader");
-  const anchor = header?.querySelector("#headerOperatorState");
-  if (!header || !anchor || document.getElementById("missionReplayToggle")) return;
+  const tools = document.querySelector("#studioRail .rail-tools-menu");
+  if (!tools || document.getElementById("missionReplayToggle")) return;
   const toggle = document.createElement("button");
   toggle.type = "button";
   toggle.id = "missionReplayToggle";
@@ -77,7 +76,7 @@ function installMissionReplay() {
   toggle.textContent = "Replay";
   toggle.setAttribute("aria-label", "Öppna uppdragets ljudreplay");
   toggle.disabled = true;
-  header.insertBefore(toggle, anchor);
+  tools.append(toggle);
 
   const dialog = document.createElement("dialog");
   dialog.className = "mission-replay-dialog";
