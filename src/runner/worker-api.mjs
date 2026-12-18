@@ -6412,6 +6412,82 @@ export async function handleRepairControlRequest(request, env) {
         return response(503, { ok: false, error: 'MISSION_REPLAY_UNAVAILABLE' });
       }
     }
+    const missionContinuationRoute = /^\/v1\/projects\/[^/]+\/missions\/([^/]+)\/continuation$/.exec(url.pathname);
+    if (missionContinuationRoute && ['GET', 'POST', 'DELETE'].includes(request.method)) {
+      const access = await authorizeProjectPreview(request, projectId, env);
+      if (access.response) return access.response;
+      let missionId;
+      try { missionId = decodeURIComponent(missionContinuationRoute[1]); }
+      catch { return response(400, { ok: false, error: 'MISSION_ID_INVALID' }); }
+      if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(missionId)) {
+        return response(400, { ok: false, error: 'MISSION_ID_INVALID' });
+      }
+      const project = access.project;
+      const mission = await project.getMission({ projectId, missionId });
+      if (!mission) return response(404, { ok: false, error: 'MISSION_NOT_FOUND' });
+      if (request.method === 'GET') {
+        const authorization = await project.getMissionContinuationAuthorization({ missionId, now: Date.now() });
+        return response(200, {
+          ok: true,
+          continuation: authorization ? {
+            enabled: authorization.enabled === true && authorization.effectiveStatus === 'enabled',
+            status: authorization.effectiveStatus,
+            expiresAt: authorization.expiresAt,
+            maxWakeups: authorization.maxWakeups,
+            usedWakeups: authorization.usedWakeups,
+            maxRunMs: authorization.maxRunMs,
+            maxToolCalls: authorization.maxToolCalls,
+            maxModelCostMicroUsd: authorization.maxModelCostMicroUsd
+          } : null
+        });
+      }
+      if (request.method === 'DELETE') {
+        const authorization = await project.getMissionContinuationAuthorization({ missionId, now: Date.now() });
+        if (!authorization) return response(404, { ok: false, error: 'MISSION_CONTINUATION_NOT_AUTHORIZED' });
+        const revoked = await project.revokeMissionContinuation({
+          missionId, authorizationId: authorization.authorizationId, ownerId: projectId, now: Date.now()
+        });
+        return response(200, { ok: true, ...revoked });
+      }
+      const body = await readJson(request);
+      if (body.enabled !== true || body.planDigest !== mission.planDigest ||
+          !mission.compiledPlan || mission.compiledPlan.planDigest !== mission.planDigest ||
+          !['planned', 'executing', 'verifying', 'paused'].includes(mission.state)) {
+        return response(409, { ok: false, error: 'MISSION_CONTINUATION_PLAN_OR_STATE_INVALID' });
+      }
+      const now = Date.now();
+      const authorizationId = randomUUID();
+      try {
+        const result = await project.authorizeMissionContinuation({
+          missionId, projectId, ownerId: projectId, authorizationId,
+          planDigest: mission.planDigest, enabled: true,
+          expiresAt: body.expiresAt,
+          maxWakeups: body.maxWakeups,
+          maxRunMs: body.maxRunMs,
+          maxToolCalls: body.maxToolCalls,
+          maxModelCostMicroUsd: body.maxModelCostMicroUsd,
+          now
+        });
+        if (!result.authorized) return response(409, { ok: false, error: result.reason });
+        return response(result.reused ? 200 : 201, {
+          ok: true,
+          continuation: {
+            enabled: true, authorizationId,
+            planDigest: mission.planDigest,
+            expiresAt: result.authorization.expiresAt,
+            maxWakeups: result.authorization.maxWakeups,
+            usedWakeups: result.authorization.usedWakeups,
+            maxRunMs: result.authorization.maxRunMs,
+            maxToolCalls: result.authorization.maxToolCalls,
+            maxModelCostMicroUsd: result.authorization.maxModelCostMicroUsd
+          }
+        });
+      } catch (error) {
+        const code = String(error?.message ?? 'MISSION_CONTINUATION_AUTHORIZATION_FAILED');
+        return response(400, { ok: false, error: code });
+      }
+    }
+
     const chatHistoryRoute = /^\/v1\/projects\/[^/]+\/missions\/([^/]+)\/chat$/.exec(url.pathname);
     if (chatHistoryRoute && request.method === 'GET') {
       const access = await authorizeProjectPreview(request, projectId, env);
