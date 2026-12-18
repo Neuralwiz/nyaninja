@@ -185,10 +185,12 @@ export function applyPlanUpdate(memory, update = {}, { knownReceiptIds = new Set
       if (!receipts.length) { corrections.push('WORLD_UNSUPPORTED_OBSERVATION_DROPPED'); continue; }
       incoming.push({ text, receipts });
     }
-    const seen = new Set(next.worldModel.observations.map(item => item.text.toLowerCase()));
     for (const observation of incoming) {
-      if (seen.has(observation.text.toLowerCase())) continue;
-      seen.add(observation.text.toLowerCase());
+      const prior = next.worldModel.observations.find(item => item.text.toLowerCase() === observation.text.toLowerCase());
+      if (prior) {
+        prior.receipts = [...new Set([...prior.receipts, ...observation.receipts])].slice(0, MISSION_LIMITS.receiptRefsPerFinding);
+        continue;
+      }
       next.worldModel.observations.push(observation);
     }
     if (next.worldModel.observations.length > MISSION_LIMITS.observations) {
