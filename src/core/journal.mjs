@@ -103,7 +103,7 @@ export class RunJournal {
   let previousHash='GENESIS';
   for(let i=0;i<entries.length;i++) {
    const {hash,...body}=entries[i];
-   if(body.seq!==i+1||body.id!=='r'+(i+1)||body.previousHash!==previousHash||sha256(previousHash+':'+canonicalJson(body))!==hash) throw new Error('JOURNAL_CORRUPT');
+   if((body.contractDigest!==undefined&&(typeof body.contractDigest!=='string'||!/^[a-f0-9]{64}$/.test(body.contractDigest)))||body.seq!==i+1||body.id!=='r'+(i+1)||body.previousHash!==previousHash||sha256(previousHash+':'+canonicalJson(body))!==hash) throw new Error('JOURNAL_CORRUPT');
    previousHash=hash;
   }
   this.entries=entries.map(x=>Object.freeze(x)); this.tip=previousHash; return this;
@@ -112,7 +112,7 @@ export class RunJournal {
   let previousHash='GENESIS';
   for(let i=0;i<this.entries.length;i++) {
    const {hash,...body}=this.entries[i];
-   if(body.seq!==i+1||body.id!=='r'+(i+1)||body.previousHash!==previousHash||sha256(previousHash+':'+canonicalJson(body))!==hash) return false;
+   if((body.contractDigest!==undefined&&(typeof body.contractDigest!=='string'||!/^[a-f0-9]{64}$/.test(body.contractDigest)))||body.seq!==i+1||body.id!=='r'+(i+1)||body.previousHash!==previousHash||sha256(previousHash+':'+canonicalJson(body))!==hash) return false;
    previousHash=hash;
   }
   return true;
