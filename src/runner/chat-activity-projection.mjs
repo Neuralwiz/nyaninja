@@ -1,9 +1,3 @@
-import { isUserProjectWorkspacePath } from '../policy/project-workspace-paths.mjs';
-import { swedishToolLabel } from './chat-policy.mjs';
-import { explorationStatusLabel } from '../adapters/game/artifact-exploration.mjs';
-import { playtestStatusLabel } from './game-proof-integration.mjs';
-import { toolOutcomeTone } from '../adapters/browser/index.mjs';
-
 const CHAT_AGENT_ACTIVITY_TYPES = new Set([
   'agent.step_started', 'agent.model_started', 'agent.model_progress', 'agent.model_output_progress', 'agent.model_completed', 'agent.model_retry',
   'agent.model_failed', 'agent.answer_repair_started', 'agent.answer_repair_completed',
@@ -46,7 +40,14 @@ function safeChatActivityText(value, maxLength = 180) {
   return text ? text.slice(0, maxLength) : null;
 }
 
-export function projectChatAgentActivityFromEvent(event, { assetFailureText = {} } = {}) {
+export function projectChatAgentActivityFromEvent(event, {
+  assetFailureText = {},
+  isUserProjectWorkspacePath = () => false,
+  swedishToolLabel = name => name,
+  explorationStatusLabel = () => null,
+  playtestStatusLabel = () => null,
+  toolOutcomeTone = () => 'warning'
+} = {}) {
   const type = event?.type;
   if (!CHAT_AGENT_ACTIVITY_TYPES.has(type)) return null;
   const safeToolNames = (Array.isArray(event.toolNames) ? event.toolNames : [])

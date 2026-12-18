@@ -1172,7 +1172,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     }
     try { liveEmit(event); } catch {}
     if (!activityCaptureOpen) return;
-    const activity = projectChatAgentActivityFromEvent(event, { assetFailureText: ASSET_FAILURE_TEXT });
+    const activity = projectChatAgentActivityFromEvent(event, {
+      assetFailureText: ASSET_FAILURE_TEXT,
+      isUserProjectWorkspacePath,
+      swedishToolLabel,
+      explorationStatusLabel,
+      playtestStatusLabel,
+      toolOutcomeTone
+    });
     if (!activity || !projectCoordinator || !missionId || !missionRunStarted) return;
     if (activityPersistError || activityIndex >= MAX_CHAT_AGENT_ACTIVITY) {
       activityDropped += 1;
