@@ -302,7 +302,7 @@ body { -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility; }
   .starters { grid-template-columns:1fr; }
 }
 @container conversation (max-width: 680px) {
-  .studio .chat-message.user { max-width:92%; }
+  .studio .chat-message.user { max-width: 92%; }
   .prompt-row,.studio .prompt-row { width:calc(100% - 24px);margin-inline:auto; }
 }
 @container conversation (max-width: 460px) {
