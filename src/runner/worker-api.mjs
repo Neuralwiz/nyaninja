@@ -4195,7 +4195,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   }
   const model = localModelSelected
     ? createConfiguredChatModel(8192)
-    : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, model: chatModelForMessage({ message: body.message }), maxOutputTokens: 8192, reasoningEffort: chatReasoningEffort({ message: body.message }), costBudget: missionModelCostBudget });
+    : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, model: chatModelForMessage({ message: ownerGoal + '\n' + body.message }), maxOutputTokens: 8192, reasoningEffort: chatReasoningEffort({ message: body.message }), costBudget: missionModelCostBudget });
   const history = [
     { role: 'system', content: [
       'You are NyaNinja, an autonomous engineering and game-creation agent.',
