@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { canonicalJson } from './journal.mjs';
 
 const fail = code => { throw new Error(code); };
 const clone = value => structuredClone(value);
@@ -197,10 +198,20 @@ export function createDurableObjectMissionRunLeaseStore({
           (hostEpoch != null && !HOST_EPOCH.test(hostEpoch))) {
         fail('MISSION_CONTINUATION_CLAIM_INVALID');
       }
-      if (!checkpoint || checkpoint.integrity !== 'digest_checked' ||
-          checkpoint.runId !== previousRunId || checkpoint.attemptId !== previousAttemptId ||
-          checkpoint.generation !== previousGeneration || checkpoint.planDigest !== planDigest ||
-          !HASH.test(checkpoint.digest || '') || !HASH.test(checkpoint.taskStatesDigest || '')) {
+      let checkpointValid = false;
+      try {
+        if (checkpoint?.schema === 'nyaninja/mission-continuation-checkpoint/v1' &&
+            checkpoint.projectId === projectId && checkpoint.missionId === missionId &&
+            checkpoint.integrity === 'digest_checked' &&
+            checkpoint.runId === previousRunId && checkpoint.attemptId === previousAttemptId &&
+            checkpoint.generation === previousGeneration && checkpoint.planDigest === planDigest &&
+            Number.isSafeInteger(checkpoint.sequence) && checkpoint.sequence >= 1 &&
+            HASH.test(checkpoint.digest || '') && HASH.test(checkpoint.taskStatesDigest || '')) {
+          const { digest: checkpointDigest, ...checkpointBody } = checkpoint;
+          checkpointValid = createHash('sha256').update(canonicalJson(checkpointBody)).digest('hex') === checkpointDigest;
+        }
+      } catch {}
+      if (!checkpointValid) {
         return { claimed: false, reason: 'MISSION_CONTINUATION_CHECKPOINT_UNTRUSTED' };
       }
       const settlement = runnerSettlement;
