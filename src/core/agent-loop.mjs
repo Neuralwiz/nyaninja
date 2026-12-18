@@ -725,6 +725,7 @@ export async function runAgent({
       replayContent=bounded({output:prior.output,receipt:receipt.id,replayed:true,modelOutput:'TRANSFORM_FAILED'});
      }
     }
+    replayContent=compactToolMessage({role:'tool',content:replayContent},policy.rebasedToolChars).content;
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:replayContent});
     emit({type:'agent.tool_reused',name:tool.name,status:receipt.status,replayedOutput:prior.status==='completed'&&prior.output!==undefined});
     continue;
@@ -812,6 +813,7 @@ export async function runAgent({
       if (transformed !== undefined) modelContent=transformed;
      }
     } catch { modelContent=bounded({output:receiptOutput,receipt:receipt.id,modelOutput:'TRANSFORM_FAILED'}); }
+    modelContent=compactToolMessage({role:'tool',content:modelContent},policy.rebasedToolChars).content;
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:modelContent});
     emit({type:'agent.tool_completed',name:tool.name,subject:toolCallSubject(tool.name,call.arguments),output});
    } catch(error) {
