@@ -18,6 +18,9 @@ test('chat policy keeps bounded-game optimization narrow and backwards compatibl
 
 test('chat model routing uses the economical model by default and escalates complex engineering', () => {
   assert.equal(chatModelForMessage({ message: 'Explain DNS' }), 'grok-4.3');
+  assert.equal(chatModelForMessage({ message: 'How is NyaNinja doing today?' }), 'grok-4.3');
+  assert.equal(chatModelForMessage({ message: 'Audit NyaNinja for unnecessary paid API calls and security bugs' }), 'grok-4.7');
+  assert.equal(chatModelForMessage({ message: 'Can the webagent sign into a site?' }), 'grok-4.3');
   assert.equal(chatModelForMessage({ message: 'What is NyaNinja?' }), 'grok-4.3');
   assert.equal(chatModelForMessage({ message: 'Explain Godot' }), 'grok-4.3');
   assert.equal(chatModelForMessage({ message: 'How does the WebAgent work?' }), 'grok-4.3');
