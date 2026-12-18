@@ -651,39 +651,6 @@ export async function runAgent({
    const key='act_'+digest(idempotencyMaterialScoped).slice(0,32);
    let prior=await idempotency.get(key);
    if(prior) {
-    // A checkpoint can outlive a deployment. A known, changed contract must never
-    // replay its old receipt. Legacy completed records are also unsafe to replay.
-    // Legacy started records still pass through lease recovery: an active lease remains
-    // in_progress, while an expired lease becomes unknown without re-execution.
-    const hasPriorContractDigest=typeof prior.contractDigest==='string'&&prior.contractDigest.length>0;
-    const contractChanged=hasPriorContractDigest&&prior.contractDigest!==tool.contractDigest;
-    const legacyCompletedWithoutContract=!hasPriorContractDigest&&prior.status==='completed';
-    if(contractChanged||legacyCompletedWithoutContract) {
-     const recoveryReason=contractChanged?'TOOL_CONTRACT_CHANGED_DURING_RECOVERY':'LEGACY_RECEIPT_WITHOUT_CONTRACT_IDENTITY';
-     await idempotency.update(key,{
-      runId,status:'unknown',executionId:prior.executionId??null,operationId:prior.operationId??key,
-      tool:tool.name,arguments:call.arguments,
-      ...(hasPriorContractDigest?{contractDigest:prior.contractDigest}:{}),
-      recoveryReason
-     });
-     const receipt=await record({
-      kind:'tool',name:tool.name,status:'unknown',input:call.arguments,
-      output:{
-       reason:recoveryReason,
-       priorContractDigest:prior.contractDigest??null,
-       currentContractDigest:tool.contractDigest,
-       effectState:'reconciliation_required'
-      }
-     });
-     const recoveryHint='Do not repeat this operation or rely on its old output. Inspect the current external/project state and reconcile the effect before continuing.';
-     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
-      status:'unknown',reason:recoveryReason,
-      priorContractDigest:prior.contractDigest??null,currentContractDigest:tool.contractDigest,
-      recoveryHint,receipt:receipt.id
-     })});
-     emit({type:'agent.tool_contract_mismatch',name:tool.name,reason:recoveryReason,receipt:receipt.id});
-     continue;
-    }
     // A provider-backed, read-only reconciliation may prove that an interrupted effect completed.
     // It may never authorize replay; ambiguous or absent evidence leaves the operation unknown.
     if(prior.status==='unknown'&&typeof tool.reconcile==='function') {
@@ -731,6 +698,41 @@ export async function runAgent({
       });
       prior=await idempotency.get(key)??{...prior,status:'unknown'};
      }
+    }
+    // A checkpoint can outlive a deployment. Respect a live execution lease first;
+    // after that, never replay a terminal result from a changed or unidentified contract.
+    const hasPriorContractDigest=typeof prior.contractDigest==='string'&&prior.contractDigest.length>0;
+    const contractChanged=hasPriorContractDigest&&prior.contractDigest!==tool.contractDigest;
+    const legacyCompletedWithoutContract=!hasPriorContractDigest&&prior.status==='completed';
+    if((contractChanged||legacyCompletedWithoutContract)&&prior.status!=='in_progress') {
+     const recoveryReason=contractChanged?'TOOL_CONTRACT_CHANGED_DURING_RECOVERY':'LEGACY_RECEIPT_WITHOUT_CONTRACT_IDENTITY';
+     if(prior.status==='started'||prior.status==='unknown') {
+      try {
+       await idempotency.update(key,{
+        runId,status:'unknown',executionId:prior.executionId??null,operationId:prior.operationId??key,
+        tool:tool.name,arguments:call.arguments,
+        ...(hasPriorContractDigest?{contractDigest:prior.contractDigest}:{}),
+        recoveryReason
+       });
+      } catch { /* The immutable/terminal record remains blocked from replay below. */ }
+     }
+     const receipt=await record({
+      kind:'tool',name:tool.name,status:'unknown',input:call.arguments,
+      output:{
+       reason:recoveryReason,
+       priorContractDigest:prior.contractDigest??null,
+       currentContractDigest:tool.contractDigest,
+       effectState:'reconciliation_required'
+      }
+     });
+     const recoveryHint='Do not repeat this operation or rely on its old output. Inspect the current external/project state and reconcile the effect before continuing.';
+     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
+      status:'unknown',reason:recoveryReason,
+      priorContractDigest:prior.contractDigest??null,currentContractDigest:tool.contractDigest,
+      recoveryHint,receipt:receipt.id
+     })});
+     emit({type:'agent.tool_contract_mismatch',name:tool.name,reason:recoveryReason,receipt:receipt.id});
+     continue;
     }
     const priorReceiptStatus={
      completed:'duplicate',
