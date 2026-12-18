@@ -19,7 +19,7 @@ test('browser world observation strips URL secrets and never persists field valu
   const result = compactBrowserWorldObservation(snapshot);
   const serialized = JSON.stringify(result);
   assert.equal(result.url, 'https://example.com/catalog');
-  assert.match(result.elements[0].name, /\\[email\\]/);
+  assert.match(result.elements[0].name, /\[email\]/);
   assert.ok(!serialized.includes('private form value'));
   assert.ok(!serialized.includes('super-secret'));
   assert.ok(!serialized.includes('signed-secret'));
