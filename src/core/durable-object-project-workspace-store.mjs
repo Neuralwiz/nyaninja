@@ -138,7 +138,7 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
       importId, expectedRevision = 0, files
     } = {}) {
       if (typeof projectId !== 'string' || !projectId.trim() || projectId.length > 128 ||
-          typeof snapshotId !== 'string' || !/^[a-f0-9]{32}$/.test(snapshotId) ||
+          typeof snapshotId !== 'string' || !/^(?:[a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/i.test(snapshotId) ||
           typeof repository !== 'string' || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) ||
           typeof commitSha !== 'string' || !/^[a-f0-9]{40}$/.test(commitSha) ||
           typeof treeSha !== 'string' || !/^[a-f0-9]{40}$/.test(treeSha) ||
@@ -187,6 +187,10 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
         if (meta.revision !== 0 || meta.fileCount !== 0) {
           fail('PROJECT_WORKSPACE_REPOSITORY_IMPORT_REQUIRES_EMPTY_WORKSPACE');
         }
+        if (meta.repositoryImportPending && meta.repositoryImportPending !== importId) {
+          fail('PROJECT_WORKSPACE_REPOSITORY_IMPORT_VERIFICATION_PENDING');
+        }
+        meta.repositoryImportPending = importId;
         if (meta.revision + normalizedFiles.length > MAX_REVISION_EVENTS) {
           fail('PROJECT_WORKSPACE_REVISION_LIMIT');
         }
@@ -251,11 +255,42 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
           fail('PROJECT_WORKSPACE_REPOSITORY_IMPORT_FILE_RECEIPT_MISMATCH');
         }
         const content = readBlob(file.sha256);
-        if (new TextEncoder().encode(content).byteLength !== file.size) {
+        if (new TextEncoder().encode(content).byteLength !== file.size || sha256(content) !== file.sha256) {
           fail('PROJECT_WORKSPACE_REPOSITORY_IMPORT_FILE_RECEIPT_MISMATCH');
         }
       }
       return clone(receipt);
+    },
+    async verifyRepositoryImportReceipt({ importId } = {}) {
+      const receipt = await this.getRepositoryImportReceipt({ importId });
+      if (!receipt) fail('PROJECT_WORKSPACE_REPOSITORY_IMPORT_RECEIPT_MISSING');
+      const importKey = key('repository-import:' + importId);
+      let verification;
+      storage.transactionSync(() => {
+        const record = storage.kv.get(importKey);
+        if (!record || record.receipt?.receiptSha256 !== receipt.receiptSha256) {
+          fail('PROJECT_WORKSPACE_REPOSITORY_IMPORT_RECEIPT_CHANGED');
+        }
+        if (record.verification?.status === 'verified' &&
+            record.verification.receiptSha256 === receipt.receiptSha256) {
+          verification = clone(record.verification);
+          return;
+        }
+        const meta = storage.kv.get(metaKey) ?? { revision: 0, fileCount: 0, blobBytes: 0 };
+        if (meta.repositoryImportPending !== importId) {
+          fail('PROJECT_WORKSPACE_REPOSITORY_IMPORT_VERIFICATION_PENDING');
+        }
+        verification = {
+          schema: 'nyaninja/project-repository-import-verification/v1',
+          status: 'verified', importId, receiptSha256: receipt.receiptSha256,
+          verifiedAt: new Date().toISOString()
+        };
+        record.verification = verification;
+        storage.kv.put(importKey, record);
+        meta.repositoryImportPending = null;
+        storage.kv.put(metaKey, meta);
+      });
+      return { receipt, verification: clone(verification) };
     },
     async getRepairApplication({ actionDigest } = {}) {
       if (typeof actionDigest !== 'string' || !/^[a-f0-9]{64}$/.test(actionDigest)) {
@@ -526,6 +561,7 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
         .map(row => ({ path: row.path, sha256: row.sha256, size: row.size, version: row.version, updatedAt: row.updatedAt }))
         .sort((a, b) => a.path.localeCompare(b.path));
       const meta = storage.kv.get(metaKey) ?? { revision: 0, fileCount: 0, blobBytes: 0 };
+      if (meta.repositoryImportPending) fail('PROJECT_WORKSPACE_REPOSITORY_IMPORT_VERIFICATION_PENDING');
       const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
       if (totalBytes > MAX_EXECUTION_SNAPSHOT_BYTES) fail('PROJECT_WORKSPACE_EXECUTION_SNAPSHOT_TOO_LARGE');
       const manifest = { schema: 'nyaninja/project-execution-snapshot/v1', revision: meta.revision,
