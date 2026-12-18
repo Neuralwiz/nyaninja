@@ -55,7 +55,7 @@ mismatches. It also requires the fence to match the Mission and run and validate
 attestation digests when attestation is required. This makes the Mission event a
 stable, hash-chained reference to the Runner's own signed receipt and independent
 verification evidence; it does not replace or duplicate the Runner receipt, RunJournal,
-or Evidence Ledger. Settlement uses a schema-versioned Mission event idempotency key, so deployments that
+or Evidence Ledger. The lifecycle flushes the Runner outbox before projecting a task settlement. If the matching terminal `mission.runner_activity` receipt is not yet durable, settlement projection is deferred and the cursor remains pinned; the settlement event therefore follows its source activity in Mission sequence order. Settlement uses a schema-versioned Mission event idempotency key, so deployments that
 upgrade the evidence contract can append the richer evidence once without conflicting
 with a legacy settlement event. Retries within the same schema remain idempotent through
 the existing reconciliation cursor and Mission event store.
