@@ -58,6 +58,10 @@ test('page perception bounds text copied during snapshots, action verification a
   assert.match(pageSource, /deepText\(6000\)/, 'settle polls must not repeatedly copy an unbounded page');
   assert.match(pageSource, /deepText\(input\.maxText\)/, 'snapshots use their requested text budget');
   assert.match(pageSource, /deepText\(12000\)/, 'action verification has a fixed text budget');
+  const adaptiveSnapshot = buildSnapshotProgram({ maxText: 9000 });
+  assert.match(adaptiveSnapshot, /\"maxText\":9000/, 'the requested text budget reaches the top-level page');
+  assert.match(adaptiveSnapshot, /frameTextBudget = Math\.max\(250, Math\.min\(4000, Math\.floor\(9000 \/ Math\.max\(1, frameContexts\.length\)\)\)\)/, 'frame context is allocated from the same adaptive budget');
+  assert.match(buildSnapshotProgram({ maxText: 90000 }), /\"maxText\":20000/, 'the adaptive budget remains bounded');
   assert.match(pageSource, /aria-expanded/, 'menu and disclosure state must be observed');
   assert.match(pageSource, /aria-haspopup/, 'popup relationships must be observed');
   assert.match(pageSource, /aria-controls/, 'controlled regions must be linked to their trigger');
