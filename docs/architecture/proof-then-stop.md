@@ -1,6 +1,6 @@
 # Proof-Then-Stop policy
 
-Status: implemented policy primitive; runtime integration and hostile-execution validation are not yet established.
+Status: policy primitive and local Mission scheduler stop integration implemented on PR branch; remote Runner cancellation, durable permit revocation and end-to-end hostile-execution validation are not yet established.
 
 ## Purpose
 
@@ -23,7 +23,9 @@ The proof-stop decision requires both receipts to have status `passed`, the same
 
 `src/core/experiment-stop-policy.mjs` is a deterministic policy primitive. It produces a content-digested decision and a continuation guard that rejects missing, altered or stopped decisions. The journal helper records a non-stop decision in the existing RunJournal; stop decisions are returned to the trusted caller so it can revoke the run permit and cancel queued work.
 
-The caller must enforce the returned action below the model: revoke the experiment's permit, cancel pending steps, stop the executor and prevent retries/resumption under the same experiment identity. The primitive does not itself kill a process or prove that every runner is wired to it.
+The Mission task scheduler now accepts a stop decision from an executing task, validates its decision digest and Mission identity, aborts its run-level signal, prevents dependent tasks from being dispatched, and returns a terminal `stopped` result. An optional trusted `verifyExperimentStopDecision` adapter must independently validate the evidence; without it, the scheduler still stops conservatively but reports `proofVerified: false`. The stop callback is passed to the executor, not to model-authored prose.
+
+This is not yet a complete remote kill switch. The scheduler's abort signal is cooperative; a detached Runner job may continue unless the coordinator revokes its permit/fence and explicitly cancels that job. Durable stop journaling, permit revocation, queued Runner cancellation, remote process termination and retry/resume fencing must be integrated and tested before production use.
 
 ## Non-goals and limits
 
