@@ -7,6 +7,8 @@ Purpose: preserve the cross-repository research and define a disciplined path to
 
 > This document records a target architecture and implementation decisions. It is not evidence that the proposed modules, adapters, runtime integrations or production capabilities already exist.
 
+**Authority and maturity:** this is a research synthesis and proposal, not the current runtime contract or a live capability inventory. The concise implemented/known-boundary contract is [`closed-loop.md`](closed-loop.md); system-wide ownership is [`ARCHITECTURE.md`](../../ARCHITECTURE.md). Use current source, tests and verified deployment evidence for status. Do not implement proposal sections as a parallel critic, state gate, policy, scheduler, journal or agent stack; any accepted mechanism must be integrated into the existing Mission, policy, adapter and evidence path.
+
 ## 1. Executive direction
 
 NyaNinja should evolve toward **Reality-Closed-Loop Intelligence**: one Operator that can observe an actual system, distinguish observations from hypotheses, design falsifiable experiments, repair within a bounded scope, challenge its own result, and retain only knowledge supported by evidence.
