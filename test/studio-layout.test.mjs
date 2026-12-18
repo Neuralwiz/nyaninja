@@ -610,11 +610,11 @@ test("Live chat forwards projected activity and verified Runner settlements into
   const handlersStart = appScript.indexOf("function turnStreamHandlers(");
   const handlersEnd = appScript.indexOf("\n}", handlersStart);
   const handlers = appScript.slice(handlersStart, handlersEnd);
-  assert.match(handlers, /onActivity:payload=>\\{/,
+  assert.match(handlers, /onActivity:payload=>\{/,
     "the shared stream handler must consume projected activity events");
-  assert.match(handlers, /turnEvent\\(assistant,payload\\)/,
+  assert.match(handlers, /turnEvent\(assistant,payload\)/,
     "activity events must reach the same timeline as status and replay events");
-  assert.match(handlers, /buildBoard\\.status\\(assistant,/,
+  assert.match(handlers, /buildBoard\.status\(assistant,/,
     "game-build activity must also update the existing live build board");
   assert.match(appScript, /"mission\.task_completed":"runner_task_completed"/,
     "durable Runner settlements must receive the explicit verified-result presentation");
@@ -676,19 +676,19 @@ test("Atlas chat-first experience keeps the conversation calm, readable and prev
   assert.match(cssSource, /--chat-max: 860px/);
   assert.match(cssSource, /--studio-panel-width: clamp\(440px, 52vw, 960px\)/);
   assert.doesNotMatch(atlas, /--(?:ink-[0-4]|line-[1-3]|text-[1-4]|accent(?:-strong|-soft|-line|-glow)?):/, "component polish must inherit the shared visual tokens, not redefine them");
-  assert.match(atlas, /\\.studio \\.chat-message\\.assistant \\{[^}]*padding-left: 0/);
-  assert.match(atlas, /\\.chat-message \\.speaker \\{\\s*display: none;/, "repeated role labels do not clutter the conversation");
-  assert.match(atlas, /width: 44px;\\s*min-width: 44px;\\s*height: 44px;/, "the send control meets the minimum touch target");
+  assert.match(atlas, /\.studio \.chat-message\.assistant \{[^}]*padding-left: 0/);
+  assert.match(atlas, /\.chat-message \.speaker \{\s*display: none;/, "repeated role labels do not clutter the conversation");
+  assert.match(atlas, /width: 44px;\s*min-width: 44px;\s*height: 44px;/, "the send control meets the minimum touch target");
   assert.match(atlas, /font-size: 12px;/, "compact mobile labels remain readable");
   assert.match(atlas, /scroll-padding-bottom: 36px/);
-  assert.match(atlas, /var\\(--accent-line\\)/);
-  assert.match(atlas, /\\.tool-card \\{[^}]*background: transparent/);
-  assert.match(atlas, /@media\\s*\\(max-width: 700px\\)/);
-  assert.match(atlas, /@media\\s*\\(prefers-reduced-motion: reduce\\)/);
+  assert.match(atlas, /var\(--accent-line\)/);
+  assert.match(atlas, /\.tool-card \{[^}]*background: transparent/);
+  assert.match(atlas, /@media\s*\(max-width: 700px\)/);
+  assert.match(atlas, /@media\s*\(prefers-reduced-motion: reduce\)/);
   assert.doesNotMatch(atlas, /!important/);
-  assert.match(atlas, /\\.starters \\{[^}]*width: min\\(100%, 620px\\);[^}]*display: grid;[^}]*grid-template-columns: repeat\\(2, minmax\\(0, 1fr\\)\\)/, "the start actions form a compact, balanced two-column grid");
-  assert.match(atlas, /\\.studio \\.ninja-emblem \\{[^}]*width: 34px;[^}]*opacity: \\.68;/, "the brand mark stays understated instead of dominating the start screen");
-  assert.match(atlas, /@media\\s*\\(max-width: 360px\\)[\\s\\S]*?\\.starters \\{\\s*grid-template-columns: 1fr;/, "very narrow phones retain a readable single-column fallback");
+  assert.match(atlas, /\.starters \{[^}]*width: min\(100%, 620px\);[^}]*display: grid;[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/, "the start actions form a compact, balanced two-column grid");
+  assert.match(atlas, /\.studio \.ninja-emblem \{[^}]*width: 34px;[^}]*opacity: \.68;/, "the brand mark stays understated instead of dominating the start screen");
+  assert.match(atlas, /@media\s*\(max-width: 360px\)[\s\S]*?\.starters \{\s*grid-template-columns: 1fr;/, "very narrow phones retain a readable single-column fallback");
 });
 
 test("Atlas gives long-form answers, code, tables and links a consistent editorial finish", async () => {
@@ -717,7 +717,7 @@ test("The conversation adapts to its available workspace width, including beside
   assert.match(atlas, /@container conversation \(max-width: 680px\)/);
   assert.match(atlas, /@container conversation \(max-width: 460px\)/);
   assert.match(atlas, /@container conversation \(min-width: 900px\)/);
-  const normalized = atlas.replace(/\\s+/g, " ");
+  const normalized = atlas.replace(/\s+/g, " ");
   assert.ok(normalized.includes(".studio .chat-message.user { max-width: 92%; }"));
   assert.ok(normalized.includes(".starters { grid-template-columns: 1fr; gap: 6px; }"));
 });
