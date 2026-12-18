@@ -65,9 +65,12 @@ export function projectAssetScopeForGoal(goal = '', currentMessage = '') {
 export function chatModelForMessage({ message = '' } = {}) {
   const value = String(message ?? '').trim();
   if (!value || isQuickBoundedGameRequest(value)) return 'grok-4.3';
+  const gameEngineeringIntent =
+    (isGameTaskRequest(value) && /\b(?:build|create|develop|design|implement|engineer|optimize|repair|refactor|skapa|bygg|utveckla|designa|implementera|optimera|reparera)\b/i.test(value)) ||
+    /\b(?:multiplayer|open[- ]world|procedural generation|physics system|game engine architecture|3d game|full game production)\b/i.test(value);
   const expertIntent = /\b(?:architecture|architect|refactor|debug|debugging|repair|implement|code|codebase|repository|security|deploy|audit|review|analyze|analysis|optimization|optimize|billing|credits|cost|bug|bugs|robust|risk|mission runtime|end[- ]to[- ]end|full chain|deep dive|complex reasoning|felsök|buggar|kostnad|krediter|granska|granskning|optimera|säkerhet|reparera|omstrukturera|implementera|arkitektur|djupdyk|verifiera hela kedjan)\b/i.test(value) ||
     value.length >= 1200 ||
-    (isGameTaskRequest(value) && !isQuickBoundedGameRequest(value));
+    gameEngineeringIntent;
   return expertIntent ? 'grok-4.7' : 'grok-4.3';
 }
 
