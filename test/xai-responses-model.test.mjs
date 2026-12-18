@@ -362,6 +362,6 @@ test('xAI reasoning fallback is limited to a positively identified unsupported r
   assert.equal(result.text, 'ok');
   assert.equal(reservations.length, 2);
   assert.equal(settlements.length, 2);
-  assert.deepEqual(settlements.map(item => item.costSource), ['estimate', 'estimate']);
+  assert.deepEqual(settlements.map(item => item.costSource), ['estimate', 'provider']);
   assert.deepEqual(settlements.map(item => item.actualMicroUsd), [0, 80]);
 });
