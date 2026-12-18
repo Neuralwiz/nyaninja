@@ -169,6 +169,10 @@ export function buildRunnerMissionTaskSettlementEvent({ job, link, state, taskSt
       )) ||
       typeof job.projectId !== 'string' || typeof job.missionId !== 'string' ||
       typeof job.runId !== 'string' || !job.runId.trim() ||
+      !job.missionFence || job.missionFence.missionId !== job.missionId ||
+      job.missionFence.runId !== job.runId ||
+      typeof job.missionFence.attemptId !== 'string' || !job.missionFence.attemptId.trim() ||
+      !Number.isSafeInteger(job.missionFence.generation) || job.missionFence.generation < 1 ||
       typeof job.source?.commitSha !== 'string' || !/^[a-f0-9]{40,64}$/i.test(job.source.commitSha) ||
       !DIGEST.test(job.payloadDigest ?? '') ||
       !/^[a-f0-9]{32}$/.test(job.jobId ?? '') ||
