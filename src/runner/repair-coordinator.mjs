@@ -185,10 +185,8 @@ export class RepairCoordinator extends DurableObject {
   }
 
   async appendRunnerTaskSettlementEvidence(job, link, state, taskState) {
-    // The delivery projection pairs the terminal settlement with its preceding
-    // runner_activity event. Flush the Runner outbox first; if that receipt is
-    // not durably present yet, pin the settlement cursor and retry next alarm.
-    await this.syncRunnerMissionOutbox();
+    // The lifecycle alarm flushes the Runner outbox once before reconciliation.
+    // If this exact activity receipt is still absent, pin the cursor for retry.
     const missionEvents = await this.missionStore.listEvents({
       projectId: job.projectId, missionId: job.missionId
     });
