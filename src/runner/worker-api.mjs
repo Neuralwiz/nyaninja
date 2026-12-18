@@ -51,6 +51,7 @@ import { validateRequirementContract } from '../core/requirement-contract.mjs';
 import { createGameFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, playtestStatusLabel, createGameRuntimeKitTool, createGameMomentsTool, createSlotDesignMathTool, needsClosingRetest, closingRetestReceipt } from './game-proof-integration.mjs';
 import { createNyaNinjaRuntime } from '../core/runtime.mjs';
 import { createXaiResponsesModel } from '../repair/xai-responses-model.mjs';
+import { runXaiSearchRequest } from './xai-search-adapter.mjs';
 import { createOllamaChatModel } from './ollama-chat-model.mjs';
 import { createXaiCredits } from '../core/xai-credits.mjs';
 import { ToolRegistry } from '../core/tool-registry.mjs';
@@ -559,32 +560,16 @@ function webSources(result, query = '') {
   }
   return filterSearchSourcesForIntent(query, sources).slice(0, 12);
 }
-async function searchWebWithXai(apiKey, query, signal, { tool = 'web_search' } = {}) {
+async function searchWebWithXai(apiKey, query, signal, { tool = 'web_search', costBudget, runId } = {}) {
   if (typeof query !== 'string' || !query.trim() || query.length > 400) throw new Error('SEARCH_QUERY_INVALID');
-  const xPrompt = 'Search X (Twitter) for this query. Return (1) a short summary of what people and official accounts are saying, with dates, and (2) a numbered list of the 6-10 most relevant posts or threads, each as: author — exact post URL — one line on what it says. Prefer official, expert and first-hand accounts; flag rumours as unconfirmed. Query: ';
-  const upstream = await fetch('https://api.x.ai/v1/responses', {
-    method: 'POST',
-    headers: { authorization: 'Bearer ' + apiKey, 'content-type': 'application/json' },
-    body: JSON.stringify({
-      model: 'grok-4.7',
-      input: [{ role: 'user', content: tool === 'x_search' ? xPrompt + query.trim() : 'Search the web for this query. Return a short factual summary and up to 8 relevant results with title, exact URL and why each result matches. For a login or self-assessment task, first identify the named service, preserve any exact domain the user supplied, and search only for that service official site or first-party portal. Distinguish a search candidate from a verified official destination. Never invent a URL. Exclude app-store listings, app marketing pages, unrelated regional authorities and third-party directories as login destinations. If you cannot establish a plausible first-party candidate, say so and ask for the missing service detail rather than browsing unrelated results. Query: ' + query.trim() }],
-      tools: [{ type: tool }],
-      tool_choice: 'auto',
-      include: [tool + '_call.action.sources'],
-      max_output_tokens: 1200,
-      store: false
-    }),
-    signal
-  });
-  if (!upstream.ok) throw new Error(upstream.status === 429 ? 'XAI_RATE_LIMITED' : tool === 'x_search' ? 'XAI_X_SEARCH_FAILED' : 'XAI_WEB_SEARCH_FAILED');
-  const result = await upstream.json();
+  const result = await runXaiSearchRequest({ apiKey, query, signal, tool, costBudget, runId });
   const sources = webSources(result, query);
   let answer = sanitizePortalSearchAnswer(query, responseText(result).slice(0, 6000), sources);
   if (isPortalDiscoveryQuery(query) && !isAppDirectoryQuery(query)) {
     if (!sources.length) answer += '\nNo plausible first-party portal candidate was found in the returned search sources. Do not open an app-store listing or unrelated page; refine the service identity or ask the owner.';
     else answer += '\nPortal discovery status: candidate links only, not yet verified official login endpoints. Inspect the first-party service site and follow its own sign-in navigation before opening a login page.';
   }
-  return { answer, sources, ...(isPortalDiscoveryQuery(query) && !isAppDirectoryQuery(query) ? {
+  return { answer, sources, cost: result.nyaninjaCost ?? null, ...(isPortalDiscoveryQuery(query) && !isAppDirectoryQuery(query) ? {
     intent: { kind: 'portal_discovery', status: sources.length ? 'candidates_found' : 'no_matching_candidates', candidatesAreVerified: false }
   } : {}) };
 }
@@ -1608,7 +1593,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     concurrency: 'parallel',
     execute: async ({ query }, context) => {
       const constrainedQuery = constrainPortalSearchQuery(query, body.message);
-      return rememberSearch(await searchWebWithXai(env.XAI_API_KEY, constrainedQuery, context.signal));
+      return rememberSearch(await searchWebWithXai(env.XAI_API_KEY, constrainedQuery, context.signal, { costBudget: missionModelCostBudget, runId: missionId }));
     }
   });
   registry.register({
@@ -1624,7 +1609,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       required: ['query'], additionalProperties: false
     },
     concurrency: 'parallel',
-    execute: async ({ query }, context) => rememberSearch(await searchWebWithXai(env.XAI_API_KEY, query, context.signal, { tool: 'x_search' }))
+    execute: async ({ query }, context) => rememberSearch(await searchWebWithXai(env.XAI_API_KEY, query, context.signal, { tool: 'x_search', costBudget: missionModelCostBudget, runId: missionId }))
   });
   }
 
