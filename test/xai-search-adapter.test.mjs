@@ -73,6 +73,7 @@ test('X search reconciles per-post and per-profile charges when provider total i
     }
   });
   assert.equal(captured.max_turns, 2);
+  assert.equal(captured.include, undefined);
   assert.equal(captured.prompt_cache_key, 'nyaninja:mission-43:search:x_search');
   assert.ok(recorded.reservations[0].amountMicroUsd >= 150_000);
   assert.equal(result.nyaninjaCost.costUsd, 0.1182);
