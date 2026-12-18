@@ -1332,8 +1332,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       if (restored.digest === saved.digest && restored.sourceDigest === saved.sourceDigest) gameRequirementContract = restored;
     } catch {}
   }
-  // The durable project budget is the primary spend guard; this is only a secondary runaway-call ceiling.
-  // Per-run image cap. Sets run up to six images; the USD budget gate remains the real spend limit.
+  // The Mission ledger is the aggregate spend ceiling; the project ledger is an additional asset-category cap.
+  // This per-run count ceiling is a runaway-call guard, not a replacement for either monetary budget.
   const MAX_GAME_ASSET_GENERATIONS_PER_RUN = 12;
   const MAX_GAME_ASSET_FAILED_CALLS_PER_RUN = 6;
   const MAX_GAME_ASSET_GENERATION_RESERVATION_USD = 0.08;
