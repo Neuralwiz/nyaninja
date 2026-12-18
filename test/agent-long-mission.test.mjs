@@ -130,6 +130,8 @@ test('update_plan is offered only to long missions, costs no tool budget and is 
   assert.equal(result.mission.worldModel.observations.length, 1);
   assert.equal(result.mission.worldModel.hypotheses.length, 1);
   assert.equal(result.mission.worldModel.unknowns[0], 'Whether the source fully answers the task');
+  const worldReceipt = result.receipts.find(receipt => receipt.kind === 'mission' && receipt.name === 'update_plan' && receipt.output?.worldModel);
+  assert.equal(worldReceipt.output.worldModel.observations.length, 1, 'world model state is included in the hash-chained mission receipt');
   assert.equal(result.receipts.filter(receipt => receipt.kind === 'mission' && receipt.name === 'update_plan').length, 2);
   assert.ok(events.some(event => event.type === 'agent.plan_updated' && event.openSteps === 2));
   assert.equal(await result.journal.verify(), true);
