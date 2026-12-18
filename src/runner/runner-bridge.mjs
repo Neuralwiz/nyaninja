@@ -135,8 +135,11 @@ export function projectRunnerJobToMissionTaskState(job) {
   return { status: 'unknown', reason };
 }
 
+export const RUNNER_MISSION_EVIDENCE_SCHEMA = 'nyaninja/runner-mission-evidence/v1';
+
 export function buildRunnerMissionTaskSettlementEvent({ job, link, state, taskState } = {}) {
-  if (!job || !link || !state?.verification ||
+  const verification = state?.verification;
+  if (!job || !link || !verification ||
       !taskState || taskState.status !== 'completed' ||
       taskState.claimId !== link.claimId ||
       taskState.result?.runnerJobId !== job.jobId ||
@@ -145,30 +148,64 @@ export function buildRunnerMissionTaskSettlementEvent({ job, link, state, taskSt
       (job.missionTask && (!DIGEST.test(job.artifactDigest ?? '') ||
         taskState.result?.artifactDigest !== job.artifactDigest ||
         taskState.verification?.artifactDigest !== job.artifactDigest ||
-        state.verification?.artifactDigest !== job.artifactDigest)) ||
-      taskState.verification?.status !== state.verification.status ||
-      taskState.verification?.attestationRequired !== state.verification.attestationRequired ||
-      taskState.verification?.verifierId !== state.verification.verifierId ||
-      taskState.verification?.evaluatorSha256 !== state.verification.evaluatorSha256 ||
-      taskState.verification?.evidenceDigest !== state.verification.evidenceDigest ||
-      (state.verification.attestationRequired === true &&
-        taskState.verification?.attestationRequired !== true) ||
-      (state.verification.verifierProfileDigest && (
-        taskState.verification?.verifierProfileDigest !== state.verification.verifierProfileDigest ||
-        taskState.verification?.implementationSha256 !== state.verification.implementationSha256 ||
-        taskState.verification?.environmentSha256 !== state.verification.environmentSha256 ||
-        taskState.verification?.challengeDigest !== state.verification.challengeDigest ||
-        taskState.verification?.attestationDigest !== state.verification.attestationDigest ||
-        !DIGEST.test(state.verification.verifierProfileDigest) ||
-        !DIGEST.test(state.verification.implementationSha256 ?? '') ||
-        !DIGEST.test(state.verification.environmentSha256 ?? '') ||
-        !DIGEST.test(state.verification.challengeDigest ?? '') ||
-        !DIGEST.test(state.verification.attestationDigest ?? '')
+        verification.artifactDigest !== job.artifactDigest)) ||
+      taskState.verification?.status !== verification.status ||
+      taskState.verification?.attestationRequired !== verification.attestationRequired ||
+      taskState.verification?.verifierId !== verification.verifierId ||
+      taskState.verification?.evaluatorSha256 !== verification.evaluatorSha256 ||
+      taskState.verification?.evidenceDigest !== verification.evidenceDigest ||
+      (verification.attestationRequired === true && taskState.verification?.attestationRequired !== true) ||
+      (verification.verifierProfileDigest && (
+        taskState.verification?.verifierProfileDigest !== verification.verifierProfileDigest ||
+        taskState.verification?.implementationSha256 !== verification.implementationSha256 ||
+        taskState.verification?.environmentSha256 !== verification.environmentSha256 ||
+        taskState.verification?.challengeDigest !== verification.challengeDigest ||
+        taskState.verification?.attestationDigest !== verification.attestationDigest ||
+        !DIGEST.test(verification.verifierProfileDigest) ||
+        !DIGEST.test(verification.implementationSha256 ?? '') ||
+        !DIGEST.test(verification.environmentSha256 ?? '') ||
+        !DIGEST.test(verification.challengeDigest ?? '') ||
+        !DIGEST.test(verification.attestationDigest ?? '')
       )) ||
       typeof job.projectId !== 'string' || typeof job.missionId !== 'string' ||
+      typeof job.runId !== 'string' || !job.runId.trim() ||
+      typeof job.source?.commitSha !== 'string' || !/^[a-f0-9]{40,64}$/i.test(job.source.commitSha) ||
+      !DIGEST.test(job.payloadDigest ?? '') ||
+      !/^[a-f0-9]{32}$/.test(job.jobId ?? '') ||
       typeof link.taskId !== 'string' || typeof link.planDigest !== 'string' ||
       typeof link.claimId !== 'string' || !DIGEST.test(link.planDigest) ||
-      !DIGEST.test(job.resultDigest ?? '') || !DIGEST.test(job.receiptDigest ?? '')) return null;
+      !DIGEST.test(job.resultDigest ?? '') || !DIGEST.test(job.receiptDigest ?? '') ||
+      !DIGEST.test(verification.evaluatorSha256 ?? '') ||
+      !DIGEST.test(verification.evidenceDigest ?? '') ||
+      typeof verification.verifierId !== 'string' || !verification.verifierId.trim()) return null;
+
+  const evidenceIdentity = {
+    schema: RUNNER_MISSION_EVIDENCE_SCHEMA,
+    projectId: job.projectId,
+    missionId: job.missionId,
+    runId: job.runId,
+    taskId: link.taskId,
+    planDigest: link.planDigest,
+    claimId: link.claimId,
+    runnerJobId: job.jobId,
+    sourceCommitSha: job.source.commitSha,
+    payloadDigest: job.payloadDigest,
+    resultDigest: job.resultDigest,
+    receiptDigest: job.receiptDigest,
+    artifactDigest: job.missionTask ? job.artifactDigest : null,
+    evaluatorSha256: verification.evaluatorSha256,
+    verifierId: verification.verifierId,
+    verificationEvidenceDigest: verification.evidenceDigest,
+    verificationStatus: verification.status,
+    missionRunFence: job.missionFence ? clone(job.missionFence) : null,
+    attestationRequired: verification.attestationRequired === true,
+    verifierProfileDigest: verification.verifierProfileDigest ?? null,
+    implementationSha256: verification.implementationSha256 ?? null,
+    environmentSha256: verification.environmentSha256 ?? null,
+    challengeDigest: verification.challengeDigest ?? null,
+    attestationDigest: verification.attestationDigest ?? null
+  };
+  const evidenceId = 'runner_ev_' + sha256(canonicalJson(evidenceIdentity));
   const idempotencyKey = 'mission-runner-settlement:' + sha256(canonicalJson({
     projectId: job.projectId, missionId: job.missionId,
     planDigest: link.planDigest, taskId: link.taskId, claimId: link.claimId
@@ -178,26 +215,29 @@ export function buildRunnerMissionTaskSettlementEvent({ job, link, state, taskSt
     idempotencyKey,
     payload: {
       activity: 'task_completed',
+      evidenceSchema: RUNNER_MISSION_EVIDENCE_SCHEMA,
+      evidenceId,
       taskId: link.taskId,
       planDigest: link.planDigest,
       claimId: link.claimId,
       runnerJobId: job.jobId,
+      runId: job.runId,
+      sourceCommitSha: job.source.commitSha,
+      payloadDigest: job.payloadDigest,
       resultDigest: job.resultDigest,
       receiptDigest: job.receiptDigest,
-      ...(job.missionTask ? { artifactDigest: job.artifactDigest } : {}),
-      missionRunFence: job.missionFence ? clone(job.missionFence) : null,
-      verificationStatus: state.verification.status,
-      ...(state.verification.attestationRequired === true ? { attestationRequired: true } : {}),
-      verifierId: state.verification.verifierId,
-      evaluatorSha256: state.verification.evaluatorSha256,
-      evidenceDigest: state.verification.evidenceDigest,
-      ...(state.verification.verifierProfileDigest ? {
-        verifierProfileDigest: state.verification.verifierProfileDigest,
-        implementationSha256: state.verification.implementationSha256,
-        environmentSha256: state.verification.environmentSha256,
-        challengeDigest: state.verification.challengeDigest,
-        attestationDigest: state.verification.attestationDigest
-      } : {})
+      artifactDigest: evidenceIdentity.artifactDigest,
+      missionRunFence: evidenceIdentity.missionRunFence,
+      verificationStatus: verification.status,
+      verifierId: verification.verifierId,
+      evaluatorSha256: verification.evaluatorSha256,
+      verificationEvidenceDigest: verification.evidenceDigest,
+      attestationRequired: evidenceIdentity.attestationRequired,
+      verifierProfileDigest: evidenceIdentity.verifierProfileDigest,
+      implementationSha256: evidenceIdentity.implementationSha256,
+      environmentSha256: evidenceIdentity.environmentSha256,
+      challengeDigest: evidenceIdentity.challengeDigest,
+      attestationDigest: evidenceIdentity.attestationDigest
     }
   };
 }
