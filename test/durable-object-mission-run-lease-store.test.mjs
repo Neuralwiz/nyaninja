@@ -406,6 +406,14 @@ test('continuation heartbeat cannot extend beyond the remaining authorized runti
   assert.equal(started.continuationDeadlineAt, 62_000);
   assert.deepEqual(await store.heartbeat({
     missionId: identity.missionId, runId: 'next-run', attemptId: 'next-attempt',
+    generation: 2, now: 21_000
+  }), { renewed: true });
+  assert.deepEqual(await store.heartbeat({
+    missionId: identity.missionId, runId: 'next-run', attemptId: 'next-attempt',
+    generation: 2, now: 40_000
+  }), { renewed: true });
+  assert.deepEqual(await store.heartbeat({
+    missionId: identity.missionId, runId: 'next-run', attemptId: 'next-attempt',
     generation: 2, now: 59_000
   }), { renewed: true });
   assert.equal(Date.parse((await store.get({ missionId: identity.missionId })).leaseExpiresAt), 62_000);
