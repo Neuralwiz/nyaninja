@@ -454,6 +454,7 @@ export class RepairCoordinator extends DurableObject {
     const verifierReads = Array.from(this.storage.kv.list({ prefix: 'nyaninja:runner-artifact-verifier-read:' }))
       .filter(([, value]) => value?.missionId === missionId);
     for (const [key] of verifierReads) this.storage.kv.delete(key);
+    await this.missionRunLeaseStore.eraseContinuation({ missionId });
     const lease = await this.missionRunLeaseStore.erase({ missionId, now });
     if (!lease.erased) return { ok: false, error: lease.reason };
     const events = await this.missionStore.listEvents({ projectId, missionId });
