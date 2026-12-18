@@ -4063,4 +4063,22 @@ test('Bot Profile registry routes require project-owner access and expose versio
   assert.equal(calls.find(call => call[0] === 'retireBotProfile')[1].expectedCurrentVersion, '2.0.0');
 });
 
-
+test('GitHub snapshot materialization is owner-scoped, receipt-backed and blocks unverified execution', async () => {
+  const api = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  const coordinator = await readFile(new URL('../src/runner/repair-coordinator.mjs', import.meta.url), 'utf8');
+  const workspace = await readFile(new URL('../src/core/durable-object-project-workspace-store.mjs', import.meta.url), 'utf8');
+  assert.match(api, /parts\.length === 8 && parts\[5\] === 'snapshots' && parts\[7\] === 'materialize'/);
+  assert.match(api, /Object\.keys\(body \?\? \{\}\)\.some\(key => key !== 'accountId'\)/,
+    'the owner cannot submit arbitrary URLs or file contents to the import endpoint');
+  assert.match(api, /provider\.materializeSnapshot\(/);
+  assert.match(api, /project\.importWorkspaceRepositorySnapshot\(/);
+  assert.match(api, /project\.verifyWorkspaceRepositoryImportReceipt\(/);
+  assert.match(api, /PROJECT_WORKSPACE_REPOSITORY_IMPORT_READBACK_MISMATCH/);
+  assert.match(api, /receiptMatchesSnapshot/);
+  assert.match(coordinator, /importWorkspaceRepositorySnapshot\(input\)/);
+  assert.match(coordinator, /verifyWorkspaceRepositoryImportReceipt\(input\)/);
+  assert.match(workspace, /meta\.repositoryImportPending = importId/);
+  assert.match(workspace, /if \(meta\.repositoryImportPending\) fail\('PROJECT_WORKSPACE_REPOSITORY_IMPORT_VERIFICATION_PENDING'\)/);
+  assert.match(workspace, /sha256\(content\) !== file\.sha256/,
+    'receipt verification re-hashes stored content rather than trusting its storage key');
+});
