@@ -462,7 +462,16 @@ export function reduceMission(current, event) {
           (!payload.claimId || !payload.resultDigest || !payload.verificationStatus)) {
         fail('MISSION_TASK_ACTIVITY_COMPLETION_INVALID');
       }
-      if (payload.evidenceId != null || payload.evidenceSchema != null) {
+      const runnerEvidenceFields = [
+        'evidenceSchema', 'evidenceId', 'runId', 'sourceCommitSha', 'payloadDigest',
+        'receiptDigest', 'artifactDigest', 'missionRunFence', 'verifierId', 'evaluatorId',
+        'evaluatorSha256', 'verificationEvidenceDigest', 'attestationRequired',
+        'verifierProfileDigest', 'implementationSha256', 'environmentSha256',
+        'challengeDigest', 'attestationDigest'
+      ];
+      const hasRunnerEvidenceFields = runnerEvidenceFields.some(field =>
+        Object.prototype.hasOwnProperty.call(payload, field));
+      if (hasRunnerEvidenceFields) {
         if (activity !== 'task_completed' ||
             payload.evidenceSchema !== 'nyaninja/runner-mission-evidence/v1' ||
             typeof payload.evidenceId !== 'string' ||
