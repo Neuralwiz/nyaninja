@@ -280,11 +280,11 @@ export function createRepairVerificationOrchestrator({
         const finalEvidence = evidenceDigest(delivery);
         await append(projectId, missionId, 'mission.repair_verification_completed', {
           ...base, evidenceDigest: finalEvidence, deliverySchema: delivery.schema,
-          deliveryDigest: finalEvidence, delivery, status: 'unknown'
+          deliveryDigest: finalEvidence, delivery, deliveryStatus: delivery.status, status: 'unknown'
         }, 'repair-verification-complete:' + state.actionDigest + ':' + attempt, attempt);
         emit?.({ type: 'repair.verification_completed', missionId, attempt, status: 'unknown', reason: snapshotFailure });
         return { status: 'unknown', reason: snapshotFailure, missionId, attempt, snapshotDigest,
-          checks, delivery, deliveryDigest: finalEvidence, finalEvidenceDigest: finalEvidence };
+          checks, delivery, deliveryStatus: delivery.status, deliveryDigest: finalEvidence, finalEvidenceDigest: finalEvidence };
       }
       await append(projectId, missionId, 'mission.repair_verification_started', {
         ...base, snapshotDigest
@@ -443,7 +443,7 @@ export function createRepairVerificationOrchestrator({
       }, 'repair-verification-complete:' + state.actionDigest + ':' + attempt, attempt);
       mission = await coordinator.getMission({ projectId, missionId });
       emit?.({ type: 'repair.verification_completed', missionId, attempt, status });
-      return { status, missionId, attempt, snapshotDigest, checks, delivery, deliveryDigest: finalEvidence, finalEvidenceDigest: finalEvidence };
+      return { status, deliveryStatus: delivery.status, missionId, attempt, snapshotDigest, checks, delivery, deliveryDigest: finalEvidence, finalEvidenceDigest: finalEvidence };
     }
   });
 }
