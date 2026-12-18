@@ -108,6 +108,14 @@ const stub = {
   async heartbeatMissionRun() { return { renewed: true }; },
   async assertMissionRunFence() { return { valid: true, generation: 1 }; },
   async settleMissionRun() { return { settled: true }; },
+  async reserveMissionModelCost(input) {
+    calls.push(['reserveMissionModelCost', input]);
+    return { reserved: true, duplicate: false, budget: { budgetMicroUsd: 1_000_000, spentMicroUsd: 0, reservedMicroUsd: input.amountMicroUsd, remainingMicroUsd: 1_000_000 - input.amountMicroUsd } };
+  },
+  async settleMissionModelCost(input) {
+    calls.push(['settleMissionModelCost', input]);
+    return { settled: true, duplicate: false };
+  },
   async getMissionRunLease() { return null; },
   async getWorkspaceSnapshot() { calls.push(['getWorkspaceSnapshot']); return { revision: 1, fileCount: 1, files: [] }; },
   async createWorkspaceExecutionSnapshot() { calls.push(['createWorkspaceExecutionSnapshot']); return { snapshotId: 'b'.repeat(32), revision: 3, manifestSha256: 'c'.repeat(64), fileCount: 1, totalBytes: 18 }; },
@@ -180,13 +188,15 @@ test('project preview URL is derived from the active Worker origin and exact pro
   );
 });
 
-test('chat agent allows a bounded model window and one timeout recovery for long-form project generation', () => {
+test('paid chat keeps a bounded model window without replaying ambiguous provider timeouts', () => {
   const policy = chatAgentPolicy();
   assert.equal(policy.modelTimeoutMs, 300_000);
   assert.equal(policy.modelIdleTimeoutMs, 75_000);
   assert.equal(policy.maxRunMs, 1_200_000);
   assert.equal(policy.maxModelRetries, 2);
-  assert.equal(policy.maxModelTimeoutRetries, 1);
+  assert.equal(policy.maxModelTimeoutRetries, 0);
+  const local = chatAgentPolicy({ message: 'Build a complex game', modelProvider: 'ollama' });
+  assert.equal(local.maxModelTimeoutRetries, 1, 'local inference can safely use one timeout continuation');
 });
 
 test('simple arcade creation uses a shorter bounded run budget without affecting ordinary chat', () => {
@@ -1366,7 +1376,8 @@ test('public chat runs the durable agent, invokes web search and forwards screen
     assert.match(stream, /"status":"completed"/);
     assert.equal(callsToXai.length, 3);
     assert.equal(callsToXai[0].url, 'https://api.x.ai/v1/responses');
-    assert.equal(callsToXai[0].body.model, 'grok-4.7');
+    assert.equal(callsToXai[0].body.model, 'grok-4.3');
+    assert.equal(callsToXai[0].body.max_output_tokens, 4096);
     assert.equal(callsToXai[0].body.stream, true);
     assert.equal(callsToXai[0].body.tools[0].name, 'search_web');
     assert.ok(callsToXai[0].body.input.some(item =>
@@ -1374,6 +1385,11 @@ test('public chat runs the durable agent, invokes web search and forwards screen
     ));
     assert.deepEqual(callsToXai[1].body.tools, [{ type: 'web_search' }]);
     assert.equal(callsToXai[1].body.store, false);
+    assert.equal(callsToXai[1].body.max_turns, 3);
+    assert.equal(callsToXai[1].body.prompt_cache_key, 'nyaninja:guard-mission-0001:search:web_search');
+    assert.ok(callsToXai[1].headers['x-client-request-id']);
+    assert.ok(calls.some(([name, input]) => name === 'reserveMissionModelCost' && input?.missionId === 'guard-mission-0001'));
+    assert.ok(calls.some(([name, input]) => name === 'settleMissionModelCost' && input?.reservationId === callsToXai[1].headers['x-client-request-id']));
     assert.equal(callsToXai[2].body.input.some(item => item.type === 'function_call' && item.call_id === 'call-search-1'), true);
     assert.equal(callsToXai[2].body.input.some(item => item.type === 'function_call_output' && item.call_id === 'call-search-1'), true);
     assert.ok(journalRows.size >= 2);
@@ -1417,11 +1433,11 @@ test('public chat rejects malformed screenshot data before making a paid request
 });
 
 
-test('public chat automatically recovers a transient provider outage and clears partial output', async () => {
+test('public chat retries an explicit provider rate limit and clears partial output', async () => {
  const originalFetch=globalThis.fetch;let callsToXai=0;
  globalThis.fetch=async()=>{
   callsToXai++;
-  if(callsToXai===1)return new Response('temporary upstream failure',{status:502});
+  if(callsToXai===1)return new Response('rate limit exceeded',{status:429,headers:{'retry-after':'0'}});
   return new Response([
    'data: '+JSON.stringify({type:'response.output_text.delta',delta:'Recovered answer.'})+'\n\n',
    'data: '+JSON.stringify({type:'response.completed',response:{model:'grok-4.7',output:[{type:'message',content:[{type:'output_text',text:'Recovered answer.'}]}]}})+'\n\n'
@@ -1437,7 +1453,7 @@ test('public chat automatically recovers a transient provider outage and clears 
   const stream=await result.text();
   assert.equal(callsToXai,2);
   assert.match(stream,/event: reset/);
-  assert.match(stream,/Tillfälligt avbrott/);
+  assert.match(stream,/Grok är tillfälligt belastad/);
   assert.match(stream,/Recovered answer/);
   assert.match(stream,/"status":"completed"/);
  }finally{globalThis.fetch=originalFetch;}
@@ -2601,6 +2617,7 @@ test('owner approval applies only the exact repair candidate through workspace C
 test('Grok Imagine asset generation is gated on the existing XAI key and writes through the R2 asset store', async () => {
   const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
   const activitySource = await readFile(new URL('../src/runner/chat-activity-projection.mjs', import.meta.url), 'utf8');
+  const assetBudgetSource = await readFile(new URL('../src/core/mission-asset-cost-budget.mjs', import.meta.url), 'utf8');
   assert.match(source, /name: 'game_asset_generate'/);
   assert.match(source, /name: 'project_visual_asset_generate'/);
   assert.match(source, /name: 'project_asset_list'/);
@@ -2651,12 +2668,20 @@ test('Grok Imagine asset generation is gated on the existing XAI key and writes 
   assert.match(source, /MAX_GAME_ASSET_GENERATIONS_PER_RUN = 12/);
   // A provider failure returns no image: it gives the run's image slot back, under its own failure cap.
   assert.match(source, /MAX_GAME_ASSET_FAILED_CALLS_PER_RUN = 6/);
-  assert.equal(source.match(/if \(!providerReturnedImage\) \{ gameAssetGenerationCalls--; gameAssetFailedCalls\+\+; \}/g)?.length, 2);
+  assert.equal(source.match(/else if \(!providerReturnedImage\) \{ gameAssetGenerationCalls--; gameAssetFailedCalls\+\+; \}/g)?.length, 2);
+  assert.equal(source.match(/if \(!providerRequestStarted\) gameAssetGenerationCalls--;/g)?.length, 2);
   assert.equal(source.match(/gameAssetFailedCalls >= MAX_GAME_ASSET_FAILED_CALLS_PER_RUN/g)?.length, 2);
+  assert.match(source, /try \{\s*budgetReservation = await reserveGameAssetSpend\(MAX_GAME_ASSET_GENERATION_RESERVATION_USD\)/);
   assert.match(source, /reserveGameAssetSpend\(MAX_GAME_ASSET_GENERATION_RESERVATION_USD\)/);
   assert.match(source, /reserveGameAssetSpend\(MAX_GAME_ASSET_EDIT_RESERVATION_USD\)/);
+  assert.match(source, /createMissionAssetCostBudget/);
+  assert.match(assetBudgetSource, /MISSION_COST_CEILING_EXCEEDED/);
+  assert.match(assetBudgetSource, /cumulative asset-only limit/);
+  assert.match(assetBudgetSource, /MISSION_COST_SETTLEMENT_UNAVAILABLE/);
+  assert.match(assetBudgetSource, /GAME_ASSET_BUDGET_SETTLEMENT_UNAVAILABLE/);
+  assert.match(assetBudgetSource, /conservative_estimate/);
   assert.match(source, /name: 'game_asset_budget'/);
-  assert.match(source, /GAME_ASSET_BUDGET_EXHAUSTED/);
+  assert.match(assetBudgetSource, /GAME_ASSET_BUDGET_EXHAUSTED/);
   assert.match(source, /PROJECT_ASSET_GENERATION_RUN_LIMIT/);
   assert.match(source, /generationBudget: \{ used: generationNumber, limit: MAX_GAME_ASSET_GENERATIONS_PER_RUN \}/);
   assert.match(source, /durable project asset budget/);

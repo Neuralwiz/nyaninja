@@ -1,0 +1,57 @@
+# Model cost control v1
+
+## Scope
+
+This change makes the existing Mission model-cost ledger more conservative and reduces routine chat model pricing. It does not add a second agent, scheduler, journal or provider registry.
+
+## Routing
+
+- Ordinary chat and bounded small-game requests use `grok-4.3` with a 4,096-token output ceiling.
+- Explicitly complex engineering, architecture, repair, security, cost audits and non-trivial game work use `grok-4.7` with an 8,192-token output ceiling.
+- Project names alone do not trigger the expensive model; routing follows task complexity and explicit engineering/audit intent.
+- Existing local Ollama selection remains local and does not silently fall back to xAI.
+- Paid research-role calls remain opt-in through `MISSION_RESEARCH_ALLOW_PAID_MODEL=true`.
+
+Routing is deterministic and intentionally conservative: it selects a model, not an execution permission or verification result.
+
+## Mission spend ceiling
+
+New Mission cost records default to **USD 1.00**. `MISSION_MODEL_COST_BUDGET_USD` remains the deployment override. Existing Durable Object records keep their persisted ceilings; the new default applies to newly created Mission records. A deployment override continues to control the default for new records.
+
+## Preflight reservation
+
+Before every xAI Responses request, the adapter reserves the larger of:
+- the minimum reservation floor (USD 0.01); and
+- a conservative request estimate derived from serialized text/tool input, a separate per-image token allowance (so base64 screenshot bytes are not miscounted as text tokens), the model's published input/output prices, the configured maximum output tokens, long-context pricing and a 25% margin.
+
+The reservation is made before network I/O. If the Mission has insufficient remaining budget, the provider is not contacted. Production Worker model construction also requires the durable Mission budget adapter; if that adapter is unavailable, paid xAI model construction fails closed rather than silently running unmetered. Provider-reported usage wins at settlement; token-derived usage is next; if usage is absent, the full reservation is charged conservatively. An outcome that cannot be established remains reserved and is charged conservatively on expiry.
+
+This is a preflight exposure bound based on the maintained price table, not a guarantee against a provider changing prices or billing rules without notice. Actual provider cost is reconciled and any overrun remains visible.
+## Retry and request de-duplication
+
+- Only provider errors explicitly marked safe to retry (notably an HTTP 429 rejection) are automatically retried.
+- Network failures, timeouts, upstream 5xx responses and incomplete streams are treated as ambiguous because the provider may already have accepted or billed the request. They are not automatically replayed.
+- Paid xAI timeout retries default to zero; local Ollama retains one timeout recovery attempt for non-trivial work.
+- The reasoning-effort compatibility retry only runs when the provider identifies that exact parameter as unsupported. Generic 400/policy failures are not resent.
+- Explicit 429 rejections release their reservation using reported usage or a zero-cost rejection estimate. Documented policy-violation responses reconcile at the USD 0.05 fee when no provider usage is supplied.
+- Identical web_search and x_search queries share an in-flight/success result within a Mission run. Ambiguous failures stay cached for that run; only a safe 429 can be replayed.
+- Model and search requests use a stable per-run prompt_cache_key; xAI reports exact per-request costs including cached input and server-side tool usage.
+
+## Paid search tools
+
+search_web and x_search previously called the xAI Responses API directly without using the Mission model-cost ledger. They now reserve and settle through the same durable Mission budget as chat. Search requests set max_turns (3 for web search, 2 for X search), retain provider usage telemetry, and reconcile X Search's per-post/profile fees when only token estimates are available. X Search remains on xAI by design.
+
+## Image generation
+
+Grok Imagine generation/editing now reserves against the **same Mission-wide cost ceiling** as chat and paid search before provider I/O. The project still retains its separate durable asset-category allowance (default USD 5 per project) as a cumulative cross-Mission cap; it is a subordinate category limit, not a second Mission spend authority. Both reservations must succeed before the provider is contacted, and a category-cap refusal releases the Mission reservation. Generation reserves USD 0.08 (the maximum 2K/medium output rate); editing reserves USD 0.09 (2K/medium output plus the USD 0.01 input-image fee). These bounds follow xAI's published pricing and should be reviewed when the provider price table changes. Provider-reported usage wins at settlement; an ambiguous outcome is charged at the full reservation on conservative expiry. A budget denial or local preflight failure does not consume one of the run's image-generation slots or the provider-failure allowance.
+
+## Capability policy
+
+No general tool catalogue, browser capability, research role or Mission execution budget is removed. The controls prevent duplicate paid requests, account for actual spend, and de-duplicate identical work; they do not restrict the agent's ability to navigate, inspect, research, delegate or repair when the task requires it.
+
+## Explicit non-goals / remaining work
+
+- This is a per-Mission ceiling, not a global daily or account-wide xAI spend cap.
+- The xAI Management API integration remains read-only; it does not change account spending limits.
+- Gemini/Groq adapters are not enabled by this change. Public-data routing to another provider requires a separately reviewed provider adapter, current data-retention/training policy review, secret handling and quality benchmarks.
+- A live paid-provider test is not part of CI. Unit tests use mocked provider responses.

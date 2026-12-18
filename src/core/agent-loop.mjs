@@ -67,7 +67,7 @@ export function memoryIdempotencyStore() {
   }
  };
 }
-export function runPolicy({maxSteps=12,maxToolCalls=24,maxCallsPerStep=6,maxRunMs=180000,modelTimeoutMs=120000,modelIdleTimeoutMs=null,toolTimeoutMs=30000,maxToolInputChars=16000,maxModelRetries=2,maxModelTimeoutRetries=1,retryBaseDelayMs=250,
+export function runPolicy({maxSteps=12,maxToolCalls=24,maxCallsPerStep=6,maxRunMs=180000,modelTimeoutMs=120000,modelIdleTimeoutMs=null,toolTimeoutMs=30000,maxToolInputChars=16000,maxModelRetries=2,maxModelTimeoutRetries=0,retryBaseDelayMs=250,
  stallNoteAfter=3,stallStopAfter=6,maxOpenPlanContinuations=2,maxContextChars=240000,budgetNoteStepsLeft=10,rebasedToolChars=6000,maxContextImages=4}={}) {
  return {maxSteps,maxToolCalls,maxCallsPerStep,maxRunMs,modelTimeoutMs,modelIdleTimeoutMs,toolTimeoutMs,maxToolInputChars,maxModelRetries,maxModelTimeoutRetries,retryBaseDelayMs,
   stallNoteAfter,stallStopAfter,maxOpenPlanContinuations,maxContextChars,budgetNoteStepsLeft,rebasedToolChars,maxContextImages};
@@ -413,7 +413,8 @@ export async function runAgent({
      ? Math.max(0,policy.maxModelTimeoutRetries) : 1;
     const retryLimit=error?.message==='MODEL_TIMEOUT'
      ? Math.min(policy.maxModelRetries,timeoutRetryLimit) : policy.maxModelRetries;
-    if(error?.message==='AGENT_ABORTED'||error?.message==='RUN_TIME_BUDGET'||!RETRYABLE_MODEL_ERRORS.has(error?.message)||attempt>=retryLimit)break;
+    const explicitlyRetryable=error?.retryable===true||(error?.message==='MODEL_TIMEOUT'&&timeoutRetryLimit>0);
+    if(error?.message==='AGENT_ABORTED'||error?.message==='RUN_TIME_BUDGET'||!explicitlyRetryable||!RETRYABLE_MODEL_ERRORS.has(error?.message)||attempt>=retryLimit)break;
     if(error?.message==='MODEL_TIMEOUT') {
      messages.push({role:'system',content:'CONTINUATION RECOVERY: The previous model request timed out. Treat every existing tool message and durable receipt as authoritative; some actions may already have completed before this continuation began. Never repeat an acknowledged action or infer success beyond its receipt. Re-read the latest tool outputs and continue with one concise, concrete next action. If the task is too broad for one response, make the next safe increment rather than restarting the task.'});
     }

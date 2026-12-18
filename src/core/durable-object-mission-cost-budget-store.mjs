@@ -1,4 +1,4 @@
-const DEFAULT_BUDGET_MICRO_USD = 5_000_000;
+const DEFAULT_BUDGET_MICRO_USD = 1_000_000;
 const DEFAULT_RESERVATION_MICRO_USD = 150_000;
 const DEFAULT_TTL_MS = 15 * 60_000;
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
@@ -74,7 +74,7 @@ export function createDurableObjectMissionCostBudgetStore({
   return Object.freeze({
     reserve({ missionId, reservationId, amountMicroUsd = reservationMicroUsd } = {}) {
       if (typeof reservationId !== 'string' || !UUID.test(reservationId) ||
-          !validMicro(amountMicroUsd) || amountMicroUsd < 1 || amountMicroUsd > budgetMicroUsd) {
+          !validMicro(amountMicroUsd) || amountMicroUsd < 1) {
         throw new Error('MISSION_COST_RESERVATION_INVALID');
       }
       const key = keyFor(missionId);

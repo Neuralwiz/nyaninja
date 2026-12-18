@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  chatAgentPolicy, chatReasoningEffort, isQuickBoundedGameRequest,
+  chatAgentPolicy, chatReasoningEffort, chatModelForMessage, isQuickBoundedGameRequest,
   isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools,
   sourcesReadFromReceipts, swedishToolLabel
 } from '../src/runner/chat-policy.mjs';
@@ -14,15 +14,38 @@ test('chat policy keeps bounded-game optimization narrow and backwards compatibl
   assert.equal(chatReasoningEffort({ message: prompt }), 'low');
   assert.equal(chatReasoningEffort({ message: 'Bygg ett stort RPG med berättelse' }), 'medium');
   assert.equal(chatReasoningEffort({ message: 'Explain DNS' }), null);
+  assert.equal(chatReasoningEffort({ message: 'What is the latest game engine news?' }), null);
+  assert.equal(chatReasoningEffort({ message: 'Build a multiplayer open-world game' }), 'medium');
+});
+
+test('chat model routing uses the economical model by default and escalates complex engineering', () => {
+  assert.equal(chatModelForMessage({ message: 'Explain DNS' }), 'grok-4.3');
+  assert.equal(chatModelForMessage({ message: 'How is NyaNinja doing today?' }), 'grok-4.3');
+  assert.equal(chatModelForMessage({ message: 'What is the latest game engine news?' }), 'grok-4.3');
+  assert.equal(chatModelForMessage({ message: 'Explain what a roguelike is' }), 'grok-4.3');
+  assert.equal(chatModelForMessage({ message: 'Build a multiplayer open-world game' }), 'grok-4.7');
+  assert.equal(chatModelForMessage({ message: 'Audit NyaNinja for unnecessary paid API calls and security bugs' }), 'grok-4.7');
+  assert.equal(chatModelForMessage({ message: 'Can the webagent sign into a site?' }), 'grok-4.3');
+  assert.equal(chatModelForMessage({ message: 'What is NyaNinja?' }), 'grok-4.3');
+  assert.equal(chatModelForMessage({ message: 'Explain Godot' }), 'grok-4.3');
+  assert.equal(chatModelForMessage({ message: 'How does the WebAgent work?' }), 'grok-4.3');
+  assert.equal(chatModelForMessage({ message: 'Skapa ett enkelt Snake-spel' }), 'grok-4.3');
+  assert.equal(chatModelForMessage({ message: 'Refactor the NyaNinja agent-model gateway and verify the full chain' }), 'grok-4.7');
+  assert.equal(chatModelForMessage({ message: 'Build a multiplayer open-world game' }), 'grok-4.7');
 });
 
 test('chat policy preserves mission execution budgets', () => {
   const quick = chatAgentPolicy({ message: 'Skapa ett enkelt Snake-spel' });
   const normal = chatAgentPolicy({ message: 'Explain DNS' });
+  const paidNormal = chatAgentPolicy({ message: 'Explain DNS', modelProvider: 'xai' });
+  const localNormal = chatAgentPolicy({ message: 'Explain DNS', modelProvider: 'ollama' });
   assert.equal(quick.maxSteps, 36);
   assert.equal(quick.maxToolCalls, 56);
   assert.equal(normal.maxSteps, 100);
   assert.equal(normal.maxToolCalls, 300);
+  assert.equal(paidNormal.maxModelTimeoutRetries, 0);
+  assert.equal(localNormal.maxModelTimeoutRetries, 1);
+  assert.equal(quick.maxModelTimeoutRetries, 0);
 });
 
 test('asset scope follows current task and product intent', () => {

@@ -61,13 +61,31 @@ export function projectAssetScopeForGoal(goal = '', currentMessage = '') {
 }
 
 /** Keep bounded arcade requests responsive without weakening the normal mission policy. */
+/** Select the economical model by default; reserve the stronger model for genuinely complex work. */
+function isGameEngineeringIntent(value = '') {
+  const text = String(value ?? '');
+  return (isGameTaskRequest(text) &&
+    /\b(?:build|create|develop|design|implement|engineer|optimize|repair|refactor|skapa|bygg|gör(?:a)?|utveckla|designa|implementera|optimera|reparera)\b/i.test(text)) ||
+    /\b(?:multiplayer|open[- ]world|procedural generation|physics system|game engine architecture|3d game|full game production)\b/i.test(text);
+}
+
+export function chatModelForMessage({ message = '' } = {}) {
+  const value = String(message ?? '').trim();
+  if (!value || isQuickBoundedGameRequest(value)) return 'grok-4.3';
+  const gameEngineeringIntent = isGameEngineeringIntent(value);
+  const expertIntent = /\b(?:architecture|architect|refactor|debug|debugging|repair|implement|code|codebase|repository|security|deploy|audit|review|analyze|analysis|optimization|optimize|billing|credits|cost|bug|bugs|robust|risk|mission runtime|end[- ]to[- ]end|full chain|deep dive|complex reasoning|felsök|buggar|kostnad|krediter|granska|granskning|optimera|säkerhet|reparera|omstrukturera|implementera|arkitektur|djupdyk|verifiera hela kedjan)\b/i.test(value) ||
+    value.length >= 1200 ||
+    gameEngineeringIntent;
+  return expertIntent ? 'grok-4.7' : 'grok-4.3';
+}
+
 export function chatReasoningEffort({ message = '' } = {}) {
   if (isQuickBoundedGameRequest(message)) return 'low';
-  if (isGameTaskRequest(message)) return 'medium';
+  if (isGameEngineeringIntent(message)) return 'medium';
   return null;
 }
 
-export function chatAgentPolicy({ message = '' } = {}) {
+export function chatAgentPolicy({ message = '', modelProvider = 'xai' } = {}) {
   const quickGame = isQuickBoundedGameRequest(message);
   return runPolicy({
     maxSteps: quickGame ? 36 : 100,
@@ -77,7 +95,9 @@ export function chatAgentPolicy({ message = '' } = {}) {
     modelTimeoutMs: quickGame ? 240_000 : 300_000,
     modelIdleTimeoutMs: 75_000,
     maxModelRetries: quickGame ? 1 : 2,
-    maxModelTimeoutRetries: quickGame ? 0 : 1,
+    // Paid provider timeouts are ambiguous: the request may already have been billed.
+    // Local Ollama can safely retry because it does not create another paid API charge.
+    maxModelTimeoutRetries: modelProvider === 'ollama' && !quickGame ? 1 : 0,
     toolTimeoutMs: quickGame ? 180_000 : 360_000,
     maxToolInputChars: 56_000
   });

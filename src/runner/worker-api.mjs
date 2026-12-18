@@ -2,7 +2,7 @@ import { CHAT_IMAGE, CHAT_IMAGE_LIMIT, chatEvent, chatSseResponse, validChatImag
 import { missionHistoryFromEvents, projectChatMessagesFromEvents, buildProjectMemoryContext } from './project-memory-projection.mjs';
 import { projectChatAgentActivityFromEvent, projectChatActivityFromEvents } from './chat-activity-projection.mjs';
 export { projectChatMessagesFromEvents, buildProjectMemoryContext, projectChatActivityFromEvents };
-import { chatAgentPolicy, chatReasoningEffort, isQuickBoundedGameRequest, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel } from './chat-policy.mjs';
+import { chatAgentPolicy, chatReasoningEffort, chatModelForMessage, isQuickBoundedGameRequest, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel } from './chat-policy.mjs';
 export { chatAgentPolicy, chatReasoningEffort, isQuickBoundedGameRequest, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel };
 export { publicRepairControlEnvironment } from './worker-environment.mjs';
 import { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildPlayableArtifactEvent, buildArtifactStreamEvents } from './artifact-browser-contract.mjs';
@@ -32,6 +32,7 @@ import { captureActivePageScreenshot, screenshotDataUrl } from '../core/screensh
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { generateXaiGameImage, editXaiGameImage } from './xai-image-generation.mjs';
+import { createMissionAssetCostBudget } from '../core/mission-asset-cost-budget.mjs';
 import { decodeCanonicalBase64 } from '../core/base64-validation.mjs';
 import { auditProjectAssetUsage, collectRenderedAnimationAssetEvidence, collectRenderedSpriteAssetEvidence, referencedProjectAssetPaths } from '../core/project-asset-audit.mjs';
 import { inspectRasterImage, buildGameAssetAnimationSequence } from '../core/game-asset-animation-sequence.mjs';
@@ -51,6 +52,7 @@ import { validateRequirementContract } from '../core/requirement-contract.mjs';
 import { createGameFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, playtestStatusLabel, createGameRuntimeKitTool, createGameMomentsTool, createSlotDesignMathTool, needsClosingRetest, closingRetestReceipt } from './game-proof-integration.mjs';
 import { createNyaNinjaRuntime } from '../core/runtime.mjs';
 import { createXaiResponsesModel } from '../repair/xai-responses-model.mjs';
+import { runXaiSearchRequest } from './xai-search-adapter.mjs';
 import { createOllamaChatModel } from './ollama-chat-model.mjs';
 import { createXaiCredits } from '../core/xai-credits.mjs';
 import { ToolRegistry } from '../core/tool-registry.mjs';
@@ -559,34 +561,39 @@ function webSources(result, query = '') {
   }
   return filterSearchSourcesForIntent(query, sources).slice(0, 12);
 }
-async function searchWebWithXai(apiKey, query, signal, { tool = 'web_search' } = {}) {
+async function searchWebWithXai(apiKey, query, signal, { tool = 'web_search', costBudget, runId, cache = null } = {}) {
   if (typeof query !== 'string' || !query.trim() || query.length > 400) throw new Error('SEARCH_QUERY_INVALID');
-  const xPrompt = 'Search X (Twitter) for this query. Return (1) a short summary of what people and official accounts are saying, with dates, and (2) a numbered list of the 6-10 most relevant posts or threads, each as: author — exact post URL — one line on what it says. Prefer official, expert and first-hand accounts; flag rumours as unconfirmed. Query: ';
-  const upstream = await fetch('https://api.x.ai/v1/responses', {
-    method: 'POST',
-    headers: { authorization: 'Bearer ' + apiKey, 'content-type': 'application/json' },
-    body: JSON.stringify({
-      model: 'grok-4.7',
-      input: [{ role: 'user', content: tool === 'x_search' ? xPrompt + query.trim() : 'Search the web for this query. Return a short factual summary and up to 8 relevant results with title, exact URL and why each result matches. For a login or self-assessment task, first identify the named service, preserve any exact domain the user supplied, and search only for that service official site or first-party portal. Distinguish a search candidate from a verified official destination. Never invent a URL. Exclude app-store listings, app marketing pages, unrelated regional authorities and third-party directories as login destinations. If you cannot establish a plausible first-party candidate, say so and ask for the missing service detail rather than browsing unrelated results. Query: ' + query.trim() }],
-      tools: [{ type: tool }],
-      tool_choice: 'auto',
-      include: [tool + '_call.action.sources'],
-      max_output_tokens: 1200,
-      store: false
-    }),
-    signal
-  });
-  if (!upstream.ok) throw new Error(upstream.status === 429 ? 'XAI_RATE_LIMITED' : tool === 'x_search' ? 'XAI_X_SEARCH_FAILED' : 'XAI_WEB_SEARCH_FAILED');
-  const result = await upstream.json();
-  const sources = webSources(result, query);
-  let answer = sanitizePortalSearchAnswer(query, responseText(result).slice(0, 6000), sources);
-  if (isPortalDiscoveryQuery(query) && !isAppDirectoryQuery(query)) {
-    if (!sources.length) answer += '\nNo plausible first-party portal candidate was found in the returned search sources. Do not open an app-store listing or unrelated page; refine the service identity or ask the owner.';
-    else answer += '\nPortal discovery status: candidate links only, not yet verified official login endpoints. Inspect the first-party service site and follow its own sign-in navigation before opening a login page.';
+  const cacheKey = tool + ':' + query.trim().toLocaleLowerCase('en-US').replace(/\\s+/g, ' ');
+  const load = async () => {
+    const result = await runXaiSearchRequest({ apiKey, query, signal, tool, costBudget, runId });
+    const sources = webSources(result, query);
+    let answer = sanitizePortalSearchAnswer(query, responseText(result).slice(0, 6000), sources);
+    if (isPortalDiscoveryQuery(query) && !isAppDirectoryQuery(query)) {
+      if (!sources.length) answer += '\nNo plausible first-party portal candidate was found in the returned search sources. Do not open an app-store listing or unrelated page; refine the service identity or ask the owner.';
+      else answer += '\nPortal discovery status: candidate links only, not yet verified official login endpoints. Inspect the first-party service site and follow its own sign-in navigation before opening a login page.';
+    }
+    return { answer, sources, cost: result.nyaninjaCost ?? null, ...(isPortalDiscoveryQuery(query) && !isAppDirectoryQuery(query) ? {
+      intent: { kind: 'portal_discovery', status: sources.length ? 'candidates_found' : 'no_matching_candidates', candidatesAreVerified: false }
+    } : {}) };
+  };
+  if (!(cache instanceof Map)) return load();
+  let pending = cache.get(cacheKey);
+  if (pending) {
+    await pending;
+    return {
+      answer: 'This exact search was already executed earlier in this Mission. Reuse its earlier answer and citations; no additional provider request was made.',
+      sources: [], cost: { costUsd: 0, costSource: 'cached' }, cached: true
+    };
   }
-  return { answer, sources, ...(isPortalDiscoveryQuery(query) && !isAppDirectoryQuery(query) ? {
-    intent: { kind: 'portal_discovery', status: sources.length ? 'candidates_found' : 'no_matching_candidates', candidatesAreVerified: false }
-  } : {}) };
+  pending = load();
+  cache.set(cacheKey, pending);
+  try { return await pending; }
+  catch (error) {
+    // Only an explicit provider 429 is safe to replay. Keep ambiguous outcomes cached
+    // for this Mission so a model tool-loop cannot unknowingly submit the same paid search twice.
+    if (error?.retryable === true && cache.get(cacheKey) === pending) cache.delete(cacheKey);
+    throw error;
+  }
 }
 // Owner-facing Swedish names for tools; the English tool descriptions are for the model only.
 const HANDOFF_WAIT_MS = 270_000;
@@ -1261,7 +1268,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const localModelSelected = env.MODEL_PROVIDER === 'ollama';
   const createConfiguredChatModel = maxOutputTokens => localModelSelected
     ? createOllamaChatModel({ baseUrl: env.OLLAMA_BASE_URL, model: env.OLLAMA_MODEL || 'qwen3.5:4b', maxOutputTokens })
-    : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, maxOutputTokens, reasoningEffort: 'low', costBudget: missionModelCostBudget });
+    : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, model: 'grok-4.3', maxOutputTokens, reasoningEffort: 'low', costBudget: missionModelCostBudget, requireCostBudget: true });
   const subNinjaModel = localModelSelected
     ? createConfiguredChatModel(1200)
     : (typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim() ? createConfiguredChatModel(1200) : null);
@@ -1325,34 +1332,36 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       if (restored.digest === saved.digest && restored.sourceDigest === saved.sourceDigest) gameRequirementContract = restored;
     } catch {}
   }
-  // The durable project budget is the primary spend guard; this is only a secondary runaway-call ceiling.
-  // Per-run image cap. Sets run up to six images; the USD budget gate remains the real spend limit.
+  // The Mission ledger is the aggregate spend ceiling; the project ledger is an additional asset-category cap.
+  // This per-run count ceiling is a runaway-call guard, not a replacement for either monetary budget.
   const MAX_GAME_ASSET_GENERATIONS_PER_RUN = 12;
   const MAX_GAME_ASSET_FAILED_CALLS_PER_RUN = 6;
   const MAX_GAME_ASSET_GENERATION_RESERVATION_USD = 0.08;
   const MAX_GAME_ASSET_EDIT_RESERVATION_USD = 0.09;
   let gameAssetGenerationCalls = 0;
   let gameAssetFailedCalls = 0;
+  const missionAssetSpendBudget = missionModelCostBudget &&
+    typeof projectCoordinator?.reserveGameAssetBudget === 'function' &&
+    typeof projectCoordinator?.settleGameAssetBudget === 'function'
+    ? createMissionAssetCostBudget({
+        missionBudget: missionModelCostBudget,
+        projectBudget: {
+          reserve: input => projectCoordinator.reserveGameAssetBudget(input),
+          settle: input => projectCoordinator.settleGameAssetBudget(input)
+        }
+      })
+    : null;
   const reserveGameAssetSpend = async amountUsd => {
-    if (typeof projectCoordinator?.reserveGameAssetBudget !== 'function') throw new Error('GAME_ASSET_BUDGET_UNAVAILABLE');
-    const reservationId = randomUUID();
-    const result = await projectCoordinator.reserveGameAssetBudget({ reservationId, amountUsd });
-    if (!result?.reserved) throw new Error(result?.reason || 'GAME_ASSET_BUDGET_EXHAUSTED');
-    return { reservationId, amountUsd, settled: false };
+    if (!missionAssetSpendBudget) throw new Error('MISSION_COST_BUDGET_UNAVAILABLE');
+    return missionAssetSpendBudget.reserve({ amountUsd });
   };
   const settleGameAssetSpend = async (reservation, usage, outcome) => {
-    if (!reservation || reservation.settled) return null;
-    const reported = usage?.costUsd;
-    const hasProviderCost = typeof reported === 'number' && Number.isFinite(reported) && reported >= 0;
-    const actualCostUsd = hasProviderCost ? reported : reservation.amountUsd;
-    const result = await projectCoordinator.settleGameAssetBudget({
-      reservationId: reservation.reservationId, actualCostUsd,
-      costSource: hasProviderCost ? 'provider' : 'conservative_estimate', outcome
-    });
-    reservation.settled = true;
-    emit({ type: 'workspace.asset_budget_updated', ...(result?.budget ?? {}),
-      costUsd: actualCostUsd, costSource: hasProviderCost ? 'provider' : 'conservative_estimate' });
-    return result;
+    if (!missionAssetSpendBudget || !reservation || reservation.settled) return null;
+    const settled = await missionAssetSpendBudget.settle({ reservation, usage, outcome });
+    emit({ type: 'workspace.asset_budget_updated', ...(settled?.project?.budget ?? {}),
+      costUsd: settled?.actualCostUsd ?? null, costSource: settled?.projectCostSource ?? null,
+      missionCostUsd: settled?.actualCostUsd ?? null, missionCostSource: settled?.missionCostSource ?? null });
+    return settled?.project ?? null;
   };
   const runIntegratedRepair = async ({ snapshot, repairContext }) => {
     const skip = reason => {
@@ -1608,7 +1617,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     concurrency: 'parallel',
     execute: async ({ query }, context) => {
       const constrainedQuery = constrainPortalSearchQuery(query, body.message);
-      return rememberSearch(await searchWebWithXai(env.XAI_API_KEY, constrainedQuery, context.signal));
+      return rememberSearch(await searchWebWithXai(env.XAI_API_KEY, constrainedQuery, context.signal, { costBudget: missionModelCostBudget, runId: missionId, cache: xaiSearchCache }));
     }
   });
   registry.register({
@@ -1624,7 +1633,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       required: ['query'], additionalProperties: false
     },
     concurrency: 'parallel',
-    execute: async ({ query }, context) => rememberSearch(await searchWebWithXai(env.XAI_API_KEY, query, context.signal, { tool: 'x_search' }))
+    execute: async ({ query }, context) => rememberSearch(await searchWebWithXai(env.XAI_API_KEY, query, context.signal, { tool: 'x_search', costBudget: missionModelCostBudget, runId: missionId, cache: xaiSearchCache }))
   });
   }
 
@@ -1633,13 +1642,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   // per-run cache so paging through a long document does not refetch it.
   const webReadCache = new Map();
   // Everything this run actually read or searched: the evidence the answer's facts are checked against.
-  const evidencePages = new Map(), evidenceSearches = [];
+  const evidencePages = new Map(), evidenceSearches = [], xaiSearchCache = new Map();
   const rememberPage = doc => {
     if (doc?.url && typeof doc.text === 'string' && doc.text) {
       evidencePages.set(doc.url, { url: doc.url, text: doc.text + (doc.structured?.length ? '\n' + JSON.stringify(doc.structured) : '') });
     }
   };
   const rememberSearch = result => {
+    if (result?.cached === true) return result;
     const text = String(result?.answer ?? '');
     const urls = [...(Array.isArray(result?.sources) ? result.sources.map(source => source?.url).filter(Boolean) : []), ...linksIn(text)];
     evidenceSearches.push({ text, urls });
@@ -3289,15 +3299,18 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               throw new Error('PROJECT_ASSET_GENERATION_RUN_LIMIT');
             }
             const generationNumber = ++gameAssetGenerationCalls;
+            let providerRequestStarted = false;
             let providerReturnedImage = false;
-            const budgetReservation = await reserveGameAssetSpend(MAX_GAME_ASSET_GENERATION_RESERVATION_USD);
-            emit({
-              type: 'workspace.asset_generation_started', scope, assetId, pathBase,
-              model: 'grok-imagine-image-2.0', resolution, quality,
-              generationNumber, generationLimit: MAX_GAME_ASSET_GENERATIONS_PER_RUN,
-              budgetReservationUsd: budgetReservation.amountUsd
-            });
+            let budgetReservation = null;
             try {
+              budgetReservation = await reserveGameAssetSpend(MAX_GAME_ASSET_GENERATION_RESERVATION_USD);
+              emit({
+                type: 'workspace.asset_generation_started', scope, assetId, pathBase,
+                model: 'grok-imagine-image-2.0', resolution, quality,
+                generationNumber, generationLimit: MAX_GAME_ASSET_GENERATIONS_PER_RUN,
+                budgetReservationUsd: budgetReservation.amountUsd
+              });
+              providerRequestStarted = true;
               const generated = await generateXaiGameImage({
                 apiKey: env.XAI_API_KEY, prompt: styledPrompt, aspectRatio, resolution, quality, signal: context?.signal
               });
@@ -3332,8 +3345,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             } catch (error) {
               // A provider failure produced no image, so it does not spend one of the run's images;
               // repeated failures have their own cap and the durable USD budget still applies.
-              if (!providerReturnedImage) { gameAssetGenerationCalls--; gameAssetFailedCalls++; }
-              await settleGameAssetSpend(budgetReservation, null, 'failed');
+              if (!providerRequestStarted) gameAssetGenerationCalls--;
+              else if (!providerReturnedImage) { gameAssetGenerationCalls--; gameAssetFailedCalls++; }
+              if (budgetReservation) await settleGameAssetSpend(budgetReservation, error?.usage ?? null, 'failed');
               emit({ type: 'workspace.asset_generation_failed', assetId, code: String(error?.message ?? 'XAI_IMAGE_GENERATION_FAILED').slice(0, 120) });
               throw error;
             }
@@ -3422,6 +3436,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               throw new Error('PROJECT_ASSET_GENERATION_RUN_LIMIT');
             }
             const generationNumber = ++gameAssetGenerationCalls;
+            let providerRequestStarted = false;
             let providerReturnedImage = false;
             let budgetReservation = null;
             emit({ type: 'workspace.asset_edit_started', assetId, path: existing.path,
@@ -3441,6 +3456,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               budgetReservation = await reserveGameAssetSpend(MAX_GAME_ASSET_EDIT_RESERVATION_USD);
               emit({ type: 'workspace.asset_budget_reservation_started',
                 budgetReservationUsd: budgetReservation.amountUsd, generationNumber });
+              providerRequestStarted = true;
               const edited = await editXaiGameImage({
                 apiKey: env.XAI_API_KEY, prompt: editPrompt, sourceBytes,
                 sourceContentType: existing.contentType, aspectRatio, resolution, quality, signal: context?.signal
@@ -3472,8 +3488,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             } catch (error) {
               // A provider failure produced no image, so it does not spend one of the run's images;
               // repeated failures have their own cap and the durable USD budget still applies.
-              if (!providerReturnedImage) { gameAssetGenerationCalls--; gameAssetFailedCalls++; }
-              if (budgetReservation) await settleGameAssetSpend(budgetReservation, null, 'failed');
+              if (!providerRequestStarted) gameAssetGenerationCalls--;
+              else if (!providerReturnedImage) { gameAssetGenerationCalls--; gameAssetFailedCalls++; }
+              if (budgetReservation) await settleGameAssetSpend(budgetReservation, error?.usage ?? null, 'failed');
               emit({ type: 'workspace.asset_edit_failed', assetId,
                 code: String(error?.message ?? 'XAI_IMAGE_EDIT_FAILED').slice(0, 120) });
               throw error;
@@ -4193,9 +4210,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       })
     });
   }
+  const selectedChatModel = chatModelForMessage({ message: ownerGoal + '\n' + body.message });
+  const selectedChatMaxOutputTokens = selectedChatModel === 'grok-4.7' ? 8192 : 4096;
   const model = localModelSelected
     ? createConfiguredChatModel(8192)
-    : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, maxOutputTokens: 8192, reasoningEffort: chatReasoningEffort({ message: body.message }), costBudget: missionModelCostBudget });
+    : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, model: selectedChatModel, maxOutputTokens: selectedChatMaxOutputTokens, reasoningEffort: chatReasoningEffort({ message: body.message }), costBudget: missionModelCostBudget, requireCostBudget: true });
   const history = [
     { role: 'system', content: [
       'You are NyaNinja, an autonomous engineering and game-creation agent.',
@@ -4319,7 +4338,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           return snapshot?.revision;
         }
       : null,
-    policy: chatAgentPolicy({ message: body.message }),
+    policy: chatAgentPolicy({ message: body.message, modelProvider: localModelSelected ? 'ollama' : 'xai' }),
     onEvent: emit, signal
   });
     // Close the loop deterministically: never stop a game mission on source the playtester never saw.
