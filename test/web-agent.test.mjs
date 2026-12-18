@@ -207,7 +207,7 @@ test('browser tools run fixed programs, verify the result and never report a bro
   assert.deepEqual(snapshot.inputSchema.properties.maxText, { type: 'integer', minimum: 1000, maximum: 20000 });
   const observed = await snapshot.execute({ maxText: 9000 });
   assert.equal(observed.status, 'ok');
-  assert.match(programs.at(-1), /\\\"maxText\\\":9000/);
+  assert.match(programs.at(-1), /"maxText":9000/);
   assert.equal(snapshot.toReceiptOutput({ output: observed }).screenshot.delivered, true);
   assert.equal(observed.snapshot.websiteMap.schema, 'nyaninja/website-map/v1');
   const receipt = snapshot.toReceiptOutput({ output: observed });
