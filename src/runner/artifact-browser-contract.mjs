@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { Buffer } from 'node:buffer';
 import { isProjectResourceError } from '../adapters/game/artifact-gameplay-probe.mjs';
 import { WEB_DESIGN_AUDIT_EXPRESSION, WEB_PERF_PROBE, webDesignFindings } from '../core/web-design-audit.mjs';
 
@@ -256,6 +258,10 @@ export function summarizeBuildArtifactBrowserRun(result, artifactDigest, inspect
     ['image/jpeg', 'image/png', 'image/webp'].includes(screenshot.mediaType) &&
     typeof screenshot.data === 'string' && screenshot.data.length > 0 &&
     screenshot.data.length <= 3_000_000;
+  // Persist only the digest, never the screenshot bytes, in Mission evidence.
+  const screenshotDigest = screenshotCaptured
+    ? createHash('sha256').update(Buffer.from(screenshot.data, 'base64')).digest('hex')
+    : null;
   const status = pageErrors.length || consoleErrors.length || resourceErrors.length || inspection.failedImages?.length
     ? 'failed'
     : inspection.readyState === 'complete' && screenshotCaptured ? 'inspected' : 'inconclusive';
@@ -327,7 +333,8 @@ export function summarizeBuildArtifactBrowserRun(result, artifactDigest, inspect
     pageErrors,
     consoleErrors,
     resourceErrors,
-    screenshotCaptured
+    screenshotCaptured,
+    screenshotDigest
   };
 }
 
