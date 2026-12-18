@@ -455,3 +455,23 @@ test('Mission erasure removes its persisted continuation authorization', async (
   assert.deepEqual(await store.eraseContinuation({ missionId: identity.missionId }), { erased: true });
   assert.equal(await store.getContinuationAuthorization({ missionId: identity.missionId }), null);
 });
+
+test('continuation run is hard-bounded by owner authorization expiry', async () => {
+  const store = createDurableObjectMissionRunLeaseStore({ storage: storage() });
+  await claim(store);
+  await store.settle({ ...identity, generation: 1, status: 'completed', now: 1_500 });
+  await continuationAuthorization(store, { expiresAt: 2_500 });
+
+  const started = await store.claimContinuation(continuationClaim({ now: 2_000 }));
+  assert.equal(started.claimed, true);
+  assert.equal(started.continuationDeadlineAt, 2_500);
+
+  const proof = {
+    missionId: identity.missionId, authorizationId: 'authorization-0001',
+    claimId: 'continuation-claim-0001', runId: 'next-run', attemptId: 'next-attempt',
+    generation: 2, planDigest: continuationPlanDigest, now: 2_499
+  };
+  assert.equal((await store.assertContinuationClaim(proof)).valid, true);
+  await assert.rejects(() => store.assertContinuationClaim({ ...proof, now: 2_500 }),
+    /MISSION_CONTINUATION_CLAIM_REJECTED/);
+});
