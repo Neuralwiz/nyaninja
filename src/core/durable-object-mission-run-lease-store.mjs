@@ -82,6 +82,10 @@ export function createDurableObjectMissionRunLeaseStore({
         if (prior?.authorizationId === authorizationId) {
           const same = Object.keys(immutable).every(field => prior[field] === immutable[field]);
           if (!same) fail('MISSION_CONTINUATION_AUTHORIZATION_CONFLICT');
+          if (prior.revokedAt != null || prior.expiresAt <= now || prior.enabled !== true) {
+            result = { authorized: false, reason: 'MISSION_CONTINUATION_AUTHORIZATION_INACTIVE' };
+            return;
+          }
           result = { authorized: true, reused: true, authorization: clone(prior) };
           return;
         }
@@ -237,11 +241,11 @@ export function createDurableObjectMissionRunLeaseStore({
           return;
         }
         const generation = previousGeneration + 1;
-        const leaseExpiresAt = new Date(now + Math.min(leaseMs, authorization.maxRunMs)).toISOString();
+        const effectiveRunMs = Math.min(authorization.maxRunMs, budget.remainingRunMs);\n        const continuationDeadlineAt = now + effectiveRunMs;\n        const leaseExpiresAt = new Date(Math.min(now + leaseMs, continuationDeadlineAt)).toISOString();
         const claim = {
           claimId, missionId, projectId, planDigest,
           previousRunId, previousAttemptId, previousGeneration,
-          runId, attemptId, generation, checkpointDigest: checkpoint.digest,
+          runId, attemptId, generation, checkpointDigest: checkpoint.digest,\n          continuationDeadlineAt, remainingToolCalls: budget.remainingToolCalls,\n          remainingModelCostMicroUsd: budget.remainingModelCostMicroUsd,
           runnerSettlementDigest: settlement.status === 'reconciled' ? settlement.receiptDigest : null,
           claimedAt: now, leaseExpiresAt
         };
@@ -317,7 +321,11 @@ export function createDurableObjectMissionRunLeaseStore({
         if (!prior || prior.status !== 'running' || prior.runId !== input.runId ||
             prior.attemptId !== input.attemptId || prior.generation !== input.generation ||
             Date.parse(prior.leaseExpiresAt) <= input.now) return;
-        const leaseExpiresAt = new Date(input.now + leaseMs).toISOString();
+        const targetAt = Number.isSafeInteger(prior.continuationDeadlineAt)
+          ? Math.min(input.now + leaseMs, prior.continuationDeadlineAt)
+          : input.now + leaseMs;
+        if (targetAt <= input.now) return;
+        const leaseExpiresAt = new Date(targetAt).toISOString();
         storage.kv.put(key, { ...prior, leaseExpiresAt, updatedAt: new Date(input.now).toISOString() });
         renewed = true;
       });
