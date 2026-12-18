@@ -132,7 +132,7 @@ test('xAI adapter sends a configured reasoning effort and drops it once if the p
   let first = true;
   const fetchImpl = async (_url, init) => {
     bodies.push(JSON.parse(init.body));
-    if (first) { first = false; return new Response('{"error":{"code":"invalid_request"}}', { status: 400 }); }
+    if (first) { first = false; return new Response('{"error":{"code":"unsupported_parameter","param":"reasoning.effort","message":"reasoning.effort is not supported"}}', { status: 400 }); }
     return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
   };
   const model = createXaiResponsesModel({ apiKey: 'k', fetchImpl, reasoningEffort: 'low' });
@@ -216,6 +216,7 @@ test('large base64 screenshots use an image-token allowance instead of raw paylo
     apiKey: 'xai-test-secret',
     model: 'grok-4.3',
     maxOutputTokens: 64,
+    costReservationMicroUsd: 1_000,
     costBudget: {
       async reserve(input) { reservation = input; return { reserved: true }; },
       async settle() { return { settled: true }; }
@@ -362,6 +363,6 @@ test('xAI reasoning fallback is limited to a positively identified unsupported r
   assert.equal(result.text, 'ok');
   assert.equal(reservations.length, 2);
   assert.equal(settlements.length, 2);
-  assert.deepEqual(settlements.map(item => item.costSource), ['estimate', 'provider']);
+  assert.deepEqual(settlements.map(item => item.costSource), ['estimate', 'estimate']);
   assert.deepEqual(settlements.map(item => item.actualMicroUsd), [0, 80]);
 });
