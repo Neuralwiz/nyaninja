@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { canonicalJson } from '../../core/journal.mjs';
 import { createBrowserStagnationGuard } from './browser-stagnation-guard.mjs';
+import { BrowserWorldState } from './browser-world-state.mjs';
 import { buildWebsiteMap } from './website-intelligence.mjs';
 import { buildWebsiteAuditPlan, normalizeWebsiteAuditUrl, summarizeWebsiteAuditPage, websiteAuditOriginMatches } from './website-audit.mjs';
 import { normalizeBrowserNavigationUrl } from './browser-url-policy.mjs';
@@ -28,10 +29,14 @@ const safeError = raw => String(raw?.error ?? 'BROWSER_EXECUTION_FAILED').replac
 
 /** Receipt form of a browser output: never stores image bytes, records whether chat received one. */
 function browserReceipt(output) {
-  const { screenshot, snapshot, ...rest } = output ?? {};
+  const { screenshot, snapshot, worldState, ...rest } = output ?? {};
   return {
     ...sanitizeBrowserUrls(rest),
     ...(snapshot ? { snapshot: { url: sanitizeBrowserUrl(snapshot.url), title: snapshot.title, nodeCount: snapshot.nodes?.length ?? 0, totalNodes: snapshot.totalNodes ?? 0 } } : {}),
+    ...(worldState ? { worldState: {
+      seq: worldState.seq, digest: worldState.digest, observedAt: worldState.observedAt,
+      totalElements: worldState.totalElements, diff: worldState.diff
+    } } : {}),
     ...(snapshot?.websiteMap ? { websiteMap: {
       schema: snapshot.websiteMap.schema,
       digest: createHash('sha256').update(canonicalJson(snapshot.websiteMap)).digest('hex'),
@@ -63,6 +68,7 @@ export function createBrowserTools({
   // Durable scope is Mission-bound; this local copy avoids a storage read on every tool call.
   let tabScope = null;
   let tabScopeLoaded = false;
+  const browserWorldState = new BrowserWorldState();
   const loadTabScope = async () => {
     if (!tabScopeLoaded && typeof getTabScope === 'function') {
       tabScope = await getTabScope();
@@ -74,6 +80,7 @@ export function createBrowserTools({
     const raw = await runBrowser(code);
     // Browser Run may replace a native-dialog-frozen page. Its trusted recovery marker invalidates the old root.
     if (evidenceOf(raw)?.nyaninja?.recoveredBlockedPage) {
+      browserWorldState.clear();
       tabScope = await getTabScope?.() ?? null;
       tabScopeLoaded = true;
     } else if (raw?.status === 'error' && ['BROWSER_TAB_SCOPE_LOST', 'BROWSER_TAB_SCOPE_UNAVAILABLE'].includes(raw.error)) {
@@ -98,7 +105,11 @@ export function createBrowserTools({
       const evidence = evidenceOf(raw);
       const payload = evidence?.nyaninja;
       const output = payload?.snapshot
-        ? { status: 'ok', snapshot: { ...payload.snapshot, websiteMap: buildWebsiteMap(payload.snapshot) }, marked: payload.marked === true, notice: noticeOf(raw), screenshot: deliverableScreenshot(evidence) }
+        ? (() => {
+          const enrichedSnapshot = { ...payload.snapshot, websiteMap: buildWebsiteMap(payload.snapshot) };
+          const worldState = browserWorldState.observe('active', enrichedSnapshot);
+          return { status: 'ok', snapshot: enrichedSnapshot, worldState, marked: payload.marked === true, notice: noticeOf(raw), screenshot: deliverableScreenshot(evidence) };
+        })()
         : { status: 'failed', reason: payload?.error ?? safeError(raw), notice: noticeOf(raw), screenshot: null };
       emit({ type: 'execution.browser_completed', tool: 'browser_snapshot', status: output.status, success: output.status === 'ok' });
       return output;
