@@ -70,6 +70,25 @@ test('Mission continuation handoff is one-time, short-lived and bound to the exa
  }).authorized,false);
 });
 
+test('Mission continuation handoff requires every immutable claim binding at consumption', () => {
+ const store=createProjectOwnerAccessStore({storage:memoryStorage()});
+ store.authorize({projectId,projectKey:ownerKey});
+ const missing=store.issueMissionContinuationHandoff(handoffInput({claimId:'claim_missing_fields_123'}));
+ assert.equal(store.consumeMissionContinuationHandoff({
+   projectId,missionId,token:missing.token,now:20_000
+ }).authorized,false);
+
+ const changed=store.issueMissionContinuationHandoff(handoffInput({claimId:'claim_changed_fields_123'}));
+ assert.equal(store.consumeMissionContinuationHandoff({
+   projectId,missionId,token:changed.token,authorizationId,planDigest,
+   claimId:'claim_other_fields_123',runId,attemptId,generation:7,now:20_000
+ }).authorized,false);
+ assert.equal(store.consumeMissionContinuationHandoff({
+   projectId,missionId,token:changed.token,authorizationId,planDigest,
+   claimId:'claim_changed_fields_123',runId,attemptId,generation:7,now:20_001
+ }).authorized,false,'a mismatched presentation consumes the one-time token');
+});
+
 test('Mission continuation handoff rejects wrong mission, claim, generation and expiry without allowing replay', () => {
  const store=createProjectOwnerAccessStore({storage:memoryStorage()});
  store.authorize({projectId,projectKey:ownerKey});
