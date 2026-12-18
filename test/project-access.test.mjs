@@ -14,6 +14,34 @@ test('project access key is atomically claimed and subsequent requests are owner
  assert.deepEqual(store.authorize({projectId,projectKey:otherKey}),{authorized:false,claimed:false,reason:'PROJECT_ACCESS_DENIED'});
  assert.deepEqual(store.authorize({projectId:'d'.repeat(32),projectKey:ownerKey}),{authorized:false,claimed:false,reason:'PROJECT_ACCESS_DENIED'});
 });
+test('authorized owner binds the existing execution namespace without retaining the project key', () => {
+ const storage=memoryStorage();
+ const store=createProjectOwnerAccessStore({storage});
+ assert.equal(store.getExecutionNamespaceId({projectId}),null);
+ const expected='exec-'+createHash('sha256').update(projectId+':'+ownerKey).digest('hex');
+ assert.equal(store.authorize({projectId,projectKey:ownerKey}).authorized,true);
+ assert.equal(store.getExecutionNamespaceId({projectId}),expected);
+ assert.equal(store.authorize({projectId,projectKey:otherKey}).authorized,false);
+ assert.equal(store.getExecutionNamespaceId({projectId}),expected);
+ const ownerRecord=storage.kv.get('nyaninja:project-owner:v1');
+ assert.equal(ownerRecord.executionNamespaceId,expected);
+ assert.equal(JSON.stringify(ownerRecord).includes(ownerKey),false);
+ assert.equal(store.getExecutionNamespaceId({projectId:'d'.repeat(32)}),null);
+});
+
+test('legacy owner record gains the exact pre-existing execution namespace after owner proof', () => {
+ const storage=memoryStorage();
+ const store=createProjectOwnerAccessStore({storage});
+ const keySha256=createHash('sha256').update('nyaninja:project-owner:v1:'+ownerKey).digest('hex');
+ storage.kv.put('nyaninja:project-owner:v1',{schema:'nyaninja/project-owner/v1',projectId,keySha256,createdAt:new Date(0).toISOString()});
+ assert.equal(store.getExecutionNamespaceId({projectId}),null);
+ assert.equal(store.authorize({projectId,projectKey:otherKey}).authorized,false);
+ assert.equal(store.getExecutionNamespaceId({projectId}),null);
+ assert.equal(store.authorize({projectId,projectKey:ownerKey}).authorized,true);
+ assert.equal(store.getExecutionNamespaceId({projectId}),
+   'exec-'+createHash('sha256').update(projectId+':'+ownerKey).digest('hex'));
+});
+
 test('project access credentials fail closed when malformed',()=>{
  const store=createProjectOwnerAccessStore({storage:memoryStorage()});
  assert.equal(store.authorize({projectId,projectKey:'bad'}).authorized,false);
