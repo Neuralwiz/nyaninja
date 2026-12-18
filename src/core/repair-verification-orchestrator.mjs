@@ -43,6 +43,7 @@ export function verifyMissionDeliveryEvidence(delivery, expectedDigest, expected
   for (const key of ['actionDigest', 'capsuleSha256', 'snapshotDigest']) {
     if (!/^[a-f0-9]{64}$/.test(delivery[key] ?? '')) return unknown('MISSION_DELIVERY_' + key.toUpperCase() + '_INVALID');
   }
+  if (delivery.planDigest != null && !/^[a-f0-9]{64}$/.test(delivery.planDigest)) return unknown('MISSION_DELIVERY_PLAN_DIGEST_INVALID');
   if (!Number.isSafeInteger(delivery.sourceRevision) || !Number.isSafeInteger(delivery.attempt) || delivery.attempt < 1) {
     return unknown('MISSION_DELIVERY_REVISION_OR_ATTEMPT_INVALID');
   }
@@ -71,6 +72,8 @@ export function verifyMissionDeliveryEvidence(delivery, expectedDigest, expected
     typeof item.runId !== 'string' || !item.runId.trim() ||
     item.missionFence?.missionId !== delivery.missionId ||
     item.missionFence?.runId !== item.runId ||
+    typeof item.missionFence?.attemptId !== 'string' || !item.missionFence.attemptId.trim() ||
+    item.planDigest !== delivery.planDigest ||
     !Number.isSafeInteger(item.missionFence?.generation) || item.missionFence.generation < 1 ||
     !/^[a-f0-9]{40,64}$/i.test(item.sourceCommitSha ?? '') ||
     !/^[a-f0-9]{64}$/.test(item.payloadDigest ?? '') ||
@@ -98,7 +101,9 @@ export function verifyMissionDeliveryEvidence(delivery, expectedDigest, expected
   const build = byId.get('project_build');
   const browser = byId.get('compiled_artifact_browser_run');
   const verifier = byId.get('independent_verifier');
-  if (build.status === 'passed' && !/^[a-f0-9]{64}$/.test(build.artifactDigest ?? '')) {
+  if (build.status === 'passed' && (!/^[a-f0-9]{64}$/.test(build.artifactDigest ?? '') ||
+      build.artifactDigest !== delivery.artifactDigest || build.evidenceDigest !== delivery.buildEvidenceDigest ||
+      !/^[a-f0-9]{64}$/.test(build.evidenceDigest ?? ''))) {
     return unknown('MISSION_DELIVERY_BUILD_ARTIFACT_MISSING');
   }
   if (browser.status === 'passed' &&
@@ -304,7 +309,7 @@ export function createRepairVerificationOrchestrator({
         }
         const delivery = {
           schema: 'nyaninja/mission-delivery-evidence/v1',
-          projectId, missionId, actionDigest: state.actionDigest,
+          projectId, missionId, planDigest: mission.planDigest ?? null, actionDigest: state.actionDigest,
           capsuleSha256: state.capsuleSha256, sourceRevision: state.sourceRevision,
           snapshotDigest, attempt, artifactDigest: null,
           buildEvidenceDigest: null, browserEvidenceDigest: null,
