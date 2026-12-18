@@ -276,7 +276,7 @@ test('delivery integrity verifier rejects altered evidence and cross-artifact br
     'MISSION_DELIVERY_BROWSER_ARTIFACT_BINDING_INVALID');
 });
 
-test('delivery integrity verifier rejects missing, duplicate, or wrong-revision checks', () => {
+test('delivery integrity verifier rejects missing, duplicate, or wrong-revision checks', async () => {
   const delivery = {
     schema: 'nyaninja/mission-delivery-evidence/v1',
     projectId: 'project-1', missionId: 'mission-1',
