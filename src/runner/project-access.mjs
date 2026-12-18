@@ -156,7 +156,11 @@ export function createProjectOwnerAccessStore({ storage } = {}) {
         runId, attemptId, generation, now = Date.now() } = input;
       if (typeof projectId !== 'string' || !PROJECT_ID.test(projectId) ||
           !MISSION_ID.test(missionId || '') || typeof token !== 'string' ||
-          !/^[A-Za-z0-9_-]{43}$/.test(token) || !Number.isSafeInteger(now) || now < 0) {
+          !/^[A-Za-z0-9_-]{43}$/.test(token) || !CLAIM_ID.test(authorizationId || '') ||
+          !HASH.test(planDigest || '') || !CLAIM_ID.test(claimId || '') ||
+          !RUN_ID.test(runId || '') || !RUN_ID.test(attemptId || '') ||
+          !Number.isSafeInteger(generation) || generation < 1 ||
+          !Number.isSafeInteger(now) || now < 0) {
         return { authorized: false, reason: 'MISSION_HANDOFF_INVALID' };
       }
       const tokenSha256 = createHash('sha256')
@@ -170,13 +174,10 @@ export function createProjectOwnerAccessStore({ storage } = {}) {
         for (const item of prior.handoffs) {
           if (item?.tokenSha256 === tokenSha256) {
             if (item.expiresAt > now && item.projectId === projectId &&
-                item.missionId === missionId &&
-                (authorizationId == null || item.authorizationId === authorizationId) &&
-                (planDigest == null || item.planDigest === planDigest) &&
-                (claimId == null || item.claimId === claimId) &&
-                (runId == null || item.runId === runId) &&
-                (attemptId == null || item.attemptId === attemptId) &&
-                (generation == null || item.generation === generation)) consumed = item;
+                item.missionId === missionId && item.authorizationId === authorizationId &&
+                item.planDigest === planDigest && item.claimId === claimId &&
+                item.runId === runId && item.attemptId === attemptId &&
+                item.generation === generation) consumed = item;
             // A presented token is removed even when its bindings are wrong: no probing/retry.
             continue;
           }
