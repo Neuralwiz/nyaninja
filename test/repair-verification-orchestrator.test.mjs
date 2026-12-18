@@ -389,3 +389,32 @@ test('Runner delivery evidence requires a run-bound fence and strictly ordered j
   }
 });
 
+test('repair verification refuses to start when the owning Mission execution fence is stale', async () => {
+  const f = fixture({ buildResult: successfulBuild });
+  let missionReads = 0;
+  let buildCalls = 0;
+  const getMission = f.coordinator.getMission;
+  f.coordinator.getMission = async (...args) => {
+    missionReads++;
+    return getMission(...args);
+  };
+  const getTool = f.registry.get;
+  f.registry.get = name => {
+    const tool = getTool(name);
+    if (!tool) return tool;
+    return { ...tool, execute: async (...args) => { buildCalls++; return tool.execute(...args); } };
+  };
+  const orchestrator = createRepairVerificationOrchestrator({
+    coordinator: f.coordinator, registry: f.registry, verifier: f.verifier,
+    verifierBinding: { capabilityId: 'project.build', capabilityVersion: '1', toolName: 'readonly_build_auditor' },
+    assertExecutionFence: async () => { throw new Error('MISSION_RUN_FENCE_STALE'); }
+  });
+  await assert.rejects(
+    orchestrator.run({ projectId: 'project-1', missionId: 'mission-1' }),
+    /MISSION_RUN_FENCE_STALE/
+  );
+  assert.equal(missionReads, 0);
+  assert.equal(buildCalls, 0);
+  assert.equal(f.events.length, 0);
+});
+
