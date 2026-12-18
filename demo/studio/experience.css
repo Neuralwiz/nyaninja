@@ -492,12 +492,12 @@ html, body {
 :focus-visible {
   outline-color: rgba(170, 182, 255, .9);
 }
-@media(min-width:701px) {
+@media (min-width: 701px) {
   .studio:not(.studio-open) .operator {
     --chat-gutter: max(28px, calc((100% - var(--chat-max))/2));
   }
 }
-@media(max-width:700px) {
+@media (max-width: 700px) {
   .studio-header {
     gap: 8px;
     padding-inline: 12px;
@@ -579,7 +579,7 @@ html, body {
     min-width: 400px;
   }
 }
-@media(max-width:560px) {
+@media (max-width: 560px) {
   .studio-toggle {
     width: 44px;
     min-width: 44px;
@@ -591,7 +591,7 @@ html, body {
     display: none;
   }
 }
-@media(max-width:360px) {
+@media (max-width: 360px) {
   .starters {
     grid-template-columns: 1fr;
   }
@@ -599,7 +599,7 @@ html, body {
     min-height: 42px;
   }
 }
-@container conversation (max-width:680px) {
+@container conversation (max-width: 680px) {
   .starters {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     width: min(100%, 560px);
@@ -612,7 +612,7 @@ html, body {
     margin-inline: auto;
   }
 }
-@container conversation (max-width:460px) {
+@container conversation (max-width: 460px) {
   .starters {
     grid-template-columns: 1fr;
     gap: 6px;
@@ -636,7 +636,7 @@ html, body {
     max-height: 24dvh;
   }
 }
-@container conversation (min-width:900px) {
+@container conversation (min-width: 900px) {
   .studio .chat-message.assistant {
     max-width: min(100%, 88ch);
   }
@@ -644,7 +644,7 @@ html, body {
     max-width: min(76%, 720px);
   }
 }
-@media(prefers-reduced-motion:reduce) {
+@media (prefers-reduced-motion: reduce) {
   .starter, .studio-header, .prompt-row, .message-body.markdown a {
     transition: none;
   }
