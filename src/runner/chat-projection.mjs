@@ -106,7 +106,7 @@ function safeChatActivityText(value, maxLength = 180) {
   return text ? text.slice(0, maxLength) : null;
 }
 
-function chatAgentActivityFromEvent(event) {
+export function chatAgentActivityFromEvent(event) {
   const type = event?.type;
   if (!CHAT_AGENT_ACTIVITY_TYPES.has(type)) return null;
   const safeToolNames = (Array.isArray(event.toolNames) ? event.toolNames : [])
