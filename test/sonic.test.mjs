@@ -8,6 +8,12 @@ test("Sonic is wired into the live Studio event path without exposing prompt or 
   const html = await readFile(new URL("../demo/studio/index.html", import.meta.url), "utf8");
   const studio = await readFile(new URL("../demo/studio/studio.js", import.meta.url), "utf8");
   assert.ok(html.includes('<script type="module" src="./sonic.js"></script>'));
+  const sonic = await readFile(new URL("../demo/studio/sonic.js", import.meta.url), "utf8");
+  const replay = await readFile(new URL("../demo/studio/mission-replay.js", import.meta.url), "utf8");
+  assert.ok(sonic.includes('document.querySelector("#studioRail .rail-tools-menu")'));
+  assert.ok(sonic.includes("tools.append(button)"));
+  assert.ok(replay.includes('document.querySelector("#studioRail .rail-tools-menu")'));
+  assert.ok(replay.includes("tools.append(toggle)"));
   assert.ok(studio.includes('window.dispatchEvent(new CustomEvent("nyaninja:sonic-event"'));
   assert.ok(!studio.includes("detail:{prompt"));
   assert.ok(!studio.includes("detail:{arguments"));
