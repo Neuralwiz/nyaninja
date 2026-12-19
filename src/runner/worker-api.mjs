@@ -54,6 +54,7 @@ import { createGameFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer
 import { createNyaNinjaRuntime } from '../core/runtime.mjs';
 import { createXaiResponsesModel } from '../repair/xai-responses-model.mjs';
 import { runXaiSearchRequest } from './xai-search-adapter.mjs';
+import { createWebImageSearchTool } from '../core/web-image-search-tool.mjs';
 import { createOllamaChatModel } from './ollama-chat-model.mjs';
 import { createXaiCredits } from '../core/xai-credits.mjs';
 import { ToolRegistry } from '../core/tool-registry.mjs';
@@ -1646,6 +1647,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     concurrency: 'parallel',
     execute: async ({ query }, context) => rememberSearch(await searchWebWithXai(env.XAI_API_KEY, query, context.signal, { tool: 'x_search', costBudget: missionModelCostBudget, runId: missionId, cache: xaiSearchCache }))
   });
+  registry.register(createWebImageSearchTool());
   }
 
 
