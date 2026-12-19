@@ -14,7 +14,8 @@ function safePageUrl(value, max = 500) {
 }
 
 /** Deterministic page affordances and conservative planning hints from a bounded browser observation. */
-export function buildWebsiteMap(snapshot = {}) {
+export function buildWebsiteMap(snapshot = {}, { affordanceLimit = 24 } = {}) {
+  const limit = Math.max(24, Math.min(512, Number.isSafeInteger(affordanceLimit) ? affordanceLimit : 24));
   const top = Array.isArray(snapshot?.nodes) ? snapshot.nodes : [];
   const frames = Array.isArray(snapshot?.frames) ? snapshot.frames : [];
   const all = [...top, ...frames.flatMap(frame => Array.isArray(frame?.nodes) ? frame.nodes : [])];
@@ -26,7 +27,7 @@ export function buildWebsiteMap(snapshot = {}) {
   const headings = nodes.filter(node => node.role === 'heading' || ['h1', 'h2', 'h3'].includes(String(node.tag ?? '').toLowerCase()))
     .slice(0, 12).map(node => ({ level: /^h[1-6]$/i.test(node.tag ?? '') ? Number(node.tag[1]) : null, text: labelOf(node), ref: node.ref }));
   const actions = nodes.filter(node => ACTION_ROLES.has(node.role) || node.submitsForm === true)
-    .slice(0, 24).map(node => ({
+    .slice(0, limit).map(node => ({
       ref: node.ref, role: node.role, label: labelOf(node), box: boxOf(node), submitsForm: node.submitsForm === true,
       disabled: node.disabled === true, expanded: typeof node.expanded === 'boolean' ? node.expanded : null,
       hasPopup: clean(node.hasPopup, 24) || null, controls: clean(node.controls, 100) || null,
@@ -35,7 +36,7 @@ export function buildWebsiteMap(snapshot = {}) {
       offscreen: node.offscreen === true, covered: Boolean(node.covered)
     }));
   const fields = nodes.filter(node => FIELD_ROLES.has(node.role) || ['input', 'textarea', 'select'].includes(node.tag))
-    .slice(0, 24).map(node => ({
+    .slice(0, limit).map(node => ({
       ref: node.ref, role: node.role, label: labelOf(node), box: boxOf(node), inputType: clean(node.inputType, 32),
       sensitive: node.sensitive === true, disabled: node.disabled === true, covered: Boolean(node.covered), required: node.required === true, invalid: node.invalid === true,
       ...(Number.isSafeInteger(node.minLength) && node.minLength >= 0 ? { minLength: node.minLength } : {}),
@@ -47,7 +48,7 @@ export function buildWebsiteMap(snapshot = {}) {
       } : null
     }));
   const links = nodes.filter(node => node.role === 'link' && typeof node.href === 'string' && (node.href.startsWith('https://') || node.href.startsWith('http://')))
-    .slice(0, 24).map(node => ({ ref: node.ref, label: labelOf(node), href: safePageUrl(node.href, 500), disabled: node.disabled === true, covered: Boolean(node.covered), offscreen: node.offscreen === true })).filter(node => node.href);
+    .slice(0, limit).map(node => ({ ref: node.ref, label: labelOf(node), href: safePageUrl(node.href, 500), disabled: node.disabled === true, covered: Boolean(node.covered), offscreen: node.offscreen === true })).filter(node => node.href);
   const blockers = nodes.filter(node => node.disabled || node.covered || node.sensitive)
     .slice(0, 20).map(node => ({ ref: node.ref, label: labelOf(node), disabled: node.disabled === true, coveredBy: clean(node.covered, 80) || null, sensitive: node.sensitive === true }));
   const landmarks = [...new Map(nodes.filter(node => node.region?.role)
@@ -248,8 +249,9 @@ function taskGoalTokens(value) {
  */
 export function buildBrowserTaskPlan(snapshot = {}, goal = '') {
   const tokens = taskGoalTokens(goal);
-  const map = snapshot?.websiteMap?.schema === 'nyaninja/website-map/v1'
-    ? snapshot.websiteMap : buildWebsiteMap(snapshot);
+  const hasRawObservation = Array.isArray(snapshot?.nodes) || Array.isArray(snapshot?.frames);
+  const map = hasRawObservation ? buildWebsiteMap(snapshot, { affordanceLimit: 512 })
+    : snapshot?.websiteMap?.schema === 'nyaninja/website-map/v1' ? snapshot.websiteMap : buildWebsiteMap(snapshot);
   const empty = {
     schema: 'nyaninja/browser-task-plan/v1',
     status: tokens.length ? 'no_matches' : 'insufficient_goal',
