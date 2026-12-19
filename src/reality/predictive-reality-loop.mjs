@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '../core/journal.mjs';
+import { PREDICTION_SCHEMA, predictionDigest } from './prediction-calibration.mjs';
 
 export const PREDICTIVE_REALITY_SCHEMA = 'nyaninja/predictive-reality-loop/v1';
 const digest = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
@@ -134,9 +135,60 @@ export function buildShadowProjection({ attention, posture, nowMs = Date.now(), 
   });
 }
 
+function projectOpenForecasts(journal, nowMs, maxForecasts = 4) {
+  const recorded = new Map();
+  const resolved = new Set();
+  for (const entry of journal.entries) {
+    if (entry?.name === 'reality.prediction_recorded') {
+      const id = entry.input?.predictionId;
+      if (typeof id !== 'string' || !id || recorded.has(id)) fail('SHADOW_FORECAST_ID_AMBIGUOUS');
+      const prediction = {
+        schema: PREDICTION_SCHEMA,
+        id,
+        projectId: entry.input?.projectId,
+        proposition: entry.output?.proposition,
+        outcomes: entry.output?.outcomes,
+        contextDigest: entry.output?.contextDigest,
+        createdAt: entry.startedAt,
+        expiresAt: entry.output?.expiresAt
+      };
+      if (predictionDigest(prediction) !== entry.input?.predictionDigest) fail('SHADOW_FORECAST_DIGEST_INVALID');
+      recorded.set(id, { entry, prediction });
+    } else if (entry?.name === 'reality.prediction_resolved') {
+      const id = entry.input?.predictionId;
+      if (typeof id === 'string') {
+        if (resolved.has(id)) fail('SHADOW_FORECAST_RESOLUTION_AMBIGUOUS');
+        resolved.add(id);
+      }
+    }
+  }
+  const open = [...recorded.entries()]
+    .filter(([id, row]) => !resolved.has(id) && Date.parse(row.prediction.expiresAt) > nowMs)
+    .slice(-maxForecasts);
+  return Object.freeze(open.map(([id, row]) => Object.freeze({
+    predictionId: id,
+    proposition: row.prediction.proposition,
+    forecastDigest: row.entry.input.predictionDigest,
+    expiresAt: row.prediction.expiresAt,
+    outcomes: Object.freeze([...row.prediction.outcomes]
+      .sort((a, b) => b.probability - a.probability || a.id.localeCompare(b.id))
+      .slice(0, 3)
+      .map(outcome => Object.freeze({
+        outcomeId: outcome.id,
+        forecastProbability: outcome.probability,
+        basis: 'journaled_forecast_not_fact',
+        preparationMappingRequired: true,
+        execution: 'not_performed'
+      }))),
+    authority: 'advisory_only'
+  })));
+}
+
 export async function buildPredictiveRealitySnapshot({ journal, scope, attention, posture, nowMs = Date.now() } = {}) {
   const phantom = await reconcileJournalReality({ journal, scope });
-  const shadow = phantom.journalIntegrity === 'valid'
+  const forecasts = phantom.journalIntegrity === 'valid'
+    ? projectOpenForecasts(journal, nowMs) : Object.freeze([]);
+  const baseShadow = phantom.journalIntegrity === 'valid'
     ? buildShadowProjection({ attention, posture, nowMs })
     : Object.freeze({
       schema: 'nyaninja/shadow-projection/v1',
@@ -149,8 +201,15 @@ export async function buildPredictiveRealitySnapshot({ journal, scope, attention
       permissionsChanged: false,
       execution: 'not_performed'
     });
+  const shadow = Object.freeze({
+    ...baseShadow,
+    status: baseShadow.branches.length || forecasts.length ? 'prepared' : baseShadow.status,
+    forecasts,
+    forecastCount: forecasts.length
+  });
   const snapshotDigest = digest({ scope, phantom: phantom.timelineDigest, phantomStatus: phantom.status,
-    shadow: shadow.branches.map(branch => ({ id: branch.id, sourceSignalId: branch.sourceSignalId, preparation: branch.preparation })) });
+    shadow: shadow.branches.map(branch => ({ id: branch.id, sourceSignalId: branch.sourceSignalId, preparation: branch.preparation })),
+    forecasts });
   return Object.freeze({
     schema: PREDICTIVE_REALITY_SCHEMA,
     status: phantom.journalIntegrity === 'valid' ? 'ready' : 'blocked',
