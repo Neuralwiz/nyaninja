@@ -278,22 +278,29 @@ function appendDraft(body,value){
  if(prior&&/[.!?]$/.test(prior)&&/^[A-ZÅÄÖ]/.test(next))next=" "+next;
  body._raw=prior+next;body.classList.add("is-draft");
  if(!Number.isFinite(body._shown))body._shown=0;
- if(body._frame)return;
- // Text is revealed at a reading pace that speeds up when the model runs ahead, so it flows instead of jumping.
+ if(body._frame||body._renderTimer)return;
+ // Coalesce provider token bursts. Rebuilding the complete Markdown tree on every
+ // animation frame causes visible layout churn; a short cadence keeps the stream calm.
  const tick=()=>{
   body._frame=0;if(!body.classList.contains("is-draft"))return;
   const raw=body._raw||"";
   if(body._shown>=raw.length)return;
-  // Render the newest received text once per animation frame. Do not add a second,
-  // artificial typewriter delay on top of the model's real stream.
   body._shown=raw.length;
-  renderChatMarkdown(body,raw.replace(/\n?[ \t]*\[\[[^\]\n]*\]?\]?[ \t]*$/u,""));followChat();
-  if(body._shown<(body._raw||"").length)body._frame=requestAnimationFrame(tick);
+  renderChatMarkdown(body,raw.replace(/\\n?[ \\t]*\\[\\[[^\\]\\n]*\\]?\\]?[ \\t]*$/u,""));
+  followChat();
+  if(body._shown<(body._raw||"").length)schedule();
  };
- body._frame=requestAnimationFrame(tick);
+ const schedule=()=>{
+  if(body._frame||body._renderTimer||!body.classList.contains("is-draft"))return;
+  body._renderTimer=setTimeout(()=>{
+   body._renderTimer=0;
+   body._frame=requestAnimationFrame(tick);
+  },48);
+ };
+ schedule();
 }
 /** Plain text for the body (notices, failures): never a stale draft or Markdown. */
-function setPlainBody(body,text){body._raw="";body._shown=0;body._markdown=undefined;body.classList.remove("is-draft","markdown");body.textContent=text;}
+function setPlainBody(body,text){if(body._renderTimer)clearTimeout(body._renderTimer);if(body._frame)cancelAnimationFrame(body._frame);body._renderTimer=0;body._frame=0;body._raw="";body._shown=0;body._markdown=undefined;body.classList.remove("is-draft","markdown");body.textContent=text;}
 // Safe Markdown: built only from DOM nodes and textContent, never innerHTML. Links are limited to http(s).
 function safeChatHref(raw){
  const text=String(raw||"").trim();
@@ -301,25 +308,40 @@ function safeChatHref(raw){
  if(text.startsWith("/v1/projects/"+projectId+"/asset-packs/")&&!text.includes(".."))return new URL(text,location.origin).href;
  try{const url=new URL(text);return ["http:","https:"].includes(url.protocol)?url.href:null;}catch{return null;}
 }
+function safeChatImageHref(raw){
+ const href=safeChatHref(raw);if(!href)return null;
+ try{const url=new URL(href,location.origin);return url.protocol==="https:"||url.origin===location.origin?url.href:null;}catch{return null;}
+}
 function appendInlineMarkdown(parent,text){
  const source=String(text??"");
- const pattern=/(`[^`\n]+`)|\*\*([^*\n]+?)\*\*|__([^_\n]+?)__|\[([^\]\n]{1,300})\]\(((?:[^()\s]|\([^()\s]{0,200}\)){1,2000})\)|(?<![\p{L}\p{N}*])\*([^*\n]+?)\*(?![\p{L}\p{N}*])|(?<![\p{L}\p{N}_])_([^_\n]+?)_(?![\p{L}\p{N}_])|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"\]])/gu;
+ const pattern=/(`[^`\\n]+`)|!\\[([^\\]\\n]{1,300})\\]\\((https:\\/\\/[^\\s)]+)\\)|\\*\\*([^*\\n]+?)\\*\\*|__([^_\\n]+?)__|\\[([^\\]\\n]{1,300})\\]\\(((?:[^()\\s]|\\([^()\\s]{0,200}\\)){1,2000})\\)|(?<![\\p{L}\\p{N}*])\\*([^*\\n]+?)\\*(?![\\p{L}\\p{N}*])|(?<![\\p{L}\\p{N}_])_([^_\\n]+?)_(?![\\p{L}\\p{N}_])|(https?:\\/\\/[^\\s<>()]+[^\\s<>().,;:!?'"\\]])/gu;
  let last=0;
  for(const match of source.matchAll(pattern)){
   if(match.index>last)parent.append(source.slice(last,match.index));
   last=match.index+match[0].length;
   if(match[1]){const code=document.createElement("code");code.textContent=match[1].slice(1,-1);parent.append(code);}
-  else if(match[2]||match[3]){const strong=document.createElement("strong");appendInlineMarkdown(strong,match[2]||match[3]);parent.append(strong);}
-  else if(match[4]){
-   const href=safeChatHref(match[5]);
-   if(href){const a=document.createElement("a");a.href=href;a.target="_blank";a.rel="noopener noreferrer";appendInlineMarkdown(a,match[4]);parent.append(a);}
-   else parent.append(match[4]);
+  else if(match[2]){
+   const href=safeChatImageHref(match[3]);
+   if(href){
+    const figure=document.createElement("span");figure.className="chat-inline-image";
+    const img=document.createElement("img");img.src=href;img.alt=match[2];img.loading="lazy";img.decoding="async";img.referrerPolicy="no-referrer";
+    img.addEventListener("error",()=>figure.remove(),{once:true});
+    figure.append(img);
+    const caption=document.createElement("span");caption.className="chat-image-caption";caption.textContent=match[2];figure.append(caption);
+    parent.append(figure);
+   }else parent.append(match[2]);
   }
-  else if(match[6]||match[7]){const em=document.createElement("em");appendInlineMarkdown(em,match[6]||match[7]);parent.append(em);}
-  else if(match[8]){
-   const href=safeChatHref(match[8]);
-   if(href){const a=document.createElement("a");a.href=href;a.target="_blank";a.rel="noopener noreferrer";a.textContent=match[8];parent.append(a);}
-   else parent.append(match[8]);
+  else if(match[4]||match[5]){const strong=document.createElement("strong");appendInlineMarkdown(strong,match[4]||match[5]);parent.append(strong);}
+  else if(match[6]){
+   const href=safeChatHref(match[7]);
+   if(href){const a=document.createElement("a");a.href=href;a.target="_blank";a.rel="noopener noreferrer";appendInlineMarkdown(a,match[6]);parent.append(a);}
+   else parent.append(match[6]);
+  }
+  else if(match[8]||match[9]){const em=document.createElement("em");appendInlineMarkdown(em,match[8]||match[9]);parent.append(em);}
+  else if(match[10]){
+   const href=safeChatHref(match[10]);
+   if(href){const a=document.createElement("a");a.href=href;a.target="_blank";a.rel="noopener noreferrer";a.textContent=match[10];parent.append(a);}
+   else parent.append(match[10]);
   }
  }
  if(last<source.length)parent.append(source.slice(last));
@@ -351,7 +373,7 @@ function renderChatMarkdown(container,text){
   }
   if(!line.trim()){flush();i++;continue;}
   const heading=/^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
-  if(heading){flush();const level=Math.min(6,heading[1].length+2),h=document.createElement("h"+level);appendInlineMarkdown(h,heading[2]);container.append(h);i++;continue;}
+  if(heading){flush();const level=Math.min(4,heading[1].length+1),h=document.createElement("h"+level);appendInlineMarkdown(h,heading[2]);container.append(h);i++;continue;}
   if(/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(line)){flush();container.append(document.createElement("hr"));i++;continue;}
   if(line.includes("|")&&isTableSeparator(lines[i+1])){
    flush();const table=document.createElement("table"),thead=document.createElement("thead"),tbody=document.createElement("tbody"),head=document.createElement("tr");
@@ -549,7 +571,7 @@ function freezeNarration(turn){
  if(!text)return;
  const note=document.createElement("div");note.className="turn-narration message-body markdown";
  renderChatMarkdown(note,text);delete note._markdown;note.classList.remove("message-body");
- cancelAnimationFrame(body._frame);body._frame=0;body._raw="";body._shown=0;body.classList.remove("is-draft","markdown");body.replaceChildren();
+ if(body._renderTimer)clearTimeout(body._renderTimer);cancelAnimationFrame(body._frame);body._renderTimer=0;body._frame=0;body._raw="";body._shown=0;body.classList.remove("is-draft","markdown");body.replaceChildren();
  if(!turn.steps.children.length){turn.item.insertBefore(note,turn.work);return;}
  turn.item.insertBefore(note,body);
  newTurnGroup(turn);
