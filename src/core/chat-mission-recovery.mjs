@@ -18,12 +18,12 @@ export function resolveChatMissionRecovery(events, message) {
     if (event?.type === 'mission.accepted' && typeof event.payload?.goal === 'string') {
       latestUserMessage = event.payload.goal;
       latestUserIndex = index;
-      if (Number.isSafeInteger(event.seq)) latestUserSeq = event.seq;
+      latestUserSeq = Number.isSafeInteger(event.seq) ? event.seq : -1;
     } else if (event?.type === 'mission.message_received' &&
       event.actor?.id !== 'studio-handoff' && typeof event.payload?.message === 'string') {
       latestUserMessage = event.payload.message;
       latestUserIndex = index;
-      if (Number.isSafeInteger(event.seq)) latestUserSeq = event.seq;
+      latestUserSeq = Number.isSafeInteger(event.seq) ? event.seq : -1;
     }
   }
 
