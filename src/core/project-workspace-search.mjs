@@ -13,14 +13,15 @@ export async function searchProjectWorkspace({files=[],readFile,query,pathPrefix
  const matches=[];let filesScanned=0,totalMatches=0,totalChars=0,truncated=false;
  const unreadPaths=[];
  for(const file of candidates){
-  if(filesScanned>=60||totalChars>=360000){truncated=true;break;}
+  if(filesScanned+unreadPaths.length>=60||totalChars>=360000){truncated=true;break;}
   const budget=Math.min(12000,360000-totalChars);
   let result;try{result=await readFile({path:file.path,offset:0,maxChars:budget});}catch{unreadPaths.push(file.path);truncated=true;continue;}
-  if(typeof result?.content!=='string'){unreadPaths.push(file.path);truncated=true;continue;}
+  if(typeof result?.content!=='string'||result.content.length>budget){unreadPaths.push(file.path);truncated=true;continue;}
   // Read subsequent pages while the existing global character budget permits.
   let content=result.content, next=result.nextOffset;
-  while(Number.isSafeInteger(next)&&next>0&&totalChars+content.length<360000){
-   const allowance=Math.min(12000,360000-totalChars-content.length);
+  const fileBudget=Math.min(360000-totalChars,Math.max(12000,Math.floor((360000-totalChars)/Math.min(10,Math.max(1,candidates.length-filesScanned-unreadPaths.length)))));
+  while(Number.isSafeInteger(next)&&next>0&&content.length<fileBudget){
+   const allowance=Math.min(12000,fileBudget-content.length);
    let page;try{page=await readFile({path:file.path,offset:next,maxChars:allowance});}catch{truncated=true;break;}
    if(typeof page?.content!=='string'||!page.content.length||page.sha256!==result.sha256||page.version!==result.version||next!==content.length||page.content.length>allowance){truncated=true;break;}
    content+=page.content;
