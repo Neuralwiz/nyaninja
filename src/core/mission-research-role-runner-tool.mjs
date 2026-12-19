@@ -7,7 +7,7 @@ export function createResearchRoleRunnerTool({ model, emit, maxCyclesPerRun = 1 
   return {
     name: 'mission_research_role_run',
     description: 'Actually runs four bounded, tool-free specialist model calls: two independent hypothesis scouts in parallel, an adversarial reviewer and an experiment designer. The deterministic compiler validates all proposals. Uses the configured Mission model adapter; no automatic paid-provider fallback. Independent verification and Research Memory remain separate steps.',
-    risk: 'read', version: '1.0.0', capabilities: [], effects: ['mission_journal_append'],
+    risk: 'read', version: '1.0.0', capabilities: ['mission.research'], effects: ['mission_journal_append'],
     availability: typeof model?.complete === 'function',
     inputSchema: { type: 'object', properties: {
       question: { type: 'string', minLength: 1, maxLength: 1200 },
