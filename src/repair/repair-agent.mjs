@@ -764,7 +764,7 @@ export async function runRepairAgent({
       failureIntelligenceInput = {
         status: failureInput.status,
         repairEvidence: failureInput.repairEvidence,
-        identity,
+        identity: diagnosticExecution.identity ?? identity,
         attemptedExperimentKinds: [...new Set([
           ...(failureInput.attemptedExperimentKinds ?? []),
           ...(diagnosticExecution.status !== 'not_run' && diagnosticExecution.kind ? [diagnosticExecution.kind] : [])
