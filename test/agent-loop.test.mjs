@@ -6,6 +6,34 @@ import {RunJournal,memoryJournalStore,canonicalJson} from '../src/core/journal.m
 import {ToolRegistry,validateToolArguments} from '../src/core/tool-registry.mjs';
 const answerPolicy={validate:async()=>({ok:true}),strip:async text=>text};
 const allow=async()=>({allowed:true});
+
+test('non-mission agent runs observe progress and persist the feedback state',async()=>{
+ const events=[];let turn=0,savedCheckpoint=null;
+ const registry=new ToolRegistry().register({
+  name:'read_probe',description:'Read one stable probe value',risk:'read',
+  execute:async()=>({value:'observed'})
+ });
+ const checkpointStore={
+  async get(){return null;},
+  async save({checkpoint}){savedCheckpoint=structuredClone(checkpoint);return {saved:true,version:1};},
+  async clear(){return {cleared:true};}
+ };
+ const result=await runAgent({
+  runId:'non-mission-feedback',goal:'Observe a probe without mission memory',
+  registry,authorizeTool:allow,answerPolicy,checkpointStore,
+  model:{complete:async()=>++turn===1
+   ? {kind:'tool_calls',calls:[{id:'probe-1',name:'read_probe',arguments:{}}]}
+   : {kind:'final',text:'The probe was observed.'}},
+  onEvent:event=>events.push(event),policy:runPolicy({maxSteps:1})
+ });
+ assert.equal(result.status,'blocked');
+ assert.equal(result.reason,'STEP_BUDGET');
+ assert.ok(events.some(event=>event.type==='agent.progress'&&event.progressed===true),
+  'the shared feedback loop observes progress even when mission memory is disabled');
+ assert.ok(savedCheckpoint?.progress?.actions?.length>0,
+  'progress evidence is included in the durable checkpoint');
+ assert.equal(savedCheckpoint?.inertia?.schema,'nyaninja/mission-inertia/v1');
+});
 test('memory idempotency store mirrors durable execution fencing and terminal transitions',async()=>{
  const store=memoryIdempotencyStore();
  await store.create('op_1',{status:'started',executionId:'exec_1',operationId:'op_1'});

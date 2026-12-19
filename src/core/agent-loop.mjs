@@ -961,7 +961,7 @@ export async function runAgent({
    const outcome=await settle();if(outcome)return outcome;
   }
   {const early=await drain();if(early)return early;}
-  if(mission) {
+  {
    // Progress is new evidence, not activity: a repeated result or the same failure again does not count.
    const {progressed,transitions,counts}=progressLedger.observeStep(allReceipts.slice(receiptsBeforeStep));
    if(transitions.length)emit({type:'agent.progress',step,progressed,counts});
@@ -978,7 +978,7 @@ export async function runAgent({
      ...(parentReceipt?{causal:{parentReceiptId:parentReceipt.id,relation:decision.directive==='RESUME_STRATEGY'?'resumes':'caused_by',fingerprint:decision.fingerprint,strategyId:decision.strategyId,decision:decision.directive}}:{})
     });
     if(decision.directive==='HOLD_AND_ESCALATE') {
-     messages.push({role:'system',content:'INERTIA FREEZE: strategy '+decision.strategyId+' is paused until '+new Date(decision.frozenUntilMs).toISOString()+'. Do not repeat this same failing approach. Escalate the cause, inspect independent evidence, or choose a materially different probe. This is a strategy pause, not a permission grant or a system-wide stop.\n'+planText(mission)});
+     messages.push({role:'system',content:'INERTIA FREEZE: strategy '+decision.strategyId+' is paused until '+new Date(decision.frozenUntilMs).toISOString()+'. Do not repeat this same failing approach. Escalate the cause, inspect independent evidence, or choose a materially different probe. This is a strategy pause, not a permission grant or a system-wide stop.\n'+(mission?planText(mission):'Current goal: '+goal)});
     } else if(decision.directive==='RESUME_STRATEGY') {
      messages.push({role:'system',content:'INERTIA RESUME: new verified progress cleared the pause for '+decision.strategyId+'. Continue only from the current verified state.'});
     }
@@ -988,7 +988,7 @@ export async function runAgent({
    if(stalled===policy.stallNoteAfter) {
     emit({type:'agent.stall_detected',step,stalledSteps:stalled,detail:lastNoProgress});
     await record({kind:'mission',name:'stall_notice',status:'ok',input:{step},output:{stalledSteps:stalled,detail:lastNoProgress}});
-    messages.push({role:'system',content:'STALL NOTICE: '+stalled+' steps in a row without progress. '+lastNoProgress+' Do not repeat what failed or re-read what you already have. Re-read your plan, then take a materially different route: another source, another tool, a smaller step, or a different way to observe the problem. If the step is truly impossible, mark it blocked with the reason.\n'+planText(mission)});
+    messages.push({role:'system',content:'STALL NOTICE: '+stalled+' steps in a row without progress. '+lastNoProgress+' Do not repeat what failed or re-read what you already have. Re-read your plan, then take a materially different route: another source, another tool, a smaller step, or a different way to observe the problem. If the step is truly impossible, mark it blocked with the reason.\n'+(mission?planText(mission):'Current goal: '+goal)});
    } else if(stalled>=policy.stallStopAfter&&!forceFinal) {
     forceFinal='STALLED';
     emit({type:'agent.stall_stop',step,stalledSteps:stalled});
