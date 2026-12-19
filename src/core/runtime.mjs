@@ -237,7 +237,37 @@ export function createNyaNinjaRuntime({
   };
 
   const evaluateCognitiveAttention = async input => {
-    const evaluation = rankCognitiveAttention(input);
+    // An "observed" label is not proof by itself. Only evidence that resolves to
+    // an exact receipt in this run's verified hash chain may trigger an interrupt.
+    const journalIntegrityVerified = await sharedJournal.verify();
+    if (!journalIntegrityVerified) throw new Error('COGNITIVE_ATTENTION_JOURNAL_INTEGRITY_FAILED');
+    const receiptEvidence = new Map(sharedJournal.entries.map(entry => [
+      'journal:' + runId + ':' + entry.id, entry.hash
+    ]));
+    let observedEvidenceAccepted = 0;
+    let observedEvidenceDowngraded = 0;
+    const signals = Array.isArray(input?.signals) ? input.signals.map(signal => {
+      if (!Array.isArray(signal?.evidence)) return signal;
+      return {
+        ...signal,
+        evidence: signal.evidence.map(item => {
+          if (item?.kind !== 'observed') return item;
+          if (typeof item.ref === 'string' && receiptEvidence.get(item.ref) === item.digest) {
+            observedEvidenceAccepted++;
+            return item;
+          }
+          observedEvidenceDowngraded++;
+          return { ...item, kind: 'inferred' };
+        })
+      };
+    }) : input?.signals;
+    const evaluation = rankCognitiveAttention({ ...input, signals });
+    const provenance = Object.freeze({
+      journalIntegrity: 'verified',
+      observedEvidenceAccepted,
+      observedEvidenceDowngraded,
+      interruptRequiresExactJournalReceipt: true
+    });
     const receipt = await sharedJournal.append({
       kind: 'cognition',
       name: 'cognition.attention_evaluated',
@@ -245,18 +275,21 @@ export function createNyaNinjaRuntime({
       input: {
         missionId, projectId,
         signalCount: evaluation.signalCount,
-        focusId: evaluation.focus?.id ?? null
+        focusId: evaluation.focus?.id ?? null,
+        provenance
       },
       output: {
         status: evaluation.status,
         focus: evaluation.focus,
         ranked: evaluation.ranked,
         deferred: evaluation.deferred,
-        policy: evaluation.policy
+        policy: evaluation.policy,
+        provenance
       }
     });
     return Object.freeze({
       ...evaluation,
+      provenance,
       journalReceipt: { id: receipt.id, hash: receipt.hash }
     });
   };
