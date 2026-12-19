@@ -108,7 +108,7 @@ export function chatReasoningEffort({ message = '' } = {}) {
   const value = String(message ?? '');
   if (isQuickBoundedGameRequest(value) && !isBrowserExecutionRequest(value)) return 'low';
   if (isGameEngineeringIntent(value) || isBrowserExecutionRequest(value) ||
-      /\b(?:architecture|architect|refactor|debug|debugging|repair|implement|codebase|repository|security|deploy|audit|review|analysis|optimization|optimize|complex reasoning|upgrade|uppgradera|förbättra|förbättring|kodbas|arkitektur|omstrukturera|optimera|säkerhet|djupdyk|verifiera hela kedjan|systemet)\b/i.test(value) ||
+      /\b(?:architecture|architect|refactor|debug|debugging|repair|implement|codebase|repository|security audit|deploy|audit|review|optimization|optimize|complex reasoning|deep analysis|upgrade|uppgradera|förbättra|förbättring|kodbas|arkitektur|omstrukturera|optimera|säkerhetsgranskning|djupdyk|djup analys|verifiera hela kedjan|analysera kodbasen|granska kodbasen)\b/i.test(value) ||
       value.length >= 1200) return 'medium';
   // Grok's provider default can spend a long time reasoning before emitting any text.
   // Keep ordinary explanations and factual research responsive; escalate explicitly complex work.
