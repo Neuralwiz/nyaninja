@@ -144,3 +144,22 @@ test('learning scope is deterministic and requires an exact project identity', (
   assert.equal(adaptiveStrategyLearningScope({ ...input, projectId: null }), null);
   assert.equal(adaptiveStrategyLearningScope({ ...input, failedToolName: 'x'.repeat(57) }), null);
 });
+
+test('ambiguous writes expose inspection candidates without selecting a replacement mutation', () => {
+  const registryValue = registry();
+  const environment = observeAdaptiveEnvironment({ registry: registryValue, toolCapabilities: ['web.read'] });
+  const decision = rankAdaptiveStrategies({
+    environment, registry: registryValue, failedToolName: 'browser_write',
+    diagnosis: { category: 'outcome_unknown', stopCurrentPath: false }, failedStatus: 'unknown'
+  });
+  assert.equal(decision.selected, null);
+  assert.deepEqual(decision.alternatives, []);
+  assert.deepEqual(decision.inspectionCandidates.map(item => item.toolName), ['browser_extract', 'browser_read']);
+  assert.match(formatAdaptiveStrategyInstruction(decision), /exact affected resource and operation/);
+  const denied = rankAdaptiveStrategies({
+    environment: observeAdaptiveEnvironment({ registry: registryValue, toolCapabilities: ['weather.read'] }),
+    registry: registryValue, failedToolName: 'browser_write',
+    diagnosis: { category: 'outcome_unknown', stopCurrentPath: false }, failedStatus: 'unknown'
+  });
+  assert.equal(denied.inspectionCandidates, undefined);
+});
