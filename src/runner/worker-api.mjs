@@ -3336,9 +3336,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
                 generationNumber, generationLimit: MAX_GAME_ASSET_OPERATIONS_PER_RUN,
                 budgetReservationUsd: budgetReservation.amountUsd
               });
-              providerRequestStarted = true;
               const generated = await generateXaiGameImage({
-                apiKey: env.XAI_API_KEY, prompt: styledPrompt, aspectRatio, resolution, quality, signal: context?.signal
+                apiKey: env.XAI_API_KEY, prompt: styledPrompt, aspectRatio, resolution, quality, signal: context?.signal,
+                fetchImpl: (...args) => { providerRequestStarted = true; return fetch(...args); }
               });
               providerReturnedImage = true;
               await settleGameAssetSpend(budgetReservation, generated.usage, 'completed');
@@ -3369,10 +3369,16 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
                 generationBudget: { used: generationNumber, limit: MAX_GAME_ASSET_OPERATIONS_PER_RUN }
               };
             } catch (error) {
-              // A provider failure produced no image, so it does not spend one of the run's images;
-              // repeated failures have their own cap and the durable USD budget still applies.
-              if (!providerRequestStarted) gameAssetOperationCalls--;
-              else if (!providerReturnedImage) { gameAssetOperationCalls--; gameAssetFailedOperationCalls++; }
+              // Preflight/reservation failures release the slot; ambiguous provider outcomes retain it to prevent duplicate spend.
+              const counters = reconcileGameAssetOperationFailure({
+                operationCalls: gameAssetOperationCalls,
+                failedOperationCalls: gameAssetFailedOperationCalls,
+                providerRequestStarted,
+                providerReturnedAsset: providerReturnedImage,
+                providerOutcomeUnknown: isXaiImageOutcomeUnknown(error)
+              });
+              gameAssetOperationCalls = counters.operationCalls;
+              gameAssetFailedOperationCalls = counters.failedOperationCalls;
               if (budgetReservation) await settleGameAssetSpend(budgetReservation, error?.usage ?? null, 'failed');
               emit({ type: 'workspace.asset_generation_failed', assetId, code: String(error?.message ?? 'XAI_IMAGE_GENERATION_FAILED').slice(0, 120) });
               throw error;
@@ -3482,10 +3488,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               budgetReservation = await reserveGameAssetSpend(GAME_ASSET_EDIT_RESERVATION_USD);
               emit({ type: 'workspace.asset_budget_reservation_started',
                 budgetReservationUsd: budgetReservation.amountUsd, generationNumber });
-              providerRequestStarted = true;
               const edited = await editXaiGameImage({
                 apiKey: env.XAI_API_KEY, prompt: editPrompt, sourceBytes,
-                sourceContentType: existing.contentType, aspectRatio, resolution, quality, signal: context?.signal
+                sourceContentType: existing.contentType, aspectRatio, resolution, quality, signal: context?.signal,
+                fetchImpl: (...args) => { providerRequestStarted = true; return fetch(...args); }
               });
               providerReturnedImage = true;
               await settleGameAssetSpend(budgetReservation, edited.usage, 'completed');
@@ -3512,10 +3518,16 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
                 usage: edited.usage,
                 generationBudget: { used: generationNumber, limit: MAX_GAME_ASSET_OPERATIONS_PER_RUN } };
             } catch (error) {
-              // A provider failure produced no image, so it does not spend one of the run's images;
-              // repeated failures have their own cap and the durable USD budget still applies.
-              if (!providerRequestStarted) gameAssetOperationCalls--;
-              else if (!providerReturnedImage) { gameAssetOperationCalls--; gameAssetFailedOperationCalls++; }
+              // Preflight/reservation failures release the slot; ambiguous provider outcomes retain it to prevent duplicate spend.
+              const counters = reconcileGameAssetOperationFailure({
+                operationCalls: gameAssetOperationCalls,
+                failedOperationCalls: gameAssetFailedOperationCalls,
+                providerRequestStarted,
+                providerReturnedAsset: providerReturnedImage,
+                providerOutcomeUnknown: isXaiImageOutcomeUnknown(error)
+              });
+              gameAssetOperationCalls = counters.operationCalls;
+              gameAssetFailedOperationCalls = counters.failedOperationCalls;
               if (budgetReservation) await settleGameAssetSpend(budgetReservation, error?.usage ?? null, 'failed');
               emit({ type: 'workspace.asset_edit_failed', assetId,
                 code: String(error?.message ?? 'XAI_IMAGE_EDIT_FAILED').slice(0, 120) });
