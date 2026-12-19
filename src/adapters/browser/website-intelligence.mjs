@@ -297,7 +297,7 @@ export function buildBrowserTaskPlan(snapshot = {}, goal = '') {
   }
 
   candidates.sort((a, b) => b.score - a.score || b.matchedTermCount - a.matchedTermCount ||
-    ({ field: 0, action: 1, menu: 2, navigation: 3 }[a.kind] - ({ field: 0, action: 1, menu: 2, navigation: 3 }[b.kind])) ||
+    ({ navigation: 0, menu: 1, field: 2, action: 3 }[a.kind] - ({ navigation: 0, menu: 1, field: 2, action: 3 }[b.kind])) ||
     String(a.ref).localeCompare(String(b.ref)));
 
   const warnings = [];
