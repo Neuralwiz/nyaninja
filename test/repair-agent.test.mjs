@@ -26,7 +26,11 @@ test('repair agent turns model hypotheses into scoped patches and selects only i
       model: { propose: async ({ files }) => ({
         telemetry: { costUsd: 0.003, costSource: 'provider', inputTokens: 200, outputTokens: 50 },
         candidates: [
-          { id: 'candidate-fix', hypothesis: 'Reject separators and dot segments', edits: [{
+          { id: 'candidate-fix', hypothesis: 'Reject separators and dot segments',
+            counterHypothesis: 'The route caller may already normalize separators before this function.',
+            falsificationPlan: 'Pass encoded and literal separators through the frozen route contract and compare baseline behavior.',
+            sourceEvidence: [{ path: 'src/slug.mjs', relation: 'supports', excerpt: 'return String(value).trim();' }],
+            edits: [{
             path: 'src/slug.mjs', expectedSha256: files[0].sha256,
             find: 'return String(value).trim();',
             replace: "const text = String(value).trim(); if (!text || text === '..' || /[\\\\/]/.test(text)) throw new Error('INVALID'); return text;"
@@ -49,6 +53,11 @@ test('repair agent turns model hypotheses into scoped patches and selects only i
     assert.equal(result.capsule.decision.selector, 'evidence-risk-selector-v1');
     assert.equal(result.capsule.decision.ranking[0].candidateId, 'candidate-fix');
     assert.equal(result.candidates.find(c => c.id === 'candidate-weak').eligible, false);
+    const forensicCandidate = result.candidates.find(c => c.id === 'candidate-fix');
+    assert.equal(forensicCandidate.counterHypothesis, 'The route caller may already normalize separators before this function.');
+    assert.equal(forensicCandidate.falsificationPlan.includes('encoded and literal separators'), true);
+    assert.equal(forensicCandidate.sourceEvidence[0].lineStart, 1);
+    assert.deepEqual(result.capsule.candidates.find(c => c.id === 'candidate-fix').sourceEvidence, forensicCandidate.sourceEvidence);
     assert.equal(verifyChangeCapsule(result.capsule), true);
     assert.equal(result.capsule.promotion.status, 'not_run');
     assert.equal(result.evidenceGraph.fingerprint, result.capsule.environment.evidenceGraph.fingerprint);
@@ -800,4 +809,27 @@ test('Project Rescue runs the unchanged baseline with the same frozen evaluator 
   assert.equal(baselineEvidence.evaluatorDigest, evaluatorSha);
   assert.equal(baselineEvidence.bindingStatus, 'current');
   assert.equal(result.capsule.environment.baselineDiagnostic.status, 'completed');
+});
+
+
+test('empty evidence-grounded proposal is a recorded no-candidate result, not a thrown repair failure', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'nyaninja-repair-abstention-test-'));
+  try {
+    await mkdir(join(root, 'src'), { recursive: true });
+    await writeFile(join(root, 'src', 'value.mjs'), 'export const value = 1;\\n');
+    const result = await runRepairAgent({
+      goal: 'Investigate the reported behavior without guessing.',
+      projectRoot: root,
+      inspectPaths: ['src/value.mjs'],
+      writablePaths: ['src'],
+      evaluator: { id: 'abstention-evaluator', sha256: sha('abstention-evaluator') },
+      model: { propose: async () => ({ candidates: [], telemetry: { costUsd: 0.001 } }) },
+      executor: { evaluate: async () => { throw new Error('NO_CANDIDATE_SHOULD_EXECUTE'); } }
+    });
+    assert.equal(result.status, 'no_candidate');
+    assert.deepEqual(result.candidates, []);
+    assert.equal(result.capsule.decision.status, 'no_candidate');
+    assert.equal(result.capsule.promotion.status, 'not_run');
+    assert.equal(result.diagnosticExecution.status, 'not_run');
+  } finally { await rm(root, { recursive: true, force: true }); }
 });

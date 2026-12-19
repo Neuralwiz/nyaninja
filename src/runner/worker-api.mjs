@@ -1413,7 +1413,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     if (evaluator.status !== 'available') return skip(evaluator.reason);
     const selectedSources = selectRepairInspectPaths({
       workspaceFiles,
-      suggestedInspectPaths: repairContext.suggestedInspectPaths ?? []
+      suggestedInspectPaths: repairContext.suggestedInspectPaths ?? [],
+      goal: typeof repairContext.goal === 'string' ? repairContext.goal : '',
+      diagnostics: repairContext.diagnostics ?? []
     });
     if (selectedSources.status !== 'ready') return skip(selectedSources.reason);
     const inspectPaths = [...selectedSources.inspectPaths];
@@ -1424,7 +1426,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
 
     emit({ type: 'repair.agent_started', evaluatorId: evaluator.id, evaluatorSha256: evaluator.sha256,
       verification: evaluator.verification, testFileCount: evaluator.testFiles.length,
-      workspaceRevision: snapshot.revision, artifactDigest: repairContext?.failureEvidence?.artifactDigest ?? null, inspectPaths });
+      workspaceRevision: snapshot.revision, artifactDigest: repairContext?.failureEvidence?.artifactDigest ?? null,
+      inspectPaths, inspectSelection: selectedSources.selectionReasons ?? [] });
     try {
       const hasReproducibleBrowserFailure = hasReproducibleBrowserRepairDiagnostics(repairContext.diagnostics);
       const browserDiagnosticAdapter = hasReproducibleBrowserFailure && activeGameArtifact &&

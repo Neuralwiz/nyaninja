@@ -77,3 +77,27 @@ test('browser, responsive and accessibility failures require a fresh candidate o
     { source: 'exploration_advisory', status: 'measured' }
   ]), false);
 });
+
+
+test('repair source ranking follows diagnostic identifiers and includes import neighbors before arbitrary fallback', () => {
+  const files = [
+    file('src/a-generic.mjs', 'export function formatDate(value) { return String(value); }'),
+    file('src/player-state.mjs', 'export function resetPlayer(player) { player.x = 0; player.y = 0; }'),
+    file('src/z-game-loop.mjs', "import { resetPlayer } from './player-state.mjs'; export function resetNow(player) { resetPlayer(player); }"),
+    file('src/ui-controller.mjs', "import './z-game-loop.mjs'; export function bindButton(node) { node.addEventListener('click', start); }"),
+    file('src/zz-unrelated.mjs', 'export function parseCsv(value) { return value.split(","); }')
+  ];
+  const selected = selectRepairInspectPaths({
+    workspaceFiles: files,
+    goal: 'Fix the player reset behavior without changing unrelated gameplay.',
+    diagnostics: [{ source: 'browser', status: 'failed', pageErrors: ['resetNow leaves player.x stale after restart'] }],
+    maxFiles: 3
+  });
+  assert.equal(selected.status, 'ready');
+  assert.ok(selected.inspectPaths.includes('src/player-state.mjs'));
+  assert.ok(selected.inspectPaths.includes('src/z-game-loop.mjs'));
+  assert.ok(selected.inspectPaths.includes('src/ui-controller.mjs'));
+  assert.equal(selected.inspectPaths.includes('src/a-generic.mjs'), false);
+  assert.ok(selected.selectionReasons.some(item => item.reason === 'signal_relevance'));
+  assert.ok(selected.selectionReasons.some(item => item.path === 'src/ui-controller.mjs' && item.reason === 'import_neighbor'));
+});
