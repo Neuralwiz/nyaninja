@@ -549,14 +549,17 @@ test('Runner settlement evidence projects only after exact task claim and all pr
   const link = { taskId: 'build', planDigest: digest('plan'), claimId: 'claim-1234567890123456' };
   const artifactDigest = digest('candidate-artifact');
   const job = {
-    jobId: 'runner-job-2', projectId: 'project-1', missionId: 'mission-1',
+    jobId: '2'.repeat(32), projectId: 'project-1', missionId: 'mission-1', runId: 'run-1',
+    source: { commitSha: 'a'.repeat(40) }, payloadDigest: digest('runner-payload'),
+    evaluator: { id: 'frozen-evaluator', sha256: digest('evaluator') },
+    missionFence: { missionId: 'mission-1', runId: 'run-1', attemptId: 'attempt-1', generation: 2 },
     missionTask: { taskId: link.taskId, planDigest: link.planDigest, claimId: link.claimId },
     artifactDigest, state: 'completed', resultDigest: digest('result-2'), receiptDigest: digest('receipt-2')
   };
   const state = {
     verification: {
-      status: 'passed', verifierId: 'independent-verifier',
-      evaluatorSha256: digest('evaluator'), evidenceDigest: digest('evidence'), artifactDigest
+      status: 'passed', verifierId: 'independent-verifier', evaluatorSha256: digest('evaluator'),
+      evidenceDigest: digest('evidence'), artifactDigest, attestationRequired: false
     }
   };
   const taskState = {
@@ -570,12 +573,23 @@ test('Runner settlement evidence projects only after exact task claim and all pr
   assert.equal(event.payload.runnerJobId, job.jobId);
   assert.equal(event.payload.receiptDigest, job.receiptDigest);
   assert.equal(event.payload.artifactDigest, artifactDigest);
-  assert.match(event.idempotencyKey, /^mission-runner-settlement:[a-f0-9]{64}$/);
+  assert.equal(event.payload.runId, job.runId);
+  assert.equal(event.payload.sourceCommitSha, job.source.commitSha);
+  assert.equal(event.payload.payloadDigest, job.payloadDigest);
+  assert.equal(event.payload.evaluatorId, job.evaluator.id);
+  assert.equal(event.payload.evidenceDigest, state.verification.evidenceDigest);
+  assert.match(event.payload.evidenceId, /^runner_ev_[a-f0-9]{64}$/);
+  assert.equal(event.payload.evidenceSchema, 'nyaninja/runner-mission-evidence/v1');
+  assert.match(event.idempotencyKey, /^mission-runner-settlement:v1:[a-f0-9]{64}$/);
   assert.equal(buildRunnerMissionTaskSettlementEvent({
     job, link: { ...link, claimId: 'different-claim-123456' }, state, taskState
   }), null);
   assert.equal(buildRunnerMissionTaskSettlementEvent({
     job, link, state, taskState: { ...taskState, result: { ...taskState.result, receiptDigest: digest('wrong') } }
+  }), null);
+  assert.equal(buildRunnerMissionTaskSettlementEvent({
+    job: { ...job, evaluator: { ...job.evaluator, sha256: digest('different-evaluator') } },
+    link, state, taskState
   }), null);
 });
 
