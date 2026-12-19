@@ -38,9 +38,10 @@ export function buildSystemContextPacket({
   // Include immediate neighbors of explicitly focused capabilities so agents can see
   // the bridge into and out of their assigned subsystem.
   if (focus.length) {
+    const anchors = new Set(selectedIds);
     for (const edge of graph.connections) {
-      if (selectedIds.has(edge.from.capability)) selectedIds.add(edge.to.capability);
-      if (selectedIds.has(edge.to.capability)) selectedIds.add(edge.from.capability);
+      if (anchors.has(edge.from.capability)) selectedIds.add(edge.to.capability);
+      if (anchors.has(edge.to.capability)) selectedIds.add(edge.from.capability);
     }
   }
   const selected = graph.capabilities.filter(item => selectedIds.has(item.id)).slice(0, maxCapabilities);
@@ -76,8 +77,9 @@ export function buildSystemContextPacket({
     })),
     integrityMap: {
       missingRequiredInputs,
-      missingRequiredInputCount: graph.summary.unconnectedRequiredInputCount,
-      isolatedCapabilityIds: graph.capabilities
+      missingRequiredInputCount: missingRequiredInputs.length,
+      totalMissingRequiredInputCount: graph.summary.unconnectedRequiredInputCount,
+      isolatedCapabilityIds: selected
         .filter(item => !graph.connections.some(edge =>
           edge.from.capability === item.id || edge.to.capability === item.id))
         .map(item => item.id),
