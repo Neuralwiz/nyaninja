@@ -6,9 +6,8 @@ html, body { background:var(--ink-0); color:var(--text-1); }
 .studio-header {
   gap: 12px;
   padding-inline: clamp(16px,2.4vw,30px);
-  background: rgba(9,11,15,.78);
+  background: var(--ink-0);
   border-bottom-color: var(--line-1);
-  backdrop-filter: blur(26px) saturate(145%);
 }
 .studio-brand { gap:9px; min-width:0; }
 .studio-brand-context, .studio-crumb-chat { color:var(--text-3); }
@@ -23,7 +22,7 @@ html, body { background:var(--ink-0); color:var(--text-1); }
 .home-prompt-title {
   margin-top:17px;
   font-size:clamp(30px,3.6vw,42px);
-  color:#f4f6fb;
+  color:var(--text-1);
   font-weight:620;
   letter-spacing:-.06em;
   line-height:1.08;
@@ -36,15 +35,15 @@ html, body { background:var(--ink-0); color:var(--text-1); }
   gap:11px;
   padding:0 15px;
   border:1px solid var(--line-2);
-  border-radius:13px;
-  background:rgba(255,255,255,.022);
+  border-radius:10px;
+  background:transparent;
   color:var(--text-2);
   font-size:12.5px;
   text-align:left;
   font-weight:520;
   transition:transform .16s ease,background .16s ease,border-color .16s ease,color .16s ease;
 }
-.starter:hover { border-color:var(--accent-line); background:var(--accent-soft); color:var(--text-1); transform:translateY(-1px); }
+.starter:hover { border-color:var(--line-2); background:var(--ink-3); color:var(--text-1); }
 .starter:focus-visible { outline:2px solid var(--accent-strong); outline-offset:3px; }
 .starter svg { width:16px; height:16px; flex:0 0 16px; opacity:.72; }
 .chat-log {
@@ -93,17 +92,17 @@ html, body { background:var(--ink-0); color:var(--text-1); }
   min-height:64px;
   margin:auto auto max(14px,var(--studio-safe-bottom));
   padding:9px 10px 9px 16px;
-  border:1px solid rgba(225,233,247,.12);
+  border:1px solid var(--line-2);
   border-radius:21px;
   background:var(--ink-2);
   transition: border-color .2s ease, background .2s ease;
-  box-shadow:0 18px 54px -36px rgba(0,0,0,.9),inset 0 1px rgba(255,255,255,.025);
+  box-shadow:none;
 
 }
 .prompt-row:focus-within, .studio .prompt-row:focus-within {
   border-color:var(--accent-line);
   background:var(--ink-3);
-  box-shadow:0 0 0 3px var(--accent-soft),0 18px 54px -36px rgba(0,0,0,.9);
+  box-shadow:0 0 0 2px var(--accent-soft);
 }
 
 .attach-screenshot {
@@ -117,7 +116,7 @@ html, body { background:var(--ink-0); color:var(--text-1); }
   border:1px solid transparent;
   border-radius:12px;
   background:transparent;
-  color:#8995a5;
+  color:var(--text-3);
   cursor:pointer;
   transition:background .16s ease,color .16s ease,border-color .16s ease;
 }
@@ -133,7 +132,7 @@ html, body { background:var(--ink-0); color:var(--text-1); }
 .attach-screenshot:hover:not(:disabled) {
   border-color:rgba(235,240,248,.09);
   background:rgba(255,255,255,.045);
-  color:#e4e9f2;
+  color:var(--text-1);
 }
 .attach-screenshot:focus-visible {
   outline:2px solid var(--accent-strong);
@@ -150,7 +149,7 @@ html, body { background:var(--ink-0); color:var(--text-1); }
   transition:transform .16s ease,background .16s ease;
 }
 .studio .send:active { transform: scale(.96); }
-.studio .send:hover { background:#fff; transform:translateY(-1px); }
+.studio .send:hover { background:#fff; }
 #commandForm[data-mode="idle"][data-empty="true"] .send { background:#3a4350; color:#f4f6f8; }
 .chat-attachment { margin-inline:var(--chat-gutter); }
 .jump-latest {
@@ -187,19 +186,17 @@ html, body { background:var(--ink-0); color:var(--text-1); }
 .preview-state {
   border:1px solid rgba(235,240,248,.10);
   border-radius:999px;
-  background:rgba(12,14,18,.78);
-  backdrop-filter:blur(14px);
+  background:var(--ink-2);
 }
 .studio-rail {
   width:min(var(--rail-width),calc(100vw - 54px));
-  background:rgba(14,17,23,.97);
+  background:var(--ink-2);
   border-right-color:var(--line-2);
-  box-shadow:24px 0 70px -42px rgba(0,0,0,.88);
-  backdrop-filter:blur(24px);
+  box-shadow: 12px 0 32px -24px rgba(0,0,0,.65);
 }
 .rail-new { min-height:42px; border:1px solid var(--line-2); border-radius:11px; background:rgba(255,255,255,.045); }
 .rail-chats button, .rail-projects button { border-radius:10px; }
-.toast { backdrop-filter:blur(18px); }
+.toast { background:var(--ink-3); }
 :focus-visible { outline-color:var(--accent-strong); }
 @media (min-width:701px) {
   .studio:not(.studio-open) .operator { --chat-gutter:max(28px,calc((100% - var(--chat-max))/2)); }
@@ -239,7 +236,7 @@ html, body { background:var(--ink-0); color:var(--text-1); }
 
 /* Editorial finish: answers, code and evidence share one calm visual language. */
 .message-body.markdown {
-  color: #e4e8ee;
+  color: var(--text-1);
   overflow-wrap: anywhere;
 }
 .message-body.markdown a {
@@ -257,8 +254,8 @@ html, body { background:var(--ink-0); color:var(--text-1); }
   padding: 18px 18px 17px;
   border: 1px solid rgba(235,240,248,.085);
   border-radius: 14px;
-  background: #0c0f13;
-  box-shadow: 0 12px 32px -28px rgba(0,0,0,.9);
+  background: var(--ink-0);
+  box-shadow: none;
   scrollbar-width: thin;
   scrollbar-color: rgba(255,255,255,.18) transparent;
 }
@@ -272,8 +269,8 @@ html, body { background:var(--ink-0); color:var(--text-1); }
   padding: .16em .42em;
   border: 1px solid rgba(235,240,248,.07);
   border-radius: 6px;
-  background: #1a2028;
-  color: #dce3f2;
+  background: var(--ink-3);
+  color: var(--text-1);
   font-size: .86em;
 }
 .message-body.markdown .markdown-table {
