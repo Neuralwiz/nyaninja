@@ -344,7 +344,7 @@ export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, rea
           anchoredItems: results.filter(item => item.styleAnchored).length };
       }
       const output = { status, count: prepared.length, created, reused, failed, assets: results, ...(styleBible ? { styleBible } : {}), ...(artBibleOutput ? { artBible: artBibleOutput } : {}),
-        nextStep: 'Load each sprite with NyaKit.loadSprite using an explicit project-derived world height and exact assetEvidence { assetId, sha256 }; the runtime removes and verifies the matte. Load tiles with { kind: \'tile\' }. ' +
+        nextStep: 'Load static sprites with NyaKit.loadSprite using an explicit project-derived world height and exact assetEvidence { assetId, sha256 }; the runtime removes and verifies the matte. Load tiles with { kind: \'tile\' }. For any returned items bound to animationState/sequenceId, wait until every intended frame is created, then call game_asset_sequence with the exact gameObjectId, animationState, sequence name and each frame assetId/SHA-256 in frameIndex order. Pass that verified descriptor to NyaKit.loadAnimation as the matching state; do not load pose frames as unrelated entities or invent missing in-between frames. ' +
           (artBibleOutput ? 'The art bible is locked in assets/art-bible.json; later sets inherit it automatically, so styleBible can be omitted. Only pass restyle with a reason when the owner asks for a new look.'
             : 'Reuse this exact styleBible for every later set.') };
       send({ type: 'workspace.asset_set_completed', status, created, reused, failed });
