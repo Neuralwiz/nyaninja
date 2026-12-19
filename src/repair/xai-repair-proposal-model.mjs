@@ -71,7 +71,7 @@ export function createXaiRepairProposalModel({ model, maxCandidates = 2 } = {}) 
         'Every candidate must include sourceEvidence with exact, verbatim excerpts copied from supplied files, each tagged supports or contradicts.',
         'Every evidence excerpt must identify a supplied path and occur exactly once in that file. Never cite a file or symbol you were not given.',
         'Every candidate must include counterHypothesis and falsificationPlan. Prefer a read-only reproducer or a minimal failing test before a patch.',
-        'If the supplied source cannot support a defensible repair, return no candidate only when the schema permits it; otherwise propose the smallest diagnostic change-free plan in the analysis fields.',
+        'If the supplied source cannot support a defensible repair, return an empty candidates array. Never invent citations, symbols, callers or edits to satisfy the output format.',
         'Generate exact-match source edits only. Never return shell commands, tool calls, file creation, or deletion.',
         'Copy expectedSha256 exactly from the supplied baseline file entry. Never invent or recalculate a hash.',
         'Only edit paths in allowedWritePaths. Never edit tests, package manifests, lockfiles, evaluator, policy, workflow, secrets, or generated files.',
@@ -105,7 +105,7 @@ export function createXaiRepairProposalModel({ model, maxCandidates = 2 } = {}) 
       });
       if (response?.kind !== 'final') throw new Error('XAI_REPAIR_PROPOSAL_UNEXPECTED_RESPONSE');
       const parsed = parseProposal(response.text);
-      if (parsed.candidates.length < 1 || parsed.candidates.length > maxCandidates) throw new Error('XAI_REPAIR_CANDIDATE_COUNT_INVALID');
+      if (parsed.candidates.length > maxCandidates) throw new Error('XAI_REPAIR_CANDIDATE_COUNT_INVALID');
       const grounded = parsed.candidates.map(candidate => validateGroundedEvidence(candidate, files));
       return { candidates: grounded, telemetry: response.telemetry ?? null };
     }
