@@ -1345,6 +1345,12 @@ test('public chat runs the durable agent, invokes web search and forwards screen
         ]
       }), { headers: { 'content-type': 'application/json' } });
     }
+    if (callsToXai.length === 3) {
+      return new Response('data: ' + JSON.stringify({ type: 'response.completed', response: {
+        model: 'grok-4.7',
+        output: [{ type: 'function_call', call_id: 'call-search-2', name: 'search_web', arguments: JSON.stringify({ query: 'latest   game engine\nnews' }) }]
+      } }) + '\n\n', { headers: { 'content-type': 'text/event-stream' } });
+    }
     return new Response([
       'data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: 'Here is the current update.' }) + '\n\n',
       'data: ' + JSON.stringify({ type: 'response.completed', response: {
@@ -1380,7 +1386,7 @@ test('public chat runs the durable agent, invokes web search and forwards screen
     assert.match(stream, /Söker på webben/);
     assert.match(stream, /Search source/);
     assert.match(stream, /"status":"completed"/);
-    assert.equal(callsToXai.length, 3);
+    assert.equal(callsToXai.length, 4, 'the whitespace-equivalent query is answered from the same Mission cache');
     assert.equal(callsToXai[0].url, 'https://api.x.ai/v1/responses');
     assert.equal(callsToXai[0].body.model, 'grok-4.3');
     assert.equal(callsToXai[0].body.max_output_tokens, 4096);
@@ -1396,8 +1402,8 @@ test('public chat runs the durable agent, invokes web search and forwards screen
     assert.ok(callsToXai[1].headers['x-client-request-id']);
     assert.ok(calls.some(([name, input]) => name === 'reserveMissionModelCost' && input?.missionId === 'guard-mission-0001'));
     assert.ok(calls.some(([name, input]) => name === 'settleMissionModelCost' && input?.reservationId === callsToXai[1].headers['x-client-request-id']));
-    assert.equal(callsToXai[2].body.input.some(item => item.type === 'function_call' && item.call_id === 'call-search-1'), true);
-    assert.equal(callsToXai[2].body.input.some(item => item.type === 'function_call_output' && item.call_id === 'call-search-1'), true);
+    assert.equal(callsToXai[3].body.input.some(item => item.type === 'function_call' && item.call_id === 'call-search-2'), true);
+    assert.equal(callsToXai[3].body.input.some(item => item.type === 'function_call_output' && item.call_id === 'call-search-2'), true);
     assert.ok(journalRows.size >= 2);
     assert.ok([...idempotencyRows.values()].some(item => item.status === 'completed'));
   } finally { globalThis.fetch = originalFetch; }
