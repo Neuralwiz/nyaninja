@@ -242,3 +242,15 @@ test('project source map refuses ambiguous resolution and distinguishes uninspec
   assert.ok(result.oversizedSourceFiles.includes('src/large.mjs'));
   assert.equal(result.status, 'partial');
 });
+
+
+test('project source map bounds import expansion and reports omitted candidates', async () => {
+  const source = Array.from({ length: 10001 }, () => "import './missing.mjs';").join('\n');
+  const f = fixture({ 'src/main.mjs': source });
+  const result = await inspectProjectSourceMap(f);
+  assert.equal(result.status, 'partial');
+  assert.equal(result.coverage.importCandidatesSeen, 10001);
+  assert.equal(result.coverage.importCandidatesReturned, 10000);
+  assert.equal(result.coverage.importCandidatesOmitted, 1);
+  assert.equal(result.unresolvedRelativeImports.length, 10000);
+});
