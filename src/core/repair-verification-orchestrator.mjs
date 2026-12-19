@@ -163,7 +163,9 @@ function collectRunnerDeliveryEvidence(events, mission, projectId, missionId) {
         task.verificationStatus === runner.verification?.status &&
         task.verifierId === runner.verification?.verifierId &&
         task.evaluatorSha256 === runner.verification?.evaluatorSha256 &&
-        task.evidenceDigest === runner.verification?.evidenceDigest;
+        task.evidenceDigest === runner.verification?.evidenceDigest &&
+        task.evidenceSchema === 'nyaninja/runner-mission-evidence/v1' &&
+        /^runner_ev_[a-f0-9]{64}$/.test(task.evidenceId ?? '');
     });
     const verification = runner.verification;
     const valid = runner.state === 'completed' && settlementEvent &&
@@ -174,6 +176,10 @@ function collectRunnerDeliveryEvidence(events, mission, projectId, missionId) {
       /^[a-f0-9]{64}$/.test(settlementEvent.payload.artifactDigest ?? '') &&
       verification?.status === 'passed' &&
       /^[a-f0-9]{64}$/.test(verification.evidenceDigest ?? '') &&
+      typeof verification.verifierId === 'string' && verification.verifierId.trim().length > 0 &&
+      /^[a-f0-9]{64}$/.test(verification.evaluatorSha256 ?? '') &&
+      (verification.attestationRequired !== true || [verification.verifierProfileDigest, verification.implementationSha256,
+        verification.environmentSha256, verification.challengeDigest, verification.attestationDigest].every(value => /^[a-f0-9]{64}$/.test(value ?? '')))
       /^[a-f0-9]{64}$/.test(verification.evaluatorSha256 ?? '') &&
       typeof runner.runId === 'string' && runner.runId.trim().length > 0 &&
       runner.missionFence?.missionId === missionId &&
@@ -199,11 +205,17 @@ function collectRunnerDeliveryEvidence(events, mission, projectId, missionId) {
       resultDigest: settlementEvent.payload.resultDigest,
       receiptDigest: runner.receiptDigest,
       artifactDigest: settlementEvent.payload.artifactDigest,
+      evidenceSchema: settlementEvent.payload.evidenceSchema,
+      evidenceId: settlementEvent.payload.evidenceId,
       verifierId: verification.verifierId,
       evaluatorSha256: verification.evaluatorSha256,
       verifierEvidenceDigest: verification.evidenceDigest,
+      attestationRequired: verification.attestationRequired === true,
       attestationDigest: verification.attestationDigest ?? null,
-      verifierProfileDigest: verification.verifierProfileDigest ?? null
+      verifierProfileDigest: verification.verifierProfileDigest ?? null,
+      implementationSha256: verification.implementationSha256 ?? null,
+      environmentSha256: verification.environmentSha256 ?? null,
+      challengeDigest: verification.challengeDigest ?? null
     });
   }
   if (failed) return { status: 'failed', items, reason: 'MISSION_RUNNER_JOB_FAILED' };
