@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '../core/journal.mjs';
 import { createMissionTaskRunnerExecutor } from './mission-task-runner-executor.mjs';
+import { githubRepositoryWorkspaceImportId } from './github-repository-workspace-bridge.mjs';
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const fail = code => { throw new Error(code); };
@@ -148,11 +149,38 @@ export function createMissionRunnerJobResolver({ coordinator, capabilityBindings
     assertRepositorySnapshot(record, binding);
     if (signal?.aborted) fail('MISSION_RUNNER_CANCELLED_BEFORE_SNAPSHOT');
 
+    // A GitHub manifest is only a description of source. Require the matching
+    // durable workspace import and its read-back verification before dispatch.
+    if (typeof coordinator.getGitHubRepositoryWorkspaceImportReceipt !== 'function' ||
+        typeof coordinator.verifyGitHubRepositoryWorkspaceImport !== 'function') {
+      fail('MISSION_RUNNER_REPOSITORY_MATERIALIZATION_UNAVAILABLE');
+    }
+    const importId = githubRepositoryWorkspaceImportId({
+      projectId, snapshotId: record.snapshotId, repository: record.repository,
+      commitSha: record.resolvedCommitSha, treeSha: record.upstreamTreeSha,
+      manifestSha256: record.manifestSha256
+    });
+    const importReceipt = await coordinator.getGitHubRepositoryWorkspaceImportReceipt({ importId });
+    if (signal?.aborted) fail('MISSION_RUNNER_CANCELLED_BEFORE_IMPORT_VERIFICATION');
+    const importVerification = await coordinator.verifyGitHubRepositoryWorkspaceImport({ importId });
+    if (!importReceipt || importReceipt.status !== 'imported' ||
+        importReceipt.importId !== importId ||
+        importReceipt.repository !== record.repository ||
+        importReceipt.commitSha !== record.resolvedCommitSha ||
+        importReceipt.treeSha !== record.upstreamTreeSha ||
+        importReceipt.manifestSha256 !== record.manifestSha256 ||
+        importVerification?.verification?.status !== 'verified' ||
+        importVerification.verification.receiptSha256 !== importReceipt.receiptSha256 ||
+        importVerification.receipt?.receiptSha256 !== importReceipt.receiptSha256) {
+      fail('MISSION_RUNNER_REPOSITORY_NOT_MATERIALIZED');
+    }
+
     const workspace = await coordinator.createWorkspaceExecutionSnapshot();
     if (!isRecord(workspace) || workspace.schema !== 'nyaninja/project-execution-snapshot/v1' ||
         !/^[a-f0-9]{32}$/.test(workspace.snapshotId ?? '') ||
         !Number.isSafeInteger(workspace.revision) || workspace.revision < 0 ||
-        !sha256.test(workspace.manifestSha256 ?? '')) {
+        !sha256.test(workspace.manifestSha256 ?? '') ||
+        workspace.revision < importReceipt.revision) {
       fail('MISSION_RUNNER_WORKSPACE_SNAPSHOT_INVALID');
     }
     const instructions = binding.instructions +
