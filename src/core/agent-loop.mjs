@@ -300,14 +300,17 @@ export async function runAgent({
 
  await record({
   kind:'cognition',name:'system.self_model_snapshot',status:'completed',
-  input:{schema:systemSelfModel.schema,digest:systemSelfModel.digest,runId},
+  input:{schema:systemSelfModel.schema,digest:systemSelfModel.digest,runId,
+   systemContextDigest:systemSelfModel.systemContext?.digest ?? null},
   output:{
    availableToolCount:systemSelfModel.tools.available.length,
    unavailableToolCount:systemSelfModel.tools.unavailable.length,
    specialistCount:systemSelfModel.specialists.count,
    botProfileCount:systemSelfModel.bots.configuredCount,
    missionExecutionEnabled:systemSelfModel.missionExecution.enabled,
-   observedReceiptCount:systemSelfModel.journal.receiptCount
+   observedReceiptCount:systemSelfModel.journal.receiptCount,
+   systemContextCapabilityCount:systemSelfModel.systemContext?.scope.capabilityCount ?? 0,
+   systemContextConnectionCount:systemSelfModel.systemContext?.scope.connectionCount ?? 0
   }
  });
  const emit=event=>{try{onEvent?.(event);}catch{}};
