@@ -51,7 +51,8 @@ const server = createServer(async (req, res) => {
   if (path.startsWith('/v1/') && key !== (project === projectA ? keyA : keyB)) return json(401, { ok: false });
   if (path === '/api/chat') {
     const payload = JSON.parse(body || '{}');
-    chats.push({ missionId: payload.missionId, message: payload.message });
+    chats.push({ missionId: payload.missionId, message: payload.message, projectId: payload.projectId,
+      authorized: key === (payload.projectId === projectA ? keyA : keyB), historyLength: payload.history?.length });
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     res.write('event: session\ndata: ' + JSON.stringify({ missionId: payload.missionId, seq: 1 }) + '\n\n');
     res.write('event: done\ndata: ' + JSON.stringify({ seq: 2, status: 'completed', missionId: payload.missionId, answer: 'Fortsätter i samma chatt.' }) + '\n\n');
@@ -88,7 +89,9 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === 'DELETE') { memory = memory.filter(item => item.id !== memoryMatch[1]); return json(200, { ok: true, forgotten: true }); }
   }
-  if (path.endsWith('/games')) return json(200, { ok: true, games: [] });
+  if (path.endsWith('/games')) return json(200, { ok: true, workspaceRevision: 11,
+    games: project === projectB ? [{ gameId: 'current-workspace', title: 'Askkvakt', entrypoint: 'index.html',
+      launchable: true, revision: 11 }] : [] });
   return json(404, { ok: false });
 });
 await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen));
@@ -236,6 +239,41 @@ const openMenu = async page => {
   await page.waitForTimeout(400);
   await page.screenshot({ path: resolve(OUTPUT, 'phone-open-chat.png') });
   check('no page errors (phone)', errors.length === 0, errors.join(' | '));
+  await context.close();
+}
+
+// The owner starts on an unrelated project. Only a verified target can receive the prompt.
+{
+  const { context, page, errors } = await open({ width: 1440, height: 900 }, { mission: null });
+  const prompt = 'Fortsätt utveckla och förbättra Askkvakt-spelet.';
+  const before = chats.length;
+  const names = async (first, second) => page.evaluate(([first, second, a, b]) => {
+    localStorage.setItem('nyaninja.projects.v1', JSON.stringify([{ id: a, title: first }, { id: b, title: second }]));
+  }, [first, second, projectA, projectB]);
+  const send = async () => { await page.fill('#commandInput', prompt); await page.press('#commandInput', 'Enter'); };
+  await names('Askkvakt', 'Askkvakt');
+  await send();
+  await page.waitForFunction(() => /Flera projekt/.test(document.querySelector('#toast').textContent));
+  check('an ambiguous game name never starts a chat', chats.length === before && await page.inputValue('#commandInput') === prompt);
+  await names('Askkvakt', 'Annat spel');
+  await send();
+  await page.waitForFunction(() => /bekräfta spelets/.test(document.querySelector('#toast').textContent));
+  check('a matching local title with no current game never starts a chat', chats.length === before);
+  await names('Lantern Tide', 'Askkvakt');
+  await page.evaluate(id => localStorage.removeItem('nyaninja.project-key.v1:' + id), projectB);
+  await send();
+  await page.waitForFunction(() => /åtkomstnyckel saknas/.test(document.querySelector('#toast').textContent));
+  check('missing access cannot send to the active or target project', chats.length === before);
+  await page.evaluate(([id, key]) => localStorage.setItem('nyaninja.project-key.v1:' + id, key), [projectB, keyB]);
+  await send();
+  await page.waitForFunction(() => document.querySelector('#chatLog')?.textContent.includes('Fortsätter i samma chatt.'));
+  const sent = chats.at(-1);
+  check('a named continuation reaches only the existing authenticated target project',
+    chats.length === before + 1 && sent.projectId === projectB && sent.message === prompt &&
+    sent.authorized && sent.historyLength === 0 && await page.textContent('#projectTitle') === 'Askkvakt', JSON.stringify(sent));
+  await page.reload({ waitUntil: 'load' });
+  check('the one-shot continuation is consumed', await page.evaluate(() => !sessionStorage.getItem('nyaninja.new-project-draft.v1')) && chats.length === before + 1);
+  check('named game continuation has no page errors', errors.length === 0, errors.join(' | '));
   await context.close();
 }
 

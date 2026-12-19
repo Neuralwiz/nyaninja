@@ -41,6 +41,13 @@ game's assets because "Nytt uppdrag" only rotated the mission inside the same pr
    `animation` claims.
 7. **Clean projects.** Studio "Nytt spel" creates a new projectId (own workspace, R2 assets,
    budget). "Mina spel" lists games across all projects known to this browser. The 60-version limit keeps the latest proven game pinned even when newer candidates fail. A newer proven version or explicit user deletion releases the pin.
+8. **Named continuation.** Studio recognizes explicit requests such as “Fortsätt utveckla och förbättra Askkvakt-spelet.”
+   A switch requires exactly one matching local project title and an authenticated `/games` response
+   confirming the same title at the current workspace revision. When a working copy is available it takes
+   precedence over historical titles. A switch opens the existing workspace in a fresh conversation.
+   Only the requested text travels in a short-lived, single-use draft, and the destination is checked again
+   before submission. Ambiguous names, missing access or conflicting revisions leave the draft unsent.
+   A generic “Fortsätt” stays in the current conversation. This does not discover projects from other browsers.
 
 ## Boundaries
 

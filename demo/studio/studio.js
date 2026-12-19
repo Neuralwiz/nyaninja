@@ -179,7 +179,7 @@ function switchProject(id,{autoplay=null,autoplayUrl=null,newChat=false,draft=nu
   if(newChat){localStorage.removeItem("nyaninja.mission.v1:"+id);localStorage.removeItem("nyaninja.mission.v1:"+id+":confirmed");}
   if(autoplay)sessionStorage.setItem("nyaninja.autoplay",String(autoplay));
   if(autoplayUrl)sessionStorage.setItem("nyaninja.autoplay-url",String(autoplayUrl).slice(0,2048));
-  if(typeof draft==="string"&&draft.trim())sessionStorage.setItem("nyaninja.new-project-draft.v1",JSON.stringify({projectId:id,prompt:draft.trim().slice(0,6000)}));
+  if(typeof draft==="string"&&draft.trim())sessionStorage.setItem("nyaninja.new-project-draft.v1",JSON.stringify({projectId:id,prompt:draft.trim().slice(0,6000),createdAt:Date.now()}));
   localStorage.setItem("nyaninja.project.v1",id);
   if(localStorage.getItem("nyaninja.project.v1")!==id)throw new Error("PROJECT_SWITCH_NOT_PERSISTED");
  }catch{try{sessionStorage.removeItem("nyaninja.new-project-draft.v1");}catch{}toast("Kunde inte öppna ett separat projekt. Ditt nuvarande projekt är oförändrat.");return false;}
@@ -210,7 +210,9 @@ async function resumeFreshProjectDraft(){
  if(pending.projectId!==projectId||typeof pending.prompt!=="string"||!pending.prompt.trim())return;
  const input=$("#commandInput");if(!input||$("#commandForm").classList.contains("busy"))return;
  input.value=pending.prompt.slice(0,6000);input.dispatchEvent(new Event("input",{bubbles:true}));
+ if(!Number.isSafeInteger(pending.createdAt)||Math.abs(Date.now()-pending.createdAt)>60_000)return;
  await new Promise(resolve=>requestAnimationFrame(resolve));
+ if(input.value!==pending.prompt||pendingScreenshot||pendingHandoff)return;
  resumingFreshProjectDraft=true;try{$("#commandForm").requestSubmit();}finally{resumingFreshProjectDraft=false;}
 }
 function submitNewProjectPrompt(message,resumed=false){
@@ -1974,6 +1976,55 @@ let missionLibraryLoading=false;
 let missionLibraryError=false;
 let gameLibraryLoading=false;
 let gameLibraryItems=[];
+async function readProjectGames(id,key){
+ const response=await fetch("/v1/projects/"+encodeURIComponent(id)+"/games",{headers:{accept:"application/json","x-nyaninja-project-key":key},credentials:"same-origin",cache:"no-store",signal:AbortSignal.timeout(10000)});
+ if(!response.ok)throw new Error("GAME_LIBRARY_REQUEST_FAILED");
+ const payload=await response.json();
+ if(payload?.ok!==true||!Array.isArray(payload.games))throw new Error("GAME_LIBRARY_RESPONSE_INVALID");
+ return payload;
+}
+const gameTitleKey=value=>String(value||"").normalize("NFC").trim().replace(/\s+/g," ").toLocaleLowerCase("sv-SE");
+function namedGameContinuation(message){
+ // Only explicit requests with a complete title may cross project boundaries.
+ const text=gameTitleKey(message).replace(/[.!]+$/,"");
+ const match=/^(?:fortsätt(?: att)?(?: utveckla)?(?: och förbättra)?|förbättra|bygg vidare på) (?:spelet (.{1,60})|(.{1,60})-spelet)$/.exec(text)
+  ||/^continue (?:working on |developing )?(?:the )?(.{1,60}) game$/.exec(text);
+ return match?gameTitleKey(match[1]||match[2]):null;
+}
+let resolvingGame=false;
+async function verifyNamedGame(name,message,resumed){
+ const matches=()=>knownProjects().filter(item=>gameTitleKey(item.title)===name);
+ const candidates=matches();
+ if(candidates.length!==1){
+  toast(candidates.length?"Flera projekt har det namnet. Välj rätt projekt i menyn.":"Jag hittar inte spelet. Kontrollera projektnamnet i menyn.");
+  return false;
+ }
+ const id=candidates[0].id,key=projectKeyFor(id),mission=activeMissionId;
+ if(!key){toast("Projektets åtkomstnyckel saknas.");return false;}
+ if(id!==projectId&&(pendingScreenshot||resumed)){
+  toast("Öppna spelprojektet i menyn innan du skickar meddelandet.");return false;
+ }
+ resolvingGame=true;
+ try{
+  const {games,workspaceRevision}=await readProjectGames(id,key);
+  // A historical build is insufficient if the working copy now names a different game.
+  const current=games.find(game=>game?.gameId==="current-workspace");
+  const live=game=>game?.launchable===true&&game.revision===workspaceRevision&&gameTitleKey(game.title)===name;
+  const confirmed=Number.isSafeInteger(workspaceRevision)&&workspaceRevision>0&&
+   (current?live(current):games.some(game=>game?.saved===true&&live(game)));
+  const now=matches();
+  if(!confirmed||now.length!==1||now[0].id!==id||projectKeyFor(id)!==key){
+   toast("Kunde inte bekräfta spelets aktuella version. Öppna projektet i menyn.");return false;
+  }
+  if(activeMissionId!==mission||pendingHandoff||$("#commandInput").value.trim()!==message||
+     $("#commandForm").classList.contains("busy")||(id!==projectId&&pendingScreenshot))return false;
+  if(id===projectId)return true;
+  // Send only the explicit text through the existing one-shot draft. No other project's chat or attachments.
+  switchProject(id,{draft:message});
+  return false;
+ }catch{toast("Kunde inte kontrollera spelprojektet. Inget uppdrag har startats.");return false;}
+ finally{resolvingGame=false;}
+}
 const GAME_VERDICT_LABEL={proven:"Bevisat",partial:"Delvis bevisat",unplayable:"Ospelbart",not_run:"Ej testat"};
 async function deleteSavedGame(game,button){
  if(!game?.saved||!game.projectId||!/^[a-f0-9]{32}$/.test(game.projectId)||!/^[a-f0-9]{64}$/.test(game.gameId||""))return;
@@ -2053,10 +2104,7 @@ async function loadGameLibrary(){
   const projects=knownProjects().map(item=>{let key=null;try{key=localStorage.getItem("nyaninja.project-key.v1:"+item.id);}catch{}return {...item,key:item.id===projectId?projectAccessKey:key};}).filter(item=>item.key&&/^[a-f0-9]{64}$/.test(item.key));
   const results=await Promise.all(projects.map(async item=>{
    try{
-    const response=await fetch("/v1/projects/"+encodeURIComponent(item.id)+"/games",{headers:{accept:"application/json","x-nyaninja-project-key":item.key},credentials:"same-origin",cache:"no-store"});
-    if(!response.ok)return item.id===projectId?Promise.reject(new Error("GAME_LIBRARY_REQUEST_FAILED")):[];
-    const payload=await response.json();
-    if(payload?.ok!==true||!Array.isArray(payload.games))return [];
+    const payload=await readProjectGames(item.id,item.key);
     const games=payload.games.filter(game=>game&&game.launchable===true&&(game.saved===true?typeof game.artifactUrl==="string":Number.isSafeInteger(game.revision)&&game.revision>0&&game.entrypoint==="index.html"));
     // A project with saved builds lists those; the bare working copy only shows when nothing is saved yet.
     const hasSaved=games.some(game=>game.saved);
@@ -2515,6 +2563,9 @@ $("#commandForm").addEventListener("submit",async e=>{
  const resumedFreshProjectDraft=resumingFreshProjectDraft;resumingFreshProjectDraft=false;
  // The same button stops a running turn.
  if(form.dataset.mode==="stop"){stopActiveRun();return;}
+ if(resolvingGame)return;
+ const namedGame=!pendingHandoff&&namedGameContinuation(message);
+ if(namedGame&&!await verifyNamedGame(namedGame,message,resumedFreshProjectDraft))return;
  if(!submitNewProjectPrompt(message,resumedFreshProjectDraft))return;
  showChatSurface();
  if(pendingHandoff){if(await releaseHandoff(message||"Klar")){input.value="";fitComposer();}return;}
