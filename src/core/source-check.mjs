@@ -61,7 +61,10 @@ const UNIT_ALIASES = Object.freeze({
   seconds: ['seconds', 'second', 'sekunder', 'sekund']
 });
 const SYMBOL_UNITS = Object.freeze({
-  '
+  [String.fromCharCode(36)]: [String.fromCharCode(36), ...UNIT_ALIASES.usd],
+  [String.fromCharCode(8364)]: [String.fromCharCode(8364), ...UNIT_ALIASES.eur],
+  [String.fromCharCode(163)]: [String.fromCharCode(163), ...UNIT_ALIASES.gbp]
+});
 function hasNearbyToken(corpus, number, tokens) {
   const pattern = new RegExp('(?<![\\d.])' + number.replace(/\./g, '\\.') + '(?![\\d]|\\.\\d)', 'g');
   for (const match of corpus.matchAll(pattern)) {
