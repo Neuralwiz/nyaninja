@@ -752,9 +752,13 @@ export async function runRepairAgent({
           type: 'repair.diagnostic_completed',
           kind: plan.kind,
           status: diagnosticExecution.status,
+          hypothesisId: plan.hypothesisId,
           outcome: diagnosticExecution.outcome ?? null,
           reason: diagnosticExecution.reason ?? null,
-          evidenceSha256: diagnosticExecution.evidenceSha256 ?? null
+          evidenceSha256: diagnosticExecution.evidenceSha256 ?? null,
+          experimentSha256: diagnosticExecution.experimentSha256 ?? null,
+          targetDigest: diagnosticExecution.baselineDigest ?? null,
+          evaluatorSha256: diagnosticExecution.evaluatorSha256 ?? null
         });
       }
       failureIntelligenceInput = {
