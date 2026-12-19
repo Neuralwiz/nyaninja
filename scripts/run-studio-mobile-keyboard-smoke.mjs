@@ -70,6 +70,9 @@ try {
   await page.screenshot({ path: OUTPUT + '/phone-chat-keyboard.png' });
   await page.evaluate(() => window.__keyboard(0, 0));
   await page.waitForTimeout(120);
+  // Safari can leave the layout viewport panned after the keyboard closes. Restore the page origin before testing the immersive layer.
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.waitForTimeout(80);
   // The actual project preview must take over the whole phone viewport, including the header.
   await page.evaluate(() => {
     document.querySelector('#studio').classList.add('studio-open', 'preview-expanded');
@@ -83,6 +86,10 @@ try {
     };
     return {
       scene: rect('.scene'),
+      scenePosition: getComputedStyle(document.querySelector('.scene')).position,
+      scrollX: window.scrollX,
+      viewportOffsetLeft: window.visualViewport?.offsetLeft ?? null,
+      studio: rect('#studio'),
       preview: rect('#projectPreview'),
       frame: rect('#projectPreviewFrame'),
       exit: rect('#closeProjectPreview'),
