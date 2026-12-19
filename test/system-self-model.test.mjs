@@ -241,3 +241,44 @@ test('runtime injects the shared context packet into the first actual model turn
   assert.match(message.content, /gameplay-reality-feedback/);
   assert.match(message.content, /descriptive_only/);
 });
+
+test('observation priorities retain global gaps even when the context focuses elsewhere', async () => {
+  const { createNyaNinjaRuntime } = await import('../src/core/runtime.mjs');
+  const { buildSystemContextPacket } = await import('../src/core/system-context-packet.mjs');
+  const graph = createNyaNinjaRuntime({ runId: 'observation-focus' }).getCapabilityGraph();
+  const packet = buildSystemContextPacket({
+    capabilityGraph: graph, focusCapabilityIds: ['mission-inertia'], maxCapabilities: 1
+  });
+  assert.deepEqual(packet.structureMap.map(item => item.id), ['mission-inertia']);
+  assert.equal(packet.integrityMap.totalMissingRequiredInputCount, 3);
+  assert.equal(packet.observationPriorities.authority, 'descriptive_only');
+  assert.equal(packet.observationPriorities.runtimeImpact, 'not_verified');
+  const gap = packet.observationPriorities.entries.find(item => item.capabilityId === 'gameplay-reality-feedback');
+  assert.ok(gap);
+  assert.ok(gap.reasons.includes('required_input_unconnected'));
+  assert.equal(gap.missingInputs.length, 3);
+});
+
+test('runtime delivers observation priorities to the actual model request without granting authority', async () => {
+  const { createNyaNinjaRuntime } = await import('../src/core/runtime.mjs');
+  const runtime = createNyaNinjaRuntime({ runId: 'observation-agent' });
+  let packet;
+  const result = await runtime.runAgent({
+    runId: 'observation-agent', goal: 'Inspect structural gaps.',
+    registry: registryFixture(), authorizeTool: allow, answerPolicy,
+    model: { provider: 'test', model: 'observation-test', complete: async ({ messages }) => {
+      const message = messages.find(item => item.role === 'system' &&
+        item.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL'));
+      assert.ok(message);
+      const json = message.content.slice(message.content.indexOf('{')).split('\nUse this as')[0];
+      packet = JSON.parse(json).systemContext;
+      return { kind: 'final', text: 'Structural observations received.' };
+    } }
+  });
+  assert.equal(result.status, 'completed');
+  assert.ok(packet.observationPriorities.entries.some(item =>
+    item.capabilityId === 'gameplay-reality-feedback' &&
+    item.reasons.includes('required_input_unconnected')));
+  assert.equal(packet.permissionsChanged, false);
+  assert.equal(packet.observationPriorities.runtimeImpact, 'not_verified');
+});
