@@ -1,10 +1,10 @@
 import { isSensitiveProjectPath, normalizeProjectPath } from '../policy/write-scope.mjs';
 
-const GENERATED_PATH = /(^|\\/)(?:node_modules|\\.git|\\.wrangler|\\.next|coverage|dist|build|\\.cache)(\\/|$)/i;
-const TEST_DIRECTORY = /^(?:test|tests|__tests__|e2e|playwright)(?:\\/|$)/i;
-const TEST_FILE = /\\.(?:test|spec)\\.[cm]?[jt]sx?$/i;
+const GENERATED_PATH = /(^|\/)(?:node_modules|\.git|\.wrangler|\.next|coverage|dist|build|\.cache)(\/|$)/i;
+const TEST_DIRECTORY = /^(?:test|tests|__tests__|e2e|playwright)(?:\/|$)/i;
+const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/i;
 const PROTECTED_CONFIG = new Set(['package.json', 'package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', '.npmrc', 'wrangler.toml', 'wrangler.json', 'wrangler.jsonc']);
-const REPAIRABLE_SOURCE = /\\.(?:mjs|cjs|js|mts|cts|ts|tsx|jsx|html|css|scss|sass|less|vue|svelte|astro|json|svg)$/i;
+const REPAIRABLE_SOURCE = /\.(?:mjs|cjs|js|mts|cts|ts|tsx|jsx|html|css|scss|sass|less|vue|svelte|astro|json|svg)$/i;
 const SOURCE_EXTENSIONS = ['.mjs', '.cjs', '.js', '.mts', '.cts', '.ts', '.tsx', '.jsx', '.vue', '.svelte', '.astro', '.json', '.html', '.css', '.scss', '.svg'];
 const LOW_SIGNAL = new Set(['error', 'errors', 'failed', 'failure', 'cannot', 'could', 'should', 'would', 'undefined', 'null', 'true', 'false', 'expected', 'actual', 'status', 'source', 'build', 'test', 'tests', 'file', 'line', 'chunk', 'module', 'script', 'the', 'and', 'for', 'with', 'from', 'that', 'this', 'when', 'where', 'what', 'into', 'after', 'before', 'while', 'during', 'owner', 'project', 'repair']);
 
@@ -45,7 +45,7 @@ function resolveImport(fromPath, specifier, knownPaths) {
 function buildImportGraph(files) {
   const known = new Set(files.map(file => file.path));
   const outgoing = new Map(), incoming = new Map();
-  const pattern = /(?:\\bimport\\s+(?:[^'";]*?\\s+from\\s+)?|\\bexport\\s+[^'";]*?\\s+from\\s+|\\brequire\\s*\\(|\\bimport\\s*\\()(['"])(\\.[^'"]+)\\1/g;
+  const pattern = /(?:\bimport\s+(?:[^'";]*?\s+from\s+)?|\bexport\s+[^'";]*?\s+from\s+|\brequire\s*\(|\bimport\s*\()(['"])(\.[^'"]+)\1/g;
   for (const file of files) {
     const targets = new Set();
     let match;
@@ -80,9 +80,9 @@ function scoreFile(file, signalTokens) {
 }
 
 function sourcePriority(path) {
-  return /\\.(?:mjs|cjs|js|mts|cts|ts|tsx|jsx)$/i.test(path) ? 0
-    : /\\.(?:vue|svelte|astro)$/i.test(path) ? 1
-      : /\\.(?:html|css|scss|sass|less)$/i.test(path) ? 2 : 3;
+  return /\.(?:mjs|cjs|js|mts|cts|ts|tsx|jsx)$/i.test(path) ? 0
+    : /\.(?:vue|svelte|astro)$/i.test(path) ? 1
+      : /\.(?:html|css|scss|sass|less)$/i.test(path) ? 2 : 3;
 }
 
 /** True only for bounded, ordinary project source/assets that the repair model may inspect and propose edits for. */
