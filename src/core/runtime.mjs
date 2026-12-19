@@ -458,7 +458,7 @@ export function createNyaNinjaRuntime({
         description: 'Sequence-ordered, hash-chained receipts shared by the runtime.',
         maturity: { implementation: 'present', integration: 'connected', verification: 'passed', deployment: 'unverified' },
         inputs: [], outputs: [{ id: 'entries', type: 'nyaninja.journal.entries.v1' }],
-        evidence: [{ kind: 'source', ref: 'src/core/journal.mjs' }, { kind: 'test', ref: 'test/journal.test.mjs' }]
+        evidence: [{ kind: 'source', ref: 'src/core/journal.mjs' }, { kind: 'test', ref: 'test/mission-causal-journal.test.mjs' }]
       },
       {
         id: 'cognitive-attention', version: '1.0.0', domain: 'cognition', title: 'Cognitive attention',
