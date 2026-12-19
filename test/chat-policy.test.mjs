@@ -102,3 +102,21 @@ test('read-source projection accepts only successful read receipts and bounds ou
     { title: 'A', url: 'https://example.com/a', via: 'web_read', receiptId: null, chars: 12 }
   ]);
 });
+
+
+test('substantial Swedish and English codebase improvement requests use expert model and reasoning', () => {
+  for (const message of [
+    'Kan du granska NyaNinja och hitta buggar och förbättringar i kodbasen?',
+    'Fortsätt förbättra NyaNinjas kodbas och åtgärda fel i hela systemet',
+    'Audit the NyaNinja repository, find bugs and improve its architecture',
+    'Continue improving the codebase and refactor the broken integration paths'
+  ]) {
+    assert.equal(chatModelForMessage({ message }), 'grok-4.7', message);
+    assert.equal(chatReasoningEffort({ message }), 'medium', message);
+    const policy = chatAgentPolicy({ message });
+    assert.equal(policy.maxSteps, 100);
+    assert.equal(policy.maxToolCalls, 300);
+    assert.equal(policy.maxRunMs, 1_200_000);
+  }
+  assert.equal(chatModelForMessage({ message: 'What is a code review?' }), 'grok-4.3');
+});
