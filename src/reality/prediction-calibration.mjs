@@ -211,3 +211,65 @@ export async function summarizePredictionCalibration({ journal, projectId = null
     note: 'Descriptive scoring only; confidence diagnostics never update policy, memory, strategy, or action authority.'
   });
 }
+
+
+/**
+ * Build a contingency brief from an unresolved, journaled forecast.
+ * Outcome-to-preparation mappings are supplied explicitly by the caller.
+ * This ranks possible preparations; it never runs them or treats a forecast as fact.
+ */
+export async function derivePredictionPreparation({ journal, predictionId, preparations, nowMs = Date.now() } = {}) {
+  if (!journal || typeof journal.verify !== 'function' || !Array.isArray(journal.entries)) {
+    fail('PREDICTION_JOURNAL_REQUIRED');
+  }
+  if (!await journal.verify()) fail('PREDICTION_JOURNAL_INTEGRITY_INVALID');
+  if (!validText(predictionId, 120) || !Array.isArray(preparations) ||
+      preparations.length < 1 || preparations.length > 8 ||
+      !Number.isSafeInteger(nowMs) || nowMs < 1) fail('PREDICTION_PREPARATION_INPUT_INVALID');
+  const records = journal.entries.filter(entry => entry.name === 'reality.prediction_recorded' &&
+    entry.input?.predictionId === predictionId);
+  if (records.length !== 1) fail(records.length ? 'PREDICTION_ID_AMBIGUOUS' : 'PREDICTION_NOT_FOUND');
+  const forecast = records[0];
+  const outcomes = forecast.output?.outcomes;
+  if (!Array.isArray(outcomes) || !Number.isFinite(Date.parse(forecast.output?.expiresAt ?? ''))) {
+    fail('PREDICTION_RECORD_INVALID');
+  }
+  if (journal.entries.some(entry => entry.name === 'reality.prediction_resolved' &&
+      entry.input?.predictionId === predictionId)) fail('PREDICTION_ALREADY_RESOLVED');
+  if (nowMs >= Date.parse(forecast.output.expiresAt)) {
+    return Object.freeze({
+      schema: 'nyaninja/prediction-preparation/v1', predictionId,
+      status: 'expired', forecastDigest: forecast.input.predictionDigest,
+      contingencies: [], execution: 'not_performed', authority: 'advisory_only'
+    });
+  }
+  const byOutcome = new Map();
+  for (const item of preparations) {
+    if (!isRecord(item) || !validText(item.outcomeId, 80) || byOutcome.has(item.outcomeId) ||
+        !outcomes.some(outcome => outcome.id === item.outcomeId) ||
+        !Array.isArray(item.steps) || item.steps.length < 1 || item.steps.length > 5 ||
+        item.steps.some(step => !validText(step, 240))) fail('PREDICTION_PREPARATION_MAPPING_INVALID');
+    byOutcome.set(item.outcomeId, item.steps.map(step => step.trim()));
+  }
+  const contingencies = [...outcomes]
+    .sort((a, b) => b.probability - a.probability || a.id.localeCompare(b.id))
+    .map(outcome => Object.freeze({
+      outcomeId: outcome.id,
+      probability: outcome.probability,
+      preparation: Object.freeze(byOutcome.get(outcome.id) ?? []),
+      mapped: byOutcome.has(outcome.id)
+    }));
+  return Object.freeze({
+    schema: 'nyaninja/prediction-preparation/v1',
+    predictionId,
+    status: 'prepared',
+    proposition: forecast.output.proposition,
+    forecastDigest: forecast.input.predictionDigest,
+    expiresAt: forecast.output.expiresAt,
+    contingencies: Object.freeze(contingencies),
+    unresolvedOutcomes: contingencies.filter(item => !item.mapped).map(item => item.outcomeId),
+    execution: 'not_performed',
+    authority: 'advisory_only',
+    caveat: 'Probabilities are forecasts, not facts. Preparation mappings are explicit and no step is executed.'
+  });
+}
