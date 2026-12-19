@@ -69,24 +69,49 @@ function isGameEngineeringIntent(value = '') {
     /\b(?:multiplayer|open[- ]world|procedural generation|physics system|game engine architecture|3d game|full game production)\b/i.test(text);
 }
 
+/** Browser tasks are execution requests when an action is aimed at a named site or browser surface. */
+export function isBrowserExecutionRequest(message = '') {
+  const value = String(message ?? '').trim();
+  if (!value) return false;
+  const capabilityQuestion = /^(?:can|could|does|is)\s+(?:the\s+)?(?:webagent|web\s*agent|agent|nyaninja)\b/i.test(value) &&
+    !/\b(?:my|this|that|our)\b/i.test(value);
+  const swedishCapabilityQuestion = /^kan\s+(?:webagenten|webagent|agenten|nyaninja)\b/i.test(value) &&
+    !/\b(?:min|mitt|mina|denna|den\s+här)\b/i.test(value);
+  if (capabilityQuestion || swedishCapabilityQuestion) return false;
+  const action = /\b(?:go to|open|visit|navigate|browse|find|locate|inspect|check|list|discover|search|look up|log in(?:to)?|sign in(?:to)?|play|click|interact|fill out|use|watch|control)\b|gå\s+in\s+på|öppna|besök|navigera|spela\s+(?:en\s+)?(?:match|parti|omgång|spel)|klicka|interagera|logga\s+in|använd(?:a)?\s+(?:webbläsaren|webby)|titta\s+på/i.test(value);
+  const target = /\b(?:website|web\s*site|site|page|browser|webagent|web\s*agent|railway|chess|stockfish|url|domain|online)\b|hemsida|webbsida|webbplats|webby|webbläsare|sajt|webbsidan|webbplatsen/i.test(value);
+  return action && target;
+}
+
+/** Resume pending repair verification only when the new message continues or requests project work. */
+export function shouldResumeRepairVerification(message = '') {
+  const value = String(message ?? '').trim();
+  if (!value || /^(?:what|how|why|vad|hur|varför)\b/i.test(value)) return false;
+  return /^(?:please\s+)?(?:continue|resume|finish|complete|verify|retest|repair|fix|rebuild|run|build|test)\b/i.test(value) ||
+    /\b(?:go ahead|continue with|resume the|finish the|verify the|retest the|fix the|repair the|rebuild the|run the tests|continue the mission)\b/i.test(value) ||
+    /^(?:ja\s+)?(?:kör(?:\s+på)?|fortsätt(?:a)?|slutför|verifiera|testa\s+igen|reparera|fixa|åtgärda|bygg\s+igen)\b/i.test(value) ||
+    /\b(?:fortsätt(?:a)?\s+(?:med|uppdraget|arbetet)|slutför\s+(?:uppdraget|arbetet|det)|verifiera\s+(?:ändringen|reparationen|det)|testa\s+igen|fixa\s+(?:det|felet|buggen)|reparera\s+(?:det|felet)|åtgärda\s+(?:felet|buggen))\b/i.test(value);
+}
+
 export function chatModelForMessage({ message = '' } = {}) {
   const value = String(message ?? '').trim();
-  if (!value || isQuickBoundedGameRequest(value)) return 'grok-4.3';
+  if (!value || (isQuickBoundedGameRequest(value) && !isBrowserExecutionRequest(value))) return 'grok-4.3';
   const gameEngineeringIntent = isGameEngineeringIntent(value);
-  const expertIntent = /\b(?:architecture|architect|refactor|debug|debugging|repair|implement|code|codebase|repository|security|deploy|audit|review|analyze|analysis|optimization|optimize|billing|credits|cost|bug|bugs|robust|risk|mission runtime|end[- ]to[- ]end|full chain|deep dive|complex reasoning|felsök|buggar|kostnad|krediter|granska|granskning|optimera|säkerhet|reparera|omstrukturera|implementera|arkitektur|djupdyk|verifiera hela kedjan)\b/i.test(value) ||
+  const browserExecutionIntent = isBrowserExecutionRequest(value);
+  const expertIntent = browserExecutionIntent || /\b(?:architecture|architect|refactor|debug|debugging|repair|implement|code|codebase|repository|security|deploy|audit|review|analyze|analysis|optimization|optimize|billing|credits|cost|bug|bugs|robust|risk|mission runtime|end[- ]to[- ]end|full chain|deep dive|complex reasoning|felsök|buggar|kostnad|krediter|granska|granskning|optimera|säkerhet|reparera|omstrukturera|implementera|arkitektur|djupdyk|verifiera hela kedjan)\b/i.test(value) ||
     value.length >= 1200 ||
     gameEngineeringIntent;
   return expertIntent ? 'grok-4.7' : 'grok-4.3';
 }
 
 export function chatReasoningEffort({ message = '' } = {}) {
-  if (isQuickBoundedGameRequest(message)) return 'low';
-  if (isGameEngineeringIntent(message)) return 'medium';
+  if (isQuickBoundedGameRequest(message) && !isBrowserExecutionRequest(message)) return 'low';
+  if (isGameEngineeringIntent(message) || isBrowserExecutionRequest(message)) return 'medium';
   return null;
 }
 
 export function chatAgentPolicy({ message = '', modelProvider = 'xai' } = {}) {
-  const quickGame = isQuickBoundedGameRequest(message);
+  const quickGame = isQuickBoundedGameRequest(message) && !isBrowserExecutionRequest(message);
   return runPolicy({
     maxSteps: quickGame ? 36 : 100,
     maxToolCalls: quickGame ? 56 : 300,
