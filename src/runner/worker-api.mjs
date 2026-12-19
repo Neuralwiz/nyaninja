@@ -4739,7 +4739,9 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
             }
             else if (event.type === 'agent.run_budget_exhausted') send('status', {
               phase: 'run_budget_exhausted', tone: 'warning',
-              label: 'Körningens tidsbudget är slut · sparade ändringar behålls och återstående arbete är inte verifierat'
+              label: event.reason === 'COST_CEILING_EXCEEDED'
+                ? 'Kostnadstaket nåddes · sparade fynd behålls och inga fler betalda modellsteg startas'
+                : 'Körningens tidsbudget är slut · sparade ändringar behålls och återstående arbete är inte verifierat'
             });
             else if (event.type === 'agent.model_failed') send('status', {
               phase: 'model_failed', tone: 'error',
