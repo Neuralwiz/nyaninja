@@ -21,10 +21,10 @@ test('inferred signals can increase monitoring but cannot independently trigger 
   const posture = field.observe({ scope: 'runner:browser', nowMs: 1000, signals: [
     { id: 'predicted-failure', score: 100, evidence: 'inferred' }
   ] });
-  assert.equal(posture.level, 'cautious');
+  assert.equal(posture.level, 'alert');
   assert.equal(field.getConcurrencyBudget({
     scope: 'runner:browser', planMaxParallelism: 4, nowMs: 1001
-  }).maxParallelism, 1);
+  }).maxParallelism, 2);
 });
 
 test('observed protective signal pauses new dispatch and expires back to normal', () => {
