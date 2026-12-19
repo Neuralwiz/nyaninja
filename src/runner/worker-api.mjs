@@ -74,6 +74,7 @@ import { createSlotAssetPlanTool } from '../adapters/slots/slot-asset-plan.mjs';
 import { validateGameAssetManifest } from '../core/game-asset-pipeline.mjs';
 import { searchProjectWorkspace } from '../core/project-workspace-search.mjs';
 import { inspectProjectIntelligence } from '../core/project-intelligence.mjs';
+import { inspectProjectSourceMap } from '../core/project-source-map.mjs';
 import { inspectProductExperience } from '../core/product-experience-intelligence.mjs';
 import { projectAccessCookieHeader, projectAccessKeyFromRequest } from './project-access.mjs';
 import { createGitHubRepositoryProvider, exchangeGitHubUserCode, refreshGitHubUserToken } from './github-repository-provider.mjs';
@@ -527,7 +528,7 @@ const chatRate = new Map();
 let activeChatRequests = 0;
 const CHAT_BODY_LIMIT = 4 * 1024 * 1024;
 const WORKSPACE_TOOL_CAPABILITIES = Object.freeze([
-  'workspace.read', 'workspace.write', 'workspace.history.read', 'workspace.delete'
+  'workspace.read', 'workspace.write', 'workspace.history.read', 'workspace.delete', 'project.intelligence'
 ]);
 const MISSION_TOOL_CAPABILITIES = Object.freeze(['mission.plan.commit']);
 const MISSION_RESEARCH_TOOL_CAPABILITIES = Object.freeze(['mission.research']);
@@ -2779,15 +2780,20 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     });
     registry.register({
       name: 'workspace_analyze_project',
-      description: 'Build a deterministic, evidence-linked profile of the current project. Inspect observed manifests, CI configuration, task files, documentation, file extensions and declared scripts. Return exact command candidates with source evidence and explicit uncertainty. This tool never executes commands, assumes a language stack, or grants permission to run discovered commands. Use it before selecting a build, test, lint, repair or modernization strategy for an unfamiliar project.',
-      risk: 'read', version: '1.0.0',
+      description: 'Build a joined, evidence-linked map of the current project. Inspect manifests, CI/task commands and dependencies, plus a bounded static source map of relative module imports, unresolved or ambiguous links, workspace resources, cycles and entrypoint candidates. Source edges are lexical candidates, not runtime proof. Never executes project code, assumes a language stack, or grants permission. Use before selecting a build, test, repair, modernization or code-navigation strategy.',
+      risk: 'read', version: '1.1.0',
       capabilities: ["workspace.read", "project.intelligence"],
       effects: ["workspace.read"],
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-      execute: async () => inspectProjectIntelligence({
-        files: await projectCoordinator.listWorkspaceFiles(),
-        readFile: input => projectCoordinator.readWorkspaceFile(input)
-      })
+      execute: async () => {
+        const files = await projectCoordinator.listWorkspaceFiles();
+        const readFile = input => projectCoordinator.readWorkspaceFile(input);
+        const [projectIntelligence, projectSourceMap] = await Promise.all([
+          inspectProjectIntelligence({ files, readFile }),
+          inspectProjectSourceMap({ files, readFile })
+        ]);
+        return { ...projectIntelligence, projectSourceMap };
+      }
     });
     if (executionAgent && missionId) {
       registry.register(createRepositoryRepairTool({
@@ -2924,16 +2930,17 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     });
     registry.register({
       name: 'game_inspect_project',
-      description: 'Inspect the existing game project before changing it. Returns one joined project map: bounded source evidence and entry points, integrity-checked project intelligence (manifests, dependencies, lockfiles, runtime requirements, CI/task commands and evidence digest), asset inventory and gameplay-system signals. It also detects specialized mechanics subsystems from source evidence and returns their navigation map only when relevant. Subsystem profiles are source declarations, never certification. Commands are untrusted candidates, not permission to execute. Does not execute or verify gameplay.',
-      risk: 'read', version: '1.1.0',
+      description: 'Inspect the existing game project before changing it. Returns one joined project map: bounded source evidence and entry points, integrity-checked project intelligence (manifests, dependencies, lockfiles, runtime requirements, CI/task commands and evidence digest), bounded static source map (relative imports, unresolved imports, cycles and entrypoint candidates; lexical evidence, not runtime proof), asset inventory and gameplay-system signals. It also detects specialized mechanics subsystems from source evidence and returns their navigation map only when relevant. Subsystem profiles are source declarations, never certification. Commands are untrusted candidates, not permission to execute. Does not execute or verify gameplay.',
+      risk: 'read', version: '1.2.0',
       capabilities: ["workspace.read"], effects: ["workspace.read"],
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       execute: async () => {
         const files = await projectCoordinator.listWorkspaceFiles();
         const readFile = input => projectCoordinator.readWorkspaceFile(input);
-        const [game, projectIntelligence, slotDomain] = await Promise.all([
+        const [game, projectIntelligence, projectSourceMap, slotDomain] = await Promise.all([
           inspectGameProject({ files, readFile }),
           inspectProjectIntelligence({ files, readFile }),
+          inspectProjectSourceMap({ files, readFile }),
           inspectSlotProject({ files, readFile })
         ]);
         const slotConfirmed = slotDomain?.detection?.status === 'slot_domain_detected';
@@ -2943,7 +2950,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           }
         }
         return {
-          ...game, projectIntelligence,
+          ...game, projectIntelligence, projectSourceMap,
           ...(slotConfirmed ? { slotDomain, specializedProductionGuidance: slotProductionGuidance() } : {})
         };
       }
