@@ -340,6 +340,7 @@ export async function runRepairAgent({
   const baselineDigest = sha256(JSON.stringify(baselineFiles.map(({ path, sha256 }) => ({ path, sha256 }))));
   emit({ type: 'repair.snapshot_ready', fileCount: baselineFiles.length, inspectFileCount: inspectFiles.length, baselineDigest });
   const incomingEvidenceIdentity = {
+    targetDigest: baselineDigest,
     artifactDigest: repairContext?.failureEvidence?.artifactDigest ?? repairContext?.artifactDigest ?? null,
     ...(repairContext?.sourceDigest ? { sourceDigest: repairContext.sourceDigest } : {}),
     ...((repairContext?.evaluatorDigest ?? repairContext?.evaluator?.sha256)
@@ -1240,6 +1241,7 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
             .filter(item => item && item.status !== 'not_run' && item.kind && item.hypothesisId)
         ].slice(-8),
         identity: {
+          targetDigest: attempts.at(-1)?.diagnosticExecution?.baselineDigest ?? null,
           artifactDigest: input.repairContext?.failureEvidence?.artifactDigest ?? null,
           sourceCommitSha: input.sourceCommitSha ?? input.repairContext?.sourceCommitSha ?? null,
           workspaceRevision: input.workspaceRevision ?? input.repairContext?.workspaceRevision ?? null
@@ -1290,6 +1292,7 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
               .filter(item => item && item.status !== 'not_run' && item.kind && item.hypothesisId)
           ].slice(-8),
           identity: {
+            targetDigest: result.diagnosticExecution?.baselineDigest ?? attempts.at(-1)?.diagnosticExecution?.baselineDigest ?? null,
             artifactDigest: input.repairContext?.failureEvidence?.artifactDigest ?? null,
             sourceCommitSha: input.sourceCommitSha ?? input.repairContext?.sourceCommitSha ?? null,
             workspaceRevision: input.workspaceRevision ?? input.repairContext?.workspaceRevision ?? null
