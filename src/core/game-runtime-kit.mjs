@@ -792,7 +792,7 @@ export function installNyaKit(root) {
 
 
   const NyaKit = {
-    version: '1.0.0', rng, loadSprite, loadAnimation, loadAtlasAnimation, sprites, draw, drawVfxEntity, drawShapeEntity, pattern, makeTileable,
+    version: '1.0.8', rng, loadSprite, loadAnimation, loadAtlasAnimation, sprites, draw, drawVfxEntity, drawShapeEntity, pattern, makeTileable,
     particles, lighting, fog, juice, sfx, unlockAudio, contract, harness, toClient, contactSheet, measureReadability, readability: readabilityReport,
     qa: () => ({ sprites: qaRows.slice(), issues: qaRows.flatMap(q => q.issues.map(issue => q.id + ':' + issue)) }),
     _telemetry: telemetry, _removeBackground: removeBackground, _alphaBounds: alphaBounds
