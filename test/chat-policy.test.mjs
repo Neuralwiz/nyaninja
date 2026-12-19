@@ -41,6 +41,9 @@ test('one complexity decision drives model, reasoning and bounded resource profi
   assert.equal(resumed.tier, 'deep');
   assert.equal(resumed.model, 'grok-4.7');
   assert.equal(resumed.reasoningEffort, 'medium');
+  const resumedBudget = chatAgentPolicy({ message: 'Fortsätt', classification: resumed });
+  assert.equal(resumedBudget.maxRunMs, 1_200_000);
+  assert.equal(resumedBudget.maxToolCalls, 300);
 });
 
 test('chat model routing uses the economical model by default and escalates complex engineering', () => {
