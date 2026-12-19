@@ -1,0 +1,126 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import {
+  githubRepositoryWorkspaceImportId,
+  materializeGitHubRepositoryWorkspace
+} from '../src/runner/github-repository-workspace-bridge.mjs';
+
+const sha256 = value => createHash('sha256').update(value).digest('hex');
+const snapshot = {
+  manifest: {
+    repository: 'Neuralwiz/example',
+    resolvedCommitSha: 'a'.repeat(40),
+    upstreamTreeSha: 'b'.repeat(40),
+    files: [{ path: 'src/index.js', sha: 'c'.repeat(40), size: 12 }]
+  },
+  manifestSha256: 'd'.repeat(64)
+};
+
+test('GitHub workspace import id is stable and bound to the complete source identity', () => {
+  const identity = {
+    projectId: 'e'.repeat(32), snapshotId: 'f'.repeat(8) + '-1111-2222-3333-444444444444',
+    repository: snapshot.manifest.repository, commitSha: snapshot.manifest.resolvedCommitSha,
+    treeSha: snapshot.manifest.upstreamTreeSha, manifestSha256: snapshot.manifestSha256
+  };
+  const id = githubRepositoryWorkspaceImportId(identity);
+  assert.match(id, /^[a-f0-9]{64}$/);
+  assert.equal(id, githubRepositoryWorkspaceImportId({ ...identity }));
+  assert.notEqual(id, githubRepositoryWorkspaceImportId({ ...identity, commitSha: '9'.repeat(40) }));
+});
+
+test('verified GitHub blobs are committed and read back before materialization succeeds', async () => {
+  const projectId = 'e'.repeat(32);
+  const snapshotId = 'f'.repeat(8) + '-1111-2222-3333-444444444444';
+  const content = 'export default 1;';
+  const contentBase64 = Buffer.from(content).toString('base64');
+  const expectedImportId = githubRepositoryWorkspaceImportId({
+    projectId, snapshotId, repository: snapshot.manifest.repository,
+    commitSha: snapshot.manifest.resolvedCommitSha,
+    treeSha: snapshot.manifest.upstreamTreeSha,
+    manifestSha256: snapshot.manifestSha256
+  });
+  const workspaceReceipt = {
+    status: 'imported', importId: expectedImportId,
+    repository: snapshot.manifest.repository,
+    commitSha: snapshot.manifest.resolvedCommitSha,
+    treeSha: snapshot.manifest.upstreamTreeSha,
+    manifestSha256: snapshot.manifestSha256,
+    receiptSha256: '1'.repeat(64), revision: 1,
+    files: [{ path: 'src/index.js' }], totalBytes: Buffer.byteLength(content)
+  };
+  let committed = false;
+  const provider = {
+    async materializeSnapshot({ snapshot: input, writeFiles }) {
+      assert.equal(input, snapshot);
+      const result = await writeFiles({
+        repository: snapshot.manifest.repository,
+        commitSha: snapshot.manifest.resolvedCommitSha,
+        manifestSha256: snapshot.manifestSha256,
+        files: [{ path: 'src/index.js', size: Buffer.byteLength(content), contentBase64 }]
+      });
+      assert.equal(result.committed, true);
+      assert.equal(result.durable, true);
+      return {
+        status: 'materialized', repository: snapshot.manifest.repository,
+        commitSha: snapshot.manifest.resolvedCommitSha,
+        manifestSha256: snapshot.manifestSha256, receiptSha256: '2'.repeat(64)
+      };
+    }
+  };
+  const coordinator = {
+    async importGitHubRepositoryWorkspace(input) {
+      assert.equal(input.importId, expectedImportId);
+      assert.equal(input.expectedRevision, 0);
+      assert.deepEqual(input.files, [{ path: 'src/index.js', content }]);
+      committed = true;
+      return workspaceReceipt;
+    },
+    async verifyGitHubRepositoryWorkspaceImport({ importId }) {
+      assert.equal(committed, true);
+      assert.equal(importId, expectedImportId);
+      return {
+        receipt: workspaceReceipt,
+        verification: { status: 'verified', receiptSha256: workspaceReceipt.receiptSha256 }
+      };
+    }
+  };
+  const result = await materializeGitHubRepositoryWorkspace({
+    provider, coordinator, projectId, snapshotId, snapshot
+  });
+  assert.equal(result.status, 'verified_materialized');
+  assert.equal(result.importId, expectedImportId);
+  assert.equal(result.workspaceReceiptSha256, workspaceReceipt.receiptSha256);
+  assert.equal(result.revision, 1);
+  assert.equal(result.fileCount, 1);
+});
+
+test('workspace bridge fails closed when read-back verification does not match the import', async () => {
+  const provider = {
+    async materializeSnapshot({ writeFiles }) {
+      await writeFiles({
+        repository: snapshot.manifest.repository,
+        commitSha: snapshot.manifest.resolvedCommitSha,
+        manifestSha256: snapshot.manifestSha256,
+        files: [{ path: 'src/index.js', size: 1, contentBase64: Buffer.from('x').toString('base64') }]
+      });
+      return {
+        status: 'materialized', repository: snapshot.manifest.repository,
+        commitSha: snapshot.manifest.resolvedCommitSha,
+        manifestSha256: snapshot.manifestSha256, receiptSha256: '2'.repeat(64)
+      };
+    }
+  };
+  const coordinator = {
+    async importGitHubRepositoryWorkspace() {
+      return { status: 'imported', importId: '0'.repeat(64), receiptSha256: '1'.repeat(64) };
+    },
+    async verifyGitHubRepositoryWorkspaceImport() {
+      return { verification: { status: 'pending', receiptSha256: '1'.repeat(64) } };
+    }
+  };
+  await assert.rejects(() => materializeGitHubRepositoryWorkspace({
+    provider, coordinator, projectId: 'e'.repeat(32),
+    snapshotId: 'f'.repeat(8) + '-1111-2222-3333-444444444444', snapshot
+  }), /GITHUB_WORKSPACE_IMPORT_READBACK_UNVERIFIED/);
+});
