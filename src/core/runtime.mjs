@@ -377,6 +377,7 @@ export function createNyaNinjaRuntime({
           phantomStatus: predictiveReality.phantom.status,
           shadowStatus: predictiveReality.shadow.status,
           shadowBranchCount: predictiveReality.shadow.branches.length,
+          forecastCount: predictiveReality.shadow.forecastCount ?? 0,
           actionTaken: false,
           permissionsChanged: false
         },
