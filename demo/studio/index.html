@@ -18,7 +18,7 @@
 <main class="studio" id="studio">
 
 <section class="scene" id="gameRoom" aria-label="Studio">
-  <div class="studio-panel-head"><span class="studio-panel-title">Arbetsyta</span><button type="button" class="studio-panel-close" id="studioClose" aria-label="Stäng Studio">×</button></div>
+  <div class="studio-panel-head"><button type="button" class="studio-panel-close" id="studioClose" aria-label="Stäng förhandsvisningen">×</button></div>
   <p class="studio-empty" id="studioEmpty">Här visas spelet medan NyaNinja bygger det, förloppet medan den arbetar och spelen du startar.</p>
   <div class="project-preview" id="projectPreview" aria-label="Liveförhandsvisning av projekt">
     <iframe id="projectPreviewFrame" title="Interaktiv förhandsvisning i NyaNinja" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads" allow="autoplay; fullscreen; gamepad; clipboard-read; clipboard-write" allowfullscreen referrerpolicy="no-referrer"></iframe>
@@ -42,11 +42,8 @@
 <header class="studio-header" id="studioHeader">
   <button type="button" class="studio-menu-toggle" id="studioMenuToggle" aria-expanded="false" aria-controls="studioRail" aria-label="Visa chattar och projekt"><span></span><span></span></button>
   <div class="studio-brand">
-    <span class="studio-brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2.5 20.5 6.2 19.6 14.8Q18.6 19 12 21.5 5.4 19 4.4 14.8L3.5 6.2Z"/><path class="studio-brand-band" d="M5.8 9.6Q8.6 7.6 12 8.8 15.4 7.6 18.2 9.6L17.3 13Q14.7 11.9 12 12.7 9.3 11.9 6.7 13Z"/></svg></span>
-    <span class="studio-brand-name">NyaNinja</span>
-    <span class="studio-brand-divider" aria-hidden="true"></span>
     <span class="studio-brand-context" id="projectTitle" title="Aktuellt projekt">Nytt projekt</span>
-    <span class="studio-crumb-sep" aria-hidden="true"></span>
+
     <span class="studio-crumb-chat" id="headerChatTitle"></span>
   </div>
   <button type="button" class="studio-toggle" id="studioToggle" aria-expanded="false" aria-controls="gameRoom" aria-label="Visa förhandsvisning"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M14.5 4.5v15"/></svg><span class="studio-toggle-label">Förhandsvisning</span></button>
@@ -166,7 +163,7 @@
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </main>
 <script type="module" src="./sonic.js"></script>
-<script type="module" src="./mission-replay.js"></script>
+
 <script src="./studio.js" defer></script>
 <script type="module" src="./assets.js"></script>
 <script src="./credits.js" defer></script>
