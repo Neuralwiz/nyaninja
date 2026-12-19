@@ -263,3 +263,22 @@ test("CI gate fails closed when a workflow is cancelled or fails", async () => {
 test("CI gate rejects missing or malformed commit SHAs", async () => {
   await assert.rejects(waitForGitHubCheck({ sha: "latest" }), /GITHUB_CI_COMMIT_SHA_INVALID/);
 });
+
+test("CI gate authenticates both status requests without exposing credentials in logs", async () => {
+  const sha = "a".repeat(40);
+  const logs = [];
+  const headers = [];
+  const result = await waitForGitHubCheck({
+    sha, githubToken: "fixture-read-token",
+    fetcher: async (url, options) => {
+      headers.push(options.headers.authorization);
+      return url.includes("/actions/runs?")
+        ? response({ workflow_runs: [workflow(sha)] })
+        : response({ check_runs: [check("completed", "success")] });
+    },
+    log: message => logs.push(message)
+  });
+  assert.equal(result.conclusion, "success");
+  assert.deepEqual(headers, ["Bearer fixture-read-token", "Bearer fixture-read-token"]);
+  assert.ok(logs.every(message => !message.includes("fixture-read-token")));
+});
