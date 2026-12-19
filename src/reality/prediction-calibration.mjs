@@ -224,7 +224,7 @@ export async function derivePredictionPreparation({ journal, predictionId, prepa
   }
   if (!await journal.verify()) fail('PREDICTION_JOURNAL_INTEGRITY_INVALID');
   if (!validText(predictionId, 120) || !Array.isArray(preparations) ||
-      preparations.length < 1 || preparations.length > 8 ||
+      preparations.length > 8 ||
       !Number.isSafeInteger(nowMs) || nowMs < 1) fail('PREDICTION_PREPARATION_INPUT_INVALID');
   const records = journal.entries.filter(entry => entry.name === 'reality.prediction_recorded' &&
     entry.input?.predictionId === predictionId);
