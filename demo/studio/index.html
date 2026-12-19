@@ -43,9 +43,13 @@
 
 <header class="studio-header" id="studioHeader">
   <button type="button" class="studio-menu-toggle" id="studioMenuToggle" aria-expanded="false" aria-controls="studioRail" aria-label="Visa chattar och projekt"><span></span><span></span></button>
+  <button type="button" class="quick-chat" id="quickChat" aria-label="Starta ny chatt" title="Ny chatt">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5H6a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-6M16.5 4.5l3 3M10 14l.7-3.7 7-7a2.1 2.1 0 0 1 3 3l-7 7Z"/></svg>
+  </button>
   <div class="studio-brand">
     <span class="studio-brand-context" id="projectTitle" title="Aktuellt projekt">Nytt projekt</span>
 
+    <span class="studio-crumb-sep" aria-hidden="true"></span>
     <span class="studio-crumb-chat" id="headerChatTitle"></span>
   </div>
   <button type="button" class="studio-toggle" id="studioToggle" aria-expanded="false" aria-controls="gameRoom" aria-label="Visa förhandsvisning"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M14.5 4.5v15"/></svg><span class="studio-toggle-label">Förhandsvisning</span></button>
@@ -115,30 +119,61 @@
     <div class="operator-empty">
       <div class="identity">
         <div class="ninja-emblem" aria-label="NyaNinja-symbol">
-          <svg viewBox="0 0 120 120" role="img" aria-label="Ninjamask">
+          <svg viewBox="0 0 64 64" role="img" aria-label="Ninjamask">
             <defs>
-              <linearGradient id="emblemShell" x1="30" y1="10" x2="90" y2="115" gradientUnits="userSpaceOnUse"><stop stop-color="#2a3548"/><stop offset="1" stop-color="#0b0f17"/></linearGradient>
-              <linearGradient id="emblemBand" x1="28" y1="40" x2="92" y2="64" gradientUnits="userSpaceOnUse"><stop stop-color="#b7c2ff"/><stop offset="1" stop-color="#8295ff"/></linearGradient>
+              <linearGradient id="hood" x2=".28" y2="1">
+                <stop stop-color="#fff"/><stop offset="1" stop-color="#b2bdeb"/>
+              </linearGradient>
             </defs>
-            <path class="emblem-shell" d="M60 8 103 27 98 74Q93 97 60 113 27 97 22 74L17 27Z"/>
-            <path class="emblem-band" d="M27 47Q42 37 60 43 78 37 93 47L88 65Q74 58 60 63 46 58 32 65Z"/>
-            <path class="emblem-eye" d="M36 52Q46 46 55 53L50 58Q43 55 36 59Z"/>
-            <path class="emblem-eye" d="M84 52Q74 46 65 53L70 58Q77 55 84 59Z"/>
+            <path fill="url(#hood)" fill-rule="evenodd" d="M32 4C17 4 6 16 6 33Q6 51 32 60Q58 51 58 33C58 16 47 4 32 4ZM12 27Q32 31 52 27L49 37Q32 45 15 37Z"/>
+            <path fill="#f3f5ff" d="m18 31 11 2q-7 7-11-2m28 0-11 2q7 7 11-2"/>
+            <path fill="#9aaaff" d="M9 22 0 14l2 9 7 3M8 26l-8 3 6 3"/>
           </svg>
         </div>
         <h1 class="home-prompt-title">Vad bygger vi idag?</h1>
-        <p class="home-sub">Bygg, undersök och förbättra – och se vad som faktiskt blev klart.</p>
-        <div class="starters" aria-label="Förslag att börja med">
-          <button type="button" class="starter" data-prompt="Bygg en komplett webbapp med genomarbetad design, fungerande flöden och verifiera den i webbläsaren."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v11a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5Z"/><path d="M4 9h16M7 6.6h.01M9.5 6.6h.01"/></svg><span>Bygg en webbapp</span></button>
-          <button type="button" class="starter" data-prompt="Undersök det här projektet, hitta de viktigaste problemen och reparera dem med tester och verifiering."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.2L4 16.8V20h3.2l5.3-5.3a4 4 0 0 0 5.2-5.4l-2.5 2.5-2.4-.6-.6-2.4Z"/></svg><span>Förbättra ett projekt</span></button>
-          <button type="button" class="starter" data-prompt="Undersök ett ämne noggrant, jämför tillförlitliga källor och sammanfatta slutsatserna med belägg."><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4M8.5 11h5M11 8.5v5"/></svg><span>Researcha och analysera</span></button>
-          <button type="button" class="starter" data-prompt="Skapa ett originellt spel med en tydlig spelmekanik, egen visuell stil och ett fungerande spelbart första område. Testa det."><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="10" rx="4"/><path d="M7.5 12h3M9 10.5v3"/><circle cx="15.5" cy="11" r=".8"/><circle cx="17.5" cy="13" r=".8"/></svg><span>Skapa ett spel</span></button>
-        </div>
+        <p class="home-sub sr-only">Bygg, undersök och förbättra – och se vad som faktiskt blev klart.</p>
         <section class="recent-games" id="recentGames" hidden aria-label="Dina senaste spel">
           <div class="recent-games-head"><span>Senaste spelen</span><button type="button" class="recent-games-all" id="recentGamesAll">Visa alla</button></div>
           <div class="recent-games-list" id="recentGamesList"></div>
         </section>
       </div>
+      <svg class="home-contours" viewBox="0 0 1440 300" preserveAspectRatio="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="filament">
+            <stop stop-color="#b7c8ff" stop-opacity=".85"/>
+            <stop offset=".38" stop-color="#8f9eff" stop-opacity="0"/>
+            <stop offset=".62" stop-color="#8f9eff" stop-opacity="0"/>
+            <stop offset="1" stop-color="#c5beff" stop-opacity=".85"/>
+          </linearGradient>
+          <path id="contour" d="M-50 70C145 -8 181 326 454 110S855 196 1040 134 1260 -12 1490 231"/>
+        </defs>
+        <g fill="none" stroke="url(#filament)" stroke-width=".85">
+          <use href="#contour" transform="translate(0 0) scale(1 1.000)"/>
+          <use href="#contour" transform="translate(0 7) scale(1 0.966)"/>
+          <use href="#contour" transform="translate(0 14) scale(1 0.932)"/>
+          <use href="#contour" transform="translate(0 21) scale(1 0.898)"/>
+          <use href="#contour" transform="translate(0 28) scale(1 0.864)"/>
+          <use href="#contour" transform="translate(0 35) scale(1 0.830)"/>
+          <use href="#contour" transform="translate(0 42) scale(1 0.796)"/>
+          <use href="#contour" transform="translate(0 49) scale(1 0.762)"/>
+          <use href="#contour" transform="translate(0 56) scale(1 0.728)"/>
+          <use href="#contour" transform="translate(0 63) scale(1 0.694)"/>
+          <use href="#contour" transform="translate(0 70) scale(1 0.660)"/>
+          <use href="#contour" transform="translate(0 77) scale(1 0.626)"/>
+          <use href="#contour" transform="translate(0 84) scale(1 0.592)"/>
+          <use href="#contour" transform="translate(0 91) scale(1 0.558)"/>
+          <use href="#contour" transform="translate(0 98) scale(1 0.524)"/>
+          <use href="#contour" transform="translate(0 105) scale(1 0.490)"/>
+          <use href="#contour" transform="translate(0 112) scale(1 0.456)"/>
+          <use href="#contour" transform="translate(0 119) scale(1 0.422)"/>
+          <use href="#contour" transform="translate(0 126) scale(1 0.388)"/>
+          <use href="#contour" transform="translate(0 133) scale(1 0.354)"/>
+          <use href="#contour" transform="translate(0 140) scale(1 0.320)"/>
+          <use href="#contour" transform="translate(0 147) scale(1 0.286)"/>
+          <use href="#contour" transform="translate(0 154) scale(1 0.252)"/>
+          <use href="#contour" transform="translate(0 161) scale(1 0.218)"/>
+        </g>
+      </svg>
     </div>
 
     <div class="chat-log" id="chatLog" role="log" aria-live="polite" aria-relevant="additions text" aria-atomic="false" aria-label="Konversation med NyaNinja"></div>
@@ -147,6 +182,12 @@
     <div class="chat-attachment" id="chatAttachment"><img id="attachmentPreview" alt="Förhandsvisning av skärmbild"><span id="attachmentName">Skärmbild redo</span><button type="button" id="removeAttachment" aria-label="Ta bort skärmbild">×</button></div>
     <button type="button" class="jump-latest" id="jumpToLatest" hidden>Till senaste ↓</button>
     <form class="prompt-row" id="commandForm" data-mode="idle"><button class="attach-screenshot" id="attachScreenshot" type="button" aria-label="Bifoga bild eller skärmbild" title="Bifoga bild eller skärmbild"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><circle cx="9" cy="10" r="1.7"/><path d="m5 17 5-5 3.2 3.2 2.3-2.3 4 4"/></svg></button><input id="chatImageInput" hidden type="file" accept="image/png,image/jpeg,image/webp" tabindex="-1" aria-label="Välj en bild att bifoga"><textarea id="commandInput" rows="1" aria-label="Beskriv vad du vill bygga, ändra eller undersöka" autocomplete="off" enterkeyhint="send" placeholder="Fråga NyaNinja…"></textarea><button class="send" type="submit" aria-label="Skicka"><span class="send-label">Skicka</span><svg viewBox="0 0 16 16" aria-hidden="true"><path class="send-arrow" d="M8 13V3.5M3.8 7.6 8 3.4l4.2 4.2"/><rect class="send-stop" x="4.5" y="4.5" width="7" height="7" rx="1.5"/></svg></button></form>
+    <div class="starters" aria-label="Förslag att börja med">
+      <button type="button" class="starter" data-prompt="Bygg en komplett webbapp med genomarbetad design, fungerande flöden och verifiera den i webbläsaren."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v11a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5Z"/><path d="M4 9h16M7 6.6h.01M9.5 6.6h.01"/></svg><span>Bygg en webbapp</span></button>
+      <button type="button" class="starter" data-prompt="Undersök det här projektet, hitta de viktigaste problemen och reparera dem med tester och verifiering."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.2L4 16.8V20h3.2l5.3-5.3a4 4 0 0 0 5.2-5.4l-2.5 2.5-2.4-.6-.6-2.4Z"/></svg><span>Förbättra kod</span></button>
+      <button type="button" class="starter" data-prompt="Undersök ett ämne noggrant, jämför tillförlitliga källor och sammanfatta slutsatserna med belägg."><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4M8.5 11h5M11 8.5v5"/></svg><span>Undersök ett ämne</span></button>
+      <button type="button" class="starter" data-prompt="Skapa ett originellt spel med en tydlig spelmekanik, egen visuell stil och ett fungerande spelbart första område. Testa det."><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="10" rx="4"/><path d="M7.5 12h3M9 10.5v3"/><circle cx="15.5" cy="11" r=".8"/><circle cx="17.5" cy="13" r=".8"/></svg><span>Skapa ett spel</span></button>
+    </div>
   </div>
 </div>
 

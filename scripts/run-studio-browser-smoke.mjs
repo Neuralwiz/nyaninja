@@ -11,6 +11,9 @@ const OUTPUT = resolve(ROOT, 'artifacts/studio-layout');
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/index.html', ['index.html', 'text/html; charset=utf-8']],
+  ['/experience.css', ['experience.css', 'text/css; charset=utf-8']],
+  ['/chat/chat.css', ['chat/chat.css', 'text/css; charset=utf-8']],
+  ['/assets.css', ['assets.css', 'text/css; charset=utf-8']],
   ['/studio.css', ['studio.css', 'text/css; charset=utf-8']],
   ['/studio.js', ['studio.js', 'text/javascript; charset=utf-8']],
   ['/credits.js', ['credits.js', 'text/javascript; charset=utf-8']],
@@ -65,9 +68,11 @@ try {
     await page.goto(baseUrl, { waitUntil: 'load' });
     await page.waitForFunction(() => {
       const operator = document.querySelector('#operator');
-      const stylesheetLoaded = [...document.styleSheets].some(sheet => sheet.href?.endsWith('/studio.css'));
+      const stylesheetLoaded = ['/studio.css', '/chat/chat.css', '/experience.css', '/assets.css'].every(path =>
+        [...document.styleSheets].some(sheet => sheet.href?.endsWith(path)));
       return Boolean(operator) && stylesheetLoaded;
     }, null, { timeout: 5000 });
+    await page.evaluate(() => document.fonts.ready);
     const metrics = await page.evaluate(() => {
       const rect = selector => {
         const node = document.querySelector(selector);
@@ -114,7 +119,7 @@ try {
       assert.ok(metrics.header.height <= 53, 'short landscape: header should compact');
     }
     const screenshot = viewport.name + '.png';
-    await page.screenshot({ path: resolve(OUTPUT, screenshot), fullPage: false });
+    await page.screenshot({ path: resolve(OUTPUT, screenshot), fullPage: false, animations: "disabled" });
     report.viewports.push({ ...viewport, ...metrics, screenshot });
   }
 

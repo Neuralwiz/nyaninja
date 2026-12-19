@@ -2417,6 +2417,7 @@ $("#gameLibraryToggle").addEventListener("click",()=>setGameLibraryOpen($("#game
 $("#recentGamesAll")?.addEventListener("click",()=>{setGameLibraryOpen(true);$("#gameLibraryClose").focus();});
 $("#gameLibraryClose").addEventListener("click",()=>{setGameLibraryOpen(false);$("#commandInput").focus();});
 $("#missionLibrarySearch").addEventListener("input",()=>renderMissionLibrary({force:true}));
+$("#quickChat").addEventListener("click",()=>$("#newMissionButton").click());
 $("#newMissionButton").addEventListener("click",()=>startNewMission());
 $("#newProjectButton")?.addEventListener("click",startNewProject);
 /* ── Importera spel ─────────────────────────────────────────────────────────────

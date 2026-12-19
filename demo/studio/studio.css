@@ -31,10 +31,10 @@
 
   /* Surfaces: midnight blue-black, lightest last. */
   --ink-0: #090b0f;
-  --ink-1: #0e1117;
-  --ink-2: #141923;
-  --ink-3: #1b2230;
-  --ink-4: #252e3d;
+  --ink-1: #101114;
+  --ink-2: #191a1f;
+  --ink-3: #23252b;
+  --ink-4: #30323a;
   --line-1: rgba(225, 233, 247, .055);
   --line-2: rgba(225, 233, 247, .085);
   --line-3: rgba(225, 233, 247, .14);
@@ -626,16 +626,16 @@ svg { display: block; }
   padding: var(--space-6) var(--chat-gutter) var(--space-4);
   overflow-y: auto;
 }
-/* The workbench dots belong to the empty chat: a quiet surface waiting for the first message. */
-.operator-empty::before {
-  content: "";
+/* The home drawing is fixed to the empty conversation, never the active transcript. */
+.home-contours {
   position: absolute;
-  inset: 0;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  opacity: .64;
   pointer-events: none;
-  background-image: none;
-  background-size: 22px 22px;
-  -webkit-mask-image: radial-gradient(60% 55% at 50% 45%, #000 15%, transparent 75%);
-  mask-image: radial-gradient(60% 55% at 50% 45%, #000 15%, transparent 75%);
+  mask-image: linear-gradient(transparent, black 24%, black 70%, transparent);
 }
 .starters { display: flex; flex-wrap: wrap; justify-content: center; width: min(780px, 100%); gap: 8px; margin-top: 26px; }
 .starter {
@@ -657,6 +657,9 @@ svg { display: block; }
 .starter svg { width: 16px; height: 16px; flex: 0 0 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; color: var(--text-4); transition: color var(--fast) var(--ease); }
 .starter:hover { background: rgba(154, 170, 255, .08); border-color: var(--accent-line); color: var(--text-1); transform: translateY(-1px); }
 .starter:hover svg { color: var(--accent-strong); }
+.prompt-shell:has(.chat-log.active) .starters,
+.prompt-shell:has(.mission-library:not([hidden])) .starters,
+.keyboard-open .prompt-shell .starters,
 .prompt-shell:has(.chat-log.active) .operator-empty,
 .prompt-shell:has(.mission-library:not([hidden])) .operator-empty { display: none; }
 
@@ -1928,9 +1931,9 @@ a.rail-action { text-decoration: none; }
   box-shadow: 0 0 0 1px var(--line-2), 0 4px 14px -6px rgba(154, 170, 255, .35);
 }
 
-/* Home: the mark, one question, a few starts, and the composer right under them in the middle. */
+/* Home groups the composer and its optional shortcuts around the vertical centre. */
 .prompt-shell:not(:has(.chat-log.active)):not(:has(.mission-library:not([hidden]))) .operator-empty { flex: 0 1 auto; margin-top: auto; padding-bottom: 6px; }
-.prompt-shell:not(:has(.chat-log.active)):not(:has(.mission-library:not([hidden]))) .prompt-row { margin-top: 0; margin-bottom: auto; }
+.prompt-shell:not(:has(.chat-log.active)):not(:has(.mission-library:not([hidden]))) .prompt-row { margin-top: 0; margin-bottom: 0; }
 .prompt-shell:not(:has(.chat-log.active)) .identity { margin: 0 auto; padding-bottom: 18px; }
 
 .ninja-emblem::before {
@@ -1954,10 +1957,8 @@ a.rail-action { text-decoration: none; }
   .rail-action { display: flex; justify-content: flex-start; gap: 10px; height: var(--control-touch); padding: 0 12px; background: rgba(255, 255, 255, .02); box-shadow: inset 0 0 0 1px var(--line-1); }
   .rail-action-label, .rail-foot .rail-action:is(:first-of-type, :last-of-type) .rail-action-label { position: static; padding: 0; background: none; box-shadow: none; color: inherit; font-size: var(--fs-sm); font-weight: 500; opacity: 1; transform: none; }
   .rail-foot #newProjectButton { grid-column: 1 / -1; }
-  .chat-message.assistant { padding-left: 0; padding-top: 34px; }
+  .chat-message.assistant { padding-left: 0; }
   .chat-message.assistant::before { width: 24px; height: 24px; background-size: 16px, auto; }
-  .prompt-shell:not(:has(.chat-log.active)):not(:has(.mission-library:not([hidden]))) .operator-empty { margin-top: 0; flex: 1 1 auto; }
-  .prompt-shell:not(:has(.chat-log.active)):not(:has(.mission-library:not([hidden]))) .prompt-row { margin-top: auto; margin-bottom: 0; }
   .prompt-shell:not(:has(.chat-log.active)) .identity { margin: auto; }
 }
 @media (max-width: 700px) {
@@ -2262,7 +2263,7 @@ a.rail-action { text-decoration: none; }
   .rail-foot { display: flex; flex-direction: column; grid-template-columns: none; }
   .rail-foot .rail-action { justify-content: flex-start; }
   .rail-foot #newProjectButton { grid-column: auto; }
-  .chat-message.assistant { padding-left: 0; padding-top: 32px; }
+  .chat-message.assistant { padding-left: 0; }
   .chat-message.assistant::before { width: 23px; height: 23px; }
   .studio .prompt-row {
     width: calc(100% - 2 * var(--chat-gutter));
@@ -2381,7 +2382,7 @@ a.rail-action { text-decoration: none; }
 .chat-message.assistant .message-body :is(h1,h2,h3) { color:#f0f2f6; }
 .chat-message.assistant .message-body hr { border-color:rgba(220,229,244,.08); }
 .starter { transition:transform .18s var(--ease),border-color .18s var(--ease),background .18s var(--ease); }
-.starter:hover { transform:translateY(-2px);border-color:var(--accent-line);background:rgba(154,170,255,.075); }
+.starter:hover { transform:translateY(-1px);background:var(--ink-2); }
 @media (max-width:700px) {
   .mission-plan-card { margin-left:0;padding:13px 14px 11px;border-radius:12px; }
    .mission-plan-card .turn-plan li { font-size:12px;padding:7px 1px; }

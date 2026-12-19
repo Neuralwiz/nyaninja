@@ -8,9 +8,16 @@ html, body { background:var(--ink-0); color:var(--text-1); }
   gap:8px;
   padding-inline:clamp(12px,2.2vw,28px);
   background:var(--ink-0);
-  border-bottom-color:var(--line-1);
+  border-bottom-color:transparent;
 }
-.studio-brand { flex:1 1 auto; min-width:0; gap:6px; overflow:hidden; }
+.studio-brand { flex:1 1 auto; min-width:0; gap:10px; overflow:hidden; }
+.quick-chat {
+  display:grid; place-items:center; flex:0 0 44px; height:44px;
+  margin-left:-8px; border:0; border-radius:10px; background:transparent;
+  color:var(--text-2); cursor:pointer;
+}
+.quick-chat:hover { background:var(--ink-3); color:var(--text-1); }
+.quick-chat svg { width:18px; fill:none; stroke:currentColor; stroke-width:1.55; stroke-linejoin:round; stroke-linecap:round; }
 .studio-brand-context,.studio-crumb-chat {
   min-width:0; max-width: min(42vw,420px);
   overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
@@ -38,36 +45,44 @@ html, body { background:var(--ink-0); color:var(--text-1); }
 .credits-chip:hover { background:var(--ink-3); color:var(--text-1); }
 .operator { background:transparent; }
 .prompt-shell { min-height:0; }
-.operator-empty { padding:clamp(20px,5vh,52px) 20px 12px; }
+.operator-empty { padding:clamp(16px,3vh,36px) 20px 12px; }
 .identity { width:min(100%,760px); padding:12px 0 24px; }
 .studio .ninja-emblem { width:34px; opacity:.68; }
+.identity .ninja-emblem svg { display:block; transform:scale(1.48); }
 .home-prompt-title {
-  margin-top:17px;
-  font-size:clamp(30px,3.6vw,42px);
+  margin-top:22px;
+  font-size:clamp(32px,3.3vw,46px);
   color:var(--text-1);
-  font-weight:620;
-  letter-spacing:-.06em;
+  font-weight:510;
+  letter-spacing:-.05em;
   line-height:1.08;
 }
 .home-sub { max-width:460px; margin:11px auto 0; color:var(--text-3); font-size:14px; line-height:1.65; }
-.starters { width:min(100%,620px); display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; margin:26px auto 0; }
+.starters { width:min(100%,620px); display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px; margin:14px auto auto; flex:none; }
 .starter {
-  min-height:48px;
-  justify-content:flex-start;
-  gap:11px;
-  padding:0 15px;
-  border:1px solid var(--line-2);
+  min-height:44px;
+  justify-content:center;
+  gap:8px;
+  padding:0 12px;
+  border:0;
   border-radius:10px;
   background:transparent;
-  color:var(--text-2);
-  font-size:12.5px;
+  color:var(--text-3);
+  font-size:13px;
   text-align:left;
   font-weight:520;
   transition:transform .16s ease,background .16s ease,border-color .16s ease,color .16s ease;
 }
 .starter:hover { border-color:var(--line-2); background:var(--ink-3); color:var(--text-1); }
 .starter:focus-visible { outline:2px solid var(--accent-strong); outline-offset:3px; }
-.starter svg { width:16px; height:16px; flex:0 0 16px; opacity:.72; }
+.starter svg { width:17px; height:17px; flex:0 0 17px; color:var(--accent-strong); opacity:.85; }
+@container conversation (min-width: 700px) {
+  .starters { display:flex; flex-wrap:wrap; width:100%; gap:8px; }
+}
+@media (max-height: 480px) {
+  .prompt-shell .starters, .home-contours { display:none; }
+  .prompt-shell:not(:has(.chat-log.active)):not(:has(.mission-library:not([hidden]))) .prompt-row { margin-bottom:auto; }
+}
 .chat-log {
   padding:clamp(26px,4.2vh,46px) var(--chat-gutter) 36px;
   scroll-padding-bottom:36px;
@@ -110,21 +125,35 @@ html, body { background:var(--ink-0); color:var(--text-1); }
   text-wrap:balance;
 }
 .prompt-row, .studio .prompt-row {
-  width:min(880px,calc(100% - 2 * var(--chat-gutter)));
+  width:min(776px,calc(100% - 2 * var(--chat-gutter)));
   min-height:64px;
   margin:auto auto max(14px,var(--studio-safe-bottom));
-  padding:9px 10px 9px 16px;
-  border:1px solid var(--line-2);
+  padding:9px 10px;
+  border:1px solid var(--line-3);
   border-radius:21px;
   background:var(--ink-2);
   transition: border-color .2s ease, background .2s ease;
-  box-shadow:none;
-
+  box-shadow:0 12px 40px -20px #0009, inset 0 1px 0 #ffffff06;
+}
+@media (min-height: 550px) {
+  .prompt-shell:not(:has(.chat-log.active, .mission-library:not([hidden]))) .prompt-row {
+    display:grid;
+    grid-template-columns:1fr auto;
+    gap:10px;
+    padding:13px 13px 11px;
+  }
+  .prompt-shell:not(:has(.chat-log.active)) #commandInput {
+    grid-area:1 / 1 / 2 / -1;
+    width:100%;
+    padding-inline:9px;
+    font-size:16px;
+  }
+  .prompt-shell:not(:has(.chat-log.active)) .attach-screenshot { justify-self:start; }
 }
 .prompt-row:focus-within, .studio .prompt-row:focus-within {
-  border-color:var(--accent-line);
-  background:var(--ink-3);
-  box-shadow:0 0 0 2px var(--accent-soft);
+  border-color:color-mix(in srgb,var(--accent-strong) 35%,transparent);
+  background:var(--ink-2);
+  box-shadow:0 0 0 2px var(--accent-soft), 0 12px 44px -20px #000a;
 }
 
 .attach-screenshot {
@@ -170,9 +199,11 @@ html, body { background:var(--ink-0); color:var(--text-1); }
   color:#11151d;
   transition:transform .16s ease,background .16s ease;
 }
+.studio .send svg { color:inherit; }
+#commandForm[data-mode="idle"]:not([data-empty="true"]) .send:hover { box-shadow:0 0 0 3px var(--accent-glow); }
 .studio .send:active { transform: scale(.96); }
 .studio .send:hover { background:#fff; }
-#commandForm[data-mode="idle"][data-empty="true"] .send { background:#3a4350; color:#f4f6f8; }
+#commandForm[data-mode="idle"][data-empty="true"] .send { background:var(--ink-4); color:var(--text-2); }
 .chat-attachment { margin-inline:var(--chat-gutter); }
 .jump-latest {
   border-radius:999px;
@@ -221,7 +252,7 @@ html, body { background:var(--ink-0); color:var(--text-1); }
 .toast { background:var(--ink-3); }
 :focus-visible { outline-color:var(--accent-strong); }
 @media (min-width:701px) {
-  .studio:not(.studio-open) .operator { --chat-gutter:max(28px,calc((100% - var(--chat-max))/2)); }
+  .studio:not(.studio-open) .operator { --chat-gutter:max(28px,calc((100% - 776px)/2)); }
 }
 @media (max-width:700px) {
   :root { --studio-header-base:52px; --panel-pad:16px; }
@@ -233,7 +264,7 @@ html, body { background:var(--ink-0); color:var(--text-1); }
   .operator-empty { padding:12px 16px 6px; }
   .identity { padding:8px 0 12px; }
   .studio .ninja-emblem { width:30px; }
-  .home-prompt-title { margin-top:14px; font-size:clamp(28px,7.4vw,34px); }
+  .home-prompt-title { margin-top:22px; font-size:clamp(28px,7.4vw,34px); }
   .home-sub { max-width:340px; font-size:12.5px; }
   .starters { grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px; margin-top:18px; }
   .starter { min-height:45px; gap:8px; padding-inline:11px; font-size:12px; }
@@ -371,11 +402,18 @@ html, body { background:var(--ink-0); color:var(--text-1); }
 }
 @container conversation (max-width: 460px) {
   .starters { grid-template-columns: 1fr; gap: 6px; }
+  .starter { justify-content:flex-start; }
   .starter { min-height: 44px; }
   .studio .chat-log.active { gap: 20px; }
   .studio .chat-message { font-size: 14.5px; }
   .studio .chat-message.user { max-width: 92%; }
   .studio .prompt-row { padding-inline: 12px 8px; }
+  .starters { width:calc(100% - 36px); }
+  .home-contours { opacity:.28; }
+}
+@container conversation (min-width: 360px) and (max-width: 460px) {
+  .starters { grid-template-columns:repeat(2,minmax(0,1fr)); gap:2px; }
+  .starter { justify-content:center; padding-inline:4px; }
   .turn-panel { max-height: 24dvh; }
 }
 @container conversation (min-width: 900px) {
@@ -507,6 +545,8 @@ html, body { background:var(--ink-0); color:var(--text-1); }
     bottom: auto; height: max(0px, calc(var(--vvbottom, 100dvh) - max(var(--studio-header-height), var(--vvtop, 0px))));
     padding-bottom: 6px; transition: none;
   }
-  .keyboard-open .studio .prompt-row { margin-bottom: 0; margin-top: auto; }
+  .keyboard-open .studio .prompt-shell:not(:has(.chat-log.active)) .prompt-row,
+  .keyboard-open .studio .prompt-row { display:flex; margin-bottom:0; margin-top:auto; }
+  .keyboard-open .studio .prompt-shell #commandInput { width:auto; padding-inline:0; }
   .keyboard-open #commandInput { max-height: min(112px, 30%); max-height: min(112px, calc(var(--vvh, 100dvh) * .28)); }
 }
