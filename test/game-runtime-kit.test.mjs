@@ -96,8 +96,8 @@ test('procedural atlas descriptors load through one NyaKit animation clock with 
   const evidence = { assetId: 'procedural-hero', sha256: 'd'.repeat(64) };
   const animation = await kit.loadAtlasAnimation('hero-atlas', 'hero-atlas.png', atlas, { height: 14, assetEvidence: evidence });
   assert.equal(animation.states.walk.length, 2);
-  assert.equal(animation.states.walk[0].anchorX, 5);
-  assert.equal(animation.states.walk[0].anchorY, 18);
+  assert.equal(animation.states.walk[0].anchorX, 2, 'pivot is transformed through the alpha-trimmed frame bounds');
+  assert.equal(animation.states.walk[0].anchorY, 16, 'pivot remains stable after alpha trimming');
   const drawn = [];
   const ctx = { globalAlpha: 1, save() {}, restore() {}, translate() {}, scale() {}, drawImage(image) { drawn.push(image); } };
   kit.draw(ctx, 'hero-atlas', 0, 0, { type: 'hero', animationId: 'hero-atlas-walk', state: 'walk', t: 1000, shadow: false });
