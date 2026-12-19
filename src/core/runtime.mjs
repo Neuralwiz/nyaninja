@@ -498,6 +498,42 @@ export function createNyaNinjaRuntime({
         inputs: [{ id: 'readiness-budget', type: 'nyaninja.mission.concurrency-budget.v1' }],
         outputs: [{ id: 'task-outcomes', type: 'nyaninja.mission.task-outcomes.v1' }],
         evidence: [{ kind: 'source', ref: 'src/core/mission-task-scheduler.mjs' }, { kind: 'test', ref: 'test/runtime-mission-posture.test.mjs' }]
+      },
+      {
+        id: 'agent-loop', version: '1.0.0', domain: 'execution', title: 'Adaptive agent loop',
+        description: 'Runs tool steps, consumes strategy feedback and records bounded checkpoint state.',
+        maturity: { implementation: 'present', integration: 'connected', verification: 'passed', deployment: 'unverified' },
+        inputs: [{ id: 'strategy-decisions', type: 'nyaninja.agent.strategy-decisions.v1' }],
+        outputs: [{ id: 'tool-receipts', type: 'nyaninja.agent.tool-receipts.v1' }],
+        evidence: [{ kind: 'source', ref: 'src/core/agent-loop.mjs' }, { kind: 'test', ref: 'test/agent-loop.test.mjs' }]
+      },
+      {
+        id: 'progress-ledger', version: '1.0.0', domain: 'learning', title: 'Progress ledger',
+        description: 'Distinguishes new evidence and resolved failures from repeated activity or regression.',
+        maturity: { implementation: 'present', integration: 'connected', verification: 'passed', deployment: 'unverified' },
+        inputs: [{ id: 'receipts', type: 'nyaninja.agent.tool-receipts.v1' }],
+        outputs: [{ id: 'transitions', type: 'nyaninja.progress.transitions.v1' }],
+        evidence: [{ kind: 'source', ref: 'src/core/progress-ledger.mjs' }, { kind: 'test', ref: 'test/progress-ledger.test.mjs' }]
+      },
+      {
+        id: 'mission-inertia', version: '1.0.0', domain: 'adaptation', title: 'Mission inertia controller',
+        description: 'Turns deterministic progress transitions into bounded probe, freeze and resume guidance.',
+        maturity: { implementation: 'present', integration: 'connected', verification: 'passed', deployment: 'unverified' },
+        inputs: [{ id: 'transitions', type: 'nyaninja.progress.transitions.v1' }],
+        outputs: [{ id: 'decisions', type: 'nyaninja.agent.strategy-decisions.v1' }],
+        evidence: [{ kind: 'source', ref: 'src/core/mission-inertia-controller.mjs' }, { kind: 'test', ref: 'test/mission-inertia-controller.test.mjs' }]
+      },
+      {
+        id: 'gameplay-reality-feedback', version: '1.0.0', domain: 'reality', title: 'Gameplay reality feedback adapter',
+        description: 'Maps artifact-bound playtest claims into quality decisions; not yet registered as a live runtime path.',
+        maturity: { implementation: 'present', integration: 'not_connected', verification: 'passed', deployment: 'unverified' },
+        inputs: [
+          { id: 'claim-ledger', type: 'nyaninja.game.claim-ledger.v1' },
+          { id: 'contract', type: 'nyaninja.game.contract.v1' },
+          { id: 'bindings', type: 'nyaninja.game.claim-bindings.v1' }
+        ],
+        outputs: [{ id: 'quality-decision', type: 'nyaninja.game.quality-decision.v1' }],
+        evidence: [{ kind: 'source', ref: 'src/reality/gameplay-reality-feedback.mjs' }, { kind: 'test', ref: 'test/gameplay-reality-feedback.test.mjs' }]
       }
     ],
     connections: [
@@ -506,7 +542,10 @@ export function createNyaNinjaRuntime({
       { from: { capability: 'run-journal', port: 'entries' }, to: { capability: 'predictive-reality', port: 'journal' }, evidence: 'buildPredictiveRealitySnapshot reconciles the shared RunJournal' },
       { from: { capability: 'cognitive-attention', port: 'ranked' }, to: { capability: 'predictive-reality', port: 'attention' }, evidence: 'Shadow projection consumes ranked and deferred attention' },
       { from: { capability: 'mission-posture', port: 'posture' }, to: { capability: 'predictive-reality', port: 'posture' }, evidence: 'Shadow preparation is posture-aware' },
-      { from: { capability: 'mission-posture', port: 'concurrency' }, to: { capability: 'mission-task-scheduler', port: 'readiness-budget' }, evidence: 'runMissionGraph applies the posture concurrency budget' }
+      { from: { capability: 'mission-posture', port: 'concurrency' }, to: { capability: 'mission-task-scheduler', port: 'readiness-budget' }, evidence: 'runMissionGraph applies the posture concurrency budget' },
+      { from: { capability: 'agent-loop', port: 'tool-receipts' }, to: { capability: 'progress-ledger', port: 'receipts' }, evidence: 'agent-loop observes receipts produced during the current step' },
+      { from: { capability: 'progress-ledger', port: 'transitions' }, to: { capability: 'mission-inertia', port: 'transitions' }, evidence: 'agent-loop passes deterministic progress transitions to inertiaController.observe' },
+      { from: { capability: 'mission-inertia', port: 'decisions' }, to: { capability: 'agent-loop', port: 'strategy-decisions' }, evidence: 'agent-loop records and applies bounded probe, freeze and resume directives' }
     ]
   });
 
