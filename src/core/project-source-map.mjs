@@ -115,7 +115,7 @@ export async function inspectProjectSourceMap({ files = [], readFile, maxFiles =
   const knownPaths = new Set(files.filter(file => file && safePath(file.path)).map(file => file.path));
   const sourceCandidatePaths = new Set(sourceCandidates.map(file => file.path));
   const modules = [], readFailures = [], integrityFailures = [];
-  let inspectedBytes = 0, truncatedByByteCount = false, importCandidatesSeen = 0, importCandidatesOmitted = 0;
+  let inspectedBytes = 0, truncatedByByteCount = false, importCandidatesSeen = 0, importCandidatesReturned = 0, importCandidatesOmitted = 0;
   for (const file of selected) {
     if (inspectedBytes >= maxBytes || inspectedBytes + file.size > maxBytes) {
       truncatedByByteCount = true;
@@ -145,8 +145,9 @@ export async function inspectProjectSourceMap({ files = [], readFile, maxFiles =
     inspectedBytes += bytes.byteLength;
     const candidates = parseCandidates(source);
     importCandidatesSeen += candidates.length;
-    const remaining = Math.max(0, MAX_IMPORTS - modules.reduce((count, item) => count + item.imports.length, 0));
+    const remaining = Math.max(0, MAX_IMPORTS - importCandidatesReturned);
     const imports = candidates.slice(0, remaining);
+    importCandidatesReturned += imports.length;
     importCandidatesOmitted += candidates.length - imports.length;
     modules.push({
       path: file.path, size: file.size, sha256: file.sha256,
@@ -192,7 +193,7 @@ export async function inspectProjectSourceMap({ files = [], readFile, maxFiles =
       invalidInventoryEntryCount: invalidInventoryEntries.length,
       modulesInspected: modules.length,
       sourceBytesInspected: inspectedBytes,
-      importCandidatesSeen, importCandidatesReturned: importCandidatesSeen - importCandidatesOmitted,
+      importCandidatesSeen, importCandidatesReturned,
       importCandidatesOmitted, importCandidateLimit: MAX_IMPORTS,
       truncatedByFileCount, truncatedByByteCount,
       moduleLimit: MAX_FILES
