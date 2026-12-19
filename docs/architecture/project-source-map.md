@@ -13,9 +13,9 @@ not create a second source of truth.
   `require()` calls are reported with source path and line number.
 - Relative imports are resolved against the inspected workspace inventory, including
   common extension and index-file candidates.
-- Unresolved relative imports, imports whose targets were not inspected, configured
-  alias candidates, external imports and strongly connected import cycles are reported
-  separately.
+- Unresolved and ambiguous relative imports, imports whose targets were not inspected,
+  workspace resource imports (such as CSS/JSON), configured alias candidates, external
+  imports and strongly connected import cycles are reported separately.
 - Entrypoint candidates mean only that no inbound relative import was found in the
   inspected subset.
 
