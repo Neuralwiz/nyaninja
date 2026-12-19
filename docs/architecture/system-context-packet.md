@@ -38,16 +38,17 @@ separate dimensions. In particular, a passing unit test does not imply a product
 
 ## Current limitations and next work
 
-- The current graph is a manually declared runtime composition, not yet a repository-wide
-  static dependency/call graph.
-- Structure and flow coverage is limited to declared capabilities and edges; file-level
-  import/call discovery and unreferenced producer/consumer detection remain future work.
+- The Capability Graph remains a manually declared runtime composition. The separate
+  project source map now discovers bounded, digest-checked lexical module imports when
+  `game_inspect_project` is invoked; it is not yet a repository-wide call/data-flow graph.
+- Structure and flow coverage is still limited to declared capabilities and static import
+  candidates. Runtime reachability, function calls and producer/consumer data-flow remain
+  unproven.
 - The current packet reaches the main Operator's model context through the existing
   self-model. Specialist-specific context projection and task-derived focus selection
   remain follow-up integration work.
 - The packet does not infer a connection from naming similarity or model judgement.
 
-The next discovery stage should reuse `project-intelligence.mjs` and the existing
-workspace inventory/read interfaces to collect source-grounded repository facts, then
-propose graph updates for review. Only tested and independently verified changes may
-upgrade integration maturity.
+The next discovery stage should add configuration-aware import resolution and connect
+test evidence to source modules, then propose reviewed graph updates without upgrading
+static candidates into runtime-verified edges.
