@@ -2932,9 +2932,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       execute: async () => {
         const files = await projectCoordinator.listWorkspaceFiles();
         const readFile = input => projectCoordinator.readWorkspaceFile(input);
-        const [game, projectIntelligence, slotDomain] = await Promise.all([
+        const [game, projectIntelligence, projectSourceMap, slotDomain] = await Promise.all([
           inspectGameProject({ files, readFile }),
           inspectProjectIntelligence({ files, readFile }),
+          inspectProjectSourceMap({ files, readFile }),
           inspectSlotProject({ files, readFile })
         ]);
         const slotConfirmed = slotDomain?.detection?.status === 'slot_domain_detected';
