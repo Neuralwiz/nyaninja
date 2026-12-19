@@ -445,9 +445,6 @@ export class RepairCoordinator extends DurableObject {
   putGitHubRepositorySnapshot(input) { return this.githubRepositorySnapshotStore.put(input); }
   getGitHubRepositorySnapshot(input) { return this.githubRepositorySnapshotStore.get(input); }
   listGitHubRepositorySnapshots(input) { return this.githubRepositorySnapshotStore.list(input); }
-  importGitHubRepositoryWorkspace(input) { return this.projectWorkspaceStore.importRepositorySnapshot(input); }
-  getGitHubRepositoryWorkspaceImportReceipt(input) { return this.projectWorkspaceStore.getRepositoryImportReceipt(input); }
-  verifyGitHubRepositoryWorkspaceImport(input) { return this.projectWorkspaceStore.verifyRepositoryImportReceipt(input); }
   projectConnectionVaultAvailable() { return this.projectConnectionVault.available; }
   listProjectConnections(input) { return this.projectConnectionVault.list(input); }
   getProjectConnectionCredential(input) { return this.projectConnectionVault.get(input); }
