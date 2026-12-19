@@ -207,9 +207,14 @@ test('project source map reports hash mismatches and byte-bounded partial covera
   const incomplete = await inspectProjectSourceMap(broken);
   assert.equal(incomplete.status, 'incomplete');
   assert.deepEqual(incomplete.integrityFailures, ['src/main.mjs']);
-  const f = fixture({ 'src/main.mjs': 'export const main = true;' });
+  const f = fixture({
+    'src/a.mjs': 'x'.repeat(800),
+    'src/b.mjs': 'y'.repeat(800)
+  });
   const partial = await inspectProjectSourceMap({ ...f, maxBytes: 1024 });
-  assert.equal(partial.status, 'inspected');
+  assert.equal(partial.status, 'partial');
+  assert.equal(partial.coverage.modulesInspected, 1);
+  assert.equal(partial.coverage.truncatedByByteCount, true);
 });
 
 test('project source map rejects unsafe bounds and oversized inventories', async () => {
