@@ -222,3 +222,20 @@ test('project source map rejects unsafe bounds and oversized inventories', async
   await assert.rejects(() => inspectProjectSourceMap({ ...f, maxFiles: 1201 }), /PROJECT_SOURCE_MAP_INPUT_INVALID/);
   await assert.rejects(() => inspectProjectSourceMap({ ...f, files: Array(5001).fill(f.files[0]) }), /PROJECT_SOURCE_MAP_INPUT_INVALID/);
 });
+
+
+test('project source map refuses ambiguous resolution and distinguishes uninspected targets', async () => {
+  const f = fixture({
+    'src/main.mjs': "import './util'; import './large.mjs';",
+    'src/util.js': 'export const util = true;',
+    'src/util.ts': 'export const util = true;',
+    'src/large.mjs': 'x'.repeat(260000)
+  });
+  const result = await inspectProjectSourceMap(f);
+  assert.ok(result.ambiguousRelativeImports.some(item =>
+    item.specifier === './util' && item.candidates.length === 2));
+  assert.ok(result.uninspectedRelativeImports.some(item =>
+    item.specifier === './large.mjs' && item.status === 'target_not_inspected'));
+  assert.ok(result.oversizedSourceFiles.includes('src/large.mjs'));
+  assert.equal(result.status, 'partial');
+});
