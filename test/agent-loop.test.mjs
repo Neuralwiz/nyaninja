@@ -1297,3 +1297,26 @@ test('adaptive strategy ranks a safe registered alternative and journals the dec
   assert.ok(decision.output.decisionDigest);
   assert.equal(JSON.stringify(decision).includes('secret command'), false);
 });
+
+test('failed checks trigger advice and freeze inside a batch without inventing progress',async()=>{
+ const registry=new ToolRegistry();
+ let runs=0;
+ for(const name of ['lint','inspect'])registry.register({
+  name,description:name,risk:'read',capabilities:['project.read'],idempotency:'per_call',
+  execute:async()=>{runs++;return {exitCode:1};}
+ });
+ const events=[];
+ const result=await runAgent({
+  runId:'batch-feedback',goal:'Check the project',registry,authorizeTool:allow,answerPolicy,
+  now:()=>1000,policy:runPolicy({maxSteps:1,maxCallsPerStep:5}),
+  model:{complete:async()=>({kind:'tool_calls',calls:Array.from({length:5},()=>({name:'lint',arguments:{}}))})},
+  onEvent:event=>events.push(event)
+ });
+ assert.equal(runs,3);
+ const checks=result.receipts.filter(r=>r.name==='lint');
+ assert.deepEqual(checks.slice(3).map(r=>r.output.reason),Array(2).fill('MISSION_STRATEGY_FROZEN'));
+ assert.equal(result.receipts.find(r=>r.name==='inertia_freeze').causal.parentReceiptId,checks[2].id);
+ assert.equal(result.receipts.find(r=>r.kind==='strategy').output.selected.toolName,'inspect');
+ assert.equal(events.find(e=>e.type==='agent.progress').progressed,false);
+ assert.equal(await result.journal.verify(),true);
+});

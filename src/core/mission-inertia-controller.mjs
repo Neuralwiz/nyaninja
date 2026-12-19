@@ -86,7 +86,7 @@ export function createMissionInertiaController(state = null, config = {}) {
         const untilMs = nowMs + cfg.freezeDurationMs;
         frozen.set(key, { key, fingerprint, actionFingerprint, tool: item.tool, failure, untilMs });
         while (frozen.size > cfg.maxFrozen) frozen.delete(frozen.keys().next().value);
-        decisions.push({ tool: item.tool, failure, fingerprint, strategyId: key, inertia,
+        decisions.push({ tool: item.tool, failure, fingerprint, actionFingerprint, strategyId: key, inertia,
           posture: 'freeze_and_isolate', directive: 'HOLD_AND_ESCALATE', allowed: false,
           frozenUntilMs: untilMs, reason: 'inertia_reached_freeze_threshold' });
       } else if (inertia >= cfg.deepThreshold || item.transition === 'SHIFTED') {

@@ -1,3 +1,4 @@
+import { failureOf } from './progress-ledger.mjs';
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
 
@@ -102,7 +103,8 @@ function admittedLessonsForCandidate(lessons, learningScope, toolName) {
 function receiptHistory(receipts, toolName) {
   const relevant = (Array.isArray(receipts) ? receipts : []).filter(receipt =>
     receipt?.kind === 'tool' && receipt.name === toolName &&
-    ['ok', 'failed', 'unknown', 'blocked', 'duplicate'].includes(receipt.status)).slice(-12);
+    ['ok', 'failed', 'unknown', 'blocked', 'duplicate'].includes(receipt.status)).slice(-12)
+    .map(item => item.status === 'ok' && failureOf(item) ? { ...item, status: 'failed' } : item);
   return {
     count: relevant.length,
     lastStatus: relevant.at(-1)?.status ?? null,

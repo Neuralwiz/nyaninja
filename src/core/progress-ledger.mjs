@@ -84,7 +84,7 @@ export function progressActionFingerprint(name, input) {
 }
 
 /** A tool can report failure inside an ok receipt: a non-zero exit code, ok:false, a failed status. */
-function failureOf(receipt) {
+export function failureOf(receipt) {
  const output = receipt?.output;
  if (receipt.status !== 'ok') {
   const code = typeof output?.error === 'string' ? output.error : typeof output?.reason === 'string' ? output.reason : receipt.status;
@@ -92,6 +92,7 @@ function failureOf(receipt) {
  }
  if (!output || typeof output !== 'object') return null;
  if (Number.isSafeInteger(output.exitCode) && output.exitCode !== 0) return 'EXIT_' + output.exitCode + ':' + fingerprint(output);
+ if (typeof output.status === 'string' && /^(blocked|unknown|not_run|awaiting_approval|needs_human|cancelled|output_redacted)$/i.test(output.status)) return output.status.toUpperCase() + ':' + fingerprint(output);
  if (output.ok === false) return 'NOT_OK:' + fingerprint(output);
  if (typeof output.status === 'string' && /^(failed|failure|error|errored)$/i.test(output.status)) return 'FAILED:' + fingerprint(output);
  return null;
@@ -119,6 +120,7 @@ export function createProgressLedger(state = null) {
    const transitions = [];
    for (const receipt of Array.isArray(receipts) ? receipts : []) {
     if (receipt?.kind !== 'tool' || receipt.status === 'duplicate' || receipt.status === 'in_progress') continue;
+    if (receipt.status === 'blocked' && receipt.output?.reason === 'MISSION_STRATEGY_FROZEN') continue;
     const name = String(receipt.name || 'unknown');
     // The call is what the agent chose to do: every argument matters. Only the result has noise.
     const actionKey = name + ':' + fingerprint(receipt.input, false);

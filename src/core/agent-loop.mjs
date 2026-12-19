@@ -620,14 +620,55 @@ export async function runAgent({
   }
   const callsWithIds=response.calls.map((call,index)=>({...call,id:typeof call?.id==='string'&&call.id?call.id:'local-'+step+'-'+(index+1)}));
   lastStepStart=messages.length;
-  const receiptsBeforeStep=allReceipts.length;
+  // Consume each settled receipt once, before the next dispatch and before checkpointing.
+  let cursor=allReceipts.length,progressed=false;
+  const transitions=[],counts={};
+  const observeSettled=async()=>{
+   while(cursor<allReceipts.length){
+    const source=allReceipts[cursor++];
+    if(source.kind!=='tool')continue;
+    const change=progressLedger.observeStep([source]);
+    const [transition]=change.transitions;
+    if(!transition)continue;
+    transitions.push(transition);
+    progressed ||= change.progressed;
+    counts[transition.transition]=(counts[transition.transition]??0)+1;
+    if(source.status==='ok'&&transition.failure){
+     const failureCode=transition.failure;
+     const diagnosis=classifyExecutionBlocker({code:failureCode,toolName:source.name,outcomeStatus:'failed',toolRisk:registry.get(source.name)?.risk});
+     const adaptive=await chooseAdaptiveStrategy({toolName:source.name,diagnosis,failedStatus:'failed',failureCode});
+     const advice=await record({kind:'strategy',name:'adaptive.strategy_decision',status:adaptive.selected?'ok':'blocked',
+      input:{failedTool:source.name,reason:failureCode,failedStatus:'failed',sourceReceiptId:source.id,environmentDigest:adaptive.environmentDigest},output:adaptive});
+     messages.push({role:'system',content:'Tool output reported '+failureCode+' ('+source.id+'). '+formatAdaptiveStrategyInstruction(adaptive)+' Strategy receipt: '+advice.id});
+    }
+    const inertiaDecisions=inertiaController.observe({transitions:[transition],nowMs:now()});
+    for(const decision of inertiaDecisions) {
+     emit({type:'agent.inertia_decision',step,...decision});
+     await record({
+      kind:'mission',name:decision.directive==='HOLD_AND_ESCALATE'?'inertia_freeze':decision.directive==='RESUME_STRATEGY'?'inertia_resume':'inertia_probe',
+      status:decision.directive==='HOLD_AND_ESCALATE'?'blocked':'ok',
+      input:{step,tool:decision.tool,fingerprint:decision.fingerprint,transition:transition.transition},
+      output:{inertia:decision.inertia,posture:decision.posture,directive:decision.directive,allowed:decision.allowed,frozenUntilMs:decision.frozenUntilMs,reason:decision.reason},
+      causal:{parentReceiptId:source.id,relation:decision.directive==='RESUME_STRATEGY'?'resumes':'caused_by',fingerprint:decision.fingerprint,strategyId:decision.strategyId.length<=160?decision.strategyId:digest(decision.strategyId),decision:decision.directive}
+     });
+     if(decision.directive==='HOLD_AND_ESCALATE') {
+      messages.push({role:'system',content:'INERTIA FREEZE: strategy '+decision.strategyId+' is paused until '+new Date(decision.frozenUntilMs).toISOString()+'. Do not repeat this same failing approach. Escalate the cause, inspect independent evidence, or choose a materially different probe. This is a strategy pause, not a permission grant or a system-wide stop.\n'+(mission?planText(mission):'Current goal: '+goal)});
+     } else if(decision.directive==='RESUME_STRATEGY') {
+      messages.push({role:'system',content:'INERTIA RESUME: new verified progress cleared the pause for '+decision.strategyId+'. Continue only from the current verified state.'});
+     }
+    }
+   }
+  };
   messages.push({role:'assistant',content:'',toolCalls:callsWithIds.map(call=>({id:call.id,name:call.name,arguments:call.arguments}))});
   // Read tools marked concurrency:'parallel' start immediately and overlap; their receipts are
   // still written one at a time (intact hash chain) when they settle. Any other call first waits
   // for every in-flight read, so writes, browser steps and approvals never interleave with them.
-  const pending=[];
-  const drain=async()=>{let first=null;while(pending.length){const outcome=await pending.shift()();if(outcome&&!first)first=outcome;}return first;};
+  const pending=[],pendingActions=new Set();
+  const drain=async()=>{pendingActions.clear();let first=null;while(pending.length){const outcome=await pending.shift()();if(outcome&&!first)first=outcome;}return first;};
   for(const call of callsWithIds) {
+   const actionFingerprint=progressActionFingerprint(call?.name,call?.arguments??null);
+   if(pendingActions.has(actionFingerprint)||registry.get(call?.name)?.concurrency!=='parallel'){const early=await drain();if(early)return early;}
+   await observeSettled();
    if(mission&&call?.name==='update_plan') {
     {const early=await drain();if(early)return early;}
     const validation=isPlainObject(call.arguments)?validateToolArguments(UPDATE_PLAN_TOOL.inputSchema,call.arguments):{ok:false,reason:'ARGUMENTS_MUST_BE_OBJECT'};
@@ -656,7 +697,6 @@ export async function runAgent({
     emit({type:'agent.tool_retry_suppressed',name:requestedToolName,reason:suppressedReason});
     continue;
    }
-   const actionFingerprint=progressActionFingerprint(requestedToolName,call?.arguments??null);
    const frozenStrategy=tool?inertiaController.getActionFreeze(requestedToolName,actionFingerprint,now()):null;
    if(frozenStrategy) {
     {const early=await drain();if(early)return early;}
@@ -671,7 +711,7 @@ export async function runAgent({
     emit({type:'agent.strategy_frozen',name:requestedToolName,strategyId:frozenStrategy.key,frozenUntilMs:frozenStrategy.untilMs});
     continue;
    }
-   if(tool?.concurrency!=='parallel'){const early=await drain();if(early)return early;}
+
    emit({type:'agent.tool_started',step,name:requestedToolName,subject:toolCallSubject(call?.name,call?.arguments),toolPurpose:tool?.description?String(tool.description).slice(0,240):null});
    const capabilityDenied=tool&&Array.isArray(toolCapabilities)&&(tool.capabilities.length===0||tool.capabilities.some(capability=>!toolCapabilities.includes(capability)));
    if(!tool||!tool.availability||capabilityDenied||!isPlainObject(call?.arguments)) {
@@ -1008,32 +1048,13 @@ export async function runAgent({
    }
    return null;
    };
-   if(tool.concurrency==='parallel'){pending.push(settle);emit({type:'agent.tool_parallel',step,name:tool.name,inFlight:pending.length});continue;}
+   if(tool.concurrency==='parallel'){pendingActions.add(actionFingerprint);pending.push(settle);emit({type:'agent.tool_parallel',step,name:tool.name,inFlight:pending.length});continue;}
    const outcome=await settle();if(outcome)return outcome;
   }
   {const early=await drain();if(early)return early;}
   {
-   // Progress is new evidence, not activity: a repeated result or the same failure again does not count.
-   const {progressed,transitions,counts}=progressLedger.observeStep(allReceipts.slice(receiptsBeforeStep));
+   await observeSettled();
    if(transitions.length)emit({type:'agent.progress',step,progressed,counts});
-   const inertiaDecisions=inertiaController.observe({transitions,nowMs:now()});
-   for(const decision of inertiaDecisions) {
-    const sourceTransition=transitions.find(item=>item.tool===decision.tool&&item.actionFingerprint===decision.actionFingerprint);
-    const parentReceipt=sourceTransition?.receiptId?allReceipts.find(receipt=>receipt.id===sourceTransition.receiptId):null;
-    emit({type:'agent.inertia_decision',step,...decision});
-    await record({
-     kind:'mission',name:decision.directive==='HOLD_AND_ESCALATE'?'inertia_freeze':decision.directive==='RESUME_STRATEGY'?'inertia_resume':'inertia_probe',
-     status:decision.directive==='HOLD_AND_ESCALATE'?'blocked':'ok',
-     input:{step,tool:decision.tool,fingerprint:decision.fingerprint,transition:sourceTransition?.transition??'unknown'},
-     output:{inertia:decision.inertia,posture:decision.posture,directive:decision.directive,allowed:decision.allowed,frozenUntilMs:decision.frozenUntilMs,reason:decision.reason},
-     ...(parentReceipt?{causal:{parentReceiptId:parentReceipt.id,relation:decision.directive==='RESUME_STRATEGY'?'resumes':'caused_by',fingerprint:decision.fingerprint,strategyId:decision.strategyId,decision:decision.directive}}:{})
-    });
-    if(decision.directive==='HOLD_AND_ESCALATE') {
-     messages.push({role:'system',content:'INERTIA FREEZE: strategy '+decision.strategyId+' is paused until '+new Date(decision.frozenUntilMs).toISOString()+'. Do not repeat this same failing approach. Escalate the cause, inspect independent evidence, or choose a materially different probe. This is a strategy pause, not a permission grant or a system-wide stop.\n'+(mission?planText(mission):'Current goal: '+goal)});
-    } else if(decision.directive==='RESUME_STRATEGY') {
-     messages.push({role:'system',content:'INERTIA RESUME: new verified progress cleared the pause for '+decision.strategyId+'. Continue only from the current verified state.'});
-    }
-   }
    if(!progressed)lastNoProgress=describeNoProgress(transitions);
    stalled=progressed?0:stalled+1;
    if(stalled===policy.stallNoteAfter) {
