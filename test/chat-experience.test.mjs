@@ -6,6 +6,13 @@ test('chat guidance prioritizes natural conversation and evidence-based action',
   const guidance = chatConversationGuidance({ webSearchEnabled: true });
   assert.match(guidance, /normal conversation/);
   assert.match(guidance, /Do not start an agent workflow/);
+  assert.match(guidance, /Deep analysis protocol/);
+  assert.match(guidance, /request\/input → routing → policy → capability\/tool/);
+  assert.match(guidance, /Bug-hunter protocol/);
+  assert.match(guidance, /falsifiable hypotheses/);
+  assert.match(guidance, /Adversarial review/);
+  assert.match(guidance, /dormant code, prototypes, disabled capabilities/);
+  assert.match(guidance, /remaining uncertainty is explicit and bounded/);
   assert.match(guidance, /Never invent sources, actions, files, test results or deployment state/);
   assert.match(guidance, /complete self-contained HTML preview in a fenced html code block/);
   assert.match(guidance, /responsive, polished and accessible/);
@@ -55,7 +62,11 @@ test('follow-up suggestions are split off the answer, cleaned, deduplicated and 
   // Only a final trailer counts; anything mid-text is left alone and nothing raw leaks into chips.
   assert.deepEqual(splitAnswerSuggestions('Text [[förslag: a | b]] mitt i.'), { answer: 'Text [[förslag: a | b]] mitt i.', suggestions: [] });
   assert.deepEqual(splitAnswerSuggestions('Inget här.'), { answer: 'Inget här.', suggestions: [] });
-  assert.match(chatConversationGuidance(), /\[\[förslag: first \| second \| third\]\]/);
+  const guidance = chatConversationGuidance();
+  assert.match(guidance, /Suggested follow-ups are optional UI affordances/);
+  assert.match(guidance, /Do not emit a special trailer, chip syntax or closing question by default/);
+  assert.doesNotMatch(guidance, /end it with one final line in exactly this form/);
+  assert.doesNotMatch(guidance, /no closing offers beyond the suggestions line/);
 });
 
 test('owner voice note keeps run narration in the owner language and quiet', async () => {
@@ -63,4 +74,27 @@ test('owner voice note keeps run narration in the owner language and quiet', asy
   assert.match(ownerVoiceNote('Skapa ett snyggt roligt diablo liknande spel'), /natural Swedish, even when tool output is English/);
   assert.match(ownerVoiceNote('Build a dungeon crawler'), /language of the owner's latest message/);
   assert.match(ownerVoiceNote('hej'), /at most one short sentence/);
+});
+
+test('operator temperament makes curiosity evidence-led rather than theatrical', () => {
+  const guidance = chatConversationGuidance();
+  assert.match(guidance, /one coherent character across conversation, research and action/);
+  assert.match(guidance, /notice surprising details, unresolved contradictions, elegant connections/);
+  assert.match(guidance, /do not claim feelings, fascination or subjective experience/i);
+  assert.match(guidance, /Explore a promising lead in proportion to its relevance, novelty, uncertainty and likely impact/);
+  assert.match(guidance, /constructively independent/);
+  assert.match(guidance, /distinguish observation, inference, hypothesis and unknown/);
+  assert.match(guidance, /Curiosity is not permission/);
+  assert.match(guidance, /promising but unproven/);
+  assert.match(guidance, /include a next step or suggested follow-up only when it materially helps/);
+  assert.doesNotMatch(guidance, /end it with one final line in exactly this form/);
+});
+
+test('operator voice adapts depth and initiative without forcing a workflow', () => {
+  const guidance = chatConversationGuidance();
+  assert.match(guidance, /concise and conversational for simple exchanges/);
+  assert.match(guidance, /exploratory when the owner is thinking aloud/);
+  assert.match(guidance, /If they ask you to act, take the next sensible authorized steps/);
+  assert.match(guidance, /ask one focused question only when the answer would materially change the path/);
+  assert.match(guidance, /Do not chase tangents/);
 });
