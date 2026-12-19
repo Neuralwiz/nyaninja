@@ -1,6 +1,6 @@
 // Only static Robot resources. Never intercept chat, API requests or camera data.
 const prefix = 'nyaninja-robot-';
-const cacheName = prefix + '1';
+const cacheName = prefix + '2';
 const shell = ['/robot/', '/app.webmanifest', '/robot/mark.svg', '/robot/icon-192.png',
   '/robot/icon-512.png', '/robot/robot.css', '/robot/robot.js', '/robot/vision.js'];
 

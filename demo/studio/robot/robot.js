@@ -1,4 +1,4 @@
-import { crop, measure, paintDelta } from './vision.js';
+import { crop, measure, paintDelta, paintEdges, anchor, follow } from './vision.js';
 
 const $ = selector => document.querySelector(selector);
 const video = $('video');
@@ -13,12 +13,20 @@ function clearMap() {
   overlay?.clearRect(0,0,96,72);
   buffer?.data.fill(0);
 }
-function showMap(on) {
+let mode = '', tracking = false, lost = false, lock, callback;
+function showMap(next) {
   clearMap();
-  map.hidden = $('#legend').hidden = !on;
-  $('#heat').setAttribute('aria-pressed',String(on));
+  mode = next;
+  map.hidden = !mode;
+  $('#legend').hidden = mode !== 'heat';
+  $('#edgesInfo').hidden = mode !== 'edges';
+  for (const layer of ['heat','edges']) {
+    $('#'+layer).setAttribute('aria-pressed',String(mode===layer));
+  }
 }
-$('#heat').onclick = () => showMap(map.hidden);
+for (const layer of ['heat','edges']) {
+  $('#'+layer).onclick = () => showMap(mode===layer ? '' : layer);
+}
 const hint = $('#guide').textContent;
 let generation = 0, pending = false, stream, timer, facing = 'environment';
 let point, previous, reference, geometry;
@@ -43,7 +51,25 @@ function clearFrames() {
   updateReference(null);
   $('#compare').disabled = true;
 }
+function setTracking(active, message='') {
+  lost = false;
+  tracking = active;
+  lock = null;
+  $('#scope').textContent = point ? 'Valt område' : 'Hela bilden';
+  $('#track').setAttribute('aria-pressed',String(active));
+  $('#track').textContent = active ? 'Sluta följa' : 'Följ markeringen';
+  $('#target').setAttribute('data-following','false');
+  $('#target').hidden = !point;
+  $('#message').textContent = message;
+  clearFrames();
+}
+$('#track').onclick = () => setTracking(!tracking);
 function select(position) {
+  positionTarget(position);
+  $('#track').hidden = !point;
+  setTracking(false);
+}
+function positionTarget(position) {
   const clamp = n => Math.max(.15, Math.min(.85, n));
   point = position && {x:clamp(position.x), y:clamp(position.y)};
   $('#target').hidden = $('#reset').hidden = !point;
@@ -55,7 +81,6 @@ function select(position) {
   map.style.width = map.style.height = point ? '30%' : '100%';
   map.style.left = point ? $('#target').style.left : '0';
   map.style.top = point ? $('#target').style.top : '0';
-  clearFrames();
 }
 video.onclick = event => {
   const rect = video.getBoundingClientRect();
@@ -70,20 +95,60 @@ video.onkeydown = event => {
 $('#reset').onclick = () => select(null);
 $('#compare').onclick = () => updateReference(reference ? null : previous);
 
+function trackFrame(w,h,aspect) {
+  ctx.drawImage(video,...crop(w,h,aspect,null),0,0,96,72);
+  const scene = measure(ctx.getImageData(0,0,96,72).data).pixels;
+  if (!lock) {
+    lock = anchor(scene,point);
+    if (!lock) {
+      setTracking(false,'Välj en detalj med mer kontrast.');
+      return false;
+    }
+  }
+  const next = follow(scene,lock);
+  if (!next) {
+    if (lock.misses===1) {
+      clearFrames();
+      $('#target').hidden = true;
+      $('#scope').textContent = 'Söker';
+      $('#message').textContent = 'Söker efter mönstret…';
+    }
+    if (lock.misses>=10) {
+      setTracking(false);
+      lost = true;
+      $('#scope').textContent = 'Pausad';
+      $('#track').hidden = $('#target').hidden = true;
+      $('#message').textContent = 'Tappade mönstret. Markera igen.';
+    }
+    return false;
+  }
+  positionTarget(next);
+  $('#scope').textContent = 'Följer mönster';
+  $('#target').setAttribute('data-following','true');
+  $('#message').textContent = '';
+  return true;
+}
+
 function sample() {
+  if (lost) return;
   const w = video.videoWidth, h = video.videoHeight;
   if (!w || !h || !video.clientHeight || video.readyState < 2) return;
   const aspect = video.clientWidth/video.clientHeight;
   const key = [w,h,aspect].join('/');
   if (geometry !== key) {
+    if (tracking && geometry) setTracking(false,'Vyn ändrades. Välj mönstret igen.');
     geometry = key;
     clearFrames();
     $('#resolution').textContent = w+' × '+h;
   }
   try {
+    if (tracking && !trackFrame(w,h,aspect)) return;
     ctx.drawImage(video, ...crop(w,h,aspect,point), 0,0,96,72);
     const frame = measure(ctx.getImageData(0,0,96,72).data, reference || previous);
-    if (!map.hidden && (reference || previous)) {
+    if (mode === 'edges') {
+      paintEdges(frame.pixels,buffer.data);
+      overlay.putImageData(buffer,0,0);
+    } else if (mode === 'heat' && (reference || previous)) {
       paintDelta(frame.pixels, reference || previous, buffer.data);
       overlay.putImageData(buffer,0,0);
     }
@@ -99,7 +164,11 @@ function stop(message='') {
   generation++;
   pending = false;
   clearInterval(timer);
-  showMap(false);
+  if (callback != null) video.cancelVideoFrameCallback?.(callback);
+  callback = null;
+  geometry = null;
+  showMap('');
+  $('#edges').disabled = true;
   $('#heat').disabled = true;
   stream?.getTracks().forEach(track => track.stop());
   stream = null;
@@ -110,8 +179,8 @@ function stop(message='') {
   $('#state').textContent = 'Viloläge';
   $('#resolution').textContent = '';
   $('#toggle span').textContent = 'Starta kamera';
-  $('#message').textContent = message;
   select(null);
+  $('#message').textContent = message;
 }
 async function start(switching=false) {
   stop();
@@ -143,7 +212,21 @@ async function start(switching=false) {
     $('#state').textContent = 'Live';
     $('#toggle span').textContent = 'Stäng kamera';
     $('#heat').disabled = !buffer;
-    timer = setInterval(sample, 80);
+    $('#edges').disabled = !buffer;
+    if (video.requestVideoFrameCallback) {
+      let last = -Infinity;
+      const tick = now => {
+        if (id !== generation) return;
+        if (now-last >= 60) {
+          last = now;
+          sample();
+        }
+        if (id === generation) callback = video.requestVideoFrameCallback(tick);
+      };
+      callback = video.requestVideoFrameCallback(tick);
+    } else {
+      timer = setInterval(sample, 80);
+    }
     sample();
     navigator.mediaDevices.enumerateDevices?.().then(devices => {
       if (id === generation) $('#flip').hidden = devices.filter(d => d.kind === 'videoinput').length < 2;

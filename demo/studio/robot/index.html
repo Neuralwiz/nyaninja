@@ -41,12 +41,18 @@
       <div>Förändring<strong id="change">—</strong><progress aria-label="Förändring" value="0" max="100"></progress></div>
     </div>
     <p id="guide">Förändring mäts mellan bilder. Håll telefonen stilla för en bättre jämförelse.</p>
-    <button id="heat" aria-pressed="false" disabled>Förändringskarta</button>
+    <div class="modes" role="group" aria-label="Bildlager">
+      <button id="heat" aria-pressed="false" disabled>Förändringskarta</button>
+      <button id="edges" aria-pressed="false" disabled>Konturer</button>
+    </div>
+    <p id="edgesInfo" hidden>Linjerna markerar skarpa ljusövergångar i bilden.</p>
     <p id="legend" hidden>Orange visar förändring, gult visar större skillnad. Färgerna anger inte temperatur.</p>
+    <button id="track" aria-pressed="false" hidden>Följ markeringen</button>
     <button id="compare" disabled>Frys referens</button>
     <button id="reset" hidden>Visa hela bilden</button>
     <details><summary>Så fungerar det</summary>
       <p>Tryck i bilden för att välja ett område. Med tangentbordet väljer du mitten med Enter och flyttar med pilarna.</p>
+      <p>För att följa en detalj, tryck på ett tydligt mönster en bit från kanten och välj Följ markeringen. Håll ungefär samma avstånd. När mönstret försvinner eller liknar flera andra pausar mätningen.</p>
       <p>Frys referens för att jämföra med ett ögonblick. Procenten visar hur stor del av det valda området som ändrat ljusstyrka tydligt. Även skuggor och kamerarörelser påverkar värdet.</p>
     </details>
   </aside>
