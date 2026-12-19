@@ -114,6 +114,23 @@ test('asset production guidance prefers cohesive asset sets and checks every par
 });
 
 
+test('animation workflow selects one runtime and distinguishes still poses from real atlas generation', () => {
+  const guidance = gameProductionGuidance();
+  for (const phrase of [
+    'ANIMATION RUNTIME ROUTING',
+    'NyaKit.loadAnimation',
+    'NyaKit.loadAtlasAnimation',
+    'verify the installed kit actually exposes the needed method',
+    'call game_install_runtime_kit',
+    'do not install game_asset_animation_runtime as a second clock',
+    'Only when the inspected project is genuinely incompatible with NyaKit',
+    'Do not assume the current still-image provider creates animation strips',
+    'same reference',
+    'contiguous zero-based frameIndex',
+    'do not claim generated in-between frames that were not produced'
+  ]) assert.ok(guidance.includes(phrase), 'missing animation routing rule: ' + phrase);
+});
+
 test('slot production guidance protects canonical math, deterministic replay and original art', () => {
   const guidance = gameProductionGuidance({ slotRequested: true });
   for (const phrase of [
@@ -307,12 +324,13 @@ test('game production guidance adopts reusable modular world methods and Ninja p
   ]) assert.ok(guidance.includes(phrase), 'missing production method: ' + phrase);
 });
 
-test('guides animation production toward coherent strip generation and shared-scale normalization',()=>{
+test('guides animation production toward reference-locked pose sets and shared-scale normalization',()=>{
  const guidance=gameProductionGuidance();
- assert.match(guidance,/one approved in-game seed frame/);
- assert.match(guidance,/complete action as one coherent strip/);
+ assert.match(guidance,/first approve one canonical identity frame/);
+ assert.match(guidance,/small set of distinct pose images from that same reference/);
  assert.match(guidance,/slice\.normalize/);
  assert.match(guidance,/semantic foot detection/);
+ assert.match(guidance,/Do not assume the current still-image provider creates animation strips/);
 });
 
 

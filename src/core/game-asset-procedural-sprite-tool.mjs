@@ -25,7 +25,7 @@ export function createGameAssetProceduralSpriteTool({projectCoordinator,projectI
     typeof projectCoordinator?.putProjectAsset!=='function')fail('GAME_ASSET_PROCEDURAL_ADAPTERS_REQUIRED');
  return {
   name:'game_asset_generate_procedural_sprite',
-  description:'Create a deterministic, original pixel-art sprite atlas without a paid image-model call. Adapted from Ninja 2D Asset Factory: bounded hero/enemy/boss/pickup/tiles recipes, real RGBA PNG atlas, named animation frames, pivots and frame-level motion/ground-contact/readability QA. Stores the PNG in the existing private project asset inventory with a stable game-object binding. This is a deliberately pixel-art/stylized fallback, not a substitute for high-fidelity raster art or arbitrary 3D assets. The returned atlas descriptor must be saved with the game source and wired into its actual renderer; a stored atlas alone is not gameplay integration.',
+  description:'Create a deterministic, original pixel-art sprite atlas without a paid image-model call. Adapted from Ninja 2D Asset Factory: bounded hero/enemy/boss/pickup/tiles recipes, real RGBA PNG atlas, named animation frames, pivots and frame-level motion/ground-contact/readability QA. Stores the PNG in the existing private project asset inventory with a stable game-object binding. This is a deliberately pixel-art/stylized fallback, not a substitute for high-fidelity raster art or arbitrary 3D assets. Save the returned atlas descriptor with the game source and consume it through NyaKit.loadAtlasAnimation using the exact stored assetId and SHA-256; this decodes the atlas once, crops named frames, preserves the authored pivot and emits hash-bound rendered-frame telemetry. A stored atlas alone is not gameplay integration.',
   risk:'write',version:'1.0.0',capabilities:['workspace.write'],effects:['workspace.write'],
   inputSchema:GAME_ASSET_PROCEDURAL_SPRITE_SCHEMA,
   execute:async({assetId,path,role,gameObjectId,seed,kind,palette,materials}={})=>{
@@ -46,7 +46,7 @@ export function createGameAssetProceduralSpriteTool({projectCoordinator,projectI
     asset:{assetId:saved.assetId??assetId,path:saved.path??path,sha256:saved.sha256,width:sheet.atlas.width,height:sheet.atlas.height,
      bytes:sheet.png.byteLength,contentType:'image/png',gameObjectId},
     atlas:sheet.atlas,qa:sheet.qa,verification:'png_stored_and_recipe_qa_passed',
-    nextAction:'Save this exact atlas descriptor beside the game source, load the returned PNG path, drive its named animations from real game states, then rebuild and inspect actual rendered frames in Browser Run.'};
+    nextAction:'Save this exact atlas descriptor beside the game source; call NyaKit.loadAtlasAnimation(asset.path, atlas, { height, assetEvidence: { assetId: asset.assetId, sha256: asset.sha256 } }); drive named states from real game events, then rebuild and verify distinct rendered frames in Browser Run.'};
   }
  };
 }

@@ -4,7 +4,7 @@ import { installNyaKit, gameRuntimeKitSource, GAME_RUNTIME_KIT_PATH } from '../s
 
 const fakeRoot = () => ({ performance: { now: () => 1000 }, addEventListener() {} });
 
-function spriteRoot({ busyBackground = false, magentaBackground = false } = {}) {
+function spriteRoot({ busyBackground = false, magentaBackground = false, imageWidth = 20, imageHeight = 20 } = {}) {
   const makeCanvas = () => {
     const canvas = { width: 0, height: 0 };
     const context = {
@@ -35,8 +35,8 @@ function spriteRoot({ busyBackground = false, magentaBackground = false } = {}) 
     return canvas;
   };
   class Image {
-    naturalWidth = 20;
-    naturalHeight = 20;
+    naturalWidth = imageWidth;
+    naturalHeight = imageHeight;
     set src(value) { this._src = value; queueMicrotask(() => this.onload?.()); }
     get src() { return this._src; }
   }
@@ -81,6 +81,38 @@ test('compiled sequence descriptors feed NyaKit and preserve authored frame pivo
   await assert.rejects(() => kit.loadSprite('bad-evidence', 'bad.png', { height: 14, assetEvidence: { assetId: 'hero', sha256: 'not-a-hash' } }), /NYAKIT_ASSET_EVIDENCE_INVALID/);
   await assert.rejects(() => kit.loadAnimation('bad-loop', { walk: { frames: [{ src: 'a.png' }], loop: 'yes' } }, { height: 14 }), /NYAKIT_ANIMATION_LOOP_INVALID/);
   await assert.rejects(() => kit.loadSprite('bad-pivot', 'bad.png', { height: 14, pivot: { x: 2, y: 0.5 } }), /NYAKIT_SPRITE_PIVOT_INVALID/);
+});
+
+test('procedural atlas descriptors load through one NyaKit animation clock with hash-bound frame telemetry', async () => {
+  const kit = installNyaKit(spriteRoot({ imageWidth: 40, imageHeight: 20 }));
+  const atlas = {
+    schema: 'ninja-sprite/v1', width: 40, height: 20, pivot: { x: 0.5, y: 0.9 },
+    frames: [
+      { name: 'walk_0', x: 0, y: 0, width: 20, height: 20, durationMs: 100 },
+      { name: 'walk_1', x: 20, y: 0, width: 20, height: 20, durationMs: 100 }
+    ],
+    animations: { walk: { frames: ['walk_0', 'walk_1'], fps: 2, loop: true } }
+  };
+  const evidence = { assetId: 'procedural-hero', sha256: 'd'.repeat(64) };
+  const animation = await kit.loadAtlasAnimation('hero-atlas', 'hero-atlas.png', atlas, { height: 14, assetEvidence: evidence });
+  assert.equal(animation.states.walk.length, 2);
+  assert.equal(animation.states.walk[0].anchorX, 7, 'pivot is transformed through the alpha-trimmed frame bounds');
+  assert.equal(animation.states.walk[0].anchorY, 16, 'pivot remains stable after alpha trimming');
+  const drawn = [];
+  const ctx = { globalAlpha: 1, save() {}, restore() {}, translate() {}, scale() {}, drawImage(image) { drawn.push(image); } };
+  kit.draw(ctx, 'hero-atlas', 0, 0, { type: 'hero', animationId: 'hero-atlas-walk', state: 'walk', t: 1000, shadow: false });
+  kit.draw(ctx, 'hero-atlas', 0, 0, { type: 'hero', animationId: 'hero-atlas-walk', state: 'walk', t: 1500, shadow: false });
+  assert.equal(drawn.at(-1), animation.states.walk[1].canvas);
+  const report = kit.contract({ snapshot: () => ({}) }).snapshot().render.animationFrames.hero.walk;
+  assert.equal(report.animated, true);
+  assert.deepEqual(report.frameIndices, [0, 1]);
+  assert.deepEqual(report.assets, [
+    { frameIndex: 0, assetId: evidence.assetId, sha256: evidence.sha256, sequenceId: 'walk' },
+    { frameIndex: 1, assetId: evidence.assetId, sha256: evidence.sha256, sequenceId: 'walk' }
+  ]);
+  await assert.rejects(() => kit.loadAtlasAnimation('missing-proof', 'atlas.png', atlas, { height: 14 }), /NYAKIT_ATLAS_ASSET_EVIDENCE_REQUIRED/);
+  await assert.rejects(() => kit.loadAtlasAnimation('bad-dimensions', 'atlas.png', { ...atlas, width: 21 }, { height: 14, assetEvidence: evidence }), /NYAKIT_ATLAS_DIMENSIONS_MISMATCH/);
+  await assert.rejects(() => kit.loadAtlasAnimation('bad-frame', 'atlas.png', { ...atlas, animations: { walk: { frames: ['missing'], fps: 2, loop: true } } }, { height: 14, assetEvidence: evidence }), /NYAKIT_ATLAS_FRAME_REFERENCE_INVALID/);
 });
 
 test('background removal keys out a flat border colour but keeps same-coloured interior pixels', () => {

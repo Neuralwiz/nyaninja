@@ -18,14 +18,24 @@ const WRITE_TOOLS = new Set([
   // Treat every asset-producing or asset-binding operation as a source mutation so a build
   // made before the operation can never certify the newer project state.
   'game_asset_generate', 'game_asset_generate_set', 'game_asset_edit', 'game_asset_upload',
+  'game_asset_process', 'game_asset_generate_procedural_sprite', 'project_asset_delete',
   'project_asset_upload', 'project_visual_asset_generate'
 ]);
 const isOkTool = (receipt, name) => receipt?.kind === 'tool' && receipt.status === 'ok' && (!name || receipt.name === name);
 const mutated = receipt => {
   if (!isOkTool(receipt)) return false;
+  const output = receipt.output ?? {};
+  if (receipt.name === 'game_asset_generate_set') {
+    return Number(output.created) > 0 || ['created', 'restyled'].includes(output.artBible?.action);
+  }
+  if (receipt.name === 'game_asset_process') {
+    return output.status === 'created' || (output.status === 'partial' && Array.isArray(output.created) && output.created.length > 0);
+  }
+  if (receipt.name === 'game_asset_generate_procedural_sprite') return output.status === 'created';
+  if (receipt.name === 'project_asset_delete') return output.status === 'deleted';
   if (WRITE_TOOLS.has(receipt.name)) return true;
-  if (receipt.name === 'workspace_apply_edits') return receipt.output?.status === 'applied';
-  if (receipt.name === 'workspace_edit_file') return receipt.output?.status === 'applied';
+  if (receipt.name === 'workspace_apply_edits') return output.status === 'applied';
+  if (receipt.name === 'workspace_edit_file') return output.status === 'applied';
   if (receipt.name === 'terminal_exec') {
     const sync = receipt.output?.workspaceSync;
     return Boolean(sync && ((sync.saved?.length ?? 0) || (sync.deleted?.length ?? 0)));
