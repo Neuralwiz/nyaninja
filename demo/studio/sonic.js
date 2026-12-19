@@ -47,8 +47,8 @@ export function createSonicSynth(context) {
 }
 
 function installSonicControl() {
-  const header = document.getElementById("studioHeader");
-  if (!header || document.getElementById("sonicToggle")) return;
+  const tools = document.querySelector("#studioRail .rail-tools-menu");
+  if (!tools || document.getElementById("sonicToggle")) return;
   const button = document.createElement("button");
   button.type = "button";
   button.id = "sonicToggle";
@@ -56,9 +56,7 @@ function installSonicControl() {
   button.setAttribute("aria-pressed", "false");
   button.setAttribute("aria-label", "Aktivera hörbar arbetsfeedback");
   button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4h4l5 4V6l-5 4H4Z"/><path d="M17 9a5 5 0 0 1 0 6M19.5 6.5a8.5 8.5 0 0 1 0 11"/></svg><span>Ljud av</span>';
-  const state = header.querySelector("#headerOperatorState");
-  if (state) header.insertBefore(button, state);
-  else header.append(button);
+  tools.append(button);
 
   let enabled = false, context = null, synth = null, lastPlayedAt = 0, lastKind = null;
   const AudioContextClass = window.AudioContext || window.webkitAudioContext;
