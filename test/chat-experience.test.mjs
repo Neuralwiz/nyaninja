@@ -55,7 +55,7 @@ test('follow-up suggestions are split off the answer, cleaned, deduplicated and 
   // Only a final trailer counts; anything mid-text is left alone and nothing raw leaks into chips.
   assert.deepEqual(splitAnswerSuggestions('Text [[förslag: a | b]] mitt i.'), { answer: 'Text [[förslag: a | b]] mitt i.', suggestions: [] });
   assert.deepEqual(splitAnswerSuggestions('Inget här.'), { answer: 'Inget här.', suggestions: [] });
-  assert.match(chatConversationGuidance(), /\[\[förslag: first \| second \| third\]\]/);
+  assert.match(chatConversationGuidance(), /Do not force suggestion chips or a closing question/);
 });
 
 test('owner voice note keeps run narration in the owner language and quiet', async () => {
