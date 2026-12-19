@@ -2052,6 +2052,7 @@ a.rail-action { text-decoration: none; }
 /* Immersive play: when the owner expands a running game, the Studio chrome
    gets out of the way. The two essential controls remain attached to the game. */
 .studio.preview-expanded .scene {
+  position: fixed;
   inset: 0;
   width: auto;
   border: 0;
