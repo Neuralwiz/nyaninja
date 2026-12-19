@@ -26,6 +26,9 @@ const permitsFor = () => {
 test('credential guidance routes sensitive dashboard setup through owner handoff without exposing values', () => {
   assert.match(WEB_AGENT_CREDENTIAL_GUIDANCE, /distinguish revealing a secret from configuring a service/i);
   assert.match(WEB_AGENT_CREDENTIAL_GUIDANCE, /browser_handoff/i);
+  assert.match(WEB_AGENT_CREDENTIAL_GUIDANCE, /present in the current run tool catalog/i);
+  assert.match(WEB_AGENT_CREDENTIAL_GUIDANCE, /do not promise a Live View link/i);
+  assert.match(WEB_AGENT_CREDENTIAL_GUIDANCE, /manual click-by-click instructions/i);
   assert.match(WEB_AGENT_CREDENTIAL_GUIDANCE, /Do not type the secret with browser_act/i);
   assert.match(WEB_AGENT_CREDENTIAL_GUIDANCE, /Secrets Store/i);
   assert.match(WEB_AGENT_CREDENTIAL_GUIDANCE, /cannot read Worker environment bindings/i);
