@@ -2780,15 +2780,20 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     });
     registry.register({
       name: 'workspace_analyze_project',
-      description: 'Build a deterministic, evidence-linked profile of the current project. Inspect observed manifests, CI configuration, task files, documentation, file extensions and declared scripts. Return exact command candidates with source evidence and explicit uncertainty. This tool never executes commands, assumes a language stack, or grants permission to run discovered commands. Use it before selecting a build, test, lint, repair or modernization strategy for an unfamiliar project.',
-      risk: 'read', version: '1.0.0',
+      description: 'Build a joined, evidence-linked map of the current project. Inspect manifests, CI/task commands and dependencies, plus a bounded static source map of relative module imports, unresolved or ambiguous links, workspace resources, cycles and entrypoint candidates. Source edges are lexical candidates, not runtime proof. Never executes project code, assumes a language stack, or grants permission. Use before selecting a build, test, repair, modernization or code-navigation strategy.',
+      risk: 'read', version: '1.1.0',
       capabilities: ["workspace.read", "project.intelligence"],
       effects: ["workspace.read"],
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-      execute: async () => inspectProjectIntelligence({
-        files: await projectCoordinator.listWorkspaceFiles(),
-        readFile: input => projectCoordinator.readWorkspaceFile(input)
-      })
+      execute: async () => {
+        const files = await projectCoordinator.listWorkspaceFiles();
+        const readFile = input => projectCoordinator.readWorkspaceFile(input);
+        const [projectIntelligence, projectSourceMap] = await Promise.all([
+          inspectProjectIntelligence({ files, readFile }),
+          inspectProjectSourceMap({ files, readFile })
+        ]);
+        return { ...projectIntelligence, projectSourceMap };
+      }
     });
     if (executionAgent && missionId) {
       registry.register(createRepositoryRepairTool({
