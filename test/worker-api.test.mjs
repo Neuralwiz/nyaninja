@@ -2011,7 +2011,7 @@ test('gameplay probe generates only bounded allowlisted keyboard actions against
   assert.match(code, /finally \{ await call/);
   assert.throws(() => buildArtifactGameplayProbeCode(url, [{ type: 'wait', durationMs: 200 }]), /BUILD_GAMEPLAY_PROBE_INPUT_REQUIRED/);
   assert.throws(() => buildArtifactGameplayProbeCode('javascript:alert(1)', [{ type: 'wait' }]), /BUILD_GAMEPLAY_PROBE_URL_INVALID/);
-  assert.throws(() => buildArtifactGameplayProbeCode(url, [{ type: 'press', key: 'KeyP' }]), /BUILD_GAMEPLAY_PROBE_STEP_INVALID/);
+  assert.throws(() => buildArtifactGameplayProbeCode(url, [{ type: 'press', key: 'F12' }]), /BUILD_GAMEPLAY_PROBE_STEP_INVALID/);
   assert.throws(() => buildArtifactGameplayProbeCode(url, [{ type: 'press', key: 'Space', durationMs: 5000 }]), /BUILD_GAMEPLAY_PROBE_DURATION_INVALID/);
   assert.throws(() => buildArtifactGameplayProbeCode(url, Array.from({ length: 21 }, () => ({ type: 'wait' }))), /BUILD_GAMEPLAY_PROBE_STEPS_INVALID/);
 });
