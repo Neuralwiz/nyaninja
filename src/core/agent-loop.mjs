@@ -485,6 +485,16 @@ export async function runAgent({
      messages.push({role:'system',content:'NOT FINISHED: your plan still has '+open.length+' open step(s):\n'+open.map(item=>'- '+item.id+'. '+item.title+' ('+item.status+')').join('\n')+
       '\n'+pivot+' If a step cannot or should not be done, mark it blocked or skipped with a concrete reason using update_plan. Do not claim completion while work remains.'});
      lastStepStart=messages.length;
+     try { await saveCheckpoint(step); }
+     catch(error) {
+      if(error?.message==='AGENT_CHECKPOINT_VALUE_TOO_LARGE') {
+       await clearCheckpoint(); checkpointDisabled=true;
+       emit({type:'agent.checkpoint_unavailable',step,reason:'CHECKPOINT_PAYLOAD_TOO_LARGE'});
+      } else {
+       emit({type:'agent.checkpoint_failed',step,reason:String(error?.message??'AGENT_CHECKPOINT_PERSIST_FAILED')});
+       return {status:'blocked',reason:'AGENT_CHECKPOINT_PERSIST_FAILED',receipts:allReceipts,journal,...(mission?{mission}:{})};
+      }
+     }
      continue;
     }
    }
