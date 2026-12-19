@@ -282,3 +282,25 @@ test("CI gate authenticates both status requests without exposing credentials in
   assert.deepEqual(headers, ["Bearer fixture-read-token", "Bearer fixture-read-token"]);
   assert.ok(logs.every(message => !message.includes("fixture-read-token")));
 });
+
+test("CI gate cannot deploy on an unrelated successful verify workflow", async () => {
+  const sha = "a".repeat(40);
+  let time = 0;
+  await assert.rejects(waitForGitHubCheck({
+    sha, fetcher: fetcherFor([{
+      check_runs: [check("completed", "success")],
+      workflow_runs: [workflow(sha, {name: "Other", path: ".github/workflows/other.yml"})]
+    }]), now: () => time, sleep: async ms => {time += ms;},
+    maxWaitMs: 10, pollMs: 5, log: () => {}
+  }), /GITHUB_CI_WAIT_TIMEOUT/);
+});
+
+test("CI gate respects rate limit reset beyond the build deadline", async () => {
+  let calls = 0;
+  await assert.rejects(waitForGitHubCheck({
+    sha: "a".repeat(40), now: () => 1000, maxWaitMs: 10000, pollMs: 1000,
+    fetcher: async () => {calls++; return {ok:false,status:403,headers:{get: key => ({"x-ratelimit-remaining":"0","x-ratelimit-reset":"100"}[key] ?? null)}};},
+    sleep: async () => assert.fail("must not wait beyond deadline"), log: () => {}
+  }), /GITHUB_CI_RATE_LIMIT_BEYOND_DEADLINE/);
+  assert.equal(calls, 2);
+});
