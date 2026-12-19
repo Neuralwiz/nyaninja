@@ -88,6 +88,9 @@ export function verifyRepairDiagnosticReceipt(receipt, { identity: expectedIdent
     executionStatus: 'completed',
     summary: 'Trusted diagnostic completed: ' + receipt.outcome,
     artifactDigest: identity.artifactDigest ?? null,
+    sourceDigest: identity.sourceDigest ?? null,
+    evaluatorDigest: identity.evaluatorDigest ?? null,
+    planDigest: identity.planDigest ?? null,
     sourceCommitSha: identity.sourceCommitSha ?? null,
     workspaceRevision: identity.workspaceRevision ?? null
   };
