@@ -28,7 +28,8 @@ const clean = (value, max = 160) => typeof value === 'string'
  * that the recorded, bounded diagnostic result has not been altered.
  */
 export function verifyRepairDiagnosticReceipt(receipt, { identity: expectedIdentity = null, targetDigest = null, evaluatorSha256 = null } = {}) {
-  if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) return false;
+  if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt) ||
+      receipt.schema !== REPAIR_DIAGNOSTIC_EXECUTOR_SCHEMA) return false;
   if (receipt.status === 'not_run') return receipt.executionStatus == null && receipt.evidenceSha256 == null;
   if (receipt.status === 'unknown') return receipt.executionStatus !== 'completed' && receipt.evidenceSha256 == null;
   if (!['completed', 'inconclusive'].includes(receipt.status) ||
