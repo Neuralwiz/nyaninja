@@ -168,7 +168,7 @@ function plannedRunnerTaskIds(mission) {
     .filter(task => typeof task?.capability?.id === 'string' && task.capability.id.startsWith('runner.'))
     .map(task => task.id)
     .filter(taskId => typeof taskId === 'string' && taskId.trim() && taskId.length <= 160))]
-    .sort((a, b) => a.localeCompare(b));
+    .sort();
 }
 
 function collectRunnerDeliveryEvidence(events, mission, projectId, missionId) {
