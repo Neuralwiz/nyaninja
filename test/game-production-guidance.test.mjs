@@ -423,3 +423,10 @@ test('ecosystem holdout evidence is routed into project-specific quality review'
     'actual runtime'
   ]) assert.ok(guidance.includes(phrase), 'missing ecosystem-to-quality evidence bridge: ' + phrase);
 });
+
+ test('asset diagnosis informs revision-bound quality decisions before paid regeneration', () => {
+  const guidance = gameProductionGuidance();
+  for (const phrase of ['When game_asset_inspect is available', 'distinguish measured pixel defects from source binding', 'rank a deterministic repair or source correction ahead of paid regeneration', 'exclude the unchanged action', 'Do not rank stale evidence as current after a mutation']) {
+    assert.ok(guidance.includes(phrase), 'missing diagnostic feedback rule: ' + phrase);
+  }
+});
