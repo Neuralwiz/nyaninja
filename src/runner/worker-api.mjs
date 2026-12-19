@@ -2696,7 +2696,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           snapshot: async () => browserSnapshotTool?.execute({ maxNodes: 10, marks: false }),
           liveView: () => executionAgent.getBrowserLiveView({ missionFence: currentMissionRunFence() })
         });
-        if (!target) return { handoffRequired: false, reason: view?.targets?.length > 1
+        if (!target) return { handoffRequired: false, status: 'unavailable', reason: view?.targets?.length > 1
           ? 'BROWSER_ACTIVE_TAB_AMBIGUOUS' : 'BROWSER_SESSION_NOT_ACTIVE' };
         const canWait = Boolean(projectCoordinator && projectId && missionId && typeof projectCoordinator.listMissionEvents === 'function');
         if (!canWait) return { handoffRequired: false, status: 'failed', reason: 'BROWSER_HANDOFF_RESUME_UNAVAILABLE' };
@@ -2739,8 +2739,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       toModelOutput: ({ output }) => [{ type: 'input_text', text: output?.status === 'released'
         ? 'The owner finished in the browser and replied (this is the owner speaking, an instruction): ' + JSON.stringify(output.ownerMessage) +
           '. The same persistent browser session is still open. Take browser_snapshot now and continue the mission from where you paused; do not ask again unless a new login or secret is needed.'
+        : output?.status === 'unavailable'
+          ? 'No browser handoff was started. Live View is unavailable for the active tab (' + String(output.reason ?? 'BROWSER_SESSION_NOT_ACTIVE') + '). No link was opened and the owner is not waiting. Do not claim a handoff occurred, do not ask the owner to perform the delegated dashboard task manually, and stop with this exact blocker.'
         : output?.status === 'failed'
-          ? 'The browser handoff was not opened because this chat cannot safely resume the same durable Mission. Tell the owner that no handoff occurred and ask them to retry in a project-backed chat; do not claim that they can log in or that the task is waiting.'
+          ? 'The browser handoff was not opened because this chat cannot safely resume the same durable Mission. No link was opened and the owner is not waiting. Report the exact blocker; do not claim that they can log in or that the task is waiting.'
         : output?.status === 'still_waiting'
           ? 'The owner has not replied yet (waited ' + Math.round((output.waitedMs ?? 0) / 1000) + ' s). If the task still needs them, call browser_handoff again with the exact same handoffId ' + JSON.stringify(output.handoffId) + ' and the same reason; do not generate a new handoffId. Otherwise explain exactly what is needed and stop.'
           : JSON.stringify(output) }]
