@@ -6,7 +6,8 @@ import {
   editXaiGameImage,
   detectXaiImageContentType,
   MAX_XAI_GAME_IMAGE_BYTES,
-  XAI_GAME_IMAGE_MODEL
+  XAI_GAME_IMAGE_MODEL,
+  isXaiImageOutcomeUnknown
 } from '../src/runner/xai-image-generation.mjs';
 
 const pngBytes = Buffer.from([137,80,78,71,13,10,26,10,0,0,0,0]);
@@ -177,4 +178,19 @@ test('image editing rejects unsupported, spoofed or oversized reference assets b
     apiKey: 'key', prompt: 'edit', sourceBytes: Buffer.alloc(4 * 1024 * 1024 + 1), sourceContentType: 'image/png', fetchImpl
   }), /XAI_IMAGE_REFERENCE_SIZE_INVALID/);
   assert.equal(calls, 0);
+});
+
+test('ambiguous image-provider outcomes retain paid operation slots instead of inviting duplicate requests', () => {
+  for (const code of [
+    'XAI_IMAGE_GENERATION_UNAVAILABLE', 'XAI_IMAGE_EDIT_UNAVAILABLE',
+    'XAI_IMAGE_RESPONSE_TOO_LARGE', 'XAI_IMAGE_RESPONSE_INVALID_JSON',
+    'XAI_IMAGE_RESPONSE_MISSING_BASE64', 'XAI_IMAGE_SIZE_OR_ENCODING_INVALID',
+    'XAI_IMAGE_BASE64_INVALID', 'XAI_IMAGE_MIME_SIGNATURE_MISMATCH',
+    'XAI_IMAGE_FORMAT_UNSUPPORTED', 'XAI_IMAGE_MODERATED', 'XAI_IMAGE_GENERATION_HTTP_0', 'XAI_IMAGE_GENERATION_HTTP_408',
+    'XAI_IMAGE_GENERATION_HTTP_500', 'XAI_IMAGE_EDIT_HTTP_502'
+  ]) assert.equal(isXaiImageOutcomeUnknown(new Error(code)), true, code);
+  for (const code of [
+    'XAI_IMAGE_GENERATION_HTTP_400', 'XAI_IMAGE_GENERATION_HTTP_429',
+    'XAI_IMAGE_PROMPT_INVALID', 'OTHER'
+  ]) assert.equal(isXaiImageOutcomeUnknown(code), false, code);
 });

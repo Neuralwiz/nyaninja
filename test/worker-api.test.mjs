@@ -2811,6 +2811,13 @@ test('Grok Imagine asset generation is gated on the existing XAI key and writes 
   assert.match(source, /maxLength: 48000/);
   assert.ok(source.includes('decodeCanonicalBase64(contentBase64, 36 * 1024)'));
   assert.match(source, /registry\.register\(createGameAssetSetTool/);
+  assert.match(source, /registry\.register\(createGameAssetInspectionTool\(/);
+  assert.match(source, /typeof env\.GAME_ASSETS\?\.get === 'function' && typeof env\.GAME_ASSETS\?\.put === 'function'/);
+  assert.match(source, /typeof projectCoordinator\?\.getGameAssetBudget === 'function'/);
+  assert.match(source, /gameAssetInventoryInspected = true/);
+  assert.equal(source.match(/GAME_ASSET_INVENTORY_PREFLIGHT_REQUIRED/g)?.length, 2);
+  assert.match(source, /slotAssetPlanTool\.execute\(\.\.\.args\)/);
+  assert.match(source, /result\?\.budget && Number\.isFinite\(result\.budget\.remainingUsd\)/);
   assert.match(activitySource, /workspace\.asset_set_item_started/);
   assert.match(activitySource, /workspace\.asset_set_item_completed/);
   assert.match(activitySource, /workspace\.asset_set_completed/);
@@ -2845,12 +2852,15 @@ test('Grok Imagine asset generation is gated on the existing XAI key and writes 
   assert.match(source, /workspace\.asset_edit_failed/);
   assert.match(source, /workspace\.asset_edit_completed/);
   assert.match(source, /expectedSha256/);
-  assert.match(source, /MAX_GAME_ASSET_GENERATIONS_PER_RUN = 12/);
-  // A provider failure returns no image: it gives the run's image slot back, under its own failure cap.
-  assert.match(source, /MAX_GAME_ASSET_FAILED_CALLS_PER_RUN = 6/);
-  assert.equal(source.match(/else if \(!providerReturnedImage\) \{ gameAssetGenerationCalls--; gameAssetFailedCalls\+\+; \}/g)?.length, 2);
-  assert.equal(source.match(/if \(!providerRequestStarted\) gameAssetGenerationCalls--;/g)?.length, 2);
-  assert.equal(source.match(/gameAssetFailedCalls >= MAX_GAME_ASSET_FAILED_CALLS_PER_RUN/g)?.length, 2);
+  assert.match(source, /isXaiImageOutcomeUnknown/);
+  assert.equal(source.match(/fetchImpl: \(\.\.\.args\) => \{ providerRequestStarted = true; return fetch\(\.\.\.args\); \}/g)?.length, 2);
+  assert.equal(source.match(/if \(!isXaiImageOutcomeUnknown\(error\)\) gameAssetOperationsThisRun--;/g)?.length, 2);
+  assert.match(source, /MAX_GAME_ASSET_OPERATIONS_PER_RUN = 6/);
+  // Known preflight/provider failures release an operation slot; ambiguous outcomes retain it.
+  assert.match(source, /MAX_GAME_ASSET_FAILED_OPERATIONS_PER_RUN = 3/);
+  assert.equal(source.match(/else if \(!providerReturnedImage\) \{\s*if \(!isXaiImageOutcomeUnknown\(error\)\) gameAssetOperationsThisRun--;\s*gameAssetFailedOperationsThisRun\+\+;\s*\}/g)?.length, 2);
+  assert.equal(source.match(/if \(!providerRequestStarted\) gameAssetOperationsThisRun--;/g)?.length, 2);
+  assert.equal(source.match(/gameAssetFailedOperationsThisRun >= MAX_GAME_ASSET_FAILED_OPERATIONS_PER_RUN/g)?.length, 2);
   assert.match(source, /try \{\s*budgetReservation = await reserveGameAssetSpend\(MAX_GAME_ASSET_GENERATION_RESERVATION_USD\)/);
   assert.match(source, /reserveGameAssetSpend\(MAX_GAME_ASSET_GENERATION_RESERVATION_USD\)/);
   assert.match(source, /reserveGameAssetSpend\(MAX_GAME_ASSET_EDIT_RESERVATION_USD\)/);
@@ -2863,7 +2873,7 @@ test('Grok Imagine asset generation is gated on the existing XAI key and writes 
   assert.match(source, /name: 'game_asset_budget'/);
   assert.match(assetBudgetSource, /GAME_ASSET_BUDGET_EXHAUSTED/);
   assert.match(source, /PROJECT_ASSET_GENERATION_RUN_LIMIT/);
-  assert.match(source, /generationBudget: \{ used: generationNumber, limit: MAX_GAME_ASSET_GENERATIONS_PER_RUN \}/);
+  assert.match(source, /generationBudget: \{ used: generationNumber, limit: MAX_GAME_ASSET_OPERATIONS_PER_RUN \}/);
   assert.match(source, /durable project asset budget/);
   assert.match(source, /manifest-backed SVG\/text assets only/);
   assert.match(source, /shouldOfferGameAssetTools\(env\.XAI_API_KEY\)/);

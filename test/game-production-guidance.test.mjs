@@ -89,7 +89,12 @@ test('game continuation reuses persisted binary assets and builds a playable sli
     'publish a 4–6 step plain-language update_plan',
     'mark a step done only when its corresponding tool receipts exist',
     'one cohesive 2–3 item set',
-    'before spending on more images'
+    'before spending on more images',
+    'shared six-operation per-run ceiling',
+    'three-failed-operation ceiling',
+    'EXISTING-GAME REPAIR BEFORE PAID ART',
+    'call game_asset_inspect on only the relevant asset IDs',
+    'Never call xAI to solve a problem that can be fixed by loading'
   ]) assert.ok(guidance.includes(phrase), 'missing continuation guard: ' + phrase);
 });
 
@@ -306,7 +311,10 @@ test('game production guidance forbids permanent control overlays and uses game-
     'Askvakt',
     'Do not inject a generic permanent keyboard/tutorial overlay',
     'The game canvas/world is the product',
-    'explicitly opened pause/help/settings surface'
+    'explicitly opened pause/help/settings surface',
+    'INTRUSIVE MENU AND OVERLAY REPAIR',
+    'do not leave invisible elements intercepting touch or pointer input',
+    'safe-area insets, keyboard/touch operation, focus return and close behaviour'
   ]) assert.ok(guidance.includes(phrase), 'missing clean-game rule: ' + phrase);
 });
 

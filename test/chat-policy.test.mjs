@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   chatAgentPolicy, chatReasoningEffort, chatModelForMessage, isQuickBoundedGameRequest,
-  isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools,
+  isQuickArcadeRequest, isGameContinuationRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools,
   sourcesReadFromReceipts, swedishToolLabel
 } from '../src/runner/chat-policy.mjs';
 
@@ -48,6 +48,23 @@ test('chat policy preserves mission execution budgets', () => {
   assert.equal(quick.maxModelTimeoutRetries, 0);
 });
 
+test('existing-game continuation gets a bounded engineering policy without changing ordinary chat budgets', () => {
+  const request = 'Fortsätt utveckla och förbättra Askvakt spelet';
+  assert.equal(isGameContinuationRequest(request), true);
+  assert.equal(chatModelForMessage({ message: request }), 'grok-4.7');
+  assert.equal(chatReasoningEffort({ message: request }), 'medium');
+  assert.equal(isGameContinuationRequest('Create a new simple Snake game'), false);
+  assert.equal(isGameContinuationRequest('Fortsätt förbättra NyaNinja hemsidan'), false);
+  const policy = chatAgentPolicy({ message: request, modelProvider: 'xai' });
+  assert.equal(policy.maxSteps, 60);
+  assert.equal(policy.maxToolCalls, 144);
+  assert.equal(policy.maxCallsPerStep, 4);
+  assert.equal(policy.maxRunMs, 900_000);
+  assert.equal(policy.maxModelRetries, 1);
+  assert.equal(policy.maxModelTimeoutRetries, 0);
+  assert.equal(chatAgentPolicy({ message: 'Explain DNS' }).maxToolCalls, 300);
+});
+
 test('asset scope follows current task and product intent', () => {
   assert.equal(projectAssetScopeForGoal('Create a Diablo-like game', 'Make armor more detailed'), 'game');
   assert.equal(projectAssetScopeForGoal('Create a game', 'Build a website for the studio'), 'product');
@@ -56,6 +73,7 @@ test('asset scope follows current task and product intent', () => {
 
 test('tool labels have stable fallbacks and asset availability is configuration based', () => {
   assert.equal(swedishToolLabel('browser_act'), 'Utför ett webbsteg');
+  assert.equal(swedishToolLabel('game_asset_inspect'), 'Mäter befintlig spelgrafik');
   assert.equal(swedishToolLabel('browser_unknown'), 'Arbetar i webbläsaren');
   assert.equal(shouldOfferGameAssetTools('configured'), true);
   assert.equal(shouldOfferGameAssetTools(' '), false);

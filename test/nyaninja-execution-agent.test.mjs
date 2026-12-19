@@ -311,8 +311,8 @@ test('terminal export failure cannot throw on an out-of-scope collector variable
 test('chat agent has a larger bounded action horizon and outcome-driven tool recovery guidance', async () => {
   const api = await read('../src/runner/worker-api.mjs');
   const policy = await read('../src/runner/chat-policy.mjs');
-  assert.match(policy, /maxSteps:\s*quickGame \? 36 : 100,[\s\S]*maxToolCalls:\s*quickGame \? 56 : 300,[\s\S]*maxCallsPerStep:\s*6/);
-  assert.match(policy, /maxRunMs:\s*quickGame \? 300_000 : 1_200_000/);
+  assert.match(policy, /maxSteps:\s*quickGame \? 36 : gameContinuation \? 60 : 100,[\s\S]*maxToolCalls:\s*quickGame \? 56 : gameContinuation \? 144 : 300,[\s\S]*maxCallsPerStep:\s*gameContinuation \? 4 : 6/);
+  assert.match(policy, /maxRunMs:\s*quickGame \? 300_000 : gameContinuation \? 900_000 : 1_200_000/);
   assert.match(policy, /toolTimeoutMs:\s*quickGame \? 180_000 : 360_000/);
   assert.match(policy, /modelTimeoutMs:\s*quickGame \? 240_000 : 300_000/);
   assert.match(api, /observe → decide → act → inspect → adapt/);

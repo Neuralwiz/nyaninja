@@ -4,7 +4,7 @@ import { isGameWorkIntent } from '../core/game-requirement-contract.mjs';
 const TOOL_LABELS = Object.freeze({
   search_web: 'Söker på webben', x_search: 'Söker på X', web_read: 'Läser en webbsida', browser_read: 'Läser sidan i webbläsaren', terminal_exec: 'Arbetar i den isolerade Linux-miljön',
   project_build: 'Bygger och speltestar', game_inspect_project: 'Undersöker spelprojektet', game_quality_director: 'Väljer nästa kvalitetsförbättring', game_world_experiment: 'Simulerar och jämför spelvärldens regler', mission_perception_experiment: 'Undersöker hur förväntningar och evidens formar tolkningar', mission_active_experiment_select: 'Väljer experimentet med störst förväntad informationsvinst', game_ecosystem_experiment: 'Kör ett evolutionärt ekosystemexperiment', mission_habitat_experiment: 'Stressprovar en Marsbasmodell', mission_failure_cascade_experiment: 'Simulerar felkedjor och reparationsköer', mission_model_adequacy_review: 'Granskar modellens kunskapsgränser', mission_autonomous_research_plan: 'Designar forskningsloop', mission_research_lifecycle_transition: 'Uppdaterar forskningsstatus', mission_research_independent_verify: 'Verifierar forskningsresultat', mission_research_memory_update: 'Lär av forskningsresultat', mission_research_role_protocol: 'Samordnar forskningsroller', mission_research_role_run: 'Kör specialiserade forskningsroller', project_register_requirements: 'Bryter ned projektkraven', game_register_requirements: 'Bryter ned spelkraven', game_install_runtime_kit: 'Installerar spelmotorns grafik-, effekt- och ljudstöd', game_install_moments: 'Installerar spelets belönings- och effektögonblick', slot_design_math: 'Räknar och ställer in slotmatematiken', asset_pack_publish: 'Färdigställer och levererar asset-paketet', web_scaffold_app: 'Lägger designgrunden för sajten', slot_asset_plan: 'Planerar slotgrafiken',
-  game_asset_list: 'Går igenom projektets grafik', game_asset_budget: 'Kontrollerar bildbudgeten', game_validate_assets: 'Kontrollerar grafiken', game_asset_generate: 'Skapar en bild', game_asset_edit: 'Gör en variant av en bild', game_asset_sequence: 'Sätter ihop en animation', game_asset_process: 'Bearbetar och förbereder grafik', update_plan: 'Uppdaterar planen',
+  game_asset_inspect: 'Mäter befintlig spelgrafik', game_asset_list: 'Går igenom projektets grafik', game_asset_budget: 'Kontrollerar bildbudgeten', game_validate_assets: 'Kontrollerar grafiken', game_asset_generate: 'Skapar en bild', game_asset_edit: 'Gör en variant av en bild', game_asset_sequence: 'Sätter ihop en animation', game_asset_process: 'Bearbetar och förbereder grafik', update_plan: 'Uppdaterar planen',
   browser_snapshot: 'Läser av webbsidan', browser_site_audit: 'Granskar webbplatsens sidor', browser_act: 'Utför ett webbsteg', browser_act_sequence: 'Utför flera webbsteg', browser_tabs: 'Hanterar webbläsarflikar', browser_download: 'Laddar ned en fil', browser_upload: 'Laddar upp en fil', browser_find: 'Söker på sidan', browser_extract: 'Hämtar data från sidan', browser_devtools: 'Läser sidans fel och anrop', terminal_job: 'Hanterar en bakgrundsprocess', browser_handoff: 'Förbereder mänsklig övertagning',
   gameplay_probe_artifact: 'Speltestar funktioner och kontroller', explore_signed_artifact: 'Provar spelet utan att godkänna det', game_asset_generate_set: 'Skapar bilder i samma stil',
   workspace_list_files: 'Läser projektets filer', workspace_read_file: 'Läser projektfil', workspace_search: 'Söker i projektet', workspace_analyze_project: 'Kartlägger projektets förmågor', repository_repair: 'Undersöker och reparerar projektfel', workspace_analyze_product_experience: 'Analyserar produktens designunderlag', project_asset_budget: 'Kontrollerar projektets assetbudget', project_asset_list: 'Hämtar produktens visuella tillgångar', project_asset_upload: 'Lagrar produktens visuella tillgång', project_visual_asset_generate: 'Skapar produktens visuella tillgång',
@@ -53,6 +53,13 @@ export function shouldOfferGameAssetTools(apiKey) {
   return typeof apiKey === 'string' && apiKey.trim().length > 0;
 }
 
+/** Existing-game continuation requests get a bounded engineering budget, not the generic 100-step/300-tool ceiling. */
+export function isGameContinuationRequest(message = '') {
+  const value = String(message ?? '').trim();
+  const continuation = /\b(?:continue|keep going|carry on|resume|improve|develop further|continue developing|keep developing|fortsätt|fortsätta|fortsättningen|vidareutveckla|utveckla vidare|förbättra|förbättringar|jobba vidare|ta vidare|polera)\b/i.test(value);
+  return value.length > 0 && isGameTaskRequest(value) && continuation;
+}
+
 export function projectAssetScopeForGoal(goal = '', currentMessage = '') {
   const isProductIntent = value => /\b(?:website|web\s*app|webapp|landing\s*page|dashboard|hemsida|webbsida|webbplats|webbapp|landningssida)\b/i.test(String(value ?? ''));
   if (isProductIntent(currentMessage) || isProductIntent(goal)) return 'product';
@@ -87,14 +94,15 @@ export function chatReasoningEffort({ message = '' } = {}) {
 
 export function chatAgentPolicy({ message = '', modelProvider = 'xai' } = {}) {
   const quickGame = isQuickBoundedGameRequest(message);
+  const gameContinuation = !quickGame && isGameContinuationRequest(message);
   return runPolicy({
-    maxSteps: quickGame ? 36 : 100,
-    maxToolCalls: quickGame ? 56 : 300,
-    maxCallsPerStep: 6,
-    maxRunMs: quickGame ? 300_000 : 1_200_000,
+    maxSteps: quickGame ? 36 : gameContinuation ? 60 : 100,
+    maxToolCalls: quickGame ? 56 : gameContinuation ? 144 : 300,
+    maxCallsPerStep: gameContinuation ? 4 : 6,
+    maxRunMs: quickGame ? 300_000 : gameContinuation ? 900_000 : 1_200_000,
     modelTimeoutMs: quickGame ? 240_000 : 300_000,
     modelIdleTimeoutMs: 75_000,
-    maxModelRetries: quickGame ? 1 : 2,
+    maxModelRetries: quickGame || gameContinuation ? 1 : 2,
     // Paid provider timeouts are ambiguous: the request may already have been billed.
     // Local Ollama can safely retry because it does not create another paid API charge.
     maxModelTimeoutRetries: modelProvider === 'ollama' && !quickGame ? 1 : 0,
