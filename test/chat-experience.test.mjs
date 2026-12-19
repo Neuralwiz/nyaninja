@@ -86,7 +86,7 @@ test('operator temperament makes curiosity evidence-led rather than theatrical',
   assert.match(guidance, /distinguish observation, inference, hypothesis and unknown/);
   assert.match(guidance, /Curiosity is not permission/);
   assert.match(guidance, /promising but unproven/);
-  assert.match(guidance, /Offer a next step only when it is genuinely useful/);
+  assert.match(guidance, /include a next step or suggested follow-up only when it materially helps/);
   assert.doesNotMatch(guidance, /end it with one final line in exactly this form/);
 });
 
