@@ -45,12 +45,18 @@ test('latestBuildLedger flags edits after the last build', () => {
 test('asset generation, upload and animation binding invalidate an older playtest proof', () => {
   const ok = ledgerFor('ok');
   const assetMutations = [
-    'game_asset_generate', 'game_asset_generate_set', 'game_asset_edit',
-    'game_asset_upload', 'game_asset_process', 'game_asset_generate_procedural_sprite',
-    'project_asset_delete', 'project_asset_upload', 'project_visual_asset_generate'
+    ['game_asset_generate', { status: 'created' }],
+    ['game_asset_generate_set', { status: 'completed', created: 2, reused: 0 }],
+    ['game_asset_edit', { status: 'created' }],
+    ['game_asset_upload', { status: 'created' }],
+    ['game_asset_process', { status: 'created' }],
+    ['game_asset_generate_procedural_sprite', { status: 'created' }],
+    ['project_asset_delete', { status: 'deleted' }],
+    ['project_asset_upload', { status: 'created' }],
+    ['project_visual_asset_generate', { status: 'created' }]
   ];
-  for (const name of assetMutations) {
-    const assetReceipt = { kind: 'tool', status: 'ok', name, output: { status: 'created' } };
+  for (const [name, output] of assetMutations) {
+    const assetReceipt = { kind: 'tool', status: 'ok', name, output };
     const receipts = [build(ok), assetReceipt];
     assert.equal(latestBuildLedger(receipts).changedAfter, true, name + ' must stale the previous build ledger');
     assert.equal(needsClosingRetest(receipts, GOAL), true, name + ' must require a closing build and playtest');
@@ -59,10 +65,18 @@ test('asset generation, upload and animation binding invalidate an older playtes
     const readOnly = { kind: 'tool', status: 'ok', name, output: { assets: [] } };
     assert.equal(latestBuildLedger([build(ok), readOnly]).changedAfter, false, name + ' is inspection/descriptor-only and must not stale a build');
   }
-  for (const name of ['game_asset_process', 'game_asset_generate_procedural_sprite', 'project_asset_delete']) {
-    const failed = { kind: 'tool', status: 'failed', name, output: { status: 'failed' } };
-    assert.equal(latestBuildLedger([build(ok), failed]).changedAfter, false, name + ' must not stale a build when the mutation failed');
+  for (const [name, output] of [
+    ['game_asset_process', { status: 'partial', created: [] }],
+    ['game_asset_generate_procedural_sprite', { status: 'rejected' }],
+    ['project_asset_delete', { status: 'not_found' }],
+    ['game_asset_generate_set', { status: 'completed', created: 0, reused: 2 }],
+    ['game_asset_generate_set', { status: 'completed', created: 0, reused: 2, artBible: { action: 'reused' } }]
+  ]) {
+    const noMutation = { kind: 'tool', status: 'ok', name, output };
+    assert.equal(latestBuildLedger([build(ok), noMutation]).changedAfter, false, name + ' must not stale a build without a durable asset mutation');
   }
+  const createdBible = { kind: 'tool', status: 'ok', name: 'game_asset_generate_set', output: { status: 'completed', created: 0, reused: 2, artBible: { action: 'created' } } };
+  assert.equal(latestBuildLedger([build(ok), createdBible]).changedAfter, true, 'creating the style bible is a workspace mutation even when all images are reused');
 });
 
 test('answer policy rejects claims the ledger refutes and appends the protocol', async () => {
