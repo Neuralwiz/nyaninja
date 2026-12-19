@@ -385,9 +385,9 @@ export async function runAgent({
   return [...available.filter(tool=>!suppressedTools.has(tool.name)),...(mission?[planTool]:[])];
  };
  let runtimeToolMapDigest=null;
- const syncRuntimeToolMap=()=>{
+ const syncRuntimeToolMap=(availableTools=toolsForModel())=>{
   const snapshot={
-   availableToolNames:toolsForModel().map(tool=>tool.name).sort(),
+   availableToolNames:availableTools.map(tool=>tool.name).sort(),
    suppressedTools:[...suppressedTools.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([name,reason])=>({name,reason}))
   };
   const nextDigest=digest(canonicalJson(snapshot));
@@ -443,10 +443,11 @@ export async function runAgent({
     let outputStarted=false;
     // Deep in a run the context is mostly English tool output; a short note, sent with every call after the
     // first and never stored, keeps what the owner reads in the owner's language and voice.
-    syncRuntimeToolMap();
+    const availableTools=toolsForModel();
+    syncRuntimeToolMap(availableTools);
     const callMessages=typeof voiceNote==='string'&&voiceNote&&step>1?[...messages,{role:'system',content:voiceNote}]:messages;
     response=await withTimeout((innerSignal,touch)=>model.complete({
-     runId,step,messages:callMessages,tools:toolsForModel(),signal:innerSignal,
+     runId,step,messages:callMessages,tools:availableTools,signal:innerSignal,
      onEvent:event=>{
       if(event?.type==='stream_activity'){touch();return;}
       if(event?.type==='model_progress')emit({type:'agent.model_progress',step,phase:event.phase??'provider_progress'});
@@ -504,7 +505,7 @@ export async function runAgent({
     // Only repeated final answers with no new successful tool evidence consume this guard.
     const progressSignature=digest(JSON.stringify({
      open:open.map(item=>({id:item.id,title:item.title,status:item.status})),
-     successfulToolReceipts:allReceipts.filter(receipt=>receipt.kind==='tool'&&receipt.status==='ok'&&receipt.name!=='update_plan').slice(-16).map(receipt=>receipt.id)
+     observedOutcomes:progressLedger.snapshot().outcomes
     }));
     openPlanNoProgressContinuations=lastPlanProgressSignature===null||lastPlanProgressSignature!==progressSignature
      ?0:openPlanNoProgressContinuations+1;
