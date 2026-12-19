@@ -748,7 +748,7 @@ export function reduceMission(current, event) {
       repairVerification = Object.freeze({
         ...repairVerification, status: 'running', attempt: payload.attempt,
         snapshotDigest: payload.snapshotDigest, startedAt: event.occurredAt,
-        completedAt: null, finalEvidenceDigest: null,
+        completedAt: null, finalEvidenceDigest: null, delivery: null, deliveryDigest: null, deliveryStatus: null,
         checks: Object.freeze(REPAIR_VERIFICATION_CHECKS.map(id => Object.freeze({
           id, status: 'not_run', attempt: payload.attempt,
           evidenceDigest: null, artifactDigest: null, screenshotDigest: null, verifierDigest: null,
