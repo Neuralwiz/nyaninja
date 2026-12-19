@@ -31,8 +31,8 @@ function validateGroundedEvidence(candidate, files) {
     if (first < 0 || source.indexOf(item.excerpt, first + item.excerpt.length) !== -1) {
       throw new Error('XAI_REPAIR_EVIDENCE_NOT_GROUNDED');
     }
-    const lineStart = source.slice(0, first).split('\\n').length;
-    const lineEnd = lineStart + item.excerpt.split('\\n').length - 1;
+    const lineStart = source.slice(0, first).split('\n').length;
+    const lineEnd = lineStart + item.excerpt.split('\n').length - 1;
     return { path: item.path, relation: item.relation, excerpt: item.excerpt, lineStart, lineEnd };
   });
   if (!sourceEvidence.some(item => item.relation === 'supports')) {
@@ -80,7 +80,7 @@ export function createXaiRepairProposalModel({ model, maxCandidates = 2 } = {}) 
         'Use the smallest coherent patch. Do not bundle unrelated cleanup or speculative refactors.',
         'Output schema: {"candidates":[{"id":"repair-1","hypothesis":"...","counterHypothesis":"...","falsificationPlan":"...","sourceEvidence":[{"path":"src/file.mjs","relation":"supports","excerpt":"exact source excerpt"}],"edits":[{"path":"src/file.mjs","expectedSha256":"64 lowercase hex","find":"exact source","replace":"replacement"}]}]}',
         'No candidate may contain more than 12 edits. Return at most ' + maxCandidates + ' candidates.'
-      ].join('\\n');
+      ].join('\n');
       const user = JSON.stringify({
         goal,
         baselineFiles: files.map(file => ({ path: file.path, sha256: file.sha256, content: file.content })),
