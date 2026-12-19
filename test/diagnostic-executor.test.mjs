@@ -126,6 +126,14 @@ test('prototype names cannot escape the diagnostic operation allowlist', async (
 });
 
 
+test('the exact not-run sentinel is valid absence, not a malformed execution receipt', () => {
+  assert.equal(verifyRepairDiagnosticReceipt({ status: 'not_run' }), true);
+  assert.equal(verifyRepairDiagnosticReceipt({ status: 'not_run', reason: 'CANDIDATE_SELECTED' }), true);
+  assert.equal(verifyRepairDiagnosticReceipt({ status: 'not_run', schema: 'nyaninja/trusted-diagnostic-execution/v1' }), true);
+  assert.equal(verifyRepairDiagnosticReceipt({ status: 'not_run', reason: 'x', evidence: { passed: true } }), false);
+  assert.equal(verifyRepairDiagnosticReceipt({ status: 'not_run', schema: 'wrong-schema' }), false);
+});
+
 test('persisted diagnostic receipts are independently integrity-checked without becoming green product evidence', async () => {
   const receipt = await executeRepairDiagnostic({
     plan: plan('reproduce_external_failure'),
