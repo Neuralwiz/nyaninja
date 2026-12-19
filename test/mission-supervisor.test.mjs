@@ -233,3 +233,20 @@ test('malformed committed plans and unknown task states fail closed', () => {
   const states = taskStates({ rogue: { status: 'completed' } });
   assert.equal(decide({ taskStates: states }).reason, 'MISSION_TASK_STATE_UNTRUSTED');
 });
+
+test('inherited task outcomes cannot unlock dependent work or falsely complete a mission', () => {
+  const states = Object.create({ inspect: { status: 'completed', verification: { status: 'passed' } } });
+  const result = decide({ taskStates: states });
+  assert.equal(result.status, 'continue');
+  assert.deepEqual(result.taskIds, ['inspect']);
+});
+
+test('non-enumerable task outcomes cannot bypass checkpoint evidence', () => {
+  const states = Object.defineProperty({}, 'inspect', {
+    value: { status: 'completed', verification: { status: 'passed' } },
+    enumerable: false
+  });
+  const result = decide({ taskStates: states });
+  assert.equal(result.status, 'continue');
+  assert.deepEqual(result.taskIds, ['inspect']);
+});

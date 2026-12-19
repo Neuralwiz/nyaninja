@@ -367,3 +367,71 @@ test('xAI reasoning fallback is limited to a positively identified unsupported r
   assert.deepEqual(settlements.map(item => item.costSource), ['estimate', 'estimate']);
   assert.deepEqual(settlements.map(item => item.actualMicroUsd), [0, 80]);
 });
+
+test('budget pressure adapts output before any paid request without losing context or tools', async () => {
+  const reservations = [], settlements = [], requests = [];
+  const messages = [{ role: 'user', content: 'Inspect the repository' }];
+  const tools = [{ name: 'inspect', description: 'Inspect source', inputSchema: { type: 'object', properties: {} } }];
+  const remainingMicroUsd = 20000;
+  const model = createXaiResponsesModel({
+    apiKey: 'fixture', maxOutputTokens: 8192,
+    costBudget: {
+      async reserve(input) {
+        reservations.push(input);
+        return input.amountMicroUsd > remainingMicroUsd
+          ? { reserved: false, reason: 'MISSION_COST_CEILING_EXCEEDED', budget: { remainingMicroUsd } }
+          : { reserved: true };
+      },
+      async settle(input) { settlements.push(input); return { settled: true }; }
+    },
+    fetchImpl: async (url, init) => {
+      requests.push(JSON.parse(init.body));
+      return sse({ type: 'response.completed', response: {
+        usage: { cost_in_usd_ticks: 100000 },
+        output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }]
+      } });
+    }
+  });
+  assert.equal((await model.complete({ messages, tools })).text, 'ok');
+  assert.equal(reservations.length, 2);
+  assert.equal(requests.length, 1);
+  assert.ok(reservations[1].amountMicroUsd <= remainingMicroUsd);
+  assert.ok(requests[0].max_output_tokens >= 64 && requests[0].max_output_tokens < 8192);
+  assert.equal(requests[0].tools[0].name, 'inspect');
+  assert.match(JSON.stringify(requests[0].input), /Inspect the repository/);
+  assert.equal(settlements[0].reservationId, reservations[1].reservationId);
+});
+
+test('continuation budget pressure adapts output before any paid request without losing context or tools', async () => {
+  const reservations = [], settlements = [], requests = [];
+  const messages = [{ role: 'user', content: 'Inspect the repository' }];
+  const tools = [{ name: 'inspect', description: 'Inspect source', inputSchema: { type: 'object', properties: {} } }];
+  const remainingMicroUsd = 20000;
+  const model = createXaiResponsesModel({
+    apiKey: 'fixture', maxOutputTokens: 8192,
+    costBudget: {
+      async reserve(input) {
+        reservations.push(input);
+        return input.amountMicroUsd > remainingMicroUsd
+          ? { reserved: false, reason: 'MISSION_CONTINUATION_MODEL_COST_LIMIT', budget: { remainingMicroUsd } }
+          : { reserved: true };
+      },
+      async settle(input) { settlements.push(input); return { settled: true }; }
+    },
+    fetchImpl: async (url, init) => {
+      requests.push(JSON.parse(init.body));
+      return sse({ type: 'response.completed', response: {
+        usage: { cost_in_usd_ticks: 100000 },
+        output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }]
+      } });
+    }
+  });
+  assert.equal((await model.complete({ messages, tools })).text, 'ok');
+  assert.equal(reservations.length, 2);
+  assert.equal(requests.length, 1);
+  assert.ok(reservations[1].amountMicroUsd <= remainingMicroUsd);
+  assert.ok(requests[0].max_output_tokens >= 64 && requests[0].max_output_tokens < 8192);
+  assert.equal(requests[0].tools[0].name, 'inspect');
+  assert.match(JSON.stringify(requests[0].input), /Inspect the repository/);
+  assert.equal(settlements[0].reservationId, reservations[1].reservationId);
+});

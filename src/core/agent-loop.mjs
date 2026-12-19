@@ -283,14 +283,17 @@ export async function runAgent({
  }
  const record=async entry=>{const registeredTool=entry?.kind==='tool'?registry.get(entry.name):null;const journalEntry=registeredTool?.contractDigest?{...entry,contractDigest:registeredTool.contractDigest}:entry;const receipt=await journal.append(journalEntry);allReceipts.push(receipt);return receipt;};
  const chooseAdaptiveStrategy=async({toolName,diagnosis,failedStatus,failureCode})=>{
-  const environment=observeAdaptiveEnvironment({registry,toolCapabilities});
+  const environment=observeAdaptiveEnvironment({registry,toolCapabilities,suppressedToolNames:[...suppressedTools.keys()]});
   const projectId=missionIdentity?.projectId??null;
   const learningScope=adaptiveStrategyLearningScope({environment,failedToolName:toolName,failureSignature:failureCode,projectId});
   let admittedLessons=[],learningLookupStatus=learningScope?'reader_unavailable':'scope_unavailable';
-  if(learningScope&&typeof findCausalLessons==='function'){
+  if(learningScope&&typeof findCausalLessons==='function'&&remainingRunMs()>0&&!signal?.aborted){
    learningLookupStatus='failed';
-   try { admittedLessons=(await findCausalLessons(learningScope)).slice(0,40); learningLookupStatus='completed'; }
-   catch { admittedLessons=[]; }
+   try {
+    // Historical advice is optional; it must never consume the execution window.
+    const lessons=await withTimeout(()=>findCausalLessons(learningScope),Math.max(1,Math.min(policy.modelTimeoutMs,remainingRunMs()/10)), 'CAUSAL_LEARNING_LOOKUP_TIMEOUT',signal);
+    if(Array.isArray(lessons)){admittedLessons=lessons.slice(0,40);learningLookupStatus='completed';}
+   } catch { admittedLessons=[]; }
   }
   return rankAdaptiveStrategies({
    environment,registry,failedToolName:toolName,diagnosis,failedStatus,failureSignature:failureCode,
@@ -370,7 +373,17 @@ export async function runAgent({
  }
  // Long-mission working memory (opt-in): plan, findings, stall and early-quit guards, context rebase.
  const planTool={...UPDATE_PLAN_TOOL,capabilities:[],effects:[],approvalPolicy:'policy',idempotency:'per_call'};
- const toolsForModel=()=>forceFinal?[]:[...registry.listForModel({capabilities:toolCapabilities}).filter(tool=>!suppressedTools.has(tool.name)),...(mission?[planTool]:[])];
+ const toolsForModel=()=>{
+  if(forceFinal)return [];
+  const available=registry.listForModel({capabilities:toolCapabilities});
+  // A current registry observation can disprove an earlier structural absence.
+  // Runtime failures remain suppressed: advertised availability alone cannot prove recovery.
+  for(const tool of available){
+   const reason=suppressedTools.get(tool.name);
+   if(reason==='TOOL_NOT_REGISTERED'||reason==='CAPABILITY_NOT_ENABLED_FOR_RUN')suppressedTools.delete(tool.name);
+  }
+  return [...available.filter(tool=>!suppressedTools.has(tool.name)),...(mission?[planTool]:[])];
+ };
  let runtimeToolMapDigest=null;
  const syncRuntimeToolMap=()=>{
   const snapshot={
@@ -470,9 +483,9 @@ export async function runAgent({
    const cancelled=modelError.message==='AGENT_ABORTED'||signal?.aborted;
    const rawCode=String(modelError?.code||modelError?.message||'MODEL_CALL_FAILED');
    const failureCode=/^[A-Z0-9_:-]{1,120}$/.test(rawCode)?rawCode:'MODEL_CALL_FAILED';
-   const budgetExhausted=failureCode==='RUN_TIME_BUDGET';
+   const budgetExhausted=failureCode==='RUN_TIME_BUDGET'||failureCode==='COST_CEILING_EXCEEDED';
    await record({kind:'model',name:'complete',status:cancelled?'cancelled':budgetExhausted?'blocked':'failed',input:{step},output:{
-    error:failureCode,providerStatus:Number.isInteger(modelError?.status)?modelError.status:null,
+    error:failureCode,...(failureCode==='COST_CEILING_EXCEEDED'?{reservationReason:typeof modelError.reservationReason==='string'?modelError.reservationReason:null,inputBytes:Number.isSafeInteger(modelError.inputBytes)?modelError.inputBytes:null,toolCount:Number.isSafeInteger(modelError.toolCount)?modelError.toolCount:null,requestedMicroUsd:Number.isSafeInteger(modelError.requestedMicroUsd)?modelError.requestedMicroUsd:null,remainingMicroUsd:Number.isSafeInteger(modelError.budget?.remainingMicroUsd)?modelError.budget.remainingMicroUsd:null}:{}),providerStatus:Number.isInteger(modelError?.status)?modelError.status:null,
     providerCode:typeof modelError?.providerCode==='string'?modelError.providerCode:null,
     requestId:typeof modelError?.requestId==='string'?modelError.requestId:null,
     providerMessage:typeof modelError?.providerMessage==='string'?modelError.providerMessage:null
@@ -766,11 +779,24 @@ export async function runAgent({
      emit({type:'agent.tool_contract_mismatch',name:tool.name,reason:recoveryReason,receipt:receipt.id});
      continue;
     }
+    if(prior.status==='started') {
+     const leaseExpiry=Date.parse(prior.leaseExpiresAt??'');
+     if(Number.isFinite(leaseExpiry)&&leaseExpiry>now()) {
+      // Another execution may still own the bounded tool lease. Do not steal it or replay.
+      prior={...prior,status:'in_progress'};
+     } else {
+      // The persisted execution lease expired without a terminal receipt: reconcile as unknown.
+      await idempotency.update(key,{runId,
+       ...prior,status:'unknown',recoveryReason:'EXECUTION_LEASE_EXPIRED_OUTCOME_UNKNOWN'
+      });
+      prior=await idempotency.get(key)??{...prior,status:'unknown'};
+     }
+    }
     // A provider-backed, read-only reconciliation may prove that an interrupted effect completed.
     // It may never authorize replay; ambiguous or absent evidence leaves the operation unknown.
-    if(prior.status==='unknown'&&prior.contractDigest===tool.contractDigest&&typeof tool.reconcile==='function') {
+    if(prior.status==='unknown'&&prior.contractDigest===tool.contractDigest&&typeof tool.reconcile==='function'&&remainingRunMs()>0&&!signal?.aborted) {
      let reconciliation=null;
-     try { reconciliation=await tool.reconcile(call.arguments,{runId,operationId:prior.operationId??key,executionId:prior.executionId??null,idempotencyKey:key,signal}); }
+     try { reconciliation=await withTimeout(reconcileSignal=>tool.reconcile(call.arguments,{runId,operationId:prior.operationId??key,executionId:prior.executionId??null,idempotencyKey:key,signal:reconcileSignal}),Math.max(1,Math.min(tool.timeoutMs,remainingRunMs())), 'TOOL_RECONCILIATION_TIMEOUT',signal); }
      catch { reconciliation=null; }
      let evidenceBytes=Infinity;
      try {
@@ -801,19 +827,6 @@ export async function runAgent({
       }
      }
     }
-    if(prior.status==='started') {
-     const leaseExpiry=Date.parse(prior.leaseExpiresAt??'');
-     if(Number.isFinite(leaseExpiry)&&leaseExpiry>now()) {
-      // Another execution may still own the bounded tool lease. Do not steal it or replay.
-      prior={...prior,status:'in_progress'};
-     } else {
-      // The persisted execution lease expired without a terminal receipt: reconcile as unknown.
-      await idempotency.update(key,{runId,
-       ...prior,status:'unknown',recoveryReason:'EXECUTION_LEASE_EXPIRED_OUTCOME_UNKNOWN'
-      });
-      prior=await idempotency.get(key)??{...prior,status:'unknown'};
-     }
-    }
     const priorReceiptStatus={
      completed:'duplicate',
      in_progress:'in_progress',
@@ -839,6 +852,19 @@ export async function runAgent({
      } catch {
       replayContent=bounded({output:prior.output,receipt:receipt.id,replayed:true,modelOutput:'TRANSFORM_FAILED'});
      }
+    }
+    if(prior.status==='unknown'&&tool.risk!=='read') {
+     const failureCode='PRIOR_OPERATION_OUTCOME_UNKNOWN';
+     const diagnosis=classifyExecutionBlocker({code:failureCode,toolName:tool.name,outcomeStatus:'unknown',toolRisk:tool.risk});
+     const adaptive=await chooseAdaptiveStrategy({toolName:tool.name,diagnosis,failedStatus:'unknown',failureCode});
+     const strategyReceipt=await record({kind:'strategy',name:'adaptive.strategy_decision',status:'blocked',
+      input:{failedTool:tool.name,reason:failureCode,failedStatus:'unknown',environmentDigest:adaptive.environmentDigest,operationId:key},output:adaptive});
+     const recoveryHint=buildExecutionRecoveryInstruction({toolName:tool.name,diagnosis,runId})+'\n'+formatAdaptiveStrategyInstruction(adaptive)+'\nStrategy receipt: '+strategyReceipt.id;
+     replayContent=bounded({status:'unknown',receipt:receipt.id,operationId:key,reconciliationRequired:true,recoveryHint});
+     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:replayContent});
+     messages.push({role:'system',content:recoveryHint});
+     emit({type:'agent.tool_outcome_unknown',name:tool.name,operationId:key,reconciliationRequired:true,reason:failureCode});
+     continue;
     }
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:replayContent});
     emit({type:'agent.tool_reused',name:tool.name,status:receipt.status,replayedOutput:prior.status==='completed'&&prior.output!==undefined});
@@ -934,13 +960,14 @@ export async function runAgent({
     clearTimeout(timer);if(abortListener)signal.removeEventListener('abort',abortListener); const interrupted=error?.message==='AGENT_ABORTED';
     // A read has no external side effect to reconcile; owner cancellation is a known terminal outcome.
     // Writes and external effects remain unknown because aborting the caller cannot prove rollback.
-    const status=interrupted&&tool.risk==='read'?'cancelled':(error?.message==='TOOL_TIMEOUT_UNKNOWN'||error?.message==='RUN_TIME_BUDGET'||error?.message==='TOOL_OUTPUT_SCHEMA_INVALID'||interrupted)?'unknown':'failed';
+    const rawFailure=String(error?.message||'TOOL_EXECUTION_FAILED');
+    const failureCode=/^[A-Z0-9_:-]{1,100}$/.test(rawFailure)?rawFailure:'TOOL_EXECUTION_FAILED';
+    const initialStatus=interrupted&&tool.risk==='read'?'cancelled':(error?.message==='TOOL_TIMEOUT_UNKNOWN'||error?.message==='RUN_TIME_BUDGET'||error?.message==='TOOL_OUTPUT_SCHEMA_INVALID'||interrupted)?'unknown':'failed';
+    const diagnosis=classifyExecutionBlocker({code:failureCode,toolName:tool.name,availabilityReason:tool.availabilityReason,message:rawFailure,outcomeStatus:initialStatus,toolRisk:tool.risk});
+    const status=diagnosis.category==='outcome_unknown'?'unknown':initialStatus;
     await idempotency.update(key,{runId,status,executionId,operationId:key,tool:tool.name,arguments:call.arguments,contractDigest:tool.contractDigest});
     const diagnostic=safeToolDiagnostic(error?.message||error);
     const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{error:diagnostic,idempotencyKey:key,operationId:key,effectState:status==='unknown'?'reconciliation_required':'failed',...(error?.validation?{validation:error.validation}:{})},startedAt:toolStartedAt});
-    const rawFailure=String(error?.message||'TOOL_EXECUTION_FAILED');
-    const failureCode=/^[A-Z0-9_:-]{1,100}$/.test(rawFailure)?rawFailure:'TOOL_EXECUTION_FAILED';
-    const diagnosis=classifyExecutionBlocker({code:failureCode,toolName:tool.name,availabilityReason:tool.availabilityReason,message:rawFailure});
     if(diagnosis.category==='capability_unavailable')suppressedTools.set(tool.name,failureCode);
     const adaptive=await chooseAdaptiveStrategy({toolName:tool.name,diagnosis,failedStatus:status,failureCode});
     const strategyReceipt=await record({kind:'strategy',name:'adaptive.strategy_decision',status:adaptive.selected?'ok':'blocked',

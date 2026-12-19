@@ -20,7 +20,8 @@ export async function waitForGitHubCheck({
   log = message => console.log("[ci-gate] " + message),
   maxWaitMs = DEFAULT_MAX_WAIT_MS,
   pollMs = DEFAULT_POLL_MS,
-  requestTimeoutMs = 10_000
+  requestTimeoutMs = 10_000,
+  githubToken = null
 } = {}) {
   if (typeof sha !== "string" || !/^[0-9a-f]{40}$/i.test(sha)) {
     throw new Error("GITHUB_CI_COMMIT_SHA_INVALID");
@@ -37,7 +38,8 @@ export async function waitForGitHubCheck({
     headers: {
       accept: "application/vnd.github+json",
       "x-github-api-version": "2022-11-28",
-      "user-agent": "nyaninja-workers-build"
+      "user-agent": "nyaninja-workers-build",
+      ...(githubToken ? { authorization: "Bearer " + githubToken } : {})
     },
     signal: AbortSignal.timeout(requestTimeoutMs)
   });
@@ -45,6 +47,7 @@ export async function waitForGitHubCheck({
   let lastState = "";
 
   while (now() <= deadline) {
+    let retryDelayMs = pollMs;
     try {
       const [checkResponse, workflowResponse] = await Promise.all([
         fetcher(checkEndpoint, requestOptions()),
@@ -55,7 +58,18 @@ export async function waitForGitHubCheck({
         const retryable = failedResponse.status === 429 || failedResponse.status >= 500 ||
           (failedResponse.status === 403 && failedResponse.headers?.get?.("x-ratelimit-remaining") === "0");
         if (!retryable) throw new Error("GITHUB_CI_API_HTTP_" + failedResponse.status);
+        const retryAfter = failedResponse.headers?.get?.("retry-after");
+        const reset = failedResponse.headers?.get?.("x-ratelimit-reset");
+        const retrySeconds = retryAfter == null ? NaN : Number(retryAfter);
+        const retryDate = retryAfter == null ? NaN : Date.parse(retryAfter);
+        const resetSeconds = reset == null ? NaN : Number(reset);
+        if (Number.isFinite(retrySeconds) && retrySeconds >= 0) retryDelayMs = Math.max(retryDelayMs, retrySeconds * 1000);
+        else if (Number.isFinite(retryDate)) retryDelayMs = Math.max(retryDelayMs, retryDate - now());
+        if (failedResponse.headers?.get?.("x-ratelimit-remaining") === "0" && Number.isFinite(resetSeconds)) {
+          retryDelayMs = Math.max(retryDelayMs, resetSeconds * 1000 - now());
+        }
         lastState = "GitHub API temporarily unavailable (" + failedResponse.status + ")";
+        if (retryDelayMs > deadline - now()) throw new Error("GITHUB_CI_RATE_LIMIT_BEYOND_DEADLINE");
       } else {
         const [checkBody, workflowBody] = await Promise.all([checkResponse.json(), workflowResponse.json()]);
         if (!Array.isArray(checkBody?.check_runs)) throw new Error("GITHUB_CI_CHECK_RUNS_INVALID");
@@ -108,7 +122,8 @@ export async function waitForGitHubCheck({
           throw new Error("GITHUB_CI_NOT_GREEN:" + failedCheck.name + ":" + String(failedCheck.conclusion ?? "unknown"));
         }
 
-        const requiredPassed = verifyChecks.length > 0 && verifyChecks.every(run =>
+        const primarySuites = new Set(workflows.filter(run => run.path === ".github/workflows/ci.yml" && run.name === "NyaNinja CI").map(run => String(run.check_suite_id)));
+        const requiredPassed = verifyChecks.some(run => primarySuites.has(String(run.check_suite?.id))) && verifyChecks.every(run =>
           run.status === "completed" && run.conclusion === "success");
         const allWorkflowsPassed = workflows.length > 0 && workflows.every(run =>
           run.status === "completed" && (run.conclusion === "success" ||
@@ -147,7 +162,7 @@ export async function waitForGitHubCheck({
     const remaining = deadline - now();
     if (remaining <= 0) break;
     log(lastState);
-    await sleep(Math.min(pollMs, remaining));
+    await sleep(Math.min(retryDelayMs, remaining));
   }
 
   throw new Error("GITHUB_CI_WAIT_TIMEOUT:" + lastState);
@@ -155,7 +170,9 @@ export async function waitForGitHubCheck({
 
 async function main() {
   const sha = process.env.WORKERS_CI_COMMIT_SHA;
-  await waitForGitHubCheck({ sha });
+  const configuredWait = process.env.NYANINJA_CI_MAX_WAIT_MS;
+  await waitForGitHubCheck({ sha, githubToken: process.env.NYANINJA_CI_READ_TOKEN || null,
+    ...(configuredWait !== undefined ? { maxWaitMs: Number(configuredWait) } : {}) });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -786,7 +786,7 @@ function turnVerdict(meta,{recovered=false,game=false}={}){
  else if(outcome?.reason==="PROJECT_PREVIEW_DELIVERY_FAILED"){state="warning";text="Byggt · förhandsvisningen laddar inte";}
  else if(status==="awaiting_approval"){state="waiting";text="Väntar på ditt godkännande";}
  else if(status==="cancelled"){state="warning";text="Avbrutet";}
- else if(status==="blocked"){state="error";text="Stoppat av säkerhetsreglerna";}
+ else if(status==="blocked"){state="error";text="Körningen stoppades";}
  else if(outcome?.reason==="GAME_CLAIMS_UNPROVEN"){state="warning";text="Speltestet bekräftade inte alla funktioner";}
  else if(outcome?.reason==="LATEST_PROJECT_BUILD_UNAVAILABLE"){state="warning";text="Det senaste bygget kunde inte verifieras";}
  else if(["incomplete","not_run"].includes(outcome?.status)){state="warning";text=outcome.gameRequired?"Spelversionen är inte verifierad":"Verifieringen är ofullständig";}
@@ -2504,7 +2504,7 @@ function findTurnAnswer(messages,message){
  * from the project journal into this same bubble, and the run is only re-attached once the server
  * no longer holds it, so no tool step ever runs twice and nothing lands under a later message.
  */
-async function recoverDroppedTurn({assistant,body,message,clientMessageId,image,signal}){
+async function recoverDroppedTurn({assistant,body,message,clientMessageId,image,history,webSearch,signal}){
  const RECOVERY_WINDOW_MS=4*60_000,POLL_MS=3500,RESTREAM_GAP_MS=20_000,started=Date.now();
  let lastRestream=0,restreams=0,polls=0;
  const turn=assistant._turn;
@@ -2514,7 +2514,7 @@ async function recoverDroppedTurn({assistant,body,message,clientMessageId,image,
  const historyPath="/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(activeMissionId)+"/chat";
  const restream=async()=>{
   lastRestream=Date.now();restreams++;setPlainBody(body,"");
-  await streamChat({clientMessageId,message,history:chatHistory.slice(-4),image,webSearch:WEB_SEARCH,signal,
+  await streamChat({clientMessageId,message,history,image,webSearch,signal,
    ...turnStreamHandlers(assistant,body,meta=>finishChatResponse(assistant,body,meta,{recovered:true}))});
  };
  const stillRunning=error=>/MISSION_RUN_ALREADY_ACTIVE|MISSION_RUN_LEASE/.test(String(error?.code||"")+" "+String(error?.message||"")+" "+String(error?.diagnostic||""));
@@ -2583,10 +2583,11 @@ $("#commandForm").addEventListener("submit",async e=>{
  const clientMessageId=crypto.randomUUID();
  const assistant=addChatMessage("assistant","",{streaming:true}),body=assistant.querySelector(".message-body");
  const effectiveMessage=message||"Analysera den bifogade skärmbilden och förklara vad du ser.";
+ const requestHistory=structuredClone(chatHistory.slice(-3,-1)),requestWebSearch=WEB_SEARCH;
  try{
   await streamChat({
    clientMessageId,signal,message:effectiveMessage,
-   history:chatHistory.slice(-3,-1),image,webSearch:WEB_SEARCH,
+   history:requestHistory,image,webSearch:requestWebSearch,
    ...turnStreamHandlers(assistant,body,meta=>finishChatResponse(assistant,body,meta))
   });
  }catch(error){
@@ -2602,7 +2603,7 @@ $("#commandForm").addEventListener("submit",async e=>{
    }
   }
   if(isRecoverableStreamFailure(error)||error?.code==="LIVE_RUN_NOT_FOUND"){
-   await recoverDroppedTurn({assistant,body,message:effectiveMessage,clientMessageId,image,signal});
+   await recoverDroppedTurn({assistant,body,message:effectiveMessage,clientMessageId,image,history:requestHistory,webSearch:requestWebSearch,signal});
   }else{
    finishTurn(assistant,{state:"error",text:"Kunde inte slutföras"});body.classList.remove("is-draft");
    setPlainBody(body,String(error?.message||error||"Okänt fel"));
@@ -2662,16 +2663,17 @@ $("#studioClose").addEventListener("click",()=>{setStudioOpen(false);$("#studioT
   if(!focusedEditable&&Math.abs(window.innerWidth-lastWidth)>100){layoutHeight=Math.max(window.innerHeight,document.documentElement.clientHeight);lastWidth=window.innerWidth;}
   const visibleTop=Math.max(0,Math.round(vv.offsetTop));
   const visibleBottom=Math.round(vv.offsetTop+vv.height);
-  const kb=Math.max(0,Math.round(layoutHeight-visibleBottom));
+  const kb=Math.max(0,Math.round(layoutHeight-vv.height));
   const open=focusedEditable&&kb>80;
   root.style.setProperty("--kb",(open?kb:0)+"px");
   root.style.setProperty("--vvh",Math.round(vv.height)+"px");
+  root.style.setProperty("--vvbottom",visibleBottom+"px");
   // Position the chat in the visual viewport, not behind the keyboard or Safari's panned page.
   root.style.setProperty("--vvtop",(open?visibleTop:0)+"px");
   root.classList.toggle("keyboard-open",open);
  };
  const schedule=()=>{if(!raf)raf=requestAnimationFrame(update);};
- vv.addEventListener("resize",schedule);vv.addEventListener("scroll",schedule);
+ vv.addEventListener("resize",schedule);vv.addEventListener("scroll",schedule);window.addEventListener("resize",schedule);
  window.addEventListener("orientationchange",()=>{focusedEditable=false;clearTimeout(focusRelease);setTimeout(()=>{layoutHeight=Math.max(window.innerHeight,document.documentElement.clientHeight);lastWidth=window.innerWidth;schedule();},250);});
  update();
  document.addEventListener("focusin",event=>{

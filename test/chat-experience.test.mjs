@@ -34,6 +34,13 @@ test('chat guidance prioritizes natural conversation and evidence-based action',
   assert.match(guidance, /websiteMap\.coverage\.truncated/);
   assert.match(guidance, /take a fresh snapshot and verify the intended state/);
   assert.match(guidance, /Do not emit empty numbered lists/);
+  assert.match(guidance, /NYANINJA SELF-INTERACTION AND CONVERSATION QA/);
+  assert.match(guidance, /separate browser tab with browser_tabs open/);
+  assert.match(guidance, /browser_devtools to capture console errors/);
+  assert.match(guidance, /small, deliberate set of test messages/);
+  assert.match(guidance, /time-to-first-meaningful-feedback/);
+  assert.match(guidance, /Do not trigger a recursive self-audit/);
+  assert.match(guidance, /Never claim a fix or deployment from a source edit alone/);
 });
 
 test('chat guidance explains that web search remains available when the preference is off', () => {

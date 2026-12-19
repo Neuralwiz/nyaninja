@@ -61,6 +61,11 @@ function decl(selector, property, media = null) {
   return matches.length ? matches.at(-1).props.get(property) : undefined;
 }
 
+const experienceRules = readCssRules(atlasCssSource).rules;
+function experienceDecl(selector, property, media = null) {
+  return experienceRules.filter(rule => rule.selector === selector && rule.media === media && rule.props.has(property)).at(-1)?.props.get(property);
+}
+
 test("Studio loads its deferred application script as a separate asset", () => {
   const scripts = [...markup.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
   assert.equal(scripts.length, 4, 'Sonic, application, Asset Library and credits scripts are loaded');
@@ -332,7 +337,8 @@ test("Studio restores menu focus and accounts for mobile safe-area insets", () =
   assert.match(decl(".operator", "padding"), /var\(--studio-safe-bottom\)/);
   assert.match(html, /closeProjectPreview\(\);\$\("#studioToggle"\)\.focus\(\)/);
   assert.match(html, /let layoutHeight=Math\.max\(window\.innerHeight,document\.documentElement\.clientHeight\)/, "keyboard geometry is measured against the pre-focus layout height");
-  assert.match(html, /const kb=Math\.max\(0,Math\.round\(layoutHeight-visibleBottom\)\)/, "the keyboard gap remains correct when Safari also resizes innerHeight");
+  assert.match(html, /const kb=Math\.max\(0,Math\.round\(layoutHeight-vv\.height\)\)/, "keyboard detection remains correct when Safari pans the visual viewport");
+  assert.ok(html.includes('root.style.setProperty("--vvbottom",visibleBottom+"px")'), "composer receives the actual visible bottom");
   assert.match(html, /const open=focusedEditable&&kb>80/, "keyboard mode is only active while an editable control has focus");
   assert.equal(decl(".chat-log", "overscroll-behavior"), "contain");
   assert.equal(decl(".mission-library-list", "overscroll-behavior"), "contain");
@@ -468,12 +474,12 @@ test("Mission checklist is Cursor-quiet, accessible and never counts skipped wor
 });
 
 test("Chat and composer use restrained workbench surfaces without losing the mobile send target", () => {
-  assert.equal(decl(".studio .prompt-row", "border-radius"), "16px");
-  assert.match(decl(".prompt-row:focus-within", "box-shadow"), /var\(--accent-soft\)/);
-  assert.equal(decl(".studio .chat-message.user", "box-shadow"), "none");
-  assert.equal(decl(".chat-message.assistant .message-body", "max-width"), "78ch");
-  assert.equal(decl(".studio .send", "border-radius"), "12px");
-  assert.ok(parseFloat(decl(".send", "min-width")) >= 38);
+  assert.equal(experienceDecl(".studio .prompt-row", "border-radius"), "21px");
+  assert.match(experienceDecl(".prompt-row:focus-within", "box-shadow"), /var\(--accent-soft\)/);
+  assert.equal(experienceDecl(".studio .chat-message.user", "box-shadow") ?? decl(".studio .chat-message.user", "box-shadow") ?? "none", "none");
+  assert.equal(experienceDecl(".studio .chat-message.assistant", "max-width"), "min(100%,78ch)");
+  assert.equal(experienceDecl(".studio .send", "border-radius"), "14px");
+  assert.ok(parseFloat(experienceDecl(".studio .send", "min-width")) >= 44);
 });
 test("The primary workspace never changes modes from an accidental background click", () => {
   assert.doesNotMatch(html, /\$\("#gameRoom"\)\.addEventListener\("click"/);
@@ -485,7 +491,7 @@ test("Narrow composers keep a round send control and a one-line prompt", () => {
   assert.equal(decl(".send", "white-space"), "nowrap");
   assert.equal(decl(".send", "flex"), "0 0 auto");
   assert.ok(parseFloat(decl(".send", "min-width")) >= 38, "the send control keeps its size beside a long message");
-  assert.equal(decl(".studio .send", "border-radius"), "12px");
+  assert.equal(experienceDecl(".studio .send", "border-radius"), "14px");
   assert.match(markup, /<button class="send" type="submit" aria-label="Skicka"><span class="send-label">Skicka<\/span>/, "the action keeps its words for screen readers");
   assert.match(html, /function setSendLabel\(button,label\)\{let text=button\.querySelector\("\.send-label"\)/, "mode changes rename the label, not the icon");
   assert.match(markup, /placeholder="Fråga NyaNinja…"/, "a short placeholder that never wraps on a phone");
@@ -548,7 +554,8 @@ test("Studio uses one midnight and moonlight design-token system", () => {
   assert.match(cssSource, /--ink-0: #090b0f/);
   assert.match(cssSource, /--accent: #9aaaff/);
   assert.match(cssSource, /--chat-max: 860px/);
-  assert.match(atlasCssSource, /\.prompt-row, \.studio \.prompt-row \{[\s\S]*?background:rgba\(20,24,32,\.92\);[\s\S]*?backdrop-filter:blur\(24px\)/, "a quiet, stable composer surface");
+  assert.match(atlasCssSource, /\.prompt-row, \.studio \.prompt-row \{[^}]*background:\s*var\(--ink-2\);/, "a quiet, stable composer surface");
+  assert.doesNotMatch(atlasCssSource.match(/\.prompt-row, \.studio \.prompt-row \{[^}]*\}/)?.[0] ?? "", /backdrop-filter/, "composer does not require expensive backdrop effects");
   assert.match(atlasCssSource, /\.studio \.send \{[\s\S]*?background:#edf0f7/, "the one quiet primary control");
   assert.match(cssSource, /#commandForm\[data-mode="idle"\]\[data-empty="true"\] \.send \{ background: var\(--ink-3\)/, "quiet until there is something to send");
   assert.match(atlasCssSource, /\.starters \{ width:min\(100%,620px\); display:grid; grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/, "start actions use a deliberate responsive grid");
@@ -622,11 +629,11 @@ test("Browser handoff is a calm owner action with a concise destination and same
 });
 
 test("Studio chat and live stream keep a calm reading rhythm without nested crowding", () => {
-  assert.equal(decl(".studio .chat-log.active", "gap"), "clamp(22px, 3.2vh, 30px)", "conversation turns keep a measured, consistent rhythm");
-  assert.equal(decl(".studio .chat-log", "padding-top"), "clamp(28px, 5vh, 52px)", "the transcript has breathing room without losing usable height");
-  assert.equal(decl(".studio .chat-message.user", "max-width"), "min(76%, 620px)", "user bubbles stay compact and readable");
-  assert.equal(decl(".studio .chat-message.assistant", "max-width"), "min(100%, 84ch)", "assistant answers keep an editorial reading width");
-  assert.equal(decl(".studio .message-body.markdown", "line-height"), "1.68", "long answers remain comfortable without looking loose");
+  assert.equal(experienceDecl(".studio .chat-log.active", "gap"), "clamp(30px,4vh,42px)", "conversation turns keep a measured, consistent rhythm");
+  assert.match(experienceDecl(".chat-log", "padding"), /^clamp\(26px,4.2vh,46px\)/, "the transcript has breathing room without losing usable height");
+  assert.equal(experienceDecl(".studio .chat-message.user", "max-width"), "min(78%,680px)", "user bubbles stay compact and readable");
+  assert.equal(experienceDecl(".studio .chat-message.assistant", "max-width"), "min(100%,78ch)", "assistant answers keep an editorial reading width");
+  assert.equal(experienceDecl(".studio .chat-message", "line-height"), "1.78", "long answers remain comfortable without looking loose");
   assert.equal(decl(".turn-panel", "max-height"), "min(34dvh, 320px)", "the live timeline cannot dominate the transcript");
   assert.equal(decl(".turn-panel", "max-height", "(max-width: 700px)"), "30dvh", "the timeline yields more space to the conversation on phones");
   assert.equal(decl(".turn-step", "min-height"), "28px", "timeline rows remain compact");

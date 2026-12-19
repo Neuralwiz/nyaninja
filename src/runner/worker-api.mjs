@@ -38,6 +38,7 @@ import { auditProjectAssetUsage, collectRenderedAnimationAssetEvidence, collectR
 import { inspectRasterImage, buildGameAssetAnimationSequence } from '../core/game-asset-animation-sequence.mjs';
 import { createGameAssetSetTool, composeAssetPrompt, backgroundDirective } from '../core/game-asset-set.mjs';
 import { createGameAssetRasterTool } from '../core/game-asset-raster-tool.mjs';
+import { createGameAssetInspectionTool } from '../core/game-asset-inspection.mjs';
 import { createGameAssetProceduralSpriteTool } from '../core/game-asset-procedural-sprite-tool.mjs';
 import { ART_BIBLE_PATH, parseArtBible, serializeArtBible, styleBibleText as artBibleStyleText } from '../core/game-art-bible.mjs';
 import { createGameSpriteAnimator } from '../core/game-asset-animation-runtime.mjs';
@@ -1255,7 +1256,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             }
             if (!Number.isSafeInteger(amountMicroUsd) || amountMicroUsd < 1 ||
                 continuationReservedMicroUsd + amountMicroUsd > missionContinuationAuthorization.maxModelCostMicroUsd) {
-              return { reserved: false, duplicate: false, reason: 'MISSION_CONTINUATION_MODEL_COST_LIMIT' };
+              return { reserved: false, duplicate: false, reason: 'MISSION_CONTINUATION_MODEL_COST_LIMIT', budget: { remainingMicroUsd: Math.max(0, missionContinuationAuthorization.maxModelCostMicroUsd - continuationReservedMicroUsd) } };
             }
             // Reserve the local continuation ceiling before awaiting the durable budget store,
             // so parallel model calls cannot race past the per-wakeup limit.
@@ -3257,6 +3258,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       });
       // Free deterministic raster processing is available independently of paid image generation.
       if (typeof env.GAME_ASSETS?.get === 'function') {
+        registry.register(createGameAssetInspectionTool({ projectCoordinator, bucket: env.GAME_ASSETS, projectId }));
         registry.register(createGameAssetRasterTool({ projectCoordinator, bucket: env.GAME_ASSETS, projectId }));
         registry.register(createGameAssetProceduralSpriteTool({ projectCoordinator, projectId }));
       }
@@ -5107,8 +5109,9 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
             connectionUrl.toString() + '). Anslut kontot eller justera repository-åtkomsten där. Gå sedan tillbaka hit och välj **Gör om** på ditt ursprungliga meddelande. Då startar en ny kontrollerad körning; inget osäkert kommando återanvänds.';
         } else if (result.status === 'completed' || result.status === 'completed_with_caveat') answer = result.answer;
         else if (result.status === 'awaiting_approval') answer = typeof result.answer === 'string' ? result.answer : 'Det här verktyget kräver ägarens godkännande innan det får köras.';
+        else if (result.reason === 'COST_CEILING_EXCEEDED') answer = 'Kostnadsbudgeten räcker inte för nästa modellanrop. Inget nytt modellanrop gjordes.';
         else answer = 'Agentkörningen stoppades säkert (' + String(result.reason || result.status) + '). Inga obekräftade åtgärder rapporteras som utförda.';
-        send('done', { status: result.status, answer, projectOutcome: result.projectOutcome, runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: sources.slice(0, 8), sourcesRead: sourcesReadFromReceipts(result.receipts), sourceCheck: result.sourceCheck ?? null, suggestions: Array.isArray(result.suggestions) ? result.suggestions.slice(0, 3) : [], receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
+        send('done', { status: result.status, reason: result.reason ?? null, answer, projectOutcome: result.projectOutcome, runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: sources.slice(0, 8), sourcesRead: sourcesReadFromReceipts(result.receipts), sourceCheck: result.sourceCheck ?? null, suggestions: Array.isArray(result.suggestions) ? result.suggestions.slice(0, 3) : [], receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
         if (!closed) controllerStream.close();
       } catch (error) {
         const errorName = String(error?.name ?? 'Error').slice(0, 48);

@@ -14,7 +14,8 @@ function safePageUrl(value, max = 500) {
 }
 
 /** Deterministic page affordances and conservative planning hints from a bounded browser observation. */
-export function buildWebsiteMap(snapshot = {}) {
+export function buildWebsiteMap(snapshot = {}, { affordanceLimit = 24 } = {}) {
+  const limit = Math.max(24, Math.min(512, Number.isSafeInteger(affordanceLimit) ? affordanceLimit : 24));
   const top = Array.isArray(snapshot?.nodes) ? snapshot.nodes : [];
   const frames = Array.isArray(snapshot?.frames) ? snapshot.frames : [];
   const all = [...top, ...frames.flatMap(frame => Array.isArray(frame?.nodes) ? frame.nodes : [])];
@@ -26,7 +27,7 @@ export function buildWebsiteMap(snapshot = {}) {
   const headings = nodes.filter(node => node.role === 'heading' || ['h1', 'h2', 'h3'].includes(String(node.tag ?? '').toLowerCase()))
     .slice(0, 12).map(node => ({ level: /^h[1-6]$/i.test(node.tag ?? '') ? Number(node.tag[1]) : null, text: labelOf(node), ref: node.ref }));
   const actions = nodes.filter(node => ACTION_ROLES.has(node.role) || node.submitsForm === true)
-    .slice(0, 24).map(node => ({
+    .slice(0, limit).map(node => ({
       ref: node.ref, role: node.role, label: labelOf(node), box: boxOf(node), submitsForm: node.submitsForm === true,
       disabled: node.disabled === true, expanded: typeof node.expanded === 'boolean' ? node.expanded : null,
       hasPopup: clean(node.hasPopup, 24) || null, controls: clean(node.controls, 100) || null,
@@ -35,9 +36,9 @@ export function buildWebsiteMap(snapshot = {}) {
       offscreen: node.offscreen === true, covered: Boolean(node.covered)
     }));
   const fields = nodes.filter(node => FIELD_ROLES.has(node.role) || ['input', 'textarea', 'select'].includes(node.tag))
-    .slice(0, 24).map(node => ({
+    .slice(0, limit).map(node => ({
       ref: node.ref, role: node.role, label: labelOf(node), box: boxOf(node), inputType: clean(node.inputType, 32),
-      sensitive: node.sensitive === true, disabled: node.disabled === true, required: node.required === true, invalid: node.invalid === true,
+      sensitive: node.sensitive === true, disabled: node.disabled === true, covered: Boolean(node.covered), required: node.required === true, invalid: node.invalid === true,
       ...(Number.isSafeInteger(node.minLength) && node.minLength >= 0 ? { minLength: node.minLength } : {}),
       ...(Number.isSafeInteger(node.maxLength) && node.maxLength >= 0 ? { maxLength: node.maxLength } : {}),
       ...(Array.isArray(node.options) && node.options.length ? { options: node.options.slice(0, 20).map(option => clean(option, 80)) } : {}),
@@ -47,7 +48,7 @@ export function buildWebsiteMap(snapshot = {}) {
       } : null
     }));
   const links = nodes.filter(node => node.role === 'link' && typeof node.href === 'string' && (node.href.startsWith('https://') || node.href.startsWith('http://')))
-    .slice(0, 24).map(node => ({ ref: node.ref, label: labelOf(node), href: safePageUrl(node.href, 500), offscreen: node.offscreen === true })).filter(node => node.href);
+    .slice(0, limit).map(node => ({ ref: node.ref, label: labelOf(node), href: safePageUrl(node.href, 500), disabled: node.disabled === true, covered: Boolean(node.covered), offscreen: node.offscreen === true })).filter(node => node.href);
   const blockers = nodes.filter(node => node.disabled || node.covered || node.sensitive)
     .slice(0, 20).map(node => ({ ref: node.ref, label: labelOf(node), disabled: node.disabled === true, coveredBy: clean(node.covered, 80) || null, sensitive: node.sensitive === true }));
   const landmarks = [...new Map(nodes.filter(node => node.region?.role)
@@ -56,7 +57,8 @@ export function buildWebsiteMap(snapshot = {}) {
     .slice(0, 20).map(node => ({
       ref: node.ref, role: node.role, label: labelOf(node), hasPopup: clean(node.hasPopup, 24) || null,
       expanded: typeof node.expanded === 'boolean' ? node.expanded : null,
-      controls: clean(node.controls, 100) || null, region: node.region?.role || null
+      controls: clean(node.controls, 100) || null, region: node.region?.role || null,
+      disabled: node.disabled === true, covered: Boolean(node.covered), offscreen: node.offscreen === true
     }));
   const dialogGroups = new Map();
   for (const node of nodes) {
@@ -225,4 +227,104 @@ export function sanitizePortalSearchAnswer(query, answer, sources = []) {
       return [...allowedHosts].some(allowed => host === allowed || host.endsWith('.' + allowed)) ? candidate : '[URL utelämnad: ej matchande sökresultat]';
     } catch { return '[URL utelämnad: ogiltig adress]'; }
   });
+}
+
+
+const TASK_STOP_WORDS = new Set([
+  'the','and','for','with','from','please','could','would','should','want','need','help','find','open','go','click','visit',
+  'can','you','me','my','to','a','an','is','on','at','in','of','it','this','that','then','next',
+  'button','link','field','form','menu','tab','page','website','site','element','control','input','textbox','searchbox',
+  'och','att','kan','du','mig','min','mitt','mina','till','på','pa','i','en','ett','den','det','de','som','för','med',
+  'hitta','öppna','oppna','gå','ga','till','besök','besok','klicka','visa','leta','efter','vill','behöver','behover','ska','sedan','sen'
+]);
+
+function taskGoalTokens(value) {
+  return [...new Set(normalizeSearchText(value).split(/\s+/)
+    .filter(token => token.length >= 3 && !TASK_STOP_WORDS.has(token)))].slice(0, 24);
+}
+
+/**
+ * Rank observed page affordances against the owner's current task.
+ * This is transparent lexical evidence only: it never guesses intent, authorizes or executes actions.
+ */
+export function buildBrowserTaskPlan(snapshot = {}, goal = '') {
+  const tokens = taskGoalTokens(goal);
+  const hasRawObservation = Array.isArray(snapshot?.nodes) || Array.isArray(snapshot?.frames);
+  const map = hasRawObservation ? buildWebsiteMap(snapshot, { affordanceLimit: 512 })
+    : snapshot?.websiteMap?.schema === 'nyaninja/website-map/v1' ? snapshot.websiteMap : buildWebsiteMap(snapshot);
+  const empty = {
+    schema: 'nyaninja/browser-task-plan/v1',
+    status: tokens.length ? 'no_matches' : 'insufficient_goal',
+    method: 'literal_label_token_overlap_only',
+    authority: 'advisory_only',
+    goalTermCount: tokens.length,
+    candidateCount: 0,
+    candidates: [],
+    warnings: []
+  };
+  if (!tokens.length) return empty;
+
+  const candidates = [];
+  const add = (kind, item, extra = {}) => {
+    const searchable = normalizeSearchText([
+      item.label, item.href ? (() => { try { return new URL(item.href).pathname; } catch { return ''; } })() : '',
+      extra.formLabel
+    ].filter(Boolean).join(' '));
+    const matches = tokens.filter(token => searchable.split(/\s+/).includes(token));
+    if (!matches.length) return;
+    const score = matches.length / tokens.length;
+    candidates.push({
+      kind, ref: item.ref, role: item.role ?? null,
+      label: clean(item.label, 120), score: Number(score.toFixed(3)),
+      matchedTermCount: matches.length,
+      disabled: item.disabled === true,
+      offscreen: item.offscreen === true,
+      ownerApprovalRequired: extra.ownerApprovalRequired === true,
+      ...(extra.reason ? { reason: extra.reason } : {})
+    });
+  };
+
+  for (const action of map.affordances?.actions ?? []) {
+    if (action.disabled || action.covered) continue;
+    add('action', action, {
+      ownerApprovalRequired: action.submitsForm === true,
+      reason: action.submitsForm ? 'form_submission_requires_owner_approval' : undefined
+    });
+  }
+  for (const link of map.affordances?.navigation ?? []) {
+    if (link.disabled || link.covered) continue;
+    add('navigation', { ...link, role: 'link' });
+  }
+  for (const field of map.affordances?.fields ?? []) {
+    if (field.sensitive || field.disabled || field.covered) continue;
+    add('field', field, { formLabel: field.form?.label });
+  }
+  for (const menu of map.affordances?.menus ?? []) {
+    if (menu.disabled || menu.covered) continue;
+    if (menu.role === 'menuitem' || menu.hasPopup) {
+      const action = (map.affordances?.actions ?? []).find(item => item.ref === menu.ref);
+      if (action) continue; // The action representation carries submission policy.
+      add('menu', menu);
+    }
+  }
+
+  candidates.sort((a, b) => b.score - a.score || b.matchedTermCount - a.matchedTermCount ||
+    ({ navigation: 0, menu: 1, field: 2, action: 3 }[a.kind] - ({ navigation: 0, menu: 1, field: 2, action: 3 }[b.kind])) ||
+    String(a.ref).localeCompare(String(b.ref)));
+
+  const warnings = [];
+  if (map.coverage?.truncated) warnings.push('page_observation_is_truncated_refresh_or_expand_before_claiming_completeness');
+  if (map.affordances?.dialogs?.length) warnings.push('active_dialogs_may_block_background_controls');
+  if ((map.affordances?.fields ?? []).some(field => field.sensitive)) warnings.push('sensitive_fields_exist_use_owner_handoff_never_type_credentials');
+  if ((map.affordances?.forms ?? []).some(form => form.invalidCount > 0)) warnings.push('observed_form_contains_invalid_fields');
+  if (candidates.some(candidate => candidate.ownerApprovalRequired)) warnings.push('consequential_submission_requires_explicit_owner_approval');
+
+  const ranked = candidates.slice(0, 8);
+  return {
+    ...empty,
+    status: ranked.length ? (ranked[0].score >= 0.6 ? 'matched' : 'partial_match') : 'no_matches',
+    candidateCount: ranked.length,
+    candidates: ranked,
+    warnings
+  };
 }
