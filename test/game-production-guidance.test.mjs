@@ -326,7 +326,7 @@ test('game production guidance adopts reusable modular world methods and Ninja p
 
 test('guides animation production toward reference-locked pose sets and shared-scale normalization',()=>{
  const guidance=gameProductionGuidance();
- assert.match(guidance,/one approved canonical identity frame/);
+ assert.match(guidance,/first approve one canonical identity frame/);
  assert.match(guidance,/small set of distinct pose images from that same reference/);
  assert.match(guidance,/slice\.normalize/);
  assert.match(guidance,/semantic foot detection/);
