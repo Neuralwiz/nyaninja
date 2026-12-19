@@ -109,7 +109,8 @@ test('substantial Swedish and English codebase improvement requests use expert m
     'Kan du granska NyaNinja och hitta buggar och förbättringar i kodbasen?',
     'Fortsätt förbättra NyaNinjas kodbas och åtgärda fel i hela systemet',
     'Audit the NyaNinja repository, find bugs and improve its architecture',
-    'Continue improving the codebase and refactor the broken integration paths'
+    'Continue improving the codebase and refactor the broken integration paths',
+    'Kan du hjälpa mig att få ihop så att NyaNinja kan jobba bättre och köra längre kodförbättrings uppdrag och hitta fel och förbättringar?'
   ]) {
     assert.equal(chatModelForMessage({ message }), 'grok-4.7', message);
     assert.equal(chatReasoningEffort({ message }), 'medium', message);
