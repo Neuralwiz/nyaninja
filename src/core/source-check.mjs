@@ -66,14 +66,28 @@ const SYMBOL_UNITS = Object.freeze({
   [String.fromCharCode(163)]: [String.fromCharCode(163), ...UNIT_ALIASES.gbp]
 });
 function hasNearbyToken(corpus, number, tokens) {
-  const pattern = new RegExp('(?<![\\d.])' + number.replace(/\./g, '\\.') + '(?![\\d]|\\.\\d)', 'g');
+  const pattern = new RegExp('(?<![\\d.])' + number.replace(/\\./g, '\\\\.') + '(?![\\d]|\\.\\d)', 'g');
+  const candidates = tokens.map(token => {
+    const normalized = squash(token);
+    const escaped = normalized.replace(/[|\\{}()[\\]^$+*?.]/g, '\\\\$&');
+    const boundary = /^[\\p{L}\\p{N}]+$/u.test(normalized);
+    return { token, pattern: new RegExp((boundary ? '(?<![\\p{L}\\p{N}])' : '') + escaped + (boundary ? '(?![\\p{L}\\p{N}])' : ''), 'gu') };
+  });
   for (const match of corpus.matchAll(pattern)) {
-    const nearby = corpus.slice(Math.max(0, match.index - 16), Math.min(corpus.length, match.index + match[0].length + 16));
-    const words = new Set(nearby.match(/[\p{L}\p{N}]+/gu) ?? []);
-    if (tokens.some(token => {
-      const normalized = squash(token);
-      return /^[\p{L}\p{N}]+$/u.test(normalized) ? words.has(normalized) : nearby.includes(normalized);
-    })) return true;
+    const start = match.index;
+    const end = start + match[0].length;
+    const windowStart = Math.max(0, start - 12);
+    const window = corpus.slice(windowStart, Math.min(corpus.length, end + 12));
+    let closest = null;
+    for (const candidate of candidates) {
+      for (const unit of window.matchAll(candidate.pattern)) {
+        const unitStart = windowStart + unit.index;
+        const unitEnd = unitStart + unit[0].length;
+        const distance = unitEnd <= start ? start - unitEnd : unitStart >= end ? unitStart - end : 0;
+        if (!closest || distance < closest.distance) closest = { token: candidate.token, distance };
+      }
+    }
+    if (closest && closest.distance <= 12 && tokens.includes(closest.token)) return true;
   }
   return false;
 }
