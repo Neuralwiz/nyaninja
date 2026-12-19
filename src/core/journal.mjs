@@ -62,6 +62,7 @@ export class RunJournal {
  }
  append(entry) { const pending=this.tail.then(()=>this.#append(entry)); this.tail=pending.catch(()=>{}); return pending; }
  async #append(entry) {
+  if(entry?.contractDigest!==undefined&&(typeof entry.contractDigest!=='string'||!/^[a-f0-9]{64}$/.test(entry.contractDigest))) throw new Error('JOURNAL_TOOL_CONTRACT_DIGEST_INVALID');
   if(entry?.kind==='evidence' && entry?.output?.signature) { assertSignedEvidenceBounded(entry.input); assertSignedEvidenceBounded(entry.output); }
   // Multiple Worker instances can hydrate the same run concurrently. The DO store's
   // append-if-absent is the cross-instance serialization point; on contention, hydrate
@@ -75,6 +76,7 @@ export class RunJournal {
     ...(this.attemptId?{attemptId:this.attemptId}:{}),kind:String(entry.kind||'event').slice(0,40),
     name:String(entry.name||'unknown').slice(0,120),status:String(entry.status||'not_run').slice(0,40),
     ...(entry.causal ? { causal: normalizeCausal(entry.causal, this.entries) } : {}),
+    ...(entry.contractDigest!==undefined?{contractDigest:entry.contractDigest}:{}),
     input:boundedPayload(entry.input??null),output:boundedPayload(entry.output??null),
     startedAt:entry.startedAt||this.now().toISOString(),finishedAt:entry.finishedAt||this.now().toISOString(),previousHash:this.tip
    };
@@ -101,7 +103,7 @@ export class RunJournal {
   let previousHash='GENESIS';
   for(let i=0;i<entries.length;i++) {
    const {hash,...body}=entries[i];
-   if(body.seq!==i+1||body.id!=='r'+(i+1)||body.previousHash!==previousHash||sha256(previousHash+':'+canonicalJson(body))!==hash) throw new Error('JOURNAL_CORRUPT');
+   if((body.contractDigest!==undefined&&(typeof body.contractDigest!=='string'||!/^[a-f0-9]{64}$/.test(body.contractDigest)))||body.seq!==i+1||body.id!=='r'+(i+1)||body.previousHash!==previousHash||sha256(previousHash+':'+canonicalJson(body))!==hash) throw new Error('JOURNAL_CORRUPT');
    previousHash=hash;
   }
   this.entries=entries.map(x=>Object.freeze(x)); this.tip=previousHash; return this;
@@ -110,7 +112,7 @@ export class RunJournal {
   let previousHash='GENESIS';
   for(let i=0;i<this.entries.length;i++) {
    const {hash,...body}=this.entries[i];
-   if(body.seq!==i+1||body.id!=='r'+(i+1)||body.previousHash!==previousHash||sha256(previousHash+':'+canonicalJson(body))!==hash) return false;
+   if((body.contractDigest!==undefined&&(typeof body.contractDigest!=='string'||!/^[a-f0-9]{64}$/.test(body.contractDigest)))||body.seq!==i+1||body.id!=='r'+(i+1)||body.previousHash!==previousHash||sha256(previousHash+':'+canonicalJson(body))!==hash) return false;
    previousHash=hash;
   }
   return true;

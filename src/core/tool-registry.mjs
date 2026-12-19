@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { canonicalJson } from './journal.mjs';
 const NAME=/^[a-z][a-z0-9_]{1,63}$/;
 const RISKS=new Set(['read','write','external']);
 const APPROVAL_POLICIES=new Set(['never','policy','always']);
@@ -7,6 +9,21 @@ const IDEMPOTENCY_MODES=new Set(['required','per_call']);
 const TOKEN=/^[a-z][a-z0-9._:-]{1,95}$/;
 const FORBIDDEN_KEYS=new Set(['__proto__','prototype','constructor']);
 const own=(value,key)=>Object.prototype.hasOwnProperty.call(value,key);
+
+/** Stable fingerprint of the executable tool contract; availability is intentionally excluded. */
+export function toolContractDigest(tool) {
+ if(!tool||typeof tool.name!=='string')throw new Error('TOOL_CONTRACT_INVALID');
+ const contract={
+  schema:'nyaninja/tool-contract/v1',name:tool.name,version:tool.version??'1.0.0',
+  description:String(tool.description??'').slice(0,24000),risk:tool.risk,
+  capabilities:[...(tool.capabilities??[])].sort(),effects:[...(tool.effects??[])].sort(),
+  approvalPolicy:tool.approvalPolicy??(tool.risk==='external'?'always':'policy'),
+  idempotency:tool.idempotency??'required',timeoutMs:tool.timeoutMs??null,
+  concurrency:tool.concurrency??'serial',pauseRunBudget:tool.pauseRunBudget===true,
+  inputSchema:tool.inputSchema??{type:'object'},outputSchema:tool.outputSchema??null
+ };
+ return createHash('sha256').update(canonicalJson(contract)).digest('hex');
+}
 
 /** Validate the bounded JSON-Schema subset used at the trusted executor boundary. */
 export function validateToolArguments(schema, value) {
@@ -118,8 +135,9 @@ export class ToolRegistry {
   if(timeoutMs!==null&&(!Number.isInteger(timeoutMs)||timeoutMs<100||timeoutMs>300000))throw new Error('TOOL_TIMEOUT_INVALID');
   if(typeof availability!=='boolean')throw new Error('TOOL_AVAILABILITY_INVALID');
   for(const key of ['inputSchema','outputSchema'])if(tool[key]!==undefined&&!isPlainObject(tool[key]))throw new Error('TOOL_SCHEMA_INVALID:'+key);
+  const contractDigest=toolContractDigest({name:tool.name,version,description:tool.description,risk:tool.risk,capabilities,effects,approvalPolicy,idempotency,timeoutMs,concurrency,pauseRunBudget,inputSchema,outputSchema});
   this.#tools.set(tool.name,Object.freeze({
-   name:tool.name,version,description:tool.description.slice(0,24000),risk:tool.risk,
+   name:tool.name,version,contractDigest,description:tool.description.slice(0,24000),risk:tool.risk,
    capabilities:Object.freeze(capabilities),effects:Object.freeze(effects),
    approvalPolicy,idempotency,timeoutMs,availability,concurrency,pauseRunBudget,
    inputSchema,
@@ -144,8 +162,8 @@ export class ToolRegistry {
   return [...this.#tools.values()]
    .filter(tool=>includeUnavailable||tool.availability)
    .filter(tool=>allowed===null||(tool.capabilities.length>0&&tool.capabilities.every(capability=>allowed.has(capability))))
-   .map(({name,version,description,inputSchema,outputSchema,capabilities,effects,approvalPolicy,idempotency,timeoutMs})=>({
-    name,version,description,inputSchema,...(outputSchema?{outputSchema}:{}),
+   .map(({name,version,contractDigest,description,inputSchema,outputSchema,capabilities,effects,approvalPolicy,idempotency,timeoutMs})=>({
+    name,version,contractDigest,description,inputSchema,...(outputSchema?{outputSchema}:{}),
     capabilities,effects,approvalPolicy,idempotency,...(timeoutMs?{timeoutMs}:{})
    }));
  }

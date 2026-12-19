@@ -277,7 +277,7 @@ export async function runAgent({
   upsertGuidance(messages);
   upsertGuidance(baseMessages);
  }
- const record=async entry=>{const receipt=await journal.append(entry);allReceipts.push(receipt);return receipt;};
+ const record=async entry=>{const registeredTool=entry?.kind==='tool'?registry.get(entry.name):null;const journalEntry=registeredTool?.contractDigest?{...entry,contractDigest:registeredTool.contractDigest}:entry;const receipt=await journal.append(journalEntry);allReceipts.push(receipt);return receipt;};
  await record({
   kind:'cognition',name:'system.self_model_snapshot',status:'completed',
   input:{schema:systemSelfModel.schema,digest:systemSelfModel.digest,runId},
@@ -647,9 +647,44 @@ export async function runAgent({
    const key='act_'+digest(idempotencyMaterialScoped).slice(0,32);
    let prior=await idempotency.get(key);
    if(prior) {
+    if(prior.status==='started') {
+     const leaseExpiry=Date.parse(prior.leaseExpiresAt??'');
+     if(Number.isFinite(leaseExpiry)&&leaseExpiry>now()) prior={...prior,status:'in_progress'};
+     else {
+      await idempotency.update(key,{runId,...prior,status:'unknown',recoveryReason:'EXECUTION_LEASE_EXPIRED_OUTCOME_UNKNOWN'});
+      prior=await idempotency.get(key)??{...prior,status:'unknown'};
+     }
+    }
+    const hasPriorContractDigest=typeof prior.contractDigest==='string'&&/^[a-f0-9]{64}$/.test(prior.contractDigest);
+    const contractChanged=hasPriorContractDigest&&prior.contractDigest!==tool.contractDigest;
+    const legacyReceiptWithoutContract=!hasPriorContractDigest&&['completed','unknown'].includes(prior.status);
+    if((contractChanged||legacyReceiptWithoutContract)&&prior.status!=='in_progress') {
+     const recoveryReason=contractChanged?'TOOL_CONTRACT_CHANGED_DURING_RECOVERY':'LEGACY_RECEIPT_WITHOUT_CONTRACT_IDENTITY';
+     if(prior.status==='started'||prior.status==='unknown') {
+      try {
+       await idempotency.update(key,{
+        runId,status:'unknown',executionId:prior.executionId??null,operationId:prior.operationId??key,
+        tool:tool.name,arguments:call.arguments,
+        ...(hasPriorContractDigest?{contractDigest:prior.contractDigest}:{}),
+        recoveryReason
+       });
+      } catch { /* Immutable terminal records remain blocked from replay below. */ }
+     }
+     const receipt=await record({
+      kind:'tool',name:tool.name,status:'unknown',input:call.arguments,
+      output:{reason:recoveryReason,priorContractDigest:prior.contractDigest??null,currentContractDigest:tool.contractDigest,effectState:'reconciliation_required'}
+     });
+     const recoveryHint='Do not repeat this operation or rely on its old output. Inspect the current external/project state and reconcile the effect before continuing.';
+     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
+      status:'unknown',reason:recoveryReason,priorContractDigest:prior.contractDigest??null,
+      currentContractDigest:tool.contractDigest,recoveryHint,receipt:receipt.id
+     })});
+     emit({type:'agent.tool_contract_mismatch',name:tool.name,reason:recoveryReason,receipt:receipt.id});
+     continue;
+    }
     // A provider-backed, read-only reconciliation may prove that an interrupted effect completed.
     // It may never authorize replay; ambiguous or absent evidence leaves the operation unknown.
-    if(prior.status==='unknown'&&typeof tool.reconcile==='function') {
+    if(prior.status==='unknown'&&prior.contractDigest===tool.contractDigest&&typeof tool.reconcile==='function') {
      let reconciliation=null;
      try { reconciliation=await tool.reconcile(call.arguments,{runId,operationId:prior.operationId??key,executionId:prior.executionId??null,idempotencyKey:key,signal}); }
      catch { reconciliation=null; }
@@ -762,10 +797,10 @@ export async function runAgent({
    await idempotency.create(key,{runId,
     status:'started',executionId,operationId:key,startedAt:toolStartedAt,
     leaseExpiresAt:new Date(now()+toolTimeoutMs+5000).toISOString(),
-    tool:tool.name,arguments:call.arguments
+    tool:tool.name,arguments:call.arguments,contractDigest:tool.contractDigest
    });
    const controller=new AbortController(); let timer,abortListener;
-   if(signal?.aborted){await drain();await idempotency.update(key,{runId,status:'cancelled',executionId,tool:tool.name,arguments:call.arguments});return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};}
+   if(signal?.aborted){await drain();await idempotency.update(key,{runId,status:'cancelled',executionId,tool:tool.name,arguments:call.arguments,contractDigest:tool.contractDigest});return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};}
    const executionStartedAt=now();
    let activeBudgetResumed=false;
    const resumeActiveBudget=()=>{
@@ -799,7 +834,7 @@ export async function runAgent({
     let receiptOutput=output;
     try { if (typeof tool.toReceiptOutput === 'function') receiptOutput=tool.toReceiptOutput({output}); }
     catch { receiptOutput={status:'output_redacted',reason:'RECEIPT_TRANSFORM_FAILED'}; }
-    await idempotency.update(key,{runId,status:'completed',executionId,tool:tool.name,arguments:call.arguments,output:receiptOutput});
+    await idempotency.update(key,{runId,status:'completed',executionId,tool:tool.name,arguments:call.arguments,contractDigest:tool.contractDigest,output:receiptOutput});
     const receipt=await record({kind:'tool',name:tool.name,status:'ok',input:call.arguments,output:receiptOutput,startedAt:toolStartedAt});
     let modelContent=bounded({output:receiptOutput,receipt:receipt.id});
     try {
@@ -816,7 +851,7 @@ export async function runAgent({
     // A read has no external side effect to reconcile; owner cancellation is a known terminal outcome.
     // Writes and external effects remain unknown because aborting the caller cannot prove rollback.
     const status=interrupted&&tool.risk==='read'?'cancelled':(error?.message==='TOOL_TIMEOUT_UNKNOWN'||error?.message==='RUN_TIME_BUDGET'||error?.message==='TOOL_OUTPUT_SCHEMA_INVALID'||interrupted)?'unknown':'failed';
-    await idempotency.update(key,{runId,status,executionId,operationId:key,tool:tool.name,arguments:call.arguments});
+    await idempotency.update(key,{runId,status,executionId,operationId:key,tool:tool.name,arguments:call.arguments,contractDigest:tool.contractDigest});
     const diagnostic=safeToolDiagnostic(error?.message||error);
     const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{error:diagnostic,idempotencyKey:key,operationId:key,effectState:status==='unknown'?'reconciliation_required':'failed',...(error?.validation?{validation:error.validation}:{})},startedAt:toolStartedAt});
     const rawFailure=String(error?.message||'TOOL_EXECUTION_FAILED');
