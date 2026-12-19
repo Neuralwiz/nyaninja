@@ -912,6 +912,8 @@ export function reduceMission(current, event) {
         }
         delivery = Object.freeze({
           ...candidate,
+          ...(Array.isArray(candidate.plannedRunnerTaskIds)
+            ? { plannedRunnerTaskIds: Object.freeze([...candidate.plannedRunnerTaskIds]) } : {}),
           checks: Object.freeze(candidate.checks.map(check => Object.freeze({ ...check }))),
           runnerEvidence: Object.freeze(candidate.runnerEvidence.map(item => Object.freeze({
             ...item, missionFence: item.missionFence ? Object.freeze({ ...item.missionFence }) : null
