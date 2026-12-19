@@ -116,7 +116,7 @@ export function createBrowserTools({
       return output;
     },
     toModelOutput: ({ output }) => output?.status === 'ok'
-      ? withImage('browser_snapshot ok. Use refs from this snapshot with browser_act or browser_act_sequence' + (output.marked ? '; the screenshot shows each ref as a labelled box' : '') + '.\n' + snapshotModelText(output.snapshot) + noticeText(output), output, true)
+      ? withImage('browser_snapshot ok. Use refs from this snapshot with browser_act or browser_act_sequence' + (output.marked ? '; the screenshot shows each ref as a labelled box' : '') + '.\nWorld state: ' + JSON.stringify(output.worldState ?? null) + '\n' + snapshotModelText(output.snapshot) + noticeText(output), output, true)
       : [{ type: 'input_text', text: JSON.stringify({ status: output?.status, reason: output?.reason }) + noticeText(output) }],
     toReceiptOutput: ({ output }) => browserReceipt(output)
   };
@@ -495,7 +495,12 @@ export function createBrowserTools({
   };
 
 
-  if (!files) return [snapshot, act, sequence, siteAudit, tabs, read, find, extract, devtools];
+  const attachWorldStateControls = tools => {
+    tools.invalidateWorldState = () => worldState.invalidate('active');
+    tools.currentWorldState = () => worldState.current('active');
+    return tools;
+  };
+  if (!files) return attachWorldStateControls([snapshot, act, sequence, siteAudit, tabs, read, find, extract, devtools]);
 
   const download = {
     name: 'browser_download',
@@ -568,7 +573,7 @@ export function createBrowserTools({
     toModelOutput: ({ output }) => withImage('browser_upload ' + (output?.status ?? 'failed') + ': ' + JSON.stringify({ status: output?.status, reason: output?.reason ?? null, filename: output?.filename, size: output?.size }) + noticeText(output), output, true),
     toReceiptOutput: ({ output }) => browserReceipt(output)
   };
-  return [snapshot, act, sequence, siteAudit, tabs, read, find, extract, devtools, download, upload];
+  return attachWorldStateControls([snapshot, act, sequence, siteAudit, tabs, read, find, extract, devtools, download, upload]);
 }
 
 /** RFC 4180 CSV: every cell quoted when needed, rows separated by CRLF. */
