@@ -14,21 +14,20 @@
 .tool-cards {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin: 8px 0 14px;
+  gap: 2px;
+  margin: 6px 0 12px;
 }
 
 .tool-card {
   position: relative;
   display: grid;
-  grid-template-columns: 28px 1fr;
+  grid-template-columns: 24px minmax(0, 1fr);
   gap: 10px;
   align-items: start;
-  padding: 11px 13px 11px 12px;
+  padding: 8px 10px;
   border-radius: var(--radius-md);
-  background: var(--ink-3);
-  border: 1px solid var(--line-2);
-  backdrop-filter: blur(16px);
+  background: transparent;
+  border: 1px solid transparent;
   font-size: var(--fs-sm);
   transition: border-color var(--fast) var(--ease), background var(--fast) var(--ease);
 }
@@ -52,7 +51,7 @@
 
 .tool-card[data-status="done"],
 .tool-card[data-status="ok"] {
-  border-color: var(--ok-line);
+  border-color: transparent;
 }
 .tool-card[data-status="done"]::before,
 .tool-card[data-status="ok"]::before { background: var(--ok); }
@@ -62,7 +61,8 @@
   border-color: var(--bad-line);
   background: var(--bad-soft);
 }
-.tool-card[data-status="error"]::before { background: var(--bad); }
+.tool-card[data-status="error"]::before,
+.tool-card[data-status="failed"]::before { background: var(--bad); }
 
 .tool-icon {
   width: 22px;
@@ -89,7 +89,7 @@
   color: var(--text-3);
   font-size: var(--fs-xs);
   line-height: 1.4;
-  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
 }
 
 /* Modern plan checklist */
@@ -228,7 +228,7 @@
   height: 6px;
   border-radius: 50%;
   background: var(--accent);
-  animation: pulse 1.4s ease-in-out infinite;
+  flex: 0 0 6px;
 }
 .reasoning-chain { padding: 2px 0 4px; }
 .reasoning-step {
@@ -264,7 +264,8 @@
   background: var(--ink-3);
   border: 1px solid var(--line-2);
   font-size: var(--fs-xs);
-  backdrop-filter: blur(8px);
+  min-width: 0;
+  flex-wrap: wrap;
 }
 .mission-phase {
   font-weight: 650;
@@ -292,7 +293,7 @@
   color: var(--bad);
   background: var(--bad-soft);
 }
-.mission-detail { color: var(--text-3); flex: 1; }
+.mission-detail { color: var(--text-3); flex: 1; min-width: 0; overflow-wrap: anywhere; }
 
 /* Suggestions more refined */
 .suggestions {
@@ -342,7 +343,24 @@
   .tool-card[data-status="running"]::before,
   .turn-plan li[data-status="in_progress"]::before,
   .reasoning summary::before,
-  .message-body.is-draft > :last-child::after {
+  .message-body.is-draft > :last-child::after,
+  .message-body.streaming::after {
     animation: none;
   }
+}
+
+/* Keyboard access and narrow-screen resilience without hiding evidence. */
+.sources-read summary:focus-visible,
+.reasoning summary:focus-visible,
+.suggestion:focus-visible,
+.sources-read a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.sources-read a, .sources-read span, .tool-name { overflow-wrap: anywhere; }
+@media (max-width: 700px) {
+  .tool-card { padding: 7px 8px; gap: 8px; }
+  .mission-status { gap: 6px; padding: 8px 10px; }
+  .sources-read summary, .reasoning summary { min-height: 44px; }
+  .suggestion { min-height: 44px; }
 }
