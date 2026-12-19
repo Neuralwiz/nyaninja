@@ -10,6 +10,8 @@ test('expanded Studio preview has one edge-to-edge scene contract', () => {
     /\.studio\.preview-expanded\s+\.scene\s*\{[^}]*inset:\s*0;/s,
     'expanded preview must cover the complete viewport'
   );
+  assert.match(css, /\.studio\.preview-expanded\s+\.scene\s*\{[^}]*position:\s*fixed;/s,
+    'expanded preview must escape the Studio rail and anchor to the viewport');
   assert.doesNotMatch(
     css,
     /\.studio\.preview-expanded\s+\.scene\s*\{\s*inset:\s*var\(--studio-header-height\)/,
