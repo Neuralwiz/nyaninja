@@ -278,6 +278,7 @@ export function createBrowserTools({
         : payload && !payload.error
         ? { status: 'ok', action: request.op, tabs: payload.tabs ?? [], url: payload.url ?? null, title: payload.title ?? null, notice: noticeOf(raw), screenshot: request.op === 'list' ? null : deliverableScreenshot(evidence) }
         : { status: 'failed', action: request.op, reason: payload?.error ?? safeError(raw), tabs: payload?.tabs ?? [], notice: noticeOf(raw), screenshot: null };
+      if (request.op === 'switch' || request.op === 'open' || scopeInvalidated) worldState.invalidate('active');
       emit({ type: 'execution.browser_completed', tool: 'browser_tabs', status: output.status, success: output.status === 'ok' });
       return output;
     },
