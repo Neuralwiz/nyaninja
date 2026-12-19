@@ -530,6 +530,7 @@ const WORKSPACE_TOOL_CAPABILITIES = Object.freeze([
   'workspace.read', 'workspace.write', 'workspace.history.read', 'workspace.delete'
 ]);
 const MISSION_TOOL_CAPABILITIES = Object.freeze(['mission.plan.commit']);
+const MISSION_RESEARCH_TOOL_CAPABILITIES = Object.freeze(['mission.research']);
 const MISSION_EXPERIMENT_TOOL_CAPABILITIES = Object.freeze(['mission.experiment.propose']);
 const MEMORY_TOOL_CAPABILITIES = Object.freeze(['project.memory']);
 const MISSION_EXECUTION_TOOL_CAPABILITIES = Object.freeze(['mission.execute']);
@@ -3796,7 +3797,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       if (!projectCoordinator || !missionId || !missionRunStarted) {
         return { allowed: false, reason: 'MISSION_RESEARCH_JOURNAL_UNAVAILABLE' };
       }
-      if (tool.risk !== 'read' || (tool.capabilities ?? []).length !== 0) {
+      if (tool.risk !== 'read' || (tool.capabilities ?? []).length !== 1 ||
+          tool.capabilities[0] !== MISSION_RESEARCH_TOOL_CAPABILITIES[0]) {
         return { allowed: false, reason: 'MISSION_RESEARCH_TOOL_POLICY_MISMATCH' };
       }
       return { allowed: true };
@@ -4351,6 +4353,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       ...(projectCoordinator && projectOwned ? WORKSPACE_TOOL_CAPABILITIES : []),
       ...(projectCoordinator && projectOwned ? ['github.connection.read', 'github.repositories.read'] : []),
       ...(projectCoordinator && projectOwned && missionId ? MEMORY_TOOL_CAPABILITIES : []),
+      ...(projectCoordinator && missionId && missionRunStarted ? MISSION_RESEARCH_TOOL_CAPABILITIES : []),
       ...(executionAgent && projectCoordinator ? EXECUTION_TOOL_CAPABILITIES.filter(capability => !['browser.inspect', 'browser.interact', 'browser.handoff'].includes(capability)) : []),
       ...(browserExecutionReady ? ['browser.inspect', 'browser.interact'] : []),
       ...(handoffReadiness.available ? ['browser.handoff'] : []),
