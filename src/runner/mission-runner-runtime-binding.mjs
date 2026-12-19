@@ -169,6 +169,8 @@ export function createMissionRunnerJobResolver({ coordinator, capabilityBindings
         importReceipt.commitSha !== record.resolvedCommitSha ||
         importReceipt.treeSha !== record.upstreamTreeSha ||
         importReceipt.manifestSha256 !== record.manifestSha256 ||
+        !Number.isSafeInteger(importReceipt.revision) || importReceipt.revision < 1 ||
+        !sha256.test(importReceipt.receiptSha256 ?? '') ||
         importVerification?.verification?.status !== 'verified' ||
         importVerification.verification.receiptSha256 !== importReceipt.receiptSha256 ||
         importVerification.receipt?.receiptSha256 !== importReceipt.receiptSha256) {
