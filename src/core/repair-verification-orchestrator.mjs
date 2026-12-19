@@ -150,6 +150,7 @@ function collectRunnerDeliveryEvidence(events, mission, projectId, missionId) {
         payload?.planDigest === mission?.planDigest) settlements.push(event);
   }
   if (!runners.size && !settlements.length) return { status: 'not_run', items: [], reason: null };
+  if (runners.size > 64 || settlements.length > 64) return { status: 'unknown', items: [], reason: 'MISSION_RUNNER_EVIDENCE_LIMIT_EXCEEDED' };
   if (!runners.size || !settlements.length) return { status: 'unknown', items: [], reason: 'MISSION_RUNNER_SETTLEMENT_PAIR_MISSING' };
   const items = [];
   let failed = false;
@@ -514,7 +515,16 @@ export function createRepairVerificationOrchestrator({
           : runnerEvidence.status === 'unknown' ? 'unknown' : status,
         checks
       };
-      const finalEvidence = evidenceDigest(delivery);
+      let finalEvidence = evidenceDigest(delivery);
+      const deliveryValidation = verifyMissionDeliveryEvidence(delivery, finalEvidence, {
+        projectId, missionId, sourceRevision: state.sourceRevision
+      });
+      if (deliveryValidation.status !== delivery.status) {
+        delivery.status = 'unknown';
+        delivery.runnerEvidenceStatus = 'unknown';
+        delivery.runnerEvidenceReason = deliveryValidation.reason ?? 'MISSION_DELIVERY_VALIDATION_FAILED';
+        finalEvidence = evidenceDigest(delivery);
+      }
       await append(projectId, missionId, 'mission.repair_verification_completed', {
         ...base, evidenceDigest: finalEvidence, deliverySchema: delivery.schema,
         deliveryDigest: finalEvidence, delivery, deliveryStatus: delivery.status, status
