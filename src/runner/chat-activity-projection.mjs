@@ -98,6 +98,9 @@ export function projectChatAgentActivityFromEvent(event, {
   if (typeof event.kind === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(event.kind)) details.diagnosticKind = event.kind;
   if (['supports_hypothesis', 'refutes_hypothesis', 'inconclusive'].includes(event.outcome)) details.outcome = event.outcome;
   if (typeof event.evidenceSha256 === 'string' && /^[a-f0-9]{64}$/.test(event.evidenceSha256)) details.evidenceSha256 = event.evidenceSha256;
+  if (typeof event.experimentSha256 === 'string' && /^[a-f0-9]{64}$/.test(event.experimentSha256)) details.experimentSha256 = event.experimentSha256;
+  if (typeof event.targetDigest === 'string' && /^[a-f0-9]{64}$/.test(event.targetDigest)) details.targetDigest = event.targetDigest;
+  if (typeof event.evaluatorSha256 === 'string' && /^[a-f0-9]{64}$/.test(event.evaluatorSha256)) details.evaluatorSha256 = event.evaluatorSha256;
   if (typeof event.evidenceGraphFingerprint === 'string' && /^[a-f0-9]{64}$/.test(event.evidenceGraphFingerprint)) details.evidenceGraphFingerprint = event.evidenceGraphFingerprint;
   if (typeof event.rootCause === 'string') details.rootCause = safeChatActivityText(event.rootCause, 120);
   if (['RESOLVED', 'SHIFTED', 'PROGRESSED', 'STAGNATED', 'REGRESSED', 'unknown'].includes(event.transition)) details.transition = event.transition;
@@ -463,7 +466,7 @@ export function projectChatActivityFromEvents(events, limit = 120, filter = {}) 
       const details = {};
       for (const key of ['step', 'missionCount', 'messageCount', 'toolName', 'toolNames', 'subject', 'toolPurpose', 'path', 'provider', 'model', 'status', 'stage',
         'reason', 'action', 'reviewStatus', 'transition', 'progressed', 'repeated', 'selectedCandidateId', 'candidateCount', 'maxAttempts', 'index', 'total', 'hypothesisCount', 'fileCount', 'revision', 'exitCode', 'memoryBackfillComplete',
-        'hypothesisId', 'diagnosticKind', 'outcome', 'evidenceSha256', 'evidenceGraphFingerprint', 'rootCause', 'sourceMutationCount', 'stdoutBytes',
+        'hypothesisId', 'diagnosticKind', 'outcome', 'evidenceSha256', 'experimentSha256', 'targetDigest', 'evaluatorSha256', 'evidenceGraphFingerprint', 'rootCause', 'sourceMutationCount', 'stdoutBytes',
         'stderrBytes', 'outputTruncated', 'attempt', 'maxRetries', 'nextAttempt', 'errorCount',
         'canvasCount', 'artifactDigest', 'browserStatus', 'responsiveStatus', 'elapsedMs', 'assetId', 'gameObjectId', 'animationState', 'sequenceId', 'frameIndex', 'missingReferenceCount', 'passedMechanics', 'failedMechanics', 'notRunMechanics']) {
         const value = item.details?.[key];
