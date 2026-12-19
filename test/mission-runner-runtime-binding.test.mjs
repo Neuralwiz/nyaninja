@@ -7,6 +7,7 @@ import {
   createMissionRunnerRuntimeBinding,
   parseMissionRunnerCapabilityBindings
 } from '../src/runner/mission-runner-runtime-binding.mjs';
+import { githubRepositoryWorkspaceImportId } from '../src/runner/github-repository-workspace-bridge.mjs';
 
 const digest = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
 const projectId = 'a'.repeat(32);
@@ -47,6 +48,17 @@ function makeCoordinator({ record = makeSnapshot(), workspace = {
   snapshotId: 'f'.repeat(32), revision: 8, manifestSha256: '1'.repeat(64)
 } } = {}) {
   const calls = [];
+  const importId = githubRepositoryWorkspaceImportId({
+    projectId, snapshotId: record.snapshotId, repository: record.repository,
+    commitSha: record.resolvedCommitSha, treeSha: record.upstreamTreeSha,
+    manifestSha256: record.manifestSha256
+  });
+  const importReceipt = {
+    status: 'imported', projectId, snapshotId: record.snapshotId, importId,
+    repository: record.repository, commitSha: record.resolvedCommitSha,
+    treeSha: record.upstreamTreeSha, manifestSha256: record.manifestSha256,
+    receiptSha256: '2'.repeat(64), revision: 7
+  };
   return {
     calls,
     async listGitHubRepositorySnapshots(input) {
@@ -56,6 +68,14 @@ function makeCoordinator({ record = makeSnapshot(), workspace = {
     async getGitHubRepositorySnapshot(input) {
       calls.push(['get', input]);
       return record;
+    },
+    async getWorkspaceRepositoryImportReceipt(input) {
+      calls.push(['import-receipt', input]);
+      return importReceipt;
+    },
+    async verifyWorkspaceRepositoryImportReceipt(input) {
+      calls.push(['verify-import', input]);
+      return { receipt: importReceipt, verification: { status: 'verified', receiptSha256: importReceipt.receiptSha256 } };
     },
     async createWorkspaceExecutionSnapshot() {
       calls.push(['workspace']);
@@ -83,7 +103,7 @@ test('trusted resolver selects only the configured repository snapshot and pins 
   assert.deepEqual(result.workspaceSnapshot, {
     snapshotId: 'f'.repeat(32), revision: 8, manifestSha256: '1'.repeat(64)
   });
-  assert.deepEqual(coordinator.calls.map(item => item[0]), ['list', 'get', 'workspace']);
+  assert.deepEqual(coordinator.calls.map(item => item[0]), ['list', 'get', 'import-receipt', 'verify-import', 'workspace']);
 });
 
 test('resolver rejects a repository snapshot whose manifest digest was altered', async () => {
