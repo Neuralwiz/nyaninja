@@ -142,12 +142,10 @@ export function createNyaNinjaRuntime({
       const scope = 'mission:' + context.missionId;
       // Refresh built-in journal attention on every dispatch decision. Optional
       // external sensors add runner/resource observations; they do not replace it.
-      const readiness = await evaluateMissionReadiness({ scope });
-      if (typeof getMissionPostureSignals === 'function') {
-        const signals = await getMissionPostureSignals({ ...context, telemetry });
-        if (!Array.isArray(signals)) throw new Error('RUNTIME_POSTURE_SIGNALS_INVALID');
-        missionPosture.observe({ scope, signals });
-      }
+      const externalSignals = typeof getMissionPostureSignals === 'function'
+        ? await getMissionPostureSignals({ ...context, telemetry }) : [];
+      if (!Array.isArray(externalSignals)) throw new Error('RUNTIME_POSTURE_SIGNALS_INVALID');
+      const readiness = await evaluateMissionReadiness({ scope, additionalSignals: externalSignals });
       const currentPosture = missionPosture.getPosture(scope);
       return {
         ...missionPosture.getConcurrencyBudget({
@@ -325,10 +323,13 @@ export function createNyaNinjaRuntime({
   // Bridge journal-backed attention into the shared scoped readiness field.
   // Only signals with observed journal receipts can raise protective posture.
   const evaluateMissionReadiness = async ({ scope = missionId ? 'mission:' + missionId : 'run:' + runId,
-    currentFocusId = null, maxFocus = 5, limit = 48, nowMs = Date.now() } = {}) => {
+    currentFocusId = null, maxFocus = 5, limit = 48, nowMs = Date.now(), additionalSignals = [] } = {}) => {
     const signals = deriveAttentionSignalsFromJournal(sharedJournal.entries, { limit });
     const attention = await evaluateCognitiveAttention({ signals, currentFocusId, maxFocus });
     const sourceById = new Map(signals.map(signal => [signal.id, signal]));
+    if (!Array.isArray(additionalSignals) || additionalSignals.length > 32) {
+      throw new Error('RUNTIME_READINESS_SENSOR_INPUT_INVALID');
+    }
     const postureSignals = attention.ranked.map(item => {
       const source = sourceById.get(item.id);
       const observed = source?.evidence?.some(evidence => evidence.kind === 'observed');
@@ -339,6 +340,12 @@ export function createNyaNinjaRuntime({
         ttlMs: item.kind === 'blocker' ? 45_000 : 30_000
       };
     });
+    postureSignals.push(...additionalSignals.map(signal => ({
+      id: 'sensor:' + signal.id,
+      score: signal.score,
+      evidence: signal.evidence ?? 'observed',
+      ttlMs: signal.ttlMs
+    })));
     const posture = missionPosture.observe({ scope, signals: postureSignals, nowMs });
     const preparation = posture.level === 'protective'
       ? ['pause_new_dispatch', 'preserve_current_checkpoint', 'require_fresh_verification_before_resume']
@@ -347,9 +354,19 @@ export function createNyaNinjaRuntime({
         : posture.level === 'alert'
           ? ['increase_observation', 'prepare_alternative_strategy']
           : ['continue_normal_observation'];
+    const receipt = await sharedJournal.append({
+      kind: 'cognition', name: 'mission.readiness_evaluated', status: 'completed',
+      input: { scope, attentionSignalCount: attention.signalCount },
+      output: {
+        level: posture.level, score: posture.score,
+        activeSignalCount: posture.activeSignalCount,
+        preparation, actionTaken: false, permissionsChanged: false
+      }
+    });
     return Object.freeze({
       schema: 'nyaninja/mission-readiness/v1', scope, posture, attention,
       preparation: Object.freeze(preparation),
+      journalReceipt: { id: receipt.id, hash: receipt.hash },
       execution: 'not_performed',
       permissionsChanged: false
     });
