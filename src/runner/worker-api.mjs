@@ -38,6 +38,7 @@ import { auditProjectAssetUsage, collectRenderedAnimationAssetEvidence, collectR
 import { inspectRasterImage, buildGameAssetAnimationSequence } from '../core/game-asset-animation-sequence.mjs';
 import { createGameAssetSetTool, composeAssetPrompt, backgroundDirective } from '../core/game-asset-set.mjs';
 import { createGameAssetRasterTool } from '../core/game-asset-raster-tool.mjs';
+import { createGameAssetInspectionTool } from '../core/game-asset-inspection.mjs';
 import { createGameAssetProceduralSpriteTool } from '../core/game-asset-procedural-sprite-tool.mjs';
 import { ART_BIBLE_PATH, parseArtBible, serializeArtBible, styleBibleText as artBibleStyleText } from '../core/game-art-bible.mjs';
 import { createGameSpriteAnimator } from '../core/game-asset-animation-runtime.mjs';
@@ -3220,6 +3221,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       });
       // Free deterministic raster processing is available independently of paid image generation.
       if (typeof env.GAME_ASSETS?.get === 'function') {
+        registry.register(createGameAssetInspectionTool({ projectCoordinator, bucket: env.GAME_ASSETS, projectId }));
         registry.register(createGameAssetRasterTool({ projectCoordinator, bucket: env.GAME_ASSETS, projectId }));
         registry.register(createGameAssetProceduralSpriteTool({ projectCoordinator, projectId }));
       }
