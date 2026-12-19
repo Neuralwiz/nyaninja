@@ -2,7 +2,7 @@ import { CHAT_IMAGE, CHAT_IMAGE_LIMIT, chatEvent, chatSseResponse, validChatImag
 import { missionHistoryFromEvents, projectChatMessagesFromEvents, buildProjectMemoryContext } from './project-memory-projection.mjs';
 import { projectChatAgentActivityFromEvent, projectChatActivityFromEvents } from './chat-activity-projection.mjs';
 export { projectChatMessagesFromEvents, buildProjectMemoryContext, projectChatActivityFromEvents };
-import { chatAgentPolicy, chatReasoningEffort, chatModelForMessage, isQuickBoundedGameRequest, shouldResumeRepairVerification, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel } from './chat-policy.mjs';
+import { chatAgentPolicy, chatReasoningEffort, chatModelForMessage, isSoftwareEngineeringIntent, isQuickBoundedGameRequest, shouldResumeRepairVerification, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel } from './chat-policy.mjs';
 export { chatAgentPolicy, chatReasoningEffort, isQuickBoundedGameRequest, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel };
 export { publicRepairControlEnvironment } from './worker-environment.mjs';
 import { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildPlayableArtifactEvent, buildArtifactStreamEvents } from './artifact-browser-contract.mjs';
@@ -52,6 +52,7 @@ import { extractGameClaims, compactLedger, ledgerRepairBrief } from '../core/gam
 import { validateGameRequirementContract, assertGameDesignReady, isGameWorkIntent } from '../core/game-requirement-contract.mjs';
 import { validateRequirementContract } from '../core/requirement-contract.mjs';
 import { createGameFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, playtestStatusLabel, createGameRuntimeKitTool, createGameMomentsTool, createSlotDesignMathTool, needsClosingRetest, closingRetestReceipt } from './game-proof-integration.mjs';
+import { createEngineeringFinishGuard } from './engineering-proof-integration.mjs';
 import { createNyaNinjaRuntime } from '../core/runtime.mjs';
 import { createXaiResponsesModel } from '../repair/xai-responses-model.mjs';
 import { runXaiSearchRequest } from './xai-search-adapter.mjs';
@@ -4342,6 +4343,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     role: 'system',
     content: 'CAPABILITY-FIRST EXECUTION CONTRACT: Before choosing a tool, inspect the runtime-derived operational self-model and the exact tools currently offered. A tool omitted from the available catalog, unavailable in this run, or missing a required capability must not be retried. After a blocked tool, follow the trusted recovery diagnosis and choose only a materially different available alternative when it can satisfy the same objective safely. For GitHub work, call github_connection_check first when it is listed. If it returns account_selection_required, ask the owner to choose one of the returned account IDs and wait; do not call github_list_repositories until an accountId is known. Then call github_list_repositories with that explicit accountId only to establish actual repository grants. These are read-only capabilities and do not expose or modify branch protection, secrets or repository administration settings. Never use terminal_exec as a substitute GitHub API adapter. Never use public web search to infer private GitHub repository settings, branch protection, secrets, collaborators or account permissions. If a GitHub operation reports authentication_required, stop private operations and ask the owner to connect or reconnect GitHub through NyaNinja Connections; never request passwords, tokens or secrets in chat. If it reports authorization_required, explain the missing repository grant or permission instead of repeatedly asking for login. Use browser_handoff for interactive login/MFA only when an authenticated browser session is actually required.'
   });
+  const gameFinishGuard = createGameFinishGuard({
+    goal: body.message,
+    buildsRemaining: () => Math.max(0, MAX_PROJECT_BUILD_ATTEMPTS - projectBuildAttempts)
+  });
+  const engineeringFinishGuard = createEngineeringFinishGuard({
+    enabled: isSoftwareEngineeringIntent(body.message) && !isGameWorkIntent(body.message)
+  });
+  const projectFinishGuard = receipts => gameFinishGuard?.(receipts) ?? engineeringFinishGuard?.(receipts) ?? null;
   let result;
   try {
     result = await runtime.runAgent({
@@ -4367,10 +4376,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     ],
     authorizeTool: authorizeChatTool,
     answerPolicy: withGameLedgerAnswerPolicy(chatAnswerPolicy({ sourceEvidence: researchEvidence })),
-    finishGuard: executionAgent && projectCoordinator ? createGameFinishGuard({
-      goal: body.message,
-      buildsRemaining: () => Math.max(0, MAX_PROJECT_BUILD_ATTEMPTS - projectBuildAttempts)
-    }) : null,
+    finishGuard: executionAgent && projectCoordinator ? projectFinishGuard : null,
     getWorkspaceRevision: typeof projectCoordinator?.getWorkspaceSnapshot === 'function'
       ? async ({ tool }) => {
           if (tool !== 'project_build') return null;
