@@ -37,6 +37,10 @@ test('one complexity decision drives model, reasoning and bounded resource profi
   assert.deepEqual(deep, {
     tier: 'deep', model: 'grok-4.7', reasoningEffort: 'medium', reason: 'explicit_complex_work'
   });
+  const resumed = classifyChatComplexity({ message: 'Upgrade NyaNinja architecture and verify the full codebase\\nFortsätt' });
+  assert.equal(resumed.tier, 'deep');
+  assert.equal(resumed.model, 'grok-4.7');
+  assert.equal(resumed.reasoningEffort, 'medium');
 });
 
 test('chat model routing uses the economical model by default and escalates complex engineering', () => {
