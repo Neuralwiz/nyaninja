@@ -604,7 +604,7 @@ async function searchWebWithXai(apiKey, query, signal, { tool = 'web_search', co
 const HANDOFF_WAIT_MS = 270_000;
 const HANDOFF_POLL_MS = 2_000;
 const ASSET_FAILURE_TEXT = Object.freeze({
-  PROJECT_ASSET_GENERATION_RUN_LIMIT: 'bildgränsen för körningen är nådd', XAI_IMAGE_PROMPT_INVALID: 'beskrivningen var för lång',
+  PROJECT_ASSET_GENERATION_FAILURE_LIMIT: 'bildtjänsten har misslyckats upprepade gånger i den här körningen', XAI_IMAGE_PROMPT_INVALID: 'beskrivningen var för lång',
   GAME_ASSET_BUDGET_EXCEEDED: 'bildbudgeten är slut', XAI_IMAGE_MODERATED: 'bildtjänsten avvisade motivet', XAI_IMAGE_TIMEOUT: 'bildtjänsten svarade inte i tid',
   PROJECT_ASSET_PATH_ALREADY_CLAIMED: 'sökvägen används redan'
 });
@@ -3315,7 +3315,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               styledPrompt = composeAssetPrompt({ styleText, assetPrompt: prompt, directive });
             }
             if (gameAssetFailedCalls >= MAX_GAME_ASSET_FAILED_CALLS_PER_RUN) {
-              throw new Error('PROJECT_ASSET_GENERATION_RUN_LIMIT');
+              throw new Error('PROJECT_ASSET_GENERATION_FAILURE_LIMIT');
             }
             const generationNumber = ++gameAssetGenerationCalls;
             let providerRequestStarted = false;
@@ -3451,7 +3451,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               assetPrompt: prompt, directive: backgroundDirective(editKind)
             });
             if (gameAssetFailedCalls >= MAX_GAME_ASSET_FAILED_CALLS_PER_RUN) {
-              throw new Error('PROJECT_ASSET_GENERATION_RUN_LIMIT');
+              throw new Error('PROJECT_ASSET_GENERATION_FAILURE_LIMIT');
             }
             const generationNumber = ++gameAssetGenerationCalls;
             let providerRequestStarted = false;
