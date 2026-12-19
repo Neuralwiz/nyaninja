@@ -1184,6 +1184,8 @@ test('adaptive strategy ranks a safe registered alternative and journals the dec
   assert.equal(result.status, 'completed');
   assert.equal(learningQuery.projectId, 'project-adaptive');
   assert.equal(learningQuery.taskType, 'adaptive-tool-recovery:unavailable_shell');
+  const blockedTool = result.receipts.find(receipt => receipt.name === 'unavailable_shell' && receipt.status === 'blocked');
+  assert.equal(blockedTool?.output?.reason, 'SHELL_EXECUTION_BLOCKED', 'the trusted registry preserves the concrete runtime blocker');
   const decision = result.receipts.find(receipt => receipt.name === 'adaptive.strategy_decision');
   assert.ok(decision);
   assert.equal(decision.status, 'ok');

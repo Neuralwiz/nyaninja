@@ -122,6 +122,8 @@ export class ToolRegistry {
   const idempotency=tool.idempotency??'required';
   const timeoutMs=tool.timeoutMs??null;
   const availability=tool.availability??true;
+  const availabilityReason=availability?null:(tool.availabilityReason??'TOOL_RUNTIME_UNAVAILABLE');
+  if(availabilityReason!==null&&(typeof availabilityReason!=='string'||! /^[A-Z][A-Z0-9_:-]{1,95}$/.test(availabilityReason)))throw new Error('TOOL_AVAILABILITY_REASON_INVALID');
   // Only side-effect-free reads may overlap inside one step; everything else runs strictly in order.
   const concurrency=tool.concurrency??'serial';
   if(concurrency!=='serial'&&concurrency!=='parallel')throw new Error('TOOL_CONCURRENCY_INVALID');
@@ -139,7 +141,7 @@ export class ToolRegistry {
   this.#tools.set(tool.name,Object.freeze({
    name:tool.name,version,contractDigest,description:tool.description.slice(0,24000),risk:tool.risk,
    capabilities:Object.freeze(capabilities),effects:Object.freeze(effects),
-   approvalPolicy,idempotency,timeoutMs,availability,concurrency,pauseRunBudget,
+   approvalPolicy,idempotency,timeoutMs,availability,availabilityReason,concurrency,pauseRunBudget,
    inputSchema,
    ...(outputSchema?{outputSchema}:{}),
    execute:tool.execute,
@@ -150,11 +152,13 @@ export class ToolRegistry {
   return this;
  }
  get(name) { return this.#tools.get(name)||null; }
- setAvailability(name, availability) {
+ setAvailability(name, availability, reason=null) {
   if(typeof availability!=='boolean')throw new Error('TOOL_AVAILABILITY_INVALID');
   const tool=this.#tools.get(name);
   if(!tool)throw new Error('TOOL_NOT_FOUND:'+String(name));
-  this.#tools.set(name,Object.freeze({...tool,availability}));
+  const availabilityReason=availability?null:(reason??tool.availabilityReason??'TOOL_RUNTIME_UNAVAILABLE');
+  if(availabilityReason!==null&&(typeof availabilityReason!=='string'||! /^[A-Z][A-Z0-9_:-]{1,95}$/.test(availabilityReason)))throw new Error('TOOL_AVAILABILITY_REASON_INVALID');
+  this.#tools.set(name,Object.freeze({...tool,availability,availabilityReason}));
   return this;
  }
  listForModel({capabilities=null,includeUnavailable=false}={}) {
@@ -162,8 +166,8 @@ export class ToolRegistry {
   return [...this.#tools.values()]
    .filter(tool=>includeUnavailable||tool.availability)
    .filter(tool=>allowed===null||(tool.capabilities.length>0&&tool.capabilities.every(capability=>allowed.has(capability))))
-   .map(({name,version,contractDigest,description,inputSchema,outputSchema,capabilities,effects,approvalPolicy,idempotency,timeoutMs})=>({
-    name,version,contractDigest,description,inputSchema,...(outputSchema?{outputSchema}:{}),
+   .map(({name,version,contractDigest,description,inputSchema,outputSchema,capabilities,effects,approvalPolicy,idempotency,timeoutMs,availabilityReason})=>({
+    name,version,contractDigest,description,inputSchema,...(outputSchema?{outputSchema}:{}),...(availabilityReason?{availabilityReason}:{}),
     capabilities,effects,approvalPolicy,idempotency,...(timeoutMs?{timeoutMs}:{})
    }));
  }

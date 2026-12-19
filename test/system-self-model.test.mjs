@@ -32,6 +32,7 @@ function registryFixture() {
       description: 'Disabled probe.',
       risk: 'read',
       availability: false,
+      availabilityReason: 'BROWSER_BINDING_MISSING',
       execute: async () => ({ ok: true })
     });
 }
@@ -69,6 +70,7 @@ test('self-model reports actual tool availability separately from authorization'
   assert.equal(model.tools.available[0].name, 'read_project');
   assert.equal(model.tools.unavailable.find(item => item.name === 'publish_site').reasons[0], 'capability_not_enabled_for_run');
   assert.equal(model.tools.unavailable.find(item => item.name === 'disabled_probe').reasons[0], 'registry_unavailable');
+  assert.equal(model.tools.unavailable.find(item => item.name === 'disabled_probe').availabilityReason, 'BROWSER_BINDING_MISSING');
   assert.equal(model.tools.available[0].approval, 'trusted_policy_decides');
   assert.equal(model.missionExecution.enabled, false);
   assert.equal(model.specialists.entries[0].writeAuthority, false);

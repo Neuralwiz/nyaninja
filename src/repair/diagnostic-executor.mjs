@@ -28,9 +28,18 @@ const clean = (value, max = 160) => typeof value === 'string'
  * that the recorded, bounded diagnostic result has not been altered.
  */
 export function verifyRepairDiagnosticReceipt(receipt, { identity: expectedIdentity = null, targetDigest = null, evaluatorSha256 = null } = {}) {
-  if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt) ||
-      receipt.schema !== REPAIR_DIAGNOSTIC_EXECUTOR_SCHEMA) return false;
-  if (receipt.status === 'not_run') return receipt.executionStatus == null && receipt.evidenceSha256 == null;
+  if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) return false;
+  // `not_run` is a deliberate absence sentinel, not an executed receipt. The repair
+  // loop may create it before the diagnostic executor is invoked, so it has no
+  // executor schema or evidence digest. Keep that shape exact and non-authoritative.
+  if (receipt.status === 'not_run') {
+    const keys = Object.keys(receipt);
+    return keys.every(key => ['schema', 'status', 'reason'].includes(key)) &&
+      (receipt.schema == null || receipt.schema === REPAIR_DIAGNOSTIC_EXECUTOR_SCHEMA) &&
+      (receipt.reason == null || (typeof receipt.reason === 'string' && receipt.reason.length <= 160)) &&
+      receipt.executionStatus == null && receipt.evidenceSha256 == null;
+  }
+  if (receipt.schema !== REPAIR_DIAGNOSTIC_EXECUTOR_SCHEMA) return false;
   if (receipt.status === 'unknown') return receipt.executionStatus !== 'completed' && receipt.evidenceSha256 == null;
   if (!['completed', 'inconclusive'].includes(receipt.status) ||
       receipt.executionStatus !== 'completed' ||
