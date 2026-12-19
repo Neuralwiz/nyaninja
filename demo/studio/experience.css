@@ -126,7 +126,7 @@ html, body { background:var(--ink-0); color:var(--text-1); }
   margin:14px 0 18px;
   padding:17px;
   border:1px solid rgba(235,240,248,.085);
-  border-radius:14px;
+  border-radius: 14px;
   background:#0c0f13;
   box-shadow:0 12px 32px -28px rgba(0,0,0,.9);
   overflow:auto;
