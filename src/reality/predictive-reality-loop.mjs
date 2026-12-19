@@ -149,10 +149,13 @@ export async function buildPredictiveRealitySnapshot({ journal, scope, attention
       permissionsChanged: false,
       execution: 'not_performed'
     });
+  const snapshotDigest = digest({ scope, phantom: phantom.timelineDigest, phantomStatus: phantom.status,
+    shadow: shadow.branches.map(branch => ({ id: branch.id, sourceSignalId: branch.sourceSignalId, preparation: branch.preparation })) });
   return Object.freeze({
     schema: PREDICTIVE_REALITY_SCHEMA,
     status: phantom.journalIntegrity === 'valid' ? 'ready' : 'blocked',
     scope,
+    snapshotDigest,
     phantom,
     shadow,
     authority: 'advisory_only',
