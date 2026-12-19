@@ -351,6 +351,7 @@ export function createBrowserTools({
       if (!['table', 'links', 'list'].includes(kind)) throw new Error('BROWSER_EXTRACT_KIND_INVALID');
       const ref = input.ref === undefined ? null : validateBrowserAction({ type: 'click', ref: input.ref }).ref;
       if (kind === 'list' && !ref) throw new Error('BROWSER_EXTRACT_REF_REQUIRED');
+      if (ref) { const stale = assertFreshSnapshot({ type: 'click', ref }); if (stale) return stale; }
       emit({ type: 'execution.browser_started', tool: 'browser_extract' });
       const raw = await runScopedBrowser(buildExtractProgram({ ref, kind }));
       const payload = evidenceOf(raw)?.nyaninja;
@@ -514,6 +515,7 @@ export function createBrowserTools({
     },
     execute: async (input = {}) => {
       const request = validateBrowserDownload(input, navigationUrlNormalizer);
+      if (request.ref) { const stale = assertFreshSnapshot({ type: 'click', ref: request.ref }); if (stale) return stale; }
       emit({ type: 'execution.browser_started', tool: 'browser_download' });
       let offset = 0, meta = null, saved = null, raw = null;
       for (let chunk = 0; chunk < 8; chunk++) {
@@ -554,6 +556,8 @@ export function createBrowserTools({
     inputSchema: { type: 'object', properties: { ref: { type: 'string', maxLength: 16 }, path: { type: 'string', maxLength: 320 } }, required: ['ref', 'path'], additionalProperties: false },
     execute: async (input = {}) => {
       const request = validateBrowserUpload(input);
+      const stale = assertFreshSnapshot({ type: 'click', ref: request.ref });
+      if (stale) return stale;
       emit({ type: 'execution.browser_started', tool: 'browser_upload' });
       let file;
       try { file = await files.read({ path: request.path }); }
