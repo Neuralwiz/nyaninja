@@ -2,6 +2,27 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createXaiResponsesModel } from '../src/repair/xai-responses-model.mjs';
 
+test('xAI stream reports reasoning activity without exposing reasoning content', async () => {
+  const events = [];
+  const model = createXaiResponsesModel({
+    apiKey: 'xai-test-secret',
+    fetchImpl: async () => new Response([
+      'data: ' + JSON.stringify({ type: 'response.reasoning_summary_text.delta', delta: 'private reasoning text' }) + '\\n\\n',
+      'data: ' + JSON.stringify({ type: 'response.reasoning_summary_text.delta', delta: 'more private reasoning' }) + '\\n\\n',
+      'data: ' + JSON.stringify({ type: 'response.completed', response: {
+        output: [{ type: 'message', content: [{ type: 'output_text', text: 'Done.' }] }]
+      } }) + '\\n\\n'
+    ].join(''), { headers: { 'content-type': 'text/event-stream' } })
+  });
+  const result = await model.complete({
+    messages: [{ role: 'user', content: 'Explain a simple fact.' }],
+    onEvent: event => events.push(event)
+  });
+  assert.equal(result.kind, 'final');
+  assert.equal(events.filter(event => event.type === 'model_progress' && event.phase === 'reasoning').length, 1);
+  assert.equal(events.some(event => JSON.stringify(event).includes('private reasoning')), false);
+});
+
 const sse = payload => new Response('data: ' + JSON.stringify(payload) + '\n\n', {
   headers: { 'content-type': 'text/event-stream' }
 });
