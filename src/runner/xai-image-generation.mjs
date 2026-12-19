@@ -20,7 +20,7 @@ export function isXaiImageOutcomeUnknown(error) {
   const code = typeof error === 'string' ? error : error?.message;
   if (typeof code !== 'string') return false;
   if (AMBIGUOUS_IMAGE_OUTCOMES.has(code)) return true;
-  const match = /^XAI_IMAGE_(?:GENERATION|EDIT)_HTTP_(\\d{3})$/.exec(code);
+  const match = /^XAI_IMAGE_(?:GENERATION|EDIT)_HTTP_(\d{3})$/.exec(code);
   if (!match) return false;
   const status = Number(match[1]);
   return status === 408 || status >= 500;
