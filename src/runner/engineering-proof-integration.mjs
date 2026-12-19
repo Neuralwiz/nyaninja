@@ -77,7 +77,8 @@ export function createEngineeringFinishGuard({ enabled = false } = {}) {
     for (let index = 0; index < rows.length; index++) {
       if (isSourceMutation(rows[index])) lastMutation = index;
       const attempt = verificationAttempt(rows[index]);
-      if (attempt) {
+      // A command that also changed source cannot establish a later verification boundary.
+      if (attempt && !isSourceMutation(rows[index])) {
         lastVerification = attempt;
         lastVerificationIndex = index;
       }
