@@ -277,7 +277,7 @@ export async function runAgent({
   upsertGuidance(messages);
   upsertGuidance(baseMessages);
  }
- const record=async entry=>{const receipt=await journal.append(entry);allReceipts.push(receipt);return receipt;};
+ const record=async entry=>{const registeredTool=entry?.kind==='tool'?registry.get(entry.name):null;const journalEntry=registeredTool?.contractDigest?{...entry,contractDigest:registeredTool.contractDigest}:entry;const receipt=await journal.append(journalEntry);allReceipts.push(receipt);return receipt;};
  await record({
   kind:'cognition',name:'system.self_model_snapshot',status:'completed',
   input:{schema:systemSelfModel.schema,digest:systemSelfModel.digest,runId},
@@ -647,9 +647,25 @@ export async function runAgent({
    const key='act_'+digest(idempotencyMaterialScoped).slice(0,32);
    let prior=await idempotency.get(key);
    if(prior) {
+    if(prior.status==='started') {
+     const leaseExpiry=Date.parse(prior.leaseExpiresAt??'');
+     if(Number.isFinite(leaseExpiry)&&leaseExpiry>now()) prior={...prior,status:'in_progress'};
+     else {
+      await idempotency.update(key,{runId,...prior,status:'unknown',recoveryReason:'EXECUTION_LEASE_EXPIRED_OUTCOME_UNKNOWN'});
+      prior=await idempotency.get(key)??{...prior,status:'unknown'};
+     }
+    }
+    const hasPriorContractDigest=typeof prior.contractDigest==='string'&&/^[a-f0-9]{64}$/.test(prior.contractDigest);
+    const contractChanged=hasPriorContractDigest&&prior.contractDigest!==tool.contractDigest;
+    const legacyReceiptWithoutContract=!hasPriorContractDigest&&prior.status!=='in_progress';
+    if((contractChanged||legacyReceiptWithoutContract)&&prior.status!=='in_progress') {
+     const recoveryReason=contractChanged?'TOOL_CONTRACT_CHANGED_DURING_RECOVERY':'LEGACY_RECEIPT_WITHOUT_CONTRACT_IDENTITY';
+     await idempotency.update(key,{runId,status:'unknown',executionId:prior.executionId??null,operationId:prior.operationId??key,tool:tool.name,arguments:call.arguments,contractDigest:tool.contractDigest,recoveryReason});
+     prior=await idempotency.get(key)??{...prior,status:'unknown',recoveryReason};
+    }
     // A provider-backed, read-only reconciliation may prove that an interrupted effect completed.
     // It may never authorize replay; ambiguous or absent evidence leaves the operation unknown.
-    if(prior.status==='unknown'&&typeof tool.reconcile==='function') {
+    if(prior.status==='unknown'&&prior.contractDigest===tool.contractDigest&&typeof tool.reconcile==='function') {
      let reconciliation=null;
      try { reconciliation=await tool.reconcile(call.arguments,{runId,operationId:prior.operationId??key,executionId:prior.executionId??null,idempotencyKey:key,signal}); }
      catch { reconciliation=null; }
