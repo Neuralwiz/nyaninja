@@ -11,7 +11,7 @@ const safeList = value => Array.isArray(value) ? [...new Set(value.filter(item =
 const hash = value => createHash('sha256').update(value).digest('hex');
 const EVALUATOR_CONTRACT = Object.freeze({
   schema: ADAPTIVE_STRATEGY_SCHEMA,
-  version: 1,
+  version: 2,
   ranking: 'capability-effect-overlap-plus-bounded-tool-history-plus-exact-scope-admitted-causal-lessons',
   evidence: 'tool-operation-receipts-are-not-goal-proof'
 });
@@ -22,9 +22,10 @@ function allowedForRun(tool, enabled) {
 }
 
 /** Snapshot only facts exposed by the trusted runtime registry. Missing adapters stay unknown. */
-export function observeAdaptiveEnvironment({ registry, toolCapabilities = null } = {}) {
+export function observeAdaptiveEnvironment({ registry, toolCapabilities = null, suppressedToolNames = [] } = {}) {
   if (typeof registry?.names !== 'function' || typeof registry?.get !== 'function') throw new Error('ADAPTIVE_ENVIRONMENT_REGISTRY_REQUIRED');
   const enabled = Array.isArray(toolCapabilities) ? new Set(safeList(toolCapabilities)) : null;
+  const suppressed = new Set(safeList(suppressedToolNames));
   const names = registry.names();
   const tools = names.slice().sort().slice(0, 128).map(name => {
     const tool = registry.get(name);
@@ -38,7 +39,7 @@ export function observeAdaptiveEnvironment({ registry, toolCapabilities = null }
       approvalPolicy: safeText(tool.approvalPolicy, 24) ?? 'policy',
       idempotency: safeText(tool.idempotency, 24) ?? 'unknown',
       availability: tool.availability === true,
-      eligible: allowedForRun(tool, enabled),
+      eligible: allowedForRun(tool, enabled) && !suppressed.has(name),
       unavailableReason: tool.availability === true ? null : safeText(tool.availabilityReason, 120)
     };
   }).filter(Boolean);
@@ -46,6 +47,7 @@ export function observeAdaptiveEnvironment({ registry, toolCapabilities = null }
     schema: 'nyaninja/adaptive-environment/v1',
     capabilityFilter: enabled === null ? 'none_supplied' : 'explicit_allowlist',
     enabledCapabilities: enabled === null ? null : [...enabled].sort(),
+    ...(suppressed.size ? { suppressedToolNames: [...suppressed].sort() } : {}),
     registeredToolCount: names.length,
     truncated: names.length > 128,
     tools
@@ -143,6 +145,7 @@ export function rankAdaptiveStrategies({
         ? (Array.isArray(admittedLessons) && admittedLessons.length ? 'exact_scope_lessons_loaded' : 'exact_scope_lookup_empty')
         : 'lookup_not_attempted'
   };
+  const suppressed = new Set(safeList(environment.suppressedToolNames));
   const stopReason = diagnosis?.stopCurrentPath ? 'owner_or_integration_handoff_required'
     : diagnosis?.category === 'invalid_arguments' ? 'correct_arguments_before_changing_strategy'
     : failedStatus !== 'blocked' && failedTool?.risk !== 'read' ? 'non_read_effect_requires_reconciliation'
@@ -155,7 +158,7 @@ export function rankAdaptiveStrategies({
       const related = new Set(safeList(failedTool.capabilities));
       for (const name of registry.names()) {
         const tool = registry.get(name);
-        if (name === failedToolName || !allowedForRun(tool, enabled) || tool.risk !== 'read') continue;
+        if (name === failedToolName || suppressed.has(name) || !allowedForRun(tool, enabled) || tool.risk !== 'read') continue;
         const matchingCapabilities = safeList(tool.capabilities).filter(value => related.has(value));
         if (!matchingCapabilities.length) continue;
         inspectionCandidates.push({ toolName: name, matchingCapabilities });
@@ -171,7 +174,7 @@ export function rankAdaptiveStrategies({
   const enabled = environment.capabilityFilter === 'explicit_allowlist' ? new Set(environment.enabledCapabilities ?? []) : null;
   const candidates = [];
   for (const name of registry.names()) {
-    if (name === failedToolName) continue;
+    if (name === failedToolName || suppressed.has(name)) continue;
     const tool = registry.get(name);
     if (!allowedForRun(tool, enabled)) continue;
     if ((RISK_LEVEL[tool.risk] ?? RISK_LEVEL.unknown) > (RISK_LEVEL[failedTool.risk] ?? RISK_LEVEL.unknown)) continue;
