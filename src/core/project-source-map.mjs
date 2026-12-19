@@ -58,7 +58,9 @@ const resolveRelative = (from, specifier, knownPaths) => {
     for (const ext of SOURCE_EXTENSIONS) candidates.push(base + ext);
     for (const ext of SOURCE_EXTENSIONS) candidates.push(path.join(base, 'index' + ext));
   }
-  return candidates.find(candidate => knownPaths.has(candidate)) ?? null;
+  const matches = [...new Set(candidates.filter(candidate => knownPaths.has(candidate)))].sort();
+  return matches.length === 1 ? { target: matches[0] } :
+    matches.length > 1 ? { ambiguous: matches } : null;
 };
 const stronglyConnected = (nodes, edges) => {
   const adjacency = new Map(nodes.map(node => [node, []]));
@@ -147,14 +149,15 @@ export async function inspectProjectSourceMap({ files = [], readFile, maxFiles =
     });
   }
   const modulePaths = new Set(modules.map(item => item.path));
-  const edges = [], unresolved = [], notInspected = [], external = [], aliases = [];
+  const edges = [], unresolved = [], notInspected = [], ambiguous = [], external = [], aliases = [];
   for (const module of modules) {
     for (const item of module.imports) {
       const candidate = { from: module.path, specifier: item.specifier, kind: item.kind, line: item.line };
       if (item.specifier.startsWith('./') || item.specifier.startsWith('../')) {
         const resolved = resolveRelative(module.path, item.specifier, knownPaths);
-        if (resolved && modulePaths.has(resolved)) edges.push({ ...candidate, to: resolved, evidence: 'lexical_import_candidate' });
-        else if (resolved) notInspected.push({ ...candidate, target: resolved, status: 'target_not_inspected' });
+        if (resolved?.ambiguous) ambiguous.push({ ...candidate, candidates: resolved.ambiguous, status: 'ambiguous_relative_import' });
+        else if (resolved?.target && modulePaths.has(resolved.target)) edges.push({ ...candidate, to: resolved.target, evidence: 'lexical_import_candidate' });
+        else if (resolved?.target) notInspected.push({ ...candidate, target: resolved.target, status: 'target_not_inspected' });
         else unresolved.push({ ...candidate, status: 'unresolved_relative_import' });
       } else if (item.specifier.startsWith('@/') || item.specifier.startsWith('~/') || item.specifier.startsWith('#')) {
         aliases.push({ ...candidate, status: 'alias_requires_project_configuration' });
@@ -191,6 +194,7 @@ export async function inspectProjectSourceMap({ files = [], readFile, maxFiles =
     edges: edges.filter(edge => modulePaths.has(edge.from) && modulePaths.has(edge.to)),
     unresolvedRelativeImports: unresolved,
     uninspectedRelativeImports: notInspected,
+    ambiguousRelativeImports: ambiguous,
     aliasImports: aliases,
     externalImports: external,
     entrypointCandidates: modules.filter(item => inbound.get(item.path) === 0)
@@ -206,7 +210,7 @@ export async function inspectProjectSourceMap({ files = [], readFile, maxFiles =
     },
     limitations: [
       'Static lexical discovery is not an AST parser; comments, strings, conditional imports and uncommon syntax can affect results.',
-      'Only relative imports are resolved. Package exports, tsconfig aliases, bundler aliases and virtual modules require configuration-aware resolution.',
+      'Only unambiguous relative imports are resolved. Package exports, tsconfig aliases, bundler aliases and virtual modules require configuration-aware resolution.',
       'An import edge does not prove that the imported module executes in a particular runtime path.',
       'Entrypoint candidates only mean no inbound relative import was found in the inspected subset.',
       'Function call graphs, data-flow graphs and runtime event flows are not inferred.'
