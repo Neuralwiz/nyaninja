@@ -19,6 +19,94 @@ const TRANSITIONS = {
   completed: new Set(), rejected: new Set(), blocked: new Set()
 };
 
+const normalizedEvidenceDescription = value => value.trim().toLocaleLowerCase('en-US');
+const gapId = value => 'gap-' + sha256(value).slice(0, 16);
+
+function assessRequiredEvidence(requirement, evidence) {
+  const matches = evidence.filter(item =>
+    normalizedEvidenceDescription(item.description) === normalizedEvidenceDescription(requirement));
+  const admissible = matches.filter(item =>
+    ['measured', 'published'].includes(item.status) && typeof item.sourceRef === 'string' && item.sourceRef.trim());
+  if (admissible.length) return {
+    requirement, status: 'satisfied', reason: null,
+    evidenceRefs: admissible.map(item => item.id).sort()
+  };
+  const reason = matches.length === 0 ? 'required_evidence_not_found'
+    : matches.some(item => ['measured', 'published'].includes(item.status))
+      ? 'source_reference_missing' : 'evidence_provenance_insufficient';
+  return {
+    requirement, status: 'open', reason,
+    evidenceRefs: matches.map(item => item.id).sort(),
+    observedStatuses: [...new Set(matches.map(item => item.status))].sort()
+  };
+}
+
+/**
+ * Deterministic research graph. Edges encode references, proposed challenges and
+ * experiment intent only; no edge asserts evidentiary support or causal truth.
+ */
+function compileRealityGraph({ question, hypotheses, challenges, experiments, evidence, gaps }) {
+  const nodes = [
+    { id: 'question:root', type: 'question', label: question, status: 'active' },
+    ...hypotheses.map(item => ({ id: 'hypothesis:' + item.id, type: 'hypothesis', label: item.claim, status: 'proposed' })),
+    ...evidence.map(item => ({ id: 'evidence:' + item.id, type: 'evidence', label: item.description,
+      status: item.status, provenance: item.sourceRef ? 'source_referenced' : 'unreferenced' })),
+    ...challenges.map(item => ({ id: 'challenge:' + item.id, type: 'challenge', label: item.counterexample, status: 'proposed' })),
+    ...experiments.map(item => ({ id: 'experiment:' + item.id, type: 'experiment', label: item.question, status: item.admission })),
+    ...gaps.map(item => ({ id: 'gap:' + item.id, type: 'knowledge_gap', label: item.question, status: item.status,
+      reason: item.reason, priority: item.priority }))
+  ].sort((a,b) => a.id.localeCompare(b.id));
+  const edges = [
+    ...hypotheses.flatMap(item => item.evidenceRefs.map(ref => ({
+      from: 'hypothesis:' + item.id, to: 'evidence:' + ref, relation: 'references'
+    }))),
+    ...challenges.flatMap(item => [
+      { from: 'challenge:' + item.id, to: 'hypothesis:' + item.targetHypothesisId, relation: 'challenges' },
+      ...(item.evidenceRef ? [{ from: 'challenge:' + item.id, to: 'evidence:' + item.evidenceRef, relation: 'references' }] : [])
+    ]),
+    ...experiments.flatMap(item => item.discriminates.map(ref => ({
+      from: 'experiment:' + item.id, to: 'hypothesis:' + ref, relation: 'discriminates'
+    }))),
+    ...gaps.flatMap(item => [
+      item.type === 'hypothesis_coverage'
+        ? { from: 'hypothesis:' + item.targetId, to: 'gap:' + item.id, relation: 'coverage_gap' }
+        : { from: 'experiment:' + item.targetId, to: 'gap:' + item.id, relation: 'has_gap' },
+      ...item.evidenceRefs.map(ref => ({ from: 'gap:' + item.id, to: 'evidence:' + ref, relation: 'observed_candidate' }))
+    ])
+  ].sort((a,b) => a.from.localeCompare(b.from) || a.relation.localeCompare(b.relation) || a.to.localeCompare(b.to));
+  const body = {
+    schema: 'nyaninja/research/reality-graph/v1',
+    semantics: {
+      references: 'A hypothesis cites evidence; citation alone does not establish support.',
+      challenges: 'A proposed counterexample targets a hypothesis; it is not an observed refutation.',
+      discriminates: 'An experiment is intended to distinguish hypotheses; it has not been run.',
+      has_gap: 'An unresolved evidence gap limits the experiment.',
+      coverage_gap: 'No selected experiment currently covers the hypothesis.',
+      observed_candidate: 'Evidence is associated with a gap but does not necessarily resolve it.'
+    },
+    nodes, edges,
+    counts: { nodes: nodes.length, edges: edges.length, hypotheses: hypotheses.length,
+      evidence: evidence.length, experiments: experiments.length,
+      openGaps: gaps.filter(item => item.status === 'open').length }
+  };
+  return { ...body, graphSha256: sha256(body) };
+}
+
+function verifyRealityGraph(graph) {
+  if (!record(graph) || graph.schema !== 'nyaninja/research/reality-graph/v1' ||
+      !Array.isArray(graph.nodes) || !Array.isArray(graph.edges) ||
+      !record(graph.counts) || !record(graph.semantics) ||
+      typeof graph.graphSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(graph.graphSha256)) return false;
+  const { graphSha256, ...body } = graph;
+  if (sha256(body) !== graphSha256 || graph.counts.nodes !== graph.nodes.length ||
+      graph.counts.edges !== graph.edges.length) return false;
+  const sortedNodes = [...graph.nodes].sort((a,b) => a.id.localeCompare(b.id));
+  const sortedEdges = [...graph.edges].sort((a,b) =>
+    a.from.localeCompare(b.from) || a.relation.localeCompare(b.relation) || a.to.localeCompare(b.to));
+  return canonical(sortedNodes) === canonical(graph.nodes) && canonical(sortedEdges) === canonical(graph.edges) &&
+    graph.edges.every(edge => edge.relation !== 'supports');
+}
+
 /**
  * Builds a deterministic research protocol from declared agent proposals.
  * This is a protocol compiler, not an LLM runtime: it does not invent evidence,
@@ -87,27 +175,48 @@ export function planAutonomousResearch(input = {}) {
 
   const ranked = normalizedExperiments.map(item => {
     const challengeCoverage = normalizedChallenges.filter(c => item.discriminates.includes(c.targetHypothesisId)).length;
-    const evidenceGaps = item.requiredEvidence.filter(req => !normalizedEvidence.some(e => e.description === req && e.status !== 'missing'));
+    const evidenceGapDetails = item.requiredEvidence.map(requirement => assessRequiredEvidence(requirement, normalizedEvidence));
+    const evidenceGaps = evidenceGapDetails.filter(gap => gap.status === 'open').map(gap => gap.requirement);
     const externalApproval = item.executionClass !== 'offline';
     const withinBudget = item.costUnits <= budget.maxCostUnits;
-    return { ...item, challengeCoverage, evidenceGaps, withinBudget, requiresHumanApproval: externalApproval,
+    return { ...item, challengeCoverage, evidenceGaps, evidenceGapDetails, withinBudget, requiresHumanApproval: externalApproval,
       admission: !withinBudget ? 'blocked_budget' : externalApproval ? 'approval_required' : 'proposed' };
   }).sort((a,b) => Number(b.withinBudget)-Number(a.withinBudget) ||
     b.challengeCoverage-a.challengeCoverage || a.costUnits-b.costUnits || a.id.localeCompare(b.id));
 
   const selected = ranked.filter(item => item.withinBudget).slice(0, budget.maxExperiments);
-  const uncovered = normalizedHypotheses.filter(h => !selected.some(e => e.discriminates.includes(h.id))).map(h => h.id);
+  const uncovered = normalizedHypotheses.filter(h => !selected.some(e => e.discriminates.includes(h.id)));
   const evidenceGaps = [...new Set(selected.flatMap(e => e.evidenceGaps))];
-  const weakEvidence = normalizedEvidence.filter(e => ['assumption','generated','missing'].includes(e.status)).map(e => e.id);
+  const knowledgeGaps = [
+    ...selected.flatMap(experiment => experiment.evidenceGapDetails
+      .filter(gap => gap.status === 'open')
+      .map(gap => ({
+        id: gapId(experiment.id + ':' + gap.requirement), type: 'required_evidence',
+        targetId: experiment.id, priority: 1, status: 'open', reason: gap.reason,
+        question: 'What source-linked evidence satisfies: ' + gap.requirement,
+        requiredEvidence: [gap.requirement], evidenceRefs: gap.evidenceRefs,
+        observedStatuses: gap.observedStatuses ?? []
+      }))),
+    ...uncovered.map(hypothesis => ({
+      id: gapId('hypothesis-coverage:' + hypothesis.id), type: 'hypothesis_coverage',
+      targetId: hypothesis.id, priority: 2, status: 'open',
+      reason: 'no_selected_experiment_covers_hypothesis',
+      question: 'Which bounded experiment can discriminate hypothesis ' + hypothesis.id + '?',
+      requiredEvidence: [], evidenceRefs: []
+    }))
+  ].sort((a,b) => a.priority-b.priority || a.id.localeCompare(b.id));
+  const weakEvidence = normalizedEvidence.filter(e => ['assumption','generated','derived','missing'].includes(e.status)).map(e => e.id);
   const state = selected.length ? 'proposed' : 'blocked';
+  const realityGraph = compileRealityGraph({ question, hypotheses: normalizedHypotheses, challenges: normalizedChallenges,
+    experiments: ranked, evidence: normalizedEvidence, gaps: knowledgeGaps });
   const body = {
     schema: AUTONOMOUS_RESEARCH_SCHEMA, question,
     hypotheses: normalizedHypotheses,
     adversarialReview: { challenges: normalizedChallenges,
       unchallengedHypotheses: normalizedHypotheses.filter(h => !normalizedChallenges.some(c => c.targetHypothesisId === h.id)).map(h => h.id) },
-    experimentPlan: { ranked, selected: selected.map(e => e.id), budget: { ...budget }, uncoveredHypotheses: uncovered, evidenceGaps },
-    knowledgeState: { evidence: normalizedEvidence, weakEvidenceRefs: weakEvidence,
-      unknowns: [...new Set([...uncovered.map(id => 'no_selected_experiment_for:' + id), ...evidenceGaps.map(v => 'missing_evidence:' + v)])],
+    experimentPlan: { ranked, selected: selected.map(e => e.id), budget: { ...budget }, uncoveredHypotheses: uncovered.map(h => h.id), evidenceGaps },
+    knowledgeState: { evidence: normalizedEvidence, weakEvidenceRefs: weakEvidence, gaps: knowledgeGaps, realityGraph,
+      unknowns: [...new Set([...uncovered.map(h => 'no_selected_experiment_for:' + h.id), ...evidenceGaps.map(v => 'missing_evidence:' + v)])],
       conclusion: 'undetermined_until_experiments_are_executed_and_independently_verified' },
     lifecycle: { state, allowedNext: state === 'proposed' ? ['approved','rejected','blocked'] : [] },
     policy: { externalDataCollection: 'human_approval_required', physicalActions: 'human_approval_required',
@@ -137,6 +246,6 @@ export function verifyAutonomousResearchPlan(plan) {
     if (!record(plan) || plan.schema !== AUTONOMOUS_RESEARCH_SCHEMA ||
         typeof plan.receiptSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(plan.receiptSha256)) return false;
     const { receiptSha256, ...body } = plan;
-    return sha256(body) === receiptSha256;
+    return verifyRealityGraph(plan.knowledgeState?.realityGraph) && sha256(body) === receiptSha256;
   } catch { return false; }
 }
