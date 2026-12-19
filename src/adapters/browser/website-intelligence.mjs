@@ -232,6 +232,7 @@ export function sanitizePortalSearchAnswer(query, answer, sources = []) {
 const TASK_STOP_WORDS = new Set([
   'the','and','for','with','from','please','could','would','should','want','need','help','find','open','go','click','visit',
   'can','you','me','my','to','a','an','is','on','at','in','of','it','this','that','then','next',
+  'button','link','field','form','menu','tab','page','website','site','element','control','input','textbox','searchbox',
   'och','att','kan','du','mig','min','mitt','mina','till','på','pa','i','en','ett','den','det','de','som','för','med',
   'hitta','öppna','oppna','gå','ga','till','besök','besok','klicka','visa','leta','efter','vill','behöver','behover','ska','sedan','sen'
 ]);
