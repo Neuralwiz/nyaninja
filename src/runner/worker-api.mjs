@@ -4309,7 +4309,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           role: 'system',
           content: 'AUTOMATISK REPARATIONSVERIFIERING I SAMMA MISSION: ' +
             JSON.stringify(verification) +
-            '. Detta är beständig evidens. Fortsätt från statusen ovan; behandla aldrig not_run eller unknown som godkänt.'
+            '. Detta är beständig evidens. För en slutlig leverans krävs både status=passed och deliveryStatus=passed. Behandla aldrig not_run eller unknown som godkänt.'
         });
       }
     } catch (error) {
