@@ -179,6 +179,24 @@ export function projectBinaryAssetInputDigest(assets) {
   return digest.digest('hex');
 }
 
+function assetInventoryDigest(scopedAssets) {
+  // The cache binds to the complete selected-scope inventory, including unreferenced metadata,
+  // because the final audit reports those rows too. Other project scopes stay isolated.
+  const inventory = scopedAssets.map(asset => ({
+    assetId: asset?.assetId ?? null, kind: asset?.kind ?? null, role: asset?.role ?? null,
+    path: asset?.path ?? null, binding: asset?.binding ?? null, contentType: asset?.contentType ?? null,
+    sha256: asset?.sha256 ?? null, size: Number.isSafeInteger(asset?.size) ? asset.size : null,
+    scope: asset?.scope ?? 'game', version: Number.isSafeInteger(asset?.version) ? asset.version : null
+  }));
+  inventory.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+  return createHash('sha256').update(canonicalJson(inventory)).digest('hex');
+}
+
+const REVISION_BOUND_TOOLS = new Set([
+  'project_build', 'workspace_list_files', 'workspace_read_file', 'workspace_search',
+  'workspace_analyze_project', 'workspace_analyze_product_experience', 'game_inspect_project', 'game_validate_assets'
+]);
+
 export async function loadProjectBinaryAssetsForExecution(projectCoordinator, bucket, projectId, { workspaceFiles = null, assetScope = 'game' } = {}) {
   if (typeof bucket?.get !== 'function') throw new Error('PROJECT_ASSET_BUCKET_NOT_CONFIGURED');
   if (!['game', 'product', 'all'].includes(assetScope)) throw new Error('PROJECT_BINARY_ASSET_SCOPE_INVALID');
@@ -207,14 +225,6 @@ export async function loadProjectBinaryAssetsForExecution(projectCoordinator, bu
     'audio/wav': ['wav'], 'video/mp4': ['mp4'], 'font/woff2': ['woff2']
   });
   const output = [];
-  // The cache binds to the complete selected-scope inventory, including unreferenced metadata,
-  // because the final audit reports those rows too. Other project scopes stay isolated.
-  const inventory = scopedAssets.map(asset => ({
-    assetId: asset?.assetId ?? null, kind: asset?.kind ?? null, role: asset?.role ?? null,
-    path: asset?.path ?? null, binding: asset?.binding ?? null, contentType: asset?.contentType ?? null,
-    sha256: asset?.sha256 ?? null, size: Number.isSafeInteger(asset?.size) ? asset.size : null,
-    scope: asset?.scope ?? 'game', version: Number.isSafeInteger(asset?.version) ? asset.version : null
-  }));
   const paths = new Set();
   const ids = new Set();
   let totalBytes = 0;
@@ -257,9 +267,8 @@ export async function loadProjectBinaryAssetsForExecution(projectCoordinator, bu
     }
     output.push({ path: asset.path, sha256: asset.sha256, contentBase64: Buffer.from(bytes).toString('base64') });
   }
-  inventory.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
   Object.defineProperty(output, 'inventoryDigest', {
-    value: createHash('sha256').update(canonicalJson(inventory)).digest('hex'),
+    value: assetInventoryDigest(scopedAssets),
     enumerable: false
   });
   return output;
@@ -610,7 +619,7 @@ const ASSET_FAILURE_TEXT = Object.freeze({
   PROJECT_ASSET_PATH_ALREADY_CLAIMED: 'sökvägen används redan'
 });
 
-import { summarizeProjectOutcome } from './project-outcome.mjs';
+import { latestProjectBuild, summarizeProjectOutcome } from './project-outcome.mjs';
 export { summarizeProjectOutcome };
 const SOURCE_VIOLATION = /^(?:UNBACKED_FACT|QUOTE_NOT_ON_READ_PAGE|LINK_NOT_READ):/;
 export function chatAnswerPolicy({ sourceEvidence = null } = {}) {
@@ -649,10 +658,14 @@ export function chatAnswerPolicy({ sourceEvidence = null } = {}) {
     receipt.output?.schema === 'nyaninja/project-build-result/v1'
   );
   // A passed gameplay contract on the signed artifact is real play-testing evidence.
-  const gameplayPassed = receipts => (Array.isArray(receipts) ? receipts : []).some(receipt =>
-    receipt?.kind === 'tool' && receipt.name === 'gameplay_probe_artifact' && receipt.status === 'ok' &&
-    receipt.output?.verification === 'passed' && !isExplorationOnlyEvidence(receipt.output) &&
-    /^[a-f0-9]{64}$/.test(receipt.output?.artifactDigest ?? ''));
+  const gameplayPassed = receipts => {
+    const rows = Array.isArray(receipts) ? receipts : [];
+    if (latestProjectBuild(rows) >= 0) return summarizeProjectOutcome(rows, 'game').gameplayStatus === 'passed';
+    const last = rows.findLast(row => row?.kind === 'tool' && row.name === 'gameplay_probe_artifact' &&
+      !isExplorationOnlyEvidence(row.output));
+    return last?.status === 'ok' && last.output?.verification === 'passed' &&
+      (last.output.status == null || last.output.status === 'passed') && /^[a-f0-9]{64}$/.test(last.output.artifactDigest ?? '');
+  };
   const browserRuns = receipts => (Array.isArray(receipts) ? receipts : []).filter(receipt =>
     receipt?.kind === 'tool' && receipt.status === 'ok' && (
       (['browser_snapshot', 'browser_site_audit', 'browser_act', 'browser_act_sequence', 'browser_tabs', 'browser_read', 'slot_playtest'].includes(receipt.name) && receipt.output?.status === 'ok') ||
@@ -881,7 +894,10 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
     ...(takeoverProof ? { takeoverProof } : {})
   });
   if (!lease?.claimed) throw new Error(lease?.reason || 'MISSION_RUN_LEASE_UNAVAILABLE');
-  return { missionId, history, events: priorEvents, runId: effectiveRunId, resumed,
+  // The eight-message model window is not the owner of the Mission objective.
+  const ownerGoal = priorEvents.find(event => event?.type === 'mission.accepted' &&
+    typeof event.payload?.goal === 'string')?.payload.goal ?? current.goal ?? message;
+  return { missionId, ownerGoal, history, events: priorEvents, runId: effectiveRunId, resumed,
     leaseGeneration: lease.generation, images: persistedImage ? [persistedImage] : [] };
 }
 async function appendChatMissionEvent(projectCoordinator, { projectId, missionId, runId, attemptId, type, payload, idempotencyKey = null }) {
@@ -1025,11 +1041,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const missionId = missionContext?.missionId ?? null;
   const browserExecutionReady = Boolean(executionAgent && projectCoordinator && missionId);
   const handoffReadiness = resolveBrowserHandoffReadiness({ executionAgent, projectCoordinator, missionId });
-  const ownerGoal = missionContinuation
-    ? body.message
-    : ((Array.isArray(missionContext?.history)
-      ? missionContext.history.find(item => item?.role === 'user' && typeof item.content === 'string')?.content
-      : null) || (typeof body.message === 'string' ? body.message : ''));
+  const ownerGoal = missionContext?.ownerGoal || body.message;
+  const gameGoal = isGameWorkIntent(ownerGoal) ? ownerGoal : body.message;
   const projectAssetScope = projectAssetScopeForGoal(ownerGoal, body.message);
   const slotRequested = isExplicitSlotRequest(ownerGoal) || isExplicitSlotRequest(body.message);
   const ownerApprovalRequests = [];
@@ -1610,6 +1623,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   };
   let activeGameArtifact = null;
   const projectBuildResults = new Map();
+  const currentAssetDigest = async () => {
+    const assets = await projectCoordinator.listProjectAssets({ projectId });
+    if (!Array.isArray(assets) || assets.some(asset => !['product', 'game'].includes(asset?.scope ?? 'game'))) {
+      throw new Error('PROJECT_BINARY_ASSET_METADATA_INVALID');
+    }
+    return assetInventoryDigest(assets.filter(asset => (asset.scope ?? 'game') === projectAssetScope));
+  };
   let projectBuildAttempts = 0;
   // Six distinct builds per run, plus one closing build reserved for the final change so the last
   // fix is always built and playtested instead of being reported as "in the source, not rebuilt".
@@ -2379,7 +2399,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         });
         // Every game that built and rendered is kept in "Mina spel": its artifact is pinned against pruning,
         // with a playtest frame as thumbnail. Saving is best-effort and never fails the build.
-        if (artifactPreview && executionAgent && browserEvidence.status !== 'failed' && typeof executionAgent.saveBuildArtifactGame === 'function') {
+        if (projectAssetScope === 'game' && (gameClaims.length || gameRequirementContract?.objectives?.length) &&
+            artifactPreview && browserEvidence.status === 'inspected' && assetAudit.status !== 'failed' &&
+            typeof executionAgent.saveBuildArtifactGame === 'function') {
           try {
             const frame = playtestFrames.find(item => item.label === 'start') ?? playtestFrames.find(item => item.label === 'phone') ?? playtestFrames[0];
             const shot = browserRun?.result?.screenshot;
@@ -2435,6 +2457,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           : { status: 'not_run', reason: repairDecision.reason, reviewStatus: 'not_available' };
         const completedBuild = {
           ...result,
+          assetInventoryDigest: binaryAssets.inventoryDigest,
           ...(genreGate.status === 'ready' ? { genreGate: { schema: 'nyaninja/game-design-gate-report/v1', ...genreGate } } : {}),
           repairContext,
           repairDecision,
@@ -2911,7 +2934,6 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       },
       execute: async input => {
         const contract = validateGameRequirementContract(input, ownerGoal);
-        gameRequirementContract = contract;
         const beforeActivity = activityIndex;
         emit({ type: 'gameplay.requirements_contract_registered', intent: contract.intent,
           requirementContract: contract, contractDigest: contract.digest, sourceDigest: contract.sourceDigest, objectiveCount: contract.objectives.length,
@@ -2922,6 +2944,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         if (expectedActivityIndex <= beforeActivity || activityPersistError || activityPersistedCount < expectedActivityIndex) {
           throw new Error(activityPersistError ?? 'MISSION_REQUIREMENT_CONTRACT_NOT_PERSISTED');
         }
+        gameRequirementContract = contract;
         return { status: 'registered', schema: contract.schema, digest: contract.digest, gameDesign: contract.gameDesign,
           sourceDigest: contract.sourceDigest, objectiveCount: contract.objectives.length,
           objectives: contract.objectives.map(({ id, sourceText, outcome, importance }) => ({ id, sourceText, outcome, importance })),
@@ -3007,8 +3030,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     });
     if (typeof env.GAME_ASSETS?.put === 'function') {
       registry.register(createAssetPackTool({ env, projectId, projectCoordinator, emit }));
+      // Durable reservations and inventory can change without a workspace edit.
+      // These small, read-only snapshots must reflect the current call.
       registry.register({
         name: 'game_asset_inventory',
+        idempotency: 'per_call',
         description: 'Read one planning snapshot containing the saved game-asset inventory, durable image budget and remaining paid generation calls in this run. Prefer this single read over separate game_asset_list and game_asset_budget calls when planning image work.',
         risk: 'read', version: '1.0.0',
         capabilities: ["workspace.read"], effects: ["workspace.read"],
@@ -3035,6 +3061,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       });
       registry.register({
         name: 'game_asset_list',
+        idempotency: 'per_call',
         description: 'List this owned project’s game-scoped binary assets stored in the shared project R2 asset store.',
         risk: 'read', version: '1.0.0',
         capabilities: ["workspace.read"], effects: ["workspace.read"],
@@ -3043,6 +3070,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       });
       registry.register({
         name: 'project_asset_list',
+        idempotency: 'per_call',
         description: 'List product-scoped binary visuals and fonts stored in the same project-owned R2 asset store. Returns content hashes, public paths, formats and versions; it does not create a second asset registry.',
         risk: 'read', version: '1.0.0',
         capabilities: ["workspace.read"], effects: ["workspace.read"],
@@ -3093,6 +3121,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       });
       registry.register({
         name: 'game_asset_budget',
+        idempotency: 'per_call',
         description: 'Read the durable project-wide game asset generation/edit budget, including configured limit, settled spend, in-flight reservations and remaining amount in USD.',
         risk: 'read', version: '1.0.0',
         capabilities: ["workspace.read"], effects: ["workspace.read"],
@@ -3105,6 +3134,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       });
       registry.register({
         name: 'project_asset_budget',
+        idempotency: 'per_call',
         description: 'Read the shared durable project asset generation/edit budget used by both game assets and product/web visuals, including configured limit, settled spend, in-flight reservations and remaining USD.',
         risk: 'read', version: '1.0.0',
         capabilities: ["workspace.read"], effects: ["workspace.read"],
@@ -4297,6 +4327,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       role: 'system',
       content: projectMemoryContext.content
     }] : []),
+    ...(missionContext?.ownerGoal && missionContext.ownerGoal !== body.message &&
+        !missionContext.history.some(item => item.role === 'user' && item.content === missionContext.ownerGoal)
+      ? [{ role: 'user', content: 'Original Mission goal (historical context): ' + missionContext.ownerGoal }] : []),
     ...(projectCoordinator ? missionContext.history : (Array.isArray(body.history) ? body.history.slice(-8) : [])),
     ...(images.length ? [{
       role: 'user',
@@ -4366,16 +4399,30 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     authorizeTool: authorizeChatTool,
     answerPolicy: withGameLedgerAnswerPolicy(chatAnswerPolicy({ sourceEvidence: researchEvidence })),
     finishGuard: executionAgent && projectCoordinator ? createGameFinishGuard({
-      goal: body.message,
+      goal: gameGoal,
       buildsRemaining: () => Math.max(0, MAX_PROJECT_BUILD_ATTEMPTS - projectBuildAttempts)
     }) : null,
     getWorkspaceRevision: typeof projectCoordinator?.getWorkspaceSnapshot === 'function'
       ? async ({ tool }) => {
-          if (tool !== 'project_build') return null;
+          if (!REVISION_BOUND_TOOLS.has(tool)) return null;
           const snapshot = await projectCoordinator.getWorkspaceSnapshot();
           return snapshot?.revision;
         }
       : null,
+    getToolInputDigest: async ({ tool }) => {
+      if (tool === 'gameplay_probe_artifact' || tool === 'explore_signed_artifact') {
+        return activeGameArtifact && activeGameArtifact.expiresAt > Date.now()
+          ? activeGameArtifact.artifactDigest : createHash('sha256').update('no-active-artifact').digest('hex');
+      }
+      if (tool !== 'project_build') return null;
+      // The design gate can run before R2 is configured. Registering a valid
+      // contract must invalidate a previous refusal at the same text revision.
+      const design = isGameWorkIntent(ownerGoal) ? assertGameDesignReady(gameRequirementContract) : null;
+      const inventory = design?.status === 'blocked' ? null : await currentAssetDigest();
+      return createHash('sha256').update(canonicalJson({
+        scope: projectAssetScope, inventory, contract: gameRequirementContract?.digest ?? null
+      })).digest('hex');
+    },
     policy: chatAgentPolicy({ message: body.message, modelProvider: localModelSelected ? 'ollama' : 'xai' }),
     onEvent: emit, signal
   });
@@ -4390,7 +4437,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     }
     // A failed model (e.g. spent xAI credits) needs no model for this: build + playtest are deterministic.
     if (buildTool && !missionLeaseLost && !signal?.aborted && ['completed', 'completed_with_caveat', 'blocked', 'failed'].includes(result?.status) &&
-        needsClosingRetest(result.receipts, body.message)) {
+        needsClosingRetest(result.receipts, gameGoal)) {
       emit({ type: 'build.closing_retest_started' });
       closingRetestRequested = true;
       try {
@@ -4400,7 +4447,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           verdict: output?.claimLedger?.verdict ?? null, proven: output?.claimLedger?.summary?.proven ?? null,
           total: output?.claimLedger?.summary?.total ?? null });
       } catch (error) {
-        emit({ type: 'build.closing_retest_failed', reason: String(error?.message ?? 'CLOSING_RETEST_FAILED').slice(0, 120) });
+        const reason = 'CLOSING_RETEST_FAILED';
+        result = { ...result, receipts: [...(result.receipts ?? []), {
+          kind: 'tool', name: 'project_build', status: 'failed', closingRetest: true, output: { reason }
+        }] };
+        emit({ type: 'build.closing_retest_failed', reason });
       } finally { closingRetestRequested = false; }
     }
   } finally {
@@ -4422,10 +4473,26 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     const split = splitAnswerSuggestions(result.answer);
     if (split.answer.trim()) { result = { ...result, answer: split.answer }; suggestions = split.suggestions; }
   }
+  // Resolve the final state once, before persisting the answer. A different
+  // workspace writer or an R2-only change may have advanced during playtesting.
+  const receipts = result.receipts ?? [];
+  const buildIndex = latestProjectBuild(receipts);
+  const lastBuild = receipts[buildIndex]?.output;
+  let workspaceSnapshot = null, assetInventoryDigest;
+  if (projectCoordinator) {
+    try { workspaceSnapshot = await projectCoordinator.getWorkspaceSnapshot(); }
+    catch { emit({ type: 'workspace.snapshot_unknown' }); }
+    if (lastBuild?.assetInventoryDigest) {
+      try { assetInventoryDigest = await currentAssetDigest(); }
+      catch { assetInventoryDigest = null; }
+    }
+  }
+  const projectOutcome = summarizeProjectOutcome(receipts, buildIndex >= 0 ? gameGoal : body.message,
+    { workspaceRevision: workspaceSnapshot?.revision ?? null, assetInventoryDigest });
   // The playtest ledger, not model prose, is the owner-facing record of what the game can do.
   if (typeof result?.answer === 'string' && (['completed', 'completed_with_caveat'].includes(result.status) ||
       (Array.isArray(result.receipts) && result.receipts.some(receipt => receipt?.closingRetest === true)))) {
-    result = { ...result, answer: appendLedgerToAnswer(result.answer, result.receipts) };
+    result = { ...result, answer: appendLedgerToAnswer(result.answer, result.receipts, projectOutcome) };
   }
   if (ownerApprovalRequests.length) { result = { ...result, status: 'awaiting_approval' }; suggestions = []; }
   if (result.status === 'awaiting_approval' && typeof result.answer !== 'string') {
@@ -4540,13 +4607,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       });
     } catch {}
   }
-  let workspaceSnapshot = null;
-  if (projectCoordinator) {
-    try { workspaceSnapshot = await projectCoordinator.getWorkspaceSnapshot(); }
-    catch { emit({ type: 'workspace.snapshot_unknown' }); }
-  }
   return {
     ...result,
+    projectOutcome,
     suggestions: ['completed', 'completed_with_caveat'].includes(result.status) ? suggestions : [],
     runId,
     missionId,
@@ -5045,7 +5108,7 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
         } else if (result.status === 'completed' || result.status === 'completed_with_caveat') answer = result.answer;
         else if (result.status === 'awaiting_approval') answer = typeof result.answer === 'string' ? result.answer : 'Det här verktyget kräver ägarens godkännande innan det får köras.';
         else answer = 'Agentkörningen stoppades säkert (' + String(result.reason || result.status) + '). Inga obekräftade åtgärder rapporteras som utförda.';
-        send('done', { status: result.status, answer, projectOutcome: summarizeProjectOutcome(result.receipts, body.message), runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: sources.slice(0, 8), sourcesRead: sourcesReadFromReceipts(result.receipts), sourceCheck: result.sourceCheck ?? null, suggestions: Array.isArray(result.suggestions) ? result.suggestions.slice(0, 3) : [], receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
+        send('done', { status: result.status, answer, projectOutcome: result.projectOutcome, runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: sources.slice(0, 8), sourcesRead: sourcesReadFromReceipts(result.receipts), sourceCheck: result.sourceCheck ?? null, suggestions: Array.isArray(result.suggestions) ? result.suggestions.slice(0, 3) : [], receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
         if (!closed) controllerStream.close();
       } catch (error) {
         const errorName = String(error?.name ?? 'Error').slice(0, 48);

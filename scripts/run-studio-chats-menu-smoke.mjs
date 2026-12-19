@@ -96,7 +96,7 @@ const base = 'http://127.0.0.1:' + server.address().port + '/';
 
 const failures = [];
 const check = (name, ok, detail = '') => { console.log((ok ? 'PASS ' : 'FAIL ') + name + (detail ? ' · ' + detail : '')); if (!ok) failures.push(name); };
-const browser = await chromium.launch({ headless: true });
+const browser = await chromium.launch({ headless: true, executablePath: process.env.STUDIO_SMOKE_CHROME || undefined });
 
 async function open(viewport, { mission = 'm-slot' } = {}) {
   const context = await browser.newContext({ viewport, hasTouch: viewport.width < 700, isMobile: viewport.width < 700 });

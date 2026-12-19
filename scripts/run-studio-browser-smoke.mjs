@@ -56,7 +56,7 @@ const viewports = [
 const report = { schema: 'nyaninja/studio-layout-smoke/v1', status: 'passed', viewports: [], interactions: {} };
 
 try {
-  browser = await chromium.launch({ headless: true });
+  browser = await chromium.launch({ headless: true, executablePath: process.env.STUDIO_SMOKE_CHROME || undefined });
   const page = await browser.newPage();
   page.on('pageerror', error => pageErrors.push(error.message));
   await mkdir(OUTPUT, { recursive: true });

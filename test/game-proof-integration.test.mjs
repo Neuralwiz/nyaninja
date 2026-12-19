@@ -12,7 +12,7 @@ const GOAL = 'Skapa ett action-RPG med WASD-rörelse, attacker, fiender som jaga
 const recorded = name => JSON.parse(readFileSync(new URL('../fixtures/proof-game/recorded-run-' + name + '.json', import.meta.url), 'utf8'));
 const ledgerFor = name => { const { claims, run } = recorded(name); return evaluateClaimLedger({ claims, run, artifactDigest: 'a'.repeat(64) }); };
 const write = path => ({ kind: 'tool', status: 'ok', name: 'workspace_write_file', output: { path } });
-const build = ledger => ({ kind: 'tool', status: 'ok', name: 'project_build', output: { schema: 'nyaninja/project-build-result/v1', claimLedger: ledger } });
+const build = ledger => ({ kind: 'tool', status: 'ok', name: 'project_build', output: { schema: 'nyaninja/project-build-result/v1', artifactManifest: { artifactDigest: ledger.artifactDigest }, claimLedger: ledger } });
 
 test('finish guard ignores non-game goals and turns without writes', () => {
   assert.equal(createGameFinishGuard({ goal: 'Vad är huvudstaden i Norge?', buildsRemaining: () => 3 }), null);
@@ -146,7 +146,7 @@ test('closing retest: the run rebuilds and replays only stale game source, and t
   const failed = { kind: 'tool', status: 'failed', name: 'project_build', output: { error: 'BUILD_PREVIEW_ARTIFACT_UNAVAILABLE' } };
   assert.equal(needsClosingRetest([write('index.html'), failed], GOAL), false, 'a failed build on unchanged source must not be repeated');
   assert.equal(needsClosingRetest([write('index.html'), failed, write('game.js')], GOAL), true, 'a source correction after failure may be retested once');
-  const closed = [...repaired, closingRetestReceipt({ schema: 'nyaninja/project-build-result/v1', claimLedger: ok })];
+  const closed = [...repaired, closingRetestReceipt({ schema: 'nyaninja/project-build-result/v1', artifactManifest: { artifactDigest: ok.artifactDigest }, claimLedger: ok })];
   assert.equal(needsClosingRetest(closed, GOAL), false);
   const latest = latestBuildLedger(closed);
   assert.equal(latest.closingRetest, true);
@@ -160,7 +160,7 @@ test('the reserved closing build belongs to the run, not the model', () => {
   const source = readFileSync(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
   assert.match(source, /const closingBuild = projectBuildAttempts >= MAX_PROJECT_BUILD_ATTEMPTS && !closingBuildUsed && closingRetestRequested;/);
   assert.match(source, /buildsRemaining: \(\) => Math\.max\(0, MAX_PROJECT_BUILD_ATTEMPTS - projectBuildAttempts\)\n/);
-  assert.match(source, /needsClosingRetest\(result\.receipts, body\.message\)/);
+  assert.match(source, /needsClosingRetest\(result\.receipts, gameGoal\)/);
   assert.match(source, /closingRetestReceipt\(output\)/);
   assert.match(source, /\['completed', 'completed_with_caveat', 'blocked', 'failed'\]\.includes\(result\?\.status\) &&\n\s+needsClosingRetest/);
   assert.match(source, /result\.receipts\.some\(receipt => receipt\?\.closingRetest === true\)/);

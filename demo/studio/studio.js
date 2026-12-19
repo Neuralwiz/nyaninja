@@ -33,16 +33,21 @@ function closeProjectPreview(){
 }
 $("#closeProjectPreview").addEventListener("click",closeProjectPreview);
 $("#expandProjectPreview").addEventListener("click",()=>setPreviewExpanded(!$("#studio").classList.contains("preview-expanded")));
-function showProjectPreview(revision,artifactUrl=null){
- const hasRevision=Number.isSafeInteger(revision)&&revision>=1;
- let target=null;
+function projectArtifactUrl(artifactUrl,digest=null){
  if(typeof artifactUrl==="string"&&artifactUrl.length<=2048){
   try{
    const url=new URL(artifactUrl,location.origin);
    const prefix="/v1/projects/"+encodeURIComponent(projectId)+"/artifacts/";
-   if(url.origin===location.origin&&url.pathname.startsWith(prefix)&&!url.username&&!url.password)target=url.href;
+   if(url.origin===location.origin&&url.pathname.startsWith(prefix)&&!url.username&&!url.password&&
+      (digest===null||(/^[a-f0-9]{64}$/.test(digest)&&url.pathname.startsWith(prefix+digest+"/"))))return url.href;
   }catch{}
  }
+ return null;
+}
+function showProjectPreview(revision,artifactUrl=null){
+ const hasRevision=Number.isSafeInteger(revision)&&revision>=1;
+ let target=projectArtifactUrl(artifactUrl);
+ if(artifactUrl!==null&&!target)return;
  if(!target&&hasRevision)target=new URL("/v1/projects/"+encodeURIComponent(projectId)+"/preview?revision="+revision,location.origin).href;
  if(!target)return;
  studioDismissed=false;setStudioOpen(true);
@@ -771,13 +776,19 @@ function turnEvent(item,payload,{replay=false}={}){
 function turnVerdict(meta,{recovered=false,game=false}={}){
  const outcome=meta?.projectOutcome||null,status=meta?.status;
  let state,text;
- if(outcome?.status==="failed"){state="error";text="Bygget misslyckades";}
+ if(status==="failed"){state="error";text="Körningen misslyckades";}
+ else if(outcome?.reason==="PROJECT_CHANGED_AFTER_BUILD"){state="warning";text="Projektet har ändrats och behöver byggas om";}
+ else if(outcome?.reason==="PROJECT_ASSET_DELIVERY_FAILED"){state="error";text="Resurserna kunde inte verifieras";}
+ else if(["GAME_UNPLAYABLE","GAMEPLAY_CONTRACT_FAILED"].includes(outcome?.reason)){state="error";text="Speltestet misslyckades";}
+ else if(outcome?.status==="failed"){state="error";text="Bygget misslyckades";}
  else if(outcome?.reason==="PROJECT_PREVIEW_DELIVERY_FAILED"){state="warning";text="Byggt · förhandsvisningen laddar inte";}
  else if(status==="awaiting_approval"){state="waiting";text="Väntar på ditt godkännande";}
  else if(status==="cancelled"){state="warning";text="Avbrutet";}
  else if(status==="blocked"){state="error";text="Stoppat av säkerhetsreglerna";}
- else if(["incomplete","not_run"].includes(outcome?.status)){state="warning";text="Klart · inte testat i webbläsaren";}
- else if(outcome?.status==="passed"){state="success";text=game?"Spelet är byggt och speltestat":"Byggt och testat";}
+ else if(outcome?.reason==="GAME_CLAIMS_UNPROVEN"){state="warning";text="Speltestet bekräftade inte alla funktioner";}
+ else if(outcome?.reason==="LATEST_PROJECT_BUILD_UNAVAILABLE"){state="warning";text="Det senaste bygget kunde inte verifieras";}
+ else if(["incomplete","not_run"].includes(outcome?.status)){state="warning";text=outcome.gameRequired?"Spelversionen är inte verifierad":"Verifieringen är ofullständig";}
+ else if(outcome?.status==="passed"){state="success";text=(outcome.gameRequired??game)?"Spelet är byggt och speltestat":"Byggt och testat";}
  else if(status==="completed"){state="success";text="Klart";}
  else if(status==="completed_with_caveat"){state="warning";text="Klart med förbehåll";}
  else{state="error";text="Det gick inte hela vägen";}
@@ -1072,7 +1083,17 @@ const buildBoard=(()=>{
   const frames=(Array.isArray(payload.frames)?payload.frames:[]).filter(f=>f&&f.mediaType==="image/jpeg"&&typeof f.data==="string"&&/^[A-Za-z0-9+/]+=*$/.test(f.data)).slice(0,4);
   el.querySelector(".bb-frames").replaceChildren(...frames.map(f=>{const img=document.createElement("img");img.alt="Speltestbild "+String(f.label||"");img.src="data:image/jpeg;base64,"+f.data;return img;}));
  };
- const finish=assistant=>{if(turn!==assistant||!el)return;for(const key of Object.keys(stages))if(stages[key]==="active")stages[key]=key==="code"&&files.size?"done":"paused";renderStages();el.classList.add("finished");el.querySelector(".bb-kicker").textContent="Senaste bygget";};
+ const finish=(assistant,meta)=>{
+  if(turn!==assistant||!el)return;
+  for(const key of Object.keys(stages))if(stages[key]==="active")stages[key]=key==="code"&&files.size?"done":"paused";
+  if(meta.projectOutcome?.status&&meta.projectOutcome.status!=="passed"&&stages.test==="done"){
+   stages.test="warn";
+   const verdict=el.querySelector(".bb-verdict");
+   verdict.dataset.verdict="not_run";verdict.textContent=turnVerdict(meta).text;
+   el.querySelector(".bb-frames").replaceChildren();
+  }
+  renderStages();el.classList.add("finished");el.querySelector(".bb-kicker").textContent="Senaste bygget";
+ };
  /** A build belongs to its conversation: switching chats takes it off Studio. */
  const clear=()=>{el?.remove();el=null;turn=null;$("#gameRoom").classList.remove("building");$("#studioEmpty").hidden=studioHasContent();};
  return {status,ledger,finish,clear};
@@ -1092,7 +1113,22 @@ function turnStreamHandlers(assistant,body,onDone){
   onLedger:payload=>{renderClaimLedger(assistant,payload);buildBoard.ledger(assistant,payload);followChat();},
   onAssetPack:payload=>{renderAssetPack(assistant,payload);followChat();},
   onTerminalOutput:payload=>renderTerminalOutput(assistant,payload),
-  onDone:(...args)=>{buildBoard.finish(assistant);return onDone?.(...args);}
+  onDone:meta=>{
+   // Streaming artifacts are previews. Only the final outcome can select a playable version.
+   const outcome=meta.projectOutcome;
+   // Durable receipts omit the signed URL. Rejoin it only for the same project and digest.
+   const draft=projectArtifactUrl(assistant._gameArtifactUrl);
+   const verified=outcome?.status==="passed"&&outcome.artifactDigest
+    ?projectArtifactUrl(outcome.artifactPreviewUrl??draft,outcome.artifactDigest):null;
+   if(draft&&draft!==verified&&$("#projectPreviewFrame").src===draft)closeProjectPreview();
+   if(outcome?.status==="passed"){
+    meta={...meta,projectOutcome:{...outcome,artifactPreviewUrl:verified}};
+   }else if(outcome?.status||draft){
+    assistant._gameArtifactUrl=null;
+    assistant.querySelector('.claim-ledger[data-verdict="proven"]')?.remove();
+   }
+   buildBoard.finish(assistant,meta);return onDone?.(meta);
+  }
  };
 }
 function addChatMessage(role,content,{image=null,streaming=false}={}){
@@ -1686,8 +1722,8 @@ function finishChatResponse(assistant,body,meta,{recovered=false}={}){
  if(assistant===$("#chatLog").lastElementChild)renderSuggestions(assistant,meta.suggestions);
  if(shouldRefreshMissionProof(meta))refreshMissionProof(assistant,activeMissionId);else renderMissionProof(assistant,null);
  const outcome=meta.projectOutcome||null;
- if(Number.isSafeInteger(meta.workspaceRevision)&&typeof outcome?.artifactPreviewUrl==="string")showProjectPreview(meta.workspaceRevision,outcome.artifactPreviewUrl);
- else if(meta.hasPreview&&Number.isSafeInteger(meta.workspaceRevision)&&(!outcome||outcome.status==="passed"||outcome.reason==="PROJECT_PREVIEW_DELIVERY_FAILED"))showProjectPreview(meta.workspaceRevision);
+ if(outcome?.status==="passed"&&Number.isSafeInteger(meta.workspaceRevision)&&typeof outcome.artifactPreviewUrl==="string")showProjectPreview(meta.workspaceRevision,outcome.artifactPreviewUrl);
+ else if(meta.hasPreview&&Number.isSafeInteger(meta.workspaceRevision)&&(!outcome||(outcome.status==="passed"&&!outcome.gameRequired)))showProjectPreview(meta.workspaceRevision);
  const finalText=chatBodyText(body);if(finalText.trim()){chatHistory.push({role:"assistant",content:finalText});while(chatHistory.length>8)chatHistory.shift();}
  refreshChatMenu();
  followChat();
@@ -1699,9 +1735,10 @@ function renderTurnActions(assistant,body,meta){
  if(!footer){footer=document.createElement("div");footer.className="turn-footer";assistant.append(footer);}
  footer.querySelector(".turn-actions")?.remove();
  const actions=document.createElement("div");actions.className="turn-actions";
- const gamePreviewUrl=typeof assistant._gameArtifactUrl==="string"?assistant._gameArtifactUrl:(typeof meta.projectOutcome?.artifactPreviewUrl==="string"?meta.projectOutcome.artifactPreviewUrl:null);
- const canPlayBuiltGame=Boolean(gamePreviewUrl)||(meta.projectOutcome?.gameRequired===true&&Number.isSafeInteger(meta.workspaceRevision)&&meta.hasPreview===true);
- if(canPlayBuiltGame){
+ const outcome=meta.projectOutcome;
+ const gamePreviewUrl=outcome?.status==="passed"&&outcome.gameRequired&&outcome.gameplayStatus==="passed"
+  ?outcome.artifactPreviewUrl:null;
+ if(typeof gamePreviewUrl==="string"&&gamePreviewUrl){
   const play=document.createElement("button");play.type="button";play.className="suggestion turn-play";play.dataset.action="play";
   play.textContent="Spela spelet";play.addEventListener("click",()=>showProjectPreview(Number.isSafeInteger(meta.workspaceRevision)?meta.workspaceRevision:null,gamePreviewUrl));
   actions.append(play);

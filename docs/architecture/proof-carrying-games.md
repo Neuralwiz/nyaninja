@@ -24,7 +24,9 @@ game's assets because "Nytt uppdrag" only rotated the mission inside the same pr
    not_implemented | not_run` with evidence, method (`input` vs `arranged_input`) and
    frames; verdict `proven | partial | unplayable | not_run`.
 5. **Ledger is binding.**
-   - `summarizeProjectOutcome` takes its game verdict from the ledger (stale after edits).
+   - `summarizeProjectOutcome` checks the latest real build, the captured artifact digest and any later gameplay probe. A newer failed attempt, conflicting probe or mutation invalidates older success. Before saving the answer, the Worker rereads the workspace revision and the scoped asset inventory, which can change independently of source files.
+   - Repeated build calls are bound to the workspace revision, requirement contract and scoped asset inventory. Read tools follow the current revision. Mission follow-ups retain the accepted goal beyond the rolling chat window.
+   - Studio can preview a streamed artifact provisionally. A final play action requires passing gameplay evidence for that project and artifact digest. The signed URL is omitted from the durable build receipt.
    - `withGameLedgerAnswerPolicy` rejects answers that claim unproven features.
    - The deterministic Swedish protocol is appended to the final answer.
    - `createGameFinishGuard` (agent loop `finishGuard`) refuses to finish while the final
@@ -38,7 +40,7 @@ game's assets because "Nytt uppdrag" only rotated the mission inside the same pr
    and draws VFX fallbacks instead of bare shapes; its QA feeds the `sprite_alpha` and
    `animation` claims.
 7. **Clean projects.** Studio "Nytt spel" creates a new projectId (own workspace, R2 assets,
-   budget). "Mina spel" lists games across all projects known to this browser.
+   budget). "Mina spel" lists games across all projects known to this browser. The 60-version limit keeps the latest proven game pinned even when newer candidates fail. A newer proven version or explicit user deletion releases the pin.
 
 ## Boundaries
 
@@ -51,8 +53,14 @@ game's assets because "Nytt uppdrag" only rotated the mission inside the same pr
 
 ## Verification
 
-- `node scripts/run-playtest-proof.mjs` (real Chrome): working fixture 22/22 proven,
-  `--broken` fixture refutes attack/kill/XP/loot/boss/equipment with traces.
+- With Playwright installed, run `node scripts/run-playtest-proof.mjs --check --out artifacts/playtest-ok`
+  and `node scripts/run-playtest-proof.mjs --check --broken --out artifacts/playtest-broken`.
+  Set `STUDIO_SMOKE_CHROME` to select an installed Chromium binary. Both runs must boot without page errors and capture frames.
+  The normal fixture must prove 22/22 claims. The broken fixture must refute melee attacks and return a partial verdict.
+  Each local identity records hashes of the exact served files, including NyaKit, and the fault mode.
+  External URL runs only identify the URL and do not establish an immutable build identity.
+  The browser adapter preserves animation frames and their asset hashes during snapshot compaction.
+  If including them exceeds the transport budget, the snapshot omits those frames and they cannot count as proof.
 - Unit tests: `test/game-claim-ledger.test.mjs`, `test/artifact-playtest.test.mjs`,
   `test/game-runtime-kit.test.mjs`, `test/game-proof-integration.test.mjs`.
 

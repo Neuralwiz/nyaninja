@@ -1228,3 +1228,47 @@ test('adaptive strategy ranks a safe registered alternative and journals the dec
   assert.ok(decision.output.decisionDigest);
   assert.equal(JSON.stringify(decision).includes('secret command'), false);
 });
+
+test('build reuse follows non-file inputs without replaying identical, unknown or invalid ones', async () => {
+  let inputs = 'a'.repeat(64), executions = 0;
+  const registry = new ToolRegistry().register({
+    name: 'project_build', description: 'Build this project', risk: 'write',
+    execute: async () => {
+      executions++;
+      if (executions === 2) throw new Error('TOOL_TIMEOUT_UNKNOWN');
+      return { inputs };
+    }
+  });
+  const base = {
+    runId: 'binary-rebuild', goal: 'Build this project', registry, authorizeTool: allow, answerPolicy,
+    model: { complete: async () => ({ kind: 'tool_calls', calls: [{ name: 'project_build', arguments: {} }] }) },
+    idempotency: memoryIdempotencyStore(), getWorkspaceRevision: async () => 7,
+    getToolInputDigest: async () => inputs, policy: runPolicy({ maxSteps: 1 })
+  };
+  const attempt = async () => (await runAgent(base)).receipts.find(row => row.name === 'project_build').status;
+  assert.equal(await attempt(), 'ok');
+  assert.equal(await attempt(), 'duplicate');
+  inputs = 'b'.repeat(64);
+  assert.equal(await attempt(), 'unknown');
+  assert.equal(await attempt(), 'unknown');
+  inputs = 'invalid';
+  assert.equal(await attempt(), 'blocked');
+  assert.equal(executions, 2);
+});
+
+test('an input-aware build never repeats a legacy interrupted action', async () => {
+  let executions = 0;
+  const registry = new ToolRegistry().register({
+    name: 'project_build', description: 'Build this project', risk: 'write',
+    execute: async () => { executions++; throw new Error('TOOL_TIMEOUT_UNKNOWN'); }
+  });
+  const base = {
+    runId: 'legacy-interruption', goal: 'Build this project', registry, authorizeTool: allow, answerPolicy,
+    model: { complete: async () => ({ kind: 'tool_calls', calls: [{ name: 'project_build', arguments: {} }] }) },
+    idempotency: memoryIdempotencyStore(), getWorkspaceRevision: async () => 7, policy: runPolicy({ maxSteps: 1 })
+  };
+  await runAgent(base);
+  const result = await runAgent({ ...base, getToolInputDigest: async () => 'f'.repeat(64) });
+  assert.equal(executions, 1);
+  assert.equal(result.receipts.find(row => row.name === 'project_build').status, 'unknown');
+});

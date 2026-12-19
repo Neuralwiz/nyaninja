@@ -864,6 +864,13 @@ export class NyaNinjaExecutionAgent extends Agent {
       thumbnail: thumb, savedAt: Date.now()
     };
     const next = [entry, ...list];
+    // Keep the newest proven version pinned while unverified candidates rotate.
+    // Release that slot when a newer game passes. Explicit deletion still wins.
+    const provenIndex = next.findIndex(game => game.verdict === "proven");
+    if (provenIndex >= MAX_SAVED_GAMES) {
+      const [fallback] = next.splice(provenIndex, 1);
+      next.splice(MAX_SAVED_GAMES - 1, 0, fallback);
+    }
     const dropped = next.splice(MAX_SAVED_GAMES);
     await this.ctx.storage.put(SAVED_GAMES_KEY, next);
     // A game pushed out of the list loses its pin; its artifact is removed unless the build index still holds it.

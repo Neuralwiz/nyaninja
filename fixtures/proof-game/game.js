@@ -18,6 +18,21 @@
     g.fillStyle = accent; g.beginPath(); g.arc(w / 2, h * 0.26, w * 0.17, 0, Math.PI * 2); g.fill();
     g.fillStyle = '#111'; g.fillRect(w * 0.42, h * 0.22, 4, 4); g.fillRect(w * 0.54, h * 0.22, 4, 4);
   };
+  // Distinct poses, rendered by NyaKit from the player's actual movement and attack states.
+  const heroPose = (stride, angle) => paint((g, w, h) => {
+    g.fillStyle = '#423943';
+    g.fillRect(33 - stride, 94, 15, 23);
+    g.fillRect(49 + stride, 94, 15, 23);
+    figure('#8a8f9a', '#d9c7a0')(g, w, h);
+    g.translate(61, 68);
+    g.rotate(angle);
+    g.fillStyle = '#d7e9fe';
+    g.fillRect(-3, -34, 6, 32);
+    g.fillStyle = '#efb34b';
+    g.fillRect(-10, -5, 20, 5);
+    g.fillStyle = '#554338';
+    g.fillRect(-3, 0, 6, 10);
+  });
   const seed = 1337, rnd = K.rng(seed);
   const AREAS = [{ id: 'ruins', name: 'Ruinerna', tint: '#2b2530' }, { id: 'caves', name: 'Grottorna', tint: '#1f2a2e' }, { id: 'throne', name: 'Tronsalen', tint: '#321c1c' }];
   const TYPES = { ghoul: { hp: 30, speed: 70, dmg: 6, color: '#6a8f5a' }, hound: { hp: 22, speed: 110, dmg: 5, color: '#8f5a3a' }, acolyte: { hp: 40, speed: 55, dmg: 8, color: '#5a5a8f' } };
@@ -122,9 +137,14 @@
   function frame(t) { const dt = Math.min(0.05, (t - lastT) / 1000); lastT = t; update(dt); render(); requestAnimationFrame(frame); }
   reset();
   Promise.all([
-    K.loadSprite('hero', paint(figure('#8a8f9a', '#d9c7a0'))), K.loadSprite('boss', paint(figure('#5a1a1a', '#c04030'), 140, 170)),
-    ...Object.entries(TYPES).map(([type, T]) => K.loadSprite('enemy-' + type, paint(figure(T.color, '#222')))),
-    K.loadSprite('loot', paint(g => { g.fillStyle = '#e0b040'; g.beginPath(); g.arc(48, 70, 22, 0, Math.PI * 2); g.fill(); })),
+    K.loadAnimation('hero', {
+      idle: heroPose(0, 0.4),
+      walk: [heroPose(6, 0.65), heroPose(0, 0.4), heroPose(-6, 0.15), heroPose(0, 0.4)],
+      attack: { loop: false, fps: 12, frames: [-0.4, 0.65, 1.55, 2.2].map(angle => ({ src: heroPose(4, angle) })) }
+    }, { height: 96, fps: 10 }),
+    K.loadSprite('boss', paint(figure('#bd492c', '#ffc566'), 140, 170), { height: 128 }),
+    ...Object.entries(TYPES).map(([type, T]) => K.loadSprite('enemy-' + type, paint(figure(T.color, '#222')), { height: 88 })),
+    K.loadSprite('loot', paint(g => { g.fillStyle = '#e0b040'; g.beginPath(); g.arc(48, 70, 22, 0, Math.PI * 2); g.fill(); }), { height: 44 }),
     K.loadSprite('floor', paint((g, w, h) => { for (let i = 0; i < 40; i++) { g.fillStyle = i % 2 ? '#3a3238' : '#2e282e'; g.fillRect((i * 37) % w, (i * 53) % h, 30, 20); } }, 128, 128, '#332b31'), { kind: 'tile' })
   ]).then(() => requestAnimationFrame(frame));
   K.contract({

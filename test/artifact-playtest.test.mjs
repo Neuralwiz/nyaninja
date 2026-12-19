@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { runInNewContext } from 'node:vm';
+import { collectRenderedAnimationAssetEvidence } from '../src/core/project-asset-audit.mjs';
 import { buildPlaytestScenarioCode, buildPlaytestFrameFetchCode, runArtifactPlaytest, PLAYTEST_KEYS, ASSET_SCENARIO } from '../src/adapters/game/artifact-playtest.mjs';
 import { PLAYTEST_SCENARIOS, SCENARIO_ORDER, extractGameClaims } from '../src/core/game-claim-ledger.mjs';
 import { validateGameRequirementContract } from '../src/core/game-requirement-contract.mjs';
@@ -27,6 +29,28 @@ test('every scenario compiles to one bounded Browser Run program with real input
   assert.throws(() => buildPlaytestScenarioCode(URL_, 'move', [{ op: 'eval', code: 'x' }]), /OP_INVALID/);
   assert.throws(() => buildPlaytestFrameFetchCode('a"b'), /LABEL_INVALID/);
   assert.ok(PLAYTEST_KEYS.KeyI && PLAYTEST_KEYS.Tab && !PLAYTEST_KEYS.F12);
+});
+
+test('the compiled browser probe preserves animation provenance across snapshot compaction', async () => {
+  const asset = { assetId: 'hero-walk', sequenceId: 'walk', sha256: digest, frameIndex: 1 };
+  const row = { assets: [asset], animated: true, framesDrawn: 2, frameIndices: [0, 1] };
+  const state = { scene: 'playing', unused: 'x'.repeat(4000), render: { animationFrames: { player: { walk: row } } } };
+  const context = { location: new URL(URL_), window: { __NYANINJA_GAMEPLAY__: { snapshot: () => state } } };
+  const code = buildPlaytestScenarioCode(URL_, 'boot', [{ op: 'snap', label: 'after' }]);
+  const browser = { cdp: async ({ method, params: { expression } }) => {
+    assert.equal(method, 'Runtime.evaluate');
+    return { result: { value: runInNewContext(expression, context) } };
+  } };
+  const observe = runInNewContext(code, { browser });
+  const boot = await observe();
+  assert.equal(boot.snaps[0].state.unused, undefined);
+  assert.deepEqual(collectRenderedAnimationAssetEvidence({ scenarios: { boot } }),
+    [{ ...asset, entityType: 'player', animationState: 'walk' }]);
+  row.assets = Array(100).fill(asset);
+  const oversized = await observe();
+  assert.equal(oversized.snaps[0].state.scene, 'playing');
+  assert.equal(oversized.snaps[0].state.render.animationFrames, undefined);
+  assert.equal(state.render.animationFrames.player.walk.assets.length, 100);
 });
 
 test('replaying the recorded Chrome run through the orchestrator yields the same ledger and frames', async () => {

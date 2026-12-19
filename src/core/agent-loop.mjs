@@ -124,7 +124,7 @@ function compactToolMessage(message,limit) {
  */
 export async function runAgent({
  runId,goal,history=[],model,registry,authorizeTool,answerPolicy,patternEngine=null,toolCapabilities=null,findCausalLessons=null,
- journal=new RunJournal({runId,store:memoryJournalStore()}),idempotency=memoryIdempotencyStore(),policy=runPolicy(),now=()=>Date.now(),onEvent=null,signal=null,getWorkspaceRevision=null,
+ journal=new RunJournal({runId,store:memoryJournalStore()}),idempotency=memoryIdempotencyStore(),policy=runPolicy(),now=()=>Date.now(),onEvent=null,signal=null,getWorkspaceRevision=null,getToolInputDigest=null,
  missionMemory=false,missionIdentity=null,missionExecutionCatalog=[],checkpointStore=null,checkpointKey=runId,finishGuard=null,maxFinishGuardContinuations=2,
  voiceNote=null,repository=null,sourceCommitSha=null,workspaceRevision=null,specialistRoster=[],workerProfiles=[],capabilityGraph=null,systemContextFocusCapabilityIds=[]
 }={}) {
@@ -692,21 +692,26 @@ export async function runAgent({
     const receipt=await record({kind:'tool',name:tool.name,status:'blocked',input:{bytes:serializedArguments.length},output:{reason:'TOOL_INPUT_TOO_LARGE'}});
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({status:'blocked',receipt:receipt.id})}); emit({type:'agent.tool_blocked',name:tool.name}); continue;
    }
-   let workspaceRevision = null;
-   if (typeof getWorkspaceRevision === 'function') {
+   let workspaceRevision = null, inputDigest = null;
+   if (getWorkspaceRevision || getToolInputDigest) {
+    const scope = { runId, tool: tool.name, arguments: call.arguments };
+    let reason = 'WORKSPACE_REVISION_UNAVAILABLE';
     try {
-     workspaceRevision = await getWorkspaceRevision({ runId, tool: tool.name, arguments: call.arguments });
+     if (getWorkspaceRevision) workspaceRevision = await getWorkspaceRevision(scope);
      if (workspaceRevision !== null && (!Number.isSafeInteger(workspaceRevision) || workspaceRevision < 0)) throw new Error('WORKSPACE_REVISION_INVALID');
+     reason = 'TOOL_INPUT_DIGEST_UNAVAILABLE';
+     if (getToolInputDigest) inputDigest = await getToolInputDigest(scope);
+     if (inputDigest !== null && (typeof inputDigest !== 'string' || !/^[a-f0-9]{64}$/.test(inputDigest))) throw new Error('TOOL_INPUT_DIGEST_INVALID');
     } catch {
      const receipt = await record({
       kind: 'tool', name: tool.name, status: 'blocked', input: call.arguments,
-      output: { reason: 'WORKSPACE_REVISION_UNAVAILABLE' }
+      output: { reason }
      });
      messages.push({ role: 'tool', name: tool.name, toolCallId: call.id, content: bounded({
-      status: 'blocked', error: 'WORKSPACE_REVISION_UNAVAILABLE', receipt: receipt.id,
-      recoveryHint: 'The current project revision could not be established. Do not execute a project-dependent action until the workspace state can be read.'
+      status: 'blocked', error: reason, receipt: receipt.id,
+      recoveryHint: 'The current project inputs could not be established. Do not execute a project-dependent action until the workspace state can be read.'
      }) });
-     emit({ type: 'agent.tool_blocked', name: tool.name, reason: 'WORKSPACE_REVISION_UNAVAILABLE' });
+     emit({ type: 'agent.tool_blocked', name: tool.name, reason });
      continue;
     }
    }
@@ -715,8 +720,16 @@ export async function runAgent({
     : runId + ':' + tool.name + ':' + serializedArguments;
    const callScope = tool.idempotency === 'per_call' ? ':call:' + toolCalls : '';
    const idempotencyMaterialScoped = idempotencyMaterial + callScope;
-   const key='act_'+digest(idempotencyMaterialScoped).slice(0,32);
+   // Resolve pre-upgrade operations before using the richer identity. An old
+   // interrupted effect must never be treated as permission to run it again.
+   let key='act_'+digest(idempotencyMaterialScoped).slice(0,32);
    let prior=await idempotency.get(key);
+   if (inputDigest !== null && !prior) {
+    key='act_'+digest(idempotencyMaterialScoped + ':inputs:' + inputDigest).slice(0,32);
+    prior=await idempotency.get(key);
+   } else if (inputDigest !== null && prior?.status === 'completed') {
+    prior={...prior,status:'unknown',recoveryReason:'LEGACY_RECEIPT_WITHOUT_INPUT_DIGEST'};
+   }
    if(prior) {
     if(prior.status==='started') {
      const leaseExpiry=Date.parse(prior.leaseExpiresAt??'');

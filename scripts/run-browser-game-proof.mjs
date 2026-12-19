@@ -317,6 +317,11 @@ async function main() {
   const server = createServer(async (request, response) => {
     const url = new URL(request.url ?? '/', 'http://127.0.0.1');
     response.setHeader('cache-control', 'no-store');
+    // Full Chromium requests a favicon even for this two-file fixture.
+    if (url.pathname === '/favicon.ico') {
+      response.writeHead(204).end();
+      return;
+    }
     if (url.pathname === '/') {
       response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       response.end(url.searchParams.get('candidate') === 'fixed' ? html.replace('/game.js', '/game.js?candidate=fixed') : html);
@@ -338,7 +343,7 @@ async function main() {
   const address = server.address();
   const baseUrl = 'http://127.0.0.1:' + address.port;
   const browser = await chromium.launch({
-    headless: true,
+    headless: true, executablePath: process.env.STUDIO_SMOKE_CHROME || undefined,
     args: ['--no-sandbox', '--disable-dev-shm-usage']
   });
 

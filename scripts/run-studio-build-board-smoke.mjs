@@ -8,6 +8,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { summarizeProjectOutcome } from '../src/runner/project-outcome.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const STUDIO = resolve(ROOT, 'demo/studio');
@@ -62,7 +63,8 @@ function slotRun(res, projectId) {
     saved = true;
     write('delta', { text: 'Lantern Tide är klart och sparat.' });
     write('done', { status: 'completed', answer: 'Lantern Tide är klart och sparat.', missionId: 'm-slot', persistence: 'durable',
-      workspaceRevision: 7, hasPreview: true, projectOutcome: { gameRequired: false } });
+      workspaceRevision: 7, hasPreview: true, projectOutcome: { status: 'passed', gameRequired: true, gameplayStatus: 'passed',
+        artifactDigest: 'd'.repeat(64), artifactPreviewUrl: null } });
     res.end(); r();
   }; });
 }
@@ -72,6 +74,28 @@ const server = createServer(async (req, res) => {
   const path = url.pathname;
   if (path === '/api/chat') {
     let body = ''; for await (const chunk of req) body += chunk;
+    if (scenario === 'stale') {
+      const digest = 'f'.repeat(64);
+      const artifactUrl = '/v1/projects/' + JSON.parse(body).projectId + '/artifacts/' + digest + '/cap/dist/index.html';
+      const ledger = { schema: 'nyaninja/game-claim-ledger/v1', artifactDigest: digest, verdict: 'proven', contractPresent: true,
+        summary: { total: 1, proven: 1, failed: 0, notImplemented: 0, notRun: 0 },
+        claims: [{ id: 'game_starts', label: 'Spelet startar', status: 'proven' }] };
+      const build = { schema: 'nyaninja/project-build-result/v1', status: 'commands_passed', workspaceIntegrityStatus: 'verified',
+        artifactStatus: 'captured', artifactManifest: { artifactDigest: digest, workspaceRevision: 7 }, browserStatus: 'inspected',
+        assetAudit: { status: 'verified' }, artifactPreview: { status: 'available', url: artifactUrl }, claimLedger: ledger };
+      const projectOutcome = summarizeProjectOutcome([
+        { kind: 'tool', name: 'project_build', status: 'ok', output: build },
+        { kind: 'tool', name: 'project_asset_delete', status: 'ok', output: { status: 'deleted' } }
+      ], 'Fortsätt', { workspaceRevision: 7 });
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      let seq = 0;
+      const send = (event, data) => res.write('event: ' + event + '\ndata: ' + JSON.stringify({ ...data, seq: ++seq }) + '\n\n');
+      send('status', { phase: 'playtest', label: 'Speltestar' });
+      send('artifact', { artifactUrl, artifactDigest: digest });
+      send('ledger', { ledger });
+      send('done', { status: 'completed', answer: 'Resursen togs bort.', workspaceRevision: 7, hasPreview: true, projectOutcome });
+      return res.end();
+    }
     if (scenario === 'pack') {
       const pid = JSON.parse(body || '{}').projectId;
       const base = '/v1/projects/' + pid + '/asset-packs/tide-pack-0123456789/';
@@ -213,6 +237,16 @@ try {
     check(label + ': the download link in the answer is clickable', Boolean(pack?.answerLink && pack.answerLink.endsWith('/pack.zip')), pack?.answerLink);
     await page.locator('.asset-pack').scrollIntoViewIfNeeded().catch(() => {});
     await page.screenshot({ path: OUTPUT + '/' + label + '-asset-pack.png' });
+    scenario = 'stale';
+    await send('Fortsätt med spelet');
+    const stale = page.locator('.chat-message.assistant').last();
+    await stale.getByText('Resursen togs bort.', { exact: true }).waitFor({ state: 'attached', timeout: 8000 });
+    check(label + ': an asset change retracts the earlier play action and green ledger',
+      await stale.locator('.turn-play,.claim-ledger[data-verdict="proven"]').count() === 0 &&
+      await page.locator('.bb-verdict[data-verdict="proven"]').count() === 0);
+    check(label + ': obsolete streamed build is closed, no implicit source preview',
+      !(await page.locator('#projectPreviewFrame').getAttribute('src'))?.includes('/v1/projects/'));
+    check(label + ': the turn identifies the need for a rebuild', /byggas om/i.test(await stale.textContent()));
     check(label + ': no page errors', errors.length === 0, errors.join(' | '));
     await page.close();
   }

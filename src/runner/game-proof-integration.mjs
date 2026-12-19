@@ -10,48 +10,19 @@ import { gameRuntimeKitSource, GAME_RUNTIME_KIT_PATH, GAME_RUNTIME_KIT_VERSION }
 import { gameMomentsSource, GAME_MOMENTS_PATH, GAME_MOMENTS_VERSION } from '../core/game-moments.mjs';
 import { gameSlotEngineSource, nyaSlot, GAME_SLOT_ENGINE_PATH, GAME_SLOT_ENGINE_VERSION, GAME_SLOT_SPEC_PATH } from '../core/game-slot-engine.mjs';
 import { tuneSlotSpec, verifySlotSpec, validateSlotQualityProfile } from '../core/game-slot-math.mjs';
-
-const WRITE_TOOLS = new Set([
-  'workspace_write_file', 'workspace_append_file', 'workspace_restore_file', 'workspace_delete_file',
-  'game_install_runtime_kit', 'game_install_moments', 'slot_design_math', 'web_scaffold_app',
-  // Binary assets live in the project asset store/R2 before they are hydrated into a build.
-  // Treat every asset-producing or asset-binding operation as a source mutation so a build
-  // made before the operation can never certify the newer project state.
-  'game_asset_generate', 'game_asset_generate_set', 'game_asset_edit', 'game_asset_upload',
-  'game_asset_process', 'game_asset_generate_procedural_sprite', 'project_asset_delete',
-  'project_asset_upload', 'project_visual_asset_generate'
-]);
-const isOkTool = (receipt, name) => receipt?.kind === 'tool' && receipt.status === 'ok' && (!name || receipt.name === name);
-const mutated = receipt => {
-  if (!isOkTool(receipt)) return false;
-  const output = receipt.output ?? {};
-  if (receipt.name === 'game_asset_generate_set') {
-    return Number(output.created) > 0 || ['created', 'restyled'].includes(output.artBible?.action);
-  }
-  if (receipt.name === 'game_asset_process') {
-    return output.status === 'created' || (output.status === 'partial' && Array.isArray(output.created) && output.created.length > 0);
-  }
-  if (receipt.name === 'game_asset_generate_procedural_sprite') return output.status === 'created';
-  if (receipt.name === 'project_asset_delete') return output.status === 'deleted';
-  if (WRITE_TOOLS.has(receipt.name)) return true;
-  if (receipt.name === 'workspace_apply_edits') return output.status === 'applied';
-  if (receipt.name === 'workspace_edit_file') return output.status === 'applied';
-  if (receipt.name === 'terminal_exec') {
-    const sync = receipt.output?.workspaceSync;
-    return Boolean(sync && ((sync.saved?.length ?? 0) || (sync.deleted?.length ?? 0)));
-  }
-  return false;
-};
+import { isGameWorkIntent } from '../core/game-requirement-contract.mjs';
+import { boundGameLedger, latestProjectBuild, projectMutation, summarizeProjectOutcome } from './project-outcome.mjs';
 
 /** Latest project_build receipt index and its ledger (if it carried one). */
 export function latestBuildLedger(receipts) {
   const rows = Array.isArray(receipts) ? receipts : [];
-  for (let index = rows.length - 1; index >= 0; index--) {
-    if (isOkTool(rows[index], 'project_build') && rows[index].output?.schema === 'nyaninja/project-build-result/v1' && rows[index].output?.mode !== 'blocked') {
-      return { index, build: rows[index].output, ledger: rows[index].output?.claimLedger ?? null, changedAfter: rows.slice(index + 1).some(mutated), closingRetest: rows[index].closingRetest === true };
-    }
-  }
-  return { index: -1, build: null, ledger: null, changedAfter: rows.some(mutated) };
+  const index = latestProjectBuild(rows);
+  const receipt = rows[index];
+  const build = receipt?.status === 'ok' && receipt.output?.schema === 'nyaninja/project-build-result/v1'
+    ? receipt.output : null;
+  const ledger = build && !['blocked', 'failed', 'error'].includes(build.status) ? boundGameLedger(build) : null;
+  return { index, build, ledger, changedAfter: rows.slice(index + 1).some(projectMutation),
+    closingRetest: receipt?.closingRetest === true };
 }
 
 /** Latest build attempt, including failures and explicit blocks; a failed build is not "never built". */
@@ -59,7 +30,7 @@ function latestBuildAttempt(receipts) {
   const rows = Array.isArray(receipts) ? receipts : [];
   for (let index = rows.length - 1; index >= 0; index--) {
     const receipt = rows[index];
-    if (receipt?.kind === 'tool' && receipt.name === 'project_build') {
+    if (receipt?.kind === 'tool' && receipt.name === 'project_build' && receipt.status !== 'duplicate') {
       const output = receipt.output ?? {};
       const stage = Array.isArray(output.stages) ? output.stages.find(item => item?.status === 'failed') : null;
       const reason = String(output.reason ?? output.error ?? stage?.stderr ?? stage?.id ?? receipt.status ?? 'BUILD_FAILED')
@@ -77,8 +48,7 @@ function latestBuildAttempt(receipts) {
  * while build budget remains.
  */
 export function createGameFinishGuard({ goal, buildsRemaining }) {
-  const claims = extractGameClaims(goal);
-  if (!claims.length) return null;
+  if (!isGameWorkIntent(goal) && !extractGameClaims(goal).length) return null;
   let repairNudged = false;
   let lastBuildFailureNudge = null;
   return receipts => {
@@ -86,11 +56,12 @@ export function createGameFinishGuard({ goal, buildsRemaining }) {
     const latest = latestBuildLedger(rows);
     const attempt = latestBuildAttempt(rows);
     const remaining = typeof buildsRemaining === 'function' ? buildsRemaining() : 0;
-    const wroteAnything = rows.some(mutated);
+    if (rows.slice(latest.index + 1).some(row => row?.status === 'unknown' && projectMutation(row))) return null;
+    const wroteAnything = rows.some(row => row?.name !== 'game_register_requirements' && projectMutation(row));
     if (!wroteAnything) return null;
     if (remaining <= 0) return null;
     if (attempt.failed) {
-      const changedAfterFailure = rows.slice(attempt.index + 1).some(mutated);
+      const changedAfterFailure = rows.slice(attempt.index + 1).some(projectMutation);
       const signature = attempt.index + ':' + attempt.reason + ':' + changedAfterFailure;
       if (signature === lastBuildFailureNudge) return null;
       lastBuildFailureNudge = signature;
@@ -128,14 +99,17 @@ export function createGameFinishGuard({ goal, buildsRemaining }) {
  * so "repair → retest" closes even when the model forgot or ran out of builds.
  */
 export function needsClosingRetest(receipts, goal) {
-  if (!extractGameClaims(goal).length) return false;
+  if (!isGameWorkIntent(goal) && !extractGameClaims(goal).length) return false;
   const rows = Array.isArray(receipts) ? receipts : [];
-  if (!rows.some(mutated)) return false;
+  if (!rows.some(row => row?.name !== 'game_register_requirements' && projectMutation(row))) return false;
   // A failed/blocked build is still an attempt. Do not spend the reserved closing
   // build on the exact same workspace: that only repeats the failure. A source
   // mutation after the failure is new work and may receive one closing retest.
   const attempt = latestBuildAttempt(rows);
-  if (attempt.failed) return rows.slice(attempt.index + 1).some(mutated);
+  // An ambiguous write invalidates prior evidence, but must not trigger more work by itself.
+  const subsequent = rows.slice(attempt.index + 1);
+  if (subsequent.some(row => row?.status === 'unknown' && projectMutation(row))) return false;
+  if (attempt.failed) return subsequent.some(projectMutation);
   const latest = latestBuildLedger(rows);
   return latest.index < 0 || latest.changedAfter;
 }
@@ -147,12 +121,20 @@ export function closingRetestReceipt(output) {
 
 /** Wrap the chat answer policy: unproven game features may not be presented as working. */
 export function withGameLedgerAnswerPolicy(basePolicy) {
-  const ledgerOf = receipts => latestBuildLedger(receipts).ledger;
   return {
     async validate(text, receipts) {
       const base = await basePolicy.validate(text, receipts);
-      const ledger = ledgerOf(receipts);
-      const violations = ledger ? unprovenClaimsInAnswer(text, ledger) : [];
+      const latest = latestBuildLedger(receipts);
+      // Earlier ledgers can identify which claims to challenge, never prove the new version.
+      const previous = (Array.isArray(receipts) ? receipts : []).findLast(row => row?.kind === 'tool' && row.name === 'project_build' &&
+        Array.isArray(row.output?.claimLedger?.claims))?.output.claimLedger;
+      if (!previous) return base;
+      const outcome = summarizeProjectOutcome(receipts, 'game');
+      const ledger = latest.ledger && outcome.claimLedger && !outcome.claimLedgerStale ? latest.ledger : {
+        claims: previous.claims.slice(0, 64).filter(row => typeof row?.id === 'string')
+          .map(row => ({ ...row, status: 'not_run' }))
+      };
+      const violations = unprovenClaimsInAnswer(text, ledger);
       if (!violations.length) return base;
       return { ok: false, violations: [...(base?.violations ?? []), ...violations,
         'GAME_LEDGER: only these features are proven: ' + ledger.claims.filter(row => row.status === 'proven').map(row => row.id).join(', ') + '. Describe the rest as not working yet.'] };
@@ -162,10 +144,23 @@ export function withGameLedgerAnswerPolicy(basePolicy) {
 }
 
 /** Deterministic owner-facing protocol appended to the final answer when a ledger exists. */
-export function appendLedgerToAnswer(answer, receipts) {
+export function appendLedgerToAnswer(answer, receipts, outcome = null) {
   const latest = latestBuildLedger(receipts);
+  if (outcome?.reason === 'PROJECT_CHANGED_AFTER_BUILD') {
+    return 'Projektet ändrades efter bygget. Den aktuella versionen behöver byggas om och testas igen.';
+  }
+  if (outcome?.gameRequired && outcome.reason === 'GAMEPLAY_CONTRACT_FAILED') {
+    return 'Det senaste speltestet misslyckades. Den här versionen är inte verifierad.';
+  }
+  if (outcome?.gameRequired && !outcome.claimLedger && outcome.status !== 'passed' &&
+      (latest.closingRetest || latest.build?.claimLedger)) {
+    return 'Jag kunde inte verifiera speltestet för den senaste versionen.';
+  }
   if (!latest.ledger) return answer;
   const section = ledgerAnswerSection(latest.ledger);
+  if (latest.closingRetest && latest.ledger.verdict !== 'proven') {
+    return 'Slutkontrollen kunde inte bekräfta alla spelfunktioner.\n\n' + section;
+  }
   const note = latest.changedAfter ? '\n\n_Obs: filer ändrades efter sista bygget, så protokollet gäller versionen före de ändringarna._'
     : latest.closingRetest ? '\n\n_Slutkontroll: NyaNinja byggde och speltestade den sista versionen automatiskt innan körningen stoppade. Protokollet ovan gäller den versionen och väger tyngre än texten före det._' : '';
   return String(answer ?? '').trimEnd() + '\n\n' + section + note;

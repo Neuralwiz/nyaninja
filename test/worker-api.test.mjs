@@ -4172,3 +4172,69 @@ test('GitHub snapshot materialization is owner-scoped, receipt-backed and blocks
   assert.match(workspace, /sha256\(content\) !== file\.sha256/,
     'receipt verification re-hashes stored content rather than trusting its storage key');
 });
+
+test('a long resumed game Mission keeps its accepted goal at the actual build gate and SSE outcome', async t => {
+  const projectId = 'e'.repeat(32), missionId = 'a'.repeat(32);
+  const events = [{ seq: 1, type: 'mission.accepted', payload: { goal: 'Fortsätt utveckla Askkvakt-spelet.' } }];
+  for (let i = 0; i < 6; i++) {
+    events.push({ seq: events.length + 1, type: 'mission.message_received', payload: { message: 'Steg ' + i } });
+    events.push({ seq: events.length + 1, type: 'mission.assistant_response', payload: { message: 'Noterat.' } });
+  }
+  let snapshots = 0;
+  const coordinator = { ...stub, listMissionEvents: async () => events, listProjectAssets: async () => [],
+    async getWorkspaceExecutionSnapshot() { snapshots++; throw new Error('UNEXPECTED_BUILD'); } };
+  let requests = 0, firstContext;
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    firstContext ??= JSON.parse(init.body).input;
+    const output = ++requests === 1
+      ? [{ type: 'function_call', call_id: 'build-1', name: 'project_build', arguments: '{}' }]
+      : [{ type: 'message', content: [{ type: 'output_text', text: 'Designen behöver förtydligas.' }] }];
+    return new Response('data: ' + JSON.stringify({ type: 'response.completed', response: { model: 'grok-4.7', output } }) + '\n\n',
+      { headers: { 'content-type': 'text/event-stream' } });
+  });
+  const res = await handleRepairControlRequest(new Request('https://repair.example/api/chat', {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-nyaninja-project-key': projectAccessKey, 'cf-connecting-ip': '198.51.100.86' },
+    body: JSON.stringify({ projectId, missionId, message: 'Kör vidare', clientMessageId: 'continued-game-build-0001', webSearch: false })
+  }), { ...env, XAI_API_KEY: 'test', RECEIPT_SIGNING_KEY_CONFIGURED: true,
+    REPAIR_COORDINATOR: { getByName: () => coordinator }, NYANINJA_EXECUTION: { getByName: () => ({}) } });
+  const stream = await res.text();
+  assert.equal(res.status, 200);
+  assert.equal(requests, 2);
+  assert.equal(snapshots, 0);
+  assert.match(JSON.stringify(firstContext), /Fortsätt utveckla Askkvakt-spelet/);
+  assert.match(stream, /game_design_blocked/);
+  assert.match(stream, /"gameRequired":true/);
+  assert.doesNotMatch(stream, /"projectOutcome":\{"[^}]*"status":"passed"/);
+});
+
+test('the Worker rereads an identical file request after the durable revision changes', async t => {
+  let revision = 1, reads = 0, requests = 0, finalInput;
+  const coordinator = { ...stub,
+    async getWorkspaceSnapshot() { return { revision, files: [] }; },
+    async readWorkspaceFile({ path }) {
+      reads++;
+      return { path, content: 'revision-token-' + revision, version: revision, sha256: String(revision).repeat(64) };
+    }
+  };
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    requests++;
+    if (requests === 2) revision++;
+    finalInput = JSON.parse(init.body).input;
+    const output = requests <= 2
+      ? [{ type: 'function_call', call_id: 'read-' + requests, name: 'workspace_read_file', arguments: JSON.stringify({ path: 'index.html' }) }]
+      : [{ type: 'message', content: [{ type: 'output_text', text: 'Den aktuella revisionen är läst.' }] }];
+    return new Response('data: ' + JSON.stringify({ type: 'response.completed', response: { model: 'grok-4.7', output } }) + '\n\n',
+      { headers: { 'content-type': 'text/event-stream' } });
+  });
+  const res = await handleRepairControlRequest(new Request('https://repair.example/api/chat', {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-nyaninja-project-key': projectAccessKey, 'cf-connecting-ip': '198.51.100.87' },
+    body: JSON.stringify({ projectId: 'e'.repeat(32), missionId: 'b'.repeat(32), message: 'Läs index.html på nytt efter uppdateringen.',
+      clientMessageId: 'revision-read-after-write-0001', webSearch: false })
+  }), { ...env, XAI_API_KEY: 'test', RECEIPT_SIGNING_KEY_CONFIGURED: true, REPAIR_COORDINATOR: { getByName: () => coordinator } });
+  const stream = await res.text();
+  assert.equal(res.status, 200);
+  assert.equal(requests, 3);
+  assert.equal(reads, 2);
+  assert.match(JSON.stringify(finalInput), /revision-token-2/);
+  assert.match(stream, /"workspaceRevision":2/);
+});
