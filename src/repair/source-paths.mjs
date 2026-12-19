@@ -142,7 +142,9 @@ export function selectRepairInspectPaths({ workspaceFiles, suggestedInspectPaths
   }
   const fallback = files.map(file => file.path)
     .sort((a, b) => sourcePriority(a) - sourcePriority(b) || a.localeCompare(b));
-  const ordered = [...hinted, ...relevance.map(item => item.path), ...graphNeighbors, ...fallback]
+  const primaryRelevance = relevance.slice(0, Math.min(2, maxFiles)).map(item => item.path);
+  const remainingRelevance = relevance.slice(primaryRelevance.length).map(item => item.path);
+  const ordered = [...hinted, ...primaryRelevance, ...graphNeighbors, ...remainingRelevance, ...fallback]
     .filter((path, index, all) => all.indexOf(path) === index);
   const inspectPaths = [];
   const selectionReasons = [];
