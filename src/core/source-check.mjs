@@ -68,7 +68,11 @@ const SYMBOL_UNITS = Object.freeze({
 const ALL_UNIT_TOKENS = [...new Set([
   ...Object.values(UNIT_ALIASES).flat(), ...Object.values(SYMBOL_UNITS).flat(),
   'm/s', 'km/h', 'mm', 'cm', 'kb', 'tb', 'fps', 'hz', 'ghz', 'mhz', 'px',
-  'grader', 'degrees', 'miljoner', 'million', 'miljarder', 'billion'
+  'grader', 'degrees', 'miljoner', 'million', 'miljarder', 'billion',
+  'jan', 'januari', 'january', 'feb', 'februari', 'february', 'mar', 'mars', 'march',
+  'apr', 'april', 'maj', 'may', 'jun', 'juni', 'june', 'jul', 'juli', 'july',
+  'aug', 'augusti', 'august', 'sep', 'sept', 'september', 'okt', 'oktober', 'oct',
+  'october', 'nov', 'november', 'dec', 'december'
 ])];
 
 function hasNearbyToken(corpus, number, tokens) {
