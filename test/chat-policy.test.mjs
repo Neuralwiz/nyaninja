@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  chatAgentPolicy, chatReasoningEffort, chatModelForMessage, isQuickBoundedGameRequest,
+  chatAgentPolicy, chatReasoningEffort, chatModelForMessage, classifyChatComplexity, isQuickBoundedGameRequest,
   isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools,
   sourcesReadFromReceipts, swedishToolLabel, isBrowserExecutionRequest, shouldResumeRepairVerification
 } from '../src/runner/chat-policy.mjs';
@@ -18,8 +18,22 @@ test('chat policy keeps bounded-game optimization narrow and backwards compatibl
   assert.equal(chatReasoningEffort({ message: 'Who builds industrial robots in Sweden?' }), 'low');
   assert.equal(chatReasoningEffort({ message: 'Hur fungerar systemet?' }), 'low');
   assert.equal(chatReasoningEffort({ message: 'Explain the system architecture' }), 'medium');
+  assert.equal(chatReasoningEffort({ message: 'What is security?' }), 'low');
+  assert.equal(chatReasoningEffort({ message: 'How much does this cost?' }), 'low');
+  assert.equal(chatReasoningEffort({ message: 'Review NyaNinja security architecture' }), 'medium');
   assert.equal(chatReasoningEffort({ message: 'Upgrade and improve the NyaNinja codebase architecture' }), 'medium');
   assert.equal(chatReasoningEffort({ message: 'Build a multiplayer open-world game' }), 'medium');
+});
+
+test('one complexity decision drives model, reasoning and bounded resource profile', () => {
+  const ordinary = classifyChatComplexity({ message: 'Hur fungerar systemet?' });
+  assert.deepEqual(ordinary, {
+    tier: 'fast', model: 'grok-4.3', reasoningEffort: 'low', reason: 'ordinary_question_or_research'
+  });
+  const deep = classifyChatComplexity({ message: 'Review NyaNinja security architecture' });
+  assert.deepEqual(deep, {
+    tier: 'deep', model: 'grok-4.7', reasoningEffort: 'medium', reason: 'explicit_complex_work'
+  });
 });
 
 test('chat model routing uses the economical model by default and escalates complex engineering', () => {
@@ -35,6 +49,9 @@ test('chat model routing uses the economical model by default and escalates comp
   assert.equal(chatModelForMessage({ message: 'How does the WebAgent work?' }), 'grok-4.3');
   assert.equal(chatModelForMessage({ message: 'Hur fungerar systemet?' }), 'grok-4.3');
   assert.equal(chatModelForMessage({ message: 'Explain the system architecture' }), 'grok-4.7');
+  assert.equal(chatModelForMessage({ message: 'What is security?' }), 'grok-4.3');
+  assert.equal(chatModelForMessage({ message: 'How much does this cost?' }), 'grok-4.3');
+  assert.equal(chatModelForMessage({ message: 'Review NyaNinja security architecture' }), 'grok-4.7');
   assert.equal(chatModelForMessage({ message: 'Skapa ett enkelt Snake-spel' }), 'grok-4.3');
   assert.equal(chatModelForMessage({ message: 'Refactor the NyaNinja agent-model gateway and verify the full chain' }), 'grok-4.7');
   assert.equal(chatModelForMessage({ message: 'Build a multiplayer open-world game' }), 'grok-4.7');
@@ -81,6 +98,16 @@ test('chat policy preserves mission execution budgets', () => {
   assert.equal(normal.maxToolCalls, 300);
   assert.equal(paidNormal.maxModelTimeoutRetries, 0);
   assert.equal(localNormal.maxModelTimeoutRetries, 1);
+  assert.equal(normal.maxSteps, 16);
+  assert.equal(normal.maxToolCalls, 32);
+  assert.equal(normal.maxRunMs, 240_000);
+  assert.equal(normal.modelTimeoutMs, 120_000);
+  assert.equal(normal.toolTimeoutMs, 120_000);
+  assert.equal(paidNormal.maxModelTimeoutRetries, 0);
+  const deep = chatAgentPolicy({ message: 'Audit the NyaNinja codebase architecture and repair the full chain' });
+  assert.equal(deep.maxSteps, 100);
+  assert.equal(deep.maxToolCalls, 300);
+  assert.equal(deep.maxRunMs, 1_200_000);
   assert.equal(quick.maxModelTimeoutRetries, 0);
 });
 
