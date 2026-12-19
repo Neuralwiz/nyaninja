@@ -7,12 +7,13 @@ import {
 } from '../src/runner/github-repository-workspace-bridge.mjs';
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
+const sourceContent = 'export default 1;';
 const snapshot = {
   manifest: {
     repository: 'Neuralwiz/example',
     resolvedCommitSha: 'a'.repeat(40),
     upstreamTreeSha: 'b'.repeat(40),
-    files: [{ path: 'src/index.js', sha: 'c'.repeat(40), size: 12 }]
+    files: [{ path: 'src/index.js', sha: 'c'.repeat(40), size: Buffer.byteLength(sourceContent) }]
   },
   manifestSha256: 'd'.repeat(64)
 };
@@ -32,7 +33,7 @@ test('GitHub workspace import id is stable and bound to the complete source iden
 test('verified GitHub blobs are committed and read back before materialization succeeds', async () => {
   const projectId = 'e'.repeat(32);
   const snapshotId = 'f'.repeat(8) + '-1111-2222-3333-444444444444';
-  const content = 'export default 1;';
+  const content = sourceContent;
   const contentBase64 = Buffer.from(content).toString('base64');
   const expectedImportId = githubRepositoryWorkspaceImportId({
     projectId, snapshotId, repository: snapshot.manifest.repository,
@@ -57,7 +58,7 @@ test('verified GitHub blobs are committed and read back before materialization s
         repository: snapshot.manifest.repository,
         commitSha: snapshot.manifest.resolvedCommitSha,
         manifestSha256: snapshot.manifestSha256,
-        files: [{ path: 'src/index.js', size: Buffer.byteLength(content), contentBase64 }]
+        files: [{ path: 'src/index.js', size: Buffer.byteLength(content), gitBlobSha: 'c'.repeat(40), sha256: sha256(content), contentBase64 }]
       });
       assert.equal(result.committed, true);
       assert.equal(result.durable, true);
@@ -102,7 +103,7 @@ test('workspace bridge fails closed when read-back verification does not match t
         repository: snapshot.manifest.repository,
         commitSha: snapshot.manifest.resolvedCommitSha,
         manifestSha256: snapshot.manifestSha256,
-        files: [{ path: 'src/index.js', size: 1, contentBase64: Buffer.from('x').toString('base64') }]
+        files: [{ path: 'src/index.js', size: Buffer.byteLength(sourceContent), gitBlobSha: 'c'.repeat(40), sha256: sha256(sourceContent), contentBase64: Buffer.from(sourceContent).toString('base64') }]
       });
       return {
         status: 'materialized', repository: snapshot.manifest.repository,
