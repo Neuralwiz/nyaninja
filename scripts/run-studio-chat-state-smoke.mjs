@@ -372,7 +372,7 @@ await page.waitForFunction(() => document.querySelector('.chat-message.assistant
 const after = await page.evaluate(() => {
   const bubbles = [...document.querySelectorAll('.chat-message')].map(m => m.classList.contains('user') ? 'U' : 'A').join('');
   const body = document.querySelector('.chat-message.assistant:last-child .message-body');
-  return { bubbles, strong: body.querySelector('strong')?.textContent, links: [...body.querySelectorAll('a')].map(a => a.href), table: !!body.querySelector('table'), list: body.querySelectorAll('li').length, h: body.querySelector('h4')?.textContent,
+  return { bubbles, strong: body.querySelector('strong')?.textContent, links: [...body.querySelectorAll('a')].map(a => a.href), table: !!body.querySelector('table'), list: body.querySelectorAll('li').length, h: body.querySelector('h2,h3,h4')?.textContent,
     locked: document.querySelector('#commandInput').disabled, cancelHidden: document.querySelector('#commandForm').dataset.mode === 'idle', status: document.querySelector('.chat-message.assistant:last-child .turn-label').textContent, html: body.innerHTML.includes('javascript:') };
 });
 check('one user + one assistant bubble', after.bubbles === 'UA', after.bubbles);
