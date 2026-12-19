@@ -198,7 +198,7 @@ function collectRunnerDeliveryEvidence(events, mission, projectId, missionId) {
           payload.missionRunFence?.attemptId === activeAttemptId))) settlements.push(event);
   }
   if (!runners.size && !settlements.length) {
-    return expectedRunnerTaskIds.size
+    return expectedRunnerTaskIds.length
       ? { status: 'unknown', items: [], reason: 'MISSION_RUNNER_EVIDENCE_MISSING' }
       : { status: 'not_run', items: [], reason: null };
   }
