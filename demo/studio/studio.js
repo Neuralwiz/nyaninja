@@ -2574,16 +2574,17 @@ $("#studioClose").addEventListener("click",()=>{setStudioOpen(false);$("#studioT
   if(!focusedEditable&&Math.abs(window.innerWidth-lastWidth)>100){layoutHeight=Math.max(window.innerHeight,document.documentElement.clientHeight);lastWidth=window.innerWidth;}
   const visibleTop=Math.max(0,Math.round(vv.offsetTop));
   const visibleBottom=Math.round(vv.offsetTop+vv.height);
-  const kb=Math.max(0,Math.round(layoutHeight-visibleBottom));
+  const kb=Math.max(0,Math.round(layoutHeight-vv.height));
   const open=focusedEditable&&kb>80;
   root.style.setProperty("--kb",(open?kb:0)+"px");
   root.style.setProperty("--vvh",Math.round(vv.height)+"px");
+  root.style.setProperty("--vvbottom",visibleBottom+"px");
   // Position the chat in the visual viewport, not behind the keyboard or Safari's panned page.
   root.style.setProperty("--vvtop",(open?visibleTop:0)+"px");
   root.classList.toggle("keyboard-open",open);
  };
  const schedule=()=>{if(!raf)raf=requestAnimationFrame(update);};
- vv.addEventListener("resize",schedule);vv.addEventListener("scroll",schedule);
+ vv.addEventListener("resize",schedule);vv.addEventListener("scroll",schedule);window.addEventListener("resize",schedule);
  window.addEventListener("orientationchange",()=>{focusedEditable=false;clearTimeout(focusRelease);setTimeout(()=>{layoutHeight=Math.max(window.innerHeight,document.documentElement.clientHeight);lastWidth=window.innerWidth;schedule();},250);});
  update();
  document.addEventListener("focusin",event=>{
