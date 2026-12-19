@@ -426,12 +426,17 @@ test('repair verification refuses to start when the owning Mission execution fen
 
 
 test('delivery is verified only when Runner activity and Mission settlement are durably paired in sequence', async () => {
-  const f = fixture({ buildResult: successfulBuild });
   const jobId = 'a'.repeat(32);
   const runId = 'delivery-run-1';
-  const missionFence = { missionId: 'mission-1', runId, attemptId: 'attempt-1', generation: 3 };
+  const attemptId = 'attempt-1';
+  const missionFence = { missionId: 'mission-1', runId, attemptId, generation: 3 };
   const taskId = 'repair-source';
   const planDigest = 'd'.repeat(64);
+  const f = fixture({
+    buildResult: successfulBuild,
+    compiledPlan: { tasks: [{ id: taskId, capability: { id: 'runner.code' } }] },
+    lastAgentRun: { runId, attemptId, status: 'running' }
+  });
   const claimId = 'claim_0123456789abcdef';
   const sourceCommitSha = 'c'.repeat(40);
   const payloadDigest = digest('1');
