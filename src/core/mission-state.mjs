@@ -884,7 +884,13 @@ export function reduceMission(current, event) {
             (candidate.status === 'passed' && status !== 'passed')) {
           fail('MISSION_REPAIR_DELIVERY_PROJECTION_INVALID');
         }
-        delivery = candidate;
+        delivery = Object.freeze({
+          ...candidate,
+          checks: Object.freeze(candidate.checks.map(check => Object.freeze({ ...check }))),
+          runnerEvidence: Object.freeze(candidate.runnerEvidence.map(item => Object.freeze({
+            ...item, missionFence: item.missionFence ? Object.freeze({ ...item.missionFence }) : null
+          })))
+        });
         deliveryDigest = payload.deliveryDigest;
         deliveryStatus = candidate.status;
       } else if (payload.deliverySchema !== undefined || payload.deliveryDigest !== undefined || payload.deliveryStatus !== undefined) {
