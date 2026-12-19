@@ -9,6 +9,7 @@ import { createDurableObjectAgentIdempotencyStore } from '../core/durable-object
 import { createDurableObjectAgentCheckpointStore } from '../core/durable-object-agent-checkpoint-store.mjs';
 import { createDurableObjectOwnerPermitStore } from '../core/durable-object-owner-permit-store.mjs';
 import { createDurableObjectMissionTaskStore } from '../core/mission-task-scheduler.mjs';
+import { createMissionWaveCoordinator } from '../core/mission-wave-coordinator.mjs';
 import { createDurableObjectMissionRunLeaseStore } from '../core/durable-object-mission-run-lease-store.mjs';
 import { createDurableObjectProjectWorkspaceStore } from '../core/durable-object-project-workspace-store.mjs';
 import { createDurableObjectProjectAssetStore } from '../core/durable-object-project-asset-store.mjs';
@@ -154,6 +155,27 @@ export class RepairCoordinator extends DurableObject {
     });
     this.projectMemoryStore = createDurableObjectProjectMemoryStore({ storage: ctx.storage, prefix: 'nyaninja:project-memory:' });
     this.missionTaskStore = createDurableObjectMissionTaskStore({ storage: ctx.storage, prefix: 'nyaninja:mission-tasks:', requireMissionFence: true });
+    this.missionWaveCoordinator = createMissionWaveCoordinator({
+      missionStore: this.missionStore,
+      taskStore: this.missionTaskStore,
+      authorizeWave: async ({ projectId, missionId, previousPlanDigest, previousWaveEvidenceDigest, plan, authorization }) => {
+        if (!authorization || typeof authorization.permitId !== 'string' ||
+            typeof authorization.ownerId !== 'string' || typeof authorization.actionDigest !== 'string') {
+          return { approved: false };
+        }
+        const permit = await this.ownerPermitStore.consume({
+          permitId: authorization.permitId, projectId, missionId,
+          ownerId: authorization.ownerId,
+          action: { type: 'mission.wave.start', previousPlanDigest, previousWaveEvidenceDigest, plan },
+          actionDigest: authorization.actionDigest
+        });
+        return {
+          approved: permit.status === 'consumed',
+          ownerId: permit.ownerId,
+          authorizationId: permit.permitId
+        };
+      }
+    });
     this.missionRunLeaseStore = createDurableObjectMissionRunLeaseStore({ storage: ctx.storage, prefix: 'nyaninja:mission-run-lease:', leaseMs: 2 * 60_000 });
     this.bridge = createRunnerBridge({
       store: createDurableObjectRunnerStore({ storage: ctx.storage, prefix: 'nyaninja:runner:' }),
@@ -466,6 +488,8 @@ export class RepairCoordinator extends DurableObject {
 
   appendMissionEvent(command) { return this.missionStore.append(command); }
   getMissionTaskStates(input) { return this.missionTaskStore.getTaskStates(input); }
+  prepareNextMissionWave(input) { return this.missionWaveCoordinator.prepareNextWave(input); }
+  startNextMissionWave(input) { return this.missionWaveCoordinator.startNextWave(input); }
   claimMissionTask(input) { return this.withRunnerLifecycle(() => this.missionTaskStore.claimTask(input)); }
   settleMissionTask(input) { return this.withRunnerLifecycle(() => this.missionTaskStore.settleTask(input)); }
   renewMissionTaskLease(input) { return this.withRunnerLifecycle(() => this.missionTaskStore.renewTaskLease(input)); }

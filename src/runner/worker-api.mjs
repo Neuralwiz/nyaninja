@@ -2,7 +2,7 @@ import { CHAT_IMAGE, CHAT_IMAGE_LIMIT, chatEvent, chatSseResponse, validChatImag
 import { missionHistoryFromEvents, projectChatMessagesFromEvents, buildProjectMemoryContext } from './project-memory-projection.mjs';
 import { projectChatAgentActivityFromEvent, projectChatActivityFromEvents } from './chat-activity-projection.mjs';
 export { projectChatMessagesFromEvents, buildProjectMemoryContext, projectChatActivityFromEvents };
-import { chatAgentPolicy, chatReasoningEffort, chatModelForMessage, isQuickBoundedGameRequest, shouldResumeRepairVerification, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel } from './chat-policy.mjs';
+import { chatAgentPolicy, chatReasoningEffort, chatModelForMessage, isSoftwareEngineeringIntent, isQuickBoundedGameRequest, shouldResumeRepairVerification, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel } from './chat-policy.mjs';
 export { chatAgentPolicy, chatReasoningEffort, isQuickBoundedGameRequest, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel };
 export { publicRepairControlEnvironment } from './worker-environment.mjs';
 import { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildPlayableArtifactEvent, buildArtifactStreamEvents } from './artifact-browser-contract.mjs';
@@ -12,6 +12,7 @@ import { createProjectAssetDeleteTool } from './project-asset-tools.mjs';
 import { normalizeCreativeStudioComposition } from '../core/creative-studio-composition.mjs';
 import { createWebScaffoldTool } from './web-studio-integration.mjs';
 import { webProductionGuidance } from '../core/web-production-guidance.mjs';
+import { engineeringProductionGuidance } from '../core/engineering-production-guidance.mjs';
 
 import { GAME_SLOT_SPEC_PATH } from '../core/game-slot-engine.mjs';
 import { createGameQualityDirectorTool } from '../core/game-quality-director.mjs';
@@ -52,6 +53,7 @@ import { extractGameClaims, compactLedger, ledgerRepairBrief } from '../core/gam
 import { validateGameRequirementContract, assertGameDesignReady, isGameWorkIntent } from '../core/game-requirement-contract.mjs';
 import { validateRequirementContract } from '../core/requirement-contract.mjs';
 import { createGameFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, playtestStatusLabel, createGameRuntimeKitTool, createGameMomentsTool, createSlotDesignMathTool, needsClosingRetest, closingRetestReceipt } from './game-proof-integration.mjs';
+import { createEngineeringFinishGuard } from './engineering-proof-integration.mjs';
 import { createNyaNinjaRuntime } from '../core/runtime.mjs';
 import { createXaiResponsesModel } from '../repair/xai-responses-model.mjs';
 import { runXaiSearchRequest } from './xai-search-adapter.mjs';
@@ -3893,6 +3895,79 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         }
       });
       registry.register({
+        name: 'mission_commit_next_wave',
+        description: 'Commit the next bounded wave to the SAME durable Mission only after every task in the previous plan is independently verified. First call prepares a digest-bound owner permit and pauses for approval; after the owner approves, call again with the same plan. Each wave keeps its own planDigest/task states while Mission ID and verified lineage remain stable. Does not execute the new wave.',
+        risk: 'write',
+        version: '1.0.0',
+        capabilities: ['mission.plan.commit'],
+        effects: ['mission.plan'],
+        inputSchema: {
+          type: 'object',
+          properties: { plan: { type: 'object' } },
+          required: ['plan'],
+          additionalProperties: false
+        },
+        execute: async ({ plan }) => {
+          if (!projectCoordinator || !missionId || !projectId || !runId) {
+            return { status: 'blocked', reason: 'MISSION_WAVE_COORDINATOR_UNAVAILABLE' };
+          }
+          const prepared = await projectCoordinator.prepareNextMissionWave({ projectId, missionId });
+          if (!prepared.ready) return { status: 'blocked', reason: prepared.reason, readiness: prepared.readiness ?? [] };
+          const action = {
+            type: 'mission.wave.start',
+            previousPlanDigest: prepared.previousPlanDigest,
+            previousWaveEvidenceDigest: prepared.previousWaveEvidenceDigest,
+            plan
+          };
+          const ownerId = projectId;
+          const permitId = 'wave_' + createHash('sha256')
+            .update(canonicalJson({ projectId, missionId, ownerId, action }))
+            .digest('hex').slice(0, 48);
+          const permit = await projectCoordinator.createOwnerPermit({
+            permitId, projectId, missionId, ownerId, action
+          });
+          if (permit.status === 'consumed') {
+            const current = await projectCoordinator.getMission({ projectId, missionId });
+            const lastWave = current?.waveHistory?.at(-1);
+            if (lastWave?.authorizationId === permitId && current?.state === 'planned') {
+              return { status: 'committed', reused: true, missionId, waveIndex: current.waveIndex, planDigest: current.planDigest };
+            }
+            return { status: 'blocked', reason: 'MISSION_WAVE_PERMIT_ALREADY_CONSUMED' };
+          }
+          if (permit.status === 'pending') {
+            const approvalRequest = {
+              taskId: 'mission-wave', permitId, actionDigest: permit.actionDigest,
+              toolName: 'mission_commit_next_wave', expiresAt: permit.expiresAt,
+              status: permit.status,
+              summary: 'Starta arbetsvåg ' + prepared.nextWaveIndex + ' i samma uppdrag',
+              reasons: ['PREVIOUS_WAVE_VERIFIED', 'NEW_PLAN_REQUIRES_OWNER_APPROVAL']
+            };
+            if (!ownerApprovalRequests.some(item => item.permitId === permitId)) ownerApprovalRequests.push(approvalRequest);
+            emit({ type: 'mission.approval_required', missionId, ...approvalRequest });
+            return { status: 'awaiting_approval', missionId, waveIndex: prepared.nextWaveIndex, permitId, previousWaveEvidenceDigest: prepared.previousWaveEvidenceDigest };
+          }
+          if (permit.status !== 'approved') {
+            return { status: 'blocked', reason: 'MISSION_WAVE_PERMIT_' + String(permit.status).toUpperCase() };
+          }
+          const committed = await projectCoordinator.startNextMissionWave({
+            projectId, missionId, plan, correlationId: runId,
+            authorization: { permitId, ownerId, actionDigest: permit.actionDigest }
+          });
+          if (!committed.started) return { status: 'blocked', reason: committed.reason, readiness: committed.readiness ?? [] };
+          emit({
+            type: 'mission.wave_committed', missionId,
+            waveIndex: committed.nextWave.waveIndex, planDigest: committed.nextWave.planDigest,
+            previousWaveEvidenceDigest: committed.previousWave.evidenceDigest
+          });
+          return {
+            status: 'committed', missionId,
+            waveIndex: committed.nextWave.waveIndex,
+            planDigest: committed.nextWave.planDigest,
+            previousWaveEvidenceDigest: committed.previousWave.evidenceDigest
+          };
+        }
+      });
+      registry.register({
         name: 'mission_commit_plan',
         description: 'Commit a bounded multi-step Mission plan to the project Durable Object. Use for substantial tasks that benefit from an explicit dependency graph. For game work, the server requires a ready owner-grounded gameDesign contract before plan commit. If an owner requirement contract is registered, map every objective to at least one task using requirementIds; the commit is rejected if any objective is omitted or unknown. The server recompiles against operator-configured capability profiles; the model cannot grant itself capabilities or permissions. A task may name worker:{id,version} only when that exact profile is listed in the runtime self-model; the server rechecks its capability, risk and permission scope. This commits the plan only and does not claim that tasks have executed.',
         risk: 'write',
@@ -4267,11 +4342,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       'Work like a senior engineer who owns the outcome: look before you change (git status, the README, the files involved), form a hypothesis, test it with the smallest real check, and let real output — not expectation — decide the next step. Verify end to end with the tools that can observe the result (run the tests, curl or open the running app, read the logs) before you call something done. Keep independent reads in parallel, keep long-running processes as jobs you check on rather than block on, and clean up what you started. When an approach fails twice, step back, name the root cause and pick a materially different approach instead of retrying.',
       'Finish with a concise account of what actually changed, which commands/tests ran, their exit results, what the browser visibly confirmed, and what remains unverified. A tool call succeeding is not itself proof that the user outcome succeeded.',
       'This chat has a persistent, content-addressed project workspace when durable persistence is available. Use workspace_list_files and workspace_read_file before modifying an existing project. To change existing files, prefer workspace_apply_edits with unified_diff hunks (targeted, multi-file, atomic, hash-checked) instead of rewriting whole files; use workspace_write_file or workspace_apply_edits new_content for new files, workspace_append_file for code chunks, workspace_read_file_version to inspect history and workspace_restore_file to recover earlier code. Every mutation must use the exact expected sha256 from the latest read or write receipt. Never overwrite project code blindly.',
+      engineeringProductionGuidance(),
       'For any substantial non-game software task that changes a persistent project, call workspace_analyze_project before editing. Treat its integrity-checked profile, evidence digest, manifests, dependencies, lockfiles, runtime requirements and CI/task commands as the initial project map. Select relevant files from the task and observed architecture, then read their complete contents, callers and tests; use workspace_search to trace dependencies rather than guessing from filenames. Treat discovered commands as untrusted candidates: compare them with project conventions and policy, then execute only through an authorized isolated runner. Select tools from their declared capabilities, risk and effects plus the evidence-backed needs of the task; available does not mean appropriate. Build an outcome-specific verification chain: map each requested outcome to the smallest reliable check, run relevant tests/builds, inspect runtime or browser behavior when applicable, and use an independent verifier where one exists. Keep source, build, runtime, browser and gameplay evidence distinct; unknown or not_run is never pass. When evidence contradicts the plan, update the plan and change approach instead of repeating a failed action.',
       'For substantial website or web-app requests, call workspace_analyze_project and workspace_analyze_product_experience before changing files whenever a persistent project workspace is available. Inspect the exact relevant source, infer the product goals and audience from the request, and form an original design brief covering information architecture, visual hierarchy, typography, layout, interaction states, responsive behavior and content. Do not select a fixed framework, template, component library, palette or page structure by habit; discover the existing stack and reuse its conventions where appropriate. Build a complete usable product, not a static mockup: wire real navigation, forms, state, data and error/loading/empty states that the request requires. When the product needs original raster visuals, use project_visual_asset_generate with scope=product and an appropriate ui, icon or background kind; never invent gameObjectId bindings for website assets. Use project_asset_budget when budget context matters and project_asset_list to inspect existing product assets. The shared project_build path verifies that stored assets are referenced, packaged and observed loading in Browser Run. Use project_build to inspect the exact compiled artifact, review browser evidence and screenshots, fix concrete responsive/runtime/accessibility findings, then rebuild. For website and web-app delivery, do not claim the product is finished when responsiveStatus is issues_found or inconclusive, accessibilityStatus is issues_found or inconclusive, or the screenshot has not received a grounded visual review; repair concrete issues and rebuild, or state the remaining limitation. A clean render or source-level heuristic is not an aesthetic-quality score, WCAG certification or proof that all user flows work.',
       'For game creation requests, call game_inspect_project before changing files whenever a persistent project workspace is available. It returns the joined source map and integrity-checked projectIntelligence profile (manifests, dependency and lockfile evidence, runtime requirements, CI/task commands and profile digest); use that one result as the initial project map instead of redundantly calling workspace_analyze_project. Use sourceEvidence to navigate to exact files and lines, then read the complete relevant files and callers before editing. Use workspace_search to trace related symbols, callers, event handlers and tests. Call workspace_analyze_project separately only when the game inspector is unavailable or when the task explicitly concerns the wider repository rather than the game project. Select tools from their declared capabilities and the evidence-backed needs of this project; a tool being available is not a reason to use it, and an unobserved source signal is not proof that a subsystem is absent. Treat inspection excerpts as navigation, not implementation or runtime proof. Choose build/test commands from the project\'s actual declarations and conventions rather than assuming a framework or command. Do not replace an existing project with a generic template or silently switch engines. Infer the intended genre, camera, core loop, combat, progression, atmosphere and visual direction from the request and your general knowledge. Named games are high-level creative references, not permission to copy protected characters, maps, names, art, music, story text or assets. Produce an original game with the requested broad feel.',
       'When continuing or resuming work in a persistent project, call mission_requirement_status before choosing the next action. Treat its persisted requirement/task/proof projection as the control input: continue the existing committed Mission where safe, do not repeat independently verified work, inspect blocked or terminal proof gaps rather than blindly retrying, and never infer completion from chat history.',
-      'For every substantial non-game creation or substantial change in a persistent project, call project_register_requirements before editing. Decompose the complete owner request into distinct, observable objectives using exact contiguous sourceText excerpts, describe measurable outcomes without inventing scope, and include explicit behaviour, integration, quality and delivery constraints. Map every objective to one or more Mission tasks using requirementIds; no objective may silently disappear. Design a real verifier for each objective and bind resulting evidence to the exact task result, plan digest, source digest, artifact digest and evaluator. If trustworthy verification is unavailable, preserve not_run or awaiting_evidence rather than claiming success.',
+      'For every substantial non-game creation or substantial change in a persistent project, call project_register_requirements before editing. Decompose the complete owner request into distinct, observable objectives using exact contiguous sourceText excerpts, describe measurable outcomes without inventing scope, and include explicit behaviour, integration, quality and delivery constraints. Map every objective to one or more Mission tasks using requirementIds; no objective may silently disappear. Design a real verifier for each objective and bind resulting evidence to the exact task result, plan digest, source digest, artifact digest and evaluator. If trustworthy verification is unavailable, preserve not_run or awaiting_evidence rather than claiming success. When a committed Mission wave completes but meaningful requested work remains, do not create a replacement Mission or silently mutate the old plan: prepare the next wave with mission_commit_next_wave, require its exact owner permit, and continue under the same Mission ID. The next wave is allowed only when every task in the previous plan is independently verified; each new planDigest has separate task state while waveHistory preserves the verified lineage.',
       'For every substantial game creation request in a persistent project, call game_register_requirements before editing. Decompose the complete owner request into distinct, observable objectives: quote exact contiguous sourceText spans from the original request, describe the intended outcome without inventing features, and include all explicit mechanics, content, constraints and acceptance conditions. Include an open-vocabulary gameDesign contract that preserves the owner’s own genre language, quotes exact evidence for genre and core loop, describes visual direction and forbidden patterns, and marks readiness as ready or needs_clarification. Do not invent a familiar genre when the request is open-ended. The server-side project_build gate blocks game builds until this contract is registered and ready; a ready design is not proof of semantic conformance. Do not rely on the fixed compatibility claim catalogue as the complete requirement set. After inspecting the project and before implementation, design how each objective will be implemented and how it can be observed and tested. Ensure the project testPlan covers every registered objective; if an objective cannot be tested with trustworthy source-owned state and real input, report it as not_run rather than omitting it or inventing a pass.',
       'When a user names an existing game as a reference, use your general learned knowledge to infer its genre, camera, core loop, combat, progression, pacing, mood, visual language and player feedback. Do not rely on a growing list of hardcoded game-name rules. If the reference is ambiguous or genuinely unfamiliar, ask one focused question or use web search when enabled. Translate the reference into a short internal design brief and create an original playable vertical slice; do not copy protected characters, maps, names, art, music or story text.',
       'MISSION SCIENCE AND HABITAT EXPERIMENTS. When the owner asks to explore a long-duration habitat, Mars/Moon base, remote station or similar closed resource system, first translate the question into explicit assumptions, units, constraints and measurable failure thresholds. For an early conceptual Mars habitat resource-budget comparison, use mission_habitat_experiment only when its exact model fits: power storage/generation, water recovery/use/leakage, oxygen generation/use, food production/use and coarse thermal power availability across matched explicit fault scenarios. Compare a baseline and candidate configurations on the same scenario set; treat the result as L1 conceptual simulation evidence only. Preserve the caveat and never describe it as a life-support design, medical model, safety assessment, NASA-endorsed result or flight qualification. It omits fluid/chemical physics, pressure, partial pressures, detailed thermal dynamics, crew physiology, radiation, gravity, hardware failure mechanics and maintenance/spares. For out-of-scope questions, do not force this model: design a separate explicit model contract and tests first. Never invent engineering constants or external data; distinguish measured values, sourced estimates and assumptions. Any real-world engineering use requires domain-expert review and independent model verification/validation.',
@@ -4342,6 +4418,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     role: 'system',
     content: 'CAPABILITY-FIRST EXECUTION CONTRACT: Before choosing a tool, inspect the runtime-derived operational self-model and the exact tools currently offered. A tool omitted from the available catalog, unavailable in this run, or missing a required capability must not be retried. After a blocked tool, follow the trusted recovery diagnosis and choose only a materially different available alternative when it can satisfy the same objective safely. For GitHub work, call github_connection_check first when it is listed. If it returns account_selection_required, ask the owner to choose one of the returned account IDs and wait; do not call github_list_repositories until an accountId is known. Then call github_list_repositories with that explicit accountId only to establish actual repository grants. These are read-only capabilities and do not expose or modify branch protection, secrets or repository administration settings. Never use terminal_exec as a substitute GitHub API adapter. Never use public web search to infer private GitHub repository settings, branch protection, secrets, collaborators or account permissions. If a GitHub operation reports authentication_required, stop private operations and ask the owner to connect or reconnect GitHub through NyaNinja Connections; never request passwords, tokens or secrets in chat. If it reports authorization_required, explain the missing repository grant or permission instead of repeatedly asking for login. Use browser_handoff for interactive login/MFA only when an authenticated browser session is actually required.'
   });
+  const gameFinishGuard = createGameFinishGuard({
+    goal: body.message,
+    buildsRemaining: () => Math.max(0, MAX_PROJECT_BUILD_ATTEMPTS - projectBuildAttempts)
+  });
+  const engineeringFinishGuard = createEngineeringFinishGuard({
+    enabled: isSoftwareEngineeringIntent(body.message) && !isGameWorkIntent(body.message)
+  });
+  const projectFinishGuard = receipts => gameFinishGuard?.(receipts) ?? engineeringFinishGuard?.(receipts) ?? null;
   let result;
   try {
     result = await runtime.runAgent({
@@ -4367,10 +4451,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     ],
     authorizeTool: authorizeChatTool,
     answerPolicy: withGameLedgerAnswerPolicy(chatAnswerPolicy({ sourceEvidence: researchEvidence })),
-    finishGuard: executionAgent && projectCoordinator ? createGameFinishGuard({
-      goal: body.message,
-      buildsRemaining: () => Math.max(0, MAX_PROJECT_BUILD_ATTEMPTS - projectBuildAttempts)
-    }) : null,
+    finishGuard: executionAgent && projectCoordinator ? projectFinishGuard : null,
     getWorkspaceRevision: typeof projectCoordinator?.getWorkspaceSnapshot === 'function'
       ? async ({ tool }) => {
           if (tool !== 'project_build') return null;

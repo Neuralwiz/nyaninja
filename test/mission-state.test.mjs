@@ -83,6 +83,54 @@ test('mission lifecycle advances only through valid states', () => {
   assert.throws(() => apply(m, 'mission.message_received', { message: 'hello' }), /MISSION_TERMINAL/);
 });
 
+test('a completed mission can reopen only through an owner-approved next wave bound to prior digest', () => {
+  let mission = planned();
+  mission = apply(mission, 'mission.execution_started');
+  mission = apply(mission, 'mission.verification_started');
+  mission = apply(mission, 'mission.completed');
+  assert.equal(mission.waveIndex, 1);
+  assert.equal(mission.waveHistory[0].status, 'completed');
+
+  const nextPlan = compiledPlanFor(mission.missionId, mission.projectId, [], 'research');
+  const nextEvent = {
+    ...event(mission, 'mission.wave_started', {
+      compiledPlan: nextPlan,
+      planDigest: nextPlan.planDigest,
+      capabilityProfileDigest: 'a'.repeat(64),
+      botProfileDigest: null,
+      missionExecutionBindingDigest: null,
+      previousWaveIndex: 1,
+      previousPlanDigest: mission.planDigest,
+      previousWaveEvidenceDigest: 'b'.repeat(64),
+      authorizationId: 'permit_1234567890123456'
+    }),
+    actor: { kind: 'owner', id: 'owner-1' }
+  };
+  mission = reduceMission(mission, nextEvent);
+  assert.equal(mission.state, 'planned');
+  assert.equal(mission.waveIndex, 2);
+  assert.equal(mission.waveHistory.length, 2);
+  assert.equal(mission.waveHistory[1].planDigest, nextPlan.planDigest);
+  assert.equal(mission.planDigest, nextPlan.planDigest);
+});
+
+test('a next wave cannot bypass owner approval or predecessor lineage', () => {
+  let mission = planned();
+  mission = apply(mission, 'mission.execution_started');
+  mission = apply(mission, 'mission.verification_started');
+  mission = apply(mission, 'mission.completed');
+  const nextPlan = compiledPlanFor(mission.missionId, mission.projectId, [], 'research');
+  const payload = {
+    compiledPlan: nextPlan, planDigest: nextPlan.planDigest,
+    capabilityProfileDigest: 'a'.repeat(64), previousWaveIndex: 1,
+    previousPlanDigest: mission.planDigest, previousWaveEvidenceDigest: 'b'.repeat(64),
+    authorizationId: 'permit_1234567890123456'
+  };
+  assert.throws(() => reduceMission(mission, event(mission, 'mission.wave_started', payload)), /MISSION_WAVE_OWNER_APPROVAL_REQUIRED/);
+  const ownerEvent = { ...event(mission, 'mission.wave_started', { ...payload, previousWaveIndex: 9 }), actor: { kind: 'owner', id: 'owner-1' } };
+  assert.throws(() => reduceMission(mission, ownerEvent), /MISSION_WAVE_PREDECESSOR_PROOF_INVALID/);
+});
+
 test('chat messages append without interrupting an executing mission', () => {
   let m = apply(planned(), 'mission.execution_started');
   const before = m.state;

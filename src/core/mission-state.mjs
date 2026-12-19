@@ -7,7 +7,7 @@ const TERMINAL = new Set(['completed', 'cancelled', 'failed']);
 const ACTIVE = new Set(['accepted', 'understanding', 'planned', 'executing', 'verifying']);
 const RESUMABLE = new Set([...ACTIVE, 'waiting_for_input', 'waiting_for_approval']);
 const RECONCILABLE = new Set(['executing', 'verifying', 'cancelling']);
-const EVIDENCE_ONLY_MISSION_EVENTS = new Set(['mission.runner_activity', 'mission.reality_evidence_recorded', 'mission.task_activity', 'mission.repair_candidate_applied', 'mission.repair_verification_required', 'mission.repair_verification_started', 'mission.repair_check_recorded', 'mission.repair_verification_completed', 'mission.experiment_proposed']);
+const EVIDENCE_ONLY_MISSION_EVENTS = new Set(['mission.runner_activity', 'mission.reality_evidence_recorded', 'mission.task_activity', 'mission.repair_candidate_applied', 'mission.repair_verification_required', 'mission.repair_verification_started', 'mission.repair_check_recorded', 'mission.repair_verification_completed', 'mission.experiment_proposed', 'mission.wave_started']);
 const REPAIR_VERIFICATION_CHECKS = Object.freeze(['project_build', 'compiled_artifact_browser_run', 'independent_verifier']);
 const MISSION_ACTIVITY_DETAIL_KEYS = new Set([
   'step', 'attempt', 'maxRetries', 'nextAttempt', 'fileCount', 'revision', 'exitCode',
@@ -30,7 +30,7 @@ export const MISSION_EVENT_TYPES = Object.freeze([
   'mission.approval_denied', 'mission.pause_requested', 'mission.resume_requested',
   'mission.cancel_requested', 'mission.cancelled', 'mission.failed',
   'mission.reconciliation_required', 'mission.reconciled',
-  'mission.message_received', 'mission.assistant_response', 'mission.agent_message_posted', 'mission.agent_run_started', 'mission.agent_run_completed', 'mission.agent_activity', 'mission.runner_activity', 'mission.reality_evidence_recorded', 'mission.task_activity', 'mission.repair_capsule_recorded', 'mission.repair_candidate_applied', 'mission.repair_verification_required', 'mission.repair_verification_started', 'mission.repair_check_recorded', 'mission.repair_verification_completed', 'mission.experiment_proposed', 'mission.checkpoint_saved'
+  'mission.message_received', 'mission.assistant_response', 'mission.agent_message_posted', 'mission.agent_run_started', 'mission.agent_run_completed', 'mission.agent_activity', 'mission.runner_activity', 'mission.reality_evidence_recorded', 'mission.task_activity', 'mission.repair_capsule_recorded', 'mission.repair_candidate_applied', 'mission.repair_verification_required', 'mission.repair_verification_started', 'mission.repair_check_recorded', 'mission.repair_verification_completed', 'mission.experiment_proposed', 'mission.checkpoint_saved', 'mission.wave_started'
 ]);
 
 const fail = code => { throw new Error(code); };
@@ -124,6 +124,8 @@ export function reduceMission(current, event) {
       botProfileDigest: null,
       missionExecutionBindingDigest: null,
       requirementContract: null,
+      waveIndex: 0,
+      waveHistory: [],
       resumeState: null,
       waitingReason: null,
       lastEventType: event.type
@@ -154,6 +156,8 @@ export function reduceMission(current, event) {
   let botProfileDigest = current.botProfileDigest ?? null;
   let missionExecutionBindingDigest = current.missionExecutionBindingDigest ?? null;
   let requirementContract = current.requirementContract ?? null;
+  let waveIndex = Number.isSafeInteger(current.waveIndex) ? current.waveIndex : (current.planDigest ? 1 : 0);
+  let waveHistory = Array.isArray(current.waveHistory) ? [...current.waveHistory] : (current.planDigest ? [{ waveIndex, planDigest: current.planDigest, status: state === 'completed' ? 'completed' : 'active', startedAt: current.updatedAt, completedAt: state === 'completed' ? current.updatedAt : null, evidenceDigest: null, authorizationId: null, requirementIds: (current.compiledPlan?.tasks ?? []).flatMap(task => task.requirementIds ?? []) }] : []);
 
   switch (event.type) {
     case 'mission.understanding_started':
@@ -202,6 +206,8 @@ export function reduceMission(current, event) {
       }
       botProfileDigest = payload.botProfileDigest ?? null;
       missionExecutionBindingDigest = payload.missionExecutionBindingDigest ?? null;
+      waveIndex = 1;
+      waveHistory = [{ waveIndex, planDigest, status: 'active', startedAt: event.occurredAt, completedAt: null, evidenceDigest: null, authorizationId: null, requirementIds: mappedRequirements }];
       state = 'planned';
       break;
     }
@@ -217,9 +223,60 @@ export function reduceMission(current, event) {
     case 'mission.completed':
       if (state !== 'verifying') fail('MISSION_TRANSITION_DENIED');
       state = 'completed';
+      if (waveHistory.length && waveHistory.at(-1).planDigest === planDigest) {
+        waveHistory[waveHistory.length - 1] = { ...waveHistory.at(-1), status: 'completed', completedAt: event.occurredAt };
+      }
       resumeState = null;
       waitingReason = null;
       break;
+    case 'mission.wave_started': {
+      if (state !== 'completed' || event.actor.kind !== 'owner') fail('MISSION_WAVE_OWNER_APPROVAL_REQUIRED');
+      if (!Number.isSafeInteger(payload.previousWaveIndex) || payload.previousWaveIndex !== waveIndex ||
+          payload.previousPlanDigest !== planDigest || !/^[a-f0-9]{64}$/.test(payload.previousWaveEvidenceDigest ?? '') ||
+          typeof payload.authorizationId !== 'string' || !/^[A-Za-z0-9_-]{16,160}$/.test(payload.authorizationId)) {
+        fail('MISSION_WAVE_PREDECESSOR_PROOF_INVALID');
+      }
+      if (!Number.isSafeInteger(waveIndex) || waveIndex >= Number.MAX_SAFE_INTEGER) fail('MISSION_WAVE_SEQUENCE_EXHAUSTED');
+      if (!verifyCompiledMissionPlan(payload.compiledPlan, { missionId: event.missionId, projectId: event.projectId })) {
+        fail('MISSION_COMPILED_PLAN_INVALID');
+      }
+      if (payload.planDigest !== payload.compiledPlan.planDigest || payload.planDigest === planDigest) {
+        fail('MISSION_WAVE_PLAN_DIGEST_INVALID');
+      }
+      const mappedRequirements = payload.compiledPlan.tasks.flatMap(task => task.requirementIds ?? []);
+      if (requirementContract) {
+        const registeredIds = new Set(requirementContract.objectives.map(objective => objective.id));
+        if (mappedRequirements.some(id => !registeredIds.has(id))) fail('MISSION_PLAN_REQUIREMENT_MAPPING_INVALID');
+        const mappedAcrossMission = new Set([
+          ...waveHistory.flatMap(wave => Array.isArray(wave.requirementIds) ? wave.requirementIds : []),
+          ...mappedRequirements
+        ]);
+        if ([...registeredIds].some(id => !mappedAcrossMission.has(id))) {
+          fail('MISSION_PLAN_REQUIREMENT_MAPPING_INCOMPLETE');
+        }
+      } else if (mappedRequirements.length > 0) fail('MISSION_PLAN_REQUIREMENT_MAPPING_INVALID');
+      if (typeof payload.capabilityProfileDigest !== 'string' || !/^[a-f0-9]{64}$/.test(payload.capabilityProfileDigest)) {
+        fail('MISSION_CAPABILITY_PROFILE_DIGEST_INVALID');
+      }
+      const hasBotAssignments = payload.compiledPlan.tasks.some(task => task.worker);
+      if (hasBotAssignments && !/^[a-f0-9]{64}$/.test(payload.botProfileDigest ?? '')) fail('MISSION_BOT_PROFILE_DIGEST_REQUIRED');
+      if (hasBotAssignments && !/^[a-f0-9]{64}$/.test(payload.missionExecutionBindingDigest ?? '')) fail('MISSION_EXECUTION_BINDING_DIGEST_REQUIRED');
+      compiledPlan = payload.compiledPlan;
+      planDigest = payload.planDigest;
+      capabilityProfileDigest = payload.capabilityProfileDigest;
+      botProfileDigest = payload.botProfileDigest ?? null;
+      missionExecutionBindingDigest = payload.missionExecutionBindingDigest ?? null;
+      const previousWave = waveHistory.at(-1);
+      if (previousWave) waveHistory[waveHistory.length - 1] = { ...previousWave, evidenceDigest: payload.previousWaveEvidenceDigest };
+      waveIndex += 1;
+      waveHistory = [...waveHistory, { waveIndex, planDigest, status: 'active', startedAt: event.occurredAt, completedAt: null, evidenceDigest: null, authorizationId: payload.authorizationId, requirementIds: mappedRequirements }].slice(-100);
+      checkpointId = null;
+      pendingApproval = null;
+      resumeState = null;
+      waitingReason = null;
+      state = 'planned';
+      break;
+    }
     case 'mission.input_required':
       if (!ACTIVE.has(state)) fail('MISSION_TRANSITION_DENIED');
       waitingReason = requirePayloadString(payload, 'reason', 1000);
@@ -1013,6 +1070,8 @@ export function reduceMission(current, event) {
     botProfileDigest,
     missionExecutionBindingDigest,
     requirementContract,
+    waveIndex,
+    waveHistory,
     resumeState,
     waitingReason,
     lastEventType: event.type
