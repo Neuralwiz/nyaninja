@@ -68,6 +68,8 @@ export function createXaiRepairProposalModel({ model, maxCandidates = 2 } = {}) 
         'Trace the suspected value or event from origin to every relevant consumer; inspect reset/retry/cleanup and stale-state paths.',
         'Generate at least one plausible competing explanation and explain what observation would distinguish it.',
         'A root cause is not confirmed merely because a code pattern looks suspicious. Separate observed facts from inference.',
+        'Do not demand certainty before being useful: when evidence materially favors a bounded, testable explanation, propose it as the best-supported hypothesis and state what remains uncertain.',
+        'Do not abstain merely because a competing explanation exists; use the counter-hypothesis and falsification plan to distinguish the leading explanations.',
         'Every candidate must include sourceEvidence with exact, verbatim excerpts copied from supplied files, each tagged supports or contradicts.',
         'Every evidence excerpt must identify a supplied path and occur exactly once in that file. Never cite a file or symbol you were not given.',
         'Every candidate must include counterHypothesis and falsificationPlan. Prefer a read-only reproducer or a minimal failing test before a patch.',
