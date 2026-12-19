@@ -287,10 +287,13 @@ export async function runAgent({
   const projectId=missionIdentity?.projectId??null;
   const learningScope=adaptiveStrategyLearningScope({environment,failedToolName:toolName,failureSignature:failureCode,projectId});
   let admittedLessons=[],learningLookupStatus=learningScope?'reader_unavailable':'scope_unavailable';
-  if(learningScope&&typeof findCausalLessons==='function'){
+  if(learningScope&&typeof findCausalLessons==='function'&&remainingRunMs()>0&&!signal?.aborted){
    learningLookupStatus='failed';
-   try { admittedLessons=(await findCausalLessons(learningScope)).slice(0,40); learningLookupStatus='completed'; }
-   catch { admittedLessons=[]; }
+   try {
+    // Historical advice is optional; it must never consume the execution window.
+    const lessons=await withTimeout(()=>findCausalLessons(learningScope),Math.max(1,Math.min(policy.modelTimeoutMs,remainingRunMs()/10)), 'CAUSAL_LEARNING_LOOKUP_TIMEOUT',signal);
+    if(Array.isArray(lessons)){admittedLessons=lessons.slice(0,40);learningLookupStatus='completed';}
+   } catch { admittedLessons=[]; }
   }
   return rankAdaptiveStrategies({
    environment,registry,failedToolName:toolName,diagnosis,failedStatus,failureSignature:failureCode,
