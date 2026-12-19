@@ -2,7 +2,7 @@ import { CHAT_IMAGE, CHAT_IMAGE_LIMIT, chatEvent, chatSseResponse, validChatImag
 import { missionHistoryFromEvents, projectChatMessagesFromEvents, buildProjectMemoryContext } from './project-memory-projection.mjs';
 import { projectChatAgentActivityFromEvent, projectChatActivityFromEvents } from './chat-activity-projection.mjs';
 export { projectChatMessagesFromEvents, buildProjectMemoryContext, projectChatActivityFromEvents };
-import { chatAgentPolicy, chatReasoningEffort, chatModelForMessage, isQuickBoundedGameRequest, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel } from './chat-policy.mjs';
+import { chatAgentPolicy, chatReasoningEffort, chatModelForMessage, isQuickBoundedGameRequest, shouldResumeRepairVerification, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel } from './chat-policy.mjs';
 export { chatAgentPolicy, chatReasoningEffort, isQuickBoundedGameRequest, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel };
 export { publicRepairControlEnvironment } from './worker-environment.mjs';
 import { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildPlayableArtifactEvent, buildArtifactStreamEvents } from './artifact-browser-contract.mjs';
@@ -4243,7 +4243,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const selectedChatMaxOutputTokens = selectedChatModel === 'grok-4.7' ? 8192 : 4096;
   const model = localModelSelected
     ? createConfiguredChatModel(8192)
-    : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, model: selectedChatModel, maxOutputTokens: selectedChatMaxOutputTokens, reasoningEffort: chatReasoningEffort({ message: body.message }), costBudget: missionModelCostBudget, requireCostBudget: true });
+    : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, model: selectedChatModel, maxOutputTokens: selectedChatMaxOutputTokens, reasoningEffort: chatReasoningEffort({ message: ownerGoal + '\n' + body.message }), costBudget: missionModelCostBudget, requireCostBudget: true });
   const history = [
     { role: 'system', content: [
       'You are NyaNinja, an autonomous engineering and game-creation agent.',
@@ -4302,7 +4302,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       ]
     }] : [])
   ];
-  if (projectCoordinator && missionId && executionAgent) {
+  if (projectCoordinator && missionId && executionAgent && shouldResumeRepairVerification(body.message)) {
     try {
       const repairVerification = createRepairVerificationOrchestrator({
         coordinator: projectCoordinator,
@@ -4814,8 +4814,10 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
                 'repair.verification_started': 'Verifierar den applicerade reparationen · revision ' + event.revision,
                 'repair.verification_check': 'Verifiering · ' + event.checkId + ' · ' + event.status,
                 'repair.verification_completed': event.status === 'passed'
-                  ? 'Reparationen verifierades i samma Mission'
-                  : 'Reparationsverifiering avslutad · ' + event.status
+                  ? 'Reparationen verifierades i samma uppdrag'
+                  : event.status === 'failed' ? 'Reparationen klarade inte verifieringen'
+                  : event.status === 'not_run' ? 'Verifieringen kördes inte'
+                  : 'Verifieringen kunde inte slutföras · resultatet är oklart'
               };
               const tone = event.type === 'repair.agent_failed' ? 'error'
                 : event.type === 'repair.verification_completed' ? (event.status === 'passed' ? 'success' : 'warning')
