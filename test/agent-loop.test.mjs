@@ -1320,3 +1320,50 @@ test('failed checks trigger advice and freeze inside a batch without inventing p
  assert.equal(events.find(e=>e.type==='agent.progress').progressed,false);
  assert.equal(await result.journal.verify(),true);
 });
+
+test('revision drift discards old reasoning without replenishing spent steps or tool budget',async()=>{
+ let stored=null,revision=1,reads=0,modelStep=null;
+ const checkpointStore={
+  get:async()=>stored,
+  save:async({checkpoint})=>(stored={saved:true,version:1,checkpoint}),
+  clear:async()=>{stored=null;return {cleared:true};}
+ };
+ const registry=new ToolRegistry().register({name:'read',description:'read',risk:'read',idempotency:'per_call',
+  execute:async()=>({reads:++reads})});
+ const input={runId:'revision-budget',goal:'Inspect',registry,authorizeTool:allow,answerPolicy,checkpointStore,
+  getWorkspaceRevision:async()=>revision,model:{complete:async({step})=>{
+   modelStep=step;return {kind:'tool_calls',calls:[{name:'read',arguments:{}}]};
+  }}};
+ await runAgent({...input,policy:runPolicy({maxSteps:1,maxToolCalls:1})});
+ revision=null;
+ assert.equal((await runAgent(input)).reason,'AGENT_CHECKPOINT_WORKSPACE_REVISION_UNAVAILABLE');
+ assert.ok(stored);
+ revision=2;
+ for(let retry=0;retry<2;retry++){
+  const result=await runAgent({...input,policy:runPolicy({maxSteps:3,maxToolCalls:1})});
+  assert.equal(result.reason,'TOOL_CALL_BUDGET');
+  assert.equal(modelStep,2);
+  assert.equal(reads,1);
+ }
+});
+
+test('finish verification allowance is spent once across an interruption',async()=>{
+ let stored=null,checks=0;
+ const checkpointStore={
+  get:async()=>stored,
+  save:async({checkpoint})=>(stored={saved:true,version:1,checkpoint}),
+  clear:async()=>{stored=null;return {cleared:true};}
+ };
+ const input={runId:'finish-guard-resume',goal:'Check the change',registry:new ToolRegistry(),
+  authorizeTool:allow,answerPolicy,checkpointStore,maxFinishGuardContinuations:1,
+  finishGuard:async()=>{checks++;return {message:'Verify first'};}};
+ const interrupted=await runAgent({...input,model:{complete:async({step})=>{
+  if(step===2)throw new Error('PROVIDER_UNAVAILABLE');
+  return {kind:'final',text:'Pending verification'};
+ }}});
+ assert.equal(interrupted.status,'failed');
+ assert.equal(stored.checkpoint.finishGuardContinuations,1);
+ const resumed=await runAgent({...input,model:{complete:async()=>({kind:'final',text:'Verification unavailable'})}});
+ assert.equal(resumed.status,'completed');
+ assert.equal(checks,1);
+});

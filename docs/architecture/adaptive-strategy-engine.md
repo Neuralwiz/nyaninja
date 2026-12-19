@@ -65,4 +65,6 @@ The Operator consumes settled tool receipts before the next serial action and be
 
 Reproduce with `node --test test/agent-loop.test.mjs` (batch feedback case).
 
-The direct runtime now uses the Mission readiness projection. Run `node --test test/operator-feedback.test.mjs` to exercise a real file repair with a deterministic planner, a sensor hold with checkpoint resume and journal corruption. Next, check the open-plan continuation guard and the behavior of repeated failures across recovery. Live provider autonomy remains unverified.
+The direct runtime now uses the Mission readiness projection. Run `node --test test/operator-feedback.test.mjs` to exercise a real file repair with a deterministic planner, a sensor hold with checkpoint resume and journal corruption. The open-plan guard accepts only new successful ledger evidence or a resolved failure. A successful recheck clears the failure streak for that action. A revision mismatch drops stale reasoning while retaining spent steps, tool calls, active time and freezes. Unavailable revision evidence blocks resume. Protocol recovery and finish-guard continuations share the existing checkpoint persistence path.
+
+Run `node --test test/agent-long-mission.test.mjs test/agent-loop.test.mjs test/mission-inertia-controller.test.mjs` for repeated failures, changed revisions and interrupted verification. Next, exercise ambiguous writes followed by an alternative effect in a later model turn. Live provider autonomy remains unverified.

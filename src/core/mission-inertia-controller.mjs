@@ -58,19 +58,18 @@ export function createMissionInertiaController(state = null, config = {}) {
         ? item.fingerprint : sha256('nyaninja:mission-inertia-failure:v1:' + key);
       const priorFreeze = frozen.get(key);
       if (item.transition === 'RESOLVED') {
-        // Progress-ledger RESOLVED events describe a tool/action pair, not the
-        // earlier failure code. Clear the active freeze for that tool rather
-        // than incorrectly looking up a synthetic NO_NEW_EVIDENCE key.
-        const matchingFreeze = priorFreeze ?? [...frozen.values()].find(entry =>
-          entry.tool === item.tool && entry.actionFingerprint === actionFingerprint);
-        if (matchingFreeze) {
-          frozen.delete(matchingFreeze.key);
-          decisions.push({ tool: item.tool, failure: matchingFreeze.failure, fingerprint: matchingFreeze.fingerprint,
-            actionFingerprint: matchingFreeze.actionFingerprint,
-            strategyId: matchingFreeze.key, inertia: inertiaFor(matchingFreeze.key, nowMs),
+        // A successful recheck closes the entire failure streak for this
+        // exact action, including earlier codes and expired freezes.
+        const matches = entry => entry.tool === item.tool && entry.actionFingerprint === actionFingerprint;
+        for (const entry of frozen.values()) {
+          if (!matches(entry)) continue;
+          frozen.delete(entry.key);
+          decisions.push({ tool: item.tool, failure: entry.failure, fingerprint: entry.fingerprint,
+            actionFingerprint, strategyId: entry.key, inertia: inertiaFor(entry.key, nowMs),
             posture: 'resumed', directive: 'RESUME_STRATEGY', allowed: true, frozenUntilMs: null,
             reason: 'new_verified_progress_cleared_strategy_freeze' });
         }
+        for (let i = history.length - 1; i >= 0; i--) if (matches(history[i])) history.splice(i, 1);
         continue;
       }
       if (item.transition === 'PROGRESSED') continue;

@@ -243,3 +243,18 @@ test('re-reading the same source is activity, not progress: the stall guard fire
   assert.ok(seen.some(text => /^STALL NOTICE: 3 steps in a row without progress\./.test(text)), 'the agent is told it is repeating itself');
   assert.ok(result.receipts.some(receipt => receipt.name === 'stall_notice' && /Repeated without effect|already seen/.test(receipt.output?.detail ?? '')), 'the journal records why');
 });
+
+test('failed checks and changing plan labels cannot buy additional continuations', async () => {
+  const reg = new ToolRegistry().register({ name: 'check', description: 'Check the project', risk: 'read',
+    idempotency: 'per_call', execute: async () => ({ exitCode: 1 }) });
+  const result = await runAgent({
+    runId: 'stalled-checks', goal: 'Verify the project', registry: reg, authorizeTool: allow, answerPolicy,
+    missionMemory: true, policy: runPolicy({ maxSteps: 15, maxOpenPlanContinuations: 2 }),
+    model: { complete: async ({ step }) => step % 2 === 0
+      ? { kind: 'final', text: 'Still failing.' }
+      : calls(step, plan(['Try ' + step, 'in_progress']), { name: 'check', arguments: {} }) }
+  });
+  assert.equal(result.receipts.filter(r => r.name === 'continue_open_plan').length, 2);
+  assert.equal(result.receipts.filter(r => r.kind === 'model').length, 6);
+  assert.match(result.answer, /Återstående plan/);
+});

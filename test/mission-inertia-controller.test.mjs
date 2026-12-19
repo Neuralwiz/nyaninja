@@ -51,3 +51,13 @@ test('unknown transitions are ignored and invalid times fail closed', () => {
   assert.deepEqual(controller.observe({ transitions: [{ tool: 'terminal', transition: 'MAGIC', failure: 'X' }], nowMs: 1000 }), []);
   assert.throws(() => controller.observe({ transitions: [], nowMs: -1 }), /MISSION_INERTIA_TIME_INVALID/);
 });
+
+test('a verified recovery breaks the failure streak for only the resolved action', () => {
+  const controller = createMissionInertiaController(null, config);
+  const other = { ...repeatedFailure, actionFingerprint: 'd'.repeat(64) };
+  controller.observe({ transitions: [repeatedFailure, repeatedFailure, other, other], nowMs: 1000 });
+  controller.observe({ transitions: [{ ...repeatedFailure, transition: 'RESOLVED', failure: null }], nowMs: 1001 });
+  const resumed = createMissionInertiaController(controller.snapshot(), config);
+  assert.equal(resumed.observe({ transitions: [repeatedFailure], nowMs: 1002 })[0].allowed, true);
+  assert.equal(resumed.observe({ transitions: [other], nowMs: 1002 })[0].allowed, false);
+});

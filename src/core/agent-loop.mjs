@@ -136,7 +136,7 @@ export async function runAgent({
  // The run budget is active execution time, not wall-clock time. Persist its remainder
  // with the checkpoint so owner handoffs and Worker restarts do not consume it.
  let activeBudgetMs=policy.maxRunMs,activeStartedAt=started;
- let checkpointVersion=0,checkpointSequence=0,nextStep=1,toolCalls=0,stalled=0,openPlanNoProgressContinuations=0,lastPlanProgressSignature=null,finishGuardContinuations=0,protocolRecoveries=0,forceFinal=null,timeNoteSent=false,checkpointDisabled=false;
+ let checkpointVersion=0,checkpointSequence=0,nextStep=1,toolCalls=0,stalled=0,openPlanNoProgressContinuations=0,lastPlanProgressSignature=null,lastProgressReceipt=null,finishGuardContinuations=0,protocolRecoveries=0,forceFinal=null,timeNoteSent=false,checkpointDisabled=false;
  let progressLedger=createProgressLedger(),inertiaController=createMissionInertiaController(),lastNoProgress=null;
  let messages=[...history,{role:'user',content:goal}],mission=missionMemory?createMissionMemory({goal}):null;
  let baseMessages=[...messages],lastStepStart=messages.length;
@@ -157,8 +157,26 @@ export async function runAgent({
     if(typeof getWorkspaceRevision!=='function')throw new Error('AGENT_CHECKPOINT_WORKSPACE_REVISION_UNAVAILABLE');
     let currentRevision=null;
     try { currentRevision=await getWorkspaceRevision({tool:'project_build'}); } catch {}
+    if(!Number.isSafeInteger(currentRevision)||currentRevision<0)return {status:'blocked',reason:'AGENT_CHECKPOINT_WORKSPACE_REVISION_UNAVAILABLE',receipts:allReceipts,journal};
     if(currentRevision!==checkpoint.workspaceRevision) staleRevision={checkpoint:checkpoint.workspaceRevision,current:currentRevision};
    }
+  }
+  // A changed project invalidates reasoning, never the resources already spent
+  // or the active safety brakes. Legacy unverified bytes carry no authority.
+  if(stored&&stored.integrity!=='legacy_unverified'){
+   if(!Number.isSafeInteger(checkpoint.sequence)||checkpoint.sequence<1||
+      !Number.isSafeInteger(checkpoint.nextStep)||checkpoint.nextStep<1||
+      (checkpoint.toolCalls!==undefined&&(!Number.isSafeInteger(checkpoint.toolCalls)||checkpoint.toolCalls<0)))throw new Error('AGENT_CHECKPOINT_VALUE_INVALID');
+   nextStep=checkpoint.nextStep;
+   toolCalls=checkpoint.toolCalls??0;
+   inertiaController=createMissionInertiaController(checkpoint.inertia);
+   forceFinal=checkpoint.forceFinal??null;
+   stalled=Number.isSafeInteger(checkpoint.stalled)?checkpoint.stalled:0;
+   for(const key of ['protocolRecoveries','finishGuardContinuations']){
+    if(checkpoint[key]!==undefined&&(!Number.isSafeInteger(checkpoint[key])||checkpoint[key]<0))throw new Error('AGENT_CHECKPOINT_VALUE_INVALID');
+   }
+   protocolRecoveries=checkpoint.protocolRecoveries??0;
+   finishGuardContinuations=checkpoint.finishGuardContinuations??0;
   }
   if(stored?.integrity==='legacy_unverified') {
    // Never replay reasoning from a checkpoint whose bytes have no verifiable digest.
@@ -172,32 +190,23 @@ export async function runAgent({
    lastStepStart=messages.length;
    earlyEmit({type:'agent.checkpoint_untrusted',reason:'LEGACY_CHECKPOINT_WITHOUT_INTEGRITY_DIGEST'});
   } else if(stored&&staleRevision) {
-   // The project changed after this checkpoint (the interrupted step wrote files). Continuing from it would build on
-   // a picture of the project that is no longer true, so the run starts over from the owner's request, told plainly
-   // what happened, and the stale checkpoint is removed so no later attempt can resume from it either.
-   try { const cleared=await checkpointStore.clear({runId:checkpointKey,expectedVersion:stored.version}); if(!cleared?.cleared)earlyEmit({type:'agent.checkpoint_cleanup_deferred'}); }
-   catch { earlyEmit({type:'agent.checkpoint_cleanup_deferred'}); }
-   checkpointVersion=0;
+   // Keep the version fence and spent budgets until CAS replacement or final
+   // cleanup. An interruption here must not grant fresh steps on the next try.
+   checkpointSequence=checkpoint.sequence;
    checkpoint=null;
    messages.push({role:'system',content:'RESUMED AFTER AN INTERRUPTION: an earlier attempt at this same request was cut off mid-step, after it had already changed the project (workspace revision '+staleRevision.checkpoint+' → '+(staleRevision.current??'unknown')+'). You are starting over from the owner\'s request with the earlier reasoning discarded. Inspect the current state of the project before changing anything, keep what the earlier attempt already did correctly instead of redoing it, and never repeat an external action (sending, posting, buying, deploying) that may already have happened — check first and ask the owner if unsure.'});
    baseMessages=[...messages];
    earlyEmit({type:'agent.checkpoint_stale',reason:'WORKSPACE_REVISION_CHANGED',checkpointRevision:staleRevision.checkpoint,currentRevision:staleRevision.current});
   } else if(stored) {
-   if(!Array.isArray(checkpoint.messages)||!Array.isArray(checkpoint.baseMessages)||
-      !Number.isSafeInteger(checkpoint.nextStep)||checkpoint.nextStep<1||
-      !Number.isSafeInteger(checkpoint.sequence)||checkpoint.sequence<1)throw new Error('AGENT_CHECKPOINT_VALUE_INVALID');
+   if(!Array.isArray(checkpoint.messages)||!Array.isArray(checkpoint.baseMessages))throw new Error('AGENT_CHECKPOINT_VALUE_INVALID');
    messages=structuredClone(checkpoint.messages);
    baseMessages=structuredClone(checkpoint.baseMessages);
    mission=checkpoint.mission??null;
-   nextStep=checkpoint.nextStep;
    checkpointSequence=checkpoint.sequence;
-   toolCalls=Number.isSafeInteger(checkpoint.toolCalls)?checkpoint.toolCalls:0;
-   stalled=Number.isSafeInteger(checkpoint.stalled)?checkpoint.stalled:0;
    progressLedger=createProgressLedger(checkpoint.progress);
-   inertiaController=createMissionInertiaController(checkpoint.inertia);
+   lastProgressReceipt=checkpoint.lastProgressReceipt??null;
    openPlanNoProgressContinuations=Number.isSafeInteger(checkpoint.openPlanNoProgressContinuations)?Math.max(0,checkpoint.openPlanNoProgressContinuations):0;
    lastPlanProgressSignature=/^[a-f0-9]{64}$/.test(checkpoint.lastPlanProgressSignature??'')?checkpoint.lastPlanProgressSignature:null;
-   forceFinal=checkpoint.forceFinal??null;
    timeNoteSent=checkpoint.timeNoteSent===true;
    lastStepStart=Number.isSafeInteger(checkpoint.lastStepStart)?checkpoint.lastStepStart:baseMessages.length;
   } else {
@@ -357,7 +366,7 @@ export async function runAgent({
     messages:structuredClone(savedMessages),baseMessages:structuredClone(checkpointMessages(baseMessages,level)),
     mission:mission?structuredClone(mission):null,toolCalls,stalled,progress:progressLedger.snapshot(),inertia:inertiaController.snapshot(),openPlanNoProgressContinuations,lastPlanProgressSignature,
     // The latest step keeps its place counted from the end when older steps were left out.
-    forceFinal,timeNoteSent,lastStepStart:Math.max(0,savedMessages.length-(messages.length-lastStepStart)),
+    forceFinal,timeNoteSent,protocolRecoveries,finishGuardContinuations,lastProgressReceipt,lastStepStart:Math.max(0,savedMessages.length-(messages.length-lastStepStart)),
     remainingActiveMs:remainingRunMs()
    };
   };
@@ -377,6 +386,23 @@ export async function runAgent({
    if(result?.cleared){checkpointVersion=0;checkpointSequence=0;}
    else emit({type:'agent.checkpoint_cleanup_deferred'});
   } catch { emit({type:'agent.checkpoint_cleanup_deferred'}); }
+ };
+ const persistContinuation=async step=>{
+  try {
+   await saveCheckpoint(step);
+  }
+  catch(error) {
+   if(error?.message==='AGENT_CHECKPOINT_VALUE_TOO_LARGE') {
+    // An older checkpoint must not stay behind: resuming from it would replay a picture of the run that is gone.
+    await clearCheckpoint();
+    checkpointDisabled=true;
+    emit({type:'agent.checkpoint_unavailable',step,reason:'CHECKPOINT_PAYLOAD_TOO_LARGE'});
+    return null;
+   }
+   emit({type:'agent.checkpoint_failed',step,reason:String(error?.message??'AGENT_CHECKPOINT_PERSIST_FAILED')});
+   return {status:'blocked',reason:'AGENT_CHECKPOINT_PERSIST_FAILED',receipts:allReceipts,journal,...(mission?{mission}:{})};
+  }
+  return null;
  };
  // Suppress a runtime capability after its first deterministic block. Rebuild this set from
  // checkpointed recovery instructions so a Worker restart cannot cause the same shell retry.
@@ -531,13 +557,11 @@ export async function runAgent({
   emit({type:'agent.model_completed',step,telemetry,responseKind:response?.kind||'invalid',toolNames:Array.isArray(response?.calls)?response.calls.map(call=>String(call?.name??'unknown')).slice(0,6):[]});
   if(response?.kind==='final'&&typeof response.text==='string') {
    const open=mission?openSteps(mission):[];
+   let continuePlan=false;
    if(open.length&&!forceFinal&&step<policy.maxSteps) {
     // Continuation is limited by actual run budgets, not by an arbitrary total count.
     // Only repeated final answers with no new successful tool evidence consume this guard.
-    const progressSignature=digest(JSON.stringify({
-     open:open.map(item=>({id:item.id,title:item.title,status:item.status})),
-     successfulToolReceipts:allReceipts.filter(receipt=>receipt.kind==='tool'&&receipt.status==='ok'&&receipt.name!=='update_plan').slice(-16).map(receipt=>receipt.id)
-    }));
+    const progressSignature=digest(JSON.stringify(lastProgressReceipt));
     openPlanNoProgressContinuations=lastPlanProgressSignature===null||lastPlanProgressSignature!==progressSignature
      ?0:openPlanNoProgressContinuations+1;
     lastPlanProgressSignature=progressSignature;
@@ -552,23 +576,12 @@ export async function runAgent({
       :'Continue from the next open plan step. Reuse verified receipts; do not redo completed work. Prefer parallel execution only for independent read-only tasks.';
      messages.push({role:'system',content:'NOT FINISHED: your plan still has '+open.length+' open step(s):\n'+open.map(item=>'- '+item.id+'. '+item.title+' ('+item.status+')').join('\n')+
       '\n'+pivot+' If a step cannot or should not be done, mark it blocked or skipped with a concrete reason using update_plan. Do not claim completion while work remains.'});
-     lastStepStart=messages.length;
-     try { await saveCheckpoint(step); }
-     catch(error) {
-      if(error?.message==='AGENT_CHECKPOINT_VALUE_TOO_LARGE') {
-       await clearCheckpoint(); checkpointDisabled=true;
-       emit({type:'agent.checkpoint_unavailable',step,reason:'CHECKPOINT_PAYLOAD_TOO_LARGE'});
-      } else {
-       emit({type:'agent.checkpoint_failed',step,reason:String(error?.message??'AGENT_CHECKPOINT_PERSIST_FAILED')});
-       return {status:'blocked',reason:'AGENT_CHECKPOINT_PERSIST_FAILED',receipts:allReceipts,journal,...(mission?{mission}:{})};
-      }
-     }
-     continue;
+     continuePlan=true;
     }
    }
    // Domain finish guard (e.g. "the last change was never built and playtested"): one bounded,
    // receipt-based nudge back into the same loop, never a second agent.
-   if(typeof finishGuard==='function'&&!forceFinal&&finishGuardContinuations<maxFinishGuardContinuations&&step<policy.maxSteps&&remainingRunMs()>60_000) {
+   if(!continuePlan&&typeof finishGuard==='function'&&!forceFinal&&finishGuardContinuations<maxFinishGuardContinuations&&step<policy.maxSteps&&remainingRunMs()>60_000) {
     let nudge=null; try{nudge=await finishGuard(allReceipts,{step,continuation:finishGuardContinuations});}catch{nudge=null;}
     if(nudge&&typeof nudge.message==='string'&&nudge.message.trim()) {
      finishGuardContinuations++;
@@ -576,9 +589,14 @@ export async function runAgent({
      emit({type:'agent.finish_guard',step,reason:String(nudge.reason||'FINISH_GUARD').slice(0,80)});
      messages.push({role:'assistant',content:response.text});
      messages.push({role:'system',content:'NOT FINISHED: '+nudge.message.slice(0,2000)});
-     lastStepStart=messages.length;
-     continue;
+     continuePlan=true;
     }
+   }
+   if(continuePlan){
+    lastStepStart=messages.length;
+    const failure=await persistContinuation(step);
+    if(failure)return failure;
+    continue;
    }
    let first; try{first=await answerPolicy.validate(response.text,allReceipts);}catch{first={ok:false,violations:['ANSWER_POLICY_FAILED']};}
    if(first?.ok){await clearCheckpoint();emit({type:'agent.answer_ready'});return {status:'completed',answer:withRemainingPlan(response.text),receipts:allReceipts,journal,...(mission?{mission}:{})};}
@@ -630,6 +648,8 @@ export async function runAgent({
    emit({type:'agent.protocol_recovered',step,reason:'TOO_MANY_CALLS_PER_STEP'});
    messages.push({role:'system',content:'NOTHING WAS EXECUTED: you requested '+response.calls.length+' tool calls in one step, but at most '+policy.maxCallsPerStep+' are allowed. Resubmit the most important '+policy.maxCallsPerStep+' or fewer now (for example write the core files first, the rest in the next step).'});
    lastStepStart=messages.length;
+   const failure=await persistContinuation(step);
+   if(failure)return failure;
    continue;
   }
   if(response?.kind!=='tool_calls'||!Array.isArray(response.calls)||response.calls.length>policy.maxCallsPerStep) {
@@ -655,6 +675,7 @@ export async function runAgent({
     if(!transition)continue;
     transitions.push(transition);
     progressed ||= change.progressed;
+    if(transition.transition==='PROGRESSED'||transition.transition==='RESOLVED')lastProgressReceipt=source.hash;
     counts[transition.transition]=(counts[transition.transition]??0)+1;
     if(source.status==='ok'&&transition.failure){
      const failureCode=transition.failure;
@@ -1111,22 +1132,9 @@ export async function runAgent({
     messages.push({role:'system',content:'STOP: '+stalled+' steps without progress. Tools are no longer available. Answer now with what is established (cite evidence), what blocked you, and what the owner could do or provide to unblock it.'});
    }
   }
-  try {
-   await saveCheckpoint(step);
-   if(dispatchHold)return {status:signal?.aborted?'cancelled':'blocked',reason:dispatchHold,receipts:allReceipts,journal,checkpointSaved:checkpointVersion>0};
-  }
-  catch(error) {
-   if(error?.message==='AGENT_CHECKPOINT_VALUE_TOO_LARGE') {
-    // An older checkpoint must not stay behind: resuming from it would replay a picture of the run that is gone.
-    await clearCheckpoint();
-    checkpointDisabled=true;
-    if(dispatchHold)return {status:'blocked',reason:dispatchHold,receipts:allReceipts,journal,checkpointSaved:false};
-    emit({type:'agent.checkpoint_unavailable',step,reason:'CHECKPOINT_PAYLOAD_TOO_LARGE'});
-    continue;
-   }
-   emit({type:'agent.checkpoint_failed',step,reason:String(error?.message??'AGENT_CHECKPOINT_PERSIST_FAILED')});
-   return {status:'blocked',reason:'AGENT_CHECKPOINT_PERSIST_FAILED',receipts:allReceipts,journal,...(mission?{mission}:{})};
-  }
+  const failure=await persistContinuation(step);
+  if(failure)return failure;
+  if(dispatchHold)return {status:signal?.aborted?'cancelled':'blocked',reason:dispatchHold,receipts:allReceipts,journal,checkpointSaved:!checkpointDisabled&&checkpointVersion>0};
  }
  return {status:'blocked',reason:'STEP_BUDGET',receipts:allReceipts,journal,...(mission?{mission}:{})};
 }
