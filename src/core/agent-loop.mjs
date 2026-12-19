@@ -827,6 +827,19 @@ export async function runAgent({
       replayContent=bounded({output:prior.output,receipt:receipt.id,replayed:true,modelOutput:'TRANSFORM_FAILED'});
      }
     }
+    if(prior.status==='unknown'&&tool.risk!=='read') {
+     const failureCode='PRIOR_OPERATION_OUTCOME_UNKNOWN';
+     const diagnosis=classifyExecutionBlocker({code:failureCode,toolName:tool.name,outcomeStatus:'unknown',toolRisk:tool.risk});
+     const adaptive=await chooseAdaptiveStrategy({toolName:tool.name,diagnosis,failedStatus:'unknown',failureCode});
+     const strategyReceipt=await record({kind:'strategy',name:'adaptive.strategy_decision',status:'blocked',
+      input:{failedTool:tool.name,reason:failureCode,failedStatus:'unknown',environmentDigest:adaptive.environmentDigest,operationId:key},output:adaptive});
+     const recoveryHint=buildExecutionRecoveryInstruction({toolName:tool.name,diagnosis,runId})+'\n'+formatAdaptiveStrategyInstruction(adaptive)+'\nStrategy receipt: '+strategyReceipt.id;
+     replayContent=bounded({status:'unknown',receipt:receipt.id,operationId:key,reconciliationRequired:true,recoveryHint});
+     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:replayContent});
+     messages.push({role:'system',content:recoveryHint});
+     emit({type:'agent.tool_outcome_unknown',name:tool.name,operationId:key,reconciliationRequired:true,reason:failureCode});
+     continue;
+    }
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:replayContent});
     emit({type:'agent.tool_reused',name:tool.name,status:receipt.status,replayedOutput:prior.status==='completed'&&prior.output!==undefined});
     continue;
