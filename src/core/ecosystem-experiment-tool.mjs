@@ -31,7 +31,7 @@ export function createEcosystemExperimentTool({ emit } = {}) {
     description: 'Run a bounded deterministic resource-competition ecosystem experiment. Compare one baseline world with 1–4 candidate configurations on disjoint discovery and holdout seeds. Select candidates using discovery results only, then evaluate only the baseline and selected candidate on the sealed holdout set. Use only when the project question fits this explicit population/resource model. Results are simulation evidence only: not biological truth, not a general agent society, not game playtest, not ecological stability certification and not an admitted causal lesson.',
     risk: 'read',
     version: '1.0.0',
-    capabilities: [],
+    capabilities: ['mission.research'],
     effects: [],
     inputSchema: {
       type: 'object',
