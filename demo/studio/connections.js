@@ -15,6 +15,7 @@ const repositorySelect = $('#githubRepository');
 const refInput = $('#githubRef');
 const feedback = $('#githubFeedback');
 const snapshotList = $('#githubSnapshots');
+const overviewStatus = $('#connectionOverviewStatus');
 let connections = [];
 let repositories = [];
 
@@ -124,6 +125,7 @@ async function loadConnections() {
   if (!/^[a-f0-9]{32}$/.test(projectId) || !/^[a-f0-9]{64}$/.test(projectKey)) {
     connectButton.disabled = true;
     setStatus('Öppna studion för att välja projekt', 'error');
+    if (overviewStatus) overviewStatus.textContent = 'Öppna ett projekt i studion för att kontrollera dess anslutningar.';
     setFeedback('Anslutningen måste bindas till ett befintligt NyaNinja-projekt.');
     return;
   }
@@ -131,6 +133,9 @@ async function loadConnections() {
     const result = await api();
     const allConnections = result.connections || [];
     connections = allConnections.filter(item => item.status === 'verified');
+    if (overviewStatus) overviewStatus.textContent = connections.length
+      ? 'GitHub verifierat · Cloudflare är ännu inte anslutet.'
+      : 'Ingen integration är verifierad ännu · GitHub kan anslutas här.';
     const needsReconnect = allConnections.length - connections.length;
     if (!connections.length) {
       workspace.hidden = true;
@@ -152,6 +157,7 @@ async function loadConnections() {
   } catch (error) {
     connectButton.disabled = false;
     setStatus('Kunde inte verifiera anslutningen', 'error');
+    if (overviewStatus) overviewStatus.textContent = 'Anslutningsstatus kunde inte verifieras just nu.';
     setFeedback(explain(error.message), 'error');
   }
 }
