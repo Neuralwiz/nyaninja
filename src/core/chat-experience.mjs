@@ -85,7 +85,7 @@ export function ownerVoiceNote(userMessage = '') {
   return 'OWNER VOICE: ' + (swedish
     ? 'Write every word the owner reads, the short notes between tool calls and the final answer, in natural Swedish, even when tool output is English.'
     : 'Write every word the owner reads, the short notes between tool calls and the final answer, in the language of the owner\'s latest message.') +
-    ' Before a group of tool calls write at most one short sentence, and only when the direction changes; never narrate routine steps, tool names or internal checks.';
+    ' Keep the voice calm, attentive, direct and naturally curious; communicate meaningful discoveries or a changed direction, not routine activity. Before a group of tool calls write at most one short sentence, and only when the direction changes; never narrate routine steps, tool names or internal checks.';
 }
 
 export function chatFailureMessage(code, userMessage = '') {
