@@ -154,10 +154,12 @@ test('project source map resolves relative imports and exposes external, alias a
       "import React from 'react';",
       "import config from '@/config.mjs';",
       "import missing from './missing.mjs';",
+      "import styles from './styles.css';",
       "export function main() { return run(); }",
       "export default main;"
     ].join('\n'),
     'src/runner.mjs': "export const run = () => true;",
+    'src/styles.css': '.root { display: block; }',
     'src/reexport.mjs': "export { run } from './runner.mjs';"
   });
   const result = await inspectProjectSourceMap(f);
@@ -165,6 +167,7 @@ test('project source map resolves relative imports and exposes external, alias a
   assert.ok(result.edges.some(edge => edge.from === 'src/main.mjs' && edge.to === 'src/runner.mjs'));
   assert.ok(result.edges.some(edge => edge.from === 'src/reexport.mjs' && edge.to === 'src/runner.mjs'));
   assert.ok(result.unresolvedRelativeImports.some(edge => edge.specifier === './missing.mjs'));
+  assert.ok(result.nonSourceRelativeImports.some(edge => edge.specifier === './styles.css'));
   assert.ok(result.aliasImports.some(edge => edge.specifier === '@/config.mjs'));
   assert.ok(result.externalImports.some(edge => edge.specifier === 'node:crypto' && edge.category === 'runtime_builtin'));
   assert.ok(result.externalImports.some(edge => edge.specifier === 'react'));
