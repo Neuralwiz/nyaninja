@@ -329,6 +329,7 @@ export function createBrowserTools({
       const output = payload && !payload.error
         ? { status: payload.matches?.length ? 'ok' : 'no_effect', reason: payload.matches?.length ? null : 'NO_MATCH', total: payload.total ?? 0, matches: payload.matches ?? [], url: payload.url ?? null, notice: noticeOf(raw) }
         : { status: 'failed', reason: payload?.error ?? safeError(raw), matches: [], notice: noticeOf(raw) };
+      if (output.status === 'ok') worldState.extend('active', output.matches, output.url);
       emit({ type: 'execution.browser_completed', tool: 'browser_find', status: output.status, success: output.status === 'ok' });
       return output;
     },
