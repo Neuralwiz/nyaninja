@@ -55,7 +55,11 @@ test('follow-up suggestions are split off the answer, cleaned, deduplicated and 
   // Only a final trailer counts; anything mid-text is left alone and nothing raw leaks into chips.
   assert.deepEqual(splitAnswerSuggestions('Text [[förslag: a | b]] mitt i.'), { answer: 'Text [[förslag: a | b]] mitt i.', suggestions: [] });
   assert.deepEqual(splitAnswerSuggestions('Inget här.'), { answer: 'Inget här.', suggestions: [] });
-  assert.match(chatConversationGuidance(), /Do not force suggestion chips or a closing question/);
+  const guidance = chatConversationGuidance();
+  assert.match(guidance, /Suggested follow-ups are optional UI affordances/);
+  assert.match(guidance, /Do not emit a special trailer, chip syntax or closing question by default/);
+  assert.doesNotMatch(guidance, /end it with one final line in exactly this form/);
+  assert.doesNotMatch(guidance, /no closing offers beyond the suggestions line/);
 });
 
 test('owner voice note keeps run narration in the owner language and quiet', async () => {
