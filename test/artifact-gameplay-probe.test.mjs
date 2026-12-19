@@ -29,7 +29,7 @@ test('gameplay probe accepts project-defined letters and digits from the shared 
   assert.match(code, /Digit9/);
   assert.throws(() => buildArtifactGameplayProbeCode('https://preview.example/game/index.html', [
     { type: 'press', key: 'F12' }
-  ]), /BUILD_GAMEPLAY_PROBE_INPUT_INVALID/);
+  ]), /BUILD_GAMEPLAY_PROBE_STEP_INVALID/);
 });
 
 test('missing gameplay telemetry remains not_run rather than a false pass',()=>{
