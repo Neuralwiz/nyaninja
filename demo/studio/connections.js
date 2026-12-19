@@ -142,9 +142,11 @@ async function materializeSnapshot(snapshot, button) {
   button.disabled = true;
   button.textContent = 'Verifierar och importerar…';
   try {
+    const body = {};
+    if (accountSelect.value) body.accountId = accountSelect.value;
     const result = await api('/snapshots/' + encodeURIComponent(snapshot.snapshotId) + '/materialize', {
       method: 'POST',
-      body: JSON.stringify({})
+      body: JSON.stringify(body)
     });
     if (result.materialization !== 'verified' || !result.receiptSha256 ||
         !Number.isSafeInteger(result.fileCount) || !Number.isSafeInteger(result.workspaceRevision)) {
