@@ -1,7 +1,7 @@
 # Mission Core integration map
 
 Status: current-main architecture map and migration contract  
-Baseline: `main` at `183a026340e57a7342b25026c849cbee01c26572`  
+Baseline: `main` at `f1edaad73ae15067281066b513826663c1109622`  
 Date: 2026-12-19
 
 ## Decision
@@ -243,5 +243,6 @@ A change is accepted only when all relevant gates pass:
 - Browser handoff readiness is derived from the exact project-backed execution context. A run must not offer a Live View handoff unless its browser executor, durable Mission coordinator, Mission ID and event methods are present. Unavailable handoff is an explicit blocker, not a user-facing promise.
 - Tool execution now has a stable contract fingerprint. The fingerprint is bound to the model-facing descriptor, idempotency record and RunJournal receipt. Legacy or changed-contract terminal output is quarantined rather than replayed.
 - Self-development promotion has a pure fail-closed evidence evaluator. It is not a model-callable promotion tool and does not authenticate evidence producers. Trusted CI, review and rollback collectors are still required before promotion can be automated.
+- Autonomous research now treats only exact, source-linked measurements or publications as satisfying required evidence. Unresolved provenance and hypothesis-coverage gaps remain explicit, with one deterministic `knowledgeState.realityGraph`; its edges describe references, challenges and experiment intent, never proof or support.
 
 These additions extend the existing Mission Core; they do not create a second runtime, scheduler, journal or authority source.
