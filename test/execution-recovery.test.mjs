@@ -71,3 +71,16 @@ test('natural-language shell blocked errors are classified as unavailable execut
   assert.equal(diagnosis.category, 'capability_unavailable');
   assert.equal(diagnosis.action, 'select_alternative_tool');
 });
+
+ test('unknown mutation outcomes require reconciliation rather than transient retry', () => {
+  for (const toolRisk of ['write', 'external', null]) {
+    const diagnosis = classifyExecutionBlocker({ code: 'NETWORK_TIMEOUT', outcomeStatus: 'unknown', toolRisk });
+    assert.equal(diagnosis.category, 'outcome_unknown');
+    assert.equal(diagnosis.safeToRetry, false);
+    assert.equal(diagnosis.action, 'reconcile_operation');
+    const instruction = buildExecutionRecoveryInstruction({ diagnosis });
+    assert.match(instruction, /Reconcile the exact prior operation/);
+    assert.doesNotMatch(instruction, /at most one bounded retry/);
+  }
+  assert.equal(classifyExecutionBlocker({ code: 'NETWORK_TIMEOUT', outcomeStatus: 'unknown', toolRisk: 'read' }).category, 'transient_failure');
+});
