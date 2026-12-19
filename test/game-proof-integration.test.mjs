@@ -46,7 +46,8 @@ test('asset generation, upload and animation binding invalidate an older playtes
   const ok = ledgerFor('ok');
   const assetMutations = [
     'game_asset_generate', 'game_asset_generate_set', 'game_asset_edit',
-    'game_asset_upload', 'project_asset_upload', 'project_visual_asset_generate'
+    'game_asset_upload', 'game_asset_process', 'game_asset_generate_procedural_sprite',
+    'project_asset_delete', 'project_asset_upload', 'project_visual_asset_generate'
   ];
   for (const name of assetMutations) {
     const assetReceipt = { kind: 'tool', status: 'ok', name, output: { status: 'created' } };
@@ -54,9 +55,13 @@ test('asset generation, upload and animation binding invalidate an older playtes
     assert.equal(latestBuildLedger(receipts).changedAfter, true, name + ' must stale the previous build ledger');
     assert.equal(needsClosingRetest(receipts, GOAL), true, name + ' must require a closing build and playtest');
   }
-  for (const name of ['game_asset_list', 'game_validate_assets', 'game_asset_sequence', 'game_asset_animation_runtime']) {
+  for (const name of ['game_asset_list', 'game_asset_inventory', 'game_validate_assets', 'game_asset_sequence', 'game_asset_animation_runtime']) {
     const readOnly = { kind: 'tool', status: 'ok', name, output: { assets: [] } };
     assert.equal(latestBuildLedger([build(ok), readOnly]).changedAfter, false, name + ' is inspection/descriptor-only and must not stale a build');
+  }
+  for (const name of ['game_asset_process', 'game_asset_generate_procedural_sprite', 'project_asset_delete']) {
+    const failed = { kind: 'tool', status: 'failed', name, output: { status: 'failed' } };
+    assert.equal(latestBuildLedger([build(ok), failed]).changedAfter, false, name + ' must not stale a build when the mutation failed');
   }
 });
 
