@@ -59,7 +59,6 @@ function verificationAttempt(receipt) {
 
 export function createEngineeringFinishGuard({ enabled = false } = {}) {
   if (!enabled) return null;
-  let lastNudgeSignature = null;
   return receipts => {
     const rows = Array.isArray(receipts) ? receipts : [];
     let lastMutation = -1;
@@ -74,12 +73,8 @@ export function createEngineeringFinishGuard({ enabled = false } = {}) {
       }
     }
     if (lastMutation < 0 || lastVerificationIndex > lastMutation && lastVerification?.status === 'passed') {
-      lastNudgeSignature = null;
       return null;
     }
-    const signature = lastMutation + ':' + lastVerificationIndex + ':' + lastVerification?.status;
-    if (signature === lastNudgeSignature) return null;
-    lastNudgeSignature = signature;
     if (lastVerification?.status === 'failed' && lastVerificationIndex > lastMutation) {
       return {
         reason: 'ENGINEERING_VERIFICATION_FAILED',
