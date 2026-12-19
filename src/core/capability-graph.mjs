@@ -21,7 +21,7 @@ function validatePort(port, capabilityId, direction) {
 
 function validateCapability(row, index) {
   if (!isRecord(row) || typeof row.id !== 'string' || !ID.test(row.id) ||
-      typeof row.version !== 'string' || !/^\\d+\\.\\d+\\.\\d+$/.test(row.version) ||
+      typeof row.version !== 'string' || !/^[0-9]+\.[0-9]+\.[0-9]+$/.test(row.version) ||
       typeof row.domain !== 'string' || !ID.test(row.domain) ||
       typeof row.title !== 'string' || !row.title.trim() || row.title.length > 120 ||
       !isRecord(row.maturity) ||
