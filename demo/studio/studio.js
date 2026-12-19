@@ -1624,6 +1624,12 @@ function renderMissionProof(assistant,progress){
   previous?.remove();
   return;
  }
+ const proofStates=["verified","partial","in_progress","planned","blocked","not_planned"];
+ const rows=progress.requirements.filter(item=>{
+  const status=proofStates.includes(item.proofStatus)?item.proofStatus:item.status;
+  return proofStates.includes(status);
+ });
+ if(!rows.length){previous?.remove();return;}
  const verified=Math.max(0,Math.min(progress.summary.verified,progress.summary.total));
  const receipt=document.createElement("details");
  receipt.className="mission-proof-receipt";
@@ -1632,15 +1638,23 @@ function renderMissionProof(assistant,progress){
  summary.textContent=verified+" av "+progress.summary.total+" krav verifierade";
  const list=document.createElement("ul");
  list.className="mission-proof-list";
- for(const item of progress.requirements.slice(0,24)){
+ for(const item of rows.slice(0,24)){
   const row=document.createElement("li"),name=document.createElement("span"),status=document.createElement("span");
+  const statusKey=proofStates.includes(item.proofStatus)?item.proofStatus:item.status;
   name.textContent=String(item.outcome||item.id||"Krav").slice(0,180);
-  status.textContent=MISSION_PROOF_LABELS[item.proofStatus]||MISSION_PROOF_LABELS[item.status]||"Inte utvärderat";
-  status.dataset.status=item.proofStatus||item.status||"unknown";
+  status.textContent=MISSION_PROOF_LABELS[statusKey]||"Inte utvärderat";
+  status.dataset.status=statusKey||"unknown";
   row.append(name,status);list.append(row);
  }
  receipt.append(summary,list);
  if(previous)previous.replaceWith(receipt);else assistant.append(receipt);
+}
+function shouldRefreshMissionProof(meta){
+ if(meta?.projectOutcome&&typeof meta.projectOutcome==="object"&&meta.projectOutcome.status!=="not_applicable")return true;
+ const proofTools=/^(?:project_register_requirements|game_register_requirements|project_build|repository_repair|workspace_(?:write_file|edit_file|apply_edits|append_file|delete_file|restore_file)|mission_task_(?:plan|dispatch|execute))$/;
+ return Array.isArray(meta?.receipts)&&meta.receipts.some(receipt=>
+  receipt?.kind==="tool"&&receipt.status==="ok"&&typeof receipt.name==="string"&&proofTools.test(receipt.name)
+ );
 }
 async function refreshMissionProof(assistant,missionId){
  if(typeof missionId!=="string"||!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(missionId))return;
@@ -1653,7 +1667,8 @@ async function refreshMissionProof(assistant,missionId){
   renderMissionProof(assistant,payload.progress);
  }catch{
   if(activeMissionId!==missionId)return;
-  renderMissionProof(assistant,{status:"unavailable",requirements:[{id:"unavailable",outcome:"Kravstatus kunde inte hämtas",status:"not_evaluated",proofStatus:"not_evaluated"}]});
+  // A missing progress response is not a failed requirement and must not create a placeholder card.
+  renderMissionProof(assistant,null);
  }
 }
 function finishChatResponse(assistant,body,meta,{recovered=false}={}){
@@ -1669,7 +1684,7 @@ function finishChatResponse(assistant,body,meta,{recovered=false}={}){
  renderTurnFooter(assistant,body,meta);
  renderTurnActions(assistant,body,meta);
  if(assistant===$("#chatLog").lastElementChild)renderSuggestions(assistant,meta.suggestions);
- refreshMissionProof(assistant,activeMissionId);
+ if(shouldRefreshMissionProof(meta))refreshMissionProof(assistant,activeMissionId);else renderMissionProof(assistant,null);
  const outcome=meta.projectOutcome||null;
  if(Number.isSafeInteger(meta.workspaceRevision)&&typeof outcome?.artifactPreviewUrl==="string")showProjectPreview(meta.workspaceRevision,outcome.artifactPreviewUrl);
  else if(meta.hasPreview&&Number.isSafeInteger(meta.workspaceRevision)&&(!outcome||outcome.status==="passed"||outcome.reason==="PROJECT_PREVIEW_DELIVERY_FAILED"))showProjectPreview(meta.workspaceRevision);
