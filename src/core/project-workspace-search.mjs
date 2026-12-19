@@ -33,9 +33,10 @@ export async function searchProjectWorkspace({files=[],readFile,query,pathPrefix
   const lines=result.content.split(/\r?\n/),fileMatches=[];
   for(let index=0;index<lines.length;index++){
    const line=lines[index];
-   if(!line.toLocaleLowerCase('en-US').includes(needle))continue;
+   const column=line.toLocaleLowerCase('en-US').indexOf(needle);
+   if(column<0)continue;
    totalMatches++;
-   if(matches.reduce((n,file)=>n+file.matches.length,0)+fileMatches.length<maxResults)fileMatches.push({line:index+1,text:line.trim().slice(0,320)});else truncated=true;
+   if(matches.reduce((n,file)=>n+file.matches.length,0)+fileMatches.length<maxResults)fileMatches.push({line:index+1,text:line.slice(Math.max(0,column-100),Math.max(0,column-100)+Math.max(320,needle.length+100)).trim(),column:column+1});else truncated=true;
   }
   if(fileMatches.length)matches.push({path:file.path,sha256:result.sha256??file.sha256??null,version:result.version??file.version??null,matches:fileMatches});
   if(result.nextOffset!==null&&result.nextOffset!==undefined)truncated=true;
