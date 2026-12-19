@@ -1617,7 +1617,7 @@ const MISSION_PROOF_LABELS=Object.freeze({
 });
 function renderMissionProof(assistant,progress){
  if(!assistant)return;
- const previous=assistant.querySelector(":scope > .mission-proof-receipt, :scope > .mission-proof-card");
+ const previous=assistant.querySelector(":scope > .mission-proof-receipt");
  if(!progress||progress.status!=="evaluated"||!Array.isArray(progress.requirements)||
     !progress.summary||!Number.isSafeInteger(progress.summary.verified)||
     !Number.isSafeInteger(progress.summary.total)||progress.summary.total<1){
