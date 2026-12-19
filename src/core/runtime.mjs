@@ -137,8 +137,9 @@ export function createNyaNinjaRuntime({
           : { maxParallelism: context.planMaxParallelism, source: 'plan-ceiling' };
       const resourceMaxParallelism = Number.isInteger(resourceBudget)
         ? resourceBudget : resourceBudget?.maxParallelism;
-      if (!Number.isInteger(resourceMaxParallelism) || resourceMaxParallelism < 0 ||
-          resourceMaxParallelism > context.planMaxParallelism) throw new Error('RUNTIME_CONCURRENCY_BUDGET_INVALID');
+      if (!Number.isInteger(resourceMaxParallelism) || resourceMaxParallelism < 0) {
+        throw new Error('RUNTIME_CONCURRENCY_BUDGET_INVALID');
+      }
       const scope = 'mission:' + context.missionId;
       // Refresh built-in journal attention on every dispatch decision. Optional
       // external sensors add runner/resource observations; they do not replace it.
@@ -150,9 +151,11 @@ export function createNyaNinjaRuntime({
       return {
         ...missionPosture.getConcurrencyBudget({
           scope, planMaxParallelism: context.planMaxParallelism,
-          resourceMaxParallelism
+          resourceMaxParallelism: Math.min(context.planMaxParallelism, resourceMaxParallelism)
         }),
-        source: (resourceBudget.source ?? 'caller-budget') + '+attention-posture',
+        source: currentPosture.level === 'normal'
+          ? (resourceBudget.source ?? 'caller-budget')
+          : (resourceBudget.source ?? 'caller-budget') + '+attention-posture',
         posture: currentPosture.level,
         postureScore: currentPosture.score
       };
