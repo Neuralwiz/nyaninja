@@ -131,7 +131,7 @@ test('Superior Engineering Loop proves plan → Runner → durable settlement �
       status: 'passed', verifierId: 'frozen-runner-evaluator',
       evaluatorSha256: sha('frozen-evaluator'),
       evidenceDigest: sha('runner-verification-evidence'),
-      artifactDigest
+      artifactDigest, attestationRequired: false
     }
   };
   const missionEvents = [];
