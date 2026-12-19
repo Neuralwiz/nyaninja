@@ -36,7 +36,7 @@ export async function searchProjectWorkspace({files=[],readFile,query,pathPrefix
    const column=line.toLocaleLowerCase('en-US').indexOf(needle);
    if(column<0)continue;
    totalMatches++;
-   if(matches.reduce((n,file)=>n+file.matches.length,0)+fileMatches.length<maxResults)fileMatches.push({line:index+1,text:line.slice(Math.max(0,column-100),Math.max(0,column-100)+Math.max(320,needle.length+100)).trim(),column:column+1});else truncated=true;
+   if(matches.reduce((n,file)=>n+file.matches.length,0)+fileMatches.length<maxResults)fileMatches.push({line:index+1,text:line.slice(Math.max(0,column-100),Math.max(0,column-100)+Math.max(320,needle.length+100)).trim(),column:column+1,contextBefore:lines.slice(Math.max(0,index-2),index).map(value=>value.slice(0,240)),contextAfter:lines.slice(index+1,index+3).map(value=>value.slice(0,240))});else truncated=true;
   }
   if(fileMatches.length)matches.push({path:file.path,sha256:result.sha256??file.sha256??null,version:result.version??file.version??null,matches:fileMatches});
   if(result.nextOffset!==null&&result.nextOffset!==undefined)truncated=true;
