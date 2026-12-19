@@ -426,3 +426,16 @@ test('unused project assets do not enter the current build gate', () => {
   assert.equal(result.unused, 1);
   assert.equal(result.items[1].status, 'unused');
 });
+
+
+test('Godot script and scene sources participate in exact project asset reference discovery', () => {
+  const refs = referencedProjectAssetPaths([
+    { path: 'scripts/player.gd', content: 'const HERO_TEXTURE = "res://public/assets/hero-main.png"' },
+    { path: 'scenes/level.tscn', content: '[ext_resource type="Texture2D" path="res://public/assets/hero-main.png" id="1"]' },
+    { path: 'resources/world.tres', content: 'texture = ExtResource("res://public/assets/world.png")' }
+  ]);
+  assert.deepEqual([...refs].sort(), [
+    'public/assets/hero-main.png',
+    'public/assets/world.png'
+  ]);
+});

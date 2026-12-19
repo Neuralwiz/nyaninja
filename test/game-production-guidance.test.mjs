@@ -93,6 +93,24 @@ test('game continuation reuses persisted binary assets and builds a playable sli
   ]) assert.ok(guidance.includes(phrase), 'missing continuation guard: ' + phrase);
 });
 
+test('game continuation is project-bound, evidence-led and does not recreate or guess the existing game', () => {
+  const guidance = gameProductionGuidance();
+  for (const phrase of [
+    'EXISTING-GAME CONTINUATION PROTOCOL',
+    'do not scaffold a new game, create a duplicate project or reset the design',
+    'confirm the project identity from the current project binding',
+    'current source, current asset records and current receipts outrank remembered descriptions',
+    'small falsifiable hypothesis',
+    'CONTINUATION ASSET AND PHYSICS DISCIPLINE',
+    'derive units, scale, timestep, delta handling, coordinate space',
+    'CONTINUATION VERIFICATION AND RECOVERY',
+    'exact new artifact digest',
+    'never repeat an unchanged failing operation',
+    'resume the same objective rather than restarting the game',
+    'what regressed or remains unverified'
+  ]) assert.ok(guidance.includes(phrase), 'missing continuation invariant: ' + phrase);
+});
+
 test('asset production guidance prefers cohesive asset sets and checks every partial result', () => {
   const guidance = gameProductionGuidance();
   for (const phrase of [
@@ -404,4 +422,11 @@ test('ecosystem holdout evidence is routed into project-specific quality review'
     'discovery arms as selection evidence only',
     'actual runtime'
   ]) assert.ok(guidance.includes(phrase), 'missing ecosystem-to-quality evidence bridge: ' + phrase);
+});
+
+ test('asset diagnosis informs revision-bound quality decisions before paid regeneration', () => {
+  const guidance = gameProductionGuidance();
+  for (const phrase of ['When game_asset_inspect is available', 'distinguish measured pixel defects from source binding', 'rank a deterministic repair or source correction ahead of paid regeneration', 'exclude the unchanged action', 'Do not rank stale evidence as current after a mutation']) {
+    assert.ok(guidance.includes(phrase), 'missing diagnostic feedback rule: ' + phrase);
+  }
 });
