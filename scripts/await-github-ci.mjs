@@ -122,7 +122,8 @@ export async function waitForGitHubCheck({
           throw new Error("GITHUB_CI_NOT_GREEN:" + failedCheck.name + ":" + String(failedCheck.conclusion ?? "unknown"));
         }
 
-        const requiredPassed = verifyChecks.length > 0 && verifyChecks.every(run =>
+        const primarySuites = new Set(workflows.filter(run => run.path === ".github/workflows/ci.yml" && run.name === "NyaNinja CI").map(run => String(run.check_suite_id)));
+        const requiredPassed = verifyChecks.some(run => primarySuites.has(String(run.check_suite?.id))) && verifyChecks.every(run =>
           run.status === "completed" && run.conclusion === "success");
         const allWorkflowsPassed = workflows.length > 0 && workflows.every(run =>
           run.status === "completed" && (run.conclusion === "success" ||
