@@ -2,7 +2,7 @@ import { pathToFileURL } from "node:url";
 
 const REPOSITORY = "Neuralwiz/nyaninja";
 const CHECK_NAME = "verify";
-const DEFAULT_MAX_WAIT_MS = 10 * 60 * 1000;
+const DEFAULT_MAX_WAIT_MS = 20 * 60 * 1000;
 const DEFAULT_POLL_MS = 60 * 1000;
 const sleepDefault = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -157,7 +157,9 @@ export async function waitForGitHubCheck({
 
 async function main() {
   const sha = process.env.WORKERS_CI_COMMIT_SHA;
-  await waitForGitHubCheck({ sha, githubToken: process.env.NYANINJA_CI_READ_TOKEN || null });
+  const configuredWait = process.env.NYANINJA_CI_MAX_WAIT_MS;
+  await waitForGitHubCheck({ sha, githubToken: process.env.NYANINJA_CI_READ_TOKEN || null,
+    ...(configuredWait !== undefined ? { maxWaitMs: Number(configuredWait) } : {}) });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
