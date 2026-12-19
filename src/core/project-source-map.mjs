@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 import { posix as path } from 'node:path';
-import { builtinModules } from 'node:module';
 import { normalizeProjectPath, isSensitiveProjectPath } from '../policy/write-scope.mjs';
 
 export const PROJECT_SOURCE_MAP_SCHEMA = 'nyaninja/project-source-map/v1';
@@ -10,7 +9,7 @@ const MAX_INSPECTED_BYTES = 8 * 1024 * 1024;
 const MAX_FILE_BYTES = 256 * 1024;
 const SOURCE_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx', '.mts', '.cts']);
 const GENERATED = /(^|\/)(?:node_modules|\.git|dist|build|coverage|\.next|\.turbo|\.cache|vendor)(?:\/|$)/i;
-const BUILTINS = new Set([...builtinModules, ...builtinModules.map(name => 'node:' + name)]);
+const BUILTINS = new Set(['assert', 'assert/strict', 'buffer', 'crypto', 'events', 'fs', 'fs/promises', 'http', 'https', 'module', 'os', 'path', 'path/posix', 'path/win32', 'process', 'stream', 'stream/promises', 'timers', 'url', 'util', 'zlib']);
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 const safePath = value => {
   try {
@@ -164,7 +163,7 @@ export async function inspectProjectSourceMap({ files = [], readFile, maxFiles =
       } else if (item.specifier.startsWith('@/') || item.specifier.startsWith('~/') || item.specifier.startsWith('#')) {
         aliases.push({ ...candidate, status: 'alias_requires_project_configuration' });
       } else {
-        external.push({ ...candidate, category: BUILTINS.has(item.specifier) ? 'runtime_builtin' : 'external_or_alias' });
+        external.push({ ...candidate, category: item.specifier.startsWith('node:') || BUILTINS.has(item.specifier) ? 'runtime_builtin' : 'external_or_alias' });
       }
     }
   }
