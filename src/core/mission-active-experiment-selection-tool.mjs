@@ -9,7 +9,7 @@ export function createActiveResearchSelectionTool({ emit } = {}) {
   return {
     name: 'mission_active_experiment_select',
     description: 'Select a candidate experiment by expected information gain, cryptographically bound to a verified autonomous Mission research plan. The supplied prior must cover exactly the plan hypotheses; candidate IDs, discriminated hypotheses and costs must match the plan. The budget cannot exceed the plan budget. Probabilities remain assumptions, not measured facts. Selection does not execute experiments or establish scientific truth.',
-    risk: 'read', version: '1.1.0', capabilities: [], effects: [],
+    risk: 'read', version: '1.1.0', capabilities: ['mission.research'], effects: [],
     inputSchema: { type: 'object', properties: {
       plan: object,
       prior: { type: 'array', minItems: 2, maxItems: 8, items: object },
