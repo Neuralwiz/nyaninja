@@ -27,6 +27,10 @@ test('quantitative claims require the value and its unit to be supported togethe
   assert.equal(checkAnswerSources('Produkten kostar 5 995 kr.', sources).ok, false,
     'a matching number elsewhere must not validate a different currency');
   assert.equal(checkAnswerSources('Produkten kostar 5 995 USD.', sources).ok, true);
+  const adjacent = { pages: [{ url: 'https://shop.example/adjacent', text: 'Product A costs 5 USD; Product B costs 6 kr.' }], searches: [], userTexts: [], today: '2026-12-19' };
+  assert.equal(checkAnswerSources('Product A costs 5 kr.', adjacent).ok, false,
+    'the nearest unit must belong to the same numeric value');
+  assert.equal(checkAnswerSources('Product B costs 6 kr.', adjacent).ok, true);
   const mixed = { pages: [{ url: 'https://shop.example/mixed', text: 'Product A costs 5,995 USD; delivery is 300 kr.' }], searches: [], userTexts: [], today: '2026-12-19' };
   assert.equal(checkAnswerSources('Product A costs 5,995 kr.', mixed).ok, false,
     'a nearby unit belonging to a different amount must not validate this amount');
