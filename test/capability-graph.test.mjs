@@ -52,7 +52,7 @@ test('capability path queries are bounded and reject unknown nodes', () => {
     /CAPABILITY_GRAPH_PATH_ENDPOINT_UNKNOWN/);
   const bounded = findCapabilityPaths(graph, { from: 'observe', to: 'act', maxExpansions: 1 });
   assert.equal(bounded.expansions, 1);
-  assert.equal(bounded.truncated, false);
+  assert.equal(bounded.truncated, true);
   assert.throws(() => findCapabilityPaths({ ...graph, digest: '0'.repeat(64) }, { from: 'observe', to: 'act' }),
     /CAPABILITY_GRAPH_DIGEST_INVALID/);
 });
