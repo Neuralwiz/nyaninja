@@ -45,9 +45,11 @@ NGEN `kernel/world-observer.mjs` models observations with:
 - Reconstruction from journal events.
 - Bounded context projections for the planner.
 
-This is a useful missing *explicit abstraction* in NyaNinja. NyaNinja has screenshots, browser/terminal results, project inspection, evidence and Mission events, but the reviewed architecture does not establish one canonical typed observation projection spanning all of them.
+This is a useful missing *explicit abstraction* in NyaNinja. NyaNinja has screenshots, browser/terminal results, project inspection, evidence and Mission events, but the reviewed architecture does not establish one canonical typed observation projection spanning all of them. NyaNinja's `mission-world-scenario.mjs` is a different, simulation-specific contract: it binds candidate code, a declared world/engine, scenario, lease fence and evaluator to a world-execution receipt. It is not a general observer of the live browser, filesystem, terminal and service environment, so it should not be mistaken for an existing equivalent.
 
 **Recommendation:** design a NyaNinja-native observation contract that writes through the existing Mission journal and evidence/artifact stores. It must not create another journal, state store, authority source or planner. Start with read-only observation types: browser page/DOM/screenshot, terminal process/result, filesystem/Git state, deployment/health, verifier result and agent activity.
+
+Important source-level caveat: NGEN's current `world-observer.mjs` is a reference implementation, not a drop-in module. Its observation payload is written to an artifact, while the journal event stores the artifact reference and digest. Its `restore(events)` path rebuilds subject metadata from journal events but does not load the artifact bytes back into `latestBySubject`; therefore a post-restart `contextSnapshot()` cannot reproduce the original payload preview. It also deduplicates against an in-memory `seen` set. NyaNinja should improve on these behaviors rather than copy them.
 
 Important hardening before implementation:
 - Rebuild projections only from verified canonical journal events; never trust a warm in-memory cache as authority.
@@ -161,6 +163,7 @@ The first World Observation slice is ready only when:
 - `src/core/mission-task-graph.mjs`
 - `src/core/mission-task-scheduler.mjs`
 - `src/core/mission-task-dispatcher.mjs`
+- `src/core/mission-world-scenario.mjs` (simulation-specific; not a general environment observer)
 - `src/core/mission-agent-team.mjs`
 - `src/core/mission-research-role-protocol-tool.mjs`
 - `src/core/mission-research-role-runner-tool.mjs`
