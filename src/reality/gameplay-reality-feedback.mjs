@@ -113,7 +113,8 @@ export function compareGameplayRealityRuns({ baseline, candidate } = {}) {
   const index = ledger => {
     const map = new Map();
     for (const row of ledger.claims) {
-      if (!isRecord(row) || typeof row.id !== 'string' || map.has(row.id)) {
+      if (!isRecord(row) || typeof row.id !== 'string' || map.has(row.id) ||
+          !['proven', 'failed', 'not_run', 'not_implemented'].includes(row.status)) {
         fail('GAMEPLAY_COMPARISON_CLAIMS_INVALID');
       }
       map.set(row.id, row);
