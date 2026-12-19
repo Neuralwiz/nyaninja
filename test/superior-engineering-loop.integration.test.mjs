@@ -144,7 +144,21 @@ test('Superior Engineering Loop proves plan → Runner → durable settlement �
       const evidence = buildRunnerMissionTaskSettlementEvent({ job, link, state, taskState });
       assert.ok(evidence, 'the terminal task state must retain its exact claim for evidence binding');
       missionEvents.push({
-        eventId: 'mission-event-runner-settlement', seq: 1,
+        eventId: 'mission-event-runner-activity', seq: 1,
+        projectId, missionId, occurredAt: terminalJob.updatedAt,
+        type: 'mission.runner_activity',
+        payload: {
+          runId: terminalJob.runId, jobId: terminalJob.jobId, state: terminalJob.state,
+          attempt: 1, missionFence: terminalJob.missionFence,
+          payloadDigest: queuedJob.payloadDigest, sourceCommitSha,
+          evaluatorSha256: terminalJob.verification.evaluatorSha256,
+          missionTask: terminalJob.missionTask, runnerId: 'runner-test',
+          receiptDigest: terminalJob.receiptDigest,
+          verification: terminalJob.verification
+        }
+      });
+      missionEvents.push({
+        eventId: 'mission-event-runner-settlement', seq: 2,
         projectId, missionId, occurredAt: terminalJob.updatedAt,
         type: evidence.type, payload: evidence.payload
       });
