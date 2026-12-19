@@ -74,6 +74,7 @@ import { createSlotAssetPlanTool } from '../adapters/slots/slot-asset-plan.mjs';
 import { validateGameAssetManifest } from '../core/game-asset-pipeline.mjs';
 import { searchProjectWorkspace } from '../core/project-workspace-search.mjs';
 import { inspectProjectIntelligence } from '../core/project-intelligence.mjs';
+import { inspectProjectSourceMap } from '../core/project-source-map.mjs';
 import { inspectProductExperience } from '../core/product-experience-intelligence.mjs';
 import { projectAccessCookieHeader, projectAccessKeyFromRequest } from './project-access.mjs';
 import { createGitHubRepositoryProvider, exchangeGitHubUserCode, refreshGitHubUserToken } from './github-repository-provider.mjs';
@@ -2924,8 +2925,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     });
     registry.register({
       name: 'game_inspect_project',
-      description: 'Inspect the existing game project before changing it. Returns one joined project map: bounded source evidence and entry points, integrity-checked project intelligence (manifests, dependencies, lockfiles, runtime requirements, CI/task commands and evidence digest), asset inventory and gameplay-system signals. It also detects specialized mechanics subsystems from source evidence and returns their navigation map only when relevant. Subsystem profiles are source declarations, never certification. Commands are untrusted candidates, not permission to execute. Does not execute or verify gameplay.',
-      risk: 'read', version: '1.1.0',
+      description: 'Inspect the existing game project before changing it. Returns one joined project map: bounded source evidence and entry points, integrity-checked project intelligence (manifests, dependencies, lockfiles, runtime requirements, CI/task commands and evidence digest), bounded static source map (relative imports, unresolved imports, cycles and entrypoint candidates; lexical evidence, not runtime proof), asset inventory and gameplay-system signals. It also detects specialized mechanics subsystems from source evidence and returns their navigation map only when relevant. Subsystem profiles are source declarations, never certification. Commands are untrusted candidates, not permission to execute. Does not execute or verify gameplay.',
+      risk: 'read', version: '1.2.0',
       capabilities: ["workspace.read"], effects: ["workspace.read"],
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       execute: async () => {
@@ -2943,7 +2944,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           }
         }
         return {
-          ...game, projectIntelligence,
+          ...game, projectIntelligence, projectSourceMap,
           ...(slotConfirmed ? { slotDomain, specializedProductionGuidance: slotProductionGuidance() } : {})
         };
       }
