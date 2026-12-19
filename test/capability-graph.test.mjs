@@ -71,6 +71,9 @@ test('runtime exposes the real readiness-to-reality-to-scheduler capability chai
   const gameFeedback = graph.capabilities.find(node => node.id === 'gameplay-reality-feedback');
   assert.equal(gameFeedback.maturity.integration, 'not_connected');
   assert.equal(graph.summary.isolatedCount, 1);
+  assert.equal(graph.summary.unconnectedRequiredInputCount, 3);
+  assert.deepEqual(graph.missingRequiredInputs.map(item => item.capability),
+    ['gameplay-reality-feedback', 'gameplay-reality-feedback', 'gameplay-reality-feedback']);
   assert.equal(graph.capabilities.find(node => node.id === 'predictive-reality').maturity.integration, 'connected');
   assert.equal(graph.capabilities.every(node => node.maturity.deployment === 'unverified'), true);
   assert.equal(graph.authority, 'descriptive_only');
