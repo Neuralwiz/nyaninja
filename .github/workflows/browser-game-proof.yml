@@ -131,10 +131,13 @@ jobs:
           key: ${{ runner.os }}-browser-proof-playwright-1.65.2-${{ hashFiles('package.json') }}
           restore-keys: |
             ${{ runner.os }}-browser-proof-playwright-1.65.2-
-      - name: Install pinned Playwright
-        run: npm install --prefer-offline --no-save --package-lock=false playwright@1.65.2
+      - name: Install pinned Playwright in an isolated tool directory
+        run: |
+          npm install --prefix "$RUNNER_TEMP/nyaninja-playwright" --no-save --no-audit --no-fund playwright@1.65.2
+          mkdir -p node_modules
+          ln -s "$RUNNER_TEMP/nyaninja-playwright/node_modules/playwright" node_modules/playwright
       - name: Install Chromium and required system libraries
-        run: npx playwright install --with-deps chromium
+        run: node "$RUNNER_TEMP/nyaninja-playwright/node_modules/playwright/cli.js" install --with-deps chromium
       - name: Verify Studio layouts at desktop, tablet, phone and landscape sizes
         run: npm run studio:browser-smoke
       - name: Verify Studio chat states (dropped connection, Markdown, approval card)
