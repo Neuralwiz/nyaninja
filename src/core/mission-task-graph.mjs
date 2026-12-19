@@ -256,8 +256,10 @@ export function deriveTaskReadiness(compiledPlan, taskStates = {}) {
     if (state.verification !== undefined && (!isRecord(state.verification) || !['passed', 'failed', 'not_run'].includes(state.verification.status))) fail('MISSION_TASK_VERIFICATION_STATE_INVALID');
   }
   const terminalFailure = new Set(['failed', 'cancelled', 'blocked', 'unknown']);
+  // Only persisted own task entries are evidence; inherited properties are not task states.
+  const observedState = id => Object.prototype.propertyIsEnumerable.call(taskStates, id) ? taskStates[id] : { status: 'pending' };
   return compiledPlan.tasks.map(task => {
-    const observed = taskStates[task.id] ?? { status: 'pending' };
+    const observed = observedState(task.id);
     if (!isRecord(observed) || !['pending', 'running', 'completed', 'failed', 'cancelled', 'blocked', 'unknown'].includes(observed.status)) {
       fail('MISSION_TASK_STATE_INVALID');
     }
@@ -270,7 +272,7 @@ export function deriveTaskReadiness(compiledPlan, taskStates = {}) {
       if (observed.verification?.status === 'failed') return { taskId: task.id, status: 'verification_failed', reason: 'INDEPENDENT_VERIFICATION_FAILED' };
       return { taskId: task.id, status: 'needs_verification', reason: 'RESULT_NOT_INDEPENDENTLY_VERIFIED' };
     }
-    const dependencies = task.dependsOn.map(id => ({ id, state: taskStates[id] ?? { status: 'pending' } }));
+    const dependencies = task.dependsOn.map(id => ({ id, state: observedState(id) }));
     const failed = dependencies.find(item => terminalFailure.has(item.state.status) || (item.state.status === 'completed' && item.state.verification?.status === 'failed'));
     if (failed) return { taskId: task.id, status: 'blocked', reason: 'DEPENDENCY_FAILED:' + failed.id };
     const unverified = dependencies.find(item => item.state.status === 'completed' && item.state.verification?.status !== 'passed');
