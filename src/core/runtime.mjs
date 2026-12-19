@@ -21,7 +21,7 @@ import { createMissionWorkspaceEditExecutor } from './mission-workspace-edit-exe
 import { runSubNinjaReview } from './subninja-review.mjs';
 import { normalizeBotProfiles } from './bot-profiles.mjs';
 import { findCausalLessons as findCausalLessonsInJournal, recordCausalExperiment as recordCausalExperimentInJournal } from '../reality/causal-learning.mjs';
-import { recordPrediction as recordPredictionInJournal, resolvePrediction as resolvePredictionInJournal, summarizePredictionCalibration as summarizeCalibration } from '../reality/prediction-calibration.mjs';
+import { recordPrediction as recordPredictionInJournal, resolvePrediction as resolvePredictionInJournal, summarizePredictionCalibration as summarizeCalibration, derivePredictionPreparation as derivePreparation } from '../reality/prediction-calibration.mjs';
 
 /**
  * Compose one NyaNinja runtime around one authoritative run journal.
@@ -390,6 +390,7 @@ export function createNyaNinjaRuntime({
   const resolvePrediction = async input => resolvePredictionInJournal({ journal: sharedJournal, ...input });
   const summarizePredictionCalibration = async ({ projectId: scopeProjectId = projectId } = {}) =>
     summarizeCalibration({ journal: sharedJournal, projectId: scopeProjectId });
+  const prepareForPredictedOutcomes = input => derivePreparation({ journal: sharedJournal, ...input });
 
   const findCausalLessons = async query => {
     const local = await findCausalLessonsInJournal({ journal: sharedJournal, ...query });
@@ -417,6 +418,7 @@ export function createNyaNinjaRuntime({
     recordPrediction,
     resolvePrediction,
     summarizePredictionCalibration,
+    prepareForPredictedOutcomes,
     evaluateMissionTwin,
     evaluateCognitiveAttention,
     evaluateJournalAttention,
