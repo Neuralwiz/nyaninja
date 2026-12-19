@@ -855,7 +855,7 @@ export function reduceMission(current, event) {
              typeof candidate.attemptId === 'string' && candidate.attemptId === current.lastAgentRun?.attemptId)) &&
           (runnerStatus !== 'not_run' || expectedRunnerTaskIds.length === 0) &&
           (runnerStatus !== 'verified' ||
-            (runnerEvidence.length === expectedRunnerTaskIds.length &&
+            (Array.isArray(runnerEvidence) && runnerEvidence.length === expectedRunnerTaskIds.length &&
              uniqueEvidenceTaskIds.size === runnerEvidence.length &&
              expectedRunnerTaskIds.every(taskId => uniqueEvidenceTaskIds.has(taskId)))));
         const expectedDeliveryStatus = status === 'failed' || runnerStatus === 'failed' ? 'failed'
