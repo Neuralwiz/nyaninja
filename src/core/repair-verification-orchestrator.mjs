@@ -179,8 +179,7 @@ function collectRunnerDeliveryEvidence(events, mission, projectId, missionId) {
       typeof verification.verifierId === 'string' && verification.verifierId.trim().length > 0 &&
       /^[a-f0-9]{64}$/.test(verification.evaluatorSha256 ?? '') &&
       (verification.attestationRequired !== true || [verification.verifierProfileDigest, verification.implementationSha256,
-        verification.environmentSha256, verification.challengeDigest, verification.attestationDigest].every(value => /^[a-f0-9]{64}$/.test(value ?? '')))
-      /^[a-f0-9]{64}$/.test(verification.evaluatorSha256 ?? '') &&
+        verification.environmentSha256, verification.challengeDigest, verification.attestationDigest].every(value => /^[a-f0-9]{64}$/.test(value ?? ''))) &&
       typeof runner.runId === 'string' && runner.runId.trim().length > 0 &&
       runner.missionFence?.missionId === missionId &&
       runner.missionFence?.runId === runner.runId &&
