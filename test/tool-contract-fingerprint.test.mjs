@@ -18,8 +18,12 @@ test('tool contract digest is stable, semantic and independent of runtime availa
   const registry = new ToolRegistry().register(base);
   const first = registry.get('contract_reader').contractDigest;
   assert.match(first, /^[a-f0-9]{64}$/);
-  registry.setAvailability('contract_reader', false);
-  assert.equal(registry.get('contract_reader').contractDigest, first);
+  registry.setAvailability('contract_reader', false, 'SOURCE_ADAPTER_NOT_CONFIGURED');
+  assert.equal(registry.get('contract_reader').availability, false);
+  assert.equal(registry.get('contract_reader').availabilityReason, 'SOURCE_ADAPTER_NOT_CONFIGURED');
+  assert.equal(registry.get('contract_reader').contractDigest, first, 'runtime readiness does not mutate the stable tool contract');
+  registry.setAvailability('contract_reader', true);
+  assert.equal(registry.get('contract_reader').availabilityReason, null, 're-enabling clears a stale blocker');
   assert.equal(registry.listForModel({ includeUnavailable: true })[0].contractDigest, first);
   assert.notEqual(toolContractDigest({ ...base, description: 'Read a different project state' }), first);
   assert.notEqual(toolContractDigest({ ...base, risk: 'write' }), first);
