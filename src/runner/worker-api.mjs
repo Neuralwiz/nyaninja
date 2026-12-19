@@ -4243,7 +4243,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       })
     });
   }
-  const chatComplexity = classifyChatComplexity({ message: body.message });
+  // A short explicit continuation inherits the committed mission's original goal.
+  // Ordinary questions still classify only the current message, so stale project context
+  // cannot make unrelated factual research expensive.
+  const chatComplexityMessage = !missionContinuation && shouldResumeRepairVerification(body.message) && ownerGoal
+    ? ownerGoal + '\n' + body.message : body.message;
+  const chatComplexity = classifyChatComplexity({ message: chatComplexityMessage });
   const selectedChatModel = chatComplexity.model;
   const selectedChatMaxOutputTokens = selectedChatModel === 'grok-4.7' ? 8192 : 4096;
   const model = localModelSelected
