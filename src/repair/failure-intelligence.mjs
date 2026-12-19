@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '../core/journal.mjs';
 import { selectRepairExperiment } from './experiment-planner.mjs';
+import { verifyRepairDiagnosticReceipt } from './diagnostic-executor.mjs';
 import { buildRepairEvidenceGraph } from './evidence-graph.mjs';
 import { createProgressLedger } from '../core/progress-ledger.mjs';
 
@@ -282,7 +283,11 @@ export function analyzeRepairFailure({ status = 'unknown', candidates = [], erro
   if (!Array.isArray(diagnosticResults) || diagnosticResults.length > 8) throw new Error('FAILURE_INTELLIGENCE_DIAGNOSTIC_RESULTS_INVALID');
   const normalizedError = cleanCode(errorCode);
   const candidateProgress = classifyCandidateProgress(candidates, identity);
-  const trustedDiagnosticObservations = diagnosticResults
+  const verifiedDiagnosticResults = diagnosticResults
+    .filter(item => ['completed', 'inconclusive'].includes(item?.status) &&
+      verifyRepairDiagnosticReceipt(item, { identity }));
+  const rejectedDiagnosticCount = diagnosticResults.length - verifiedDiagnosticResults.length;
+  const trustedDiagnosticObservations = verifiedDiagnosticResults
     .filter(item => item?.status === 'completed' && item?.executionStatus === 'completed' &&
       ['supports_hypothesis', 'refutes_hypothesis', 'inconclusive'].includes(item.outcome) &&
       item.observation && typeof item.observation === 'object')
@@ -318,7 +323,7 @@ export function analyzeRepairFailure({ status = 'unknown', candidates = [], erro
     errorCode: normalizedError,
     candidates: distinctSemanticCandidates,
     repairEvidenceFingerprint: evidenceGraph.fingerprint,
-    diagnosticResults: diagnosticResults.map(item => ({
+    diagnosticResults: verifiedDiagnosticResults.map(item => ({
       kind: cleanCode(item?.kind), hypothesisId: cleanCode(item?.hypothesisId),
       status: cleanCode(item?.status), outcome: cleanCode(item?.outcome),
       evidenceSha256: /^[a-f0-9]{64}$/.test(item?.evidenceSha256 ?? '') ? item.evidenceSha256 : null
@@ -326,7 +331,7 @@ export function analyzeRepairFailure({ status = 'unknown', candidates = [], erro
   };
   const families = unique(signals.map(signal => signal.family));
   const hypotheses = hypothesesFor(signals, normalizedCandidates);
-  for (const result of diagnosticResults) {
+  for (const result of verifiedDiagnosticResults) {
     if (result?.status !== 'completed' || result?.executionStatus !== 'completed') continue;
     const hypothesis = hypotheses.find(item => item.id === result.hypothesisId);
     if (!hypothesis) continue;
@@ -361,7 +366,7 @@ export function analyzeRepairFailure({ status = 'unknown', candidates = [], erro
   }
   fingerprintInput.baselineComparison = baselineComparison;
   const fingerprint = sha256(canonicalJson(fingerprintInput));
-  const experimentPlan = selectRepairExperiment({ hypotheses, attemptedKinds: attemptedExperimentKinds, diagnosticResults });
+  const experimentPlan = selectRepairExperiment({ hypotheses, attemptedKinds: attemptedExperimentKinds, diagnosticResults: verifiedDiagnosticResults });
   const causalGraph = buildFailureCausalGraph({ evidenceGraph, signals, hypotheses });
 
   return Object.freeze({
@@ -372,12 +377,13 @@ export function analyzeRepairFailure({ status = 'unknown', candidates = [], erro
     families,
     signals,
     hypotheses,
-    diagnosticResults: diagnosticResults.map(item => ({
+    diagnosticResults: verifiedDiagnosticResults.map(item => ({
       kind: cleanCode(item?.kind), hypothesisId: cleanCode(item?.hypothesisId),
       status: cleanCode(item?.status), outcome: cleanCode(item?.outcome),
       evidenceSha256: /^[a-f0-9]{64}$/.test(item?.evidenceSha256 ?? '') ? item.evidenceSha256 : null
     })),
     candidateProgress,
+    diagnosticIntegrity: { verifiedCount: verifiedDiagnosticResults.length, rejectedCount: rejectedDiagnosticCount },
     experimentPlan,
     nextExperiment: experimentPlan.selected ?? null,
     baselineComparison,

@@ -340,6 +340,7 @@ export async function runRepairAgent({
   const baselineDigest = sha256(JSON.stringify(baselineFiles.map(({ path, sha256 }) => ({ path, sha256 }))));
   emit({ type: 'repair.snapshot_ready', fileCount: baselineFiles.length, inspectFileCount: inspectFiles.length, baselineDigest });
   const incomingEvidenceIdentity = {
+    targetDigest: baselineDigest,
     artifactDigest: repairContext?.failureEvidence?.artifactDigest ?? repairContext?.artifactDigest ?? null,
     ...(repairContext?.sourceDigest ? { sourceDigest: repairContext.sourceDigest } : {}),
     ...((repairContext?.evaluatorDigest ?? repairContext?.evaluator?.sha256)
@@ -709,6 +710,7 @@ export async function runRepairAgent({
     let diagnosticExecution = { status: 'not_run', reason: selected ? 'CANDIDATE_SELECTED' : 'NO_DIAGNOSTIC_PLAN' };
     if (!selected) {
       const identity = {
+        targetDigest: baselineDigest,
         artifactDigest: repairContext?.failureEvidence?.artifactDigest ?? repairContext?.artifactDigest ?? null,
         ...(repairContext?.sourceDigest ? { sourceDigest: repairContext.sourceDigest } : {}),
         ...((repairContext?.evaluatorDigest ?? repairContext?.evaluator?.sha256) ? { evaluatorDigest: repairContext.evaluatorDigest ?? repairContext.evaluator.sha256 } : {}),
@@ -750,15 +752,19 @@ export async function runRepairAgent({
           type: 'repair.diagnostic_completed',
           kind: plan.kind,
           status: diagnosticExecution.status,
+          hypothesisId: plan.hypothesisId,
           outcome: diagnosticExecution.outcome ?? null,
           reason: diagnosticExecution.reason ?? null,
-          evidenceSha256: diagnosticExecution.evidenceSha256 ?? null
+          evidenceSha256: diagnosticExecution.evidenceSha256 ?? null,
+          experimentSha256: diagnosticExecution.experimentSha256 ?? null,
+          targetDigest: diagnosticExecution.baselineDigest ?? null,
+          evaluatorSha256: diagnosticExecution.evaluatorSha256 ?? null
         });
       }
       failureIntelligenceInput = {
         status: failureInput.status,
         repairEvidence: failureInput.repairEvidence,
-        identity,
+        identity: diagnosticExecution.identity ?? identity,
         attemptedExperimentKinds: [...new Set([
           ...(failureInput.attemptedExperimentKinds ?? []),
           ...(diagnosticExecution.status !== 'not_run' && diagnosticExecution.kind ? [diagnosticExecution.kind] : [])
@@ -1240,6 +1246,7 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
             .filter(item => item && item.status !== 'not_run' && item.kind && item.hypothesisId)
         ].slice(-8),
         identity: {
+          targetDigest: attempts.at(-1)?.diagnosticExecution?.baselineDigest ?? null,
           artifactDigest: input.repairContext?.failureEvidence?.artifactDigest ?? null,
           sourceCommitSha: input.sourceCommitSha ?? input.repairContext?.sourceCommitSha ?? null,
           workspaceRevision: input.workspaceRevision ?? input.repairContext?.workspaceRevision ?? null
@@ -1290,6 +1297,7 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
               .filter(item => item && item.status !== 'not_run' && item.kind && item.hypothesisId)
           ].slice(-8),
           identity: {
+            targetDigest: result.diagnosticExecution?.baselineDigest ?? attempts.at(-1)?.diagnosticExecution?.baselineDigest ?? null,
             artifactDigest: input.repairContext?.failureEvidence?.artifactDigest ?? null,
             sourceCommitSha: input.sourceCommitSha ?? input.repairContext?.sourceCommitSha ?? null,
             workspaceRevision: input.workspaceRevision ?? input.repairContext?.workspaceRevision ?? null

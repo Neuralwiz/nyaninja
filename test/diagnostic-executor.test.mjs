@@ -163,3 +163,26 @@ test('persisted diagnostic receipts are independently integrity-checked without 
   falseGreen.observation.status = 'passed';
   assert.equal(verifyRepairDiagnosticReceipt(falseGreen), false);
 });
+
+
+test('diagnostic experiment receipt binds hypothesis, target, evaluator, identity and evidence digest', async () => {
+  const result = await executeRepairDiagnostic({
+    plan: plan('repeat_boundary_probe', 'boundary_identity'),
+    executor: { id: 'bubblewrap', supportsBoundedDiagnostics: true, evaluate: async () => ({
+      status: 'completed', exitCode: 0, testsPassed: true,
+      evaluatorSha256: evaluator.sha256,
+      sandbox: { boundaryProbe: { hostHidden: true, workspaceReadOnly: true, networkBlocked: true } }
+    }) },
+    evaluator, baselineFiles: files, baselineDigest: sha('bound-baseline'),
+    baselineWorkspacePath: '/isolated/baseline',
+    identity: { ...identity, sourceDigest: sha('source'), planDigest: sha('plan') }
+  });
+  assert.equal(verifyRepairDiagnosticReceipt(result), true);
+  assert.equal(result.experiment.schema, 'nyaninja/repair-diagnostic-experiment/v1');
+  assert.equal(result.experiment.targetDigest, result.baselineDigest);
+  assert.equal(result.experiment.evaluatorSha256, evaluator.sha256);
+  assert.equal(verifyRepairDiagnosticReceipt({ ...result, baselineDigest: sha('other-baseline') }), false);
+  assert.equal(verifyRepairDiagnosticReceipt(result, { targetDigest: sha('other-baseline') }), false);
+  assert.equal(verifyRepairDiagnosticReceipt(result, { evaluatorSha256: sha('other-evaluator') }), false);
+  assert.equal(verifyRepairDiagnosticReceipt(result, { identity: { ...result.identity, workspaceRevision: 8 } }), false);
+});
