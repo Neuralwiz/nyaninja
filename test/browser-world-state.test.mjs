@@ -144,3 +144,46 @@ test('a late browser response cannot replace a newer in-flight observation', () 
   assert.equal(stale, null);
   assert.equal(world.current('active').elements[0].ref, 'newer');
 });
+
+ 
+test('offscreen search refs extend only the current page observation', () => {
+  const world = new BrowserWorldState();
+  world.observe('active', page([node('visible')]), 1000);
+  const extended = world.extend('active', [
+    { ref: 'offscreen-1', role: 'link', name: 'Terms', offscreen: true },
+    { ref: 'offscreen-1', role: 'link', name: 'Terms', offscreen: true }
+  ], 'https://example.com/catalog');
+  assert.ok(extended);
+  assert.equal(world.hasRef('visible'), true);
+  assert.equal(world.hasRef('offscreen-1'), true);
+  assert.equal(extended.elements.filter(item => item.ref === 'offscreen-1').length, 1);
+  assert.equal(world.extend('active', [{ ref: 'wrong-page' }], 'https://other.example/'), null);
+});
+
+test('browser actions fail closed until a current snapshot contains the requested ref', async () => {
+  let calls = 0;
+  const tools = createBrowserTools({
+    runBrowser: async code => {
+      calls++;
+      if (code.includes("page('snapshot'")) return {
+        status: 'completed', result: { nyaninja: { kind: 'snapshot', snapshot: page([node('fresh-ref')]) } }
+      };
+      return { status: 'error', error: 'SHOULD_NOT_RUN_FOR_STALE_REF' };
+    }
+  });
+  const snapshot = tools.find(tool => tool.name === 'browser_snapshot');
+  const act = tools.find(tool => tool.name === 'browser_act');
+  const before = await act.execute({ type: 'click', ref: 'fresh-ref' });
+  assert.equal(before.status, 'stale_ref');
+  assert.equal(before.reason, 'BROWSER_SNAPSHOT_REQUIRED');
+  assert.equal(calls, 0);
+  await snapshot.execute({});
+  const wrong = await act.execute({ type: 'click', ref: 'old-ref' });
+  assert.equal(wrong.status, 'stale_ref');
+  assert.equal(wrong.reason, 'BROWSER_REF_NOT_IN_LATEST_SNAPSHOT');
+  assert.equal(calls, 1);
+  const current = await act.execute({ type: 'click', ref: 'fresh-ref' });
+  assert.equal(current.status, 'failed');
+  assert.equal(calls, 2);
+  assert.equal(tools.currentWorldState(), null, 'an action invalidates the observation even when execution fails');
+});
