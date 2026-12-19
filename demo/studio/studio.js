@@ -286,7 +286,7 @@ function appendDraft(body,value){
   const raw=body._raw||"";
   if(body._shown>=raw.length)return;
   body._shown=raw.length;
-  renderChatMarkdown(body,raw.replace(/\\n?[ \\t]*\\[\\[[^\\]\\n]*\\]?\\]?[ \\t]*$/u,""));
+  renderChatMarkdown(body,raw.replace(/\n?[ \t]*\[\[[^\]\n]*\]?\]?[ \t]*$/u,""));
   followChat();
   if(body._shown<(body._raw||"").length)schedule();
  };
