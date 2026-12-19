@@ -136,10 +136,11 @@ export function chatReasoningEffort({ message = '' } = {}) {
   return classifyChatComplexity({ message }).reasoningEffort;
 }
 
-export function chatAgentPolicy({ message = '', modelProvider = 'xai' } = {}) {
-  const classification = classifyChatComplexity({ message });
-  const quickGame = classification.reason === 'bounded_game_request';
-  const deep = classification.tier === 'deep';
+export function chatAgentPolicy({ message = '', modelProvider = 'xai', classification = null } = {}) {
+  const decision = classification && ['fast', 'deep'].includes(classification.tier)
+    ? classification : classifyChatComplexity({ message });
+  const quickGame = decision.reason === 'bounded_game_request';
+  const deep = decision.tier === 'deep';
   return runPolicy({
     // Fast factual turns still have room for search + reading + synthesis, but
     // cannot silently consume the same long mission budget as an engineering job.
