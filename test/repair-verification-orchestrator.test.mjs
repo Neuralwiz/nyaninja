@@ -6,12 +6,15 @@ import { createRepairVerificationOrchestrator, verifyMissionDeliveryEvidence } f
 
 const digest = value => String(value).repeat(64).slice(0, 64);
 
-function fixture({ revision = 12, status = 'awaiting_verification', buildResult = null, verifierResult = null } = {}) {
+function fixture({ revision = 12, status = 'awaiting_verification', buildResult = null, verifierResult = null,
+  compiledPlan = null, lastAgentRun = null, missionEvents = [] } = {}) {
   const events = [];
   const checks = ['project_build', 'compiled_artifact_browser_run', 'independent_verifier']
     .map(id => ({ id, status: 'not_run' }));
   let mission = {
     projectId: 'project-1', missionId: 'mission-1', planDigest: 'd'.repeat(64),
+    ...(compiledPlan ? { compiledPlan } : {}),
+    ...(lastAgentRun ? { lastAgentRun } : {}),
     repairVerification: {
       actionDigest: digest('a'), capsuleSha256: digest('b'), sourceRevision: 12,
       attempt: 0, status, startedAt: null, checks
@@ -19,7 +22,7 @@ function fixture({ revision = 12, status = 'awaiting_verification', buildResult 
   };
   const coordinator = {
     async getMission() { return structuredClone(mission); },
-    async listMissionEvents() { return []; },
+    async listMissionEvents() { return structuredClone(missionEvents); },
     async getWorkspaceExecutionSnapshot() {
       return { revision, files: [{ path: 'index.html', sha256: digest('c'), version: 3 }] };
     },
@@ -62,6 +65,53 @@ const successfulBuild = {
   browserStatus: 'inspected',
   browserEvidence: { artifactDigest: digest('d'), status: 'inspected', errorCount: 0, readyState: 'complete', screenshotCaptured: true, screenshotDigest: digest('f') }
 };
+
+function runnerEvidencePair({ jobId, runId, attemptId, taskId = 'repair-source',
+  claimId = 'claim_0123456789abcdef', seq = 1, nonce = '7' } = {}) {
+  const missionFence = { missionId: 'mission-1', runId, attemptId, generation: 3 };
+  const planDigest = 'd'.repeat(64);
+  const sourceCommitSha = 'c'.repeat(40);
+  const payloadDigest = digest(nonce);
+  const resultDigest = digest(nonce === '7' ? '8' : '9');
+  const receiptDigest = digest(nonce === '7' ? 'a' : 'b');
+  const artifactDigest = digest(nonce === '7' ? 'c' : 'd');
+  const verification = {
+    status: 'passed', verifierId: 'runner-verifier',
+    evaluatorSha256: digest('5'), evidenceDigest: digest('6'), attestationRequired: false
+  };
+  const identity = {
+    schema: 'nyaninja/runner-mission-evidence/v1',
+    projectId: 'project-1', missionId: 'mission-1', runId, taskId, planDigest, claimId,
+    runnerJobId: jobId, sourceCommitSha, payloadDigest, resultDigest, receiptDigest,
+    artifactDigest, evaluatorId: 'node-test', evaluatorSha256: verification.evaluatorSha256,
+    verifierId: verification.verifierId, evidenceDigest: verification.evidenceDigest,
+    verificationStatus: verification.status, missionRunFence: missionFence,
+    attestationRequired: false, verifierProfileDigest: null, implementationSha256: null,
+    environmentSha256: null, challengeDigest: null, attestationDigest: null
+  };
+  const evidenceId = 'runner_ev_' + createHash('sha256').update(canonicalJson(identity)).digest('hex');
+  return [
+    {
+      projectId: 'project-1', missionId: 'mission-1', seq, type: 'mission.runner_activity',
+      payload: {
+        jobId, state: 'completed', runId, missionFence, sourceCommitSha, payloadDigest, receiptDigest,
+        missionTask: { taskId, planDigest, claimId }, verification
+      }
+    },
+    {
+      projectId: 'project-1', missionId: 'mission-1', seq: seq + 1, type: 'mission.task_activity',
+      payload: {
+        activity: 'task_completed', evidenceSchema: identity.schema, evidenceId,
+        taskId, planDigest, claimId, runnerJobId: jobId, runId,
+        sourceCommitSha, payloadDigest, resultDigest, receiptDigest, artifactDigest,
+        missionRunFence: missionFence, verificationStatus: verification.status,
+        verifierId: verification.verifierId, evaluatorId: identity.evaluatorId,
+        evaluatorSha256: verification.evaluatorSha256, evidenceDigest: verification.evidenceDigest,
+        attestationRequired: false
+      }
+    }
+  ];
+}
 
 test('orchestrator builds and inspects the exact repair revision, then records an independent verifier pass', async () => {
   const f = fixture({ buildResult: successfulBuild });
@@ -320,7 +370,8 @@ test('delivery cannot be green when a Runner activity has no matching durable se
     coordinator: f.coordinator, registry: f.registry, verifier: f.verifier,
     verifierBinding: { capabilityId: 'project.build', capabilityVersion: '1', toolName: 'readonly_build_auditor' }
   }).run({ projectId: 'project-1', missionId: 'mission-1' });
-  assert.equal(result.status, 'passed');
+  assert.equal(result.status, 'unknown');
+  assert.equal(result.verificationStatus, 'passed');
   assert.equal(result.deliveryStatus, 'unknown');
   assert.equal(result.delivery.runnerEvidenceStatus, 'unknown');
   assert.equal(verifyMissionDeliveryEvidence(result.delivery, result.deliveryDigest).valid, false);
@@ -422,13 +473,79 @@ test('repair verification refuses to start when the owning Mission execution fen
 
 
 
+test('a planned Runner task with no current-run receipt cannot be marked not_run or passed', async () => {
+  const f = fixture({
+    buildResult: successfulBuild,
+    compiledPlan: { tasks: [{ id: 'repair-source', capability: { id: 'runner.code' } }] },
+    lastAgentRun: { runId: 'current-run', attemptId: 'current-attempt', status: 'running' }
+  });
+  const result = await createRepairVerificationOrchestrator({
+    coordinator: f.coordinator, registry: f.registry, verifier: f.verifier,
+    verifierBinding: { capabilityId: 'project.build', capabilityVersion: '1', toolName: 'readonly_build_auditor' }
+  }).run({ projectId: 'project-1', missionId: 'mission-1' });
+  assert.equal(result.delivery.runnerEvidenceStatus, 'unknown');
+  assert.equal(result.delivery.runnerEvidenceReason, 'MISSION_RUNNER_EVIDENCE_MISSING');
+  assert.equal(result.delivery.status, 'unknown');
+  assert.equal(result.verificationStatus, 'passed');
+  assert.equal(result.status, 'unknown');
+});
+
+test('Runner evidence from an earlier Mission run cannot satisfy the current planned task', async () => {
+  const events = runnerEvidencePair({
+    jobId: 'a'.repeat(32), runId: 'old-run', attemptId: 'old-attempt', seq: 10
+  });
+  const f = fixture({
+    buildResult: successfulBuild, missionEvents: events,
+    compiledPlan: { tasks: [{ id: 'repair-source', capability: { id: 'runner.code' } }] },
+    lastAgentRun: { runId: 'current-run', attemptId: 'current-attempt', status: 'running' }
+  });
+  const result = await createRepairVerificationOrchestrator({
+    coordinator: f.coordinator, registry: f.registry, verifier: f.verifier,
+    verifierBinding: { capabilityId: 'project.build', capabilityVersion: '1', toolName: 'readonly_build_auditor' }
+  }).run({ projectId: 'project-1', missionId: 'mission-1' });
+  assert.equal(result.delivery.runnerEvidenceStatus, 'unknown');
+  assert.equal(result.delivery.runnerEvidenceReason, 'MISSION_RUNNER_EVIDENCE_MISSING');
+  assert.equal(result.delivery.status, 'unknown');
+});
+
+test('duplicate Runner jobs cannot provide multiple proofs for one planned Mission task', async () => {
+  const events = [
+    ...runnerEvidencePair({
+      jobId: 'a'.repeat(32), runId: 'current-run', attemptId: 'current-attempt',
+      claimId: 'claim_0123456789abcdef', seq: 10, nonce: '7'
+    }),
+    ...runnerEvidencePair({
+      jobId: 'b'.repeat(32), runId: 'current-run', attemptId: 'current-attempt',
+      claimId: 'claim_abcdef0123456789', seq: 12, nonce: '8'
+    })
+  ];
+  const f = fixture({
+    buildResult: successfulBuild, missionEvents: events,
+    compiledPlan: { tasks: [{ id: 'repair-source', capability: { id: 'runner.code' } }] },
+    lastAgentRun: { runId: 'current-run', attemptId: 'current-attempt', status: 'running' }
+  });
+  const result = await createRepairVerificationOrchestrator({
+    coordinator: f.coordinator, registry: f.registry, verifier: f.verifier,
+    verifierBinding: { capabilityId: 'project.build', capabilityVersion: '1', toolName: 'readonly_build_auditor' }
+  }).run({ projectId: 'project-1', missionId: 'mission-1' });
+  assert.equal(result.delivery.runnerEvidenceStatus, 'unknown');
+  assert.equal(result.delivery.runnerEvidenceReason, 'MISSION_RUNNER_TASK_COVERAGE_DUPLICATE');
+  assert.equal(result.delivery.runnerEvidence.length, 2);
+  assert.equal(result.delivery.status, 'unknown');
+});
+
 test('delivery is verified only when Runner activity and Mission settlement are durably paired in sequence', async () => {
-  const f = fixture({ buildResult: successfulBuild });
   const jobId = 'a'.repeat(32);
   const runId = 'delivery-run-1';
-  const missionFence = { missionId: 'mission-1', runId, attemptId: 'attempt-1', generation: 3 };
+  const attemptId = 'attempt-1';
+  const missionFence = { missionId: 'mission-1', runId, attemptId, generation: 3 };
   const taskId = 'repair-source';
   const planDigest = 'd'.repeat(64);
+  const f = fixture({
+    buildResult: successfulBuild,
+    compiledPlan: { tasks: [{ id: taskId, capability: { id: 'runner.code' } }] },
+    lastAgentRun: { runId, attemptId, status: 'running' }
+  });
   const claimId = 'claim_0123456789abcdef';
   const sourceCommitSha = 'c'.repeat(40);
   const payloadDigest = digest('1');

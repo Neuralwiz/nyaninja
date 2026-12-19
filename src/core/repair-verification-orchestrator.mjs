@@ -52,44 +52,77 @@ export function verifyMissionDeliveryEvidence(delivery, expectedDigest, expected
   }
   if (!['verified', 'not_run', 'unknown', 'failed'].includes(delivery.runnerEvidenceStatus) ||
       !Array.isArray(delivery.runnerEvidence)) return unknown('MISSION_DELIVERY_RUNNER_EVIDENCE_INVALID');
+  const hasRunnerPlanBinding = Array.isArray(delivery.plannedRunnerTaskIds);
+  if (hasRunnerPlanBinding &&
+      (delivery.plannedRunnerTaskIds.length > 64 ||
+       delivery.plannedRunnerTaskIds.some(id => typeof id !== 'string' || !id.trim() || id.length > 160) ||
+       new Set(delivery.plannedRunnerTaskIds).size !== delivery.plannedRunnerTaskIds.length ||
+       delivery.plannedRunnerTaskIds.some((id, index, ids) => index > 0 && ids[index - 1] > id))) {
+    return unknown('MISSION_DELIVERY_RUNNER_PLAN_INVALID');
+  }
+  if (hasRunnerPlanBinding && delivery.plannedRunnerTaskIds.length &&
+      (typeof delivery.runId !== 'string' || !delivery.runId.trim() ||
+       typeof delivery.attemptId !== 'string' || !delivery.attemptId.trim())) {
+    return unknown('MISSION_DELIVERY_CURRENT_RUN_BINDING_MISSING');
+  }
   if (delivery.runnerEvidenceStatus === 'unknown') return unknown('MISSION_DELIVERY_RUNNER_EVIDENCE_INCOMPLETE');
   if (delivery.runnerEvidenceStatus === 'failed') return { status: 'failed', valid: false, reason: 'MISSION_DELIVERY_RUNNER_FAILED' };
   if (delivery.runnerEvidence.length > 64 ||
-      (delivery.runnerEvidenceStatus === 'not_run' && delivery.runnerEvidence.length !== 0)) {
+      (delivery.runnerEvidenceStatus === 'not_run' &&
+        (delivery.runnerEvidence.length !== 0 || (hasRunnerPlanBinding && delivery.plannedRunnerTaskIds.length !== 0)))) {
     return unknown('MISSION_DELIVERY_RUNNER_EVIDENCE_INVALID');
   }
-  if (delivery.runnerEvidenceStatus === 'verified' && delivery.runnerEvidence.length < 1) {
-    return unknown('MISSION_DELIVERY_RUNNER_EVIDENCE_EMPTY');
+  if (delivery.runnerEvidenceStatus === 'verified' &&
+      (delivery.runnerEvidence.length < 1 ||
+       (hasRunnerPlanBinding && delivery.runnerEvidence.length !== delivery.plannedRunnerTaskIds.length))) {
+    return unknown('MISSION_DELIVERY_RUNNER_EVIDENCE_INCOMPLETE');
   }
-  if (delivery.runnerEvidenceStatus === 'verified' && delivery.runnerEvidence.some(item =>
-    !isRecord(item) ||
-    typeof item.taskId !== 'string' || !item.taskId.trim() ||
-    !/^[a-f0-9]{64}$/.test(item.planDigest ?? '') ||
-    typeof item.claimId !== 'string' || !item.claimId.trim() ||
-    !/^[a-f0-9]{32}$/.test(item.runnerJobId ?? '') ||
-    !Number.isSafeInteger(item.runnerActivitySeq) || item.runnerActivitySeq < 1 ||
-    !Number.isSafeInteger(item.taskSettlementSeq) || item.taskSettlementSeq < 1 ||
-    typeof item.runId !== 'string' || !item.runId.trim() ||
-    item.missionFence?.missionId !== delivery.missionId ||
-    item.missionFence?.runId !== item.runId ||
-    typeof item.missionFence?.attemptId !== 'string' || !item.missionFence.attemptId.trim() ||
-    item.planDigest !== delivery.planDigest ||
-    !Number.isSafeInteger(item.missionFence?.generation) || item.missionFence.generation < 1 ||
-    !/^[a-f0-9]{40,64}$/i.test(item.sourceCommitSha ?? '') ||
-    !/^[a-f0-9]{64}$/.test(item.payloadDigest ?? '') ||
-    !/^[a-f0-9]{64}$/.test(item.resultDigest ?? '') ||
-    !/^[a-f0-9]{64}$/.test(item.receiptDigest ?? '') ||
-    !/^[a-f0-9]{64}$/.test(item.artifactDigest ?? '') ||
-    item.evidenceSchema !== 'nyaninja/runner-mission-evidence/v1' ||
-    !/^runner_ev_[a-f0-9]{64}$/.test(item.evidenceId ?? '') ||
-    typeof item.verifierId !== 'string' || !item.verifierId.trim() ||
-    !/^[a-f0-9]{64}$/.test(item.evaluatorSha256 ?? '') ||
-    !/^[a-f0-9]{64}$/.test(item.verifierEvidenceDigest ?? '') ||
-    (item.attestationDigest != null && !/^[a-f0-9]{64}$/.test(item.attestationDigest)) ||
-    (item.verifierProfileDigest != null && !/^[a-f0-9]{64}$/.test(item.verifierProfileDigest)) ||
-    (item.attestationRequired === true && ![item.verifierProfileDigest, item.implementationSha256,
-      item.environmentSha256, item.challengeDigest, item.attestationDigest].every(value => /^[a-f0-9]{64}$/.test(value ?? '')))
-  )) return unknown('MISSION_DELIVERY_RUNNER_EVIDENCE_INVALID');
+  if (delivery.runnerEvidenceStatus === 'verified') {
+    const taskIds = new Set(), jobIds = new Set(), activitySeqs = new Set(), settlementSeqs = new Set();
+    for (const item of delivery.runnerEvidence) {
+      if (!isRecord(item) ||
+          typeof item.taskId !== 'string' || !item.taskId.trim() ||
+          (hasRunnerPlanBinding && (!delivery.plannedRunnerTaskIds.includes(item.taskId) || taskIds.has(item.taskId))) ||
+          !/^[a-f0-9]{64}$/.test(item.planDigest ?? '') ||
+          typeof item.claimId !== 'string' || !item.claimId.trim() ||
+          !/^[a-f0-9]{32}$/.test(item.runnerJobId ?? '') || jobIds.has(item.runnerJobId) ||
+          !Number.isSafeInteger(item.runnerActivitySeq) || item.runnerActivitySeq < 1 || activitySeqs.has(item.runnerActivitySeq) ||
+          !Number.isSafeInteger(item.taskSettlementSeq) || item.taskSettlementSeq <= item.runnerActivitySeq || settlementSeqs.has(item.taskSettlementSeq) ||
+          typeof item.runId !== 'string' || !item.runId.trim() ||
+          (hasRunnerPlanBinding && item.runId !== delivery.runId) ||
+          item.missionFence?.missionId !== delivery.missionId ||
+          item.missionFence?.runId !== item.runId ||
+          typeof item.missionFence?.attemptId !== 'string' || !item.missionFence.attemptId.trim() ||
+          (hasRunnerPlanBinding && item.missionFence.attemptId !== delivery.attemptId) ||
+          item.planDigest !== delivery.planDigest ||
+          !Number.isSafeInteger(item.missionFence?.generation) || item.missionFence.generation < 1 ||
+          !/^[a-f0-9]{40,64}$/i.test(item.sourceCommitSha ?? '') ||
+          !/^[a-f0-9]{64}$/.test(item.payloadDigest ?? '') ||
+          !/^[a-f0-9]{64}$/.test(item.resultDigest ?? '') ||
+          !/^[a-f0-9]{64}$/.test(item.receiptDigest ?? '') ||
+          !/^[a-f0-9]{64}$/.test(item.artifactDigest ?? '') ||
+          item.evidenceSchema !== 'nyaninja/runner-mission-evidence/v1' ||
+          !/^runner_ev_[a-f0-9]{64}$/.test(item.evidenceId ?? '') ||
+          typeof item.verifierId !== 'string' || !item.verifierId.trim() ||
+          !/^[a-f0-9]{64}$/.test(item.evaluatorSha256 ?? '') ||
+          !/^[a-f0-9]{64}$/.test(item.verifierEvidenceDigest ?? '') ||
+          (item.attestationDigest != null && !/^[a-f0-9]{64}$/.test(item.attestationDigest)) ||
+          (item.verifierProfileDigest != null && !/^[a-f0-9]{64}$/.test(item.verifierProfileDigest)) ||
+          (item.attestationRequired === true && ![item.verifierProfileDigest, item.implementationSha256,
+            item.environmentSha256, item.challengeDigest, item.attestationDigest].every(value => /^[a-f0-9]{64}$/.test(value ?? '')))) {
+        return unknown('MISSION_DELIVERY_RUNNER_EVIDENCE_INVALID');
+      }
+      taskIds.add(item.taskId);
+      jobIds.add(item.runnerJobId);
+      activitySeqs.add(item.runnerActivitySeq);
+      settlementSeqs.add(item.taskSettlementSeq);
+    }
+    if (hasRunnerPlanBinding &&
+        (taskIds.size !== delivery.plannedRunnerTaskIds.length ||
+         delivery.plannedRunnerTaskIds.some(id => !taskIds.has(id)))) {
+      return unknown('MISSION_DELIVERY_RUNNER_TASK_COVERAGE_INVALID');
+    }
+  }
   if (!Array.isArray(delivery.checks) || delivery.checks.length !== CHECKS.length) {
     return unknown('MISSION_DELIVERY_CHECK_SET_INCOMPLETE');
   }
@@ -134,22 +167,47 @@ export function verifyMissionDeliveryEvidence(delivery, expectedDigest, expected
   return { status, valid: status === 'passed', reason: status === 'passed' ? null : 'MISSION_DELIVERY_NOT_PASSED' };
 }
 
+function plannedRunnerTaskIds(mission) {
+  return [...new Set((mission?.compiledPlan?.tasks ?? [])
+    .filter(task => typeof task?.capability?.id === 'string' && task.capability.id.startsWith('runner.'))
+    .map(task => task.id)
+    .filter(taskId => typeof taskId === 'string' && taskId.trim() && taskId.length <= 160))]
+    .sort();
+}
+
 function collectRunnerDeliveryEvidence(events, mission, projectId, missionId) {
   if (!Array.isArray(events)) return { status: 'unknown', items: [], reason: 'MISSION_RUNNER_EVIDENCE_UNAVAILABLE' };
+  const expectedRunnerTaskIds = plannedRunnerTaskIds(mission);
+  const expectedTaskSet = new Set(expectedRunnerTaskIds);
+  const activeRunId = typeof mission?.lastAgentRun?.runId === 'string' ? mission.lastAgentRun.runId : null;
+  const activeAttemptId = typeof mission?.lastAgentRun?.attemptId === 'string' ? mission.lastAgentRun.attemptId : null;
+  if (expectedRunnerTaskIds.length && (!activeRunId || !activeAttemptId)) {
+    return { status: 'unknown', items: [], reason: 'MISSION_RUNNER_CURRENT_RUN_BINDING_MISSING' };
+  }
   const scoped = events.filter(event => event?.projectId === projectId && event?.missionId === missionId);
   const runners = new Map();
   const settlements = [];
   for (const event of scoped) {
     const payload = event?.payload;
     if (event.type === 'mission.runner_activity' &&
-        payload?.missionTask?.planDigest === mission?.planDigest) {
+        payload?.missionTask?.planDigest === mission?.planDigest &&
+        (!activeRunId || (payload.runId === activeRunId &&
+          (!activeAttemptId || payload.missionFence?.attemptId === activeAttemptId)))) {
       const prior = runners.get(payload.jobId);
       if (!prior || (event.seq ?? 0) > (prior.seq ?? 0)) runners.set(payload.jobId, event);
     }
     if (event.type === 'mission.task_activity' && payload?.activity === 'task_completed' &&
-        payload?.planDigest === mission?.planDigest) settlements.push(event);
+        payload?.planDigest === mission?.planDigest &&
+        typeof payload.runnerJobId === 'string' &&
+        payload.evidenceSchema === 'nyaninja/runner-mission-evidence/v1' &&
+        (!activeRunId || (payload.runId === activeRunId &&
+          (!activeAttemptId || payload.missionRunFence?.attemptId === activeAttemptId)))) settlements.push(event);
   }
-  if (!runners.size && !settlements.length) return { status: 'not_run', items: [], reason: null };
+  if (!runners.size && !settlements.length) {
+    return expectedRunnerTaskIds.length
+      ? { status: 'unknown', items: [], reason: 'MISSION_RUNNER_EVIDENCE_MISSING' }
+      : { status: 'not_run', items: [], reason: null };
+  }
   if (runners.size > 64 || settlements.length > 64) return { status: 'unknown', items: [], reason: 'MISSION_RUNNER_EVIDENCE_LIMIT_EXCEEDED' };
   if (!runners.size || !settlements.length) return { status: 'unknown', items: [], reason: 'MISSION_RUNNER_SETTLEMENT_PAIR_MISSING' };
   const items = [];
@@ -226,6 +284,19 @@ function collectRunnerDeliveryEvidence(events, mission, projectId, missionId) {
   if (failed) return { status: 'failed', items, reason: 'MISSION_RUNNER_JOB_FAILED' };
   if (items.length !== runners.size || settlements.length !== runners.size) {
     return { status: 'unknown', items, reason: bindingFailure ?? (settlements.length !== runners.size ? 'MISSION_RUNNER_SETTLEMENT_COUNT_MISMATCH' : 'MISSION_RUNNER_SETTLEMENT_BINDING_INCOMPLETE') };
+  }
+  const taskIds = items.map(item => item.taskId);
+  const uniqueTaskIds = new Set(taskIds);
+  const missingPlannedTask = expectedRunnerTaskIds.some(taskId => !uniqueTaskIds.has(taskId));
+  const duplicateTaskCoverage = uniqueTaskIds.size !== taskIds.length;
+  const unplannedTask = taskIds.some(taskId => !expectedTaskSet.has(taskId));
+  if (items.length !== expectedRunnerTaskIds.length || missingPlannedTask || duplicateTaskCoverage || unplannedTask) {
+    return { status: 'unknown', items, reason: missingPlannedTask
+      ? 'MISSION_RUNNER_PLANNED_TASK_EVIDENCE_MISSING'
+      : duplicateTaskCoverage ? 'MISSION_RUNNER_TASK_COVERAGE_DUPLICATE'
+      : unplannedTask || (items.length && !expectedRunnerTaskIds.length)
+        ? 'MISSION_RUNNER_UNPLANNED_TASK_EVIDENCE'
+        : 'MISSION_RUNNER_TASK_COVERAGE_INCOMPLETE' };
   }
   return { status: 'verified', items, reason: null };
 }
@@ -341,7 +412,10 @@ export function createRepairVerificationOrchestrator({
         }
         const delivery = {
           schema: 'nyaninja/mission-delivery-evidence/v1',
-          projectId, missionId, planDigest: mission.planDigest ?? null, actionDigest: state.actionDigest,
+          projectId, missionId, planDigest: mission.planDigest ?? null,
+          plannedRunnerTaskIds: plannedRunnerTaskIds(mission),
+          runId: mission.lastAgentRun?.runId ?? null, attemptId: mission.lastAgentRun?.attemptId ?? null,
+          actionDigest: state.actionDigest,
           capsuleSha256: state.capsuleSha256, sourceRevision: state.sourceRevision,
           snapshotDigest, attempt, artifactDigest: null,
           buildEvidenceDigest: null, browserEvidenceDigest: null,
@@ -501,7 +575,10 @@ export function createRepairVerificationOrchestrator({
       }
       const delivery = {
         schema: 'nyaninja/mission-delivery-evidence/v1',
-        projectId, missionId, planDigest: mission.planDigest ?? null, actionDigest: state.actionDigest,
+        projectId, missionId, planDigest: mission.planDigest ?? null,
+        plannedRunnerTaskIds: plannedRunnerTaskIds(mission),
+        runId: mission.lastAgentRun?.runId ?? null, attemptId: mission.lastAgentRun?.attemptId ?? null,
+        actionDigest: state.actionDigest,
         capsuleSha256: state.capsuleSha256, sourceRevision: state.sourceRevision,
         snapshotDigest, attempt,
         artifactDigest: checks.find(check => check.id === 'project_build')?.artifactDigest ?? null,
@@ -532,7 +609,11 @@ export function createRepairVerificationOrchestrator({
       }, 'repair-verification-complete:' + state.actionDigest + ':' + attempt, attempt);
       mission = await coordinator.getMission({ projectId, missionId });
       emit?.({ type: 'repair.verification_completed', missionId, attempt, status, deliveryStatus: delivery.status, reason: delivery.validationReason ?? null });
-      return { status, deliveryStatus: delivery.status, missionId, attempt, snapshotDigest, checks, delivery, deliveryDigest: finalEvidence, finalEvidenceDigest: finalEvidence };
+      return {
+        status: delivery.status, verificationStatus: status, deliveryStatus: delivery.status,
+        missionId, attempt, snapshotDigest, checks, delivery,
+        deliveryDigest: finalEvidence, finalEvidenceDigest: finalEvidence
+      };
     }
   });
 }

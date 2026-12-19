@@ -839,18 +839,51 @@ export function reduceMission(current, event) {
         }));
         const runnerStatus = candidate?.runnerEvidenceStatus;
         const runnerEvidence = candidate?.runnerEvidence;
+        const hasRunnerPlanBinding = Array.isArray(candidate?.plannedRunnerTaskIds);
+        const expectedRunnerTaskIds = [...new Set((current.compiledPlan?.tasks ?? [])
+          .filter(task => typeof task?.capability?.id === 'string' && task.capability.id.startsWith('runner.'))
+          .map(task => task.id).filter(taskId => typeof taskId === 'string' && taskId.trim()))].sort();
+        const evidenceTaskIds = Array.isArray(runnerEvidence) ? runnerEvidence.map(item => item?.taskId) : [];
+        const uniqueEvidenceTaskIds = new Set(evidenceTaskIds);
+        const evidenceJobIds = Array.isArray(runnerEvidence) ? runnerEvidence.map(item => item?.runnerJobId) : [];
+        const uniqueEvidenceJobIds = new Set(evidenceJobIds);
+        const activitySequences = Array.isArray(runnerEvidence) ? runnerEvidence.map(item => item?.runnerActivitySeq) : [];
+        const settlementSequences = Array.isArray(runnerEvidence) ? runnerEvidence.map(item => item?.taskSettlementSeq) : [];
+        const runnerPlanBindingValid = !hasRunnerPlanBinding || (
+          candidate.plannedRunnerTaskIds.length <= 64 &&
+          candidate.plannedRunnerTaskIds.every(id => typeof id === 'string' && id.trim() && id.length <= 160) &&
+          new Set(candidate.plannedRunnerTaskIds).size === candidate.plannedRunnerTaskIds.length &&
+          canonicalJson(candidate.plannedRunnerTaskIds) === canonicalJson(expectedRunnerTaskIds) &&
+          (!expectedRunnerTaskIds.length ||
+            (typeof candidate.runId === 'string' && candidate.runId === current.lastAgentRun?.runId &&
+             typeof candidate.attemptId === 'string' && candidate.attemptId === current.lastAgentRun?.attemptId) ||
+            (runnerStatus === 'unknown' &&
+             (!current.lastAgentRun?.runId || !current.lastAgentRun?.attemptId) &&
+             (candidate.runId == null || candidate.runId === current.lastAgentRun?.runId) &&
+             (candidate.attemptId == null || candidate.attemptId === current.lastAgentRun?.attemptId))) &&
+          (runnerStatus !== 'not_run' || expectedRunnerTaskIds.length === 0) &&
+          (runnerStatus !== 'verified' ||
+            (Array.isArray(runnerEvidence) && runnerEvidence.length === expectedRunnerTaskIds.length &&
+             uniqueEvidenceTaskIds.size === runnerEvidence.length &&
+             uniqueEvidenceJobIds.size === runnerEvidence.length &&
+             new Set(activitySequences).size === runnerEvidence.length &&
+             new Set(settlementSequences).size === runnerEvidence.length &&
+             expectedRunnerTaskIds.every(taskId => uniqueEvidenceTaskIds.has(taskId)))));
         const expectedDeliveryStatus = status === 'failed' || runnerStatus === 'failed' ? 'failed'
-          : runnerStatus === 'unknown' ? 'unknown' : status;
+          : runnerStatus === 'unknown' || (hasRunnerPlanBinding && expectedRunnerTaskIds.length && runnerStatus !== 'verified')
+            ? 'unknown' : status;
         const digestMatches = isRecord(candidate) &&
           /^[a-f0-9]{64}$/.test(payload.deliveryDigest ?? '') &&
           createHash('sha256').update(canonicalJson(candidate)).digest('hex') === payload.deliveryDigest;
         const runnerEvidenceValid = ['verified', 'not_run', 'unknown', 'failed'].includes(runnerStatus) &&
           Array.isArray(runnerEvidence) && runnerEvidence.length <= 64 &&
+          runnerPlanBindingValid &&
           (runnerStatus !== 'not_run' || runnerEvidence.length === 0) &&
           (runnerStatus !== 'verified' || (runnerEvidence.length > 0 && runnerEvidence.every(item =>
             isRecord(item) && item.evidenceSchema === 'nyaninja/runner-mission-evidence/v1' &&
             /^runner_ev_[a-f0-9]{64}$/.test(item.evidenceId ?? '') &&
             typeof item.taskId === 'string' && item.taskId.trim() &&
+            (!hasRunnerPlanBinding || candidate.plannedRunnerTaskIds.includes(item.taskId)) &&
             item.planDigest === (current.planDigest ?? null) &&
             typeof item.claimId === 'string' && item.claimId.trim() &&
             /^[a-f0-9]{32}$/.test(item.runnerJobId ?? '') &&
@@ -859,6 +892,7 @@ export function reduceMission(current, event) {
             item.missionFence?.missionId === event.missionId &&
             item.missionFence?.runId === item.runId &&
             typeof item.missionFence?.attemptId === 'string' && item.missionFence.attemptId.trim() &&
+            (!hasRunnerPlanBinding || (item.runId === candidate.runId && item.missionFence.attemptId === candidate.attemptId)) &&
             Number.isSafeInteger(item.missionFence?.generation) && item.missionFence.generation > 0 &&
             /^[a-f0-9]{40,64}$/i.test(item.sourceCommitSha ?? '') &&
             /^[a-f0-9]{64}$/.test(item.payloadDigest ?? '') &&
@@ -887,6 +921,8 @@ export function reduceMission(current, event) {
         }
         delivery = Object.freeze({
           ...candidate,
+          ...(Array.isArray(candidate.plannedRunnerTaskIds)
+            ? { plannedRunnerTaskIds: Object.freeze([...candidate.plannedRunnerTaskIds]) } : {}),
           checks: Object.freeze(candidate.checks.map(check => Object.freeze({ ...check }))),
           runnerEvidence: Object.freeze(candidate.runnerEvidence.map(item => Object.freeze({
             ...item, missionFence: item.missionFence ? Object.freeze({ ...item.missionFence }) : null
