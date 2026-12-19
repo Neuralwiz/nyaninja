@@ -7,11 +7,11 @@ test('xAI stream reports reasoning activity without exposing reasoning content',
   const model = createXaiResponsesModel({
     apiKey: 'xai-test-secret',
     fetchImpl: async () => new Response([
-      'data: ' + JSON.stringify({ type: 'response.reasoning_summary_text.delta', delta: 'private reasoning text' }) + '\\n\\n',
-      'data: ' + JSON.stringify({ type: 'response.reasoning_summary_text.delta', delta: 'more private reasoning' }) + '\\n\\n',
+      'data: ' + JSON.stringify({ type: 'response.reasoning_summary_text.delta', delta: 'private reasoning text' }) + '\n\n',
+      'data: ' + JSON.stringify({ type: 'response.reasoning_summary_text.delta', delta: 'more private reasoning' }) + '\n\n',
       'data: ' + JSON.stringify({ type: 'response.completed', response: {
         output: [{ type: 'message', content: [{ type: 'output_text', text: 'Done.' }] }]
-      } }) + '\\n\\n'
+      } }) + '\n\n'
     ].join(''), { headers: { 'content-type': 'text/event-stream' } })
   });
   const result = await model.complete({
