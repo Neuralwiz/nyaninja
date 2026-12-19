@@ -744,6 +744,7 @@ export async function runAgent({
     prior={...prior,status:'unknown',recoveryReason:'LEGACY_RECEIPT_WITHOUT_INPUT_DIGEST'};
    }
    if(prior) {
+    // Resolve the lease once, before contract checks. Never steal an active operation.
     if(prior.status==='started') {
      const leaseExpiry=Date.parse(prior.leaseExpiresAt??'');
      if(Number.isFinite(leaseExpiry)&&leaseExpiry>now()) prior={...prior,status:'in_progress'};
@@ -757,7 +758,7 @@ export async function runAgent({
     const legacyReceiptWithoutContract=!hasPriorContractDigest&&['completed','unknown'].includes(prior.status);
     if((contractChanged||legacyReceiptWithoutContract)&&prior.status!=='in_progress') {
      const recoveryReason=contractChanged?'TOOL_CONTRACT_CHANGED_DURING_RECOVERY':'LEGACY_RECEIPT_WITHOUT_CONTRACT_IDENTITY';
-     if(prior.status==='started'||prior.status==='unknown') {
+     if(prior.status==='unknown') {
       try {
        await idempotency.update(key,{
         runId,status:'unknown',executionId:prior.executionId??null,operationId:prior.operationId??key,
@@ -779,24 +780,17 @@ export async function runAgent({
      emit({type:'agent.tool_contract_mismatch',name:tool.name,reason:recoveryReason,receipt:receipt.id});
      continue;
     }
-    if(prior.status==='started') {
-     const leaseExpiry=Date.parse(prior.leaseExpiresAt??'');
-     if(Number.isFinite(leaseExpiry)&&leaseExpiry>now()) {
-      // Another execution may still own the bounded tool lease. Do not steal it or replay.
-      prior={...prior,status:'in_progress'};
-     } else {
-      // The persisted execution lease expired without a terminal receipt: reconcile as unknown.
-      await idempotency.update(key,{runId,
-       ...prior,status:'unknown',recoveryReason:'EXECUTION_LEASE_EXPIRED_OUTCOME_UNKNOWN'
-      });
-      prior=await idempotency.get(key)??{...prior,status:'unknown'};
-     }
-    }
     // A provider-backed, read-only reconciliation may prove that an interrupted effect completed.
     // It may never authorize replay; ambiguous or absent evidence leaves the operation unknown.
-    if(prior.status==='unknown'&&prior.contractDigest===tool.contractDigest&&typeof tool.reconcile==='function'&&remainingRunMs()>0&&!signal?.aborted) {
+    if(prior.status==='unknown'&&prior.recoveryReason!=='LEGACY_RECEIPT_WITHOUT_INPUT_DIGEST'&&
+       prior.contractDigest===tool.contractDigest&&typeof tool.reconcile==='function'&&remainingRunMs()>0&&!signal?.aborted) {
      let reconciliation=null;
-     try { reconciliation=await withTimeout(reconcileSignal=>tool.reconcile(call.arguments,{runId,operationId:prior.operationId??key,executionId:prior.executionId??null,idempotencyKey:key,signal:reconcileSignal}),Math.max(1,Math.min(tool.timeoutMs,remainingRunMs())), 'TOOL_RECONCILIATION_TIMEOUT',signal); }
+     const timeout=Math.min(tool.timeoutMs??policy.toolTimeoutMs,policy.toolTimeoutMs,remainingRunMs());
+     try {
+      reconciliation=await withTimeout(reconcileSignal=>tool.reconcile(call.arguments,{
+       runId,operationId:prior.operationId??key,executionId:prior.executionId??null,idempotencyKey:key,signal:reconcileSignal
+      }),Math.max(1,timeout),'TOOL_RECONCILIATION_TIMEOUT',signal);
+     }
      catch { reconciliation=null; }
      let evidenceBytes=Infinity;
      try {

@@ -4238,3 +4238,52 @@ test('the Worker rereads an identical file request after the durable revision ch
   assert.match(JSON.stringify(finalInput), /revision-token-2/);
   assert.match(stream, /"workspaceRevision":2/);
 });
+
+test('the Worker invalidates a successful asset inspection when R2 metadata changes without a source edit', async t => {
+  const { encodePng } = await import('../src/core/game-asset-raster-tools.mjs');
+  const bytes = await encodePng({ width: 8, height: 8, data: new Uint8ClampedArray(8 * 8 * 4).fill(255) });
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const projectId = 'c'.repeat(32);
+  let requests = 0, reads = 0, checks = 0, finalInput;
+  let asset = { assetId: 'hero-main', scope: 'game', sha256, objectKey: 'objects/hero', size: bytes.byteLength,
+    path: 'public/assets/hero.png', kind: 'character', role: 'Hero', binding: { gameObjectId: 'hero' }, contentType: 'image/png' };
+  const coordinator = { ...stub,
+    async getWorkspaceSnapshot() { return { revision: 1, files: [] }; },
+    async listProjectAssets() { return [asset]; },
+    async getProjectAsset() { checks++; return asset; },
+    async getWorkspaceReferenceSnapshot() { return { revision: 1, files: [] }; },
+    async deleteProjectAsset() { throw new Error('UNEXPECTED_ASSET_DELETE'); },
+    async putProjectAsset() { throw new Error('UNEXPECTED_ASSET_WRITE'); }
+  };
+  const bucket = {
+    async put() { throw new Error('UNEXPECTED_BUCKET_WRITE'); },
+    async get() {
+      reads++;
+      return { size: bytes.byteLength, customMetadata: { sha256, projectId },
+        arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) };
+    }
+  };
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    requests++;
+    if (requests === 2) asset = { ...asset, sha256: '9'.repeat(64) };
+    finalInput = JSON.parse(init.body).input;
+    const output = requests <= 2
+      ? [{ type: 'function_call', call_id: 'inspect-' + requests, name: 'game_asset_inspect',
+          arguments: JSON.stringify({ assets: [{ assetId: asset.assetId, expectedSha256: sha256 }] }) }]
+      : [{ type: 'message', content: [{ type: 'output_text', text: 'Bilden har ändrats.' }] }];
+    return new Response('data: ' + JSON.stringify({ type: 'response.completed', response: { model: 'grok-4.7', output } }) + '\n\n',
+      { headers: { 'content-type': 'text/event-stream' } });
+  });
+  const response = await handleRepairControlRequest(new Request('https://repair.example/api/chat', {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-nyaninja-project-key': projectAccessKey, 'cf-connecting-ip': '198.51.100.88' },
+    body: JSON.stringify({ projectId, missionId: 'e'.repeat(32), message: 'Granska bilden igen efter bytet.',
+      clientMessageId: 'asset-inspection-after-change-001', webSearch: false })
+  }), { ...env, XAI_API_KEY: 'test', RECEIPT_SIGNING_KEY_CONFIGURED: true, GAME_ASSETS: bucket,
+    REPAIR_COORDINATOR: { getByName: () => coordinator } });
+  const stream = await response.text();
+  assert.equal(response.status, 200);
+  assert.equal(checks, 2);
+  assert.match(stream, /"name":"game_asset_inspect","status":"ok"/);
+  assert.equal(reads, 1);
+  assert.match(JSON.stringify(finalInput), /GAME_ASSET_INSPECT_CAS_CONFLICT/);
+});

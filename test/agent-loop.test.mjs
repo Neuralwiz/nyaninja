@@ -138,6 +138,31 @@ test('provider evidence reconciles an unknown external effect without executing 
  assert.ok(resumed.receipts.some(receipt=>receipt.status==='duplicate'));
 });
 
+test('delayed reconciliation uses the policy timeout when the tool has no override', async () => {
+  const store = memoryIdempotencyStore();
+  let writes = 0, checks = 0;
+  const registry = new ToolRegistry().register({
+    name: 'write_record', description: 'Write a project record', risk: 'write',
+    execute: async () => { writes++; throw new Error('TOOL_TIMEOUT_UNKNOWN'); },
+    reconcile: async (_args, { signal }) => {
+      checks++;
+      await new Promise(resolve => setTimeout(resolve, 20));
+      if (signal.aborted) return null;
+      return { status: 'completed', output: { stored: true }, evidence: { version: 3 } };
+    }
+  });
+  const task = {
+    runId: 'delayed-reconciliation', goal: 'Store a record', registry, idempotency: store,
+    authorizeTool: allow, answerPolicy, policy: runPolicy({ maxSteps: 1, toolTimeoutMs: 500 }),
+    model: { complete: async () => ({ kind: 'tool_calls', calls: [{ name: 'write_record', arguments: {} }] }) }
+  };
+  await runAgent(task);
+  const resumed = await runAgent(task);
+  assert.equal(writes, 1);
+  assert.equal(checks, 1);
+  assert.equal(resumed.receipts.find(row => row.name === 'write_record').status, 'duplicate');
+});
+
 test('reconciliation refuses a completed claim when the receipt adapter returns no durable output',async()=>{
  const controller=new AbortController(),store=memoryIdempotencyStore();
  let executions=0,operationId=null;
@@ -667,6 +692,50 @@ test('workspace revision participates in tool idempotency so a changed project r
  const rebuilt = await runAgent(base);
  assert.equal(executions, 2, 'a new workspace revision must execute a fresh build');
  assert.ok(rebuilt.receipts.some(receipt => receipt.name === 'project_build' && receipt.status === 'ok'));
+});
+
+test('build reuse follows non-file inputs without replaying identical, unknown or invalid ones', async () => {
+  let inputs = 'a'.repeat(64), executions = 0;
+  const registry = new ToolRegistry().register({
+    name: 'project_build', description: 'Build this project', risk: 'write',
+    execute: async () => {
+      executions++;
+      if (executions === 2) throw new Error('TOOL_TIMEOUT_UNKNOWN');
+      return { inputs };
+    }
+  });
+  const base = {
+    runId: 'binary-rebuild', goal: 'Build this project', registry, authorizeTool: allow, answerPolicy,
+    model: { complete: async () => ({ kind: 'tool_calls', calls: [{ name: 'project_build', arguments: {} }] }) },
+    idempotency: memoryIdempotencyStore(), getWorkspaceRevision: async () => 7,
+    getToolInputDigest: async () => inputs, policy: runPolicy({ maxSteps: 1 })
+  };
+  const attempt = async () => (await runAgent(base)).receipts.find(row => row.name === 'project_build').status;
+  assert.equal(await attempt(), 'ok');
+  assert.equal(await attempt(), 'duplicate');
+  inputs = 'b'.repeat(64);
+  assert.equal(await attempt(), 'unknown');
+  assert.equal(await attempt(), 'unknown');
+  inputs = 'invalid';
+  assert.equal(await attempt(), 'blocked');
+  assert.equal(executions, 2);
+});
+
+test('an input-aware build never repeats a legacy interrupted action', async () => {
+  let executions = 0;
+  const registry = new ToolRegistry().register({
+    name: 'project_build', description: 'Build this project', risk: 'write',
+    execute: async () => { executions++; throw new Error('TOOL_TIMEOUT_UNKNOWN'); }
+  });
+  const base = {
+    runId: 'legacy-interruption', goal: 'Build this project', registry, authorizeTool: allow, answerPolicy,
+    model: { complete: async () => ({ kind: 'tool_calls', calls: [{ name: 'project_build', arguments: {} }] }) },
+    idempotency: memoryIdempotencyStore(), getWorkspaceRevision: async () => 7, policy: runPolicy({ maxSteps: 1 })
+  };
+  await runAgent(base);
+  const result = await runAgent({ ...base, getToolInputDigest: async () => 'f'.repeat(64) });
+  assert.equal(executions, 1);
+  assert.equal(result.receipts.find(row => row.name === 'project_build').status, 'unknown');
 });
 
 test('workspace-dependent tools fail closed when the current revision cannot be read', async () => {
@@ -1227,48 +1296,4 @@ test('adaptive strategy ranks a safe registered alternative and journals the dec
   assert.equal(decision.output.evidenceSemantics, 'tool_receipts_describe_tool_operations_not_goal_success');
   assert.ok(decision.output.decisionDigest);
   assert.equal(JSON.stringify(decision).includes('secret command'), false);
-});
-
-test('build reuse follows non-file inputs without replaying identical, unknown or invalid ones', async () => {
-  let inputs = 'a'.repeat(64), executions = 0;
-  const registry = new ToolRegistry().register({
-    name: 'project_build', description: 'Build this project', risk: 'write',
-    execute: async () => {
-      executions++;
-      if (executions === 2) throw new Error('TOOL_TIMEOUT_UNKNOWN');
-      return { inputs };
-    }
-  });
-  const base = {
-    runId: 'binary-rebuild', goal: 'Build this project', registry, authorizeTool: allow, answerPolicy,
-    model: { complete: async () => ({ kind: 'tool_calls', calls: [{ name: 'project_build', arguments: {} }] }) },
-    idempotency: memoryIdempotencyStore(), getWorkspaceRevision: async () => 7,
-    getToolInputDigest: async () => inputs, policy: runPolicy({ maxSteps: 1 })
-  };
-  const attempt = async () => (await runAgent(base)).receipts.find(row => row.name === 'project_build').status;
-  assert.equal(await attempt(), 'ok');
-  assert.equal(await attempt(), 'duplicate');
-  inputs = 'b'.repeat(64);
-  assert.equal(await attempt(), 'unknown');
-  assert.equal(await attempt(), 'unknown');
-  inputs = 'invalid';
-  assert.equal(await attempt(), 'blocked');
-  assert.equal(executions, 2);
-});
-
-test('an input-aware build never repeats a legacy interrupted action', async () => {
-  let executions = 0;
-  const registry = new ToolRegistry().register({
-    name: 'project_build', description: 'Build this project', risk: 'write',
-    execute: async () => { executions++; throw new Error('TOOL_TIMEOUT_UNKNOWN'); }
-  });
-  const base = {
-    runId: 'legacy-interruption', goal: 'Build this project', registry, authorizeTool: allow, answerPolicy,
-    model: { complete: async () => ({ kind: 'tool_calls', calls: [{ name: 'project_build', arguments: {} }] }) },
-    idempotency: memoryIdempotencyStore(), getWorkspaceRevision: async () => 7, policy: runPolicy({ maxSteps: 1 })
-  };
-  await runAgent(base);
-  const result = await runAgent({ ...base, getToolInputDigest: async () => 'f'.repeat(64) });
-  assert.equal(executions, 1);
-  assert.equal(result.receipts.find(row => row.name === 'project_build').status, 'unknown');
 });

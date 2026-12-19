@@ -180,7 +180,7 @@ export function projectBinaryAssetInputDigest(assets) {
   return digest.digest('hex');
 }
 
-function assetInventoryDigest(scopedAssets) {
+function computeAssetInventoryDigest(scopedAssets) {
   // The cache binds to the complete selected-scope inventory, including unreferenced metadata,
   // because the final audit reports those rows too. Other project scopes stay isolated.
   const inventory = scopedAssets.map(asset => ({
@@ -269,7 +269,7 @@ export async function loadProjectBinaryAssetsForExecution(projectCoordinator, bu
     output.push({ path: asset.path, sha256: asset.sha256, contentBase64: Buffer.from(bytes).toString('base64') });
   }
   Object.defineProperty(output, 'inventoryDigest', {
-    value: assetInventoryDigest(scopedAssets),
+    value: computeAssetInventoryDigest(scopedAssets),
     enumerable: false
   });
   return output;
@@ -1624,12 +1624,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   };
   let activeGameArtifact = null;
   const projectBuildResults = new Map();
-  const currentAssetDigest = async () => {
+  const currentAssetDigest = async (scope = projectAssetScope) => {
     const assets = await projectCoordinator.listProjectAssets({ projectId });
     if (!Array.isArray(assets) || assets.some(asset => !['product', 'game'].includes(asset?.scope ?? 'game'))) {
       throw new Error('PROJECT_BINARY_ASSET_METADATA_INVALID');
     }
-    return assetInventoryDigest(assets.filter(asset => (asset.scope ?? 'game') === projectAssetScope));
+    return computeAssetInventoryDigest(assets.filter(asset => (asset.scope ?? 'game') === scope));
   };
   let projectBuildAttempts = 0;
   // Six distinct builds per run, plus one closing build reserved for the final change so the last
@@ -4384,6 +4384,23 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     missionMemory: true,
     missionIdentity: projectCoordinator && missionId ? { projectId, missionId } : null,
     missionExecutionCatalog,
+    getToolInputDigest: async ({ tool }) => {
+      if (tool === 'gameplay_probe_artifact' || tool === 'explore_signed_artifact') {
+        return activeGameArtifact && activeGameArtifact.expiresAt > Date.now()
+          ? activeGameArtifact.artifactDigest : createHash('sha256').update('no-active-artifact').digest('hex');
+      }
+      // Inspection verifies an expected hash against current project metadata before
+      // reading bytes. Never replay a past success after a replacement or deletion.
+      if (tool === 'game_asset_inspect') return currentAssetDigest('game');
+      if (tool !== 'project_build') return null;
+      // The design gate can run before R2 is configured. Registering a valid
+      // contract must invalidate a previous refusal at the same text revision.
+      const design = isGameWorkIntent(ownerGoal) ? assertGameDesignReady(gameRequirementContract) : null;
+      const inventory = design?.status === 'blocked' ? null : await currentAssetDigest();
+      return createHash('sha256').update(canonicalJson({
+        scope: projectAssetScope, inventory, contract: gameRequirementContract?.digest ?? null
+      })).digest('hex');
+    },
     workspaceRevision: projectMemoryContext?.workspaceRevision ?? null,
     toolCapabilities: [
       ...(subNinjaEnabled ? ['agent.review'] : []),
@@ -4411,20 +4428,6 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           return snapshot?.revision;
         }
       : null,
-    getToolInputDigest: async ({ tool }) => {
-      if (tool === 'gameplay_probe_artifact' || tool === 'explore_signed_artifact') {
-        return activeGameArtifact && activeGameArtifact.expiresAt > Date.now()
-          ? activeGameArtifact.artifactDigest : createHash('sha256').update('no-active-artifact').digest('hex');
-      }
-      if (tool !== 'project_build') return null;
-      // The design gate can run before R2 is configured. Registering a valid
-      // contract must invalidate a previous refusal at the same text revision.
-      const design = isGameWorkIntent(ownerGoal) ? assertGameDesignReady(gameRequirementContract) : null;
-      const inventory = design?.status === 'blocked' ? null : await currentAssetDigest();
-      return createHash('sha256').update(canonicalJson({
-        scope: projectAssetScope, inventory, contract: gameRequirementContract?.digest ?? null
-      })).digest('hex');
-    },
     policy: chatAgentPolicy({ message: body.message, modelProvider: localModelSelected ? 'ollama' : 'xai' }),
     onEvent: emit, signal
   });
