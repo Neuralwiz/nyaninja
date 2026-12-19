@@ -378,6 +378,7 @@ export function createNyaNinjaRuntime({
         idempotency: input?.idempotency ?? idempotency ?? undefined,
         checkpointStore: input?.checkpointStore ?? agentCheckpointStore ?? undefined,
         checkpointKey: input?.checkpointKey ?? input?.runId ?? runId,
+        findCausalLessons,
         patternEngine,
         repository: input?.repository ?? repository,
         sourceCommitSha: input?.sourceCommitSha ?? sourceCommitSha,
