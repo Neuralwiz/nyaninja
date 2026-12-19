@@ -157,7 +157,7 @@ test('browser task plan ranks only observed non-sensitive affordances and never 
   assert.equal(plan.schema, 'nyaninja/browser-task-plan/v1');
   assert.equal(plan.method, 'literal_label_token_overlap_only');
   assert.equal(plan.authority, 'advisory_only');
-  assert.equal(plan.status, 'matched');
+  assert.equal(plan.status, 'partial_match');
   assert.equal(plan.candidates[0].ref, 'e1');
   assert.ok(plan.candidates.some(item => item.ref === 'e3' && item.kind === 'field'));
   assert.ok(!plan.candidates.some(item => ['e4', 'e5', 'e6'].includes(item.ref)), 'sensitive, disabled and covered controls are excluded');
