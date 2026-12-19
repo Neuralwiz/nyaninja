@@ -379,7 +379,7 @@ test("Game library groups versions by project and exposes a real owner-authorize
 test("Studio reveals both project libraries on mobile and keeps game launch controls horizontal", () => {
   assert.match(html, /if\(open\)\{setGameLibraryOpen\(false\);showChatSurface\(\);loadMemory\(\);\}/);
   assert.equal(decl(".game-library .mission-library-list", "display"), "grid");
-  assert.equal(decl(".game-library .game-project-cards", "display"), "grid");
+  assert.match(atlasCssSource, /\.game-library \.game-project-cards \{ display:grid;/);
   assert.match(atlasCssSource, /\.game-library \.game-project-cards \{ grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/, "phone layout applies the two-column grid to game cards, not project groups");
   assert.equal(decl(".game-card", "flex-direction"), "column");
 });
