@@ -16,7 +16,7 @@ It is deliberately **not** another agent, scheduler, journal, memory store or po
 
 Every capability declares a stable ID/version, domain, purpose, typed input/output ports, independent maturity dimensions and source/test/CI/deployment evidence references. A connection must join an existing output port to an existing input port of the **same type**. Duplicate or dangling edges are rejected.
 
-The graph is immutable, bounded, deterministic and content-digested. It can describe feedback cycles; path discovery is bounded by hop and result limits and avoids revisiting a node within one path.
+The graph is immutable, bounded, deterministic and content-digested. It reports required input ports that have no incoming connection, so a partially connected capability is visible before composition. Path discovery is bounded by hop, result and expansion limits, verifies the graph digest and avoids revisiting a node within one path.
 
 ## Current runtime graph
 
@@ -73,7 +73,7 @@ The Agent Loop feeds current-step receipts into the Progress Ledger. The ledger 
 
 ### Deliberately visible missing connection — game reality feedback
 
-`gameplay-reality-feedback` adapts artifact-bound claims and explicit objective bindings into a quality decision. It exists and has tests, but it is not registered as a live runtime path in this graph. Keeping it visible as `not_connected` makes the missing bridge explicit instead of implying that a standalone adapter is already part of the end-to-end game loop.
+`gameplay-reality-feedback` adapts artifact-bound claims and explicit objective bindings into a quality decision. It exists and has tests, but it is not registered as a live runtime path in this graph. Keeping it visible as `not_connected` makes the missing bridge explicit instead of implying that a standalone adapter is already part of the end-to-end game loop. The graph reports its three required inputs (claim ledger, contract and explicit bindings) as unconnected.
 
 Its future integration must preserve artifact identity, claim provenance, explicit goal-to-claim bindings, independent verification and the distinction between `not_run`, `failed` and `proven`.
 
