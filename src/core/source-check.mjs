@@ -66,25 +66,29 @@ const SYMBOL_UNITS = Object.freeze({
   [String.fromCharCode(163)]: [String.fromCharCode(163), ...UNIT_ALIASES.gbp]
 });
 function hasNearbyToken(corpus, number, tokens) {
-  const pattern = new RegExp('(?<![\\d.])' + number.replace(/\\./g, '\\\\.') + '(?![\\d]|\\.\\d)', 'g');
-  const candidates = tokens.map(token => {
-    const normalized = squash(token);
-    const escaped = normalized.replace(/[|\\{}()[\\]^$+*?.]/g, '\\\\$&');
-    const boundary = /^[\\p{L}\\p{N}]+$/u.test(normalized);
-    return { token, pattern: new RegExp((boundary ? '(?<![\\p{L}\\p{N}])' : '') + escaped + (boundary ? '(?![\\p{L}\\p{N}])' : ''), 'gu') };
-  });
+  const pattern = new RegExp('(?<![\\d.])' + number.replace(/\./g, '\\.') + '(?![\\d]|\\.\\d)', 'g');
   for (const match of corpus.matchAll(pattern)) {
-    const start = match.index;
-    const end = start + match[0].length;
-    const windowStart = Math.max(0, start - 12);
-    const window = corpus.slice(windowStart, Math.min(corpus.length, end + 12));
+    const numberStart = match.index;
+    const numberEnd = numberStart + match[0].length;
+    const windowStart = Math.max(0, numberStart - 12);
+    const windowEnd = Math.min(corpus.length, numberEnd + 12);
+    const window = corpus.slice(windowStart, windowEnd);
     let closest = null;
-    for (const candidate of candidates) {
-      for (const unit of window.matchAll(candidate.pattern)) {
-        const unitStart = windowStart + unit.index;
-        const unitEnd = unitStart + unit[0].length;
-        const distance = unitEnd <= start ? start - unitEnd : unitStart >= end ? unitStart - end : 0;
-        if (!closest || distance < closest.distance) closest = { token: candidate.token, distance };
+    for (const token of tokens) {
+      const normalized = squash(token);
+      let offset = window.indexOf(normalized);
+      while (offset !== -1) {
+        const absoluteStart = windowStart + offset;
+        const absoluteEnd = absoluteStart + normalized.length;
+        const word = /^[\\p{L}\\p{N}]+$/u.test(normalized);
+        const left = corpus[absoluteStart - 1] ?? '';
+        const right = corpus[absoluteEnd] ?? '';
+        const boundaryOk = !word || (!/[\\p{L}\\p{N}]/u.test(left) && !/[\\p{L}\\p{N}]/u.test(right));
+        if (boundaryOk) {
+          const distance = absoluteEnd <= numberStart ? numberStart - absoluteEnd : absoluteStart >= numberEnd ? absoluteStart - numberEnd : 0;
+          if (!closest || distance < closest.distance) closest = { token, distance };
+        }
+        offset = window.indexOf(normalized, offset + 1);
       }
     }
     if (closest && closest.distance <= 12 && tokens.includes(closest.token)) return true;
