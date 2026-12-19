@@ -61,6 +61,51 @@ test('mission creation atomically appends the accepted event and projection', as
   assert.equal((await store.listEvents({ projectId: 'project-1', missionId: 'mission-1' })).length, 1);
 });
 
+test('durable mission store commits a new plan digest as the next wave under the same mission identity', async () => {
+  const store = createDurableObjectMissionStore({ storage: fakeStorage(), capabilityProfiles });
+  await store.append(command());
+  await store.append(command({
+    type: 'mission.understanding_started', idempotencyKey: 'understand-1', payload: {}
+  }));
+  const firstPlan = missionPlan();
+  const first = await store.append(command({
+    type: 'mission.plan_committed', idempotencyKey: 'plan-1', payload: { plan: firstPlan }
+  }));
+  await store.append(command({
+    type: 'mission.execution_started', idempotencyKey: 'execute-1',
+    payload: { planDigest: first.mission.planDigest }
+  }));
+  await store.append(command({
+    type: 'mission.verification_started', idempotencyKey: 'verify-1', payload: {}
+  }));
+  const completed = await store.append(command({
+    type: 'mission.completed', idempotencyKey: 'complete-1', payload: {}
+  }));
+  assert.equal(completed.mission.waveIndex, 1);
+  assert.equal(completed.mission.waveHistory[0].status, 'completed');
+
+  const nextPlan = {
+    ...missionPlan(),
+    tasks: [{ ...missionPlan().tasks[0], id: 'implement', goal: 'Implement the verified next improvement' }]
+  };
+  const next = await store.append(command({
+    actor: { kind: 'owner', id: 'owner-1' },
+    type: 'mission.wave_started', idempotencyKey: 'wave_2_permit_1234567890123456',
+    payload: {
+      plan: nextPlan, previousWaveIndex: 1,
+      previousPlanDigest: first.mission.planDigest,
+      previousWaveEvidenceDigest: 'a'.repeat(64),
+      authorizationId: 'permit_1234567890123456'
+    }
+  }));
+  assert.equal(next.mission.state, 'planned');
+  assert.equal(next.mission.missionId, 'mission-1');
+  assert.equal(next.mission.projectId, 'project-1');
+  assert.equal(next.mission.waveIndex, 2);
+  assert.notEqual(next.mission.planDigest, first.mission.planDigest);
+  assert.deepEqual(next.mission.waveHistory.map(wave => wave.status), ['completed', 'active']);
+});
+
 test('same idempotency key and same command returns the original event without a second append', async () => {
   const store = createDurableObjectMissionStore({ storage: fakeStorage() });
   const first = await store.append(command());
