@@ -236,7 +236,7 @@ export function reduceMission(current, event) {
           typeof payload.authorizationId !== 'string' || !/^[A-Za-z0-9_-]{16,160}$/.test(payload.authorizationId)) {
         fail('MISSION_WAVE_PREDECESSOR_PROOF_INVALID');
       }
-      if (waveIndex >= 100) fail('MISSION_WAVE_LIMIT_REACHED');
+      if (!Number.isSafeInteger(waveIndex) || waveIndex >= Number.MAX_SAFE_INTEGER) fail('MISSION_WAVE_SEQUENCE_EXHAUSTED');
       if (!verifyCompiledMissionPlan(payload.compiledPlan, { missionId: event.missionId, projectId: event.projectId })) {
         fail('MISSION_COMPILED_PLAN_INVALID');
       }
