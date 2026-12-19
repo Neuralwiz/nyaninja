@@ -4252,6 +4252,20 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const model = localModelSelected
     ? createConfiguredChatModel(8192)
     : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, model: selectedChatModel, maxOutputTokens: selectedChatMaxOutputTokens, reasoningEffort: chatReasoningEffort({ message: ownerGoal + '\n' + body.message }), costBudget: missionModelCostBudget, requireCostBudget: true });
+  const chatToolCapabilities = [
+      ...(subNinjaEnabled ? ['agent.review'] : []),
+      'web.search',
+      'web.read',
+      ...(projectCoordinator && projectOwned ? WORKSPACE_TOOL_CAPABILITIES : []),
+      ...(projectCoordinator && projectOwned ? ['github.connection.read', 'github.repositories.read'] : []),
+      ...(projectCoordinator && projectOwned && missionId ? MEMORY_TOOL_CAPABILITIES : []),
+      ...(projectCoordinator && missionId && missionRunStarted ? MISSION_RESEARCH_TOOL_CAPABILITIES : []),
+      ...(executionAgent && projectCoordinator ? EXECUTION_TOOL_CAPABILITIES.filter(capability => !['browser.inspect', 'browser.interact', 'browser.handoff'].includes(capability)) : []),
+      ...(browserExecutionReady ? ['browser.inspect', 'browser.interact'] : []),
+      ...(handoffReadiness.available ? ['browser.handoff'] : []),
+      ...(missionExecutionReady ? [...MISSION_TOOL_CAPABILITIES, ...MISSION_EXECUTION_TOOL_CAPABILITIES, ...MISSION_EXPERIMENT_TOOL_CAPABILITIES] : [])
+    ];
+  const chatCapabilitySet = new Set(chatToolCapabilities);
   const history = [
     { role: 'system', content: [
       'You are NyaNinja, an autonomous engineering and game-creation agent.',
@@ -4271,7 +4285,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       'This chat has a persistent, content-addressed project workspace when durable persistence is available. Use workspace_list_files and workspace_read_file before modifying an existing project. To change existing files, prefer workspace_apply_edits with unified_diff hunks (targeted, multi-file, atomic, hash-checked) instead of rewriting whole files; use workspace_write_file or workspace_apply_edits new_content for new files, workspace_append_file for code chunks, workspace_read_file_version to inspect history and workspace_restore_file to recover earlier code. Every mutation must use the exact expected sha256 from the latest read or write receipt. Never overwrite project code blindly.',
       ...projectWorkflowGuidance({ workspaceAvailable: Boolean(projectCoordinator && projectOwned) }),
       'When a user names an existing game as a reference, use your general learned knowledge to infer its genre, camera, core loop, combat, progression, pacing, mood, visual language and player feedback. Do not rely on a growing list of hardcoded game-name rules. If the reference is ambiguous or genuinely unfamiliar, ask one focused question or use web search when enabled. Translate the reference into a short internal design brief and create an original playable vertical slice; do not copy protected characters, maps, names, art, music or story text.',
-      ...missionResearchGuidance({ experiments: missionExecutionReady, research: Boolean(projectCoordinator && missionId && missionRunStarted) }),
+      ...missionResearchGuidance({ experiments: MISSION_EXPERIMENT_TOOL_CAPABILITIES.every(capability => chatCapabilitySet.has(capability)), research: MISSION_RESEARCH_TOOL_CAPABILITIES.every(capability => chatCapabilitySet.has(capability)) }),
       ...(projectCoordinator && projectOwned ? [gameProductionGuidance({ slotRequested }), webProductionGuidance()] : []),
       'When a game needs multiple related visual assets, prefer game_asset_generate_set over a long chain of isolated image calls. Each set contains two or three items and applies one deliberate shared art direction plus specific per-asset subject prompts. Use referenceAssetId only when a new asset should preserve the identity or visual construction of an earlier character/creature/prop; use independent generation for unrelated environments and objects. Keep the set purposeful, inspect returned asset hashes and bindings, wire the actual game code to generated paths, create verified animation sequences where needed, then rebuild and inspect the exact artifact. The set tool creates real images; it does not automatically wire gameplay, synthesize motion, or prove artistic quality.',
       'Create files incrementally so completed work is durable even if a later model call or network request fails. Prefer a small cohesive implementation over scaffolding many empty files. Inspect existing files first and preserve unrelated user work. The live preview serves index.html plus text-based local project files through relative paths; prefer local CSS and JavaScript modules or a self-contained Canvas implementation. Do not depend on external CDNs or network APIs because preview network access is deliberately disabled.',
@@ -4345,19 +4359,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     missionIdentity: projectCoordinator && missionId ? { projectId, missionId } : null,
     missionExecutionCatalog,
     workspaceRevision: projectMemoryContext?.workspaceRevision ?? null,
-    toolCapabilities: [
-      ...(subNinjaEnabled ? ['agent.review'] : []),
-      'web.search',
-      'web.read',
-      ...(projectCoordinator && projectOwned ? WORKSPACE_TOOL_CAPABILITIES : []),
-      ...(projectCoordinator && projectOwned ? ['github.connection.read', 'github.repositories.read'] : []),
-      ...(projectCoordinator && projectOwned && missionId ? MEMORY_TOOL_CAPABILITIES : []),
-      ...(projectCoordinator && missionId && missionRunStarted ? MISSION_RESEARCH_TOOL_CAPABILITIES : []),
-      ...(executionAgent && projectCoordinator ? EXECUTION_TOOL_CAPABILITIES.filter(capability => !['browser.inspect', 'browser.interact', 'browser.handoff'].includes(capability)) : []),
-      ...(browserExecutionReady ? ['browser.inspect', 'browser.interact'] : []),
-      ...(handoffReadiness.available ? ['browser.handoff'] : []),
-      ...(missionExecutionReady ? [...MISSION_TOOL_CAPABILITIES, ...MISSION_EXECUTION_TOOL_CAPABILITIES, ...MISSION_EXPERIMENT_TOOL_CAPABILITIES] : [])
-    ],
+    toolCapabilities: chatToolCapabilities,
     authorizeTool: authorizeChatTool,
     answerPolicy: withGameLedgerAnswerPolicy(chatAnswerPolicy({ sourceEvidence: researchEvidence })),
     finishGuard: executionAgent && projectCoordinator ? createGameFinishGuard({
