@@ -39,7 +39,11 @@ function explain(code) {
     GITHUB_REPOSITORY_NOT_GRANTED: 'Det här repot ingår inte i GitHub App-installationens åtkomst.',
     GITHUB_PERMISSION_DENIED: 'GitHub App saknar läsbehörighet till repository-innehåll.',
     GITHUB_RATE_LIMITED: 'GitHub API har tillfälligt begränsat anropen. Försök igen senare.',
-    GITHUB_REPOSITORY_TREE_TRUNCATED: 'GitHub kunde inte ge ett komplett källträd. Ingen snapshot sparades.'
+    GITHUB_REPOSITORY_TREE_TRUNCATED: 'GitHub kunde inte ge ett komplett källträd. Ingen snapshot sparades.',
+    GITHUB_SNAPSHOT_WORKSPACE_PREFLIGHT_BLOCKED: 'Repositoryt överskrider arbetsytans gränser eller innehåller filer som inte kan importeras säkert.',
+    GITHUB_REPOSITORY_SNAPSHOT_NOT_FOUND: 'Den låsta källversionen finns inte längre i projektet.',
+    PROJECT_WORKSPACE_REPOSITORY_IMPORT_CONFLICT: 'Projektets arbetsyta är inte tom. Ingen fil skrevs över.',
+    PROJECT_WORKSPACE_REPOSITORY_IMPORT_READBACK_MISMATCH: 'Importen kunde inte verifieras efter skrivning. Behandla inte projektet som klart.'
   };
   return messages[code] || 'Anslutningen kunde inte slutföras (' + String(code || 'UNKNOWN').slice(0, 80) + ').';
 }
@@ -117,8 +121,56 @@ async function loadSnapshots() {
       snapshot.fileCount + ' filer · ' + snapshot.status;
     const digest = document.createElement('code');
     digest.textContent = snapshot.manifestSha256.slice(0, 16);
-    row.append(title, detail, digest);
+    const importButton = document.createElement('button');
+    importButton.type = 'button';
+    importButton.className = 'snapshot-materialize';
+    importButton.textContent = 'Importera till arbetsyta';
+    importButton.addEventListener('click', () => materializeSnapshot(snapshot, importButton));
+    row.append(title, detail, digest, importButton);
     snapshotList.append(row);
+  }
+}
+async function materializeSnapshot(snapshot, button) {
+  if (!snapshot?.snapshotId || !/^[a-f0-9-]{36}$/i.test(snapshot.snapshotId)) {
+    setFeedback('Källversionens identitet kunde inte verifieras.', 'error');
+    return;
+  }
+  const commit = String(snapshot.resolvedCommitSha || '');
+  const repository = String(snapshot.repository || 'repositoryt');
+  if (!confirm('Importera ' + repository + ' @ ' + commit.slice(0, 12) +
+      ' till projektets arbetsyta? Importen kräver en tom arbetsyta och skriver inte över befintliga projektfiler.')) return;
+  button.disabled = true;
+  button.textContent = 'Verifierar och importerar…';
+  try {
+    const result = await api('/snapshots/' + encodeURIComponent(snapshot.snapshotId) + '/materialize', {
+      method: 'POST',
+      body: JSON.stringify({})
+    });
+    if (result.materialization !== 'verified' || !result.receiptSha256 ||
+        !Number.isSafeInteger(result.fileCount) || !Number.isSafeInteger(result.workspaceRevision)) {
+      throw new Error('GITHUB_SNAPSHOT_MATERIALIZATION_UNVERIFIED');
+    }
+    setFeedback('Källversionen är importerad och återläst. ' + result.fileCount +
+      ' filer · commit ' + String(result.commitSha).slice(0, 12) +
+      ' · kvitto ' + String(result.receiptSha256).slice(0, 16) + '.', 'success');
+    const prompt = 'Fortsätt arbetet i den importerade GitHub-arbetsytan. Repository: ' +
+      repository + '. Exakt källcommit: ' + result.commitSha +
+      '. Snapshot: ' + result.snapshotId + '. Importkvittot är verifierat: ' +
+      result.receiptSha256 + '. Börja med att inventera projektet och kontrollera dess faktiska bygg- och testflöde. Ändra ingenting innan du har redovisat vad som finns och hur du verifierar det.';
+    const link = document.createElement('a');
+    const target = new URL('./index.html', location.href);
+    target.searchParams.set('draft', prompt);
+    link.href = target.href;
+    link.className = 'snapshot-continue';
+    link.textContent = 'Fortsätt i chatten';
+    feedback.append(document.createTextNode(' '), link);
+    button.textContent = 'Importerad · verifierad';
+    button.disabled = true;
+    await loadSnapshots();
+  } catch (error) {
+    setFeedback(explain(error.message), 'error');
+    button.disabled = false;
+    button.textContent = 'Försök importera igen';
   }
 }
 async function loadConnections() {
