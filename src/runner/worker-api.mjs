@@ -3109,7 +3109,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       });
       registry.register({
         name: 'game_asset_animation_runtime',
-        description: 'Return the self-contained, deterministic sprite animation controller source for this project. It supports idle, walk, attack, hit and death states, run/walk and hurt/hit aliases, deterministic delta-time updates, looping and one-shot sequences, action priority and completion callbacks. Write the returned source into the project and connect it to the existing gameplay state/events; this tool does not modify project files itself.',
+        description: 'Fallback deterministic sprite animation controller for projects that cannot use NyaKit. If this project already uses compatible NyaKit, prefer NyaKit.loadAnimation or NyaKit.loadAtlasAnimation and do not install a second animation clock. For a custom renderer, this source supports idle, walk, attack, hit and death states, run/walk and hurt/hit aliases, deterministic delta-time updates, looping and one-shot sequences, action priority and completion callbacks. Write it into the project only when it can be connected to the existing single update/render loop; this tool does not modify project files itself.',
         risk: 'read', version: '1.0.0',
         capabilities: ["workspace.read"], effects: ["workspace.read"],
         inputSchema: { type: 'object', properties: {}, additionalProperties: false },
