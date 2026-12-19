@@ -1079,6 +1079,16 @@ function summarizeRepairCandidate(candidate) {
   const stdout = typeof sandbox?.candidateStdout === 'string' ? sandbox.candidateStdout.slice(-800) : '';
   return {
     id: candidate.id,
+    hypothesis: typeof candidate.hypothesis === 'string' ? candidate.hypothesis.slice(0, 1200) : '',
+    counterHypothesis: typeof candidate.counterHypothesis === 'string' ? candidate.counterHypothesis.slice(0, 800) : null,
+    falsificationPlan: typeof candidate.falsificationPlan === 'string' ? candidate.falsificationPlan.slice(0, 1000) : null,
+    sourceEvidence: (Array.isArray(candidate.sourceEvidence) ? candidate.sourceEvidence : []).slice(0, 8).map(item => ({
+      path: typeof item?.path === 'string' ? item.path.slice(0, 512) : null,
+      relation: item?.relation === 'supports' || item?.relation === 'contradicts' ? item.relation : 'unknown',
+      excerpt: typeof item?.excerpt === 'string' ? item.excerpt.slice(0, 500) : '',
+      lineStart: Number.isSafeInteger(item?.lineStart) ? item.lineStart : null,
+      lineEnd: Number.isSafeInteger(item?.lineEnd) ? item.lineEnd : null
+    })),
     files: (candidate.files ?? []).map(file => ({ path: file.path, sha256: file.sha256 })),
     patchSha256: Array.isArray(candidate.patch) && candidate.patch.length
       ? sha256(canonicalJson(candidate.patch)) : null,
@@ -1360,6 +1370,10 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
       candidateOutcomes: item.candidates.map(candidate => ({
         patchSha256: candidate.patchSha256 ?? null,
         id: candidate.id,
+        hypothesis: candidate.hypothesis ?? '',
+        counterHypothesis: candidate.counterHypothesis ?? null,
+        falsificationPlan: candidate.falsificationPlan ?? null,
+        sourceEvidence: candidate.sourceEvidence ?? [],
         reason: candidate.reason,
         evaluationStatus: candidate.evaluation?.status ?? null,
         errorCode: candidate.evaluation?.errorCode ?? null,
