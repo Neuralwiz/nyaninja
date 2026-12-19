@@ -476,7 +476,7 @@ export async function runRepairAgent({
   });
   const candidates = Array.isArray(response?.candidates) ? response.candidates.slice(0, maxCandidates) : [];
   emit({ type: 'repair.model_completed', candidateCount: candidates.length, telemetry: response?.telemetry ?? null });
-  if (!candidates.length) throw new Error('REPAIR_AGENT_NO_HYPOTHESES');
+  // An empty proposal set is an explicit evidence-based abstention, not an execution error.
 
   const requiresLocalWorkspace = executor.requiresLocalWorkspace !== false;
   const tempRoot = requiresLocalWorkspace ? await mkdtemp(join(tmpdir(), 'nyaninja-agent-')) : null;
