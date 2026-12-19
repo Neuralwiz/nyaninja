@@ -98,7 +98,9 @@ test('snapshot after native-dialog tab recovery starts a fresh observation epoch
   const snapshotTool = tools.find(tool => tool.name === 'browser_snapshot');
   const output = await snapshotTool.execute({});
   assert.equal(output.status, 'ok');
-  assert.equal(output.worldState.elements[0].ref, 'recovered');
+  assert.equal(output.worldState.seq, 2);
+  assert.equal(output.worldState.counts.elements, 1);
+  assert.equal(output.snapshot.nodes[0].ref, 'recovered');
   assert.match(output.notice, /replaced it with a fresh tab/);
   assert.equal(snapshotTool.toReceiptOutput({ output }).worldState.seq, 2);
 });
@@ -166,7 +168,7 @@ test('snapshot world digest is surfaced and actions invalidate the previous obse
     runBrowser: async code => {
       calls++;
       if (code.includes("page('snapshot'")) return {
-        status: 'completed', result: { nyaninja: { kind: 'snapshot', snapshot: page([node('fresh-ref')]) } }
+        status: 'completed', result: { nyaninja: { kind: 'snapshot', snapshot: page([node('e1')]) } }
       };
       return { status: 'error', error: 'BROWSER_ACTION_TEST_FAILURE' };
     }
@@ -177,7 +179,7 @@ test('snapshot world digest is surfaced and actions invalidate the previous obse
   assert.equal(observed.status, 'ok');
   assert.match(observed.worldState.digest, /^[a-f0-9]{64}$/);
   assert.equal(tools.currentWorldState().digest, observed.worldState.digest);
-  const action = await act.execute({ type: 'click', ref: 'freshref' });
+  const action = await act.execute({ type: 'click', ref: 'e1' });
   assert.equal(action.status, 'failed');
   assert.equal(tools.currentWorldState(), null);
   assert.equal(calls, 2);
