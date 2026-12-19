@@ -118,7 +118,8 @@ html, body { background:var(--ink-0); color:var(--text-1); }
 .message-body.markdown li::marker { color:#8795bd; }
 .message-body.markdown strong { color:#f1f4fa; font-weight:650; }
 .message-body.markdown a { color:#b8c5ff; text-decoration-color:rgba(184,197,255,.38); text-underline-offset:3px; transition:color .15s ease,text-decoration-color .15s ease; }
-.message-body.markdown a:hover { color:#e0e6ff; text-decoration-color:currentColor; }
+.message-body.markdown a:hover { color:#e0e6ff; text-decoration-color: currentColor; }
+.code-copy:focus-visible { opacity:1; outline:2px solid var(--accent-strong); outline-offset:2px; border-radius:7px; }
 .message-body.markdown > blockquote,.message-body.markdown blockquote { margin:1.2em 0; padding:.18em 0 .18em 1em; border-left:2px solid var(--accent-line); color:#aeb9ca; }
 .message-body.markdown > hr { width:100%; margin:1.6em 0; border:0; border-top:1px solid rgba(235,240,248,.09); }
 .message-body.markdown pre {
