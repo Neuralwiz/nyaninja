@@ -697,6 +697,17 @@ test('xAI repair proposal adapter rejects invented source citations and missing 
 });
 
 
+test('xAI repair proposal adapter can abstain when no supplied source supports a defensible hypothesis', async () => {
+  const model = createXaiRepairProposalModel({
+    model: { complete: async () => ({ kind: 'final', text: JSON.stringify({ candidates: [] }) }) }
+  });
+  const result = await model.propose({
+    goal: 'Find a subtle bug',
+    files: [{ path: 'src/a.mjs', sha256: sha('source'), content: 'export const value = 1;\\n' }]
+  });
+  assert.deepEqual(result.candidates, []);
+});
+
 test('repair agent evaluates candidate patches concurrently in isolated workspaces and preserves plan order', async () => {
   const root = await mkdtemp(join(tmpdir(), 'nyaninja-repair-parallel-test-'));
   try {
