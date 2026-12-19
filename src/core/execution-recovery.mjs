@@ -115,6 +115,11 @@ export function classifyExecutionBlocker({ code, toolName = null, availabilityRe
       stopCurrentPath: false
     });
   }
+  // A transport failure after a non-read invocation does not prove rollback.
+  if (TRANSIENT.has(reason) && outcomeStatus !== null && outcomeStatus !== 'blocked' && toolRisk !== 'read') {
+    return Object.freeze({ category: 'outcome_unknown', provider: null,
+      action: 'reconcile_operation', reason, safeToRetry: false, stopCurrentPath: false });
+  }
   if (TRANSIENT.has(reason)) {
     return Object.freeze({
       category: 'transient_failure',
