@@ -310,7 +310,7 @@ function safeChatHref(raw){
 }
 function safeChatImageHref(raw){
  const href=safeChatHref(raw);if(!href)return null;
- try{const url=new URL(href,location.origin);return url.protocol==="https:"||url.origin===location.origin?url.href:null;}catch{return null;}
+ try{const url=new URL(href,location.origin);return url.origin===location.origin||(url.protocol==="https:"&&url.hostname==="upload.wikimedia.org")?url.href:null;}catch{return null;}
 }
 function appendInlineMarkdown(parent,text){
  const source=String(text??"");
