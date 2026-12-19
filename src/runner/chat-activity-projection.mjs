@@ -201,7 +201,7 @@ export function projectChatAgentActivityFromEvent(event, {
   switch (type) {
     case 'agent.step_started': label = 'Agenten planerar nästa steg'; break;
     case 'agent.model_started': label = 'Tänker igenom nästa steg'; break;
-    case 'agent.model_progress': label = 'Tänker fortfarande'; break;
+    case 'agent.model_progress': label = event.phase === 'reasoning' ? 'Analyserar och väger information' : event.phase === 'web_search' ? 'Söker och bearbetar webbkällor' : 'Bearbetar nästa steg'; break;
     case 'agent.model_output_progress': label = 'Skriver'; break;
     case 'agent.model_completed':
       label = safeToolNames.length
@@ -220,7 +220,7 @@ export function projectChatAgentActivityFromEvent(event, {
     case 'agent.tool_completed': label = swedishToolLabel(toolName) + ' · klart'; tone = 'success'; break;
     case 'agent.tool_failed': label = 'Verktyget misslyckades' + (toolName ? ': ' + toolName : ''); tone = 'error'; break;
     case 'agent.cancelled': label = 'Agentkörningen avbröts'; tone = 'warning'; break;
-    case 'agent.run_budget_exhausted': label = 'Körningens tidsbudget tog slut'; tone = 'warning'; break;
+    case 'agent.run_budget_exhausted': label = event.reason === 'COST_CEILING_EXCEEDED' ? 'Kostnadstaket nåddes · sparade fynd finns kvar' : 'Körningens tidsbudget tog slut'; tone = 'warning'; break;
     case 'workspace.snapshot_started': label = 'Läser projektets filer'; break;
     case 'workspace.snapshot_ready': label = 'Projektets arbetsyta är inläst'; tone = 'success'; break;
     case 'workspace.snapshot_unknown': label = 'Kunde inte läsa projektets senaste version'; tone = 'warning'; break;

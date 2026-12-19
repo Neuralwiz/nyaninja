@@ -2,7 +2,7 @@ import { CHAT_IMAGE, CHAT_IMAGE_LIMIT, chatEvent, chatSseResponse, validChatImag
 import { missionHistoryFromEvents, projectChatMessagesFromEvents, buildProjectMemoryContext } from './project-memory-projection.mjs';
 import { projectChatAgentActivityFromEvent, projectChatActivityFromEvents } from './chat-activity-projection.mjs';
 export { projectChatMessagesFromEvents, buildProjectMemoryContext, projectChatActivityFromEvents };
-import { chatAgentPolicy, chatReasoningEffort, chatModelForMessage, isQuickBoundedGameRequest, shouldResumeRepairVerification, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel } from './chat-policy.mjs';
+import { chatAgentPolicy, chatReasoningEffort, classifyChatComplexity, isQuickBoundedGameRequest, shouldResumeRepairVerification, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel } from './chat-policy.mjs';
 export { chatAgentPolicy, chatReasoningEffort, isQuickBoundedGameRequest, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel };
 export { publicRepairControlEnvironment } from './worker-environment.mjs';
 import { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildPlayableArtifactEvent, buildArtifactStreamEvents } from './artifact-browser-contract.mjs';
@@ -4243,11 +4243,17 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       })
     });
   }
-  const selectedChatModel = chatModelForMessage({ message: ownerGoal + '\n' + body.message });
+  // A short explicit continuation inherits the committed mission's original goal.
+  // Ordinary questions still classify only the current message, so stale project context
+  // cannot make unrelated factual research expensive.
+  const chatComplexityMessage = !missionContinuation && shouldResumeRepairVerification(body.message) && ownerGoal
+    ? ownerGoal + '\n' + body.message : body.message;
+  const chatComplexity = classifyChatComplexity({ message: chatComplexityMessage });
+  const selectedChatModel = chatComplexity.model;
   const selectedChatMaxOutputTokens = selectedChatModel === 'grok-4.7' ? 8192 : 4096;
   const model = localModelSelected
     ? createConfiguredChatModel(8192)
-    : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, model: selectedChatModel, maxOutputTokens: selectedChatMaxOutputTokens, reasoningEffort: chatReasoningEffort({ message: ownerGoal + '\n' + body.message }), costBudget: missionModelCostBudget, requireCostBudget: true });
+    : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, model: selectedChatModel, maxOutputTokens: selectedChatMaxOutputTokens, reasoningEffort: chatComplexity.reasoningEffort, costBudget: missionModelCostBudget, requireCostBudget: true });
   const history = [
     { role: 'system', content: [
       'You are NyaNinja, an autonomous engineering and game-creation agent.',
@@ -4376,7 +4382,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           return snapshot?.revision;
         }
       : null,
-    policy: chatAgentPolicy({ message: body.message, modelProvider: localModelSelected ? 'ollama' : 'xai' }),
+    policy: chatAgentPolicy({ message: body.message, classification: chatComplexity, modelProvider: localModelSelected ? 'ollama' : 'xai' }),
     onEvent: emit, signal
   });
     // Close the loop deterministically: never stop a game mission on source the playtester never saw.
@@ -4668,7 +4674,7 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
       const heartbeat = setInterval(() => send('heartbeat', { alive: true }), 15_000);
       let deltaChars = 0, lastDeltaStep = null;
       try {
-        send('status', { phase: 'agent_start', label: 'NyaNinja startar agentkörningen' });
+        send('status', { phase: 'agent_start', label: 'NyaNinja har tagit emot uppdraget · förbereder första steget' });
         const result = await runNyaNinjaChat({
           body, images, webSearch: body.webSearch === true, env, ip, hostedRun, hostedRunEpoch, hostedRunRecoveryProof, missionContinuation,
           signal: runController.signal,
@@ -4699,7 +4705,7 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
             });
             else if (event.type === 'agent.model_progress') send('status', {
               phase: 'model_progress', tone: 'working',
-              label: event.phase === 'web_search' ? 'Söker och bearbetar webbkällor' : 'Bearbetar nästa steg'
+              label: event.phase === 'web_search' ? 'Söker och bearbetar webbkällor' : event.phase === 'reasoning' ? 'Analyserar och väger information' : 'Bearbetar nästa steg'
             });
             else if (event.type === 'agent.model_output_progress') send('status', {
               phase: 'model_output_progress', tone: 'working',
@@ -4739,7 +4745,9 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
             }
             else if (event.type === 'agent.run_budget_exhausted') send('status', {
               phase: 'run_budget_exhausted', tone: 'warning',
-              label: 'Körningens tidsbudget är slut · sparade ändringar behålls och återstående arbete är inte verifierat'
+              label: event.reason === 'COST_CEILING_EXCEEDED'
+                ? 'Kostnadstaket nåddes · sparade fynd behålls och inga fler betalda modellsteg startas'
+                : 'Körningens tidsbudget är slut · sparade ändringar behålls och återstående arbete är inte verifierat'
             });
             else if (event.type === 'agent.model_failed') send('status', {
               phase: 'model_failed', tone: 'error',
@@ -5043,6 +5051,12 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
           answer = explanation + ' Jag har stoppat den privata GitHub-åtgärden utan att försöka kringgå behörigheten. [Öppna GitHub-anslutningar](' +
             connectionUrl.toString() + '). Anslut kontot eller justera repository-åtkomsten där. Gå sedan tillbaka hit och välj **Gör om** på ditt ursprungliga meddelande. Då startar en ny kontrollerad körning; inget osäkert kommando återanvänds.';
         } else if (result.status === 'completed' || result.status === 'completed_with_caveat') answer = result.answer;
+        else if (result.status === 'blocked' && result.reason === 'COST_CEILING_EXCEEDED') {
+          const savedSources = sources.filter(source => typeof source?.url === 'string' && /^https?:\/\//i.test(source.url)).slice(0, 8);
+          answer = 'Jag stoppade körningen eftersom uppdragets kostnadsgräns nåddes. Inga fler betalda modellförfrågningar startas. Jag har behållit de sökträffar som redan samlats in, men de är inte automatiskt öppnade eller verifierade.'
+            + (savedSources.length ? '\n\n**Sparade sökträffar:**\n' + savedSources.map(source => '- [' + String(source.title || source.url).slice(0, 180) + '](' + source.url + ')').join('\n') : '\n\nInga sökträffar hann sparas före stoppet.')
+            + '\n\nÖppna de sparade träffarna ovan för att fortsätta granskningen. De har inte verifierats ännu.';
+        }
         else if (result.status === 'awaiting_approval') answer = typeof result.answer === 'string' ? result.answer : 'Det här verktyget kräver ägarens godkännande innan det får köras.';
         else answer = 'Agentkörningen stoppades säkert (' + String(result.reason || result.status) + '). Inga obekräftade åtgärder rapporteras som utförda.';
         send('done', { status: result.status, answer, projectOutcome: summarizeProjectOutcome(result.receipts, body.message), runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: sources.slice(0, 8), sourcesRead: sourcesReadFromReceipts(result.receipts), sourceCheck: result.sourceCheck ?? null, suggestions: Array.isArray(result.suggestions) ? result.suggestions.slice(0, 3) : [], receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });

@@ -27,7 +27,7 @@ function streamFailure(event) {
 async function readResponseStream(response, onEvent, signal = null) {
   if (!response.body?.getReader) throw new Error('XAI_STREAM_BODY_MISSING');
   const reader = response.body.getReader(), decoder = new TextDecoder();
-  let buffer = '', finalResponse = null;
+  let buffer = '', finalResponse = null, reasoningAnnounced = false;
   const stats = { frames: 0, firstFrameMs: null, firstTextDeltaMs: null, types: {} }, startedAt = Date.now();
   try {
     while (true) {
@@ -47,6 +47,10 @@ async function readResponseStream(response, onEvent, signal = null) {
         }
         else if (event.type?.startsWith('response.web_search_call.')) onEvent?.({ type: 'web_search_progress', phase: event.type });
         else if (event.type === 'response.created' || event.type === 'response.in_progress') onEvent?.({ type: 'model_progress', phase: event.type });
+        else if (typeof event.type === 'string' && event.type.startsWith('response.reasoning') && !reasoningAnnounced) {
+          reasoningAnnounced = true;
+          onEvent?.({ type: 'model_progress', phase: 'reasoning' });
+        }
         else if (event.type === 'response.completed') finalResponse = event.response ?? event;
         else if (event.type === 'response.incomplete') {
           const error = new Error('XAI_RESPONSE_INCOMPLETE'); error.code = 'XAI_RESPONSE_INCOMPLETE'; error.retryable = false; throw error;

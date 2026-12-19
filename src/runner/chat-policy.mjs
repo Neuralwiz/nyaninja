@@ -93,37 +93,68 @@ export function shouldResumeRepairVerification(message = '') {
     /\b(?:fortsätt(?:a)?\s+(?:med|uppdraget|arbetet)|slutför\s+(?:uppdraget|arbetet|det)|verifiera\s+(?:ändringen|reparationen|det)|testa\s+igen|fixa\s+(?:det|felet|buggen)|reparera\s+(?:det|felet)|åtgärda\s+(?:felet|buggen))\b/i.test(value);
 }
 
-export function chatModelForMessage({ message = '' } = {}) {
+/**
+ * One decision for model quality, reasoning effort and execution budget.
+ * Keep ordinary explanations/research cheap and responsive; only explicit work
+ * that changes, audits, executes or deeply investigates a system is escalated.
+ */
+export function classifyChatComplexity({ message = '' } = {}) {
   const value = String(message ?? '').trim();
-  if (!value || (isQuickBoundedGameRequest(value) && !isBrowserExecutionRequest(value))) return 'grok-4.3';
-  const gameEngineeringIntent = isGameEngineeringIntent(value);
-  const browserExecutionIntent = isBrowserExecutionRequest(value);
-  const expertIntent = browserExecutionIntent || /\b(?:architecture|architect|refactor|debug|debugging|repair|implement|code|codebase|repository|security|deploy|audit|review|analyze|analysis|optimization|optimize|billing|credits|cost|bug|bugs|robust|risk|mission runtime|end[- ]to[- ]end|full chain|deep dive|complex reasoning|felsök|buggar|kostnad|krediter|granska|granskning|optimera|säkerhet|reparera|omstrukturera|implementera|arkitektur|djupdyk|verifiera hela kedjan)\b/i.test(value) ||
-    value.length >= 1200 ||
-    gameEngineeringIntent;
-  return expertIntent ? 'grok-4.7' : 'grok-4.3';
+  if (!value) return Object.freeze({ tier: 'fast', model: 'grok-4.3', reasoningEffort: 'low', reason: 'empty_or_conversational' });
+
+  if (isQuickBoundedGameRequest(value) && !isBrowserExecutionRequest(value)) {
+    return Object.freeze({ tier: 'fast', model: 'grok-4.3', reasoningEffort: 'low', reason: 'bounded_game_request' });
+  }
+  if (isBrowserExecutionRequest(value)) {
+    return Object.freeze({ tier: 'deep', model: 'grok-4.7', reasoningEffort: 'medium', reason: 'browser_execution' });
+  }
+  if (isGameEngineeringIntent(value)) {
+    return Object.freeze({ tier: 'deep', model: 'grok-4.7', reasoningEffort: 'medium', reason: 'game_engineering' });
+  }
+
+  const technicalTarget = /\b(?:code|codebase|repository|repo|software|system|application|app|worker|api|pipeline|architecture|project|game|tooling|runtime|chain|deployment|security|kod|kodbas|kodbasen|system|applikation|projekt|spel|verktyg|körmiljö|kedja|driftsättning|säkerhet)\b/i.test(value);
+  const explicitEngineeringAction =
+    /\b(?:refactor|debug|debugging|repair|implement|deploy|audit|optimi[sz]e|optimization|upgrade|improve|uppgradera|förbättra|förbättring|omstrukturera|optimera|reparera|felsök|säkerhetsgranskning)\b/i.test(value) && technicalTarget;
+  const explicitDeepWork =
+    explicitEngineeringAction ||
+    /\b(?:deep research|comprehensive research|deep analysis|complex reasoning|end[- ]to[- ]end|full chain|system architecture|codebase architecture|software architecture|security audit|performance audit|djupdyk|djup analys|grundlig undersökning|hela kedjan|verifiera hela kedjan|analysera kodbasen|granska kodbasen|förbättra kodbasen)\b/i.test(value) ||
+    /\b(?:review|granska|granskning|analyze|analyse|analysera|design|designa|kartlägg)\b/i.test(value) && technicalTarget ||
+    /\b(?:architecture|arkitektur)\b/i.test(value) && /\b(?:explain|design|map|review|analyze|analyse|system|codebase|repository|förklara|designa|kartlägg|granska|analysera|systemet|kodbasen)\b/i.test(value) ||
+    value.length >= 1200;
+
+  if (explicitDeepWork) {
+    return Object.freeze({ tier: 'deep', model: 'grok-4.7', reasoningEffort: 'medium', reason: value.length >= 1200 ? 'long_request' : 'explicit_complex_work' });
+  }
+  return Object.freeze({ tier: 'fast', model: 'grok-4.3', reasoningEffort: 'low', reason: 'ordinary_question_or_research' });
+}
+
+export function chatModelForMessage({ message = '' } = {}) {
+  return classifyChatComplexity({ message }).model;
 }
 
 export function chatReasoningEffort({ message = '' } = {}) {
-  if (isQuickBoundedGameRequest(message) && !isBrowserExecutionRequest(message)) return 'low';
-  if (isGameEngineeringIntent(message) || isBrowserExecutionRequest(message)) return 'medium';
-  return null;
+  return classifyChatComplexity({ message }).reasoningEffort;
 }
 
-export function chatAgentPolicy({ message = '', modelProvider = 'xai' } = {}) {
-  const quickGame = isQuickBoundedGameRequest(message) && !isBrowserExecutionRequest(message);
+export function chatAgentPolicy({ message = '', modelProvider = 'xai', classification = null } = {}) {
+  const decision = classification && ['fast', 'deep'].includes(classification.tier)
+    ? classification : classifyChatComplexity({ message });
+  const quickGame = decision.reason === 'bounded_game_request';
+  const deep = decision.tier === 'deep';
   return runPolicy({
-    maxSteps: quickGame ? 36 : 100,
-    maxToolCalls: quickGame ? 56 : 300,
+    // Fast factual turns still have room for search + reading + synthesis, but
+    // cannot silently consume the same long mission budget as an engineering job.
+    maxSteps: quickGame ? 36 : deep ? 100 : 16,
+    maxToolCalls: quickGame ? 56 : deep ? 300 : 32,
     maxCallsPerStep: 6,
-    maxRunMs: quickGame ? 300_000 : 1_200_000,
-    modelTimeoutMs: quickGame ? 240_000 : 300_000,
-    modelIdleTimeoutMs: 75_000,
-    maxModelRetries: quickGame ? 1 : 2,
+    maxRunMs: quickGame ? 300_000 : deep ? 1_200_000 : 240_000,
+    modelTimeoutMs: quickGame ? 240_000 : deep ? 300_000 : 120_000,
+    modelIdleTimeoutMs: deep ? 75_000 : 45_000,
+    maxModelRetries: quickGame ? 1 : deep ? 2 : 1,
     // Paid provider timeouts are ambiguous: the request may already have been billed.
     // Local Ollama can safely retry because it does not create another paid API charge.
     maxModelTimeoutRetries: modelProvider === 'ollama' && !quickGame ? 1 : 0,
-    toolTimeoutMs: quickGame ? 180_000 : 360_000,
+    toolTimeoutMs: quickGame ? 180_000 : deep ? 360_000 : 120_000,
     maxToolInputChars: 56_000
   });
 }
