@@ -157,7 +157,7 @@ export function reduceMission(current, event) {
   let missionExecutionBindingDigest = current.missionExecutionBindingDigest ?? null;
   let requirementContract = current.requirementContract ?? null;
   let waveIndex = Number.isSafeInteger(current.waveIndex) ? current.waveIndex : (current.planDigest ? 1 : 0);
-  let waveHistory = Array.isArray(current.waveHistory) ? [...current.waveHistory] : [];
+  let waveHistory = Array.isArray(current.waveHistory) ? [...current.waveHistory] : (current.planDigest ? [{ waveIndex, planDigest: current.planDigest, status: state === 'completed' ? 'completed' : 'active', startedAt: current.updatedAt, completedAt: state === 'completed' ? current.updatedAt : null, evidenceDigest: null }] : []);
 
   switch (event.type) {
     case 'mission.understanding_started':
