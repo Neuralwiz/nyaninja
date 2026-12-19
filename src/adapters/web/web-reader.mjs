@@ -408,6 +408,8 @@ export function readerModelText(output, fence) {
     'Title: ' + (output.title || '(none)'),
     'URL: ' + output.url + (output.requestedUrl && output.requestedUrl !== output.url ? ' (redirected from ' + output.requestedUrl + ')' : ''),
     output.siteName ? 'Site: ' + output.siteName : '',
+    output.canonical && output.canonical !== output.url ? 'Page-declared canonical URL (unverified): ' + output.canonical : '',
+    output.contentSha256 ? 'Extracted document SHA-256: ' + output.contentSha256 : '',
     output.publishedAt ? 'Published: ' + output.publishedAt : '',
     'HTTP ' + output.httpStatus + ' · ' + output.totalChars + ' characters' +
       (output.focused ? ' · showing ' + (output.shownMatches ?? output.matches) + ' of ' + output.matches + ' matching sections' + (output.partial ? ' · partial document' : '') : ' · showing ' + output.offset + '–' + (output.offset + output.text.length)),
