@@ -921,13 +921,14 @@ export async function runAgent({
     clearTimeout(timer);if(abortListener)signal.removeEventListener('abort',abortListener); const interrupted=error?.message==='AGENT_ABORTED';
     // A read has no external side effect to reconcile; owner cancellation is a known terminal outcome.
     // Writes and external effects remain unknown because aborting the caller cannot prove rollback.
-    const status=interrupted&&tool.risk==='read'?'cancelled':(error?.message==='TOOL_TIMEOUT_UNKNOWN'||error?.message==='RUN_TIME_BUDGET'||error?.message==='TOOL_OUTPUT_SCHEMA_INVALID'||interrupted)?'unknown':'failed';
+    const rawFailure=String(error?.message||'TOOL_EXECUTION_FAILED');
+    const failureCode=/^[A-Z0-9_:-]{1,100}$/.test(rawFailure)?rawFailure:'TOOL_EXECUTION_FAILED';
+    const initialStatus=interrupted&&tool.risk==='read'?'cancelled':(error?.message==='TOOL_TIMEOUT_UNKNOWN'||error?.message==='RUN_TIME_BUDGET'||error?.message==='TOOL_OUTPUT_SCHEMA_INVALID'||interrupted)?'unknown':'failed';
+    const diagnosis=classifyExecutionBlocker({code:failureCode,toolName:tool.name,availabilityReason:tool.availabilityReason,message:rawFailure,outcomeStatus:initialStatus,toolRisk:tool.risk});
+    const status=diagnosis.category==='outcome_unknown'?'unknown':initialStatus;
     await idempotency.update(key,{runId,status,executionId,operationId:key,tool:tool.name,arguments:call.arguments,contractDigest:tool.contractDigest});
     const diagnostic=safeToolDiagnostic(error?.message||error);
     const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{error:diagnostic,idempotencyKey:key,operationId:key,effectState:status==='unknown'?'reconciliation_required':'failed',...(error?.validation?{validation:error.validation}:{})},startedAt:toolStartedAt});
-    const rawFailure=String(error?.message||'TOOL_EXECUTION_FAILED');
-    const failureCode=/^[A-Z0-9_:-]{1,100}$/.test(rawFailure)?rawFailure:'TOOL_EXECUTION_FAILED';
-    const diagnosis=classifyExecutionBlocker({code:failureCode,toolName:tool.name,availabilityReason:tool.availabilityReason,message:rawFailure,outcomeStatus:status,toolRisk:tool.risk});
     if(diagnosis.category==='capability_unavailable')suppressedTools.set(tool.name,failureCode);
     const adaptive=await chooseAdaptiveStrategy({toolName:tool.name,diagnosis,failedStatus:status,failureCode});
     const strategyReceipt=await record({kind:'strategy',name:'adaptive.strategy_decision',status:adaptive.selected?'ok':'blocked',
