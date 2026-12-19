@@ -2719,6 +2719,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           (event.payload?.handoffId === handoffId || (!event.payload?.handoffId && Number.isSafeInteger(event.seq) && event.seq > baseline)) &&
           typeof event.payload?.message === 'string'
         ) : null;
+        // The owner may navigate or change the page while in Live View; no pre-handoff refs remain valid.
+        browserTools.invalidateWorldState?.();
         emit({ type: 'browser.handoff', handoffId, url: target.url, pageUrl: target.pageUrl, title: target.title, reason, waiting: true, missionId });
         // A Worker/DO restart may replay this exact tool call. Match the durable owner reply
         // by deterministic handoff identity instead of only watching events after this attempt.
