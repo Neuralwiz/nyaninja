@@ -201,7 +201,7 @@ export function projectChatAgentActivityFromEvent(event, {
   switch (type) {
     case 'agent.step_started': label = 'Agenten planerar nästa steg'; break;
     case 'agent.model_started': label = 'Tänker igenom nästa steg'; break;
-    case 'agent.model_progress': label = 'Tänker fortfarande'; break;
+    case 'agent.model_progress': label = event.phase === 'reasoning' ? 'Analyserar och väger information' : event.phase === 'web_search' ? 'Söker och bearbetar webbkällor' : 'Bearbetar nästa steg'; break;
     case 'agent.model_output_progress': label = 'Skriver'; break;
     case 'agent.model_completed':
       label = safeToolNames.length
