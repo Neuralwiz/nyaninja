@@ -632,7 +632,7 @@ test('RepairAgent receives Math Lab hypotheses and hash-bound graph before propo
 
 test('xAI repair proposal adapter preserves forensic context, grounded evidence and provider telemetry', async () => {
   const telemetry = { costUsd: 0.004, costSource: 'provider', inputTokens: 300, outputTokens: 60 };
-  const source = 'export function restart(state) {\\n  state.player.x = -70;\\n  return state;\\n}\\n';
+  const source = 'export function restart(state) {\n  state.player.x = -70;\n  return state;\n}\n';
   let request;
   const model = createXaiRepairProposalModel({
     model: { provider: 'xai', model: 'grok-test', complete: async value => {
