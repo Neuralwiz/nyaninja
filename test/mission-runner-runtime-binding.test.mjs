@@ -7,6 +7,7 @@ import {
   createMissionRunnerRuntimeBinding,
   parseMissionRunnerCapabilityBindings
 } from '../src/runner/mission-runner-runtime-binding.mjs';
+import { githubRepositoryWorkspaceImportId } from '../src/runner/github-repository-workspace-bridge.mjs';
 
 const digest = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
 const projectId = 'a'.repeat(32);
@@ -44,9 +45,20 @@ function makeSnapshot({ repository = 'Neuralwiz/nyaninja', commit = 'c'.repeat(4
 
 function makeCoordinator({ record = makeSnapshot(), workspace = {
   schema: 'nyaninja/project-execution-snapshot/v1',
-  snapshotId: 'f'.repeat(32), revision: 8, manifestSha256: '1'.repeat(64)
+  snapshotId: 'f'.repeat(32), revision: 7, manifestSha256: '1'.repeat(64)
 } } = {}) {
   const calls = [];
+  const importId = githubRepositoryWorkspaceImportId({
+    projectId, snapshotId: record.snapshotId, repository: record.repository,
+    commitSha: record.resolvedCommitSha, treeSha: record.upstreamTreeSha,
+    manifestSha256: record.manifestSha256
+  });
+  const importReceipt = {
+    status: 'imported', projectId, snapshotId: record.snapshotId, importId,
+    repository: record.repository, commitSha: record.resolvedCommitSha,
+    treeSha: record.upstreamTreeSha, manifestSha256: record.manifestSha256,
+    receiptSha256: '2'.repeat(64), revision: 7
+  };
   return {
     calls,
     async listGitHubRepositorySnapshots(input) {
@@ -56,6 +68,14 @@ function makeCoordinator({ record = makeSnapshot(), workspace = {
     async getGitHubRepositorySnapshot(input) {
       calls.push(['get', input]);
       return record;
+    },
+    async getWorkspaceRepositoryImportReceipt(input) {
+      calls.push(['import-receipt', input]);
+      return importReceipt;
+    },
+    async verifyWorkspaceRepositoryImportReceipt(input) {
+      calls.push(['verify-import', input]);
+      return { receipt: importReceipt, verification: { status: 'verified', receiptSha256: importReceipt.receiptSha256 } };
     },
     async createWorkspaceExecutionSnapshot() {
       calls.push(['workspace']);
@@ -81,9 +101,9 @@ test('trusted resolver selects only the configured repository snapshot and pins 
   assert.match(result.task.instructions, /Fix the failing parser test/);
   assert.deepEqual(result.evaluator, capabilityBindings[0].evaluator);
   assert.deepEqual(result.workspaceSnapshot, {
-    snapshotId: 'f'.repeat(32), revision: 8, manifestSha256: '1'.repeat(64)
+    snapshotId: 'f'.repeat(32), revision: 7, manifestSha256: '1'.repeat(64)
   });
-  assert.deepEqual(coordinator.calls.map(item => item[0]), ['list', 'get', 'workspace']);
+  assert.deepEqual(coordinator.calls.map(item => item[0]), ['list', 'get', 'import-receipt', 'verify-import', 'workspace']);
 });
 
 test('resolver rejects a repository snapshot whose manifest digest was altered', async () => {
@@ -122,6 +142,17 @@ test('resolver rejects missing snapshots and unknown capabilities without creati
     projectId, task: { id: 'repair-1', goal: 'Fix test', capability: { id: 'other', version: '1' } }
   }), /MISSION_RUNNER_CAPABILITY_NOT_CONFIGURED/);
   assert.equal(coordinator.calls.some(item => item[0] === 'workspace'), false);
+});
+
+test('resolver rejects workspace changes made after the GitHub import receipt', async () => {
+  const coordinator = makeCoordinator({ workspace: {
+    schema: 'nyaninja/project-execution-snapshot/v1',
+    snapshotId: 'f'.repeat(32), revision: 8, manifestSha256: '1'.repeat(64)
+  } });
+  const resolver = createMissionRunnerJobResolver({ coordinator, capabilityBindings });
+  await assert.rejects(() => resolver({
+    projectId, task: { id: 'repair-1', goal: 'Fix test', capability: { id: 'code.repair', version: '1' } }
+  }), /MISSION_RUNNER_WORKSPACE_IMPORT_REVISION_MISMATCH/);
 });
 
 test('resolver rejects invalid workspace snapshot metadata', async () => {

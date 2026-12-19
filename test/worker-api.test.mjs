@@ -4131,14 +4131,18 @@ test('GitHub snapshot materialization is owner-scoped, receipt-backed and blocks
   const api = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
   const coordinator = await readFile(new URL('../src/runner/repair-coordinator.mjs', import.meta.url), 'utf8');
   const workspace = await readFile(new URL('../src/core/durable-object-project-workspace-store.mjs', import.meta.url), 'utf8');
+  const bridge = await readFile(new URL('../src/runner/github-repository-workspace-bridge.mjs', import.meta.url), 'utf8');
+  const missionRunner = await readFile(new URL('../src/runner/mission-runner-runtime-binding.mjs', import.meta.url), 'utf8');
   assert.match(api, /parts\.length === 8 && parts\[5\] === 'snapshots' && parts\[7\] === 'materialize'/);
   assert.match(api, /Object\.keys\(body \?\? \{\}\)\.some\(key => key !== 'accountId'\)/,
     'the owner cannot submit arbitrary URLs or file contents to the import endpoint');
-  assert.match(api, /provider\.materializeSnapshot\(/);
-  assert.match(api, /project\.importWorkspaceRepositorySnapshot\(/);
-  assert.match(api, /project\.verifyWorkspaceRepositoryImportReceipt\(/);
-  assert.match(api, /PROJECT_WORKSPACE_REPOSITORY_IMPORT_READBACK_MISMATCH/);
-  assert.match(api, /receiptMatchesSnapshot/);
+  assert.match(api, /materializeGitHubRepositoryWorkspace\(/);
+  assert.match(bridge, /provider\.materializeSnapshot\(/);
+  assert.match(bridge, /coordinator\.importWorkspaceRepositorySnapshot\(/);
+  assert.match(bridge, /coordinator\.verifyWorkspaceRepositoryImportReceipt\(/);
+  assert.match(bridge, /GITHUB_WORKSPACE_IMPORT_READBACK_MISMATCH/);
+  assert.match(missionRunner, /MISSION_RUNNER_REPOSITORY_NOT_MATERIALIZED/);
+  assert.match(missionRunner, /verifyWorkspaceRepositoryImportReceipt/);
   assert.match(coordinator, /importWorkspaceRepositorySnapshot\(input\)/);
   assert.match(coordinator, /verifyWorkspaceRepositoryImportReceipt\(input\)/);
   assert.match(workspace, /meta\.repositoryImportPending = importId/);
