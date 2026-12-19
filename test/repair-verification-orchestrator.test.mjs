@@ -6,12 +6,15 @@ import { createRepairVerificationOrchestrator, verifyMissionDeliveryEvidence } f
 
 const digest = value => String(value).repeat(64).slice(0, 64);
 
-function fixture({ revision = 12, status = 'awaiting_verification', buildResult = null, verifierResult = null } = {}) {
+function fixture({ revision = 12, status = 'awaiting_verification', buildResult = null, verifierResult = null,
+  compiledPlan = null, lastAgentRun = null, missionEvents = [] } = {}) {
   const events = [];
   const checks = ['project_build', 'compiled_artifact_browser_run', 'independent_verifier']
     .map(id => ({ id, status: 'not_run' }));
   let mission = {
     projectId: 'project-1', missionId: 'mission-1', planDigest: 'd'.repeat(64),
+    ...(compiledPlan ? { compiledPlan } : {}),
+    ...(lastAgentRun ? { lastAgentRun } : {}),
     repairVerification: {
       actionDigest: digest('a'), capsuleSha256: digest('b'), sourceRevision: 12,
       attempt: 0, status, startedAt: null, checks
@@ -19,7 +22,7 @@ function fixture({ revision = 12, status = 'awaiting_verification', buildResult 
   };
   const coordinator = {
     async getMission() { return structuredClone(mission); },
-    async listMissionEvents() { return []; },
+    async listMissionEvents() { return structuredClone(missionEvents); },
     async getWorkspaceExecutionSnapshot() {
       return { revision, files: [{ path: 'index.html', sha256: digest('c'), version: 3 }] };
     },
