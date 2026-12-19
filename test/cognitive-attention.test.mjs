@@ -58,15 +58,40 @@ test('malformed, duplicated and oversized attention inputs fail closed', () => {
     /COGNITIVE_ATTENTION_SIGNALS_INVALID/);
 });
 
-test('runtime journals the attention decision in its existing RunJournal', async () => {
+test('runtime journals attention only after authenticating observed evidence against its hash chain', async () => {
   const runtime = createNyaNinjaRuntime({ runId: 'cognitive-attention-runtime-test' });
+  const observation = await runtime.journal.append({
+    kind: 'observation', name: 'safety.sensor_observed', status: 'completed',
+    input: { source: 'trusted-test-observer' }, output: { state: 'unsafe' }
+  });
   const result = await runtime.evaluateCognitiveAttention({
-    signals: [signal('safety-stop', { kind: 'safety', severity: 85, urgency: 90, confidence: 95 })]
+    signals: [signal('safety-stop', {
+      kind: 'safety', severity: 85, urgency: 90, confidence: 95,
+      evidence: [{ kind: 'observed', ref: 'journal:cognitive-attention-runtime-test:' + observation.id, digest: observation.hash }]
+    })]
   });
   assert.equal(result.status, 'interrupt_required');
+  assert.equal(result.provenance.journalIntegrity, 'verified');
+  assert.equal(result.provenance.observedEvidenceAccepted, 1);
+  assert.equal(result.provenance.observedEvidenceDowngraded, 0);
   assert.match(result.journalReceipt.hash, /^[a-f0-9]{64}$/);
   assert.equal(runtime.journal.entries.at(-1).name, 'cognition.attention_evaluated');
   assert.equal(runtime.journal.entries.at(-1).status, 'completed');
+});
+
+test('runtime downgrades fabricated observed refs so they cannot trigger interrupts', async () => {
+  const runtime = createNyaNinjaRuntime({ runId: 'cognitive-attention-forgery-test' });
+  const result = await runtime.evaluateCognitiveAttention({
+    signals: [signal('fabricated-danger', {
+      kind: 'safety', severity: 99, urgency: 99, confidence: 99,
+      evidence: [{ kind: 'observed', ref: 'journal:invented:r999', digest: 'f'.repeat(64) }]
+    })]
+  });
+  assert.notEqual(result.status, 'interrupt_required');
+  assert.equal(result.ranked[0].interruptEligible, false);
+  assert.equal(result.ranked[0].reason, 'OBSERVED_EVIDENCE_REQUIRED_FOR_INTERRUPT');
+  assert.equal(result.provenance.observedEvidenceAccepted, 0);
+  assert.equal(result.provenance.observedEvidenceDowngraded, 1);
 });
 
 test('journal attention derives current blockers and closes them after a later successful receipt', async () => {
