@@ -77,6 +77,7 @@ import { inspectProjectIntelligence } from '../core/project-intelligence.mjs';
 import { inspectProductExperience } from '../core/product-experience-intelligence.mjs';
 import { projectAccessCookieHeader, projectAccessKeyFromRequest } from './project-access.mjs';
 import { createGitHubRepositoryProvider, exchangeGitHubUserCode, refreshGitHubUserToken } from './github-repository-provider.mjs';
+import { materializeGitHubRepositoryWorkspace } from './github-repository-workspace-bridge.mjs';
 import { createGitHubAgentTools } from './github-agent-tools.mjs';
 import { assessRepositoryWorkspaceManifest } from './repository-workspace-preflight.mjs';
 import { handleProjectImport } from './project-import.mjs';
@@ -5681,59 +5682,20 @@ async function handleGitHubProjectRoutes(request, env, url, parts, projectId) {
     if (!accountId) return response(400, { ok: false, error: 'GITHUB_ACCOUNT_SELECTION_REQUIRED' });
     const loaded = await loadGitHubConnection(project, projectId, accountId, env);
     const provider = createGitHubRepositoryProvider({ accessToken: loaded.credentials.accessToken });
-    await provider.materializeSnapshot({
-      snapshot: { manifest: record.manifest, manifestSha256: record.manifestSha256 },
-      writeFiles: async payload => {
-        if (payload.repository !== record.repository || payload.commitSha !== record.resolvedCommitSha ||
-            payload.manifestSha256 !== record.manifestSha256 || !Array.isArray(payload.files)) {
-          throw new Error('GITHUB_SNAPSHOT_MATERIALIZATION_IDENTITY_MISMATCH');
-        }
-        const files = payload.files.map(file => {
-          if (typeof file?.contentBase64 !== 'string' || typeof file.path !== 'string' ||
-              !Number.isSafeInteger(file.size) || typeof file.sha256 !== 'string' ||
-              !/^[a-f0-9]{64}$/.test(file.sha256)) {
-            throw new Error('GITHUB_SNAPSHOT_MATERIALIZATION_FILE_INVALID');
-          }
-          const bytes = Buffer.from(file.contentBase64, 'base64');
-          if (bytes.toString('base64') !== file.contentBase64 || bytes.byteLength !== file.size ||
-              createHash('sha256').update(bytes).digest('hex') !== file.sha256) {
-            throw new Error('GITHUB_SNAPSHOT_MATERIALIZATION_FILE_DIGEST_MISMATCH');
-          }
-          let content;
-          try { content = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
-          catch { throw new Error('GITHUB_SNAPSHOT_FILE_NOT_UTF8'); }
-          if (content.includes('\0')) throw new Error('GITHUB_SNAPSHOT_FILE_NOT_TEXT');
-          return { path: file.path, content };
-        });
-        const receipt = await project.importWorkspaceRepositorySnapshot({
-          projectId, snapshotId, repository: payload.repository,
-          commitSha: payload.commitSha, treeSha: record.manifest.upstreamTreeSha,
-          manifestSha256: payload.manifestSha256, importId, expectedRevision: 0, files
-        });
-        if (receipt?.status !== 'imported' || receipt.importId !== importId) {
-          throw new Error('PROJECT_WORKSPACE_REPOSITORY_IMPORT_COMMIT_UNCONFIRMED');
-        }
-        return { committed: true, durable: true };
-      }
+    const materialization = await materializeGitHubRepositoryWorkspace({
+      provider, coordinator: project, projectId, snapshotId,
+      snapshot: { manifest: record.manifest, manifestSha256: record.manifestSha256 }
     });
-    const verified = await project.verifyWorkspaceRepositoryImportReceipt({ importId });
-    if (!receiptMatchesSnapshot(verified.receipt)) {
-      throw new Error('PROJECT_WORKSPACE_REPOSITORY_IMPORT_IDENTITY_MISMATCH');
-    }
-    const workspace = await project.getWorkspaceSnapshot();
-    const imported = verified.receipt.files;
-    const actual = [...(workspace?.files ?? [])].sort((a, b) => a.path.localeCompare(b.path));
-    if (workspace?.revision !== verified.receipt.revision || actual.length !== imported.length ||
-        imported.some((file, index) => actual[index]?.path !== file.path ||
-          actual[index]?.sha256 !== file.sha256 || actual[index]?.size !== file.size)) {
-      throw new Error('PROJECT_WORKSPACE_REPOSITORY_IMPORT_READBACK_MISMATCH');
-    }
     return response(201, {
       ok: true, materialization: 'verified', replayed: false,
-      snapshotId, importId, repository: verified.receipt.repository,
-      commitSha: verified.receipt.commitSha, manifestSha256: verified.receipt.manifestSha256,
-      workspaceRevision: verified.receipt.revision, fileCount: imported.length,
-      totalBytes: verified.receipt.totalBytes, receiptSha256: verified.receipt.receiptSha256
+      snapshotId, importId: materialization.importId,
+      repository: materialization.repository,
+      commitSha: materialization.commitSha,
+      manifestSha256: materialization.manifestSha256,
+      workspaceRevision: materialization.revision,
+      fileCount: materialization.fileCount,
+      totalBytes: materialization.totalBytes,
+      receiptSha256: materialization.workspaceReceiptSha256
     });
   }
   if (parts.length === 7 && parts[5] === 'snapshots' && request.method === 'GET') {
