@@ -1243,7 +1243,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             }
             if (!Number.isSafeInteger(amountMicroUsd) || amountMicroUsd < 1 ||
                 continuationReservedMicroUsd + amountMicroUsd > missionContinuationAuthorization.maxModelCostMicroUsd) {
-              return { reserved: false, duplicate: false, reason: 'MISSION_CONTINUATION_MODEL_COST_LIMIT' };
+              return { reserved: false, duplicate: false, reason: 'MISSION_CONTINUATION_MODEL_COST_LIMIT', budget: { remainingMicroUsd: Math.max(0, missionContinuationAuthorization.maxModelCostMicroUsd - continuationReservedMicroUsd) } };
             }
             // Reserve the local continuation ceiling before awaiting the durable budget store,
             // so parallel model calls cannot race past the per-wakeup limit.
