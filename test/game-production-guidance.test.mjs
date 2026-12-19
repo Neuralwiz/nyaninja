@@ -114,6 +114,21 @@ test('asset production guidance prefers cohesive asset sets and checks every par
 });
 
 
+test('animation workflow selects one runtime and distinguishes still poses from real atlas generation', () => {
+  const guidance = gameProductionGuidance();
+  for (const phrase of [
+    'ANIMATION RUNTIME ROUTING',
+    'NyaKit.loadAnimation',
+    'NyaKit.loadAtlasAnimation',
+    'do not install game_asset_animation_runtime as a second clock',
+    'Only when the inspected project is genuinely incompatible with NyaKit',
+    'Do not assume the current still-image provider creates animation strips',
+    'same reference',
+    'contiguous zero-based frameIndex',
+    'do not claim generated in-between frames that were not produced'
+  ]) assert.ok(guidance.includes(phrase), 'missing animation routing rule: ' + phrase);
+});
+
 test('slot production guidance protects canonical math, deterministic replay and original art', () => {
   const guidance = gameProductionGuidance({ slotRequested: true });
   for (const phrase of [
