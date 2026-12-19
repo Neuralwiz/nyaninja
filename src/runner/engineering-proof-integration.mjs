@@ -9,7 +9,7 @@ const WRITE_TOOLS = new Set([
   'workspace_delete_file', 'workspace_apply_edits', 'workspace_edit_file'
 ]);
 const TEST_COMMAND = /(?:^|[;&|\s])(?:npm|pnpm|yarn|bun|node|npx|vitest|jest|mocha|pytest|cargo|go|make|wrangler|tsc|eslint|biome)(?:\s|$)/i;
-const VERIFY_WORD = /\b(?:test|tests|spec|check|typecheck|type-check|lint|build|verify|validate|ci)\b/i;
+const VERIFY_WORD = /\b(?:test|tests|spec|check|typecheck|type-check|tsc|eslint|lint|build|verify|validate|ci)\b/i;
 const ok = receipt => receipt?.kind === 'tool' && receipt.status === 'ok';
 const output = receipt => receipt?.output ?? {};
 const commandOf = receipt => String(receipt?.input?.command ?? receipt?.input?.cmd ?? receipt?.input?.script ?? '');
