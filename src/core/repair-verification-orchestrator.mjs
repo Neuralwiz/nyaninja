@@ -154,6 +154,7 @@ function collectRunnerDeliveryEvidence(events, mission, projectId, missionId) {
   if (!runners.size || !settlements.length) return { status: 'unknown', items: [], reason: 'MISSION_RUNNER_SETTLEMENT_PAIR_MISSING' };
   const items = [];
   let failed = false;
+  let bindingFailure = null;
   for (const [jobId, runnerEvent] of runners) {
     const runner = runnerEvent.payload;
     if (runner.state === 'failed') { failed = true; continue; }
@@ -173,28 +174,28 @@ function collectRunnerDeliveryEvidence(events, mission, projectId, missionId) {
         /^runner_ev_[a-f0-9]{64}$/.test(task.evidenceId ?? '');
     });
     const verification = runner.verification;
-    const valid = runner.state === 'completed' && settlementEvent &&
-      /^[a-f0-9]{64}$/.test(runner.payloadDigest ?? '') &&
-      /^[a-f0-9]{40}$/i.test(runner.sourceCommitSha ?? '') &&
-      /^[a-f0-9]{64}$/.test(runner.receiptDigest ?? '') &&
-      /^[a-f0-9]{64}$/.test(settlementEvent.payload.resultDigest ?? '') &&
-      /^[a-f0-9]{64}$/.test(settlementEvent.payload.artifactDigest ?? '') &&
-      verification?.status === 'passed' &&
-      /^[a-f0-9]{64}$/.test(verification.evidenceDigest ?? '') &&
-      typeof verification.verifierId === 'string' && verification.verifierId.trim().length > 0 &&
-      /^[a-f0-9]{64}$/.test(verification.evaluatorSha256 ?? '') &&
-      (verification.attestationRequired !== true || [verification.verifierProfileDigest, verification.implementationSha256,
-        verification.environmentSha256, verification.challengeDigest, verification.attestationDigest].every(value => /^[a-f0-9]{64}$/.test(value ?? ''))) &&
-      typeof runner.runId === 'string' && runner.runId.trim().length > 0 &&
-      runner.missionFence?.missionId === missionId &&
-      runner.missionFence?.runId === runner.runId &&
-      typeof runner.missionFence?.attemptId === 'string' &&
-      runner.missionFence.attemptId.trim().length > 0 &&
-      runner.missionFence.attemptId.length <= 160 &&
-      Number.isSafeInteger(runner.missionFence?.generation) && runner.missionFence.generation > 0 &&
-      Number.isSafeInteger(runnerEvent.seq) && runnerEvent.seq > 0 &&
-      Number.isSafeInteger(settlementEvent.seq) && settlementEvent.seq > runnerEvent.seq;
-    if (!valid) continue;
+    let failure = null;
+    if (!settlementEvent) failure = 'MISSION_RUNNER_TASK_SETTLEMENT_MISSING';
+    else if (runner.state !== 'completed') failure = 'MISSION_RUNNER_STATE_NOT_COMPLETED';
+    else if (!/^[a-f0-9]{64}$/.test(runner.payloadDigest ?? '')) failure = 'MISSION_RUNNER_PAYLOAD_DIGEST_INVALID';
+    else if (!/^[a-f0-9]{40}$/i.test(runner.sourceCommitSha ?? '')) failure = 'MISSION_RUNNER_SOURCE_COMMIT_INVALID';
+    else if (!/^[a-f0-9]{64}$/.test(runner.receiptDigest ?? '')) failure = 'MISSION_RUNNER_RECEIPT_DIGEST_INVALID';
+    else if (!/^[a-f0-9]{64}$/.test(settlementEvent.payload.resultDigest ?? '')) failure = 'MISSION_RUNNER_RESULT_DIGEST_INVALID';
+    else if (!/^[a-f0-9]{64}$/.test(settlementEvent.payload.artifactDigest ?? '')) failure = 'MISSION_RUNNER_ARTIFACT_DIGEST_INVALID';
+    else if (verification?.status !== 'passed') failure = 'MISSION_RUNNER_VERIFICATION_NOT_PASSED';
+    else if (!/^[a-f0-9]{64}$/.test(verification.evidenceDigest ?? '')) failure = 'MISSION_RUNNER_VERIFICATION_EVIDENCE_INVALID';
+    else if (typeof verification.verifierId !== 'string' || !verification.verifierId.trim()) failure = 'MISSION_RUNNER_VERIFIER_ID_INVALID';
+    else if (!/^[a-f0-9]{64}$/.test(verification.evaluatorSha256 ?? '')) failure = 'MISSION_RUNNER_EVALUATOR_DIGEST_INVALID';
+    else if (verification.attestationRequired === true && [verification.verifierProfileDigest, verification.implementationSha256,
+      verification.environmentSha256, verification.challengeDigest, verification.attestationDigest].some(value => !/^[a-f0-9]{64}$/.test(value ?? ''))) failure = 'MISSION_RUNNER_ATTESTATION_INCOMPLETE';
+    else if (typeof runner.runId !== 'string' || !runner.runId.trim()) failure = 'MISSION_RUNNER_RUN_ID_INVALID';
+    else if (runner.missionFence?.missionId !== missionId || runner.missionFence?.runId !== runner.runId ||
+      typeof runner.missionFence?.attemptId !== 'string' || !runner.missionFence.attemptId.trim() ||
+      runner.missionFence.attemptId.length > 160 || !Number.isSafeInteger(runner.missionFence?.generation) ||
+      runner.missionFence.generation < 1) failure = 'MISSION_RUNNER_FENCE_INVALID';
+    else if (!Number.isSafeInteger(runnerEvent.seq) || runnerEvent.seq < 1 ||
+      !Number.isSafeInteger(settlementEvent.seq) || settlementEvent.seq <= runnerEvent.seq) failure = 'MISSION_RUNNER_EVENT_ORDER_INVALID';
+    if (failure) { bindingFailure ??= failure; continue; }
     items.push({
       taskId: runner.missionTask.taskId,
       planDigest: runner.missionTask.planDigest,
@@ -224,7 +225,7 @@ function collectRunnerDeliveryEvidence(events, mission, projectId, missionId) {
   }
   if (failed) return { status: 'failed', items, reason: 'MISSION_RUNNER_JOB_FAILED' };
   if (items.length !== runners.size || settlements.length !== runners.size) {
-    return { status: 'unknown', items, reason: 'MISSION_RUNNER_SETTLEMENT_BINDING_INCOMPLETE' };
+    return { status: 'unknown', items, reason: bindingFailure ?? (settlements.length !== runners.size ? 'MISSION_RUNNER_SETTLEMENT_COUNT_MISMATCH' : 'MISSION_RUNNER_SETTLEMENT_BINDING_INCOMPLETE') };
   }
   return { status: 'verified', items, reason: null };
 }
