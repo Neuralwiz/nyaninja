@@ -7,6 +7,7 @@ const MAX_FILES = 1200;
 const MAX_INVENTORY = 5000;
 const MAX_INSPECTED_BYTES = 8 * 1024 * 1024;
 const MAX_FILE_BYTES = 256 * 1024;
+const MAX_IMPORTS = 10000;
 const SOURCE_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx', '.mts', '.cts']);
 const GENERATED = /(^|\/)(?:node_modules|\.git|dist|build|coverage|\.next|\.turbo|\.cache|vendor)(?:\/|$)/i;
 const BUILTINS = new Set(['assert', 'assert/strict', 'buffer', 'crypto', 'events', 'fs', 'fs/promises', 'http', 'https', 'module', 'os', 'path', 'path/posix', 'path/win32', 'process', 'stream', 'stream/promises', 'timers', 'url', 'util', 'zlib']);
@@ -114,7 +115,7 @@ export async function inspectProjectSourceMap({ files = [], readFile, maxFiles =
   const knownPaths = new Set(files.filter(file => file && safePath(file.path)).map(file => file.path));
   const sourceCandidatePaths = new Set(sourceCandidates.map(file => file.path));
   const modules = [], readFailures = [], integrityFailures = [];
-  let inspectedBytes = 0, truncatedByByteCount = false;
+  let inspectedBytes = 0, truncatedByByteCount = false, importCandidatesSeen = 0, importCandidatesOmitted = 0;
   for (const file of selected) {
     if (inspectedBytes >= maxBytes || inspectedBytes + file.size > maxBytes) {
       truncatedByByteCount = true;
@@ -142,10 +143,14 @@ export async function inspectProjectSourceMap({ files = [], readFile, maxFiles =
       continue;
     }
     inspectedBytes += bytes.byteLength;
+    const candidates = parseCandidates(source);
+    importCandidatesSeen += candidates.length;
+    const remaining = Math.max(0, MAX_IMPORTS - modules.reduce((count, item) => count + item.imports.length, 0));
+    const imports = candidates.slice(0, remaining);
+    importCandidatesOmitted += candidates.length - imports.length;
     modules.push({
       path: file.path, size: file.size, sha256: file.sha256,
-      exports: parseExports(source),
-      imports: parseCandidates(source)
+      exports: parseExports(source), imports
     });
   }
   const modulePaths = new Set(modules.map(item => item.path));
@@ -176,7 +181,7 @@ export async function inspectProjectSourceMap({ files = [], readFile, maxFiles =
   const body = {
     schema: PROJECT_SOURCE_MAP_SCHEMA,
     status: integrityFailures.length || invalidInventoryEntries.length ? 'incomplete' :
-      truncatedByFileCount || truncatedByByteCount || readFailures.length || oversizedSourceFiles.length ? 'partial' :
+      truncatedByFileCount || truncatedByByteCount || readFailures.length || oversizedSourceFiles.length || importCandidatesOmitted ? 'partial' :
       modules.length ? 'inspected' : 'unknown',
     coverage: {
       inventorySource: 'workspace_file_inventory',
@@ -187,6 +192,8 @@ export async function inspectProjectSourceMap({ files = [], readFile, maxFiles =
       invalidInventoryEntryCount: invalidInventoryEntries.length,
       modulesInspected: modules.length,
       sourceBytesInspected: inspectedBytes,
+      importCandidatesSeen, importCandidatesReturned: importCandidatesSeen - importCandidatesOmitted,
+      importCandidatesOmitted, importCandidateLimit: MAX_IMPORTS,
       truncatedByFileCount, truncatedByByteCount,
       moduleLimit: MAX_FILES
     },
