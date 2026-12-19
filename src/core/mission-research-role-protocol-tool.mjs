@@ -5,7 +5,7 @@ export function createResearchRoleProtocolTool({ emit } = {}) {
   return {
     name: 'mission_research_role_protocol',
     description: 'Compile isolated specialist research-role briefs: two independent hypothesis scouts, adversarial reviewer, experiment designer, independent verifier and memory curator. This defines information boundaries and stage dependencies; it does not itself invoke separate model sessions.',
-    risk: 'read', version: '1.0.0', capabilities: [], effects: [],
+    risk: 'read', version: '1.0.0', capabilities: ['mission.research'], effects: [],
     inputSchema: { type: 'object', properties: {
       question: { type: 'string', minLength: 1, maxLength: 1200 },
       evidence: { type: 'array', maxItems: 128, items: { type: 'object', additionalProperties: true } },
