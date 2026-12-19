@@ -40,7 +40,7 @@ function verificationAttempt(receipt) {
     const result = output(receipt);
     const exitCode = result.exitCode ?? result.code ?? result.statusCode;
     if (receipt.status !== 'ok' || (Number.isInteger(exitCode) && exitCode !== 0)) {
-      return { status: 'failed', command: command.slice(0, 180), reason: result.error ?? result.stderr ?? 'COMMAND_FAILED' };
+      return { status: 'failed', command: command.slice(0, 180), reason: result.error || result.stderr || 'COMMAND_FAILED' };
     }
     if (Number.isInteger(exitCode) && exitCode === 0) return { status: 'passed', command: command.slice(0, 180) };
     return null;
