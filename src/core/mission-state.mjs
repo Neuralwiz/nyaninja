@@ -845,6 +845,10 @@ export function reduceMission(current, event) {
           .map(task => task.id).filter(taskId => typeof taskId === 'string' && taskId.trim()))].sort();
         const evidenceTaskIds = Array.isArray(runnerEvidence) ? runnerEvidence.map(item => item?.taskId) : [];
         const uniqueEvidenceTaskIds = new Set(evidenceTaskIds);
+        const evidenceJobIds = Array.isArray(runnerEvidence) ? runnerEvidence.map(item => item?.runnerJobId) : [];
+        const uniqueEvidenceJobIds = new Set(evidenceJobIds);
+        const activitySequences = Array.isArray(runnerEvidence) ? runnerEvidence.map(item => item?.runnerActivitySeq) : [];
+        const settlementSequences = Array.isArray(runnerEvidence) ? runnerEvidence.map(item => item?.taskSettlementSeq) : [];
         const runnerPlanBindingValid = !hasRunnerPlanBinding || (
           candidate.plannedRunnerTaskIds.length <= 64 &&
           candidate.plannedRunnerTaskIds.every(id => typeof id === 'string' && id.trim() && id.length <= 160) &&
@@ -861,6 +865,9 @@ export function reduceMission(current, event) {
           (runnerStatus !== 'verified' ||
             (Array.isArray(runnerEvidence) && runnerEvidence.length === expectedRunnerTaskIds.length &&
              uniqueEvidenceTaskIds.size === runnerEvidence.length &&
+             uniqueEvidenceJobIds.size === runnerEvidence.length &&
+             new Set(activitySequences).size === runnerEvidence.length &&
+             new Set(settlementSequences).size === runnerEvidence.length &&
              expectedRunnerTaskIds.every(taskId => uniqueEvidenceTaskIds.has(taskId)))));
         const expectedDeliveryStatus = status === 'failed' || runnerStatus === 'failed' ? 'failed'
           : runnerStatus === 'unknown' || (hasRunnerPlanBinding && expectedRunnerTaskIds.length && runnerStatus !== 'verified')
