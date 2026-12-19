@@ -167,22 +167,45 @@ export function verifyMissionDeliveryEvidence(delivery, expectedDigest, expected
   return { status, valid: status === 'passed', reason: status === 'passed' ? null : 'MISSION_DELIVERY_NOT_PASSED' };
 }
 
+function plannedRunnerTaskIds(mission) {
+  return [...new Set((mission?.compiledPlan?.tasks ?? [])
+    .filter(task => typeof task?.capability?.id === 'string' && task.capability.id.startsWith('runner.'))
+    .map(task => task.id)
+    .filter(taskId => typeof taskId === 'string' && taskId.trim() && taskId.length <= 160))]
+    .sort();
+}
+
 function collectRunnerDeliveryEvidence(events, mission, projectId, missionId) {
   if (!Array.isArray(events)) return { status: 'unknown', items: [], reason: 'MISSION_RUNNER_EVIDENCE_UNAVAILABLE' };
+  const expectedRunnerTaskIds = plannedRunnerTaskIds(mission);
+  const expectedTaskSet = new Set(expectedRunnerTaskIds);
+  const activeRunId = typeof mission?.lastAgentRun?.runId === 'string' ? mission.lastAgentRun.runId : null;
+  const activeAttemptId = typeof mission?.lastAgentRun?.attemptId === 'string' ? mission.lastAgentRun.attemptId : null;
+  if (expectedRunnerTaskIds.length && (!activeRunId || !activeAttemptId)) {
+    return { status: 'unknown', items: [], reason: 'MISSION_RUNNER_CURRENT_RUN_BINDING_MISSING' };
+  }
   const scoped = events.filter(event => event?.projectId === projectId && event?.missionId === missionId);
   const runners = new Map();
   const settlements = [];
   for (const event of scoped) {
     const payload = event?.payload;
     if (event.type === 'mission.runner_activity' &&
-        payload?.missionTask?.planDigest === mission?.planDigest) {
+        payload?.missionTask?.planDigest === mission?.planDigest &&
+        (!activeRunId || (payload.runId === activeRunId &&
+          payload.missionFence?.attemptId === activeAttemptId))) {
       const prior = runners.get(payload.jobId);
       if (!prior || (event.seq ?? 0) > (prior.seq ?? 0)) runners.set(payload.jobId, event);
     }
     if (event.type === 'mission.task_activity' && payload?.activity === 'task_completed' &&
-        payload?.planDigest === mission?.planDigest) settlements.push(event);
+        payload?.planDigest === mission?.planDigest &&
+        (!activeRunId || (payload.runId === activeRunId &&
+          payload.missionRunFence?.attemptId === activeAttemptId))) settlements.push(event);
   }
-  if (!runners.size && !settlements.length) return { status: 'not_run', items: [], reason: null };
+  if (!runners.size && !settlements.length) {
+    return expectedRunnerTaskIds.length
+      ? { status: 'unknown', items: [], reason: 'MISSION_RUNNER_EVIDENCE_MISSING' }
+      : { status: 'not_run', items: [], reason: null };
+  }
   if (runners.size > 64 || settlements.length > 64) return { status: 'unknown', items: [], reason: 'MISSION_RUNNER_EVIDENCE_LIMIT_EXCEEDED' };
   if (!runners.size || !settlements.length) return { status: 'unknown', items: [], reason: 'MISSION_RUNNER_SETTLEMENT_PAIR_MISSING' };
   const items = [];
@@ -259,6 +282,19 @@ function collectRunnerDeliveryEvidence(events, mission, projectId, missionId) {
   if (failed) return { status: 'failed', items, reason: 'MISSION_RUNNER_JOB_FAILED' };
   if (items.length !== runners.size || settlements.length !== runners.size) {
     return { status: 'unknown', items, reason: bindingFailure ?? (settlements.length !== runners.size ? 'MISSION_RUNNER_SETTLEMENT_COUNT_MISMATCH' : 'MISSION_RUNNER_SETTLEMENT_BINDING_INCOMPLETE') };
+  }
+  const taskIds = items.map(item => item.taskId);
+  const uniqueTaskIds = new Set(taskIds);
+  const missingPlannedTask = expectedRunnerTaskIds.some(taskId => !uniqueTaskIds.has(taskId));
+  const duplicateTaskCoverage = uniqueTaskIds.size !== taskIds.length;
+  const unplannedTask = taskIds.some(taskId => !expectedTaskSet.has(taskId));
+  if (items.length !== expectedRunnerTaskIds.length || missingPlannedTask || duplicateTaskCoverage || unplannedTask) {
+    return { status: 'unknown', items, reason: missingPlannedTask
+      ? 'MISSION_RUNNER_PLANNED_TASK_EVIDENCE_MISSING'
+      : duplicateTaskCoverage ? 'MISSION_RUNNER_TASK_COVERAGE_DUPLICATE'
+      : unplannedTask || (items.length && !expectedRunnerTaskIds.length)
+        ? 'MISSION_RUNNER_UNPLANNED_TASK_EVIDENCE'
+        : 'MISSION_RUNNER_TASK_COVERAGE_INCOMPLETE' };
   }
   return { status: 'verified', items, reason: null };
 }
