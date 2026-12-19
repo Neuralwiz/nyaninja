@@ -1152,3 +1152,43 @@ test('a capability that failed is removed from the next model tool catalog',asyn
  assert.ok(catalogs[1].includes('web_read'),'unrelated alternatives remain available');
  assert.ok(result.receipts.some(receipt=>receipt.name==='terminal_exec'&&receipt.status==='failed'));
 });
+
+
+test('adaptive strategy ranks a safe registered alternative and journals the decision after a blocked tool', async () => {
+  const registry = new ToolRegistry()
+    .register({
+      name: 'unavailable_shell', description: 'Execute a shell command', risk: 'write',
+      capabilities: ['workspace.execute'], effects: ['workspace.mutate'],
+      availability: false, availabilityReason: 'SHELL_EXECUTION_BLOCKED',
+      execute: async () => { throw new Error('must not execute'); }
+    })
+    .register({
+      name: 'workspace_inspect', description: 'Inspect the workspace without mutation', risk: 'read',
+      capabilities: ['workspace.execute'], effects: ['workspace.mutate'],
+      execute: async () => ({ files: 1 })
+    });
+  let calls = 0, learningQuery = null;
+  const model = {
+    complete: async () => ++calls === 1
+      ? { kind: 'tool_calls', calls: [{ id: 'adaptive-1', name: 'unavailable_shell', arguments: { command: 'secret command' } }] }
+      : { kind: 'final', text: 'I used the available read-only inspection path.' }
+  };
+  const result = await runAgent({
+    runId: 'adaptive-recovery-run', goal: 'Inspect the workspace safely',
+    model, registry, authorizeTool: allow, answerPolicy,
+    missionIdentity: { projectId: 'project-adaptive', missionId: 'mission-adaptive' },
+    toolCapabilities: ['workspace.execute'],
+    findCausalLessons: async query => { learningQuery = query; return []; },
+    policy: runPolicy({ maxSteps: 3 })
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(learningQuery.projectId, 'project-adaptive');
+  assert.equal(learningQuery.taskType, 'adaptive-tool-recovery:unavailable_shell');
+  const decision = result.receipts.find(receipt => receipt.name === 'adaptive.strategy_decision');
+  assert.ok(decision);
+  assert.equal(decision.status, 'ok');
+  assert.equal(decision.output.selected.toolName, 'workspace_inspect');
+  assert.equal(decision.output.evidenceSemantics, 'tool_receipts_describe_tool_operations_not_goal_success');
+  assert.ok(decision.output.decisionDigest);
+  assert.equal(JSON.stringify(decision).includes('secret command'), false);
+});
