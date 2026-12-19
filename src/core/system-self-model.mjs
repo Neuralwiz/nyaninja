@@ -31,7 +31,8 @@ function toolSnapshot(registry, toolCapabilities) {
       approval: tool.approvalPolicy === 'always' || tool.risk === 'external'
         ? 'owner_approval_always'
         : tool.approvalPolicy === 'never' ? 'never_by_tool_metadata' : 'trusted_policy_decides',
-      idempotency: ['required', 'per_call'].includes(tool.idempotency) ? tool.idempotency : 'unknown'
+      idempotency: ['required', 'per_call'].includes(tool.idempotency) ? tool.idempotency : 'unknown',
+      availabilityReason: safeText(tool.availabilityReason, 96)
     };
     if (reasons.length) unavailable.push({ ...row, reasons });
     else available.push(row);
