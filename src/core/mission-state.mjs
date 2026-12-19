@@ -430,7 +430,11 @@ export function reduceMission(current, event) {
           planDigestValue !== planDigest) fail('MISSION_TASK_ACTIVITY_IDENTITY_INVALID');
       const allowedKeys = new Set([
         'taskId', 'activity', 'planDigest', 'claimId', 'runnerJobId',
-        'resultDigest', 'verificationStatus', 'reason'
+        'resultDigest', 'verificationStatus', 'reason',
+        'evidenceSchema', 'evidenceId', 'runId', 'sourceCommitSha', 'payloadDigest',
+        'receiptDigest', 'artifactDigest', 'missionRunFence', 'verifierId', 'evaluatorId',
+        'evaluatorSha256', 'evidenceDigest', 'attestationRequired', 'verifierProfileDigest',
+        'implementationSha256', 'environmentSha256', 'challengeDigest', 'attestationDigest'
       ]);
       if (Object.keys(payload).some(key => !allowedKeys.has(key))) fail('MISSION_TASK_ACTIVITY_FIELD_UNSUPPORTED');
       if (payload.claimId != null &&
@@ -456,6 +460,82 @@ export function reduceMission(current, event) {
       if (activity === 'task_completed' &&
           (!payload.claimId || !payload.resultDigest || !payload.verificationStatus)) {
         fail('MISSION_TASK_ACTIVITY_COMPLETION_INVALID');
+      }
+      const runnerEvidenceFields = [
+        'evidenceSchema', 'evidenceId', 'runId', 'sourceCommitSha', 'payloadDigest',
+        'receiptDigest', 'artifactDigest', 'missionRunFence', 'verifierId', 'evaluatorId',
+        'evaluatorSha256', 'evidenceDigest', 'attestationRequired',
+        'verifierProfileDigest', 'implementationSha256', 'environmentSha256',
+        'challengeDigest', 'attestationDigest'
+      ];
+      const hasRunnerEvidenceFields = runnerEvidenceFields.some(field =>
+        Object.prototype.hasOwnProperty.call(payload, field));
+      if (hasRunnerEvidenceFields) {
+        if (activity !== 'task_completed' ||
+            payload.evidenceSchema !== 'nyaninja/runner-mission-evidence/v1' ||
+            typeof payload.evidenceId !== 'string' ||
+            !/^runner_ev_[a-f0-9]{64}$/.test(payload.evidenceId) ||
+            typeof payload.runId !== 'string' || !payload.runId.trim() || payload.runId.length > 160 ||
+            !/^[a-f0-9]{40,64}$/i.test(payload.sourceCommitSha ?? '') ||
+            !/^[a-f0-9]{64}$/.test(payload.payloadDigest ?? '') ||
+            !/^[a-f0-9]{64}$/.test(payload.receiptDigest ?? '') ||
+            !/^[a-f0-9]{64}$/.test(payload.evaluatorSha256 ?? '') ||
+            !/^[a-f0-9]{64}$/.test(payload.evidenceDigest ?? '') ||
+            typeof payload.verifierId !== 'string' || !payload.verifierId.trim() ||
+            payload.verifierId.length > 160 ||
+            typeof payload.evaluatorId !== 'string' || !payload.evaluatorId.trim() ||
+            payload.evaluatorId.length > 160 ||
+            typeof payload.attestationRequired !== 'boolean') {
+          fail('MISSION_TASK_EVIDENCE_BINDING_INVALID');
+        }
+        for (const field of ['artifactDigest', 'verifierProfileDigest', 'implementationSha256',
+          'environmentSha256', 'challengeDigest', 'attestationDigest']) {
+          if (payload[field] != null && !/^[a-f0-9]{64}$/.test(payload[field])) {
+            fail('MISSION_TASK_EVIDENCE_DIGEST_INVALID:' + field);
+          }
+        }
+        const identity = {
+          schema: payload.evidenceSchema,
+          projectId: current.projectId,
+          missionId: current.missionId,
+          runId: payload.runId,
+          taskId,
+          planDigest: planDigestValue,
+          claimId: payload.claimId,
+          runnerJobId: payload.runnerJobId,
+          sourceCommitSha: payload.sourceCommitSha,
+          payloadDigest: payload.payloadDigest,
+          resultDigest: payload.resultDigest,
+          receiptDigest: payload.receiptDigest,
+          artifactDigest: payload.artifactDigest ?? null,
+          evaluatorId: payload.evaluatorId,
+          evaluatorSha256: payload.evaluatorSha256,
+          verifierId: payload.verifierId,
+          evidenceDigest: payload.evidenceDigest,
+          verificationStatus: payload.verificationStatus,
+          missionRunFence: payload.missionRunFence ?? null,
+          attestationRequired: payload.attestationRequired,
+          verifierProfileDigest: payload.verifierProfileDigest ?? null,
+          implementationSha256: payload.implementationSha256 ?? null,
+          environmentSha256: payload.environmentSha256 ?? null,
+          challengeDigest: payload.challengeDigest ?? null,
+          attestationDigest: payload.attestationDigest ?? null
+        };
+        const fence = payload.missionRunFence;
+        if (!fence || fence.missionId !== current.missionId || fence.runId !== payload.runId ||
+            typeof fence.attemptId !== 'string' || !fence.attemptId.trim() ||
+            !Number.isSafeInteger(fence.generation) || fence.generation < 1) {
+          fail('MISSION_TASK_EVIDENCE_FENCE_INVALID');
+        }
+        const expectedEvidenceId = 'runner_ev_' +
+          createHash('sha256').update(canonicalJson(identity)).digest('hex');
+        if (payload.evidenceId !== expectedEvidenceId) fail('MISSION_TASK_EVIDENCE_ID_MISMATCH');
+        if (payload.attestationRequired && [
+          payload.verifierProfileDigest, payload.implementationSha256,
+          payload.environmentSha256, payload.challengeDigest, payload.attestationDigest
+        ].some(value => !/^[a-f0-9]{64}$/.test(value ?? ''))) {
+          fail('MISSION_TASK_EVIDENCE_ATTESTATION_INCOMPLETE');
+        }
       }
       break;
     }
