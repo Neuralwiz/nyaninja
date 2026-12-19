@@ -27,7 +27,7 @@ test('GitHub workspace import id is stable and bound to the complete source iden
   const id = githubRepositoryWorkspaceImportId(identity);
   assert.match(id, /^[a-f0-9]{64}$/);
   assert.equal(id, githubRepositoryWorkspaceImportId({ ...identity }));
-  assert.equal(id, sha256('nyaninja:github-workspace-import:v1\\n' + identity.projectId + '\\n' + identity.snapshotId + '\\n' + identity.manifestSha256));
+  assert.equal(id, sha256('nyaninja:github-workspace-import:v1\n' + identity.projectId + '\n' + identity.snapshotId + '\n' + identity.manifestSha256));
   assert.notEqual(id, githubRepositoryWorkspaceImportId({ ...identity, manifestSha256: '9'.repeat(64) }));
 });
 
@@ -117,7 +117,7 @@ test('workspace bridge fails closed when read-back verification does not match t
     }
   };
   const coordinator = {
-    async importGitHubRepositoryWorkspace() {
+    async importWorkspaceRepositorySnapshot() {
       return { status: 'imported', importId: '0'.repeat(64), receiptSha256: '1'.repeat(64) };
     },
     async verifyWorkspaceRepositoryImportReceipt() {
