@@ -79,6 +79,9 @@ test('asset set derives identity-preserving variants from an earlier asset using
   assert.equal(calls[1][1].outputAssetId, 'hero-walk');
   assert.equal(calls[1][1].outputKind, 'character');
   assert.equal(calls[1][1].binding.frameIndex, 0);
+  assert.match(result.nextStep, /game_asset_sequence/);
+  assert.match(result.nextStep, /NyaKit\.loadAnimation/);
+  assert.match(result.nextStep, /do not load pose frames as unrelated entities/);
 });
 
 test('asset set reports partial success without discarding successful generated assets', async () => {
