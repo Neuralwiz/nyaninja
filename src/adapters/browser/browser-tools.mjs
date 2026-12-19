@@ -137,6 +137,11 @@ export function createBrowserTools({
     execute: async input => {
       const action = validateBrowserAction(input, { normalizeUrl: navigationUrlNormalizer });
       emit({ type: 'execution.browser_started', tool: 'browser_act', action: action.type });
+      const stale = assertFreshSnapshot(action);
+      if (stale) {
+        emit({ type: 'execution.browser_completed', tool: 'browser_act', status: stale.status, success: false });
+        return stale;
+      }
       if (stagnationGuard.shouldBlock(action)) {
         const output = { status: 'no_effect', reason: 'BROWSER_STAGNATION_LIMIT', action, url: null, title: null, changes: null, screenshot: null };
         emit({ type: 'execution.browser_completed', tool: 'browser_act', status: output.status, success: false });
@@ -158,6 +163,7 @@ export function createBrowserTools({
         notice: noticeOf(raw),
         screenshot: evidence ? deliverableScreenshot(evidence) : null
       };
+      worldState.invalidate('active');
       emit({ type: 'execution.browser_completed', tool: 'browser_act', status: output.status, success: output.status === 'ok' });
       return output;
     },
