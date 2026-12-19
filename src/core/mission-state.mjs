@@ -851,7 +851,7 @@ export function reduceMission(current, event) {
             isRecord(item) && item.evidenceSchema === 'nyaninja/runner-mission-evidence/v1' &&
             /^runner_ev_[a-f0-9]{64}$/.test(item.evidenceId ?? '') &&
             typeof item.taskId === 'string' && item.taskId.trim() &&
-            item.planDigest === repairVerification.planDigest &&
+            item.planDigest === (current.planDigest ?? null) &&
             typeof item.claimId === 'string' && item.claimId.trim() &&
             /^[a-f0-9]{32}$/.test(item.runnerJobId ?? '') &&
             Number.isSafeInteger(item.runnerActivitySeq) && item.runnerActivitySeq > 0 &&
