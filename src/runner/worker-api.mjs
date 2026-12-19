@@ -4441,7 +4441,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       } catch { missionLeaseLost = true; }
     }
     // A failed model (e.g. spent xAI credits) needs no model for this: build + playtest are deterministic.
-    if (buildTool && !missionLeaseLost && !signal?.aborted && ['completed', 'completed_with_caveat', 'blocked', 'failed'].includes(result?.status) &&
+    if (buildTool && !result?.dispatchPaused && !missionLeaseLost && !signal?.aborted && ['completed', 'completed_with_caveat', 'blocked', 'failed'].includes(result?.status) &&
         needsClosingRetest(result.receipts, gameGoal)) {
       emit({ type: 'build.closing_retest_started' });
       closingRetestRequested = true;

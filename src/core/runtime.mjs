@@ -13,7 +13,7 @@ import { createMissionPostureController } from './mission-posture-controller.mjs
 import { createCapabilityGraph } from './capability-graph.mjs';
 import { buildPredictiveRealitySnapshot } from '../reality/predictive-reality-loop.mjs';
 import { evaluateMissionTwin as evaluateMissionTwinEvidence } from './mission-twin.mjs';
-import { deriveAttentionSignalsFromJournal, rankCognitiveAttention } from './cognitive-attention.mjs';
+import { currentJournalActions, deriveAttentionSignalsFromJournal, rankCognitiveAttention } from './cognitive-attention.mjs';
 import { consolidateMissionExperience as consolidateExperience } from '../reality/experience-consolidation.mjs';
 import { runRepairAgent, runRepairAgentLoop } from '../repair/repair-agent.mjs';
 import { createPatternEngine } from '../patterns/pattern-engine.mjs';
@@ -597,7 +597,7 @@ export function createNyaNinjaRuntime({
           preparation: view.preparation, probe: shadow.branches[0]?.preparation ?? []
         };
       };
-      if (!await sharedJournal.verify()) return { status: 'blocked', reason: 'JOURNAL_INTEGRITY_INVALID', receipts: [], journal: sharedJournal };
+      if (!await sharedJournal.verify()) return { status: 'blocked', reason: 'JOURNAL_INTEGRITY_INVALID', dispatchPaused: true, receipts: [], journal: sharedJournal };
       const result = await runAgent({
         ...input,
         runId: input?.runId ?? runId,
@@ -619,7 +619,10 @@ export function createNyaNinjaRuntime({
         await evaluateJournalAttention();
         await consolidateMissionExperience();
       }
-      return result;
+      const dispatchPaused = ['MISSION_PROTECTIVE_HOLD', 'MISSION_READINESS_UNAVAILABLE', 'JOURNAL_INTEGRITY_INVALID',
+        'AGENT_CHECKPOINT_WORKSPACE_REVISION_UNAVAILABLE'].includes(result.reason) ||
+        currentJournalActions(sharedJournal.entries).some(row => row.pendingEffect);
+      return dispatchPaused ? { ...result, dispatchPaused } : result;
     },
     runRepairAgent: input => runRepairAgent({
       ...input,

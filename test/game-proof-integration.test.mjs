@@ -160,6 +160,7 @@ test('the reserved closing build belongs to the run, not the model', () => {
   const source = readFileSync(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
   assert.match(source, /const closingBuild = projectBuildAttempts >= MAX_PROJECT_BUILD_ATTEMPTS && !closingBuildUsed && closingRetestRequested;/);
   assert.match(source, /buildsRemaining: \(\) => Math\.max\(0, MAX_PROJECT_BUILD_ATTEMPTS - projectBuildAttempts\)\n/);
+  assert.match(source, /if \(buildTool && !result\?\.dispatchPaused && !missionLeaseLost/);
   assert.match(source, /needsClosingRetest\(result\.receipts, gameGoal\)/);
   assert.match(source, /closingRetestReceipt\(output\)/);
   assert.match(source, /\['completed', 'completed_with_caveat', 'blocked', 'failed'\]\.includes\(result\?\.status\) &&\n\s+needsClosingRetest/);

@@ -98,3 +98,49 @@ test('corrupt journal blocks before spending a model call', async () => {
   assert.equal(result.reason, 'JOURNAL_INTEGRITY_INVALID');
   assert.equal(requests, 0);
 });
+
+test('ambiguous writes fence alternatives through restart until the exact operation is reconciled', async () => {
+  const { memoryIdempotencyStore } = await import('../src/core/agent-loop.mjs');
+  const idempotency = memoryIdempotencyStore();
+  let writes = 0, inspections = 0, correct = false;
+  const registry = new ToolRegistry()
+    .register({ name: 'write_file', description: 'Write a file', risk: 'write',
+      execute: async () => { writes++; throw new Error('TOOL_TIMEOUT_UNKNOWN'); },
+      reconcile: async (_, { operationId }) => ({
+        status: 'completed', output: { saved: true }, evidence: { operationId: correct ? operationId : 'other' }
+      }) })
+    .register({ name: 'replace_file', description: 'Overwrite a file', risk: 'write',
+      execute: async () => ({ writes: ++writes }) })
+    .register({ name: 'inspect_file', description: 'Inspect a file', risk: 'read',
+      execute: async () => ({ inspections: ++inspections }) });
+  const runtime = createNyaNinjaRuntime({ runId: 'ambiguous', idempotency });
+  const attempt = (target, ...names) => target.runAgent({ ...base, registry, policy: runPolicy({ maxSteps: 1 }),
+    model: { complete: async () => calls(...names) } });
+  assert.equal((await attempt(runtime, 'write_file')).dispatchPaused, true);
+  const resumed = createNyaNinjaRuntime({ runId: 'ambiguous', idempotency, journal: runtime.journal });
+  const held = await attempt(resumed, 'inspect_file', 'write_file', 'replace_file');
+  assert.equal(held.receipts.find(r => r.name === 'dispatch_deferred').output.reason, 'EFFECT_RECONCILIATION_REQUIRED');
+  assert.equal(inspections, 1);
+  assert.equal(writes, 1);
+  correct = true;
+  const resolved = await attempt(resumed, 'write_file');
+  assert.ok(resolved.receipts.some(r => r.status === 'duplicate' && r.output.reconciled));
+  assert.equal(resolved.dispatchPaused, undefined);
+  assert.equal(writes, 1);
+  await attempt(resumed, 'replace_file');
+  assert.equal(writes, 2);
+  assert.equal(await resumed.journal.verify(), true);
+});
+
+test('explicit unknown output cannot be converted into a successful write by switching call keys', async () => {
+  let writes = 0;
+  const registry = new ToolRegistry().register({ name: 'write_file', description: 'Store a file',
+    risk: 'write', idempotency: 'per_call', execute: async () => { writes++; return { status: 'unknown' }; } });
+  const result = await createNyaNinjaRuntime({ runId: 'unknown-output' }).runAgent({
+    ...base, registry, policy: runPolicy({ maxSteps: 2 }), model: { complete: async () => calls('write_file') }
+  });
+  assert.equal(writes, 1);
+  assert.equal(result.dispatchPaused, true);
+  assert.equal(result.receipts.find(r => r.kind === 'tool').status, 'unknown');
+  assert.equal(result.receipts.find(r => r.name === 'dispatch_deferred').output.reason, 'EFFECT_RECONCILIATION_REQUIRED');
+});

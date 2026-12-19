@@ -131,6 +131,19 @@ export function currentJournalActions(entries) {
     if (!isRecord(entry) || typeof entry.id !== 'string' || typeof entry.name !== 'string' ||
         typeof entry.kind !== 'string' || typeof entry.status !== 'string' ||
         typeof entry.hash !== 'string' || !/^[a-f0-9]{64}$/.test(entry.hash)) continue;
+    // An ambiguous effect has a durable operation identity. Another result
+    // with the same arguments cannot resolve it. Only a provider-backed
+    // recovery receipt for this operation and contract closes the gap.
+    const key = entry.output?.idempotencyKey;
+    if (entry.kind === 'tool' && typeof key === 'string') {
+      const operation = digest({ name: entry.name, contract: entry.contractDigest, key });
+      if (entry.status === 'duplicate' && entry.output.priorStatus === 'completed' &&
+          (entry.output.reconciled === true || latest.get(operation)?.entry.status === 'in_progress')) latest.delete(operation);
+      if (['unknown', 'in_progress'].includes(entry.status) && entry.output.effectRisk !== 'read') {
+        latest.set(operation, { entry, index, status: 'unknown', pendingEffect: true });
+        continue;
+      }
+    }
     // Advice and replay do not independently establish a new outcome.
     if (entry.kind === 'strategy' || (entry.kind === 'mission' && entry.name.startsWith('inertia_')) ||
         (entry.kind === 'tool' && (entry.status === 'duplicate' || (entry.status === 'blocked' && entry.output?.reason === 'MISSION_STRATEGY_FROZEN')))) continue;

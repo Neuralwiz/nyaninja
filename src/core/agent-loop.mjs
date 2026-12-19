@@ -4,7 +4,8 @@ import {boundedPayload,canonicalJson,memoryJournalStore,RunJournal} from './jour
 import {isPlainObject,validateToolArguments} from './tool-registry.mjs';
 import {toolCallSubject} from './tool-subject.mjs';
 import {buildSystemSelfModel,formatSystemSelfModel} from './system-self-model.mjs';
-import {createProgressLedger,describeNoProgress,progressActionFingerprint} from './progress-ledger.mjs';
+import {createProgressLedger,failureOf,describeNoProgress,progressActionFingerprint} from './progress-ledger.mjs';
+import {currentJournalActions} from './cognitive-attention.mjs';
 import {createMissionInertiaController} from './mission-inertia-controller.mjs';
 import {classifyExecutionBlocker,buildExecutionRecoveryInstruction} from './execution-recovery.mjs';
 import { observeAdaptiveEnvironment, adaptiveStrategyLearningScope, rankAdaptiveStrategies, formatAdaptiveStrategyInstruction } from './adaptive-strategy.mjs';
@@ -871,7 +872,7 @@ export async function runAgent({
      }
      const receipt=await record({
       kind:'tool',name:tool.name,status:'unknown',input:call.arguments,
-      output:{reason:recoveryReason,priorContractDigest:prior.contractDigest??null,currentContractDigest:tool.contractDigest,effectState:'reconciliation_required'}
+      output:{reason:recoveryReason,idempotencyKey:key,effectRisk:tool.risk,priorContractDigest:prior.contractDigest??null,currentContractDigest:tool.contractDigest,effectState:'reconciliation_required'}
      });
      const recoveryHint='Do not repeat this operation or rely on its old output. Inspect the current external/project state and reconcile the effect before continuing.';
      messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
@@ -895,7 +896,9 @@ export async function runAgent({
      catch { reconciliation=null; }
      let evidenceBytes=Infinity;
      try {
-      if(reconciliation?.evidence&&typeof reconciliation.evidence==='object'&&!Array.isArray(reconciliation.evidence)) {
+      if(reconciliation?.evidence&&typeof reconciliation.evidence==='object'&&!Array.isArray(reconciliation.evidence)&&
+         Object.keys(reconciliation.evidence).length>0&&
+         (!Object.hasOwn(reconciliation.evidence,'operationId')||reconciliation.evidence.operationId===(prior.operationId??key))) {
        evidenceBytes=new TextEncoder().encode(JSON.stringify(reconciliation.evidence)).byteLength;
       }
      } catch { evidenceBytes=Infinity; }
@@ -909,7 +912,8 @@ export async function runAgent({
        try {
         if(receiptOutput!==undefined) receiptBytes=new TextEncoder().encode(JSON.stringify(receiptOutput)).byteLength;
        } catch { receiptBytes=Infinity; }
-       if(receiptBytes>0&&receiptBytes<=64*1024) {
+       if(receiptBytes>0&&receiptBytes<=64*1024&&!failureOf({status:'ok',output:receiptOutput})&&
+          !failureOf({status:'ok',output:reconciliation.output})) {
         try {
          await idempotency.update(key,{...prior,status:'completed',output:structuredClone(receiptOutput),reconciliation:{status:'completed',evidence:structuredClone(reconciliation.evidence),observedAt:new Date(now()).toISOString()}});
          prior=await idempotency.get(key)??{...prior,status:'unknown'};
@@ -932,7 +936,8 @@ export async function runAgent({
     }[prior.status]??'unknown';
     const receipt=await record({
      kind:'tool',name:tool.name,status:priorReceiptStatus,input:call.arguments,
-     output:{idempotencyKey:key,priorStatus:prior.status,recoveryReason:prior.recoveryReason??null}
+     output:{idempotencyKey:key,priorStatus:prior.status,recoveryReason:prior.recoveryReason??null,effectRisk:tool.risk,
+      ...(prior.status==='completed'&&prior.reconciliation?.status==='completed'?{reconciled:true}:{})}
     });
     // A previous execution may have committed its side effect immediately before
     // the Worker was evicted. Replay its stored result to the model, never the action.
@@ -965,10 +970,14 @@ export async function runAgent({
     emit({type:'agent.tool_reused',name:tool.name,status:receipt.status,replayedOutput:prior.status==='completed'&&prior.output!==undefined});
     continue;
    }
-   if(observeReadiness&&tool.risk!=='read'&&transitions.some(item=>item.failure)){
-    const reason='REPLAN_AFTER_FAILED_CHECK';
-    const receipt=await record({kind:'mission',name:'dispatch_deferred',status:'deferred',input:{step,tool:tool.name},output:{reason,readiness}});
-    messages.push({role:'tool',name:call.name,toolCallId:call.id,content:bounded({status:'not_run',reason,receipt:receipt.id})});
+   // Existing-operation lookups above may reconcile, but another tool,
+   // argument set or per-call key must not bypass an unresolved write.
+   const pendingEffect=tool.risk!=='read'&&currentJournalActions(journal.entries??allReceipts).find(row=>row.pendingEffect);
+   if(pendingEffect||(observeReadiness&&tool.risk!=='read'&&transitions.some(item=>item.failure))){
+    const reason=pendingEffect?'EFFECT_RECONCILIATION_REQUIRED':'REPLAN_AFTER_FAILED_CHECK';
+    const receipt=await record({kind:'mission',name:'dispatch_deferred',status:'deferred',input:{step,tool:tool.name},output:{reason,readiness,priorReceipt:pendingEffect?.entry.id??null}});
+    messages.push({role:'tool',name:call.name,toolCallId:call.id,content:bounded({status:'not_run',reason,receipt:receipt.id,
+     ...(pendingEffect?{priorReceipt:pendingEffect.entry.id,recoveryHint:'Inspect the prior operation and reconcile it before requesting another effect.'}:{})})});
     continue;
    }
    let decision; try{decision=await authorizeTool({runId,step,tool:{name:tool.name,version:tool.version,risk:tool.risk,capabilities:tool.capabilities,effects:tool.effects,approvalPolicy:tool.approvalPolicy,idempotency:tool.idempotency,timeoutMs:tool.timeoutMs},arguments:call.arguments});}
@@ -1056,6 +1065,9 @@ export async function runAgent({
     let receiptOutput=output;
     try { if (typeof tool.toReceiptOutput === 'function') receiptOutput=tool.toReceiptOutput({output}); }
     catch { receiptOutput={status:'output_redacted',reason:'RECEIPT_TRANSFORM_FAILED'}; }
+    if(tool.risk!=='read'&&[output,receiptOutput].some(value=>value?.status==='unknown'||value?.status==='output_redacted')){
+     throw new Error('TOOL_EFFECT_UNKNOWN');
+    }
     await idempotency.update(key,{runId,status:'completed',executionId,tool:tool.name,arguments:call.arguments,contractDigest:tool.contractDigest,output:receiptOutput});
     const receipt=await record({kind:'tool',name:tool.name,status:'ok',input:call.arguments,output:receiptOutput,startedAt:toolStartedAt});
     let modelContent=bounded({output:receiptOutput,receipt:receipt.id});
@@ -1074,12 +1086,12 @@ export async function runAgent({
     // Writes and external effects remain unknown because aborting the caller cannot prove rollback.
     const rawFailure=String(error?.message||'TOOL_EXECUTION_FAILED');
     const failureCode=/^[A-Z0-9_:-]{1,100}$/.test(rawFailure)?rawFailure:'TOOL_EXECUTION_FAILED';
-    const initialStatus=interrupted&&tool.risk==='read'?'cancelled':(error?.message==='TOOL_TIMEOUT_UNKNOWN'||error?.message==='RUN_TIME_BUDGET'||error?.message==='TOOL_OUTPUT_SCHEMA_INVALID'||interrupted)?'unknown':'failed';
+    const initialStatus=interrupted&&tool.risk==='read'?'cancelled':(error?.message==='TOOL_TIMEOUT_UNKNOWN'||error?.message==='TOOL_EFFECT_UNKNOWN'||error?.message==='RUN_TIME_BUDGET'||error?.message==='TOOL_OUTPUT_SCHEMA_INVALID'||interrupted)?'unknown':'failed';
     const diagnosis=classifyExecutionBlocker({code:failureCode,toolName:tool.name,availabilityReason:tool.availabilityReason,message:rawFailure,outcomeStatus:initialStatus,toolRisk:tool.risk});
     const status=diagnosis.category==='outcome_unknown'?'unknown':initialStatus;
     await idempotency.update(key,{runId,status,executionId,operationId:key,tool:tool.name,arguments:call.arguments,contractDigest:tool.contractDigest});
     const diagnostic=safeToolDiagnostic(error?.message||error);
-    const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{error:diagnostic,idempotencyKey:key,operationId:key,effectState:status==='unknown'?'reconciliation_required':'failed',...(error?.validation?{validation:error.validation}:{})},startedAt:toolStartedAt});
+    const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{error:diagnostic,idempotencyKey:key,operationId:key,effectRisk:tool.risk,effectState:status==='unknown'?'reconciliation_required':'failed',...(error?.validation?{validation:error.validation}:{})},startedAt:toolStartedAt});
     if(diagnosis.category==='capability_unavailable')suppressedTools.set(tool.name,failureCode);
     const adaptive=await chooseAdaptiveStrategy({toolName:tool.name,diagnosis,failedStatus:status,failureCode});
     const strategyReceipt=await record({kind:'strategy',name:'adaptive.strategy_decision',status:adaptive.selected?'ok':'blocked',
