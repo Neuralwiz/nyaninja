@@ -68,6 +68,31 @@ try {
   check('the expanded chat shrinks to the space between header and keyboard', open.top >= open.header && open.bottom <= 844 - 336, JSON.stringify(open));
   check('the composer is fully visible inside the expanded chat', open.inputTop >= open.top && open.inputBottom <= open.bottom && open.sendBottom <= open.bottom, JSON.stringify(open));
   await page.screenshot({ path: OUTPUT + '/phone-chat-keyboard.png' });
+  await page.evaluate(() => window.__keyboard(0, 0));
+  await page.waitForTimeout(120);
+  // The actual project preview must take over the whole phone viewport, including the header.
+  await page.evaluate(() => {
+    document.querySelector('#studio').classList.add('studio-open', 'preview-expanded');
+    document.querySelector('#projectPreview').classList.add('active');
+  });
+  await page.waitForTimeout(80);
+  const preview = await page.evaluate(() => {
+    const rect = selector => {
+      const r = document.querySelector(selector).getBoundingClientRect();
+      return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) };
+    };
+    return {
+      scene: rect('.scene'),
+      preview: rect('#projectPreview'),
+      frame: rect('#projectPreviewFrame'),
+      exit: rect('#closeProjectPreview'),
+      expand: rect('#expandProjectPreview')
+    };
+  });
+  check('expanded mobile preview covers the full viewport', preview.scene.x === 0 && preview.scene.y === 0 && preview.scene.width === 390 && preview.scene.height === 844, JSON.stringify(preview));
+  check('the live iframe fills the expanded preview', preview.preview.x === 0 && preview.preview.y === 0 && preview.preview.width === 390 && preview.preview.height === 844 && preview.frame.width === 390 && preview.frame.height > 700, JSON.stringify(preview));
+  check('expanded preview controls are at least 44 px tall', preview.exit.height >= 44 && preview.expand.height >= 44 && preview.expand.width >= 44, JSON.stringify(preview));
+  await page.screenshot({ path: OUTPUT + '/phone-preview-expanded.png' });
   check('no page errors', errors.length === 0, errors.join(' | '));
   await page.close();
 
