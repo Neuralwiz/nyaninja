@@ -546,3 +546,18 @@ html, body { background:var(--ink-0); color:var(--text-1); }
     min-height: 44px;
   }
 }
+
+
+/* Quiet header: icon-only preview and a status dot, with accessible names retained. */
+.studio-toggle-label { display: none; }
+.studio-header-state span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0,0,0,0);
+  white-space: nowrap;
+  border: 0;
+}
