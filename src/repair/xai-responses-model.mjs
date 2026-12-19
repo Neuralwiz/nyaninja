@@ -202,17 +202,36 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
     const inputBytes = requestInputUpperBound(messages, tools);
     const price = XAI_TEXT_PRICES[model] ?? { input: 2, output: 6, longAt: 200_000, longMultiplier: 2 };
     const multiplier = inputBytes >= price.longAt ? price.longMultiplier : 1;
-    const calculated = Math.ceil((inputBytes * price.input + maxOutputTokens * price.output) * multiplier * 1.25);
-    const amountMicroUsd = Math.max(costReservationMicroUsd, calculated);
-    const reservationId = randomUUID();
-    const reservation = await costBudget.reserve({ reservationId, amountMicroUsd });
+    const estimate = outputTokens => Math.max(costReservationMicroUsd,
+      Math.ceil((inputBytes * price.input + outputTokens * price.output) * multiplier * 1.25));
+    let outputTokens = maxOutputTokens;
+    let amountMicroUsd = estimate(outputTokens);
+    let reservationId = randomUUID();
+    let reservation = await costBudget.reserve({ reservationId, amountMicroUsd });
+    // A denied reservation has not contacted xAI. Adapt the output allowance once,
+    // preserving the full input, tool catalog and durable financial boundary.
+    const remaining = reservation?.budget?.remainingMicroUsd;
+    if (reservation?.reserved !== true && reservation?.reason === 'MISSION_COST_CEILING_EXCEEDED' &&
+        Number.isSafeInteger(remaining) && remaining >= costReservationMicroUsd) {
+      const affordable = Math.floor((remaining / (multiplier * 1.25) - inputBytes * price.input) / price.output);
+      if (affordable >= 64 && affordable < outputTokens) {
+        outputTokens = affordable;
+        amountMicroUsd = estimate(outputTokens);
+        if (amountMicroUsd <= remaining) {
+          reservationId = randomUUID();
+          reservation = await costBudget.reserve({ reservationId, amountMicroUsd });
+        }
+      }
+    }
     if (reservation?.reserved !== true) {
       const error = new Error('COST_CEILING_EXCEEDED');
       error.code = 'COST_CEILING_EXCEEDED';
       error.budget = reservation?.budget ?? null;
+      error.requestedMicroUsd = amountMicroUsd;
+      error.reservationReason = reservation?.reason ?? null;
       throw error;
     }
-    return { reservationId, amountMicroUsd };
+    return { reservationId, amountMicroUsd, outputTokens };
   };
   const settleCall = async (reservationId, actualMicroUsd, costSource, outcome = 'completed') => {
     if (!costBudget || !reservationId) return;
@@ -240,7 +259,7 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
             method: 'POST',
             headers: { authorization: 'Bearer ' + apiKey, 'content-type': 'application/json' },
             body: JSON.stringify({
-              model, input: responseInput(messages), max_output_tokens: maxOutputTokens,
+              model, input: responseInput(messages), max_output_tokens: reservation?.outputTokens ?? maxOutputTokens,
               ...(typeof runId === 'string' && runId.trim() ? { prompt_cache_key: ('nyaninja:' + runId).slice(0, 128) } : {}),
               ...(effort ? { reasoning: { effort } } : {}),
               store: false, stream: true, ...(definitions.length ? { tools: definitions, tool_choice: 'auto' } : {})
