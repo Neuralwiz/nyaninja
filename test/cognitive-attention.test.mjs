@@ -94,6 +94,18 @@ test('runtime downgrades fabricated observed refs so they cannot trigger interru
   assert.equal(result.provenance.observedEvidenceDowngraded, 1);
 });
 
+test('attention fails closed when the journal hash chain has been tampered with', async () => {
+  const runtime = createNyaNinjaRuntime({ runId: 'cognitive-attention-tamper-test' });
+  await runtime.journal.append({
+    kind: 'observation', name: 'sensor.observed', status: 'completed',
+    input: { source: 'test' }, output: { state: 'safe' }
+  });
+  runtime.journal.entries[0].output.state = 'unsafe';
+  await assert.rejects(runtime.evaluateCognitiveAttention({
+    signals: [signal('danger', { kind: 'safety', severity: 99, urgency: 99, confidence: 99 })]
+  }), /COGNITIVE_ATTENTION_JOURNAL_INTEGRITY_FAILED/);
+});
+
 test('journal attention derives current blockers and closes them after a later successful receipt', async () => {
   const runtime = createNyaNinjaRuntime({ runId: 'cognitive-journal-attention-test' });
   await runtime.journal.append({
