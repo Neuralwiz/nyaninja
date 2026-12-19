@@ -9,6 +9,7 @@ import { createMissionWorkerModelExecutor } from './mission-worker-model-executo
 import { runMissionTaskGraph as executeMissionTaskGraph } from './mission-task-scheduler.mjs';
 import { createMissionTaskDispatcher } from './mission-task-dispatcher.mjs';
 import { deriveMissionConcurrencyBudget } from './mission-concurrency-budget.mjs';
+import { createMissionPostureController } from './mission-posture-controller.mjs';
 import { evaluateMissionTwin as evaluateMissionTwinEvidence } from './mission-twin.mjs';
 import { deriveAttentionSignalsFromJournal, rankCognitiveAttention } from './cognitive-attention.mjs';
 import { consolidateMissionExperience as consolidateExperience } from '../reality/experience-consolidation.mjs';
@@ -30,10 +31,12 @@ export function createNyaNinjaRuntime({
   runId, journal = null, store = memoryJournalStore(), idempotency = null, verifyPatternProof = null,
   specialists = [], botProfiles = [], projectId = null, missionId = null, attemptId = null, repository = null,
   sourceCommitSha = null, workspaceRevision = null, now = () => new Date(),
-  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null, executeWorkspaceTask = null, projectMemoryStore = null, verifyMissionTwinTrial = null, getMissionConcurrencyTelemetry = null, missionRunnerExecutor = null, missionRunnerCapabilityBindings = [], missionWorkerModelFactory = null, missionWorkerMessageToolFactory = null
+  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null, executeWorkspaceTask = null, projectMemoryStore = null, verifyMissionTwinTrial = null, getMissionConcurrencyTelemetry = null, getMissionPostureSignals = null, missionRunnerExecutor = null, missionRunnerCapabilityBindings = [], missionWorkerModelFactory = null, missionWorkerMessageToolFactory = null
 } = {}) {
   if (typeof runId !== 'string' || !runId.trim()) throw new Error('RUNTIME_RUN_ID_REQUIRED');
   if (getMissionConcurrencyTelemetry !== null && typeof getMissionConcurrencyTelemetry !== 'function') throw new Error('RUNTIME_CONCURRENCY_TELEMETRY_PROVIDER_INVALID');
+  if (getMissionPostureSignals !== null && typeof getMissionPostureSignals !== 'function') throw new Error('RUNTIME_POSTURE_SIGNAL_PROVIDER_INVALID');
+  const missionPosture = createMissionPostureController();
   const trustedBotProfiles = normalizeBotProfiles(botProfiles);
   const sharedJournal = journal ?? new RunJournal({ runId, store, now, projectId, missionId, attemptId });
   const missionWorkerModelExecutor = typeof missionWorkerModelFactory === 'function'
@@ -122,11 +125,28 @@ export function createNyaNinjaRuntime({
 
   const runMissionGraph = async (input = {}) => {
     const storeForRun = input.store ?? missionTaskStore;
-    const getConcurrencyBudget = typeof getMissionConcurrencyTelemetry === 'function'
-      ? async context => deriveMissionConcurrencyBudget({
-          telemetry: await getMissionConcurrencyTelemetry(context),
-          planMaxParallelism: context.planMaxParallelism
-        })
+    const getConcurrencyBudget = typeof getMissionConcurrencyTelemetry === 'function' || typeof getMissionPostureSignals === 'function'
+      ? async context => {
+          const telemetry = typeof getMissionConcurrencyTelemetry === 'function'
+            ? await getMissionConcurrencyTelemetry(context) : null;
+          const resourceBudget = telemetry
+            ? deriveMissionConcurrencyBudget({ telemetry, planMaxParallelism: context.planMaxParallelism })
+            : { maxParallelism: context.planMaxParallelism, source: 'plan-ceiling' };
+          if (typeof getMissionPostureSignals !== 'function') return resourceBudget;
+          const scope = 'mission:' + context.missionId;
+          const signals = await getMissionPostureSignals({ ...context, telemetry });
+          if (!Array.isArray(signals)) throw new Error('RUNTIME_POSTURE_SIGNALS_INVALID');
+          const posture = missionPosture.observe({ scope, signals });
+          return {
+            ...missionPosture.getConcurrencyBudget({
+              scope, planMaxParallelism: context.planMaxParallelism,
+              resourceMaxParallelism: resourceBudget.maxParallelism
+            }),
+            source: resourceBudget.source + '+posture',
+            posture: posture.level,
+            postureScore: posture.score
+          };
+        }
       : input.getConcurrencyBudget;
     const verifier = input.verifyTask ?? verifyMissionTask;
     const authorizer = input.authorizeTask ?? authorizeMissionTask;
@@ -137,7 +157,7 @@ export function createNyaNinjaRuntime({
       const type = typeof event?.type === 'string' && event.type.startsWith('mission.') && /^[a-z_]{1,80}$/.test(event.type.slice(8))
         ? event.type : 'mission.event';
       const allowed = {};
-      for (const key of ['missionId', 'projectId', 'planDigest', 'taskId', 'taskIds', 'permitId', 'toolName', 'actionDigest', 'expiresAt', 'status', 'workerProfileId', 'workerProfileVersion', 'workerRunId', 'phase', 'planMaxParallelism', 'effectiveParallelism', 'activeTaskCount', 'source']) {
+      for (const key of ['missionId', 'projectId', 'planDigest', 'taskId', 'taskIds', 'permitId', 'toolName', 'actionDigest', 'expiresAt', 'status', 'workerProfileId', 'workerProfileVersion', 'workerRunId', 'phase', 'planMaxParallelism', 'effectiveParallelism', 'activeTaskCount', 'source', 'posture', 'postureScore', 'scope']) {
         if (event?.[key] !== undefined) allowed[key] = event[key];
       }
       // Resolve the bot identity from the immutable compiled plan, never from model-authored event text.
@@ -368,6 +388,8 @@ export function createNyaNinjaRuntime({
     patternEngine,
     subNinja,
     runMissionTaskGraph: runMissionGraph,
+    getMissionPosture: (scope, nowMs) => missionPosture.getPosture(scope, nowMs),
+    getMissionPostureSnapshot: () => missionPosture.snapshot(),
     createMissionTaskWorkspace: createTaskWorkspaceForRun,
     integrateMissionTaskWorkspaceResult: integrateTaskWorkspaceForRun,
     runAgent: async input => {
