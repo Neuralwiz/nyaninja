@@ -12,7 +12,7 @@ export async function searchProjectWorkspace({files=[],readFile,query,pathPrefix
   .sort((a,b)=>a.path.localeCompare(b.path));
  // Lexical hints, not parser-verified symbol identities.
  const declarationPattern=/^\s*(?:(?:export|default|declare|async|abstract)\s+)*(?:function\s*\*?\s*|class\s+|interface\s+|type\s+|enum\s+|(?:const|let|var)\s+)([\w$]+)/;
- const matches=[];let filesScanned=0,totalMatches=0,totalChars=0,truncated=false;
+ const matches=[];const declarationCandidates=[];let filesScanned=0,totalMatches=0,totalChars=0,truncated=false;
  const unreadPaths=[];
  for(const file of candidates){
   if(filesScanned+unreadPaths.length>=60||totalChars>=360000){truncated=true;break;}
@@ -38,6 +38,8 @@ export async function searchProjectWorkspace({files=[],readFile,query,pathPrefix
    const column=line.toLocaleLowerCase('en-US').indexOf(needle);
    if(column<0)continue;
    totalMatches++;
+   const declaredName=declarationPattern.exec(line)?.[1];
+   if(declaredName===query.trim()&&/\.(?:[cm]?js|jsx|tsx?)$/i.test(file.path)&&declarationCandidates.length<maxResults)declarationCandidates.push({path:file.path,line:index+1,name:declaredName,sha256:result.sha256??null,version:result.version??null});
    if(matches.reduce((n,file)=>n+file.matches.length,0)+fileMatches.length<maxResults)fileMatches.push({line:index+1,text:line.slice(Math.max(0,column-100),Math.max(0,column-100)+Math.max(320,needle.length+100)).trim(),column:column+1,symbolHint:(()=>{const name=declarationPattern.exec(line)?.[1];return name&&name.toLocaleLowerCase('en-US')===needle?{kind:'lexical_declaration_candidate',name}:null;})(),contextBefore:lines.slice(Math.max(0,index-2),index).map(value=>value.slice(0,240)),contextAfter:lines.slice(index+1,index+3).map(value=>value.slice(0,240))});else truncated=true;
   }
   if(fileMatches.length)matches.push({path:file.path,sha256:result.sha256??file.sha256??null,version:result.version??file.version??null,matches:fileMatches});
@@ -47,7 +49,7 @@ export async function searchProjectWorkspace({files=[],readFile,query,pathPrefix
   schema:'nyaninja/project-workspace-search/v1',
   query:query.trim(),pathPrefix:pathPrefix||null,
   filesScanned,totalChars,totalMatches,unreadPaths,returnedMatches:matches.reduce((n,f)=>n+f.matches.length,0),
-  truncated:truncated||totalMatches>maxResults,matches,
-  note:'Literal text search only; returned excerpts are source context, not execution or correctness evidence.'
+  truncated:truncated||totalMatches>maxResults,matches,declarationCandidates,
+  note:'Literal search with lexical declaration candidates; references and bindings are not parser-resolved. Returned excerpts are source context, not execution or correctness evidence.'
  };
 }
