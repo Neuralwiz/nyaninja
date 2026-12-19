@@ -380,7 +380,7 @@ test("Studio reveals both project libraries on mobile and keeps game launch cont
   assert.match(html, /if\(open\)\{setGameLibraryOpen\(false\);showChatSurface\(\);loadMemory\(\);\}/);
   assert.equal(decl(".game-library .mission-library-list", "display"), "grid");
   assert.equal(decl(".game-library .game-project-cards", "display"), "grid");
-  assert.match(await readFile(new URL("../demo/studio/experience.css", import.meta.url), "utf8"), /\.game-library \.game-project-cards \{ grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/, "phone layout applies the two-column grid to game cards, not project groups");
+  assert.match(atlasCssSource, /\.game-library \.game-project-cards \{ grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/, "phone layout applies the two-column grid to game cards, not project groups");
   assert.equal(decl(".game-card", "flex-direction"), "column");
 });
 
