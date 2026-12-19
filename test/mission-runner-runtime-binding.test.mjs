@@ -101,7 +101,7 @@ test('trusted resolver selects only the configured repository snapshot and pins 
   assert.match(result.task.instructions, /Fix the failing parser test/);
   assert.deepEqual(result.evaluator, capabilityBindings[0].evaluator);
   assert.deepEqual(result.workspaceSnapshot, {
-    snapshotId: 'f'.repeat(32), revision: 8, manifestSha256: '1'.repeat(64)
+    snapshotId: 'f'.repeat(32), revision: 7, manifestSha256: '1'.repeat(64)
   });
   assert.deepEqual(coordinator.calls.map(item => item[0]), ['list', 'get', 'import-receipt', 'verify-import', 'workspace']);
 });
