@@ -31,6 +31,7 @@ const CHAT_AGENT_ACTIVITY_TYPES = new Set([
   'repair.evaluation_started', 'repair.evaluation_completed', 'repair.evidence_hypotheses_ready',
   'repair.fresh_holdout_completed', 'repair.selection_completed', 'repair.capsule_started',
   'repair.completed', 'repair.cancelled', 'repair.loop_completed',
+  'repair.verification_started', 'repair.verification_check', 'repair.verification_completed',
   'project.memory_loaded', 'project.memory_unavailable', 'project.memory_updated'
 ]);
 
@@ -94,6 +95,12 @@ export function projectChatAgentActivityFromEvent(event, {
   if (typeof event.backfillComplete === 'boolean') details.memoryBackfillComplete = event.backfillComplete;
   if (typeof event.visualFrameChanged === 'boolean') details.visualFrameChanged = event.visualFrameChanged;
   if (typeof event.verification === 'string') details.verification = safeChatActivityText(event.verification, 48);
+  if (['passed', 'failed', 'unknown', 'not_run'].includes(event.deliveryStatus)) details.deliveryStatus = event.deliveryStatus;
+  for (const key of ['deliveryDigest', 'artifactDigest', 'browserScreenshotDigest']) {
+    if (typeof event[key] === 'string' && /^[a-f0-9]{64}$/.test(event[key])) details[key] = event[key];
+  }
+  const checkId = safeChatActivityText(event.checkId, 64);
+  if (checkId && /^[a-z][a-z0-9_]{0,63}$/.test(checkId)) details.checkId = checkId;
   if (['RESOLVED', 'SHIFTED', 'PROGRESSED', 'STAGNATED', 'REGRESSED', 'unknown'].includes(event.transition)) details.transition = event.transition;
   if (typeof event.progressed === 'boolean') details.progressed = event.progressed;
   if (typeof event.repeated === 'boolean') details.repeated = event.repeated;
@@ -377,6 +384,17 @@ export function projectChatAgentActivityFromEvent(event, {
     case 'repair.attempt_completed': label = 'Reparationsförsöket är klart'; tone = 'success'; break;
     case 'repair.candidate_selected': label = 'En reparationskandidat valdes för granskning'; tone = 'success'; break;
     case 'repair.loop_completed': label = 'Repair-loopen är klar'; tone = 'success'; break;
+    case 'repair.verification_started': label = 'Verifierar byggresultat och leverans'; break;
+    case 'repair.verification_check':
+      label = 'Leveranskontroll: ' + String(event.checkId ?? 'okänd kontroll');
+      tone = event.status === 'passed' ? 'success' : event.status === 'failed' ? 'error' : 'warning';
+      break;
+    case 'repair.verification_completed':
+      label = event.deliveryStatus === 'passed' ? 'Leveransen verifierad – kvitto sparat'
+        : event.deliveryStatus === 'failed' ? 'Leveransen underkänd'
+        : 'Leveransen kunde inte verifieras helt';
+      tone = event.deliveryStatus === 'passed' ? 'success' : event.deliveryStatus === 'failed' ? 'error' : 'warning';
+      break;
   }
   return { activityType: type, label: label.slice(0, 220), tone, details };
 }
@@ -437,6 +455,48 @@ export function projectChatActivityFromEvents(events, limit = 120, filter = {}) 
       });
       continue;
     }
+    if (['mission.repair_verification_started', 'mission.repair_check_recorded',
+      'mission.repair_verification_completed'].includes(event?.type)) {
+      const payload = event.payload ?? {};
+      if (typeof filter.runId === 'string' && payload.runId !== filter.runId) continue;
+      if (typeof filter.attemptId === 'string' && payload.attemptId !== filter.attemptId) continue;
+      const isComplete = event.type === 'mission.repair_verification_completed';
+      const isCheck = event.type === 'mission.repair_check_recorded';
+      const deliveryStatus = ['passed', 'failed', 'unknown', 'not_run'].includes(payload.deliveryStatus)
+        ? payload.deliveryStatus : null;
+      const details = {};
+      if (Number.isSafeInteger(payload.attempt)) details.attempt = payload.attempt;
+      if (Number.isSafeInteger(payload.sourceRevision)) details.revision = payload.sourceRevision;
+      if (deliveryStatus) details.deliveryStatus = deliveryStatus;
+      if (typeof payload.deliveryDigest === 'string' && /^[a-f0-9]{64}$/.test(payload.deliveryDigest)) {
+        details.deliveryDigest = payload.deliveryDigest;
+      }
+      const artifactDigest = payload.delivery?.artifactDigest;
+      if (typeof artifactDigest === 'string' && /^[a-f0-9]{64}$/.test(artifactDigest)) details.artifactDigest = artifactDigest;
+      const screenshotDigest = payload.delivery?.browserScreenshotDigest;
+      if (typeof screenshotDigest === 'string' && /^[a-f0-9]{64}$/.test(screenshotDigest)) details.browserScreenshotDigest = screenshotDigest;
+      if (isCheck) {
+        const checkId = typeof payload.checkId === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(payload.checkId)
+          ? payload.checkId : null;
+        if (checkId) details.checkId = checkId;
+        if (['passed', 'failed', 'unknown', 'not_run'].includes(payload.status)) details.status = payload.status;
+      }
+      const status = isCheck ? payload.status : isComplete ? deliveryStatus : 'working';
+      const tone = status === 'passed' ? 'success' : status === 'failed' ? 'error'
+        : status === 'working' ? 'working' : 'warning';
+      const label = isComplete
+        ? deliveryStatus === 'passed' ? 'Leveransen verifierad · kvitto sparat'
+          : deliveryStatus === 'failed' ? 'Leveransen underkänd'
+          : 'Leveransen kunde inte verifieras helt'
+        : isCheck ? 'Leveranskontroll: ' + (details.checkId ?? 'okänd kontroll')
+        : 'Verifiering av byggresultat och leverans startad';
+      projected.push({
+        id: String(event.eventId ?? 'mission-delivery-' + String(event.seq ?? projected.length)),
+        kind: isComplete ? 'repair.verification_completed' : isCheck ? 'repair.verification_check' : 'repair.verification_started',
+        tone, label, occurredAt: event.occurredAt ?? null, details
+      });
+      continue;
+    }
     if (event?.type !== 'mission.agent_activity') continue;
     const payload = event.payload ?? {};
     if (typeof filter.runId === 'string' && payload.runId !== filter.runId) continue;
@@ -445,7 +505,7 @@ export function projectChatActivityFromEvents(events, limit = 120, filter = {}) 
       if (!Number.isSafeInteger(item?.index) || typeof item?.activityType !== 'string' ||
           !CHAT_AGENT_ACTIVITY_TYPES.has(item.activityType) || typeof item.label !== 'string') continue;
       const details = {};
-      for (const key of ['step', 'missionCount', 'messageCount', 'toolName', 'toolNames', 'subject', 'toolPurpose', 'path', 'provider', 'model', 'status', 'stage',
+      for (const key of ['step', 'missionCount', 'messageCount', 'toolName', 'toolNames', 'subject', 'toolPurpose', 'path', 'provider', 'model', 'status', 'stage', 'deliveryStatus', 'deliveryDigest', 'browserScreenshotDigest', 'checkId',
         'reason', 'action', 'reviewStatus', 'transition', 'progressed', 'repeated', 'selectedCandidateId', 'candidateCount', 'maxAttempts', 'index', 'total', 'hypothesisCount', 'fileCount', 'revision', 'exitCode', 'memoryBackfillComplete', 'sourceMutationCount', 'stdoutBytes',
         'stderrBytes', 'outputTruncated', 'attempt', 'maxRetries', 'nextAttempt', 'errorCount',
         'canvasCount', 'artifactDigest', 'browserStatus', 'responsiveStatus', 'elapsedMs', 'assetId', 'gameObjectId', 'animationState', 'sequenceId', 'frameIndex', 'missingReferenceCount', 'passedMechanics', 'failedMechanics', 'notRunMechanics']) {
