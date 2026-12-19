@@ -165,6 +165,7 @@ export function createMissionRunnerJobResolver({ coordinator, capabilityBindings
     const importVerification = await coordinator.verifyWorkspaceRepositoryImportReceipt({ importId });
     if (!importReceipt || importReceipt.status !== 'imported' ||
         importReceipt.importId !== importId ||
+        importReceipt.projectId !== projectId || importReceipt.snapshotId !== record.snapshotId ||
         importReceipt.repository !== record.repository ||
         importReceipt.commitSha !== record.resolvedCommitSha ||
         importReceipt.treeSha !== record.upstreamTreeSha ||
