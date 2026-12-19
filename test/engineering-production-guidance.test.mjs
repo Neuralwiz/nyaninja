@@ -5,7 +5,7 @@ import { engineeringProductionGuidance } from '../src/core/engineering-productio
 test('engineering workflow starts from one evidence-linked project map and expands by traced dependencies', () => {
   const guidance = engineeringProductionGuidance();
   assert.ok(guidance.includes('\n'));
-  assert.ok(!guidance.includes('\\\\n'));
+  assert.ok(!guidance.includes('\\n'));
   for (const phrase of [
     'workspace_analyze_project once as the joined initial map',
     'static import edges are not runtime reachability',
