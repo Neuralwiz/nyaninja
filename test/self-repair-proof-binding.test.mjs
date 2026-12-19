@@ -7,4 +7,8 @@ test("independent self-repair verifier binds progress ledger and every attempt t
   assert.match(verifier, /progressLedger:\s*proof\.repairLoop\.progressLedger/);
   assert.match(verifier, /progressTransition:\s*attempt\.progressTransition\s*\?\?\s*null/);
   assert.match(verifier, /canonicalJson\(expectedLoopEvidence\) !== canonicalJson\(proof\.capsule\.environment\.repairLoop\)/);
+  assert.match(verifier, /hypothesis: candidate\.hypothesis \?\? null/);
+  assert.match(verifier, /counterHypothesis: candidate\.counterHypothesis \?\? null/);
+  assert.match(verifier, /falsificationPlan: candidate\.falsificationPlan \?\? null/);
+  assert.match(verifier, /sourceEvidence: candidate\.sourceEvidence \?\? \[\]/);
 });
