@@ -105,9 +105,14 @@ export function chatModelForMessage({ message = '' } = {}) {
 }
 
 export function chatReasoningEffort({ message = '' } = {}) {
-  if (isQuickBoundedGameRequest(message) && !isBrowserExecutionRequest(message)) return 'low';
-  if (isGameEngineeringIntent(message) || isBrowserExecutionRequest(message)) return 'medium';
-  return null;
+  const value = String(message ?? '');
+  if (isQuickBoundedGameRequest(value) && !isBrowserExecutionRequest(value)) return 'low';
+  if (isGameEngineeringIntent(value) || isBrowserExecutionRequest(value) ||
+      /\\b(?:architecture|architect|refactor|debug|debugging|repair|implement|codebase|repository|security|deploy|audit|review|analysis|optimization|optimize|complex reasoning|upgrade|uppgradera|förbättra|förbättring|kodbas|arkitektur|omstrukturera|optimera|säkerhet|djupdyk|verifiera hela kedjan|systemet)\\b/i.test(value) ||
+      value.length >= 1200) return 'medium';
+  // Grok's provider default can spend a long time reasoning before emitting any text.
+  // Keep ordinary explanations and factual research responsive; escalate explicitly complex work.
+  return 'low';
 }
 
 export function chatAgentPolicy({ message = '', modelProvider = 'xai' } = {}) {
