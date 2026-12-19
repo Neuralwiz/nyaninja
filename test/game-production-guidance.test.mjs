@@ -324,12 +324,13 @@ test('game production guidance adopts reusable modular world methods and Ninja p
   ]) assert.ok(guidance.includes(phrase), 'missing production method: ' + phrase);
 });
 
-test('guides animation production toward coherent strip generation and shared-scale normalization',()=>{
+test('guides animation production toward reference-locked pose sets and shared-scale normalization',()=>{
  const guidance=gameProductionGuidance();
- assert.match(guidance,/one approved in-game seed frame/);
- assert.match(guidance,/complete action as one coherent strip/);
+ assert.match(guidance,/one approved canonical identity frame/);
+ assert.match(guidance,/small set of distinct pose images from that same reference/);
  assert.match(guidance,/slice\.normalize/);
  assert.match(guidance,/semantic foot detection/);
+ assert.doesNotMatch(guidance,/assume the current still-image provider creates animation strips/);
 });
 
 
