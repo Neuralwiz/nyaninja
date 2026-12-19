@@ -9,9 +9,11 @@ test('browser handoff requires an execution agent and durable mission event stre
   assert.deepEqual(resolveBrowserHandoffReadiness({}), {
     available: false, reason: 'BROWSER_EXECUTION_NOT_CONFIGURED'
   });
+  assert.equal(resolveBrowserHandoffReadiness({ executionAgent: {}, projectCoordinator, missionId: 'm1' }).reason, 'BROWSER_EXECUTION_NOT_CONFIGURED');
   assert.equal(resolveBrowserHandoffReadiness({ executionAgent }).reason, 'DURABLE_MISSION_STORE_NOT_CONFIGURED');
   assert.equal(resolveBrowserHandoffReadiness({ executionAgent, projectCoordinator }).reason, 'MISSION_CONTEXT_UNAVAILABLE');
   assert.equal(resolveBrowserHandoffReadiness({ executionAgent, projectCoordinator: {}, missionId: 'm1' }).reason, 'MISSION_EVENT_STORE_UNAVAILABLE');
+  assert.equal(resolveBrowserHandoffReadiness({ executionAgent, projectCoordinator: { listMissionEvents() {}, getMission() {} }, missionId: 'm1' }).reason, 'MISSION_EVENT_STORE_UNAVAILABLE');
   assert.deepEqual(resolveBrowserHandoffReadiness({ executionAgent, projectCoordinator, missionId: 'm1' }), {
     available: true, reason: null
   });
