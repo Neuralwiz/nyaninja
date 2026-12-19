@@ -32,3 +32,17 @@ test('unread files cannot masquerade as exhaustive search',async()=>{
  assert.equal(r.truncated,true);
  assert.deepEqual(r.unreadPaths,['src/missing.js']);
 });
+
+test('long source lines retain the actual match and neighboring context',async()=>{
+ const line=' '.repeat(500)+'targetSymbol();';
+ const f=fixture({'src/a.js':'function run() {\n'+line+'\n}'});
+ const r=await searchProjectWorkspace({files:[{path:'src/a.js'}],readFile:f.readFile,query:'targetSymbol'});
+ const hit=r.matches[0].matches[0];
+ assert.equal(hit.column,501);assert.ok(hit.text.includes('targetSymbol'));
+ assert.deepEqual(hit.contextBefore,['function run() {']);assert.deepEqual(hit.contextAfter,['}']);
+});
+test('a large early file cannot consume the entire search budget',async()=>{
+ const f=fixture({'src/a.js':'x'.repeat(400000),'src/z.js':'targetSymbol()'});
+ const r=await searchProjectWorkspace({files:[{path:'src/a.js'},{path:'src/z.js'}],readFile:f.readFile,query:'targetSymbol'});
+ assert.equal(r.matches[0].path,'src/z.js');assert.equal(r.truncated,true);assert.ok(r.totalChars<=360000);
+});
