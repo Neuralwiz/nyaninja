@@ -9,6 +9,7 @@ import { createMissionWorkerModelExecutor } from './mission-worker-model-executo
 import { runMissionTaskGraph as executeMissionTaskGraph } from './mission-task-scheduler.mjs';
 import { createMissionTaskDispatcher } from './mission-task-dispatcher.mjs';
 import { deriveMissionConcurrencyBudget } from './mission-concurrency-budget.mjs';
+import { createMissionPostureController } from './mission-posture-controller.mjs';
 import { evaluateMissionTwin as evaluateMissionTwinEvidence } from './mission-twin.mjs';
 import { deriveAttentionSignalsFromJournal, rankCognitiveAttention } from './cognitive-attention.mjs';
 import { consolidateMissionExperience as consolidateExperience } from '../reality/experience-consolidation.mjs';
@@ -20,7 +21,7 @@ import { createMissionWorkspaceEditExecutor } from './mission-workspace-edit-exe
 import { runSubNinjaReview } from './subninja-review.mjs';
 import { normalizeBotProfiles } from './bot-profiles.mjs';
 import { findCausalLessons as findCausalLessonsInJournal, recordCausalExperiment as recordCausalExperimentInJournal } from '../reality/causal-learning.mjs';
-import { recordPrediction as recordPredictionInJournal, resolvePrediction as resolvePredictionInJournal, summarizePredictionCalibration as summarizeCalibration } from '../reality/prediction-calibration.mjs';
+import { recordPrediction as recordPredictionInJournal, resolvePrediction as resolvePredictionInJournal, summarizePredictionCalibration as summarizeCalibration, derivePredictionPreparation as derivePreparation } from '../reality/prediction-calibration.mjs';
 
 /**
  * Compose one NyaNinja runtime around one authoritative run journal.
@@ -30,10 +31,12 @@ export function createNyaNinjaRuntime({
   runId, journal = null, store = memoryJournalStore(), idempotency = null, verifyPatternProof = null,
   specialists = [], botProfiles = [], projectId = null, missionId = null, attemptId = null, repository = null,
   sourceCommitSha = null, workspaceRevision = null, now = () => new Date(),
-  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null, executeWorkspaceTask = null, projectMemoryStore = null, verifyMissionTwinTrial = null, getMissionConcurrencyTelemetry = null, missionRunnerExecutor = null, missionRunnerCapabilityBindings = [], missionWorkerModelFactory = null, missionWorkerMessageToolFactory = null
+  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null, executeWorkspaceTask = null, projectMemoryStore = null, verifyMissionTwinTrial = null, getMissionConcurrencyTelemetry = null, getMissionPostureSignals = null, missionPostureState = null, missionRunnerExecutor = null, missionRunnerCapabilityBindings = [], missionWorkerModelFactory = null, missionWorkerMessageToolFactory = null
 } = {}) {
   if (typeof runId !== 'string' || !runId.trim()) throw new Error('RUNTIME_RUN_ID_REQUIRED');
   if (getMissionConcurrencyTelemetry !== null && typeof getMissionConcurrencyTelemetry !== 'function') throw new Error('RUNTIME_CONCURRENCY_TELEMETRY_PROVIDER_INVALID');
+  if (getMissionPostureSignals !== null && typeof getMissionPostureSignals !== 'function') throw new Error('RUNTIME_POSTURE_SIGNAL_PROVIDER_INVALID');
+  const missionPosture = createMissionPostureController(missionPostureState);
   const trustedBotProfiles = normalizeBotProfiles(botProfiles);
   const sharedJournal = journal ?? new RunJournal({ runId, store, now, projectId, missionId, attemptId });
   const missionWorkerModelExecutor = typeof missionWorkerModelFactory === 'function'
@@ -122,12 +125,41 @@ export function createNyaNinjaRuntime({
 
   const runMissionGraph = async (input = {}) => {
     const storeForRun = input.store ?? missionTaskStore;
-    const getConcurrencyBudget = typeof getMissionConcurrencyTelemetry === 'function'
-      ? async context => deriveMissionConcurrencyBudget({
-          telemetry: await getMissionConcurrencyTelemetry(context),
-          planMaxParallelism: context.planMaxParallelism
-        })
-      : input.getConcurrencyBudget;
+    const getConcurrencyBudget = async context => {
+      const telemetry = typeof getMissionConcurrencyTelemetry === 'function'
+        ? await getMissionConcurrencyTelemetry(context) : null;
+      const delegatedBudget = !telemetry && typeof input.getConcurrencyBudget === 'function'
+        ? await input.getConcurrencyBudget(context) : null;
+      const resourceBudget = telemetry
+        ? deriveMissionConcurrencyBudget({ telemetry, planMaxParallelism: context.planMaxParallelism })
+        : delegatedBudget !== null
+          ? delegatedBudget
+          : { maxParallelism: context.planMaxParallelism, source: 'plan-ceiling' };
+      const resourceMaxParallelism = Number.isInteger(resourceBudget)
+        ? resourceBudget : resourceBudget?.maxParallelism;
+      if (!Number.isInteger(resourceMaxParallelism) || resourceMaxParallelism < 0) {
+        throw new Error('RUNTIME_CONCURRENCY_BUDGET_INVALID');
+      }
+      const scope = 'mission:' + context.missionId;
+      // Refresh built-in journal attention on every dispatch decision. Optional
+      // external sensors add runner/resource observations; they do not replace it.
+      const externalSignals = typeof getMissionPostureSignals === 'function'
+        ? await getMissionPostureSignals({ ...context, telemetry }) : [];
+      if (!Array.isArray(externalSignals)) throw new Error('RUNTIME_POSTURE_SIGNALS_INVALID');
+      const readiness = await evaluateMissionReadiness({ scope, additionalSignals: externalSignals });
+      const currentPosture = missionPosture.getPosture(scope);
+      return {
+        ...missionPosture.getConcurrencyBudget({
+          scope, planMaxParallelism: context.planMaxParallelism,
+          resourceMaxParallelism: Math.min(context.planMaxParallelism, resourceMaxParallelism)
+        }),
+        source: currentPosture.level === 'normal'
+          ? (resourceBudget.source ?? 'caller-budget')
+          : (resourceBudget.source ?? 'caller-budget') + '+attention-posture',
+        posture: currentPosture.level,
+        postureScore: currentPosture.score
+      };
+    };
     const verifier = input.verifyTask ?? verifyMissionTask;
     const authorizer = input.authorizeTask ?? authorizeMissionTask;
     const pendingJournalWrites = [];
@@ -137,7 +169,7 @@ export function createNyaNinjaRuntime({
       const type = typeof event?.type === 'string' && event.type.startsWith('mission.') && /^[a-z_]{1,80}$/.test(event.type.slice(8))
         ? event.type : 'mission.event';
       const allowed = {};
-      for (const key of ['missionId', 'projectId', 'planDigest', 'taskId', 'taskIds', 'permitId', 'toolName', 'actionDigest', 'expiresAt', 'status', 'workerProfileId', 'workerProfileVersion', 'workerRunId', 'phase', 'planMaxParallelism', 'effectiveParallelism', 'activeTaskCount', 'source']) {
+      for (const key of ['missionId', 'projectId', 'planDigest', 'taskId', 'taskIds', 'permitId', 'toolName', 'actionDigest', 'expiresAt', 'status', 'workerProfileId', 'workerProfileVersion', 'workerRunId', 'phase', 'planMaxParallelism', 'effectiveParallelism', 'activeTaskCount', 'source', 'posture', 'postureScore', 'scope']) {
         if (event?.[key] !== undefined) allowed[key] = event[key];
       }
       // Resolve the bot identity from the immutable compiled plan, never from model-authored event text.
@@ -154,7 +186,7 @@ export function createNyaNinjaRuntime({
         if (parentReceiptHash) allowed.parentReceiptHash = parentReceiptHash;
       }
       const output = {};
-      for (const key of ['reason', 'verification', 'resultDigest', 'permitId', 'toolName', 'actionDigest', 'expiresAt', 'status', 'workerProfileId', 'workerProfileVersion', 'workerRunId', 'phase', 'planMaxParallelism', 'effectiveParallelism', 'activeTaskCount', 'source']) {
+      for (const key of ['reason', 'verification', 'resultDigest', 'permitId', 'toolName', 'actionDigest', 'expiresAt', 'status', 'workerProfileId', 'workerProfileVersion', 'workerRunId', 'phase', 'planMaxParallelism', 'effectiveParallelism', 'activeTaskCount', 'source', 'posture', 'postureScore', 'scope']) {
         if (event?.[key] !== undefined) output[key] = event[key];
       }
       const status = type.endsWith('_completed') ? 'completed'
@@ -291,6 +323,58 @@ export function createNyaNinjaRuntime({
     return evaluateCognitiveAttention({ signals, currentFocusId, maxFocus });
   };
 
+  // Bridge journal-backed attention into the shared scoped readiness field.
+  // Only signals with observed journal receipts can raise protective posture.
+  const evaluateMissionReadiness = async ({ scope = missionId ? 'mission:' + missionId : 'run:' + runId,
+    currentFocusId = null, maxFocus = 5, limit = 48, nowMs = Date.now(), additionalSignals = [] } = {}) => {
+    const signals = deriveAttentionSignalsFromJournal(sharedJournal.entries, { limit });
+    const attention = await evaluateCognitiveAttention({ signals, currentFocusId, maxFocus });
+    const sourceById = new Map(signals.map(signal => [signal.id, signal]));
+    if (!Array.isArray(additionalSignals) || additionalSignals.length > 32) {
+      throw new Error('RUNTIME_READINESS_SENSOR_INPUT_INVALID');
+    }
+    const postureSignals = [...attention.ranked, ...attention.deferred].map(item => {
+      const source = sourceById.get(item.id);
+      const observed = source?.evidence?.some(evidence => evidence.kind === 'observed');
+      return {
+        id: 'attention:' + item.id,
+        score: item.score,
+        evidence: observed ? 'observed' : 'inferred',
+        ttlMs: item.kind === 'blocker' ? 45_000 : 30_000
+      };
+    });
+    postureSignals.push(...additionalSignals.map(signal => ({
+      id: 'sensor:' + signal.id,
+      score: signal.score,
+      evidence: signal.evidence ?? 'observed',
+      ttlMs: signal.ttlMs
+    })));
+    const posture = missionPosture.observe({ scope, signals: postureSignals, nowMs });
+    const preparation = posture.level === 'protective'
+      ? ['pause_new_dispatch', 'preserve_current_checkpoint', 'require_fresh_verification_before_resume']
+      : posture.level === 'cautious'
+        ? ['reduce_parallelism', 'increase_observation', 'checkpoint_before_mutation', 'prepare_alternative_strategy']
+        : posture.level === 'alert'
+          ? ['increase_observation', 'prepare_alternative_strategy']
+          : ['continue_normal_observation'];
+    const receipt = await sharedJournal.append({
+      kind: 'cognition', name: 'mission.readiness_evaluated', status: 'completed',
+      input: { scope, attentionSignalCount: attention.signalCount },
+      output: {
+        level: posture.level, score: posture.score,
+        activeSignalCount: posture.activeSignalCount,
+        preparation, actionTaken: false, permissionsChanged: false
+      }
+    });
+    return Object.freeze({
+      schema: 'nyaninja/mission-readiness/v1', scope, posture, attention,
+      preparation: Object.freeze(preparation),
+      journalReceipt: { id: receipt.id, hash: receipt.hash },
+      execution: 'not_performed',
+      permissionsChanged: false
+    });
+  };
+
   const recordCausalExperiment = async experiment => {
     const result = await recordCausalExperimentInJournal({ journal: sharedJournal, experiment });
     if (result.status !== 'admitted' || typeof projectMemoryStore?.remember !== 'function') {
@@ -327,6 +411,7 @@ export function createNyaNinjaRuntime({
   const resolvePrediction = async input => resolvePredictionInJournal({ journal: sharedJournal, ...input });
   const summarizePredictionCalibration = async ({ projectId: scopeProjectId = projectId } = {}) =>
     summarizeCalibration({ journal: sharedJournal, projectId: scopeProjectId });
+  const prepareForPredictedOutcomes = input => derivePreparation({ journal: sharedJournal, ...input });
 
   const findCausalLessons = async query => {
     const local = await findCausalLessonsInJournal({ journal: sharedJournal, ...query });
@@ -354,6 +439,7 @@ export function createNyaNinjaRuntime({
     recordPrediction,
     resolvePrediction,
     summarizePredictionCalibration,
+    prepareForPredictedOutcomes,
     evaluateMissionTwin,
     evaluateCognitiveAttention,
     evaluateJournalAttention,
@@ -368,6 +454,9 @@ export function createNyaNinjaRuntime({
     patternEngine,
     subNinja,
     runMissionTaskGraph: runMissionGraph,
+    evaluateMissionReadiness,
+    getMissionPosture: (scope, nowMs) => missionPosture.getPosture(scope, nowMs),
+    getMissionPostureSnapshot: () => missionPosture.snapshot(),
     createMissionTaskWorkspace: createTaskWorkspaceForRun,
     integrateMissionTaskWorkspaceResult: integrateTaskWorkspaceForRun,
     runAgent: async input => {
