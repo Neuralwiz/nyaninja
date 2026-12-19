@@ -86,6 +86,32 @@ test('the agent cannot quit early while its plan has open steps', async () => {
   assert.equal(result.receipts.filter(receipt => receipt.name === 'continue_open_plan').length, 2);
 });
 
+test('open plans continue beyond the former two-continuation cap when verified tool progress advances', async () => {
+  const { reg, reads } = registry();
+  let turn = 0;
+  const model = { complete: async () => {
+    turn++;
+    if (turn === 1) return calls(1, plan(['Read A', 'in_progress'], ['Read B', 'pending'], ['Read C', 'pending']));
+    if (turn === 2 || turn === 4 || turn === 6) return { kind: 'final', text: 'Not finished yet.' };
+    if (turn === 3) return calls(3, { name: 'read_source', arguments: { id: 1 } },
+      plan(['Read A', 'done'], ['Read B', 'in_progress'], ['Read C', 'pending']));
+    if (turn === 5) return calls(5, { name: 'read_source', arguments: { id: 2 } },
+      plan(['Read A', 'done'], ['Read B', 'done'], ['Read C', 'in_progress']));
+    if (turn === 7) return calls(7, { name: 'read_source', arguments: { id: 3 } },
+      plan(['Read A', 'done'], ['Read B', 'done'], ['Read C', 'done']));
+    return { kind: 'final', text: 'All three sources were read and compared.' };
+  } };
+  const result = await runAgent({ runId: 'progressive-continuation', goal: 'Read and compare three sources',
+    model, registry: reg, authorizeTool: allow, answerPolicy, missionMemory: true,
+    policy: runPolicy({ maxSteps: 20, maxToolCalls: 20 }) });
+  assert.equal(result.status, 'completed');
+  assert.equal(result.answer, 'All three sources were read and compared.');
+  assert.equal(reads(), 3);
+  assert.equal(result.receipts.filter(receipt => receipt.name === 'continue_open_plan').length, 3,
+    'each continuation is allowed because new successful tool evidence advanced the mission');
+  assert.equal(openSteps(result.mission).length, 0);
+});
+
 test('stalled missions are told to change approach, then must answer instead of looping', async () => {
   const { reg, reads } = registry({ failing: true });
   const seen = [];
