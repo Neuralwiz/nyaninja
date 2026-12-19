@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   chatAgentPolicy, chatReasoningEffort, chatModelForMessage, isQuickBoundedGameRequest,
   isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools,
-  sourcesReadFromReceipts, swedishToolLabel
+  sourcesReadFromReceipts, swedishToolLabel, isBrowserExecutionRequest, shouldResumeRepairVerification
 } from '../src/runner/chat-policy.mjs';
 
 test('chat policy keeps bounded-game optimization narrow and backwards compatible', () => {
@@ -32,6 +32,36 @@ test('chat model routing uses the economical model by default and escalates comp
   assert.equal(chatModelForMessage({ message: 'Skapa ett enkelt Snake-spel' }), 'grok-4.3');
   assert.equal(chatModelForMessage({ message: 'Refactor the NyaNinja agent-model gateway and verify the full chain' }), 'grok-4.7');
   assert.equal(chatModelForMessage({ message: 'Build a multiplayer open-world game' }), 'grok-4.7');
+});
+
+test('interactive website tasks are escalated while explanatory WebAgent questions stay economical', () => {
+  const chessRequest = 'Kan du gå in på min Chess hemsida och spela en match och där jag kan se i webby eller något medans du spelar? Inne på min railway finns sovereign chess hostat där du kan spela mot stockfish';
+  assert.equal(isBrowserExecutionRequest(chessRequest), true);
+  assert.equal(chatModelForMessage({ message: chessRequest }), 'grok-4.7');
+  assert.equal(chatReasoningEffort({ message: chessRequest }), 'medium');
+  assert.equal(isBrowserExecutionRequest('How does the WebAgent work?'), false);
+  assert.equal(isBrowserExecutionRequest('Can the webagent sign into a site?'), false);
+  assert.equal(chatModelForMessage({ message: 'How does the WebAgent work?' }), 'grok-4.3');
+  assert.equal(chatModelForMessage({ message: 'Can the webagent sign into a site?' }), 'grok-4.3');
+  assert.equal(isBrowserExecutionRequest('Can you open my chess website and play a match?'), true);
+  assert.equal(isBrowserExecutionRequest('Find my Sovereign Chess service in Railway'), true);
+  assert.equal(chatModelForMessage({ message: 'Find my Sovereign Chess service in Railway' }), 'grok-4.7');
+  const simpleBrowserGame = 'Play a simple game in my browser';
+  assert.equal(isQuickBoundedGameRequest(simpleBrowserGame), true);
+  assert.equal(chatModelForMessage({ message: simpleBrowserGame }), 'grok-4.7');
+  assert.equal(chatReasoningEffort({ message: simpleBrowserGame }), 'medium');
+  const browserPolicy = chatAgentPolicy({ message: simpleBrowserGame });
+  assert.equal(browserPolicy.maxSteps, 100);
+  assert.equal(browserPolicy.maxToolCalls, 300);
+});
+
+test('pending repair verification resumes only for a project continuation, not ordinary questions', () => {
+  assert.equal(shouldResumeRepairVerification('Fortsätt med reparationen och verifiera ändringen'), true);
+  assert.equal(shouldResumeRepairVerification('Continue the repair and verify the change'), true);
+  assert.equal(shouldResumeRepairVerification('Kör på'), true);
+  assert.equal(shouldResumeRepairVerification('What does repair verification mean?'), false);
+  assert.equal(shouldResumeRepairVerification('Vad tycker du om schack?'), false);
+  assert.equal(shouldResumeRepairVerification('Explain how the repair verifier works'), false);
 });
 
 test('chat policy preserves mission execution budgets', () => {
