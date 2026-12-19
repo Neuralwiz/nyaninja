@@ -26,8 +26,10 @@ function event(current, type, payload = {}) {
 function start() {
   return reduceMission(null, event(null, 'mission.accepted', { goal: 'Build a website' }));
 }
-function compiledPlanFor(missionId = 'mission-1', projectId = 'project-1', requirementIds = []) {
-  const tasks = [{ id: 'research', ...(requirementIds.length ? { requirementIds } : {}) }];
+function compiledPlanFor(missionId = 'mission-1', projectId = 'project-1', requirementIds = [], capabilityId = null) {
+  const tasks = [{ id: 'research',
+    ...(capabilityId ? { capability: { id: capabilityId, version: '1' } } : {}),
+    ...(requirementIds.length ? { requirementIds } : {}) }];
   const canonicalPlan = {
     schema: 'nyaninja/mission-plan/v1',
     missionId,
@@ -59,6 +61,15 @@ function planned() {
   let m = start();
   m = apply(m, 'mission.understanding_started');
   return apply(m, 'mission.plan_committed');
+}
+function plannedRunner() {
+  let m = start();
+  m = apply(m, 'mission.understanding_started');
+  const compiledPlan = compiledPlanFor(m.missionId, m.projectId, [], 'runner.code');
+  m = apply(m, 'mission.plan_committed', {
+    compiledPlan, planDigest: compiledPlan.planDigest, capabilityProfileDigest: 'a'.repeat(64)
+  });
+  return apply(m, 'mission.agent_run_started', { runId: 'runner-run', attemptId: 'runner-attempt' });
 }
 
 test('mission lifecycle advances only through valid states', () => {
