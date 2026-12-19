@@ -6,6 +6,13 @@ test('chat guidance prioritizes natural conversation and evidence-based action',
   const guidance = chatConversationGuidance({ webSearchEnabled: true });
   assert.match(guidance, /normal conversation/);
   assert.match(guidance, /Do not start an agent workflow/);
+  assert.match(guidance, /Deep analysis protocol/);
+  assert.match(guidance, /request\/input → routing → policy → capability\/tool/);
+  assert.match(guidance, /Bug-hunter protocol/);
+  assert.match(guidance, /confirmed, likely or unverified/);
+  assert.match(guidance, /Adversarial review/);
+  assert.match(guidance, /Separate implemented and reachable behaviour from dormant code/);
+  assert.match(guidance, /High-quality system summaries/);
   assert.match(guidance, /Never invent sources, actions, files, test results or deployment state/);
   assert.match(guidance, /complete self-contained HTML preview in a fenced html code block/);
   assert.match(guidance, /responsive, polished and accessible/);
