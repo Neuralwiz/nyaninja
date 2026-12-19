@@ -23,7 +23,6 @@ const extension = value => {
   const index = name.lastIndexOf('.');
   return index > 0 ? name.slice(index).toLowerCase() : '';
 };
-const lineAt = (source, offset) => source.slice(0, offset).split('\n').length;
 const parseCandidates = source => {
   const patterns = [
     { kind: 'static_import', regex: /\bimport\s+(?!\s*\()(?:(?:[\s\S]*?)\s+from\s*)?(['"])([^'"\n]+)\1/g },
@@ -34,10 +33,18 @@ const parseCandidates = source => {
   const found = [];
   for (const { kind, regex } of patterns) {
     for (const match of source.matchAll(regex)) {
-      found.push({ kind, specifier: match[2], line: lineAt(source, match.index) });
+      found.push({ kind, specifier: match[2], offset: match.index });
     }
   }
-  return found.sort((a, b) => a.line - b.line || a.kind.localeCompare(b.kind) || a.specifier.localeCompare(b.specifier));
+  found.sort((a, b) => a.offset - b.offset || a.kind.localeCompare(b.kind) || a.specifier.localeCompare(b.specifier));
+  let cursor = 0, line = 1;
+  for (const item of found) {
+    line += source.slice(cursor, item.offset).split('\\n').length - 1;
+    item.line = line;
+    cursor = item.offset;
+    delete item.offset;
+  }
+  return found;
 };
 const parseExports = source => {
   const names = new Set();
