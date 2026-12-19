@@ -232,7 +232,7 @@ test('project source map refuses ambiguous resolution and distinguishes uninspec
     'src/main.mjs': "import './util'; import './large.mjs';",
     'src/util.js': 'export const util = true;',
     'src/util.ts': 'export const util = true;',
-    'src/large.mjs': 'x'.repeat(260000)
+    'src/large.mjs': 'x'.repeat(270000)
   });
   const result = await inspectProjectSourceMap(f);
   assert.ok(result.ambiguousRelativeImports.some(item =>
