@@ -264,7 +264,7 @@ export function buildBrowserTaskPlan(snapshot = {}, goal = '') {
   const candidates = [];
   const add = (kind, item, extra = {}) => {
     const searchable = normalizeSearchText([
-      item.label, item.role, item.href ? (() => { try { return new URL(item.href).pathname; } catch { return ''; } })() : '',
+      item.label, item.href ? (() => { try { return new URL(item.href).pathname; } catch { return ''; } })() : '',
       extra.formLabel
     ].filter(Boolean).join(' '));
     const matches = tokens.filter(token => searchable.split(/\s+/).includes(token));
