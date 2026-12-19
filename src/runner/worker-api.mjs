@@ -2675,7 +2675,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     for (const tool of browserTools) registry.register(tool);
     const browserSnapshotTool = browserTools.find(tool => tool.name === 'browser_snapshot');
     // Slot Intelligence plugin: same Browser Run tab and Mission Core, fixed programs, play money only.
-    registry.register({ ...createSlotPlaytestTool({ runBrowser, emit }), availability: slotRequested });
+    registry.register({ ...createSlotPlaytestTool({ runBrowser, emit }), availability: slotRequested, availabilityReason: slotRequested ? null : 'SLOT_GAME_MODE_NOT_REQUESTED' });
     registry.register({
       name: 'browser_handoff',
       description: 'When a website requires the human to log in, complete MFA/CAPTCHA or enter sensitive information, mint a fresh Cloudflare Live View link and hand control to the user. If the result is still_waiting, reuse its exact handoffId on the next call. The link is sent only to the chat UI and MUST NOT be returned to the model or stored.',
@@ -2951,7 +2951,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     });
     registry.register(createGameRuntimeKitTool({ projectCoordinator, emit }));
     registry.register(createGameMomentsTool({ projectCoordinator, emit }));
-    registry.register({ ...createSlotDesignMathTool({ projectCoordinator, emit }), availability: slotRequested });
+    registry.register({ ...createSlotDesignMathTool({ projectCoordinator, emit }), availability: slotRequested, availabilityReason: slotRequested ? null : 'SLOT_GAME_MODE_NOT_REQUESTED' });
     registry.register(createGameQualityDirectorTool({
       emit,
       isToolAvailable: name => Boolean(registry.get(name)?.availability),
@@ -3565,7 +3565,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           },
           emit
         }));
-        registry.register({ ...createSlotAssetPlanTool({ projectCoordinator, projectId, getRunBudget: () => ({ imagesLeftThisRun: Math.max(0, MAX_GAME_ASSET_GENERATIONS_PER_RUN - gameAssetGenerationCalls), imagesPerRunLimit: MAX_GAME_ASSET_GENERATIONS_PER_RUN, failedCallsThisRun: gameAssetFailedCalls, failedCallLimit: MAX_GAME_ASSET_FAILED_CALLS_PER_RUN }) }), availability: slotRequested });
+        registry.register({ ...createSlotAssetPlanTool({ projectCoordinator, projectId, getRunBudget: () => ({ imagesLeftThisRun: Math.max(0, MAX_GAME_ASSET_GENERATIONS_PER_RUN - gameAssetGenerationCalls), imagesPerRunLimit: MAX_GAME_ASSET_GENERATIONS_PER_RUN, failedCallsThisRun: gameAssetFailedCalls, failedCallLimit: MAX_GAME_ASSET_FAILED_CALLS_PER_RUN }) }), availability: slotRequested, availabilityReason: slotRequested ? null : 'SLOT_GAME_MODE_NOT_REQUESTED' });
       }
       registry.register({
         name: 'game_asset_upload',
