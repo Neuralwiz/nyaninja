@@ -26,7 +26,7 @@ test('capability graph validates typed ports and finds deterministic composable 
   assert.equal(graph.summary.capabilityCount, 3);
   assert.equal(graph.summary.connectionCount, 2);
   assert.equal(graph.summary.isolatedCount, 0);
-  assert.deepEqual(findCapabilityPaths(graph, { from: 'observe', to: 'act' }), [['observe', 'reason', 'act']]);
+  assert.deepEqual(findCapabilityPaths(graph, { from: 'observe', to: 'act' }).paths, [['observe', 'reason', 'act']]);
   assert.equal(graph.authority, 'descriptive_only');
   assert.equal(graph.execution, 'not_performed');
   assert.equal(graph.permissionsChanged, false);
@@ -50,6 +50,11 @@ test('capability path queries are bounded and reject unknown nodes', () => {
     /CAPABILITY_GRAPH_PATH_QUERY_INVALID/);
   assert.throws(() => findCapabilityPaths(graph, { from: 'missing', to: 'act' }),
     /CAPABILITY_GRAPH_PATH_ENDPOINT_UNKNOWN/);
+  const bounded = findCapabilityPaths(graph, { from: 'observe', to: 'act', maxExpansions: 1 });
+  assert.equal(bounded.expansions, 1);
+  assert.equal(bounded.truncated, false);
+  assert.throws(() => findCapabilityPaths({ ...graph, digest: '0'.repeat(64) }, { from: 'observe', to: 'act' }),
+    /CAPABILITY_GRAPH_DIGEST_INVALID/);
 });
 
 test('runtime exposes the real readiness-to-reality-to-scheduler capability chain without granting authority', () => {
@@ -57,11 +62,11 @@ test('runtime exposes the real readiness-to-reality-to-scheduler capability chai
   const graph = runtime.getCapabilityGraph();
   assert.equal(graph.capabilities.length, 9);
   assert.equal(graph.connections.length, 9);
-  assert.deepEqual(findCapabilityPaths(graph, { from: 'run-journal', to: 'predictive-reality' })[0],
+  assert.deepEqual(findCapabilityPaths(graph, { from: 'run-journal', to: 'predictive-reality' }).paths[0],
     ['run-journal', 'predictive-reality']);
-  assert.deepEqual(findCapabilityPaths(graph, { from: 'mission-posture', to: 'mission-task-scheduler' }),
+  assert.deepEqual(findCapabilityPaths(graph, { from: 'mission-posture', to: 'mission-task-scheduler' }).paths,
     [['mission-posture', 'mission-task-scheduler']]);
-  assert.deepEqual(findCapabilityPaths(graph, { from: 'agent-loop', to: 'mission-inertia' }),
+  assert.deepEqual(findCapabilityPaths(graph, { from: 'agent-loop', to: 'mission-inertia' }).paths,
     [['agent-loop', 'progress-ledger', 'mission-inertia']]);
   const gameFeedback = graph.capabilities.find(node => node.id === 'gameplay-reality-feedback');
   assert.equal(gameFeedback.maturity.integration, 'not_connected');
