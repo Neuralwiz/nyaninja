@@ -226,3 +226,93 @@ export function sanitizePortalSearchAnswer(query, answer, sources = []) {
     } catch { return '[URL utelämnad: ogiltig adress]'; }
   });
 }
+
+
+const TASK_STOP_WORDS = new Set([
+  'the','and','for','with','from','please','could','would','should','want','need','help','find','open','go','click','visit',
+  'can','you','me','my','to','a','an','is','on','at','in','of','it','this','that','then','next',
+  'och','att','kan','du','mig','min','mitt','mina','till','på','pa','i','en','ett','den','det','de','som','för','med',
+  'hitta','öppna','oppna','gå','ga','till','besök','besok','klicka','visa','leta','efter','vill','behöver','behover','ska','sedan','sen'
+]);
+
+function taskGoalTokens(value) {
+  return [...new Set(normalizeSearchText(value).split(/\s+/)
+    .filter(token => token.length >= 3 && !TASK_STOP_WORDS.has(token)))].slice(0, 24);
+}
+
+/**
+ * Rank observed page affordances against the owner's current task.
+ * This is transparent lexical evidence only: it never guesses intent, authorizes or executes actions.
+ */
+export function buildBrowserTaskPlan(snapshot = {}, goal = '') {
+  const tokens = taskGoalTokens(goal);
+  const map = snapshot?.websiteMap?.schema === 'nyaninja/website-map/v1'
+    ? snapshot.websiteMap : buildWebsiteMap(snapshot);
+  const empty = {
+    schema: 'nyaninja/browser-task-plan/v1',
+    status: tokens.length ? 'no_matches' : 'insufficient_goal',
+    method: 'literal_label_token_overlap_only',
+    authority: 'advisory_only',
+    goalTermCount: tokens.length,
+    candidateCount: 0,
+    candidates: [],
+    warnings: []
+  };
+  if (!tokens.length) return empty;
+
+  const candidates = [];
+  const add = (kind, item, extra = {}) => {
+    const searchable = normalizeSearchText([
+      item.label, item.role, item.href ? (() => { try { return new URL(item.href).pathname; } catch { return ''; } })() : '',
+      extra.formLabel
+    ].filter(Boolean).join(' '));
+    const matches = tokens.filter(token => searchable.split(/\s+/).includes(token));
+    if (!matches.length) return;
+    const score = matches.length / tokens.length;
+    candidates.push({
+      kind, ref: item.ref, role: item.role ?? null,
+      label: clean(item.label, 120), score: Number(score.toFixed(3)),
+      matchedTermCount: matches.length,
+      disabled: item.disabled === true,
+      offscreen: item.offscreen === true,
+      ownerApprovalRequired: extra.ownerApprovalRequired === true,
+      ...(extra.reason ? { reason: extra.reason } : {})
+    });
+  };
+
+  for (const action of map.affordances?.actions ?? []) {
+    if (action.disabled || action.covered) continue;
+    add('action', action, {
+      ownerApprovalRequired: action.submitsForm === true,
+      reason: action.submitsForm ? 'form_submission_requires_owner_approval' : undefined
+    });
+  }
+  for (const link of map.affordances?.navigation ?? []) add('navigation', { ...link, role: 'link' });
+  for (const field of map.affordances?.fields ?? []) {
+    if (field.sensitive || field.disabled) continue;
+    add('field', field, { formLabel: field.form?.label });
+  }
+  for (const menu of map.affordances?.menus ?? []) {
+    if (menu.role === 'menuitem' || menu.hasPopup) add('menu', menu);
+  }
+
+  candidates.sort((a, b) => b.score - a.score || b.matchedTermCount - a.matchedTermCount ||
+    ({ field: 0, action: 1, menu: 2, navigation: 3 }[a.kind] - ({ field: 0, action: 1, menu: 2, navigation: 3 }[b.kind])) ||
+    String(a.ref).localeCompare(String(b.ref)));
+
+  const warnings = [];
+  if (map.coverage?.truncated) warnings.push('page_observation_is_truncated_refresh_or_expand_before_claiming_completeness');
+  if (map.affordances?.dialogs?.length) warnings.push('active_dialogs_may_block_background_controls');
+  if ((map.affordances?.fields ?? []).some(field => field.sensitive)) warnings.push('sensitive_fields_exist_use_owner_handoff_never_type_credentials');
+  if ((map.affordances?.forms ?? []).some(form => form.invalidCount > 0)) warnings.push('observed_form_contains_invalid_fields');
+  if (candidates.some(candidate => candidate.ownerApprovalRequired)) warnings.push('consequential_submission_requires_explicit_owner_approval');
+
+  const ranked = candidates.slice(0, 8);
+  return {
+    ...empty,
+    status: ranked.length ? (ranked[0].score >= 0.6 ? 'matched' : 'partial_match') : 'no_matches',
+    candidateCount: ranked.length,
+    candidates: ranked,
+    warnings
+  };
+}
