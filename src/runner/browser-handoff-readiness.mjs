@@ -7,12 +7,17 @@ const REASONS = new Set([
 
 /** Resolve whether this exact chat run can safely pause and resume a browser handoff. */
 export function resolveBrowserHandoffReadiness({ executionAgent, projectCoordinator, missionId } = {}) {
-  if (!executionAgent) return { available: false, reason: 'BROWSER_EXECUTION_NOT_CONFIGURED' };
+  if (!executionAgent || typeof executionAgent.executeBrowserScoped !== 'function' ||
+      typeof executionAgent.getBrowserLiveView !== 'function') {
+    return { available: false, reason: 'BROWSER_EXECUTION_NOT_CONFIGURED' };
+  }
   if (!projectCoordinator) return { available: false, reason: 'DURABLE_MISSION_STORE_NOT_CONFIGURED' };
   if (typeof missionId !== 'string' || !missionId.trim()) {
     return { available: false, reason: 'MISSION_CONTEXT_UNAVAILABLE' };
   }
-  if (typeof projectCoordinator.listMissionEvents !== 'function') {
+  if (typeof projectCoordinator.listMissionEvents !== 'function' ||
+      typeof projectCoordinator.getMission !== 'function' ||
+      typeof projectCoordinator.appendMissionEvent !== 'function') {
     return { available: false, reason: 'MISSION_EVENT_STORE_UNAVAILABLE' };
   }
   return { available: true, reason: null };
