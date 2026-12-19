@@ -29,7 +29,7 @@ export function createMissionWaveCoordinator({
     if (!mission) return { ready: false, reason: 'MISSION_NOT_FOUND' };
     const waveIndex = Number.isSafeInteger(mission.waveIndex) ? mission.waveIndex : (mission.planDigest ? 1 : 0);
     if (mission.state !== 'completed' || !mission.planDigest || !mission.compiledPlan ||
-        waveIndex < 1 || waveIndex >= 100) {
+        waveIndex < 1 || waveIndex >= Number.MAX_SAFE_INTEGER) {
       return { ready: false, reason: 'MISSION_NOT_READY_FOR_NEXT_WAVE' };
     }
     const taskStates = await taskStore.getTaskStates({ projectId, missionId, planDigest: mission.planDigest });
