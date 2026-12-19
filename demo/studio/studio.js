@@ -119,7 +119,7 @@ async function inspectPreview(image,revision,runtimeError=null){
    message:requestMessage,clientMessageId:crypto.randomUUID(),
    history:priorHistory,image:image||null,webSearch:false,signal:inspectController.signal,
    ...turnStreamHandlers(assistant,body,meta=>{
-    body.classList.remove("is-draft");renderChatMarkdown(body,typeof meta.answer==="string"?meta.answer:chatBodyText(body));
+    body.classList.remove("is-draft");renderChatMarkdown(body,typeof meta.answer==="string"?meta.answer:body._raw?draftText(body._raw):chatBodyText(body));
     const ok=meta.status==="completed";inspectionFinished=ok;
     const tone=!ok?"error":runtimeError?"warning":"success";
     finishTurn(assistant,{state:tone,text:!ok?"Granskningen avbröts":runtimeError?"Körfelet är granskat":"Förhandsvisningen är granskad"});
@@ -274,16 +274,16 @@ const WEB_SEARCH=true;
 let pendingScreenshot=null;
 let activeChatController=null;
 function normalizeChatSpacing(value){
- const parts=String(value??"").split(/(```[\s\S]*?(?:```|$)|`[^`\n]*(?:`|$)|https?:\/\/[^\s<>()]+)/gi);
- return parts.map(part=>/^(?:```|`|https?:\/\/)/i.test(part)?part:
+ const parts=String(value??"").split(/(~~~[\s\S]*?(?:~~~|$)|```[\s\S]*?(?:```|$)|`[^`\n]*(?:`|$)|https?:\/\/[^\s<>()]+)/gi);
+ return parts.map(part=>/^(?:~~~|```|`|https?:\/\/)/i.test(part)?part:
   part.replace(/([.!?])(?=[A-ZÅÄÖ])/g,"$1 ").replace(/([,;:])(?=[A-ZÅÄÖ])/g,"$1 ")).join("");
 }
-/* While NyaNinja writes, the draft is rendered as Markdown at most once per frame, muted until it is final.
+/* While NyaNinja writes, coalesce deltas without simulating a typing delay.
  * A trailing [[förslag: …]] line from the model is never shown as text. */
 function appendDraft(body,value){
- let next=String(value??"");const prior=body._raw||"";
- if(prior&&/[.!?]$/.test(prior)&&/^[A-ZÅÄÖ]/.test(next))next=" "+next;
- body._raw=prior+next;body.classList.add("is-draft");
+ // A network boundary can split a URL or identifier. Preserve the bytes
+ // until the Markdown-aware spacing pass, even for "object." + "Name".
+ body._raw=(body._raw||"")+String(value??"");body.classList.add("is-draft");
  if(!Number.isFinite(body._shown))body._shown=0;
  if(body._frame||body._renderTimer)return;
  // Coalesce provider token bursts. Rebuilding the complete Markdown tree on every
@@ -293,7 +293,7 @@ function appendDraft(body,value){
   const raw=body._raw||"";
   if(body._shown>=raw.length)return;
   body._shown=raw.length;
-  renderChatMarkdown(body,raw.replace(/\n?[ \t]*\[\[[^\]\n]*\]?\]?[ \t]*$/u,""));
+  renderChatMarkdown(body,draftText(raw));
   followChat();
   if(body._shown<(body._raw||"").length)schedule();
  };
@@ -306,6 +306,7 @@ function appendDraft(body,value){
  };
  schedule();
 }
+function draftText(raw){return normalizeChatSpacing(raw.replace(/\n?[ \t]*\[\[[^\]\n]*\]?\]?[ \t]*$/u,""));}
 /** Plain text for the body (notices, failures): never a stale draft or Markdown. */
 function setPlainBody(body,text){if(body._renderTimer)clearTimeout(body._renderTimer);if(body._frame)cancelAnimationFrame(body._frame);body._renderTimer=0;body._frame=0;body._raw="";body._shown=0;body._markdown=undefined;body.classList.remove("is-draft","markdown");body.textContent=text;}
 // Safe Markdown: built only from DOM nodes and textContent, never innerHTML. Links are limited to http(s).
@@ -356,11 +357,42 @@ function appendInlineMarkdown(parent,text){
 function splitMarkdownRow(line){
  return line.trim().replace(/^\|/,"").replace(/\|$/,"").split(/(?<!\\)\|/).map(cell=>cell.trim().replace(/\\\|/g,"|"));
 }
+// Only skip blocks closed by a blank line outside a fence. The tail may
+// still turn into a table, list, link or preview on the next provider delta.
 function renderChatMarkdown(container,text){
  const raw=String(text??"");
- container._markdown=raw;container.classList.add("markdown");container.replaceChildren();
+ const draft=container.classList.contains("is-draft");
+ const resume=draft&&container._markdown&&raw.startsWith(container._markdown)?container._stable:null;
+ const buffer=document.createElement("div");
+ if(draft)buffer.classList.add("is-draft");
+ const stable=parseChatBlocks(buffer,raw,resume);
+ container._markdown=raw;
+ container._stable=draft?stable:null;
+ container.classList.add("markdown");
+ let current=container.childNodes[resume?.count??0];
+ for(const next of Array.from(buffer.children)){
+  if(!current){container.append(next);continue;}
+  const after=current.nextSibling;
+  if(current.matches?.(".code-block")&&next.matches(".code-block")&&current.dataset.language===next.dataset.language){
+   const code=current.querySelector("code"),source=next.querySelector("code").textContent;
+   if(code.firstChild&&source.startsWith(code.textContent))code.firstChild.appendData(source.slice(code.textContent.length));
+   else code.textContent=source;
+  }else if(!current.isEqualNode(next)){
+   // Preserve the text node under a selection as ordinary prose grows.
+   if(current.nodeName==="P"&&next.nodeName==="P"&&current.childNodes.length===1&&next.childNodes.length===1&&
+      current.firstChild.nodeType===Node.TEXT_NODE&&next.firstChild.nodeType===Node.TEXT_NODE&&next.textContent.startsWith(current.textContent)){
+    current.firstChild.appendData(next.textContent.slice(current.textContent.length));
+   }else current.replaceWith(next);
+  }
+  current=after;
+ }
+ while(current){const after=current.nextSibling;current.remove();current=after;}
+}
+function parseChatBlocks(container,text,resume){
+ const raw=String(text??"");
+
  const lines=raw.replace(/\r\n?/g,"\n").split("\n");
- let i=0,paragraph=[];
+ let i=resume?.line??0,paragraph=[],stable=resume;
  const flush=()=>{if(!paragraph.length)return;const p=document.createElement("p");paragraph.forEach((line,index)=>{if(index){const previous=paragraph[index-1];if(/(?: {2}|\\)$/.test(previous))p.append(document.createElement("br"));else p.append(" ");}appendInlineMarkdown(p,line.replace(/(?: {2}|\\)$/,""));});container.append(p);paragraph=[];};
  const isTableSeparator=line=>/^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(line||"");
  while(i<lines.length){
@@ -372,13 +404,25 @@ function renderChatMarkdown(container,text){
    if(i<lines.length){closed=true;i++;}
    const source=body.join("\n"),language=String(fence[2]||"").toLowerCase();
    if(closed&&["html","htm","html-preview"].includes(language)&&source.length<=48000){createHtmlPreview(container,source,{draft:container.classList.contains("is-draft")});continue;}
+   const block=document.createElement("div"),bar=document.createElement("div");
+   block.className="code-block";block.dataset.language=language;
+   bar.className="code-bar";
+   const label=document.createElement("span");label.textContent=language||"Kod";
+   const wrap=document.createElement("button");wrap.type="button";wrap.textContent="Radbryt";
+   wrap.setAttribute("aria-pressed","false");
+   wrap.addEventListener("click",()=>wrap.setAttribute("aria-pressed",String(block.classList.toggle("wrap-lines"))));
    const pre=document.createElement("pre"),code=document.createElement("code");
+   pre.tabIndex=0;
    if(fence[2])code.dataset.language=fence[2];code.textContent=source;pre.append(code);
    const copy=document.createElement("button");copy.type="button";copy.className="code-copy";copy.textContent="Kopiera";
-   copy.addEventListener("click",()=>copyText(code.textContent,copy));pre.append(copy);
-   container.append(pre);continue;
+   copy.addEventListener("click",()=>copyText(code.textContent,copy));
+   bar.append(label,wrap,copy);block.append(bar,pre);container.append(block);continue;
   }
-  if(!line.trim()){flush();i++;continue;}
+  if(!line.trim()){
+   flush();i++;
+   if(i<lines.length)stable={line:i,count:(resume?.count??0)+container.childElementCount};
+   continue;
+  }
   const heading=/^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
   if(heading){flush();const level=Math.min(4,heading[1].length+1),h=document.createElement("h"+level);appendInlineMarkdown(h,heading[2]);container.append(h);i++;continue;}
   if(/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(line)){flush();container.append(document.createElement("hr"));i++;continue;}
@@ -394,7 +438,8 @@ function renderChatMarkdown(container,text){
   if(/^\s{0,3}>/.test(line)){
    flush();const quote=document.createElement("blockquote"),inner=[];
    while(i<lines.length&&/^\s{0,3}>/.test(lines[i])){inner.push(lines[i].replace(/^\s{0,3}>\s?/,""));i++;}
-   renderChatMarkdown(quote,inner.join("\n"));delete quote._markdown;quote.classList.remove("markdown");container.append(quote);continue;
+   if(container.classList.contains("is-draft"))quote.classList.add("is-draft");
+   renderChatMarkdown(quote,inner.join("\n"));delete quote._markdown;quote.classList.remove("markdown","is-draft");container.append(quote);continue;
   }
   const item=/^(\s*)([-*+]|\d{1,3}[.)])\s+(.*)$/.exec(line);
   if(item){
@@ -411,6 +456,7 @@ function renderChatMarkdown(container,text){
   paragraph.push(line);i++;
  }
  flush();
+ return stable;
 }
 function createHtmlPreview(container,source,{draft=false}={}){
  const card=document.createElement("section");card.className="html-preview-card";
@@ -460,9 +506,10 @@ const ICONS={copy:["M5.5 5.5h7v7h-7z","M3.5 10.5v-7h7"],retry:["M12.8 6.2A5 5 0 
 async function copyText(text,button){
  try{await navigator.clipboard.writeText(String(text||""));
   if(button){
-   const label=button.classList.contains("code-copy")?button.textContent:null;
+   const label=button.classList.contains("code-copy")?"Kopiera":null;
+   clearTimeout(button._copiedTimer);
    button.dataset.copied="true";if(label)button.textContent="Kopierat";
-   setTimeout(()=>{delete button.dataset.copied;if(label)button.textContent=label;},1400);
+   button._copiedTimer=setTimeout(()=>{delete button.dataset.copied;if(label)button.textContent=label;},1400);
   }else toast("Kopierat");
  }catch{toast("Kunde inte kopiera");}
 }
@@ -474,7 +521,7 @@ function createTurn(item,{live=true}={}){
  const turn={item,groups:[],open:[],count:0,startedAt:live?Date.now():null,endedAt:null,signalAt:null,state:live?"working":"restored",planDone:0,planTotal:0,game:false};
  const planCard=document.createElement("section");planCard.className="mission-plan-card";planCard.hidden=true;planCard.setAttribute("aria-label","Uppgiftsplan");
  const planHead=document.createElement("div");planHead.className="mission-plan-head";
- const planEyebrow=document.createElement("span");planEyebrow.className="mission-plan-eyebrow";planEyebrow.textContent="UPPGIFTSPLAN";
+ const planEyebrow=document.createElement("span");planEyebrow.className="mission-plan-eyebrow";planEyebrow.textContent="Uppgifter";
  const planCount=document.createElement("span");planCount.className="mission-plan-count";planCount.textContent="0 av 0 klara";
  const planTrack=document.createElement("span");planTrack.className="mission-plan-track";planTrack.setAttribute("role","progressbar");planTrack.setAttribute("aria-label","Slutförda uppgifter");planTrack.setAttribute("aria-valuemin","0");planTrack.setAttribute("aria-valuemax","0");planTrack.setAttribute("aria-valuenow","0");
  const planFill=document.createElement("span");planFill.className="mission-plan-fill";planTrack.append(planFill);
@@ -499,8 +546,9 @@ function newTurnGroup(turn,{before=null}={}){
  summary.setAttribute("aria-live","off");summary.append(dot,label,meta);
  const panel=document.createElement("div");panel.className="turn-panel";
  const steps=document.createElement("ol");steps.className="turn-steps";steps.setAttribute("aria-label","Steg");
- panel.append(turn.planCard,steps);work.append(summary,panel);
+ panel.append(steps);work.append(summary,panel);
  turn.item.insertBefore(work,before||turn.item.querySelector(".message-body"));
+ work.after(turn.planCard);
  const previous=turn.work;
  if(previous)settleTurnGroup(previous,"done");
  Object.assign(turn,{work,label,meta,panel,steps});turn.groups.push(work);
@@ -578,7 +626,7 @@ function freezeNarration(turn){
  if(!text)return;
  const note=document.createElement("div");note.className="turn-narration message-body markdown";
  renderChatMarkdown(note,text);delete note._markdown;note.classList.remove("message-body");
- if(body._renderTimer)clearTimeout(body._renderTimer);cancelAnimationFrame(body._frame);body._renderTimer=0;body._frame=0;body._raw="";body._shown=0;body.classList.remove("is-draft","markdown");body.replaceChildren();
+ if(body._renderTimer)clearTimeout(body._renderTimer);cancelAnimationFrame(body._frame);body._renderTimer=0;body._frame=0;body._raw="";body._shown=0;body._markdown=undefined;body._stable=null;body.classList.remove("is-draft","markdown");body.replaceChildren();
  if(!turn.steps.children.length){turn.item.insertBefore(note,turn.work);return;}
  turn.item.insertBefore(note,body);
  newTurnGroup(turn);
@@ -1713,7 +1761,7 @@ function finishChatResponse(assistant,body,meta,{recovered=false}={}){
  if(pendingHandoff?.assistant===assistant)endHandoffWaiting("ended");
  if(body._renderTimer)clearTimeout(body._renderTimer);if(body._frame)cancelAnimationFrame(body._frame);body._renderTimer=0;body._frame=0;
  body.classList.remove("is-draft");
- renderChatMarkdown(body,typeof meta.answer==="string"?normalizeChatSpacing(meta.answer):chatBodyText(body));
+ renderChatMarkdown(body,typeof meta.answer==="string"?normalizeChatSpacing(meta.answer):body._raw?draftText(body._raw):chatBodyText(body));
  for(const approval of Array.isArray(meta.ownerApprovals)?meta.ownerApprovals:[])renderOwnerApproval(assistant,approval);
  // One honest state: the moment the answer is final, nothing keeps claiming the run is still working.
  $("#commandInput").placeholder=meta.status==="awaiting_approval"?APPROVAL_WAITING_PLACEHOLDER:defaultCommandPlaceholder;

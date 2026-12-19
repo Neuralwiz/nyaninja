@@ -261,6 +261,53 @@ if (viewportWidth > 700) {
   await page.screenshot({ path: resolve(OUTPUT, 'empty.png') });
 }
 
+// Split a code identifier across frames. Completed prose and controls stay mounted.
+await page.evaluate(() => {
+  document.querySelector('#headerChatTitle').textContent = 'Spara utkast lokalt';
+  addChatMessage('user', 'Hur sparar jag ett utkast lokalt så att det finns kvar när jag öppnar sidan igen?');
+  const body = addChatMessage('assistant', '').querySelector('.message-body');
+  appendDraft(body, 'Använd `localStorage` för korta utkast. Spara texten när den ändras och läs tillbaka den när sidan öppnas.\n\n## Spara och återställ\n\n```js\nconst store = window.');
+});
+await page.waitForSelector('.code-block pre');
+await page.evaluate(() => {
+  const body = document.querySelector('.assistant .message-body');
+  const wrap = body.querySelector('.code-bar button');
+  wrap.click();
+  wrap.focus();
+  window.reading = [body.querySelector('p'), body.querySelector('pre'), wrap];
+  appendDraft(body, 'localStorage;\nconst key = "utkast";\n\ninput.value = store.getItem(key) ?? "";\ninput.oninput = () => {\n  store.setItem(key, input.value);\n};\n```\n\n- Ge varje projekt en **egen nyckel**.\n- Rensa utkastet med `store.removeItem(key)` när du har skickat texten.\n\nUndvik att spara lösenord eller andra känsliga uppgifter i webbläsaren.\n[[förslag: dolt');
+});
+await page.waitForSelector('.assistant .message-body ul');
+const reading = await page.evaluate(() => {
+  const body = document.querySelector('.assistant .message-body');
+  const [p, pre, wrap] = window.reading;
+  const mounted = p === body.firstElementChild && pre === body.querySelector('pre') &&
+    wrap === document.activeElement && wrap.getAttribute('aria-pressed') === 'true';
+  wrap.blur();
+  return { mounted, exact: pre.textContent.startsWith('const store = window.localStorage;'),
+    hidden: !body.textContent.includes('dolt'), fits: body.scrollWidth <= body.clientWidth + 1 };
+});
+check('draft preserves prose, code, focus and wrap across network chunks', Object.values(reading).every(Boolean), JSON.stringify(reading));
+await page.screenshot({path:resolve(OUTPUT, 'reading.png'), animations:'disabled'});
+const reset = await page.evaluate(() => {
+  const log = document.querySelector('#chatLog');
+  const body = log.querySelector('.assistant .message-body');
+  body.classList.remove('is-draft');
+  renderChatMarkdown(body, 'Ändrat svar.');
+  const replaced = body.textContent === 'Ändrat svar.';
+  const split = document.createElement('div');
+  appendDraft(split, '~~~js\nwindow.');
+  appendDraft(split, 'NyaKit.init();\n~~~');
+  const preserved = draftText(split._raw) === '~~~js\nwindow.NyaKit.init();\n~~~';
+  setPlainBody(split, '');
+  log.replaceChildren();
+  log.classList.remove('active');
+  document.querySelector('#headerChatTitle').textContent = '';
+  delete window.reading;
+  return replaced && preserved;
+});
+check('a corrected final answer supersedes all streamed blocks', reset);
+
 // 1. A research run: one quiet live line, real steps only, plumbing filtered, header says one thing.
 await send('Hur hög är Mount Everest? Kolla två källor.');
 await new Promise((resolveRequest, rejectRequest) => {
@@ -325,6 +372,10 @@ const done = await page.evaluate(() => {
 check('what NyaNinja wrote while working stays in the turn, between its step groups', done.order === 'steps > text:Jag läser Wikipedia först. > steps > answer', done.order);
 check('finished groups fold into plain summaries', done.summaries.join(' | ') === 'Sökte efter mount everest höjd, läste sv.wikipedia.org/wiki/Mount_Everest | Läste britannica.com/place/Mount-Everest' && done.closed && done.open === 0, done.summaries.join(' | '));
 check('…with the time it took', /^\d+ s$/.test(done.meta), done.meta);
+const completed = page.locator('#chatLog .mission-plan-card [data-status="done"]:visible');
+check('completed checklist remains readable after the groups fold', await completed.count() === 3 &&
+  await completed.first().evaluate(row => getComputedStyle(row, '::before').backgroundImage !== 'none' &&
+    getComputedStyle(row.querySelector('.turn-plan-title')).textDecorationLine === 'line-through'));
 check('three real steps, nothing else', done.steps === 3, String(done.steps));
 check('Förlopp on the stage shows the finished plan and what was used', done.progress.visible && done.progress.plan === 'done,done,done' && done.progress.used === 'Webbsökning,Webbsidor', JSON.stringify(done.progress));
 check('footer shows sources and the source check only', /2 lästa källor/.test(done.footer) && done.receipts.length === 1 && /Källgranskat · 1 av 1 uppgifter styrkta/.test(done.receipts[0]), done.footer.replace(/\n/g, ' / '));

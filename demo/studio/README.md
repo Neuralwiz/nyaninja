@@ -51,3 +51,7 @@ The in-chat Creative Studio is an optional visual workspace launched from the ch
 - The editor itself does not call the image model. The project agent owns paid generation, budget reservations, storage, hashes and verification. When the agent publishes an asset pack, its images appear in the chat gallery and Creative Studio's project library; selecting one imports it as an image layer that can be positioned and animated. Frame-accurate game animation still uses verified `game_asset_sequence` descriptors wired into the actual game source; the editor does not pretend a motion preset is a verified game animation.
 - Exported SVG preserves per-layer motion as SVG animation. PNG is a static raster export. The editor respects the device's reduced-motion preference.
 
+
+### Conversation verification
+
+The checklist belongs to the turn and stays visible when activity groups close. The stream reuses completed Markdown blocks and updates open code blocks in place. Copy and wrap act on the current code. A final answer can replace the whole draft. Run `npm run studio:chat-state-smoke` with the default viewport and with `STUDIO_SMOKE_VIEWPORT=390x844`. The browser uses scripted responses, including split code and correction, with no paid model calls. Compare `reading.png` and `research-done.png` in `artifacts/studio-chat-state/`. Physical iOS keyboard and VoiceOver review remains a manual follow-up.
