@@ -27,6 +27,9 @@ test('quantitative claims require the value and its unit to be supported togethe
   assert.equal(checkAnswerSources('Produkten kostar 5 995 kr.', sources).ok, false,
     'a matching number elsewhere must not validate a different currency');
   assert.equal(checkAnswerSources('Produkten kostar 5 995 USD.', sources).ok, true);
+  const mixed = { pages: [{ url: 'https://shop.example/mixed', text: 'Product A costs 5,995 USD; delivery is 300 kr.' }], searches: [], userTexts: [], today: '2026-12-19' };
+  assert.equal(checkAnswerSources('Product A costs 5,995 kr.', mixed).ok, false,
+    'a nearby unit belonging to a different amount must not validate this amount');
 });
 
 test('facts on read pages pass, search-only facts are counted separately, invented facts and unread links fail', () => {
