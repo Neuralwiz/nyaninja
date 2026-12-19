@@ -197,3 +197,32 @@ test('system context packet rejects graph tampering and reports unknown focus ID
   });
   assert.deepEqual(model.systemContext.scope.unknownFocusCapabilityIds, ['does-not-exist']);
 });
+
+
+test('runtime injects the shared context packet into the first actual model turn', async () => {
+  const { createNyaNinjaRuntime } = await import('../src/core/runtime.mjs');
+  const runtime = createNyaNinjaRuntime({ runId: 'system-context-agent-injection' });
+  let received = null;
+  const result = await runtime.runAgent({
+    runId: 'system-context-agent-injection',
+    goal: 'Explain how the agent loop connects to progress feedback.',
+    registry: registryFixture(),
+    authorizeTool: allow,
+    answerPolicy,
+    model: {
+      provider: 'test',
+      model: 'context-test',
+      complete: async input => {
+        received = input.messages;
+        return { kind: 'final', text: 'The shared context packet is present.' };
+      }
+    }
+  });
+  assert.equal(result.status, 'completed');
+  const message = received.find(item => item.role === 'system' &&
+    typeof item.content === 'string' && item.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL'));
+  assert.ok(message);
+  assert.match(message.content, /system-context-packet\/v1/);
+  assert.match(message.content, /gameplay-reality-feedback/);
+  assert.match(message.content, /descriptive_only/);
+});
