@@ -284,7 +284,8 @@ export function analyzeRepairFailure({ status = 'unknown', candidates = [], erro
   const normalizedError = cleanCode(errorCode);
   const candidateProgress = classifyCandidateProgress(candidates, identity);
   const verifiedDiagnosticResults = diagnosticResults
-    .filter(item => verifyRepairDiagnosticReceipt(item, { identity }));
+    .filter(item => ['completed', 'inconclusive'].includes(item?.status) &&
+      verifyRepairDiagnosticReceipt(item, { identity }));
   const rejectedDiagnosticCount = diagnosticResults.length - verifiedDiagnosticResults.length;
   const trustedDiagnosticObservations = verifiedDiagnosticResults
     .filter(item => item?.status === 'completed' && item?.executionStatus === 'completed' &&
