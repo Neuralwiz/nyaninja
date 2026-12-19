@@ -126,7 +126,7 @@ export async function runAgent({
  runId,goal,history=[],model,registry,authorizeTool,answerPolicy,patternEngine=null,toolCapabilities=null,findCausalLessons=null,
  journal=new RunJournal({runId,store:memoryJournalStore()}),idempotency=memoryIdempotencyStore(),policy=runPolicy(),now=()=>Date.now(),onEvent=null,signal=null,getWorkspaceRevision=null,
  missionMemory=false,missionIdentity=null,missionExecutionCatalog=[],checkpointStore=null,checkpointKey=runId,finishGuard=null,maxFinishGuardContinuations=2,
- voiceNote=null,repository=null,sourceCommitSha=null,workspaceRevision=null,specialistRoster=[],workerProfiles=[]
+ voiceNote=null,repository=null,sourceCommitSha=null,workspaceRevision=null,specialistRoster=[],workerProfiles=[],capabilityGraph=null,systemContextFocusCapabilityIds=[]
 }={}) {
  if(!runId||typeof goal!=='string'||!goal.trim())throw new Error('AGENT_INPUT_INVALID');
  if(typeof model?.complete!=='function'||typeof authorizeTool!=='function'||typeof answerPolicy?.validate!=='function'||
@@ -233,7 +233,8 @@ export async function runAgent({
  // This is descriptive context only; tool authorization remains enforced at every call.
  const systemSelfModel=buildSystemSelfModel({
   runId,model:{provider:model.provider,name:model.model},registry,toolCapabilities,missionMemory,missionIdentity,missionExecutionCatalog,
-  journal,policy,specialists:specialistRoster,workerProfiles,repository,sourceCommitSha,workspaceRevision
+  journal,policy,specialists:specialistRoster,workerProfiles,repository,sourceCommitSha,workspaceRevision,
+  capabilityGraph,systemContextFocusCapabilityIds
  });
  const systemSelfModelMessage={role:'system',content:formatSystemSelfModel(systemSelfModel)};
  const upsertSystemSelfModel=list=>{
@@ -299,14 +300,17 @@ export async function runAgent({
 
  await record({
   kind:'cognition',name:'system.self_model_snapshot',status:'completed',
-  input:{schema:systemSelfModel.schema,digest:systemSelfModel.digest,runId},
+  input:{schema:systemSelfModel.schema,digest:systemSelfModel.digest,runId,
+   systemContextDigest:systemSelfModel.systemContext?.digest ?? null},
   output:{
    availableToolCount:systemSelfModel.tools.available.length,
    unavailableToolCount:systemSelfModel.tools.unavailable.length,
    specialistCount:systemSelfModel.specialists.count,
    botProfileCount:systemSelfModel.bots.configuredCount,
    missionExecutionEnabled:systemSelfModel.missionExecution.enabled,
-   observedReceiptCount:systemSelfModel.journal.receiptCount
+   observedReceiptCount:systemSelfModel.journal.receiptCount,
+   systemContextCapabilityCount:systemSelfModel.systemContext?.scope.capabilityCount ?? 0,
+   systemContextConnectionCount:systemSelfModel.systemContext?.scope.connectionCount ?? 0
   }
  });
  const emit=event=>{try{onEvent?.(event);}catch{}};

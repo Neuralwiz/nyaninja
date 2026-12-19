@@ -156,3 +156,88 @@ test('agent receives a refreshed self-model in its actual first model context', 
   assert.match(message.content, /trusted authorizer/);
   assert.equal(received.at(-1).role, 'user');
 });
+
+
+test('shared system context packet gives the Operator four consistent evidence-bound views', async () => {
+  const { createNyaNinjaRuntime } = await import('../src/core/runtime.mjs');
+  const runtime = createNyaNinjaRuntime({ runId: 'system-context-runtime' });
+  const graph = runtime.getCapabilityGraph();
+  const model = buildSystemSelfModel({
+    runId: 'system-context-model', registry: registryFixture(),
+    capabilityGraph: graph
+  });
+  const packet = model.systemContext;
+  assert.equal(packet.schema, 'nyaninja/system-context-packet/v1');
+  assert.equal(packet.source.digest, graph.digest);
+  assert.equal(packet.authority, 'descriptive_only');
+  assert.equal(packet.permissionsChanged, false);
+  assert.equal(packet.execution, 'not_performed');
+  assert.ok(packet.structureMap.some(item => item.id === 'agent-loop'));
+  assert.ok(packet.structureMap.some(item => item.id === 'progress-ledger'));
+  assert.ok(packet.flowMap.some(edge => edge.from.capability === 'agent-loop'));
+  assert.ok(packet.capabilityMap.some(item => item.id === 'mission-inertia'));
+  assert.equal(packet.integrityMap.missingRequiredInputCount, 3);
+  assert.equal(packet.integrityMap.totalMissingRequiredInputCount, 3);
+  assert.ok(packet.integrityMap.isolatedCapabilityIds.includes('gameplay-reality-feedback'));
+  assert.match(formatSystemSelfModel(model), /"systemContext":\{"schema":"nyaninja\/system-context-packet\/v1"/);
+});
+
+test('system context packet rejects graph tampering and reports unknown focus IDs', async () => {
+  const { createNyaNinjaRuntime } = await import('../src/core/runtime.mjs');
+  const runtime = createNyaNinjaRuntime({ runId: 'system-context-integrity' });
+  const graph = runtime.getCapabilityGraph();
+  assert.throws(() => buildSystemSelfModel({
+    runId: 'tampered-context', registry: registryFixture(),
+    capabilityGraph: { ...graph, digest: '0'.repeat(64) }
+  }), /SYSTEM_CONTEXT_PACKET_GRAPH_DIGEST_INVALID/);
+  const model = buildSystemSelfModel({
+    runId: 'unknown-focus-context', registry: registryFixture(),
+    capabilityGraph: graph,
+    systemContextFocusCapabilityIds: ['does-not-exist']
+  });
+  assert.deepEqual(model.systemContext.scope.unknownFocusCapabilityIds, ['does-not-exist']);
+  const focused = buildSystemSelfModel({
+    runId: 'focused-context', registry: registryFixture(),
+    capabilityGraph: graph,
+    systemContextFocusCapabilityIds: ['agent-loop']
+  }).systemContext;
+  const focusedIds = focused.structureMap.map(item => item.id);
+  assert.equal(focused.scope.mode, 'focused_with_neighbors');
+  assert.ok(focusedIds.includes('mission-inertia'));
+  assert.ok(!focusedIds.includes('gameplay-reality-feedback'));
+  assert.equal(focused.integrityMap.missingRequiredInputCount, 0);
+  assert.equal(focused.integrityMap.totalMissingRequiredInputCount, 3);
+});
+
+
+test('runtime injects the shared context packet into the first actual model turn', async () => {
+  const { createNyaNinjaRuntime } = await import('../src/core/runtime.mjs');
+  const runtime = createNyaNinjaRuntime({ runId: 'system-context-agent-injection' });
+  let received = null;
+  const result = await runtime.runAgent({
+    runId: 'system-context-agent-injection',
+    goal: 'Explain how the agent loop connects to progress feedback.',
+    registry: registryFixture(),
+    authorizeTool: allow,
+    answerPolicy,
+    model: {
+      provider: 'test',
+      model: 'context-test',
+      complete: async input => {
+        received = input.messages;
+        return { kind: 'final', text: 'The shared context packet is present.' };
+      }
+    }
+  });
+  assert.equal(result.status, 'completed');
+  const contextReceipt = result.receipts.find(receipt => receipt.name === 'system.self_model_snapshot');
+  assert.ok(contextReceipt?.input.systemContextDigest);
+  assert.equal(contextReceipt.output.systemContextCapabilityCount, 9);
+  assert.equal(contextReceipt.output.systemContextConnectionCount, 9);
+  const message = received.find(item => item.role === 'system' &&
+    typeof item.content === 'string' && item.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL'));
+  assert.ok(message);
+  assert.match(message.content, /system-context-packet\/v1/);
+  assert.match(message.content, /gameplay-reality-feedback/);
+  assert.match(message.content, /descriptive_only/);
+});

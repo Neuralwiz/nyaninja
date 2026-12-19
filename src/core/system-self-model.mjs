@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
+import { buildSystemContextPacket } from './system-context-packet.mjs';
 
 const SCHEMA = 'nyaninja/system-self-model/v1';
 const MAX_TOOLS = 96;
@@ -107,7 +108,7 @@ function journalSnapshot(journal) {
  * infers access to machines, accounts, networks or files outside those adapters.
  */
 export function buildSystemSelfModel({
-  runId, model = null, registry, toolCapabilities = null, missionMemory = false,
+  runId, model = null, registry, toolCapabilities = null, missionMemory = false, capabilityGraph = null, systemContextFocusCapabilityIds = [],
   missionIdentity = null, missionExecutionCatalog = [], journal = null,
   policy = {}, specialists = [], workerProfiles = [], repository = null, sourceCommitSha = null,
   workspaceRevision = null
@@ -200,6 +201,9 @@ export function buildSystemSelfModel({
       toolTimeoutMs: Number.isSafeInteger(policy.toolTimeoutMs) ? policy.toolTimeoutMs : null
     },
     journal: journalSnapshot(journal),
+    systemContext: capabilityGraph ? buildSystemContextPacket({
+      capabilityGraph, focusCapabilityIds: systemContextFocusCapabilityIds
+    }) : null,
     operatingRules: [
       'This snapshot describes runtime configuration at the start of this run; it is not an authorization token.',
       'A listed tool is only registered and capability-eligible. The trusted authorizer rechecks every call and may still deny it.',
