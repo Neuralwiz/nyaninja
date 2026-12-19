@@ -10,6 +10,7 @@ import { runMissionTaskGraph as executeMissionTaskGraph } from './mission-task-s
 import { createMissionTaskDispatcher } from './mission-task-dispatcher.mjs';
 import { deriveMissionConcurrencyBudget } from './mission-concurrency-budget.mjs';
 import { createMissionPostureController } from './mission-posture-controller.mjs';
+import { buildPredictiveRealitySnapshot } from '../reality/predictive-reality-loop.mjs';
 import { evaluateMissionTwin as evaluateMissionTwinEvidence } from './mission-twin.mjs';
 import { deriveAttentionSignalsFromJournal, rankCognitiveAttention } from './cognitive-attention.mjs';
 import { consolidateMissionExperience as consolidateExperience } from '../reality/experience-consolidation.mjs';
@@ -350,6 +351,11 @@ export function createNyaNinjaRuntime({
       ttlMs: signal.ttlMs
     })));
     const posture = missionPosture.observe({ scope, signals: postureSignals, nowMs });
+    // PHANTOM-style journal reconciliation and bounded Shadow preparation share
+    // this run's canonical journal and current readiness projection.
+    const predictiveReality = await buildPredictiveRealitySnapshot({
+      journal: sharedJournal, scope, attention, posture, nowMs
+    });
     const preparation = posture.level === 'protective'
       ? ['pause_new_dispatch', 'preserve_current_checkpoint', 'require_fresh_verification_before_resume']
       : posture.level === 'cautious'
@@ -363,12 +369,24 @@ export function createNyaNinjaRuntime({
       output: {
         level: posture.level, score: posture.score,
         activeSignalCount: posture.activeSignalCount,
-        preparation, actionTaken: false, permissionsChanged: false
+        preparation,
+        predictiveReality: {
+          status: predictiveReality.status,
+          snapshotDigest: predictiveReality.snapshotDigest ?? null,
+          journalIntegrity: predictiveReality.phantom.journalIntegrity,
+          phantomStatus: predictiveReality.phantom.status,
+          shadowStatus: predictiveReality.shadow.status,
+          shadowBranchCount: predictiveReality.shadow.branches.length,
+          actionTaken: false,
+          permissionsChanged: false
+        },
+        actionTaken: false, permissionsChanged: false
       }
     });
     return Object.freeze({
       schema: 'nyaninja/mission-readiness/v1', scope, posture, attention,
       preparation: Object.freeze(preparation),
+      predictiveReality,
       journalReceipt: { id: receipt.id, hash: receipt.hash },
       execution: 'not_performed',
       permissionsChanged: false
