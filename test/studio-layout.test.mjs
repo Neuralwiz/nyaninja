@@ -101,6 +101,12 @@ test("Assistant answers stream in calm batches and render safe, attributed inlin
   assert.match(atlasCssSource, /\.chat-inline-image/);
   assert.match(atlasCssSource, /78ch/);
   assert.match(atlasCssSource, /\.message-body\.markdown h2/);
+  assert.match(atlasCssSource, /max-width:78ch/);
+  assert.match(atlasCssSource, /text-wrap:pretty/);
+  assert.match(atlasCssSource, /\.message-body\.markdown > h2/);
+  assert.match(atlasCssSource, /\.message-body\.markdown > :is\(ul,ol\) li/);
+  assert.match(atlasCssSource, /prefers-reduced-motion:reduce/);
+  assert.match(atlasCssSource, /max-height:320px/);
 });
 
 test("chat image embeds accept only first-party or Wikimedia media hosts", () => {
