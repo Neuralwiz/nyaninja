@@ -592,7 +592,9 @@ export function createNyaNinjaRuntime({
         sourceCommitSha: input?.sourceCommitSha ?? sourceCommitSha,
         workspaceRevision: input?.workspaceRevision ?? workspaceRevision,
         specialistRoster: specialists.map(specialist => ({ id: specialist.id, role: specialist.role, focus: specialist.focus, mode: specialist.mode })),
-        workerProfiles: trustedBotProfiles
+        workerProfiles: trustedBotProfiles,
+        capabilityGraph: input?.capabilityGraph ?? getCapabilityGraph(),
+        systemContextFocusCapabilityIds: input?.systemContextFocusCapabilityIds ?? []
       });
       await evaluateJournalAttention();
       await consolidateMissionExperience();
