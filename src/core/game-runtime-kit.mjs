@@ -158,6 +158,10 @@ export function installNyaKit(root) {
     const c = doc.createElement('canvas'); c.width = w; c.height = h; return c;
   }
   function loadImage(url) {
+    // Atlas frames are cropped from an already decoded image into an in-memory canvas.
+    // Accept that canvas directly so one atlas is decoded once, not once per frame.
+    if (url && typeof url === 'object' && Number.isFinite(url.width) &&
+        Number.isFinite(url.height) && typeof url.getContext === 'function') return Promise.resolve(url);
     return new Promise((resolve, reject) => {
       const img = new root.Image();
       img.decoding = 'async';
@@ -255,7 +259,7 @@ export function installNyaKit(root) {
         typeof evidence.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(evidence.sha256))) {
       throw new Error('NYAKIT_ASSET_EVIDENCE_INVALID');
     }
-    const qa = { id, url: String(url).slice(0, 320), kind, ...(evidence ? { assetEvidence: { assetId: evidence.assetId, sha256: evidence.sha256, ...(evidence.sequenceId ? { sequenceId: String(evidence.sequenceId).slice(0, 64) } : {}), ...(Number.isSafeInteger(evidence.frameIndex) ? { frameIndex: evidence.frameIndex } : {}) } } : {}), sourceWidth: img.naturalWidth || img.width, sourceHeight: img.naturalHeight || img.height, issues: [] };
+    const qa = { id, url: String(opts.sourceLabel ?? (typeof url === 'string' ? url : '[in-memory image source]')).slice(0, 320), kind, ...(evidence ? { assetEvidence: { assetId: evidence.assetId, sha256: evidence.sha256, ...(evidence.sequenceId ? { sequenceId: String(evidence.sequenceId).slice(0, 64) } : {}), ...(Number.isSafeInteger(evidence.frameIndex) ? { frameIndex: evidence.frameIndex } : {}) } } : {}), sourceWidth: img.naturalWidth || img.width, sourceHeight: img.naturalHeight || img.height, issues: [] };
     let canvas = work, anchorX = w / 2, anchorY = h;
     if (kind === 'tile' || kind === 'background' || kind === 'portrait' || opts.key === false) {
       if (kind === 'tile') {
@@ -265,6 +269,7 @@ export function installNyaKit(root) {
         else if (seam > 0.12) qa.issues.push('TILE_SEAM_VISIBLE');
       }
       qa.keyed = false; qa.alphaCoverage = 1;
+      if (opts.pivot) { anchorX = opts.pivot.x * w; anchorY = opts.pivot.y * h; }
     } else {
       let image;
       try { image = wctx.getImageData(0, 0, w, h); } catch { image = null; qa.issues.push('PIXELS_UNREADABLE'); }
@@ -360,6 +365,77 @@ export function installNyaKit(root) {
     sprites[id] = out;
     return out;
   }
+  // Procedural atlases contain many named frame rectangles in one immutable PNG.
+  // Decode the atlas once, crop each referenced frame, and feed the crops through the
+  // same sprite QA/anchor path used by ordinary animation sequences.
+  async function loadAtlasAnimation(id, url, descriptor, opts = {}) {
+    if (typeof id !== 'string' || !id || !descriptor || typeof descriptor !== 'object' ||
+        descriptor.schema !== 'ninja-sprite/v1' ||
+        !Number.isSafeInteger(descriptor.width) || !Number.isSafeInteger(descriptor.height) ||
+        descriptor.width < 1 || descriptor.height < 1 || descriptor.width > 4096 || descriptor.height > 4096 ||
+        !Array.isArray(descriptor.frames) || descriptor.frames.length < 1 || descriptor.frames.length > 512 ||
+        !descriptor.animations || typeof descriptor.animations !== 'object' || Array.isArray(descriptor.animations)) {
+      throw new Error('NYAKIT_ATLAS_DESCRIPTOR_INVALID');
+    }
+    const pivot = opts.pivot ?? descriptor.pivot;
+    if (!pivot || typeof pivot !== 'object' || Array.isArray(pivot) ||
+        !Number.isFinite(pivot.x) || !Number.isFinite(pivot.y) ||
+        pivot.x < 0 || pivot.x > 1 || pivot.y < 0 || pivot.y > 1) {
+      throw new Error('NYAKIT_ATLAS_PIVOT_INVALID');
+    }
+    const evidence = opts.assetEvidence;
+    if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence) ||
+        typeof evidence.assetId !== 'string' || !/^[a-z0-9][a-z0-9._-]{1,63}$/.test(evidence.assetId) ||
+        typeof evidence.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(evidence.sha256)) {
+      throw new Error('NYAKIT_ATLAS_ASSET_EVIDENCE_REQUIRED');
+    }
+    const height = Number(opts.height);
+    if (!Number.isFinite(height) || height <= 0 || height > 4096) throw new Error('NYAKIT_SPRITE_WORLD_HEIGHT_REQUIRED');
+    const image = await loadImage(url);
+    const imageWidth = image.naturalWidth || image.width, imageHeight = image.naturalHeight || image.height;
+    if (imageWidth !== descriptor.width || imageHeight !== descriptor.height) throw new Error('NYAKIT_ATLAS_DIMENSIONS_MISMATCH');
+    const frameByName = new Map();
+    for (const frame of descriptor.frames) {
+      if (!frame || typeof frame.name !== 'string' || !frame.name || frameByName.has(frame.name) ||
+          !Number.isSafeInteger(frame.x) || !Number.isSafeInteger(frame.y) ||
+          !Number.isSafeInteger(frame.width) || !Number.isSafeInteger(frame.height) ||
+          frame.x < 0 || frame.y < 0 || frame.width < 1 || frame.height < 1 ||
+          frame.x + frame.width > descriptor.width || frame.y + frame.height > descriptor.height) {
+        throw new Error('NYAKIT_ATLAS_FRAME_INVALID');
+      }
+      frameByName.set(frame.name, frame);
+    }
+    const out = { id, states: Object.create(null), height, fps: Number(opts.fps) || 8,
+      fpsByState: Object.create(null), loopByState: Object.create(null) };
+    for (const [state, animation] of Object.entries(descriptor.animations)) {
+      if (!/^[a-z][a-z0-9_-]{0,31}$/.test(state) || !animation ||
+          !Array.isArray(animation.frames) || animation.frames.length < 1 || animation.frames.length > 64 ||
+          !Number.isFinite(animation.fps) || animation.fps < 1 || animation.fps > 24 ||
+          (animation.loop !== undefined && typeof animation.loop !== 'boolean')) {
+        throw new Error('NYAKIT_ATLAS_ANIMATION_INVALID:' + state);
+      }
+      out.states[state] = [];
+      for (let index = 0; index < animation.frames.length; index++) {
+        const name = animation.frames[index], rect = frameByName.get(name);
+        if (!rect) throw new Error('NYAKIT_ATLAS_FRAME_REFERENCE_INVALID:' + state + ':' + name);
+        const crop = makeCanvas(rect.width, rect.height);
+        const cropContext = crop.getContext('2d');
+        if (!cropContext) throw new Error('NYAKIT_ATLAS_CANVAS_UNAVAILABLE');
+        cropContext.drawImage(image, rect.x, rect.y, rect.width, rect.height, 0, 0, rect.width, rect.height);
+        out.states[state].push(await loadSprite(id + ':' + state + ':' + index, crop, {
+          ...opts, height, key: false, pivot,
+          sourceLabel: 'atlas:' + evidence.assetId + '/' + name,
+          assetEvidence: { assetId: evidence.assetId, sha256: evidence.sha256, sequenceId: state, frameIndex: index }
+        }));
+      }
+      out.fpsByState[state] = animation.fps;
+      out.loopByState[state] = animation.loop !== false;
+    }
+    if (!Object.keys(out.states).length) throw new Error('NYAKIT_ATLAS_ANIMATIONS_EMPTY');
+    sprites[id] = out;
+    return out;
+  }
+
   function tileSeamScore(ctx, w, h) {
     try {
       const d = ctx.getImageData(0, 0, w, h).data;
@@ -716,7 +792,7 @@ export function installNyaKit(root) {
 
 
   const NyaKit = {
-    version: '1.0.0', rng, loadSprite, loadAnimation, sprites, draw, drawVfxEntity, drawShapeEntity, pattern, makeTileable,
+    version: '1.0.0', rng, loadSprite, loadAnimation, loadAtlasAnimation, sprites, draw, drawVfxEntity, drawShapeEntity, pattern, makeTileable,
     particles, lighting, fog, juice, sfx, unlockAudio, contract, harness, toClient, contactSheet, measureReadability, readability: readabilityReport,
     qa: () => ({ sprites: qaRows.slice(), issues: qaRows.flatMap(q => q.issues.map(issue => q.id + ':' + issue)) }),
     _telemetry: telemetry, _removeBackground: removeBackground, _alphaBounds: alphaBounds
