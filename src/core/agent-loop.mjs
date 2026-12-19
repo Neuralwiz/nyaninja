@@ -375,8 +375,7 @@ export async function runAgent({
   };
   const nextDigest=digest(canonicalJson(snapshot));
   if(nextDigest===runtimeToolMapDigest)return;
-  const message={role:'system',content:'CURRENT RUNTIME TOOL MAP (per-call authoritative): '+JSON.stringify({...snapshot,digest:nextDigest})+
-   '. This replaces any earlier runtime tool map. The actual tool definitions supplied with the current model call are authoritative; never call a tool omitted from them. A suppressed tool requires a materially different available route, not another attempt.'};
+  const message={role:'system',content:'CURRENT RUNTIME TOOL MAP (per-call authoritative): '+JSON.stringify({...snapshot,digest:nextDigest})};
   for(const list of [messages,baseMessages]){
    const index=list.findIndex(item=>item?.role==='system'&&typeof item.content==='string'&&item.content.startsWith('CURRENT RUNTIME TOOL MAP (per-call authoritative):'));
    if(index>=0)list[index]=message;
