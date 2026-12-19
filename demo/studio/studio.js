@@ -1657,6 +1657,7 @@ async function refreshMissionProof(assistant,missionId){
 }
 function finishChatResponse(assistant,body,meta,{recovered=false}={}){
  if(pendingHandoff?.assistant===assistant)endHandoffWaiting("ended");
+ if(body._renderTimer)clearTimeout(body._renderTimer);if(body._frame)cancelAnimationFrame(body._frame);body._renderTimer=0;body._frame=0;
  body.classList.remove("is-draft");
  renderChatMarkdown(body,typeof meta.answer==="string"?normalizeChatSpacing(meta.answer):chatBodyText(body));
  for(const approval of Array.isArray(meta.ownerApprovals)?meta.ownerApprovals:[])renderOwnerApproval(assistant,approval);
