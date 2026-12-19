@@ -466,7 +466,7 @@ export async function runAgent({
     // Only repeated final answers with no new successful tool evidence consume this guard.
     const progressSignature=digest(JSON.stringify({
      open:open.map(item=>({id:item.id,title:item.title,status:item.status})),
-     successfulToolReceipts:allReceipts.filter(receipt=>receipt.kind==='tool'&&receipt.status==='ok').slice(-16).map(receipt=>receipt.id)
+     successfulToolReceipts:allReceipts.filter(receipt=>receipt.kind==='tool'&&receipt.status==='ok'&&receipt.name!=='update_plan').slice(-16).map(receipt=>receipt.id)
     }));
     openPlanNoProgressContinuations=lastPlanProgressSignature===null||lastPlanProgressSignature!==progressSignature
      ?0:openPlanNoProgressContinuations+1;
