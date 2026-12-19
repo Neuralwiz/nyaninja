@@ -21,6 +21,9 @@ test('chat policy keeps bounded-game optimization narrow and backwards compatibl
   assert.equal(chatReasoningEffort({ message: 'What is security?' }), 'low');
   assert.equal(chatReasoningEffort({ message: 'How much does this cost?' }), 'low');
   assert.equal(chatReasoningEffort({ message: 'Review NyaNinja security architecture' }), 'medium');
+  assert.equal(chatReasoningEffort({ message: 'Write a movie review' }), 'low');
+  assert.equal(chatReasoningEffort({ message: 'How can I improve my sleep?' }), 'low');
+  assert.equal(chatReasoningEffort({ message: 'Improve NyaNinja recovery pipeline' }), 'medium');
   assert.equal(chatReasoningEffort({ message: 'Upgrade and improve the NyaNinja codebase architecture' }), 'medium');
   assert.equal(chatReasoningEffort({ message: 'Build a multiplayer open-world game' }), 'medium');
 });
@@ -52,6 +55,9 @@ test('chat model routing uses the economical model by default and escalates comp
   assert.equal(chatModelForMessage({ message: 'What is security?' }), 'grok-4.3');
   assert.equal(chatModelForMessage({ message: 'How much does this cost?' }), 'grok-4.3');
   assert.equal(chatModelForMessage({ message: 'Review NyaNinja security architecture' }), 'grok-4.7');
+  assert.equal(chatModelForMessage({ message: 'Write a movie review' }), 'grok-4.3');
+  assert.equal(chatModelForMessage({ message: 'How can I improve my sleep?' }), 'grok-4.3');
+  assert.equal(chatModelForMessage({ message: 'Improve NyaNinja recovery pipeline' }), 'grok-4.7');
   assert.equal(chatModelForMessage({ message: 'Skapa ett enkelt Snake-spel' }), 'grok-4.3');
   assert.equal(chatModelForMessage({ message: 'Refactor the NyaNinja agent-model gateway and verify the full chain' }), 'grok-4.7');
   assert.equal(chatModelForMessage({ message: 'Build a multiplayer open-world game' }), 'grok-4.7');
