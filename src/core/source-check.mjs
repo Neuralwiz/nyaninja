@@ -44,6 +44,52 @@ function corpusOf(texts) {
 }
 const hasNumber = (corpus, number) => new RegExp('(?<![\\d.])' + number.replace(/\./g, '\\.') + '(?![\\d]|\\.\\d)').test(corpus);
 
+const UNIT_ALIASES = Object.freeze({
+  kr: ['kr', 'kronor', 'sek'],
+  usd: ['usd', 'dollar', 'dollars'],
+  eur: ['eur', 'euro', 'euros'],
+  gbp: ['gbp', 'pound', 'pounds'],
+  '%': ['%', 'procent', 'percent'],
+  '°c': ['°c', 'celsius'],
+  km: ['km', 'kilometer', 'kilometers'],
+  kg: ['kg', 'kilogram', 'kilograms'],
+  mb: ['mb', 'megabyte', 'megabytes'],
+  gb: ['gb', 'gigabyte', 'gigabytes'],
+  ms: ['ms', 'milliseconds'],
+  hours: ['hours', 'hour', 'timmar', 'timme'],
+  minutes: ['minutes', 'minute', 'minuter', 'minut'],
+  seconds: ['seconds', 'second', 'sekunder', 'sekund']
+});
+const SYMBOL_UNITS = Object.freeze({
+  '$': UNIT_ALIASES.usd,
+  '€': UNIT_ALIASES.eur,
+  '£': UNIT_ALIASES.gbp
+});
+function hasNearbyToken(corpus, number, tokens) {
+  const pattern = new RegExp('(?<![\\d.])' + number.replace(/\./g, '\\.') + '(?![\\d]|\\.\\d)', 'g');
+  for (const match of corpus.matchAll(pattern)) {
+    const nearby = corpus.slice(Math.max(0, match.index - 48), Math.min(corpus.length, match.index + match[0].length + 48));
+    const words = new Set(nearby.match(/[\\p{L}\\p{N}]+/gu) ?? []);
+    if (tokens.some(token => {
+      const normalized = squash(token);
+      return /^[\\p{L}\\p{N}]+$/u.test(normalized) ? words.has(normalized) : nearby.includes(normalized);
+    })) return true;
+  }
+  return false;
+}
+function factBacked(corpus, fact) {
+  const numbers = numbersIn(fact);
+  if (!numbers.length || !numbers.every(number => hasNumber(corpus, number))) return false;
+  const symbol = /^\\s*([£$€])/.exec(fact)?.[1];
+  const unit = new RegExp('(' + UNITS + ')\\s*$', 'iu').exec(fact)?.[1];
+  const month = new RegExp('(' + MONTHS + ')', 'iu').exec(fact)?.[1];
+  const marker = symbol ? SYMBOL_UNITS[symbol] : unit
+    ? (UNIT_ALIASES[unit.toLocaleLowerCase('en')] ?? [unit])
+    : month ? [month] : null;
+  if (!marker) return true;
+  return hasNearbyToken(corpus, symbol ? numbers[0] : numbers[numbers.length - 1], marker);
+}
+
 /**
  * Evaluate an answer against the run's evidence.
  * evidence = { pages: [{url, text}], searches: [{text, urls}], userTexts: [string], today: 'YYYY-MM-DD' }
@@ -74,8 +120,8 @@ export function checkAnswerSources(answer, evidence = {}) {
       const numbers = numbersIn(fact);
       if (!numbers.length) continue;
       facts++;
-      if (numbers.every(number => hasNumber(pageCorpus, number))) onPages++;
-      else if (numbers.every(number => hasNumber(searchCorpus, number))) onSearchOnly++;
+      if (factBacked(pageCorpus, fact)) onPages++;
+      else if (factBacked(searchCorpus, fact)) onSearchOnly++;
       else sentenceUnbacked = true;
     }
     for (const quote of quotesIn(sentence)) {
