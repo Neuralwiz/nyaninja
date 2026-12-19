@@ -107,7 +107,7 @@ export function createMissionWaveCoordinator({
         mission: result.mission,
         previousWave: {
           waveIndex: mission.waveIndex, planDigest: mission.planDigest,
-          taskStatesDigest, evidenceDigest: previousWaveEvidenceDigest
+          taskStatesDigest: prepared.taskStatesDigest, evidenceDigest: previousWaveEvidenceDigest
         },
         nextWave: {
           waveIndex: result.mission.waveIndex,
