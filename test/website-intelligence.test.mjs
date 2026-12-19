@@ -142,7 +142,7 @@ test('browser task plan ranks only observed non-sensitive affordances and never 
   const snapshot = {
     title: 'Account',
     url: 'https://example.com/account?session=secret',
-    totalNodes: 7,
+    totalNodes: 9,
     nodes: [
       { ref: 'e1', role: 'link', name: 'Profile settings', href: 'https://example.com/profile' },
       { ref: 'e2', role: 'button', name: 'Save profile', submitsForm: true, form: { ref: 'f1', method: 'post', search: false, password: false } },
@@ -150,7 +150,9 @@ test('browser task plan ranks only observed non-sensitive affordances and never 
       { ref: 'e4', role: 'textbox', tag: 'input', name: 'BankID code', sensitive: true },
       { ref: 'e5', role: 'button', name: 'Disabled settings', disabled: true },
       { ref: 'e6', role: 'button', name: 'Consent overlay action', covered: 'Consent dialog' },
-      { ref: 'e7', role: 'dialog', name: 'Cookie preferences' }
+      { ref: 'e7', role: 'dialog', name: 'Cookie preferences' },
+      { ref: 'e8', role: 'textbox', tag: 'input', name: 'Covered profile field', covered: 'Cookie preferences' },
+      { ref: 'e9', role: 'link', name: 'Disabled profile link', href: 'https://example.com/disabled-profile', disabled: true }
     ]
   };
   const plan = buildBrowserTaskPlan(snapshot, 'open profile settings and update display name');
@@ -160,7 +162,7 @@ test('browser task plan ranks only observed non-sensitive affordances and never 
   assert.equal(plan.status, 'partial_match');
   assert.equal(plan.candidates[0].ref, 'e1');
   assert.ok(plan.candidates.some(item => item.ref === 'e3' && item.kind === 'field'));
-  assert.ok(!plan.candidates.some(item => ['e4', 'e5', 'e6'].includes(item.ref)), 'sensitive, disabled and covered controls are excluded');
+  assert.ok(!plan.candidates.some(item => ['e4', 'e5', 'e6', 'e8', 'e9'].includes(item.ref)), 'sensitive, disabled and covered controls are excluded');
   assert.ok(plan.warnings.includes('active_dialogs_may_block_background_controls'));
   assert.equal(plan.candidates.some(item => item.ownerApprovalRequired), false);
   const submit = buildBrowserTaskPlan(snapshot, 'save profile');
