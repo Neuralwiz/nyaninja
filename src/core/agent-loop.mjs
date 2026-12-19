@@ -373,7 +373,17 @@ export async function runAgent({
  }
  // Long-mission working memory (opt-in): plan, findings, stall and early-quit guards, context rebase.
  const planTool={...UPDATE_PLAN_TOOL,capabilities:[],effects:[],approvalPolicy:'policy',idempotency:'per_call'};
- const toolsForModel=()=>forceFinal?[]:[...registry.listForModel({capabilities:toolCapabilities}).filter(tool=>!suppressedTools.has(tool.name)),...(mission?[planTool]:[])];
+ const toolsForModel=()=>{
+  if(forceFinal)return [];
+  const available=registry.listForModel({capabilities:toolCapabilities});
+  // A current registry observation can disprove an earlier structural absence.
+  // Runtime failures remain suppressed: advertised availability alone cannot prove recovery.
+  for(const tool of available){
+   const reason=suppressedTools.get(tool.name);
+   if(reason==='TOOL_NOT_REGISTERED'||reason==='CAPABILITY_NOT_ENABLED_FOR_RUN')suppressedTools.delete(tool.name);
+  }
+  return [...available.filter(tool=>!suppressedTools.has(tool.name)),...(mission?[planTool]:[])];
+ };
  let runtimeToolMapDigest=null;
  const syncRuntimeToolMap=()=>{
   const snapshot={
