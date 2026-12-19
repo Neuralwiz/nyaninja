@@ -80,9 +80,11 @@ function factBacked(corpus, fact) {
   const symbol = /^\s*([£$€])/.exec(fact)?.[1];
   const unit = new RegExp('(' + UNITS + ')\\s*$', 'iu').exec(fact)?.[1];
   const month = new RegExp('(' + MONTHS + ')', 'iu').exec(fact)?.[1];
-  const marker = symbol ? SYMBOL_UNITS[symbol] : unit
-    ? (UNIT_ALIASES[unit.toLocaleLowerCase('en')] ?? [unit])
-    : month ? [month] : null;
+  const unitKey = unit?.toLocaleLowerCase('en');
+  const unitAliases = unitKey
+    ? (Object.values(UNIT_ALIASES).find(aliases => aliases.includes(unitKey)) ?? [unitKey])
+    : null;
+  const marker = symbol ? SYMBOL_UNITS[symbol] : unitAliases ?? (month ? [month] : null);
   if (!marker) return true;
   return hasNearbyToken(corpus, symbol ? numbers[0] : numbers[numbers.length - 1], marker);
 }
