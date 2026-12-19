@@ -522,7 +522,7 @@ export function createRepairVerificationOrchestrator({
       if (deliveryValidation.status !== delivery.status) {
         delivery.status = 'unknown';
         delivery.runnerEvidenceStatus = 'unknown';
-        delivery.runnerEvidenceReason = deliveryValidation.reason ?? 'MISSION_DELIVERY_VALIDATION_FAILED';
+        delivery.validationReason = deliveryValidation.reason ?? 'MISSION_DELIVERY_VALIDATION_FAILED';
         finalEvidence = evidenceDigest(delivery);
       }
       await append(projectId, missionId, 'mission.repair_verification_completed', {
