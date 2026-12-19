@@ -75,7 +75,9 @@ test('Superior Engineering Loop proves plan → Runner → durable settlement �
       async enqueue(input, missionFence) {
         queuedJob = {
           jobId: 'a'.repeat(32), projectId: input.projectId, missionId: input.missionId,
-          runId: input.runId, missionTask: structuredClone(input.missionTask),
+          runId: input.runId, source: structuredClone(input.source),
+          evaluator: structuredClone(input.evaluator),
+          missionTask: structuredClone(input.missionTask),
           missionFence: structuredClone(missionFence), payloadDigest: sha('runner-job-payload')
         };
         return { job: queuedJob, created: true };
