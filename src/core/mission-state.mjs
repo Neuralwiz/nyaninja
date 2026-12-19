@@ -852,7 +852,9 @@ export function reduceMission(current, event) {
           canonicalJson(candidate.plannedRunnerTaskIds) === canonicalJson(expectedRunnerTaskIds) &&
           (!expectedRunnerTaskIds.length ||
             (typeof candidate.runId === 'string' && candidate.runId === current.lastAgentRun?.runId &&
-             typeof candidate.attemptId === 'string' && candidate.attemptId === current.lastAgentRun?.attemptId)) &&
+             typeof candidate.attemptId === 'string' && candidate.attemptId === current.lastAgentRun?.attemptId) ||
+            (runnerStatus === 'unknown' && candidate.runId == null && candidate.attemptId == null &&
+             (!current.lastAgentRun?.runId || !current.lastAgentRun?.attemptId))) &&
           (runnerStatus !== 'not_run' || expectedRunnerTaskIds.length === 0) &&
           (runnerStatus !== 'verified' ||
             (Array.isArray(runnerEvidence) && runnerEvidence.length === expectedRunnerTaskIds.length &&
