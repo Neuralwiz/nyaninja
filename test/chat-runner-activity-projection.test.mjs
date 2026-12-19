@@ -128,3 +128,41 @@ test('repair diagnosis semantics survive the durable chat activity projection', 
   assert.equal(activity[0].details.diagnosticKind, 'bounded_reproduction');
   assert.equal(activity[0].details.evidenceSha256, evidenceSha256);
 });
+
+
+test('durable repair diagnosis activity preserves immutable experiment and evaluator bindings', () => {
+  const evidenceSha256 = digest();
+  const experimentSha256 = 'b'.repeat(64);
+  const targetDigest = 'c'.repeat(64);
+  const evaluatorSha256 = 'd'.repeat(64);
+  const activity = projectChatActivityFromEvents([{
+    eventId: 'repair-diagnosis-bound',
+    type: 'mission.agent_activity',
+    occurredAt: '2026-12-19T07:40:00.000Z',
+    payload: {
+      runId: 'run-current',
+      attemptId: 'attempt-current',
+      items: [{
+        index: 5,
+        activityType: 'repair.diagnostic_completed',
+        label: 'Testet stöder den misstänkta felorsaken',
+        tone: 'warning',
+        details: {
+          outcome: 'supports_hypothesis',
+          hypothesisId: 'runtime_race',
+          diagnosticKind: 'bounded_reproduction',
+          evidenceSha256,
+          experimentSha256,
+          targetDigest,
+          evaluatorSha256
+        }
+      }]
+    }
+  }], 120, { runId: 'run-current', attemptId: 'attempt-current' });
+
+  assert.equal(activity.length, 1);
+  assert.equal(activity[0].details.evidenceSha256, evidenceSha256);
+  assert.equal(activity[0].details.experimentSha256, experimentSha256);
+  assert.equal(activity[0].details.targetDigest, targetDigest);
+  assert.equal(activity[0].details.evaluatorSha256, evaluatorSha256);
+});
