@@ -128,9 +128,13 @@ export function createNyaNinjaRuntime({
     const getConcurrencyBudget = async context => {
       const telemetry = typeof getMissionConcurrencyTelemetry === 'function'
         ? await getMissionConcurrencyTelemetry(context) : null;
+      const delegatedBudget = !telemetry && typeof input.getConcurrencyBudget === 'function'
+        ? await input.getConcurrencyBudget(context) : null;
       const resourceBudget = telemetry
         ? deriveMissionConcurrencyBudget({ telemetry, planMaxParallelism: context.planMaxParallelism })
-        : { maxParallelism: context.planMaxParallelism, source: 'plan-ceiling' };
+        : delegatedBudget !== null
+          ? delegatedBudget
+          : { maxParallelism: context.planMaxParallelism, source: 'plan-ceiling' };
       const scope = 'mission:' + context.missionId;
       // Refresh built-in journal attention on every dispatch decision. Optional
       // external sensors add runner/resource observations; they do not replace it.
