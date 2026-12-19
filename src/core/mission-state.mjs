@@ -853,8 +853,10 @@ export function reduceMission(current, event) {
           (!expectedRunnerTaskIds.length ||
             (typeof candidate.runId === 'string' && candidate.runId === current.lastAgentRun?.runId &&
              typeof candidate.attemptId === 'string' && candidate.attemptId === current.lastAgentRun?.attemptId) ||
-            (runnerStatus === 'unknown' && candidate.runId == null && candidate.attemptId == null &&
-             (!current.lastAgentRun?.runId || !current.lastAgentRun?.attemptId))) &&
+            (runnerStatus === 'unknown' &&
+             (!current.lastAgentRun?.runId || !current.lastAgentRun?.attemptId) &&
+             (candidate.runId == null || candidate.runId === current.lastAgentRun?.runId) &&
+             (candidate.attemptId == null || candidate.attemptId === current.lastAgentRun?.attemptId))) &&
           (runnerStatus !== 'not_run' || expectedRunnerTaskIds.length === 0) &&
           (runnerStatus !== 'verified' ||
             (Array.isArray(runnerEvidence) && runnerEvidence.length === expectedRunnerTaskIds.length &&
