@@ -18,6 +18,8 @@ test('engineering finish guard requires verification after the latest source mut
   const guard = createEngineeringFinishGuard({ enabled: true });
   assert.equal(guard([write()]).reason, 'ENGINEERING_CHANGES_NOT_VERIFIED');
   assert.equal(guard([write(), command('npm test', 0)]), null);
+  assert.equal(guard([write(), command('npx tsc --noEmit', 0)]), null);
+  assert.equal(guard([write(), command('npm run lint', 0)]), null);
   assert.equal(guard([write(), command('npm test', 0), write()]).reason, 'ENGINEERING_SOURCE_CHANGED_AFTER_VERIFICATION');
 });
 
