@@ -1,4 +1,4 @@
-const EXT_SOURCE = new Set(['.js','.mjs','.cjs','.ts','.tsx','.jsx']);
+const EXT_SOURCE = new Set(['.js','.mjs','.cjs','.ts','.tsx','.jsx','.gd','.tscn','.tres','.godot']);
 const EXT_ASSET = new Set(['.png','.jpg','.jpeg','.webp','.avif','.svg','.gif','.glb','.gltf','.obj','.fbx','.wav','.mp3','.ogg','.mp4','.webm']);
 const SKIP=/(^|\/)(node_modules|\.git|dist|build|coverage|\.next|\.turbo)(\/|$)/i;
 const ext=p=>{const m=/\.([^.\/]+)$/.exec(p);return m?'.'+m[1].toLowerCase():'';};
