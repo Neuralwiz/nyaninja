@@ -4300,7 +4300,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         registry,
         verifier: missionRepairVerifier,
         verifierBinding: missionRepairVerifierBinding,
-        emit: event => emit(event)
+        emit: event => emit(event),
+        assertExecutionFence: assertCurrentMissionRunFence
       });
       const verification = await repairVerification.run({ projectId, missionId, signal });
       if (!verification.skipped && verification.status !== 'not_required') {
