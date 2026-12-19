@@ -33,6 +33,44 @@ async function mapWithConcurrency(items, limit, worker) {
   return output;
 }
 
+function validateCandidateAnalysis(candidate, files) {
+  const hasAnalysis = candidate?.counterHypothesis != null ||
+    candidate?.falsificationPlan != null || candidate?.sourceEvidence != null;
+  if (!hasAnalysis) return { counterHypothesis: null, falsificationPlan: null, sourceEvidence: [] };
+  if (typeof candidate.counterHypothesis !== 'string' || !candidate.counterHypothesis.trim() ||
+      typeof candidate.falsificationPlan !== 'string' || !candidate.falsificationPlan.trim() ||
+      !Array.isArray(candidate.sourceEvidence) || candidate.sourceEvidence.length < 1 ||
+      candidate.sourceEvidence.length > 8) throw new Error('REPAIR_CANDIDATE_ANALYSIS_INVALID');
+  const byPath = new Map(files.map(file => [file.path, file.content]));
+  const seen = new Set();
+  const sourceEvidence = candidate.sourceEvidence.map(item => {
+    if (!item || typeof item.path !== 'string' || typeof item.excerpt !== 'string' ||
+        item.excerpt.trim().length < 8 || item.excerpt.length > 500 ||
+        !['supports', 'contradicts'].includes(item.relation) || !byPath.has(item.path)) {
+      throw new Error('REPAIR_CANDIDATE_EVIDENCE_INVALID');
+    }
+    const key = item.path + '\n' + item.excerpt;
+    if (seen.has(key)) throw new Error('REPAIR_CANDIDATE_EVIDENCE_DUPLICATE');
+    seen.add(key);
+    const source = byPath.get(item.path);
+    const first = source.indexOf(item.excerpt);
+    if (first < 0 || source.indexOf(item.excerpt, first + item.excerpt.length) !== -1) {
+      throw new Error('REPAIR_CANDIDATE_EVIDENCE_NOT_GROUNDED');
+    }
+    const lineStart = source.slice(0, first).split('\n').length;
+    const lineEnd = lineStart + item.excerpt.split('\n').length - 1;
+    return { path: item.path, relation: item.relation, excerpt: item.excerpt, lineStart, lineEnd };
+  });
+  if (!sourceEvidence.some(item => item.relation === 'supports')) {
+    throw new Error('REPAIR_CANDIDATE_SUPPORTING_EVIDENCE_REQUIRED');
+  }
+  return {
+    counterHypothesis: candidate.counterHypothesis.trim().slice(0, 800),
+    falsificationPlan: candidate.falsificationPlan.trim().slice(0, 1000),
+    sourceEvidence
+  };
+}
+
 const GENERATED_PATH = /(^|\/)(?:node_modules|\.git|\.wrangler|\.next|coverage|dist|build|\.cache)(?:\/|$)/i;
 
 async function readProjectFile(root, projectPath) {
@@ -453,11 +491,23 @@ export async function runRepairAgent({
       if (candidateIds.has(id)) throw new Error('REPAIR_CANDIDATE_ID_DUPLICATE');
       candidateIds.add(id);
 
+      let analysis;
+      try { analysis = validateCandidateAnalysis(candidate, inspectFiles); }
+      catch (error) {
+        results[candidateIndex] = {
+          id, hypothesis: String(candidate?.hypothesis ?? '').slice(0, 1200),
+          counterHypothesis: null, falsificationPlan: null, sourceEvidence: [],
+          eligible: false,
+          reason: String(error?.code ?? error?.message ?? 'REPAIR_CANDIDATE_ANALYSIS_INVALID').slice(0, 160)
+        };
+        emit({ type: 'repair.candidate_rejected', candidateId: id, reason: results[candidateIndex].reason });
+        return;
+      }
       emit({ type: 'repair.candidate_started', candidateId: id, index: candidateIndex + 1, total: candidates.length });
       const applied = applyExactEdits(baselineFiles, candidate?.edits, policy);
       if (!applied.accepted) {
         results[candidateIndex] = ({
-          id, hypothesis: String(candidate?.hypothesis ?? ''), eligible: false,
+          id, hypothesis: String(candidate?.hypothesis ?? ''), ...analysis, eligible: false,
           reason: applied.reason, writeAuthorization: applied.authorization
         });
         emit({ type: 'repair.candidate_rejected', candidateId: id, reason: applied.reason });
@@ -473,7 +523,7 @@ export async function runRepairAgent({
       const integrity = inspectRepairPatchIntegrity(patch);
       if (!integrity.passed) {
         results[candidateIndex] = ({
-          id, hypothesis: String(candidate?.hypothesis ?? ''), patch, patchSha256,
+          id, hypothesis: String(candidate?.hypothesis ?? ''), ...analysis, patch, patchSha256,
           files: applied.files.map(({ path, sha256 }) => ({ path, sha256 })),
           writeAuthorization: applied.authorization, integrity,
           evaluation: {
@@ -492,6 +542,7 @@ export async function runRepairAgent({
         results[candidateIndex] = ({
           id,
           hypothesis: String(candidate?.hypothesis ?? ''),
+          ...analysis,
           patch,
           patchSha256,
           files: applied.files.map(({ path, sha256 }) => ({ path, sha256 })),
@@ -578,6 +629,7 @@ export async function runRepairAgent({
       results[candidateIndex] = ({
         id,
         hypothesis: String(candidate?.hypothesis ?? ''),
+        ...analysis,
         patch,
         patchSha256,
         files: applied.files.map(({ path, sha256 }) => ({ path, sha256 })),
