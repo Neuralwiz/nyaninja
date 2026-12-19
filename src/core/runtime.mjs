@@ -148,14 +148,15 @@ export function createNyaNinjaRuntime({
         if (!Array.isArray(signals)) throw new Error('RUNTIME_POSTURE_SIGNALS_INVALID');
         missionPosture.observe({ scope, signals });
       }
+      const currentPosture = missionPosture.getPosture(scope);
       return {
         ...missionPosture.getConcurrencyBudget({
           scope, planMaxParallelism: context.planMaxParallelism,
           resourceMaxParallelism
         }),
         source: (resourceBudget.source ?? 'caller-budget') + '+attention-posture',
-        posture: missionPosture.getPosture(scope).level,
-        postureScore: readiness.posture.score
+        posture: currentPosture.level,
+        postureScore: currentPosture.score
       };
     };
     const verifier = input.verifyTask ?? verifyMissionTask;
