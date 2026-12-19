@@ -21,6 +21,17 @@ test('gameplay probe binds source telemetry to a signed artifact and verifies th
   assert.equal(observation.artifactDigest,digest);
 });
 
+test('gameplay probe accepts project-defined letters and digits from the shared safe catalog', () => {
+  const code = buildArtifactGameplayProbeCode('https://preview.example/game/index.html', [
+    { type: 'press', key: 'KeyJ' }, { type: 'press', key: 'Digit9' }
+  ]);
+  assert.match(code, /KeyJ/);
+  assert.match(code, /Digit9/);
+  assert.throws(() => buildArtifactGameplayProbeCode('https://preview.example/game/index.html', [
+    { type: 'press', key: 'F12' }
+  ]), /BUILD_GAMEPLAY_PROBE_INPUT_INVALID/);
+});
+
 test('missing gameplay telemetry remains not_run rather than a false pass',()=>{
   const noTelemetry={...result,result:{...result.result,initialInspection:{...before,gameplayState:null},finalInspection:{...after,gameplayState:null}}};
   const observation=summarizeArtifactGameplayProbe(noTelemetry,digest,123,['movement']);
