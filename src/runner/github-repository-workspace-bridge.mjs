@@ -55,13 +55,22 @@ export async function materializeGitHubRepositoryWorkspace({
           !Array.isArray(batch.files) || batch.files.length !== manifest.files.length) {
         fail('GITHUB_WORKSPACE_IMPORT_PROVIDER_IDENTITY_MISMATCH');
       }
+      const manifestFiles = new Map(manifest.files.map(file => [file.path, file]));
+      const seenPaths = new Set();
       const files = batch.files.map(file => {
-        if (typeof file?.contentBase64 !== 'string' ||
+        const source = manifestFiles.get(file?.path);
+        if (!source || seenPaths.has(file.path) || file.size !== source.size ||
+            typeof file.gitBlobSha !== 'string' || file.gitBlobSha.toLowerCase() !== source.sha.toLowerCase() ||
+            typeof file.sha256 !== 'string' || !DIGEST.test(file.sha256)) {
+          fail('GITHUB_WORKSPACE_IMPORT_FILE_MANIFEST_MISMATCH');
+        }
+        seenPaths.add(file.path);
+        if (typeof file.contentBase64 !== 'string' ||
             !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(file.contentBase64)) {
           fail('GITHUB_WORKSPACE_IMPORT_FILE_ENCODING_INVALID');
         }
         const bytes = Buffer.from(file.contentBase64, 'base64');
-        if (bytes.toString('base64') !== file.contentBase64 || bytes.byteLength !== file.size) {
+        if (bytes.toString('base64') !== file.contentBase64 || bytes.byteLength !== source.size) {
           fail('GITHUB_WORKSPACE_IMPORT_FILE_SIZE_MISMATCH');
         }
         if (sha256(bytes) !== file.sha256) fail('GITHUB_WORKSPACE_IMPORT_FILE_DIGEST_MISMATCH');
@@ -70,6 +79,7 @@ export async function materializeGitHubRepositoryWorkspace({
         catch { fail('GITHUB_WORKSPACE_IMPORT_FILE_NOT_UTF8'); }
         return { path: file.path, content };
       });
+      if (seenPaths.size !== manifestFiles.size) fail('GITHUB_WORKSPACE_IMPORT_FILE_SET_MISMATCH');
       const receipt = await coordinator.importWorkspaceRepositorySnapshot({
         ...identity, importId, expectedRevision, files
       });
