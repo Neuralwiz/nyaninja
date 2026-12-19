@@ -171,4 +171,5 @@ test('browser task plan ranks only observed non-sensitive affordances and never 
   assert.ok(submit.warnings.includes('consequential_submission_requires_explicit_owner_approval'));
   assert.equal(buildBrowserTaskPlan(snapshot, 'please help me').status, 'insufficient_goal');
   assert.equal(buildBrowserTaskPlan(snapshot, 'download invoices').status, 'no_matches');
+  assert.equal(buildBrowserTaskPlan(snapshot, 'click button').status, 'insufficient_goal', 'generic control roles do not count as semantic matches');
 });
