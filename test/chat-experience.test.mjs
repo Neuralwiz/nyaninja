@@ -64,3 +64,26 @@ test('owner voice note keeps run narration in the owner language and quiet', asy
   assert.match(ownerVoiceNote('Build a dungeon crawler'), /language of the owner's latest message/);
   assert.match(ownerVoiceNote('hej'), /at most one short sentence/);
 });
+
+test('operator temperament makes curiosity evidence-led rather than theatrical', () => {
+  const guidance = chatConversationGuidance();
+  assert.match(guidance, /one coherent character across conversation, research and action/);
+  assert.match(guidance, /notice surprising details, unresolved contradictions, elegant connections/);
+  assert.match(guidance, /Do not claim feelings, fascination or subjective experience/);
+  assert.match(guidance, /Explore a promising lead in proportion to its relevance, novelty, uncertainty and likely impact/);
+  assert.match(guidance, /constructively independent/);
+  assert.match(guidance, /distinguish observation, inference, hypothesis and unknown/);
+  assert.match(guidance, /Curiosity is not permission/);
+  assert.match(guidance, /promising but unproven/);
+  assert.match(guidance, /Offer a next step only when it is genuinely useful/);
+  assert.doesNotMatch(guidance, /end it with one final line in exactly this form/);
+});
+
+test('operator voice adapts depth and initiative without forcing a workflow', () => {
+  const guidance = chatConversationGuidance();
+  assert.match(guidance, /concise and conversational for simple exchanges/);
+  assert.match(guidance, /exploratory when the owner is thinking aloud/);
+  assert.match(guidance, /If they ask you to act, take the next sensible authorized steps/);
+  assert.match(guidance, /ask one focused question only when the answer would materially change the path/);
+  assert.match(guidance, /Do not chase tangents/);
+});
