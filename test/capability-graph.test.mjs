@@ -1,0 +1,83 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createCapabilityGraph, findCapabilityPaths } from '../src/core/capability-graph.mjs';
+import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
+
+const maturity = {
+  implementation: 'present', integration: 'connected',
+  verification: 'passed', deployment: 'unverified'
+};
+const nodes = [
+  { id: 'observe', version: '1.0.0', domain: 'perception', title: 'Observe',
+    maturity, inputs: [], outputs: [{ id: 'events', type: 'event' }], evidence: [] },
+  { id: 'reason', version: '1.0.0', domain: 'cognition', title: 'Reason',
+    maturity, inputs: [{ id: 'events', type: 'event' }], outputs: [{ id: 'signals', type: 'signal' }], evidence: [] },
+  { id: 'act', version: '1.0.0', domain: 'execution', title: 'Act',
+    maturity, inputs: [{ id: 'signals', type: 'signal' }], outputs: [], evidence: [] }
+];
+const links = [
+  { from: { capability: 'observe', port: 'events' }, to: { capability: 'reason', port: 'events' } },
+  { from: { capability: 'reason', port: 'signals' }, to: { capability: 'act', port: 'signals' } }
+];
+
+test('capability graph validates typed ports and finds deterministic composable paths', () => {
+  const graph = createCapabilityGraph({ capabilities: nodes, connections: links });
+  assert.equal(graph.schema, 'nyaninja/capability-graph/v1');
+  assert.equal(graph.summary.capabilityCount, 3);
+  assert.equal(graph.summary.connectionCount, 2);
+  assert.equal(graph.summary.isolatedCount, 0);
+  assert.deepEqual(findCapabilityPaths(graph, { from: 'observe', to: 'act' }).paths, [['observe', 'reason', 'act']]);
+  assert.equal(graph.authority, 'descriptive_only');
+  assert.equal(graph.execution, 'not_performed');
+  assert.equal(graph.permissionsChanged, false);
+});
+
+test('capability graph rejects incompatible ports, unknown endpoints and duplicate links', () => {
+  assert.throws(() => createCapabilityGraph({
+    capabilities: nodes,
+    connections: [{ from: { capability: 'observe', port: 'events' }, to: { capability: 'act', port: 'missing' } }]
+  }), /CAPABILITY_GRAPH_PORT_TYPE_MISMATCH|CAPABILITY_GRAPH_CONNECTION_ENDPOINT_UNKNOWN/);
+  assert.throws(() => createCapabilityGraph({ capabilities: nodes, connections: [...links, ...links] }),
+    /CAPABILITY_GRAPH_CONNECTION_DUPLICATE/);
+  assert.throws(() => createCapabilityGraph({ capabilities: nodes, connections: [
+    { from: { capability: 'unknown', port: 'events' }, to: { capability: 'reason', port: 'events' } }
+  ] }), /CAPABILITY_GRAPH_CONNECTION_ENDPOINT_UNKNOWN/);
+});
+
+test('capability path queries are bounded and reject unknown nodes', () => {
+  const graph = createCapabilityGraph({ capabilities: nodes, connections: links });
+  assert.throws(() => findCapabilityPaths(graph, { from: 'observe', to: 'act', maxHops: 99 }),
+    /CAPABILITY_GRAPH_PATH_QUERY_INVALID/);
+  assert.throws(() => findCapabilityPaths(graph, { from: 'missing', to: 'act' }),
+    /CAPABILITY_GRAPH_PATH_ENDPOINT_UNKNOWN/);
+  const bounded = findCapabilityPaths(graph, { from: 'observe', to: 'act', maxExpansions: 1 });
+  assert.equal(bounded.expansions, 1);
+  assert.equal(bounded.truncated, true);
+  assert.throws(() => findCapabilityPaths({ ...graph, digest: '0'.repeat(64) }, { from: 'observe', to: 'act' }),
+    /CAPABILITY_GRAPH_DIGEST_INVALID/);
+});
+
+test('runtime exposes the real readiness-to-reality-to-scheduler capability chain without granting authority', () => {
+  const runtime = createNyaNinjaRuntime({ runId: 'capability-graph-runtime' });
+  const graph = runtime.getCapabilityGraph();
+  assert.equal(graph.capabilities.length, 9);
+  assert.equal(graph.connections.length, 9);
+  assert.deepEqual(findCapabilityPaths(graph, { from: 'run-journal', to: 'predictive-reality' }).paths[0],
+    ['run-journal', 'predictive-reality']);
+  assert.deepEqual(findCapabilityPaths(graph, { from: 'mission-posture', to: 'mission-task-scheduler' }).paths,
+    [['mission-posture', 'mission-task-scheduler']]);
+  assert.deepEqual(findCapabilityPaths(graph, { from: 'agent-loop', to: 'mission-inertia' }).paths,
+    [['agent-loop', 'progress-ledger', 'mission-inertia']]);
+  const gameFeedback = graph.capabilities.find(node => node.id === 'gameplay-reality-feedback');
+  assert.equal(gameFeedback.maturity.integration, 'not_connected');
+  assert.equal(graph.summary.isolatedCount, 1);
+  assert.equal(graph.summary.unconnectedRequiredInputCount, 3);
+  assert.deepEqual(graph.missingRequiredInputs.map(item => item.capability),
+    ['gameplay-reality-feedback', 'gameplay-reality-feedback', 'gameplay-reality-feedback']);
+  assert.equal(graph.capabilities.find(node => node.id === 'predictive-reality').maturity.integration, 'connected');
+  assert.equal(graph.capabilities.every(node => node.maturity.deployment === 'unverified'), true);
+  assert.equal(graph.authority, 'descriptive_only');
+  assert.equal(graph.execution, 'not_performed');
+  assert.equal(graph.permissionsChanged, false);
+  assert.match(graph.digest, /^[a-f0-9]{64}$/);
+});
