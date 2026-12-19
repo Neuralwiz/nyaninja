@@ -37,7 +37,7 @@ export function buildWebsiteMap(snapshot = {}) {
   const fields = nodes.filter(node => FIELD_ROLES.has(node.role) || ['input', 'textarea', 'select'].includes(node.tag))
     .slice(0, 24).map(node => ({
       ref: node.ref, role: node.role, label: labelOf(node), box: boxOf(node), inputType: clean(node.inputType, 32),
-      sensitive: node.sensitive === true, disabled: node.disabled === true, required: node.required === true, invalid: node.invalid === true,
+      sensitive: node.sensitive === true, disabled: node.disabled === true, covered: Boolean(node.covered), required: node.required === true, invalid: node.invalid === true,
       ...(Number.isSafeInteger(node.minLength) && node.minLength >= 0 ? { minLength: node.minLength } : {}),
       ...(Number.isSafeInteger(node.maxLength) && node.maxLength >= 0 ? { maxLength: node.maxLength } : {}),
       ...(Array.isArray(node.options) && node.options.length ? { options: node.options.slice(0, 20).map(option => clean(option, 80)) } : {}),
@@ -47,7 +47,7 @@ export function buildWebsiteMap(snapshot = {}) {
       } : null
     }));
   const links = nodes.filter(node => node.role === 'link' && typeof node.href === 'string' && (node.href.startsWith('https://') || node.href.startsWith('http://')))
-    .slice(0, 24).map(node => ({ ref: node.ref, label: labelOf(node), href: safePageUrl(node.href, 500), offscreen: node.offscreen === true })).filter(node => node.href);
+    .slice(0, 24).map(node => ({ ref: node.ref, label: labelOf(node), href: safePageUrl(node.href, 500), disabled: node.disabled === true, covered: Boolean(node.covered), offscreen: node.offscreen === true })).filter(node => node.href);
   const blockers = nodes.filter(node => node.disabled || node.covered || node.sensitive)
     .slice(0, 20).map(node => ({ ref: node.ref, label: labelOf(node), disabled: node.disabled === true, coveredBy: clean(node.covered, 80) || null, sensitive: node.sensitive === true }));
   const landmarks = [...new Map(nodes.filter(node => node.region?.role)
@@ -56,7 +56,8 @@ export function buildWebsiteMap(snapshot = {}) {
     .slice(0, 20).map(node => ({
       ref: node.ref, role: node.role, label: labelOf(node), hasPopup: clean(node.hasPopup, 24) || null,
       expanded: typeof node.expanded === 'boolean' ? node.expanded : null,
-      controls: clean(node.controls, 100) || null, region: node.region?.role || null
+      controls: clean(node.controls, 100) || null, region: node.region?.role || null,
+      disabled: node.disabled === true, covered: Boolean(node.covered), offscreen: node.offscreen === true
     }));
   const dialogGroups = new Map();
   for (const node of nodes) {
@@ -287,12 +288,16 @@ export function buildBrowserTaskPlan(snapshot = {}, goal = '') {
       reason: action.submitsForm ? 'form_submission_requires_owner_approval' : undefined
     });
   }
-  for (const link of map.affordances?.navigation ?? []) add('navigation', { ...link, role: 'link' });
+  for (const link of map.affordances?.navigation ?? []) {
+    if (link.disabled || link.covered) continue;
+    add('navigation', { ...link, role: 'link' });
+  }
   for (const field of map.affordances?.fields ?? []) {
-    if (field.sensitive || field.disabled) continue;
+    if (field.sensitive || field.disabled || field.covered) continue;
     add('field', field, { formLabel: field.form?.label });
   }
   for (const menu of map.affordances?.menus ?? []) {
+    if (menu.disabled || menu.covered) continue;
     if (menu.role === 'menuitem' || menu.hasPopup) add('menu', menu);
   }
 
