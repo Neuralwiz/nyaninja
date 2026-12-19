@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { isProjectResourceError } from '../adapters/game/artifact-gameplay-probe.mjs';
 import { WEB_DESIGN_AUDIT_EXPRESSION, WEB_PERF_PROBE, webDesignFindings } from '../core/web-design-audit.mjs';
 
@@ -327,7 +328,10 @@ export function summarizeBuildArtifactBrowserRun(result, artifactDigest, inspect
     pageErrors,
     consoleErrors,
     resourceErrors,
-    screenshotCaptured
+    screenshotCaptured,
+    screenshotDigest: screenshotCaptured
+      ? createHash('sha256').update(screenshot.mediaType + ':' + screenshot.data).digest('hex')
+      : null
   };
 }
 
