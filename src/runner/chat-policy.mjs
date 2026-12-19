@@ -72,7 +72,7 @@ function isGameEngineeringIntent(value = '') {
 /** Recognize hands-on codebase work so it receives the stronger reasoning route. */
 function isSoftwareEngineeringIntent(value = '') {
   const text = String(value ?? '');
-  const project = /\b(?:codebase|repository|repo|project|code|system|kodbas(?:en)?|koden|programvara)\b/i.test(text);
+  const project = /\b(?:codebase|repository|repo|project|nyaninja|code|system|kodbas(?:en)?|koden|kodförbättring\w*|programvara)\b/i.test(text);
   const action = /\b(?:audit|review|inspect|analy[sz]e|debug|fix|repair|refactor|improve|improvement|improvements|enhance|moderni[sz]e|optimi[sz]e|find bugs|find issues|code review|förbättra|förbättring(?:ar)?|granska|felsök|hitta fel|hitta buggar|åtgärda)\b/i.test(text);
   return project && action;
 }
