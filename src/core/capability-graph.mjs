@@ -121,19 +121,26 @@ function edgeKeysForSort(edge) {
 }
 
 /** Find bounded, deterministic data-flow paths between capability IDs. */
-export function findCapabilityPaths(graph, { from, to, maxHops = 8, maxPaths = 5 } = {}) {
+export function findCapabilityPaths(graph, {
+  from, to, maxHops = 8, maxPaths = 5, maxExpansions = 4096
+} = {}) {
   if (!isRecord(graph) || graph.schema !== CAPABILITY_GRAPH_SCHEMA ||
       !Array.isArray(graph.capabilities) || !Array.isArray(graph.connections) ||
       typeof from !== 'string' || typeof to !== 'string' ||
       !Number.isSafeInteger(maxHops) || maxHops < 1 || maxHops > 16 ||
-      !Number.isSafeInteger(maxPaths) || maxPaths < 1 || maxPaths > 20) {
+      !Number.isSafeInteger(maxPaths) || maxPaths < 1 || maxPaths > 20 ||
+      !Number.isSafeInteger(maxExpansions) || maxExpansions < 1 || maxExpansions > 20_000) {
     fail('CAPABILITY_GRAPH_PATH_QUERY_INVALID');
   }
-  const ids = new Set(graph.capabilities.map(node => node.id));
+  const validated = createCapabilityGraph({
+    capabilities: graph.capabilities, connections: graph.connections
+  });
+  if (graph.digest !== validated.digest) fail('CAPABILITY_GRAPH_DIGEST_INVALID');
+  const ids = new Set(validated.capabilities.map(node => node.id));
   if (!ids.has(from) || !ids.has(to)) fail('CAPABILITY_GRAPH_PATH_ENDPOINT_UNKNOWN');
-  if (from === to) return Object.freeze([[from]]);
+  if (from === to) return Object.freeze({ paths: Object.freeze([[from]]), truncated: false, expansions: 0 });
   const adjacency = new Map();
-  for (const edge of graph.connections) {
+  for (const edge of validated.connections) {
     const list = adjacency.get(edge.from.capability) ?? [];
     list.push(edge.to.capability);
     adjacency.set(edge.from.capability, list);
@@ -141,10 +148,14 @@ export function findCapabilityPaths(graph, { from, to, maxHops = 8, maxPaths = 5
   for (const list of adjacency.values()) list.sort();
   const paths = [];
   const queue = [[from]];
-  while (queue.length && paths.length < maxPaths) {
-    const path = queue.shift();
+  let cursor = 0;
+  let expansions = 0;
+  while (cursor < queue.length && paths.length < maxPaths && expansions < maxExpansions) {
+    const path = queue[cursor++];
     if (path.length - 1 >= maxHops) continue;
     for (const next of adjacency.get(path.at(-1)) ?? []) {
+      if (expansions >= maxExpansions) break;
+      expansions++;
       if (path.includes(next)) continue;
       const candidate = [...path, next];
       if (next === to) paths.push(Object.freeze(candidate));
@@ -152,5 +163,9 @@ export function findCapabilityPaths(graph, { from, to, maxHops = 8, maxPaths = 5
       if (paths.length >= maxPaths) break;
     }
   }
-  return Object.freeze(paths);
+  return Object.freeze({
+    paths: Object.freeze(paths),
+    truncated: cursor < queue.length || paths.length >= maxPaths && cursor < queue.length,
+    expansions
+  });
 }
