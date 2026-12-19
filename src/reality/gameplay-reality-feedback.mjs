@@ -54,19 +54,18 @@ export function buildGameplayRealityFeedback({
     const status = statuses.every(value => value === 'proven') ? 'verified'
       : statuses.some(value => value === 'failed') ? 'failed'
         : 'not_run';
-    const evidence = rows.map(row => {
-      const observed = row.status === 'proven' || row.status === 'failed';
-      return {
-        kind: 'playtest_claim',
-        ref: 'playtest:' + ledger.artifactDigest + ':' + row.id,
-        status: row.status === 'proven' ? 'observed'
-          : row.status === 'failed' ? 'failed' : 'not_run',
-        artifactDigest: ledger.artifactDigest,
-        ...(Array.isArray(row.frames) && row.frames.some(frame => DIGEST.test(frame?.sha256 ?? ''))
-          ? { sha256: row.frames.find(frame => DIGEST.test(frame?.sha256 ?? '')).sha256 } : {}),
-        note: String(row.reason ?? row.label ?? 'Playtest claim').slice(0, 360)
-      };
-    });
+    const evidenceRows = status === 'failed' ? rows.filter(row => row.status === 'failed')
+      : status === 'verified' ? rows : rows;
+    const evidence = evidenceRows.map(row => ({
+      kind: 'playtest_claim',
+      ref: 'playtest:' + ledger.artifactDigest + ':' + row.id,
+      status: row.status === 'proven' ? 'observed'
+        : row.status === 'failed' ? 'failed' : 'not_run',
+      artifactDigest: ledger.artifactDigest,
+      ...(Array.isArray(row.frames) && row.frames.some(frame => DIGEST.test(frame?.sha256 ?? ''))
+        ? { sha256: row.frames.find(frame => DIGEST.test(frame?.sha256 ?? '')).sha256 } : {}),
+      note: String(row.reason ?? row.label ?? 'Playtest claim').slice(0, 360)
+    }));
     const finding = rows.map(row => row.id + ': ' + row.status +
       (row.reason ? ' (' + row.reason + ')' : '')).join('; ').slice(0, 800);
     return {
