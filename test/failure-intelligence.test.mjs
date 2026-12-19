@@ -21,6 +21,9 @@ function trustedDiagnostic({ identity, outcome, kind = 'holdout_failure_reproduc
     code: 'DIAGNOSTIC_' + outcome.toUpperCase(), executionStatus: 'completed',
     summary: 'Trusted diagnostic completed: ' + outcome,
     artifactDigest: identity.artifactDigest ?? null,
+    sourceDigest: identity.sourceDigest ?? null,
+    evaluatorDigest: identity.evaluatorDigest ?? null,
+    planDigest: identity.planDigest ?? null,
     sourceCommitSha: identity.sourceCommitSha ?? null,
     workspaceRevision: identity.workspaceRevision ?? null
   };
