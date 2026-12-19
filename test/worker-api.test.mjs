@@ -1393,9 +1393,12 @@ test('public chat runs the durable agent, invokes web search and forwards screen
     assert.equal(callsToXai[0].body.stream, true);
     assert.equal(callsToXai[0].body.tools[0].name, 'search_web');
     const offeredToolNames = new Set(callsToXai[0].body.tools.map(tool => tool.name));
-    assert.ok(offeredToolNames.has('mission_autonomous_research_plan'), 'active Missions expose the capability-bound research planner');
-    assert.ok(offeredToolNames.has('mission_research_independent_verify'), 'independent research verification is discoverable in the active Mission');
-    assert.ok(offeredToolNames.has('mission_research_memory_update'), 'research memory is discoverable in the active Mission');
+    for (const name of [
+      'game_world_experiment', 'mission_perception_experiment', 'mission_active_experiment_select',
+      'game_ecosystem_experiment', 'mission_habitat_experiment', 'mission_failure_cascade_experiment',
+      'mission_model_adequacy_review', 'mission_autonomous_research_plan',
+      'mission_research_independent_verify', 'mission_research_memory_update', 'mission_research_role_protocol'
+    ]) assert.ok(offeredToolNames.has(name), `active Missions expose ${name} through mission.research`);
     assert.ok(!offeredToolNames.has('mission_research_lifecycle_transition'), 'write-risk lifecycle transitions remain withheld');
     assert.ok(callsToXai[0].body.input.some(item =>
       Array.isArray(item.content) && item.content.some(part => part.type === 'input_image' && part.image_url === 'data:image/jpeg;base64,AAAA')
