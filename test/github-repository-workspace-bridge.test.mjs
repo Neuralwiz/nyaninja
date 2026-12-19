@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { canonicalJson } from '../src/core/journal.mjs';
 import {
   githubRepositoryWorkspaceImportId,
   materializeGitHubRepositoryWorkspace
@@ -8,14 +9,20 @@ import {
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 const sourceContent = 'export default 1;';
+const manifest = {
+  schema: 'nyaninja/github-repository-manifest/v1',
+  provider: 'github',
+  repository: 'Neuralwiz/example',
+  resolvedCommitSha: 'a'.repeat(40),
+  upstreamTreeSha: 'b'.repeat(40),
+  complete: true, status: 'ready',
+  fileCount: 1, totalBytes: Buffer.byteLength(sourceContent),
+  excludedPaths: [], unsupportedPaths: [],
+  files: [{ path: 'src/index.js', sha: 'c'.repeat(40), size: Buffer.byteLength(sourceContent) }]
+};
 const snapshot = {
-  manifest: {
-    repository: 'Neuralwiz/example',
-    resolvedCommitSha: 'a'.repeat(40),
-    upstreamTreeSha: 'b'.repeat(40),
-    files: [{ path: 'src/index.js', sha: 'c'.repeat(40), size: Buffer.byteLength(sourceContent) }]
-  },
-  manifestSha256: 'd'.repeat(64)
+  manifest,
+  manifestSha256: sha256(canonicalJson(manifest))
 };
 
 test('GitHub workspace import id is stable and bound to the complete source identity', () => {
@@ -43,7 +50,7 @@ test('verified GitHub blobs are committed and read back before materialization s
     manifestSha256: snapshot.manifestSha256
   });
   const workspaceReceipt = {
-    status: 'imported', importId: expectedImportId,
+    status: 'imported', importId: expectedImportId, projectId, snapshotId,
     repository: snapshot.manifest.repository,
     commitSha: snapshot.manifest.resolvedCommitSha,
     treeSha: snapshot.manifest.upstreamTreeSha,
