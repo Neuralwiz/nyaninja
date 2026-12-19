@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { canonicalJson } from '../../core/journal.mjs';
 import { createBrowserStagnationGuard } from './browser-stagnation-guard.mjs';
+import { BrowserWorldState } from './browser-world-state.mjs';
 import { buildWebsiteMap } from './website-intelligence.mjs';
 import { buildWebsiteAuditPlan, normalizeWebsiteAuditUrl, summarizeWebsiteAuditPage, websiteAuditOriginMatches } from './website-audit.mjs';
 import { normalizeBrowserNavigationUrl } from './browser-url-policy.mjs';
@@ -63,6 +64,15 @@ export function createBrowserTools({
   // Durable scope is Mission-bound; this local copy avoids a storage read on every tool call.
   let tabScope = null;
   let tabScopeLoaded = false;
+  const worldState = new BrowserWorldState();
+  const staleSnapshotResult = (action, reason) => ({ status: 'stale_ref', reason, action, url: null, title: null, changes: null, screenshot: null });
+  const assertFreshSnapshot = action => {
+    if (action?.type === 'navigate') return null;
+    const current = worldState.current('active');
+    if (!current) return staleSnapshotResult(action, 'BROWSER_SNAPSHOT_REQUIRED');
+    if (action?.ref && !worldState.hasRef(action.ref, 'active')) return staleSnapshotResult(action, 'BROWSER_REF_NOT_IN_LATEST_SNAPSHOT');
+    return null;
+  };
   const loadTabScope = async () => {
     if (!tabScopeLoaded && typeof getTabScope === 'function') {
       tabScope = await getTabScope();
