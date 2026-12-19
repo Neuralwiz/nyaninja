@@ -195,7 +195,8 @@ export async function runAgent({
    stalled=Number.isSafeInteger(checkpoint.stalled)?checkpoint.stalled:0;
    progressLedger=createProgressLedger(checkpoint.progress);
    inertiaController=createMissionInertiaController(checkpoint.inertia);
-   openPlanContinuations=Number.isSafeInteger(checkpoint.openPlanContinuations)?checkpoint.openPlanContinuations:0;
+   openPlanNoProgressContinuations=Number.isSafeInteger(checkpoint.openPlanNoProgressContinuations)?Math.max(0,checkpoint.openPlanNoProgressContinuations):0;
+   lastPlanProgressSignature=/^[a-f0-9]{64}$/.test(checkpoint.lastPlanProgressSignature??'')?checkpoint.lastPlanProgressSignature:null;
    forceFinal=checkpoint.forceFinal??null;
    timeNoteSent=checkpoint.timeNoteSent===true;
    lastStepStart=Number.isSafeInteger(checkpoint.lastStepStart)?checkpoint.lastStepStart:baseMessages.length;
@@ -326,7 +327,7 @@ export async function runAgent({
    return {
     schema:'nyaninja/agent-checkpoint/v1',runId:checkpointKey,sequence,nextStep:step+1,goalDigest,workspaceRevision,
     messages:structuredClone(savedMessages),baseMessages:structuredClone(checkpointMessages(baseMessages,level)),
-    mission:mission?structuredClone(mission):null,toolCalls,stalled,progress:progressLedger.snapshot(),inertia:inertiaController.snapshot(),openPlanContinuations,
+    mission:mission?structuredClone(mission):null,toolCalls,stalled,progress:progressLedger.snapshot(),inertia:inertiaController.snapshot(),openPlanNoProgressContinuations,lastPlanProgressSignature,
     // The latest step keeps its place counted from the end when older steps were left out.
     forceFinal,timeNoteSent,lastStepStart:Math.max(0,savedMessages.length-(messages.length-lastStepStart)),
     remainingActiveMs:remainingRunMs()
