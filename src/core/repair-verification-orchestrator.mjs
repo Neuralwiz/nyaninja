@@ -410,7 +410,10 @@ export function createRepairVerificationOrchestrator({
         }
         const delivery = {
           schema: 'nyaninja/mission-delivery-evidence/v1',
-          projectId, missionId, planDigest: mission.planDigest ?? null, actionDigest: state.actionDigest,
+          projectId, missionId, planDigest: mission.planDigest ?? null,
+          plannedRunnerTaskIds: plannedRunnerTaskIds(mission),
+          runId: mission.lastAgentRun?.runId ?? null, attemptId: mission.lastAgentRun?.attemptId ?? null,
+          actionDigest: state.actionDigest,
           capsuleSha256: state.capsuleSha256, sourceRevision: state.sourceRevision,
           snapshotDigest, attempt, artifactDigest: null,
           buildEvidenceDigest: null, browserEvidenceDigest: null,
@@ -570,7 +573,10 @@ export function createRepairVerificationOrchestrator({
       }
       const delivery = {
         schema: 'nyaninja/mission-delivery-evidence/v1',
-        projectId, missionId, planDigest: mission.planDigest ?? null, actionDigest: state.actionDigest,
+        projectId, missionId, planDigest: mission.planDigest ?? null,
+        plannedRunnerTaskIds: plannedRunnerTaskIds(mission),
+        runId: mission.lastAgentRun?.runId ?? null, attemptId: mission.lastAgentRun?.attemptId ?? null,
+        actionDigest: state.actionDigest,
         capsuleSha256: state.capsuleSha256, sourceRevision: state.sourceRevision,
         snapshotDigest, attempt,
         artifactDigest: checks.find(check => check.id === 'project_build')?.artifactDigest ?? null,
