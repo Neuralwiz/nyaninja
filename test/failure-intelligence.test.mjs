@@ -1,9 +1,45 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { analyzeRepairFailure, FAILURE_INTELLIGENCE_SCHEMA } from '../src/repair/failure-intelligence.mjs';
+import { canonicalJson } from '../src/repair/change-capsule.mjs';
+import { createHash } from 'node:crypto';
 
 const patchA = 'a'.repeat(64);
 const patchB = 'b'.repeat(64);
+
+const digest = value => createHash('sha256').update(value).digest('hex');
+function trustedDiagnostic({ identity, outcome, kind = 'holdout_failure_reproduction', hypothesisId = 'candidate_breaks_hidden_scenario' }) {
+  const evaluatorSha256 = identity.evaluatorDigest;
+  const targetDigest = identity.targetDigest;
+  const evidence = {
+    operationId: kind, outcome,
+    evaluation: { status: 'completed', exitCode: 0, testsPassed: true, evaluatorSha256, evaluatorTrusted: true }
+  };
+  const evidenceSha256 = digest(canonicalJson(evidence));
+  const observation = {
+    source: 'trusted_repair_diagnostic', kind, status: 'unknown',
+    code: 'DIAGNOSTIC_' + outcome.toUpperCase(), executionStatus: 'completed',
+    summary: 'Trusted diagnostic completed: ' + outcome,
+    artifactDigest: identity.artifactDigest ?? null,
+    sourceCommitSha: identity.sourceCommitSha ?? null,
+    workspaceRevision: identity.workspaceRevision ?? null
+  };
+  const experiment = {
+    schema: 'nyaninja/repair-diagnostic-experiment/v1',
+    hypothesisId, kind, targetDigest, evaluatorSha256, identity,
+    executionSource: 'pinned_baseline_evaluator', adapter: null, outcome, evidenceSha256
+  };
+  return {
+    schema: 'nyaninja/trusted-diagnostic-execution/v1',
+    status: outcome === 'inconclusive' ? 'inconclusive' : 'completed',
+    executionStatus: 'completed', kind, hypothesisId, outcome,
+    evidence, evidenceSha256, observation, identity,
+    baselineDigest: targetDigest, evaluatorSha256,
+    executionSource: 'pinned_baseline_evaluator',
+    experiment, experimentSha256: digest(canonicalJson(experiment))
+  };
+}
+
 
 test('failure fingerprints are deterministic and ignore candidate identifiers and ordering', () => {
   const first = analyzeRepairFailure({
@@ -186,7 +222,9 @@ test('causal evidence graph traces observations through signals to hypotheses wi
   const identity = {
     artifactDigest: 'c'.repeat(64),
     sourceCommitSha: 'd'.repeat(40),
-    workspaceRevision: 7
+    workspaceRevision: 7,
+    targetDigest: 'e'.repeat(64),
+    evaluatorDigest: 'f'.repeat(64)
   };
   const input = {
     status: 'no_candidate',
@@ -226,7 +264,9 @@ test('trusted diagnostic outcomes update only the targeted hypothesis and remain
   const identity = {
     artifactDigest: 'c'.repeat(64),
     sourceCommitSha: 'd'.repeat(40),
-    workspaceRevision: 7
+    workspaceRevision: 7,
+    targetDigest: 'e'.repeat(64),
+    evaluatorDigest: 'f'.repeat(64)
   };
   const result = analyzeRepairFailure({
     status: 'no_candidate',
@@ -238,23 +278,7 @@ test('trusted diagnostic outcomes update only the targeted hypothesis and remain
       }
     }],
     identity,
-    diagnosticResults: [{
-      status: 'completed',
-      executionStatus: 'completed',
-      kind: 'holdout_failure_reproduction',
-      hypothesisId: 'candidate_breaks_hidden_scenario',
-      outcome: 'supports_hypothesis',
-      evidenceSha256: patchB,
-      observation: {
-        source: 'trusted_repair_diagnostic',
-        status: 'unknown',
-        executionStatus: 'completed',
-        code: 'DIAGNOSTIC_SUPPORTS_HYPOTHESIS',
-        artifactDigest: identity.artifactDigest,
-        sourceCommitSha: identity.sourceCommitSha,
-        workspaceRevision: identity.workspaceRevision
-      }
-    }]
+    diagnosticResults: [trustedDiagnostic({ identity, outcome: 'supports_hypothesis' })]
   });
   const hypothesis = result.hypotheses.find(item => item.id === 'candidate_breaks_hidden_scenario');
   assert.equal(hypothesis.status, 'supported_by_trusted_diagnostic');
@@ -271,7 +295,9 @@ test('trusted diagnostic history is carried into planning and retires a refuted 
   const identity = {
     artifactDigest: 'c'.repeat(64),
     sourceCommitSha: 'd'.repeat(40),
-    workspaceRevision: 7
+    workspaceRevision: 7,
+    targetDigest: 'e'.repeat(64),
+    evaluatorDigest: 'f'.repeat(64)
   };
   const result = analyzeRepairFailure({
     status: 'no_candidate',
@@ -280,22 +306,7 @@ test('trusted diagnostic history is carried into planning and retires a refuted 
       evaluation: { status: 'failed', sandbox: { holdoutPassed: 1, holdoutTotal: 2, holdoutFailures: ['edge-case'] } }
     }],
     identity,
-    diagnosticResults: [{
-      status: 'completed', executionStatus: 'completed',
-      kind: 'holdout_failure_reproduction',
-      hypothesisId: 'candidate_breaks_hidden_scenario',
-      outcome: 'refutes_hypothesis',
-      evidenceSha256: patchB,
-      observation: {
-        source: 'trusted_repair_diagnostic',
-        status: 'unknown',
-        executionStatus: 'completed',
-        code: 'DIAGNOSTIC_REFUTES_HYPOTHESIS',
-        artifactDigest: identity.artifactDigest,
-        sourceCommitSha: identity.sourceCommitSha,
-        workspaceRevision: identity.workspaceRevision
-      }
-    }]
+    diagnosticResults: [trustedDiagnostic({ identity, outcome: 'refutes_hypothesis' })]
   });
   assert.equal(result.hypotheses[0].status, 'refuted_by_trusted_diagnostic');
   assert.equal(result.experimentPlan.status, 'inconclusive');
@@ -336,4 +347,28 @@ test('repair candidate progress ignores untrusted or incomplete evaluator outcom
   assert.equal(result.candidateProgress.evaluatedCount, 0);
   assert.deepEqual(result.candidateProgress.transitions, []);
   assert.equal(result.candidateProgress.progressed, false);
+});
+
+
+test('failure intelligence rejects altered, unbound, and forged diagnostic receipts', () => {
+  const identity = {
+    artifactDigest: 'c'.repeat(64), sourceCommitSha: 'd'.repeat(40),
+    workspaceRevision: 7, targetDigest: 'e'.repeat(64), evaluatorDigest: 'f'.repeat(64)
+  };
+  const valid = trustedDiagnostic({ identity, outcome: 'supports_hypothesis' });
+  const tampered = { ...valid, outcome: 'refutes_hypothesis' };
+  const wrongTarget = trustedDiagnostic({ identity: { ...identity, targetDigest: '9'.repeat(64) }, outcome: 'supports_hypothesis' });
+  const result = analyzeRepairFailure({
+    status: 'no_candidate',
+    candidates: [{
+      patchSha256: patchA,
+      evaluation: { status: 'failed', sandbox: { holdoutPassed: 1, holdoutTotal: 2, holdoutFailures: ['edge-case'] } }
+    }],
+    identity,
+    diagnosticResults: [valid, tampered, wrongTarget]
+  });
+  assert.equal(result.diagnosticIntegrity.verifiedCount, 1);
+  assert.equal(result.diagnosticIntegrity.rejectedCount, 2);
+  assert.equal(result.hypotheses[0].status, 'supported_by_trusted_diagnostic');
+  assert.equal(result.diagnosticResults.length, 1);
 });
