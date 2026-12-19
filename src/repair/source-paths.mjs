@@ -64,17 +64,15 @@ function buildImportGraph(files) {
 
 function scoreFile(file, signalTokens) {
   const pathTokens = new Set(tokenize(file.path.replace(/[./_-]+/g, ' ')));
-  const contentTokens = tokenize(file.content.slice(0, 64 * 1024));
+  const contentFrequency = new Map();
+  for (const token of tokenize(file.content.slice(0, 64 * 1024))) {
+    contentFrequency.set(token, Math.min(3, (contentFrequency.get(token) ?? 0) + 1));
+  }
   let score = 0;
   for (const token of signalTokens) {
     if (LOW_SIGNAL.has(token)) continue;
     if (pathTokens.has(token)) score += 8;
-    let occurrences = 0;
-    for (const found of contentTokens) {
-      if (found === token) occurrences++;
-      if (occurrences >= 3) break;
-    }
-    score += Math.min(occurrences, 3) * 2;
+    score += (contentFrequency.get(token) ?? 0) * 2;
   }
   return score;
 }
@@ -126,6 +124,7 @@ export function selectRepairInspectPaths({ workspaceFiles, suggestedInspectPaths
   const relevance = files.map(file => ({ path: file.path, score: scoreFile(file, signalTokens) }))
     .filter(item => item.score > 0)
     .sort((a, b) => b.score - a.score || sourcePriority(a.path) - sourcePriority(b.path) || a.path.localeCompare(b.path));
+  const relevanceByPath = new Map(relevance.map(item => [item.path, item.score]));
   const { outgoing, incoming } = buildImportGraph(files);
   const relevanceSeeds = relevance.slice(0, Math.max(4, maxFiles * 2)).map(item => item.path);
   const graphNeighbors = [];
@@ -153,11 +152,11 @@ export function selectRepairInspectPaths({ workspaceFiles, suggestedInspectPaths
     const bytes = new TextEncoder().encode(byPath.get(path).content).byteLength;
     if (bytes > maxFileBytes || totalBytes + bytes > maxTotalBytes) continue;
     inspectPaths.push(path);
+    const score = relevanceByPath.get(path) ?? 0;
     const reason = hinted.includes(path) ? 'diagnostic_path'
-      : relevance.some(item => item.path === path) ? 'signal_relevance'
+      : score > 0 ? 'signal_relevance'
         : graphNeighbors.includes(path) ? 'import_neighbor' : 'bounded_fallback';
-    selectionReasons.push(Object.freeze({ path, reason,
-      score: relevance.find(item => item.path === path)?.score ?? 0 }));
+    selectionReasons.push(Object.freeze({ path, reason, score }));
     totalBytes += bytes;
     if (inspectPaths.length >= maxFiles) break;
   }
