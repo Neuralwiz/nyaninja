@@ -12,6 +12,8 @@ test('expanded Studio preview has one edge-to-edge scene contract', () => {
   );
   assert.match(css, /\.studio\.preview-expanded\s+\.scene\s*\{[^}]*position:\s*fixed;/s,
     'expanded preview must escape the Studio rail and anchor to the viewport');
+  assert.match(css, /\.studio\.preview-expanded\s+\.scene\s*\{[^}]*transform:\s*none;/s,
+    'expanded preview must not inherit the entrance animation transform');
   assert.doesNotMatch(
     css,
     /\.studio\.preview-expanded\s+\.scene\s*\{\s*inset:\s*var\(--studio-header-height\)/,
