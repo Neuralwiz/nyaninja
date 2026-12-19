@@ -240,3 +240,13 @@ test('inherited task outcomes cannot unlock dependent work or falsely complete a
   assert.equal(result.status, 'continue');
   assert.deepEqual(result.taskIds, ['inspect']);
 });
+
+test('non-enumerable task outcomes cannot bypass checkpoint evidence', () => {
+  const states = Object.defineProperty({}, 'inspect', {
+    value: { status: 'completed', verification: { status: 'passed' } },
+    enumerable: false
+  });
+  const result = decide({ taskStates: states });
+  assert.equal(result.status, 'continue');
+  assert.deepEqual(result.taskIds, ['inspect']);
+});
