@@ -8,6 +8,17 @@ export async function searchProjectWorkspace({files=[],readFile,query,pathPrefix
     typeof pathPrefix!=='string'||pathPrefix.length>120||(pathPrefix!==''&&(pathPrefix.startsWith('/')||pathPrefix.split('/').includes('..')))||!Number.isInteger(maxResults)||maxResults<1||maxResults>30)
   throw new Error('PROJECT_WORKSPACE_SEARCH_INPUT_INVALID');
  const needle=query.trim().toLocaleLowerCase('en-US');
+ const workspacePaths=new Set(files.filter(f=>validPath(f?.path)&&!SKIP.test(f.path)).map(f=>f.path));
+ const resolveRelative=(from,specifier)=>{
+  const parts=from.split('/').slice(0,-1);
+  for(const segment of specifier.split('/')){
+   if(!segment||segment==='.')continue;
+   if(segment==='..'){if(!parts.length)return [];parts.pop();}else parts.push(segment);
+  }
+  const base=parts.join('/');
+  const suffixes=['','.js','.mjs','.cjs','.ts','.tsx','.jsx','.json','/index.js','/index.mjs','/index.ts','/index.tsx','/index.jsx'];
+  return [...new Set(suffixes.map(suffix=>base+suffix).filter(path=>workspacePaths.has(path)))];
+ };
  const candidates=files.filter(f=>validPath(f?.path)&&!SKIP.test(f.path)&&TEXT_EXTENSIONS.has(ext(f.path))&&(!pathPrefix||f.path.startsWith(pathPrefix)))
   .sort((a,b)=>a.path.localeCompare(b.path));
  // Lexical hints, not parser-verified symbol identities.
@@ -39,7 +50,7 @@ export async function searchProjectWorkspace({files=[],readFile,query,pathPrefix
    if(importCandidates.length<maxResults&&/\.(?:[cm]?js|jsx|tsx?)$/i.test(file.path)){
     const imported=/^\s*(?:import|export)\s+(.*?)\s+from\s+['"]([^'"]+)['"]/.exec(line);
     if(imported&&imported[2].startsWith('.')&&imported[1].split(/[^\w$]+/).includes(query.trim())){
-     importCandidates.push({path:file.path,line:index+1,specifier:imported[2],bindingText:imported[1].slice(0,320),sha256:result.sha256??null,version:result.version??null});
+     importCandidates.push({path:file.path,line:index+1,specifier:imported[2],targetCandidates:resolveRelative(file.path,imported[2]),bindingText:imported[1].slice(0,320),sha256:result.sha256??null,version:result.version??null});
     }
    }
    const column=line.toLocaleLowerCase('en-US').indexOf(needle);
@@ -57,6 +68,6 @@ export async function searchProjectWorkspace({files=[],readFile,query,pathPrefix
   query:query.trim(),pathPrefix:pathPrefix||null,
   filesScanned,totalChars,totalMatches,unreadPaths,returnedMatches:matches.reduce((n,f)=>n+f.matches.length,0),
   truncated:truncated||totalMatches>maxResults,matches,declarationCandidates,importCandidates,
-  note:'Literal search with lexical declaration candidates; references and bindings are not parser-resolved. Returned excerpts are source context, not execution or correctness evidence.'
+  note:'Literal search with lexical declaration candidates; relative target candidates are manifest-based, not runtime-resolved; references and bindings are not parser-resolved. Returned excerpts are source context, not execution or correctness evidence.'
  };
 }
