@@ -26,7 +26,7 @@ test('engineering finish guard requires verification after the latest source mut
 test('successful non-verification terminal commands do not count as proof', () => {
   const guard = createEngineeringFinishGuard({ enabled: true });
   assert.equal(guard([write(), command('npm install', 0)]).reason, 'ENGINEERING_CHANGES_NOT_VERIFIED');
-  assert.equal(guard([write(), command('ls -la', 0)]).reason, 'ENGINEERING_CHANGES_NOT_VERIFIED');
+  assert.equal(createEngineeringFinishGuard({ enabled: true })([write(), command('ls -la', 0)]).reason, 'ENGINEERING_CHANGES_NOT_VERIFIED');
 });
 
 test('failed verification prompts diagnosis rather than blind retry', () => {
