@@ -567,7 +567,7 @@ function webSources(result, query = '') {
 }
 async function searchWebWithXai(apiKey, query, signal, { tool = 'web_search', costBudget, runId, cache = null } = {}) {
   if (typeof query !== 'string' || !query.trim() || query.length > 400) throw new Error('SEARCH_QUERY_INVALID');
-  const cacheKey = tool + ':' + query.trim().toLocaleLowerCase('en-US').replace(/\\s+/g, ' ');
+  const cacheKey = tool + ':' + query.trim().toLocaleLowerCase('en-US').replace(/\s+/g, ' ');
   const load = async () => {
     const result = await runXaiSearchRequest({ apiKey, query, signal, tool, costBudget, runId });
     const sources = webSources(result, query);
