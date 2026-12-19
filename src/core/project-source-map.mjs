@@ -149,7 +149,7 @@ export async function inspectProjectSourceMap({ files = [], readFile, maxFiles =
         if (resolved && modulePaths.has(resolved)) edges.push({ ...candidate, to: resolved, evidence: 'lexical_import_candidate' });
         else if (resolved) notInspected.push({ ...candidate, target: resolved, status: 'target_not_inspected' });
         else unresolved.push({ ...candidate, status: 'unresolved_relative_import' });
-      } else if (item.specifier.startsWith('@/') || item.specifier.startsWith('~/') || item.specifier.startsWith('#/')) {
+      } else if (item.specifier.startsWith('@/') || item.specifier.startsWith('~/') || item.specifier.startsWith('#')) {
         aliases.push({ ...candidate, status: 'alias_requires_project_configuration' });
       } else {
         external.push({ ...candidate, category: BUILTINS.has(item.specifier) ? 'runtime_builtin' : 'external_or_alias' });
