@@ -39,7 +39,7 @@ const parseCandidates = source => {
   found.sort((a, b) => a.offset - b.offset || a.kind.localeCompare(b.kind) || a.specifier.localeCompare(b.specifier));
   let cursor = 0, line = 1;
   for (const item of found) {
-    line += source.slice(cursor, item.offset).split('\\n').length - 1;
+    line += source.slice(cursor, item.offset).split('\n').length - 1;
     item.line = line;
     cursor = item.offset;
     delete item.offset;
