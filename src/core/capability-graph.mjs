@@ -1,0 +1,156 @@
+import { createHash } from 'node:crypto';
+import { canonicalJson } from './journal.mjs';
+
+export const CAPABILITY_GRAPH_SCHEMA = 'nyaninja/capability-graph/v1';
+const ID = /^[a-z][a-z0-9._:-]{0,119}$/;
+const IMPLEMENTATION = new Set(['present', 'partial', 'absent']);
+const INTEGRATION = new Set(['connected', 'partial', 'not_connected']);
+const VERIFICATION = new Set(['passed', 'failed', 'not_run', 'unknown']);
+const DEPLOYMENT = new Set(['verified', 'unverified', 'not_deployed', 'not_applicable']);
+const fail = code => { throw new Error(code); };
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const digest = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
+
+function validatePort(port, capabilityId, direction) {
+  if (!isRecord(port) || typeof port.id !== 'string' || !ID.test(port.id) ||
+      typeof port.type !== 'string' || !ID.test(port.type)) {
+    fail('CAPABILITY_GRAPH_PORT_INVALID:' + capabilityId + ':' + direction);
+  }
+  return Object.freeze({ id: port.id, type: port.type, required: port.required !== false });
+}
+
+function validateCapability(row, index) {
+  if (!isRecord(row) || typeof row.id !== 'string' || !ID.test(row.id) ||
+      typeof row.version !== 'string' || !/^\\d+\\.\\d+\\.\\d+$/.test(row.version) ||
+      typeof row.domain !== 'string' || !ID.test(row.domain) ||
+      typeof row.title !== 'string' || !row.title.trim() || row.title.length > 120 ||
+      !isRecord(row.maturity) ||
+      !IMPLEMENTATION.has(row.maturity.implementation) ||
+      !INTEGRATION.has(row.maturity.integration) ||
+      !VERIFICATION.has(row.maturity.verification) ||
+      !DEPLOYMENT.has(row.maturity.deployment) ||
+      !Array.isArray(row.inputs) || !Array.isArray(row.outputs) ||
+      !Array.isArray(row.evidence) || row.evidence.length > 12) {
+    fail('CAPABILITY_GRAPH_CAPABILITY_INVALID:' + index);
+  }
+  const inputs = row.inputs.map(port => validatePort(port, row.id, 'input'));
+  const outputs = row.outputs.map(port => validatePort(port, row.id, 'output'));
+  for (const list of [inputs, outputs]) {
+    if (new Set(list.map(port => port.id)).size !== list.length) {
+      fail('CAPABILITY_GRAPH_PORT_DUPLICATE:' + row.id);
+    }
+  }
+  const evidence = row.evidence.map(item => {
+    if (!isRecord(item) || !['source', 'test', 'ci', 'deployment'].includes(item.kind) ||
+        typeof item.ref !== 'string' || !item.ref.trim() || item.ref.length > 240) {
+      fail('CAPABILITY_GRAPH_EVIDENCE_INVALID:' + row.id);
+    }
+    return Object.freeze({ kind: item.kind, ref: item.ref });
+  });
+  return Object.freeze({
+    id: row.id, version: row.version, domain: row.domain, title: row.title.trim(),
+    description: typeof row.description === 'string' ? row.description.slice(0, 500) : '',
+    maturity: Object.freeze({ ...row.maturity }),
+    inputs: Object.freeze(inputs), outputs: Object.freeze(outputs),
+    evidence: Object.freeze(evidence)
+  });
+}
+
+function validateConnection(connection, capabilities) {
+  if (!isRecord(connection) || !isRecord(connection.from) || !isRecord(connection.to)) {
+    fail('CAPABILITY_GRAPH_CONNECTION_INVALID');
+  }
+  const from = capabilities.get(connection.from.capability);
+  const to = capabilities.get(connection.to.capability);
+  if (!from || !to || typeof connection.from.port !== 'string' || typeof connection.to.port !== 'string') {
+    fail('CAPABILITY_GRAPH_CONNECTION_ENDPOINT_UNKNOWN');
+  }
+  const output = from.outputs.find(port => port.id === connection.from.port);
+  const input = to.inputs.find(port => port.id === connection.to.port);
+  if (!output || !input || output.type !== input.type) fail('CAPABILITY_GRAPH_PORT_TYPE_MISMATCH');
+  return Object.freeze({
+    from: Object.freeze({ capability: from.id, port: output.id }),
+    to: Object.freeze({ capability: to.id, port: input.id }),
+    type: output.type,
+    evidence: typeof connection.evidence === 'string' ? connection.evidence.slice(0, 240) : null
+  });
+}
+
+/**
+ * A typed, evidence-labelled map of capabilities and their real data-flow links.
+ * It describes composition; it never invokes capabilities, authorizes tools,
+ * changes readiness or turns an unverified edge into a proof.
+ */
+export function createCapabilityGraph({ capabilities = [], connections = [] } = {}) {
+  if (!Array.isArray(capabilities) || capabilities.length > 128 ||
+      !Array.isArray(connections) || connections.length > 512) {
+    fail('CAPABILITY_GRAPH_INPUT_INVALID');
+  }
+  const nodes = capabilities.map(validateCapability);
+  const byId = new Map(nodes.map(node => [node.id, node]));
+  if (byId.size !== nodes.length) fail('CAPABILITY_GRAPH_CAPABILITY_DUPLICATE');
+  const edges = connections.map(connection => validateConnection(connection, byId));
+  const edgeKeys = edges.map(edge => edge.from.capability + ':' + edge.from.port + '>' + edge.to.capability + ':' + edge.to.port);
+  if (new Set(edgeKeys).size !== edgeKeys.length) fail('CAPABILITY_GRAPH_CONNECTION_DUPLICATE');
+  const orderedNodes = [...nodes].sort((a, b) => a.id.localeCompare(b.id));
+  const orderedEdges = [...edges].sort((a, b) =>
+    edgeKeysForSort(a).localeCompare(edgeKeysForSort(b)));
+  const payload = { schema: CAPABILITY_GRAPH_SCHEMA, capabilities: orderedNodes, connections: orderedEdges };
+  const incoming = new Set(orderedEdges.map(edge => edge.to.capability));
+  const outgoing = new Set(orderedEdges.map(edge => edge.from.capability));
+  return Object.freeze({
+    ...payload,
+    digest: digest(payload),
+    summary: Object.freeze({
+      capabilityCount: orderedNodes.length,
+      connectionCount: orderedEdges.length,
+      connectedCount: orderedNodes.filter(node => incoming.has(node.id) || outgoing.has(node.id)).length,
+      isolatedCount: orderedNodes.filter(node => !incoming.has(node.id) && !outgoing.has(node.id)).length,
+      unverifiedCount: orderedNodes.filter(node => node.maturity.verification !== 'passed').length,
+      deploymentUnverifiedCount: orderedNodes.filter(node =>
+        node.maturity.deployment === 'unverified' || node.maturity.deployment === 'not_deployed').length
+    }),
+    authority: 'descriptive_only',
+    execution: 'not_performed',
+    permissionsChanged: false
+  });
+}
+
+function edgeKeysForSort(edge) {
+  return edge.from.capability + ':' + edge.from.port + '>' + edge.to.capability + ':' + edge.to.port;
+}
+
+/** Find bounded, deterministic data-flow paths between capability IDs. */
+export function findCapabilityPaths(graph, { from, to, maxHops = 8, maxPaths = 5 } = {}) {
+  if (!isRecord(graph) || graph.schema !== CAPABILITY_GRAPH_SCHEMA ||
+      !Array.isArray(graph.capabilities) || !Array.isArray(graph.connections) ||
+      typeof from !== 'string' || typeof to !== 'string' ||
+      !Number.isSafeInteger(maxHops) || maxHops < 1 || maxHops > 16 ||
+      !Number.isSafeInteger(maxPaths) || maxPaths < 1 || maxPaths > 20) {
+    fail('CAPABILITY_GRAPH_PATH_QUERY_INVALID');
+  }
+  const ids = new Set(graph.capabilities.map(node => node.id));
+  if (!ids.has(from) || !ids.has(to)) fail('CAPABILITY_GRAPH_PATH_ENDPOINT_UNKNOWN');
+  if (from === to) return Object.freeze([[from]]);
+  const adjacency = new Map();
+  for (const edge of graph.connections) {
+    const list = adjacency.get(edge.from.capability) ?? [];
+    list.push(edge.to.capability);
+    adjacency.set(edge.from.capability, list);
+  }
+  for (const list of adjacency.values()) list.sort();
+  const paths = [];
+  const queue = [[from]];
+  while (queue.length && paths.length < maxPaths) {
+    const path = queue.shift();
+    if (path.length - 1 >= maxHops) continue;
+    for (const next of adjacency.get(path.at(-1)) ?? []) {
+      if (path.includes(next)) continue;
+      const candidate = [...path, next];
+      if (next === to) paths.push(Object.freeze(candidate));
+      else queue.push(candidate);
+      if (paths.length >= maxPaths) break;
+    }
+  }
+  return Object.freeze(paths);
+}
