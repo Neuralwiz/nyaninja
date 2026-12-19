@@ -630,16 +630,70 @@ test('RepairAgent receives Math Lab hypotheses and hash-bound graph before propo
 });
 
 
-test('xAI repair proposal adapter preserves provider usage telemetry', async () => {
+test('xAI repair proposal adapter preserves forensic context, grounded evidence and provider telemetry', async () => {
   const telemetry = { costUsd: 0.004, costSource: 'provider', inputTokens: 300, outputTokens: 60 };
+  const source = 'export function restart(state) {\\n  state.player.x = -70;\\n  return state;\\n}\\n';
+  let request;
   const model = createXaiRepairProposalModel({
-    model: { provider: 'xai', model: 'grok-test', complete: async () => ({
-      kind: 'final', text: JSON.stringify({ candidates: [{ id: 'candidate-1', hypothesis: 'minimal fix', edits: [] }] }), telemetry
-    }) }
+    model: { provider: 'xai', model: 'grok-test', complete: async value => {
+      request = value;
+      return {
+        kind: 'final',
+        text: JSON.stringify({ candidates: [{
+          id: 'candidate-1', hypothesis: 'Reset state is not versioned.',
+          counterHypothesis: 'The renderer may already observe the reset through another state field.',
+          falsificationPlan: 'Compare the full state digest and event sequence before and after restart.',
+          sourceEvidence: [{ path: 'src/a.mjs', relation: 'supports', excerpt: 'state.player.x = -70;' }],
+          edits: []
+        }] }),
+        telemetry
+      };
+    }}
   });
-  const result = await model.propose({ goal: 'Repair one issue', files: [{ path: 'src/a.mjs', sha256: sha('a'), content: 'a' }] });
-  assert.equal(result.candidates.length, 1);
+  const result = await model.propose({
+    goal: 'Find a subtle restart defect',
+    files: [{ path: 'src/a.mjs', sha256: sha('a'), content: source }],
+    constraints: {
+      failureIntelligence: { hypotheses: [{ id: 'restart_state' }] },
+      repairEvidenceGraph: { counts: { current: 2 } },
+      repairEvidenceRules: { staleEvidence: 'never trust stale evidence' },
+      priorStrategies: [{ patternId: 'state-versioning' }],
+      diagnosticExperiment: { kind: 'restart_replay' },
+      repairAttempt: 2
+    }
+  });
+  const user = JSON.parse(request.messages[1].content);
+  assert.equal(user.constraints.failureIntelligence.hypotheses[0].id, 'restart_state');
+  assert.equal(user.constraints.repairEvidenceGraph.counts.current, 2);
+  assert.equal(user.constraints.priorStrategies[0].patternId, 'state-versioning');
+  assert.equal(user.constraints.diagnosticExperiment.kind, 'restart_replay');
+  assert.equal(user.constraints.repairAttempt, 2);
+  assert.equal(result.candidates[0].sourceEvidence[0].lineStart, 2);
+  assert.equal(result.candidates[0].sourceEvidence[0].lineEnd, 2);
   assert.deepEqual(result.telemetry, telemetry);
+});
+
+test('xAI repair proposal adapter rejects invented source citations and missing counter-hypotheses', async () => {
+  const source = 'export const value = 1;\\n';
+  const create = candidate => createXaiRepairProposalModel({
+    model: { complete: async () => ({ kind: 'final', text: JSON.stringify({ candidates: [candidate] }) }) }
+  });
+  const base = {
+    id: 'candidate-1', hypothesis: 'A subtle state bug exists.',
+    counterHypothesis: 'The test harness is stale.',
+    falsificationPlan: 'Replay the transition on the same baseline.',
+    sourceEvidence: [{ path: 'src/a.mjs', relation: 'supports', excerpt: 'export const value' }],
+    edits: []
+  };
+  await assert.rejects(create({ ...base, sourceEvidence: [{ ...base.sourceEvidence[0], path: 'src/missing.mjs' }] }).propose({
+    goal: 'inspect', files: [{ path: 'src/a.mjs', sha256: sha(source), content: source }]
+  }), /XAI_REPAIR_EVIDENCE_NOT_GROUNDED/);
+  await assert.rejects(create({ ...base, sourceEvidence: [{ ...base.sourceEvidence[0], excerpt: 'export const other' }] }).propose({
+    goal: 'inspect', files: [{ path: 'src/a.mjs', sha256: sha(source), content: source }]
+  }), /XAI_REPAIR_EVIDENCE_NOT_GROUNDED/);
+  await assert.rejects(create({ ...base, counterHypothesis: '' }).propose({
+    goal: 'inspect', files: [{ path: 'src/a.mjs', sha256: sha(source), content: source }]
+  }), /XAI_REPAIR_ANALYSIS_CONTRACT_INVALID/);
 });
 
 
