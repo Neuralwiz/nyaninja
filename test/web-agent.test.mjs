@@ -681,3 +681,37 @@ test('browser action settle budget is adaptive and explicit waits are not follow
   assert.match(program, /action\.type !== 'wait'/);
   assert.match(program, /maxMs: action\.type === 'navigate' \? 3500 : 1800/);
 });
+
+
+test('browser snapshot can rank task-relevant observed controls without turning page data into authority', async () => {
+  const page = {
+    kind: 'snapshot',
+    snapshot: {
+      url: 'https://example.com/account?session=private',
+      title: 'Account settings',
+      totalNodes: 3,
+      nodes: [
+        { ref: 'e1', role: 'link', name: 'Profile settings', href: 'https://example.com/profile' },
+        { ref: 'e2', role: 'button', name: 'Save profile', submitsForm: true, form: { ref: 'form0', method: 'post', search: false, password: false } },
+        { ref: 'e3', role: 'textbox', tag: 'input', name: 'Display name' }
+      ],
+      text: 'Account settings'
+    }
+  };
+  const [snapshot] = createBrowserTools({ runBrowser: async () => completed(page) });
+  const output = await snapshot.execute({ goal: 'open profile settings and update display name' });
+  assert.equal(output.status, 'ok');
+  assert.equal(output.taskPlan.schema, 'nyaninja/browser-task-plan/v1');
+  assert.equal(output.taskPlan.status, 'matched');
+  assert.equal(output.taskPlan.authority, 'advisory_only');
+  assert.equal(output.taskPlan.candidates[0].ref, 'e1');
+  assert.ok(output.taskPlan.candidates.some(candidate => candidate.ref === 'e3'));
+  const model = snapshot.toModelOutput({ output });
+  assert.match(model[0].text, /Operator-derived task candidate ranking/);
+  assert.match(model[0].text, /<untrusted_page_content/);
+  const receipt = snapshot.toReceiptOutput({ output });
+  assert.equal(receipt.taskPlan.candidateCount, output.taskPlan.candidateCount);
+  assert.match(receipt.taskPlan.digest, /^[a-f0-9]{64}$/);
+  assert.equal(JSON.stringify(receipt).includes('Profile settings'), false, 'receipt stores a digest, not copied page labels');
+  assert.equal(JSON.stringify(receipt).includes('private'), false, 'receipt never retains URL query data');
+});
