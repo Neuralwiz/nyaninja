@@ -11,11 +11,23 @@ export async function searchProjectWorkspace({files=[],readFile,query,pathPrefix
  const candidates=files.filter(f=>validPath(f?.path)&&!SKIP.test(f.path)&&TEXT_EXTENSIONS.has(ext(f.path))&&(!pathPrefix||f.path.startsWith(pathPrefix)))
   .sort((a,b)=>a.path.localeCompare(b.path));
  const matches=[];let filesScanned=0,totalMatches=0,totalChars=0,truncated=false;
+ const unreadPaths=[];
  for(const file of candidates){
   if(filesScanned>=60||totalChars>=360000){truncated=true;break;}
   const budget=Math.min(12000,360000-totalChars);
-  let result;try{result=await readFile({path:file.path,offset:0,maxChars:budget});}catch{continue;}
-  if(typeof result?.content!=='string')continue;
+  let result;try{result=await readFile({path:file.path,offset:0,maxChars:budget});}catch{unreadPaths.push(file.path);truncated=true;continue;}
+  if(typeof result?.content!=='string'){unreadPaths.push(file.path);truncated=true;continue;}
+  // Read subsequent pages while the existing global character budget permits.
+  let content=result.content, next=result.nextOffset;
+  while(Number.isSafeInteger(next)&&next>0&&totalChars+content.length<360000){
+   const allowance=Math.min(12000,360000-totalChars-content.length);
+   let page;try{page=await readFile({path:file.path,offset:next,maxChars:allowance});}catch{truncated=true;break;}
+   if(typeof page?.content!=='string'||!page.content.length||page.sha256!==result.sha256||page.version!==result.version||next!==content.length||page.content.length>allowance){truncated=true;break;}
+   content+=page.content;
+   if(page.nextOffset!=null&&(!Number.isSafeInteger(page.nextOffset)||page.nextOffset<=next)){truncated=true;break;}
+   next=page.nextOffset;
+  }
+  result={...result,content,nextOffset:next};
   filesScanned++;totalChars+=result.content.length;
   const lines=result.content.split(/\r?\n/),fileMatches=[];
   for(let index=0;index<lines.length;index++){
@@ -30,7 +42,7 @@ export async function searchProjectWorkspace({files=[],readFile,query,pathPrefix
  return {
   schema:'nyaninja/project-workspace-search/v1',
   query:query.trim(),pathPrefix:pathPrefix||null,
-  filesScanned,totalChars,totalMatches,returnedMatches:matches.reduce((n,f)=>n+f.matches.length,0),
+  filesScanned,totalChars,totalMatches,unreadPaths,returnedMatches:matches.reduce((n,f)=>n+f.matches.length,0),
   truncated:truncated||totalMatches>maxResults,matches,
   note:'Literal text search only; returned excerpts are source context, not execution or correctness evidence.'
  };
