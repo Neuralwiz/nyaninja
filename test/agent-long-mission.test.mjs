@@ -83,7 +83,25 @@ test('the agent cannot quit early while its plan has open steps', async () => {
   assert.equal(result.status, 'completed');
   assert.match(transcript[2], /NOT FINISHED: your plan still has 3 open step\(s\)/);
   assert.match(result.answer, /^Compared A and B\.\n\nÅterstående plan[\s\S]*- Compare \(pågår\)$/, 'after the continuation limit the open work is stated, not hidden');
+  assert.equal(result.receipts.filter(receipt => receipt.name === 'continue_open_plan').length, 3);
+});
+
+test('rewriting an unchanged plan without new tool evidence cannot evade the continuation guard', async () => {
+  const { reg } = registry();
+  let turn = 0;
+  const model = { complete: async () => {
+    turn++;
+    if (turn === 1) return calls(1, plan(['Read source', 'in_progress']));
+    if (turn % 2 === 0) return { kind: 'final', text: 'Still working.' };
+    return calls(turn, plan(['Read source', 'in_progress']));
+  } };
+  const result = await runAgent({ runId: 'plan-rewrite-stall', goal: 'Read source',
+    model, registry: reg, authorizeTool: allow, answerPolicy, missionMemory: true,
+    policy: runPolicy({ maxSteps: 20, maxToolCalls: 20, maxOpenPlanContinuations: 2 }) });
+  assert.equal(result.status, 'completed');
+  assert.match(result.answer, /Återstående plan/);
   assert.equal(result.receipts.filter(receipt => receipt.name === 'continue_open_plan').length, 2);
+  assert.ok(turn < 10, 'the agent does not loop on identical plan rewrites');
 });
 
 test('open plans continue beyond the former two-continuation cap when verified tool progress advances', async () => {
