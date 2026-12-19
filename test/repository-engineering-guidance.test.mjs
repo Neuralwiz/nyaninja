@@ -4,7 +4,7 @@ import { chatConversationGuidance } from '../src/core/chat-experience.mjs';
 import { repositoryEngineeringGuidance } from '../src/core/repository-engineering-guidance.mjs';
 
 test('repository engineering guidance is part of the existing Operator conversation contract', () => {
-  const guidance = chatConversationGuidance().join('\n');
+  const guidance = chatConversationGuidance();
   for (const required of [
     'REPOSITORY ENGINEERING MODE',
     'workspace_analyze_project',
