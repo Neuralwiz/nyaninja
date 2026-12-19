@@ -3893,6 +3893,79 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         }
       });
       registry.register({
+        name: 'mission_commit_next_wave',
+        description: 'Commit the next bounded wave to the SAME durable Mission only after every task in the previous plan is independently verified. First call prepares a digest-bound owner permit and pauses for approval; after the owner approves, call again with the same plan. Each wave keeps its own planDigest/task states while Mission ID and verified lineage remain stable. Does not execute the new wave.',
+        risk: 'write',
+        version: '1.0.0',
+        capabilities: ['mission.plan.commit'],
+        effects: ['mission.plan'],
+        inputSchema: {
+          type: 'object',
+          properties: { plan: { type: 'object' } },
+          required: ['plan'],
+          additionalProperties: false
+        },
+        execute: async ({ plan }) => {
+          if (!projectCoordinator || !missionId || !projectId || !runId) {
+            return { status: 'blocked', reason: 'MISSION_WAVE_COORDINATOR_UNAVAILABLE' };
+          }
+          const prepared = await projectCoordinator.prepareNextMissionWave({ projectId, missionId });
+          if (!prepared.ready) return { status: 'blocked', reason: prepared.reason, readiness: prepared.readiness ?? [] };
+          const action = {
+            type: 'mission.wave.start',
+            previousPlanDigest: prepared.previousPlanDigest,
+            previousWaveEvidenceDigest: prepared.previousWaveEvidenceDigest,
+            plan
+          };
+          const ownerId = projectId;
+          const permitId = 'wave_' + createHash('sha256')
+            .update(canonicalJson({ projectId, missionId, ownerId, action }))
+            .digest('hex').slice(0, 48);
+          const permit = await projectCoordinator.createOwnerPermit({
+            permitId, projectId, missionId, ownerId, action
+          });
+          if (permit.status === 'consumed') {
+            const current = await projectCoordinator.getMission({ projectId, missionId });
+            const lastWave = current?.waveHistory?.at(-1);
+            if (lastWave?.authorizationId === permitId && current?.state === 'planned') {
+              return { status: 'committed', reused: true, missionId, waveIndex: current.waveIndex, planDigest: current.planDigest };
+            }
+            return { status: 'blocked', reason: 'MISSION_WAVE_PERMIT_ALREADY_CONSUMED' };
+          }
+          if (permit.status === 'pending') {
+            const approvalRequest = {
+              taskId: 'mission-wave', permitId, actionDigest: permit.actionDigest,
+              toolName: 'mission_commit_next_wave', expiresAt: permit.expiresAt,
+              status: permit.status,
+              summary: 'Starta arbetsvåg ' + prepared.nextWaveIndex + ' i samma uppdrag',
+              reasons: ['PREVIOUS_WAVE_VERIFIED', 'NEW_PLAN_REQUIRES_OWNER_APPROVAL']
+            };
+            if (!ownerApprovalRequests.some(item => item.permitId === permitId)) ownerApprovalRequests.push(approvalRequest);
+            emit({ type: 'mission.approval_required', missionId, ...approvalRequest });
+            return { status: 'awaiting_approval', missionId, waveIndex: prepared.nextWaveIndex, permitId, previousWaveEvidenceDigest: prepared.previousWaveEvidenceDigest };
+          }
+          if (permit.status !== 'approved') {
+            return { status: 'blocked', reason: 'MISSION_WAVE_PERMIT_' + String(permit.status).toUpperCase() };
+          }
+          const committed = await projectCoordinator.startNextMissionWave({
+            projectId, missionId, plan, correlationId: runId,
+            authorization: { permitId, ownerId, actionDigest: permit.actionDigest }
+          });
+          if (!committed.started) return { status: 'blocked', reason: committed.reason, readiness: committed.readiness ?? [] };
+          emit({
+            type: 'mission.wave_committed', missionId,
+            waveIndex: committed.nextWave.waveIndex, planDigest: committed.nextWave.planDigest,
+            previousWaveEvidenceDigest: committed.previousWave.evidenceDigest
+          });
+          return {
+            status: 'committed', missionId,
+            waveIndex: committed.nextWave.waveIndex,
+            planDigest: committed.nextWave.planDigest,
+            previousWaveEvidenceDigest: committed.previousWave.evidenceDigest
+          };
+        }
+      });
+      registry.register({
         name: 'mission_commit_plan',
         description: 'Commit a bounded multi-step Mission plan to the project Durable Object. Use for substantial tasks that benefit from an explicit dependency graph. For game work, the server requires a ready owner-grounded gameDesign contract before plan commit. If an owner requirement contract is registered, map every objective to at least one task using requirementIds; the commit is rejected if any objective is omitted or unknown. The server recompiles against operator-configured capability profiles; the model cannot grant itself capabilities or permissions. A task may name worker:{id,version} only when that exact profile is listed in the runtime self-model; the server rechecks its capability, risk and permission scope. This commits the plan only and does not claim that tasks have executed.',
         risk: 'write',
