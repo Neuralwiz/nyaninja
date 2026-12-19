@@ -55,12 +55,17 @@ test('capability path queries are bounded and reject unknown nodes', () => {
 test('runtime exposes the real readiness-to-reality-to-scheduler capability chain without granting authority', () => {
   const runtime = createNyaNinjaRuntime({ runId: 'capability-graph-runtime' });
   const graph = runtime.getCapabilityGraph();
-  assert.equal(graph.capabilities.length, 5);
-  assert.equal(graph.connections.length, 6);
+  assert.equal(graph.capabilities.length, 9);
+  assert.equal(graph.connections.length, 9);
   assert.deepEqual(findCapabilityPaths(graph, { from: 'run-journal', to: 'predictive-reality' })[0],
     ['run-journal', 'predictive-reality']);
   assert.deepEqual(findCapabilityPaths(graph, { from: 'mission-posture', to: 'mission-task-scheduler' }),
     [['mission-posture', 'mission-task-scheduler']]);
+  assert.deepEqual(findCapabilityPaths(graph, { from: 'agent-loop', to: 'mission-inertia' }),
+    [['agent-loop', 'progress-ledger', 'mission-inertia']]);
+  const gameFeedback = graph.capabilities.find(node => node.id === 'gameplay-reality-feedback');
+  assert.equal(gameFeedback.maturity.integration, 'not_connected');
+  assert.equal(graph.summary.isolatedCount, 1);
   assert.equal(graph.capabilities.find(node => node.id === 'predictive-reality').maturity.integration, 'connected');
   assert.equal(graph.capabilities.every(node => node.maturity.deployment === 'unverified'), true);
   assert.equal(graph.authority, 'descriptive_only');
