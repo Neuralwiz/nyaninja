@@ -1,43 +1,40 @@
 # NyaNinja Capability Graph
 
-> Current implementation map. Source baseline: mainline after PR #314 (2026-12-19). This document distinguishes source presence, runtime connection, test evidence and production deployment. It is not a deployment attestation.
+> Current implementation map. Source baseline: mainline after PR #314, extended by the capability-graph foundation branch (2026-12-19). This document distinguishes source presence, runtime connection, test evidence and production deployment. It is not a deployment attestation.
 
 ## Purpose
 
-NyaNinja should become capable of composing new work from verified capabilities rather than relying on a growing collection of hardcoded task workflows. The Capability Graph is the shared description of those capabilities and their typed data-flow connections.
+NyaNinja should compose new work from verified capabilities rather than depend on a growing collection of hardcoded task workflows. The Capability Graph is the shared description of those capabilities and their typed data-flow connections.
 
 It is deliberately **not** another agent, scheduler, journal, memory store or policy engine. It describes what can connect; the existing Operator, Mission Runtime, ToolRegistry, Policy, RunJournal, adapters and verifiers remain responsible for proposing, authorizing, executing and proving work.
 
 ## Executable foundation
 
-- `src/core/capability-graph.mjs` defines `createCapabilityGraph()` and `findCapabilityPaths()`.
+- `src/core/capability-graph.mjs` defines `createCapabilityGraph()` and bounded `findCapabilityPaths()`.
 - `src/core/runtime.mjs` exposes `runtime.getCapabilityGraph()` for the capabilities actually composed by the runtime.
-- `test/capability-graph.test.mjs` covers typed ports, invalid edges, deterministic bounded path discovery and runtime wiring.
+- `test/capability-graph.test.mjs` covers typed ports, invalid edges, deterministic bounded path discovery, the feedback cycle and the runtime graph.
 
-Every capability declares:
-- Stable ID and semantic version.
-- Domain and human-readable purpose.
-- Typed input and output ports.
-- Independent maturity dimensions: implementation, integration, verification and deployment.
-- Source/test/CI/deployment evidence references.
+Every capability declares a stable ID/version, domain, purpose, typed input/output ports, independent maturity dimensions and source/test/CI/deployment evidence references. A connection must join an existing output port to an existing input port of the **same type**. Duplicate or dangling edges are rejected.
 
-Every connection must join an existing output port to an existing input port of the **same type**. Duplicate or dangling edges are rejected. The graph is immutable, bounded, deterministic and content-digested. Path discovery is bounded by hop and result limits.
+The graph is immutable, bounded, deterministic and content-digested. It can describe feedback cycles; path discovery is bounded by hop and result limits and avoids revisiting a node within one path.
 
-Maturity is intentionally multidimensional. A module can exist without being connected; a connected path can have tests without production deployment; a deployed component can still lack independent end-to-end proof. Never collapse these states into a single "ready" boolean.
+## Current runtime graph
 
-## Current runtime chain
+The runtime currently declares nine capabilities and nine typed connections. Eight nodes are connected into runtime paths. One deliberately visible node is an implemented adapter that is not yet connected to the live runtime.
 
-The runtime currently declares five connected capabilities and six typed connections:
-
-| Capability | Domain | Inputs → outputs | Evidence |
+| Capability | Domain | Inputs → outputs | Integration |
 |---|---|---|---|
-| `run-journal` | Perception / evidence | → journal entries | `src/core/journal.mjs`; `test/mission-causal-journal.test.mjs` |
-| `cognitive-attention` | Cognition | journal entries → ranked attention | `src/core/cognitive-attention.mjs`; `test/cognitive-attention.test.mjs` |
-| `mission-posture` | Readiness / protective response | ranked attention → posture + concurrency budget | `src/core/mission-posture-controller.mjs`; `test/mission-posture-controller.test.mjs` |
-| `predictive-reality` | Reality / reconciliation | journal + attention + posture → PHANTOM/Shadow projection | `src/reality/predictive-reality-loop.mjs`; `test/predictive-reality-loop.test.mjs`; `test/runtime-predictive-reality.test.mjs` |
-| `mission-task-scheduler` | Execution | concurrency budget → task outcomes | `src/core/mission-task-scheduler.mjs`; `test/runtime-mission-posture.test.mjs` |
+| `run-journal` | Perception / evidence | → journal entries | Connected |
+| `cognitive-attention` | Cognition | journal entries → ranked attention | Connected |
+| `mission-posture` | Readiness / protective response | ranked attention → posture + concurrency budget | Connected |
+| `predictive-reality` | Reality | journal + attention + posture → PHANTOM/Shadow projection | Connected |
+| `mission-task-scheduler` | Execution | concurrency budget → task outcomes | Connected |
+| `agent-loop` | Execution / control | strategy decisions → tool receipts | Connected |
+| `progress-ledger` | Learning / feedback | tool receipts → progress transitions | Connected |
+| `mission-inertia` | Adaptation | progress transitions → strategy decisions | Connected |
+| `gameplay-reality-feedback` | Game reality / quality | claim ledger + contract + bindings → quality decision | **Not connected** |
 
-The connected flow is:
+### Chain A — sense, prepare and regulate execution
 
 ```text
 RunJournal ───────────────┐
@@ -52,25 +49,44 @@ Mission Posture ──────────┘
 Mission Task Scheduler
 ```
 
-More precisely:
 1. The canonical journal supplies receipts to attention ranking.
 2. Attention signals feed the scoped readiness/posture controller.
 3. Journal integrity, ranked attention and posture feed the predictive reality projection.
 4. Posture supplies a concurrency ceiling to the existing Mission scheduler. The scheduler may reduce the committed plan's parallelism; it cannot increase it.
-5. The graph itself only describes and queries these connections. Runtime methods perform the actual work.
+5. The graph describes these connections. Runtime methods perform the actual work.
 
-The PHANTOM projection is explicitly journal-only. It does not claim independent external-world verification. Shadow preparations are advisory and bounded. Neither component grants permissions or executes a proposed action.
+### Chain B — detect stagnation and change strategy
+
+```text
+Agent Loop
+   │ tool receipts
+   v
+Progress Ledger
+   │ deterministic transitions
+   v
+Mission Inertia
+   │ bounded strategy decisions
+   └──────────────────────────> Agent Loop
+```
+
+The Agent Loop feeds current-step receipts into the Progress Ledger. The ledger distinguishes resolved, shifted, progressed, stagnated and regressed outcomes. Mission Inertia consumes those deterministic transitions and returns bounded probe, freeze/escalate or resume guidance to the same Agent Loop. Checkpoint state preserves continuity. This is a local strategy feedback cycle, not a system-wide stop and not a permission grant.
+
+### Deliberately visible missing connection — game reality feedback
+
+`gameplay-reality-feedback` adapts artifact-bound claims and explicit objective bindings into a quality decision. It exists and has tests, but it is not registered as a live runtime path in this graph. Keeping it visible as `not_connected` makes the missing bridge explicit instead of implying that a standalone adapter is already part of the end-to-end game loop.
+
+Its future integration must preserve artifact identity, claim provenance, explicit goal-to-claim bindings, independent verification and the distinction between `not_run`, `failed` and `proven`.
 
 ## Maturity and safety rules
 
-The graph records four independent dimensions:
+Maturity is multidimensional; never collapse it into one "ready" boolean:
 
 - **Implementation:** `present`, `partial`, `absent`.
 - **Integration:** `connected`, `partial`, `not_connected`.
 - **Verification:** `passed`, `failed`, `not_run`, `unknown`.
 - **Deployment:** `verified`, `unverified`, `not_deployed`, `not_applicable`.
 
-The current five runtime declarations have source and test references and are connected in the runtime. Their deployment state remains `unverified`; the graph must not be used to imply that the latest source is live in production.
+A module can exist without being connected; a connected path can have tests without production deployment; a deployed component can still lack independent end-to-end proof. The current runtime declarations carry source/test references. Their deployment state remains `unverified`; the graph must not imply that the latest source is live in production.
 
 The graph has descriptive authority only:
 - It cannot register or authorize tools.
@@ -80,28 +96,28 @@ The graph has descriptive authority only:
 - `unknown` and `not_run` remain distinct from success.
 - A source reference or unit test is not a substitute for end-to-end evidence.
 
-## What is deliberately not claimed yet
+## Broader capabilities to map next
 
-The broader system already contains project intelligence, browser perception, terminal/build execution, game asset inspection and production, gameplay probes, repair/evaluation, progress feedback, Mission memory, causal learning, specialist delegation and Runner Bridge modules. They are not all represented as connected nodes here.
+The repository also contains project intelligence, browser perception, terminal/build execution, game asset inspection and production, gameplay probes, repair/evaluation, Mission memory, causal learning, specialist delegation and Runner Bridge modules. They should be added only after their actual runtime entry points, typed inputs/outputs and evidence paths have been traced. A file existing is not enough.
 
-They should be added only after their actual runtime entry points, typed inputs/outputs and evidence paths have been traced. A file existing is not enough. In particular:
-- Progress Ledger and Mission Inertia need a clearly described connection to strategy revision and recovery outcomes.
-- Browser/game observations need to connect to artifact-bound claims and independent verification without treating screenshots as universal proof.
-- Repair candidates need to connect to frozen baselines, holdout evaluation, approval and promotion receipts.
-- Specialist capabilities need explicit contracts and shared Mission/run correlation rather than separate competing state.
-- Runner Bridge must remain deployment-unverified until a real claim → execution → receipt → independent verification cycle is proven.
+Priority connections:
+1. Connect gameplay observations to artifact-bound claims, the quality director and an independent verifier.
+2. Connect project/browser observations to the same Mission/run evidence lifecycle.
+3. Connect repair candidates to frozen baselines, holdout evaluation, approval and promotion receipts.
+4. Connect specialist capabilities through explicit contracts and shared Mission/run correlation.
+5. Prove Runner Bridge claim → immutable snapshot → execution → receipt → independent verification before calling it operational.
 
 ## Next composition boundary
 
-The next stage is not to let the model execute arbitrary graph paths. It is to let the Operator propose a candidate composition from compatible capabilities, then validate it through the existing boundaries:
+The next stage is not to let the model execute arbitrary graph paths. Let the Operator propose candidate compositions from compatible capabilities, then validate them through existing boundaries:
 
 1. Discover eligible capability declarations and current evidence.
 2. Find typed paths and identify missing required inputs.
-3. Ask the model to propose a composition only from those declared capabilities.
+3. Ask the model to propose a composition only from declared capabilities.
 4. Compile the proposal into the existing Mission task graph and ToolRegistry contract.
 5. Apply Policy and approval checks independently of the model.
 6. Execute through existing adapters and journal every result.
 7. Verify the exact artifact/state with an independent verifier.
-8. Update capability maturity only from explicit evidence; never from model confidence or activity alone.
+8. Update maturity only from explicit evidence, never from model confidence or activity alone.
 
 This preserves flexible composition without hardcoding every workflow and without allowing the graph to become a new authority plane.
