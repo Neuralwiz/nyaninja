@@ -84,3 +84,11 @@ test('natural-language shell blocked errors are classified as unavailable execut
   }
   assert.equal(classifyExecutionBlocker({ code: 'NETWORK_TIMEOUT', outcomeStatus: 'unknown', toolRisk: 'read' }).category, 'transient_failure');
 });
+
+test('transport failures after invocation do not establish that a mutation failed', () => {
+  for (const code of ['NETWORK_TIMEOUT', 'UPSTREAM_TIMEOUT', 'GITHUB_API_REQUEST_FAILED']) {
+    assert.equal(classifyExecutionBlocker({ code, outcomeStatus: 'failed', toolRisk: 'write' }).category, 'outcome_unknown');
+    assert.equal(classifyExecutionBlocker({ code, outcomeStatus: 'failed', toolRisk: 'read' }).category, 'transient_failure');
+    assert.equal(classifyExecutionBlocker({ code, outcomeStatus: 'blocked', toolRisk: 'write' }).category, 'transient_failure');
+  }
+});
