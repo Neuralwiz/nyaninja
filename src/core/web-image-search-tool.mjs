@@ -71,7 +71,7 @@ export function createWebImageSearchTool({ fetchImpl = globalThis.fetch } = {}) 
       const response = await fetchImpl(endpoint.href, {
         method: 'GET',
         signal: context.signal,
-        headers: { accept: 'application/json', 'user-agent': 'NyaNinja/1.0 (visual research)' }
+        headers: { accept: 'application/json', 'Api-User-Agent': 'NyaNinja/1.0 (visual research)' }
       });
       if (!response?.ok) throw new Error('WEB_IMAGE_SEARCH_UNAVAILABLE');
       const payload = await response.json();
