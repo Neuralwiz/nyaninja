@@ -34,7 +34,7 @@ test('failed verification prompts diagnosis rather than blind retry', () => {
   const result = guard([write(), command('npm test', 1)]);
   assert.equal(result.reason, 'ENGINEERING_VERIFICATION_FAILED');
   assert.match(result.message, /Do not rerun the same unchanged command/);
-  assert.equal(guard([write(), command('npm test', 1)]), null);
+  assert.equal(guard([write(), command('npm test', 1)]).reason, 'ENGINEERING_VERIFICATION_FAILED');
 });
 
 test('terminal workspace sync is treated as a source mutation', () => {
