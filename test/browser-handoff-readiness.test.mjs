@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { browserHandoffRuntimeGuidance, resolveBrowserHandoffReadiness } from '../src/runner/browser-handoff-readiness.mjs';
 
 const executionAgent = { executeBrowserScoped() {}, getBrowserLiveView() {} };
-const projectCoordinator = { listMissionEvents() {} };
+const projectCoordinator = { listMissionEvents() {}, getMission() {}, appendMissionEvent() {} };
 
 test('browser handoff requires an execution agent and durable mission event stream', () => {
   assert.deepEqual(resolveBrowserHandoffReadiness({}), {
