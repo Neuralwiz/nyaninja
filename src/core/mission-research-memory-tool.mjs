@@ -6,7 +6,7 @@ export function createResearchMemoryTool({ emit } = {}) {
   return {
     name: 'mission_research_memory_update',
     description: 'Build a replayable research-memory snapshot from same-plan independent verification receipts. Retains successful criteria, falsifications and inconclusive outcomes; derives explicit knowledge gaps and deterministically ranks affordable next experiments by gap coverage. Does not claim statistical information gain or scientific truth.',
-    risk: 'read', version: '1.0.0', capabilities: [], effects: [],
+    risk: 'read', version: '1.0.0', capabilities: ['mission.research'], effects: [],
     inputSchema: { type: 'object', properties: {
       question: { type: 'string', minLength: 1, maxLength: 1200 },
       cycles: { type: 'array', maxItems: 12, items: object },
