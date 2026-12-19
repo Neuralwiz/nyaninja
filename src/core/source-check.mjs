@@ -68,7 +68,7 @@ const SYMBOL_UNITS = Object.freeze({
 function hasNearbyToken(corpus, number, tokens) {
   const pattern = new RegExp('(?<![\\d.])' + number.replace(/\./g, '\\.') + '(?![\\d]|\\.\\d)', 'g');
   for (const match of corpus.matchAll(pattern)) {
-    const nearby = corpus.slice(Math.max(0, match.index - 48), Math.min(corpus.length, match.index + match[0].length + 48));
+    const nearby = corpus.slice(Math.max(0, match.index - 16), Math.min(corpus.length, match.index + match[0].length + 16));
     const words = new Set(nearby.match(/[\p{L}\p{N}]+/gu) ?? []);
     if (tokens.some(token => {
       const normalized = squash(token);
