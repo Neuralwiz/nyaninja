@@ -684,7 +684,7 @@ test('repair verification lifecycle records snapshot-bound checks and only accep
   }), /MISSION_REPAIR_CHECK_EVIDENCE_INVALID/);
   m = apply(m, 'mission.repair_check_recorded', {
     actionDigest, capsuleSha256, checkId: 'compiled_artifact_browser_run', attempt: 1,
-    workspaceRevision: 5, status: 'passed', evidenceDigest: '2'.repeat(64), artifactDigest: '3'.repeat(64)
+    workspaceRevision: 5, status: 'passed', evidenceDigest: '2'.repeat(64), artifactDigest: '3'.repeat(64), screenshotDigest: '4'.repeat(64)
   });
   assert.throws(() => apply(m, 'mission.repair_check_recorded', {
     actionDigest, capsuleSha256, checkId: 'independent_verifier', attempt: 1,
@@ -797,7 +797,7 @@ test('repair verification can finish not_run when upstream checks pass but the i
   });
   m = apply(m, 'mission.repair_check_recorded', {
     actionDigest, capsuleSha256, checkId: 'compiled_artifact_browser_run', attempt: 1,
-    workspaceRevision: 1, status: 'passed', evidenceDigest: '2'.repeat(64), artifactDigest: '3'.repeat(64)
+    workspaceRevision: 1, status: 'passed', evidenceDigest: '2'.repeat(64), artifactDigest: '3'.repeat(64), screenshotDigest: '4'.repeat(64)
   });
   m = apply(m, 'mission.repair_check_recorded', {
     actionDigest, capsuleSha256, checkId: 'independent_verifier', attempt: 1,
