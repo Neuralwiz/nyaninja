@@ -26,8 +26,18 @@ function isSourceMutation(receipt) {
     const sync = result.workspaceSync;
     return Boolean(sync && ((sync.saved?.length ?? 0) > 0 || (sync.deleted?.length ?? 0) > 0));
   }
-  if (receipt.name === 'project_asset_upload' || receipt.name === 'project_asset_delete') {
-    return result.status === 'created' || result.status === 'deleted' || result.status === 'uploaded';
+  if (receipt.name === 'project_asset_upload') {
+    // The real upload adapter returns a content-addressed asset record, not a status field.
+    return typeof result.path === 'string' && /^[a-f0-9]{64}$/.test(result.sha256 ?? '') &&
+      Number.isSafeInteger(result.version) && result.version > 0;
+  }
+  if (receipt.name === 'project_asset_delete') {
+    return result.deleted === true || result.status === 'deleted';
+  }
+  if (['game_asset_upload', 'game_asset_generate', 'game_asset_edit'].includes(receipt.name)) {
+    // These tools may return an asset record or a structured successful mutation receipt.
+    return (typeof result.assetId === 'string' && /^[a-f0-9]{64}$/.test(result.sha256 ?? '')) ||
+      ['created', 'updated', 'uploaded', 'edited'].includes(String(result.status ?? '').toLowerCase());
   }
   return false;
 }
