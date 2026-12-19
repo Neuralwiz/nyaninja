@@ -267,3 +267,52 @@ test('repair loop preserves diagnostic history when a Mission is resumed', async
   assert.equal(seen[0].evidenceSha256, prior.evidenceSha256);
   assert.equal(result.status, 'candidate_selected_pending_review');
 });
+
+
+test('forensic candidate analysis survives retry summaries, next-attempt context and final capsule', async () => {
+  const baseCapsule = createChangeCapsule({
+    runId: 'forensic-retry-handoff',
+    baseline: { sourceSha256: sha256('forensic-baseline'), status: 'captured', files: [] },
+    evaluator: { id: 'forensic-evaluator', sha256: sha256('forensic-evaluator-bytes') },
+    environment: { execution: 'test-sandbox', hostFallback: false },
+    decision: { status: 'no_candidate' }
+  });
+  const candidate = {
+    id: 'candidate-forensic',
+    hypothesis: 'The reset path leaves a stale player coordinate.',
+    counterHypothesis: 'The renderer may be showing a stale frame while state is already reset.',
+    falsificationPlan: 'Read the state after reset and compare it with a fresh render observation.',
+    sourceEvidence: [{
+      path: 'src/game.mjs', relation: 'supports', excerpt: 'player.x = 0;',
+      lineStart: 12, lineEnd: 12
+    }],
+    eligible: false,
+    reason: 'EVALUATION_FAILED',
+    evaluation: { status: 'completed', testsPassed: false }
+  };
+  let nextAttemptCandidate = null;
+  let call = 0;
+  const result = await runRepairAgentLoop(async input => {
+    call++;
+    if (call === 1) return {
+      status: 'no_candidate', candidates: [candidate], capsule: baseCapsule
+    };
+    nextAttemptCandidate = input.repairContext.previousFailure.candidates[0];
+    return { status: 'no_candidate', candidates: [], capsule: baseCapsule };
+  }, {
+    goal: 'Diagnose and repair the stale player reset.',
+    model: { propose: async args => args }
+  }, { maxAttempts: 2 });
+
+  assert.equal(call, 2);
+  assert.equal(nextAttemptCandidate.counterHypothesis, candidate.counterHypothesis);
+  assert.equal(nextAttemptCandidate.falsificationPlan, candidate.falsificationPlan);
+  assert.deepEqual(nextAttemptCandidate.sourceEvidence, candidate.sourceEvidence);
+  assert.equal(result.repairLoop.attempts[0].candidates[0].hypothesis, candidate.hypothesis);
+  assert.deepEqual(result.repairLoop.attempts[0].candidates[0].sourceEvidence, candidate.sourceEvidence);
+  const capsuleAttempt = result.capsule.environment.repairLoop.attempts[0].candidateOutcomes[0];
+  assert.equal(capsuleAttempt.counterHypothesis, candidate.counterHypothesis);
+  assert.equal(capsuleAttempt.falsificationPlan, candidate.falsificationPlan);
+  assert.deepEqual(capsuleAttempt.sourceEvidence, candidate.sourceEvidence);
+  assert.equal(verifyChangeCapsule(result.capsule), true);
+});

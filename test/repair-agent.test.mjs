@@ -672,6 +672,8 @@ test('xAI repair proposal adapter preserves forensic context, grounded evidence 
     }
   });
   const user = JSON.parse(request.messages[1].content);
+  assert.ok(request.messages[0].content.includes('Do not demand certainty before being useful'));
+  assert.ok(request.messages[0].content.includes('Do not abstain merely because a competing explanation exists'));
   assert.equal(user.constraints.failureIntelligence.hypotheses[0].id, 'restart_state');
   assert.equal(user.constraints.repairEvidenceGraph.counts.current, 2);
   assert.equal(user.constraints.priorStrategies[0].patternId, 'state-versioning');
