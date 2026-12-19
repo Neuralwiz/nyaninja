@@ -534,6 +534,7 @@ export function buildArtifactStreamEvents(event) {
         browserStatus: event.status,
         artifactDigest: event.artifactDigest ?? null,
         screenshotCaptured: event.screenshotCaptured === true,
+        screenshotDigest: /^[a-f0-9]{64}$/.test(event.screenshotDigest ?? '') ? event.screenshotDigest : null,
         title: event.title ?? null,
         readyState: event.readyState ?? 'unknown',
         canvasCount: Number.isSafeInteger(event.canvasCount) ? event.canvasCount : 0,
