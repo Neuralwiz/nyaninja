@@ -4,7 +4,7 @@ import { RunJournal } from '../src/core/journal.mjs';
 import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
 import {
   PREDICTION_SCHEMA, recordPrediction, resolvePrediction,
-  summarizePredictionCalibration
+  summarizePredictionCalibration, derivePredictionPreparation
 } from '../src/reality/prediction-calibration.mjs';
 
 function forecast(id = 'forecast-1') {
@@ -144,4 +144,38 @@ test('calibration summary recomputes scores from the immutable forecast rather t
   assert.equal(stored.output.brierScore, result.brierScore);
   const summary = await summarizePredictionCalibration({ journal });
   assert.equal(summary.meanBrierScore, result.brierScore);
+});
+
+
+test('prediction preparation creates explicit outcome contingencies without executing them', async () => {
+  const journal = new RunJournal({ runId: 'prediction-preparation', projectId: 'project-a' });
+  await recordPrediction({ journal, prediction: forecast() });
+  const result = await derivePredictionPreparation({
+    journal, predictionId: 'forecast-1', nowMs: Date.parse('2026-12-11T00:30:00.000Z'),
+    preparations: [
+      { outcomeId: 'pass', steps: ['Run browser reality checks.', 'Capture the verified artifact digest.'] },
+      { outcomeId: 'fail', steps: ['Preserve the failing build.', 'Collect the failing test evidence.', 'Prepare a bounded repair candidate.'] }
+    ]
+  });
+  assert.equal(result.status, 'prepared');
+  assert.equal(result.contingencies[0].outcomeId, 'pass');
+  assert.equal(result.contingencies[0].probability, 0.7);
+  assert.equal(result.contingencies[1].preparation.length, 3);
+  assert.equal(result.execution, 'not_performed');
+  assert.equal(result.authority, 'advisory_only');
+});
+
+test('prediction preparation refuses guessed outcomes and expires stale forecasts', async () => {
+  const journal = new RunJournal({ runId: 'prediction-preparation-expiry', projectId: 'project-a' });
+  await recordPrediction({ journal, prediction: forecast() });
+  await assert.rejects(derivePredictionPreparation({
+    journal, predictionId: 'forecast-1', nowMs: Date.parse('2026-12-11T00:30:00.000Z'),
+    preparations: [{ outcomeId: 'maybe', steps: ['Do something.'] }]
+  }), /PREDICTION_PREPARATION_MAPPING_INVALID/);
+  const expired = await derivePredictionPreparation({
+    journal, predictionId: 'forecast-1', nowMs: Date.parse('2026-12-13T00:00:00.000Z'),
+    preparations: []
+  });
+  assert.equal(expired.status, 'expired');
+  assert.equal(expired.contingencies.length, 0);
 });
