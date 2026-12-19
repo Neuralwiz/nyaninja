@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { inspectProjectIntelligence } from '../src/core/project-intelligence.mjs';
+import { inspectProjectSourceMap } from '../src/core/project-source-map.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 function fixture(entries) {
@@ -142,4 +143,77 @@ test('project intelligence reads large metadata in bounded verified pages', asyn
   assert.equal(result.inventory.metadataFilesInspected, 1);
   assert.ok(calls.length >= 2);
   assert.ok(calls.every(call => call.maxChars <= 24000));
+});
+
+
+test('project source map resolves relative imports and exposes external, alias and unresolved edges', async () => {
+  const f = fixture({
+    'src/main.mjs': [
+      "import { run } from './runner.mjs';",
+      "import crypto from 'node:crypto';",
+      "import React from 'react';",
+      "import config from '@/config.mjs';",
+      "import missing from './missing.mjs';",
+      "export function main() { return run(); }",
+      "export default main;"
+    ].join('\n'),
+    'src/runner.mjs': "export const run = () => true;",
+    'src/reexport.mjs': "export { run } from './runner.mjs';"
+  });
+  const result = await inspectProjectSourceMap(f);
+  assert.equal(result.status, 'inspected');
+  assert.ok(result.edges.some(edge => edge.from === 'src/main.mjs' && edge.to === 'src/runner.mjs'));
+  assert.ok(result.edges.some(edge => edge.from === 'src/reexport.mjs' && edge.to === 'src/runner.mjs'));
+  assert.ok(result.unresolvedRelativeImports.some(edge => edge.specifier === './missing.mjs'));
+  assert.ok(result.aliasImports.some(edge => edge.specifier === '@/config.mjs'));
+  assert.ok(result.externalImports.some(edge => edge.specifier === 'node:crypto' && edge.category === 'runtime_builtin'));
+  assert.ok(result.externalImports.some(edge => edge.specifier === 'react'));
+  assert.ok(result.modules.find(item => item.path === 'src/main.mjs').exports.includes('main'));
+  assert.match(result.digest, /^[a-f0-9]{64}$/);
+});
+
+test('project source map detects static import cycles and entrypoint candidates', async () => {
+  const f = fixture({
+    'src/a.mjs': "import './b.mjs'; export const a = 1;",
+    'src/b.mjs': "import './a.mjs'; export const b = 1;",
+    'src/main.mjs': "import './a.mjs';"
+  });
+  const result = await inspectProjectSourceMap(f);
+  assert.deepEqual(result.cycles, [['src/a.mjs', 'src/b.mjs']]);
+  assert.deepEqual(result.entrypointCandidates.map(item => item.path), ['src/main.mjs']);
+});
+
+test('project source map is deterministic and does not read sensitive or generated files', async () => {
+  const f = fixture({
+    'src/main.ts': "import './util.ts';",
+    'src/util.ts': 'export const util = true;',
+    '.env': 'SECRET=never-read',
+    'node_modules/pkg/index.js': 'export const bad = true;'
+  });
+  const calls = [];
+  const readFile = async input => { calls.push(input.path); return f.readFile(input); };
+  const a = await inspectProjectSourceMap({ ...f, readFile });
+  const b = await inspectProjectSourceMap({ ...f, files: [...f.files].reverse() });
+  assert.equal(a.digest, b.digest);
+  assert.ok(!calls.includes('.env'));
+  assert.ok(!calls.includes('node_modules/pkg/index.js'));
+});
+
+test('project source map reports hash mismatches and byte-bounded partial coverage', async () => {
+  const broken = {
+    files: [{ path: 'src/main.mjs', size: 2, sha256: 'a'.repeat(64) }],
+    readFile: async () => ({ content: '{}', sha256: 'b'.repeat(64) })
+  };
+  const incomplete = await inspectProjectSourceMap(broken);
+  assert.equal(incomplete.status, 'incomplete');
+  assert.deepEqual(incomplete.integrityFailures, ['src/main.mjs']);
+  const f = fixture({ 'src/main.mjs': 'export const main = true;' });
+  const partial = await inspectProjectSourceMap({ ...f, maxBytes: 1024 });
+  assert.equal(partial.status, 'inspected');
+});
+
+test('project source map rejects unsafe bounds and oversized inventories', async () => {
+  const f = fixture({ 'src/main.mjs': 'export {};' });
+  await assert.rejects(() => inspectProjectSourceMap({ ...f, maxFiles: 1201 }), /PROJECT_SOURCE_MAP_INPUT_INVALID/);
+  await assert.rejects(() => inspectProjectSourceMap({ ...f, files: Array(5001).fill(f.files[0]) }), /PROJECT_SOURCE_MAP_INPUT_INVALID/);
 });
