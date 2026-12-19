@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { canonicalJson } from '../src/core/journal.mjs';
 import { createRepairVerificationOrchestrator, verifyMissionDeliveryEvidence } from '../src/core/repair-verification-orchestrator.mjs';
 
 const digest = value => String(value).repeat(64).slice(0, 64);
@@ -416,5 +418,70 @@ test('repair verification refuses to start when the owning Mission execution fen
   assert.equal(missionReads, 0);
   assert.equal(buildCalls, 0);
   assert.equal(f.events.length, 0);
+});
+
+
+
+test('delivery is verified only when Runner activity and Mission settlement are durably paired in sequence', async () => {
+  const f = fixture({ buildResult: successfulBuild });
+  const jobId = 'a'.repeat(32);
+  const runId = 'delivery-run-1';
+  const missionFence = { missionId: 'mission-1', runId, attemptId: 'attempt-1', generation: 3 };
+  const taskId = 'repair-source';
+  const planDigest = 'd'.repeat(64);
+  const claimId = 'claim_0123456789abcdef';
+  const sourceCommitSha = 'c'.repeat(40);
+  const payloadDigest = digest('p');
+  const resultDigest = digest('r');
+  const receiptDigest = digest('q');
+  const runnerArtifactDigest = digest('x');
+  const verification = {
+    status: 'passed', verifierId: 'runner-verifier',
+    evaluatorSha256: digest('e'), evidenceDigest: digest('v'), attestationRequired: false
+  };
+  const identity = {
+    schema: 'nyaninja/runner-mission-evidence/v1',
+    projectId: 'project-1', missionId: 'mission-1', runId, taskId, planDigest, claimId,
+    runnerJobId: jobId, sourceCommitSha, payloadDigest, resultDigest, receiptDigest,
+    artifactDigest: runnerArtifactDigest, evaluatorId: 'node-test',
+    evaluatorSha256: verification.evaluatorSha256, verifierId: verification.verifierId,
+    evidenceDigest: verification.evidenceDigest, verificationStatus: verification.status,
+    missionRunFence: missionFence, attestationRequired: false,
+    verifierProfileDigest: null, implementationSha256: null, environmentSha256: null,
+    challengeDigest: null, attestationDigest: null
+  };
+  const evidenceId = 'runner_ev_' + createHash('sha256').update(canonicalJson(identity)).digest('hex');
+  f.coordinator.listMissionEvents = async () => [
+    {
+      projectId: 'project-1', missionId: 'mission-1', seq: 10, type: 'mission.runner_activity',
+      payload: {
+        jobId, state: 'completed', runId, missionFence, sourceCommitSha, payloadDigest, receiptDigest,
+        missionTask: { taskId, planDigest, claimId }, verification
+      }
+    },
+    {
+      projectId: 'project-1', missionId: 'mission-1', seq: 11, type: 'mission.task_activity',
+      payload: {
+        activity: 'task_completed', evidenceSchema: identity.schema, evidenceId,
+        taskId, planDigest, claimId, runnerJobId: jobId, runId,
+        sourceCommitSha, payloadDigest, resultDigest, receiptDigest,
+        artifactDigest: runnerArtifactDigest, missionRunFence: missionFence,
+        verificationStatus: verification.status, verifierId: verification.verifierId,
+        evaluatorId: identity.evaluatorId, evaluatorSha256: verification.evaluatorSha256,
+        evidenceDigest: verification.evidenceDigest, attestationRequired: false
+      }
+    }
+  ];
+  const result = await createRepairVerificationOrchestrator({
+    coordinator: f.coordinator, registry: f.registry, verifier: f.verifier,
+    verifierBinding: { capabilityId: 'project.build', capabilityVersion: '1', toolName: 'readonly_build_auditor' }
+  }).run({ projectId: 'project-1', missionId: 'mission-1' });
+  assert.equal(result.status, 'passed');
+  assert.equal(result.deliveryStatus, 'passed');
+  assert.equal(result.delivery.runnerEvidenceStatus, 'verified');
+  assert.equal(result.delivery.runnerEvidence.length, 1);
+  assert.deepEqual(verifyMissionDeliveryEvidence(result.delivery, result.deliveryDigest, {
+    projectId: 'project-1', missionId: 'mission-1', sourceRevision: 12
+  }), { status: 'passed', valid: true, reason: null });
 });
 
