@@ -32,6 +32,9 @@ test('xAI repair proposal adapter uses the live model without tools or shell exe
         request = input;
         return { kind: 'final', text: JSON.stringify({ candidates: [{
           id: 'repair-1', hypothesis: 'Fix exact source defect',
+          counterHypothesis: 'The test fixture may not represent the live defect.',
+          falsificationPlan: 'Run the frozen evaluator before and after the exact edit.',
+          sourceEvidence: [{ path: 'src/feature.mjs', relation: 'supports', excerpt: 'export const value = 1;' }],
           edits: [{ path: 'src/feature.mjs', expectedSha256: 'a'.repeat(64), find: 'value = 1', replace: 'value = 2' }]
         }] }) };
       }
