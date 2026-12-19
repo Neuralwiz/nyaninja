@@ -39,7 +39,7 @@ function successfulBuild() {
     browserStatus: 'inspected',
     browserEvidence: {
       artifactDigest, status: 'inspected', errorCount: 0,
-      readyState: 'complete', screenshotCaptured: true
+      readyState: 'complete', screenshotCaptured: true, screenshotDigest: sha('browser-screenshot')
     }
   };
 }
@@ -144,7 +144,21 @@ test('Superior Engineering Loop proves plan → Runner → durable settlement �
       const evidence = buildRunnerMissionTaskSettlementEvent({ job, link, state, taskState });
       assert.ok(evidence, 'the terminal task state must retain its exact claim for evidence binding');
       missionEvents.push({
-        eventId: 'mission-event-runner-settlement', seq: 1,
+        eventId: 'mission-event-runner-activity', seq: 1,
+        projectId, missionId, occurredAt: terminalJob.updatedAt,
+        type: 'mission.runner_activity',
+        payload: {
+          runId: terminalJob.runId, jobId: terminalJob.jobId, state: terminalJob.state,
+          attempt: 1, missionFence: terminalJob.missionFence,
+          payloadDigest: queuedJob.payloadDigest, sourceCommitSha,
+          evaluatorSha256: terminalJob.verification.evaluatorSha256,
+          missionTask: terminalJob.missionTask, runnerId: 'runner-test',
+          receiptDigest: terminalJob.receiptDigest,
+          verification: terminalJob.verification
+        }
+      });
+      missionEvents.push({
+        eventId: 'mission-event-runner-settlement', seq: 2,
         projectId, missionId, occurredAt: terminalJob.updatedAt,
         type: evidence.type, payload: evidence.payload
       });
@@ -188,7 +202,8 @@ test('Superior Engineering Loop proves plan → Runner → durable settlement �
   const checks = ['project_build', 'compiled_artifact_browser_run', 'independent_verifier']
     .map(id => ({ id, status: 'not_run' }));
   let mission = {
-    projectId, missionId,
+    projectId, missionId, planDigest: compiledPlan.planDigest, compiledPlan,
+    lastAgentRun: { runId, attemptId, status: 'completed' },
     repairVerification: {
       actionDigest: compiledPlan.planDigest,
       capsuleSha256: sha('change-capsule'),
@@ -199,6 +214,7 @@ test('Superior Engineering Loop proves plan → Runner → durable settlement �
   const verificationEvents = [];
   const verificationCoordinator = {
     async getMission() { return structuredClone(mission); },
+    async listMissionEvents() { return structuredClone(missionEvents); },
     async getWorkspaceExecutionSnapshot() {
       return { revision: workspaceRevision, files: [{ path: 'dist/index.html', sha256: artifactDigest, version: 1 }] };
     },
@@ -242,6 +258,10 @@ test('Superior Engineering Loop proves plan → Runner → durable settlement �
   }).run({ projectId, missionId });
 
   assert.equal(verified.status, 'passed');
+  assert.equal(verified.deliveryStatus, 'passed');
+  assert.equal(verified.delivery.runnerEvidenceStatus, 'verified');
+  assert.equal(verified.delivery.runnerEvidence.length, 1);
+  assert.equal(verified.delivery.runnerEvidence[0].receiptDigest, terminalJob.receiptDigest);
   assert.deepEqual(verified.checks.map(item => item.status), ['passed', 'passed', 'passed']);
   assert.equal(verified.checks[0].artifactDigest, artifactDigest);
   assert.equal(verified.checks[1].artifactDigest, artifactDigest);
