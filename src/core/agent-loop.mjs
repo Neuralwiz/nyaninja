@@ -7,6 +7,7 @@ import {buildSystemSelfModel,formatSystemSelfModel} from './system-self-model.mj
 import {createProgressLedger,describeNoProgress,progressActionFingerprint} from './progress-ledger.mjs';
 import {createMissionInertiaController} from './mission-inertia-controller.mjs';
 import {classifyExecutionBlocker,buildExecutionRecoveryInstruction} from './execution-recovery.mjs';
+import { observeAdaptiveEnvironment, adaptiveStrategyLearningScope, rankAdaptiveStrategies, formatAdaptiveStrategyInstruction } from './adaptive-strategy.mjs';
 import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const bounded=(value,limit=12000)=>{
@@ -121,7 +122,7 @@ function compactToolMessage(message,limit) {
  * Model, authorization and answer-truth adapters are mandatory. External tools are held for approval.
  */
 export async function runAgent({
- runId,goal,history=[],model,registry,authorizeTool,answerPolicy,patternEngine=null,toolCapabilities=null,
+ runId,goal,history=[],model,registry,authorizeTool,answerPolicy,patternEngine=null,toolCapabilities=null,findCausalLessons=null,
  journal=new RunJournal({runId,store:memoryJournalStore()}),idempotency=memoryIdempotencyStore(),policy=runPolicy(),now=()=>Date.now(),onEvent=null,signal=null,getWorkspaceRevision=null,
  missionMemory=false,missionIdentity=null,missionExecutionCatalog=[],checkpointStore=null,checkpointKey=runId,finishGuard=null,maxFinishGuardContinuations=2,
  voiceNote=null,repository=null,sourceCommitSha=null,workspaceRevision=null,specialistRoster=[],workerProfiles=[]
@@ -278,6 +279,22 @@ export async function runAgent({
   upsertGuidance(baseMessages);
  }
  const record=async entry=>{const registeredTool=entry?.kind==='tool'?registry.get(entry.name):null;const journalEntry=registeredTool?.contractDigest?{...entry,contractDigest:registeredTool.contractDigest}:entry;const receipt=await journal.append(journalEntry);allReceipts.push(receipt);return receipt;};
+ const chooseAdaptiveStrategy=async({toolName,diagnosis,failedStatus,failureCode})=>{
+  const environment=observeAdaptiveEnvironment({registry,toolCapabilities});
+  const projectId=missionIdentity?.projectId??null;
+  const learningScope=adaptiveStrategyLearningScope({environment,failedToolName:toolName,failureSignature:failureCode,projectId});
+  let admittedLessons=[],learningLookupStatus=learningScope?'reader_unavailable':'scope_unavailable';
+  if(learningScope&&typeof findCausalLessons==='function'){
+   learningLookupStatus='failed';
+   try { admittedLessons=(await findCausalLessons(learningScope)).slice(0,40); learningLookupStatus='completed'; }
+   catch { admittedLessons=[]; }
+  }
+  return rankAdaptiveStrategies({
+   environment,registry,failedToolName:toolName,diagnosis,failedStatus,failureSignature:failureCode,
+   projectId,receipts:allReceipts,admittedLessons,learningScope,learningLookupStatus
+  });
+ };
+
  await record({
   kind:'cognition',name:'system.self_model_snapshot',status:'completed',
   input:{schema:systemSelfModel.schema,digest:systemSelfModel.digest,runId},
