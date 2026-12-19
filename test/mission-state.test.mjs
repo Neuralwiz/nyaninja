@@ -26,8 +26,10 @@ function event(current, type, payload = {}) {
 function start() {
   return reduceMission(null, event(null, 'mission.accepted', { goal: 'Build a website' }));
 }
-function compiledPlanFor(missionId = 'mission-1', projectId = 'project-1', requirementIds = []) {
-  const tasks = [{ id: 'research', ...(requirementIds.length ? { requirementIds } : {}) }];
+function compiledPlanFor(missionId = 'mission-1', projectId = 'project-1', requirementIds = [], capabilityId = null) {
+  const tasks = [{ id: 'research',
+    ...(capabilityId ? { capability: { id: capabilityId, version: '1' } } : {}),
+    ...(requirementIds.length ? { requirementIds } : {}) }];
   const canonicalPlan = {
     schema: 'nyaninja/mission-plan/v1',
     missionId,
@@ -59,6 +61,14 @@ function planned() {
   let m = start();
   m = apply(m, 'mission.understanding_started');
   return apply(m, 'mission.plan_committed');
+}
+function plannedRunner() {
+  let m = start();
+  m = apply(m, 'mission.understanding_started');
+  const compiledPlan = compiledPlanFor(m.missionId, m.projectId, [], 'runner.code');
+  return apply(m, 'mission.plan_committed', {
+    compiledPlan, planDigest: compiledPlan.planDigest, capabilityProfileDigest: 'a'.repeat(64)
+  });
 }
 
 test('mission lifecycle advances only through valid states', () => {
@@ -519,7 +529,7 @@ test('task activity is append-only Mission evidence and may arrive after termina
 
  
 test('Runner Mission evidence identity binds source, artifact, verifier, claim and exact fence', () => {
-  const m = planned();
+  const m = plannedRunner();
   const identity = {
     schema: 'nyaninja/runner-mission-evidence/v1',
     projectId: m.projectId,
@@ -589,6 +599,23 @@ test('Runner Mission evidence identity binds source, artifact, verifier, claim a
     taskId: 'research', activity: 'task_completed', planDigest: m.planDigest,
     claimId: 'claim-1234567890123456', resultDigest: 'd'.repeat(64),
     verificationStatus: 'passed', sourceCommitSha: identity.sourceCommitSha
+  }), /MISSION_TASK_EVIDENCE_BINDING_INVALID/);
+});
+
+test('non-Runner Mission tasks can complete without Runner receipt fields', () => {
+  const m = planned();
+  const completed = apply(m, 'mission.task_activity', {
+    taskId: 'research', activity: 'task_completed', planDigest: m.planDigest,
+    claimId: 'claim-1234567890123456', resultDigest: 'a'.repeat(64), verificationStatus: 'passed'
+  });
+  assert.equal(completed.lastEventType, 'mission.task_activity');
+});
+
+test('planned Runner tasks cannot complete without their bound Runner receipt', () => {
+  const m = plannedRunner();
+  assert.throws(() => apply(m, 'mission.task_activity', {
+    taskId: 'research', activity: 'task_completed', planDigest: m.planDigest,
+    claimId: 'claim-1234567890123456', resultDigest: 'a'.repeat(64), verificationStatus: 'passed'
   }), /MISSION_TASK_EVIDENCE_BINDING_INVALID/);
 });
 
