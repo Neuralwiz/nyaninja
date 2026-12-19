@@ -330,7 +330,7 @@ export function createNyaNinjaRuntime({
     if (!Array.isArray(additionalSignals) || additionalSignals.length > 32) {
       throw new Error('RUNTIME_READINESS_SENSOR_INPUT_INVALID');
     }
-    const postureSignals = attention.ranked.map(item => {
+    const postureSignals = [...attention.ranked, ...attention.deferred].map(item => {
       const source = sourceById.get(item.id);
       const observed = source?.evidence?.some(evidence => evidence.kind === 'observed');
       return {
