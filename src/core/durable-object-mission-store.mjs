@@ -287,7 +287,7 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
     async append(input) {
       const command = validateCommand(input);
       let eventPayload = command.payload;
-      if (command.type === 'mission.plan_committed') {
+      if (command.type === 'mission.plan_committed' || command.type === 'mission.wave_started') {
         if (!Array.isArray(capabilityProfiles) || capabilityProfiles.length === 0) {
           fail('MISSION_CAPABILITY_PROFILES_NOT_CONFIGURED');
         }
@@ -306,6 +306,12 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
         const missionExecutionBindingDigest = currentMissionExecutionBindingDigest(compiledPlan);
         if (botAssignments.length && !missionExecutionBindingDigest) fail('MISSION_EXECUTION_BINDINGS_NOT_CONFIGURED');
         eventPayload = {
+          ...(command.type === 'mission.wave_started' ? {
+            previousWaveIndex: command.payload.previousWaveIndex,
+            previousPlanDigest: command.payload.previousPlanDigest,
+            previousWaveEvidenceDigest: command.payload.previousWaveEvidenceDigest,
+            authorizationId: command.payload.authorizationId
+          } : {}),
           compiledPlan,
           planDigest: compiledPlan.planDigest,
           capabilityProfileDigest: currentCapabilityProfileDigest(compiledPlan),
