@@ -287,10 +287,13 @@ export async function runAgent({
   const projectId=missionIdentity?.projectId??null;
   const learningScope=adaptiveStrategyLearningScope({environment,failedToolName:toolName,failureSignature:failureCode,projectId});
   let admittedLessons=[],learningLookupStatus=learningScope?'reader_unavailable':'scope_unavailable';
-  if(learningScope&&typeof findCausalLessons==='function'){
+  if(learningScope&&typeof findCausalLessons==='function'&&remainingRunMs()>0&&!signal?.aborted){
    learningLookupStatus='failed';
-   try { admittedLessons=(await findCausalLessons(learningScope)).slice(0,40); learningLookupStatus='completed'; }
-   catch { admittedLessons=[]; }
+   try {
+    // Historical advice is optional; it must never consume the execution window.
+    const lessons=await withTimeout(()=>findCausalLessons(learningScope),Math.max(1,Math.min(policy.modelTimeoutMs,remainingRunMs()/10)), 'CAUSAL_LEARNING_LOOKUP_TIMEOUT',signal);
+    if(Array.isArray(lessons)){admittedLessons=lessons.slice(0,40);learningLookupStatus='completed';}
+   } catch { admittedLessons=[]; }
   }
   return rankAdaptiveStrategies({
    environment,registry,failedToolName:toolName,diagnosis,failedStatus,failureSignature:failureCode,
@@ -370,7 +373,17 @@ export async function runAgent({
  }
  // Long-mission working memory (opt-in): plan, findings, stall and early-quit guards, context rebase.
  const planTool={...UPDATE_PLAN_TOOL,capabilities:[],effects:[],approvalPolicy:'policy',idempotency:'per_call'};
- const toolsForModel=()=>forceFinal?[]:[...registry.listForModel({capabilities:toolCapabilities}).filter(tool=>!suppressedTools.has(tool.name)),...(mission?[planTool]:[])];
+ const toolsForModel=()=>{
+  if(forceFinal)return [];
+  const available=registry.listForModel({capabilities:toolCapabilities});
+  // A current registry observation can disprove an earlier structural absence.
+  // Runtime failures remain suppressed: advertised availability alone cannot prove recovery.
+  for(const tool of available){
+   const reason=suppressedTools.get(tool.name);
+   if(reason==='TOOL_NOT_REGISTERED'||reason==='CAPABILITY_NOT_ENABLED_FOR_RUN')suppressedTools.delete(tool.name);
+  }
+  return [...available.filter(tool=>!suppressedTools.has(tool.name)),...(mission?[planTool]:[])];
+ };
  let runtimeToolMapDigest=null;
  const syncRuntimeToolMap=()=>{
   const snapshot={
@@ -470,9 +483,9 @@ export async function runAgent({
    const cancelled=modelError.message==='AGENT_ABORTED'||signal?.aborted;
    const rawCode=String(modelError?.code||modelError?.message||'MODEL_CALL_FAILED');
    const failureCode=/^[A-Z0-9_:-]{1,120}$/.test(rawCode)?rawCode:'MODEL_CALL_FAILED';
-   const budgetExhausted=failureCode==='RUN_TIME_BUDGET';
+   const budgetExhausted=failureCode==='RUN_TIME_BUDGET'||failureCode==='COST_CEILING_EXCEEDED';
    await record({kind:'model',name:'complete',status:cancelled?'cancelled':budgetExhausted?'blocked':'failed',input:{step},output:{
-    error:failureCode,providerStatus:Number.isInteger(modelError?.status)?modelError.status:null,
+    error:failureCode,...(failureCode==='COST_CEILING_EXCEEDED'?{requestedMicroUsd:Number.isSafeInteger(modelError.requestedMicroUsd)?modelError.requestedMicroUsd:null,remainingMicroUsd:Number.isSafeInteger(modelError.budget?.remainingMicroUsd)?modelError.budget.remainingMicroUsd:null}:{}),providerStatus:Number.isInteger(modelError?.status)?modelError.status:null,
     providerCode:typeof modelError?.providerCode==='string'?modelError.providerCode:null,
     requestId:typeof modelError?.requestId==='string'?modelError.requestId:null,
     providerMessage:typeof modelError?.providerMessage==='string'?modelError.providerMessage:null
