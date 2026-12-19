@@ -107,11 +107,10 @@ test('chat policy preserves mission execution budgets', () => {
   const localNormal = chatAgentPolicy({ message: 'Explain DNS', modelProvider: 'ollama' });
   assert.equal(quick.maxSteps, 36);
   assert.equal(quick.maxToolCalls, 56);
-  assert.equal(normal.maxSteps, 100);
-  assert.equal(normal.maxToolCalls, 300);
+  assert.equal(normal.maxSteps, 16);
+  assert.equal(normal.maxToolCalls, 32);
   assert.equal(paidNormal.maxModelTimeoutRetries, 0);
   assert.equal(localNormal.maxModelTimeoutRetries, 1);
-  assert.equal(normal.maxSteps, 16);
   assert.equal(normal.maxToolCalls, 32);
   assert.equal(normal.maxRunMs, 240_000);
   assert.equal(normal.modelTimeoutMs, 120_000);
