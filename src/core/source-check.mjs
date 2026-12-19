@@ -90,7 +90,7 @@ function hasNearbyToken(corpus, number, tokens) {
       while (offset !== -1) {
         const absoluteStart = windowStart + offset;
         const absoluteEnd = absoluteStart + normalized.length;
-        const word = /^[\\p{L}\\p{N}]+$/u.test(normalized);
+        const word = /^[\p{L}\p{N}]+$/u.test(normalized);
         const left = corpus[absoluteStart - 1] ?? '';
         const right = corpus[absoluteEnd] ?? '';
         const boundaryOk = !word || (!/[\\p{L}\\p{N}]/u.test(left) && !/[\\p{L}\\p{N}]/u.test(right));
