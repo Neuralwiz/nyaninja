@@ -787,6 +787,61 @@ test('Mission state persists only the exact digest-bound Mission delivery projec
   }), /MISSION_REPAIR_VERIFICATION_COMPLETION_INVALID/);
 });
 
+test('Mission reducer rejects a green delivery when the current plan requires Runner proof', () => {
+  const actionDigest = 'a'.repeat(64), capsuleSha256 = 'b'.repeat(64);
+  let m = apply(plannedRunner(), 'mission.repair_candidate_applied', {
+    permitId: 'permit-runner-plan-delivery', actionDigest, candidateId: 'candidate-runner-plan',
+    capsuleSha256, baselineSha256: 'c'.repeat(64), previousRevision: 4, revision: 5,
+    files: [{ path: 'src/app.mjs', previousSha256: 'd'.repeat(64), sha256: 'e'.repeat(64), version: 1, revision: 5 }]
+  });
+  m = apply(m, 'mission.repair_verification_required', {
+    actionDigest, capsuleSha256, sourceRevision: 5,
+    requiredChecks: ['project_build', 'compiled_artifact_browser_run', 'independent_verifier'],
+    status: 'awaiting_verification'
+  });
+  const snapshotDigest = 'f'.repeat(64);
+  m = apply(m, 'mission.repair_verification_started', {
+    actionDigest, capsuleSha256, sourceRevision: 5, snapshotDigest, attempt: 1
+  });
+  const checks = [
+    { checkId: 'project_build', evidenceDigest: '1'.repeat(64), artifactDigest: '3'.repeat(64) },
+    { checkId: 'compiled_artifact_browser_run', evidenceDigest: '2'.repeat(64), artifactDigest: '3'.repeat(64), screenshotDigest: '4'.repeat(64) },
+    { checkId: 'independent_verifier', evidenceDigest: '5'.repeat(64), artifactDigest: '3'.repeat(64),
+      verifierId: 'independent-test-verifier', verifierDigest: '6'.repeat(64), verifierResultDigest: '7'.repeat(64) }
+  ];
+  for (const check of checks) {
+    m = apply(m, 'mission.repair_check_recorded', {
+      actionDigest, capsuleSha256, ...check, attempt: 1, workspaceRevision: 5, status: 'passed'
+    });
+  }
+  const deliveryChecks = m.repairVerification.checks.map(check => ({
+    id: check.id, status: check.status,
+    ...(check.evidenceDigest ? { evidenceDigest: check.evidenceDigest } : {}),
+    ...(check.artifactDigest ? { artifactDigest: check.artifactDigest } : {}),
+    ...(check.screenshotDigest ? { screenshotDigest: check.screenshotDigest } : {}),
+    ...(check.verifierDigest ? { verifierDigest: check.verifierDigest } : {}),
+    ...(check.verifierResultDigest ? { verifierResultDigest: check.verifierResultDigest } : {}),
+    ...(check.reason ? { reason: check.reason } : {}),
+    ...(check.verifierId ? { verifierId: check.verifierId } : {})
+  }));
+  const delivery = {
+    schema: 'nyaninja/mission-delivery-evidence/v1',
+    projectId: m.projectId, missionId: m.missionId, planDigest: m.planDigest,
+    plannedRunnerTaskIds: ['research'], runId: 'runner-run', attemptId: 'runner-attempt',
+    actionDigest, capsuleSha256, sourceRevision: 5, snapshotDigest, attempt: 1,
+    artifactDigest: '3'.repeat(64), buildEvidenceDigest: '1'.repeat(64),
+    browserEvidenceDigest: '2'.repeat(64), browserScreenshotDigest: '4'.repeat(64),
+    verifierEvidenceDigest: '5'.repeat(64),
+    runnerEvidenceStatus: 'not_run', runnerEvidence: [], runnerEvidenceReason: null,
+    status: 'passed', checks: deliveryChecks
+  };
+  const deliveryDigest = createHash('sha256').update(canonicalJson(delivery)).digest('hex');
+  assert.throws(() => apply(m, 'mission.repair_verification_completed', {
+    actionDigest, capsuleSha256, evidenceDigest: deliveryDigest,
+    deliverySchema: delivery.schema, deliveryDigest, delivery, deliveryStatus: 'passed', status: 'passed'
+  }), /MISSION_REPAIR_DELIVERY_PROJECTION_INVALID/);
+});
+
 test('repair verification can finish not_run when upstream checks pass but the independent verifier is unavailable', () => {
   const actionDigest = 'a'.repeat(64), capsuleSha256 = 'b'.repeat(64);
   let m = apply(start(), 'mission.repair_candidate_applied', {
