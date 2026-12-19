@@ -604,11 +604,15 @@ export async function runAgent({
     const missingCapabilities=capabilityDenied?(tool?.capabilities??[]).filter(capability=>!toolCapabilities.includes(capability)):[];
     const diagnosis=classifyExecutionBlocker({code:blockedReason,toolName,availabilityReason:tool?.availabilityReason});
     if(blockedReason!=='TOOL_ARGUMENTS_INVALID')suppressedTools.set(toolName,blockedReason);
-    const alternatives=registry.listForModel({capabilities:toolCapabilities}).map(item=>item.name).filter(name=>name!==toolName);
-    const recoveryInstruction=buildExecutionRecoveryInstruction({toolName,diagnosis,availableTools:alternatives,missingCapabilities,runId});
     const receipt=await record({kind:'tool',name:toolName,status:'blocked',input:call?.arguments||null,output:{
-     reason:blockedReason,classification:diagnosis.category,missingCapabilities,availableAlternatives:alternatives.slice(0,20)
+     reason:blockedReason,classification:diagnosis.category,missingCapabilities
     }});
+    const adaptive=await chooseAdaptiveStrategy({toolName,diagnosis,failedStatus:'blocked',failureCode:blockedReason});
+    const strategyReceipt=await record({kind:'strategy',name:'adaptive.strategy_decision',status:adaptive.selected?'ok':'blocked',
+     input:{failedTool:toolName,reason:blockedReason,environmentDigest:adaptive.environmentDigest},output:adaptive});
+    const alternatives=adaptive.alternatives.map(item=>item.toolName);
+    const recoveryInstruction=buildExecutionRecoveryInstruction({toolName,diagnosis,availableTools:alternatives,missingCapabilities,runId})+
+     '\n'+formatAdaptiveStrategyInstruction(adaptive)+'\nStrategy receipt: '+strategyReceipt.id;
     messages.push({role:'tool',name:toolName,toolCallId:call.id,content:bounded({
      status:'blocked',reason:blockedReason,classification:diagnosis.category,
      missingCapabilities,availableAlternatives:alternatives.slice(0,20),recoveryHint:recoveryInstruction,receipt:receipt.id
