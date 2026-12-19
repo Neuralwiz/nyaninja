@@ -330,7 +330,7 @@ test('guides animation production toward reference-locked pose sets and shared-s
  assert.match(guidance,/small set of distinct pose images from that same reference/);
  assert.match(guidance,/slice\.normalize/);
  assert.match(guidance,/semantic foot detection/);
- assert.doesNotMatch(guidance,/assume the current still-image provider creates animation strips/);
+ assert.match(guidance,/Do not assume the current still-image provider creates animation strips/);
 });
 
 
