@@ -6,6 +6,25 @@ const IMAGE_TIMEOUT_MS = 90_000;
 const imageSignal = signal => signal ? AbortSignal.any([signal, AbortSignal.timeout(IMAGE_TIMEOUT_MS)]) : AbortSignal.timeout(IMAGE_TIMEOUT_MS);
 
 export const XAI_GAME_IMAGE_MODEL = 'grok-imagine-image-2.0';
+
+const AMBIGUOUS_IMAGE_OUTCOMES = new Set([
+  'XAI_IMAGE_GENERATION_UNAVAILABLE', 'XAI_IMAGE_EDIT_UNAVAILABLE',
+  'XAI_IMAGE_RESPONSE_TOO_LARGE', 'XAI_IMAGE_RESPONSE_INVALID_JSON',
+  'XAI_IMAGE_RESPONSE_MISSING_BASE64', 'XAI_IMAGE_SIZE_OR_ENCODING_INVALID',
+  'XAI_IMAGE_BASE64_INVALID', 'XAI_IMAGE_MIME_SIGNATURE_MISMATCH',
+  'XAI_IMAGE_FORMAT_UNSUPPORTED'
+]);
+
+/** True when the provider may have accepted/billed the request but no usable image receipt returned. */
+export function isXaiImageOutcomeUnknown(error) {
+  const code = typeof error === 'string' ? error : error?.message;
+  if (typeof code !== 'string') return false;
+  if (AMBIGUOUS_IMAGE_OUTCOMES.has(code)) return true;
+  const match = /^XAI_IMAGE_(?:GENERATION|EDIT)_HTTP_(\\d{3})$/.exec(code);
+  if (!match) return false;
+  const status = Number(match[1]);
+  return status === 408 || status >= 500;
+}
 export const MAX_XAI_GAME_IMAGE_BYTES = 8 * 1024 * 1024;
 const MAX_XAI_IMAGE_RESPONSE_BYTES = 12 * 1024 * 1024;
 const ASPECT_RATIOS = new Set([
