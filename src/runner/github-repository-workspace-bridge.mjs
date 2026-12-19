@@ -19,7 +19,8 @@ function identityOf({ projectId, snapshotId, repository, commitSha, treeSha, man
 
 /** Stable id shared by the importer and Mission Runner's read-side proof check. */
 export function githubRepositoryWorkspaceImportId(input) {
-  return sha256(canonicalJson(identityOf(input)));
+  const identity = identityOf(input);
+  return sha256('nyaninja:github-workspace-import:v1\\n' + identity.projectId + '\\n' + identity.snapshotId + '\\n' + identity.manifestSha256);
 }
 
 /**
@@ -32,8 +33,9 @@ export async function materializeGitHubRepositoryWorkspace({
   provider, coordinator, projectId, snapshotId, snapshot, expectedRevision = 0
 } = {}) {
   if (typeof provider?.materializeSnapshot !== 'function' ||
-      typeof coordinator?.importGitHubRepositoryWorkspace !== 'function' ||
-      typeof coordinator?.verifyGitHubRepositoryWorkspaceImport !== 'function' ||
+      typeof coordinator?.importWorkspaceRepositorySnapshot !== 'function' ||
+      typeof coordinator?.verifyWorkspaceRepositoryImportReceipt !== 'function' ||
+      typeof coordinator?.getWorkspaceSnapshot !== 'function' ||
       !Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
     fail('GITHUB_WORKSPACE_IMPORT_BRIDGE_CONFIGURATION_INVALID');
   }
@@ -63,15 +65,16 @@ export async function materializeGitHubRepositoryWorkspace({
         if (bytes.toString('base64') !== file.contentBase64 || bytes.byteLength !== file.size) {
           fail('GITHUB_WORKSPACE_IMPORT_FILE_SIZE_MISMATCH');
         }
+        if (sha256(bytes) !== file.sha256) fail('GITHUB_WORKSPACE_IMPORT_FILE_DIGEST_MISMATCH');
         let content;
         try { content = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
         catch { fail('GITHUB_WORKSPACE_IMPORT_FILE_NOT_UTF8'); }
         return { path: file.path, content };
       });
-      const receipt = await coordinator.importGitHubRepositoryWorkspace({
+      const receipt = await coordinator.importWorkspaceRepositorySnapshot({
         ...identity, importId, expectedRevision, files
       });
-      const verified = await coordinator.verifyGitHubRepositoryWorkspaceImport({ importId });
+      const verified = await coordinator.verifyWorkspaceRepositoryImportReceipt({ importId });
       if (verified?.verification?.status !== 'verified' ||
           verified.verification.receiptSha256 !== receipt?.receiptSha256 ||
           verified.receipt?.receiptSha256 !== receipt?.receiptSha256 ||
@@ -79,6 +82,14 @@ export async function materializeGitHubRepositoryWorkspace({
           receipt?.repository !== identity.repository || receipt?.commitSha !== identity.commitSha ||
           receipt?.treeSha !== identity.treeSha || receipt?.manifestSha256 !== identity.manifestSha256) {
         fail('GITHUB_WORKSPACE_IMPORT_READBACK_UNVERIFIED');
+      }
+      const workspace = await coordinator.getWorkspaceSnapshot();
+      const actual = [...(workspace?.files ?? [])].sort((a, b) => a.path.localeCompare(b.path));
+      const imported = [...receipt.files].sort((a, b) => a.path.localeCompare(b.path));
+      if (workspace?.revision !== receipt.revision || actual.length !== imported.length ||
+          imported.some((file, index) => actual[index]?.path !== file.path ||
+            actual[index]?.sha256 !== file.sha256 || actual[index]?.size !== file.size)) {
+        fail('GITHUB_WORKSPACE_IMPORT_READBACK_MISMATCH');
       }
       durableReceipt = receipt;
       return { committed: true, durable: true, receiptSha256: receipt.receiptSha256 };
