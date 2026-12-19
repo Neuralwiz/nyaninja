@@ -710,6 +710,7 @@ export async function runRepairAgent({
     let diagnosticExecution = { status: 'not_run', reason: selected ? 'CANDIDATE_SELECTED' : 'NO_DIAGNOSTIC_PLAN' };
     if (!selected) {
       const identity = {
+        targetDigest: baselineDigest,
         artifactDigest: repairContext?.failureEvidence?.artifactDigest ?? repairContext?.artifactDigest ?? null,
         ...(repairContext?.sourceDigest ? { sourceDigest: repairContext.sourceDigest } : {}),
         ...((repairContext?.evaluatorDigest ?? repairContext?.evaluator?.sha256) ? { evaluatorDigest: repairContext.evaluatorDigest ?? repairContext.evaluator.sha256 } : {}),
