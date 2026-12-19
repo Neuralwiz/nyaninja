@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { searchProjectWorkspace } from '../src/core/project-workspace-search.mjs';
-function fixture(files){const reads=[];return{reads,readFile:async({path,maxChars})=>{reads.push(path);const content=files[path];return content===undefined?null:{content:content.slice(0,maxChars),sha256:'a'.repeat(64),version:3,nextOffset:content.length>maxChars?maxChars:null};}};}
+function fixture(files){const reads=[];return{reads,readFile:async({path,offset=0,maxChars})=>{reads.push(path);const content=files[path];return content===undefined?null:{content:content.slice(offset,offset+maxChars),sha256:'a'.repeat(64),version:3,nextOffset:content.length>offset+maxChars?offset+maxChars:null};}};}
 test('workspace search finds symbols with line numbers and content identity',async()=>{
  const files={'src/player.js':'export function movePlayer() {}\nfunction attack() {}\nmovePlayer();','test/player.test.js':'test("movePlayer keeps velocity", () => {});','node_modules/pkg/index.js':'movePlayer','dist/app.js':'movePlayer','README.md':'Movement docs'};
  const f=fixture(files),r=await searchProjectWorkspace({files:Object.keys(files).map(path=>({path,sha256:'b'.repeat(64),version:2})),readFile:f.readFile,query:'movePlayer',maxResults:10});
@@ -18,4 +18,17 @@ test('workspace search rejects invalid query and traversal prefix',async()=>{
  const f=fixture({});
  await assert.rejects(()=>searchProjectWorkspace({files:[],readFile:f.readFile,query:' '}),/PROJECT_WORKSPACE_SEARCH_INPUT_INVALID/);
  await assert.rejects(()=>searchProjectWorkspace({files:[],readFile:f.readFile,query:'x',pathPrefix:'../secret'}),/PROJECT_WORKSPACE_SEARCH_INPUT_INVALID/);
+});
+
+test('workspace search finds symbols beyond the first page with correct line identity',async()=>{
+ const content='// filler\n'.repeat(1500)+'export function deepSymbol() {}';
+ const f=fixture({'src/large.js':content});
+ const r=await searchProjectWorkspace({files:[{path:'src/large.js'}],readFile:f.readFile,query:'deepSymbol'});
+ assert.equal(r.matches[0].matches[0].line,1501);
+ assert.equal(r.truncated,false);
+});
+test('unread files cannot masquerade as exhaustive search',async()=>{
+ const r=await searchProjectWorkspace({files:[{path:'src/missing.js'}],readFile:async()=>{throw Error('unavailable')},query:'needle'});
+ assert.equal(r.truncated,true);
+ assert.deepEqual(r.unreadPaths,['src/missing.js']);
 });
