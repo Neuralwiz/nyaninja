@@ -240,24 +240,28 @@ test('streamed assistant text follows the real response stream without a second 
 });
 
 
-test('Studio renders owner-visible requirement proof without promoting unverified tasks', () => {
+test('Studio shows only evaluated proof as a quiet expandable receipt', () => {
+  assert.match(source, /function renderMissionProof\(assistant,progress\)/);
   assert.match(source, /function refreshMissionProof\(assistant,missionId\)/);
   assert.match(source, /\/progress/);
   assert.match(source, /x-nyaninja-project-key/);
   assert.match(source, /credentials:"same-origin"/);
-  assert.match(source, /MISSION_PROOF_LABELS/);
-  assert.match(source, /Endast bevis som matchar rätt plan, uppgift, artefakt och verifierare räknas/);
+  assert.match(source, /progress\.status!=="evaluated"/);
+  assert.match(source, /mission-proof-receipt/);
+  assert.match(source, /summary\.textContent=verified\+" av "\+progress\.summary\.total\+" krav verifierade"/);
   assert.match(source, /name\.textContent=String\(item\.outcome/);
-  assert.doesNotMatch(source, /mission-proof[^\n]*innerHTML/);
+  assert.match(source, /previous\?\.remove\(\)/);
+  assert.doesNotMatch(source, /Kravstatusen kunde inte hämtas|Kravbevis har ännu inte utvärderats/);
+  assert.doesNotMatch(source, /mission-proof-card|mission-proof-note/);
   assert.match(source, /refreshMissionProof\(assistant,activeMissionId\)/);
 });
 
-test('Studio proof receipt stays visually quiet and responsive', () => {
-  assert.match(css, /\.mission-proof-card/);
+test('Studio proof receipt is unboxed, collapsed by default and responsive', () => {
+  assert.match(css, /\.mission-proof-receipt\s*\{/);
+  assert.match(css, /\.mission-proof-receipt\s*>\s*summary/);
   assert.match(css, /\.mission-proof-list/);
-  assert.match(css, /@media \(max-width: 700px\) \{\s*\.mission-proof-card/);
+  assert.doesNotMatch(css, /\.mission-proof-card/);
 });
-
 
 test('durable Runner settlements are rendered as visible chat steps, including successful verification', () => {
   assert.match(source, /"mission\.task_completed":"runner_task_completed"/);
