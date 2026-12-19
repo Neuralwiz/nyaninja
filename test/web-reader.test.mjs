@@ -233,3 +233,14 @@ test('structured data published as JSON-LD is copied exactly, never inferred', a
   assert.deepEqual(extractStructured('<span itemprop="price" content="499.00">499 kr</span><meta itemprop="priceCurrency" content="SEK">'), [{ type: 'Offer', price: '499.00', currency: 'SEK' }]);
   assert.deepEqual(extractStructured('<p>No data</p>'), []);
 });
+
+
+test('focused reading prioritizes evidence even after oversized neighboring text', () => {
+ const source = 'x'.repeat(2000) + '\n\n' + 'y'.repeat(2000) + ' unique evidence 499 SEK';
+ const result = pageWindow(source, {find:'unique evidence',maxChars:500});
+ assert.match(result.text,/unique evidence 499 SEK/);
+ assert.equal(result.matches,1);
+ assert.equal(result.shownMatches,1);
+ assert.equal(result.partial,true);
+ assert.ok(result.text.length <= 500);
+});

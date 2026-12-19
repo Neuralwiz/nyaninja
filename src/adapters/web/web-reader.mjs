@@ -252,23 +252,33 @@ export function pageWindow(text, { offset = 0, maxChars = WEB_READ_LIMITS.defaul
       if (score) hits.push({ index, score });
     });
     hits.sort((a, b) => b.score - a.score || a.index - b.index);
-    const chosen = new Set();
+    const chosen = new Map();
     let used = 0;
+    const add = (index, focus = false) => {
+      if (index < 0 || index >= blocks.length || chosen.has(index)) return;
+      const remaining = limit - used - (chosen.size ? 5 : 0);
+      if (remaining <= 0) return;
+      const block = blocks[index];
+      if (!focus && block.length > remaining) return;
+      const lower = block.toLowerCase();
+      const positions = terms.map(term => lower.indexOf(term)).filter(pos => pos >= 0);
+      const start = focus && block.length > remaining && positions.length
+        ? Math.max(0, Math.min(block.length - remaining, Math.min(...positions) - Math.floor(remaining / 4))) : 0;
+      const excerpt = block.slice(start, start + remaining);
+      chosen.set(index, { excerpt, partial: start > 0 || excerpt.length < block.length });
+      used += excerpt.length + (chosen.size > 1 ? 5 : 0);
+    };
+    // Evidence first: adjacent context must never crowd out the matching passage.
+    for (const hit of hits) add(hit.index, true);
     for (const hit of hits) {
-      for (const index of [hit.index - 1, hit.index, hit.index + 1]) {
-        if (index < 0 || index >= blocks.length || chosen.has(index)) continue;
-        if (used + blocks[index].length > limit) break;
-        chosen.add(index); used += blocks[index].length + 2;
-      }
-      if (used >= limit) break;
+      add(hit.index - 1);
+      add(hit.index + 1);
     }
-    const ordered = [...chosen].sort((a, b) => a - b);
-    const parts = [];
-    ordered.forEach((index, position) => {
-      if (position && index !== ordered[position - 1] + 1) parts.push('[…]');
-      parts.push(blocks[index]);
-    });
-    return { text: parts.join('\n\n'), offset: 0, nextOffset: null, totalChars: source.length, matches: hits.length, focused: true };
+    const ordered = [...chosen.keys()].sort((a, b) => a - b);
+    const parts = ordered.map(index => chosen.get(index).excerpt);
+    return { text: parts.join('\n[…]\n'), offset: 0, nextOffset: null, totalChars: source.length,
+      matches: hits.length, shownMatches: hits.filter(hit => chosen.has(hit.index)).length,
+      partial: chosen.size < blocks.length || [...chosen.values()].some(item => item.partial), focused: true };
   }
   const start = Math.max(0, Math.min(source.length, Number.isInteger(offset) ? offset : 0));
   let end = Math.min(source.length, start + limit);
@@ -364,6 +374,7 @@ export function readerResult(doc, { offset, maxChars, find, requestedUrl } = {})
     lang: doc.lang, canonical: doc.canonical,
     text: view.text, offset: view.offset, nextOffset: view.nextOffset, totalChars: view.totalChars,
     focused: view.focused, matches: view.matches ?? null,
+    shownMatches: view.shownMatches ?? null, partial: view.partial ?? view.nextOffset !== null,
     links: view.focused ? [] : doc.links.slice(0, offset ? 0 : WEB_READ_LIMITS.maxLinks),
     structured: offset ? [] : (doc.structured ?? []),
     contentSha256: createHash('sha256').update(doc.text).digest('hex'),
@@ -397,9 +408,11 @@ export function readerModelText(output, fence) {
     'Title: ' + (output.title || '(none)'),
     'URL: ' + output.url + (output.requestedUrl && output.requestedUrl !== output.url ? ' (redirected from ' + output.requestedUrl + ')' : ''),
     output.siteName ? 'Site: ' + output.siteName : '',
+    output.canonical && output.canonical !== output.url ? 'Page-declared canonical URL (unverified): ' + output.canonical : '',
+    output.contentSha256 ? 'Extracted document SHA-256: ' + output.contentSha256 : '',
     output.publishedAt ? 'Published: ' + output.publishedAt : '',
     'HTTP ' + output.httpStatus + ' · ' + output.totalChars + ' characters' +
-      (output.focused ? ' · focused on ' + output.matches + ' matching sections' : ' · showing ' + output.offset + '–' + (output.offset + output.text.length)),
+      (output.focused ? ' · showing ' + (output.shownMatches ?? output.matches) + ' of ' + output.matches + ' matching sections' + (output.partial ? ' · partial document' : '') : ' · showing ' + output.offset + '–' + (output.offset + output.text.length)),
     output.description ? 'Description: ' + output.description : ''
   ].filter(Boolean).join('\n');
   const structured = output.structured?.length
