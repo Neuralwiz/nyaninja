@@ -375,7 +375,7 @@ test('Runner delivery evidence requires a run-bound fence and strictly ordered j
           taskId: 'repair-source', planDigest: 'd'.repeat(64),
           claimId: 'claim_0123456789abcdef', missionRunFence: missionFence,
           verificationStatus: 'passed', verifierId: 'runner-verifier',
-          evaluatorSha256: digest('e'), evidenceDigest: digest('v'),
+          evaluatorSha256: digest('4'), evidenceDigest: digest('3'),
           resultDigest, artifactDigest: digest('d')
         }
       }
@@ -444,14 +444,14 @@ test('two Runner jobs cannot both claim the same planned Mission task', async ()
   const events = [];
   for (let index = 0; index < 2; index++) {
     const jobId = String(index + 1).repeat(32);
-    const receiptDigest = digest('r' + index);
+    const receiptDigest = digest(index === 0 ? '5' : '6');
     const runnerSeq = index * 2 + 1;
     events.push({
       projectId: 'project-1', missionId: 'mission-1', seq: runnerSeq,
       type: 'mission.runner_activity',
       payload: {
         jobId, state: 'completed', runId: 'current-run', missionFence: fence,
-        sourceCommitSha: 'c'.repeat(40), payloadDigest: digest('p' + index), receiptDigest,
+        sourceCommitSha: 'c'.repeat(40), payloadDigest: digest(index === 0 ? '7' : '8'), receiptDigest,
         missionTask: { taskId: 'repair-source', planDigest: 'd'.repeat(64), claimId: 'claim_' + String(index).repeat(16) },
         verification
       }
@@ -464,8 +464,8 @@ test('two Runner jobs cannot both claim the same planned Mission task', async ()
         taskId: 'repair-source', planDigest: 'd'.repeat(64),
         claimId: 'claim_' + String(index).repeat(16), missionRunFence: fence,
         verificationStatus: 'passed', verifierId: 'runner-verifier',
-        evaluatorSha256: digest('e'), evidenceDigest: digest('v'),
-        resultDigest: digest('s' + index), artifactDigest: digest('a' + index)
+        evaluatorSha256: digest('4'), evidenceDigest: digest('3'),
+        resultDigest: digest(index === 0 ? '9' : 'a'), artifactDigest: digest(index === 0 ? 'b' : 'c')
       }
     });
   }
