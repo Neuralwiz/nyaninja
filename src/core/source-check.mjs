@@ -44,6 +44,82 @@ function corpusOf(texts) {
 }
 const hasNumber = (corpus, number) => new RegExp('(?<![\\d.])' + number.replace(/\./g, '\\.') + '(?![\\d]|\\.\\d)').test(corpus);
 
+const UNIT_ALIASES = Object.freeze({
+  kr: ['kr', 'kronor', 'sek'],
+  usd: ['usd', 'dollar', 'dollars'],
+  eur: ['eur', 'euro', 'euros'],
+  gbp: ['gbp', 'pound', 'pounds'],
+  '%': ['%', 'procent', 'percent'],
+  '°c': ['°c', 'celsius'],
+  km: ['km', 'kilometer', 'kilometers'],
+  kg: ['kg', 'kilogram', 'kilograms'],
+  mb: ['mb', 'megabyte', 'megabytes'],
+  gb: ['gb', 'gigabyte', 'gigabytes'],
+  ms: ['ms', 'milliseconds'],
+  hours: ['hours', 'hour', 'timmar', 'timme'],
+  minutes: ['minutes', 'minute', 'minuter', 'minut'],
+  seconds: ['seconds', 'second', 'sekunder', 'sekund']
+});
+const SYMBOL_UNITS = Object.freeze({
+  [String.fromCharCode(36)]: [String.fromCharCode(36), ...UNIT_ALIASES.usd],
+  [String.fromCharCode(8364)]: [String.fromCharCode(8364), ...UNIT_ALIASES.eur],
+  [String.fromCharCode(163)]: [String.fromCharCode(163), ...UNIT_ALIASES.gbp]
+});
+const ALL_UNIT_TOKENS = [...new Set([
+  ...Object.values(UNIT_ALIASES).flat(), ...Object.values(SYMBOL_UNITS).flat(),
+  'm/s', 'km/h', 'mm', 'cm', 'kb', 'tb', 'fps', 'hz', 'ghz', 'mhz', 'px',
+  'grader', 'degrees', 'miljoner', 'million', 'miljarder', 'billion',
+  'jan', 'januari', 'january', 'feb', 'februari', 'february', 'mar', 'mars', 'march',
+  'apr', 'april', 'maj', 'may', 'jun', 'juni', 'june', 'jul', 'juli', 'july',
+  'aug', 'augusti', 'august', 'sep', 'sept', 'september', 'okt', 'oktober', 'oct',
+  'october', 'nov', 'november', 'dec', 'december'
+])];
+
+function hasNearbyToken(corpus, number, tokens) {
+  const pattern = new RegExp('(?<![\\d.])' + number.replace(/\./g, '\\.') + '(?![\\d]|\\.\\d)', 'g');
+  for (const match of corpus.matchAll(pattern)) {
+    const numberStart = match.index;
+    const numberEnd = numberStart + match[0].length;
+    const windowStart = Math.max(0, numberStart - 48);
+    const windowEnd = Math.min(corpus.length, numberEnd + 48);
+    const window = corpus.slice(windowStart, windowEnd);
+    let closest = null;
+    for (const token of ALL_UNIT_TOKENS) {
+      const normalized = squash(token);
+      let offset = window.indexOf(normalized);
+      while (offset !== -1) {
+        const absoluteStart = windowStart + offset;
+        const absoluteEnd = absoluteStart + normalized.length;
+        const word = /^[\p{L}\p{N}]+$/u.test(normalized);
+        const left = corpus[absoluteStart - 1] ?? '';
+        const right = corpus[absoluteEnd] ?? '';
+        const boundaryOk = !word || (!/[\\p{L}\\p{N}]/u.test(left) && !/[\\p{L}\\p{N}]/u.test(right));
+        if (boundaryOk) {
+          const distance = absoluteEnd <= numberStart ? numberStart - absoluteEnd : absoluteStart >= numberEnd ? absoluteStart - numberEnd : 0;
+          if (!closest || distance < closest.distance) closest = { token, distance };
+        }
+        offset = window.indexOf(normalized, offset + 1);
+      }
+    }
+    if (closest && closest.distance <= 48 && tokens.includes(closest.token)) return true;
+  }
+  return false;
+}
+function factBacked(corpus, fact) {
+  const numbers = numbersIn(fact);
+  if (!numbers.length || !numbers.every(number => hasNumber(corpus, number))) return false;
+  const symbol = /^\s*([£$€])/.exec(fact)?.[1];
+  const unit = new RegExp('(' + UNITS + ')\\s*$', 'iu').exec(fact)?.[1];
+  const month = new RegExp('(' + MONTHS + ')', 'iu').exec(fact)?.[1];
+  const unitKey = unit?.toLocaleLowerCase('en');
+  const unitAliases = unitKey
+    ? (Object.values(UNIT_ALIASES).find(aliases => aliases.includes(unitKey)) ?? [unitKey])
+    : null;
+  const marker = symbol ? SYMBOL_UNITS[symbol] : unitAliases ?? (month ? [month] : null);
+  if (!marker) return true;
+  return hasNearbyToken(corpus, symbol ? numbers[0] : numbers[numbers.length - 1], marker);
+}
+
 /**
  * Evaluate an answer against the run's evidence.
  * evidence = { pages: [{url, text}], searches: [{text, urls}], userTexts: [string], today: 'YYYY-MM-DD' }
@@ -74,8 +150,8 @@ export function checkAnswerSources(answer, evidence = {}) {
       const numbers = numbersIn(fact);
       if (!numbers.length) continue;
       facts++;
-      if (numbers.every(number => hasNumber(pageCorpus, number))) onPages++;
-      else if (numbers.every(number => hasNumber(searchCorpus, number))) onSearchOnly++;
+      if (factBacked(pageCorpus, fact)) onPages++;
+      else if (factBacked(searchCorpus, fact)) onSearchOnly++;
       else sentenceUnbacked = true;
     }
     for (const quote of quotesIn(sentence)) {

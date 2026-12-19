@@ -101,6 +101,12 @@ test("Assistant answers stream in calm batches and render safe, attributed inlin
   assert.match(atlasCssSource, /\.chat-inline-image/);
   assert.match(atlasCssSource, /78ch/);
   assert.match(atlasCssSource, /\.message-body\.markdown h2/);
+  assert.match(atlasCssSource, /max-width:78ch/);
+  assert.match(atlasCssSource, /text-wrap:pretty/);
+  assert.match(atlasCssSource, /\.message-body\.markdown > h2/);
+  assert.match(atlasCssSource, /\.message-body\.markdown > :is\(ul,ol\) li/);
+  assert.match(atlasCssSource, /prefers-reduced-motion:reduce/);
+  assert.match(atlasCssSource, /max-height:320px/);
 });
 
 test("chat image embeds accept only first-party or Wikimedia media hosts", () => {
@@ -373,6 +379,8 @@ test("Game library groups versions by project and exposes a real owner-authorize
 test("Studio reveals both project libraries on mobile and keeps game launch controls horizontal", () => {
   assert.match(html, /if\(open\)\{setGameLibraryOpen\(false\);showChatSurface\(\);loadMemory\(\);\}/);
   assert.equal(decl(".game-library .mission-library-list", "display"), "grid");
+  assert.match(atlasCssSource, /\.game-library \.game-project-cards \{ display:grid;/);
+  assert.match(atlasCssSource, /\.game-library \.game-project-cards \{ grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/, "phone layout applies the two-column grid to game cards, not project groups");
   assert.equal(decl(".game-card", "flex-direction"), "column");
 });
 
