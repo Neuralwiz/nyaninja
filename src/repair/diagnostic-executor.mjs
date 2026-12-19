@@ -1,6 +1,7 @@
 import { canonicalJson, sha256 } from './change-capsule.mjs';
 
 export const REPAIR_DIAGNOSTIC_EXECUTOR_SCHEMA = 'nyaninja/trusted-diagnostic-execution/v1';
+export const REPAIR_DIAGNOSTIC_EXPERIMENT_SCHEMA = 'nyaninja/repair-diagnostic-experiment/v1';
 export const REPAIR_DIAGNOSTIC_OPERATIONS = Object.freeze({
   executor_health_probe: Object.freeze({ mode: 'baseline_evaluator', risk: 'read_only', budgetMs: 30000 }),
   verify_evaluator_binding: Object.freeze({ mode: 'baseline_evaluator', risk: 'read_only', budgetMs: 30000 }),
@@ -26,7 +27,7 @@ const clean = (value, max = 160) => typeof value === 'string'
  * This does not turn a diagnostic into a product-test pass; it only verifies
  * that the recorded, bounded diagnostic result has not been altered.
  */
-export function verifyRepairDiagnosticReceipt(receipt) {
+export function verifyRepairDiagnosticReceipt(receipt, { identity: expectedIdentity = null, targetDigest = null, evaluatorSha256 = null } = {}) {
   if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) return false;
   if (receipt.status === 'not_run') return receipt.executionStatus == null && receipt.evidenceSha256 == null;
   if (receipt.status === 'unknown') return receipt.executionStatus !== 'completed' && receipt.evidenceSha256 == null;
@@ -37,6 +38,8 @@ export function verifyRepairDiagnosticReceipt(receipt) {
       !['supports_hypothesis', 'refutes_hypothesis', 'inconclusive'].includes(receipt.outcome) ||
       !receipt.evidence || typeof receipt.evidence !== 'object' || Array.isArray(receipt.evidence) ||
       !DIGEST.test(receipt.evidenceSha256 ?? '') ||
+      !DIGEST.test(receipt.baselineDigest ?? '') ||
+      !DIGEST.test(receipt.evaluatorSha256 ?? '') ||
       sha256(canonicalJson(receipt.evidence)) !== receipt.evidenceSha256 ||
       receipt.evidence.operationId !== receipt.kind ||
       receipt.evidence.outcome !== receipt.outcome) return false;
@@ -46,8 +49,36 @@ export function verifyRepairDiagnosticReceipt(receipt) {
 
   const identity = receipt.identity ?? {};
   if ((identity.artifactDigest != null && !DIGEST.test(identity.artifactDigest)) ||
+      (identity.sourceDigest != null && !DIGEST.test(identity.sourceDigest)) ||
+      (identity.evaluatorDigest != null && !DIGEST.test(identity.evaluatorDigest)) ||
+      (identity.planDigest != null && !DIGEST.test(identity.planDigest)) ||
+      (identity.targetDigest != null && !DIGEST.test(identity.targetDigest)) ||
       (identity.sourceCommitSha != null && !COMMIT.test(identity.sourceCommitSha)) ||
-      (identity.workspaceRevision != null && (!Number.isSafeInteger(identity.workspaceRevision) || identity.workspaceRevision < 0))) return false;
+      (identity.workspaceRevision != null && (!Number.isSafeInteger(identity.workspaceRevision) || identity.workspaceRevision < 0)) ||
+      identity.targetDigest !== receipt.baselineDigest || identity.evaluatorDigest !== receipt.evaluatorSha256 ||
+      (targetDigest != null && targetDigest !== receipt.baselineDigest) ||
+      (evaluatorSha256 != null && evaluatorSha256 !== receipt.evaluatorSha256)) return false;
+  if (expectedIdentity && typeof expectedIdentity === 'object') {
+    for (const key of ['artifactDigest', 'sourceDigest', 'evaluatorDigest', 'planDigest', 'targetDigest', 'sourceCommitSha', 'workspaceRevision']) {
+      if (expectedIdentity[key] != null && identity[key] !== expectedIdentity[key]) return false;
+    }
+  }
+
+  const experiment = {
+    schema: REPAIR_DIAGNOSTIC_EXPERIMENT_SCHEMA,
+    hypothesisId: receipt.hypothesisId,
+    kind: receipt.kind,
+    targetDigest: receipt.baselineDigest,
+    evaluatorSha256: receipt.evaluatorSha256,
+    identity,
+    executionSource: receipt.executionSource,
+    adapter: receipt.executionSource === 'pinned_runtime_diagnostic_adapter'
+      ? { id: receipt.evidence.adapterId, sha256: receipt.evidence.adapterSha256 } : null,
+    outcome: receipt.outcome,
+    evidenceSha256: receipt.evidenceSha256
+  };
+  if (receipt.experimentSha256 !== sha256(canonicalJson(experiment)) ||
+      canonicalJson(receipt.experiment ?? null) !== canonicalJson(experiment)) return false;
 
   const expectedObservation = {
     source: 'trusted_repair_diagnostic',
@@ -73,7 +104,9 @@ export function verifyRepairDiagnosticReceipt(receipt) {
   }
   return ['pinned_baseline_evaluator', 'pinned_baseline_evaluator_control'].includes(receipt.executionSource) &&
     REPAIR_DIAGNOSTIC_OPERATIONS[receipt.kind].mode === 'baseline_evaluator' &&
-    receipt.evidence.evaluation && typeof receipt.evidence.evaluation === 'object';
+    receipt.evidence.evaluation && typeof receipt.evidence.evaluation === 'object' &&
+    receipt.evidence.evaluation.evaluatorSha256 === receipt.evaluatorSha256 &&
+    receipt.evidence.evaluation.evaluatorTrusted === true;
 }
 
 function normalizedEvaluation(evaluation, evaluatorSha256) {
@@ -233,6 +266,10 @@ export async function executeRepairDiagnostic({
 
   const boundIdentity = {
     artifactDigest: DIGEST.test(identity.artifactDigest ?? '') ? identity.artifactDigest : null,
+    sourceDigest: DIGEST.test(identity.sourceDigest ?? '') ? identity.sourceDigest : null,
+    evaluatorDigest: evaluator.sha256,
+    planDigest: DIGEST.test(identity.planDigest ?? '') ? identity.planDigest : null,
+    targetDigest: baselineDigest,
     sourceCommitSha: COMMIT.test(identity.sourceCommitSha ?? '') ? identity.sourceCommitSha.toLowerCase() : null,
     workspaceRevision: Number.isSafeInteger(identity.workspaceRevision) && identity.workspaceRevision >= 0
       ? identity.workspaceRevision : null
@@ -354,6 +391,20 @@ export async function executeRepairDiagnostic({
 
   const evidenceSha256 = sha256(canonicalJson(evidence));
   const outcome = evidence.outcome;
+  const experiment = {
+    schema: REPAIR_DIAGNOSTIC_EXPERIMENT_SCHEMA,
+    hypothesisId: plan.hypothesisId,
+    kind,
+    targetDigest: baselineDigest,
+    evaluatorSha256: evaluator.sha256,
+    identity: boundIdentity,
+    executionSource,
+    adapter: executionSource === 'pinned_runtime_diagnostic_adapter'
+      ? { id: evidence.adapterId, sha256: evidence.adapterSha256 } : null,
+    outcome,
+    evidenceSha256
+  };
+  const experimentSha256 = sha256(canonicalJson(experiment));
   const observation = {
     source: 'trusted_repair_diagnostic',
     kind,
@@ -372,7 +423,7 @@ export async function executeRepairDiagnostic({
     executionStatus: 'completed',
     kind, hypothesisId: plan.hypothesisId,
     operationId: kind, risk: operation.risk, budgetMs: operation.budgetMs,
-    executionSource, baselineDigest, identity: boundIdentity,
-    outcome, evidence, evidenceSha256, observation
+    executionSource, baselineDigest, evaluatorSha256: evaluator.sha256, identity: boundIdentity,
+    outcome, evidence, evidenceSha256, experiment, experimentSha256, observation
   });
 }
