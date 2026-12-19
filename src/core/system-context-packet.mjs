@@ -44,7 +44,12 @@ export function buildSystemContextPacket({
       if (anchors.has(edge.to.capability)) selectedIds.add(edge.from.capability);
     }
   }
-  const selected = graph.capabilities.filter(item => selectedIds.has(item.id)).slice(0, maxCapabilities);
+  const focusSet = new Set(focus);
+  // Explicit focus must survive truncation before optional neighboring capabilities.
+  const candidates = graph.capabilities.filter(item => selectedIds.has(item.id));
+  const selected = (focus.length
+    ? [...candidates.filter(item => focusSet.has(item.id)), ...candidates.filter(item => !focusSet.has(item.id))]
+    : candidates).slice(0, maxCapabilities);
   const includedIds = new Set(selected.map(item => item.id));
   const connections = graph.connections.filter(edge =>
     includedIds.has(edge.from.capability) && includedIds.has(edge.to.capability));
