@@ -29,7 +29,7 @@ export function createPerceptionExperimentTool({ emit } = {}) {
     description: 'Run a bounded deterministic Bayesian observer experiment over explicitly supplied hypotheses, priors and observation likelihoods. Independently recomputes predictions and metrics before emitting a digest-bound Mission journal event. Computational simulation only: not a biological perception model and not evidence about consciousness, qualia or subjective experience. No model, network, filesystem, randomness or paid API calls.',
     risk: 'read',
     version: '1.0.0',
-    capabilities: [],
+    capabilities: ['mission.research'],
     effects: [],
     inputSchema: {
       type: 'object',
