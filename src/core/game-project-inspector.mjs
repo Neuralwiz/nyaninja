@@ -7,7 +7,7 @@ const PRIORITY=[
  /^package\.json$/, /^index\.html$/, /(^|\/)project\.godot$/,
  /(^|\/)(vite|webpack|rollup|next|astro|playwright|vitest|jest)\.config\.[^/]+$/,
  /(^|\/)(src\/)?(main|index|game|app|App)\.[cm]?[jt]sx?$/i,
- /(^|\/)(src|game|games|engine)\/.*\.[cm]?[jt]sx?$/i, /\.[cm]?[jt]sx?$/i
+ /(^|\/)(src|game|games|engine)\/.*\.[cm]?[jt]sx?$/i, /(?:^|\/).*\.(?:gd|tscn|tres|godot)$/i, /\.[cm]?[jt]sx?$/i
 ];
 const ENGINES=[
  ['phaser','Phaser',['phaser'],[/\bPhaser\./,/new Phaser\./]],
