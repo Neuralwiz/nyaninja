@@ -14,6 +14,16 @@ The best near-term transfer is not a new planner or another scheduler. It is a c
 
 Do not port NGEN's Work Runtime, Agent Collective, or Research Mesh as parallel subsystems. NyaNinja already has corresponding foundations and should extend them in place.
 
+## Additional finding from tracing the live execution path
+
+The reviewed NyaNinja `agent-loop.mjs` exposes available registry tools to the model through `registry.listForModel(...)`, then validates the returned tool name, availability, run capabilities, argument schema, idempotency and execution outcome before trusted execution. The hard execution boundary is therefore stronger than the model-facing tool description.
+
+However, `chooseAdaptiveStrategy()` is invoked when a tool is blocked or fails. It snapshots the environment and ranks alternatives as a recovery path. It is not a pre-execution comparison of the model's selected tool against all eligible alternatives. The model currently makes the initial choice from the available tool descriptions; adaptive ranking primarily helps after a failed/blocked choice.
+
+This suggests a valuable later improvement, after the execution-path map and observation work: a **Tool Decision Receipt / evaluator** that records the eligible candidate set, selected tool and contract digest, capability/effect match, risk/approval constraints, available cost/latency estimates, and the evidence available at decision time. A deterministic evaluator should reject only hard policy/capability violations; soft ranking should guide or challenge the model's choice rather than become a new authority layer. After execution, compare predicted versus actual outcome/cost and record whether the selected tool was effective. Do not treat successful tool execution as proof of goal completion.
+
+The runtime composition inspected in `runtime.mjs` wires `createMissionTaskDispatcher` to the existing ToolRegistry and scheduler when a registry is supplied; task events are appended to the shared journal before the runtime returns. This reinforces the decision to extend these paths rather than introduce a parallel dispatcher.
+
 ## What already exists in NyaNinja
 
 The following source files were inspected on the baseline above:
@@ -128,8 +138,13 @@ For each edge record: source file/function, runtime caller, state owner, authori
 ### Phase 3 — coordination hardening
 Compare existing Mission scheduler/agent-team with NGEN's leases, resource locks and fencing. Implement only proven missing invariants in the existing system. Add adversarial tests for expired lease, stale fence, concurrent claims, restart reconstruction, conflicting workspace writes and specialist report attempting to claim verified success.
 
-### Phase 4 — research and adaptive selection
-Extend the existing research-role protocol and adaptive strategy only after establishing baseline benchmarks. Measure tool-choice correctness, task completion, cost, latency, retries, information gain, evidence sufficiency and false-success rate. Keep a holdout task set and never admit a lesson without exact environment/evaluator/toolchain scope and independent verification.
+### Phase 4 — pre-execution tool-choice evaluation
+Add a Tool Decision Receipt to the existing agent loop, not a second planner. Capture the eligible candidate snapshot and the model's selected tool before execution. Evaluate hard constraints deterministically (registered, available, capability-enabled, risk-compatible, approval requirements, schema valid); report soft alternatives using the existing adaptive ranking and trusted cost/latency telemetry where available. Record the model's choice, the evaluator's assessment and any override/owner approval. Keep the evaluator advisory for soft preferences until benchmark evidence supports stronger behavior.
+
+After execution, compare predicted versus actual result, latency and cost. Distinguish tool-operation success from goal success. Measure tool-choice correctness, task completion, cost, latency, retries, information gain, evidence sufficiency and false-success rate. Keep a holdout task set and never admit a lesson without exact environment/evaluator/toolchain scope and independent verification.
+
+### Phase 5 — research refinement
+Extend the existing research-role protocol only after establishing baseline benchmarks. Require source diversity, counter-evidence, claim-to-source traceability and explicit inconclusive outcomes where missing. Preserve the independent verifier and holdout evaluation.
 
 ## Non-goals / explicit guardrails
 
@@ -164,6 +179,8 @@ The first World Observation slice is ready only when:
 - `src/core/mission-task-scheduler.mjs`
 - `src/core/mission-task-dispatcher.mjs`
 - `src/core/mission-world-scenario.mjs` (simulation-specific; not a general environment observer)
+- `src/core/agent-loop.mjs` (model-facing tool exposure, validation, adaptive recovery and receipt flow)
+- `src/core/runtime.mjs` (Mission dispatcher/scheduler composition and shared journal wiring)
 - `src/core/mission-agent-team.mjs`
 - `src/core/mission-research-role-protocol-tool.mjs`
 - `src/core/mission-research-role-runner-tool.mjs`
