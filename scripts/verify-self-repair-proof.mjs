@@ -329,6 +329,10 @@ async function main() {
       capsuleJournalStatus: attempt.capsuleJournalStatus ?? 'not_connected',
       episodeJournalStatus: attempt.episodeJournalStatus ?? 'not_connected',
       candidateOutcomes: (attempt.candidates ?? []).map(candidate => ({
+        hypothesis: candidate.hypothesis ?? null,
+        counterHypothesis: candidate.counterHypothesis ?? null,
+        falsificationPlan: candidate.falsificationPlan ?? null,
+        sourceEvidence: candidate.sourceEvidence ?? [],
         patchSha256: candidate.patchSha256 ?? null,
         id: candidate.id,
         reason: candidate.reason,
