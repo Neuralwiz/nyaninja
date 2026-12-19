@@ -2845,8 +2845,10 @@ test('Grok Imagine asset generation is gated on the existing XAI key and writes 
   assert.match(source, /workspace\.asset_edit_failed/);
   assert.match(source, /workspace\.asset_edit_completed/);
   assert.match(source, /expectedSha256/);
-  assert.match(source, /MAX_GAME_ASSET_GENERATIONS_PER_RUN = 12/);
-  // A provider failure returns no image: it gives the run's image slot back, under its own failure cap.
+  assert.doesNotMatch(source, /MAX_GAME_ASSET_GENERATIONS_PER_RUN|imagesPerRunLimit|imagesLeftThisRun/);
+  assert.match(source, /There is no arbitrary successful-image-count ceiling per run/);
+  assert.match(source, /generationCallsThisRun/);
+  // A provider failure returns no image; repeated failures have a separate circuit breaker.
   assert.match(source, /MAX_GAME_ASSET_FAILED_CALLS_PER_RUN = 6/);
   assert.equal(source.match(/else if \(!providerReturnedImage\) \{ gameAssetGenerationCalls--; gameAssetFailedCalls\+\+; \}/g)?.length, 2);
   assert.equal(source.match(/if \(!providerRequestStarted\) gameAssetGenerationCalls--;/g)?.length, 2);
@@ -2862,7 +2864,7 @@ test('Grok Imagine asset generation is gated on the existing XAI key and writes 
   assert.match(assetBudgetSource, /conservative_estimate/);
   assert.match(source, /name: 'game_asset_budget'/);
   assert.match(assetBudgetSource, /GAME_ASSET_BUDGET_EXHAUSTED/);
-  assert.match(source, /PROJECT_ASSET_GENERATION_RUN_LIMIT/);
+  assert.match(source, /PROJECT_ASSET_GENERATION_FAILURE_LIMIT/);
   assert.match(source, /generationBudget: \{ used: generationNumber, limit: MAX_GAME_ASSET_GENERATIONS_PER_RUN \}/);
   assert.match(source, /durable project asset budget/);
   assert.match(source, /manifest-backed SVG\/text assets only/);
