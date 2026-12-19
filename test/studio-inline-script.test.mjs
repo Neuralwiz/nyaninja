@@ -247,13 +247,17 @@ test('Studio shows only evaluated proof as a quiet expandable receipt', () => {
   assert.match(source, /x-nyaninja-project-key/);
   assert.match(source, /credentials:"same-origin"/);
   assert.match(source, /progress\.status!=="evaluated"/);
+  assert.match(source, /meta\.projectOutcome\.status!=="not_applicable"/);
+  assert.match(source, /function shouldRefreshMissionProof\(meta\)/);
+  assert.match(source, /if\(shouldRefreshMissionProof\(meta\)\)refreshMissionProof\(assistant,activeMissionId\)/);
+  assert.match(source, /renderMissionProof\(assistant,null\)/);
+  assert.match(source, /const proofStates=\["verified","partial","in_progress","planned","blocked","not_planned"\]/);
   assert.match(source, /mission-proof-receipt/);
   assert.match(source, /summary\.textContent=verified\+" av "\+progress\.summary\.total\+" krav verifierade"/);
   assert.match(source, /name\.textContent=String\(item\.outcome/);
   assert.match(source, /previous\?\.remove\(\)/);
-  assert.doesNotMatch(source, /Kravstatusen kunde inte hämtas|Kravbevis har ännu inte utvärderats/);
+  assert.doesNotMatch(source, /Kravstatus kunde inte hämtas|Kravstatusen kunde inte hämtas|Kravbevis har ännu inte utvärderats/);
   assert.doesNotMatch(source, /mission-proof-card|mission-proof-note/);
-  assert.match(source, /refreshMissionProof\(assistant,activeMissionId\)/);
 });
 
 test('Studio proof receipt is unboxed, collapsed by default and responsive', () => {
