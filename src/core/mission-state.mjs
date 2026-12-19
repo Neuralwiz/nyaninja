@@ -157,7 +157,7 @@ export function reduceMission(current, event) {
   let missionExecutionBindingDigest = current.missionExecutionBindingDigest ?? null;
   let requirementContract = current.requirementContract ?? null;
   let waveIndex = Number.isSafeInteger(current.waveIndex) ? current.waveIndex : (current.planDigest ? 1 : 0);
-  let waveHistory = Array.isArray(current.waveHistory) ? [...current.waveHistory] : (current.planDigest ? [{ waveIndex, planDigest: current.planDigest, status: state === 'completed' ? 'completed' : 'active', startedAt: current.updatedAt, completedAt: state === 'completed' ? current.updatedAt : null, evidenceDigest: null, authorizationId: null }] : []);
+  let waveHistory = Array.isArray(current.waveHistory) ? [...current.waveHistory] : (current.planDigest ? [{ waveIndex, planDigest: current.planDigest, status: state === 'completed' ? 'completed' : 'active', startedAt: current.updatedAt, completedAt: state === 'completed' ? current.updatedAt : null, evidenceDigest: null, authorizationId: null, requirementIds: (current.compiledPlan?.tasks ?? []).flatMap(task => task.requirementIds ?? []) }] : []);
 
   switch (event.type) {
     case 'mission.understanding_started':
@@ -207,7 +207,7 @@ export function reduceMission(current, event) {
       botProfileDigest = payload.botProfileDigest ?? null;
       missionExecutionBindingDigest = payload.missionExecutionBindingDigest ?? null;
       waveIndex = 1;
-      waveHistory = [{ waveIndex, planDigest, status: 'active', startedAt: event.occurredAt, completedAt: null, evidenceDigest: null, authorizationId: null }];
+      waveHistory = [{ waveIndex, planDigest, status: 'active', startedAt: event.occurredAt, completedAt: null, evidenceDigest: null, authorizationId: null, requirementIds: mappedRequirements }];
       state = 'planned';
       break;
     }
@@ -247,8 +247,13 @@ export function reduceMission(current, event) {
       if (requirementContract) {
         const registeredIds = new Set(requirementContract.objectives.map(objective => objective.id));
         if (mappedRequirements.some(id => !registeredIds.has(id))) fail('MISSION_PLAN_REQUIREMENT_MAPPING_INVALID');
-        const mappedIds = new Set(mappedRequirements);
-        if ([...registeredIds].some(id => !mappedIds.has(id))) fail('MISSION_PLAN_REQUIREMENT_MAPPING_INCOMPLETE');
+        const mappedAcrossMission = new Set([
+          ...waveHistory.flatMap(wave => Array.isArray(wave.requirementIds) ? wave.requirementIds : []),
+          ...mappedRequirements
+        ]);
+        if ([...registeredIds].some(id => !mappedAcrossMission.has(id))) {
+          fail('MISSION_PLAN_REQUIREMENT_MAPPING_INCOMPLETE');
+        }
       } else if (mappedRequirements.length > 0) fail('MISSION_PLAN_REQUIREMENT_MAPPING_INVALID');
       if (typeof payload.capabilityProfileDigest !== 'string' || !/^[a-f0-9]{64}$/.test(payload.capabilityProfileDigest)) {
         fail('MISSION_CAPABILITY_PROFILE_DIGEST_INVALID');
@@ -264,7 +269,7 @@ export function reduceMission(current, event) {
       const previousWave = waveHistory.at(-1);
       if (previousWave) waveHistory[waveHistory.length - 1] = { ...previousWave, evidenceDigest: payload.previousWaveEvidenceDigest };
       waveIndex += 1;
-      waveHistory = [...waveHistory, { waveIndex, planDigest, status: 'active', startedAt: event.occurredAt, completedAt: null, evidenceDigest: null, authorizationId: payload.authorizationId }].slice(-100);
+      waveHistory = [...waveHistory, { waveIndex, planDigest, status: 'active', startedAt: event.occurredAt, completedAt: null, evidenceDigest: null, authorizationId: payload.authorizationId, requirementIds: mappedRequirements }].slice(-100);
       checkpointId = null;
       pendingApproval = null;
       resumeState = null;
