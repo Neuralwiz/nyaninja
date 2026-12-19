@@ -261,8 +261,10 @@ export function reduceMission(current, event) {
       capabilityProfileDigest = payload.capabilityProfileDigest;
       botProfileDigest = payload.botProfileDigest ?? null;
       missionExecutionBindingDigest = payload.missionExecutionBindingDigest ?? null;
+      const previousWave = waveHistory.at(-1);
+      if (previousWave) waveHistory[waveHistory.length - 1] = { ...previousWave, evidenceDigest: payload.previousWaveEvidenceDigest };
       waveIndex += 1;
-      waveHistory = [...waveHistory, { waveIndex, planDigest, status: 'active', startedAt: event.occurredAt, completedAt: null, evidenceDigest: payload.previousWaveEvidenceDigest, authorizationId: payload.authorizationId }].slice(-100);
+      waveHistory = [...waveHistory, { waveIndex, planDigest, status: 'active', startedAt: event.occurredAt, completedAt: null, evidenceDigest: null, authorizationId: payload.authorizationId }].slice(-100);
       checkpointId = null;
       pendingApproval = null;
       resumeState = null;
