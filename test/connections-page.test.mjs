@@ -6,6 +6,7 @@ import { Script } from "node:vm";
 const page = await readFile(new URL("../demo/studio/connections.html", import.meta.url), "utf8");
 const css = await readFile(new URL("../demo/studio/connections.css", import.meta.url), "utf8");
 const studio = await readFile(new URL("../demo/studio/studio.js", import.meta.url), "utf8");
+const connections = await readFile(new URL("../demo/studio/connections.js", import.meta.url), "utf8");
 const index = await readFile(new URL("../demo/studio/index.html", import.meta.url), "utf8");
 
 test("connections page presents GitHub and Cloudflare honestly without user key fields or fake controls", () => {
@@ -22,6 +23,11 @@ test("connections page presents GitHub and Cloudflare honestly without user key 
   assert.match(css, /@media\(max-width:700px\)/);
   assert.match(css, /\.provider:focus-visible/);
   assert.match(index, /href="\.\/connections\.html"/);
+  assert.match(connections, /snapshots\/\x27 \+ encodeURIComponent\(snapshot\.snapshotId\) \+ \x27\/materialize/);
+  assert.match(connections, /result\.materialization !== \x27verified\x27/);
+  assert.match(connections, /receiptSha256/);
+  assert.match(connections, /target\.searchParams\.set\(\x27draft\x27, prompt\)/);
+  assert.match(connections, /body\.accountId = accountSelect\.value/);
 });
 
 test("provider intent returns to chat as a draft and is never auto-submitted", () => {
