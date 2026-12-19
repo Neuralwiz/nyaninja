@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { chromium } from 'playwright';
 import { createHash } from 'node:crypto';
+import { Buffer } from 'node:buffer';
 import { encodePng } from '../src/core/game-asset-raster-tools.mjs';
 import { gameRuntimeKitSource } from '../src/core/game-runtime-kit.mjs';
 import { buildPlaytestScenarioCode } from '../src/adapters/game/artifact-playtest.mjs';
@@ -46,7 +47,7 @@ const atlasGame = `<!doctype html><html><body style="margin:0;background:#111"><
 <script src="kit.js"></script><script>
 (async () => {
   const descriptor = ${JSON.stringify(atlasDescriptor)};
-  await NyaKit.loadAtlasAnimation('hero-atlas', 'data:image/png;base64,${atlasPng.toString('base64')}', descriptor, {
+  await NyaKit.loadAtlasAnimation('hero-atlas', 'data:image/png;base64,${Buffer.from(atlasPng).toString('base64')}', descriptor, {
     height: 24, assetEvidence: { assetId: 'atlas-proof', sha256: '${atlasSha256}' }
   });
   const canvas = document.getElementById('atlas'), ctx = canvas.getContext('2d');
@@ -60,7 +61,6 @@ const atlasGame = `<!doctype html><html><body style="margin:0;background:#111"><
   };
   requestAnimationFrame(frame);
 })().catch(error => { window.__ATLAS_ERROR__ = String(error); });
-})();
 </script></body></html>`;
 let heroUnits = 40, heroColor = '#f1d9a6';
 const server = createServer((req, res) => {
@@ -100,7 +100,7 @@ try {
   const atlasErrors = [];
   atlasPage.on('pageerror', error => atlasErrors.push(String(error)));
   await atlasPage.goto(url.replace('/index.html', '/atlas.html'));
-  await atlasPage.waitForFunction(() => Boolean(window.__ATLAS_PROOF__ || window.__ATLAS_ERROR__), { timeout: 10000 });
+  await atlasPage.waitForFunction(() => Boolean(window.__ATLAS_PROOF__ || window.__ATLAS_ERROR__), null, { timeout: 10000 });
   const atlasProof = await atlasPage.evaluate(() => ({ proof: window.__ATLAS_PROOF__ ?? null, error: window.__ATLAS_ERROR__ ?? null }));
   assert.equal(atlasProof.error, null, 'procedural atlas loads without runtime errors: ' + atlasProof.error);
   assert.equal(atlasProof.proof?.animated, true, 'atlas playback draws more than one distinct frame');
