@@ -86,10 +86,16 @@ test('journal failures flow through cognitive attention into readiness and live 
   assert.equal(runtime.getMissionPosture('mission:m-attention').level, 'cautious');
 });
 
-test('readiness state can be restored from an explicit runtime checkpoint', () => {
+test('readiness state can be restored from an explicit runtime checkpoint', async () => {
   const first = createNyaNinjaRuntime({ runId: 'readiness-checkpoint-a' });
-  first.getMissionPostureSnapshot();
-  const controller = first.getMissionPostureSnapshot();
-  const restored = createNyaNinjaRuntime({ runId: 'readiness-checkpoint-b', missionPostureState: controller });
-  assert.equal(restored.getMissionPostureSnapshot().schema, 'nyaninja/mission-posture/v1');
+  await first.journal.append({
+    kind: 'tool', name: 'browser.verify', status: 'failed',
+    input: { scenario: 'restore-posture' }, output: { reason: 'CHECK_FAILED' }
+  });
+  await first.evaluateMissionReadiness({ scope: 'mission:checkpoint', nowMs: 1000 });
+  const checkpoint = first.getMissionPostureSnapshot();
+  const restored = createNyaNinjaRuntime({
+    runId: 'readiness-checkpoint-b', missionPostureState: checkpoint
+  });
+  assert.equal(restored.getMissionPosture('mission:checkpoint', 1001).level, 'cautious');
 });
