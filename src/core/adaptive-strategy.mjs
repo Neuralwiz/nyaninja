@@ -148,7 +148,22 @@ export function rankAdaptiveStrategies({
     : failedStatus !== 'blocked' && failedTool?.risk !== 'read' ? 'non_read_effect_requires_reconciliation'
     : !failedTool ? 'failed_tool_metadata_unavailable' : null;
   if (stopReason) {
-    const payload = { ...base, status: 'no_safe_alternative', reason: stopReason, selected: null, alternatives: [] };
+    // Inspection candidates are not equivalent actions and never authorize a replay.
+    const inspectionCandidates = [];
+    if (stopReason === 'non_read_effect_requires_reconciliation' && failedTool) {
+      const enabled = environment.capabilityFilter === 'explicit_allowlist' ? new Set(environment.enabledCapabilities ?? []) : null;
+      const related = new Set(safeList(failedTool.capabilities));
+      for (const name of registry.names()) {
+        const tool = registry.get(name);
+        if (name === failedToolName || !allowedForRun(tool, enabled) || tool.risk !== 'read') continue;
+        const matchingCapabilities = safeList(tool.capabilities).filter(value => related.has(value));
+        if (!matchingCapabilities.length) continue;
+        inspectionCandidates.push({ toolName: name, matchingCapabilities });
+      }
+      inspectionCandidates.sort((a,b) => b.matchingCapabilities.length-a.matchingCapabilities.length || a.toolName.localeCompare(b.toolName));
+    }
+    const payload = { ...base, status: 'no_safe_alternative', reason: stopReason, selected: null, alternatives: [],
+      ...(inspectionCandidates.length ? { inspectionCandidates: inspectionCandidates.slice(0,5) } : {}) };
     return Object.freeze({ ...payload, decisionDigest: hash(canonicalJson(payload)) });
   }
   const failedCapabilities = new Set(safeList(failedTool.capabilities));
@@ -215,6 +230,11 @@ export function formatAdaptiveStrategyInstruction(decision) {
     'No safe equivalent strategy was selected (' + String(decision.reason || 'unknown') + ').',
     ...(decision.learningStatus === 'lookup_failed' || decision.learningStatus === 'reader_unavailable'
       ? ['Cross-run causal lesson retrieval was unavailable; do not infer that no relevant lesson exists.'] : []),
+    ...(decision.inspectionCandidates?.length ? [
+      'Potential read-only inspection tools (capability overlap only, not proof of reconciliation): ' +
+        decision.inspectionCandidates.map(item => item.toolName).join(', ') +
+        '. Use only if the tool can observe the exact affected resource and operation; normal authorization applies.'
+    ] : []),
     decision.reason === 'non_read_effect_requires_reconciliation'
       ? 'First reconcile the exact prior operation using read-only evidence. Do not repeat or route around an effect whose outcome is unknown.'
       : decision.reason === 'owner_or_integration_handoff_required'
