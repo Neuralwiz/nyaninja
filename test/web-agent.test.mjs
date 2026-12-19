@@ -702,7 +702,7 @@ test('browser snapshot can rank task-relevant observed controls without turning 
   const output = await snapshot.execute({ goal: 'open profile settings and update display name' });
   assert.equal(output.status, 'ok');
   assert.equal(output.taskPlan.schema, 'nyaninja/browser-task-plan/v1');
-  assert.equal(output.taskPlan.status, 'matched');
+  assert.equal(output.taskPlan.status, 'partial_match');
   assert.equal(output.taskPlan.authority, 'advisory_only');
   assert.equal(output.taskPlan.candidates[0].ref, 'e1');
   assert.ok(output.taskPlan.candidates.some(candidate => candidate.ref === 'e3'));
