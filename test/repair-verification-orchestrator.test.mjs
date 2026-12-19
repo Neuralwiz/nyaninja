@@ -476,8 +476,8 @@ test('delivery is verified only when Runner activity and Mission settlement are 
     coordinator: f.coordinator, registry: f.registry, verifier: f.verifier,
     verifierBinding: { capabilityId: 'project.build', capabilityVersion: '1', toolName: 'readonly_build_auditor' }
   }).run({ projectId: 'project-1', missionId: 'mission-1' });
-  assert.equal(result.status, 'passed');
-  assert.equal(result.deliveryStatus, 'passed');
+  assert.equal(result.status, 'passed', JSON.stringify(result.checks));
+  assert.equal(result.deliveryStatus, 'passed', JSON.stringify(result.delivery));
   assert.equal(result.delivery.runnerEvidenceStatus, 'verified');
   assert.equal(result.delivery.runnerEvidence.length, 1);
   assert.deepEqual(verifyMissionDeliveryEvidence(result.delivery, result.deliveryDigest, {
