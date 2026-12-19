@@ -226,7 +226,8 @@ html, body { background:var(--ink-0); color:var(--text-1); }
 .game-library .mission-library-heading strong { font-size:19px; letter-spacing:-.035em; }
 .game-library .mission-library-heading span { max-width:58ch; font-size:12px; }
 .game-library .mission-library-status { min-height:18px; margin:0; color:var(--text-4); }
-.game-library .mission-library-list { display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); align-content:start; gap:12px; padding:2px 1px 8px; }
+.game-library .mission-library-list { display:grid; grid-template-columns:minmax(0,1fr); align-content:start; gap:16px; padding:2px 1px 8px; }
+.game-library .game-project-cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:12px; min-width:0; }
 .game-card { border-radius:13px; background:var(--ink-2); box-shadow:0 0 0 1px var(--line-1); }
 .game-card:hover,.game-card:focus-within { transform:translateY(-2px); box-shadow:0 0 0 1px var(--accent-line),0 16px 32px -18px rgba(0,0,0,.72); }
 .game-card-thumb { aspect-ratio:16/10; background:radial-gradient(120% 90% at 30% 20%,var(--ink-4),var(--ink-1) 72%); }
@@ -267,7 +268,7 @@ html, body { background:var(--ink-0); color:var(--text-1); }
   .studio .send { width:44px; min-width:44px; height:44px; }
   .turn-panel { max-height:26dvh; }
   .mission-library.game-library { max-height:calc(100% - 12px); margin:6px 12px; padding:14px; border-radius:15px; }
-  .game-library .mission-library-list { grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; }
+  .game-library .game-project-cards { grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; }
   .game-card-copy { padding:9px 10px 10px; }
   .game-card-title { font-size:12px; }
   .game-card-actions { padding:0 8px 8px; }
@@ -278,7 +279,7 @@ html, body { background:var(--ink-0); color:var(--text-1); }
   .studio-header-state { display:none; }
   .starters { grid-template-columns: 1fr; gap: 6px; }
   .starter { min-height:44px; }
-  .game-library .mission-library-list { grid-template-columns:1fr; }
+  .game-library .game-project-cards { grid-template-columns:1fr; }
   .game-card { display:grid; grid-template-columns:112px minmax(0,1fr); align-items:start; }
   .game-card-launch { min-width:0; }
   .game-card-thumb { grid-row:1 / span 2; aspect-ratio:1/1; height:100%; }
