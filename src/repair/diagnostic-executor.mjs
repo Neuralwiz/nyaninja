@@ -417,6 +417,9 @@ export async function executeRepairDiagnostic({
     executionStatus: 'completed',
     summary: 'Trusted diagnostic completed: ' + outcome,
     artifactDigest: boundIdentity.artifactDigest,
+    sourceDigest: boundIdentity.sourceDigest,
+    evaluatorDigest: boundIdentity.evaluatorDigest,
+    planDigest: boundIdentity.planDigest,
     sourceCommitSha: boundIdentity.sourceCommitSha,
     workspaceRevision: boundIdentity.workspaceRevision
   };
