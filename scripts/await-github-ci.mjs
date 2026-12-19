@@ -2,7 +2,7 @@ import { pathToFileURL } from "node:url";
 
 const REPOSITORY = "Neuralwiz/nyaninja";
 const CHECK_NAME = "verify";
-const DEFAULT_MAX_WAIT_MS = 20 * 60 * 1000;
+const DEFAULT_MAX_WAIT_MS = 10 * 60 * 1000;
 const DEFAULT_POLL_MS = 60 * 1000;
 const sleepDefault = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -20,7 +20,8 @@ export async function waitForGitHubCheck({
   log = message => console.log("[ci-gate] " + message),
   maxWaitMs = DEFAULT_MAX_WAIT_MS,
   pollMs = DEFAULT_POLL_MS,
-  requestTimeoutMs = 10_000
+  requestTimeoutMs = 10_000,
+  githubToken = null
 } = {}) {
   if (typeof sha !== "string" || !/^[0-9a-f]{40}$/i.test(sha)) {
     throw new Error("GITHUB_CI_COMMIT_SHA_INVALID");
@@ -37,7 +38,8 @@ export async function waitForGitHubCheck({
     headers: {
       accept: "application/vnd.github+json",
       "x-github-api-version": "2022-11-28",
-      "user-agent": "nyaninja-workers-build"
+      "user-agent": "nyaninja-workers-build",
+      ...(githubToken ? { authorization: "Bearer " + githubToken } : {})
     },
     signal: AbortSignal.timeout(requestTimeoutMs)
   });
@@ -155,7 +157,7 @@ export async function waitForGitHubCheck({
 
 async function main() {
   const sha = process.env.WORKERS_CI_COMMIT_SHA;
-  await waitForGitHubCheck({ sha });
+  await waitForGitHubCheck({ sha, githubToken: process.env.NYANINJA_CI_READ_TOKEN || null });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
