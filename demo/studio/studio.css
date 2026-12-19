@@ -1977,7 +1977,6 @@ a.rail-action { text-decoration: none; }
 @media (max-width: 700px) {
   .preview-expand { top: 12px; right: 12px; height: 44px; min-width:44px; }
   .preview-expand span { display: none; }
-  .studio.preview-expanded .scene { inset: var(--studio-header-height) 0 0; }
 }
 
 /* Usage belongs with project tools; only the active-run stop remains in the header. */
@@ -2044,7 +2043,10 @@ a.rail-action { text-decoration: none; }
 /* Immersive play: when the owner expands a running game, the Studio chrome
    gets out of the way. The two essential controls remain attached to the game. */
 .studio.preview-expanded .scene {
+  position: fixed;
   inset: 0;
+  transform: none;
+  animation: none;
   width: auto;
   border: 0;
   border-radius: 0;
