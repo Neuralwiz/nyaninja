@@ -26,7 +26,7 @@ export function createFailureCascadeTool({ emit } = {}) {
   return {
     name: 'mission_failure_cascade_experiment',
     description: 'Run a bounded deterministic failure-cascade experiment over an explicit component dependency DAG. Inject declared faults, propagate dependent outages, apply diagnosis delays, allocate limited crew-hours by criticality, consume declared spare inventory and report unresolved faults. Read-only and scenario-based; dependencies and rates are user-supplied abstractions, not empirical reliability or physical-causality claims. Not a digital twin, safety case, life-support design or flight operations tool.',
-    risk: 'read', version: '1.0.0', capabilities: [], effects: [],
+    risk: 'read', version: '1.0.0', capabilities: ['mission.research'], effects: [],
     inputSchema: { type: 'object', properties: { config: configSchema,
       scenarios: { type: 'array', minItems: 1, maxItems: 32, items: scenarioSchema },
       days: { type: 'integer', minimum: 1, maximum: 365 } },

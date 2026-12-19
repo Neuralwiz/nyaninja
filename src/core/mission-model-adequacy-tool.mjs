@@ -36,7 +36,7 @@ export function createModelAdequacyReviewTool({ emit } = {}) {
   return {
     name: 'mission_model_adequacy_review',
     description: 'Review a declared model contract against a research question. Detect operating-envelope violations, unsupported outputs, missing inputs, weak parameter provenance and evidence gaps. Propose explicit follow-up experiments but do not execute them. Metadata review only; not scientific validation, engineering approval or safety assessment.',
-    risk: 'read', version: '1.0.0', capabilities: [], effects: [],
+    risk: 'read', version: '1.0.0', capabilities: ['mission.research'], effects: [],
     inputSchema: { type: 'object', properties: { model: modelSchema, question: questionSchema },
       required: ['model','question'], additionalProperties: false },
     execute: async input => {

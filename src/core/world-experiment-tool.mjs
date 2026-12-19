@@ -25,7 +25,7 @@ export function createWorldExperimentTool({ emit } = {}) {
     description: 'Run a bounded matched baseline/candidate experiment against the deterministic Reality arena fixture. Use only when the owner’s game question can be represented by this fixture’s wait/ignite/strike actions and rush/sidestep/guard strategies. Uses identical scenarios for baseline and candidate, disjoint discovery/holdout seeds and replayed snapshots. Returns SHA-256-bound simulation observations and journals the experiment digest. This is NOT a general game engine, ecosystem simulator, browser playtest, balance certification or causal lesson; never use its results as proof of visual quality or real-player fun.',
     risk: 'read',
     version: '1.0.0',
-    capabilities: [],
+    capabilities: ['mission.research'],
     effects: [],
     inputSchema: {
       type: 'object',
