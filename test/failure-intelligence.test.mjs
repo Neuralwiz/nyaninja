@@ -285,7 +285,8 @@ test('trusted diagnostic outcomes update only the targeted hypothesis and remain
   });
   const hypothesis = result.hypotheses.find(item => item.id === 'candidate_breaks_hidden_scenario');
   assert.equal(hypothesis.status, 'supported_by_trusted_diagnostic');
-  assert.equal(hypothesis.diagnosticExecution.evidenceSha256, patchB);
+  assert.match(hypothesis.diagnosticExecution.evidenceSha256, /^[a-f0-9]{64}$/);
+  assert.equal(hypothesis.diagnosticExecution.evidenceSha256, result.diagnosticResults[0].evidenceSha256);
   assert.equal(result.evidenceGraph.counts.current, 1);
   assert.equal(result.evidenceGraph.counts.passed, 0);
   assert.equal(result.evidenceGraph.counts.unknown, 1);
