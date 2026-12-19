@@ -46,8 +46,12 @@ function safeCode(value) {
  * Turn stable executor errors into an actionable recovery decision.
  * This is diagnostic only: it never grants permissions or retries an action.
  */
-export function classifyExecutionBlocker({ code, toolName = null, availabilityReason = null, message = null } = {}) {
+export function classifyExecutionBlocker({ code, toolName = null, availabilityReason = null, message = null, outcomeStatus = null, toolRisk = null } = {}) {
   const reason = safeCode(code ?? availabilityReason);
+  if (outcomeStatus === 'unknown' && toolRisk !== 'read') {
+    return Object.freeze({ category: 'outcome_unknown', provider: null,
+      action: 'reconcile_operation', reason, safeToRetry: false, stopCurrentPath: false });
+  }
   const messageText = typeof message === 'string' ? message.slice(0, 500).toLowerCase() : '';
   const shellBlockedMessage = toolName === 'terminal_exec' && /(?:shell|terminal|command execution)\s+(?:is\s+)?(?:blocked|unavailable|disabled)|(?:blocked|unavailable|disabled)\s+(?:shell|terminal|command execution)/i.test(messageText);
   if (reason === 'TOOL_ARGUMENTS_INVALID' || reason === 'ARGUMENTS_MUST_BE_OBJECT' || reason === 'GITHUB_ACCOUNT_ID_INVALID') {
@@ -152,7 +156,9 @@ export function buildExecutionRecoveryInstruction({
     'Tool: ' + String(toolName || 'unknown').slice(0, 64),
     'Reason: ' + String(diagnosis?.reason || 'TOOL_EXECUTION_FAILED').slice(0, 120),
     'Classification: ' + category,
-    category === 'invalid_arguments'
+    category === 'outcome_unknown'
+      ? 'Reconcile the exact prior operation using read-only evidence before any retry or equivalent mutation. An unknown outcome is not a failed operation.'
+      : category === 'invalid_arguments'
       ? 'Correct the arguments against the tool schema. A corrected call to this same tool is allowed; do not repeat the invalid payload.'
       : category === 'transient_failure'
         ? 'Do not retry immediately. Consider at most one bounded retry after a meaningful delay, or choose a materially different safe path.'
