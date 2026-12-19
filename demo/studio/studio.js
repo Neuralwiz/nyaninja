@@ -1616,18 +1616,22 @@ const MISSION_PROOF_LABELS=Object.freeze({
  blocked:"Blockerat",not_planned:"Inte planerat",not_evaluated:"Inte utvärderat"
 });
 function renderMissionProof(assistant,progress){
- if(!assistant||!progress||!Array.isArray(progress.requirements)||!progress.requirements.length)return;
- let card=assistant.querySelector(":scope > .mission-proof-card");
- if(!card){card=document.createElement("section");card.className="mission-proof-card";card.setAttribute("aria-label","Krav och verifiering");assistant.append(card);}
- const heading=document.createElement("div");heading.className="mission-proof-heading";
- const title=document.createElement("strong");title.textContent="Kravöversikt";heading.append(title);
- const summary=progress.summary;
- const count=document.createElement("span");count.className="mission-proof-count";
- count.textContent=summary&&Number.isSafeInteger(summary.verified)&&Number.isSafeInteger(summary.total)
-  ?summary.verified+" av "+summary.total+" verifierade"
-  :progress.status==="unavailable"?"Kunde inte verifieras":"Status ej tillgänglig";
- heading.append(count);
- const list=document.createElement("ul");list.className="mission-proof-list";
+ if(!assistant)return;
+ const previous=assistant.querySelector(":scope > .mission-proof-receipt, :scope > .mission-proof-card");
+ if(!progress||progress.status!=="evaluated"||!Array.isArray(progress.requirements)||
+    !progress.summary||!Number.isSafeInteger(progress.summary.verified)||
+    !Number.isSafeInteger(progress.summary.total)||progress.summary.total<1){
+  previous?.remove();
+  return;
+ }
+ const verified=Math.max(0,Math.min(progress.summary.verified,progress.summary.total));
+ const receipt=document.createElement("details");
+ receipt.className="mission-proof-receipt";
+ receipt.setAttribute("aria-label","Verifierade krav");
+ const summary=document.createElement("summary");
+ summary.textContent=verified+" av "+progress.summary.total+" krav verifierade";
+ const list=document.createElement("ul");
+ list.className="mission-proof-list";
  for(const item of progress.requirements.slice(0,24)){
   const row=document.createElement("li"),name=document.createElement("span"),status=document.createElement("span");
   name.textContent=String(item.outcome||item.id||"Krav").slice(0,180);
@@ -1635,11 +1639,8 @@ function renderMissionProof(assistant,progress){
   status.dataset.status=item.proofStatus||item.status||"unknown";
   row.append(name,status);list.append(row);
  }
- const note=document.createElement("p");note.className="mission-proof-note";
- if(progress.status==="unavailable")note.textContent="Kravstatusen kunde inte hämtas. Inget räknas som verifierat.";
- else if(progress.status!=="evaluated")note.textContent="Kravbevis har ännu inte utvärderats.";
- else note.textContent="Endast bevis som matchar rätt plan, uppgift, artefakt och verifierare räknas.";
- card.replaceChildren(heading,list,note);
+ receipt.append(summary,list);
+ if(previous)previous.replaceWith(receipt);else assistant.append(receipt);
 }
 async function refreshMissionProof(assistant,missionId){
  if(typeof missionId!=="string"||!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(missionId))return;
