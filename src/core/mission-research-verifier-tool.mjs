@@ -6,7 +6,7 @@ export function createResearchResultVerifierTool({ emit } = {}) {
   return {
     name: 'mission_research_independent_verify',
     description: 'Independently recompute predeclared numeric experiment acceptance criteria against source-linked measured or published observations. Returns criteria_satisfied, falsified or inconclusive. Does not authenticate source files, calibrate instruments or establish scientific truth.',
-    risk: 'read', version: '1.0.0', capabilities: [], effects: [],
+    risk: 'read', version: '1.0.0', capabilities: ['mission.research'], effects: [],
     inputSchema: { type: 'object', properties: { plan: object, experimentId: { type: 'string' },
       observations: { type: 'array', minItems: 1, maxItems: 32, items: object }, evaluatorId: { type: 'string', minLength: 1, maxLength: 120 } },
       required: ['plan','experimentId','observations','evaluatorId'], additionalProperties: false },
