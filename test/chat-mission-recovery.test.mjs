@@ -140,3 +140,13 @@ test('terminal outcomes without a persisted response resume the same run to fini
   ],'Original task'),{status:'resume',runId:'run-terminal'},status+' without a response must not be discarded');
  }
 });
+
+test('a latest user turn without sequence metadata never inherits an older turn boundary',()=>{
+ const rows=[
+  {seq:1,type:'mission.accepted',payload:{goal:'First task'}},
+  {seq:2,type:'mission.agent_run_started',payload:{runId:'old-run'}},
+  {type:'mission.message_received',payload:{message:'Second task'}},
+  {seq:4,type:'mission.agent_run_started',payload:{runId:'current-run'}}
+ ];
+ assert.deepEqual(resolveChatMissionRecovery(rows,'Second task'),{status:'resume',runId:'current-run'});
+});
