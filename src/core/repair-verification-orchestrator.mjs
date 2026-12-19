@@ -192,14 +192,14 @@ function collectRunnerDeliveryEvidence(events, mission, projectId, missionId) {
     if (event.type === 'mission.runner_activity' &&
         payload?.missionTask?.planDigest === mission?.planDigest &&
         (!activeRunId || (payload.runId === activeRunId &&
-          payload.missionFence?.attemptId === activeAttemptId))) {
+          (!activeAttemptId || payload.missionFence?.attemptId === activeAttemptId)))) {
       const prior = runners.get(payload.jobId);
       if (!prior || (event.seq ?? 0) > (prior.seq ?? 0)) runners.set(payload.jobId, event);
     }
     if (event.type === 'mission.task_activity' && payload?.activity === 'task_completed' &&
         payload?.planDigest === mission?.planDigest &&
         (!activeRunId || (payload.runId === activeRunId &&
-          payload.missionRunFence?.attemptId === activeAttemptId))) settlements.push(event);
+          (!activeAttemptId || payload.missionRunFence?.attemptId === activeAttemptId)))) settlements.push(event);
   }
   if (!runners.size && !settlements.length) {
     return expectedRunnerTaskIds.length
