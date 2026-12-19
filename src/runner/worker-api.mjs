@@ -2234,6 +2234,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             status: browserEvidence.status,
             artifactDigest: artifactCapture.manifest.artifactDigest,
             screenshotCaptured: browserEvidence.screenshotCaptured === true,
+            screenshotDigest: browserEvidence.screenshotDigest ?? null,
             title: browserEvidence.title ?? null,
             readyState: browserEvidence.readyState ?? 'unknown',
             canvasCount: browserEvidence.canvasCount ?? 0,
