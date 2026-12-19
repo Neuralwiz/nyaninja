@@ -354,7 +354,7 @@ function renderChatMarkdown(container,text){
  container._markdown=raw;container.classList.add("markdown");container.replaceChildren();
  const lines=raw.replace(/\r\n?/g,"\n").split("\n");
  let i=0,paragraph=[];
- const flush=()=>{if(!paragraph.length)return;const p=document.createElement("p");paragraph.forEach((line,index)=>{if(index){const previous=paragraph[index-1];p.append(/(?: {2}|\\)$/.test(previous)?" ":" ");if(/(?: {2}|\\)$/.test(previous))p.append(document.createElement("br"));}appendInlineMarkdown(p,line.replace(/(?: {2}|\\)$/,""));});container.append(p);paragraph=[];};
+ const flush=()=>{if(!paragraph.length)return;const p=document.createElement("p");paragraph.forEach((line,index)=>{if(index){const previous=paragraph[index-1];if(/(?: {2}|\\)$/.test(previous))p.append(document.createElement("br"));else p.append(" ");}appendInlineMarkdown(p,line.replace(/(?: {2}|\\)$/,""));});container.append(p);paragraph=[];};
  const isTableSeparator=line=>/^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(line||"");
  while(i<lines.length){
   const line=lines[i];
