@@ -164,7 +164,8 @@ test('browser task plan ranks only observed non-sensitive affordances and never 
   assert.ok(plan.candidates.some(item => item.ref === 'e3' && item.kind === 'field'));
   assert.ok(!plan.candidates.some(item => ['e4', 'e5', 'e6', 'e8', 'e9'].includes(item.ref)), 'sensitive, disabled and covered controls are excluded');
   assert.ok(plan.warnings.includes('active_dialogs_may_block_background_controls'));
-  assert.equal(plan.candidates.some(item => item.ownerApprovalRequired), false);
+  assert.ok(plan.candidates.some(item => item.ref === 'e2' && item.ownerApprovalRequired), 'a matched submit control is marked as approval-gated');
+  assert.ok(plan.warnings.includes('consequential_submission_requires_explicit_owner_approval'));
   const submit = buildBrowserTaskPlan(snapshot, 'save profile');
   assert.equal(submit.candidates[0].ref, 'e2');
   assert.equal(submit.candidates[0].ownerApprovalRequired, true);
