@@ -96,3 +96,83 @@ export function buildGameplayRealityFeedback({
     caveat: 'This feedback is bound to one playtested artifact. It ranks a possible next step but does not execute it, certify overall game quality, or authorize any tool.'
   });
 }
+
+
+/**
+ * Compare two immutable playtest ledgers from the same claim/scenario contract.
+ * This is the Reality Loop's baseline-versus-candidate gate for gameplay:
+ * it detects regressions and improvements but never promotes or deploys a build.
+ */
+export function compareGameplayRealityRuns({ baseline, candidate } = {}) {
+  const validLedger = ledger => isRecord(ledger) &&
+    ledger.schema === 'nyaninja/game-claim-ledger/v1' &&
+    DIGEST.test(ledger.artifactDigest ?? '') && Array.isArray(ledger.claims);
+  if (!validLedger(baseline) || !validLedger(candidate)) fail('GAMEPLAY_COMPARISON_LEDGER_INVALID');
+  if (baseline.artifactDigest === candidate.artifactDigest) fail('GAMEPLAY_COMPARISON_ARTIFACTS_IDENTICAL');
+
+  const index = ledger => {
+    const map = new Map();
+    for (const row of ledger.claims) {
+      if (!isRecord(row) || typeof row.id !== 'string' || map.has(row.id)) {
+        fail('GAMEPLAY_COMPARISON_CLAIMS_INVALID');
+      }
+      map.set(row.id, row);
+    }
+    return map;
+  };
+  const before = index(baseline), after = index(candidate);
+  const ids = [...before.keys()].sort();
+  if (ids.length !== after.size || ids.some(id => !after.has(id))) {
+    fail('GAMEPLAY_COMPARISON_CLAIM_SET_MISMATCH');
+  }
+
+  const rows = ids.map(id => {
+    const prior = before.get(id), next = after.get(id);
+    if ((prior.scenario ?? null) !== (next.scenario ?? null)) {
+      fail('GAMEPLAY_COMPARISON_SCENARIO_MISMATCH');
+    }
+    const improved = prior.status !== 'proven' && next.status === 'proven';
+    const regressed = prior.status === 'proven' && next.status === 'failed';
+    const unresolved = next.status !== 'proven' && next.status !== 'failed';
+    return {
+      id,
+      scenario: next.scenario ?? null,
+      baseline: prior.status,
+      candidate: next.status,
+      outcome: regressed ? 'regression' : improved ? 'improvement'
+        : unresolved ? 'unresolved' : 'unchanged',
+      baselineArtifactDigest: baseline.artifactDigest,
+      candidateArtifactDigest: candidate.artifactDigest
+    };
+  });
+  const regressions = rows.filter(row => row.outcome === 'regression');
+  const improvements = rows.filter(row => row.outcome === 'improvement');
+  const unresolved = rows.filter(row => row.outcome === 'unresolved');
+  const candidateComplete = rows.every(row => row.candidate === 'proven');
+  const status = regressions.length ? 'candidate_regressed'
+    : candidateComplete ? 'candidate_ready_for_review'
+      : 'evidence_required';
+
+  return Object.freeze({
+    schema: 'nyaninja/gameplay-reality-comparison/v1',
+    status,
+    candidateDisposition: status === 'candidate_regressed' ? 'repair_required'
+      : status === 'evidence_required' ? 'more_evidence_required'
+        : 'eligible_for_review',
+    baselineArtifactDigest: baseline.artifactDigest,
+    candidateArtifactDigest: candidate.artifactDigest,
+    summary: {
+      total: rows.length,
+      improved: improvements.length,
+      regressed: regressions.length,
+      unresolved: unresolved.length,
+      unchanged: rows.filter(row => row.outcome === 'unchanged').length
+    },
+    regressions,
+    improvements,
+    unresolved,
+    rows,
+    promotion: 'not_performed',
+    caveat: 'A clean matched playtest makes a candidate eligible for review only. It does not establish fun, balance, general quality, or deployment approval.'
+  });
+}
