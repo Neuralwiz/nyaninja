@@ -103,6 +103,19 @@ test("Assistant answers stream in calm batches and render safe, attributed inlin
   assert.match(atlasCssSource, /\.message-body\.markdown h2/);
 });
 
+test("chat image embeds accept only first-party or Wikimedia media hosts", () => {
+  const start = appScript.indexOf("function safeChatHref(");
+  const end = appScript.indexOf("function appendInlineMarkdown(", start);
+  assert.ok(start >= 0 && end > start);
+  const sandbox = { URL, location: { origin: "https://nyaninja.cryptchat.chat" }, projectId: "project" };
+  new Script(appScript.slice(start, end) + "\nglobalThis.safeChatImageHref = safeChatImageHref;").runInNewContext(sandbox);
+  assert.equal(sandbox.safeChatImageHref("https://upload.wikimedia.org/wikipedia/commons/image.jpg"), "https://upload.wikimedia.org/wikipedia/commons/image.jpg");
+  assert.equal(sandbox.safeChatImageHref("https://tracker.example/pixel.png"), null);
+  assert.equal(sandbox.safeChatImageHref("http://upload.wikimedia.org/image.jpg"), null);
+  assert.equal(sandbox.safeChatImageHref("https://nyaninja.cryptchat.chat/v1/projects/project/asset-packs/a.png"), "https://nyaninja.cryptchat.chat/v1/projects/project/asset-packs/a.png");
+  assert.match(appScript, /clearTimeout\(body\._renderTimer\)/, "the final answer cancels a pending draft render");
+});
+
 test("Studio SSE framing preserves multi-line data and ignores comments", () => {
   const start = appScript.indexOf("function parseSseFrame(");
   const end = appScript.indexOf("\nasync function streamChat(", start);
