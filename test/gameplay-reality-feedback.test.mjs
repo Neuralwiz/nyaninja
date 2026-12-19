@@ -77,3 +77,56 @@ test('rejects stale/invalid artifact identity and guessed claim bindings', () =>
     actions
   }), /GAMEPLAY_FEEDBACK_BINDING_INVALID/);
 });
+
+
+test('matched baseline and candidate ledgers expose improvements without hiding regressions', async () => {
+  const baseline = {
+    ...ledger, artifactDigest: 'd'.repeat(64),
+    claims: [
+      { id: 'mobile_readability', scenario: 'boot', status: 'failed' },
+      { id: 'progression', scenario: 'kill', status: 'proven' },
+      { id: 'boss_patterns', scenario: 'boss', status: 'not_run' }
+    ]
+  };
+  const candidate = {
+    ...ledger, artifactDigest: 'e'.repeat(64),
+    claims: [
+      { id: 'mobile_readability', scenario: 'boot', status: 'proven' },
+      { id: 'progression', scenario: 'kill', status: 'failed' },
+      { id: 'boss_patterns', scenario: 'boss', status: 'not_run' }
+    ]
+  };
+  const { compareGameplayRealityRuns } = await import('../src/reality/gameplay-reality-feedback.mjs');
+  const result = compareGameplayRealityRuns({ baseline, candidate });
+  assert.equal(result.status, 'candidate_regressed');
+  assert.equal(result.candidateDisposition, 'repair_required');
+  assert.deepEqual(result.improvements.map(row => row.id), ['mobile_readability']);
+  assert.deepEqual(result.regressions.map(row => row.id), ['progression']);
+  assert.deepEqual(result.unresolved.map(row => row.id), ['boss_patterns']);
+  assert.equal(result.promotion, 'not_performed');
+});
+
+test('candidate becomes review-eligible only when every matched claim is proven and no regression exists', async () => {
+  const { compareGameplayRealityRuns } = await import('../src/reality/gameplay-reality-feedback.mjs');
+  const baseline = {
+    ...ledger, artifactDigest: 'd'.repeat(64),
+    claims: [{ id: 'movement', scenario: 'move', status: 'failed' }]
+  };
+  const candidate = {
+    ...ledger, artifactDigest: 'e'.repeat(64),
+    claims: [{ id: 'movement', scenario: 'move', status: 'proven' }]
+  };
+  const result = compareGameplayRealityRuns({ baseline, candidate });
+  assert.equal(result.status, 'candidate_ready_for_review');
+  assert.equal(result.candidateDisposition, 'eligible_for_review');
+  assert.equal(result.summary.improved, 1);
+  assert.equal(result.promotion, 'not_performed');
+});
+
+test('comparison refuses different claim sets, scenarios or identical artifacts', async () => {
+  const { compareGameplayRealityRuns } = await import('../src/reality/gameplay-reality-feedback.mjs');
+  const baseline = { ...ledger, artifactDigest: 'd'.repeat(64), claims: [{ id: 'movement', scenario: 'move', status: 'proven' }] };
+  assert.throws(() => compareGameplayRealityRuns({ baseline, candidate: { ...baseline } }), /GAMEPLAY_COMPARISON_ARTIFACTS_IDENTICAL/);
+  assert.throws(() => compareGameplayRealityRuns({ baseline, candidate: { ...baseline, artifactDigest: 'e'.repeat(64), claims: [{ id: 'combat', scenario: 'attack', status: 'proven' }] } }), /GAMEPLAY_COMPARISON_CLAIM_SET_MISMATCH/);
+  assert.throws(() => compareGameplayRealityRuns({ baseline, candidate: { ...baseline, artifactDigest: 'e'.repeat(64), claims: [{ id: 'movement', scenario: 'jump', status: 'proven' }] } }), /GAMEPLAY_COMPARISON_SCENARIO_MISMATCH/);
+});
