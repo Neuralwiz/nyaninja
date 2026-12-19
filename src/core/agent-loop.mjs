@@ -657,11 +657,30 @@ export async function runAgent({
     }
     const hasPriorContractDigest=typeof prior.contractDigest==='string'&&/^[a-f0-9]{64}$/.test(prior.contractDigest);
     const contractChanged=hasPriorContractDigest&&prior.contractDigest!==tool.contractDigest;
-    const legacyReceiptWithoutContract=!hasPriorContractDigest&&prior.status!=='in_progress';
+    const legacyReceiptWithoutContract=!hasPriorContractDigest&&['completed','unknown'].includes(prior.status);
     if((contractChanged||legacyReceiptWithoutContract)&&prior.status!=='in_progress') {
      const recoveryReason=contractChanged?'TOOL_CONTRACT_CHANGED_DURING_RECOVERY':'LEGACY_RECEIPT_WITHOUT_CONTRACT_IDENTITY';
-     await idempotency.update(key,{runId,status:'unknown',executionId:prior.executionId??null,operationId:prior.operationId??key,tool:tool.name,arguments:call.arguments,contractDigest:tool.contractDigest,recoveryReason});
-     prior=await idempotency.get(key)??{...prior,status:'unknown',recoveryReason};
+     if(prior.status==='started'||prior.status==='unknown') {
+      try {
+       await idempotency.update(key,{
+        runId,status:'unknown',executionId:prior.executionId??null,operationId:prior.operationId??key,
+        tool:tool.name,arguments:call.arguments,
+        ...(hasPriorContractDigest?{contractDigest:prior.contractDigest}:{}),
+        recoveryReason
+       });
+      } catch { /* Immutable terminal records remain blocked from replay below. */ }
+     }
+     const receipt=await record({
+      kind:'tool',name:tool.name,status:'unknown',input:call.arguments,
+      output:{reason:recoveryReason,priorContractDigest:prior.contractDigest??null,currentContractDigest:tool.contractDigest,effectState:'reconciliation_required'}
+     });
+     const recoveryHint='Do not repeat this operation or rely on its old output. Inspect the current external/project state and reconcile the effect before continuing.';
+     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
+      status:'unknown',reason:recoveryReason,priorContractDigest:prior.contractDigest??null,
+      currentContractDigest:tool.contractDigest,recoveryHint,receipt:receipt.id
+     })});
+     emit({type:'agent.tool_contract_mismatch',name:tool.name,reason:recoveryReason,receipt:receipt.id});
+     continue;
     }
     // A provider-backed, read-only reconciliation may prove that an interrupted effect completed.
     // It may never authorize replay; ambiguous or absent evidence leaves the operation unknown.
