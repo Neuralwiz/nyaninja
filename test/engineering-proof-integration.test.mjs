@@ -64,3 +64,12 @@ test('successful project build can close the source verification gap', () => {
   };
   assert.equal(guard([write(), build]), null);
 });
+
+
+test('a verification command that also changes source needs a subsequent check', () => {
+  const guard = createEngineeringFinishGuard({ enabled: true });
+  const mutatingCheck = command('npm test', 0);
+  mutatingCheck.output.workspaceSync = { saved: ['src/a.mjs'], deleted: [] };
+  assert.equal(guard([write(), mutatingCheck]).reason, 'ENGINEERING_CHANGES_NOT_VERIFIED');
+  assert.equal(guard([write(), mutatingCheck, command('npm test', 0)]), null);
+});
