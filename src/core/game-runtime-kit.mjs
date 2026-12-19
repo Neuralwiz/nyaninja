@@ -423,7 +423,7 @@ export function installNyaKit(root) {
         if (!cropContext) throw new Error('NYAKIT_ATLAS_CANVAS_UNAVAILABLE');
         cropContext.drawImage(image, rect.x, rect.y, rect.width, rect.height, 0, 0, rect.width, rect.height);
         out.states[state].push(await loadSprite(id + ':' + state + ':' + index, crop, {
-          ...opts, height, key: false, pivot,
+          ...opts, height, pivot,
           sourceLabel: 'atlas:' + evidence.assetId + '/' + name,
           assetEvidence: { assetId: evidence.assetId, sha256: evidence.sha256, sequenceId: state, frameIndex: index }
         }));
