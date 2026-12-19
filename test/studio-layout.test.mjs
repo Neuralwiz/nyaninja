@@ -68,6 +68,7 @@ test("Studio loads its deferred application script as a separate asset", () => {
   assert.doesNotMatch(markup, /mission-replay\.js/, 'Replay is not loaded into the visible Studio interface');
   assert.doesNotMatch(markup, /creative-studio\.js|creativeStudio|Skapa visuellt/);
   assert.doesNotMatch(markup, /studio-brand-mark|studio-brand-name/, "the top bar carries no logo or product wordmark");
+  assert.doesNotMatch(markup, /class="studio-panel-title"|>Arbetsyta</, "the preview has no redundant workspace heading");
   assert.doesNotMatch(cssSource, /\.creative-studio|\.creative-open|\.creative-workspace/);
   assert.match(markup, /<script src="\.\/studio\.js" defer><\/script>/);
   assert.match(markup, /<script type="module" src="\.\/assets\.js"><\/script>/);
