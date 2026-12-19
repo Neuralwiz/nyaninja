@@ -607,7 +607,11 @@ export function createRepairVerificationOrchestrator({
       }, 'repair-verification-complete:' + state.actionDigest + ':' + attempt, attempt);
       mission = await coordinator.getMission({ projectId, missionId });
       emit?.({ type: 'repair.verification_completed', missionId, attempt, status, deliveryStatus: delivery.status, reason: delivery.validationReason ?? null });
-      return { status, deliveryStatus: delivery.status, missionId, attempt, snapshotDigest, checks, delivery, deliveryDigest: finalEvidence, finalEvidenceDigest: finalEvidence };
+      return {
+        status: delivery.status, verificationStatus: status, deliveryStatus: delivery.status,
+        missionId, attempt, snapshotDigest, checks, delivery,
+        deliveryDigest: finalEvidence, finalEvidenceDigest: finalEvidence
+      };
     }
   });
 }
