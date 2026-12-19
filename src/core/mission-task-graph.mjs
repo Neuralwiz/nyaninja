@@ -257,7 +257,7 @@ export function deriveTaskReadiness(compiledPlan, taskStates = {}) {
   }
   const terminalFailure = new Set(['failed', 'cancelled', 'blocked', 'unknown']);
   // Only persisted own task entries are evidence; inherited properties are not task states.
-  const observedState = id => Object.hasOwn(taskStates, id) ? taskStates[id] : { status: 'pending' };
+  const observedState = id => Object.prototype.propertyIsEnumerable.call(taskStates, id) ? taskStates[id] : { status: 'pending' };
   return compiledPlan.tasks.map(task => {
     const observed = observedState(task.id);
     if (!isRecord(observed) || !['pending', 'running', 'completed', 'failed', 'cancelled', 'blocked', 'unknown'].includes(observed.status)) {
