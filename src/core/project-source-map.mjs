@@ -4,7 +4,7 @@ import { builtinModules } from 'node:module';
 import { normalizeProjectPath, isSensitiveProjectPath } from '../policy/write-scope.mjs';
 
 export const PROJECT_SOURCE_MAP_SCHEMA = 'nyaninja/project-source-map/v1';
-const MAX_FILES = 2000;
+const MAX_FILES = 1200;
 const MAX_INVENTORY = 5000;
 const MAX_INSPECTED_BYTES = 8 * 1024 * 1024;
 const MAX_FILE_BYTES = 256 * 1024;
@@ -140,13 +140,14 @@ export async function inspectProjectSourceMap({ files = [], readFile, maxFiles =
     });
   }
   const modulePaths = new Set(modules.map(item => item.path));
-  const edges = [], unresolved = [], external = [], aliases = [];
+  const edges = [], unresolved = [], notInspected = [], external = [], aliases = [];
   for (const module of modules) {
     for (const item of module.imports) {
       const candidate = { from: module.path, specifier: item.specifier, kind: item.kind, line: item.line };
       if (item.specifier.startsWith('./') || item.specifier.startsWith('../')) {
-        const resolved = resolveRelative(module.path, item.specifier, modulePaths);
-        if (resolved) edges.push({ ...candidate, to: resolved, evidence: 'lexical_import_candidate' });
+        const resolved = resolveRelative(module.path, item.specifier, knownPaths);
+        if (resolved && modulePaths.has(resolved)) edges.push({ ...candidate, to: resolved, evidence: 'lexical_import_candidate' });
+        else if (resolved) notInspected.push({ ...candidate, target: resolved, status: 'target_not_inspected' });
         else unresolved.push({ ...candidate, status: 'unresolved_relative_import' });
       } else if (item.specifier.startsWith('@/') || item.specifier.startsWith('~/') || item.specifier.startsWith('#/')) {
         aliases.push({ ...candidate, status: 'alias_requires_project_configuration' });
@@ -173,12 +174,13 @@ export async function inspectProjectSourceMap({ files = [], readFile, maxFiles =
       modulesInspected: modules.length,
       sourceBytesInspected: inspectedBytes,
       truncatedByFileCount, truncatedByByteCount,
-      moduleLimit: MAX_MODULES
+      moduleLimit: MAX_FILES
     },
-    modules: modules.slice(0, MAX_MODULES).map(({ path, size, sha256: digest, exports }) =>
+    modules: modules.map(({ path, size, sha256: digest, exports }) =>
       ({ path, size, sha256: digest, exports })),
     edges: edges.filter(edge => modulePaths.has(edge.from) && modulePaths.has(edge.to)),
     unresolvedRelativeImports: unresolved,
+    uninspectedRelativeImports: notInspected,
     aliasImports: aliases,
     externalImports: external,
     entrypointCandidates: modules.filter(item => inbound.get(item.path) === 0)
