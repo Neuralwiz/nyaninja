@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { RunJournal } from '../src/core/journal.mjs';
+import { PREDICTION_SCHEMA, recordPrediction } from '../src/reality/prediction-calibration.mjs';
 import {
   reconcileJournalReality, buildShadowProjection, buildPredictiveRealitySnapshot
 } from '../src/reality/predictive-reality-loop.mjs';
@@ -74,6 +75,36 @@ test('Predictive Reality Loop withholds shadow preparation when journal integrit
   assert.equal(result.phantom.journalIntegrity, 'invalid');
   assert.equal(result.shadow.status, 'withheld_integrity_failure');
   assert.equal(result.shadow.branches.length, 0);
+});
+
+test('Shadow carries forward open, digest-verified forecasts as explicit non-factual contingencies', async t => {
+  const journal = await journalWith(t);
+  await recordPrediction({
+    journal,
+    prediction: {
+      schema: PREDICTION_SCHEMA,
+      id: 'forecast-1',
+      projectId: 'project-1',
+      proposition: 'The next browser verification may fail',
+      outcomes: [
+        { id: 'fails', probability: 0.7 },
+        { id: 'passes', probability: 0.3 }
+      ],
+      contextDigest: 'a'.repeat(64),
+      createdAt: '2026-12-19T09:00:00.000Z',
+      expiresAt: '2026-12-19T10:00:00.000Z'
+    }
+  });
+  const result = await buildPredictiveRealitySnapshot({
+    journal, scope: 'mission:m1', attention: { ranked: [], deferred: [] },
+    posture: { level: 'alert' }, nowMs: Date.parse('2026-12-19T09:30:00.000Z')
+  });
+  assert.equal(result.shadow.status, 'prepared');
+  assert.equal(result.shadow.forecastCount, 1);
+  assert.equal(result.shadow.forecasts[0].outcomes[0].outcomeId, 'fails');
+  assert.equal(result.shadow.forecasts[0].outcomes[0].forecastProbability, 0.7);
+  assert.equal(result.shadow.forecasts[0].outcomes[0].basis, 'journaled_forecast_not_fact');
+  assert.equal(result.shadow.forecasts[0].outcomes[0].preparationMappingRequired, true);
 });
 
 test('Shadow rejects invalid posture and oversized branch budgets', () => {
