@@ -4243,7 +4243,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       })
     });
   }
-  const selectedChatModel = chatModelForMessage({ message: ownerGoal + '\n' + body.message });
+  const selectedChatModel = chatModelForMessage({ message: body.message });
   const selectedChatMaxOutputTokens = selectedChatModel === 'grok-4.7' ? 8192 : 4096;
   const model = localModelSelected
     ? createConfiguredChatModel(8192)
@@ -5049,7 +5049,7 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
           const savedSources = sources.filter(source => typeof source?.url === 'string' && /^https?:\/\//i.test(source.url)).slice(0, 8);
           answer = 'Jag stoppade körningen eftersom uppdragets kostnadsgräns nåddes. Inga fler betalda modellförfrågningar startas. Jag har behållit de sökträffar som redan samlats in, men de är inte automatiskt öppnade eller verifierade.'
             + (savedSources.length ? '\n\n**Sparade sökträffar:**\n' + savedSources.map(source => '- [' + String(source.title || source.url).slice(0, 180) + '](' + source.url + ')').join('\n') : '\n\nInga sökträffar hann sparas före stoppet.')
-            + '\n\nDu kan fortsätta samma uppdrag senare utan att de här resultaten behöver sökas fram på nytt.';
+            + '\n\nÖppna de sparade träffarna ovan för att fortsätta granskningen. De har inte verifierats ännu.';
         }
         else if (result.status === 'awaiting_approval') answer = typeof result.answer === 'string' ? result.answer : 'Det här verktyget kräver ägarens godkännande innan det får köras.';
         else answer = 'Agentkörningen stoppades säkert (' + String(result.reason || result.status) + '). Inga obekräftade åtgärder rapporteras som utförda.';
