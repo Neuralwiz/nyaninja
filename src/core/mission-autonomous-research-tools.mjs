@@ -8,7 +8,7 @@ export function createAutonomousResearchTool({ emit } = {}) {
   return {
     name: 'mission_autonomous_research_plan',
     description: 'Compile competing research hypotheses, adversarial counterexamples, bounded experiment proposals and explicit knowledge gaps into a replayable Mission research protocol. Does not execute experiments or assert scientific conclusions.',
-    risk: 'read', version: '1.0.0', capabilities: [], effects: [],
+    risk: 'read', version: '1.0.0', capabilities: ['mission.research'], effects: [],
     inputSchema: { type: 'object', properties: { question: { type: 'string', minLength: 1, maxLength: 1200 },
       hypotheses: { type: 'array', minItems: 2, maxItems: 6, items: object },
       challenges: { type: 'array', maxItems: 24, items: object },
