@@ -77,6 +77,10 @@ function summarizeCapsuleCandidate(candidate) {
   const stdout = typeof sandbox?.candidateStdout === 'string' ? sandbox.candidateStdout.slice(-800) : '';
   return {
     id: candidate.id,
+    hypothesis: candidate.hypothesis ?? null,
+    counterHypothesis: candidate.counterHypothesis ?? null,
+    falsificationPlan: candidate.falsificationPlan ?? null,
+    sourceEvidence: candidate.sourceEvidence ?? [],
     files: (candidate.files ?? []).map(file => ({ path: file.path, sha256: file.sha256 })),
     patchSha256: Array.isArray(candidate.patch) && candidate.patch.length
       ? sha256(canonicalJson(candidate.patch)) : null,
