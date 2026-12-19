@@ -77,3 +77,46 @@ test('does not mix other run attempts or malformed/non-terminal task activity in
 
   assert.deepEqual(activity, []);
 });
+
+
+test('replays durable Mission delivery checks and the final verified receipt into the owning chat run', () => {
+  const events = [
+    {
+      eventId: 'delivery-start', type: 'mission.repair_verification_started',
+      occurredAt: '2026-12-19T06:00:00.000Z',
+      payload: { runId: 'run-current', attemptId: 'attempt-current', attempt: 1, sourceRevision: 42 }
+    },
+    {
+      eventId: 'delivery-browser', type: 'mission.repair_check_recorded',
+      occurredAt: '2026-12-19T06:00:03.000Z',
+      payload: { runId: 'run-current', attemptId: 'attempt-current', attempt: 1,
+        checkId: 'compiled_artifact_browser_run', status: 'passed' }
+    },
+    {
+      eventId: 'delivery-complete', type: 'mission.repair_verification_completed',
+      occurredAt: '2026-12-19T06:00:05.000Z',
+      payload: {
+        runId: 'run-current', attemptId: 'attempt-current', attempt: 1,
+        deliveryStatus: 'passed', deliveryDigest: digest(),
+        delivery: { artifactDigest: digest(), browserScreenshotDigest: digest() }
+      }
+    },
+    {
+      eventId: 'old-delivery', type: 'mission.repair_verification_completed',
+      payload: { runId: 'run-old', attemptId: 'attempt-old', deliveryStatus: 'passed', deliveryDigest: digest() }
+    }
+  ];
+  const activity = projectChatActivityFromEvents(events, 120, {
+    runId: 'run-current', attemptId: 'attempt-current'
+  });
+  assert.deepEqual(activity.map(item => item.kind), [
+    'repair.verification_started', 'repair.verification_check', 'repair.verification_completed'
+  ]);
+  assert.equal(activity[1].details.checkId, 'compiled_artifact_browser_run');
+  assert.equal(activity[1].tone, 'success');
+  assert.equal(activity[2].label, 'Leveransen verifierad · kvitto sparat');
+  assert.equal(activity[2].tone, 'success');
+  assert.equal(activity[2].details.deliveryDigest, digest());
+  assert.equal(activity[2].details.artifactDigest, digest());
+  assert.equal(activity[2].details.browserScreenshotDigest, digest());
+});
