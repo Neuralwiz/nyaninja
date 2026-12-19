@@ -64,3 +64,9 @@ This is a functional analogue of metacognitive monitoring, not a model of subjec
 ## Calibration integrity and fail-closed summaries
 
 Calibration summaries verify the journal chain, reject duplicate forecast identities, recompute each forecast digest from its immutable recorded payload, reject duplicate resolutions, and require each resolution to reference the exact forecast receipt hash. Observed evidence references and timestamps must remain inside the original forecast horizon. Scores are recomputed from the forecast distribution and resolved outcome rather than trusted from stored summary fields. Ambiguous or detached records invalidate the diagnostic instead of silently improving or degrading the reported metrics.
+
+## Current action feedback
+
+Attention and PHANTOM use the latest outcome per kind, tool, recorded contract and journal input. Duplicate deliveries, strategy advice and freeze notices cannot clear a failed check. Historical event totals retain all receipts. The posture controller refreshes the attention subset while external sensors retain their TTLs.
+
+The runtime embeds a bounded summary and projection digest in existing model receipts. Direct Operator observations create no extra model calls or per-observation receipts. This establishes journal consistency only. Independent project verification, authorization, idempotency and approval still apply.

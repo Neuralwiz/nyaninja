@@ -61,7 +61,9 @@ test('runtime exposes the real readiness-to-reality-to-scheduler capability chai
   const runtime = createNyaNinjaRuntime({ runId: 'capability-graph-runtime' });
   const graph = runtime.getCapabilityGraph();
   assert.equal(graph.capabilities.length, 9);
-  assert.equal(graph.connections.length, 9);
+  assert.equal(graph.connections.length, 10);
+  assert.deepEqual(findCapabilityPaths(graph, { from: 'predictive-reality', to: 'agent-loop' }).paths,
+    [['predictive-reality', 'agent-loop']]);
   assert.deepEqual(findCapabilityPaths(graph, { from: 'run-journal', to: 'predictive-reality' }).paths[0],
     ['run-journal', 'predictive-reality']);
   assert.deepEqual(findCapabilityPaths(graph, { from: 'mission-posture', to: 'mission-task-scheduler' }).paths,

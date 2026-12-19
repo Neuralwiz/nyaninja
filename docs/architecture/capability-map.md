@@ -20,7 +20,7 @@ The graph is immutable, bounded, deterministic and content-digested. It reports 
 
 ## Current runtime graph
 
-The runtime currently declares nine capabilities and nine typed connections. Eight nodes are connected into runtime paths. One deliberately visible node is an implemented adapter that is not yet connected to the live runtime.
+The runtime currently declares nine capabilities and ten typed connections. Eight nodes are connected into runtime paths. One deliberately visible node is an implemented adapter that is not yet connected to the live runtime.
 
 | Capability | Domain | Inputs → outputs | Integration |
 |---|---|---|---|
@@ -29,7 +29,7 @@ The runtime currently declares nine capabilities and nine typed connections. Eig
 | `mission-posture` | Readiness / protective response | ranked attention → posture + concurrency budget | Connected |
 | `predictive-reality` | Reality | journal + attention + posture → PHANTOM/Shadow projection | Connected |
 | `mission-task-scheduler` | Execution | concurrency budget → task outcomes | Connected |
-| `agent-loop` | Execution / control | strategy decisions → tool receipts | Connected |
+| `agent-loop` | Execution / control | strategy decisions + predictive readiness → tool receipts | Connected |
 | `progress-ledger` | Learning / feedback | tool receipts → progress transitions | Connected |
 | `mission-inertia` | Adaptation | progress transitions → strategy decisions | Connected |
 | `gameplay-reality-feedback` | Game reality / quality | claim ledger + contract + bindings → quality decision | **Not connected** |
@@ -53,7 +53,8 @@ Mission Task Scheduler
 2. Attention signals feed the scoped readiness/posture controller.
 3. Journal integrity, ranked attention and posture feed the predictive reality projection.
 4. Posture supplies a concurrency ceiling to the existing Mission scheduler. The scheduler may reduce the committed plan's parallelism; it cannot increase it.
-5. The graph describes these connections. Runtime methods perform the actual work.
+5. The runtime projects predictive readiness into the Operator before each model request and checks it again before new tool execution. Protective posture pauses dispatch. Cautious posture serializes reads. A failed check defers later mutations in the same response for replanning.
+6. The graph describes these connections. Runtime methods perform the actual work.
 
 ### Chain B — detect stagnation and change strategy
 

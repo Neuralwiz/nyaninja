@@ -57,11 +57,14 @@ export function createMissionPostureController(state = null, config = {}) {
   }
 
   return Object.freeze({
-    observe({ scope, signals = [], nowMs = Date.now() } = {}) {
+    observe({ scope, signals = [], replaceAttention = false, nowMs = Date.now() } = {}) {
       if (!safeScope(scope) || !Number.isSafeInteger(nowMs) || nowMs < 1 ||
           !Array.isArray(signals) || signals.length > cfg.maxSignals) fail('MISSION_POSTURE_INPUT_INVALID');
       let bucket = scopes.get(scope);
       if (!bucket) { bucket = new Map(); scopes.set(scope, bucket); }
+      if (replaceAttention) {
+        for (const id of bucket.keys()) if (id.startsWith('attention:')) bucket.delete(id);
+      }
       for (const signal of signals) {
         if (!isRecord(signal) || !safeId(signal.id) ||
             !Number.isFinite(signal.score) || signal.score < 0 || signal.score > 100 ||

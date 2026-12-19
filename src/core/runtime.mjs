@@ -328,13 +328,14 @@ export function createNyaNinjaRuntime({
   // Bridge journal-backed attention into the shared scoped readiness field.
   // Only signals with observed journal receipts can raise protective posture.
   const evaluateMissionReadiness = async ({ scope = missionId ? 'mission:' + missionId : 'run:' + runId,
-    currentFocusId = null, maxFocus = 5, limit = 48, nowMs = Date.now(), additionalSignals = [] } = {}) => {
-    const signals = deriveAttentionSignalsFromJournal(sharedJournal.entries, { limit });
-    const attention = await evaluateCognitiveAttention({ signals, currentFocusId, maxFocus });
-    const sourceById = new Map(signals.map(signal => [signal.id, signal]));
+    currentFocusId = null, maxFocus = 5, limit = 48, nowMs = Date.now(), additionalSignals = [], record = true } = {}) => {
     if (!Array.isArray(additionalSignals) || additionalSignals.length > 32) {
       throw new Error('RUNTIME_READINESS_SENSOR_INPUT_INVALID');
     }
+    const signals = deriveAttentionSignalsFromJournal(sharedJournal.entries, { limit: Math.min(limit, 64 - additionalSignals.length) });
+    const attention = record ? await evaluateCognitiveAttention({ signals, currentFocusId, maxFocus })
+      : rankCognitiveAttention({ signals, currentFocusId, maxFocus });
+    const sourceById = new Map(signals.map(signal => [signal.id, signal]));
     const postureSignals = [...attention.ranked, ...attention.deferred].map(item => {
       const source = sourceById.get(item.id);
       const observed = source?.evidence?.some(evidence => evidence.kind === 'observed');
@@ -351,7 +352,7 @@ export function createNyaNinjaRuntime({
       evidence: signal.evidence ?? 'observed',
       ttlMs: signal.ttlMs
     })));
-    const posture = missionPosture.observe({ scope, signals: postureSignals, nowMs });
+    const posture = missionPosture.observe({ scope, signals: postureSignals, replaceAttention: true, nowMs });
     // PHANTOM-style journal reconciliation and bounded Shadow preparation share
     // this run's canonical journal and current readiness projection.
     const predictiveReality = await buildPredictiveRealitySnapshot({
@@ -364,7 +365,7 @@ export function createNyaNinjaRuntime({
         : posture.level === 'alert'
           ? ['increase_observation', 'prepare_alternative_strategy']
           : ['continue_normal_observation'];
-    const receipt = await sharedJournal.append({
+    const receipt = record ? await sharedJournal.append({
       kind: 'cognition', name: 'mission.readiness_evaluated', status: 'completed',
       input: { scope, attentionSignalCount: attention.signalCount },
       output: {
@@ -384,12 +385,12 @@ export function createNyaNinjaRuntime({
         },
         actionTaken: false, permissionsChanged: false
       }
-    });
+    }) : null;
     return Object.freeze({
       schema: 'nyaninja/mission-readiness/v1', scope, posture, attention,
       preparation: Object.freeze(preparation),
       predictiveReality,
-      journalReceipt: { id: receipt.id, hash: receipt.hash },
+      journalReceipt: receipt ? { id: receipt.id, hash: receipt.hash } : null,
       execution: 'not_performed',
       permissionsChanged: false
     });
@@ -503,7 +504,8 @@ export function createNyaNinjaRuntime({
         id: 'agent-loop', version: '1.0.0', domain: 'execution', title: 'Adaptive agent loop',
         description: 'Runs tool steps, consumes strategy feedback and records bounded checkpoint state.',
         maturity: { implementation: 'present', integration: 'connected', verification: 'passed', deployment: 'unverified' },
-        inputs: [{ id: 'strategy-decisions', type: 'nyaninja.agent.strategy-decisions.v1' }],
+        inputs: [{ id: 'strategy-decisions', type: 'nyaninja.agent.strategy-decisions.v1' },
+          { id: 'readiness', type: 'nyaninja.reality.projection.v1' }],
         outputs: [{ id: 'tool-receipts', type: 'nyaninja.agent.tool-receipts.v1' }],
         evidence: [{ kind: 'source', ref: 'src/core/agent-loop.mjs' }, { kind: 'test', ref: 'test/agent-loop.test.mjs' }]
       },
@@ -543,6 +545,7 @@ export function createNyaNinjaRuntime({
       { from: { capability: 'cognitive-attention', port: 'ranked' }, to: { capability: 'predictive-reality', port: 'attention' }, evidence: 'Shadow projection consumes ranked and deferred attention' },
       { from: { capability: 'mission-posture', port: 'posture' }, to: { capability: 'predictive-reality', port: 'posture' }, evidence: 'Shadow preparation is posture-aware' },
       { from: { capability: 'mission-posture', port: 'concurrency' }, to: { capability: 'mission-task-scheduler', port: 'readiness-budget' }, evidence: 'runMissionGraph applies the posture concurrency budget' },
+      { from: { capability: 'predictive-reality', port: 'projection' }, to: { capability: 'agent-loop', port: 'readiness' }, evidence: 'runtime.runAgent refreshes journal integrity and shadow preparation before planning and dispatch' },
       { from: { capability: 'agent-loop', port: 'tool-receipts' }, to: { capability: 'progress-ledger', port: 'receipts' }, evidence: 'agent-loop observes receipts produced during the current step' },
       { from: { capability: 'progress-ledger', port: 'transitions' }, to: { capability: 'mission-inertia', port: 'transitions' }, evidence: 'agent-loop passes deterministic progress transitions to inertiaController.observe' },
       { from: { capability: 'mission-inertia', port: 'decisions' }, to: { capability: 'agent-loop', port: 'strategy-decisions' }, evidence: 'agent-loop records and applies bounded probe, freeze and resume directives' }
@@ -579,6 +582,22 @@ export function createNyaNinjaRuntime({
     createMissionTaskWorkspace: createTaskWorkspaceForRun,
     integrateMissionTaskWorkspaceResult: integrateTaskWorkspaceForRun,
     runAgent: async input => {
+      const observeReadiness = async () => {
+        const identity = missionId ? 'mission:' + missionId : 'run:' + runId;
+        const scope = /^[a-zA-Z0-9._:-]{1,120}$/.test(identity) ? identity
+          : 'operator:' + createHash('sha256').update(identity).digest('hex');
+        const additionalSignals = getMissionPostureSignals
+          ? await getMissionPostureSignals({ missionId, runId, projectId, telemetry: null }) : [];
+        const view = await evaluateMissionReadiness({ scope, additionalSignals, record: false });
+        const { phantom, shadow, snapshotDigest } = view.predictiveReality;
+        if (phantom.journalIntegrity !== 'valid') throw new Error('JOURNAL_INTEGRITY_INVALID');
+        return {
+          level: view.posture.level, focus: view.attention.focus?.id ?? null,
+          snapshotDigest, journalStatus: phantom.status, unresolved: phantom.summary.unresolvedCount,
+          preparation: view.preparation, probe: shadow.branches[0]?.preparation ?? []
+        };
+      };
+      if (!await sharedJournal.verify()) return { status: 'blocked', reason: 'JOURNAL_INTEGRITY_INVALID', receipts: [], journal: sharedJournal };
       const result = await runAgent({
         ...input,
         runId: input?.runId ?? runId,
@@ -586,7 +605,7 @@ export function createNyaNinjaRuntime({
         idempotency: input?.idempotency ?? idempotency ?? undefined,
         checkpointStore: input?.checkpointStore ?? agentCheckpointStore ?? undefined,
         checkpointKey: input?.checkpointKey ?? input?.runId ?? runId,
-        findCausalLessons,
+        findCausalLessons, observeReadiness,
         patternEngine,
         repository: input?.repository ?? repository,
         sourceCommitSha: input?.sourceCommitSha ?? sourceCommitSha,
@@ -596,8 +615,10 @@ export function createNyaNinjaRuntime({
         capabilityGraph: input?.capabilityGraph ?? getCapabilityGraph(),
         systemContextFocusCapabilityIds: input?.systemContextFocusCapabilityIds ?? []
       });
-      await evaluateJournalAttention();
-      await consolidateMissionExperience();
+      if (result.reason !== 'JOURNAL_INTEGRITY_INVALID') {
+        await evaluateJournalAttention();
+        await consolidateMissionExperience();
+      }
       return result;
     },
     runRepairAgent: input => runRepairAgent({

@@ -233,7 +233,7 @@ test('runtime injects the shared context packet into the first actual model turn
   const contextReceipt = result.receipts.find(receipt => receipt.name === 'system.self_model_snapshot');
   assert.ok(contextReceipt?.input.systemContextDigest);
   assert.equal(contextReceipt.output.systemContextCapabilityCount, 9);
-  assert.equal(contextReceipt.output.systemContextConnectionCount, 9);
+  assert.equal(contextReceipt.output.systemContextConnectionCount, 10);
   const message = received.find(item => item.role === 'system' &&
     typeof item.content === 'string' && item.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL'));
   assert.ok(message);

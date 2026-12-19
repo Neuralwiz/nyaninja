@@ -63,4 +63,6 @@ The next safe integration is to produce controlled baseline/treatment experiment
 
 The Operator consumes settled tool receipts before the next serial action and before checkpointing. Identical parallel reads wait for the pending result. The progress ledger classifies nonzero exits, explicit failures and incomplete outputs even when transport succeeded. These outcomes inform ranking and trigger advice without replaying the operation. Freeze denials carry no new evidence. The causal parent is the specific receipt that crossed the threshold.
 
-Reproduce with `node --test test/agent-loop.test.mjs` (batch feedback case). The remaining gap is that the direct Operator still lacks the Mission scheduler's predictive readiness view. Next, connect that view before planning and exercise recovery with a project check.
+Reproduce with `node --test test/agent-loop.test.mjs` (batch feedback case).
+
+The direct runtime now uses the Mission readiness projection. Run `node --test test/operator-feedback.test.mjs` to exercise a real file repair with a deterministic planner, a sensor hold with checkpoint resume and journal corruption. Next, check the open-plan continuation guard and the behavior of repeated failures across recovery. Live provider autonomy remains unverified.

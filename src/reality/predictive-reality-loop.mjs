@@ -1,3 +1,4 @@
+import { currentJournalActions } from '../core/cognitive-attention.mjs';
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '../core/journal.mjs';
 import { PREDICTION_SCHEMA, predictionDigest } from './prediction-calibration.mjs';
@@ -58,7 +59,7 @@ export async function reconcileJournalReality({ journal, scope = 'run' } = {}) {
     scope,
     events: events.map(({ seq, id, name, status, receiptHash }) => ({ seq, id, name, status, receiptHash }))
   };
-  const unresolved = events.filter(event => ['failed', 'blocked', 'unknown', 'not_run', 'running'].includes(event.status));
+  const unresolved = currentJournalActions(journal.entries).filter(event => ['failed', 'blocked', 'unknown', 'not_run', 'running'].includes(event.status));
   const findings = [];
   if (unresolved.some(event => event.status === 'failed' || event.status === 'blocked')) {
     findings.push({ code: 'UNRESOLVED_EXECUTION_FAILURE', severity: 'high', count: unresolved.filter(event => ['failed', 'blocked'].includes(event.status)).length });

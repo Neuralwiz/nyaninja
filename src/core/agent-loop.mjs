@@ -123,7 +123,7 @@ function compactToolMessage(message,limit) {
  * Model, authorization and answer-truth adapters are mandatory. External tools are held for approval.
  */
 export async function runAgent({
- runId,goal,history=[],model,registry,authorizeTool,answerPolicy,patternEngine=null,toolCapabilities=null,findCausalLessons=null,
+ runId,goal,history=[],model,registry,authorizeTool,answerPolicy,patternEngine=null,toolCapabilities=null,findCausalLessons=null,observeReadiness=null,
  journal=new RunJournal({runId,store:memoryJournalStore()}),idempotency=memoryIdempotencyStore(),policy=runPolicy(),now=()=>Date.now(),onEvent=null,signal=null,getWorkspaceRevision=null,getToolInputDigest=null,
  missionMemory=false,missionIdentity=null,missionExecutionCatalog=[],checkpointStore=null,checkpointKey=runId,finishGuard=null,maxFinishGuardContinuations=2,
  voiceNote=null,repository=null,sourceCommitSha=null,workspaceRevision=null,specialistRoster=[],workerProfiles=[],capabilityGraph=null,systemContextFocusCapabilityIds=[]
@@ -231,6 +231,18 @@ export async function runAgent({
  }
  // Give the model a live, bounded map of the actual runtime after checkpoint recovery.
  // This is descriptive context only; tool authorization remains enforced at every call.
+ let readiness=null;
+ const refreshReadiness=async()=>{
+  if(!observeReadiness)return null;
+  try {
+   if(remainingRunMs()<=0)return 'RUN_TIME_BUDGET';
+   readiness=await withTimeout(observeReadiness,Math.min(policy.toolTimeoutMs,remainingRunMs()),'READINESS_TIMEOUT',signal);
+   return readiness.level==='protective'?'MISSION_PROTECTIVE_HOLD':null;
+  } catch(error) {
+   return signal?.aborted?'OWNER_CANCELLED':error.message==='JOURNAL_INTEGRITY_INVALID'?error.message:'MISSION_READINESS_UNAVAILABLE';
+  }
+ };
+ const readinessMessage=()=>readiness?[{role:'system',content:'CURRENT MISSION READINESS (journal only, advisory): '+JSON.stringify(readiness)}]:[];
  const observeSystem=()=>buildSystemSelfModel({
   runId,model:{provider:model.provider,name:model.model},registry,toolCapabilities,missionMemory,missionIdentity,missionExecutionCatalog,
   journal,policy,specialists:specialistRoster,workerProfiles,repository,sourceCommitSha,workspaceRevision,
@@ -446,6 +458,14 @@ export async function runAgent({
   const modelStartedAt=new Date(now()).toISOString(); let response,modelError=null,modelContextDigest=null;
   for(let attempt=0;attempt<=policy.maxModelRetries;attempt++) {
    if(signal?.aborted) { modelError=new Error('AGENT_ABORTED'); break; }
+   const hold=await refreshReadiness();
+   if(hold)return {status:signal?.aborted?'cancelled':'blocked',reason:hold,receipts:allReceipts,journal};
+   if(observeReadiness&&getWorkspaceRevision){
+    try {
+     const revision=await withTimeout(()=>getWorkspaceRevision({runId,tool:'project_build'}),Math.max(1,Math.min(remainingRunMs(),policy.toolTimeoutMs)),'REVISION_TIMEOUT',signal);
+     workspaceRevision=Number.isSafeInteger(revision)&&revision>=0?revision:null;
+    } catch {workspaceRevision=null;}
+   }
    const modelBudget=remainingRunMs();
    if(modelBudget<=0){modelError=new Error('RUN_TIME_BUDGET');break;}
    try {
@@ -455,7 +475,8 @@ export async function runAgent({
     // first and never stored, keeps what the owner reads in the owner's language and voice.
     const requestTools=syncRuntimeToolMap();
     modelContextDigest=refreshSystemSelfModel();
-    const callMessages=typeof voiceNote==='string'&&voiceNote&&step>1?[...messages,{role:'system',content:voiceNote}]:messages;
+    const callMessages=[...messages,...readinessMessage()];
+    if(typeof voiceNote==='string'&&voiceNote&&step>1)callMessages.push({role:'system',content:voiceNote});
     response=await withTimeout((innerSignal,touch)=>model.complete({
      runId,step,messages:callMessages,tools:requestTools,signal:innerSignal,
      onEvent:event=>{
@@ -485,7 +506,7 @@ export async function runAgent({
     if(retryBudget<=0){modelError=new Error('RUN_TIME_BUDGET');break;}
     const delayMs=Math.min(Math.max(exponentialDelay,providerDelay),retryBudget);
     emit({type:'agent.model_retry',step,attempt:attempt+1,maxRetries:retryLimit,delayMs,reason:error.message});
-    await record({kind:'model',name:'retry',status:'scheduled',input:{step,attempt:attempt+1,selfModelDigest:modelContextDigest,toolMapDigest:modelContextDigest?runtimeToolMapDigest:null},output:{reason:error.code||error.message,providerStatus:error.status??null,delayMs}});
+    await record({kind:'model',name:'retry',status:'scheduled',input:{step,attempt:attempt+1,...(readiness?{readiness}:{}),selfModelDigest:modelContextDigest,toolMapDigest:modelContextDigest?runtimeToolMapDigest:null},output:{reason:error.code||error.message,providerStatus:error.status??null,delayMs}});
     try { await wait(delayMs,signal); }
     catch { modelError=new Error('AGENT_ABORTED'); break; }
    }
@@ -495,7 +516,7 @@ export async function runAgent({
    const rawCode=String(modelError?.code||modelError?.message||'MODEL_CALL_FAILED');
    const failureCode=/^[A-Z0-9_:-]{1,120}$/.test(rawCode)?rawCode:'MODEL_CALL_FAILED';
    const budgetExhausted=failureCode==='RUN_TIME_BUDGET'||failureCode==='COST_CEILING_EXCEEDED';
-   await record({kind:'model',name:'complete',status:cancelled?'cancelled':budgetExhausted?'blocked':'failed',input:{step,selfModelDigest:modelContextDigest,toolMapDigest:modelContextDigest?runtimeToolMapDigest:null},output:{
+   await record({kind:'model',name:'complete',status:cancelled?'cancelled':budgetExhausted?'blocked':'failed',input:{step,...(readiness?{readiness}:{}),selfModelDigest:modelContextDigest,toolMapDigest:modelContextDigest?runtimeToolMapDigest:null},output:{
     error:failureCode,...(failureCode==='COST_CEILING_EXCEEDED'?{reservationReason:typeof modelError.reservationReason==='string'?modelError.reservationReason:null,inputBytes:Number.isSafeInteger(modelError.inputBytes)?modelError.inputBytes:null,toolCount:Number.isSafeInteger(modelError.toolCount)?modelError.toolCount:null,requestedMicroUsd:Number.isSafeInteger(modelError.requestedMicroUsd)?modelError.requestedMicroUsd:null,remainingMicroUsd:Number.isSafeInteger(modelError.budget?.remainingMicroUsd)?modelError.budget.remainingMicroUsd:null}:{}),providerStatus:Number.isInteger(modelError?.status)?modelError.status:null,
     providerCode:typeof modelError?.providerCode==='string'?modelError.providerCode:null,
     requestId:typeof modelError?.requestId==='string'?modelError.requestId:null,
@@ -506,7 +527,7 @@ export async function runAgent({
    return {status:cancelled?'cancelled':budgetExhausted?'blocked':'failed',reason:cancelled?'OWNER_CANCELLED':failureCode,receipts:allReceipts,journal};
   }
   const telemetry=response?.telemetry&&typeof response.telemetry==='object'?response.telemetry:null;
-  await record({kind:'model',name:'complete',status:'ok',input:{step,selfModelDigest:modelContextDigest,toolMapDigest:modelContextDigest?runtimeToolMapDigest:null},output:{responseKind:response?.kind||'invalid',...(telemetry?{telemetry}:{})},startedAt:modelStartedAt});
+  await record({kind:'model',name:'complete',status:'ok',input:{step,...(readiness?{readiness}:{}),selfModelDigest:modelContextDigest,toolMapDigest:modelContextDigest?runtimeToolMapDigest:null},output:{responseKind:response?.kind||'invalid',...(telemetry?{telemetry}:{})},startedAt:modelStartedAt});
   emit({type:'agent.model_completed',step,telemetry,responseKind:response?.kind||'invalid',toolNames:Array.isArray(response?.calls)?response.calls.map(call=>String(call?.name??'unknown')).slice(0,6):[]});
   if(response?.kind==='final'&&typeof response.text==='string') {
    const open=mission?openSteps(mission):[];
@@ -565,30 +586,32 @@ export async function runAgent({
    let repair=null,repairContextDigest=null;
    const repairStartedAt=new Date(now()).toISOString();
    try {
+    const hold=await refreshReadiness();
+    if(hold)return {status:signal?.aborted?'cancelled':'blocked',reason:hold,receipts:allReceipts,journal};
     const repairBudget=remainingRunMs();
     if(repairBudget<=0)throw new Error('RUN_TIME_BUDGET');
     syncRuntimeToolMap([]);
     repairContextDigest=refreshSystemSelfModel();
     repair=await withTimeout(innerSignal=>model.complete({
-     runId,step,messages:[...messages,{role:'assistant',content:response.text},
+     runId,step,messages:[...messages,...readinessMessage(),{role:'assistant',content:response.text},
       {role:'system',content:'Revise the answer to remove or correct every unsupported action claim. Do not call tools. Keep supported explanations useful and natural. Violations: '+bounded(first?.violations||[])}],
      tools:[],signal:innerSignal
     }),Math.min(policy.modelTimeoutMs,repairBudget),repairBudget<=policy.modelTimeoutMs?'RUN_TIME_BUDGET':'MODEL_TIMEOUT',signal);
     const repairTelemetry=repair?.telemetry&&typeof repair.telemetry==='object'?repair.telemetry:null;
-    await record({kind:'model',name:'answer_repair',status:'ok',input:{step,selfModelDigest:repairContextDigest,toolMapDigest:repairContextDigest?runtimeToolMapDigest:null},output:{
+    await record({kind:'model',name:'answer_repair',status:'ok',input:{step,...(readiness?{readiness}:{}),selfModelDigest:repairContextDigest,toolMapDigest:repairContextDigest?runtimeToolMapDigest:null},output:{
      responseKind:repair?.kind||'invalid',...(repairTelemetry?{telemetry:repairTelemetry}:{})
     },startedAt:repairStartedAt});
     emit({type:'agent.answer_repair_completed',step,responseKind:repair?.kind||'invalid',telemetry:repairTelemetry});
    } catch(error) {
     const cancelled=error?.message==='AGENT_ABORTED'||signal?.aborted;
     if(cancelled) {
-     await record({kind:'model',name:'answer_repair',status:'cancelled',input:{step,selfModelDigest:repairContextDigest,toolMapDigest:repairContextDigest?runtimeToolMapDigest:null},output:{error:'OWNER_CANCELLED',costStatus:'unknown'},startedAt:repairStartedAt});
+     await record({kind:'model',name:'answer_repair',status:'cancelled',input:{step,...(readiness?{readiness}:{}),selfModelDigest:repairContextDigest,toolMapDigest:repairContextDigest?runtimeToolMapDigest:null},output:{error:'OWNER_CANCELLED',costStatus:'unknown'},startedAt:repairStartedAt});
      emit({type:'agent.cancelled',step,reason:'OWNER_CANCELLED'});
      return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
     }
     const rawReason=String(error?.code||error?.message||'MODEL_UNAVAILABLE');
     const reason=/^[A-Z0-9_:-]{1,80}$/.test(rawReason)?rawReason:'MODEL_UNAVAILABLE';
-    await record({kind:'model',name:'answer_repair',status:'failed',input:{step,selfModelDigest:repairContextDigest,toolMapDigest:repairContextDigest?runtimeToolMapDigest:null},output:{error:reason,costStatus:'unknown'},startedAt:repairStartedAt});
+    await record({kind:'model',name:'answer_repair',status:'failed',input:{step,...(readiness?{readiness}:{}),selfModelDigest:repairContextDigest,toolMapDigest:repairContextDigest?runtimeToolMapDigest:null},output:{error:reason,costStatus:'unknown'},startedAt:repairStartedAt});
     emit({type:'agent.answer_repair_unavailable',step,reason,costStatus:'unknown'});
    }
    const candidate=repair?.kind==='final'&&typeof repair.text==='string'?repair.text:'';
@@ -621,7 +644,7 @@ export async function runAgent({
   const callsWithIds=response.calls.map((call,index)=>({...call,id:typeof call?.id==='string'&&call.id?call.id:'local-'+step+'-'+(index+1)}));
   lastStepStart=messages.length;
   // Consume each settled receipt once, before the next dispatch and before checkpointing.
-  let cursor=allReceipts.length,progressed=false;
+  let cursor=allReceipts.length,progressed=false,dispatchHold=null;
   const transitions=[],counts={};
   const observeSettled=async()=>{
    while(cursor<allReceipts.length){
@@ -667,8 +690,12 @@ export async function runAgent({
   const drain=async()=>{pendingActions.clear();let first=null;while(pending.length){const outcome=await pending.shift()();if(outcome&&!first)first=outcome;}return first;};
   for(const call of callsWithIds) {
    const actionFingerprint=progressActionFingerprint(call?.name,call?.arguments??null);
-   if(pendingActions.has(actionFingerprint)||registry.get(call?.name)?.concurrency!=='parallel'){const early=await drain();if(early)return early;}
+   if(readiness?.level==='cautious'||pendingActions.has(actionFingerprint)||registry.get(call?.name)?.concurrency!=='parallel'){const early=await drain();if(early)return early;}
    await observeSettled();
+   if(dispatchHold){
+    messages.push({role:'tool',name:call.name,toolCallId:call.id,content:bounded({status:'not_run',reason:dispatchHold})});
+    continue;
+   }
    if(mission&&call?.name==='update_plan') {
     {const early=await drain();if(early)return early;}
     const validation=isPlainObject(call.arguments)?validateToolArguments(UPDATE_PLAN_TOOL.inputSchema,call.arguments):{ok:false,reason:'ARGUMENTS_MUST_BE_OBJECT'};
@@ -917,6 +944,12 @@ export async function runAgent({
     emit({type:'agent.tool_reused',name:tool.name,status:receipt.status,replayedOutput:prior.status==='completed'&&prior.output!==undefined});
     continue;
    }
+   if(observeReadiness&&tool.risk!=='read'&&transitions.some(item=>item.failure)){
+    const reason='REPLAN_AFTER_FAILED_CHECK';
+    const receipt=await record({kind:'mission',name:'dispatch_deferred',status:'deferred',input:{step,tool:tool.name},output:{reason,readiness}});
+    messages.push({role:'tool',name:call.name,toolCallId:call.id,content:bounded({status:'not_run',reason,receipt:receipt.id})});
+    continue;
+   }
    let decision; try{decision=await authorizeTool({runId,step,tool:{name:tool.name,version:tool.version,risk:tool.risk,capabilities:tool.capabilities,effects:tool.effects,approvalPolicy:tool.approvalPolicy,idempotency:tool.idempotency,timeoutMs:tool.timeoutMs},arguments:call.arguments});}
    catch{decision={allowed:false,reason:'POLICY_EVALUATION_FAILED'};}
    if(!decision?.allowed||tool.risk==='external'||tool.approvalPolicy==='always'||decision?.requiresApproval) {
@@ -937,6 +970,17 @@ export async function runAgent({
      return {status,pending:{tool:tool.name,arguments:call.arguments,idempotencyKey:key,receipt:receipt.id},remainingActiveMs:remainingRunMs(),checkpointSaved,receipts:allReceipts,journal};
     }
     continue;
+   }
+   // The planner may have seen a different posture. Never reserve or execute
+   // a held action. Finish the batch protocol and save the exact continuation.
+   if(observeReadiness){
+    dispatchHold=await refreshReadiness();
+    if(dispatchHold){
+     if(dispatchHold==='JOURNAL_INTEGRITY_INVALID'){await drain();return {status:'blocked',reason:dispatchHold,receipts:allReceipts,journal};}
+     messages.push({role:'tool',name:call.name,toolCallId:call.id,content:bounded({status:'not_run',reason:dispatchHold})});
+     emit({type:'agent.tool_blocked',name:tool.name,reason:dispatchHold});
+     continue;
+    }
    }
    // Persist "started" first. A timeout/crash becomes unknown and is never blindly replayed.
    const remainingToolBudget=remainingRunMs();
@@ -1048,7 +1092,7 @@ export async function runAgent({
    }
    return null;
    };
-   if(tool.concurrency==='parallel'){pendingActions.add(actionFingerprint);pending.push(settle);emit({type:'agent.tool_parallel',step,name:tool.name,inFlight:pending.length});continue;}
+   if(tool.concurrency==='parallel'&&readiness?.level!=='cautious'){pendingActions.add(actionFingerprint);pending.push(settle);emit({type:'agent.tool_parallel',step,name:tool.name,inFlight:pending.length});continue;}
    const outcome=await settle();if(outcome)return outcome;
   }
   {const early=await drain();if(early)return early;}
@@ -1067,12 +1111,16 @@ export async function runAgent({
     messages.push({role:'system',content:'STOP: '+stalled+' steps without progress. Tools are no longer available. Answer now with what is established (cite evidence), what blocked you, and what the owner could do or provide to unblock it.'});
    }
   }
-  try { await saveCheckpoint(step); }
+  try {
+   await saveCheckpoint(step);
+   if(dispatchHold)return {status:signal?.aborted?'cancelled':'blocked',reason:dispatchHold,receipts:allReceipts,journal,checkpointSaved:checkpointVersion>0};
+  }
   catch(error) {
    if(error?.message==='AGENT_CHECKPOINT_VALUE_TOO_LARGE') {
     // An older checkpoint must not stay behind: resuming from it would replay a picture of the run that is gone.
     await clearCheckpoint();
     checkpointDisabled=true;
+    if(dispatchHold)return {status:'blocked',reason:dispatchHold,receipts:allReceipts,journal,checkpointSaved:false};
     emit({type:'agent.checkpoint_unavailable',step,reason:'CHECKPOINT_PAYLOAD_TOO_LARGE'});
     continue;
    }
