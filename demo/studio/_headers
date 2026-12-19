@@ -16,3 +16,16 @@
 
 /credits.js
   Cache-Control: no-cache
+
+/robot/
+  ! Permissions-Policy
+  Permissions-Policy: camera=(self), microphone=(), geolocation=()
+  Content-Security-Policy: default-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'
+  Cache-Control: no-cache
+
+/robot/sw.js
+  Cache-Control: no-cache
+
+/app.webmanifest
+  Content-Type: application/manifest+json
+  Cache-Control: no-cache

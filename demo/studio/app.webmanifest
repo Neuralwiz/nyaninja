@@ -1,0 +1,20 @@
+{
+  "id": "/",
+  "name": "NyaNinja",
+  "short_name": "NyaNinja",
+  "description": "NyaNinja med lokal kameravy och bildjämförelse.",
+  "lang": "sv",
+  "start_url": "/robot/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#090a0b",
+  "background_color": "#090a0b",
+  "icons": [
+    {"src":"/robot/icon-192.png","sizes":"192x192","type":"image/png"},
+    {"src":"/robot/icon-512.png","sizes":"512x512","type":"image/png","purpose":"any maskable"}
+  ],
+  "shortcuts": [
+    {"name":"Chatt","url":"/"},
+    {"name":"Robot","url":"/robot/"}
+  ]
+}

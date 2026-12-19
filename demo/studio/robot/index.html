@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#090a0b">
+<title>Robot · NyaNinja</title>
+<link rel="manifest" href="/app.webmanifest">
+<link rel="icon" href="mark.svg">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="robot.css">
+<script type="module" src="robot.js"></script>
+</head>
+<body>
+<header>
+  <a href="/" aria-label="Tillbaka till NyaNinja"><svg viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></svg>NyaNinja</a>
+  <span>/</span><h1>Robot</h1>
+  <button id="install"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Installera</button>
+</header>
+<main>
+  <section id="stage" aria-label="Kameravy">
+    <div id="view" hidden><video muted playsinline tabindex="0" role="button" aria-label="Välj bildområde" disablepictureinpicture></video><canvas id="map" width="96" height="72" aria-hidden="true" hidden></canvas><div id="target" hidden></div></div>
+    <div class="top"><span id="state">Viloläge</span><span id="resolution"></span></div>
+    <div id="welcome">
+      <div class="lens" aria-hidden="true"><div><i></i></div></div>
+      <h2>Robotens syn</h2>
+      <p>Rikta kameran mot något du vill följa.</p>
+    </div>
+    <div class="dock">
+      <p id="message" role="status"></p>
+      <div class="actions">
+        <button id="toggle"><svg viewBox="0 0 24 24"><path d="M3 7h4l2-3h6l2 3h4v13H3Z"/><circle cx="12" cy="13" r="4"/></svg><span>Starta kamera</span></button>
+        <button id="flip" aria-label="Byt kamera" hidden><svg viewBox="0 0 24 24"><path d="M4 10a8 8 0 0 1 14-4l2 3m0-5v5h-5M20 14a8 8 0 0 1-14 4l-2-3m0 5v-5h5"/></svg></button>
+      </div>
+    </div>
+  </section>
+  <aside>
+    <div class="heading"><h2>Bildanalys</h2><small id="scope">Hela bilden</small></div>
+    <div class="meters">
+      <div>Ljusnivå<strong id="light">—</strong><progress aria-label="Ljusnivå" value="0" max="100"></progress></div>
+      <div>Förändring<strong id="change">—</strong><progress aria-label="Förändring" value="0" max="100"></progress></div>
+    </div>
+    <p id="guide">Förändring mäts mellan bilder. Håll telefonen stilla för en bättre jämförelse.</p>
+    <button id="heat" aria-pressed="false" disabled>Förändringskarta</button>
+    <p id="legend" hidden>Orange visar förändring, gult visar större skillnad. Färgerna anger inte temperatur.</p>
+    <button id="compare" disabled>Frys referens</button>
+    <button id="reset" hidden>Visa hela bilden</button>
+    <details><summary>Så fungerar det</summary>
+      <p>Tryck i bilden för att välja ett område. Med tangentbordet väljer du mitten med Enter och flyttar med pilarna.</p>
+      <p>Frys referens för att jämföra med ett ögonblick. Procenten visar hur stor del av det valda området som ändrat ljusstyrka tydligt. Även skuggor och kamerarörelser påverkar värdet.</p>
+    </details>
+  </aside>
+</main>
+<footer><svg viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 1 1 8 0v3"/></svg>Bilderna stannar på enheten och rensas när kameran stängs.</footer>
+<dialog aria-labelledby="title">
+  <h2 id="title">Installera NyaNinja</h2>
+  <p>Appen öppnas direkt i Robot.</p>
+  <p><b>iPhone och iPad</b><br>Öppna i Safari. Välj Dela → Lägg till på hemskärmen.</p>
+  <p><b>Android och dator</b><br>Öppna webbläsarens meny och välj Installera app eller Lägg till på startskärmen om det finns.</p>
+  <form method="dialog"><button>Stäng</button></form>
+</dialog>
+</body></html>
