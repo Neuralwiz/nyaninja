@@ -4247,7 +4247,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const selectedChatMaxOutputTokens = selectedChatModel === 'grok-4.7' ? 8192 : 4096;
   const model = localModelSelected
     ? createConfiguredChatModel(8192)
-    : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, model: selectedChatModel, maxOutputTokens: selectedChatMaxOutputTokens, reasoningEffort: chatReasoningEffort({ message: ownerGoal + '\n' + body.message }), costBudget: missionModelCostBudget, requireCostBudget: true });
+    : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, model: selectedChatModel, maxOutputTokens: selectedChatMaxOutputTokens, reasoningEffort: chatReasoningEffort({ message: body.message }), costBudget: missionModelCostBudget, requireCostBudget: true });
   const history = [
     { role: 'system', content: [
       'You are NyaNinja, an autonomous engineering and game-creation agent.',
@@ -4668,7 +4668,7 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
       const heartbeat = setInterval(() => send('heartbeat', { alive: true }), 15_000);
       let deltaChars = 0, lastDeltaStep = null;
       try {
-        send('status', { phase: 'agent_start', label: 'NyaNinja startar agentkörningen' });
+        send('status', { phase: 'agent_start', label: 'NyaNinja har tagit emot uppdraget · förbereder första steget' });
         const result = await runNyaNinjaChat({
           body, images, webSearch: body.webSearch === true, env, ip, hostedRun, hostedRunEpoch, hostedRunRecoveryProof, missionContinuation,
           signal: runController.signal,
@@ -4699,7 +4699,7 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
             });
             else if (event.type === 'agent.model_progress') send('status', {
               phase: 'model_progress', tone: 'working',
-              label: event.phase === 'web_search' ? 'Söker och bearbetar webbkällor' : 'Bearbetar nästa steg'
+              label: event.phase === 'web_search' ? 'Söker och bearbetar webbkällor' : event.phase === 'reasoning' ? 'Analyserar och väger information' : 'Bearbetar nästa steg'
             });
             else if (event.type === 'agent.model_output_progress') send('status', {
               phase: 'model_output_progress', tone: 'working',
