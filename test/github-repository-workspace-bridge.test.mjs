@@ -27,7 +27,8 @@ test('GitHub workspace import id is stable and bound to the complete source iden
   const id = githubRepositoryWorkspaceImportId(identity);
   assert.match(id, /^[a-f0-9]{64}$/);
   assert.equal(id, githubRepositoryWorkspaceImportId({ ...identity }));
-  assert.notEqual(id, githubRepositoryWorkspaceImportId({ ...identity, commitSha: '9'.repeat(40) }));
+  assert.equal(id, sha256('nyaninja:github-workspace-import:v1\\n' + identity.projectId + '\\n' + identity.snapshotId + '\\n' + identity.manifestSha256));
+  assert.notEqual(id, githubRepositoryWorkspaceImportId({ ...identity, manifestSha256: '9'.repeat(64) }));
 });
 
 test('verified GitHub blobs are committed and read back before materialization succeeds', async () => {
@@ -70,14 +71,17 @@ test('verified GitHub blobs are committed and read back before materialization s
     }
   };
   const coordinator = {
-    async importGitHubRepositoryWorkspace(input) {
+    async importWorkspaceRepositorySnapshot(input) {
       assert.equal(input.importId, expectedImportId);
       assert.equal(input.expectedRevision, 0);
       assert.deepEqual(input.files, [{ path: 'src/index.js', content }]);
       committed = true;
       return workspaceReceipt;
     },
-    async verifyGitHubRepositoryWorkspaceImport({ importId }) {
+    async getWorkspaceSnapshot() {
+      return { revision: 1, files: [{ path: 'src/index.js', sha256: sha256(content), size: Buffer.byteLength(content) }] };
+    },
+    async verifyWorkspaceRepositoryImportReceipt({ importId }) {
       assert.equal(committed, true);
       assert.equal(importId, expectedImportId);
       return {
@@ -116,9 +120,10 @@ test('workspace bridge fails closed when read-back verification does not match t
     async importGitHubRepositoryWorkspace() {
       return { status: 'imported', importId: '0'.repeat(64), receiptSha256: '1'.repeat(64) };
     },
-    async verifyGitHubRepositoryWorkspaceImport() {
+    async verifyWorkspaceRepositoryImportReceipt() {
       return { verification: { status: 'pending', receiptSha256: '1'.repeat(64) } };
-    }
+    },
+    async getWorkspaceSnapshot() { return { revision: 1, files: [] }; }
   };
   await assert.rejects(() => materializeGitHubRepositoryWorkspace({
     provider, coordinator, projectId: 'e'.repeat(32),
