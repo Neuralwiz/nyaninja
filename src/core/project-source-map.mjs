@@ -112,7 +112,8 @@ export async function inspectProjectSourceMap({ files = [], readFile, maxFiles =
     .sort((a, b) => a.path.localeCompare(b.path));
   const truncatedByFileCount = inventory.length > maxFiles;
   const selected = inventory.slice(0, maxFiles);
-  const knownPaths = new Set(sourceCandidates.map(file => file.path));
+  const knownPaths = new Set(files.filter(file => file && safePath(file.path)).map(file => file.path));
+  const sourceCandidatePaths = new Set(sourceCandidates.map(file => file.path));
   const modules = [], readFailures = [], integrityFailures = [];
   let inspectedBytes = 0, truncatedByByteCount = false;
   for (const file of selected) {
@@ -149,7 +150,7 @@ export async function inspectProjectSourceMap({ files = [], readFile, maxFiles =
     });
   }
   const modulePaths = new Set(modules.map(item => item.path));
-  const edges = [], unresolved = [], notInspected = [], ambiguous = [], external = [], aliases = [];
+  const edges = [], unresolved = [], notInspected = [], nonSource = [], ambiguous = [], external = [], aliases = [];
   for (const module of modules) {
     for (const item of module.imports) {
       const candidate = { from: module.path, specifier: item.specifier, kind: item.kind, line: item.line };
@@ -157,7 +158,8 @@ export async function inspectProjectSourceMap({ files = [], readFile, maxFiles =
         const resolved = resolveRelative(module.path, item.specifier, knownPaths);
         if (resolved?.ambiguous) ambiguous.push({ ...candidate, candidates: resolved.ambiguous, status: 'ambiguous_relative_import' });
         else if (resolved?.target && modulePaths.has(resolved.target)) edges.push({ ...candidate, to: resolved.target, evidence: 'lexical_import_candidate' });
-        else if (resolved?.target) notInspected.push({ ...candidate, target: resolved.target, status: 'target_not_inspected' });
+        else if (resolved?.target && sourceCandidatePaths.has(resolved.target)) notInspected.push({ ...candidate, target: resolved.target, status: 'target_not_inspected' });
+        else if (resolved?.target) nonSource.push({ ...candidate, target: resolved.target, status: 'non_source_workspace_target' });
         else unresolved.push({ ...candidate, status: 'unresolved_relative_import' });
       } else if (item.specifier.startsWith('@/') || item.specifier.startsWith('~/') || item.specifier.startsWith('#')) {
         aliases.push({ ...candidate, status: 'alias_requires_project_configuration' });
@@ -194,6 +196,7 @@ export async function inspectProjectSourceMap({ files = [], readFile, maxFiles =
     edges: edges.filter(edge => modulePaths.has(edge.from) && modulePaths.has(edge.to)),
     unresolvedRelativeImports: unresolved,
     uninspectedRelativeImports: notInspected,
+    nonSourceRelativeImports: nonSource,
     ambiguousRelativeImports: ambiguous,
     aliasImports: aliases,
     externalImports: external,
