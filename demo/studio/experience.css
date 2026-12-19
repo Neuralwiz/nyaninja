@@ -524,3 +524,25 @@ html, body { background:var(--ink-0); color:var(--text-1); }
 @media (prefers-reduced-motion:reduce) {
   .studio .prompt-row { transition: none; }
 }
+
+
+/* Accessibility guardrails for the reduced header: readable labels, thumb-sized controls. */
+.studio-header-state,
+.studio-header .credits-chip,
+.studio-header .studio-brand-context {
+  font-size: 12px;
+}
+.studio-header .studio-toggle {
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
+}
+@media (max-width:700px) {
+  .studio-header .studio-toggle {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    min-height: 44px;
+  }
+}
