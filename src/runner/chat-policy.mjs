@@ -112,14 +112,14 @@ export function classifyChatComplexity({ message = '' } = {}) {
     return Object.freeze({ tier: 'deep', model: 'grok-4.7', reasoningEffort: 'medium', reason: 'game_engineering' });
   }
 
-  const technicalTarget = /\\b(?:code|codebase|repository|repo|software|system|application|app|worker|api|pipeline|architecture|project|game|tooling|runtime|chain|deployment|security|kod|kodbas|kodbasen|system|applikation|projekt|spel|verktyg|körmiljö|kedja|driftsättning|säkerhet)\\b/i.test(value);
+  const technicalTarget = /\b(?:code|codebase|repository|repo|software|system|application|app|worker|api|pipeline|architecture|project|game|tooling|runtime|chain|deployment|security|kod|kodbas|kodbasen|system|applikation|projekt|spel|verktyg|körmiljö|kedja|driftsättning|säkerhet)\b/i.test(value);
   const explicitEngineeringAction =
-    /\\b(?:refactor|debug|debugging|repair|implement|deploy|audit|optimi[sz]e|optimization|upgrade|improve|uppgradera|förbättra|förbättring|omstrukturera|optimera|reparera|felsök|säkerhetsgranskning)\\b/i.test(value) && technicalTarget;
+    /\b(?:refactor|debug|debugging|repair|implement|deploy|audit|optimi[sz]e|optimization|upgrade|improve|uppgradera|förbättra|förbättring|omstrukturera|optimera|reparera|felsök|säkerhetsgranskning)\b/i.test(value) && technicalTarget;
   const explicitDeepWork =
     explicitEngineeringAction ||
-    /\\b(?:deep research|comprehensive research|deep analysis|complex reasoning|end[- ]to[- ]end|full chain|system architecture|codebase architecture|software architecture|security audit|performance audit|djupdyk|djup analys|grundlig undersökning|hela kedjan|verifiera hela kedjan|analysera kodbasen|granska kodbasen|förbättra kodbasen)\\b/i.test(value) ||
-    /\\b(?:review|granska|granskning|analyze|analyse|analysera|design|designa|kartlägg)\\b/i.test(value) && technicalTarget ||
-    /\\b(?:architecture|arkitektur)\\b/i.test(value) && /\\b(?:explain|design|map|review|analyze|analyse|system|codebase|repository|förklara|designa|kartlägg|granska|analysera|systemet|kodbasen)\\b/i.test(value) ||
+    /\b(?:deep research|comprehensive research|deep analysis|complex reasoning|end[- ]to[- ]end|full chain|system architecture|codebase architecture|software architecture|security audit|performance audit|djupdyk|djup analys|grundlig undersökning|hela kedjan|verifiera hela kedjan|analysera kodbasen|granska kodbasen|förbättra kodbasen)\b/i.test(value) ||
+    /\b(?:review|granska|granskning|analyze|analyse|analysera|design|designa|kartlägg)\b/i.test(value) && technicalTarget ||
+    /\b(?:architecture|arkitektur)\b/i.test(value) && /\b(?:explain|design|map|review|analyze|analyse|system|codebase|repository|förklara|designa|kartlägg|granska|analysera|systemet|kodbasen)\b/i.test(value) ||
     value.length >= 1200;
 
   if (explicitDeepWork) {
