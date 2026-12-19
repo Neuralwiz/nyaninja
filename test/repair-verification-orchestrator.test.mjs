@@ -485,6 +485,7 @@ test('a planned Runner task with no current-run receipt cannot be marked not_run
   assert.equal(result.delivery.runnerEvidenceStatus, 'unknown');
   assert.equal(result.delivery.runnerEvidenceReason, 'MISSION_RUNNER_EVIDENCE_MISSING');
   assert.equal(result.delivery.status, 'unknown');
+  assert.equal(result.verificationStatus, 'passed');
   assert.equal(result.status, 'unknown');
 });
 
