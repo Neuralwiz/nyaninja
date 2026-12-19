@@ -198,6 +198,8 @@ function collectRunnerDeliveryEvidence(events, mission, projectId, missionId) {
     }
     if (event.type === 'mission.task_activity' && payload?.activity === 'task_completed' &&
         payload?.planDigest === mission?.planDigest &&
+        typeof payload.runnerJobId === 'string' &&
+        payload.evidenceSchema === 'nyaninja/runner-mission-evidence/v1' &&
         (!activeRunId || (payload.runId === activeRunId &&
           (!activeAttemptId || payload.missionRunFence?.attemptId === activeAttemptId)))) settlements.push(event);
   }
