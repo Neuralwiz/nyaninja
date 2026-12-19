@@ -415,6 +415,7 @@ export function createBrowserTools({
     },
     execute: async ({ url, maxPages = 5, maxNodes = 150 } = {}) => {
       const startUrl = normalizeWebsiteAuditUrl(url);
+      worldState.invalidate('active');
       const pageLimit = Number.isSafeInteger(maxPages) ? Math.min(8, Math.max(1, maxPages)) : 5;
       const nodeLimit = Number.isSafeInteger(maxNodes) ? Math.min(250, Math.max(40, maxNodes)) : 150;
       emit({ type: 'execution.browser_started', tool: 'browser_site_audit', url: startUrl, maxPages: pageLimit });
@@ -469,6 +470,8 @@ export function createBrowserTools({
       const returnVerdict = returnedRaw ? verifyBrowserAct({ action: returnAction, evidence: returnedRaw.nyaninja }) : { status: 'failed' };
       const restoredPage = returnVerdict.status === 'ok' ? await inspectCurrentPage() : null;
       const returnedToStart = Boolean(restoredPage?.snapshot);
+      if (restoredPage?.snapshot) worldState.observe('active', restoredPage.snapshot);
+      else worldState.invalidate('active');
       const allInspected = pages.length === plan.candidates.length + 1 && pages.every(page => page.status === 'inspected');
       const output = {
         status: allInspected && returnedToStart ? 'ok' : 'incomplete',
