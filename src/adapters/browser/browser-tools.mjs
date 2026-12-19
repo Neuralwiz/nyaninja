@@ -324,6 +324,8 @@ export function createBrowserTools({
     inputSchema: { type: 'object', properties: { text: { type: 'string', minLength: 1, maxLength: 200 }, role: { type: 'string', maxLength: 40 }, limit: { type: 'integer', minimum: 1, maximum: 50 } }, additionalProperties: false },
     execute: async (input = {}) => {
       if (!input.text && !input.role) throw new Error('BROWSER_FIND_QUERY_REQUIRED');
+      const stale = assertFreshSnapshot({ type: 'click' });
+      if (stale) return stale;
       emit({ type: 'execution.browser_started', tool: 'browser_find' });
       const raw = await runScopedBrowser(buildFindProgram({ text: input.text ?? null, role: input.role ?? null, limit: input.limit ?? 20 }));
       const payload = evidenceOf(raw)?.nyaninja;
