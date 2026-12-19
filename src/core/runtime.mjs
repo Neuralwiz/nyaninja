@@ -10,6 +10,7 @@ import { runMissionTaskGraph as executeMissionTaskGraph } from './mission-task-s
 import { createMissionTaskDispatcher } from './mission-task-dispatcher.mjs';
 import { deriveMissionConcurrencyBudget } from './mission-concurrency-budget.mjs';
 import { createMissionPostureController } from './mission-posture-controller.mjs';
+import { createCapabilityGraph } from './capability-graph.mjs';
 import { buildPredictiveRealitySnapshot } from '../reality/predictive-reality-loop.mjs';
 import { evaluateMissionTwin as evaluateMissionTwinEvidence } from './mission-twin.mjs';
 import { deriveAttentionSignalsFromJournal, rankCognitiveAttention } from './cognitive-attention.mjs';
@@ -450,6 +451,65 @@ export function createNyaNinjaRuntime({
     return [...byId.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   };
 
+  const getCapabilityGraph = () => createCapabilityGraph({
+    capabilities: [
+      {
+        id: 'run-journal', version: '1.0.0', domain: 'perception', title: 'Canonical run journal',
+        description: 'Sequence-ordered, hash-chained receipts shared by the runtime.',
+        maturity: { implementation: 'present', integration: 'connected', verification: 'passed', deployment: 'unverified' },
+        inputs: [], outputs: [{ id: 'entries', type: 'nyaninja.journal.entries.v1' }],
+        evidence: [{ kind: 'source', ref: 'src/core/journal.mjs' }, { kind: 'test', ref: 'test/journal.test.mjs' }]
+      },
+      {
+        id: 'cognitive-attention', version: '1.0.0', domain: 'cognition', title: 'Cognitive attention',
+        description: 'Ranks observed and inferred signals; only observed evidence can qualify for interruption.',
+        maturity: { implementation: 'present', integration: 'connected', verification: 'passed', deployment: 'unverified' },
+        inputs: [{ id: 'journal', type: 'nyaninja.journal.entries.v1' }],
+        outputs: [{ id: 'ranked', type: 'nyaninja.attention.ranked.v1' }],
+        evidence: [{ kind: 'source', ref: 'src/core/cognitive-attention.mjs' }, { kind: 'test', ref: 'test/cognitive-attention.test.mjs' }]
+      },
+      {
+        id: 'mission-posture', version: '1.0.0', domain: 'readiness', title: 'Scoped readiness posture',
+        description: 'Turns scoped signals into bounded readiness and a concurrency ceiling; it does not authorize actions.',
+        maturity: { implementation: 'present', integration: 'connected', verification: 'passed', deployment: 'unverified' },
+        inputs: [{ id: 'attention', type: 'nyaninja.attention.ranked.v1' }],
+        outputs: [
+          { id: 'posture', type: 'nyaninja.mission.posture.v1' },
+          { id: 'concurrency', type: 'nyaninja.mission.concurrency-budget.v1' }
+        ],
+        evidence: [{ kind: 'source', ref: 'src/core/mission-posture-controller.mjs' }, { kind: 'test', ref: 'test/mission-posture-controller.test.mjs' }]
+      },
+      {
+        id: 'predictive-reality', version: '1.0.0', domain: 'reality', title: 'PHANTOM and Shadow reconciliation',
+        description: 'Reconciles journal state and prepares bounded contingencies from attention and posture.',
+        maturity: { implementation: 'present', integration: 'connected', verification: 'passed', deployment: 'unverified' },
+        inputs: [
+          { id: 'journal', type: 'nyaninja.journal.entries.v1' },
+          { id: 'attention', type: 'nyaninja.attention.ranked.v1' },
+          { id: 'posture', type: 'nyaninja.mission.posture.v1' }
+        ],
+        outputs: [{ id: 'projection', type: 'nyaninja.reality.projection.v1' }],
+        evidence: [{ kind: 'source', ref: 'src/reality/predictive-reality-loop.mjs' }, { kind: 'test', ref: 'test/predictive-reality-loop.test.mjs' }, { kind: 'test', ref: 'test/runtime-predictive-reality.test.mjs' }]
+      },
+      {
+        id: 'mission-task-scheduler', version: '1.0.0', domain: 'execution', title: 'Mission task scheduler',
+        description: 'Consumes a runtime concurrency ceiling without exceeding the committed plan ceiling.',
+        maturity: { implementation: 'present', integration: 'connected', verification: 'passed', deployment: 'unverified' },
+        inputs: [{ id: 'readiness-budget', type: 'nyaninja.mission.concurrency-budget.v1' }],
+        outputs: [{ id: 'task-outcomes', type: 'nyaninja.mission.task-outcomes.v1' }],
+        evidence: [{ kind: 'source', ref: 'src/core/mission-task-scheduler.mjs' }, { kind: 'test', ref: 'test/runtime-mission-posture.test.mjs' }]
+      }
+    ],
+    connections: [
+      { from: { capability: 'run-journal', port: 'entries' }, to: { capability: 'cognitive-attention', port: 'journal' }, evidence: 'evaluateMissionReadiness derives signals from sharedJournal.entries' },
+      { from: { capability: 'cognitive-attention', port: 'ranked' }, to: { capability: 'mission-posture', port: 'attention' }, evidence: 'evaluateMissionReadiness maps ranked attention into scoped posture signals' },
+      { from: { capability: 'run-journal', port: 'entries' }, to: { capability: 'predictive-reality', port: 'journal' }, evidence: 'buildPredictiveRealitySnapshot reconciles the shared RunJournal' },
+      { from: { capability: 'cognitive-attention', port: 'ranked' }, to: { capability: 'predictive-reality', port: 'attention' }, evidence: 'Shadow projection consumes ranked and deferred attention' },
+      { from: { capability: 'mission-posture', port: 'posture' }, to: { capability: 'predictive-reality', port: 'posture' }, evidence: 'Shadow preparation is posture-aware' },
+      { from: { capability: 'mission-posture', port: 'concurrency' }, to: { capability: 'mission-task-scheduler', port: 'readiness-budget' }, evidence: 'runMissionGraph applies the posture concurrency budget' }
+    ]
+  });
+
   return Object.freeze({
     runId,
     journal: sharedJournal,
@@ -474,6 +534,7 @@ export function createNyaNinjaRuntime({
     subNinja,
     runMissionTaskGraph: runMissionGraph,
     evaluateMissionReadiness,
+    getCapabilityGraph,
     getMissionPosture: (scope, nowMs) => missionPosture.getPosture(scope, nowMs),
     getMissionPostureSnapshot: () => missionPosture.snapshot(),
     createMissionTaskWorkspace: createTaskWorkspaceForRun,
