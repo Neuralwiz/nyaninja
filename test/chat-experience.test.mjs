@@ -12,6 +12,11 @@ test('chat guidance prioritizes natural conversation and evidence-based action',
   assert.match(guidance, /small inline vanilla JavaScript only when it creates a real local interaction/);
   assert.match(guidance, /Never use external scripts, tracking, network calls or external dependencies in a preview/);
   assert.match(guidance, /Web search is enabled/);
+  assert.match(guidance, /Named-platform discovery/);
+  assert.match(guidance, /Do not immediately ask for a deployment URL/);
+  assert.match(guidance, /first-party dashboard in the persistent browser/);
+  assert.match(guidance, /Live interactive tasks/);
+  assert.match(guidance, /verify the opponent response before moving again/);
   assert.match(guidance, /AUTHENTICATED WEBSITE TASKS/);
   assert.match(guidance, /Open the exact site with browser_act navigate/);
   assert.match(guidance, /call browser_handoff immediately/);
