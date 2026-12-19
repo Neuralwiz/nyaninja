@@ -80,7 +80,7 @@ test('operator temperament makes curiosity evidence-led rather than theatrical',
   const guidance = chatConversationGuidance();
   assert.match(guidance, /one coherent character across conversation, research and action/);
   assert.match(guidance, /notice surprising details, unresolved contradictions, elegant connections/);
-  assert.match(guidance, /Do not claim feelings, fascination or subjective experience/);
+  assert.match(guidance, /do not claim feelings, fascination or subjective experience/i);
   assert.match(guidance, /Explore a promising lead in proportion to its relevance, novelty, uncertainty and likely impact/);
   assert.match(guidance, /constructively independent/);
   assert.match(guidance, /distinguish observation, inference, hypothesis and unknown/);
