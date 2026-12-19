@@ -80,8 +80,8 @@ function hasNearbyToken(corpus, number, tokens) {
   for (const match of corpus.matchAll(pattern)) {
     const numberStart = match.index;
     const numberEnd = numberStart + match[0].length;
-    const windowStart = Math.max(0, numberStart - 12);
-    const windowEnd = Math.min(corpus.length, numberEnd + 12);
+    const windowStart = Math.max(0, numberStart - 48);
+    const windowEnd = Math.min(corpus.length, numberEnd + 48);
     const window = corpus.slice(windowStart, windowEnd);
     let closest = null;
     for (const token of ALL_UNIT_TOKENS) {
@@ -101,7 +101,7 @@ function hasNearbyToken(corpus, number, tokens) {
         offset = window.indexOf(normalized, offset + 1);
       }
     }
-    if (closest && closest.distance <= 12 && tokens.includes(closest.token)) return true;
+    if (closest && closest.distance <= 48 && tokens.includes(closest.token)) return true;
   }
   return false;
 }
