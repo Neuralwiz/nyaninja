@@ -83,7 +83,7 @@ test('a paused run says it waits for approval and is never reported as finished'
   const verdictSource = source.slice(source.indexOf('function turnVerdict'), source.indexOf('const GLOBAL_STATE_TEXT'));
   const turnVerdict = new Function(verdictSource + '\nreturn turnVerdict;')();
   assert.deepEqual(turnVerdict({ status: 'awaiting_approval' }), { state: 'waiting', text: 'Väntar på ditt godkännande' });
-  assert.deepEqual(turnVerdict({ status: 'blocked' }), { state: 'error', text: 'Stoppat av säkerhetsreglerna' });
+  assert.deepEqual(turnVerdict({ status: 'blocked' }), { state: 'error', text: 'Körningen stoppades' });
   assert.deepEqual(turnVerdict({ status: 'completed' }), { state: 'success', text: 'Klart' });
   assert.deepEqual(turnVerdict({ status: 'completed' }, { recovered: true }), { state: 'success', text: 'Klart · hämtat efter avbrott' });
   assert.equal(turnVerdict({ status: 'completed', projectOutcome: { status: 'not_run' } }).state, 'warning');

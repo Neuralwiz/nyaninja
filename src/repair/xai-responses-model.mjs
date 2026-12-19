@@ -211,7 +211,7 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
     // A denied reservation has not contacted xAI. Adapt the output allowance once,
     // preserving the full input, tool catalog and durable financial boundary.
     const remaining = reservation?.budget?.remainingMicroUsd;
-    if (reservation?.reserved !== true && reservation?.reason === 'MISSION_COST_CEILING_EXCEEDED' &&
+    if (reservation?.reserved !== true && ['MISSION_COST_CEILING_EXCEEDED', 'MISSION_CONTINUATION_MODEL_COST_LIMIT'].includes(reservation?.reason) &&
         Number.isSafeInteger(remaining) && remaining >= costReservationMicroUsd) {
       const affordable = Math.floor((remaining / (multiplier * 1.25) - inputBytes * price.input) / price.output);
       if (affordable >= 64 && affordable < outputTokens) {
@@ -229,6 +229,8 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
       error.budget = reservation?.budget ?? null;
       error.requestedMicroUsd = amountMicroUsd;
       error.reservationReason = reservation?.reason ?? null;
+      error.inputBytes = inputBytes;
+      error.toolCount = tools.length;
       throw error;
     }
     return { reservationId, amountMicroUsd, outputTokens };
