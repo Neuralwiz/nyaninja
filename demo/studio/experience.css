@@ -497,3 +497,16 @@ html, body { background:var(--ink-0); color:var(--text-1); }
   .chat-inline-image { margin: 15px 0 18px; border-radius: 11px; }
   .chat-inline-image img { max-height: 340px; }
 }
+
+/* Mobile composer follows the actual visible viewport, not a guessed keyboard inset. */
+@media (max-width: 700px) {
+  .studio .prompt-row { min-height: 54px; border-radius: 24px; padding: 4px 5px 4px 10px; gap: 6px; }
+  .studio .send { border-radius: 18px; }
+  #commandInput { font-size: 16px; line-height: 1.4; max-height: min(120px, 30dvh); padding-block: 10px; }
+  .keyboard-open .studio .operator {
+    bottom: auto; height: max(0px, calc(var(--vvbottom, 100dvh) - max(var(--studio-header-height), var(--vvtop, 0px))));
+    padding-bottom: 6px; transition: none;
+  }
+  .keyboard-open .studio .prompt-row { margin-bottom: 0; margin-top: auto; }
+  .keyboard-open #commandInput { max-height: min(112px, 30%); max-height: min(112px, calc(var(--vvh, 100dvh) * .28)); }
+}
