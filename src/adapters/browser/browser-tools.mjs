@@ -94,9 +94,12 @@ export function createBrowserTools({
     inputSchema: { type: 'object', properties: { maxNodes: { type: 'integer', minimum: 10, maximum: 250 }, maxText: { type: 'integer', minimum: 500, maximum: 12000 }, marks: { type: 'boolean' } }, additionalProperties: false },
     execute: async ({ maxNodes = 150, maxText = 6000, marks = true } = {}) => {
       emit({ type: 'execution.browser_started', tool: 'browser_snapshot' });
-      const ticket = worldState.beginObservation('active');
+      let ticket = worldState.beginObservation('active');
       const raw = await runScopedBrowser(buildSnapshotProgram({ maxNodes, maxText, marks }));
       const evidence = evidenceOf(raw);
+      // Recovery replaces the active tab and invalidates the pre-recovery observation ticket.
+      // Start a new epoch so the recovered page can become the first trusted observation.
+      if (evidence?.nyaninja?.recoveredBlockedPage) ticket = worldState.beginObservation('active');
       const payload = evidence?.nyaninja;
       const enrichedSnapshot = payload?.snapshot ? { ...payload.snapshot, websiteMap: buildWebsiteMap(payload.snapshot) } : null;
       const observed = enrichedSnapshot ? worldState.observe('active', enrichedSnapshot, Date.now(), ticket) : null;
