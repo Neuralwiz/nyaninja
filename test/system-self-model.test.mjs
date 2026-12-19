@@ -164,8 +164,7 @@ test('shared system context packet gives the Operator four consistent evidence-b
   const graph = runtime.getCapabilityGraph();
   const model = buildSystemSelfModel({
     runId: 'system-context-model', registry: registryFixture(),
-    capabilityGraph: graph,
-    systemContextFocusCapabilityIds: ['agent-loop']
+    capabilityGraph: graph
   });
   const packet = model.systemContext;
   assert.equal(packet.schema, 'nyaninja/system-context-packet/v1');
@@ -178,6 +177,7 @@ test('shared system context packet gives the Operator four consistent evidence-b
   assert.ok(packet.flowMap.some(edge => edge.from.capability === 'agent-loop'));
   assert.ok(packet.capabilityMap.some(item => item.id === 'mission-inertia'));
   assert.equal(packet.integrityMap.missingRequiredInputCount, 3);
+  assert.equal(packet.integrityMap.totalMissingRequiredInputCount, 3);
   assert.ok(packet.integrityMap.isolatedCapabilityIds.includes('gameplay-reality-feedback'));
   assert.match(formatSystemSelfModel(model), /"systemContext":\{"schema":"nyaninja\/system-context-packet\/v1"/);
 });
