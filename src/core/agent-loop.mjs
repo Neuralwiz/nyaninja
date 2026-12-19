@@ -879,8 +879,12 @@ export async function runAgent({
     const failureCode=/^[A-Z0-9_:-]{1,100}$/.test(rawFailure)?rawFailure:'TOOL_EXECUTION_FAILED';
     const diagnosis=classifyExecutionBlocker({code:failureCode,toolName:tool.name,availabilityReason:tool.availabilityReason,message:rawFailure});
     if(diagnosis.category==='capability_unavailable')suppressedTools.set(tool.name,failureCode);
-    const alternatives=registry.listForModel({capabilities:toolCapabilities}).map(item=>item.name).filter(name=>name!==tool.name);
-    const recoveryInstruction=buildExecutionRecoveryInstruction({toolName:tool.name,diagnosis,availableTools:alternatives,runId});
+    const adaptive=await chooseAdaptiveStrategy({toolName:tool.name,diagnosis,failedStatus:status,failureCode});
+    const strategyReceipt=await record({kind:'strategy',name:'adaptive.strategy_decision',status:adaptive.selected?'ok':'blocked',
+     input:{failedTool:tool.name,reason:failureCode,failedStatus:status,environmentDigest:adaptive.environmentDigest},output:adaptive});
+    const alternatives=adaptive.alternatives.map(item=>item.toolName);
+    const recoveryInstruction=buildExecutionRecoveryInstruction({toolName:tool.name,diagnosis,availableTools:alternatives,runId})+
+     '\n'+formatAdaptiveStrategyInstruction(adaptive)+'\nStrategy receipt: '+strategyReceipt.id;
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
      status,error:failureCode,classification:diagnosis.category,diagnostic,receipt:receipt.id,
      availableAlternatives:alternatives.slice(0,20),recoveryHint:recoveryInstruction
