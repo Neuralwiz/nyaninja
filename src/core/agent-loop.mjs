@@ -135,7 +135,7 @@ export async function runAgent({
  // The run budget is active execution time, not wall-clock time. Persist its remainder
  // with the checkpoint so owner handoffs and Worker restarts do not consume it.
  let activeBudgetMs=policy.maxRunMs,activeStartedAt=started;
- let checkpointVersion=0,checkpointSequence=0,nextStep=1,toolCalls=0,stalled=0,openPlanContinuations=0,finishGuardContinuations=0,protocolRecoveries=0,forceFinal=null,timeNoteSent=false,checkpointDisabled=false;
+ let checkpointVersion=0,checkpointSequence=0,nextStep=1,toolCalls=0,stalled=0,openPlanNoProgressContinuations=0,lastPlanProgressSignature=null,finishGuardContinuations=0,protocolRecoveries=0,forceFinal=null,timeNoteSent=false,checkpointDisabled=false;
  let progressLedger=createProgressLedger(),inertiaController=createMissionInertiaController(),lastNoProgress=null;
  let messages=[...history,{role:'user',content:goal}],mission=missionMemory?createMissionMemory({goal}):null;
  let baseMessages=[...messages],lastStepStart=messages.length;
@@ -461,15 +461,30 @@ export async function runAgent({
   emit({type:'agent.model_completed',step,telemetry,responseKind:response?.kind||'invalid',toolNames:Array.isArray(response?.calls)?response.calls.map(call=>String(call?.name??'unknown')).slice(0,6):[]});
   if(response?.kind==='final'&&typeof response.text==='string') {
    const open=mission?openSteps(mission):[];
-   if(open.length&&!forceFinal&&openPlanContinuations<policy.maxOpenPlanContinuations&&step<policy.maxSteps) {
-    openPlanContinuations++;
-    await record({kind:'mission',name:'continue_open_plan',status:'ok',input:{step},output:{openSteps:open.length,continuation:openPlanContinuations}});
-    emit({type:'agent.plan_continuation',step,openSteps:open.length});
-    messages.push({role:'assistant',content:response.text});
-    messages.push({role:'system',content:'NOT FINISHED: your plan still has '+open.length+' open step(s):\n'+open.map(item=>'- '+item.id+'. '+item.title+' ('+item.status+')').join('\n')+
-     '\nContinue working on them now. If a step cannot or should not be done, mark it blocked or skipped with a short reason using update_plan, then give the final answer.'});
-    lastStepStart=messages.length;
-    continue;
+   if(open.length&&!forceFinal&&step<policy.maxSteps) {
+    // Continuation is limited by actual run budgets, not by an arbitrary total count.
+    // Only repeated final answers with no new successful tool evidence consume this guard.
+    const progressSignature=digest(JSON.stringify({
+     open:open.map(item=>({id:item.id,title:item.title,status:item.status})),
+     successfulToolReceipts:allReceipts.filter(receipt=>receipt.kind==='tool'&&receipt.status==='ok').slice(-16).map(receipt=>receipt.id)
+    }));
+    openPlanNoProgressContinuations=lastPlanProgressSignature===null||lastPlanProgressSignature!==progressSignature
+     ?0:openPlanNoProgressContinuations+1;
+    lastPlanProgressSignature=progressSignature;
+    if(openPlanNoProgressContinuations<policy.maxOpenPlanContinuations) {
+     await record({kind:'mission',name:'continue_open_plan',status:'ok',input:{step},output:{
+      openSteps:open.length,noProgressContinuations:openPlanNoProgressContinuations,progressDigest:progressSignature
+     }});
+     emit({type:'agent.plan_continuation',step,openSteps:open.length,noProgressContinuations:openPlanNoProgressContinuations});
+     messages.push({role:'assistant',content:response.text});
+     const pivot=openPlanNoProgressContinuations>0
+      ?'No new successful tool evidence was recorded since the previous continuation. Change the method now: choose a different available tool or source, reduce the task to a testable probe, compare an independent route, or parallelize genuinely independent read-only work. Do not repeat the same action.'
+      :'Continue from the next open plan step. Reuse verified receipts; do not redo completed work. Prefer parallel execution only for independent read-only tasks.';
+     messages.push({role:'system',content:'NOT FINISHED: your plan still has '+open.length+' open step(s):\\n'+open.map(item=>'- '+item.id+'. '+item.title+' ('+item.status+')').join('\\n')+
+      '\\n'+pivot+' If a step cannot or should not be done, mark it blocked or skipped with a concrete reason using update_plan. Do not claim completion while work remains.'});
+     lastStepStart=messages.length;
+     continue;
+    }
    }
    // Domain finish guard (e.g. "the last change was never built and playtested"): one bounded,
    // receipt-based nudge back into the same loop, never a second agent.
