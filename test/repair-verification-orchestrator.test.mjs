@@ -431,13 +431,13 @@ test('delivery is verified only when Runner activity and Mission settlement are 
   const planDigest = 'd'.repeat(64);
   const claimId = 'claim_0123456789abcdef';
   const sourceCommitSha = 'c'.repeat(40);
-  const payloadDigest = digest('p');
-  const resultDigest = digest('r');
-  const receiptDigest = digest('q');
-  const runnerArtifactDigest = digest('x');
+  const payloadDigest = digest('1');
+  const resultDigest = digest('2');
+  const receiptDigest = digest('3');
+  const runnerArtifactDigest = digest('4');
   const verification = {
     status: 'passed', verifierId: 'runner-verifier',
-    evaluatorSha256: digest('e'), evidenceDigest: digest('v'), attestationRequired: false
+    evaluatorSha256: digest('5'), evidenceDigest: digest('6'), attestationRequired: false
   };
   const identity = {
     schema: 'nyaninja/runner-mission-evidence/v1',
