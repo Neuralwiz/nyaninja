@@ -2653,7 +2653,6 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   }
 
   const browserStagnationGuard = browserExecutionReady ? createBrowserStagnationGuard() : null;
-  let browserWorldStateControls = null;
   if (browserExecutionReady) {
     const runBrowser = async code => {
       await assertCurrentMissionRunFence();
@@ -2667,7 +2666,6 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       runBrowser, emit, onDocument: rememberPage, files: containerFiles, stagnationGuard: browserStagnationGuard,
       getTabScope, setTabScope, clearTabScope
     });
-    browserWorldStateControls = browserTools;
     for (const tool of browserTools) registry.register(tool);
     const browserSnapshotTool = browserTools.find(tool => tool.name === 'browser_snapshot');
     // Slot Intelligence plugin: same Browser Run tab and Mission Core, fixed programs, play money only.
@@ -3802,14 +3800,6 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     }
     if (tool.name === 'browser_act' || tool.name === 'browser_upload') {
       if (!executionAgent || !projectCoordinator) return { allowed: false, reason: 'TOOL_CAPABILITY_NOT_ENABLED_OR_PERSISTENCE_UNAVAILABLE' };
-      const currentObservation = browserWorldStateControls?.currentWorldState?.();
-      const targetRef = args?.ref;
-      if ((tool.name === 'browser_upload' || args?.type !== 'navigate') && !currentObservation) {
-        return { allowed: false, reason: 'BROWSER_SNAPSHOT_REQUIRED' };
-      }
-      if (targetRef && !currentObservation?.elements?.some(item => item.ref === targetRef)) {
-        return { allowed: false, reason: 'BROWSER_REF_NOT_IN_LATEST_SNAPSHOT' };
-      }
       try {
         const gate = await (tool.name === 'browser_upload' ? authorizeBrowserUpload : authorizeBrowserAct)({
           args, runBrowser,
