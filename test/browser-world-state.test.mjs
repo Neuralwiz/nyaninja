@@ -177,7 +177,7 @@ test('snapshot world digest is surfaced and actions invalidate the previous obse
   assert.equal(observed.status, 'ok');
   assert.match(observed.worldState.digest, /^[a-f0-9]{64}$/);
   assert.equal(tools.currentWorldState().digest, observed.worldState.digest);
-  const action = await act.execute({ type: 'click', ref: 'fresh-ref' });
+  const action = await act.execute({ type: 'click', ref: 'freshref' });
   assert.equal(action.status, 'failed');
   assert.equal(tools.currentWorldState(), null);
   assert.equal(calls, 2);
