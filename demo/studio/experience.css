@@ -228,13 +228,13 @@ html, body { background:var(--ink-0); color:var(--text-1); }
   overflow-wrap: anywhere;
 }
 .message-body.markdown a {
-  color: #aab8ff;
-  text-decoration-color: rgba(170,184,255,.38);
+  color: var(--accent-strong);
+  text-decoration-color: var(--accent-line);
   text-underline-offset: 3px;
   transition: color .15s ease, text-decoration-color .15s ease;
 }
 .message-body.markdown a:hover {
-  color: #d0d8ff;
+  color: var(--text-1);
   text-decoration-color: currentColor;
 }
 .message-body.markdown :is(ul,ol) { padding-left: 1.35em; }
@@ -278,7 +278,6 @@ html, body { background:var(--ink-0); color:var(--text-1); }
   border-radius: 12px;
   background: rgba(255,255,255,.012);
   box-shadow: none;
-  overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-width: thin;
 }
@@ -308,7 +307,7 @@ html, body { background:var(--ink-0); color:var(--text-1); }
 .turn-step { color: #8994a3; }
 .turn-step-time { font-variant-numeric: tabular-nums; }
 .preview-state { max-width: calc(100% - 24px); }
-#commandInput { caret-color: #aab6ff; }
+#commandInput { caret-color: var(--accent); }
 #commandInput::placeholder { color: #77818e; opacity: 1; }
 ::selection { color: #f7f8ff; background: var(--accent-soft); }
 @media (max-width:700px) {
@@ -461,7 +460,7 @@ html, body { background:var(--ink-0); color:var(--text-1); }
   padding: 12px 17px;
   border: 1px solid rgba(220,230,245,.085);
   border-radius: 18px 18px 6px 18px;
-  background: linear-gradient(145deg,rgba(31,39,52,.96),rgba(24,30,41,.96));
+  background: var(--ink-3);
   color: #edf1f7;
   line-height: 1.65;
   box-shadow: 0 10px 30px -26px rgba(0,0,0,.8),inset 0 1px rgba(255,255,255,.025);
@@ -495,9 +494,9 @@ html, body { background:var(--ink-0); color:var(--text-1); }
   transition: border-color .2s ease,background .2s ease,box-shadow .2s ease;
 }
 .studio .prompt-row:focus-within {
-  border-color: rgba(166,181,255,.34);
+  border-color: var(--accent-line);
   background: rgba(21,26,36,.98);
-  box-shadow: 0 0 0 3px rgba(166,181,255,.055),0 22px 64px -42px rgba(0,0,0,.92),inset 0 1px rgba(255,255,255,.04);
+  box-shadow: 0 0 0 3px var(--accent-soft),0 22px 64px -42px rgba(0,0,0,.92),inset 0 1px rgba(255,255,255,.04);
 }
 .studio .send {
   border-radius: 15px;
@@ -534,14 +533,6 @@ html, body { background:var(--ink-0); color:var(--text-1); }
   min-width: 44px;
   height: 44px;
   min-height: 44px;
-}
-@media (max-width:700px) {
-  .studio-header .studio-toggle {
-    width: 44px;
-    min-width: 44px;
-    height: 44px;
-    min-height: 44px;
-  }
 }
 
 
@@ -615,7 +606,7 @@ html, body { background:var(--ink-0); color:var(--text-1); }
 .message-body.markdown blockquote {
   margin: 1.1em 0 1.3em;
   padding: .2em 0 .2em 16px;
-  border-left: 2px solid rgba(154,170,255,.55);
+  border-left: 2px solid var(--accent-line);
   color: #b7c1d0;
 }
 .message-body.markdown pre code[data-language]::before {
@@ -641,7 +632,7 @@ html, body { background:var(--ink-0); color:var(--text-1); }
   display: block;
   width: 100%;
   max-height: 460px;
-  object-fit: cover;
+  object-fit: contain;
   border: 0;
   border-radius: 0;
   background: #0c0f13;
