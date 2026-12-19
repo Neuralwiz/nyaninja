@@ -69,10 +69,10 @@ function hasNearbyToken(corpus, number, tokens) {
   const pattern = new RegExp('(?<![\\d.])' + number.replace(/\./g, '\\.') + '(?![\\d]|\\.\\d)', 'g');
   for (const match of corpus.matchAll(pattern)) {
     const nearby = corpus.slice(Math.max(0, match.index - 48), Math.min(corpus.length, match.index + match[0].length + 48));
-    const words = new Set(nearby.match(/[\\p{L}\\p{N}]+/gu) ?? []);
+    const words = new Set(nearby.match(/[\p{L}\p{N}]+/gu) ?? []);
     if (tokens.some(token => {
       const normalized = squash(token);
-      return /^[\\p{L}\\p{N}]+$/u.test(normalized) ? words.has(normalized) : nearby.includes(normalized);
+      return /^[\p{L}\p{N}]+$/u.test(normalized) ? words.has(normalized) : nearby.includes(normalized);
     })) return true;
   }
   return false;
@@ -80,7 +80,7 @@ function hasNearbyToken(corpus, number, tokens) {
 function factBacked(corpus, fact) {
   const numbers = numbersIn(fact);
   if (!numbers.length || !numbers.every(number => hasNumber(corpus, number))) return false;
-  const symbol = /^\\s*([£$€])/.exec(fact)?.[1];
+  const symbol = /^\s*([£$€])/.exec(fact)?.[1];
   const unit = new RegExp('(' + UNITS + ')\\s*$', 'iu').exec(fact)?.[1];
   const month = new RegExp('(' + MONTHS + ')', 'iu').exec(fact)?.[1];
   const marker = symbol ? SYMBOL_UNITS[symbol] : unit
