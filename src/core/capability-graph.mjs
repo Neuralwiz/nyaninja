@@ -98,14 +98,20 @@ export function createCapabilityGraph({ capabilities = [], connections = [] } = 
   const payload = { schema: CAPABILITY_GRAPH_SCHEMA, capabilities: orderedNodes, connections: orderedEdges };
   const incoming = new Set(orderedEdges.map(edge => edge.to.capability));
   const outgoing = new Set(orderedEdges.map(edge => edge.from.capability));
+  const connectedInputs = new Set(orderedEdges.map(edge => edge.to.capability + ':' + edge.to.port));
+  const missingRequiredInputs = orderedNodes.flatMap(node => node.inputs
+    .filter(port => port.required && !connectedInputs.has(node.id + ':' + port.id))
+    .map(port => Object.freeze({ capability: node.id, port: port.id, type: port.type })));
   return Object.freeze({
     ...payload,
     digest: digest(payload),
+    missingRequiredInputs: Object.freeze(missingRequiredInputs),
     summary: Object.freeze({
       capabilityCount: orderedNodes.length,
       connectionCount: orderedEdges.length,
       connectedCount: orderedNodes.filter(node => incoming.has(node.id) || outgoing.has(node.id)).length,
       isolatedCount: orderedNodes.filter(node => !incoming.has(node.id) && !outgoing.has(node.id)).length,
+      unconnectedRequiredInputCount: missingRequiredInputs.length,
       unverifiedCount: orderedNodes.filter(node => node.maturity.verification !== 'passed').length,
       deploymentUnverifiedCount: orderedNodes.filter(node =>
         node.maturity.deployment === 'unverified' || node.maturity.deployment === 'not_deployed').length
