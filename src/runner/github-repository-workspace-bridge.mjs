@@ -19,7 +19,7 @@ function identityOf({ projectId, snapshotId, repository, commitSha, treeSha, man
 /** Stable id shared by the importer and Mission Runner's read-side proof check. */
 export function githubRepositoryWorkspaceImportId(input) {
   const identity = identityOf(input);
-  return sha256('nyaninja:github-workspace-import:v1\n' + identity.projectId + '\\n' + identity.snapshotId + '\\n' + identity.manifestSha256);
+  return sha256('nyaninja:github-workspace-import:v1\n' + identity.projectId + '\n' + identity.snapshotId + '\n' + identity.manifestSha256);
 }
 
 /**
