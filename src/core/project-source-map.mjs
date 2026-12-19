@@ -95,15 +95,23 @@ export async function inspectProjectSourceMap({ files = [], readFile, maxFiles =
       !Number.isSafeInteger(maxBytes) || maxBytes < 1024 || maxBytes > MAX_INSPECTED_BYTES) {
     throw new Error('PROJECT_SOURCE_MAP_INPUT_INVALID');
   }
-  const inventory = files.filter(file => file && safePath(file.path) &&
-    SOURCE_EXTENSIONS.has(extension(file.path)) &&
+  const sourceCandidates = files.filter(file => file && safePath(file.path) &&
+    SOURCE_EXTENSIONS.has(extension(file.path)));
+  const invalidInventoryEntries = sourceCandidates
+    .filter(file => !Number.isSafeInteger(file.size) || file.size < 0 ||
+      !/^[a-f0-9]{64}$/.test(file.sha256 ?? ''))
+    .map(file => file.path).sort();
+  const oversizedSourceFiles = sourceCandidates
+    .filter(file => Number.isSafeInteger(file.size) && file.size > MAX_FILE_BYTES)
+    .map(file => file.path).sort();
+  const inventory = sourceCandidates.filter(file =>
     Number.isSafeInteger(file.size) && file.size >= 0 && file.size <= MAX_FILE_BYTES &&
     /^[a-f0-9]{64}$/.test(file.sha256 ?? ''))
     .map(file => ({ path: file.path, size: file.size, sha256: file.sha256 }))
     .sort((a, b) => a.path.localeCompare(b.path));
   const truncatedByFileCount = inventory.length > maxFiles;
   const selected = inventory.slice(0, maxFiles);
-  const knownPaths = new Set(inventory.map(file => file.path));
+  const knownPaths = new Set(sourceCandidates.map(file => file.path));
   const modules = [], readFailures = [], integrityFailures = [];
   let inspectedBytes = 0, truncatedByByteCount = false;
   for (const file of selected) {
@@ -186,7 +194,7 @@ export async function inspectProjectSourceMap({ files = [], readFile, maxFiles =
     entrypointCandidates: modules.filter(item => inbound.get(item.path) === 0)
       .map(item => ({ path: item.path, evidence: 'no_inbound_static_relative_import_found' })).slice(0, 100),
     cycles: stronglyConnected([...modulePaths], edges),
-    readFailures, integrityFailures,
+    readFailures, integrityFailures, oversizedSourceFiles, invalidInventoryEntries,
     evidenceSemantics: {
       moduleIdentity: 'workspace_inventory_sha256_verified',
       edgeMeaning: 'lexical_static_import_candidate',
