@@ -810,3 +810,26 @@ test('Project Rescue runs the unchanged baseline with the same frozen evaluator 
   assert.equal(baselineEvidence.bindingStatus, 'current');
   assert.equal(result.capsule.environment.baselineDiagnostic.status, 'completed');
 });
+
+
+test('empty evidence-grounded proposal is a recorded no-candidate result, not a thrown repair failure', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'nyaninja-repair-abstention-test-'));
+  try {
+    await mkdir(join(root, 'src'), { recursive: true });
+    await writeFile(join(root, 'src', 'value.mjs'), 'export const value = 1;\\n');
+    const result = await runRepairAgent({
+      goal: 'Investigate the reported behavior without guessing.',
+      projectRoot: root,
+      inspectPaths: ['src/value.mjs'],
+      writablePaths: ['src'],
+      evaluator: { id: 'abstention-evaluator', sha256: sha('abstention-evaluator') },
+      model: { propose: async () => ({ candidates: [], telemetry: { costUsd: 0.001 } }) },
+      executor: { evaluate: async () => { throw new Error('NO_CANDIDATE_SHOULD_EXECUTE'); } }
+    });
+    assert.equal(result.status, 'no_candidate');
+    assert.deepEqual(result.candidates, []);
+    assert.equal(result.capsule.decision.status, 'no_candidate');
+    assert.equal(result.capsule.promotion.status, 'not_run');
+    assert.equal(result.diagnosticExecution.status, 'not_run');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
