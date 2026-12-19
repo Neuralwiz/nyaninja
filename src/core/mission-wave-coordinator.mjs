@@ -27,8 +27,9 @@ export function createMissionWaveCoordinator({
   const inspectPreviousWave = async ({ projectId, missionId } = {}) => {
     const mission = await missionStore.getMission({ projectId, missionId });
     if (!mission) return { ready: false, reason: 'MISSION_NOT_FOUND' };
+    const waveIndex = Number.isSafeInteger(mission.waveIndex) ? mission.waveIndex : (mission.planDigest ? 1 : 0);
     if (mission.state !== 'completed' || !mission.planDigest || !mission.compiledPlan ||
-        !Number.isSafeInteger(mission.waveIndex) || mission.waveIndex < 1 || mission.waveIndex >= 100) {
+        waveIndex < 1 || waveIndex >= 100) {
       return { ready: false, reason: 'MISSION_NOT_READY_FOR_NEXT_WAVE' };
     }
     const taskStates = await taskStore.getTaskStates({ projectId, missionId, planDigest: mission.planDigest });
@@ -38,14 +39,14 @@ export function createMissionWaveCoordinator({
     const taskStatesDigest = hash(taskStates);
     const previousWaveEvidenceDigest = hash({
       schema: 'nyaninja/mission-wave-evidence/v1',
-      projectId, missionId, waveIndex: mission.waveIndex,
+      projectId, missionId, waveIndex,
       planDigest: mission.planDigest, taskStatesDigest,
       readiness: readiness.map(item => ({ taskId: item.taskId, status: item.status })).sort((a, b) => a.taskId.localeCompare(b.taskId))
     });
     return {
       ready: unverified.length === 0,
       reason: unverified.length ? 'MISSION_PREVIOUS_WAVE_NOT_FULLY_VERIFIED' : null,
-      mission, taskStatesDigest, previousWaveEvidenceDigest,
+      mission, waveIndex, taskStatesDigest, previousWaveEvidenceDigest,
       readiness: unverified.length
         ? unverified.map(item => ({ taskId: item.taskId, status: item.status, reason: item.reason ?? null }))
         : readiness.map(item => ({ taskId: item.taskId, status: item.status }))
@@ -58,7 +59,7 @@ export function createMissionWaveCoordinator({
       if (!prepared.ready) return prepared;
       return {
         ready: true, missionId: prepared.mission.missionId, projectId: prepared.mission.projectId,
-        nextWaveIndex: prepared.mission.waveIndex + 1,
+        nextWaveIndex: prepared.waveIndex + 1,
         previousPlanDigest: prepared.mission.planDigest,
         previousWaveEvidenceDigest: prepared.previousWaveEvidenceDigest,
         readiness: prepared.readiness
@@ -74,7 +75,7 @@ export function createMissionWaveCoordinator({
       const mission = prepared.mission;
       const previousWaveEvidenceDigest = prepared.previousWaveEvidenceDigest;
       const approval = await authorizeWave({
-        projectId, missionId, nextWaveIndex: mission.waveIndex + 1,
+        projectId, missionId, nextWaveIndex: prepared.waveIndex + 1,
         previousPlanDigest: mission.planDigest, previousWaveEvidenceDigest,
         plan, authorization
       });
@@ -91,11 +92,11 @@ export function createMissionWaveCoordinator({
         actor: { kind: 'owner', id: approval.ownerId },
         correlationId,
         causationId: null,
-        idempotencyKey: 'wave_' + (mission.waveIndex + 1) + '_' + approval.authorizationId,
+        idempotencyKey: 'wave_' + (prepared.waveIndex + 1) + '_' + approval.authorizationId,
         occurredAt: timestamp,
         payload: {
           plan,
-          previousWaveIndex: mission.waveIndex,
+          previousWaveIndex: prepared.waveIndex,
           previousPlanDigest: mission.planDigest,
           previousWaveEvidenceDigest,
           authorizationId: approval.authorizationId
@@ -106,7 +107,7 @@ export function createMissionWaveCoordinator({
         reused: !result.created,
         mission: result.mission,
         previousWave: {
-          waveIndex: mission.waveIndex, planDigest: mission.planDigest,
+          waveIndex: prepared.waveIndex, planDigest: mission.planDigest,
           taskStatesDigest: prepared.taskStatesDigest, evidenceDigest: previousWaveEvidenceDigest
         },
         nextWave: {
