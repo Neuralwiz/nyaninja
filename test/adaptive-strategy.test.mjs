@@ -163,3 +163,15 @@ test('ambiguous writes expose inspection candidates without selecting a replacem
   });
   assert.equal(denied.inspectionCandidates, undefined);
 });
+
+test('runtime suppression changes environment identity and excludes failed inspection routes', () => {
+  const registryValue = registry();
+  const baseline = observeAdaptiveEnvironment({ registry: registryValue });
+  const environment = observeAdaptiveEnvironment({ registry: registryValue, suppressedToolNames: ['browser_extract'] });
+  assert.notEqual(environment.digest, baseline.digest);
+  assert.equal(environment.tools.find(tool => tool.name === 'browser_extract').eligible, false);
+  const decision = rankAdaptiveStrategies({ environment, registry: registryValue, failedToolName: 'browser_write', failedStatus: 'unknown', diagnosis: { category: 'outcome_unknown' } });
+  assert.deepEqual(decision.inspectionCandidates.map(item => item.toolName), ['browser_read']);
+  const alternative = rankAdaptiveStrategies({ environment, registry: registryValue, failedToolName: 'browser_read', failedStatus: 'failed', diagnosis: { category: 'transient_failure' } });
+  assert.equal(alternative.selected, null);
+});
