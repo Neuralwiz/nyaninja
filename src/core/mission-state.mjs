@@ -470,14 +470,18 @@ export function reduceMission(current, event) {
       ];
       const hasRunnerEvidenceFields = runnerEvidenceFields.some(field =>
         Object.prototype.hasOwnProperty.call(payload, field));
-      if (activity === 'task_completed' && !hasRunnerEvidenceFields) {
+      const plannedTask = current.compiledPlan?.tasks?.find(task => task.id === taskId);
+      const isRunnerTask = typeof plannedTask?.capability?.id === 'string' &&
+        plannedTask.capability.id.startsWith('runner.');
+      if (activity === 'task_completed' && isRunnerTask && !hasRunnerEvidenceFields) {
         fail('MISSION_TASK_EVIDENCE_BINDING_INVALID');
       }
       if (hasRunnerEvidenceFields) {
-        if (activity !== 'task_completed' ||
+        if (!isRunnerTask || activity !== 'task_completed' ||
             payload.evidenceSchema !== 'nyaninja/runner-mission-evidence/v1' ||
             typeof payload.evidenceId !== 'string' ||
             !/^runner_ev_[a-f0-9]{64}$/.test(payload.evidenceId) ||
+            !/^[a-f0-9]{32}$/.test(payload.runnerJobId ?? '') ||
             typeof payload.runId !== 'string' || !payload.runId.trim() || payload.runId.length > 160 ||
             !/^[a-f0-9]{40,64}$/i.test(payload.sourceCommitSha ?? '') ||
             !/^[a-f0-9]{64}$/.test(payload.payloadDigest ?? '') ||
