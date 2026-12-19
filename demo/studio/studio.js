@@ -314,7 +314,7 @@ function safeChatImageHref(raw){
 }
 function appendInlineMarkdown(parent,text){
  const source=String(text??"");
- const pattern=/(`[^`\\n]+`)|!\\[([^\\]\\n]{1,300})\\]\\((https:\\/\\/[^\\s)]+)\\)|\\*\\*([^*\\n]+?)\\*\\*|__([^_\\n]+?)__|\\[([^\\]\\n]{1,300})\\]\\(((?:[^()\\s]|\\([^()\\s]{0,200}\\)){1,2000})\\)|(?<![\\p{L}\\p{N}*])\\*([^*\\n]+?)\\*(?![\\p{L}\\p{N}*])|(?<![\\p{L}\\p{N}_])_([^_\\n]+?)_(?![\\p{L}\\p{N}_])|(https?:\\/\\/[^\\s<>()]+[^\\s<>().,;:!?'"\\]])/gu;
+ const pattern=/(\x60[^\x60\n]+\x60)|!\[([^\]\n]{1,300})\]\((https:\/\/[^\s)]+)\)|\*\*([^*\n]+?)\*\*|__([^_\n]+?)__|\[([^\]\n]{1,300})\]\(((?:[^()\s]|\([^()\s]{0,200}\)){1,2000})\)|(?<![\p{L}\p{N}*])\*([^*\n]+?)\*(?![\p{L}\p{N}*])|(?<![\p{L}\p{N}_])_([^_\n]+?)_(?![\p{L}\p{N}_])|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"\]])/gu;
  let last=0;
  for(const match of source.matchAll(pattern)){
   if(match.index>last)parent.append(source.slice(last,match.index));
