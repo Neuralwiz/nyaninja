@@ -85,7 +85,10 @@ function missionSnapshot({ registry, missionMemory, missionIdentity, missionExec
 }
 
 function journalSnapshot(journal) {
-  const entries = Array.isArray(journal?.entries) ? journal.entries.slice(-MAX_RECEIPTS) : [];
+  // Observing a journal is not itself a new execution outcome. The initial
+  // snapshot receipt must not make its own observation stale.
+  const entries = Array.isArray(journal?.entries) ? journal.entries.slice(-MAX_RECEIPTS)
+    .filter(entry => !(entry?.kind === 'cognition' && entry.name === 'system.self_model_snapshot')) : [];
   const counts = {};
   for (const entry of entries) {
     const status = safeText(entry?.status, 40) ?? 'unknown';
@@ -205,8 +208,10 @@ export function buildSystemSelfModel({
       capabilityGraph, focusCapabilityIds: systemContextFocusCapabilityIds
     }) : null,
     operatingRules: [
-      'This snapshot describes runtime configuration at the start of this run; it is not an authorization token.',
+      'This snapshot describes observed runtime configuration and recent journal outcomes at the model request; it is not an authorization token.',
+      'Repository, source commit and workspace revision are supplied run identity, not a fresh inspection of the current workspace.',
       'A listed tool is only registered and capability-eligible. The trusted authorizer rechecks every call and may still deny it.',
+      'The current runtime tool map and actual tools on this request determine per-call availability, including suppressed tools and final-only mode.',
       'A specialist listed here can only perform its declared read-only challenge; it is not an independent write-capable bot.',
       'A bot profile is a trusted task-worker contract, not a free-standing tool or permission grant; the dispatcher rechecks its exact version, capability, risk and permission scope.',
       'Bot assignments are valid only when their exact profile ID and version are configured; never invent or upgrade a profile.',

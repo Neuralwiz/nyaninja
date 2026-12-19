@@ -282,3 +282,73 @@ test('runtime delivers observation priorities to the actual model request withou
   assert.equal(packet.permissionsChanged, false);
   assert.equal(packet.observationPriorities.runtimeImpact, 'not_verified');
 });
+
+test('subsequent model requests see fresh registry and receipt observations with matching journal digests', async () => {
+  const registry = new ToolRegistry();
+  let executions = 0;
+  registry.register({ name: 'read_project', description: 'Read project', risk: 'read',
+    capabilities: ['project.read'], execute: async () => {
+      executions++;
+      registry.setAvailability('read_project', false, 'TOOL_RUNTIME_UNAVAILABLE');
+      return { changed: true };
+    } });
+  const seen = [], toolMapDigests = [];
+  const result = await runAgent({ runId: 'live-observations', goal: 'Inspect project', registry,
+    authorizeTool: allow, answerPolicy, toolCapabilities: ['project.read'],
+    model: { complete: async ({ messages, tools }) => {
+      const snapshots = messages.filter(message => message.role === 'system' &&
+        message.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL'));
+      assert.equal(snapshots.length, 1);
+      const snapshot = JSON.parse(snapshots[0].content.slice(snapshots[0].content.indexOf('{')).split('\nUse this as')[0]);
+      seen.push(snapshot);
+      const mapMessage = messages.find(message => message.role === 'system' && message.content.startsWith('CURRENT RUNTIME TOOL MAP'));
+      const map = JSON.parse(mapMessage.content.slice(mapMessage.content.indexOf('{')));
+      assert.deepEqual(map.availableToolNames, tools.map(tool => tool.name).sort());
+      toolMapDigests.push(map.digest);
+      if (seen.length === 1) {
+        assert.equal(snapshot.journal.receiptCount, 0);
+        assert.ok(snapshot.tools.available.some(tool => tool.name === 'read_project'));
+        return { kind: 'tool_calls', calls: [{ name: 'read_project', arguments: {} }] };
+      }
+      assert.ok(snapshot.journal.recentOutcomes.some(entry => entry.kind === 'tool' && entry.name === 'read_project' && entry.status === 'ok'));
+      assert.ok(snapshot.tools.unavailable.some(tool => tool.name === 'read_project'));
+      assert.ok(!tools.some(tool => tool.name === 'read_project'));
+      return { kind: 'final', text: 'Read completed; tool no longer available.' };
+    } }
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(executions, 1);
+  assert.equal(seen.length, 2);
+  assert.notEqual(seen[0].digest, seen[1].digest);
+  const snapshots = result.receipts.filter(receipt => receipt.name === 'system.self_model_snapshot');
+  assert.equal(snapshots.length, 1, 'refresh uses existing model receipts, not a second journal stream');
+  assert.equal(snapshots[0].input.digest, seen[0].digest);
+  assert.deepEqual(result.receipts.filter(receipt => receipt.kind === 'model' && receipt.name === 'complete')
+    .map(receipt => receipt.input.selfModelDigest), seen.map(snapshot => snapshot.digest));
+  assert.deepEqual(result.receipts.filter(receipt => receipt.kind === 'model' && receipt.name === 'complete')
+    .map(receipt => receipt.input.toolMapDigest), toolMapDigests);
+  assert.equal(await result.journal.verify(), true);
+});
+
+test('answer repair receives fresh observations without enabling tools', async () => {
+  const seen = [];
+  const result = await runAgent({ runId: 'repair-observations', goal: 'Inspect project', registry: registryFixture(),
+    authorizeTool: allow,
+    answerPolicy: { validate: async candidate => ({ ok: candidate === 'Corrected', violations: ['UNSUPPORTED'] }), strip: async text => text },
+    model: { complete: async ({ messages, tools }) => {
+      const snapshotMessage = messages.find(message => message.role === 'system' && message.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL'));
+      const snapshot = JSON.parse(snapshotMessage.content.slice(snapshotMessage.content.indexOf('{')).split('\nUse this as')[0]);
+      seen.push(snapshot);
+      if (seen.length === 1) return { kind: 'final', text: 'Unsupported' };
+      assert.equal(tools.length, 0);
+      const runtimeMap = messages.find(message => message.role === 'system' && message.content.startsWith('CURRENT RUNTIME TOOL MAP'));
+      assert.deepEqual(JSON.parse(runtimeMap.content.slice(runtimeMap.content.indexOf('{'))).availableToolNames, []);
+      assert.ok(snapshot.journal.recentOutcomes.some(entry => entry.kind === 'model' && entry.name === 'complete'));
+      return { kind: 'final', text: 'Corrected' };
+    } }
+  });
+  assert.equal(result.status, 'completed_with_caveat');
+  assert.equal(result.answer, 'Corrected');
+  assert.equal(seen.length, 2);
+  assert.equal(result.receipts.find(receipt => receipt.name === 'answer_repair').input.selfModelDigest, seen[1].digest);
+});

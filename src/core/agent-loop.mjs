@@ -231,13 +231,13 @@ export async function runAgent({
  }
  // Give the model a live, bounded map of the actual runtime after checkpoint recovery.
  // This is descriptive context only; tool authorization remains enforced at every call.
- const systemSelfModel=buildSystemSelfModel({
+ const observeSystem=()=>buildSystemSelfModel({
   runId,model:{provider:model.provider,name:model.model},registry,toolCapabilities,missionMemory,missionIdentity,missionExecutionCatalog,
   journal,policy,specialists:specialistRoster,workerProfiles,repository,sourceCommitSha,workspaceRevision,
   capabilityGraph,systemContextFocusCapabilityIds
  });
- const systemSelfModelMessage={role:'system',content:formatSystemSelfModel(systemSelfModel)};
- const upsertSystemSelfModel=list=>{
+ let systemSelfModel=observeSystem();
+ const upsertSystemSelfModel=(list,systemSelfModelMessage)=>{
   const index=list.findIndex(message=>message?.role==='system'&&typeof message.content==='string'&&
    message.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL (runtime-derived; not permission):'));
   if(index>=0)list[index]=systemSelfModelMessage;
@@ -246,8 +246,17 @@ export async function runAgent({
    list.splice(firstNonSystem<0?list.length:firstNonSystem,0,systemSelfModelMessage);
   }
  };
- upsertSystemSelfModel(messages);
- upsertSystemSelfModel(baseMessages);
+ const deliverSystemSelfModel=()=>{
+  const message={role:'system',content:formatSystemSelfModel(systemSelfModel)};
+  upsertSystemSelfModel(messages,message);
+  upsertSystemSelfModel(baseMessages,message);
+ };
+ const refreshSystemSelfModel=()=>{
+  const observed=observeSystem();
+  if(observed.digest!==systemSelfModel.digest){systemSelfModel=observed;deliverSystemSelfModel();}
+  return systemSelfModel.digest;
+ };
+ deliverSystemSelfModel();
  // Expose the committed Mission DAG as the same Operator's execution path only when
  // both trusted commit/execute tools and independently verifiable executor bindings exist.
  // The catalog is descriptive context, never authority: the server compiler and policy
@@ -385,13 +394,13 @@ export async function runAgent({
   return [...available.filter(tool=>!suppressedTools.has(tool.name)),...(mission?[planTool]:[])];
  };
  let runtimeToolMapDigest=null;
- const syncRuntimeToolMap=()=>{
+ const syncRuntimeToolMap=(requestTools=toolsForModel())=>{
   const snapshot={
-   availableToolNames:toolsForModel().map(tool=>tool.name).sort(),
+   availableToolNames:requestTools.map(tool=>tool.name).sort(),
    suppressedTools:[...suppressedTools.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([name,reason])=>({name,reason}))
   };
   const nextDigest=digest(canonicalJson(snapshot));
-  if(nextDigest===runtimeToolMapDigest)return;
+  if(nextDigest===runtimeToolMapDigest)return requestTools;
   const message={role:'system',content:'CURRENT RUNTIME TOOL MAP (per-call authoritative): '+JSON.stringify({...snapshot,digest:nextDigest})};
   for(const list of [messages,baseMessages]){
    const index=list.findIndex(item=>item?.role==='system'&&typeof item.content==='string'&&item.content.startsWith('CURRENT RUNTIME TOOL MAP (per-call authoritative):'));
@@ -399,6 +408,7 @@ export async function runAgent({
    else list.splice(Math.max(0,list.length-1),0,message);
   }
   runtimeToolMapDigest=nextDigest;
+  return requestTools;
  };
  syncRuntimeToolMap();
  lastStepStart=messages.length;
@@ -433,7 +443,7 @@ export async function runAgent({
   }
   emit({type:'agent.step_started',step});
   emit({type:'agent.model_started',step,provider:model.provider??null,model:model.model??null});
-  const modelStartedAt=new Date(now()).toISOString(); let response,modelError=null;
+  const modelStartedAt=new Date(now()).toISOString(); let response,modelError=null,modelContextDigest=null;
   for(let attempt=0;attempt<=policy.maxModelRetries;attempt++) {
    if(signal?.aborted) { modelError=new Error('AGENT_ABORTED'); break; }
    const modelBudget=remainingRunMs();
@@ -443,10 +453,11 @@ export async function runAgent({
     let outputStarted=false;
     // Deep in a run the context is mostly English tool output; a short note, sent with every call after the
     // first and never stored, keeps what the owner reads in the owner's language and voice.
-    syncRuntimeToolMap();
+    const requestTools=syncRuntimeToolMap();
+    modelContextDigest=refreshSystemSelfModel();
     const callMessages=typeof voiceNote==='string'&&voiceNote&&step>1?[...messages,{role:'system',content:voiceNote}]:messages;
     response=await withTimeout((innerSignal,touch)=>model.complete({
-     runId,step,messages:callMessages,tools:toolsForModel(),signal:innerSignal,
+     runId,step,messages:callMessages,tools:requestTools,signal:innerSignal,
      onEvent:event=>{
       if(event?.type==='stream_activity'){touch();return;}
       if(event?.type==='model_progress')emit({type:'agent.model_progress',step,phase:event.phase??'provider_progress'});
@@ -474,7 +485,7 @@ export async function runAgent({
     if(retryBudget<=0){modelError=new Error('RUN_TIME_BUDGET');break;}
     const delayMs=Math.min(Math.max(exponentialDelay,providerDelay),retryBudget);
     emit({type:'agent.model_retry',step,attempt:attempt+1,maxRetries:retryLimit,delayMs,reason:error.message});
-    await record({kind:'model',name:'retry',status:'scheduled',input:{step,attempt:attempt+1},output:{reason:error.code||error.message,providerStatus:error.status??null,delayMs}});
+    await record({kind:'model',name:'retry',status:'scheduled',input:{step,attempt:attempt+1,selfModelDigest:modelContextDigest,toolMapDigest:modelContextDigest?runtimeToolMapDigest:null},output:{reason:error.code||error.message,providerStatus:error.status??null,delayMs}});
     try { await wait(delayMs,signal); }
     catch { modelError=new Error('AGENT_ABORTED'); break; }
    }
@@ -484,7 +495,7 @@ export async function runAgent({
    const rawCode=String(modelError?.code||modelError?.message||'MODEL_CALL_FAILED');
    const failureCode=/^[A-Z0-9_:-]{1,120}$/.test(rawCode)?rawCode:'MODEL_CALL_FAILED';
    const budgetExhausted=failureCode==='RUN_TIME_BUDGET'||failureCode==='COST_CEILING_EXCEEDED';
-   await record({kind:'model',name:'complete',status:cancelled?'cancelled':budgetExhausted?'blocked':'failed',input:{step},output:{
+   await record({kind:'model',name:'complete',status:cancelled?'cancelled':budgetExhausted?'blocked':'failed',input:{step,selfModelDigest:modelContextDigest,toolMapDigest:modelContextDigest?runtimeToolMapDigest:null},output:{
     error:failureCode,...(failureCode==='COST_CEILING_EXCEEDED'?{reservationReason:typeof modelError.reservationReason==='string'?modelError.reservationReason:null,inputBytes:Number.isSafeInteger(modelError.inputBytes)?modelError.inputBytes:null,toolCount:Number.isSafeInteger(modelError.toolCount)?modelError.toolCount:null,requestedMicroUsd:Number.isSafeInteger(modelError.requestedMicroUsd)?modelError.requestedMicroUsd:null,remainingMicroUsd:Number.isSafeInteger(modelError.budget?.remainingMicroUsd)?modelError.budget.remainingMicroUsd:null}:{}),providerStatus:Number.isInteger(modelError?.status)?modelError.status:null,
     providerCode:typeof modelError?.providerCode==='string'?modelError.providerCode:null,
     requestId:typeof modelError?.requestId==='string'?modelError.requestId:null,
@@ -495,7 +506,7 @@ export async function runAgent({
    return {status:cancelled?'cancelled':budgetExhausted?'blocked':'failed',reason:cancelled?'OWNER_CANCELLED':failureCode,receipts:allReceipts,journal};
   }
   const telemetry=response?.telemetry&&typeof response.telemetry==='object'?response.telemetry:null;
-  await record({kind:'model',name:'complete',status:'ok',input:{step},output:{responseKind:response?.kind||'invalid',...(telemetry?{telemetry}:{})},startedAt:modelStartedAt});
+  await record({kind:'model',name:'complete',status:'ok',input:{step,selfModelDigest:modelContextDigest,toolMapDigest:modelContextDigest?runtimeToolMapDigest:null},output:{responseKind:response?.kind||'invalid',...(telemetry?{telemetry}:{})},startedAt:modelStartedAt});
   emit({type:'agent.model_completed',step,telemetry,responseKind:response?.kind||'invalid',toolNames:Array.isArray(response?.calls)?response.calls.map(call=>String(call?.name??'unknown')).slice(0,6):[]});
   if(response?.kind==='final'&&typeof response.text==='string') {
    const open=mission?openSteps(mission):[];
@@ -551,31 +562,33 @@ export async function runAgent({
    let first; try{first=await answerPolicy.validate(response.text,allReceipts);}catch{first={ok:false,violations:['ANSWER_POLICY_FAILED']};}
    if(first?.ok){await clearCheckpoint();emit({type:'agent.answer_ready'});return {status:'completed',answer:withRemainingPlan(response.text),receipts:allReceipts,journal,...(mission?{mission}:{})};}
    emit({type:'agent.answer_repair_started',step,violations:(first?.violations||[]).slice(0,8)});
-   let repair=null;
+   let repair=null,repairContextDigest=null;
    const repairStartedAt=new Date(now()).toISOString();
    try {
     const repairBudget=remainingRunMs();
     if(repairBudget<=0)throw new Error('RUN_TIME_BUDGET');
+    syncRuntimeToolMap([]);
+    repairContextDigest=refreshSystemSelfModel();
     repair=await withTimeout(innerSignal=>model.complete({
      runId,step,messages:[...messages,{role:'assistant',content:response.text},
       {role:'system',content:'Revise the answer to remove or correct every unsupported action claim. Do not call tools. Keep supported explanations useful and natural. Violations: '+bounded(first?.violations||[])}],
      tools:[],signal:innerSignal
     }),Math.min(policy.modelTimeoutMs,repairBudget),repairBudget<=policy.modelTimeoutMs?'RUN_TIME_BUDGET':'MODEL_TIMEOUT',signal);
     const repairTelemetry=repair?.telemetry&&typeof repair.telemetry==='object'?repair.telemetry:null;
-    await record({kind:'model',name:'answer_repair',status:'ok',input:{step},output:{
+    await record({kind:'model',name:'answer_repair',status:'ok',input:{step,selfModelDigest:repairContextDigest,toolMapDigest:repairContextDigest?runtimeToolMapDigest:null},output:{
      responseKind:repair?.kind||'invalid',...(repairTelemetry?{telemetry:repairTelemetry}:{})
     },startedAt:repairStartedAt});
     emit({type:'agent.answer_repair_completed',step,responseKind:repair?.kind||'invalid',telemetry:repairTelemetry});
    } catch(error) {
     const cancelled=error?.message==='AGENT_ABORTED'||signal?.aborted;
     if(cancelled) {
-     await record({kind:'model',name:'answer_repair',status:'cancelled',input:{step},output:{error:'OWNER_CANCELLED',costStatus:'unknown'},startedAt:repairStartedAt});
+     await record({kind:'model',name:'answer_repair',status:'cancelled',input:{step,selfModelDigest:repairContextDigest,toolMapDigest:repairContextDigest?runtimeToolMapDigest:null},output:{error:'OWNER_CANCELLED',costStatus:'unknown'},startedAt:repairStartedAt});
      emit({type:'agent.cancelled',step,reason:'OWNER_CANCELLED'});
      return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
     }
     const rawReason=String(error?.code||error?.message||'MODEL_UNAVAILABLE');
     const reason=/^[A-Z0-9_:-]{1,80}$/.test(rawReason)?rawReason:'MODEL_UNAVAILABLE';
-    await record({kind:'model',name:'answer_repair',status:'failed',input:{step},output:{error:reason,costStatus:'unknown'},startedAt:repairStartedAt});
+    await record({kind:'model',name:'answer_repair',status:'failed',input:{step,selfModelDigest:repairContextDigest,toolMapDigest:repairContextDigest?runtimeToolMapDigest:null},output:{error:reason,costStatus:'unknown'},startedAt:repairStartedAt});
     emit({type:'agent.answer_repair_unavailable',step,reason,costStatus:'unknown'});
    }
    const candidate=repair?.kind==='final'&&typeof repair.text==='string'?repair.text:'';

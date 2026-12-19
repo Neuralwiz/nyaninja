@@ -2,7 +2,7 @@
 
 ## Purpose
 
-NyaNinja should know its real operational shape at the start of every agent run. This is runtime-derived system knowledge, not a claim of consciousness, hidden introspection or unrestricted computer access.
+NyaNinja should know its real operational shape throughout every agent run. This is runtime-derived system knowledge, not a claim of consciousness, hidden introspection or unrestricted computer access.
 
 The self-model is built from trusted runtime objects:
 - the actual ToolRegistry, including registered version, availability, risk, declared capabilities, effects and approval policy;
@@ -14,7 +14,7 @@ The self-model is built from trusted runtime objects:
 
 The model sees which tools are registered and eligible for this run, but this never grants permission. The trusted authorizer still rechecks every call. An unavailable or unconfigured integration is not silently described as present. A missing source revision, project identity or permission remains unknown.
 
-The snapshot is inserted into the real agent context after checkpoint recovery, refreshed for each run, and journaled by digest as `system.self_model_snapshot`. It contains no executable functions, credentials, raw user messages or secret values.
+The snapshot is inserted into the real agent context after checkpoint recovery and refreshed from the same registry and journal before each main model request (including retries) and answer repair. The initial digest is journaled as `system.self_model_snapshot`; existing model receipts bind the digest used by the corresponding request as `input.selfModelDigest` and the per-call tool map as `input.toolMapDigest`. Snapshot receipts themselves are excluded from the journal-outcome summary so observation cannot create its own apparent progress. The current model tool list and runtime tool map remain authoritative for per-call availability (including suppression and tools disabled during finalization). Supplied repository, source commit and workspace revision are run identity, not a fresh workspace inspection. This refresh performs no extra model calls, tool calls, or journal appends. It contains no executable functions, credentials, raw user messages or secret values.
 
 ## The specialist system: one Operator, many bounded workers
 
@@ -129,6 +129,6 @@ This is an executable, code-level Bot Profile → Mission Task → Operator disp
 
 ## Current implementation boundary
 
-The operational self-model is injected into each agent run and journaled by digest. It describes actual registered tools, per-run capability filtering, mission execution readiness, configured read-only SubNinja specialists, configured task-worker profiles, budgets and recent receipt outcomes.
+The operational self-model is refreshed before model requests and journaled by digest. It describes actual registered tools, per-run capability filtering, mission execution readiness, configured read-only SubNinja specialists, configured task-worker profiles, budgets and recent receipt outcomes.
 
 The first task-worker binding is now executable through the existing Operator and Mission Durable Object. It does **not** yet provide owner-managed Bot Studio CRUD, persistent bot-to-bot messaging, per-bot long-running sessions, independent model loops or the continuous self-reconstruction cycle. Production capability also depends on the matching Worker profile, tool and verifier configuration being present. These remain explicit, observable configuration requirements—not assumptions the UI or model may invent.

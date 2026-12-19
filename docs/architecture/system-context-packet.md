@@ -20,10 +20,13 @@ inventories or mutable databases.
 ## Runtime delivery
 
 The runtime injects this packet into the existing
-`NYANINJA OPERATIONAL SELF-MODEL` system message before the first model turn. The packet
+`NYANINJA OPERATIONAL SELF-MODEL` system message before model requests, including subsequent decisions and answer repair. The packet
 is bounded to 24 capabilities and 48 connections. An explicit focus list can select a
-capability and its adjacent connections; without a focus list the current runtime overview
+capability and its adjacent connections, with explicit focus retained before optional neighbors when truncated; without a focus list the current runtime overview
 is supplied.
+
+The `observationPriorities` projection ranks declared structural gaps using failed verification,
+downstream reach and missing required inputs, with deterministic tie-breaking. It can expose gaps outside the focused view. Its authority is descriptive only and its runtime impact remains `not_verified`. It is not a prediction, a repair authorization or proof of a fault in production.
 
 The packet is descriptive context only. It cannot execute a capability, authorize a tool,
 change permissions, approve a Mission, or upgrade evidence maturity. Existing Policy,
