@@ -483,9 +483,9 @@ export async function runAgent({
    const cancelled=modelError.message==='AGENT_ABORTED'||signal?.aborted;
    const rawCode=String(modelError?.code||modelError?.message||'MODEL_CALL_FAILED');
    const failureCode=/^[A-Z0-9_:-]{1,120}$/.test(rawCode)?rawCode:'MODEL_CALL_FAILED';
-   const budgetExhausted=failureCode==='RUN_TIME_BUDGET';
+   const budgetExhausted=failureCode==='RUN_TIME_BUDGET'||failureCode==='COST_CEILING_EXCEEDED';
    await record({kind:'model',name:'complete',status:cancelled?'cancelled':budgetExhausted?'blocked':'failed',input:{step},output:{
-    error:failureCode,providerStatus:Number.isInteger(modelError?.status)?modelError.status:null,
+    error:failureCode,...(failureCode==='COST_CEILING_EXCEEDED'?{requestedMicroUsd:Number.isSafeInteger(modelError.requestedMicroUsd)?modelError.requestedMicroUsd:null,remainingMicroUsd:Number.isSafeInteger(modelError.budget?.remainingMicroUsd)?modelError.budget.remainingMicroUsd:null}:{}),providerStatus:Number.isInteger(modelError?.status)?modelError.status:null,
     providerCode:typeof modelError?.providerCode==='string'?modelError.providerCode:null,
     requestId:typeof modelError?.requestId==='string'?modelError.requestId:null,
     providerMessage:typeof modelError?.providerMessage==='string'?modelError.providerMessage:null
