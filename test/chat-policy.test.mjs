@@ -16,6 +16,8 @@ test('chat policy keeps bounded-game optimization narrow and backwards compatibl
   assert.equal(chatReasoningEffort({ message: 'Explain DNS' }), 'low');
   assert.equal(chatReasoningEffort({ message: 'What is the latest game engine news?' }), 'low');
   assert.equal(chatReasoningEffort({ message: 'Who builds industrial robots in Sweden?' }), 'low');
+  assert.equal(chatReasoningEffort({ message: 'Hur fungerar systemet?' }), 'low');
+  assert.equal(chatReasoningEffort({ message: 'Explain the system architecture' }), 'medium');
   assert.equal(chatReasoningEffort({ message: 'Upgrade and improve the NyaNinja codebase architecture' }), 'medium');
   assert.equal(chatReasoningEffort({ message: 'Build a multiplayer open-world game' }), 'medium');
 });
@@ -31,6 +33,8 @@ test('chat model routing uses the economical model by default and escalates comp
   assert.equal(chatModelForMessage({ message: 'What is NyaNinja?' }), 'grok-4.3');
   assert.equal(chatModelForMessage({ message: 'Explain Godot' }), 'grok-4.3');
   assert.equal(chatModelForMessage({ message: 'How does the WebAgent work?' }), 'grok-4.3');
+  assert.equal(chatModelForMessage({ message: 'Hur fungerar systemet?' }), 'grok-4.3');
+  assert.equal(chatModelForMessage({ message: 'Explain the system architecture' }), 'grok-4.7');
   assert.equal(chatModelForMessage({ message: 'Skapa ett enkelt Snake-spel' }), 'grok-4.3');
   assert.equal(chatModelForMessage({ message: 'Refactor the NyaNinja agent-model gateway and verify the full chain' }), 'grok-4.7');
   assert.equal(chatModelForMessage({ message: 'Build a multiplayer open-world game' }), 'grok-4.7');
