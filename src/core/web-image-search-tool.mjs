@@ -10,7 +10,7 @@ function plainText(value, max = 500) {
     .replace(/&#39;|&apos;/gi, "'")
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
-    .replace(/\\s+/g, ' ')
+    .replace(/\s+/g, ' ')
     .trim()
     .slice(0, max);
 }
@@ -49,7 +49,7 @@ export function createWebImageSearchTool({ fetchImpl = globalThis.fetch } = {}) 
     },
     concurrency: 'parallel',
     execute: async ({ query }, context = {}) => {
-      const normalized = String(query ?? '').replace(/\\s+/g, ' ').trim().slice(0, 180);
+      const normalized = String(query ?? '').replace(/\s+/g, ' ').trim().slice(0, 180);
       if (normalized.length < 2) throw new Error('WEB_IMAGE_QUERY_INVALID');
       const key = normalized.toLocaleLowerCase('en');
       if (cache.has(key)) return { ...cache.get(key), cached: true };
