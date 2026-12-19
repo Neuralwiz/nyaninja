@@ -135,3 +135,42 @@ test('portal query constraint does not rewrite ordinary research or explicit app
   assert.equal(constrainPortalSearchQuery('best Swedish games', 'What are the best Swedish games?'), 'best Swedish games');
   assert.equal(constrainPortalSearchQuery('Skills Sverige app Google Play', 'Find the Skills Sverige app on Google Play'), 'Skills Sverige app Google Play');
 });
+
+
+test('browser task plan ranks only observed non-sensitive affordances and never authorizes actions', async () => {
+  const { buildBrowserTaskPlan } = await import('../src/adapters/browser/website-intelligence.mjs');
+  const snapshot = {
+    title: 'Account',
+    url: 'https://example.com/account?session=secret',
+    totalNodes: 9,
+    nodes: [
+      { ref: 'e1', role: 'link', name: 'Profile settings', href: 'https://example.com/profile' },
+      { ref: 'e2', role: 'button', name: 'Save profile', submitsForm: true, form: { ref: 'f1', method: 'post', search: false, password: false } },
+      { ref: 'e3', role: 'textbox', tag: 'input', name: 'Display name' },
+      { ref: 'e4', role: 'textbox', tag: 'input', name: 'BankID code', sensitive: true },
+      { ref: 'e5', role: 'button', name: 'Disabled settings', disabled: true },
+      { ref: 'e6', role: 'button', name: 'Consent overlay action', covered: 'Consent dialog' },
+      { ref: 'e7', role: 'dialog', name: 'Cookie preferences' },
+      { ref: 'e8', role: 'textbox', tag: 'input', name: 'Covered profile field', covered: 'Cookie preferences' },
+      { ref: 'e9', role: 'link', name: 'Disabled profile link', href: 'https://example.com/disabled-profile', disabled: true }
+    ]
+  };
+  const plan = buildBrowserTaskPlan(snapshot, 'open profile settings and update display name');
+  assert.equal(plan.schema, 'nyaninja/browser-task-plan/v1');
+  assert.equal(plan.method, 'literal_label_token_overlap_only');
+  assert.equal(plan.authority, 'advisory_only');
+  assert.equal(plan.status, 'partial_match');
+  assert.equal(plan.candidates[0].ref, 'e1');
+  assert.ok(plan.candidates.some(item => item.ref === 'e3' && item.kind === 'field'));
+  assert.ok(!plan.candidates.some(item => ['e4', 'e5', 'e6', 'e8', 'e9'].includes(item.ref)), 'sensitive, disabled and covered controls are excluded');
+  assert.ok(plan.warnings.includes('active_dialogs_may_block_background_controls'));
+  assert.ok(plan.candidates.some(item => item.ref === 'e2' && item.ownerApprovalRequired), 'a matched submit control is marked as approval-gated');
+  assert.ok(plan.warnings.includes('consequential_submission_requires_explicit_owner_approval'));
+  const submit = buildBrowserTaskPlan(snapshot, 'save profile');
+  assert.equal(submit.candidates[0].ref, 'e2');
+  assert.equal(submit.candidates[0].ownerApprovalRequired, true);
+  assert.ok(submit.warnings.includes('consequential_submission_requires_explicit_owner_approval'));
+  assert.equal(buildBrowserTaskPlan(snapshot, 'please help me').status, 'insufficient_goal');
+  assert.equal(buildBrowserTaskPlan(snapshot, 'download invoices').status, 'no_matches');
+  assert.equal(buildBrowserTaskPlan(snapshot, 'click button').status, 'insufficient_goal', 'generic control roles do not count as semantic matches');
+});
