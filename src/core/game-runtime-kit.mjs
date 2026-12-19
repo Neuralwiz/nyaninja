@@ -373,6 +373,7 @@ export function installNyaKit(root) {
         descriptor.schema !== 'ninja-sprite/v1' ||
         !Number.isSafeInteger(descriptor.width) || !Number.isSafeInteger(descriptor.height) ||
         descriptor.width < 1 || descriptor.height < 1 || descriptor.width > 4096 || descriptor.height > 4096 ||
+        descriptor.width * descriptor.height > 16777216 ||
         !Array.isArray(descriptor.frames) || descriptor.frames.length < 1 || descriptor.frames.length > 512 ||
         !descriptor.animations || typeof descriptor.animations !== 'object' || Array.isArray(descriptor.animations)) {
       throw new Error('NYAKIT_ATLAS_DESCRIPTOR_INVALID');
@@ -395,14 +396,18 @@ export function installNyaKit(root) {
     const imageWidth = image.naturalWidth || image.width, imageHeight = image.naturalHeight || image.height;
     if (imageWidth !== descriptor.width || imageHeight !== descriptor.height) throw new Error('NYAKIT_ATLAS_DIMENSIONS_MISMATCH');
     const frameByName = new Map();
+    let totalFramePixels = 0;
     for (const frame of descriptor.frames) {
       if (!frame || typeof frame.name !== 'string' || !frame.name || frameByName.has(frame.name) ||
           !Number.isSafeInteger(frame.x) || !Number.isSafeInteger(frame.y) ||
           !Number.isSafeInteger(frame.width) || !Number.isSafeInteger(frame.height) ||
           frame.x < 0 || frame.y < 0 || frame.width < 1 || frame.height < 1 ||
-          frame.x + frame.width > descriptor.width || frame.y + frame.height > descriptor.height) {
+          frame.x + frame.width > descriptor.width || frame.y + frame.height > descriptor.height ||
+          frame.width * frame.height > 1048576) {
         throw new Error('NYAKIT_ATLAS_FRAME_INVALID');
       }
+      totalFramePixels += frame.width * frame.height;
+      if (totalFramePixels > 16777216) throw new Error('NYAKIT_ATLAS_FRAME_BUDGET_EXCEEDED');
       frameByName.set(frame.name, frame);
     }
     const out = { id, states: Object.create(null), height, fps: Number(opts.fps) || 8,
@@ -410,7 +415,7 @@ export function installNyaKit(root) {
     for (const [state, animation] of Object.entries(descriptor.animations)) {
       if (!/^[a-z][a-z0-9_-]{0,31}$/.test(state) || !animation ||
           !Array.isArray(animation.frames) || animation.frames.length < 1 || animation.frames.length > 64 ||
-          !Number.isFinite(animation.fps) || animation.fps < 1 || animation.fps > 24 ||
+          !Number.isSafeInteger(animation.fps) || animation.fps < 1 || animation.fps > 24 ||
           (animation.loop !== undefined && typeof animation.loop !== 'boolean')) {
         throw new Error('NYAKIT_ATLAS_ANIMATION_INVALID:' + state);
       }
