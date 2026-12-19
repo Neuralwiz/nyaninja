@@ -775,7 +775,7 @@ function turnVerdict(meta,{recovered=false,game=false}={}){
  else if(outcome?.reason==="PROJECT_PREVIEW_DELIVERY_FAILED"){state="warning";text="Byggt · förhandsvisningen laddar inte";}
  else if(status==="awaiting_approval"){state="waiting";text="Väntar på ditt godkännande";}
  else if(status==="cancelled"){state="warning";text="Avbrutet";}
- else if(status==="blocked"){state="error";text="Stoppat av säkerhetsreglerna";}
+ else if(status==="blocked"){state="error";text="Körningen stoppades";}
  else if(["incomplete","not_run"].includes(outcome?.status)){state="warning";text="Klart · inte testat i webbläsaren";}
  else if(outcome?.status==="passed"){state="success";text=game?"Spelet är byggt och speltestat":"Byggt och testat";}
  else if(status==="completed"){state="success";text="Klart";}
