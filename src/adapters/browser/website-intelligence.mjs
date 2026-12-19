@@ -301,7 +301,11 @@ export function buildBrowserTaskPlan(snapshot = {}, goal = '') {
   }
   for (const menu of map.affordances?.menus ?? []) {
     if (menu.disabled || menu.covered) continue;
-    if (menu.role === 'menuitem' || menu.hasPopup) add('menu', menu);
+    if (menu.role === 'menuitem' || menu.hasPopup) {
+      const action = (map.affordances?.actions ?? []).find(item => item.ref === menu.ref);
+      if (action) continue; // The action representation carries submission policy.
+      add('menu', menu);
+    }
   }
 
   candidates.sort((a, b) => b.score - a.score || b.matchedTermCount - a.matchedTermCount ||
