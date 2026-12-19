@@ -275,7 +275,7 @@ html, body { background:var(--ink-0); color:var(--text-1); }
 @media (max-width:420px) {
   .studio-header { padding-inline:9px; }
   .studio-header-state { display:none; }
-  .starters { grid-template-columns:1fr; gap:6px; }
+  .starters { grid-template-columns: 1fr; gap: 6px; }
   .starter { min-height:44px; }
   .game-library .mission-library-list { grid-template-columns:1fr; }
   .game-card { display:grid; grid-template-columns:112px minmax(0,1fr); align-items:start; }
@@ -289,21 +289,21 @@ html, body { background:var(--ink-0); color:var(--text-1); }
   .starters { grid-template-columns:1fr; }
   .starter { min-height:42px; }
 }
-@container conversation (max-width:680px) {
+@container conversation (max-width: 680px) {
   .starters { grid-template-columns:repeat(2,minmax(0,1fr)); width:min(100%,560px); }
   .studio .chat-message.user { max-width:86%; }
   .prompt-row,.studio .prompt-row { width:calc(100% - 24px); margin-inline:auto; }
 }
-@container conversation (max-width:460px) {
+@container conversation (max-width: 460px) {
   .starters { grid-template-columns:1fr; gap:6px; }
   .starter { min-height:44px; }
   .studio .chat-log.active { gap:20px; }
   .studio .chat-message { font-size:14.5px; }
-  .studio .chat-message.user { max-width:92%; }
+  .studio .chat-message.user { max-width: 92%; }
   .studio .prompt-row { padding-inline:12px 8px; }
   .turn-panel { max-height:24dvh; }
 }
-@container conversation (min-width:900px) {
+@container conversation (min-width: 900px) {
   .studio .chat-message.assistant { max-width:min(100%,88ch); }
   .studio .chat-message.user { max-width:min(76%,720px); }
 }
