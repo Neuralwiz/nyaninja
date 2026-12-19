@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0a0b0d">
+<title>Robotlabbet · NyaNinja</title>
+<link rel="stylesheet" href="lab.css">
+<script type="module" src="lab.js"></script>
+</head>
+<body>
+<header><a href="/robot/" id="back">‹ Robot</a><h1>Robotlabbet</h1><button id="studio">Till Studio ↗</button></header>
+<main>
+<section>
+  <div class="top"><b>Rover 01</b><span id="status" role="status"></span></div>
+  <div id="scene"><svg viewBox="0 0 512 512" aria-hidden="true"></svg><div id="grid" aria-label="Redigera banan"></div></div>
+  <button id="guides" aria-pressed="false">Visa båda vägarna</button>
+  <div class="stats"><span>Steg <b id="steps"></b></span><span>Energi <b id="power"></b></span><span>Celler kvar <b id="remaining"></b></span></div>
+  <div class="row"><button id="run" class="primary">▶ Kör</button><button id="step">Stega</button><button id="reset">Till start</button></div>
+  <p id="feedback" aria-live="polite"></p>
+</section>
+<aside>
+  <h2>Värld</h2>
+  <p>Samla de orange cellerna och nå den gröna porten. Grus kostar extra energi.</p>
+  <div id="palette"></div>
+  <div class="row"><button id="new">Ny bana</button><button id="undo">Ångra</button></div>
+  <p id="hint">Välj en byggdel och tryck på en ruta. Ändringar startar om försöket.</p>
+  <h2>Styrprogram</h2>
+  <div class="row" id="moves"><button data-cmd="L">↶ Vänster</button><button data-cmd="F">↑ Fram</button><button data-cmd="R">Höger ↷</button></div>
+  <div id="sequence" aria-label="Programsteg"></div>
+  <div class="row"><button id="pop">Ta bort sista</button><button id="clear">Töm program</button></div>
+  <h2>Jämför vägval</h2>
+  <p>Välj ett förslag för att ersätta programmet. Du kan ångra valet.</p>
+  <div id="plans"></div>
+  <details><summary>Projektfil</summary>
+    <p>Spara en kopia med bana och program eller öppna en tidigare JSON-fil.</p>
+    <div class="row"><button id="save">Spara</button><button id="open">Öppna</button></div>
+    <input id="file" type="file" accept=".json,application/json" hidden>
+  </details>
+</aside>
+</main>
+</body></html>

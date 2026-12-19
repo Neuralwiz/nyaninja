@@ -81,3 +81,9 @@ dialog::backdrop{background:#000a}
 #target[data-following=true]{border-color:#87f5dd}
 #target[data-following=true]:after{background:#87f5dd}
 @media(max-width:360px){.modes button{font-size:12px}}
+#lab{margin-left:auto;color:var(--accent);padding:0 6px}
+#install{margin-left:0}
+@media(max-width:470px){
+  header #install{font-size:0;gap:0;min-width:44px}
+  header #lab{font-size:14px}
+}

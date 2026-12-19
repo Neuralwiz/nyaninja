@@ -2440,13 +2440,18 @@ function planImport(fileList){
  }
  return plan;
 }
-async function importGameFolder(fileList){
+async function importGameFolder(fileList,labDraft=null){
  if($("#commandForm").classList.contains("busy")){toast("Vänta tills den aktiva körningen är klar.");return;}
  const plan=planImport(fileList);
+ if(labDraft)plan.name="Robotlabbet · Rover";
  if(!plan.text.some(item=>item.path==="package.json"||item.path==="index.html")){toast("Välj själva spelmappen, den med package.json eller index.html.");return;}
  if(plan.text.length>280){toast("Spelet har fler än 280 källfiler. Det får inte plats i ett projekt.");return;}
  const hex=n=>{const b=new Uint8Array(n);crypto.getRandomValues(b);return [...b].map(v=>v.toString(16).padStart(2,"0")).join("");};
  const id=hex(16),key=hex(32);try{localStorage.setItem("nyaninja.project-key.v1:"+id,key);}catch{}
+ if(labDraft){
+  try{if(localStorage.getItem("nyaninja.project-key.v1:"+id)!==key)throw Error();}
+  catch{toast("Tillåt lokal lagring för att skapa ett projekt.");return;}
+ }
  const total=plan.text.length+plan.assets.length;let done=0;
  const button=$("#importGameButton");button.disabled=true;
  const send=async(path,init)=>{
@@ -2463,10 +2468,11 @@ async function importGameFolder(fileList){
   for(const item of plan.assets)await step(item,()=>send("asset?path="+encodeURIComponent(item.path),{headers:{"content-type":item.type},body:item.file}));
  }finally{button.disabled=false;}
  const sent=total-plan.skipped.filter(item=>plan.text.concat(plan.assets).some(entry=>entry.path===item.path)).length;
+ if(labDraft&&plan.skipped.length){toast("Robotprojektet blev ofullständigt. Återgå till labbet och försök igen.");return;}
  if(!sent){toast("Inget kunde importeras. Försök igen.");return;}
  const list=knownProjects();list.unshift({id,title:plan.name.slice(0,60),createdAt:Date.now()});saveProjects(list);
  const left=plan.skipped.slice(0,6).map(item=>item.path+" ("+item.reason+")").join(", ");
- const prompt="Jag har importerat spelet "+plan.name+" ("+plan.text.length+" källfiler, "+plan.assets.length+" mediafiler). Bygg det med projektets eget byggsteg, kör det och visa det i Studio. Ändra inget i spelet än, säg bara vad som fungerar och vad som inte gör det."+(left?" Det här kom inte med: "+left+(plan.skipped.length>6?" med flera":"")+".":"");
+ const prompt=labDraft||"Jag har importerat spelet "+plan.name+" ("+plan.text.length+" källfiler, "+plan.assets.length+" mediafiler). Bygg det med projektets eget byggsteg, kör det och visa det i Studio. Ändra inget i spelet än, säg bara vad som fungerar och vad som inte gör det."+(left?" Det här kom inte med: "+left+(plan.skipped.length>6?" med flera":"")+".":"");
  try{sessionStorage.setItem("nyaninja.import-prompt",prompt);}catch{}
  switchProject(id,{newChat:true});
 }
@@ -2734,3 +2740,20 @@ document.addEventListener("keydown",e=>{
 void restoreChatSession().then(async()=>{await resumeFreshProjectDraft();await loadMissionLibrary();});
 const connectionDraft=new URLSearchParams(location.search).get("draft");
 if(connectionDraft&&connectionDraft.length<=1200){const field=$("#commandInput");if(field&&!field.value){field.value=connectionDraft;field.dispatchEvent(new Event("input",{bubbles:true}));}}
+
+// Transfer data only. Project sources come from this deployment, never from a URL or pasted script.
+if(location.hash==="#robot-import"){
+ window.addEventListener("load",async()=>{
+  history.replaceState(null,"",location.pathname+location.search);
+  try{
+   const key="nyaninja.robot.transfer.v1";
+   const raw=sessionStorage.getItem(key);
+   sessionStorage.removeItem(key);
+   if(!raw||raw.length>4096)return;
+   if(!confirm("Skapa ett nytt Studio-projekt med robotbanan, grafiken och programmet? Du väljer själv när du vill skicka uppdraget."))return;
+   const {packageLab}=await import("./robot/lab/transfer.js");
+   const {files,draft}=await packageLab(JSON.parse(raw));
+   await importGameFolder(files.map(({name,text})=>new File([text],name,{type:"text/plain"})),draft);
+  }catch{toast("Kunde inte hämta robotprojektet. Gå tillbaka till labbet och försök igen.");}
+ },{once:true});
+}
