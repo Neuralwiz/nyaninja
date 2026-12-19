@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { projectChatActivityFromEvents } from '../src/runner/chat-activity-projection.mjs';
+import { projectChatAgentActivityFromEvent, projectChatActivityFromEvents } from '../src/runner/chat-activity-projection.mjs';
 
 const digest = () => 'a'.repeat(64);
 
@@ -76,4 +76,55 @@ test('does not mix other run attempts or malformed/non-terminal task activity in
   );
 
   assert.deepEqual(activity, []);
+});
+
+
+test('repair diagnosis activity explains whether the tested hypothesis was supported or refuted', () => {
+  const evidenceSha256 = digest();
+  const projected = projectChatAgentActivityFromEvent({
+    type: 'repair.diagnostic_completed',
+    status: 'completed',
+    kind: 'repeat_boundary_probe',
+    hypothesisId: 'boundary_isolation',
+    outcome: 'refutes_hypothesis',
+    evidenceSha256
+  });
+
+  assert.equal(projected.label, 'Testet motsäger den misstänkta felorsaken');
+  assert.equal(projected.tone, 'warning');
+  assert.equal(projected.details.outcome, 'refutes_hypothesis');
+  assert.equal(projected.details.diagnosticKind, 'repeat_boundary_probe');
+  assert.equal(projected.details.hypothesisId, 'boundary_isolation');
+  assert.equal(projected.details.evidenceSha256, evidenceSha256);
+});
+
+test('repair diagnosis semantics survive the durable chat activity projection', () => {
+  const evidenceSha256 = digest();
+  const activity = projectChatActivityFromEvents([{
+    eventId: 'repair-diagnosis',
+    type: 'mission.agent_activity',
+    occurredAt: '2026-12-19T07:00:00.000Z',
+    payload: {
+      runId: 'run-current',
+      attemptId: 'attempt-current',
+      items: [{
+        index: 4,
+        activityType: 'repair.diagnostic_completed',
+        label: 'Testet stöder den misstänkta felorsaken',
+        tone: 'warning',
+        details: {
+          outcome: 'supports_hypothesis',
+          hypothesisId: 'runtime_race',
+          diagnosticKind: 'bounded_reproduction',
+          evidenceSha256
+        }
+      }]
+    }
+  }], 120, { runId: 'run-current', attemptId: 'attempt-current' });
+
+  assert.equal(activity.length, 1);
+  assert.equal(activity[0].details.outcome, 'supports_hypothesis');
+  assert.equal(activity[0].details.hypothesisId, 'runtime_race');
+  assert.equal(activity[0].details.diagnosticKind, 'bounded_reproduction');
+  assert.equal(activity[0].details.evidenceSha256, evidenceSha256);
 });

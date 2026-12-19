@@ -94,6 +94,12 @@ export function projectChatAgentActivityFromEvent(event, {
   if (typeof event.backfillComplete === 'boolean') details.memoryBackfillComplete = event.backfillComplete;
   if (typeof event.visualFrameChanged === 'boolean') details.visualFrameChanged = event.visualFrameChanged;
   if (typeof event.verification === 'string') details.verification = safeChatActivityText(event.verification, 48);
+  if (typeof event.hypothesisId === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/.test(event.hypothesisId)) details.hypothesisId = event.hypothesisId;
+  if (typeof event.kind === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(event.kind)) details.diagnosticKind = event.kind;
+  if (['supports_hypothesis', 'refutes_hypothesis', 'inconclusive'].includes(event.outcome)) details.outcome = event.outcome;
+  if (typeof event.evidenceSha256 === 'string' && /^[a-f0-9]{64}$/.test(event.evidenceSha256)) details.evidenceSha256 = event.evidenceSha256;
+  if (typeof event.evidenceGraphFingerprint === 'string' && /^[a-f0-9]{64}$/.test(event.evidenceGraphFingerprint)) details.evidenceGraphFingerprint = event.evidenceGraphFingerprint;
+  if (typeof event.rootCause === 'string') details.rootCause = safeChatActivityText(event.rootCause, 120);
   if (['RESOLVED', 'SHIFTED', 'PROGRESSED', 'STAGNATED', 'REGRESSED', 'unknown'].includes(event.transition)) details.transition = event.transition;
   if (typeof event.progressed === 'boolean') details.progressed = event.progressed;
   if (typeof event.repeated === 'boolean') details.repeated = event.repeated;
@@ -340,9 +346,19 @@ export function projectChatAgentActivityFromEvent(event, {
     case 'repair.attempt_started': label = 'Repair startar försök ' + String(event.attempt ?? '') + (Number.isSafeInteger(event.maxAttempts) ? '/' + event.maxAttempts : ''); break;
     case 'repair.model_started': label = 'Tar fram reparationshypoteser'; break;
     case 'repair.model_completed': label = 'Reparationsförslag framtagna'; tone = 'success'; break;
-    case 'repair.evidence_hypotheses_ready': label = 'Felorsaker rangordnade mot insamlade bevis'; tone = 'success'; break;
+    case 'repair.evidence_hypotheses_ready':
+      label = 'Felorsaker jämförda mot insamlade bevis' + (Number.isSafeInteger(event.hypothesisCount) ? ' · ' + event.hypothesisCount + ' hypoteser' : '');
+      tone = 'working';
+      break;
     case 'repair.diagnostic_started': label = 'Kontrollerar den misstänkta felorsaken'; break;
-    case 'repair.diagnostic_completed': label = 'Felkontrollen avslutad'; tone = event.status === 'passed' ? 'success' : 'warning'; break;
+    case 'repair.diagnostic_completed':
+      label = event.outcome === 'supports_hypothesis' ? 'Testet stöder den misstänkta felorsaken'
+        : event.outcome === 'refutes_hypothesis' ? 'Testet motsäger den misstänkta felorsaken'
+        : event.outcome === 'inconclusive' ? 'Testet kunde inte avgöra felorsaken'
+        : 'Felkontrollen gav inget säkert svar';
+      // A diagnostic result describes a hypothesis, never a successful repair.
+      tone = 'warning';
+      break;
     case 'repair.baseline_diagnostic_started': label = 'Kontrollerar utgångsläget före ändringen'; break;
     case 'repair.baseline_diagnostic_completed': label = 'Utgångslägets testresultat sparat'; tone = event.status === 'completed' && event.testsPassed === true ? 'success' : 'warning'; break;
     case 'repair.candidate_started': label = 'Granskar reparationskandidat ' + String(event.index ?? '') + (Number.isSafeInteger(event.total) ? '/' + event.total : ''); break;
@@ -446,7 +462,8 @@ export function projectChatActivityFromEvents(events, limit = 120, filter = {}) 
           !CHAT_AGENT_ACTIVITY_TYPES.has(item.activityType) || typeof item.label !== 'string') continue;
       const details = {};
       for (const key of ['step', 'missionCount', 'messageCount', 'toolName', 'toolNames', 'subject', 'toolPurpose', 'path', 'provider', 'model', 'status', 'stage',
-        'reason', 'action', 'reviewStatus', 'transition', 'progressed', 'repeated', 'selectedCandidateId', 'candidateCount', 'maxAttempts', 'index', 'total', 'hypothesisCount', 'fileCount', 'revision', 'exitCode', 'memoryBackfillComplete', 'sourceMutationCount', 'stdoutBytes',
+        'reason', 'action', 'reviewStatus', 'transition', 'progressed', 'repeated', 'selectedCandidateId', 'candidateCount', 'maxAttempts', 'index', 'total', 'hypothesisCount', 'fileCount', 'revision', 'exitCode', 'memoryBackfillComplete',
+        'hypothesisId', 'diagnosticKind', 'outcome', 'evidenceSha256', 'evidenceGraphFingerprint', 'rootCause', 'sourceMutationCount', 'stdoutBytes',
         'stderrBytes', 'outputTruncated', 'attempt', 'maxRetries', 'nextAttempt', 'errorCount',
         'canvasCount', 'artifactDigest', 'browserStatus', 'responsiveStatus', 'elapsedMs', 'assetId', 'gameObjectId', 'animationState', 'sequenceId', 'frameIndex', 'missingReferenceCount', 'passedMechanics', 'failedMechanics', 'notRunMechanics']) {
         const value = item.details?.[key];
