@@ -3609,6 +3609,70 @@ test('browser handoff freezes the same run until the owner says "klar", then con
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test('browser handoff reports an inactive session without claiming a handoff or offloading the task', async () => {
+  const originalFetch = globalThis.fetch;
+  const xaiCalls = [];
+  const missionEvents = [];
+  const coordinator = {
+    ...stub,
+    async getMission(query) { return { missionId: query.missionId, state: 'accepted' }; },
+    async appendMissionEvent(command) {
+      const event = { seq: missionEvents.length + 1, type: command.type, actor: command.actor, payload: command.payload, missionId: command.missionId };
+      missionEvents.push(event);
+      return { created: true, event, mission: { missionId: command.missionId, state: 'accepted' } };
+    },
+    async listMissionEvents() { return missionEvents.map(event => ({ ...event })); }
+  };
+  const execution = {
+    async getBrowserLiveView() { return { targets: [] }; },
+    async executeBrowserScoped() {
+      return { status: 'completed', result: { type: 'nyaninja_browser_result', nyaninja: {
+        kind: 'snapshot', snapshot: { url: 'https://dash.cloudflare.com/', title: 'Cloudflare', nodes: [], text: 'Cloudflare dashboard' }
+      } } };
+    },
+    async getBrowserTabScope() { return null; },
+    async setBrowserTabScope({ scope }) { return scope; },
+    async clearBrowserTabScope() { return { cleared: true }; }
+  };
+  const completed = output => new Response('data: ' + JSON.stringify({ type: 'response.completed', response: { model: 'grok-4.7', output } }) + '\n\n', { headers: { 'content-type': 'text/event-stream' } });
+  globalThis.fetch = async (url, init = {}) => {
+    const body = JSON.parse(init.body);
+    xaiCalls.push(body);
+    if (xaiCalls.length === 1) return completed([{ type: 'function_call', call_id: 'handoff-no-session', name: 'browser_handoff', arguments: JSON.stringify({ reason: 'Cloudflare kräver inloggning.' }) }]);
+    return completed([{ type: 'message', content: [{ type: 'output_text', text: 'Ingen webbläsaröverlämning startades; sessionen är inte aktiv.' }] }]);
+  };
+  journalRows.clear(); idempotencyRows.clear(); checkpointRows.clear();
+  try {
+    const chatEnv = {
+      ...env, XAI_API_KEY: 'xai-test-secret', RECEIPT_SIGNING_KEY_CONFIGURED: true,
+      REPAIR_COORDINATOR: { getByName() { return coordinator; } },
+      NYANINJA_EXECUTION: { getByName() { return execution; } }
+    };
+    const projectId = 'd'.repeat(32);
+    const chat = await handleRepairControlRequest(new Request('https://repair.example/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.76', 'x-nyaninja-project-key': projectAccessKey },
+      body: JSON.stringify({ clientMessageId: 'guard-client-message-0002', missionId: 'guard-mission-0002', message: 'Logga in på Cloudflare och konfigurera en secret.', history: [], images: [], webSearch: false, stream: true, projectId })
+    }), chatEnv);
+    const reader = chat.body.getReader();
+    let streamed = '';
+    const decoder = new TextDecoder();
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      streamed += decoder.decode(value, { stream: true });
+    }
+    assert.equal(xaiCalls.length, 2, 'the model receives the structured unavailable result and stops');
+    assert.doesNotMatch(streamed, /event: handoff\n/, 'no Live View event is emitted');
+    assert.match(streamed, /Ingen webbläsaröverlämning startades/);
+    const toolOutput = JSON.stringify(xaiCalls[1].input.find(item => item.type === 'function_call_output' && item.call_id === 'handoff-no-session'));
+    assert.match(toolOutput, /No browser handoff was started/);
+    assert.match(toolOutput, /BROWSER_SESSION_NOT_ACTIVE/);
+    assert.match(toolOutput, /do not ask the owner to perform the delegated dashboard task manually/);
+    assert.equal(missionEvents.some(event => event.type === 'mission.message_received' && event.actor?.id === 'studio-handoff'), false);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test('game outcome follows the playtest claim ledger and goes stale after edits', async () => {
   const { summarizeProjectOutcome: summarize, repairWouldRun } = await import('../src/runner/worker-api.mjs');
   const { evaluateClaimLedger } = await import('../src/core/game-claim-ledger.mjs');
