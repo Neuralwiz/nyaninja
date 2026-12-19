@@ -186,6 +186,27 @@ export class RepairCoordinator extends DurableObject {
   }
 
   async appendRunnerTaskSettlementEvidence(job, link, state, taskState) {
+    // The lifecycle alarm flushes the Runner outbox once before reconciliation.
+    // If this exact activity receipt is still absent, pin the cursor for retry.
+    const missionEvents = await this.missionStore.listEvents({
+      projectId: job.projectId, missionId: job.missionId
+    });
+    const runnerActivity = missionEvents.find(item => {
+      const payload = item?.payload;
+      return item?.type === 'mission.runner_activity' &&
+        payload?.jobId === job.jobId &&
+        payload?.runId === job.runId &&
+        payload?.state === 'completed' &&
+        payload?.payloadDigest === job.payloadDigest &&
+        payload?.sourceCommitSha === job.source?.commitSha &&
+        payload?.receiptDigest === job.receiptDigest &&
+        payload?.evaluatorSha256 === job.evaluator?.sha256 &&
+        payload?.missionTask?.taskId === link.taskId &&
+        payload?.missionTask?.planDigest === link.planDigest &&
+        payload?.missionTask?.claimId === link.claimId &&
+        canonicalJson(payload.missionFence ?? null) === canonicalJson(job.missionFence ?? null);
+    });
+    if (!runnerActivity || !Number.isSafeInteger(runnerActivity.seq) || runnerActivity.seq < 1) return false;
     const event = buildRunnerMissionTaskSettlementEvent({ job, link, state, taskState });
     if (!event) throw new Error('RUNNER_MISSION_SETTLEMENT_EVIDENCE_INVALID');
     await this.missionStore.append({
@@ -214,6 +235,8 @@ export class RepairCoordinator extends DurableObject {
 
   async reconcileRunnerLifecycle() {
     const recovery = await this.bridge.reconcileExpiredLeases();
+    // Preserve causal order: Runner activity receipt first, Mission task settlement second.
+    await this.syncRunnerMissionOutbox();
     const taskSettlement = await this.reconcileRunnerTaskSettlements();
     const taskLeases = await this.missionTaskStore.reconcileExpiredLeases({ now: Date.now(), limit: 1000 });
     const delivery = await this.syncRunnerMissionOutbox();
