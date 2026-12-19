@@ -46,3 +46,14 @@ test('a large early file cannot consume the entire search budget',async()=>{
  const r=await searchProjectWorkspace({files:[{path:'src/a.js'},{path:'src/z.js'}],readFile:f.readFile,query:'targetSymbol'});
  assert.equal(r.matches[0].path,'src/z.js');assert.equal(r.truncated,true);assert.ok(r.totalChars<=360000);
 });
+
+test('symbol navigation retains declarations and manifest-backed relative targets even when ordinary hits are capped',async()=>{
+ const files={'src/a.js':"import { target } from './lib';\ntarget();",'src/lib.js':'export function target() {}','src/lib.ts':'export function target() {}','src/z.js':"import { target } from '../../outside';"};
+ const f=fixture(files);
+ const r=await searchProjectWorkspace({files:Object.keys(files).map(path=>({path})),readFile:f.readFile,query:'target',maxResults:2});
+ assert.equal(r.returnedMatches,2);
+ assert.deepEqual(r.declarationCandidates.map(x=>x.path),['src/lib.js','src/lib.ts']);
+ assert.deepEqual(r.importCandidates[0].targetCandidates,['src/lib.js','src/lib.ts']);
+ assert.deepEqual(r.importCandidates[1].targetCandidates,[]);
+ assert.equal(r.declarationCandidates[0].sha256,'a'.repeat(64));
+});
