@@ -439,7 +439,7 @@ test('two Runner jobs cannot both claim the same planned Mission task', async ()
   const fence = { missionId: 'mission-1', runId: 'current-run', attemptId: 'current-attempt', generation: 3 };
   const verification = {
     status: 'passed', verifierId: 'runner-verifier',
-    evaluatorSha256: digest('e'), evidenceDigest: digest('v')
+    evaluatorSha256: digest('4'), evidenceDigest: digest('3')
   };
   const events = [];
   for (let index = 0; index < 2; index++) {
