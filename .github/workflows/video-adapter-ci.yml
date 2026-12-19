@@ -27,11 +27,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '22.16'
+          node-version: '22.24.0'
       - name: Install isolated decoder runtime
         run: |
           sudo apt-get update
           sudo apt-get install -y bubblewrap ffmpeg
+      - name: Install project dependencies and pinned Wrangler
+        run: npm install --no-save --prefer-offline --no-audit --no-fund --no-progress wrangler@4.172.1
       - name: Run video adapter contract and real sandbox integration tests
         env:
           NYANINJA_REQUIRE_BWRAP: '1'

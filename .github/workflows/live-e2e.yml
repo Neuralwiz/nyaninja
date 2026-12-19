@@ -23,6 +23,6 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '22.16'
+          node-version: '22.24.0'
       - name: Run the live end-to-end smoke
         run: node scripts/smoke-live-execution.mjs
