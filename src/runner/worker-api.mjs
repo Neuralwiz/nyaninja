@@ -528,7 +528,7 @@ const chatRate = new Map();
 let activeChatRequests = 0;
 const CHAT_BODY_LIMIT = 4 * 1024 * 1024;
 const WORKSPACE_TOOL_CAPABILITIES = Object.freeze([
-  'workspace.read', 'workspace.write', 'workspace.history.read', 'workspace.delete'
+  'workspace.read', 'workspace.write', 'workspace.history.read', 'workspace.delete', 'project.intelligence'
 ]);
 const MISSION_TOOL_CAPABILITIES = Object.freeze(['mission.plan.commit']);
 const MISSION_RESEARCH_TOOL_CAPABILITIES = Object.freeze(['mission.research']);
