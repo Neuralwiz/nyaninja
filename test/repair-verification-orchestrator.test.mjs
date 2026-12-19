@@ -66,6 +66,53 @@ const successfulBuild = {
   browserEvidence: { artifactDigest: digest('d'), status: 'inspected', errorCount: 0, readyState: 'complete', screenshotCaptured: true, screenshotDigest: digest('f') }
 };
 
+function runnerEvidencePair({ jobId, runId, attemptId, taskId = 'repair-source',
+  claimId = 'claim_0123456789abcdef', seq = 1, nonce = '7' } = {}) {
+  const missionFence = { missionId: 'mission-1', runId, attemptId, generation: 3 };
+  const planDigest = 'd'.repeat(64);
+  const sourceCommitSha = 'c'.repeat(40);
+  const payloadDigest = digest(nonce);
+  const resultDigest = digest(nonce === '7' ? '8' : '9');
+  const receiptDigest = digest(nonce === '7' ? 'a' : 'b');
+  const artifactDigest = digest(nonce === '7' ? 'c' : 'd');
+  const verification = {
+    status: 'passed', verifierId: 'runner-verifier',
+    evaluatorSha256: digest('5'), evidenceDigest: digest('6'), attestationRequired: false
+  };
+  const identity = {
+    schema: 'nyaninja/runner-mission-evidence/v1',
+    projectId: 'project-1', missionId: 'mission-1', runId, taskId, planDigest, claimId,
+    runnerJobId: jobId, sourceCommitSha, payloadDigest, resultDigest, receiptDigest,
+    artifactDigest, evaluatorId: 'node-test', evaluatorSha256: verification.evaluatorSha256,
+    verifierId: verification.verifierId, evidenceDigest: verification.evidenceDigest,
+    verificationStatus: verification.status, missionRunFence: missionFence,
+    attestationRequired: false, verifierProfileDigest: null, implementationSha256: null,
+    environmentSha256: null, challengeDigest: null, attestationDigest: null
+  };
+  const evidenceId = 'runner_ev_' + createHash('sha256').update(canonicalJson(identity)).digest('hex');
+  return [
+    {
+      projectId: 'project-1', missionId: 'mission-1', seq, type: 'mission.runner_activity',
+      payload: {
+        jobId, state: 'completed', runId, missionFence, sourceCommitSha, payloadDigest, receiptDigest,
+        missionTask: { taskId, planDigest, claimId }, verification
+      }
+    },
+    {
+      projectId: 'project-1', missionId: 'mission-1', seq: seq + 1, type: 'mission.task_activity',
+      payload: {
+        activity: 'task_completed', evidenceSchema: identity.schema, evidenceId,
+        taskId, planDigest, claimId, runnerJobId: jobId, runId,
+        sourceCommitSha, payloadDigest, resultDigest, receiptDigest, artifactDigest,
+        missionRunFence: missionFence, verificationStatus: verification.status,
+        verifierId: verification.verifierId, evaluatorId: identity.evaluatorId,
+        evaluatorSha256: verification.evaluatorSha256, evidenceDigest: verification.evidenceDigest,
+        attestationRequired: false
+      }
+    }
+  ];
+}
+
 test('orchestrator builds and inspects the exact repair revision, then records an independent verifier pass', async () => {
   const f = fixture({ buildResult: successfulBuild });
   const result = await createRepairVerificationOrchestrator({
