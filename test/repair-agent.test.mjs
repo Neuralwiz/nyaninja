@@ -26,7 +26,11 @@ test('repair agent turns model hypotheses into scoped patches and selects only i
       model: { propose: async ({ files }) => ({
         telemetry: { costUsd: 0.003, costSource: 'provider', inputTokens: 200, outputTokens: 50 },
         candidates: [
-          { id: 'candidate-fix', hypothesis: 'Reject separators and dot segments', edits: [{
+          { id: 'candidate-fix', hypothesis: 'Reject separators and dot segments',
+            counterHypothesis: 'The route caller may already normalize separators before this function.',
+            falsificationPlan: 'Pass encoded and literal separators through the frozen route contract and compare baseline behavior.',
+            sourceEvidence: [{ path: 'src/slug.mjs', relation: 'supports', excerpt: 'return String(value).trim();' }],
+            edits: [{
             path: 'src/slug.mjs', expectedSha256: files[0].sha256,
             find: 'return String(value).trim();',
             replace: "const text = String(value).trim(); if (!text || text === '..' || /[\\\\/]/.test(text)) throw new Error('INVALID'); return text;"
@@ -49,6 +53,11 @@ test('repair agent turns model hypotheses into scoped patches and selects only i
     assert.equal(result.capsule.decision.selector, 'evidence-risk-selector-v1');
     assert.equal(result.capsule.decision.ranking[0].candidateId, 'candidate-fix');
     assert.equal(result.candidates.find(c => c.id === 'candidate-weak').eligible, false);
+    const forensicCandidate = result.candidates.find(c => c.id === 'candidate-fix');
+    assert.equal(forensicCandidate.counterHypothesis, 'The route caller may already normalize separators before this function.');
+    assert.equal(forensicCandidate.falsificationPlan.includes('encoded and literal separators'), true);
+    assert.equal(forensicCandidate.sourceEvidence[0].lineStart, 1);
+    assert.deepEqual(result.capsule.candidates.find(c => c.id === 'candidate-fix').sourceEvidence, forensicCandidate.sourceEvidence);
     assert.equal(verifyChangeCapsule(result.capsule), true);
     assert.equal(result.capsule.promotion.status, 'not_run');
     assert.equal(result.evidenceGraph.fingerprint, result.capsule.environment.evidenceGraph.fingerprint);
