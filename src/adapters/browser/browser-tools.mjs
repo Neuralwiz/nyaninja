@@ -65,14 +65,6 @@ export function createBrowserTools({
   let tabScope = null;
   let tabScopeLoaded = false;
   const worldState = new BrowserWorldState();
-  const staleSnapshotResult = (action, reason) => ({ status: 'stale_ref', reason, action, url: null, title: null, changes: null, screenshot: null });
-  const assertFreshSnapshot = action => {
-    if (action?.type === 'navigate') return null;
-    const current = worldState.current('active');
-    if (!current) return staleSnapshotResult(action, 'BROWSER_SNAPSHOT_REQUIRED');
-    if (action?.ref && !worldState.hasRef(action.ref, 'active')) return staleSnapshotResult(action, 'BROWSER_REF_NOT_IN_LATEST_SNAPSHOT');
-    return null;
-  };
   const loadTabScope = async () => {
     if (!tabScopeLoaded && typeof getTabScope === 'function') {
       tabScope = await getTabScope();
@@ -139,11 +131,6 @@ export function createBrowserTools({
     execute: async input => {
       const action = validateBrowserAction(input, { normalizeUrl: navigationUrlNormalizer });
       emit({ type: 'execution.browser_started', tool: 'browser_act', action: action.type });
-      const stale = assertFreshSnapshot(action);
-      if (stale) {
-        emit({ type: 'execution.browser_completed', tool: 'browser_act', status: stale.status, success: false });
-        return stale;
-      }
       if (stagnationGuard.shouldBlock(action)) {
         const output = { status: 'no_effect', reason: 'BROWSER_STAGNATION_LIMIT', action, url: null, title: null, changes: null, screenshot: null };
         emit({ type: 'execution.browser_completed', tool: 'browser_act', status: output.status, success: false });
@@ -191,24 +178,6 @@ export function createBrowserTools({
     execute: async ({ steps } = {}) => {
       const actions = validateBrowserSequence(steps);
       emit({ type: 'execution.browser_started', tool: 'browser_act_sequence', steps: actions.length });
-      if (actions.some(action => action.type !== 'navigate')) {
-        const stale = assertFreshSnapshot(actions.find(action => action.ref) ?? actions[0]);
-        if (stale) {
-          emit({ type: 'execution.browser_completed', tool: 'browser_act_sequence', status: stale.status, success: false });
-          return stale;
-        }
-        if (actions.some(action => action.type === 'navigate')) {
-          const output = staleSnapshotResult(actions[0], 'BROWSER_SEQUENCE_CANNOT_REUSE_REFS_AFTER_NAVIGATION');
-          emit({ type: 'execution.browser_completed', tool: 'browser_act_sequence', status: output.status, success: false });
-          return output;
-        }
-        const staleRef = actions.find(action => action.ref && !worldState.hasRef(action.ref, 'active'));
-        if (staleRef) {
-          const output = staleSnapshotResult(staleRef, 'BROWSER_REF_NOT_IN_LATEST_SNAPSHOT');
-          emit({ type: 'execution.browser_completed', tool: 'browser_act_sequence', status: output.status, success: false });
-          return output;
-        }
-      }
       const raw = await runScopedBrowser(buildSequenceProgram(actions, {
         classify: classifyBrowserActionRisk, verify: verifyBrowserAct, consequential: RISK_LABELS.consequential, harmless: RISK_LABELS.harmless
       }));
@@ -326,8 +295,6 @@ export function createBrowserTools({
     inputSchema: { type: 'object', properties: { text: { type: 'string', minLength: 1, maxLength: 200 }, role: { type: 'string', maxLength: 40 }, limit: { type: 'integer', minimum: 1, maximum: 50 } }, additionalProperties: false },
     execute: async (input = {}) => {
       if (!input.text && !input.role) throw new Error('BROWSER_FIND_QUERY_REQUIRED');
-      const stale = assertFreshSnapshot({ type: 'click' });
-      if (stale) return stale;
       emit({ type: 'execution.browser_started', tool: 'browser_find' });
       const raw = await runScopedBrowser(buildFindProgram({ text: input.text ?? null, role: input.role ?? null, limit: input.limit ?? 20 }));
       const payload = evidenceOf(raw)?.nyaninja;
@@ -355,7 +322,6 @@ export function createBrowserTools({
       if (!['table', 'links', 'list'].includes(kind)) throw new Error('BROWSER_EXTRACT_KIND_INVALID');
       const ref = input.ref === undefined ? null : validateBrowserAction({ type: 'click', ref: input.ref }).ref;
       if (kind === 'list' && !ref) throw new Error('BROWSER_EXTRACT_REF_REQUIRED');
-      if (ref) { const stale = assertFreshSnapshot({ type: 'click', ref }); if (stale) return stale; }
       emit({ type: 'execution.browser_started', tool: 'browser_extract' });
       const raw = await runScopedBrowser(buildExtractProgram({ ref, kind }));
       const payload = evidenceOf(raw)?.nyaninja;
@@ -519,7 +485,6 @@ export function createBrowserTools({
     },
     execute: async (input = {}) => {
       const request = validateBrowserDownload(input, navigationUrlNormalizer);
-      if (request.ref) { const stale = assertFreshSnapshot({ type: 'click', ref: request.ref }); if (stale) return stale; }
       emit({ type: 'execution.browser_started', tool: 'browser_download' });
       let offset = 0, meta = null, saved = null, raw = null;
       for (let chunk = 0; chunk < 8; chunk++) {
@@ -560,8 +525,6 @@ export function createBrowserTools({
     inputSchema: { type: 'object', properties: { ref: { type: 'string', maxLength: 16 }, path: { type: 'string', maxLength: 320 } }, required: ['ref', 'path'], additionalProperties: false },
     execute: async (input = {}) => {
       const request = validateBrowserUpload(input);
-      const stale = assertFreshSnapshot({ type: 'click', ref: request.ref });
-      if (stale) return stale;
       emit({ type: 'execution.browser_started', tool: 'browser_upload' });
       let file;
       try { file = await files.read({ path: request.path }); }
