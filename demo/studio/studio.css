@@ -2054,6 +2054,8 @@ a.rail-action { text-decoration: none; }
 .studio.preview-expanded .scene {
   position: fixed;
   inset: 0;
+  transform: none;
+  animation: none;
   width: auto;
   border: 0;
   border-radius: 0;
