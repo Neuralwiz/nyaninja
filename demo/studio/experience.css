@@ -1,9 +1,7 @@
 /* Atlas component and conversation polish. Shared design tokens live in studio.css. */
 html, body { background:var(--ink-0); color:var(--text-1); }
 .studio {
-  background:
-    radial-gradient(900px 540px at 50% -34%, rgba(154,170,255,.055), transparent 72%),
-    var(--ink-0);
+  background: var(--ink-0);
 }
 .studio-header {
   gap: 12px;
@@ -62,7 +60,7 @@ html, body { background:var(--ink-0); color:var(--text-1); }
   padding:11px 16px;
   border:1px solid var(--line-2);
   border-radius:17px 17px 6px 17px;
-  background:#191f2a;
+  background:var(--ink-3);
   color:#edf0f6;
   box-shadow:0 8px 24px -24px rgba(0,0,0,.8);
 }
@@ -88,14 +86,14 @@ html, body { background:var(--ink-0); color:var(--text-1); }
   padding:9px 10px 9px 16px;
   border:1px solid rgba(225,233,247,.12);
   border-radius:20px;
-  background:rgba(20,24,32,.92);
+  background:var(--ink-2);
   box-shadow:0 18px 54px -36px rgba(0,0,0,.9),inset 0 1px rgba(255,255,255,.025);
-  backdrop-filter:blur(24px) saturate(150%);
+
 }
 .prompt-row:focus-within {
-  border-color:rgba(154,170,255,.38);
-  background:rgba(22,27,38,.97);
-  box-shadow:0 0 0 3px rgba(154,170,255,.075),0 18px 54px -36px rgba(0,0,0,.9);
+  border-color:var(--accent-line);
+  background:var(--ink-3);
+  box-shadow:0 0 0 3px var(--accent-soft),0 18px 54px -36px rgba(0,0,0,.9);
 }
 
 .attach-screenshot {
@@ -186,7 +184,7 @@ html, body { background:var(--ink-0); color:var(--text-1); }
 .rail-new { min-height:42px; border:1px solid var(--line-2); border-radius:11px; background:rgba(255,255,255,.045); }
 .rail-chats button, .rail-projects button { border-radius:10px; }
 .toast { backdrop-filter:blur(18px); }
-:focus-visible { outline-color:rgba(170,182,255,.9); }
+:focus-visible { outline-color:var(--accent-strong); }
 @media (min-width:701px) {
   .studio:not(.studio-open) .operator { --chat-gutter:max(28px,calc((100% - var(--chat-max))/2)); }
 }
@@ -350,8 +348,8 @@ html, body { background:var(--ink-0); color:var(--text-1); }
   .turn-panel { max-height: 24dvh; }
 }
 @container conversation (min-width: 900px) {
-  .studio .chat-message.assistant { max-width: min(100%,88ch); }
-  .studio .chat-message.user { max-width: min(76%,720px); }
+  .studio .chat-message.assistant { max-width: min(100%,78ch); }
+  .studio .chat-message.user { max-width: min(76%,680px); }
 }
 
 
@@ -489,13 +487,13 @@ html, body { background:var(--ink-0); color:var(--text-1); }
   min-height: 64px;
   border-color: rgba(220,230,245,.105);
   border-radius: 21px;
-  background: rgba(19,23,31,.94);
+  background: var(--ink-2);
   box-shadow: 0 22px 64px -42px rgba(0,0,0,.92),inset 0 1px rgba(255,255,255,.035);
   transition: border-color .2s ease,background .2s ease,box-shadow .2s ease;
 }
 .studio .prompt-row:focus-within {
   border-color: var(--accent-line);
-  background: rgba(21,26,36,.98);
+  background: var(--ink-3);
   box-shadow: 0 0 0 3px var(--accent-soft),0 22px 64px -42px rgba(0,0,0,.92),inset 0 1px rgba(255,255,255,.04);
 }
 .studio .send {
