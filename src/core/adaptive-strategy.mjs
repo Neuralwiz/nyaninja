@@ -11,7 +11,7 @@ const safeList = value => Array.isArray(value) ? [...new Set(value.filter(item =
 const hash = value => createHash('sha256').update(value).digest('hex');
 const EVALUATOR_CONTRACT = Object.freeze({
   schema: ADAPTIVE_STRATEGY_SCHEMA,
-  version: 3,
+  version: 4,
   ranking: 'capability-effect-overlap-plus-bounded-tool-history-plus-exact-scope-admitted-causal-lessons',
   evidence: 'tool-operation-receipts-are-not-goal-proof'
 });
@@ -27,7 +27,10 @@ export function observeAdaptiveEnvironment({ registry, toolCapabilities = null, 
   const enabled = Array.isArray(toolCapabilities) ? new Set(safeList(toolCapabilities)) : null;
   const suppressed = new Set(safeList(suppressedToolNames));
   const names = registry.names();
-  const tools = names.slice().sort().slice(0, 128).map(name => {
+  const tools = names.slice().sort((a, b) => {
+    const eligible = name => allowedForRun(registry.get(name), enabled) && !suppressed.has(name);
+    return Number(eligible(b)) - Number(eligible(a)) || a.localeCompare(b);
+  }).slice(0, 128).map(name => {
     const tool = registry.get(name);
     if (!tool) return null;
     return {
@@ -215,7 +218,7 @@ export function rankAdaptiveStrategies({
     const approvalPenalty = requiresOwnerApproval ? 15 : 0;
     const causalLessonBonus = Math.min(20, learnedLessons.length * 10);
     const score = matchingCapabilities.length * 100 + matchingEffects.length * 20 +
-      history.ok * 2 - history.failed * 3 - history.unknown * 8 - riskPenalty - approvalPenalty + causalLessonBonus;
+      history.ok * 2 - history.failed * 3 - history.blocked * 4 - history.unknown * 8 - riskPenalty - approvalPenalty + causalLessonBonus;
     candidates.push({
       toolName: name, score, matchingCapabilities, matchingEffects, risk: tool.risk, requiresOwnerApproval,
       learnedLessonCount: learnedLessons.length, learnedLessonIds: learnedLessons.map(lesson => lesson.lessonId),
