@@ -86,9 +86,11 @@ export function createBrowserTools({
     if (evidenceOf(raw)?.nyaninja?.recoveredBlockedPage) {
       tabScope = await getTabScope?.() ?? null;
       tabScopeLoaded = true;
+      worldState.invalidate('active');
     } else if (raw?.status === 'error' && ['BROWSER_TAB_SCOPE_LOST', 'BROWSER_TAB_SCOPE_UNAVAILABLE'].includes(raw.error)) {
       tabScope = null;
       tabScopeLoaded = false;
+      worldState.invalidate('active');
     }
     return raw;
   };
@@ -566,6 +568,7 @@ export function createBrowserTools({
       catch (error) { return { status: 'failed', reason: String(error?.message ?? 'CONTAINER_FILE_READ_FAILED').slice(0, 80) }; }
       const filename = request.path.split('/').pop();
       const raw = await runScopedBrowser(buildUploadProgram({ ref: request.ref, filename, mediaType: mediaTypeFor(filename), contentBase64: file.contentBase64 }));
+      worldState.invalidate('active');
       const evidence = evidenceOf(raw);
       const payload = evidence?.nyaninja;
       const ok = payload && !payload.error && payload.files === 1;
