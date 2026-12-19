@@ -91,6 +91,18 @@ test("Visual assets are delivered inside chat with a larger single-image preview
   assert.match(cssSource, /\.asset-pack\.single \.asset-pack-frame/);
 });
 
+test("Assistant answers stream in calm batches and render safe, attributed inline visuals", () => {
+  assert.match(appScript, /setTimeout\(\(\)=>\{/);
+  assert.match(appScript, /\},48\);/, "provider token bursts are coalesced before Markdown is rebuilt");
+  assert.match(appScript, /function safeChatImageHref\(/);
+  assert.match(appScript, /img\.loading="lazy"/);
+  assert.match(appScript, /img\.referrerPolicy="no-referrer"/);
+  assert.match(appScript, /Math\.min\(4,heading\[1\]\.length\+1\)/, "Markdown headings keep a restrained chat hierarchy");
+  assert.match(atlasCssSource, /\.chat-inline-image/);
+  assert.match(atlasCssSource, /78ch/);
+  assert.match(atlasCssSource, /\.message-body\.markdown h2/);
+});
+
 test("Studio SSE framing preserves multi-line data and ignores comments", () => {
   const start = appScript.indexOf("function parseSseFrame(");
   const end = appScript.indexOf("\nasync function streamChat(", start);
