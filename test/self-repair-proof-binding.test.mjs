@@ -11,5 +11,12 @@ test("independent self-repair verifier binds progress ledger and every attempt t
   assert.match(verifier, /counterHypothesis: candidate\.counterHypothesis \?\? null/);
   assert.match(verifier, /falsificationPlan: candidate\.falsificationPlan \?\? null/);
   assert.match(verifier, /sourceEvidence: candidate\.sourceEvidence \?\? \[\]/);
-  assert.match(verifier, /candidateOutcomes: \(attempt\.candidates \?\? \[\]\)\.map\(candidate => \(\{[\s\S]*?hypothesis: candidate\.hypothesis \?\? null/);
+  const loopEvidenceStart = verifier.indexOf('const expectedLoopEvidence =');
+  const candidateOutcomesStart = verifier.indexOf('candidateOutcomes:', loopEvidenceStart);
+  const candidateOutcomesEnd = verifier.indexOf('      }))', candidateOutcomesStart);
+  const candidateOutcomeBinding = verifier.slice(candidateOutcomesStart, candidateOutcomesEnd);
+  assert.match(candidateOutcomeBinding, /hypothesis: candidate\.hypothesis \?\? ''/);
+  assert.match(candidateOutcomeBinding, /counterHypothesis: candidate\.counterHypothesis \?\? null/);
+  assert.match(candidateOutcomeBinding, /falsificationPlan: candidate\.falsificationPlan \?\? null/);
+  assert.match(candidateOutcomeBinding, /sourceEvidence: candidate\.sourceEvidence \?\? \[\]/);
 });
