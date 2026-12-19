@@ -367,6 +367,25 @@ export async function runAgent({
  // Long-mission working memory (opt-in): plan, findings, stall and early-quit guards, context rebase.
  const planTool={...UPDATE_PLAN_TOOL,capabilities:[],effects:[],approvalPolicy:'policy',idempotency:'per_call'};
  const toolsForModel=()=>forceFinal?[]:[...registry.listForModel({capabilities:toolCapabilities}).filter(tool=>!suppressedTools.has(tool.name)),...(mission?[planTool]:[])];
+ let runtimeToolMapDigest=null;
+ const syncRuntimeToolMap=()=>{
+  const snapshot={
+   availableToolNames:toolsForModel().map(tool=>tool.name).sort(),
+   suppressedTools:[...suppressedTools.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([name,reason])=>({name,reason}))
+  };
+  const nextDigest=digest(canonicalJson(snapshot));
+  if(nextDigest===runtimeToolMapDigest)return;
+  const message={role:'system',content:'CURRENT RUNTIME TOOL MAP (per-call authoritative): '+JSON.stringify({...snapshot,digest:nextDigest})+
+   '. This replaces any earlier runtime tool map. The actual tool definitions supplied with the current model call are authoritative; never call a tool omitted from them. A suppressed tool requires a materially different available route, not another attempt.'};
+  for(const list of [messages,baseMessages]){
+   const index=list.findIndex(item=>item?.role==='system'&&typeof item.content==='string'&&item.content.startsWith('CURRENT RUNTIME TOOL MAP (per-call authoritative):'));
+   if(index>=0)list[index]=message;
+   else list.splice(Math.max(0,list.length-1),0,message);
+  }
+  runtimeToolMapDigest=nextDigest;
+ };
+ syncRuntimeToolMap();
+ lastStepStart=messages.length;
  const withRemainingPlan=text=>mission?String(text??'')+remainingPlanText(mission):text;
  for(let step=nextStep;step<=policy.maxSteps;step++) {
   if(signal?.aborted)return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
@@ -408,6 +427,7 @@ export async function runAgent({
     let outputStarted=false;
     // Deep in a run the context is mostly English tool output; a short note, sent with every call after the
     // first and never stored, keeps what the owner reads in the owner's language and voice.
+    syncRuntimeToolMap();
     const callMessages=typeof voiceNote==='string'&&voiceNote&&step>1?[...messages,{role:'system',content:voiceNote}]:messages;
     response=await withTimeout((innerSignal,touch)=>model.complete({
      runId,step,messages:callMessages,tools:toolsForModel(),signal:innerSignal,
