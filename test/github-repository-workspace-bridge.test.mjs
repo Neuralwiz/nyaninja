@@ -49,7 +49,7 @@ test('verified GitHub blobs are committed and read back before materialization s
     treeSha: snapshot.manifest.upstreamTreeSha,
     manifestSha256: snapshot.manifestSha256,
     receiptSha256: '1'.repeat(64), revision: 1,
-    files: [{ path: 'src/index.js' }], totalBytes: Buffer.byteLength(content)
+    files: [{ path: 'src/index.js', sha256: sha256(content), size: Buffer.byteLength(content) }], totalBytes: Buffer.byteLength(content)
   };
   let committed = false;
   const provider = {
