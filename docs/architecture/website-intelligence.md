@@ -31,3 +31,12 @@ The page observer exposes bounded element metadata (tag, input type, form method
 ## Limits
 
 This is a deterministic affordance map, not a complete accessibility tree or proof that a control works. Dynamic content can change immediately after observation. Cross-origin frames are summarized only to the extent that Browser Run can inspect them. The Operator must refresh observations after navigation or material page changes and must never treat the map as authorization for consequential actions.
+
+
+## Task-aware ranking
+
+`browser_snapshot` accepts an optional owner-goal `goal` (bounded to 500 characters). When supplied, `buildBrowserTaskPlan` ranks already-observed links, controls, menus and non-sensitive fields by exact normalized token overlap with observed labels and paths.
+
+The plan reports its method, bounded candidate list, match coverage and safety warnings. It does not interpret page prose as instructions, infer that a control is safe, click anything, or authorize consequential actions. Disabled, covered and sensitive controls are excluded from candidates; submissions remain explicitly approval-gated. Page labels in model output remain inside the existing untrusted-content fence.
+
+The durable browser receipt stores only the plan schema/status/count and a SHA-256 digest, not the owner goal or copied page labels. A weak or empty match is reported as partial/no match rather than fabricated certainty. The Operator still uses the screenshot and full observation to decide what to do, refreshes the snapshot after material changes, and verifies each action independently.
