@@ -151,8 +151,8 @@ export function createMissionRunnerJobResolver({ coordinator, capabilityBindings
 
     // A GitHub manifest is only a description of source. Require the matching
     // durable workspace import and its read-back verification before dispatch.
-    if (typeof coordinator.getGitHubRepositoryWorkspaceImportReceipt !== 'function' ||
-        typeof coordinator.verifyGitHubRepositoryWorkspaceImport !== 'function') {
+    if (typeof coordinator.getWorkspaceRepositoryImportReceipt !== 'function' ||
+        typeof coordinator.verifyWorkspaceRepositoryImportReceipt !== 'function') {
       fail('MISSION_RUNNER_REPOSITORY_MATERIALIZATION_UNAVAILABLE');
     }
     const importId = githubRepositoryWorkspaceImportId({
@@ -160,9 +160,9 @@ export function createMissionRunnerJobResolver({ coordinator, capabilityBindings
       commitSha: record.resolvedCommitSha, treeSha: record.upstreamTreeSha,
       manifestSha256: record.manifestSha256
     });
-    const importReceipt = await coordinator.getGitHubRepositoryWorkspaceImportReceipt({ importId });
+    const importReceipt = await coordinator.getWorkspaceRepositoryImportReceipt({ importId });
     if (signal?.aborted) fail('MISSION_RUNNER_CANCELLED_BEFORE_IMPORT_VERIFICATION');
-    const importVerification = await coordinator.verifyGitHubRepositoryWorkspaceImport({ importId });
+    const importVerification = await coordinator.verifyWorkspaceRepositoryImportReceipt({ importId });
     if (!importReceipt || importReceipt.status !== 'imported' ||
         importReceipt.importId !== importId ||
         importReceipt.repository !== record.repository ||
