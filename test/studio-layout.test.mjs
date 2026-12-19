@@ -91,6 +91,31 @@ test("Visual assets are delivered inside chat with a larger single-image preview
   assert.match(cssSource, /\.asset-pack\.single \.asset-pack-frame/);
 });
 
+test("Assistant answers stream in calm batches and render safe, attributed inline visuals", () => {
+  assert.match(appScript, /setTimeout\(\(\)=>\{/);
+  assert.match(appScript, /\},48\);/, "provider token bursts are coalesced before Markdown is rebuilt");
+  assert.match(appScript, /function safeChatImageHref\(/);
+  assert.match(appScript, /img\.loading="lazy"/);
+  assert.match(appScript, /img\.referrerPolicy="no-referrer"/);
+  assert.match(appScript, /Math\.min\(4,heading\[1\]\.length\+1\)/, "Markdown headings keep a restrained chat hierarchy");
+  assert.match(atlasCssSource, /\.chat-inline-image/);
+  assert.match(atlasCssSource, /78ch/);
+  assert.match(atlasCssSource, /\.message-body\.markdown h2/);
+});
+
+test("chat image embeds accept only first-party or Wikimedia media hosts", () => {
+  const start = appScript.indexOf("function safeChatHref(");
+  const end = appScript.indexOf("function appendInlineMarkdown(", start);
+  assert.ok(start >= 0 && end > start);
+  const sandbox = { URL, location: { origin: "https://nyaninja.cryptchat.chat" }, projectId: "project" };
+  new Script(appScript.slice(start, end) + "\nglobalThis.safeChatImageHref = safeChatImageHref;").runInNewContext(sandbox);
+  assert.equal(sandbox.safeChatImageHref("https://upload.wikimedia.org/wikipedia/commons/image.jpg"), "https://upload.wikimedia.org/wikipedia/commons/image.jpg");
+  assert.equal(sandbox.safeChatImageHref("https://tracker.example/pixel.png"), null);
+  assert.equal(sandbox.safeChatImageHref("http://upload.wikimedia.org/image.jpg"), null);
+  assert.equal(sandbox.safeChatImageHref("https://nyaninja.cryptchat.chat/v1/projects/project/asset-packs/a.png"), "https://nyaninja.cryptchat.chat/v1/projects/project/asset-packs/a.png");
+  assert.match(appScript, /clearTimeout\(body\._renderTimer\)/, "the final answer cancels a pending draft render");
+});
+
 test("Studio SSE framing preserves multi-line data and ignores comments", () => {
   const start = appScript.indexOf("function parseSseFrame(");
   const end = appScript.indexOf("\nasync function streamChat(", start);
