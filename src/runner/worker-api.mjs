@@ -2236,6 +2236,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             status: browserEvidence.status,
             artifactDigest: artifactCapture.manifest.artifactDigest,
             screenshotCaptured: browserEvidence.screenshotCaptured === true,
+            screenshotDigest: browserEvidence.screenshotDigest ?? null,
             title: browserEvidence.title ?? null,
             readyState: browserEvidence.readyState ?? 'unknown',
             canvasCount: browserEvidence.canvasCount ?? 0,
@@ -4302,7 +4303,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         registry,
         verifier: missionRepairVerifier,
         verifierBinding: missionRepairVerifierBinding,
-        emit: event => emit(event)
+        emit: event => emit(event),
+        assertExecutionFence: assertCurrentMissionRunFence
       });
       const verification = await repairVerification.run({ projectId, missionId, signal });
       if (!verification.skipped && verification.status !== 'not_required') {
@@ -4310,7 +4312,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           role: 'system',
           content: 'AUTOMATISK REPARATIONSVERIFIERING I SAMMA MISSION: ' +
             JSON.stringify(verification) +
-            '. Detta är beständig evidens. Fortsätt från statusen ovan; behandla aldrig not_run eller unknown som godkänt.'
+            '. Detta är beständig evidens. För en slutlig leverans krävs både status=passed och deliveryStatus=passed. Behandla aldrig not_run eller unknown som godkänt.'
         });
       }
     } catch (error) {

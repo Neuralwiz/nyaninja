@@ -728,11 +728,11 @@ export function reduceMission(current, event) {
         actionDigest, capsuleSha256, sourceRevision: payload.sourceRevision,
         requiredChecks: Object.freeze([...requiredChecks]),
         checks: Object.freeze(requiredChecks.map(id => Object.freeze({
-          id, status: 'not_run', attempt: 0, evidenceDigest: null, artifactDigest: null,
+          id, status: 'not_run', attempt: 0, evidenceDigest: null, artifactDigest: null, screenshotDigest: null,
           verifierDigest: null, verifierResultDigest: null, reason: null, verifierId: null
         }))),
         attempt: 0, snapshotDigest: null, startedAt: null, completedAt: null,
-        finalEvidenceDigest: null, status: 'awaiting_verification'
+        finalEvidenceDigest: null, delivery: null, deliveryDigest: null, deliveryStatus: null, status: 'awaiting_verification'
       });
       break;
     }
@@ -748,10 +748,10 @@ export function reduceMission(current, event) {
       repairVerification = Object.freeze({
         ...repairVerification, status: 'running', attempt: payload.attempt,
         snapshotDigest: payload.snapshotDigest, startedAt: event.occurredAt,
-        completedAt: null, finalEvidenceDigest: null,
+        completedAt: null, finalEvidenceDigest: null, delivery: null, deliveryDigest: null, deliveryStatus: null,
         checks: Object.freeze(REPAIR_VERIFICATION_CHECKS.map(id => Object.freeze({
           id, status: 'not_run', attempt: payload.attempt,
-          evidenceDigest: null, artifactDigest: null, verifierDigest: null,
+          evidenceDigest: null, artifactDigest: null, screenshotDigest: null, verifierDigest: null,
           verifierResultDigest: null, reason: null, verifierId: null
         })))
       });
@@ -772,6 +772,8 @@ export function reduceMission(current, event) {
           (payload.evidenceDigest != null && !/^[a-f0-9]{64}$/.test(payload.evidenceDigest)) ||
           (['passed', 'failed'].includes(payload.status) && !/^[a-f0-9]{64}$/.test(payload.evidenceDigest ?? '')) ||
           (payload.artifactDigest != null && !/^[a-f0-9]{64}$/.test(payload.artifactDigest)) ||
+          (payload.screenshotDigest != null && !/^[a-f0-9]{64}$/.test(payload.screenshotDigest)) ||
+          (checkId === 'compiled_artifact_browser_run' && payload.status === 'passed' && !/^[a-f0-9]{64}$/.test(payload.screenshotDigest ?? '')) ||
           (checkId === 'project_build' && payload.status === 'passed' &&
             !/^[a-f0-9]{64}$/.test(payload.artifactDigest ?? '')) ||
           (checkId === 'compiled_artifact_browser_run' && payload.status === 'passed' &&
@@ -795,7 +797,7 @@ export function reduceMission(current, event) {
       const checks = repairVerification.checks.map(check => check.id === checkId ? Object.freeze({
         id: checkId, status: payload.status, attempt: payload.attempt,
         evidenceDigest: payload.evidenceDigest ?? null, artifactDigest: payload.artifactDigest ?? null,
-        verifierDigest: payload.verifierDigest ?? null, verifierResultDigest: payload.verifierResultDigest ?? null,
+        screenshotDigest: payload.screenshotDigest ?? null, verifierDigest: payload.verifierDigest ?? null, verifierResultDigest: payload.verifierResultDigest ?? null,
         reason: payload.reason ?? null, verifierId: payload.verifierId ?? null
       }) : check);
       repairVerification = Object.freeze({ ...repairVerification, checks: Object.freeze(checks) });
@@ -820,8 +822,84 @@ export function reduceMission(current, event) {
           !/^[a-f0-9]{64}$/.test(evidenceDigest) || !consistent) {
         fail('MISSION_REPAIR_VERIFICATION_COMPLETION_INVALID');
       }
+      let delivery = null;
+      let deliveryDigest = null;
+      let deliveryStatus = null;
+      if (payload.delivery !== undefined) {
+        const candidate = payload.delivery;
+        const expectedChecks = repairVerification.checks.map(check => ({
+          id: check.id, status: check.status,
+          ...(check.evidenceDigest ? { evidenceDigest: check.evidenceDigest } : {}),
+          ...(check.artifactDigest ? { artifactDigest: check.artifactDigest } : {}),
+          ...(check.screenshotDigest ? { screenshotDigest: check.screenshotDigest } : {}),
+          ...(check.verifierDigest ? { verifierDigest: check.verifierDigest } : {}),
+          ...(check.verifierResultDigest ? { verifierResultDigest: check.verifierResultDigest } : {}),
+          ...(check.reason ? { reason: check.reason } : {}),
+          ...(check.verifierId ? { verifierId: check.verifierId } : {})
+        }));
+        const runnerStatus = candidate?.runnerEvidenceStatus;
+        const runnerEvidence = candidate?.runnerEvidence;
+        const expectedDeliveryStatus = status === 'failed' || runnerStatus === 'failed' ? 'failed'
+          : runnerStatus === 'unknown' ? 'unknown' : status;
+        const digestMatches = isRecord(candidate) &&
+          /^[a-f0-9]{64}$/.test(payload.deliveryDigest ?? '') &&
+          createHash('sha256').update(canonicalJson(candidate)).digest('hex') === payload.deliveryDigest;
+        const runnerEvidenceValid = ['verified', 'not_run', 'unknown', 'failed'].includes(runnerStatus) &&
+          Array.isArray(runnerEvidence) && runnerEvidence.length <= 64 &&
+          (runnerStatus !== 'not_run' || runnerEvidence.length === 0) &&
+          (runnerStatus !== 'verified' || (runnerEvidence.length > 0 && runnerEvidence.every(item =>
+            isRecord(item) && item.evidenceSchema === 'nyaninja/runner-mission-evidence/v1' &&
+            /^runner_ev_[a-f0-9]{64}$/.test(item.evidenceId ?? '') &&
+            typeof item.taskId === 'string' && item.taskId.trim() &&
+            item.planDigest === (current.planDigest ?? null) &&
+            typeof item.claimId === 'string' && item.claimId.trim() &&
+            /^[a-f0-9]{32}$/.test(item.runnerJobId ?? '') &&
+            Number.isSafeInteger(item.runnerActivitySeq) && item.runnerActivitySeq > 0 &&
+            Number.isSafeInteger(item.taskSettlementSeq) && item.taskSettlementSeq > item.runnerActivitySeq &&
+            item.missionFence?.missionId === event.missionId &&
+            item.missionFence?.runId === item.runId &&
+            typeof item.missionFence?.attemptId === 'string' && item.missionFence.attemptId.trim() &&
+            Number.isSafeInteger(item.missionFence?.generation) && item.missionFence.generation > 0 &&
+            /^[a-f0-9]{40,64}$/i.test(item.sourceCommitSha ?? '') &&
+            /^[a-f0-9]{64}$/.test(item.payloadDigest ?? '') &&
+            /^[a-f0-9]{64}$/.test(item.resultDigest ?? '') &&
+            /^[a-f0-9]{64}$/.test(item.receiptDigest ?? '') &&
+            /^[a-f0-9]{64}$/.test(item.artifactDigest ?? '') &&
+            typeof item.verifierId === 'string' && item.verifierId.trim() &&
+            typeof item.attestationRequired === 'boolean' &&
+            /^[a-f0-9]{64}$/.test(item.evaluatorSha256 ?? '') &&
+            /^[a-f0-9]{64}$/.test(item.verifierEvidenceDigest ?? '') &&
+            (item.attestationRequired !== true || [item.verifierProfileDigest, item.implementationSha256,
+              item.environmentSha256, item.challengeDigest, item.attestationDigest].every(value => /^[a-f0-9]{64}$/.test(value ?? ''))))));
+        if (!digestMatches || candidate.schema !== 'nyaninja/mission-delivery-evidence/v1' ||
+            candidate.projectId !== event.projectId || candidate.missionId !== event.missionId ||
+            candidate.actionDigest !== actionDigest || candidate.capsuleSha256 !== capsuleSha256 ||
+            candidate.sourceRevision !== repairVerification.sourceRevision ||
+            candidate.snapshotDigest !== repairVerification.snapshotDigest ||
+            candidate.attempt !== repairVerification.attempt ||
+            candidate.planDigest !== (current.planDigest ?? null) ||
+            !runnerEvidenceValid || candidate.status !== expectedDeliveryStatus ||
+            payload.deliverySchema !== candidate.schema || payload.deliveryStatus !== candidate.status ||
+            payload.deliveryDigest !== evidenceDigest ||
+            canonicalJson(candidate.checks) !== canonicalJson(expectedChecks) ||
+            (candidate.status === 'passed' && status !== 'passed')) {
+          fail('MISSION_REPAIR_DELIVERY_PROJECTION_INVALID');
+        }
+        delivery = Object.freeze({
+          ...candidate,
+          checks: Object.freeze(candidate.checks.map(check => Object.freeze({ ...check }))),
+          runnerEvidence: Object.freeze(candidate.runnerEvidence.map(item => Object.freeze({
+            ...item, missionFence: item.missionFence ? Object.freeze({ ...item.missionFence }) : null
+          })))
+        });
+        deliveryDigest = payload.deliveryDigest;
+        deliveryStatus = candidate.status;
+      } else if (payload.deliverySchema !== undefined || payload.deliveryDigest !== undefined || payload.deliveryStatus !== undefined) {
+        fail('MISSION_REPAIR_DELIVERY_PROJECTION_INVALID');
+      }
       repairVerification = Object.freeze({
-        ...repairVerification, status, completedAt: event.occurredAt, finalEvidenceDigest: evidenceDigest
+        ...repairVerification, status, completedAt: event.occurredAt, finalEvidenceDigest: evidenceDigest,
+        delivery, deliveryDigest, deliveryStatus
       });
       break;
     }

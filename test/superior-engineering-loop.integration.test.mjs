@@ -39,7 +39,7 @@ function successfulBuild() {
     browserStatus: 'inspected',
     browserEvidence: {
       artifactDigest, status: 'inspected', errorCount: 0,
-      readyState: 'complete', screenshotCaptured: true
+      readyState: 'complete', screenshotCaptured: true, screenshotDigest: 'f'.repeat(64)
     }
   };
 }
