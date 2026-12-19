@@ -8,7 +8,6 @@ const MAX_FILES = 1200;
 const MAX_INVENTORY = 5000;
 const MAX_INSPECTED_BYTES = 8 * 1024 * 1024;
 const MAX_FILE_BYTES = 256 * 1024;
-const MAX_MODULES = 1200;
 const SOURCE_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx', '.mts', '.cts']);
 const GENERATED = /(^|\/)(?:node_modules|\.git|dist|build|coverage|\.next|\.turbo|\.cache|vendor)(?:\/|$)/i;
 const BUILTINS = new Set([...builtinModules, ...builtinModules.map(name => 'node:' + name)]);
@@ -172,13 +171,16 @@ export async function inspectProjectSourceMap({ files = [], readFile, maxFiles =
   for (const edge of edges) inbound.set(edge.to, (inbound.get(edge.to) ?? 0) + 1);
   const body = {
     schema: PROJECT_SOURCE_MAP_SCHEMA,
-    status: integrityFailures.length ? 'incomplete' :
-      truncatedByFileCount || truncatedByByteCount || readFailures.length ? 'partial' :
+    status: integrityFailures.length || invalidInventoryEntries.length ? 'incomplete' :
+      truncatedByFileCount || truncatedByByteCount || readFailures.length || oversizedSourceFiles.length ? 'partial' :
       modules.length ? 'inspected' : 'unknown',
     coverage: {
       inventorySource: 'workspace_file_inventory',
-      sourceFilesSeen: inventory.length,
+      sourceFilesSeen: sourceCandidates.length,
+      sourceFilesEligible: inventory.length,
       sourceFilesSelected: selected.length,
+      oversizedSourceFileCount: oversizedSourceFiles.length,
+      invalidInventoryEntryCount: invalidInventoryEntries.length,
       modulesInspected: modules.length,
       sourceBytesInspected: inspectedBytes,
       truncatedByFileCount, truncatedByByteCount,
