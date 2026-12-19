@@ -47,6 +47,7 @@ export async function waitForGitHubCheck({
   let lastState = "";
 
   while (now() <= deadline) {
+    let retryDelayMs = pollMs;
     try {
       const [checkResponse, workflowResponse] = await Promise.all([
         fetcher(checkEndpoint, requestOptions()),
@@ -57,7 +58,18 @@ export async function waitForGitHubCheck({
         const retryable = failedResponse.status === 429 || failedResponse.status >= 500 ||
           (failedResponse.status === 403 && failedResponse.headers?.get?.("x-ratelimit-remaining") === "0");
         if (!retryable) throw new Error("GITHUB_CI_API_HTTP_" + failedResponse.status);
+        const retryAfter = failedResponse.headers?.get?.("retry-after");
+        const reset = failedResponse.headers?.get?.("x-ratelimit-reset");
+        const retrySeconds = retryAfter == null ? NaN : Number(retryAfter);
+        const retryDate = retryAfter == null ? NaN : Date.parse(retryAfter);
+        const resetSeconds = reset == null ? NaN : Number(reset);
+        if (Number.isFinite(retrySeconds) && retrySeconds >= 0) retryDelayMs = Math.max(retryDelayMs, retrySeconds * 1000);
+        else if (Number.isFinite(retryDate)) retryDelayMs = Math.max(retryDelayMs, retryDate - now());
+        if (failedResponse.headers?.get?.("x-ratelimit-remaining") === "0" && Number.isFinite(resetSeconds)) {
+          retryDelayMs = Math.max(retryDelayMs, resetSeconds * 1000 - now());
+        }
         lastState = "GitHub API temporarily unavailable (" + failedResponse.status + ")";
+        if (retryDelayMs > deadline - now()) throw new Error("GITHUB_CI_RATE_LIMIT_BEYOND_DEADLINE");
       } else {
         const [checkBody, workflowBody] = await Promise.all([checkResponse.json(), workflowResponse.json()]);
         if (!Array.isArray(checkBody?.check_runs)) throw new Error("GITHUB_CI_CHECK_RUNS_INVALID");
@@ -149,7 +161,7 @@ export async function waitForGitHubCheck({
     const remaining = deadline - now();
     if (remaining <= 0) break;
     log(lastState);
-    await sleep(Math.min(pollMs, remaining));
+    await sleep(Math.min(retryDelayMs, remaining));
   }
 
   throw new Error("GITHUB_CI_WAIT_TIMEOUT:" + lastState);
