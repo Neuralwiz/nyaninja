@@ -283,7 +283,7 @@ export async function runAgent({
  }
  const record=async entry=>{const registeredTool=entry?.kind==='tool'?registry.get(entry.name):null;const journalEntry=registeredTool?.contractDigest?{...entry,contractDigest:registeredTool.contractDigest}:entry;const receipt=await journal.append(journalEntry);allReceipts.push(receipt);return receipt;};
  const chooseAdaptiveStrategy=async({toolName,diagnosis,failedStatus,failureCode})=>{
-  const environment=observeAdaptiveEnvironment({registry,toolCapabilities});
+  const environment=observeAdaptiveEnvironment({registry,toolCapabilities,suppressedToolNames:[...suppressedTools.keys()]});
   const projectId=missionIdentity?.projectId??null;
   const learningScope=adaptiveStrategyLearningScope({environment,failedToolName:toolName,failureSignature:failureCode,projectId});
   let admittedLessons=[],learningLookupStatus=learningScope?'reader_unavailable':'scope_unavailable';
@@ -768,7 +768,7 @@ export async function runAgent({
     }
     // A provider-backed, read-only reconciliation may prove that an interrupted effect completed.
     // It may never authorize replay; ambiguous or absent evidence leaves the operation unknown.
-    if(prior.status==='unknown'&&prior.contractDigest===tool.contractDigest&&typeof tool.reconcile==='function') {
+    if(prior.status==='unknown'&&prior.contractDigest===tool.contractDigest&&typeof tool.reconcile==='function'&&remainingRunMs()>0&&!signal?.aborted) {
      let reconciliation=null;
      try { reconciliation=await withTimeout(reconcileSignal=>tool.reconcile(call.arguments,{runId,operationId:prior.operationId??key,executionId:prior.executionId??null,idempotencyKey:key,signal:reconcileSignal}),Math.max(1,Math.min(tool.timeoutMs,remainingRunMs())), 'TOOL_RECONCILIATION_TIMEOUT',signal); }
      catch { reconciliation=null; }
