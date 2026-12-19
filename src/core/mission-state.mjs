@@ -866,6 +866,7 @@ export function reduceMission(current, event) {
             /^[a-f0-9]{64}$/.test(item.receiptDigest ?? '') &&
             /^[a-f0-9]{64}$/.test(item.artifactDigest ?? '') &&
             typeof item.verifierId === 'string' && item.verifierId.trim() &&
+            typeof item.attestationRequired === 'boolean' &&
             /^[a-f0-9]{64}$/.test(item.evaluatorSha256 ?? '') &&
             /^[a-f0-9]{64}$/.test(item.verifierEvidenceDigest ?? '') &&
             (item.attestationRequired !== true || [item.verifierProfileDigest, item.implementationSha256,
