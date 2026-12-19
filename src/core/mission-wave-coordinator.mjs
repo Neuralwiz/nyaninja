@@ -64,7 +64,7 @@ export function createMissionWaveCoordinator({
         readiness: prepared.readiness
       };
     },
-    async startNextWave({ projectId, missionId, plan, correlationId } = {}) {
+    async startNextWave({ projectId, missionId, plan, correlationId, authorization = null } = {}) {
       if (!isRecord(plan) || plan.projectId !== projectId || plan.missionId !== missionId ||
           typeof correlationId !== 'string' || !correlationId.trim() || correlationId.length > 160) {
         fail('MISSION_WAVE_INPUT_INVALID');
@@ -76,7 +76,7 @@ export function createMissionWaveCoordinator({
       const approval = await authorizeWave({
         projectId, missionId, nextWaveIndex: mission.waveIndex + 1,
         previousPlanDigest: mission.planDigest, previousWaveEvidenceDigest,
-        plan
+        plan, authorization
       });
       if (!isRecord(approval) || approval.approved !== true ||
           typeof approval.ownerId !== 'string' || !approval.ownerId.trim() || approval.ownerId.length > 160 ||
