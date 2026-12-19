@@ -65,6 +65,8 @@ const SYMBOL_UNITS = Object.freeze({
   [String.fromCharCode(8364)]: [String.fromCharCode(8364), ...UNIT_ALIASES.eur],
   [String.fromCharCode(163)]: [String.fromCharCode(163), ...UNIT_ALIASES.gbp]
 });
+const ALL_UNIT_TOKENS = [...new Set([...Object.values(UNIT_ALIASES).flat(), ...Object.values(SYMBOL_UNITS).flat()])];
+
 function hasNearbyToken(corpus, number, tokens) {
   const pattern = new RegExp('(?<![\\d.])' + number.replace(/\./g, '\\.') + '(?![\\d]|\\.\\d)', 'g');
   for (const match of corpus.matchAll(pattern)) {
@@ -74,7 +76,7 @@ function hasNearbyToken(corpus, number, tokens) {
     const windowEnd = Math.min(corpus.length, numberEnd + 12);
     const window = corpus.slice(windowStart, windowEnd);
     let closest = null;
-    for (const token of tokens) {
+    for (const token of ALL_UNIT_TOKENS) {
       const normalized = squash(token);
       let offset = window.indexOf(normalized);
       while (offset !== -1) {
