@@ -590,3 +590,39 @@ h1 span {
     font-size:9px
   }
 }
+
+
+/* Verified repository handoff: one explicit import action, then a direct return to chat. */
+.snapshot-row {
+  grid-template-columns:minmax(0,1fr) auto auto auto;
+}
+.snapshot-materialize,.snapshot-continue {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  min-height:36px;
+  padding:0 12px;
+  border:1px solid rgba(234,185,91,.28);
+  border-radius:9px;
+  background:rgba(234,185,91,.075);
+  color:#efd39a;
+  font:600 10px var(--font);
+  cursor:pointer;
+  transition:background .16s ease,border-color .16s ease,color .16s ease;
+}
+.snapshot-materialize:hover:not(:disabled),.snapshot-continue:hover {
+  border-color:rgba(234,185,91,.52);
+  background:rgba(234,185,91,.14);
+  color:#fff0ca;
+}
+.snapshot-materialize:disabled { opacity:.62; cursor:default; }
+.snapshot-materialize:focus-visible,.snapshot-continue:focus-visible {
+  outline:2px solid var(--gold);
+  outline-offset:3px;
+}
+.snapshot-continue { margin-left:8px; min-height:28px; }
+@media(max-width:700px) {
+  .snapshot-row { grid-template-columns:minmax(0,1fr); gap:8px; }
+  .snapshot-materialize { justify-self:start; }
+  .snapshot-row span,.snapshot-row code { overflow-wrap:anywhere; }
+}
