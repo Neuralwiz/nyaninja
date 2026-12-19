@@ -157,7 +157,7 @@ export function reduceMission(current, event) {
   let missionExecutionBindingDigest = current.missionExecutionBindingDigest ?? null;
   let requirementContract = current.requirementContract ?? null;
   let waveIndex = Number.isSafeInteger(current.waveIndex) ? current.waveIndex : (current.planDigest ? 1 : 0);
-  let waveHistory = Array.isArray(current.waveHistory) ? [...current.waveHistory] : (current.planDigest ? [{ waveIndex, planDigest: current.planDigest, status: state === 'completed' ? 'completed' : 'active', startedAt: current.updatedAt, completedAt: state === 'completed' ? current.updatedAt : null, evidenceDigest: null }] : []);
+  let waveHistory = Array.isArray(current.waveHistory) ? [...current.waveHistory] : (current.planDigest ? [{ waveIndex, planDigest: current.planDigest, status: state === 'completed' ? 'completed' : 'active', startedAt: current.updatedAt, completedAt: state === 'completed' ? current.updatedAt : null, evidenceDigest: null, authorizationId: null }] : []);
 
   switch (event.type) {
     case 'mission.understanding_started':
@@ -207,7 +207,7 @@ export function reduceMission(current, event) {
       botProfileDigest = payload.botProfileDigest ?? null;
       missionExecutionBindingDigest = payload.missionExecutionBindingDigest ?? null;
       waveIndex = 1;
-      waveHistory = [{ waveIndex, planDigest, status: 'active', startedAt: event.occurredAt, completedAt: null, evidenceDigest: null }];
+      waveHistory = [{ waveIndex, planDigest, status: 'active', startedAt: event.occurredAt, completedAt: null, evidenceDigest: null, authorizationId: null }];
       state = 'planned';
       break;
     }
@@ -262,7 +262,7 @@ export function reduceMission(current, event) {
       botProfileDigest = payload.botProfileDigest ?? null;
       missionExecutionBindingDigest = payload.missionExecutionBindingDigest ?? null;
       waveIndex += 1;
-      waveHistory = [...waveHistory, { waveIndex, planDigest, status: 'active', startedAt: event.occurredAt, completedAt: null, evidenceDigest: payload.previousWaveEvidenceDigest }].slice(-100);
+      waveHistory = [...waveHistory, { waveIndex, planDigest, status: 'active', startedAt: event.occurredAt, completedAt: null, evidenceDigest: payload.previousWaveEvidenceDigest, authorizationId: payload.authorizationId }].slice(-100);
       checkpointId = null;
       pendingApproval = null;
       resumeState = null;
