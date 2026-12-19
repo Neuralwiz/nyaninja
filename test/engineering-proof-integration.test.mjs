@@ -37,6 +37,16 @@ test('failed verification prompts diagnosis rather than blind retry', () => {
   assert.equal(guard([write(), command('npm test', 1)]).reason, 'ENGINEERING_VERIFICATION_FAILED');
 });
 
+test('content-addressed product asset uploads require a fresh build verification', () => {
+  const guard = createEngineeringFinishGuard({ enabled: true });
+  const upload = {
+    kind: 'tool', name: 'project_asset_upload', status: 'ok', input: {},
+    output: { path: 'public/assets/brand.webp', sha256: 'a'.repeat(64), version: 2 }
+  };
+  assert.equal(guard([upload]).reason, 'ENGINEERING_CHANGES_NOT_VERIFIED');
+  assert.equal(guard([upload, command('npm run build', 0)]), null);
+});
+
 test('terminal workspace sync is treated as a source mutation', () => {
   const guard = createEngineeringFinishGuard({ enabled: true });
   const terminalWrite = {
