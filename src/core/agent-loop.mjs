@@ -63,6 +63,7 @@ export function memoryIdempotencyStore() {
   }
  };
 }
+// maxOpenPlanContinuations is a no-progress tolerance, not a total continuation cap.
 export function runPolicy({maxSteps=12,maxToolCalls=24,maxCallsPerStep=6,maxRunMs=180000,modelTimeoutMs=120000,modelIdleTimeoutMs=null,toolTimeoutMs=30000,maxToolInputChars=16000,maxModelRetries=2,maxModelTimeoutRetries=0,retryBaseDelayMs=250,
  stallNoteAfter=3,stallStopAfter=6,maxOpenPlanContinuations=2,maxContextChars=240000,budgetNoteStepsLeft=10,rebasedToolChars=6000,maxContextImages=4}={}) {
  return {maxSteps,maxToolCalls,maxCallsPerStep,maxRunMs,modelTimeoutMs,modelIdleTimeoutMs,toolTimeoutMs,maxToolInputChars,maxModelRetries,maxModelTimeoutRetries,retryBaseDelayMs,
@@ -135,7 +136,7 @@ export async function runAgent({
  // The run budget is active execution time, not wall-clock time. Persist its remainder
  // with the checkpoint so owner handoffs and Worker restarts do not consume it.
  let activeBudgetMs=policy.maxRunMs,activeStartedAt=started;
- let checkpointVersion=0,checkpointSequence=0,nextStep=1,toolCalls=0,stalled=0,openPlanContinuations=0,finishGuardContinuations=0,protocolRecoveries=0,forceFinal=null,timeNoteSent=false,checkpointDisabled=false;
+ let checkpointVersion=0,checkpointSequence=0,nextStep=1,toolCalls=0,stalled=0,openPlanNoProgressContinuations=0,lastPlanProgressSignature=null,finishGuardContinuations=0,protocolRecoveries=0,forceFinal=null,timeNoteSent=false,checkpointDisabled=false;
  let progressLedger=createProgressLedger(),inertiaController=createMissionInertiaController(),lastNoProgress=null;
  let messages=[...history,{role:'user',content:goal}],mission=missionMemory?createMissionMemory({goal}):null;
  let baseMessages=[...messages],lastStepStart=messages.length;
@@ -194,7 +195,8 @@ export async function runAgent({
    stalled=Number.isSafeInteger(checkpoint.stalled)?checkpoint.stalled:0;
    progressLedger=createProgressLedger(checkpoint.progress);
    inertiaController=createMissionInertiaController(checkpoint.inertia);
-   openPlanContinuations=Number.isSafeInteger(checkpoint.openPlanContinuations)?checkpoint.openPlanContinuations:0;
+   openPlanNoProgressContinuations=Number.isSafeInteger(checkpoint.openPlanNoProgressContinuations)?Math.max(0,checkpoint.openPlanNoProgressContinuations):0;
+   lastPlanProgressSignature=/^[a-f0-9]{64}$/.test(checkpoint.lastPlanProgressSignature??'')?checkpoint.lastPlanProgressSignature:null;
    forceFinal=checkpoint.forceFinal??null;
    timeNoteSent=checkpoint.timeNoteSent===true;
    lastStepStart=Number.isSafeInteger(checkpoint.lastStepStart)?checkpoint.lastStepStart:baseMessages.length;
@@ -325,7 +327,7 @@ export async function runAgent({
    return {
     schema:'nyaninja/agent-checkpoint/v1',runId:checkpointKey,sequence,nextStep:step+1,goalDigest,workspaceRevision,
     messages:structuredClone(savedMessages),baseMessages:structuredClone(checkpointMessages(baseMessages,level)),
-    mission:mission?structuredClone(mission):null,toolCalls,stalled,progress:progressLedger.snapshot(),inertia:inertiaController.snapshot(),openPlanContinuations,
+    mission:mission?structuredClone(mission):null,toolCalls,stalled,progress:progressLedger.snapshot(),inertia:inertiaController.snapshot(),openPlanNoProgressContinuations,lastPlanProgressSignature,
     // The latest step keeps its place counted from the end when older steps were left out.
     forceFinal,timeNoteSent,lastStepStart:Math.max(0,savedMessages.length-(messages.length-lastStepStart)),
     remainingActiveMs:remainingRunMs()
@@ -365,6 +367,24 @@ export async function runAgent({
  // Long-mission working memory (opt-in): plan, findings, stall and early-quit guards, context rebase.
  const planTool={...UPDATE_PLAN_TOOL,capabilities:[],effects:[],approvalPolicy:'policy',idempotency:'per_call'};
  const toolsForModel=()=>forceFinal?[]:[...registry.listForModel({capabilities:toolCapabilities}).filter(tool=>!suppressedTools.has(tool.name)),...(mission?[planTool]:[])];
+ let runtimeToolMapDigest=null;
+ const syncRuntimeToolMap=()=>{
+  const snapshot={
+   availableToolNames:toolsForModel().map(tool=>tool.name).sort(),
+   suppressedTools:[...suppressedTools.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([name,reason])=>({name,reason}))
+  };
+  const nextDigest=digest(canonicalJson(snapshot));
+  if(nextDigest===runtimeToolMapDigest)return;
+  const message={role:'system',content:'CURRENT RUNTIME TOOL MAP (per-call authoritative): '+JSON.stringify({...snapshot,digest:nextDigest})};
+  for(const list of [messages,baseMessages]){
+   const index=list.findIndex(item=>item?.role==='system'&&typeof item.content==='string'&&item.content.startsWith('CURRENT RUNTIME TOOL MAP (per-call authoritative):'));
+   if(index>=0)list[index]=message;
+   else list.splice(Math.max(0,list.length-1),0,message);
+  }
+  runtimeToolMapDigest=nextDigest;
+ };
+ syncRuntimeToolMap();
+ lastStepStart=messages.length;
  const withRemainingPlan=text=>mission?String(text??'')+remainingPlanText(mission):text;
  for(let step=nextStep;step<=policy.maxSteps;step++) {
   if(signal?.aborted)return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
@@ -406,6 +426,7 @@ export async function runAgent({
     let outputStarted=false;
     // Deep in a run the context is mostly English tool output; a short note, sent with every call after the
     // first and never stored, keeps what the owner reads in the owner's language and voice.
+    syncRuntimeToolMap();
     const callMessages=typeof voiceNote==='string'&&voiceNote&&step>1?[...messages,{role:'system',content:voiceNote}]:messages;
     response=await withTimeout((innerSignal,touch)=>model.complete({
      runId,step,messages:callMessages,tools:toolsForModel(),signal:innerSignal,
@@ -461,15 +482,40 @@ export async function runAgent({
   emit({type:'agent.model_completed',step,telemetry,responseKind:response?.kind||'invalid',toolNames:Array.isArray(response?.calls)?response.calls.map(call=>String(call?.name??'unknown')).slice(0,6):[]});
   if(response?.kind==='final'&&typeof response.text==='string') {
    const open=mission?openSteps(mission):[];
-   if(open.length&&!forceFinal&&openPlanContinuations<policy.maxOpenPlanContinuations&&step<policy.maxSteps) {
-    openPlanContinuations++;
-    await record({kind:'mission',name:'continue_open_plan',status:'ok',input:{step},output:{openSteps:open.length,continuation:openPlanContinuations}});
-    emit({type:'agent.plan_continuation',step,openSteps:open.length});
-    messages.push({role:'assistant',content:response.text});
-    messages.push({role:'system',content:'NOT FINISHED: your plan still has '+open.length+' open step(s):\n'+open.map(item=>'- '+item.id+'. '+item.title+' ('+item.status+')').join('\n')+
-     '\nContinue working on them now. If a step cannot or should not be done, mark it blocked or skipped with a short reason using update_plan, then give the final answer.'});
-    lastStepStart=messages.length;
-    continue;
+   if(open.length&&!forceFinal&&step<policy.maxSteps) {
+    // Continuation is limited by actual run budgets, not by an arbitrary total count.
+    // Only repeated final answers with no new successful tool evidence consume this guard.
+    const progressSignature=digest(JSON.stringify({
+     open:open.map(item=>({id:item.id,title:item.title,status:item.status})),
+     successfulToolReceipts:allReceipts.filter(receipt=>receipt.kind==='tool'&&receipt.status==='ok'&&receipt.name!=='update_plan').slice(-16).map(receipt=>receipt.id)
+    }));
+    openPlanNoProgressContinuations=lastPlanProgressSignature===null||lastPlanProgressSignature!==progressSignature
+     ?0:openPlanNoProgressContinuations+1;
+    lastPlanProgressSignature=progressSignature;
+    if(openPlanNoProgressContinuations<policy.maxOpenPlanContinuations) {
+     await record({kind:'mission',name:'continue_open_plan',status:'ok',input:{step},output:{
+      openSteps:open.length,noProgressContinuations:openPlanNoProgressContinuations,progressDigest:progressSignature
+     }});
+     emit({type:'agent.plan_continuation',step,openSteps:open.length,noProgressContinuations:openPlanNoProgressContinuations});
+     messages.push({role:'assistant',content:response.text});
+     const pivot=openPlanNoProgressContinuations>0
+      ?'No new successful tool evidence was recorded since the previous continuation. Change the method now: choose a different available tool or source, reduce the task to a testable probe, compare an independent route, or parallelize genuinely independent read-only work. Do not repeat the same action.'
+      :'Continue from the next open plan step. Reuse verified receipts; do not redo completed work. Prefer parallel execution only for independent read-only tasks.';
+     messages.push({role:'system',content:'NOT FINISHED: your plan still has '+open.length+' open step(s):\n'+open.map(item=>'- '+item.id+'. '+item.title+' ('+item.status+')').join('\n')+
+      '\n'+pivot+' If a step cannot or should not be done, mark it blocked or skipped with a concrete reason using update_plan. Do not claim completion while work remains.'});
+     lastStepStart=messages.length;
+     try { await saveCheckpoint(step); }
+     catch(error) {
+      if(error?.message==='AGENT_CHECKPOINT_VALUE_TOO_LARGE') {
+       await clearCheckpoint(); checkpointDisabled=true;
+       emit({type:'agent.checkpoint_unavailable',step,reason:'CHECKPOINT_PAYLOAD_TOO_LARGE'});
+      } else {
+       emit({type:'agent.checkpoint_failed',step,reason:String(error?.message??'AGENT_CHECKPOINT_PERSIST_FAILED')});
+       return {status:'blocked',reason:'AGENT_CHECKPOINT_PERSIST_FAILED',receipts:allReceipts,journal,...(mission?{mission}:{})};
+      }
+     }
+     continue;
+    }
    }
    // Domain finish guard (e.g. "the last change was never built and playtested"): one bounded,
    // receipt-based nudge back into the same loop, never a second agent.
