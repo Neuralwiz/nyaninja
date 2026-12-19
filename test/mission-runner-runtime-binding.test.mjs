@@ -45,7 +45,7 @@ function makeSnapshot({ repository = 'Neuralwiz/nyaninja', commit = 'c'.repeat(4
 
 function makeCoordinator({ record = makeSnapshot(), workspace = {
   schema: 'nyaninja/project-execution-snapshot/v1',
-  snapshotId: 'f'.repeat(32), revision: 8, manifestSha256: '1'.repeat(64)
+  snapshotId: 'f'.repeat(32), revision: 7, manifestSha256: '1'.repeat(64)
 } } = {}) {
   const calls = [];
   const importId = githubRepositoryWorkspaceImportId({
@@ -142,6 +142,17 @@ test('resolver rejects missing snapshots and unknown capabilities without creati
     projectId, task: { id: 'repair-1', goal: 'Fix test', capability: { id: 'other', version: '1' } }
   }), /MISSION_RUNNER_CAPABILITY_NOT_CONFIGURED/);
   assert.equal(coordinator.calls.some(item => item[0] === 'workspace'), false);
+});
+
+test('resolver rejects workspace changes made after the GitHub import receipt', async () => {
+  const coordinator = makeCoordinator({ workspace: {
+    schema: 'nyaninja/project-execution-snapshot/v1',
+    snapshotId: 'f'.repeat(32), revision: 8, manifestSha256: '1'.repeat(64)
+  } });
+  const resolver = createMissionRunnerJobResolver({ coordinator, capabilityBindings });
+  await assert.rejects(() => resolver({
+    projectId, task: { id: 'repair-1', goal: 'Fix test', capability: { id: 'code.repair', version: '1' } }
+  }), /MISSION_RUNNER_WORKSPACE_IMPORT_REVISION_MISMATCH/);
 });
 
 test('resolver rejects invalid workspace snapshot metadata', async () => {
