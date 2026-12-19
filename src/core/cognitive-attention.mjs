@@ -156,3 +156,38 @@ export function deriveAttentionSignalsFromJournal(entries, { limit = 48 } = {}) 
     };
   });
 }
+
+/** Convert timestamped sensor observations into advisory attention signals.
+ * The caller supplies trusted receipt metadata; this does not authenticate sensors.
+ * No physical control, permissions, or interrupt execution is performed.
+ */
+export function deriveAttentionSignalsFromObservations(observations, { nowMs, maxAgeMs = 5000 } = {}) {
+  if (!Array.isArray(observations) || observations.length > MAX_SIGNALS ||
+      !Number.isSafeInteger(nowMs) || nowMs < 0 ||
+      !Number.isSafeInteger(maxAgeMs) || maxAgeMs < 1) fail('OBSERVATION_ATTENTION_INPUT_INVALID');
+  const latest = new Map();
+  for (const row of observations) {
+    if (!isRecord(row) || typeof row.sourceId !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,55}$/.test(row.sourceId) ||
+        typeof row.subjectId !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,55}$/.test(row.subjectId) ||
+        !Number.isSafeInteger(row.observedAtMs) || row.observedAtMs < 0 || row.observedAtMs > nowMs ||
+        !['observed','inferred','synthetic'].includes(row.evidenceKind) ||
+        typeof row.digest !== 'string' || !/^[a-f0-9]{64}$/.test(row.digest) ||
+        !Number.isFinite(row.confidence) || row.confidence < 0 || row.confidence > 100 ||
+        !['changed','uncertain','stable'].includes(row.state)) fail('OBSERVATION_ATTENTION_ROW_INVALID');
+    const key = digest([row.sourceId,row.subjectId]);
+    const prior = latest.get(key);
+    if (prior && prior.observedAtMs === row.observedAtMs && digest(prior) !== digest(row)) fail('OBSERVATION_ATTENTION_CONFLICT');
+    if (!prior || row.observedAtMs > prior.observedAtMs) latest.set(key,row);
+  }
+  return [...latest.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([id,row])=>{
+    const age = nowMs-row.observedAtMs;
+    const stale = age >= maxAgeMs;
+    return {
+      id:'observation:'+id,kind:stale||row.state==='uncertain'?'knowledge_gap':'opportunity',
+      status:!stale&&row.state==='stable'?'resolved':'active',
+      severity:stale?45:row.state==='uncertain'?55:35,urgency:stale?45:35,impact:50,
+      confidence:row.confidence,freshness:Math.max(0,Math.round(100*(1-age/maxAgeMs))),goalRelevance:50,
+      evidence:[{kind:row.evidenceKind,ref:'observation:'+row.sourceId+':'+row.subjectId,digest:row.digest}]
+    };
+  });
+}
