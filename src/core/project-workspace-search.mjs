@@ -12,7 +12,7 @@ export async function searchProjectWorkspace({files=[],readFile,query,pathPrefix
   .sort((a,b)=>a.path.localeCompare(b.path));
  // Lexical hints, not parser-verified symbol identities.
  const declarationPattern=/^\s*(?:(?:export|default|declare|async|abstract)\s+)*(?:function\s*\*?\s*|class\s+|interface\s+|type\s+|enum\s+|(?:const|let|var)\s+)([\w$]+)/;
- const matches=[];const declarationCandidates=[];let filesScanned=0,totalMatches=0,totalChars=0,truncated=false;
+ const matches=[];const declarationCandidates=[];const importCandidates=[];let filesScanned=0,totalMatches=0,totalChars=0,truncated=false;
  const unreadPaths=[];
  for(const file of candidates){
   if(filesScanned+unreadPaths.length>=60||totalChars>=360000){truncated=true;break;}
@@ -35,6 +35,13 @@ export async function searchProjectWorkspace({files=[],readFile,query,pathPrefix
   const lines=result.content.split(/\r?\n/),fileMatches=[];
   for(let index=0;index<lines.length;index++){
    const line=lines[index];
+   // Static, single-line relative import/export hints only; no binding resolution.
+   if(importCandidates.length<maxResults&&/\.(?:[cm]?js|jsx|tsx?)$/i.test(file.path)){
+    const imported=/^\s*(?:import|export)\s+(.*?)\s+from\s+['"]([^'"]+)['"]/.exec(line);
+    if(imported&&imported[2].startsWith('.')&&imported[1].split(/[^\w$]+/).includes(query.trim())){
+     importCandidates.push({path:file.path,line:index+1,specifier:imported[2],bindingText:imported[1].slice(0,320),sha256:result.sha256??null,version:result.version??null});
+    }
+   }
    const column=line.toLocaleLowerCase('en-US').indexOf(needle);
    if(column<0)continue;
    totalMatches++;
@@ -49,7 +56,7 @@ export async function searchProjectWorkspace({files=[],readFile,query,pathPrefix
   schema:'nyaninja/project-workspace-search/v1',
   query:query.trim(),pathPrefix:pathPrefix||null,
   filesScanned,totalChars,totalMatches,unreadPaths,returnedMatches:matches.reduce((n,f)=>n+f.matches.length,0),
-  truncated:truncated||totalMatches>maxResults,matches,declarationCandidates,
+  truncated:truncated||totalMatches>maxResults,matches,declarationCandidates,importCandidates,
   note:'Literal search with lexical declaration candidates; references and bindings are not parser-resolved. Returned excerpts are source context, not execution or correctness evidence.'
  };
 }
