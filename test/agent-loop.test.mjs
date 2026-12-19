@@ -1133,13 +1133,14 @@ test('blocked terminal runtime is diagnosed and the model receives only real alt
  assert.ok(events.some(event=>event.type==='agent.tool_retry_suppressed'&&event.name==='terminal_exec'));
 });
 
-test('a capability that failed is removed from the next model tool catalog',async()=>{
- const catalogs=[];let turn=0,executions=0;
+test('a capability that failed is removed from the next model tool catalog and runtime self-map',async()=>{
+ const catalogs=[],runtimeMaps=[];let turn=0,executions=0;
  const registry=new ToolRegistry()
   .register({name:'terminal_exec',description:'Execute a terminal command',risk:'read',execute:async()=>{executions++;throw new Error('SHELL_EXECUTION_BLOCKED');}})
   .register({name:'web_read',description:'Read public web pages',risk:'read',execute:async()=>({ok:true})});
- const model={complete:async({tools})=>{
+ const model={complete:async({tools,messages})=>{
   catalogs.push(tools.map(tool=>tool.name));
+  runtimeMaps.push(messages.filter(message=>message.role==='system'&&message.content.startsWith('CURRENT RUNTIME TOOL MAP (per-call authoritative):')).map(message=>message.content));
   return ++turn===1
    ?{kind:'tool_calls',calls:[{id:'blocked-terminal',name:'terminal_exec',arguments:{command:'pwd'}}]}
    :{kind:'final',text:'I switched to the available web tool path.'};
@@ -1150,6 +1151,10 @@ test('a capability that failed is removed from the next model tool catalog',asyn
  assert.ok(catalogs[0].includes('terminal_exec'));
  assert.ok(!catalogs[1].includes('terminal_exec'),'the blocked capability must no longer be offered');
  assert.ok(catalogs[1].includes('web_read'),'unrelated alternatives remain available');
+ assert.ok(runtimeMaps[0][0].includes('terminal_exec'),'the initial self-map matches the first offered catalog');
+ assert.ok(!runtimeMaps[1][0].includes('terminal_exec'),'the next self-map no longer advertises the suppressed tool');
+ assert.ok(runtimeMaps[1][0].includes('SHELL_EXECUTION_BLOCKED'),'the self-map records the exact blocker');
+ assert.ok(runtimeMaps[1][0].includes('web_read'),'the self-map keeps unrelated available alternatives visible');
  assert.ok(result.receipts.some(receipt=>receipt.name==='terminal_exec'&&receipt.status==='failed'));
 });
 
