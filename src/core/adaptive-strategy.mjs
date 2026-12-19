@@ -11,7 +11,7 @@ const safeList = value => Array.isArray(value) ? [...new Set(value.filter(item =
 const hash = value => createHash('sha256').update(value).digest('hex');
 const EVALUATOR_CONTRACT = Object.freeze({
   schema: ADAPTIVE_STRATEGY_SCHEMA,
-  version: 2,
+  version: 3,
   ranking: 'capability-effect-overlap-plus-bounded-tool-history-plus-exact-scope-admitted-causal-lessons',
   evidence: 'tool-operation-receipts-are-not-goal-proof'
 });
@@ -146,6 +146,18 @@ export function rankAdaptiveStrategies({
         : 'lookup_not_attempted'
   };
   const suppressed = new Set(safeList(environment.suppressedToolNames));
+  // Rank only tools represented by the evidence-bound environment.
+  const observedTools = new Map(environment.tools.map(tool => [tool.name, tool]));
+  const matchesObservation = (name, tool) => {
+    const observed = observedTools.get(name);
+    return observed?.eligible === true && tool?.availability === true &&
+      observed.version === (safeText(tool.version, 64) ?? 'unknown') &&
+      observed.risk === tool.risk &&
+      canonicalJson(observed.capabilities) === canonicalJson(safeList(tool.capabilities)) &&
+      canonicalJson(observed.effects) === canonicalJson(safeList(tool.effects)) &&
+      observed.approvalPolicy === (safeText(tool.approvalPolicy, 24) ?? 'policy') &&
+      observed.idempotency === (safeText(tool.idempotency, 24) ?? 'unknown');
+  };
   const stopReason = diagnosis?.stopCurrentPath ? 'owner_or_integration_handoff_required'
     : diagnosis?.category === 'invalid_arguments' ? 'correct_arguments_before_changing_strategy'
     : failedStatus !== 'blocked' && failedTool?.risk !== 'read' ? 'non_read_effect_requires_reconciliation'
@@ -158,7 +170,7 @@ export function rankAdaptiveStrategies({
       const related = new Set(safeList(failedTool.capabilities));
       for (const name of registry.names()) {
         const tool = registry.get(name);
-        if (name === failedToolName || suppressed.has(name) || !allowedForRun(tool, enabled) || tool.risk !== 'read') continue;
+        if (name === failedToolName || suppressed.has(name) || !allowedForRun(tool, enabled) || !matchesObservation(name, tool) || tool.risk !== 'read') continue;
         const matchingCapabilities = safeList(tool.capabilities).filter(value => related.has(value));
         if (!matchingCapabilities.length) continue;
         inspectionCandidates.push({ toolName: name, matchingCapabilities });
@@ -176,7 +188,7 @@ export function rankAdaptiveStrategies({
   for (const name of registry.names()) {
     if (name === failedToolName || suppressed.has(name)) continue;
     const tool = registry.get(name);
-    if (!allowedForRun(tool, enabled)) continue;
+    if (!allowedForRun(tool, enabled) || !matchesObservation(name, tool)) continue;
     if ((RISK_LEVEL[tool.risk] ?? RISK_LEVEL.unknown) > (RISK_LEVEL[failedTool.risk] ?? RISK_LEVEL.unknown)) continue;
     const capabilities = safeList(tool.capabilities), effects = safeList(tool.effects);
     const matchingCapabilities = capabilities.filter(value => failedCapabilities.has(value));

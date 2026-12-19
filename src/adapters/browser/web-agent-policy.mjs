@@ -153,7 +153,7 @@ export function classifyBrowserActionRisk({ action, target = null, pageUrl = '',
   if (activates && target) {
     // A point inside a frame whose content could not be read: what the click would do is unknown, so it is not routine.
     if (target.crossFrame) reasons.push('UNVERIFIABLE_FRAME_TARGET');
-    const consequentialLabel = labels.consequential.test(label) && !labels.harmless.test(label);
+    const consequentialLabel = labels.consequential.test(label);
     if (consequentialLabel) reasons.push('CONSEQUENTIAL_LABEL');
     const submits = target.submitsForm || (action.type === 'press' && action.key === 'Enter' && target.form);
     if (submits && target.form?.method === 'post' && !target.form.password && !target.form.search) reasons.push('FORM_SUBMIT');
@@ -215,7 +215,7 @@ export function verifyBrowserAct({ action, evidence } = {}) {
   if (action.type === 'navigate' || action.type === 'reload') status = /^https?:/i.test(after.url ?? '') ? 'ok' : 'failed';
   else if (action.type === 'type') {
     const value = String((action.ref ? after.target?.value : after.active?.value) ?? '');
-    status = value === '[dold]' || value.includes(action.text) || (!action.ref && (changes.content || changes.game)) ? 'ok' : 'no_effect';
+    status = value === '[dold]' || (action.clear === false ? value === String((action.ref ? before?.target?.value : before?.active?.value) ?? '') + action.text : value === action.text) || (!action.ref && changes.game) ? 'ok' : 'no_effect';
   }
   else if (action.type === 'select') status = evidence.matched && after.target?.value === evidence.matched ? 'ok' : 'no_effect';
   else if (action.type === 'scroll') status = changes.scroll || changes.target || changes.content || changes.visual === true || changes.game ? 'ok' : 'no_effect';

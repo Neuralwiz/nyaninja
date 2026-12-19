@@ -174,3 +174,20 @@ test('browser task plan ranks only observed non-sensitive affordances and never 
   assert.equal(buildBrowserTaskPlan(snapshot, 'download invoices').status, 'no_matches');
   assert.equal(buildBrowserTaskPlan(snapshot, 'click button').status, 'insufficient_goal', 'generic control roles do not count as semantic matches');
 });
+
+test('task planning preserves submission approval for overlapping menu and action', async () => {
+  const { buildBrowserTaskPlan } = await import('../src/adapters/browser/website-intelligence.mjs');
+  const plan = buildBrowserTaskPlan({ nodes: [
+    { ref: 'e1', role: 'button', name: 'Publish report', submitsForm: true, hasPopup: 'menu' }
+  ] }, 'publish report');
+  assert.equal(plan.candidates.length, 1);
+  assert.equal(plan.candidates[0].ownerApprovalRequired, true);
+});
+test('task planning finds relevant observed controls beyond the compact map limit', async () => {
+  const { buildBrowserTaskPlan } = await import('../src/adapters/browser/website-intelligence.mjs');
+  const nodes = Array.from({length: 40}, (_, i) => ({ref: 'e'+i, role: 'button', name: 'Other control'}));
+  nodes.push({ref:'target', role:'button', name:'Download invoices'});
+  const snapshot = {nodes, websiteMap: buildWebsiteMap({nodes})};
+  assert.equal(snapshot.websiteMap.affordances.actions.length, 24);
+  assert.equal(buildBrowserTaskPlan(snapshot, 'download invoices').candidates[0].ref, 'target');
+});
