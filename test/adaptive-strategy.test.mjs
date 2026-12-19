@@ -175,3 +175,15 @@ test('runtime suppression changes environment identity and excludes failed inspe
   const alternative = rankAdaptiveStrategies({ environment, registry: registryValue, failedToolName: 'browser_read', failedStatus: 'failed', diagnosis: { category: 'transient_failure' } });
   assert.equal(alternative.selected, null);
 });
+
+ test('protected read failure exposes public discovery without granting private access', () => {
+  const value = registry();
+  value.register({name:'github_read',description:'Private repository read',risk:'read',capabilities:['repository.read'],effects:['observe.repository'],execute:async()=>({})});
+  const environment = observeAdaptiveEnvironment({registry:value,toolCapabilities:['repository.read','web.read'],suppressedToolNames:['browser_extract']});
+  const decision = rankAdaptiveStrategies({environment,registry:value,failedToolName:'github_read',diagnosis:{category:'authentication_required',stopCurrentPath:true},failedStatus:'blocked'});
+  assert.equal(decision.selected,null);
+  assert.equal(decision.reason,'owner_or_integration_handoff_required');
+  assert.ok(decision.inspectionCandidates.some(item=>item.toolName==='browser_read'));
+  assert.ok(!decision.inspectionCandidates.some(item=>item.toolName==='browser_write'));
+  assert.match(formatAdaptiveStrategyInstruction(decision),/Never bypass private access controls/);
+ });
