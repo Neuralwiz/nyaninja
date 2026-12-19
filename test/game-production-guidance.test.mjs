@@ -120,6 +120,8 @@ test('animation workflow selects one runtime and distinguishes still poses from 
     'ANIMATION RUNTIME ROUTING',
     'NyaKit.loadAnimation',
     'NyaKit.loadAtlasAnimation',
+    'verify the installed kit actually exposes the needed method',
+    'call game_install_runtime_kit',
     'do not install game_asset_animation_runtime as a second clock',
     'Only when the inspected project is genuinely incompatible with NyaKit',
     'Do not assume the current still-image provider creates animation strips',
