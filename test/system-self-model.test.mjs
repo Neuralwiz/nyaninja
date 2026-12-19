@@ -196,6 +196,17 @@ test('system context packet rejects graph tampering and reports unknown focus ID
     systemContextFocusCapabilityIds: ['does-not-exist']
   });
   assert.deepEqual(model.systemContext.scope.unknownFocusCapabilityIds, ['does-not-exist']);
+  const focused = buildSystemSelfModel({
+    runId: 'focused-context', registry: registryFixture(),
+    capabilityGraph: graph,
+    systemContextFocusCapabilityIds: ['agent-loop']
+  }).systemContext;
+  const focusedIds = focused.structureMap.map(item => item.id);
+  assert.equal(focused.scope.mode, 'focused_with_neighbors');
+  assert.ok(focusedIds.includes('mission-inertia'));
+  assert.ok(!focusedIds.includes('gameplay-reality-feedback'));
+  assert.equal(focused.integrityMap.missingRequiredInputCount, 0);
+  assert.equal(focused.integrityMap.totalMissingRequiredInputCount, 3);
 });
 
 
