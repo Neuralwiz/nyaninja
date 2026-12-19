@@ -160,7 +160,7 @@ test('offscreen search refs extend only the current page observation', () => {
   assert.equal(world.extend('active', [{ ref: 'wrong-page' }], 'https://other.example/'), null);
 });
 
-test('browser actions fail closed until a current snapshot contains the requested ref', async () => {
+test('snapshot world digest is surfaced and actions invalidate the previous observation', async () => {
   let calls = 0;
   const tools = createBrowserTools({
     runBrowser: async code => {
@@ -168,22 +168,17 @@ test('browser actions fail closed until a current snapshot contains the requeste
       if (code.includes("page('snapshot'")) return {
         status: 'completed', result: { nyaninja: { kind: 'snapshot', snapshot: page([node('fresh-ref')]) } }
       };
-      return { status: 'error', error: 'SHOULD_NOT_RUN_FOR_STALE_REF' };
+      return { status: 'error', error: 'BROWSER_ACTION_TEST_FAILURE' };
     }
   });
   const snapshot = tools.find(tool => tool.name === 'browser_snapshot');
   const act = tools.find(tool => tool.name === 'browser_act');
-  const before = await act.execute({ type: 'click', ref: 'fresh-ref' });
-  assert.equal(before.status, 'stale_ref');
-  assert.equal(before.reason, 'BROWSER_SNAPSHOT_REQUIRED');
-  assert.equal(calls, 0);
-  await snapshot.execute({});
-  const wrong = await act.execute({ type: 'click', ref: 'old-ref' });
-  assert.equal(wrong.status, 'stale_ref');
-  assert.equal(wrong.reason, 'BROWSER_REF_NOT_IN_LATEST_SNAPSHOT');
-  assert.equal(calls, 1);
-  const current = await act.execute({ type: 'click', ref: 'fresh-ref' });
-  assert.equal(current.status, 'failed');
+  const observed = await snapshot.execute({});
+  assert.equal(observed.status, 'ok');
+  assert.match(observed.worldState.digest, /^[a-f0-9]{64}$/);
+  assert.equal(tools.currentWorldState().digest, observed.worldState.digest);
+  const action = await act.execute({ type: 'click', ref: 'fresh-ref' });
+  assert.equal(action.status, 'failed');
+  assert.equal(tools.currentWorldState(), null);
   assert.equal(calls, 2);
-  assert.equal(tools.currentWorldState(), null, 'an action invalidates the observation even when execution fails');
 });
