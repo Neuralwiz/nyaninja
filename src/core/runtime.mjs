@@ -31,12 +31,12 @@ export function createNyaNinjaRuntime({
   runId, journal = null, store = memoryJournalStore(), idempotency = null, verifyPatternProof = null,
   specialists = [], botProfiles = [], projectId = null, missionId = null, attemptId = null, repository = null,
   sourceCommitSha = null, workspaceRevision = null, now = () => new Date(),
-  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null, executeWorkspaceTask = null, projectMemoryStore = null, verifyMissionTwinTrial = null, getMissionConcurrencyTelemetry = null, getMissionPostureSignals = null, missionRunnerExecutor = null, missionRunnerCapabilityBindings = [], missionWorkerModelFactory = null, missionWorkerMessageToolFactory = null
+  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null, executeWorkspaceTask = null, projectMemoryStore = null, verifyMissionTwinTrial = null, getMissionConcurrencyTelemetry = null, getMissionPostureSignals = null, missionPostureState = null, missionRunnerExecutor = null, missionRunnerCapabilityBindings = [], missionWorkerModelFactory = null, missionWorkerMessageToolFactory = null
 } = {}) {
   if (typeof runId !== 'string' || !runId.trim()) throw new Error('RUNTIME_RUN_ID_REQUIRED');
   if (getMissionConcurrencyTelemetry !== null && typeof getMissionConcurrencyTelemetry !== 'function') throw new Error('RUNTIME_CONCURRENCY_TELEMETRY_PROVIDER_INVALID');
   if (getMissionPostureSignals !== null && typeof getMissionPostureSignals !== 'function') throw new Error('RUNTIME_POSTURE_SIGNAL_PROVIDER_INVALID');
-  const missionPosture = createMissionPostureController();
+  const missionPosture = createMissionPostureController(missionPostureState);
   const trustedBotProfiles = normalizeBotProfiles(botProfiles);
   const sharedJournal = journal ?? new RunJournal({ runId, store, now, projectId, missionId, attemptId });
   const missionWorkerModelExecutor = typeof missionWorkerModelFactory === 'function'
@@ -125,29 +125,31 @@ export function createNyaNinjaRuntime({
 
   const runMissionGraph = async (input = {}) => {
     const storeForRun = input.store ?? missionTaskStore;
-    const getConcurrencyBudget = typeof getMissionConcurrencyTelemetry === 'function' || typeof getMissionPostureSignals === 'function'
-      ? async context => {
-          const telemetry = typeof getMissionConcurrencyTelemetry === 'function'
-            ? await getMissionConcurrencyTelemetry(context) : null;
-          const resourceBudget = telemetry
-            ? deriveMissionConcurrencyBudget({ telemetry, planMaxParallelism: context.planMaxParallelism })
-            : { maxParallelism: context.planMaxParallelism, source: 'plan-ceiling' };
-          if (typeof getMissionPostureSignals !== 'function') return resourceBudget;
-          const scope = 'mission:' + context.missionId;
-          const signals = await getMissionPostureSignals({ ...context, telemetry });
-          if (!Array.isArray(signals)) throw new Error('RUNTIME_POSTURE_SIGNALS_INVALID');
-          const posture = missionPosture.observe({ scope, signals });
-          return {
-            ...missionPosture.getConcurrencyBudget({
-              scope, planMaxParallelism: context.planMaxParallelism,
-              resourceMaxParallelism: resourceBudget.maxParallelism
-            }),
-            source: resourceBudget.source + '+posture',
-            posture: posture.level,
-            postureScore: posture.score
-          };
-        }
-      : input.getConcurrencyBudget;
+    const getConcurrencyBudget = async context => {
+      const telemetry = typeof getMissionConcurrencyTelemetry === 'function'
+        ? await getMissionConcurrencyTelemetry(context) : null;
+      const resourceBudget = telemetry
+        ? deriveMissionConcurrencyBudget({ telemetry, planMaxParallelism: context.planMaxParallelism })
+        : { maxParallelism: context.planMaxParallelism, source: 'plan-ceiling' };
+      const scope = 'mission:' + context.missionId;
+      // Refresh built-in journal attention on every dispatch decision. Optional
+      // external sensors add runner/resource observations; they do not replace it.
+      const readiness = await evaluateMissionReadiness({ scope });
+      if (typeof getMissionPostureSignals === 'function') {
+        const signals = await getMissionPostureSignals({ ...context, telemetry });
+        if (!Array.isArray(signals)) throw new Error('RUNTIME_POSTURE_SIGNALS_INVALID');
+        missionPosture.observe({ scope, signals });
+      }
+      return {
+        ...missionPosture.getConcurrencyBudget({
+          scope, planMaxParallelism: context.planMaxParallelism,
+          resourceMaxParallelism: resourceBudget.maxParallelism
+        }),
+        source: resourceBudget.source + '+attention-posture',
+        posture: missionPosture.getPosture(scope).level,
+        postureScore: readiness.posture.score
+      };
+    };
     const verifier = input.verifyTask ?? verifyMissionTask;
     const authorizer = input.authorizeTask ?? authorizeMissionTask;
     const pendingJournalWrites = [];
@@ -311,6 +313,39 @@ export function createNyaNinjaRuntime({
     return evaluateCognitiveAttention({ signals, currentFocusId, maxFocus });
   };
 
+  // Bridge journal-backed attention into the shared scoped readiness field.
+  // Only signals with observed journal receipts can raise protective posture.
+  const evaluateMissionReadiness = async ({ scope = missionId ? 'mission:' + missionId : 'run:' + runId,
+    currentFocusId = null, maxFocus = 5, limit = 48, nowMs = Date.now() } = {}) => {
+    const signals = deriveAttentionSignalsFromJournal(sharedJournal.entries, { limit });
+    const attention = await evaluateCognitiveAttention({ signals, currentFocusId, maxFocus });
+    const sourceById = new Map(signals.map(signal => [signal.id, signal]));
+    const postureSignals = attention.ranked.map(item => {
+      const source = sourceById.get(item.id);
+      const observed = source?.evidence?.some(evidence => evidence.kind === 'observed');
+      return {
+        id: 'attention:' + item.id,
+        score: item.score,
+        evidence: observed ? 'observed' : 'inferred',
+        ttlMs: item.kind === 'blocker' ? 45_000 : 30_000
+      };
+    });
+    const posture = missionPosture.observe({ scope, signals: postureSignals, nowMs });
+    const preparation = posture.level === 'protective'
+      ? ['pause_new_dispatch', 'preserve_current_checkpoint', 'require_fresh_verification_before_resume']
+      : posture.level === 'cautious'
+        ? ['reduce_parallelism', 'increase_observation', 'checkpoint_before_mutation', 'prepare_alternative_strategy']
+        : posture.level === 'alert'
+          ? ['increase_observation', 'prepare_alternative_strategy']
+          : ['continue_normal_observation'];
+    return Object.freeze({
+      schema: 'nyaninja/mission-readiness/v1', scope, posture, attention,
+      preparation: Object.freeze(preparation),
+      execution: 'not_performed',
+      permissionsChanged: false
+    });
+  };
+
   const recordCausalExperiment = async experiment => {
     const result = await recordCausalExperimentInJournal({ journal: sharedJournal, experiment });
     if (result.status !== 'admitted' || typeof projectMemoryStore?.remember !== 'function') {
@@ -388,6 +423,7 @@ export function createNyaNinjaRuntime({
     patternEngine,
     subNinja,
     runMissionTaskGraph: runMissionGraph,
+    evaluateMissionReadiness,
     getMissionPosture: (scope, nowMs) => missionPosture.getPosture(scope, nowMs),
     getMissionPostureSnapshot: () => missionPosture.snapshot(),
     createMissionTaskWorkspace: createTaskWorkspaceForRun,
