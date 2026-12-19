@@ -80,11 +80,15 @@ export function verifyMissionDeliveryEvidence(delivery, expectedDigest, expected
     !/^[a-f0-9]{64}$/.test(item.resultDigest ?? '') ||
     !/^[a-f0-9]{64}$/.test(item.receiptDigest ?? '') ||
     !/^[a-f0-9]{64}$/.test(item.artifactDigest ?? '') ||
+    item.evidenceSchema !== 'nyaninja/runner-mission-evidence/v1' ||
+    !/^runner_ev_[a-f0-9]{64}$/.test(item.evidenceId ?? '') ||
     typeof item.verifierId !== 'string' || !item.verifierId.trim() ||
     !/^[a-f0-9]{64}$/.test(item.evaluatorSha256 ?? '') ||
     !/^[a-f0-9]{64}$/.test(item.verifierEvidenceDigest ?? '') ||
     (item.attestationDigest != null && !/^[a-f0-9]{64}$/.test(item.attestationDigest)) ||
-    (item.verifierProfileDigest != null && !/^[a-f0-9]{64}$/.test(item.verifierProfileDigest))
+    (item.verifierProfileDigest != null && !/^[a-f0-9]{64}$/.test(item.verifierProfileDigest)) ||
+    (item.attestationRequired === true && ![item.verifierProfileDigest, item.implementationSha256,
+      item.environmentSha256, item.challengeDigest, item.attestationDigest].every(value => /^[a-f0-9]{64}$/.test(value ?? '')))
   )) return unknown('MISSION_DELIVERY_RUNNER_EVIDENCE_INVALID');
   if (!Array.isArray(delivery.checks) || delivery.checks.length !== CHECKS.length) {
     return unknown('MISSION_DELIVERY_CHECK_SET_INCOMPLETE');
