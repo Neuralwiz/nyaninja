@@ -148,15 +148,17 @@ export function compareGameplayRealityRuns({ baseline, candidate } = {}) {
   const regressions = rows.filter(row => row.outcome === 'regression');
   const improvements = rows.filter(row => row.outcome === 'improvement');
   const unresolved = rows.filter(row => row.outcome === 'unresolved');
+  const candidateFailures = rows.filter(row => row.candidate === 'failed');
   const candidateComplete = rows.every(row => row.candidate === 'proven');
   const status = regressions.length ? 'candidate_regressed'
-    : candidateComplete ? 'candidate_ready_for_review'
-      : 'evidence_required';
+    : candidateFailures.length ? 'repair_required'
+      : candidateComplete ? 'candidate_ready_for_review'
+        : 'evidence_required';
 
   return Object.freeze({
     schema: 'nyaninja/gameplay-reality-comparison/v1',
     status,
-    candidateDisposition: status === 'candidate_regressed' ? 'repair_required'
+    candidateDisposition: ['candidate_regressed', 'repair_required'].includes(status) ? 'repair_required'
       : status === 'evidence_required' ? 'more_evidence_required'
         : 'eligible_for_review',
     baselineArtifactDigest: baseline.artifactDigest,
