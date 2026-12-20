@@ -204,7 +204,8 @@ export function rankAdaptiveStrategies({
     const approvalPenalty = requiresOwnerApproval ? 15 : 0;
     const causalLessonBonus = Math.min(20, learnedLessons.length * 10);
     const score = matchingCapabilities.length * 100 + matchingEffects.length * 20 +
-      history.ok * 2 - history.failed * 3 - history.unknown * 8 - riskPenalty - approvalPenalty + causalLessonBonus;
+      history.ok * 2 - history.failed * 3 - history.unknown * 8 - history.blocked * 4 -
+      (history.lastStatus === 'blocked' ? 8 : 0) - riskPenalty - approvalPenalty + causalLessonBonus;
     candidates.push({
       toolName: name, score, matchingCapabilities, matchingEffects, risk: tool.risk, requiresOwnerApproval,
       learnedLessonCount: learnedLessons.length, learnedLessonIds: learnedLessons.map(lesson => lesson.lessonId),
