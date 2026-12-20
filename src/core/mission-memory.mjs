@@ -200,6 +200,12 @@ export function missionBrief(memory, receipts, { step, maxSteps, toolCalls, maxT
     'MISSION BRIEF — the conversation was compacted (' + reason + '). This brief, the owner messages above and the latest tool results below are your full working context. ' +
       'Receipts listed here record observed outcomes, including failures and blocked actions. Do not treat failed or partial reads as completed work. Revalidate observations when the revision changes; continue from the next open plan step.',
     planText(memory),
+    ...((memory.plan ?? []).some(item => item.status === 'done' && Array.isArray(item.receipts) && !item.receipts.length)
+      ? ['EVIDENCE REVIEW: completed steps without successful tool references: ' +
+        memory.plan.filter(item => item.status === 'done' && Array.isArray(item.receipts) && !item.receipts.length)
+          .map(item => item.id + '. ' + item.title).join('; ') +
+        '. For claims of external work, inspect relevant receipts or perform targeted verification. Pure reasoning does not require a tool. Do not repeat work solely to obtain a receipt.']
+      : []),
     'Progress: step ' + step + ' of ' + maxSteps + ', ' + toolCalls + ' of ' + maxToolCalls + ' tool calls used, ' + Math.round((elapsedMs ?? 0) / 1000) + ' s elapsed.',
     'Receipts so far (newest last):\n' + (receiptDigest(receipts) || '(none)')
   ].join('\n\n');
