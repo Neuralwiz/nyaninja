@@ -1,3 +1,5 @@
+import { compareExperiment } from './experiment-comparison.mjs';
+
 /**
  * Evidence-led, game-specific quality decisions.
  *
@@ -172,6 +174,17 @@ export function evaluateGameQualityDecision(input = {}) {
     })),
     caveat: 'Relative action ranking only. This decision does not certify game quality, prove an observation, or execute the selected tool.'
   };
+}
+
+/**
+ * Internal integration point for runtime-owned experiment observations.
+ * The caller must authenticate receipts and establish equivalent scenarios.
+ * Never expose this as a model-supplied promotion decision.
+ */
+export function evaluateGameQualityExperiment({ decisionInput, objectives, baseline, candidate }) {
+  const decision = evaluateGameQualityDecision(decisionInput);
+  const comparison = compareExperiment({ objectives, baseline, candidate });
+  return { decision, comparison, promotionAuthorized: false };
 }
 
 /** Operator tool that records each decision in the existing mission journal. */
