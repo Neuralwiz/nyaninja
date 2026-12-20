@@ -5129,7 +5129,11 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
           const diagnostic = budgetReceipt?.output;
           if (Number.isSafeInteger(diagnostic?.remainingMicroUsd) && diagnostic.remainingMicroUsd >= 0 &&
               Number.isSafeInteger(diagnostic?.requestedMicroUsd) && diagnostic.requestedMicroUsd >= 0) {
-            answer += '\n\nÅterstående uppdragsbudget: 
+            answer += '\n\nÅterstående uppdragsbudget (USD): ' + (diagnostic.remainingMicroUsd / 1e6).toFixed(4) +
+              '. Reservation som krävdes (USD): ' + (diagnostic.requestedMicroUsd / 1e6).toFixed(4) + '.';
+            if (diagnostic.remainingMicroUsd === 0) answer += ' Uppdragets budget är förbrukad.';
+          }
+          if (candidates) answer += '\n\nKällorna nedan är underlag för fortsatt granskning, inte ett verifierat slutsvar.';
         }
         else answer = 'Agentkörningen stoppades säkert (' + String(result.reason || result.status) + '). Inga obekräftade åtgärder rapporteras som utförda.';
         send('done', { status: result.status, reason: result.reason ?? null, answer, projectOutcome: result.projectOutcome, runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: sources.slice(0, 8), sourcesRead: sourcesReadFromReceipts(result.receipts), sourceCheck: result.sourceCheck ?? null, suggestions: Array.isArray(result.suggestions) ? result.suggestions.slice(0, 3) : [], receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
