@@ -31,7 +31,7 @@ export const UPDATE_PLAN_TOOL = Object.freeze({
   version: '1.0.0',
   description: 'Your working memory for this mission (free: no tool budget). Use it at the start of any multi-step research or engineering task, and whenever the situation changes. For research, create steps such as “search official docs”, “read top sources”, “triangulate conflicts”, “summarize verified facts”. ' +
     '`plan` replaces the whole plan: up to 30 concrete steps, each with a status (pending, in_progress, done, blocked, skipped) and an optional short note; keep exactly one step in_progress. Preserve unfinished steps by title; explicitly mark obsolete steps skipped or blocked before removing them. ' +
-    '`findings` appends up to 10 short facts you have established, each citing the receipt ids (e.g. r12) that prove it. `nextStep` states what you will do next. A new `goal` starts a fresh mission and clears old findings. ' +
+    '`findings` appends up to 10 short facts you have established, each citing the receipt ids (e.g. r12) that prove it. `nextStep` states what you will do next. The owner goal is fixed during a running mission; adapt the plan, not the goal. ' +
     'You cannot finish while steps are pending or in_progress: complete them, or mark them blocked/skipped with a reason. The plan and findings survive context compaction, so record anything you will need later.',
   inputSchema: Object.freeze({
     type: 'object',
@@ -81,14 +81,18 @@ export function openSteps(memory) {
  * a list of corrections the loop reports back to the model. `knownReceiptIds` keeps
  * findings from citing receipts that do not exist.
  */
-export function applyPlanUpdate(memory, update = {}, { knownReceiptIds = new Set() } = {}) {
+export function applyPlanUpdate(memory, update = {}, { knownReceiptIds = new Set(), lockGoal = false } = {}) {
   const next = { ...memory, plan: [...memory.plan], findings: [...memory.findings], updates: memory.updates + 1 };
   const corrections = [];
   if (typeof update.goal === 'string' && clean(update.goal, MISSION_LIMITS.goalChars) && clean(update.goal, MISSION_LIMITS.goalChars) !== next.goal) {
-    next.goal = clean(update.goal, MISSION_LIMITS.goalChars);
-    next.findings = [];
-    next.plan = [];
-    next.nextStep = '';
+    if (lockGoal && next.goal) {
+      corrections.push('OWNER_GOAL_LOCKED');
+    } else {
+      next.goal = clean(update.goal, MISSION_LIMITS.goalChars);
+      next.findings = [];
+      next.plan = [];
+      next.nextStep = '';
+    }
   }
   if (Array.isArray(update.plan)) {
     next.plan = update.plan.slice(0, MISSION_LIMITS.planSteps).map((step, index) => ({
