@@ -9,3 +9,10 @@ test('same source evidence is not progress after changing arguments or resuming'
  assert.equal(resumed.observeStep([{...receipt,input:{...receipt.input,ref:'abc'}}]).progressed,false);
  assert.equal(resumed.observeStep([{...receipt,output:{...receipt.output,commitSha:'def'}}]).progressed,true);
 });
+
+test('distinct mutations with source-shaped results are not deduplicated',()=>{
+ const ledger=createProgressLedger();
+ const receipt={kind:'tool',name:'workspace_edit',status:'ok',input:{path:'a.js',operation:'first'},output:{repository:'owner/repo',path:'a.js',commitSha:'abc',content:'same'}};
+ assert.equal(ledger.observeStep([receipt]).progressed,true);
+ assert.equal(ledger.observeStep([{...receipt,input:{...receipt.input,operation:'second'}}]).progressed,true);
+});
