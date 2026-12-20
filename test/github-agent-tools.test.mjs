@@ -6,7 +6,7 @@ const projectId = 'a'.repeat(32);
 const identity = { accountId: '42', login: 'Neuralwiz', installationCount: 1 };
 function fixture({ connections = [{ provider: 'github', accountId: '42' }], identityValue = identity,
   repositories = [{ id: 7, fullName: 'Neuralwiz/nyaninja', private: true, defaultBranch: 'main', permissions: { admin: true } }],
-  vaultAvailable = true, loadError = null } = {}) {
+  vaultAvailable = true, loadError = null, source = 'first\nsecond\nthird' } = {}) {
   const calls = [];
   const coordinator = {
     projectConnectionVaultAvailable: async () => vaultAvailable,
@@ -21,7 +21,9 @@ function fixture({ connections = [{ provider: 'github', accountId: '42' }], iden
     assert.equal(accessToken, 'never-return-this-token');
     return {
       verifyConnection: async () => structuredClone(identityValue),
-      listAccessibleRepositories: async () => structuredClone(repositories)
+      listAccessibleRepositories: async () => structuredClone(repositories),
+      createSnapshot: async () => ({manifest:{repository:'Neuralwiz/nyaninja',resolvedCommitSha:'a'.repeat(40)}}),
+      readSnapshotFile: async () => ({content:source,verified:true,commitSha:'a'.repeat(40)})
     };
   };
   return { tools: createGitHubAgentTools({ coordinator, projectId, loadConnection, providerFactory }), calls };
@@ -81,4 +83,19 @@ test('GitHub agent tools are explicitly read-only and reject invalid configurati
   assert.ok(tools.every(tool => tool.risk === 'read'));
   assert.ok(tools.every(tool => tool.effects.includes('network.read')));
   assert.throws(() => createGitHubAgentTools({ projectId: '../project' }), /GITHUB_AGENT_TOOLS_CONFIGURATION_INVALID/);
+});
+
+test('source range pagination never skips lines at the character budget boundary',async()=>{
+  const {tools}=fixture({source:['a'.repeat(15000),'b'.repeat(15000),'last'].join('\n')});
+  const tool=tools.find(item=>item.name==='github_inspect_source');
+  const input={accountId:'42',repository:'Neuralwiz/nyaninja',path:'src/main.mjs'};
+  const first=await tool.execute(input);
+  assert.equal(first.endLine,1);
+  assert.equal(first.nextStartLine,2);
+  assert.equal(first.characterTruncated,true);
+  const next=await tool.execute({...input,startLine:first.nextStartLine});
+  assert.equal(next.endLine,3);
+  assert.equal(next.hasMore,false);
+  assert.equal(next.verified,true);
+  await assert.rejects(tool.execute({...input,startLine:4}),/GITHUB_SOURCE_RANGE_OUT_OF_BOUNDS/);
 });
