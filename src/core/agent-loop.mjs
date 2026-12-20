@@ -525,9 +525,11 @@ export async function runAgent({
      : messages;
     // Project only the outbound view; the full self-model and checkpoint remain intact.
     // Keep architecture detail for system inspection and explicitly focused capability missions.
-    const compactSelfModel=(!Array.isArray(systemContextFocusCapabilityIds)||systemContextFocusCapabilityIds.length===0) &&
-     /\b(?:undersök|jämför|research|compare|webbsök|källor)\b/i.test(String(goal??'')) &&
-     !/\b(?:system|arkitektur|architecture|kodbas|codebase|repository|nyaninja|capability|kapabilitet)\b/i.test(String(goal??''));
+    const goalText=String(goal??'');
+    const architectureRequired=Array.isArray(systemContextFocusCapabilityIds)&&systemContextFocusCapabilityIds.length>0 ||
+     /\b(?:system\w*|arkitektur\w*|architecture|kodbas\w*|codebase|repository|nyaninja|capabilit\w*|kapabilitet\w*)\b/i.test(goalText);
+    const compactSelfModel=!architectureRequired &&
+     (budgetContextRetry || /\b(?:undersök\w*|jämför\w*|research|compare|webbsök\w*|källor)\b/i.test(goalText));
     const projectedMessages=compactSelfModel?outboundMessages.map(message=>
      message.role==='system'&&typeof message.content==='string'&&
      message.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL (runtime-derived; not permission):')
@@ -564,6 +566,10 @@ export async function runAgent({
      ['MISSION_COST_CEILING_EXCEEDED','MISSION_CONTINUATION_MODEL_COST_LIMIT'].includes(error.reservationReason)&&
      Number.isSafeInteger(error.budget?.remainingMicroUsd)&&error.budget.remainingMicroUsd>0){
      budgetContextRetry=true;
+     await record({kind:'context',name:'budget_recovery',status:'ok',input:{step},output:{
+      reason:error.reservationReason,previousRequestChars,
+      remainingMicroUsd:error.budget.remainingMicroUsd,action:'attempt_smaller_context'
+     }});
      emit({type:'agent.model_progress',step,phase:'context_pressure_reduction'});
      continue;
     }
