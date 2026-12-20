@@ -147,22 +147,24 @@ export function createDurableObjectProjectMemoryStore({ storage, prefix = 'nyani
       storage.transactionSync(() => {
         const at = new Date(now).toISOString();
         const records = all(projectId);
-        const duplicate = records.find(record => record.status === 'active' && record.kind === kind && sameText(record.text, clean));
-        if (duplicate) {
-          if (duplicate.by === 'owner' && by === 'agent') {
-            result = { created: false, record: duplicate };
-            return;
-          }
-          const refreshed = { ...duplicate, updatedAt: at, ...(by === 'owner' ? { by: 'owner' } : {}), ...(pinned ? { pinned: true } : {}), ...(machineMetadata ? { metadata: machineMetadata } : {}) };
-          storage.kv.put(recordKey(duplicate.id), refreshed);
-          result = { created: false, record: refreshed };
-          return;
-        }
         let replaced = null;
         if (supersedes !== null) {
           replaced = load(projectId, supersedes);
           if (replaced.status !== 'active') fail('PROJECT_MEMORY_NOT_ACTIVE');
           assertMayChange(replaced, by);
+        }
+        const duplicate = records.find(record => record.status === 'active' && record.kind === kind && sameText(record.text, clean));
+        if (duplicate) {
+          if (duplicate.by === 'owner' && by === 'agent') {
+            if (replaced && replaced.id !== duplicate.id) storage.kv.put(recordKey(replaced.id), { ...replaced, status: 'superseded', supersededBy: duplicate.id, updatedAt: at });
+            result = { created: false, record: duplicate };
+            return;
+          }
+          const refreshed = { ...duplicate, updatedAt: at, ...(by === 'owner' ? { by: 'owner', source: origin } : {}), ...(pinned ? { pinned: true } : {}), ...(machineMetadata ? { metadata: machineMetadata } : {}) };
+          if (replaced && replaced.id !== duplicate.id) storage.kv.put(recordKey(replaced.id), { ...replaced, status: 'superseded', supersededBy: duplicate.id, updatedAt: at });
+          storage.kv.put(recordKey(duplicate.id), refreshed);
+          result = { created: false, record: refreshed };
+          return;
         }
         if (records.filter(record => record.status === 'active').length - (replaced ? 1 : 0) >= PROJECT_MEMORY_MAX_ACTIVE) {
           fail('PROJECT_MEMORY_FULL');
