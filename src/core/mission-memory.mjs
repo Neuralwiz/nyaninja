@@ -82,7 +82,7 @@ export function openSteps(memory) {
  * a list of corrections the loop reports back to the model. `knownReceiptIds` keeps
  * findings from citing receipts that do not exist.
  */
-export function applyPlanUpdate(memory, update = {}, { knownReceiptIds = new Set(), lockGoal = false } = {}) {
+export function applyPlanUpdate(memory, update = {}, { knownReceiptIds = new Set(), lockGoal = false, successfulToolReceiptIds = null } = {}) {
   const next = { ...memory, plan: [...memory.plan], findings: [...memory.findings], updates: memory.updates + 1 };
   const corrections = [];
   if (typeof update.goal === 'string' && clean(update.goal, MISSION_LIMITS.goalChars) && clean(update.goal, MISSION_LIMITS.goalChars) !== next.goal) {
@@ -122,6 +122,13 @@ export function applyPlanUpdate(memory, update = {}, { knownReceiptIds = new Set
           return { ...step, status: prior?.status ?? 'pending' };
         }
         return step;
+      });
+    }
+    if (lockGoal && successfulToolReceiptIds instanceof Set) {
+      next.plan = next.plan.map(step => {
+        const receipts = (step.receipts ?? []).filter(ref => successfulToolReceiptIds.has(ref));
+        if (receipts.length !== (step.receipts ?? []).length) corrections.push('NON_SUCCESSFUL_TOOL_EVIDENCE_DROPPED');
+        return { ...step, receipts };
       });
     }
     const active = next.plan.filter(step => step.status === 'in_progress');
