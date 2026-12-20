@@ -1,10 +1,20 @@
+import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 const REPOSITORY = "Neuralwiz/nyaninja";
 const CHECK_NAME = "verify";
 const DEFAULT_MAX_WAIT_MS = 20 * 60 * 1000;
 const DEFAULT_POLL_MS = 60 * 1000;
+const DEFAULT_EMPTY_COMMIT_GRACE_MS = 3 * 60 * 1000;
 const sleepDefault = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+function defaultCommitChangesNothing(sha) {
+  try {
+    return execFileSync("git", ["diff", "--name-only", sha + "^", sha], { encoding: "utf8" }).trim() === "";
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Wait for every latest GitHub Actions workflow on this exact main-branch commit.
@@ -21,7 +31,9 @@ export async function waitForGitHubCheck({
   maxWaitMs = DEFAULT_MAX_WAIT_MS,
   pollMs = DEFAULT_POLL_MS,
   requestTimeoutMs = 10_000,
-  githubToken = null
+  githubToken = null,
+  emptyCommitGraceMs = DEFAULT_EMPTY_COMMIT_GRACE_MS,
+  commitChangesNothing = defaultCommitChangesNothing
 } = {}) {
   if (typeof sha !== "string" || !/^[0-9a-f]{40}$/i.test(sha)) {
     throw new Error("GITHUB_CI_COMMIT_SHA_INVALID");
@@ -43,7 +55,8 @@ export async function waitForGitHubCheck({
     },
     signal: AbortSignal.timeout(requestTimeoutMs)
   });
-  const deadline = now() + maxWaitMs;
+  const started = now();
+  const deadline = started + maxWaitMs;
   let lastState = "";
 
   while (now() <= deadline) {
@@ -137,6 +150,14 @@ export async function waitForGitHubCheck({
             " required verify check(s) and " + (checks.length - verifyChecks.length) +
             " other check(s) passed for " + sha.slice(0, 7) + " (checks " + ids + ").");
           return { sha, checkRunId: verifyChecks[0].id, checkRunIds: checks.map(run => run.id), conclusion: "success" };
+        }
+
+        // An empty merge can start Workers Builds while GitHub starts no workflow,
+        // because the tree did not change. After a short grace period, accept that
+        // unchanged tree. A commit that changed files still fails closed if CI never appears.
+        if (!workflows.length && now() - started >= emptyCommitGraceMs && commitChangesNothing(sha)) {
+          log("commit " + sha.slice(0, 7) + " changes no files and GitHub started no workflow; accepting the unchanged tree.");
+          return { sha, checkRunId: null, checkRunIds: [], conclusion: "success" };
         }
 
         const pending = [

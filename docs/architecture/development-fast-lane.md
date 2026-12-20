@@ -31,6 +31,7 @@ The comprehensive Browser Game Proof is deliberately not a generic test for ever
 - Documentation-only changes are ignored by the CI workflow. Cloudflare's build policy already skips docs/test-only changes, so they should not wait in the production build queue.
 - Browser Proof is the expensive, end-to-end tier. It runs for relevant browser/game/Studio paths, not broad changes to the monolithic Worker API or its unit tests. Run it manually for cross-cutting changes that warrant it.
 - Do not add a second full `npm test` run to Cloudflare Builds. GitHub's exact-SHA `verify` check is the authoritative test gate; Cloudflare performs the bundle/deploy work after the gate.
+- If a main commit changes no files, GitHub starts no workflow. After a short grace period the deploy gate accepts that unchanged tree. A commit that changed files still fails closed when its verify workflow never appears.
 - Do not start overlapping manual deploys or rerun a stale commit. The deploy verifier must confirm HEAD equals latest `origin/main` and production cannot move backwards.
 - Prefer cached, pinned dependencies and existing CI artifacts. Do not add new workflows or external services unless they reduce total queue time or materially improve isolation/evidence.
 
