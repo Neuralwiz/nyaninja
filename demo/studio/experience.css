@@ -650,3 +650,5 @@ html, body { background:var(--ink-0); color:var(--text-1); }
 .visual-card-content a:focus-visible, .html-preview-actions button:focus-visible { outline:2px solid currentColor; outline-offset:3px; }
 .chat-inline-image.image-unavailable { box-shadow:none; background:var(--ink-2); }
 .chat-inline-image img[hidden] { display:none; }
+
+.visual-card > img[hidden] { display:none; }
