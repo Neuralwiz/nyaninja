@@ -118,6 +118,10 @@ export function decideMissionContinuation({
       action.planDigest === mission.planDigest &&
       action.taskId === approval?.taskId &&
       approval?.planDigest === mission.planDigest;
+    if (exactPermit) {
+      const expiry = typeof approvalPermit.expiresAt === 'string' ? Date.parse(approvalPermit.expiresAt) : NaN;
+      if (!Number.isFinite(expiry) || expiry <= now) return decision('blocked', 'MISSION_APPROVAL_PERMIT_EXPIRED_OR_INVALID', { taskId: approval.taskId ?? null });
+    }
     return exactPermit
       ? decision('wait', 'OWNER_APPROVAL_REQUIRED', { taskId: approval.taskId ?? null, permitId: approval.permitId })
       : decision('blocked', 'MISSION_APPROVAL_STATE_UNTRUSTED');
