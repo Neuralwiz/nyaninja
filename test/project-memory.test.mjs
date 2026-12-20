@@ -260,3 +260,11 @@ test('typed pattern memory accepts only scoped runtime outcomes with a source re
     projectId, kind: 'lesson', text: 'Forged proof pattern', by: 'agent', source, metadata: forgedProof
   }), /PROJECT_MEMORY_PATTERN_METADATA_INVALID/);
 });
+
+ test('agent echoes cannot refresh owner records or replace their provenance', async () => {
+  const memory = store();
+  const original = await memory.remember({ projectId, kind: 'decision', text: 'Keep the original world', by: 'owner', source, now: 1000 });
+  const echo = await memory.remember({ projectId, kind: 'decision', text: 'Keep the original world', by: 'agent', source: { missionId: 'mission-2', runId: 'chat-run-2' }, now: 9000 });
+  assert.deepEqual(echo.record, original.record);
+  assert.deepEqual(await memory.list({ projectId }), [original.record]);
+});
