@@ -5114,7 +5114,14 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
         else if (result.status === 'awaiting_approval') answer = typeof result.answer === 'string' ? result.answer : 'Det här verktyget kräver ägarens godkännande innan det får köras.';
         else if (result.reason === 'COST_CEILING_EXCEEDED') {
           const refusal = (result.receipts ?? []).findLast(item => item.kind === 'model' && item.status === 'blocked' && item.output?.error === 'COST_CEILING_EXCEEDED')?.output;
-          const money = value => Number.isSafeInteger(value) && value >= 0 ? '
+          const money = value => Number.isSafeInteger(value) && value >= 0 ? '$' + (value / 1000000).toFixed(4) : null;
+          const remaining = money(refusal?.remainingMicroUsd);
+          const requested = money(refusal?.requestedMicroUsd);
+          answer = 'Kostnadsbudgeten räcker inte för nästa modellanrop. Inget nytt modellanrop gjordes.' +
+            (remaining !== null && requested !== null ? '\n\nTillgängligt: ' + remaining + ' · Begärd reservation: ' + requested : '') +
+            (refusal?.reservationReason === 'MISSION_CONTINUATION_MODEL_COST_LIMIT' ? '\nGränsen gäller denna fortsättningskörning.' : '') +
+            '\n\nTidigare anrop kan ha förbrukat budget. Reservationen är en uppskattning, inte en fakturerad kostnad.';
+        }
         else answer = 'Agentkörningen stoppades säkert (' + String(result.reason || result.status) + '). Inga obekräftade åtgärder rapporteras som utförda.';
         send('done', { status: result.status, reason: result.reason ?? null, answer, projectOutcome: result.projectOutcome, runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: sources.slice(0, 8), sourcesRead: sourcesReadFromReceipts(result.receipts), sourceCheck: result.sourceCheck ?? null, suggestions: Array.isArray(result.suggestions) ? result.suggestions.slice(0, 3) : [], receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
         if (!closed) controllerStream.close();
