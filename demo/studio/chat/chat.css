@@ -1,11 +1,7 @@
-/* ==========================================================================
-   NyaNinja Chat Run Experience — sophisticated modern polish
-   Timeline, tool cards, plans, sources and mission status
-   ========================================================================== */
+/* Live activity, sources and suggestions. Shared tokens live in studio.css. */
 
-/* Activity timeline during runs */
 .turn-work, .activity-group {
-  margin: 4px 0 12px;
+  margin: 4px 0 10px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -14,73 +10,42 @@
 .tool-cards {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  margin: 6px 0 12px;
+  gap: 1px;
+  margin: 6px 0 10px;
 }
 
 .tool-card {
   position: relative;
   display: grid;
-  grid-template-columns: 24px minmax(0, 1fr);
-  gap: 10px;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 8px;
   align-items: start;
-  padding: 8px 10px;
-  border-radius: var(--radius-md);
+  padding: 6px 4px;
+  border: 0;
+  border-radius: 0;
   background: transparent;
-  border: 1px solid transparent;
   font-size: var(--fs-sm);
-  transition: border-color var(--fast) var(--ease), background var(--fast) var(--ease);
 }
 
-.tool-card::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 8px;
-  bottom: 8px;
-  width: 2px;
-  border-radius: 2px;
-  background: var(--line-2);
-}
-
-.tool-card[data-status="running"] {
-  border-color: var(--accent-line);
-  background: var(--accent-soft);
-}
-.tool-card[data-status="running"]::before { background: var(--accent); animation: pulse 1.6s ease-in-out infinite; }
-
-.tool-card[data-status="done"],
-.tool-card[data-status="ok"] {
-  border-color: transparent;
-}
-.tool-card[data-status="done"]::before,
-.tool-card[data-status="ok"]::before { background: var(--ok); }
-
+.tool-card[data-status="running"] { color: var(--text-1); }
 .tool-card[data-status="error"],
-.tool-card[data-status="failed"] {
-  border-color: var(--bad-line);
-  background: var(--bad-soft);
-}
-.tool-card[data-status="error"]::before,
-.tool-card[data-status="failed"]::before { background: var(--bad); }
+.tool-card[data-status="failed"] { color: var(--bad); }
 
 .tool-icon {
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-  background: var(--ink-4);
+  width: 16px;
+  height: 16px;
   display: grid;
   place-items: center;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 650;
 }
-.tool-card[data-status="running"] .tool-icon { background: var(--accent-soft); color: var(--accent-strong); }
+.tool-card[data-status="running"] .tool-icon { color: var(--accent-strong); }
 .tool-card[data-status="done"] .tool-icon,
-.tool-card[data-status="ok"] .tool-icon { background: var(--ok-soft); color: var(--ok); }
+.tool-card[data-status="ok"] .tool-icon { color: var(--ok); }
 
 .tool-name {
-  font-weight: 620;
+  font-weight: 560;
   color: var(--text-1);
   letter-spacing: -.01em;
 }
@@ -92,13 +57,12 @@
   overflow-wrap: anywhere;
 }
 
-/* Modern plan checklist */
 .turn-plan {
-  margin: 6px 0 14px;
+  margin: 6px 0 12px;
   padding: 0;
   list-style: none;
-  border-radius: 16px;
-  background: #202020;
+  border-radius: 10px;
+  background: var(--ink-1);
   border: 1px solid var(--line-2);
   overflow: hidden;
 }
@@ -107,40 +71,32 @@
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 11px 14px;
+  padding: 9px 12px;
   border-top: 1px solid var(--line-1);
   font-size: 14px;
   line-height: 1.5;
   color: var(--text-2);
-  transition: background var(--fast) var(--ease);
 }
 .turn-plan li:first-child { border-top: 0; }
 
 .turn-plan li::before {
   content: "";
-  flex: 0 0 15px;
-  height: 15px;
-  margin-top: 2px;
+  flex: 0 0 14px;
+  height: 14px;
+  margin-top: 3px;
   border-radius: 50%;
   border: 1.5px solid var(--line-2);
   background: transparent;
-  transition: all .2s var(--ease);
 }
 
-.turn-plan li[data-status="done"] {
-  color: #a3a3a3;
-}
+.turn-plan li[data-status="done"] { color: var(--text-3); }
 .turn-plan li[data-status="done"] .turn-plan-title { text-decoration: line-through; }
 .turn-plan li[data-status="done"]::before {
-  background-color: #777;
-  border-color: #777;
-  box-shadow: none;
+  background-color: var(--text-4);
+  border-color: var(--text-4);
 }
 
-.turn-plan li[data-status="in_progress"] {
-  color: var(--text-1);
-  background: transparent;
-}
+.turn-plan li[data-status="in_progress"] { color: var(--text-1); }
 .turn-plan li[data-status="in_progress"]::before {
   border-color: var(--accent);
   background: var(--accent);
@@ -152,38 +108,37 @@
   background: var(--warn-soft);
 }
 
-/* Sources stay in the answer footer until expanded. */
-.sources-read { min-width:0; max-width:100%; }
-.sources-read[open] { background:var(--ink-1); }
+.sources-read { min-width: 0; max-width: 100%; }
 .sources-read summary {
-  display:flex;
-  align-items:center;
-  gap:7px;
-  min-height:34px;
-  padding:4px 8px;
-  border-radius:8px;
-  color:var(--text-2);
-  font-size:13px;
-  font-weight:500;
-  cursor:pointer;
-  list-style:none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  padding: 4px 2px;
+  border-radius: 6px;
+  color: var(--text-3);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  list-style: none;
 }
-.sources-read summary:hover { background:var(--ink-2); }
+.sources-read summary:hover { color: var(--text-1); }
 .sources-read summary::before {
-  content:"";
-  width:6px; height:6px;
-  border-right:1.5px solid currentColor;
-  border-bottom:1.5px solid currentColor;
-  transform:rotate(-45deg);
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
 }
-.sources-read[open] summary::before { transform:rotate(45deg); }
+.sources-read[open] summary::before { transform: rotate(45deg); }
 .sources-read ol {
   margin: 0;
-  padding: 0 0 8px;
+  padding: 0 0 6px;
   list-style: none;
 }
 .sources-read li {
-  padding: 8px 14px;
+  padding: 7px 2px;
   border-top: 1px solid var(--line-1);
   display: flex;
   flex-direction: column;
@@ -197,26 +152,23 @@
 }
 .sources-read a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .sources-read span {
-  color: var(--text-4);
+  color: var(--text-3);
   font-size: var(--fs-xs);
   font-family: var(--font-mono);
 }
 
-/* Reasoning chain – quieter, more elegant */
 .reasoning {
-  margin-bottom: 12px;
-  border: 1px solid var(--line-1);
-  border-radius: var(--radius-md);
-  background: var(--ink-3);
-  overflow: hidden;
+  margin: 0 0 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
 }
 .reasoning summary {
-  padding: 8px 14px;
+  padding: 4px 0;
   cursor: pointer;
-  font-size: var(--fs-xs);
-  font-weight: 550;
-  letter-spacing: .02em;
-  text-transform: uppercase;
+  font-size: var(--fs-sm);
+  font-weight: 520;
   color: var(--text-3);
   list-style: none;
   display: flex;
@@ -236,9 +188,9 @@
 .reasoning-step {
   display: flex;
   gap: 10px;
-  padding: 8px 14px;
-  border-top: 1px solid var(--line-1);
-  font-size: var(--fs-xs);
+  padding: 6px 0 6px 2px;
+  border-top: 0;
+  font-size: var(--fs-sm);
   color: var(--text-3);
   line-height: 1.45;
 }
@@ -247,7 +199,7 @@
   flex: 0 0 18px;
   height: 18px;
   border-radius: 50%;
-  background: var(--ink-4);
+  background: var(--ink-3);
   color: var(--text-2);
   font-size: 10px;
   font-weight: 650;
@@ -255,28 +207,25 @@
   place-items: center;
 }
 
-/* Mission status strip – refined */
 .mission-status {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 8px 14px;
-  margin: 0 0 12px;
-  border-radius: var(--radius-md);
-  background: var(--ink-3);
-  border: 1px solid var(--line-2);
+  gap: 8px;
+  padding: 2px 0 8px;
+  margin: 0 0 8px;
+  border-radius: 0;
+  background: transparent;
+  border: 0;
   font-size: var(--fs-xs);
   min-width: 0;
   flex-wrap: wrap;
 }
 .mission-phase {
-  font-weight: 650;
-  letter-spacing: .04em;
-  text-transform: uppercase;
+  font-weight: 600;
   color: var(--text-2);
-  padding: 3px 8px;
+  padding: 2px 7px;
   border-radius: 6px;
-  background: var(--ink-4);
+  background: var(--ink-3);
 }
 .mission-phase[data-phase="thinking"],
 .mission-phase[data-phase="generating"],
@@ -297,31 +246,26 @@
 }
 .mission-detail { color: var(--text-3); flex: 1; min-width: 0; overflow-wrap: anywhere; }
 
-/* Suggestions more refined */
 .suggestions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 14px;
+  gap: 6px;
+  margin-top: 12px;
 }
 .suggestion {
-  border-radius: 10px;
+  border-radius: 8px;
   background: transparent;
   border: 1px solid var(--line-2);
-  box-shadow:none;
-  padding: 9px 13px;
+  padding: 7px 11px;
   font-size: var(--fs-sm);
-  font-weight: 520;
-  transition: all var(--fast) var(--ease);
+  font-weight: 500;
 }
 .suggestion:hover {
-  background: var(--accent-soft);
+  background: var(--ink-2);
   border-color: var(--accent-line);
   color: var(--text-1);
-  transform: translateY(-1px);
 }
 
-/* Streaming caret polish */
 .message-body.is-draft > :is(p,h2,h3,h4):last-child::after,
 .message-body.streaming::after {
   content: "";
@@ -341,9 +285,7 @@
   50% { opacity: .45; }
 }
 
-/* Reduce motion */
 @media (prefers-reduced-motion: reduce) {
-  .tool-card[data-status="running"]::before,
   .turn-plan li[data-status="in_progress"]::before,
   .reasoning summary::before,
   .message-body.is-draft > :is(p,h2,h3,h4):last-child::after,
@@ -352,7 +294,6 @@
   }
 }
 
-/* Keyboard access and narrow-screen resilience without hiding evidence. */
 .sources-read summary:focus-visible,
 .reasoning summary:focus-visible,
 .suggestion:focus-visible,
@@ -362,8 +303,8 @@
 }
 .sources-read a, .sources-read span, .tool-name { overflow-wrap: anywhere; }
 @media (max-width: 700px) {
-  .tool-card { padding: 7px 8px; gap: 8px; }
-  .mission-status { gap: 6px; padding: 8px 10px; }
+  .tool-card { padding: 7px 2px; gap: 8px; }
+  .mission-status { gap: 6px; }
   .sources-read summary, .reasoning summary { min-height: 44px; }
   .suggestion { min-height: 44px; }
 }
