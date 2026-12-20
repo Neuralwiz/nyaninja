@@ -133,6 +133,8 @@ export function chatAgentPolicy({ message = '', modelProvider = 'xai', remaining
     // Local Ollama can safely retry because it does not create another paid API charge.
     maxModelTimeoutRetries: modelProvider === 'ollama' && !quickGame ? 1 : 0,
     toolTimeoutMs: quickGame ? 180_000 : 360_000,
+    // Compact accumulated tool history earlier for bounded research; preserve the latest batch and receipts.
+    maxContextChars: /\b(?:undersök|jämför|research|compare|webbsök|källor)\b/i.test(message) && !isGameTaskRequest(message) && !isBrowserExecutionRequest(message) ? 96_000 : 240_000,
     maxToolInputChars: 56_000
   });
 }
