@@ -1,3 +1,5 @@
+import { keyedSpriteDrawnRaw } from './game-sprite-delivery.mjs';
+
 const WEB_PATH_PREFIX = 'public/';
 const ID = /^[a-z0-9][a-z0-9._-]{1,63}$/;
 const HASH = /^[a-f0-9]{64}$/;
@@ -253,7 +255,8 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
       ['inspected','failed'].includes(browserEvidence?.status)?'not_observed':'not_run';
     const sourceReference=sourceReferences.length?'referenced':'unreferenced';
     const buildArtifact=artifactFiles===null?'not_run':packagedPath?'present':'missing';
-    const status=failed?'browser_load_failed':!sourceReferences.length?'unused':
+    const keyedRaw=keyedSpriteDrawnRaw({asset,assets,workspaceFiles:source});
+    const status=failed?'browser_load_failed':keyedRaw?'keyed_sprite_drawn_raw':!sourceReferences.length?'unused':
       scope === 'game' && binding==='unbound'?'unbound':scope === 'game' && binding==='game_object_not_found'?'game_object_not_found':
       animationUse==='provenance_mismatch'?'animation_provenance_mismatch':
       spriteUse==='provenance_mismatch'?'sprite_provenance_mismatch':
@@ -308,7 +311,7 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
     }
   }
   const requiredItems=items.filter(item=>item.status!=='unused');
-  const hardFailures=requiredItems.filter(item=>['invalid_metadata','unbound','game_object_not_found','missing_from_build','browser_load_failed','invalid_animation_binding','animation_provenance_mismatch','sprite_quality_failed','sprite_provenance_mismatch'].includes(item.status)).length+missingReferences.length;
+  const hardFailures=requiredItems.filter(item=>['invalid_metadata','unbound','game_object_not_found','missing_from_build','browser_load_failed','invalid_animation_binding','animation_provenance_mismatch','sprite_quality_failed','sprite_provenance_mismatch','keyed_sprite_drawn_raw'].includes(item.status)).length+missingReferences.length;
   const verified=requiredItems.filter(item=>item.status==='verified').length;
   const inconclusive=requiredItems.length-verified-(hardFailures-missingReferences.length);
   const status=hardFailures?'failed':!items.length&&!missingReferences.length?'not_applicable':requiredItems.length>0&&verified===requiredItems.length&&!missingReferences.length?'verified':'inconclusive';
