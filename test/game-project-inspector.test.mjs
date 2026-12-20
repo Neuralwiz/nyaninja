@@ -44,3 +44,21 @@ test('inspection exposes only source-grounded subsystem evidence and declared pr
  assert.deepEqual(r.availableProjectCommands,[{name:'check',command:'npm run lint && npm test'}]);
  assert.ok(r.cautions.some(note=>note.includes('navigation aids')));
 });
+
+test('inspection reads Godot scripts and scene resources instead of stopping at project.godot', async () => {
+ const files = {
+  'project.godot': 'config/name="Test World"',
+  'scripts/player.gd': 'extends CharacterBody2D\\nfunc _physics_process(delta):\\n velocity.x = 120.0',
+  'scenes/world.tscn': '[gd_scene load_steps=2 format=3]\\n[ext_resource type="Script" path="res://scripts/player.gd" id="1"]',
+  'assets/hero.png': 'metadata'
+ };
+ const f = fixture(files);
+ const result = await inspectGameProject({
+  files: Object.keys(files).map(path => ({ path })),
+  readFile: f.readFile
+ });
+ assert.equal(result.project.engines[0].id, 'godot');
+ assert.ok(f.reads.includes('scripts/player.gd'));
+ assert.ok(f.reads.includes('scenes/world.tscn'));
+ assert.ok(result.inspectedFiles.some(file => file.path === 'scripts/player.gd'));
+});

@@ -18,7 +18,7 @@ function sourceAssetReferences(files, manifestFiles = []) {
   const found = new Map();
   const pattern = /(?:public\/)?assets\/[A-Za-z0-9._/-]+\.(?:png|jpe?g|webp|avif|svg|gif|glb|gltf|obj|fbx|wav|mp3|ogg|mp4|webm|woff2)(?:[?#][^\s"'\x60)]*)?/gi;
   const add = (rawPath, sourceFile) => {
-    const raw = String(rawPath ?? '').replace(/[),;]+$/,'').split(/[?#]/,1)[0];
+    const raw = String(rawPath ?? '').replace(/[),;]+$/,'').split(/[?#]/,1)[0].replace(/^res:\/\//, '');
     const webPath = raw.startsWith('public/') ? raw.slice(7) : raw;
     if (!webPath.startsWith('assets/') || webPath.split('/').some(part=>!part||part==='.'||part==='..')) return;
     const row = found.get(webPath) ?? { path:'public/'+webPath, sourceFiles:[] };
@@ -52,7 +52,7 @@ export function referencedProjectAssetPaths(files = []) {
   if (!Array.isArray(files)) throw new Error('PROJECT_ASSET_REFERENCE_INPUT_INVALID');
   const source = files.filter(file => typeof file?.path === 'string' &&
     !/(?:^|\/)(?:asset-manifest|assets\.manifest)\.json$/i.test(file.path) &&
-    /\.(?:mjs|cjs|js|ts|tsx|jsx|html|css|json|jsonc)$/i.test(file.path))
+    /\.(?:mjs|cjs|js|ts|tsx|jsx|html|css|json|jsonc|gd|tscn|tres|godot)$/i.test(file.path))
     .map(file => ({ path: file.path, content: typeof file.content === 'string' ? file.content : '' }));
   const manifestFiles = files.filter(file => typeof file?.path === 'string' &&
     /^(?:assets\/(?:asset-manifest|assets\.manifest)\.json)$/i.test(file.path));

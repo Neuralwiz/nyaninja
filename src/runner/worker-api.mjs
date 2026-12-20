@@ -51,7 +51,7 @@ import { runArtifactPlaytest } from '../adapters/game/artifact-playtest.mjs';
 import { extractGameClaims, compactLedger, ledgerRepairBrief } from '../core/game-claim-ledger.mjs';
 import { validateGameRequirementContract, assertGameDesignReady, isGameWorkIntent } from '../core/game-requirement-contract.mjs';
 import { validateRequirementContract } from '../core/requirement-contract.mjs';
-import { createGameFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, playtestStatusLabel, createGameRuntimeKitTool, createGameMomentsTool, createSlotDesignMathTool, needsClosingRetest, closingRetestReceipt } from './game-proof-integration.mjs';
+import { createProjectFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, playtestStatusLabel, createGameRuntimeKitTool, createGameMomentsTool, createSlotDesignMathTool, needsClosingRetest, closingRetestReceipt } from './game-proof-integration.mjs';
 import { createNyaNinjaRuntime } from '../core/runtime.mjs';
 import { createXaiResponsesModel } from '../repair/xai-responses-model.mjs';
 import { runXaiSearchRequest } from './xai-search-adapter.mjs';
@@ -539,8 +539,10 @@ const chatRate = new Map();
 let activeChatRequests = 0;
 const CHAT_BODY_LIMIT = 4 * 1024 * 1024;
 const WORKSPACE_TOOL_CAPABILITIES = Object.freeze([
-  'workspace.read', 'workspace.write', 'workspace.history.read', 'workspace.delete', 'project.intelligence'
+  'workspace.read', 'workspace.write', 'workspace.history.read', 'workspace.delete', 'project.intelligence',
+  'product.experience.inspect'
 ]);
+const GITHUB_READ_CAPABILITIES = Object.freeze(['github.connection.read', 'github.repositories.read']);
 const MISSION_TOOL_CAPABILITIES = Object.freeze(['mission.plan.commit']);
 const MISSION_RESEARCH_TOOL_CAPABILITIES = Object.freeze(['mission.research']);
 const MISSION_EXPERIMENT_TOOL_CAPABILITIES = Object.freeze(['mission.experiment.propose']);
@@ -549,7 +551,8 @@ const MISSION_EXECUTION_TOOL_CAPABILITIES = Object.freeze(['mission.execute']);
 const EXECUTION_TOOL_CAPABILITIES = Object.freeze([
   'process.execute', 'project.build', 'artifact.create',
   'browser.inspect', 'browser.interact', 'browser.handoff',
-  'game.match.create', 'game.match.read', 'game.match.stop'
+  'game.match.create', 'game.match.read', 'game.match.stop',
+  'repair.execute'
 ]);
 
 function optionalMissionBindings(env, key, max = 64) {
@@ -560,6 +563,22 @@ function optionalMissionBindings(env, key, max = 64) {
   try { value = JSON.parse(encoded); } catch { throw new Error(key + '_INVALID'); }
   if (!Array.isArray(value) || value.length < 1 || value.length > max) throw new Error(key + '_INVALID');
   return value;
+}
+function restoreGameRequirementContract(events, ownerGoal) {
+  const priorRequirementActivity = (Array.isArray(events) ? events : []).flatMap(event =>
+    event?.type === 'mission.agent_activity' ? (event.payload?.items ?? []) : []
+  ).reverse().find(item => item?.activityType === 'gameplay.requirements_contract_registered' &&
+    item.details?.requirementContract?.schema === 'nyaninja/game-requirement-contract/v1');
+  if (!priorRequirementActivity?.details?.requirementContract) return null;
+  try {
+    const saved = priorRequirementActivity.details.requirementContract;
+    const restored = validateGameRequirementContract(
+      { objectives: saved.objectives, ...(saved.gameDesign ? { gameDesign: saved.gameDesign } : {}) },
+      saved.intent ?? ownerGoal
+    );
+    if (restored.digest === saved.digest && restored.sourceDigest === saved.sourceDigest) return restored;
+  } catch {}
+  return null;
 }
 function responseText(result) {
   if (typeof result?.output_text === 'string') return result.output_text;
@@ -1184,6 +1203,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   };
 
   let projectMemoryContext = null;
+  let priorMissionEvents = [];
+  let chatWorkspaceRevision = null;
   // Curated records (Project Memory v2) are read first and on their own: a failure of the older
   // conversation-excerpt retrieval never hides what the owner told NyaNinja to remember.
   let projectMemoryRecords = null;
@@ -1207,12 +1228,16 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           projectId, missionId: mission.missionId, limit: 120
         })
       })));
+      priorMissionEvents = priorEvents;
       let workspaceSnapshot = null, projectAssets = null;
       [workspaceSnapshot, projectAssets] = await Promise.all([
         projectCoordinator.getWorkspaceSnapshot().catch(() => null),
         typeof projectCoordinator.listProjectAssets === 'function'
           ? projectCoordinator.listProjectAssets({ projectId }).catch(() => null) : Promise.resolve(null)
       ]);
+      if (Number.isSafeInteger(workspaceSnapshot?.revision) && workspaceSnapshot.revision >= 0) {
+        chatWorkspaceRevision = workspaceSnapshot.revision;
+      }
       projectMemoryContext = buildProjectMemoryContext({
         projectId, currentMissionId: missionId,
         missions: priorMissions, missionEvents: priorEvents, workspaceSnapshot, projectAssets,
@@ -1237,6 +1262,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       });
     }
   };
+
+  if (!Number.isSafeInteger(chatWorkspaceRevision) && typeof projectCoordinator?.getWorkspaceSnapshot === 'function') {
+    try {
+      const snapshot = await projectCoordinator.getWorkspaceSnapshot();
+      if (Number.isSafeInteger(snapshot?.revision) && snapshot.revision >= 0) chatWorkspaceRevision = snapshot.revision;
+    } catch {}
+  }
 
   const durableProjectReady = Boolean(durableJournalReady && projectCoordinator);
   let continuationReservedMicroUsd = 0;
@@ -1349,17 +1381,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       missionWorkerModelFactory: () => createConfiguredChatModel(1200), missionWorkerMessageToolFactory });
   emit({ type: 'agent.persistence', mode: durableProjectReady ? 'durable' : 'ephemeral' });
   const registry = new ToolRegistry();
-  let gameRequirementContract = null;
-  const priorRequirementActivity = (missionContext?.events ?? []).flatMap(event =>
-    event?.type === 'mission.agent_activity' ? (event.payload?.items ?? []) : []
-  ).reverse().find(item => item?.activityType === 'gameplay.requirements_contract_registered' &&
-    item.details?.requirementContract?.schema === 'nyaninja/game-requirement-contract/v1');
-  if (priorRequirementActivity?.details?.requirementContract) {
-    try {
-      const saved = priorRequirementActivity.details.requirementContract;
-      const restored = validateGameRequirementContract({ objectives: saved.objectives, ...(saved.gameDesign ? { gameDesign: saved.gameDesign } : {}) }, saved.intent ?? ownerGoal);
-      if (restored.digest === saved.digest && restored.sourceDigest === saved.sourceDigest) gameRequirementContract = restored;
-    } catch {}
+  let gameRequirementContract = restoreGameRequirementContract(missionContext?.events, ownerGoal);
+  if (!gameRequirementContract) {
+    for (const prior of priorMissionEvents) {
+      gameRequirementContract = restoreGameRequirementContract(prior?.events, ownerGoal);
+      if (gameRequirementContract) break;
+    }
   }
   // The Mission ledger is the aggregate spend ceiling; the project ledger is an additional asset-category cap.
   // This per-run count ceiling is a runaway-call guard, not a replacement for either monetary budget.
@@ -3882,6 +3909,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     if (projectCoordinator && projectOwned && capabilities.size > 0 && [...capabilities].every(value => workspaceCapabilities.has(value))) {
       return { allowed: true };
     }
+    const githubReadCapabilities = new Set(GITHUB_READ_CAPABILITIES);
+    if (projectCoordinator && projectOwned && tool.risk === 'read' && capabilities.size > 0 &&
+        [...capabilities].every(value => githubReadCapabilities.has(value))) {
+      return { allowed: true };
+    }
     return { allowed: false, reason: 'TOOL_CAPABILITY_NOT_ENABLED_OR_PERSISTENCE_UNAVAILABLE' };
   };
   if (projectCoordinator && projectOwned && missionId) {
@@ -4404,8 +4436,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         scope: projectAssetScope, inventory, contract: gameRequirementContract?.digest ?? null
       })).digest('hex');
     },
-    workspaceRevision: projectMemoryContext?.workspaceRevision ?? null,
-    toolCapabilities: isPublicResearchRequest(policyMessage) ? ['web.search', 'web.read'] : [
+    workspaceRevision: chatWorkspaceRevision ?? projectMemoryContext?.workspaceRevision ?? null,
+    toolCapabilities: isPublicResearchRequest(policyMessage, { ownerGoal }) ? ['web.search', 'web.read'] : [
       ...(subNinjaEnabled ? ['agent.review'] : []),
       'web.search',
       'web.read',
@@ -4420,7 +4452,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     ],
     authorizeTool: authorizeChatTool,
     answerPolicy: withGameLedgerAnswerPolicy(chatAnswerPolicy({ sourceEvidence: researchEvidence })),
-    finishGuard: executionAgent && projectCoordinator ? createGameFinishGuard({
+    finishGuard: executionAgent && projectCoordinator ? createProjectFinishGuard({
       goal: gameGoal,
       buildsRemaining: () => Math.max(0, MAX_PROJECT_BUILD_ATTEMPTS - projectBuildAttempts)
     }) : null,
@@ -4431,7 +4463,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           return snapshot?.revision;
         }
       : null,
-    policy: chatAgentPolicy({ message: policyMessage, modelProvider: localModelSelected ? 'ollama' : 'xai', remainingHostMs: Number.isFinite(hostDeadlineAt) ? Math.max(0, hostDeadlineAt - Date.now()) : undefined }),
+    policy: chatAgentPolicy({ message: policyMessage, ownerGoal, modelProvider: localModelSelected ? 'ollama' : 'xai', remainingHostMs: Number.isFinite(hostDeadlineAt) ? Math.max(0, hostDeadlineAt - Date.now()) : undefined }),
     onEvent: emit, signal
   });
     // Close the loop deterministically: never stop a game mission on source the playtester never saw.
