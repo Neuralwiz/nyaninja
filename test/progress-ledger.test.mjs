@@ -140,3 +140,15 @@ test('snapshot data is detached from the live ledger and later snapshots', () =>
  assert.equal(next.actions.length, 1);
  assert.equal(ledger.observeStep([tool('inspect', {target: 'stable'}, {value: 'original'})]).progressed, false);
 });
+
+ test('plan evidence signature survives repeated receipts and checkpoint restoration', () => {
+ const ledger = createProgressLedger();
+ const observe = (target, text, id) => target.observeStep([tool('read_page', {url:'a'}, {text}, 'ok', {id})]);
+ observe(ledger, 'original', 'receipt-1');
+ const before = ledger.snapshot();
+ const resumed = createProgressLedger(before);
+ assert.equal(observe(resumed, 'original', 'receipt-2').progressed, false);
+ assert.deepEqual(resumed.snapshot().outcomes, before.outcomes);
+ assert.equal(observe(resumed, 'changed', 'receipt-3').progressed, true);
+ assert.notDeepEqual(resumed.snapshot().outcomes, before.outcomes);
+});
