@@ -2264,6 +2264,22 @@ a.rail-action { text-decoration: none; }
   .chat-log { padding-top: 20px; padding-bottom: 20px; }
   .studio .chat-log.active { gap: 22px; }
 }
+/* Wide workspaces reserve space for navigation; compact screens retain the drawer. */
+@media (min-width: 1100px) {
+  .studio:has(.studio-rail:not([hidden])) { --rail-offset: var(--rail-width); }
+  .studio .studio-rail {
+    top: var(--studio-header-height);
+    bottom: 0;
+    left: 0;
+    width: var(--rail-width);
+    border: 0;
+    border-right: 1px solid var(--line-2);
+    border-radius: 0;
+    padding: 12px;
+    animation: none;
+  }
+  .studio:has(.studio-rail:not([hidden])) .studio-menu-backdrop { display: none; }
+}
 @media (prefers-reduced-motion: reduce) {
   .studio-rail { animation: none; }
 }
