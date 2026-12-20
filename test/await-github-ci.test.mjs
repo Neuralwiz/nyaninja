@@ -260,6 +260,42 @@ test("CI gate fails closed when a workflow is cancelled or fails", async () => {
   }
 });
 
+test("CI gate accepts an unchanged tree after GitHub starts no workflow", async () => {
+  const sha = "c".repeat(40);
+  let time = 0;
+  const logs = [];
+  const result = await waitForGitHubCheck({
+    sha,
+    fetcher: fetcherFor([{ check_runs: [], workflow_runs: [] }]),
+    now: () => time,
+    sleep: async ms => { time += ms; },
+    maxWaitMs: 10_000,
+    pollMs: 1_000,
+    emptyCommitGraceMs: 2_000,
+    commitChangesNothing: () => true,
+    log: message => logs.push(message)
+  });
+  assert.equal(result.conclusion, "success");
+  assert.equal(result.checkRunId, null);
+  assert.match(logs.at(-1), /changes no files/);
+});
+
+test("CI gate still fails closed when a changed commit never receives a workflow", async () => {
+  const sha = "b".repeat(40);
+  let time = 0;
+  await assert.rejects(waitForGitHubCheck({
+    sha,
+    fetcher: fetcherFor([{ check_runs: [], workflow_runs: [] }]),
+    now: () => time,
+    sleep: async ms => { time += ms; },
+    maxWaitMs: 5_000,
+    pollMs: 1_000,
+    emptyCommitGraceMs: 0,
+    commitChangesNothing: () => false,
+    log: () => {}
+  }), /GITHUB_CI_WAIT_TIMEOUT/);
+});
+
 test("CI gate rejects missing or malformed commit SHAs", async () => {
   await assert.rejects(waitForGitHubCheck({ sha: "latest" }), /GITHUB_CI_COMMIT_SHA_INVALID/);
 });

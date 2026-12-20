@@ -56,7 +56,7 @@ Never commit secret values. If a secret is rotated, update it on this canonical 
 1. Make application and infrastructure changes in `Neuralwiz/nyaninja`, not another repository.
 2. Change `wrangler.jsonc` as the source of truth; do not make dashboard-only binding changes that drift from Git.
 3. Deploy only the `main` branch to production, using the repository's existing validated deployment path.
-4. Before deployment, run the exact-head CI checks and Wrangler dry-run/build.
+4. Before deployment, run the exact-head CI checks and Wrangler dry-run/build. A main commit that changes no files may pass the deploy gate after GitHub starts no workflow; a commit that changed files may not.
 5. After deployment, verify the Worker version, 100% traffic allocation, custom domain, health endpoint, logs/traces and a bounded end-to-end smoke test.
 6. Never delete or recreate the canonical Worker, Durable Object namespaces, R2 bucket or rate-limit namespaces as a cleanup shortcut.
 7. Do not spend xAI credits in smoke tests unless the test explicitly needs a live model call; cap and record any such call.
