@@ -393,7 +393,7 @@ export function createBrowserTools({
       return output;
     },
     toModelOutput: ({ output }) => [{ type: 'input_text', text: sanitizeBrowserText('browser_devtools ' + (output?.status ?? 'failed') + '.\n' + fenceUntrusted(JSON.stringify(sanitizeBrowserUrls((({ status, notice, ...rest }) => rest)(output ?? {}))).slice(0, 14_000), sanitizeBrowserUrl(output?.url) ?? '') + noticeText(output)) }],
-    toReceiptOutput: ({ output }) => sanitizeBrowserUrls({ status: output?.status, reason: output?.reason ?? null, url: output?.url ?? null, consoleErrors: output?.consoleErrors?.length ?? 0, pageErrors: output?.pageErrors?.length ?? 0, failedRequests: output?.failedRequests?.length ?? 0 })
+    toReceiptOutput: ({ output }) => sanitizeBrowserUrls({ status: output?.status, reason: output?.reason ?? null, url: output?.url ?? null, consoleErrors: output?.consoleErrors?.length ?? 0, pageErrors: output?.pageErrors?.length ?? 0, pageErrorDetails: Array.isArray(output?.pageErrors) ? output.pageErrors.slice(0, 6).map(item => sanitizeBrowserText(typeof item === 'string' ? item : [item?.text, item?.where].filter(Boolean).join(' @ ')).slice(0, 240)) : [], failedRequests: output?.failedRequests?.length ?? 0 })
   };
 
   const siteAudit = {
