@@ -88,6 +88,7 @@ export function applyPlanUpdate(memory, update = {}, { knownReceiptIds = new Set
     next.goal = clean(update.goal, MISSION_LIMITS.goalChars);
     next.findings = [];
     next.plan = [];
+    next.nextStep = '';
   }
   if (Array.isArray(update.plan)) {
     next.plan = update.plan.slice(0, MISSION_LIMITS.planSteps).map((step, index) => ({
