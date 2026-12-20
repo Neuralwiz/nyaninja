@@ -47,7 +47,9 @@ repository debugging, product work and project-status questions, and the game
 inspector for game continuation. The current task is the latest owner intent,
 not leftover files from an earlier game or app. File versions and asset counts
 are inventory, not the project status. A project-status answer is accepted
-only after a successful inspection receipt for the current surface. A checkpoint
+only after a successful inspection receipt for the current surface. After that
+inspection, leftover game files and kit versions still cannot be reported as
+the current product. A checkpoint
 with tool work already recorded skips this step unless the workspace changed.
 Revision drift discards stale reasoning and remaps within the remaining budgets.
 The coordinator returns a scalar revision for routine replay and checkpoint

@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  classifyWorkspaceSurfaces, isProjectStatusRequest, renderCurrentProjectTask, resolveCurrentProjectTask,
-  withCurrentProjectStatusAnswerPolicy
+  classifyWorkspaceSurfaces, isProjectStatusRequest, leftoverPresentedAsCurrent, renderCurrentProjectTask,
+  resolveCurrentProjectTask, withCurrentProjectStatusAnswerPolicy
 } from '../src/core/current-project-task.mjs';
 
 const mixedFiles = [
@@ -69,4 +69,32 @@ test('a project status answer is rejected until the current surface has been ins
     kind: 'tool', name: 'workspace_analyze_project', status: 'ok', output: { currentProjectTask: task }
   }]);
   assert.equal(inspected.ok, true);
+});
+
+test('an inspected status answer still cannot present leftover game inventory as the current project', async () => {
+  const task = resolveCurrentProjectTask({
+    message: 'Vad kan du säga om nyaninja projektet nu?',
+    ownerGoal: 'Bygg ett 2D-spel i en mörk skog',
+    recentMessages: ['Bygg en komplett webbapp som heter Flowly'],
+    files: mixedFiles
+  });
+  const mixedInventory = [
+    'Spelprojektet är ett 2D-spel med warden och aska-vargar.',
+    'game.js är på version 71 och index.html på version 12.',
+    'Webbappen flowly-app ligger separat.'
+  ].join(' ');
+  assert.equal(leftoverPresentedAsCurrent(mixedInventory, task), true);
+  const policy = withCurrentProjectStatusAnswerPolicy({
+    validate: async () => ({ ok: true, violations: [] }),
+    strip: async text => text
+  }, task);
+  const receipt = [{ kind: 'tool', name: 'workspace_analyze_project', status: 'ok', output: { currentProjectTask: task } }];
+  const rejected = await policy.validate(mixedInventory, receipt);
+  assert.equal(rejected.ok, false);
+  assert.deepEqual(rejected.violations, ['PROJECT_STATUS_LEFTOVER_AS_CURRENT']);
+  const stripped = await policy.strip(mixedInventory, receipt, rejected.violations);
+  assert.match(stripped, /flowly-app/);
+  assert.match(stripped, /leftover/);
+  const accepted = await policy.validate('Flowly är den aktuella appen. Det gamla rot-spelet är leftover och overifierat.', receipt);
+  assert.equal(accepted.ok, true);
 });
