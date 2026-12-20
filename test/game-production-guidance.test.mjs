@@ -49,20 +49,19 @@ test('sprite production derives world scale and requires exact alpha provenance'
   assert.ok(guidance.includes('game_asset_inventory once before general game-asset work'));
   for (const phrase of [
     'SPRITE WORLD-SCALE AND VISUAL PROOF',
-    'explicit height derived from this project’s camera and world-coordinate scale',
+    'Derive explicit world scale from the project camera and coordinate system',
     'exact returned assetId and SHA-256 as assetEvidence',
     'Never draw the original keyed image directly',
-    'runtime now fails closed',
-    'exact sprite provenance plus clean alpha/background QA'
+    'respect its fail-closed checks',
+    'verify equivalent scale, alpha/background and provenance'
   ]) assert.ok(guidance.includes(phrase), 'missing sprite integrity rule: ' + phrase);
 });
 
 test('game production guidance defines a playable slice and honest verification boundary', () => {
   const guidance = gameProductionGuidance();
   for (const phrase of [
-    'responsive player input',
-    'success/failure condition',
-    'reliable restart',
+    'Derive its interaction, rules, feedback, progression, completion and reset behavior from the actual design',
+    'do not require challenge, collision, victory, defeat or restart',
     'deterministic timing',
     'real browser input',
     'gameplay_probe_artifact',
