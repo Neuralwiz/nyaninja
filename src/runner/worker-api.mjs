@@ -70,6 +70,7 @@ import { detectProjectEngine } from '../adapters/game/project-engine-detection.m
 import { resolveChatMissionRecovery } from '../core/chat-mission-recovery.mjs';
 import { chatConversationGuidance, chatFailureMessage, ownerVoiceNote, splitAnswerSuggestions } from '../core/chat-experience.mjs';
 import { createProjectMemoryTools, renderProjectMemoryRecords, PROJECT_MEMORY_KINDS } from '../core/project-memory.mjs';
+import { workspaceCheck, checkInputsDigest, engineeringFeedback, engineeringGuard } from './engineering-proof-integration.mjs';
 import { engineeringProductionGuidance } from '../core/engineering-production-guidance.mjs';
 import { gameProductionGuidance, slotProductionGuidance, isExplicitSlotRequest } from '../core/game-production-guidance.mjs';
 import { inspectGameProject } from '../core/game-project-inspector.mjs';
@@ -641,7 +642,7 @@ const ASSET_FAILURE_TEXT = Object.freeze({
   PROJECT_ASSET_PATH_ALREADY_CLAIMED: 'sökvägen används redan'
 });
 
-import { latestProjectBuild, summarizeProjectOutcome } from './project-outcome.mjs';
+import { latestProjectBuild, projectMutation, summarizeProjectOutcome } from './project-outcome.mjs';
 export { summarizeProjectOutcome };
 const SOURCE_VIOLATION = /^(?:UNBACKED_FACT|QUOTE_NOT_ON_READ_PAGE|LINK_NOT_READ):/;
 export function chatAnswerPolicy({ sourceEvidence = null } = {}) {
@@ -673,6 +674,7 @@ export function chatAnswerPolicy({ sourceEvidence = null } = {}) {
   const terminalRuns = receipts => (Array.isArray(receipts) ? receipts : []).filter(receipt =>
     receipt?.kind === 'tool' && receipt.status === 'ok' && receipt.name === 'terminal_exec' &&
     Number.isInteger(receipt.output?.exitCode) && receipt.output.exitCode === 0 &&
+    receipt.output.success !== false && receipt.output.workspaceSync?.complete !== false &&
     typeof receipt.input?.command === 'string'
   );
   const projectBuildRuns = receipts => (Array.isArray(receipts) ? receipts : []).filter(receipt =>
@@ -696,6 +698,15 @@ export function chatAnswerPolicy({ sourceEvidence = null } = {}) {
         /^[a-f0-9]{64}$/.test(receipt.output?.browserEvidence?.artifactDigest ?? ''))
     )
   );
+  const testedCurrentSource = receipts => {
+    const current = receipts.slice(receipts.findLastIndex(projectMutation) + 1);
+    const attempt = current.findLast(row => row?.kind === 'tool' && row.status !== 'duplicate' &&
+      (row.name === 'terminal_exec' && workspaceCheck(row.input) ||
+       row.name === 'project_build' && row.output?.stages?.some(stage => stage.id === 'test')));
+    if (attempt?.status !== 'ok') return false;
+    if (attempt.name === 'project_build') return attempt.output.stages.some(stage => stage.id === 'test' && stage.status === 'passed');
+    return terminalRuns([attempt]).length === 1;
+  };
   const terminalEvidence = (verb, receipts) => {
     const builds = projectBuildRuns(receipts);
     if (['captured', 'fångat'].includes(verb)) return builds.some(receipt =>
@@ -708,9 +719,7 @@ export function chatAnswerPolicy({ sourceEvidence = null } = {}) {
     if (['ran', 'executed', 'kört'].includes(verb)) return commands.length > 0 ||
       builds.some(receipt => Array.isArray(receipt.output.stages) && receipt.output.stages.some(stage => stage.status === 'passed'));
     if (['tested', 'testat'].includes(verb) && gameplayPassed(receipts)) return true;
-    if (['tested', 'testat'].includes(verb)) return commands.some(command =>
-      /\b(test|tests|check|verify|lint|typecheck|playwright|vitest|jest|pytest)\b/i.test(command)) ||
-      builds.some(receipt => receipt.output.stages?.some(stage => stage.id === 'test' && stage.status === 'passed'));
+    if (['tested', 'testat'].includes(verb)) return testedCurrentSource(receipts);
     if (['built', 'byggt'].includes(verb)) return commands.some(command =>
       /\b(build|compile|bundle|tsc|vite\s+build|webpack)\b/i.test(command)) ||
       builds.some(receipt => receipt.output.buildCommandStatus === 'passed');
@@ -732,10 +741,7 @@ export function chatAnswerPolicy({ sourceEvidence = null } = {}) {
       if (['ran', 'executed', 'tested', 'deployed', 'committed', 'repaired', 'built', 'fixed', 'captured', 'inspected', 'fångat', 'inspekterat', 'kört', 'testat', 'driftsatt', 'reparerat', 'byggt', 'fixat'].includes(verb)) {
         const explicitlyClaimsTests = ['ran', 'executed', 'kört'].includes(verb) &&
           /\b(?:tests?|testerna|tester(?:na)?)\b/i.test(tail);
-        const testEvidence = terminalRuns(receipts).some(receipt =>
-          /\b(test|tests|vitest|jest|pytest)\b/i.test(receipt.input.command)) ||
-          projectBuildRuns(receipts).some(receipt =>
-            receipt.output.stages?.some(stage => stage.id === 'test' && stage.status === 'passed'));
+        const testEvidence = testedCurrentSource(receipts);
         if (explicitlyClaimsTests ? !testEvidence : !terminalEvidence(verb, receipts)) {
           violations.push('UNVERIFIED_EXECUTION_CLAIM:' + verb);
         }
@@ -1883,7 +1889,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           workspacePersistence: result.workspacePersistence
         });
         const { workspaceFiles, workspaceRejectedPaths, ...publicResult } = result;
-        return { ...publicResult, workspaceSync: sync };
+        return { ...publicResult, workspaceSync: sync, workspaceRevision: snapshot.revision,
+          ...(workspaceCheck(input) ? { checkInputsDigest: checkInputsDigest(snapshot.files) } : {}) };
       }
     });
   }
@@ -4359,6 +4366,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     });
   }
   const policyMessage = missionPolicyMessage({message:body.message,ownerGoal,hasMission:Boolean(missionContext?.missionId),resumed:missionContext?.resumed===true});
+  const engineering = Boolean(projectCoordinator && executionAgent && missionId && !isGameWorkIntent(gameGoal) &&
+    (isRepositoryEngineeringRequest(policyMessage) || /\b(?:refactor|debug|felsök\w*|omstrukturera|kodförbättring\w*)\b/i.test(policyMessage)));
+  const inspectExisting = missionId && projectOwned && chatWorkspaceFileCount > 0 &&
+    !isPublicResearchRequest(policyMessage, { ownerGoal }) && !missionContinuationAuthorization;
+  const initialInspection = !inspectExisting ? null : engineering ? 'workspace_analyze_project'
+    : isGameWorkIntent(gameGoal) && /\b(?:improve|continue|fix|repair|expand|develop|fortsätt|vidare|utveckla|förbättra|reparera|fixa)\b/i.test(policyMessage)
+      ? 'game_inspect_project' : null;
   const selectedChatModel = chatModelForMessage({ message: policyMessage });
   const selectedChatMaxOutputTokens = selectedChatModel === 'grok-4.7' ? 8192 : 4096;
   const model = localModelSelected
@@ -4476,7 +4490,16 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     missionMemory: true,
     missionIdentity: projectCoordinator && missionId ? { projectId, missionId } : null,
     missionExecutionCatalog,
-    getToolInputDigest: async ({ tool }) => {
+    getToolInputDigest: async ({ tool, arguments: args }) => {
+      if (tool === 'terminal_exec' && workspaceCheck(args)) {
+        const previous = runtime.journal.entries.findLast(row => row.kind === 'tool' && row.name === tool &&
+          workspaceCheck(row.input) === args.command && row.status !== 'duplicate');
+        if (previous && (previous.status !== 'ok' || previous.output?.workspaceSync?.complete !== true ||
+            projectMutation(previous))) throw new Error('CHECK_RECONCILIATION_REQUIRED');
+        const { revision } = await projectCoordinator.getWorkspaceSnapshot();
+        if (!Number.isSafeInteger(revision) || revision < 0) throw new Error('CHECK_REVISION_UNKNOWN');
+        return createHash('sha256').update('workspace-check:' + revision).digest('hex');
+      }
       if (tool === 'gameplay_probe_artifact' || tool === 'explore_signed_artifact') {
         return activeGameArtifact && activeGameArtifact.expiresAt > Date.now()
           ? activeGameArtifact.artifactDigest : createHash('sha256').update('no-active-artifact').digest('hex');
@@ -4509,7 +4532,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     ],
     authorizeTool: authorizeChatTool,
     answerPolicy: withGameLedgerAnswerPolicy(chatAnswerPolicy({ sourceEvidence: researchEvidence })),
-    finishGuard: executionAgent && projectCoordinator ? createProjectFinishGuard({
+    initialInspection,
+    projectFeedback: engineering ? engineeringFeedback : null,
+    finishGuard: engineering ? (rows, { workspaceRevision }) =>
+      engineeringGuard(engineeringFeedback(rows, workspaceRevision), rows)
+      : executionAgent && projectCoordinator ? createProjectFinishGuard({
       goal: gameGoal,
       buildsRemaining: () => Math.max(0, MAX_PROJECT_BUILD_ATTEMPTS - projectBuildAttempts)
     }) : null,
@@ -4586,6 +4613,17 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   }
   const projectOutcome = summarizeProjectOutcome(receipts, buildIndex >= 0 ? gameGoal : body.message,
     { workspaceRevision: workspaceSnapshot?.revision ?? null, assetInventoryDigest });
+  if (engineering) {
+    const feedback = engineeringFeedback(receipts, workspaceSnapshot?.revision);
+    if (feedback) {
+      projectOutcome.engineering = feedback;
+      if (feedback.next !== 'review_diff' && ['completed', 'completed_with_caveat'].includes(result.status)) {
+        const reason = feedback.next === 'diagnose' ? 'Kontrollen misslyckades' : 'Verifieringen är ofullständig';
+        result = { ...result, status: 'completed_with_caveat',
+          answer: reason + (feedback.check ? ' (' + feedback.check + ')' : '') + '.\n\n' + (result.answer ?? '') };
+      }
+    }
+  }
   // The playtest ledger, not model prose, is the owner-facing record of what the game can do.
   if (typeof result?.answer === 'string' && (['completed', 'completed_with_caveat'].includes(result.status) ||
       (Array.isArray(result.receipts) && result.receipts.some(receipt => receipt?.closingRetest === true)))) {
