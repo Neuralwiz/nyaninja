@@ -23,6 +23,9 @@ test('every scenario compiles to one bounded Browser Run program with real input
   }
   assert.ok(buildPlaytestScenarioCode(URL_, 'boot', PLAYTEST_SCENARIOS.boot, { navigate: true }).includes('Page.navigate'));
   assert.ok(!buildPlaytestScenarioCode(URL_, 'move', PLAYTEST_SCENARIOS.move).includes('Page.navigate'));
+  const moveCode = buildPlaytestScenarioCode(URL_, 'move', PLAYTEST_SCENARIOS.move);
+  assert.ok(moveCode.indexOf('reloaded-after-death') < moveCode.indexOf('keyStart'));
+  assert.match(moveCode, /p\.frames = 0; p\.maxGap = 0/);
   assert.doesNotThrow(() => new Function('return ' + buildPlaytestScenarioCode(URL_, 'assets', ASSET_SCENARIO)));
   assert.throws(() => buildPlaytestScenarioCode('javascript:alert(1)', 'boot', PLAYTEST_SCENARIOS.boot), /URL_INVALID/);
   assert.throws(() => buildPlaytestScenarioCode(URL_, 'move', [{ op: 'key', key: 'F12' }]), /KEY_NOT_ALLOWED/);

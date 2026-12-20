@@ -290,16 +290,10 @@ function evaluateClaim(claim, run) {
       if (!anyField(all, PLAYER_X)) return missing('CONTRACT_FIELD_MISSING', ['player.x', 'player.y']);
       const moveSnaps = sc('move')?.snaps ?? [];
       const idleSnap = moveSnaps.find(item => item.label === 'idle')?.state;
-      const displacement = (from, to) => {
-        let best = 0, signal = null;
-        for (const paths of [PLAYER_X, PLAYER_Y]) {
-          const x = first(from, paths), y = first(to, paths);
-          if (x && y && x.path === y.path) {
-            const delta = Math.abs(y.value - x.value);
-            if (delta > best) { best = delta; signal = x.path; }
-          }
-        }
-        return { best, signal };
+      const axisDelta = (from, to, paths) => {
+        const x = first(from, paths), y = first(to, paths);
+        if (x && y && x.path === y.path) return { delta: Math.abs(y.value - x.value), path: x.path, before: x.value, after: y.value };
+        return { delta: 0, path: null, before: null, after: null };
       };
       // An equal idle window is the negative control. Ambient motion must not
       // count as keyboard movement. Older recorded runs without an idle snap
@@ -309,18 +303,27 @@ function evaluateClaim(claim, run) {
         if (delivered && Number.isSafeInteger(delivered.keyDown) && delivered.keyDown < 1) {
           return failed('move', 'PLAYTEST_INPUT_NOT_DELIVERED', { keyDown: delivered.keyDown, keyUp: delivered.keyUp ?? null });
         }
-        const idle = displacement(b, idleSnap);
-        let input = { best: 0, signal: null, after: null };
-        for (const item of moveSnaps) {
-          if (!item.state || item.label === 'before' || item.label === 'idle') continue;
-          const moved = displacement(idleSnap, item.state);
-          if (moved.best > input.best) input = { ...moved, after: first(item.state, [moved.signal])?.value ?? null };
+        // Compare each axis with its own idle drift. A fall during idle must not
+        // hide a later horizontal move, and idle drift on one axis must not be
+        // judged against input on the other.
+        let provenMove = null, idleBest = 0, inputBest = 0;
+        for (const paths of [PLAYER_X, PLAYER_Y]) {
+          const idle = axisDelta(b, idleSnap, paths);
+          idleBest = Math.max(idleBest, idle.delta);
+          for (const item of moveSnaps) {
+            if (!item.state || item.label === 'before' || item.label === 'idle') continue;
+            const moved = axisDelta(idleSnap, item.state, paths);
+            inputBest = Math.max(inputBest, moved.delta);
+            if (moved.delta > 0.5 && moved.delta > idle.delta + 0.5 && (!provenMove || moved.delta - idle.delta > provenMove.delta - provenMove.idle)) {
+              provenMove = { ...moved, idle: idle.delta };
+            }
+          }
         }
-        if (input.best > 0.5 && input.best > idle.best + 0.5) {
-          return proven('move', { signal: input.signal, before: first(idleSnap, [input.signal])?.value ?? null, after: input.after, idle: idle.best, keyDown: delivered?.keyDown ?? null });
+        if (provenMove) {
+          return proven('move', { signal: provenMove.path, before: provenMove.before, after: provenMove.after, idle: provenMove.idle, keyDown: delivered?.keyDown ?? null });
         }
-        return failed('move', idle.best > 0.5 && input.best <= idle.best + 0.5 ? 'PLAYER_MOVED_WITHOUT_INPUT' : 'PLAYER_DID_NOT_MOVE', {
-          idle: idle.best, input: input.best, before: first(b, PLAYER_X), after: first(a, PLAYER_X)
+        return failed('move', idleBest > 0.5 && inputBest <= idleBest + 0.5 ? 'PLAYER_MOVED_WITHOUT_INPUT' : 'PLAYER_DID_NOT_MOVE', {
+          idle: idleBest, input: inputBest, before: first(b, PLAYER_X), after: first(a, PLAYER_X)
         });
       }
       for (const s of snaps('move').slice(1)) {

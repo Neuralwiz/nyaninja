@@ -129,6 +129,22 @@ test('movement is proven only when input moves the player farther than the idle 
   assert.ok(row.evidence.after > 4);
 });
 
+test('a fall during idle does not hide a later horizontal move', () => {
+  const claims = [{ id: 'movement', label: 'Spelaren rör sig', scenario: 'move' }];
+  const run = {
+    status: 'completed', contract: true, pageLoaded: true, pageErrors: [],
+    scenarios: { move: { snaps: [
+      { label: 'before', state: { player: { x: 0, y: 0 } } },
+      { label: 'idle', state: { player: { x: 0, y: 200 } } },
+      { label: 'right', state: { player: { x: 60, y: 200 } } }
+    ] } }
+  };
+  const row = evaluateClaimLedger({ claims, run, artifactDigest: digest }).claims[0];
+  assert.equal(row.status, 'proven');
+  assert.equal(row.evidence.signal, 'player.x');
+  assert.equal(row.evidence.after, 60);
+});
+
 test('movement fails when the movement keys never reached the page', () => {
   const claims = [{ id: 'movement', label: 'Spelaren rör sig', scenario: 'move' }];
   const run = {
