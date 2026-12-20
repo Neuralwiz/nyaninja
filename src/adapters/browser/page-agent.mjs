@@ -10,7 +10,7 @@
  * out-of-process frames). Every element gets a stable ref: `e12` in the top document and
  * `f3a9c1de12` inside a cross-origin frame (`f` + six characters of the frame id).
  */
-export function nyaninjaPage(op, input = {}) {
+export async function nyaninjaPage(op, input = {}) {
   const ATTR = 'data-nyaninja-ref';
   const root = document.documentElement;
   const prefix = typeof input.prefix === 'string' ? input.prefix : '';
@@ -500,10 +500,16 @@ export function nyaninjaPage(op, input = {}) {
     const game = gameState();
     let dpr = 1;
     try { dpr = Number(window.devicePixelRatio) || 1; } catch {}
+    const diag = instrument();
     return {
       url: location.href, title: clean(document.title, 200), readyState: document.readyState, nodes, totalNodes: total,
       text: deepText(input.maxText), scrollY: Math.round(typeof scrollY === 'number' ? scrollY : 0), scrollHeight: root.scrollHeight,
-      viewportHeight: vh, viewport: { width: vw, height: vh, dpr }, ...(game ? { game } : {})
+      viewportHeight: vh, viewport: { width: vw, height: vh, dpr }, ...(game ? { game } : {}),
+      diagnostics: diag ? {
+        consoleErrors: diag.console.slice(-8).map(item => item.text),
+        pageErrors: diag.errors.slice(-8).map(item => item.where ? item.text + ' @ ' + item.where : item.text),
+        failedRequests: diag.failed.slice(-8).map(item => (item.status ? item.status + ' ' : '') + item.url)
+      } : null
     };
   }
   if (op === 'target') {
@@ -561,7 +567,12 @@ export function nyaninjaPage(op, input = {}) {
       target: input.ref ? fieldState(target ? target.el : null) : null,
       containsText: input.expectText ? deepIncludesText(input.expectText) : null,
       gameDigest: game ? digest(game) : null,
-      dialogs: freshDialogs(diag)
+      dialogs: freshDialogs(diag),
+      diagnostics: diag ? {
+        consoleErrors: diag.console.slice(-8).map(item => item.text),
+        pageErrors: diag.errors.slice(-8).map(item => item.where ? item.text + ' @ ' + item.where : item.text),
+        failedRequests: diag.failed.slice(-8).map(item => (item.status ? item.status + ' ' : '') + item.url)
+      } : null
     };
   }
   if (op === 'focus') {
@@ -620,6 +631,48 @@ export function nyaninjaPage(op, input = {}) {
   if (op === 'back') { history.back(); return { ok: true }; }
   if (op === 'forward') { history.forward(); return { ok: true }; }
   if (op === 'viewport') { return { width: vw, height: vh, dpr: Number(window.devicePixelRatio) || 1 }; }
+  if (op === 'analyzeShot') {
+    // Local System 1 pixel summary: decode the already captured screenshot in-page and keep only a
+    // coarse luminance grid. The full image is not stored in the observation receipt.
+    const data = typeof input.data === 'string' ? input.data : '';
+    if (!data || data.length > 900000) return { ok: false, reason: 'SHOT_INVALID' };
+    const gridSize = 24;
+    try {
+      const img = new Image();
+      await new Promise((resolve, reject) => { img.onload = resolve; img.onerror = () => reject(new Error('decode')); img.src = 'data:image/jpeg;base64,' + data; });
+      const width = img.naturalWidth || img.width, height = img.naturalHeight || img.height;
+      if (!(width > 0 && height > 0)) return { ok: false, reason: 'SHOT_EMPTY' };
+      const canvas = document.createElement('canvas');
+      canvas.width = width; canvas.height = height;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return { ok: false, reason: 'CANVAS_UNAVAILABLE' };
+      ctx.drawImage(img, 0, 0);
+      const pixels = ctx.getImageData(0, 0, width, height).data;
+      const grid = [];
+      let lumSum = 0, lumSq = 0, count = 0;
+      for (let gy = 0; gy < gridSize; gy++) {
+        for (let gx = 0; gx < gridSize; gx++) {
+          const x0 = Math.floor(gx * width / gridSize), x1 = Math.max(x0 + 1, Math.floor((gx + 1) * width / gridSize));
+          const y0 = Math.floor(gy * height / gridSize), y1 = Math.max(y0 + 1, Math.floor((gy + 1) * height / gridSize));
+          const stepX = Math.max(1, Math.floor((x1 - x0) / 4)), stepY = Math.max(1, Math.floor((y1 - y0) / 4));
+          let cell = 0, n = 0;
+          for (let y = y0; y < y1; y += stepY) for (let x = x0; x < x1; x += stepX) {
+            const i = (y * width + x) * 4;
+            const lum = 0.2126 * pixels[i] + 0.7152 * pixels[i + 1] + 0.0722 * pixels[i + 2];
+            cell += lum; n++; lumSum += lum; lumSq += lum * lum; count++;
+          }
+          grid.push(Math.round(cell / Math.max(1, n)));
+        }
+      }
+      const mean = lumSum / Math.max(1, count);
+      const std = Math.sqrt(Math.max(0, lumSq / Math.max(1, count) - mean * mean));
+      return {
+        ok: true, width, height, gridSize, grid,
+        meanLuminance: mean / 255, luminanceStdDev: std / 255,
+        blackFrame: mean / 255 < 0.06 && std / 255 < 0.04
+      };
+    } catch { return { ok: false, reason: 'SHOT_DECODE_FAILED' }; }
+  }
   throw new Error('NYANINJA_PAGE_OP_UNKNOWN');
 }
 
@@ -850,10 +903,16 @@ const PRELUDE = `
   // Browser Run cuts any result that is not a screenshot to about 24,000 characters (and redacts base64), so large
   // payloads ride on a screenshot-shaped envelope with a placeholder image that the tools never show in chat.
   const carry = payload => ({ type: 'browser_screenshot', mediaType: 'image/png', data: ${JSON.stringify(CARRIER_IMAGE)}, nyaninja: { ...payload, ...(recoveredBlockedPage ? { recoveredBlockedPage } : {}), carrier: true } });
+  const visualSummary = async data => {
+    if (!data) return null;
+    try { return await page('analyzeShot', { data }); } catch { return null; }
+  };
   const finish = async raw => {
     const payload = recoveredBlockedPage ? { ...raw, recoveredBlockedPage } : raw;
     const data = await screenshot();
-    return data ? { type: 'browser_screenshot', mediaType: 'image/jpeg', data, nyaninja: payload } : carry(payload);
+    const pixels = await visualSummary(data);
+    const withPixels = pixels ? { ...payload, pixels } : payload;
+    return data ? { type: 'browser_screenshot', mediaType: 'image/jpeg', data, nyaninja: withPixels } : carry(withPixels);
   };`;
 
 /** Fixed program: observe the active tab, including shadow DOM and frames, with labelled marks on the screenshot. */
@@ -952,6 +1011,7 @@ const ENGINE = `
       if (action.type === 'type' && target.sensitive) return { kind: 'act', target: stripCtx(target), blocked: 'SENSITIVE_FIELD_REQUIRES_HANDOFF', before: null, after: null };
       if (['click', 'drag'].includes(action.type) && action.ref && target.coveredBy) return { kind: 'act', target: stripCtx(target), blocked: 'TARGET_COVERED', before: null, after: await stateIn(ctx, stateArg) };
       if (action.ref) { await sleep(120); const again = await locate(action.ref, false); if (again?.found) { target = { ...target, ...again }; ctx = again.ctx ?? ctx; } }
+      if (action.ref && target?.found && target.visible === false) return { kind: 'act', target: stripCtx(target), blocked: 'TARGET_NOT_VISIBLE', before: null, after: await stateIn(ctx, stateArg) };
     } else if (action.type === 'type' || (action.type === 'press' && ['Enter', 'Space'].includes(action.key))) {
       const focused = await safe('active');
       if (focused?.found) target = { ...focused, ctx: TOP };
