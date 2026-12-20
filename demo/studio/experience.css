@@ -633,3 +633,14 @@ html, body { background:var(--ink-0); color:var(--text-1); }
   .studio .jump-latest { margin-right:12px; }
   .studio .prompt-shell:has(.chat-log.active) .prompt-row { padding:4px; gap:8px; }
 }
+
+/* Native visual answers: use the same editorial rhythm as the transcript. */
+.visual-cards { display:grid; gap:0; margin:16px 0; border:1px solid #363636; border-radius:16px; overflow:hidden; background:#202020; }
+.visual-card { display:flex; align-items:flex-start; gap:14px; padding:14px; min-width:0; }
+.visual-card + .visual-card { border-top:1px solid #363636; }
+.visual-card > img { flex:0 0 auto; width:clamp(72px,24vw,120px); aspect-ratio:3/4; object-fit:cover; border-radius:10px; background:#292929; }
+.visual-card-content { flex:1; min-width:0; overflow-wrap:anywhere; }
+.visual-card-content strong { font-size:inherit; font-weight:600; }
+.visual-card-content p { margin:5px 0 7px; line-height:1.55; }
+.visual-card-content a { font-size:12px; color:#b5b5b5; text-underline-offset:3px; }
+@media(max-width:400px){.visual-card{padding:11px;gap:11px;}}
