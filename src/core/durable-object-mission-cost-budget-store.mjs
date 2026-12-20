@@ -163,7 +163,10 @@ export function createDurableObjectMissionCostBudgetStore({
 
     // An explicit owner message may open one more bounded slice when the next
     // reservation cannot fit. Autonomous continuation never calls this.
-    continueOwnerRun({ missionId } = {}) {
+    continueOwnerRun({ missionId, grantKey } = {}) {
+      if (typeof grantKey !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{7,159}$/.test(grantKey)) {
+        throw new Error('MISSION_COST_GRANT_KEY_INVALID');
+      }
       const key = keyFor(missionId);
       let result;
       storage.transactionSync(() => {
@@ -171,6 +174,11 @@ export function createDurableObjectMissionCostBudgetStore({
         const timestamp = now();
         if (!Number.isFinite(timestamp)) throw new Error('MISSION_COST_CLOCK_INVALID');
         const expired = expire(record, timestamp);
+        if (record.ownerGrantKey === grantKey) {
+          if (expired) storage.kv.put(key, record);
+          result = { raised: false, reason: 'MISSION_COST_OWNER_GRANT_USED', budget: snapshot(record) };
+          return;
+        }
         const capMicroUsd = Math.min(1_000_000_000_000, Math.max(record.budgetMicroUsd, budgetMicroUsd * 10));
         const nextBudget = Math.min(capMicroUsd, record.budgetMicroUsd + budgetMicroUsd);
         if (nextBudget <= record.budgetMicroUsd) {
@@ -179,6 +187,7 @@ export function createDurableObjectMissionCostBudgetStore({
           return;
         }
         record.budgetMicroUsd = nextBudget;
+        record.ownerGrantKey = grantKey;
         record.ownerRunGrants = (Number.isSafeInteger(record.ownerRunGrants) ? record.ownerRunGrants : 0) + 1;
         storage.kv.put(key, record);
         result = { raised: true, reason: null, budget: snapshot(record) };

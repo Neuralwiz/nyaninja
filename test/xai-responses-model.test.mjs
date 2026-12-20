@@ -452,6 +452,7 @@ test('owner continuation opens headroom only after a smaller output still cannot
       async settle() { return { settled: true }; },
       async extendForOwnerRun() {
         grants++;
+        if (grants > 1) return { raised: false, reason: 'MISSION_COST_OWNER_GRANT_USED', budget: { remainingMicroUsd } };
         remainingMicroUsd = 80_000;
         return { raised: true, budget: { remainingMicroUsd } };
       }
@@ -469,6 +470,10 @@ test('owner continuation opens headroom only after a smaller output still cannot
   assert.equal(grants, 1);
   assert.equal(requests.length, 1);
   assert.ok(reservations.at(-1).amountMicroUsd <= 80_000);
+  remainingMicroUsd = 4_000;
+  await assert.rejects(() => model.complete({ messages: [{ role: 'user', content: 'y'.repeat(20_000) }] }), error => error.code === 'COST_CEILING_EXCEEDED');
+  assert.equal(grants, 2);
+  assert.equal(requests.length, 1);
 });
 
 test('opt-in economy fallback preserves input and reserves before the only provider call', async () => {

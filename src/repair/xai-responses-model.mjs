@@ -233,13 +233,12 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
     let attempt = await tryReserve();
     // Owner chat may open another bounded slice only after the smaller allowance
     // still cannot fit. Supervisor continuation does not expose this hook.
-    for (let grant = 0; attempt.reservation?.reserved !== true && grant < 10 &&
+    if (attempt.reservation?.reserved !== true &&
         typeof costBudget.extendForOwnerRun === 'function' &&
-        attempt.reservation?.reason === 'MISSION_COST_CEILING_EXCEEDED'; grant++) {
+        attempt.reservation?.reason === 'MISSION_COST_CEILING_EXCEEDED') {
       let extended = null;
-      try { extended = await costBudget.extendForOwnerRun(); } catch { break; }
-      if (extended?.raised !== true) break;
-      attempt = await tryReserve();
+      try { extended = await costBudget.extendForOwnerRun(); } catch { extended = null; }
+      if (extended?.raised === true) attempt = await tryReserve();
     }
     if (attempt.reservation?.reserved !== true) {
       const error = new Error('COST_CEILING_EXCEEDED');

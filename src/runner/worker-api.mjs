@@ -1321,7 +1321,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         extendForOwnerRun: missionContinuationAuthorization ||
           typeof projectCoordinator.continueMissionModelCostBudget !== 'function'
           ? undefined
-          : async () => projectCoordinator.continueMissionModelCostBudget({ missionId }),
+          : async () => projectCoordinator.continueMissionModelCostBudget({ missionId, grantKey: runId }),
         settle: async ({ reservationId, actualMicroUsd, costSource, outcome }) => {
           const result = await projectCoordinator.settleMissionModelCost({
             missionId, reservationId, actualMicroUsd, costSource, outcome
