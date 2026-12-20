@@ -69,6 +69,14 @@ function isGameEngineeringIntent(value = '') {
     /\b(?:multiplayer|open[- ]world|procedural generation|physics system|game engine architecture|3d game|full game production)\b/i.test(text);
 }
 
+/** Public information research does not require interactive browser control. */
+export function isPublicResearchRequest(message = '') {
+  const value = String(message ?? '');
+  return /\b(?:undersök\w*|jämför\w*|research|compare|webbsök\w*|källor)\b/i.test(value) &&
+    !/\b(?:logga\s+in|sign\s+in|log\s+in|klicka|click|spela|play|interagera|interact|fyll\s+i|fill\s+out|köp|buy|boka|book|ladda\s+(?:upp|ned)|upload|download|mina|mitt|min|my|our)\b/i.test(value) &&
+    !isGameTaskRequest(value);
+}
+
 /** Browser tasks are execution requests when an action is aimed at a named site or browser surface. */
 export function isBrowserExecutionRequest(message = '') {
   const value = String(message ?? '').trim();
@@ -106,7 +114,7 @@ export function chatModelForMessage({ message = '' } = {}) {
   const value = String(message ?? '').trim();
   if (!value || (isQuickBoundedGameRequest(value) && !isBrowserExecutionRequest(value))) return 'grok-4.3';
   const gameEngineeringIntent = isGameEngineeringIntent(value);
-  const browserExecutionIntent = isBrowserExecutionRequest(value);
+  const browserExecutionIntent = isBrowserExecutionRequest(value) && !isPublicResearchRequest(value);
   const expertIntent = browserExecutionIntent || /\b(?:architecture|architect|refactor|debug|debugging|repair|implement|code|codebase|repository|security|deploy|audit|review|analyze|analysis|optimization|optimize|billing|credits|cost|bug|bugs|robust|risk|mission runtime|end[- ]to[- ]end|full chain|deep dive|complex reasoning|felsök|buggar|kostnad|krediter|granska|granskning|optimera|säkerhet|reparera|omstrukturera|implementera|arkitektur|djupdyk|verifiera hela kedjan)\b/i.test(value) ||
     value.length >= 1200 ||
     gameEngineeringIntent;
@@ -115,7 +123,7 @@ export function chatModelForMessage({ message = '' } = {}) {
 
 export function chatReasoningEffort({ message = '' } = {}) {
   if (isQuickBoundedGameRequest(message) && !isBrowserExecutionRequest(message)) return 'low';
-  if (isGameEngineeringIntent(message) || isBrowserExecutionRequest(message)) return 'medium';
+  if (isGameEngineeringIntent(message) || (isBrowserExecutionRequest(message) && !isPublicResearchRequest(message))) return 'medium';
   return null;
 }
 
@@ -134,7 +142,7 @@ export function chatAgentPolicy({ message = '', modelProvider = 'xai', remaining
     maxModelTimeoutRetries: modelProvider === 'ollama' && !quickGame ? 1 : 0,
     toolTimeoutMs: quickGame ? 180_000 : 360_000,
     // Compact accumulated tool history earlier for bounded research; preserve the latest batch and receipts.
-    maxContextChars: /\b(?:undersök|jämför|research|compare|webbsök|källor)\b/i.test(message) && !isGameTaskRequest(message) && !isBrowserExecutionRequest(message) ? 96_000 : 240_000,
+    maxContextChars: isPublicResearchRequest(message) ? 96_000 : 240_000,
     maxToolInputChars: 56_000
   });
 }
