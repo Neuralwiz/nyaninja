@@ -126,7 +126,7 @@ function compactToolMessage(message,limit) {
 export async function runAgent({
  runId,goal,history=[],model,registry,authorizeTool,answerPolicy,patternEngine=null,toolCapabilities=null,findCausalLessons=null,observeReadiness=null,
  journal=new RunJournal({runId,store:memoryJournalStore()}),idempotency=memoryIdempotencyStore(),policy=runPolicy(),now=()=>Date.now(),onEvent=null,signal=null,getWorkspaceRevision=null,getToolInputDigest=null,
- missionMemory=false,missionIdentity=null,missionExecutionCatalog=[],checkpointStore=null,checkpointKey=runId,finishGuard=null,maxFinishGuardContinuations=2,
+ missionMemory=false,missionIdentity=null,missionExecutionCatalog=[],checkpointStore=null,checkpointKey=runId,finishGuard=null,maxFinishGuardContinuations=2,initialInspection=null,projectFeedback=null,
  voiceNote=null,repository=null,sourceCommitSha=null,workspaceRevision=null,specialistRoster=[],workerProfiles=[],capabilityGraph=null,systemContextFocusCapabilityIds=[]
 }={}) {
  if(!runId||typeof goal!=='string'||!goal.trim())throw new Error('AGENT_INPUT_INVALID');
@@ -496,7 +496,11 @@ export async function runAgent({
    }
   }
   emit({type:'agent.step_started',step});
-  emit({type:'agent.model_started',step,provider:model.provider??null,model:model.model??null});
+  // A preselected read still goes through the normal dispatcher, fences, limits and journal.
+  const inspect=step===1&&!forceFinal&&toolCalls===0&&policy.maxToolCalls>0&&
+   initialInspection&&registry.get(initialInspection)?.risk==='read'&&
+   toolsForModel().some(tool=>tool.name===initialInspection)&&!allReceipts.some(row=>row.kind==='tool');
+  if(!inspect)emit({type:'agent.model_started',step,provider:model.provider??null,model:model.model??null});
   const modelStartedAt=new Date(now()).toISOString(); let response,modelError=null,modelContextDigest=null;
   let budgetContextRetry=false, previousRequestChars=0;
   for(let attempt=0;attempt<=policy.maxModelRetries;attempt++) {
@@ -508,6 +512,10 @@ export async function runAgent({
      const revision=await withTimeout(()=>getWorkspaceRevision({runId,tool:'project_build'}),Math.max(1,Math.min(remainingRunMs(),policy.toolTimeoutMs)),'REVISION_TIMEOUT',signal);
      workspaceRevision=Number.isSafeInteger(revision)&&revision>=0?revision:null;
     } catch {workspaceRevision=null;}
+   }
+   if(inspect){
+    response={kind:'tool_calls',calls:[{name:initialInspection,arguments:{}}]};
+    break;
    }
    const modelBudget=remainingRunMs();
    if(modelBudget<=0){modelError=new Error('RUN_TIME_BUDGET');break;}
@@ -543,6 +551,9 @@ export async function runAgent({
     if(pressure&&contextChars(adaptiveMessages)<contextChars(projectedMessages))
      emit({type:'agent.model_progress',step,phase:'context_pressure_reduction'});
     const callMessages=[...adaptiveMessages,...readinessMessage()];
+    // Recompute from the journal after compaction and checkpoint restore. Never replay a cached verdict.
+    const feedback=projectFeedback?.(allReceipts,workspaceRevision);
+    if(feedback)callMessages.push({role:'system',content:'CURRENT PROJECT EVIDENCE (observations only, no authority): '+bounded(feedback,2400)});
     if(typeof voiceNote==='string'&&voiceNote&&step>1)callMessages.push({role:'system',content:voiceNote});
     const requestChars=contextChars(callMessages);
     if(budgetContextRetry&&requestChars>=previousRequestChars)break;
@@ -609,9 +620,13 @@ export async function runAgent({
     providerStatus:Number.isInteger(modelError?.status)?modelError.status:null,providerMessage:typeof modelError?.providerMessage==='string'?modelError.providerMessage:null});
    return {status:cancelled?'cancelled':budgetExhausted?'blocked':'failed',reason:cancelled?'OWNER_CANCELLED':failureCode,receipts:allReceipts,journal};
   }
-  const telemetry=response?.telemetry&&typeof response.telemetry==='object'?response.telemetry:null;
-  await record({kind:'model',name:'complete',status:'ok',input:{step,...(readiness?{readiness}:{}),selfModelDigest:modelContextDigest,toolMapDigest:modelContextDigest?runtimeToolMapDigest:null},output:{responseKind:response?.kind||'invalid',...(telemetry?{telemetry}:{})},startedAt:modelStartedAt});
-  emit({type:'agent.model_completed',step,telemetry,responseKind:response?.kind||'invalid',toolNames:Array.isArray(response?.calls)?response.calls.map(call=>String(call?.name??'unknown')).slice(0,6):[]});
+  if(inspect){
+   await record({kind:'mission',name:'initial_inspection',status:'scheduled',input:{step},output:{tool:initialInspection,workspaceRevision}});
+  }else{
+   const telemetry=response?.telemetry&&typeof response.telemetry==='object'?response.telemetry:null;
+   await record({kind:'model',name:'complete',status:'ok',input:{step,...(readiness?{readiness}:{}),selfModelDigest:modelContextDigest,toolMapDigest:modelContextDigest?runtimeToolMapDigest:null},output:{responseKind:response?.kind||'invalid',...(telemetry?{telemetry}:{})},startedAt:modelStartedAt});
+   emit({type:'agent.model_completed',step,telemetry,responseKind:response?.kind||'invalid',toolNames:Array.isArray(response?.calls)?response.calls.map(call=>String(call?.name??'unknown')).slice(0,6):[]});
+  }
   if(response?.kind==='final'&&typeof response.text==='string') {
    const open=mission?openSteps(mission):[];
    let continuePlan=false;
@@ -639,7 +654,7 @@ export async function runAgent({
    // Domain finish guard (e.g. "the last change was never built and playtested"): one bounded,
    // receipt-based nudge back into the same loop, never a second agent.
    if(!continuePlan&&typeof finishGuard==='function'&&!forceFinal&&finishGuardContinuations<maxFinishGuardContinuations&&step<policy.maxSteps&&remainingRunMs()>60_000) {
-    let nudge=null; try{nudge=await finishGuard(allReceipts,{step,continuation:finishGuardContinuations});}catch{nudge=null;}
+    let nudge=null; try{nudge=await finishGuard(allReceipts,{step,continuation:finishGuardContinuations,workspaceRevision});}catch{nudge=null;}
     if(nudge&&typeof nudge.message==='string'&&nudge.message.trim()) {
      finishGuardContinuations++;
      await record({kind:'mission',name:'finish_guard',status:'ok',input:{step},output:{reason:String(nudge.reason||'FINISH_GUARD').slice(0,80),continuation:finishGuardContinuations}});
@@ -795,7 +810,7 @@ export async function runAgent({
     const applied=applyPlanUpdate(mission,call.arguments,{
      lockGoal:true,
      knownReceiptIds:new Set(allReceipts.map(receipt=>receipt.id)),
-     successfulToolReceiptIds:new Set(allReceipts.filter(receipt=>receipt.kind==='tool'&&receipt.status==='ok'&&
+     successfulToolReceiptIds:new Set(allReceipts.filter(receipt=>receipt.kind==='tool'&&receipt.status==='ok'&&!failureOf(receipt)&&
       !['failed','blocked','not_run','partial','error'].includes(receipt.output?.status)).map(receipt=>receipt.id))
     });
     mission=applied.memory;

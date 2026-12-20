@@ -4294,3 +4294,91 @@ test('the Worker invalidates a successful asset inspection when R2 metadata chan
   assert.equal(chatAgentPolicy({ remainingHostMs: 2_000_000 }).maxRunMs, 1_200_000);
   assert.equal(chatAgentPolicy({ remainingHostMs: 0 }).maxRunMs, 1);
 });
+
+test('existing codebase is mapped, a real failing suite is repaired and the identical check runs again on the changed revision', async t => {
+  const { spawnSync } = await import('node:child_process');
+  const { mkdtemp, writeFile, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { createDurableObjectProjectWorkspaceStore } = await import('../src/core/durable-object-project-workspace-store.mjs');
+  const kv = new Map();
+  const storage = { transactionSync: fn => fn(), kv: {
+    get: key => structuredClone(kv.get(key)), put: (key,value) => kv.set(key,structuredClone(value)),
+    list: ({prefix}) => [...kv].filter(([key])=>key.startsWith(prefix)).values()
+  }};
+  const project = createDurableObjectProjectWorkspaceStore({storage});
+  const {createDurableObjectMissionRunLeaseStore} = await import('../src/core/durable-object-mission-run-lease-store.mjs');
+  const lease = createDurableObjectMissionRunLeaseStore({storage});
+  const path = 'sum.mjs';
+  const original = 'export const sum = (a,b) => a-b;';
+  const suite = "import assert from 'node:assert/strict'; import {sum} from './sum.mjs'; assert.equal(sum(2,3),5); assert.equal(sum(4,-2),2);";
+  for (const [file,content] of [[path,original],['sum.test.mjs',suite]]) {
+    await project.writeFile({path:file,content,mode:'create',expectedSha256:null});
+  }
+  const coordinator = {...stub, listProjectAssets:async()=>[], listWorkspaceFiles:()=>project.listFiles(),
+    claimMissionRun:lease.claim, assertMissionRunFence:lease.assertFence, heartbeatMissionRun:lease.heartbeat, settleMissionRun:lease.settle,
+    readWorkspaceFile:args=>project.readFile(args), writeWorkspaceFile:args=>project.writeFile(args),
+    getWorkspaceSnapshot:()=>project.getSnapshot(),
+    getWorkspaceExecutionSnapshot:async()=>project.readExecutionSnapshot(await project.createExecutionSnapshot())};
+  const executions = [];
+  const execution = { async setWorkspaceManifest(){}, async executeTerminal(input,snapshot) {
+    assert.equal(input.command,'node --test');
+    const dir = await mkdtemp(tmpdir()+'/mission-test-');
+    try {
+      for (const file of snapshot.files) await writeFile(dir+'/'+file.path,file.content);
+      const result = spawnSync('bwrap',['--unshare-all','--die-with-parent','--clearenv','--ro-bind','/usr','/usr',
+        '--ro-bind','/lib','/lib','--ro-bind','/lib64','/lib64','--ro-bind',process.execPath,'/node',
+        '--dev','/dev','--proc','/proc','--tmpfs','/tmp','--ro-bind',dir,'/workspace','--chdir','/workspace',
+        '--','/node','--test'],{encoding:'utf8',timeout:15000});
+      executions.push({revision:snapshot.revision,exit:result.status,log:result.stdout+result.stderr});
+      return {success:result.status===0,exitCode:result.status,stdout:result.stdout,stderr:result.stderr,
+        session:{cwd:'/workspace'},workspaceFiles:snapshot.files,workspaceExportComplete:true};
+    } finally { await rm(dir,{recursive:true,force:true}); }
+  }};
+  const observations=[];
+  t.mock.method(globalThis,'fetch',async(_url,init)=>{
+    const {input} = JSON.parse(init.body);
+    const context = JSON.stringify(input);
+    observations.push(context);
+    const call=(name,args)=>({type:'function_call',name,arguments:JSON.stringify(args),call_id:'step-'+observations.length});
+    const answer=text=>({type:'message',content:[{type:'output_text',text}]});
+    const evidence = input.findLast(item=>JSON.stringify(item).includes('CURRENT PROJECT EVIDENCE'));
+    const state = JSON.stringify(evidence ?? {});
+    let next;
+    if (observations.length>8) next=answer('Avbrutet.');
+    else if (state.includes('review_diff')) next=answer('Summan är nu korrekt.');
+    else if (state.includes('diagnose') && context.includes('ERR_ASSERTION')) {
+      const read=input.findLast(item=>item.type==='function_call_output' && JSON.stringify(item).includes(original));
+      const hash=read && JSON.stringify(read).match(/[a-f0-9]{64}/)?.[0];
+      next=hash ? call('workspace_write_file',{path,mode:'replace',expectedSha256:hash,content:original.replace('a-b','a+b')})
+        : call('workspace_read_file',{path});
+    } else if (state.includes('verify') && !context.includes('NOT FINISHED')) next=answer('Klar.');
+    else next=call('terminal_exec',{command:'node --test',cwd:'/workspace'});
+    return new Response('data: '+JSON.stringify({type:'response.completed',response:{model:'grok-4.7',output:[next]}})+'\n\n',
+      {headers:{'content-type':'text/event-stream'}});
+  });
+  const res=await handleRepairControlRequest(new Request('https://repair.example/api/chat',{
+    method:'POST',headers:{'content-type':'application/json','x-nyaninja-project-key':projectAccessKey,'cf-connecting-ip':'198.51.100.96'},
+    body:JSON.stringify({projectId:'f'.repeat(32),missionId:'7'.repeat(32),message:'Debug this codebase and fix the failing tests',clientMessageId:'code-loop-retest-0001'})
+  }),{...env,XAI_API_KEY:'test',RECEIPT_SIGNING_KEY_CONFIGURED:true,GAME_ASSETS:{get:async()=>null},
+    REPAIR_COORDINATOR:{getByName:()=>coordinator},NYANINJA_EXECUTION:{getByName:()=>execution}});
+  const stream=await res.text();
+  assert.match(observations[0]??'',/function_call_output.*projectSourceMap/);
+  assert.deepEqual(executions.map(e=>[e.revision,e.exit]),[[2,1],[3,0]], JSON.stringify(executions)+stream.slice(-1800));
+  assert.match(executions[0].log,/ERR_ASSERTION/);
+  assert.match(executions[1].log,/pass 1/);
+  assert.equal((await project.readFile({path:'sum.test.mjs'})).content,suite);
+  assert.ok(observations.some(item=>item.includes('NOT FINISHED')));
+  assert.match(stream,/"next":"review_diff"/);
+  assert.match(stream,/"baseline":"failed"/);
+});
+
+test('a later failure, source edit, incomplete sync or echoed command cannot support a test claim', async()=>{
+  const policy=chatAnswerPolicy();
+  const pass={kind:'tool',name:'terminal_exec',status:'ok',input:{command:'npm test'},output:{exitCode:0,success:true}};
+  for (const receipts of [
+    [pass,{...pass,output:{exitCode:1}}],
+    [pass,{kind:'tool',name:'workspace_write_file',status:'ok',output:{path:'index.js'}}],
+    [{...pass,input:{command:'echo npm test'}}],
+    [{...pass,output:{exitCode:0,workspaceSync:{complete:false}}}]
+  ]) assert.equal((await policy.validate('I tested the project.',receipts)).ok,false);
+});
