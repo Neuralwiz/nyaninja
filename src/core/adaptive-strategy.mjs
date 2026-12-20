@@ -12,8 +12,8 @@ const safeList = value => Array.isArray(value) ? [...new Set(value.filter(item =
 const hash = value => createHash('sha256').update(value).digest('hex');
 const EVALUATOR_CONTRACT = Object.freeze({
   schema: ADAPTIVE_STRATEGY_SCHEMA,
-  version: 3,
-  ranking: 'capability-effect-overlap-plus-bounded-tool-history-plus-exact-scope-admitted-causal-lessons',
+  version: 4,
+  ranking: 'capability-required-effect-overlap-plus-bounded-tool-history-plus-exact-scope-admitted-causal-lessons',
   evidence: 'tool-operation-receipts-are-not-goal-proof'
 });
 
@@ -195,7 +195,8 @@ export function rankAdaptiveStrategies({
     const capabilities = safeList(tool.capabilities), effects = safeList(tool.effects);
     const matchingCapabilities = capabilities.filter(value => failedCapabilities.has(value));
     const matchingEffects = effects.filter(value => failedEffects.has(value));
-    if (!matchingCapabilities.length && !matchingEffects.length) continue;
+    // Generic effects (such as network.read) do not establish equivalent capabilities.
+    if (!matchingCapabilities.length) continue;
     const history = receiptHistory(receipts, name);
     if (history.lastStatus === 'unknown' && tool.risk !== 'read') continue;
     const learnedLessons = admittedLessonsForCandidate(admittedLessons, exactLearningScope, name);
@@ -232,7 +233,7 @@ export function formatAdaptiveStrategyInstruction(decision) {
     const selected = decision.selected;
     return [
       'ADAPTIVE STRATEGY ENGINE (runtime-derived recommendation; not permission):',
-      'The previous method failed or was unavailable. The best registered equivalent is "' + selected.toolName + '".',
+      'The previous method failed or was unavailable. The highest-ranked registered capability match is "' + selected.toolName + '".',
       'Why: ' + selected.matchingCapabilities.join(', ') + (selected.matchingEffects.length ? '; effects: ' + selected.matchingEffects.join(', ') : ''),
       selected.requiresOwnerApproval ? 'This route requires owner approval under its registered risk policy; do not bypass or pre-empt that gate.' : 'The normal trusted authorization gate still applies.',
       decision.learningStatus === 'lookup_failed' || decision.learningStatus === 'reader_unavailable'

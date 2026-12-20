@@ -186,3 +186,12 @@ test('recent blocked alternatives lose priority without becoming permanently una
   assert.equal(decision.selected.toolName,'browser_probe');
   assert.ok(decision.alternatives.some(item=>item.toolName==='browser_extract'));
 });
+
+test('shared generic network effects do not establish tool equivalence',()=>{
+ const value=registry();
+ value.register({name:'source_read',description:'Read source',risk:'read',capabilities:['repository.read'],effects:['network.read'],execute:async()=>({})});
+ value.register({name:'weather_lookup',description:'Weather',risk:'read',capabilities:['weather.read'],effects:['network.read'],execute:async()=>({})});
+ const decision=rankAdaptiveStrategies({environment:observeAdaptiveEnvironment({registry:value}),registry:value,failedToolName:'source_read',diagnosis:{category:'transient_failure'},failedStatus:'failed'});
+ assert.equal(decision.selected,null);
+ assert.equal(decision.alternatives.length,0);
+});
