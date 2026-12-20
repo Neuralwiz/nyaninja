@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  chatAgentPolicy, chatReasoningEffort, chatModelForMessage, isQuickBoundedGameRequest,
+  missionPolicyMessage, chatAgentPolicy, chatReasoningEffort, chatModelForMessage, isQuickBoundedGameRequest,
   isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools,
   sourcesReadFromReceipts, swedishToolLabel, isBrowserExecutionRequest, shouldResumeRepairVerification
 } from '../src/runner/chat-policy.mjs';
@@ -101,4 +101,16 @@ test('read-source projection accepts only successful read receipts and bounds ou
   assert.deepEqual(sourcesReadFromReceipts(receipts), [
     { title: 'A', url: 'https://example.com/a', via: 'web_read', receiptId: null, chars: 12 }
   ]);
+});
+
+test('mission continuation preserves engineering complexity without contaminating unrelated questions',()=>{
+  const ownerGoal='Build a multiplayer open-world game';
+  const message=missionPolicyMessage({message:'fortsätt',ownerGoal,hasMission:true});
+  assert.equal(chatModelForMessage({message}),'grok-4.7');
+  assert.equal(chatReasoningEffort({message}),'medium');
+  assert.equal(missionPolicyMessage({message:'Vad är DNS?',ownerGoal,hasMission:true}),'Vad är DNS?');
+  assert.equal(missionPolicyMessage({message:'fortsätt',ownerGoal,hasMission:false}),'fortsätt');
+  const quick=missionPolicyMessage({message:'fortsätt',ownerGoal:'Skapa ett enkelt Snake-spel med poäng och restart-knapp',hasMission:true});
+  assert.equal(chatAgentPolicy({message:quick}).maxSteps,36);
+  assert.equal(chatAgentPolicy({message}).maxSteps,100);
 });
