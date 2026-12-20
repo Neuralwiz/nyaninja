@@ -1900,7 +1900,7 @@ function showPausedRun(assistant,pendingRun,failure=null){
   ?(RESUME_FAILURE_TEXT[code]||"Servern svarade"+(code?" "+code:" med ett fel")+".")+" Ingenting körs nu och inget har gjorts två gånger. Välj Fortsätt uppdraget för att försöka igen; redan sparade steg återanvänds."
   :needsImage
    ?"Den här äldre körningen har en bild som inte finns kvar i den privata bilageförvaringen. Ingenting körs om automatiskt. Starta en ny chatt i samma projekt och bifoga bilden igen; den här historiken lämnas kvar."
-   :"Fortsätt där arbetet slutade. Sparade steg återanvänds. Inget startas automatiskt; en fortsättning använder xAI-krediter.");
+   :"Fortsätt där arbetet slutade. Sparade steg återanvänds. Ingenting startas automatiskt; en fortsättning använder xAI-krediter.");
  assistant.querySelector(".approval-actions.paused-run")?.remove();
  const actions=document.createElement("div");actions.className="approval-actions paused-run";
  const resumeButton=document.createElement("button");resumeButton.type="button";resumeButton.className="button-primary";
