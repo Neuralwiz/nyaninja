@@ -85,9 +85,11 @@ export function buildPlaytestScenarioCode(artifactUrl, scenarioId, ops, { naviga
     }
   };
   validateOps(ops);
-  const installProbe = "(() => { if (window.__nyaPlaytest) return; const st = window.__nyaPlaytest = { pageErrors: [], consoleErrors: [], resourceErrors: [] }; const push = (l, v) => { if (l.length < 20) l.push(String(v || 'unknown').slice(0, 300)); };" +
+  const installProbe = "(() => { if (window.__nyaPlaytest) return; const st = window.__nyaPlaytest = { pageErrors: [], consoleErrors: [], resourceErrors: [], keyDown: 0, keyUp: 0, frames: 0, maxGap: 0 }; const push = (l, v) => { if (l.length < 20) l.push(String(v || 'unknown').slice(0, 300)); };" +
     " addEventListener('error', e => { if (e.target && e.target !== window) push(st.resourceErrors, e.target.src || e.target.href || e.target.tagName); else push(st.pageErrors, [e.message, e.filename, e.lineno].filter(Boolean).join(' @ ')); }, true);" +
-    " addEventListener('unhandledrejection', e => push(st.pageErrors, e.reason && e.reason.stack || e.reason)); const ce = console.error; console.error = function (...a) { push(st.consoleErrors, a.join(' ')); return ce.apply(this, a); }; })();";
+    " addEventListener('unhandledrejection', e => push(st.pageErrors, e.reason && e.reason.stack || e.reason)); const ce = console.error; console.error = function (...a) { push(st.consoleErrors, a.join(' ')); return ce.apply(this, a); };" +
+    " addEventListener('keydown', () => { st.keyDown++; }, true); addEventListener('keyup', () => { st.keyUp++; }, true);" +
+    " let last = performance.now(); const tick = now => { const dt = Math.max(0, now - last); last = now; st.frames++; if (dt > st.maxGap) st.maxGap = dt; requestAnimationFrame(tick); }; requestAnimationFrame(tick); })();";
   return [
     'async () => {',
     'const call = (method, params = {}, timeoutMs = 10000) => browser.cdp({ method, params, sessionId: "active", timeoutMs });',
@@ -110,6 +112,7 @@ export function buildPlaytestScenarioCode(artifactUrl, scenarioId, ops, { naviga
     'const loc = await evalValue("location.origin + location.pathname");',
     'if (loc !== ' + JSON.stringify(target.origin + target.pathname) + ') throw new Error("PLAYTEST_ARTIFACT_ORIGIN_MISMATCH");',
     'let last = await read(); out.contract = last.contract === true; out.controls = last.controls || null; out.testPlan = last.testPlan || null;',
+    'const keys0 = await evalValue("JSON.stringify({ d: (window.__nyaPlaytest && window.__nyaPlaytest.keyDown) || 0, u: (window.__nyaPlaytest && window.__nyaPlaytest.keyUp) || 0 })"); let keyStart = { d: 0, u: 0 }; try { keyStart = JSON.parse(keys0) || keyStart; } catch {}',
     // An earlier scenario may have killed the player (enemies keep attacking). Precondition repair is a
     // fresh reload of the same artifact, never a state edit, and it is recorded in the trace.
     (scenarioId !== 'restart' && scenarioId !== 'boot') ? 'if (/^(dead|gameover|game_over|död|death|lost)$/.test(String(last.state && (last.state.scene || last.state.state || (last.state.game && last.state.game.state)) || "").toLowerCase())) { await call("Page.reload", {}, 30000); const until = Date.now() + 8000; while (Date.now() < until) { const r = await evalValue("document.readyState + (window.__NYANINJA_GAMEPLAY__ ? \':c\' : \'\')"); if (r === "complete:c") break; await delay(200); } out.trace.push("reloaded-after-death"); out.reloaded = true; last = await read(); START_PENDING = true; }' : '',
@@ -147,6 +150,7 @@ export function buildPlaytestScenarioCode(artifactUrl, scenarioId, ops, { naviga
     '} };',
     'try { if (START_PENDING) await run([{ op: "start" }, { op: "wait", ms: 400 }]); await run(' + JSON.stringify(ops) + '); } catch (e) { out.error = String(e && e.message || e).slice(0, 160); }',
     'const errs = await evalValue("JSON.stringify(window.__nyaPlaytest || {})"); try { out.page = JSON.parse(errs); } catch { out.page = {}; }',
+    'const runtime = await evalValue("JSON.stringify((() => { try { const p = window.__nyaPlaytest || {}; const canvases = [...document.querySelectorAll(\'canvas\')].slice(0, 4).map(c => { const r = c.getBoundingClientRect(); const s = getComputedStyle(c); return { width: Math.round(r.width), height: Math.round(r.height), visible: r.width > 0 && r.height > 0 && s.display !== \'none\' && s.visibility !== \'hidden\' && Number(s.opacity) !== 0, inViewport: r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth }; }); return { frames: p.frames || 0, maxGapMs: Number.isFinite(p.maxGap) ? Math.round(p.maxGap) : null, canvases, viewport: { w: innerWidth, h: innerHeight }, keys: { d: p.keyDown || 0, u: p.keyUp || 0 } }; } catch { return null; } })())"); try { const rawRuntime = JSON.parse(runtime); if (rawRuntime) { rawRuntime.input = { keyDown: Math.max(0, (rawRuntime.keys?.d || 0) - (keyStart.d || 0)), keyUp: Math.max(0, (rawRuntime.keys?.u || 0) - (keyStart.u || 0)) }; delete rawRuntime.keys; out.runtime = rawRuntime; } else out.runtime = null; } catch { out.runtime = null; }',
     'out.testPlan = last.testPlan || out.testPlan || null; const text = JSON.stringify(out); if (text.length > 22000) { for (const s of out.snaps.slice(0, -1)) if (s.state) delete s.state.render; }',
     'return out;',
     '}'
@@ -331,6 +335,7 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
         snaps: (raw.snaps ?? []).slice(0, 12).map(snap => ({ label: String(snap?.label ?? '').slice(0, 32), state: snap?.state && typeof snap.state === 'object' ? snap.state : null })),
         shots: (raw.shots ?? []).filter(safeLabel).map(label => ({ label, sha256: null })),
         arranged: raw.arranged === true, arrangeResults: raw.arrangeResults ?? {}, trace: (raw.trace ?? []).slice(0, 60).map(String),
+        ...(raw.runtime && typeof raw.runtime === 'object' ? { runtime: { frames: Number.isSafeInteger(raw.runtime.frames) ? raw.runtime.frames : 0, maxGapMs: Number.isFinite(raw.runtime.maxGapMs) ? raw.runtime.maxGapMs : null, viewport: { w: Number(raw.runtime.viewport?.w) || 0, h: Number(raw.runtime.viewport?.h) || 0 }, input: { keyDown: Number.isSafeInteger(raw.runtime.input?.keyDown) ? raw.runtime.input.keyDown : 0, keyUp: Number.isSafeInteger(raw.runtime.input?.keyUp) ? raw.runtime.input.keyUp : 0 }, canvases: (Array.isArray(raw.runtime.canvases) ? raw.runtime.canvases : []).slice(0, 4).map(item => ({ width: Number(item?.width) || 0, height: Number(item?.height) || 0, visible: item?.visible === true, inViewport: item?.inViewport === true })) } } : {}),
         ...(raw.slotRounds && typeof raw.slotRounds === 'object' ? { slotRounds: Object.fromEntries(Object.entries(raw.slotRounds).filter(([label, rows]) => safeLabel(label) && Array.isArray(rows)).slice(0, 4).map(([label, rows]) => [label, rows.slice(0, 20).filter(row => row && typeof row === 'object').map(row => ({ seed: String(row.seed ?? '').slice(0, 120), mode: row.mode === 'buy' ? 'buy' : 'base', betMinor: row.betMinor, wagerMinor: row.wagerMinor, totalWinMinor: row.totalWinMinor, shownWin: row.shownWin == null ? null : String(row.shownWin).slice(0, 40), balanceBeforeMinor: row.balanceBeforeMinor ?? null, balanceAfterMinor: row.balanceAfterMinor ?? null }))])) } : {}),
         ...(raw.moments && typeof raw.moments === 'object' ? { moments: Object.fromEntries(Object.entries(raw.moments).filter(([label, rows]) => safeLabel(label) && Array.isArray(rows)).slice(0, 4).map(([label, rows]) => [label, rows.slice(0, 12)])) } : {}),
         ...(raw.error ? { error: raw.error } : {})

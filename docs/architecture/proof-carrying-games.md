@@ -20,6 +20,14 @@ game's assets because "Nytt uppdrag" only rotated the mission inside the same pr
    (`src/adapters/game/artifact-playtest.mjs`) runs one Browser Run call per scenario with
    real CDP keyboard/mouse events against the signed artifact, collects before/after
    snapshots and frames, and renders an asset contact sheet.
+   Movement proof uses an idle control of the same duration as the movement keys, adapted
+   from Ninja `src/game-playfield-proof.mjs` at `74e0d348326542cc99519e1c717c904483ec071c`.
+   Ambient motion cannot prove keyboard movement. The existing `__nyaPlaytest` probe also
+   records delivered key events, frame gaps and canvas visibility, adapted from Ninja
+   `src/runtime-observer.mjs` at the same commit. A hidden, tiny or stalled playfield fails
+   `game_starts`. Delivery of a key is not itself movement proof. Planka world-state diffs
+   are already the browser observation path and are not copied again. Genre composers,
+   world templates and Ninja storage stay out.
 4. **Ledger.** Every registered owner objective must map to a project-authored test claim and a real-input scenario. Unmapped objectives remain explicit `not_run` rows and are counted in `requirementCoverage`; they cannot disappear because the project omitted a test. The contract digest, plan digest and artifact digest are retained together. `evaluateClaimLedger` turns the run into rows `proven | failed |
    not_implemented | not_run` with evidence, method (`input` vs `arranged_input`) and
    frames; verdict `proven | partial | unplayable | not_run`.

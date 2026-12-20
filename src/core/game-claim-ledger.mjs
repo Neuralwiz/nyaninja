@@ -118,7 +118,9 @@ export function extractGameClaims(goal = '', facts = {}) {
  */
 export const PLAYTEST_SCENARIOS = Object.freeze({
   boot: [{ op: 'snap', label: 'loaded' }, { op: 'shot', label: 'start' }, { op: 'start' }, { op: 'wait', ms: 500 }, { op: 'snap', label: 'started' }],
-  move: [{ op: 'snap', label: 'before' }, { op: 'key', key: 'KeyD', ms: 450 }, { op: 'snap', label: 'right' }, { op: 'key', key: 'KeyS', ms: 350 },
+  // Idle lasts as long as the five movement holds plus the 60 ms release gap after each key.
+  // A shorter idle window lets ambient motion outrun the control and look like input.
+  move: [{ op: 'snap', label: 'before' }, { op: 'wait', ms: 2150 }, { op: 'snap', label: 'idle' }, { op: 'key', key: 'KeyD', ms: 450 }, { op: 'snap', label: 'right' }, { op: 'key', key: 'KeyS', ms: 350 },
     { op: 'key', key: 'KeyA', ms: 350 }, { op: 'key', key: 'KeyW', ms: 350 }, { op: 'snap', label: 'wasd' }, { op: 'key', key: 'ArrowRight', ms: 350 }, { op: 'snap', label: 'after' }, { op: 'shot', label: 'move' }],
   chase: [{ op: 'arrange', name: 'enemy_in_sight' }, { op: 'snap', label: 'before' }, { op: 'wait', ms: 700 }, { op: 'snap', label: 'mid' }, { op: 'wait', ms: 900 }, { op: 'snap', label: 'after' }],
   attack: [{ op: 'arrange', name: 'near_enemy' }, { op: 'snap', label: 'before' },
@@ -272,12 +274,55 @@ function evaluateClaim(claim, run) {
     case 'game_starts': {
       const scene = sceneOf(a);
       // A slot has no player figure: its live state is the balance, the bet and the grid.
-      const ok = (anyField([a], PLAYER_X) || anyField([a], ['player']) || anyField([a], ['balance', 'credit', 'balanceMinor']) && anyField([a], ['bet', 'betMinor', 'grid', 'reels'])) && !SCENES_DEAD.has(scene) && run.pageErrors.length === 0;
+      const runtime = sc('boot')?.runtime;
+      const canvases = Array.isArray(runtime?.canvases) ? runtime.canvases : [];
+      const viewport = runtime?.viewport;
+      const viewArea = Number.isFinite(viewport?.w) && Number.isFinite(viewport?.h) ? viewport.w * viewport.h : 0;
+      const playableCanvas = canvases.some(item => item?.visible === true && item?.inViewport === true && item.width >= 80 && item.height >= 80 && (viewArea <= 0 || (item.width * item.height) / viewArea >= 0.05));
+      const canvasHidden = canvases.length > 0 && !canvases.some(item => item?.visible === true && item?.inViewport === true);
+      const canvasSmall = canvases.length > 0 && !canvasHidden && !playableCanvas;
+      const frameStalled = Number.isSafeInteger(runtime?.frames) && runtime.frames >= 3 && Number.isFinite(runtime?.maxGapMs) && runtime.maxGapMs > 2000;
+      const ok = (anyField([a], PLAYER_X) || anyField([a], ['player']) || anyField([a], ['balance', 'credit', 'balanceMinor']) && anyField([a], ['bet', 'betMinor', 'grid', 'reels'])) && !SCENES_DEAD.has(scene) && run.pageErrors.length === 0 && !canvasHidden && !canvasSmall && !frameStalled;
       return ok ? proven('boot', { signal: 'scene', after: scene || 'playing', errors: 0 })
-        : failed('boot', run.pageErrors.length ? 'PAGE_ERRORS' : 'PLAYER_STATE_MISSING_AFTER_START', { scene, pageErrors: run.pageErrors.slice(0, 3) });
+        : failed('boot', run.pageErrors.length ? 'PAGE_ERRORS' : canvasHidden ? 'PLAYFIELD_CANVAS_NOT_VISIBLE' : canvasSmall ? 'PLAYFIELD_CANVAS_TOO_SMALL' : frameStalled ? 'PLAYFIELD_FRAME_STALLED' : 'PLAYER_STATE_MISSING_AFTER_START', { scene, pageErrors: run.pageErrors.slice(0, 3), canvases: canvases.slice(0, 3), maxGapMs: runtime?.maxGapMs ?? null });
     }
     case 'movement': {
       if (!anyField(all, PLAYER_X)) return missing('CONTRACT_FIELD_MISSING', ['player.x', 'player.y']);
+      const moveSnaps = sc('move')?.snaps ?? [];
+      const idleSnap = moveSnaps.find(item => item.label === 'idle')?.state;
+      const displacement = (from, to) => {
+        let best = 0, signal = null;
+        for (const paths of [PLAYER_X, PLAYER_Y]) {
+          const x = first(from, paths), y = first(to, paths);
+          if (x && y && x.path === y.path) {
+            const delta = Math.abs(y.value - x.value);
+            if (delta > best) { best = delta; signal = x.path; }
+          }
+        }
+        return { best, signal };
+      };
+      // An equal idle window is the negative control. Ambient motion must not
+      // count as keyboard movement. Older recorded runs without an idle snap
+      // keep the previous before/after check.
+      if (idleSnap && b) {
+        const delivered = sc('move')?.runtime?.input;
+        if (delivered && Number.isSafeInteger(delivered.keyDown) && delivered.keyDown < 1) {
+          return failed('move', 'PLAYTEST_INPUT_NOT_DELIVERED', { keyDown: delivered.keyDown, keyUp: delivered.keyUp ?? null });
+        }
+        const idle = displacement(b, idleSnap);
+        let input = { best: 0, signal: null, after: null };
+        for (const item of moveSnaps) {
+          if (!item.state || item.label === 'before' || item.label === 'idle') continue;
+          const moved = displacement(idleSnap, item.state);
+          if (moved.best > input.best) input = { ...moved, after: first(item.state, [moved.signal])?.value ?? null };
+        }
+        if (input.best > 0.5 && input.best > idle.best + 0.5) {
+          return proven('move', { signal: input.signal, before: first(idleSnap, [input.signal])?.value ?? null, after: input.after, idle: idle.best, keyDown: delivered?.keyDown ?? null });
+        }
+        return failed('move', idle.best > 0.5 && input.best <= idle.best + 0.5 ? 'PLAYER_MOVED_WITHOUT_INPUT' : 'PLAYER_DID_NOT_MOVE', {
+          idle: idle.best, input: input.best, before: first(b, PLAYER_X), after: first(a, PLAYER_X)
+        });
+      }
       for (const s of snaps('move').slice(1)) {
         for (const paths of [PLAYER_X, PLAYER_Y]) {
           const x = first(b, paths), y = first(s, paths);
@@ -570,6 +615,11 @@ export function evaluateClaimLedger({ claims, projectClaims = [], run, artifactD
 
 const REASON_TEXT = {
   PLAYER_DID_NOT_MOVE: 'spelaren stod still trots WASD/piltangenter',
+  PLAYER_MOVED_WITHOUT_INPUT: 'spelaren rörde sig redan utan tangenttryck, så rörelsen bevisar inte styrningen',
+  PLAYTEST_INPUT_NOT_DELIVERED: 'tangenttrycken nådde inte spelet',
+  PLAYFIELD_CANVAS_NOT_VISIBLE: 'spelytan syntes inte i fönstret',
+  PLAYFIELD_CANVAS_TOO_SMALL: 'spelytan var för liten för att räknas som spelbar',
+  PLAYFIELD_FRAME_STALLED: 'bildloopen stannade i mer än två sekunder',
   ATTACK_INPUT_HAD_NO_EFFECT: 'attacken gav ingen effekt (inga träffar, ingen skada)',
   ATTACK_SWUNG_BUT_NEVER_HIT: 'attacken svingades men träffade aldrig fienden',
   NO_ENEMY_DEFEATED_AFTER_REPEATED_ATTACKS: 'ingen fiende dog efter upprepade attacker',
