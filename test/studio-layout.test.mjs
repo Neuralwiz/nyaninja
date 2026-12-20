@@ -689,7 +689,10 @@ test("Studio conversation styling lives in one stylesheet, with context on the c
   assert.match(cssSource, /@media \(max-width: 360px\)[\s\S]*?\.starters \{ grid-template-columns: 1fr; \}/);
   assert.match(markup, /id="composerContext"/);
   assert.match(markup, /id="contextProject"/);
+  assert.match(markup, /id="composerHint"/);
+  assert.match(markup, /Enter skickar · Shift\+Enter ny rad/);
   assert.match(appScript, /function syncComposerContext\(/);
+  assert.match(cssSource, /\.composer-hint \{/);
 });
 
 test("Long-form answers, code, tables and links keep one editorial finish", () => {

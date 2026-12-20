@@ -1372,7 +1372,14 @@ function syncComposerContext(){
  const project=$("#contextProject"),chat=$("#contextChat"),image=$("#contextImage"),search=$("#contextSearch");
  if(project){const title=$("#projectTitle")?.textContent||"Nytt projekt";project.textContent=title;project.title=title;}
  if(chat){const title=($("#headerChatTitle")?.textContent||"").trim();chat.hidden=!title;chat.textContent=title;chat.title=title;}
- if(image)image.hidden=!$("#chatAttachment")?.classList.contains("active");
+ if(image){
+  const attached=$("#chatAttachment")?.classList.contains("active");
+  image.hidden=!attached;
+  if(attached){
+   const name=($("#attachmentName")?.textContent||"Bild bifogad").replace(/\s+/g," ").trim()||"Bild bifogad";
+   image.textContent=name;image.title=name;
+  }
+ }
  if(search)search.hidden=!WEB_SEARCH;
 }
 function setAttachment(dataUrl,name){
