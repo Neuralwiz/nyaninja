@@ -112,6 +112,7 @@ export class BrowserWorldState {
     const previous = this.tabs.get(key);
     if (ticket !== null && this.latestTicket.get(key) !== ticket) return null;
     if (ticket === null && previous && at < previous.observedAt) return null;
+    if (ticket === null) this.latestTicket.delete(key);
     const entry = {
       seq: ticket ?? ++this.sequence,
       observedAt: at,
