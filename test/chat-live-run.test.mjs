@@ -531,3 +531,24 @@ test('mission deletion cannot race a reserved launch and stop cancels the eventu
   assert.equal(forgotten.status, 200, 'the mission can be forgotten after the run is actually stopped');
   assert.equal(await storage.get(LIVE_RUN_RECORD_KEY), undefined);
 });
+
+
+test('terminal run records survive duplicate POST after host reset without relaunch', async () => {
+  for (const status of ['completed', 'failed', 'stopped', 'timed_out', 'abandoned']) {
+    const run = fakeRun();
+    const { host, storage } = harness({ runs: [run] });
+    await (await start(host)).body.cancel();
+    run.emit('done', { status: 'completed', answer: 'ok' });
+    run.end();
+    await settle(12);
+    const record = await storage.get(LIVE_RUN_RECORD_KEY);
+    await storage.put(LIVE_RUN_RECORD_KEY, { ...record, status });
+    let calls = 0;
+    const restarted = createChatLiveRunHost({ storage, runChat: async () => { calls++; throw new Error('unexpected launch'); }, setAlarm: () => {}, waitUntil: () => {} });
+    const duplicate = await start(restarted);
+    assert.equal(duplicate.status, 409);
+    assert.equal((await duplicate.json()).error, 'LIVE_RUN_RESULT_NOT_REPLAYABLE');
+    assert.equal((await storage.get(LIVE_RUN_RECORD_KEY)).status, status);
+    assert.equal(calls, 0);
+  }
+});

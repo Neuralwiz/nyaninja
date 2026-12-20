@@ -12,7 +12,7 @@ const safeList = value => Array.isArray(value) ? [...new Set(value.filter(item =
 const hash = value => createHash('sha256').update(value).digest('hex');
 const EVALUATOR_CONTRACT = Object.freeze({
   schema: ADAPTIVE_STRATEGY_SCHEMA,
-  version: 4,
+  version: 5,
   ranking: 'capability-required-effect-overlap-plus-bounded-tool-history-plus-exact-scope-admitted-causal-lessons',
   evidence: 'tool-operation-receipts-are-not-goal-proof'
 });
@@ -204,11 +204,12 @@ export function rankAdaptiveStrategies({
     const riskPenalty = tool.risk === 'read' ? 0 : tool.risk === 'write' ? 5 : 12;
     const approvalPenalty = requiresOwnerApproval ? 15 : 0;
     const causalLessonBonus = Math.min(20, learnedLessons.length * 10);
+    const completeCapabilityMatch = matchingCapabilities.length === failedCapabilities.size;
     const score = matchingCapabilities.length * 100 + matchingEffects.length * 20 +
       history.ok * 2 - history.failed * 3 - history.unknown * 8 - history.blocked * 4 -
       (history.lastStatus === 'blocked' ? 8 : 0) - riskPenalty - approvalPenalty + causalLessonBonus;
     candidates.push({
-      toolName: name, score, matchingCapabilities, matchingEffects, risk: tool.risk, requiresOwnerApproval,
+      toolName: name, score, matchingCapabilities, matchingEffects, completeCapabilityMatch, risk: tool.risk, requiresOwnerApproval,
       learnedLessonCount: learnedLessons.length, learnedLessonIds: learnedLessons.map(lesson => lesson.lessonId),
       learningEvidence: learnedLessons.length ? 'admitted_exact_scope_causal_lesson' : 'none',
       history: { ...history, interpretation: 'operational_observation_not_goal_success_proof' }
@@ -241,6 +242,7 @@ export function formatAdaptiveStrategyInstruction(decision) {
         : selected.learnedLessonCount > 0
           ? 'This route also has ' + selected.learnedLessonCount + ' independently admitted causal lesson(s) matching the exact project, task, failure, environment, evaluator and toolchain scope. This is scoped historical evidence, not a guarantee; verify the current result.'
           : 'No exact-scope admitted causal lesson was found. Tool-history signals remain operational observations, not causal lessons or proof of task success.',
+      ...(selected.completeCapabilityMatch === false ? ['This is a partial capability match, not a full replacement. Identify the missing capabilities and use it only for a bounded subtask; do not claim the original operation is complete.'] : []),
       'Use this alternative only if it safely advances the same objective. Re-inspect its result; a successful tool call is not proof of goal completion.'
     ].join('\n');
   }
