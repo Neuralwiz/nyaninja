@@ -184,7 +184,11 @@ export function evaluateGameQualityDecision(input = {}) {
 export function evaluateGameQualityExperiment({ decisionInput, objectives, baseline, candidate }) {
   const decision = evaluateGameQualityDecision(decisionInput);
   const comparison = compareExperiment({ objectives, baseline, candidate });
-  return { decision, comparison, promotionAuthorized: false };
+  // Numeric gains cannot override missing or failed project-level evidence.
+  const evidenceComplete = decision.objectiveStates.every(row => row.status === 'verified');
+  const recommendation = comparison.recommendation === 'review_candidate' && !evidenceComplete
+    ? 'collect_evidence' : comparison.recommendation;
+  return { decision, comparison, recommendation, promotionAuthorized: false };
 }
 
 /** Operator tool that records each decision in the existing mission journal. */
