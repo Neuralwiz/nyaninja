@@ -1,0 +1,72 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  classifyWorkspaceSurfaces, isProjectStatusRequest, renderCurrentProjectTask, resolveCurrentProjectTask,
+  withCurrentProjectStatusAnswerPolicy
+} from '../src/core/current-project-task.mjs';
+
+const mixedFiles = [
+  { path: 'index.html' },
+  { path: 'game.js' },
+  { path: 'flowly-app/package.json' },
+  { path: 'flowly-app/src/App.tsx' }
+];
+
+test('a project status question is recognized without treating every question as status', () => {
+  assert.equal(isProjectStatusRequest('Vad kan du säga om nyaninja projektet nu?'), true);
+  assert.equal(isProjectStatusRequest('Bygg en webbapp som heter Flowly'), false);
+  assert.equal(isProjectStatusRequest('hej'), false);
+});
+
+test('status after Flowly work keeps the nested app current and marks the root game leftover', () => {
+  const surfaces = classifyWorkspaceSurfaces(mixedFiles, [{ binding: { gameObjectId: 'warden' } }]);
+  assert.equal(surfaces.leftoverRootGame, true);
+  const task = resolveCurrentProjectTask({
+    message: 'Vad kan du säga om nyaninja projektet nu?',
+    ownerGoal: 'Bygg ett 2D-spel i en mörk skog',
+    recentMessages: ['Bygg en komplett webbapp som heter Flowly', 'Fortsätt spelet'],
+    files: mixedFiles
+  });
+  assert.equal(task.kind, 'product');
+  assert.equal(task.statusRequest, true);
+  assert.equal(task.inspection, 'workspace_analyze_project');
+  assert.deepEqual(task.leftover, ['root_game']);
+  const rendered = renderCurrentProjectTask(task, { revision: 128, fileCount: 25 });
+  assert.match(rendered, /Kind: product/);
+  assert.match(rendered, /Leftover surfaces: root_game/);
+  assert.match(rendered, /inventory/);
+  assert.match(rendered, /Workspace revision: 128/);
+});
+
+test('an explicit game continuation still inspects the game and does not hide a nested app as current', () => {
+  const task = resolveCurrentProjectTask({
+    message: 'Fortsätt spelet och förbättra striden',
+    ownerGoal: 'Bygg ett 2D-spel',
+    recentMessages: ['Bygg en webbapp som heter Flowly'],
+    files: mixedFiles
+  });
+  assert.equal(task.kind, 'game');
+  assert.equal(task.inspection, 'game_inspect_project');
+  assert.deepEqual(task.leftover, ['nested_app:flowly-app']);
+});
+
+test('a project status answer is rejected until the current surface has been inspected', async () => {
+  const task = resolveCurrentProjectTask({
+    message: 'Vad kan du säga om nyaninja projektet nu?',
+    ownerGoal: 'Bygg en webbapp som heter Flowly',
+    files: mixedFiles
+  });
+  const policy = withCurrentProjectStatusAnswerPolicy({
+    validate: async () => ({ ok: true, violations: [] }),
+    strip: async text => text
+  }, task);
+  const inventoryOnly = await policy.validate('Spelet har game.js v71 och 29 assets.', []);
+  assert.equal(inventoryOnly.ok, false);
+  assert.deepEqual(inventoryOnly.violations, ['PROJECT_STATUS_INSPECTION_REQUIRED']);
+  const stripped = await policy.strip('Spelet har game.js v71.', [], inventoryOnly.violations);
+  assert.match(stripped, /inspekterats/);
+  const inspected = await policy.validate('Flowly är den aktuella appen. Det gamla rot-spelet är leftover.', [{
+    kind: 'tool', name: 'workspace_analyze_project', status: 'ok', output: { currentProjectTask: task }
+  }]);
+  assert.equal(inspected.ok, true);
+});

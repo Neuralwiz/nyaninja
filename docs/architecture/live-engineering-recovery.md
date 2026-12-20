@@ -43,7 +43,11 @@ with a controlled model transport. It cannot measure free-form model quality.
 
 On an existing project the Operator can start with one authorized, budgeted
 read through the normal dispatcher. It selects the joined project map for
-repository debugging and the game inspector for game continuation. A checkpoint
+repository debugging, product work and project-status questions, and the game
+inspector for game continuation. The current task is the latest owner intent,
+not leftover files from an earlier game or app. File versions and asset counts
+are inventory, not the project status. A project-status answer is accepted
+only after a successful inspection receipt for the current surface. A checkpoint
 with tool work already recorded skips this step unless the workspace changed.
 Revision drift discards stale reasoning and remaps within the remaining budgets.
 The coordinator returns a scalar revision for routine replay and checkpoint
