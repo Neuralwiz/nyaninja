@@ -115,6 +115,24 @@ export function hasCurrentProjectInspection(receipts, inspection = null) {
   );
 }
 
+const LEFTOVER_LABEL = /\b(?:leftover|kvarleva|kvarlämnat|tidigare spel|gammalt(?:a)? (?:rot-)?spel(?:et)?|rot-spel(?:et)?|root game)\b/i;
+const INVENTORY_AS_STATUS = /\b(?:game\.js|index\.html|nyaninja-kit(?:\.js)?|nyaninja-moments(?:\.js)?|binära tillgångar|binary assets)\b/i;
+const VERSIONED_INVENTORY = /\bv(?:ersion)?\s*\d+\b/i;
+
+/** After inspection, leftover files still cannot be reported as the current product. */
+export function leftoverPresentedAsCurrent(text, task) {
+  if (!task?.statusRequest || !Array.isArray(task.leftover) || !task.leftover.includes('root_game')) return false;
+  const answer = String(text ?? '');
+  if (LEFTOVER_LABEL.test(answer)) return false;
+  if (INVENTORY_AS_STATUS.test(answer) && VERSIONED_INVENTORY.test(answer)) return true;
+  const nestedNamed = (Array.isArray(task.nestedApps) ? task.nestedApps : []).some(name => {
+    const lower = answer.toLowerCase();
+    const short = String(name).toLowerCase().replace(/-app$/, '');
+    return lower.includes(String(name).toLowerCase()) || (short.length >= 3 && lower.includes(short));
+  });
+  return !nestedNamed && /\b(?:2d-spel|warden|cinder|aska-vargar|skogsmiljö)\b/i.test(answer);
+}
+
 /** A project-status answer is not allowed until the current surface has been inspected. */
 export function withCurrentProjectStatusAnswerPolicy(basePolicy, task) {
   if (!task?.statusRequest || typeof basePolicy?.validate !== 'function' || typeof basePolicy?.strip !== 'function') {
@@ -124,16 +142,19 @@ export function withCurrentProjectStatusAnswerPolicy(basePolicy, task) {
   return {
     async validate(text, receipts) {
       const base = await basePolicy.validate(text, receipts);
-      if (hasCurrentProjectInspection(receipts, inspection)) return base;
-      return {
-        ok: false,
-        violations: [...(Array.isArray(base?.violations) ? base.violations : []), 'PROJECT_STATUS_INSPECTION_REQUIRED']
-      };
+      const violations = [...(Array.isArray(base?.violations) ? base.violations : [])];
+      if (!hasCurrentProjectInspection(receipts, inspection)) violations.push('PROJECT_STATUS_INSPECTION_REQUIRED');
+      else if (leftoverPresentedAsCurrent(text, task)) violations.push('PROJECT_STATUS_LEFTOVER_AS_CURRENT');
+      return { ok: violations.length === 0, violations };
     },
     async strip(text, receipts, violations) {
       if (Array.isArray(violations) && violations.includes('PROJECT_STATUS_INSPECTION_REQUIRED') &&
           !hasCurrentProjectInspection(receipts, inspection)) {
         return 'Jag kan inte beskriva projektets läge förrän den aktuella arbetsytan har inspekterats. Filversioner och tillgångsantal räcker inte som status.';
+      }
+      if (Array.isArray(violations) && violations.includes('PROJECT_STATUS_LEFTOVER_AS_CURRENT')) {
+        const apps = Array.isArray(task.nestedApps) && task.nestedApps.length ? task.nestedApps.join(', ') : 'den aktuella appen';
+        return 'Den aktuella uppgiften är ' + apps + '. Det gamla rot-spelet är leftover och filversioner eller tillgångsantal är inventarie, inte projektets läge. Jag kan inte styrka mer än den inspektion som faktiskt kördes.';
       }
       return basePolicy.strip(text, receipts, violations);
     }
