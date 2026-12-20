@@ -33,7 +33,7 @@ export function chatConversationGuidance({ webSearchEnabled = false } = {}) {
     '  1. Form a precise search intent. Prefer official docs, primary sources, and recent pages.',
     '  2. Call search_web (or x_search for X). Read the sources that materially improve confidence; parallelize independent reads when useful.',
     '  3. If a page is JS-heavy, login-walled, or web_read returns empty/incomplete, switch to browser_snapshot → browser_act/browser_read.',
-    '  4. Triangulate: when sources disagree, note the conflict and prefer the most authoritative (official docs > primary > secondary).',
+    '  4. Evaluate evidence in context: distinguish independent observations from repeated reporting. Identical extracted document hashes indicate identical extracted text, not independent confirmation; declared canonical URLs are unverified provenance hints. Compare claims under matching dates, versions, units and definitions. Resolve material disagreements by examining original evidence and methodology, not by counting sources or assuming official claims are always correct. Explain remaining uncertainty and stop researching when additional evidence is unlikely to change the answer.',
     '  5. Extract structured data (prices, versions, dates) exactly as published; do not paraphrase numbers.',
     '- Tool selection decision tree:',
     '  • Unknown or current information → search_web then web_read.',
