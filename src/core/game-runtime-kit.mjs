@@ -44,7 +44,9 @@ export function installNyaKit(root) {
     audio: { played: 0, unlocked: false, kinds: Object.create(null) },
     particles: 0,
     lightPasses: 0,
-    fogPasses: 0
+    fogPasses: 0,
+    input: { events: 0 },
+    actions: { started: 0, phase: 'idle' }
   };
   function markEntity(type, mode) {
     if (typeof type !== 'string' || !type) return;
@@ -796,9 +798,100 @@ export function installNyaKit(root) {
   }
 
 
+  function createControls(config = {}) {
+    const actions = config.actions || {}, move = config.move || null;
+    const down = new Set(), pressed = new Set(), axis = { x: 0, y: 0 };
+    let touchRoot = null;
+    const codesFor = action => {
+      const spec = actions[action];
+      return (Array.isArray(spec) ? spec : spec && spec.keys || []).map(String);
+    };
+    const syncAxis = () => {
+      if (!move) return;
+      const held = list => (list || []).some(code => down.has(String(code)));
+      axis.x = (held(move.right) ? 1 : 0) - (held(move.left) ? 1 : 0);
+      axis.y = (held(move.down) ? 1 : 0) - (held(move.up) ? 1 : 0);
+      const length = Math.hypot(axis.x, axis.y);
+      if (length > 1) { axis.x /= length; axis.y /= length; }
+    };
+    const onDown = event => {
+      const code = String(event.code || event.key || '');
+      if (!code || down.has(code)) return;
+      down.add(code); pressed.add(code); syncAxis(); telemetry.input.events++;
+    };
+    const onUp = event => { down.delete(String(event.code || event.key || '')); syncAxis(); };
+    const clearHeld = () => { down.clear(); pressed.clear(); syncAxis(); };
+    if (root.addEventListener) { root.addEventListener('keydown', onDown); root.addEventListener('keyup', onUp); root.addEventListener('blur', clearHeld); }
+    if (config.touch === true && doc && doc.body) {
+      touchRoot = doc.createElement('div');
+      touchRoot.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:5';
+      Object.keys(actions).slice(0, 4).forEach((name, index) => {
+        const spec = actions[name], el = doc.createElement('button');
+        el.type = 'button'; el.textContent = String(spec && spec.label || name).slice(0, 24);
+        el.style.cssText = 'pointer-events:auto;touch-action:none;position:absolute;right:18px;bottom:' + (18 + index * 72) + 'px;min-width:64px;min-height:64px;border-radius:999px;color:#fff;background:rgba(8,8,10,.45)';
+        const code = codesFor(name)[0] || name;
+        const release = event => { event.preventDefault(); onUp({ code }); };
+        el.addEventListener('pointerdown', event => { event.preventDefault(); if (el.setPointerCapture && event.pointerId != null) el.setPointerCapture(event.pointerId); onDown({ code }); });
+        el.addEventListener('pointerup', release);
+        el.addEventListener('pointercancel', release);
+        el.addEventListener('lostpointercapture', release);
+        touchRoot.appendChild(el);
+      });
+      doc.body.appendChild(touchRoot);
+    }
+    return {
+      axis,
+      held: action => codesFor(action).some(code => down.has(code)),
+      consume(action) { const codes = codesFor(action), hit = codes.some(code => pressed.has(code)); codes.forEach(code => pressed.delete(code)); return hit; },
+      endFrame() { pressed.clear(); },
+      destroy() {
+        if (root.removeEventListener) { root.removeEventListener('keydown', onDown); root.removeEventListener('keyup', onUp); root.removeEventListener('blur', clearHeld); }
+        clearHeld();
+        if (touchRoot) touchRoot.remove();
+        touchRoot = null;
+      }
+    };
+  }
+  function createCamera(config = {}) {
+    const view = { x: 0, y: 0 };
+    const lerp = Number.isFinite(config.lerp) ? clamp(config.lerp, 0.01, 1) : 0.18;
+    const deadzone = Number.isFinite(config.deadzone) ? Math.max(0, config.deadzone) : 0;
+    return { view, follow(target, dt = 1 / 60) {
+      if (!target || !Number.isFinite(target.x) || !Number.isFinite(target.y)) return view;
+      const dx = target.x - view.x, dy = target.y - view.y;
+      if (Math.hypot(dx, dy) <= deadzone) return view;
+      const step = 1 - Math.pow(1 - lerp, Math.max(0, dt) * 60);
+      view.x += dx * step; view.y += dy * step;
+      const bounds = config.bounds;
+      if (bounds && Number.isFinite(bounds.minX)) view.x = clamp(view.x, bounds.minX, bounds.maxX);
+      if (bounds && Number.isFinite(bounds.minY)) view.y = clamp(view.y, bounds.minY, bounds.maxY);
+      return view;
+    } };
+  }
+  function createActionClock(spec = {}) {
+    const windup = Number(spec.windupMs), active = Number(spec.activeMs), recovery = Number(spec.recoveryMs);
+    if (![windup, active, recovery].every(value => Number.isFinite(value) && value >= 0) || windup + active + recovery <= 0) throw new Error('NYAKIT_ACTION_CLOCK_INVALID');
+    let elapsed = 0, running = false;
+    const phaseAt = time => time < windup ? 'windup' : time < windup + active ? 'active' : time < windup + active + recovery ? 'recovery' : 'idle';
+    return {
+      start() { elapsed = 0; running = true; telemetry.actions.started++; },
+      step(dtMs) {
+        if (!running) return 'idle';
+        elapsed += Math.max(0, Number(dtMs) || 0);
+        const phase = phaseAt(elapsed);
+        if (phase === 'idle') running = false;
+        telemetry.actions.phase = phase;
+        return phase;
+      },
+      get phase() { return running ? phaseAt(elapsed) : 'idle'; },
+      get canHit() { return running && phaseAt(elapsed) === 'active'; }
+    };
+  }
+
   const NyaKit = {
-    version: '1.0.8', rng, loadSprite, loadAnimation, loadAtlasAnimation, sprites, draw, drawVfxEntity, drawShapeEntity, pattern, makeTileable,
+    version: '1.1.0', rng, loadSprite, loadAnimation, loadAtlasAnimation, sprites, draw, drawVfxEntity, drawShapeEntity, pattern, makeTileable,
     particles, lighting, fog, juice, sfx, unlockAudio, contract, harness, toClient, contactSheet, measureReadability, readability: readabilityReport,
+    createControls, createCamera, createActionClock,
     qa: () => ({ sprites: qaRows.slice(), issues: qaRows.flatMap(q => q.issues.map(issue => q.id + ':' + issue)) }),
     _telemetry: telemetry, _removeBackground: removeBackground, _alphaBounds: alphaBounds
   };
@@ -806,7 +899,7 @@ export function installNyaKit(root) {
   return NyaKit;
 }
 
-export const GAME_RUNTIME_KIT_VERSION = 'nyakit/1.0.8';
+export const GAME_RUNTIME_KIT_VERSION = 'nyakit/1.1.0';
 export const GAME_RUNTIME_KIT_PATH = 'nyaninja-kit.js';
 export function gameRuntimeKitSource() {
   return '/* NyaKit ' + GAME_RUNTIME_KIT_VERSION + ' — installed by NyaNinja. Do not edit; reinstall with game_install_runtime_kit. */\n' +

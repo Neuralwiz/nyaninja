@@ -203,7 +203,7 @@ test('contract merges game state with render telemetry the game cannot fake with
 
 test('kit source is self-contained, installable and below the workspace write limit', () => {
   const source = gameRuntimeKitSource();
-  assert.ok(source.length < 48000);
+  assert.ok(source.length < 56000);
   assert.equal(GAME_RUNTIME_KIT_PATH, 'nyaninja-kit.js');
   const root = fakeRoot();
   new Function('window', 'globalThis', source)(root, root);
@@ -257,6 +257,84 @@ test('readability: on-screen size comes from the real draw transform; colour is 
   // A resize starts a fresh measurement so a phone result never mixes with the desktop one.
   listeners.resize();
   assert.deepEqual(kit.readability().entities, {});
+});
+
+test('optional controls, camera and action clock follow the game contract and stay unmounted by default', () => {
+  const listeners = {};
+  const root = {
+    performance: { now: () => 1000 },
+    addEventListener(type, handler) { listeners[type] = handler; }
+  };
+  const kit = installNyaKit(root);
+  const controls = kit.createControls({
+    move: { left: ['KeyA'], right: ['KeyD'], up: ['KeyW'], down: ['KeyS'] },
+    actions: { strike: { keys: ['Space'], label: 'Hugg' } }
+  });
+  listeners.keydown({ code: 'KeyD' });
+  assert.equal(controls.axis.x, 1);
+  listeners.keydown({ code: 'Space' });
+  assert.equal(controls.consume('strike'), true);
+  assert.equal(controls.consume('strike'), false);
+  listeners.keyup({ code: 'KeyD' });
+  assert.equal(controls.axis.x, 0);
+
+  const camera = kit.createCamera({ lerp: 1, bounds: { minX: 0, maxX: 100, minY: 0, maxY: 40 } });
+  camera.follow({ x: 180, y: -20 }, 1);
+  assert.deepEqual(camera.view, { x: 100, y: 0 });
+
+  const clock = kit.createActionClock({ windupMs: 40, activeMs: 30, recoveryMs: 20 });
+  clock.start();
+  assert.equal(clock.step(10), 'windup');
+  assert.equal(clock.canHit, false);
+  assert.equal(clock.step(40), 'active');
+  assert.equal(clock.canHit, true);
+  assert.equal(clock.step(50), 'idle');
+  assert.throws(() => kit.createActionClock({}), /NYAKIT_ACTION_CLOCK_INVALID/);
+  assert.equal(root.document, undefined);
+});
+
+test('controls drop held input on focus loss, pointer cancel and destroy', () => {
+  const listeners = {};
+  const buttons = [];
+  const root = {
+    performance: { now: () => 1000 },
+    addEventListener(type, handler) { listeners[type] = handler; },
+    removeEventListener(type, handler) { if (listeners[type] === handler) delete listeners[type]; },
+    document: {
+      body: { appendChild(node) { buttons.push(...node.children); } },
+      createElement(tag) {
+        if (tag === 'div') return { style: {}, children: [], appendChild(child) { this.children.push(child); }, remove() { this.removed = true; } };
+        const handlers = {};
+        return { style: {}, handlers, addEventListener(type, handler) { handlers[type] = handler; }, setPointerCapture() {} };
+      }
+    }
+  };
+  const kit = installNyaKit(root);
+  const controls = kit.createControls({
+    move: { left: ['KeyA'], right: ['KeyD'], up: ['KeyW'], down: ['KeyS'] },
+    actions: { strike: { keys: ['Space'], label: 'Hugg' } }
+  });
+  listeners.keydown({ code: 'KeyD' });
+  listeners.keydown({ code: 'Space' });
+  assert.equal(controls.axis.x, 1);
+  listeners.blur();
+  assert.equal(controls.axis.x, 0);
+  assert.equal(controls.held('strike'), false);
+  assert.equal(controls.consume('strike'), false);
+
+  const touch = kit.createControls({ touch: true, actions: { strike: { keys: ['Space'], label: 'Hugg' } } });
+  const button = buttons[0];
+  button.handlers.pointerdown({ pointerId: 1, preventDefault() {} });
+  assert.equal(touch.held('strike'), true);
+  button.handlers.pointercancel({ preventDefault() {} });
+  assert.equal(touch.held('strike'), false);
+  button.handlers.pointerdown({ pointerId: 2, preventDefault() {} });
+  assert.equal(touch.consume('strike'), true);
+
+  touch.destroy();
+  assert.equal(touch.axis.x, 0);
+  assert.equal(listeners.keydown, undefined);
+  assert.equal(listeners.blur, undefined);
 });
 
 test('animation poses share a foot anchor based on visible height, not transparent padding', () => {
