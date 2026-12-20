@@ -403,6 +403,24 @@ function parseChatBlocks(container,text,resume){
    while(i<lines.length&&!new RegExp("^\\s*"+fence[1]+"\\s*$").test(lines[i])){body.push(lines[i]);i++;}
    if(i<lines.length){closed=true;i++;}
    const source=body.join("\n"),language=String(fence[2]||"").toLowerCase();
+   if(closed&&language==="visual-cards"&&source.length<=12000){
+    let items=null;try{items=JSON.parse(source);}catch{}
+    if(Array.isArray(items)&&items.length>0&&items.length<=6&&items.every(item=>item&&typeof item.title==="string"&&item.title.length<=120&&typeof item.description==="string"&&item.description.length<=600)){
+     const group=document.createElement("section");group.className="visual-cards";
+     for(const item of items){
+      const card=document.createElement("article");card.className="visual-card";
+      const href=typeof item.image==="string"?safeChatImageHref(item.image):null;
+      if(href){const img=document.createElement("img");img.src=href;img.alt=typeof item.alt==="string"?item.alt.slice(0,300):item.title;img.loading="lazy";img.decoding="async";img.referrerPolicy="no-referrer";img.addEventListener("error",()=>img.remove(),{once:true});card.append(img);}
+      const content=document.createElement("div");content.className="visual-card-content";
+      const title=document.createElement("strong");title.textContent=item.title;
+      const description=document.createElement("p");description.textContent=item.description;content.append(title,description);
+      const link=typeof item.source==="string"?safeChatHref(item.source):null;
+      if(link){const a=document.createElement("a");a.href=link;a.target="_blank";a.rel="noopener noreferrer";a.textContent=typeof item.credit==="string"?item.credit.slice(0,200):"Källa";content.append(a);}
+      card.append(content);group.append(card);
+     }
+     container.append(group);continue;
+    }
+   }
    if(closed&&["html","htm","html-preview"].includes(language)&&source.length<=48000){createHtmlPreview(container,source,{draft:container.classList.contains("is-draft")});continue;}
    const block=document.createElement("div"),bar=document.createElement("div");
    block.className="code-block";block.dataset.language=language;
