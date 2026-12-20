@@ -149,7 +149,11 @@ export function createDurableObjectProjectMemoryStore({ storage, prefix = 'nyani
         const records = all(projectId);
         const duplicate = records.find(record => record.status === 'active' && record.kind === kind && sameText(record.text, clean));
         if (duplicate) {
-          const refreshed = { ...duplicate, updatedAt: at, ...(by === 'owner' ? { by: 'owner' } : {}), ...(pinned ? { pinned: true } : {}), ...(machineMetadata ? { metadata: machineMetadata } : {}) };
+          if (duplicate.by === 'owner' && by === 'agent') {
+            result = { created: false, record: duplicate };
+            return;
+          }
+          const refreshed = { ...duplicate, updatedAt: at, ...(by === 'owner' ? { by: 'owner', source: origin } : {}), ...(pinned ? { pinned: true } : {}), ...(machineMetadata ? { metadata: machineMetadata } : {}) };
           storage.kv.put(recordKey(duplicate.id), refreshed);
           result = { created: false, record: refreshed };
           return;
