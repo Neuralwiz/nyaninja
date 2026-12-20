@@ -1895,12 +1895,12 @@ function showPausedRun(assistant,pendingRun,failure=null){
  const body=assistant.querySelector(".message-body");
  const code=failure?.code&&/^[A-Z0-9_]{3,80}$/.test(failure.code)?failure.code:null;
  const needsImage=pendingRun?.imageAttached===true&&pendingRun.imageAvailable!==true;
- finishTurn(assistant,{state:"warning",text:failure?"Kunde inte fortsätta än":needsImage?"Bilden behöver bifogas igen":"Pausad · väntar på ditt val"});
+ finishTurn(assistant,{state:"warning",text:failure?"Kunde inte fortsätta än":needsImage?"Bilden behöver bifogas igen" :"Uppdrag pausat"});
  setPlainBody(body,failure
   ?(RESUME_FAILURE_TEXT[code]||"Servern svarade"+(code?" "+code:" med ett fel")+".")+" Ingenting körs nu och inget har gjorts två gånger. Välj Fortsätt uppdraget för att försöka igen; redan sparade steg återanvänds."
   :needsImage
    ?"Den här äldre körningen har en bild som inte finns kvar i den privata bilageförvaringen. Ingenting körs om automatiskt. Starta en ny chatt i samma projekt och bifoga bilden igen; den här historiken lämnas kvar."
-   :"En tidigare körning kan fortsätta. Ingenting startas automatiskt när du öppnar sidan. Granska stegen ovan och välj Fortsätt uppdraget när du vill återuppta samma Mission. Det använder xAI-krediter igen; redan sparade steg återanvänds.");
+   :"Fortsätt där arbetet slutade. Sparade steg återanvänds. Inget startas automatiskt; en fortsättning använder xAI-krediter.");
  assistant.querySelector(".approval-actions.paused-run")?.remove();
  const actions=document.createElement("div");actions.className="approval-actions paused-run";
  const resumeButton=document.createElement("button");resumeButton.type="button";resumeButton.className="button-primary";
