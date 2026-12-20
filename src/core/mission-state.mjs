@@ -9,13 +9,22 @@ const RESUMABLE = new Set([...ACTIVE, 'waiting_for_input', 'waiting_for_approval
 const RECONCILABLE = new Set(['executing', 'verifying', 'cancelling']);
 const EVIDENCE_ONLY_MISSION_EVENTS = new Set(['mission.runner_activity', 'mission.reality_evidence_recorded', 'mission.task_activity', 'mission.repair_candidate_applied', 'mission.repair_verification_required', 'mission.repair_verification_started', 'mission.repair_check_recorded', 'mission.repair_verification_completed', 'mission.experiment_proposed']);
 const REPAIR_VERIFICATION_CHECKS = Object.freeze(['project_build', 'compiled_artifact_browser_run', 'independent_verifier']);
-const MISSION_ACTIVITY_DETAIL_KEYS = new Set([
-  'step', 'attempt', 'maxRetries', 'nextAttempt', 'fileCount', 'revision', 'exitCode',
+export const MISSION_ACTIVITY_DETAIL_KEYS = new Set([
+  'step', 'attempt', 'maxAttempts', 'maxRetries', 'nextAttempt', 'index', 'total', 'hypothesisCount',
+  'fileCount', 'revision', 'exitCode', 'elapsedMs', 'stepCount', 'actionsExecuted', 'inputsExecuted',
+  'observedChanges', 'generationNumber', 'generationLimit', 'frameIndex', 'missingReferenceCount',
+  'passedMechanics', 'failedMechanics', 'notRunMechanics',
   'sourceMutationCount', 'errorCount', 'canvasCount', 'missionCount', 'messageCount', 'memoryBackfillComplete', 'toolName', 'toolNames', 'toolPurpose',
   'provider', 'model', 'status', 'stage', 'reason', 'stdoutBytes', 'stderrBytes',
   'outputTruncated', 'artifactDigest', 'browserStatus', 'planDigest', 'artifactEvidenceDigest', 'artifactStatus', 'path',
-  'action', 'reviewStatus', 'visualFrameChanged', 'verification', 'mechanicResults', 'assetAudit', 'gameQualityDecision', 'requirementContract', 'transition', 'progressed', 'repeated', 'candidateCount', 'selectedCandidateId'
+  'action', 'reviewStatus', 'visualFrameChanged', 'verification', 'mechanicResults', 'assetAudit', 'gameQualityDecision', 'requirementContract', 'transition', 'progressed', 'repeated', 'candidateCount', 'selectedCandidateId',
+  'budgetUsd', 'spentUsd', 'reservedUsd', 'remainingUsd', 'costUsd', 'budgetReservationUsd', 'costSource',
+  'subject', 'assetId', 'gameObjectId', 'animationState', 'sequenceId',
+  'hypothesisId', 'diagnosticKind', 'outcome', 'evidenceSha256', 'experimentSha256', 'targetDigest',
+  'evaluatorSha256', 'evidenceGraphFingerprint', 'rootCause'
 ]);
+const MISSION_ACTIVITY_USD_KEYS = new Set(['budgetUsd', 'spentUsd', 'reservedUsd', 'remainingUsd', 'costUsd', 'budgetReservationUsd']);
+const MISSION_ACTIVITY_DIGEST_KEYS = new Set(['artifactDigest', 'planDigest', 'artifactEvidenceDigest', 'evidenceSha256', 'experimentSha256', 'targetDigest', 'evaluatorSha256', 'evidenceGraphFingerprint']);
 
 export const MISSION_STATES = Object.freeze([
   'accepted', 'understanding', 'planned', 'executing', 'verifying',
@@ -641,8 +650,12 @@ export function reduceMission(current, event) {
           } else if (typeof value === 'string') {
             if (value.length > (key === 'toolPurpose' ? 180 : key === 'path' ? 240 : 120) ||
                 /[\u0000-\u001f\u007f]/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
-            if (['artifactDigest', 'planDigest', 'artifactEvidenceDigest'].includes(key) && !/^[a-f0-9]{64}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
+            if (MISSION_ACTIVITY_DIGEST_KEYS.has(key) && !/^[a-f0-9]{64}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
             if (key === 'reason' && !/^[A-Z0-9_.:-]{1,100}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
+            if (key === 'costSource' && !['provider', 'conservative_estimate'].includes(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
+            if (key === 'outcome' && !['supports_hypothesis', 'refutes_hypothesis', 'inconclusive'].includes(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
+            if (key === 'hypothesisId' && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
+            if (key === 'diagnosticKind' && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
             if (key === 'transition' && !['RESOLVED', 'SHIFTED', 'PROGRESSED', 'STAGNATED', 'REGRESSED', 'unknown'].includes(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
             if (key === 'selectedCandidateId' && !/^[A-Za-z0-9_.:-]{1,120}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
             if (key === 'toolName' && !/^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
@@ -652,7 +665,9 @@ export function reduceMission(current, event) {
               fail('MISSION_ACTIVITY_DETAIL_INVALID');
             }
           } else if (typeof value === 'number') {
-            if (!Number.isSafeInteger(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
+            if (MISSION_ACTIVITY_USD_KEYS.has(key)) {
+              if (!Number.isFinite(value) || value < 0 || value > 1_000_000) fail('MISSION_ACTIVITY_DETAIL_INVALID');
+            } else if (!Number.isSafeInteger(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
           } else if (typeof value === 'boolean') {
             if (!['visualFrameChanged', 'memoryBackfillComplete', 'outputTruncated', 'progressed', 'repeated'].includes(key)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
           } else {

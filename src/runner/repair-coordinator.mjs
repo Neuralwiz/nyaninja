@@ -646,6 +646,7 @@ export class RepairCoordinator extends DurableObject {
   reserveMissionModelCost(input) { return this.missionModelCostBudgetStore.reserve(input); }
   settleMissionModelCost(input) { return this.missionModelCostBudgetStore.settle(input); }
   getMissionModelCostBudget(input) { return this.missionModelCostBudgetStore.get(input); }
+  continueMissionModelCostBudget(input) { return this.missionModelCostBudgetStore.continueOwnerRun(input); }
   reserveMissionComputeWork(input) { return this.missionComputeWorkBudgetStore.reserve(input); }
   settleMissionComputeWork(input) { return this.missionComputeWorkBudgetStore.settle(input); }
   getMissionComputeWorkBudget(input) { return this.missionComputeWorkBudgetStore.get(input); }
