@@ -524,14 +524,22 @@ export async function runAgent({
      : messages;
     // Project only the outbound view; the full self-model and checkpoint remain intact.
     // Keep architecture detail for system inspection and explicitly focused capability missions.
-    const compactSelfModel=systemContextFocusCapabilityIds.length===0 &&
+    const compactSelfModel=(!Array.isArray(systemContextFocusCapabilityIds)||systemContextFocusCapabilityIds.length===0) &&
      /\b(?:undersök|jämför|research|compare|webbsök|källor)\b/i.test(String(goal??'')) &&
      !/\b(?:system|arkitektur|architecture|kodbas|codebase|repository|nyaninja|capability|kapabilitet)\b/i.test(String(goal??''));
     const projectedMessages=compactSelfModel?outboundMessages.map(message=>
      message.role==='system'&&typeof message.content==='string'&&
      message.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL (runtime-derived; not permission):')
       ?{...message,content:formatSystemSelfModel(systemSelfModel,{compact:true})}:message):outboundMessages;
-    const callMessages=[...projectedMessages,...readinessMessage()];
+    // Account for the projected context, not the larger durable snapshot.
+    // Preserve the current tool batch, user instructions and tool-call identifiers.
+    const pressure=contextChars(projectedMessages)>policy.maxContextChars;
+    const adaptiveMessages=pressure?projectedMessages.map((message,index)=>
+     index>=baseMessages.length&&index<lastStepStart
+      ?compactToolMessage(message,Math.max(1500,Math.floor(policy.rebasedToolChars/2))):message):projectedMessages;
+    if(pressure&&contextChars(adaptiveMessages)<contextChars(projectedMessages))
+     emit({type:'agent.model_progress',step,phase:'context_pressure_reduction'});
+    const callMessages=[...adaptiveMessages,...readinessMessage()];
     if(typeof voiceNote==='string'&&voiceNote&&step>1)callMessages.push({role:'system',content:voiceNote});
     response=await withTimeout((innerSignal,touch)=>model.complete({
      runId,step,messages:callMessages,tools:requestTools,signal:innerSignal,
