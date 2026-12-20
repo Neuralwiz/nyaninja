@@ -792,9 +792,12 @@ export async function runAgent({
       !['failed','blocked','not_run','partial','error'].includes(receipt.output?.status)).map(receipt=>receipt.id))
     });
     mission=applied.memory;
+    const evidenceGaps=mission.plan.filter(item=>item.status==='done'&&!(item.receipts?.length))
+     .map(item=>({id:item.id,title:item.title,reason:'NO_SUCCESSFUL_TOOL_RECEIPT'}));
     const open=openSteps(mission).length;
     const receipt=await record({kind:'mission',name:'update_plan',status:'ok',input:{step},output:{goal:mission.goal,plan:mission.plan,findings:mission.findings.length,nextStep:mission.nextStep,corrections:applied.corrections}});
-    messages.push({role:'tool',name:'update_plan',toolCallId:call.id,content:bounded({status:'ok',receipt:receipt.id,openSteps:open,findings:mission.findings.length,corrections:applied.corrections})});
+    messages.push({role:'tool',name:'update_plan',toolCallId:call.id,content:bounded({status:'ok',receipt:receipt.id,openSteps:open,findings:mission.findings.length,corrections:applied.corrections,evidenceGaps,
+     ...(evidenceGaps.length?{guidance:'Review these steps. If they claim external work, inspect the relevant results or perform a targeted verification before claiming completion. Pure reasoning steps may not require a tool.'}:{})})});
     emit({type:'agent.plan_updated',step,goal:mission.goal,plan:mission.plan,findings:mission.findings.length,nextStep:mission.nextStep,openSteps:open});
     continue;
    }
