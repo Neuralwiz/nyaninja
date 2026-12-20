@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
-<meta name="theme-color" content="#090a0b">
+<meta name="theme-color" content="#141414">
+<meta name="color-scheme" content="dark">
 <link rel="manifest" href="/app.webmanifest">
 <link rel="apple-touch-icon" href="/robot/icon-192.png">
 <title>NyaNinja · AI engineering</title>
@@ -11,9 +12,7 @@
 <link rel="preload" href="./fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="./studio.css">
 <link rel="stylesheet" href="./chat/chat.css">
-
 <link rel="stylesheet" href="./assets.css">
-<link rel="stylesheet" href="./experience.css">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27%3E%3Cpath d=%27M12 2.5 20.5 6.2 19.6 14.8Q18.6 19 12 21.5 5.4 19 4.4 14.8L3.5 6.2Z%27 fill=%27%23181b22%27 stroke=%27%239aaaff%27 stroke-width=%271.4%27/%3E%3Cpath d=%27M5.8 9.6Q8.6 7.6 12 8.8 15.4 7.6 18.2 9.6L17.6 12.4Q15 11.2 12 12.2 9 11.2 6.4 12.4Z%27 fill=%27%239aaaff%27/%3E%3C/svg%3E">
 </head>
 <body>
@@ -140,7 +139,20 @@
 
     <div class="chat-attachment" id="chatAttachment"><img id="attachmentPreview" alt="Förhandsvisning av skärmbild"><span id="attachmentName">Skärmbild redo</span><button type="button" id="removeAttachment" aria-label="Ta bort skärmbild">×</button></div>
     <button type="button" class="jump-latest" id="jumpToLatest" aria-label="Till senaste" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
-    <form class="prompt-row" id="commandForm" data-mode="idle"><button class="attach-screenshot" id="attachScreenshot" type="button" aria-label="Bifoga bild eller skärmbild" title="Bifoga bild eller skärmbild"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg></button><input id="chatImageInput" hidden type="file" accept="image/png,image/jpeg,image/webp" tabindex="-1" aria-label="Välj en bild att bifoga"><textarea id="commandInput" rows="1" aria-label="Beskriv vad du vill bygga, ändra eller undersöka" autocomplete="off" enterkeyhint="send" placeholder="Fråga NyaNinja…"></textarea><button class="send" type="submit" aria-label="Skicka"><span class="send-label">Skicka</span><svg viewBox="0 0 16 16" aria-hidden="true"><path class="send-arrow" d="M8 13V3.5M3.8 7.6 8 3.4l4.2 4.2"/><rect class="send-stop" x="4.5" y="4.5" width="7" height="7" rx="1.5"/></svg></button></form>
+    <form class="prompt-row" id="commandForm" data-mode="idle">
+      <div class="composer-context" id="composerContext" aria-label="Kontext för den här chatten">
+        <span class="context-chip" id="contextProject" title="Aktuellt projekt">Nytt projekt</span>
+        <span class="context-chip context-chat" id="contextChat" hidden></span>
+        <span class="context-chip context-image" id="contextImage" hidden>Bild bifogad</span>
+        <span class="context-chip context-search" id="contextSearch" hidden>Webbsökning</span>
+      </div>
+      <div class="composer-main">
+        <button class="attach-screenshot" id="attachScreenshot" type="button" aria-label="Bifoga bild eller skärmbild" title="Bifoga bild eller skärmbild"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg></button>
+        <input id="chatImageInput" hidden type="file" accept="image/png,image/jpeg,image/webp" tabindex="-1" aria-label="Välj en bild att bifoga">
+        <textarea id="commandInput" rows="1" aria-label="Beskriv vad du vill bygga, ändra eller undersöka" autocomplete="off" enterkeyhint="send" placeholder="Fråga NyaNinja…"></textarea>
+        <button class="send" type="submit" aria-label="Skicka"><span class="send-label">Skicka</span><svg viewBox="0 0 16 16" aria-hidden="true"><path class="send-arrow" d="M8 13V3.5M3.8 7.6 8 3.4l4.2 4.2"/><rect class="send-stop" x="4.5" y="4.5" width="7" height="7" rx="1.5"/></svg></button>
+      </div>
+    </form>
     <div class="starters" aria-label="Förslag att börja med">
       <button type="button" class="starter" data-prompt="Bygg en komplett webbapp med genomarbetad design, fungerande flöden och verifiera den i webbläsaren."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v11a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5Z"/><path d="M4 9h16M7 6.6h.01M9.5 6.6h.01"/></svg><span>Bygg en webbapp</span></button>
       <button type="button" class="starter" data-prompt="Undersök det här projektet, hitta de viktigaste problemen och reparera dem med tester och verifiering."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.2L4 16.8V20h3.2l5.3-5.3a4 4 0 0 0 5.2-5.4l-2.5 2.5-2.4-.6-.6-2.4Z"/></svg><span>Förbättra kod</span></button>

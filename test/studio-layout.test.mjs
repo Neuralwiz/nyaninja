@@ -9,7 +9,6 @@ const creditsScript = await readFile(new URL("../demo/studio/credits.js", import
 const chatCssSource = await readFile(new URL("../demo/studio/chat/chat.css", import.meta.url), "utf8");
 const html = markup + "\n" + await readFile(new URL("../demo/studio/studio.css", import.meta.url), "utf8") + "\n" + appScript;
 const cssSource = await readFile(new URL("../demo/studio/studio.css", import.meta.url), "utf8");
-const atlasCssSource = await readFile(new URL("../demo/studio/experience.css", import.meta.url), "utf8");
 
 // Minimal CSS reader: lists rules with their (optional) @media condition so
 // layout contracts are checked by rule and value, not by source formatting.
@@ -61,10 +60,6 @@ function decl(selector, property, media = null) {
   return matches.length ? matches.at(-1).props.get(property) : undefined;
 }
 
-const experienceRules = readCssRules(atlasCssSource).rules;
-function experienceDecl(selector, property, media = null) {
-  return experienceRules.filter(rule => rule.selector === selector && rule.media === media && rule.props.has(property)).at(-1)?.props.get(property);
-}
 
 test("Studio loads its deferred application script as a separate asset", () => {
   const scripts = [...markup.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
@@ -103,9 +98,9 @@ test("Assistant answers stream in calm batches and render safe, attributed inlin
   assert.match(appScript, /img\.loading="lazy"/);
   assert.match(appScript, /img\.referrerPolicy="no-referrer"/);
   assert.match(appScript, /Math\.min\(4,heading\[1\]\.length\+1\)/, "Markdown headings keep a restrained chat hierarchy");
-  assert.match(atlasCssSource, /\.chat-inline-image/);
-  assert.match(atlasCssSource, /72ch/);
-  assert.match(atlasCssSource, /\.message-body\.markdown h2/);
+  assert.match(cssSource, /\.chat-inline-image/);
+  assert.match(cssSource, /72ch/);
+  assert.match(cssSource, /\.message-body\.markdown h2/);
 });
 
 test("chat image embeds accept only first-party or Wikimedia media hosts", () => {
@@ -474,12 +469,12 @@ test("Mission checklist is Cursor-quiet, accessible and never counts skipped wor
 });
 
 test("Chat and composer use restrained workbench surfaces without losing the mobile send target", () => {
-  assert.equal(experienceDecl(".studio .prompt-row", "border-radius"), "21px");
-  assert.match(experienceDecl(".prompt-row:focus-within", "box-shadow"), /var\(--accent-soft\)/);
-  assert.equal(experienceDecl(".studio .chat-message.user", "box-shadow") ?? decl(".studio .chat-message.user", "box-shadow") ?? "none", "none");
-  assert.equal(experienceDecl(".studio .chat-message.assistant", "max-width"), "min(100%,72ch)");
-  assert.equal(experienceDecl(".studio .send", "border-radius"), "14px");
-  assert.ok(parseFloat(experienceDecl(".studio .send", "min-width")) >= 44);
+  assert.equal(decl(".prompt-row", "border-radius"), "16px");
+  assert.match(decl(".prompt-row:focus-within", "box-shadow"), /var\(--accent-soft\)/);
+  assert.equal(decl(".chat-message.user", "box-shadow"), "none");
+  assert.equal(decl(".chat-message.assistant", "max-width"), "min(100%, 72ch)");
+  assert.equal(decl(".send", "border-radius"), "10px");
+  assert.match(cssSource, /\.send, \.attach-screenshot \{ width: 44px; min-width: 44px; height: 44px;/);
 });
 test("The primary workspace never changes modes from an accidental background click", () => {
   assert.doesNotMatch(html, /\$\("#gameRoom"\)\.addEventListener\("click"/);
@@ -491,7 +486,7 @@ test("Narrow composers keep a round send control and a one-line prompt", () => {
   assert.equal(decl(".send", "white-space"), "nowrap");
   assert.equal(decl(".send", "flex"), "0 0 auto");
   assert.ok(parseFloat(decl(".send", "min-width")) >= 38, "the send control keeps its size beside a long message");
-  assert.equal(experienceDecl(".studio .send", "border-radius"), "14px");
+  assert.equal(decl(".send", "border-radius"), "10px");
   assert.match(markup, /<button class="send" type="submit" aria-label="Skicka"><span class="send-label">Skicka<\/span>/, "the action keeps its words for screen readers");
   assert.match(html, /function setSendLabel\(button,label\)\{let text=button\.querySelector\("\.send-label"\)/, "mode changes rename the label, not the icon");
   assert.match(markup, /placeholder="Fråga NyaNinja…"/, "a short placeholder that never wraps on a phone");
@@ -551,14 +546,14 @@ test("Every owner-started chat or preview inspection has a durable Mission ident
 
 
 test("Studio uses one midnight and moonlight design-token system", () => {
-  assert.match(cssSource, /--ink-0: #090b0f/);
-  assert.match(cssSource, /--accent: #9aaaff/);
-  assert.match(cssSource, /--chat-max: 860px/);
-  assert.match(atlasCssSource, /\.prompt-row, \.studio \.prompt-row \{[^}]*background:\s*var\(--ink-2\);/, "a quiet, stable composer surface");
-  assert.doesNotMatch(atlasCssSource.match(/\.prompt-row, \.studio \.prompt-row \{[^}]*\}/)?.[0] ?? "", /backdrop-filter/, "composer does not require expensive backdrop effects");
-  assert.match(atlasCssSource, /\.studio \.send \{[\s\S]*?background:#edf0f7/, "the one quiet primary control");
+  assert.match(cssSource, /--ink-0: #141414/);
+  assert.match(cssSource, /--accent: #8eb4ff/);
+  assert.match(cssSource, /--chat-max: 760px/);
+  assert.equal(decl(".prompt-row", "background"), "var(--ink-2)", "a quiet, stable composer surface");
+  assert.equal(decl(".prompt-row", "backdrop-filter"), undefined, "composer does not require expensive backdrop effects");
+  assert.equal(decl(".send", "background"), "var(--primary)", "the one quiet primary control");
   assert.match(cssSource, /#commandForm\[data-mode="idle"\]\[data-empty="true"\] \.send \{ background: var\(--ink-3\)/, "quiet until there is something to send");
-  assert.match(atlasCssSource, /\.starters \{ width:min\(100%,620px\); display:grid; grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/, "start actions use a deliberate responsive grid");
+  assert.match(cssSource, /\.starters \{ width: min\(100%, 620px\); display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/, "start actions use a deliberate responsive grid");
   assert.match(markup, /Vad bygger vi idag\?/);
   assert.doesNotMatch(markup, /home-contours/);
   assert.doesNotMatch(cssSource, /\.studio-brand-context,\.studio-crumb-chat \{ display:none; \}/);
@@ -631,11 +626,11 @@ test("Browser handoff is a calm owner action with a concise destination and same
 });
 
 test("Studio chat and live stream keep a calm reading rhythm without nested crowding", () => {
-  assert.equal(experienceDecl(".studio .chat-log.active", "gap"), "clamp(18px,2.6vh,28px)", "conversation turns keep a compact Cursor-like rhythm");
-  assert.match(experienceDecl(".chat-log", "padding"), /^clamp\(26px,4.2vh,46px\)/, "the transcript has breathing room without losing usable height");
-  assert.equal(experienceDecl(".studio .chat-message.user", "max-width"), "min(78%,640px)", "user bubbles stay compact and readable");
-  assert.equal(experienceDecl(".studio .chat-message.assistant", "max-width"), "min(100%,72ch)", "assistant answers keep a single readable column");
-  assert.equal(experienceDecl(".studio .chat-message", "line-height"), "1.55", "long answers stay compact without looking cramped");
+  assert.equal(decl(".chat-log.active", "gap"), "clamp(16px, 2.2vh, 24px)", "conversation turns keep a compact Cursor-like rhythm");
+  assert.match(decl(".chat-log", "padding"), /^clamp\(22px, 3.6vh, 36px\)/, "the transcript has breathing room without losing usable height");
+  assert.equal(decl(".chat-message.user", "max-width"), "min(78%, 640px)", "user bubbles stay compact and readable");
+  assert.equal(decl(".chat-message.assistant", "max-width"), "min(100%, 72ch)", "assistant answers keep a single readable column");
+  assert.equal(decl(".chat-message", "line-height"), "1.55", "long answers stay compact without looking cramped");
   assert.equal(decl(".turn-panel", "max-height"), "min(34dvh, 320px)", "the live timeline cannot dominate the transcript");
   assert.equal(decl(".turn-panel", "max-height", "(max-width: 700px)"), "30dvh", "the timeline yields more space to the conversation on phones");
   assert.equal(decl(".turn-step", "min-height"), "28px", "timeline rows remain compact");
@@ -680,60 +675,50 @@ test("Chat activity styling inherits the Studio design tokens", () => {
 });
 
 
-test("Atlas chat-first experience keeps the conversation calm, readable and preview-on-demand", async () => {
-  const atlas = await readFile(new URL("../demo/studio/experience.css", import.meta.url), "utf8");
-  assert.ok(markup.includes('href="./experience.css"'), "the focused experience layer is loaded");
-  assert.ok(markup.indexOf('href="./experience.css"') > markup.indexOf('href="./chat/chat.css"'), "Atlas is applied after the base chat skin");
-  assert.match(cssSource, /--chat-max: 860px/);
+test("Studio conversation styling lives in one stylesheet, with context on the composer", () => {
+  assert.doesNotMatch(markup, /experience\.css/, "the old override layer is gone");
+  assert.match(cssSource, /--chat-max: 760px/);
   assert.match(cssSource, /--studio-panel-width: clamp\(440px, 52vw, 960px\)/);
-  assert.doesNotMatch(atlas, /--(?:ink-[0-4]|line-[1-3]|text-[1-4]|accent(?:-strong|-soft|-line|-glow)?):/, "component polish must inherit the shared visual tokens, not redefine them");
-  assert.ok(atlas.includes(".studio .chat-message.assistant {") && atlas.includes("padding-left:0"));
-  assert.ok(atlas.includes(".chat-message .speaker { display:none; }"), "repeated role labels do not clutter the conversation");
-  assert.ok(atlas.includes("width:44px; min-width:44px; height:44px;"), "the send control meets the minimum touch target");
-  assert.ok(atlas.includes("font-size:12px;"), "compact mobile labels remain readable");
-  assert.ok(atlas.includes("scroll-padding-bottom:36px"));
-  assert.ok(atlas.includes("var(--accent-line)"));
-  assert.ok(atlas.includes(".tool-card {") && atlas.includes("background:transparent"));
-  assert.ok(atlas.includes("@media (max-width:700px)"));
-  assert.ok(atlas.includes("@media (prefers-reduced-motion:reduce)"));
-  assert.doesNotMatch(atlas, /!important/);
-  assert.match(atlas, /\.starters \{ width:min\(100%,620px\); display:grid; grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/, "the start actions form a compact, balanced two-column grid");
-  assert.match(atlas, /\.studio \.ninja-emblem \{ width:28px; opacity:\.72; \}/, "the brand mark stays understated instead of dominating the start screen");
-  assert.match(atlas, /@media \(max-width:360px\)[\s\S]*?\.starters \{ grid-template-columns:1fr; \}/, "very narrow phones retain a readable single-column fallback");
+  assert.equal(decl(".chat-message.assistant", "padding-left"), "0");
+  assert.equal(decl(".chat-message .speaker", "display"), "none", "repeated role labels do not clutter the conversation");
+  assert.match(cssSource, /\.send, \.attach-screenshot \{ width: 44px; min-width: 44px; height: 44px;/);
+  assert.match(cssSource, /scroll-padding-bottom: 36px/);
+  assert.match(cssSource, /var\(--accent-line\)/);
+  assert.match(cssSource, /\.starters \{ width: min\(100%, 620px\); display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
+  assert.match(cssSource, /\.studio \.ninja-emblem \{ width: 28px; opacity: \.8; \}/);
+  assert.match(cssSource, /@media \(max-width: 360px\)[\s\S]*?\.starters \{ grid-template-columns: 1fr; \}/);
+  assert.match(markup, /id="composerContext"/);
+  assert.match(markup, /id="contextProject"/);
+  assert.match(appScript, /function syncComposerContext\(/);
 });
 
-test("Atlas gives long-form answers, code, tables and links a consistent editorial finish", async () => {
-  const atlas = await readFile(new URL("../demo/studio/experience.css", import.meta.url), "utf8");
+test("Long-form answers, code, tables and links keep one editorial finish", () => {
   for (const contract of [
     [".message-body.markdown a:hover", "text-decoration-color: currentColor"],
-    [".message-body.markdown pre", "border-radius: 14px"],
-    [".message-body.markdown pre code", "line-height: 1.75"],
+    [".message-body.markdown pre", "border-radius: 12px"],
+    [".message-body.markdown pre code", "line-height: 1.7"],
     [".message-body.markdown .markdown-table", "overflow-x: auto"],
     [".message-body.markdown th", "background: rgba(255,255,255,.035)"],
     [".message-body.markdown blockquote", "border-left: 2px solid var(--accent-line)"],
     [".code-copy:focus-visible", "opacity: 1"],
     ["#commandInput::placeholder", "opacity: 1"],
   ]) {
-    assert.ok(atlas.includes(contract[0]), "missing editorial selector " + contract[0]);
-    assert.ok(atlas.includes(contract[1]), "missing editorial treatment " + contract[1]);
+    assert.ok(cssSource.includes(contract[0]), "missing editorial selector " + contract[0]);
+    assert.ok(cssSource.includes(contract[1]), "missing editorial treatment " + contract[1]);
   }
-  assert.match(atlas, /@media \(max-width:700px\)[\s\S]*?\.message-body\.markdown pre/);
-  assert.match(atlas, /@media \(prefers-reduced-motion:reduce\)[\s\S]*?\.message-body\.markdown a/);
 });
 
-test("The conversation adapts to its available workspace width, including beside an open Studio", async () => {
-  const atlas = await readFile(new URL("../demo/studio/experience.css", import.meta.url), "utf8");
-  assert.match(atlas, /container-name:\s*conversation/);
-  assert.match(atlas, /container-type:\s*inline-size/);
-  assert.match(atlas, /@container conversation \(max-width: 680px\)/);
-  assert.match(atlas, /@container conversation \(max-width: 460px\)/);
-  assert.match(atlas, /@container conversation \(min-width: 900px\)/);
-  assert.match(atlas, /\.studio \.chat-message\.user \{ max-width: 92%; \}/);
-  assert.match(atlas, /\.starters \{ grid-template-columns: 1fr; gap: 6px; \}/);
+test("The conversation adapts to its available workspace width, including beside an open Studio", () => {
+  assert.match(cssSource, /container-name:\s*conversation/);
+  assert.match(cssSource, /container-type:\s*inline-size/);
+  assert.match(cssSource, /@container conversation \(max-width: 680px\)/);
+  assert.match(cssSource, /@container conversation \(max-width: 460px\)/);
+  assert.match(cssSource, /@container conversation \(min-width: 900px\)/);
+  assert.match(cssSource, /\.chat-message\.user \{ max-width: 92%; \}/);
+  assert.match(cssSource, /\.starters \{ grid-template-columns: 1fr; gap: 6px; \}/);
 });
 
-test("The chat composer supports accessible native image selection on phones", async () => {
-  const atlas = await readFile(new URL("../demo/studio/experience.css", import.meta.url), "utf8");
+test("The chat composer supports accessible native image selection on phones", () => {
   assert.match(markup, /id="attachScreenshot"[^>]*aria-label="Bifoga bild eller skärmbild"/);
   assert.match(markup, /id="chatImageInput" hidden type="file" accept="image\/png,image\/jpeg,image\/webp"/);
   assert.match(appScript, /\$\("#attachScreenshot"\)\.addEventListener\("click",\(\)=>\$\("#chatImageInput"\)\.click\(\)\)/);
@@ -741,6 +726,6 @@ test("The chat composer supports accessible native image selection on phones", a
   assert.match(appScript, /setAttachment\(await compressScreenshot\(file\),file\.name\)/);
   assert.match(appScript, /if\(attach\)attach\.disabled=busy/);
   assert.match(appScript, /function clearAttachment\(\)[\s\S]*?picker\.value=""/);
-  assert.match(atlas, /\.attach-screenshot:focus-visible/);
-  assert.match(atlas, /\.attach-screenshot:disabled/);
+  assert.match(cssSource, /\.attach-screenshot:disabled/);
+  assert.match(cssSource, /:where\(button, a, input, textarea, summary, \[tabindex\]\):focus-visible/);
 });

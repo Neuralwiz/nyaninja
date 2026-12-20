@@ -11,7 +11,6 @@ const OUTPUT = resolve(ROOT, 'artifacts/studio-layout');
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/index.html', ['index.html', 'text/html; charset=utf-8']],
-  ['/experience.css', ['experience.css', 'text/css; charset=utf-8']],
   ['/chat/chat.css', ['chat/chat.css', 'text/css; charset=utf-8']],
   ['/assets.css', ['assets.css', 'text/css; charset=utf-8']],
   ['/studio.css', ['studio.css', 'text/css; charset=utf-8']],
@@ -68,7 +67,7 @@ try {
     await page.goto(baseUrl, { waitUntil: 'load' });
     await page.waitForFunction(() => {
       const operator = document.querySelector('#operator');
-      const stylesheetLoaded = ['/studio.css', '/chat/chat.css', '/experience.css', '/assets.css'].every(path =>
+      const stylesheetLoaded = ['/studio.css', '/chat/chat.css', '/assets.css'].every(path =>
         [...document.styleSheets].some(sheet => sheet.href?.endsWith(path)));
       return Boolean(operator) && stylesheetLoaded;
     }, null, { timeout: 5000 });

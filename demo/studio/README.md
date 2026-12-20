@@ -5,8 +5,7 @@ The Studio is the dependency-free web app served by the `nyaninja-repair-control
 | File | Role |
 | --- | --- |
 | `index.html` | The shell: header, stage, conversation column and composer. |
-| `studio.css` | Shared tokens, graphite surfaces, controls and responsive layout. |
-| `experience.css` | Conversation typography, header, entry screen and responsive composer. |
+| `studio.css` | Shared tokens, shell, conversation, composer, context and responsive layout. |
 | `studio.js` | Chat streaming, turn view, build board, libraries, preview and recovery. |
 | `credits.js` | The xAI balance chip, per-mission cost and the visible Stoppa in the header. |
 | `fonts/` | Self-hosted Geist and Geist Mono (SIL OFL 1.1, see `fonts/OFL.txt`). |
@@ -15,13 +14,13 @@ The Studio is the dependency-free web app served by the `nyaninja-repair-control
 
 - **Header** — menu toggle, a new chat shortcut, the current project and chat name, the Studio button and the one global state pill. The name stays visible on phones. The active-run Stoppa action remains in the header; usage and balance live with project tools.
 - **Chats & projects menu** — a temporary overlay drawer at every viewport size. It starts closed, dims the background and never reserves width from the conversation. Ny chatt, search, project history and other projects sit above Mina spel; connections, import, project memory and new project are grouped under Projektverktyg. Opening a conversation closes the drawer and continues it in place. Deleting asks "Radera för alltid?" and sends `DELETE /v1/projects/:id/missions/:missionId`, which erases the conversation on the server (messages, events, attached images, permits, its runs' journal chains, checkpoints and tool records); project files and saved games stay. A running conversation is refused.
-- **Conversation** (centre) — the home screen for a new chat, then the transcript: text interleaved with folded work summaries, a live work line with its real steps, and the composer. The start screen puts optional shortcuts below the input. They only fill the composer. The keyboard and active transcript hide them.
+- **Conversation** (centre) — the home screen for a new chat, then the transcript: text interleaved with folded work summaries, a live work line with its real steps, and the composer. The composer shows the current project, chat, attached image and web search as context chips. The start screen puts optional shortcuts below the input. They only fill the composer. The keyboard and active transcript hide them. When the phone keyboard opens, the composer stays on the keyboard.
 - **Visual HTML cards** — a complete fenced `html` response is rendered inline as a responsive preview card, with a source toggle and copy action. The preview runs in an opaque-origin sandbox: local inline interactions are allowed, while network requests, external scripts, forms, nested frames and top-level navigation are blocked by sandbox/CSP. Draft streaming shows a lightweight placeholder; the iframe is created only for the completed answer.
 - **Studio** (right panel) — the running game in a sandboxed iframe, the live build board while a game is being built, and Förlopp (the plan and what the session used). Opens by itself when it has something to show and stays closed once closed; the header's Studio button toggles it. On phones it covers the screen only when asked for, and the button gets a dot when there is news.
 
 ## Design system
 
-`studio.css` owns the graphite tokens, shell and responsive layout. `chat/chat.css` styles live activity, and `experience.css` finishes the conversation, header and composer on the same tokens. Reduced-motion handling remains last in each stylesheet.
+`studio.css` owns the charcoal tokens, shell, conversation, composer context and responsive layout. `chat/chat.css` styles live activity on the same tokens. Reduced-motion handling remains last in each stylesheet.
 
 - **Tokens first.** Cool graphite surfaces (`--ink-0…4`), restrained neutral text (`--text-1…4`), one periwinkle accent (`--accent`) and semantic states (`--ok`, `--warn`, `--bad`). The accent is used sparingly for live state, focus and links; semantic colours are reserved for actual status.
 - **Each component is defined once.** Breakpoints change tokens or layout only. `test/studio-layout.test.mjs` enforces one base rule per core selector and reserves `!important` for `[hidden]` and reduced motion.

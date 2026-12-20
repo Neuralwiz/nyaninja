@@ -164,6 +164,7 @@ function renderProjectTitle(){
  const title=knownProjects().find(item=>item.id===projectId)?.title||"";
  el.textContent=title||"Nytt projekt";el.title=title||"Aktuellt projekt";
  syncCrumbs();
+ syncComposerContext();
 }
 /** A saved game names its project. */
 function titleCurrentProject(title){
@@ -171,6 +172,8 @@ function titleCurrentProject(title){
  const list=knownProjects(),current=list.find(item=>item.id===projectId);if(!current)return;
  current.title=clean;saveProjects(list);renderProjectTitle();
 }
+/** Web search is always offered to the model; it decides per turn whether to use it. */
+const WEB_SEARCH=true;
 renderProjectTitle();
 function switchProject(id,{autoplay=null,autoplayUrl=null,newChat=false,draft=null,missionId=null}={}){
  if(!/^[a-f0-9]{32}$/.test(id))return false;
@@ -269,8 +272,6 @@ window.addEventListener("nyaninja:mission-replay-request",async event=>{
 });
 function toast(message){const el=$("#toast");el.textContent=message;el.classList.add("show");clearTimeout(timer);timer=setTimeout(()=>el.classList.remove("show"),2400)}
 const chatHistory=[];
-/** Web search is always offered to the model; it decides per turn whether to use it. */
-const WEB_SEARCH=true;
 let pendingScreenshot=null;
 let activeChatController=null;
 function normalizeChatSpacing(value){
@@ -1365,6 +1366,14 @@ function updateComposerContext(hasImage){
  if(!input||form.classList.contains("handoff-waiting"))return;
  input.placeholder=hasImage?"Vad vill du att jag ska titta efter i bilden?":"Fråga NyaNinja…";
  input.setAttribute("aria-label",hasImage?"Beskriv vad NyaNinja ska undersöka i den bifogade bilden":"Beskriv vad du vill bygga, ändra eller undersöka");
+ syncComposerContext();
+}
+function syncComposerContext(){
+ const project=$("#contextProject"),chat=$("#contextChat"),image=$("#contextImage"),search=$("#contextSearch");
+ if(project){const title=$("#projectTitle")?.textContent||"Nytt projekt";project.textContent=title;project.title=title;}
+ if(chat){const title=($("#headerChatTitle")?.textContent||"").trim();chat.hidden=!title;chat.textContent=title;chat.title=title;}
+ if(image)image.hidden=!$("#chatAttachment")?.classList.contains("active");
+ if(search)search.hidden=!WEB_SEARCH;
 }
 function setAttachment(dataUrl,name){
  pendingScreenshot=dataUrl;$("#attachmentPreview").src=dataUrl;$("#attachmentName").textContent=name.slice(0,44);$("#chatAttachment").classList.add("active");updateComposerContext(true);
@@ -2257,6 +2266,7 @@ function setChatTitle(text){
  // The header reads project › chat, so the conversation needs no title bar of its own.
  const crumb=$("#headerChatTitle");if(crumb){crumb.textContent=title==="Ny chatt"?"":title;crumb.title=title;}
  syncCrumbs();
+ syncComposerContext();
 }
 /** Projects are named by their first message, so project and chat are often the same words: say them once. */
 function syncCrumbs(){
