@@ -21,3 +21,10 @@ test('invalidated observations cannot restore stale state', () => {
  const ticket = state.beginObservation(); state.invalidate();
  assert.equal(state.observe('active', snapshot, 1, ticket), null);
 });
+
+test('direct observation supersedes pending snapshots', () => {
+ const state = new BrowserWorldState();
+ const pending = state.beginObservation();
+ assert.ok(state.observe('active', snapshot, 2));
+ assert.equal(state.observe('active', snapshot, 3, pending), null);
+});
