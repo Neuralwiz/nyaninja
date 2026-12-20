@@ -104,7 +104,9 @@ export function createBrowserTools({
       const websiteMap = payload?.snapshot ? buildWebsiteMap(payload.snapshot) : null;
       const taskPlan = payload?.snapshot && typeof goal === 'string' && goal.trim()
         ? buildBrowserTaskPlan({ ...payload.snapshot, websiteMap }, goal) : null;
-      const output = payload?.snapshot
+      const output = payload?.snapshot && !observed
+        ? { status: 'failed', reason: 'BROWSER_OBSERVATION_SUPERSEDED', notice: noticeOf(raw), screenshot: null }
+        : payload?.snapshot
         ? { status: 'ok', snapshot: { ...payload.snapshot, websiteMap }, worldState: observed ? { seq: observed.seq, digest: observed.digest, diff: observed.diff } : null, ...(taskPlan ? { taskPlan } : {}), marked: payload.marked === true, notice: noticeOf(raw), screenshot: deliverableScreenshot(evidence) }
         : { status: 'failed', reason: payload?.error ?? safeError(raw), notice: noticeOf(raw), screenshot: null };
       emit({ type: 'execution.browser_completed', tool: 'browser_snapshot', status: output.status, success: output.status === 'ok' });
@@ -179,6 +181,7 @@ export function createBrowserTools({
     execute: async ({ steps } = {}) => {
       const actions = validateBrowserSequence(steps);
       emit({ type: 'execution.browser_started', tool: 'browser_act_sequence', steps: actions.length });
+      worldState.invalidate('active');
       const raw = await runScopedBrowser(buildSequenceProgram(actions, {
         classify: classifyBrowserActionRisk, verify: verifyBrowserAct, consequential: RISK_LABELS.consequential, harmless: RISK_LABELS.harmless
       }));
@@ -224,6 +227,7 @@ export function createBrowserTools({
       const request = validateBrowserTabs(input, navigationUrlNormalizer);
       emit({ type: 'execution.browser_started', tool: 'browser_tabs', action: request.op });
       await loadTabScope();
+      if (request.op !== 'list') worldState.invalidate('active');
       const raw = await runScopedBrowser(buildTabsProgram({ ...request, scope: tabScope }));
       const evidence = evidenceOf(raw);
       const payload = evidence?.nyaninja;
