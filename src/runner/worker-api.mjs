@@ -1073,7 +1073,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const assertCurrentMissionRunFence = async () => {
     const fence = currentMissionRunFence();
     if (!fence) throw new Error('MISSION_RUN_FENCE_REQUIRED');
-    await projectCoordinator.assertMissionRunFence(fence);
+    // The lease store rejects a fence check that has no clock. Terminal, job and
+    // browser tools reach this preflight before the execution agent can add one.
+    await projectCoordinator.assertMissionRunFence({ ...fence, now: Date.now() });
     return fence;
   };
   let missionRunStarted = false;
