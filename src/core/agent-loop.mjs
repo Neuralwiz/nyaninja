@@ -785,7 +785,7 @@ export async function runAgent({
      messages.push({role:'tool',name:'update_plan',toolCallId:call.id,content:bounded({status:'blocked',error:'PLAN_ARGUMENTS_INVALID',violation:validation,receipt:receipt.id})});
      continue;
     }
-    const applied=applyPlanUpdate(mission,call.arguments,{knownReceiptIds:new Set(allReceipts.map(receipt=>receipt.id))});
+    const applied=applyPlanUpdate(mission,call.arguments,{lockGoal:true,knownReceiptIds:new Set(allReceipts.map(receipt=>receipt.id))});
     mission=applied.memory;
     const open=openSteps(mission).length;
     const receipt=await record({kind:'mission',name:'update_plan',status:'ok',input:{step},output:{goal:mission.goal,plan:mission.plan,findings:mission.findings.length,nextStep:mission.nextStep,corrections:applied.corrections}});
