@@ -563,6 +563,7 @@ export async function runAgent({
     modelError=error;
     if(!budgetContextRetry&&attempt<policy.maxModelRetries&&!signal?.aborted&&
      error?.code==='COST_CEILING_EXCEEDED'&&
+     error.safeContextRetry===true&&
      ['MISSION_COST_CEILING_EXCEEDED','MISSION_CONTINUATION_MODEL_COST_LIMIT'].includes(error.reservationReason)&&
      Number.isSafeInteger(error.budget?.remainingMicroUsd)&&error.budget.remainingMicroUsd>0){
      budgetContextRetry=true;
