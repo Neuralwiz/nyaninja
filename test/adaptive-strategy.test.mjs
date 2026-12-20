@@ -175,3 +175,14 @@ test('runtime suppression changes environment identity and excludes failed inspe
   const alternative = rankAdaptiveStrategies({ environment, registry: registryValue, failedToolName: 'browser_read', failedStatus: 'failed', diagnosis: { category: 'transient_failure' } });
   assert.equal(alternative.selected, null);
 });
+
+test('recent blocked alternatives lose priority without becoming permanently unavailable', () => {
+  const registryValue = registry();
+  registryValue.register({name:'browser_probe',description:'Probe page',risk:'read',capabilities:['web.read'],effects:['observe.page'],execute:async()=>({})});
+  const environment = observeAdaptiveEnvironment({registry:registryValue});
+  const input = {environment,registry:registryValue,failedToolName:'browser_read',diagnosis:{category:'transient_failure',stopCurrentPath:false}};
+  assert.equal(rankAdaptiveStrategies(input).selected.toolName,'browser_extract');
+  const decision = rankAdaptiveStrategies({...input,receipts:[{kind:'tool',name:'browser_extract',status:'blocked',id:'blocked-1'}]});
+  assert.equal(decision.selected.toolName,'browser_probe');
+  assert.ok(decision.alternatives.some(item=>item.toolName==='browser_extract'));
+});
