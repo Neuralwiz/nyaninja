@@ -253,6 +253,7 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
     async complete({ runId, messages, tools = [], signal, onEvent } = {}) {
       const definitions = responseTools(tools);
       let requestModel = model;
+      let providerDispatched = false;
       const send = async () => {
         let reservation;
         try {
@@ -261,9 +262,17 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
           if (!allowEconomyFallback || requestModel !== 'grok-4.7' ||
               error?.code !== 'COST_CEILING_EXCEEDED' ||
               !['MISSION_COST_CEILING_EXCEEDED', 'MISSION_CONTINUATION_MODEL_COST_LIMIT'].includes(error.reservationReason) ||
-              !Number.isSafeInteger(error.budget?.remainingMicroUsd) || error.budget.remainingMicroUsd <= 0) throw error;
+              !Number.isSafeInteger(error.budget?.remainingMicroUsd) || error.budget.remainingMicroUsd <= 0) {
+            if (error?.code === 'COST_CEILING_EXCEEDED') error.safeContextRetry = !providerDispatched;
+            throw error;
+          }
           requestModel = 'grok-4.3';
-          reservation = await reserveCall({ messages, tools, requestModel });
+          try {
+            reservation = await reserveCall({ messages, tools, requestModel });
+          } catch (error) {
+            if (error?.code === 'COST_CEILING_EXCEEDED') error.safeContextRetry = !providerDispatched;
+            throw error;
+          }
           onEvent?.({ type: 'model_progress', phase: 'budget_economy_fallback' });
         }
         const reservationId = reservation?.reservationId ?? null;
@@ -274,6 +283,7 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
           signal.throwIfAborted();
         }
         try {
+          providerDispatched = true;
           const response = await fetchImpl('https://api.x.ai/v1/responses', {
             method: 'POST',
             headers: { authorization: 'Bearer ' + apiKey, 'content-type': 'application/json' },
