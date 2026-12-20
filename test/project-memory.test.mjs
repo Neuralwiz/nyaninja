@@ -268,3 +268,13 @@ test('typed pattern memory accepts only scoped runtime outcomes with a source re
   assert.deepEqual(echo.record, original.record);
   assert.deepEqual(await memory.list({ projectId }), [original.record]);
 });
+
+test('context budget prioritizes owner preferences over agent decisions', async () => {
+  const memory = store();
+  for (let i = 0; i < 20; i++) await memory.remember({ projectId, kind: 'decision', text: 'Agent note ' + i + ' ' + 'x'.repeat(250), by: 'agent', source });
+  await memory.remember({ projectId, kind: 'preference', text: 'Preserve the original art direction', by: 'owner', source });
+  const rendered = renderProjectMemoryRecords(await memory.list({ projectId }), { maxChars: 2000 });
+  assert.match(rendered, /Preserve the original art direction/);
+  assert.match(rendered, /more records omitted by the context budget/);
+  assert.ok(rendered.indexOf('Preserve the original art direction') < rendered.indexOf('Agent note'));
+});
