@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { canonicalJson } from '../../core/journal.mjs';
+import { BrowserWorldState } from './browser-world-state.mjs';
 import { createBrowserStagnationGuard } from './browser-stagnation-guard.mjs';
 import { buildBrowserTaskPlan, buildWebsiteMap } from './website-intelligence.mjs';
 import { buildWebsiteAuditPlan, normalizeWebsiteAuditUrl, summarizeWebsiteAuditPage, websiteAuditOriginMatches } from './website-audit.mjs';
@@ -62,6 +63,7 @@ export function createBrowserTools({
   getTabScope = null, setTabScope = null, clearTabScope = null
 }) {
   // Durable scope is Mission-bound; this local copy avoids a storage read on every tool call.
+  const worldState = new BrowserWorldState();
   let tabScope = null;
   let tabScopeLoaded = false;
   const loadTabScope = async () => {
@@ -77,9 +79,11 @@ export function createBrowserTools({
     if (evidenceOf(raw)?.nyaninja?.recoveredBlockedPage) {
       tabScope = await getTabScope?.() ?? null;
       tabScopeLoaded = true;
+      worldState.invalidate('active');
     } else if (raw?.status === 'error' && ['BROWSER_TAB_SCOPE_LOST', 'BROWSER_TAB_SCOPE_UNAVAILABLE'].includes(raw.error)) {
       tabScope = null;
       tabScopeLoaded = false;
+      worldState.invalidate('active');
     }
     return raw;
   };
@@ -91,20 +95,22 @@ export function createBrowserTools({
     inputSchema: { type: 'object', properties: { maxNodes: { type: 'integer', minimum: 10, maximum: 250 }, maxText: { type: 'integer', minimum: 500, maximum: 12000 }, marks: { type: 'boolean' }, goal: { type: 'string', maxLength: 500 } }, additionalProperties: false },
     execute: async ({ maxNodes = 150, maxText = 6000, marks = true, goal = '' } = {}) => {
       emit({ type: 'execution.browser_started', tool: 'browser_snapshot' });
+      const ticket = worldState.beginObservation('active');
       const raw = await runScopedBrowser(buildSnapshotProgram({ maxNodes, maxText, marks }));
       const evidence = evidenceOf(raw);
       const payload = evidence?.nyaninja;
+      const observed = payload?.snapshot ? worldState.observe('active', payload.snapshot, Date.now(), ticket) : null;
       const websiteMap = payload?.snapshot ? buildWebsiteMap(payload.snapshot) : null;
       const taskPlan = payload?.snapshot && typeof goal === 'string' && goal.trim()
         ? buildBrowserTaskPlan({ ...payload.snapshot, websiteMap }, goal) : null;
       const output = payload?.snapshot
-        ? { status: 'ok', snapshot: { ...payload.snapshot, websiteMap }, ...(taskPlan ? { taskPlan } : {}), marked: payload.marked === true, notice: noticeOf(raw), screenshot: deliverableScreenshot(evidence) }
+        ? { status: 'ok', snapshot: { ...payload.snapshot, websiteMap }, ...(observed ? { worldState: { digest: observed.digest, diff: observed.diff } } : {}), ...(taskPlan ? { taskPlan } : {}), marked: payload.marked === true, notice: noticeOf(raw), screenshot: deliverableScreenshot(evidence) }
         : { status: 'failed', reason: payload?.error ?? safeError(raw), notice: noticeOf(raw), screenshot: null };
       emit({ type: 'execution.browser_completed', tool: 'browser_snapshot', status: output.status, success: output.status === 'ok' });
       return output;
     },
     toModelOutput: ({ output }) => output?.status === 'ok'
-      ? withImage('browser_snapshot ok. Use refs from this snapshot with browser_act or browser_act_sequence' + (output.marked ? '; the screenshot shows each ref as a labelled box' : '') + '.\n' + snapshotModelText(output.snapshot) + (output.taskPlan ? '\nOperator-derived task candidate ranking (advisory only):\n' + fenceUntrusted(JSON.stringify(output.taskPlan), 'browser task plan') : '') + noticeText(output), output, true)
+      ? withImage('browser_snapshot ok. Use refs from this snapshot with browser_act or browser_act_sequence' + (output.marked ? '; the screenshot shows each ref as a labelled box' : '') + '.\n' + snapshotModelText(output.snapshot) + (output.worldState ? '\nObservation metadata: ' + JSON.stringify(output.worldState) : '') + (output.taskPlan ? '\nOperator-derived task candidate ranking (advisory only):\n' + fenceUntrusted(JSON.stringify(output.taskPlan), 'browser task plan') : '') + noticeText(output), output, true)
       : [{ type: 'input_text', text: JSON.stringify({ status: output?.status, reason: output?.reason }) + noticeText(output) }],
     toReceiptOutput: ({ output }) => browserReceipt(output)
   };
@@ -130,6 +136,7 @@ export function createBrowserTools({
         emit({ type: 'execution.browser_completed', tool: 'browser_act', status: output.status, success: false });
         return output;
       }
+      worldState.invalidate('active');
       const raw = await runScopedBrowser(buildActProgram(action));
       const evidence = evidenceOf(raw);
       const verdict = evidence ? verifyBrowserAct({ action, evidence: evidence.nyaninja }) : { status: 'failed', reason: safeError(raw) };
@@ -171,6 +178,7 @@ export function createBrowserTools({
     execute: async ({ steps } = {}) => {
       const actions = validateBrowserSequence(steps);
       emit({ type: 'execution.browser_started', tool: 'browser_act_sequence', steps: actions.length });
+      worldState.invalidate('active');
       const raw = await runScopedBrowser(buildSequenceProgram(actions, {
         classify: classifyBrowserActionRisk, verify: verifyBrowserAct, consequential: RISK_LABELS.consequential, harmless: RISK_LABELS.harmless
       }));
@@ -216,6 +224,7 @@ export function createBrowserTools({
       const request = validateBrowserTabs(input, navigationUrlNormalizer);
       emit({ type: 'execution.browser_started', tool: 'browser_tabs', action: request.op });
       await loadTabScope();
+      if (request.op !== 'list') worldState.invalidate('active');
       const raw = await runScopedBrowser(buildTabsProgram({ ...request, scope: tabScope }));
       const evidence = evidenceOf(raw);
       const payload = evidence?.nyaninja;
