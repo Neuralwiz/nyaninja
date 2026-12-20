@@ -203,7 +203,7 @@ test('contract merges game state with render telemetry the game cannot fake with
 
 test('kit source is self-contained, installable and below the workspace write limit', () => {
   const source = gameRuntimeKitSource();
-  assert.ok(source.length < 48000);
+  assert.ok(source.length < 56000);
   assert.equal(GAME_RUNTIME_KIT_PATH, 'nyaninja-kit.js');
   const root = fakeRoot();
   new Function('window', 'globalThis', source)(root, root);
@@ -257,6 +257,40 @@ test('readability: on-screen size comes from the real draw transform; colour is 
   // A resize starts a fresh measurement so a phone result never mixes with the desktop one.
   listeners.resize();
   assert.deepEqual(kit.readability().entities, {});
+});
+
+test('optional controls, camera and action clock follow the game contract and stay unmounted by default', () => {
+  const listeners = {};
+  const root = {
+    performance: { now: () => 1000 },
+    addEventListener(type, handler) { listeners[type] = handler; }
+  };
+  const kit = installNyaKit(root);
+  const controls = kit.createControls({
+    move: { left: ['KeyA'], right: ['KeyD'], up: ['KeyW'], down: ['KeyS'] },
+    actions: { strike: { keys: ['Space'], label: 'Hugg' } }
+  });
+  listeners.keydown({ code: 'KeyD' });
+  assert.equal(controls.axis.x, 1);
+  listeners.keydown({ code: 'Space' });
+  assert.equal(controls.consume('strike'), true);
+  assert.equal(controls.consume('strike'), false);
+  listeners.keyup({ code: 'KeyD' });
+  assert.equal(controls.axis.x, 0);
+
+  const camera = kit.createCamera({ lerp: 1, bounds: { minX: 0, maxX: 100, minY: 0, maxY: 40 } });
+  camera.follow({ x: 180, y: -20 }, 1);
+  assert.deepEqual(camera.view, { x: 100, y: 0 });
+
+  const clock = kit.createActionClock({ windupMs: 40, activeMs: 30, recoveryMs: 20 });
+  clock.start();
+  assert.equal(clock.step(10), 'windup');
+  assert.equal(clock.canHit, false);
+  assert.equal(clock.step(40), 'active');
+  assert.equal(clock.canHit, true);
+  assert.equal(clock.step(50), 'idle');
+  assert.throws(() => kit.createActionClock({}), /NYAKIT_ACTION_CLOCK_INVALID/);
+  assert.equal(root.document, undefined);
 });
 
 test('animation poses share a foot anchor based on visible height, not transparent padding', () => {
