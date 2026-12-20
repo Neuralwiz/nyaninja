@@ -111,6 +111,7 @@ export function createProgressLedger(state = null) {
   (entry[1].failure === null || (typeof entry[1].failure === 'string' && entry[1].failure.length <= 100))));
  const outcomeEntries = compatibleState && Array.isArray(state.outcomes) ? state.outcomes.slice(-MAX_ACTIONS * 2) : [];
  const outcomes = new Set(outcomeEntries.filter(value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)));
+ const evidence = new Set((compatibleState&&Array.isArray(state.evidence)?state.evidence.slice(-MAX_ACTIONS*2):[]).filter(value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value)));
  return {
   /**
    * Classify one step from its tool receipts. Non-tool receipts (model, plan, notices) and
@@ -127,17 +128,24 @@ export function createProgressLedger(state = null) {
     const failure = failureOf(receipt);
     const outcome = sha(actionKey + '|' + (failure ?? 'ok:' + fingerprint(receipt.output)));
     const before = actions.get(actionKey);
+    // Only deduplicate observations with explicit source identity. Identical generic
+    // acknowledgements from distinct writes are not interchangeable evidence.
+    const source=receipt.output;
+    const evidenceKey=!failure&&source&&typeof source==='object'&&typeof source.commitSha==='string'&&typeof (source.path??receipt.input?.path)==='string'&&typeof (source.repository??receipt.input?.repository)==='string'&&typeof source.content==='string'
+      ? sha(canonicalEvidence({repository:source.repository??receipt.input.repository,path:source.path??receipt.input.path,commitSha:source.commitSha,startLine:source.startLine??null,endLine:source.endLine??null,content:source.content})) : null;
     let transition;
     if (before?.failure && !failure) transition = 'RESOLVED';
     else if (before && !before.failure && failure) transition = 'REGRESSED';
     else if (before?.failure && failure) transition = before.failure === failure ? 'STAGNATED' : 'SHIFTED';
     // A first attempt that fails is not progress; only a new successful observation is.
-    else transition = failure || outcomes.has(outcome) ? 'STAGNATED' : 'PROGRESSED';
+    else transition = failure || outcomes.has(outcome) || (evidenceKey&&evidence.has(evidenceKey)) ? 'STAGNATED' : 'PROGRESSED';
+    if(evidenceKey){evidence.delete(evidenceKey);evidence.add(evidenceKey);}
     transitions.push({tool: name, transition, failure: failure ? failure.split(':')[0] : null, receiptId: typeof receipt.id === 'string' ? receipt.id : null, actionFingerprint: sha(actionKey), fingerprint: sha(actionKey + '|' + (failure ?? 'no-new-evidence')), repeated: before !== undefined});
     outcomes.add(outcome);
     actions.delete(actionKey); actions.set(actionKey, {outcome, failure});
     while (actions.size > MAX_ACTIONS) actions.delete(actions.keys().next().value);
    }
+   while(evidence.size>MAX_ACTIONS*2)evidence.delete(evidence.values().next().value);
    while (outcomes.size > MAX_ACTIONS * 2) outcomes.delete(outcomes.values().next().value);
    const progressed = transitions.some(item => PROGRESSING.has(item.transition));
    const counts = Object.fromEntries(PROGRESS_TRANSITIONS.map(key => [key, transitions.filter(item => item.transition === key).length]).filter(([, n]) => n));
@@ -149,7 +157,7 @@ export function createProgressLedger(state = null) {
    return {
     schema: PROGRESS_LEDGER_SCHEMA,
     actions: [...actions.entries()].map(([key, value]) => [key, {outcome: value.outcome, failure: value.failure}]),
-    outcomes: [...outcomes]
+    outcomes: [...outcomes], evidence:[...evidence]
    };
   }
  };
