@@ -483,6 +483,9 @@ export async function runAgent({
    const size=contextChars(messages);
    if(size>policy.maxContextChars&&lastStepStart>baseMessages.length) {
     const recent=messages.slice(lastStepStart).map(message=>compactToolMessage(message,policy.rebasedToolChars));
+    // Preserve the latest finish guard across rebasing, even when the checkpoint cursor advanced.
+    const guard=messages.slice(baseMessages.length,lastStepStart).at(-1);
+    if(guard?.role==='system'&&typeof guard.content==='string'&&guard.content.startsWith('NOT FINISHED:'))recent.unshift(guard);
     const brief=missionBrief(mission,allReceipts,{step,maxSteps:policy.maxSteps,toolCalls,maxToolCalls:policy.maxToolCalls,elapsedMs:now()-started});
     messages.length=0;
     messages.push(...baseMessages,{role:'system',content:brief},...recent);
