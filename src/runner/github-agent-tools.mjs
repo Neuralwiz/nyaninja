@@ -120,6 +120,25 @@ export function createGitHubAgentTools({
           }))
         };
       }
+    }),
+    Object.freeze({
+      name: 'github_inspect_source',
+      description: 'Read authorized repository source at an exact commit. Omit path to list the first 100 manifest paths matching prefix; provide path to read one verified text file. Use the returned commit SHA for subsequent reads. Does not modify GitHub or the workspace.',
+      risk: 'read', version: '1.0.0', capabilities: ['github.repositories.read'], effects: ['network.read'],
+      concurrency: 'serial',
+      inputSchema: {type:'object',properties:{accountId:{type:'string',pattern:'^\\d{1,20}$'},repository:{type:'string',maxLength:201},ref:{type:'string',maxLength:255},path:{type:'string',maxLength:512},prefix:{type:'string',maxLength:512}},required:['accountId','repository'],additionalProperties:false},
+      execute: async ({accountId,repository,ref,path,prefix=''}={})=>{
+        const {provider}=await resolveConnection(accountId);
+        if(typeof provider.createSnapshot!=='function'||typeof provider.readSnapshotFile!=='function')throw new Error('GITHUB_AGENT_PROVIDER_INVALID');
+        const snapshot=await provider.createSnapshot({repository,ref});
+        const manifest=snapshot.manifest;
+        if(path){
+          const file=await provider.readSnapshotFile({snapshot,path});
+          return {...file,status:'ok'};
+        }
+        const matches=manifest.files.filter(file=>file.path.startsWith(prefix));
+        return {status:'ok',repository:manifest.repository,commitSha:manifest.resolvedCommitSha,manifestSha256:snapshot.manifestSha256,complete:manifest.complete,fileCount:manifest.fileCount,matchingCount:matches.length,truncated:matches.length>100,files:matches.slice(0,100).map(({path,size,sha})=>({path,size,sha}))};
+      }
     })
   ]);
 }
