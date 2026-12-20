@@ -5925,7 +5925,7 @@ async function handleGitHubProjectRoutes(request, env, url, parts, projectId) {
   if (parts.length === 6 && parts[5] === 'snapshots' && request.method === 'GET') {
     const rawLimit = url.searchParams.get('limit');
     const limit = rawLimit === null ? 20 : Number(rawLimit);
-    if (rawLimit !== null && (!/^\\d{1,2}$/.test(rawLimit) || !Number.isSafeInteger(limit) || limit < 1 || limit > 50)) {
+    if (rawLimit !== null && (!/^\d{1,2}$/.test(rawLimit) || !Number.isSafeInteger(limit) || limit < 1 || limit > 50)) {
       return response(400, { ok: false, error: 'GITHUB_SNAPSHOT_LIST_INPUT_INVALID' });
     }
     return response(200, { ok: true, snapshots: await project.listGitHubRepositorySnapshots({ projectId, limit }) });

@@ -56,8 +56,9 @@ export function createGitHubRepositorySnapshotStore({ storage, now = () => Date.
       if (!PROJECT_ID.test(projectId ?? '') || !Number.isSafeInteger(limit) || limit < 1 || limit > 50) {
         throw new Error('GITHUB_SNAPSHOT_LIST_INPUT_INVALID');
       }
-      const rows = storage.kv.list({ prefix: PREFIX + projectId + ':' });
-      return [...rows.values()]
+      // SQLite Durable Object kv.list() yields [key, value] pairs, not a Map.
+      const rows = Array.from(storage.kv.list({ prefix: PREFIX + projectId + ':' }), ([, record]) => record);
+      return rows
         .filter(record => record?.schema === 'nyaninja/github-repository-snapshot-record/v1' && record.projectId === projectId)
         .sort((a, b) => b.createdAt - a.createdAt || a.snapshotId.localeCompare(b.snapshotId))
         .slice(0, limit)
