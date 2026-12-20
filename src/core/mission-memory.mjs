@@ -110,6 +110,18 @@ export function applyPlanUpdate(memory, update = {}, { knownReceiptIds = new Set
       const retained=omitted.map(step=>({...step,status:'pending'}));
       next.plan=[...next.plan.slice(0,Math.max(0,MISSION_LIMITS.planSteps-retained.length)),...retained].map((step,index)=>({...step,id:index+1}));
     }
+    if (lockGoal) {
+      const previous = new Map(memory.plan.map(step => [step.title, step]));
+      next.plan = next.plan.map(step => {
+        const prior = previous.get(step.title);
+        if (['blocked', 'skipped'].includes(step.status) &&
+            (!prior || OPEN.has(prior.status)) && !step.note) {
+          corrections.push('PLAN_DISPOSITION_REASON_REQUIRED');
+          return { ...step, status: prior?.status ?? 'pending' };
+        }
+        return step;
+      });
+    }
     const active = next.plan.filter(step => step.status === 'in_progress');
     if (active.length > 1) {
       for (const step of active.slice(1)) step.status = 'pending';
@@ -135,6 +147,10 @@ export function applyPlanUpdate(memory, update = {}, { knownReceiptIds = new Set
     }
   }
   if (typeof update.nextStep === 'string') next.nextStep = clean(update.nextStep, MISSION_LIMITS.nextStepChars);
+  if (lockGoal && !next.nextStep && openSteps(next).length) {
+    next.nextStep = (next.plan.find(step => step.status === 'in_progress') ?? openSteps(next)[0]).title;
+    corrections.push('NEXT_STEP_RESTORED_FROM_PLAN');
+  }
   return { memory: next, corrections };
 }
 
