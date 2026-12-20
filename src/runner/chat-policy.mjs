@@ -159,6 +159,14 @@ export function isOrdinaryChatQuestion(message = '') {
   return /^(?:förklara|vad|hur|varför|vilken|vilka|what|why|how|explain|describe)\b/i.test(value) || /[?？]\s*$/.test(value);
 }
 
+/** Direct explanations can skip the engineering catalog. Current-events questions still need search. */
+export function isDirectKnowledgeQuestion(message = '') {
+  const value = String(message ?? '').trim();
+  if (!isOrdinaryChatQuestion(value)) return false;
+  if (isPublicResearchRequest(value) || isMissionResearchRequest(value)) return false;
+  return !/\b(?:latest|news|nytt|nyheter|idag|aktuell\w*|release|pris|kostar|who\s+won|vem\s+vann)\b/i.test(value);
+}
+
 export function chatModelForMessage({ message = '' } = {}) {
   const value = String(message ?? '').trim();
   if (!value || (isQuickBoundedGameRequest(value) && !isBrowserExecutionRequest(value))) return 'grok-4.3';
@@ -179,9 +187,10 @@ export function chatReasoningEffort({ message = '' } = {}) {
 
 export function chatAgentPolicy({ message = '', ownerGoal = '', modelProvider = 'xai', remainingHostMs = Infinity } = {}) {
   const quickGame = isQuickBoundedGameRequest(message) && !isBrowserExecutionRequest(message);
+  const directKnowledge = isDirectKnowledgeQuestion(message);
   return runPolicy({
-    maxSteps: quickGame ? 36 : 100,
-    maxToolCalls: quickGame ? 56 : 300,
+    maxSteps: quickGame ? 36 : directKnowledge ? 4 : 100,
+    maxToolCalls: quickGame ? 56 : directKnowledge ? 2 : 300,
     maxCallsPerStep: 6,
     maxRunMs: Math.max(1, Math.min(quickGame ? 300_000 : 1_200_000, remainingHostMs - 15_000)),
     modelTimeoutMs: quickGame ? 240_000 : 300_000,

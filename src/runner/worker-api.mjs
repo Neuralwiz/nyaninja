@@ -4,7 +4,7 @@ import { CHAT_IMAGE, CHAT_IMAGE_LIMIT, chatEvent, chatSseResponse, validChatImag
 import { missionHistoryFromEvents, projectChatMessagesFromEvents, buildProjectMemoryContext } from './project-memory-projection.mjs';
 import { projectChatAgentActivityFromEvent, projectChatActivityFromEvents } from './chat-activity-projection.mjs';
 export { projectChatMessagesFromEvents, buildProjectMemoryContext, projectChatActivityFromEvents };
-import { isRepositoryEngineeringRequest, isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, missionPolicyMessage, chatAgentPolicy, chatReasoningEffort, chatModelForMessage, isQuickBoundedGameRequest, isOrdinaryChatQuestion, shouldResumeRepairVerification, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel } from './chat-policy.mjs';
+import { isRepositoryEngineeringRequest, isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, missionPolicyMessage, chatAgentPolicy, chatReasoningEffort, chatModelForMessage, isQuickBoundedGameRequest, isOrdinaryChatQuestion, isDirectKnowledgeQuestion, shouldResumeRepairVerification, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel } from './chat-policy.mjs';
 export { chatAgentPolicy, chatReasoningEffort, isQuickBoundedGameRequest, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel };
 export { publicRepairControlEnvironment } from './worker-environment.mjs';
 import { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildPlayableArtifactEvent, buildArtifactStreamEvents } from './artifact-browser-contract.mjs';
@@ -1238,11 +1238,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   // Curated records (Project Memory v2) are read first and on their own: a failure of the older
   // conversation-excerpt retrieval never hides what the owner told NyaNinja to remember.
   let projectMemoryRecords = null;
-  if (projectCoordinator && missionId && typeof projectCoordinator.listProjectMemory === 'function') {
+  const ordinaryQuestion = isOrdinaryChatQuestion(body.message);
+  const directKnowledge = isDirectKnowledgeQuestion(body.message) && webSearch !== true;
+  if (projectCoordinator && missionId && !directKnowledge && typeof projectCoordinator.listProjectMemory === 'function') {
     try { projectMemoryRecords = await projectCoordinator.listProjectMemory({ projectId }); }
     catch { projectMemoryRecords = null; }
   }
-  const ordinaryQuestion = isOrdinaryChatQuestion(body.message);
   if (projectCoordinator && missionId && !ordinaryQuestion && typeof projectCoordinator.listRecentMissions === 'function') {
     try {
       const recentMissionResult = await projectCoordinator.listRecentMissions({
@@ -4475,7 +4476,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     ? createConfiguredChatModel(8192)
     : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, model: selectedChatModel, allowEconomyFallback: true, maxOutputTokens: selectedChatMaxOutputTokens, reasoningEffort: chatReasoningEffort({ message: policyMessage }), costBudget: missionModelCostBudget, requireCostBudget: true });
   const history = [
-    { role: 'system', content: [
+    { role: 'system', content: directKnowledge ? [
+      'You are NyaNinja. Answer the user directly and concisely in the language they used.',
+      'This turn is a knowledge question. Do not call tools, inspect the workspace, or start a build.',
+      'Keep the answer short unless the user asked for more detail. Prefer a few clear points over a long essay.'
+    ].join(' ') : [
       'You are NyaNinja, an autonomous engineering and game-creation agent.',
       ...(isRepositoryEngineeringRequest(policyMessage) ? ['Repository engineering: establish the exact repository identity, checkout and revision before editing. Inspect the existing implementation and tests, reproduce the defect, make a minimal coherent patch in the isolated workspace, run targeted tests and inspect the final diff. Preserve owner scope and record evidence in the mission plan. Never assume the current workspace is the requested repository. If the repository is not available, report the missing connection or checkout. Do not modify trust roots, bypass tests, weaken authorization or deploy changes to your own running system; deliver a reviewable patch for independent verification.'] : []),
       'Conversation first: answer ordinary questions naturally and directly; do not invoke an agent workflow or call tools unless the user request genuinely needs external information or action.',
@@ -4568,7 +4573,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   }
 
   // Capability-first recovery: public search is not a substitute for private, authenticated account state.
-  history.push({
+  if (!directKnowledge) history.push({
     role: 'system',
     content: 'CAPABILITY-FIRST EXECUTION CONTRACT: Before choosing a tool, inspect the runtime-derived operational self-model and the exact tools currently offered. A tool omitted from the available catalog, unavailable in this run, or missing a required capability must not be retried. After a blocked tool, follow the trusted recovery diagnosis and choose only a materially different available alternative when it can satisfy the same objective safely. Distinguish an observed tool failure from a conclusion about the target itself. Before declaring an investigation blocked, inspect the exact failure scope and test an available independent read-only route when it could resolve the uncertainty. Preserve the requested target and continue gathering relevant evidence; do not substitute an unrelated workspace or ask the owner to choose a workaround that you can safely evaluate yourself. Report partial findings and the exact remaining access gap if no route succeeds. For GitHub work requiring private access or account-specific grants, call github_connection_check first when it is listed. For public repository inspection, verify visibility using the exact repository URL or public GitHub metadata; a blocked account connector is not evidence that a repository is private. If public access is confirmed, continue using available public web reading or authorized isolated read-only Git operations. Do not send credentials, bypass access controls, or infer private access from public visibility. Ask for a connection only if the requested operation actually requires it. If it returns account_selection_required, ask the owner to choose one of the returned account IDs and wait; do not call github_list_repositories until an accountId is known. Then call github_list_repositories with that explicit accountId only to establish actual repository grants. After confirming the repository grant, use github_inspect_source to inspect its actual commit and source files without importing or modifying the workspace. Pin subsequent reads to the returned commit SHA. Never substitute an unrelated workspace for the requested repository. These are read-only capabilities and do not expose or modify branch protection, secrets or repository administration settings. Never use terminal_exec as a substitute GitHub API adapter. Never use public web search to infer private GitHub repository settings, branch protection, secrets, collaborators or account permissions. If a GitHub operation reports authentication_required, stop private operations and ask the owner to connect or reconnect GitHub through NyaNinja Connections; never request passwords, tokens or secrets in chat. If it reports authorization_required, explain the missing repository grant or permission instead of repeatedly asking for login. Use browser_handoff for interactive login/MFA only when an authenticated browser session is actually required.'
   });
@@ -4578,7 +4583,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     runId, goal: body.message.trim() || 'Inspect the attached screenshot and describe the relevant details.',
     history, model, registry,
     voiceNote: ownerVoiceNote(body.message),
-    missionMemory: true,
+    missionMemory: !directKnowledge,
     missionIdentity: projectCoordinator && missionId ? { projectId, missionId } : null,
     missionExecutionCatalog,
     getToolInputDigest: async ({ tool, arguments: args }) => {
@@ -4608,7 +4613,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       })).digest('hex');
     },
     workspaceRevision: chatWorkspaceRevision ?? projectMemoryContext?.workspaceRevision ?? null,
-    toolCapabilities: isPublicResearchRequest(policyMessage, { ownerGoal }) ? ['web.search', 'web.read'] : [
+    toolCapabilities: directKnowledge ? [] : isPublicResearchRequest(policyMessage, { ownerGoal }) ? ['web.search', 'web.read'] : [
       ...(subNinjaEnabled ? ['agent.review'] : []),
       'web.search',
       'web.read',
@@ -4647,7 +4652,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     },
     capabilityGraph: runtime.getCapabilityGraph({ gameplay: Boolean(executionAgent && projectCoordinator &&
       missionId && isGameWorkIntent(gameGoal) && typeof projectCoordinator.attestGameplayObservation === 'function') }),
-    finishGuard: engineering ? (rows, { workspaceRevision }) =>
+    finishGuard: directKnowledge ? null : engineering ? (rows, { workspaceRevision }) =>
       finishEngineeringStep(rows, workspaceRevision, () => projectCoordinator.getWorkspaceSnapshot())
       : executionAgent && projectCoordinator ? createProjectFinishGuard({
       goal: gameGoal,

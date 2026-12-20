@@ -4,7 +4,8 @@ import {
   missionPolicyMessage, chatAgentPolicy, chatReasoningEffort, chatModelForMessage, isQuickBoundedGameRequest,
   isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools,
   sourcesReadFromReceipts, swedishToolLabel, isBrowserExecutionRequest, shouldResumeRepairVerification,
-  isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, isOrdinaryChatQuestion
+  isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, isOrdinaryChatQuestion,
+  isDirectKnowledgeQuestion
 } from '../src/runner/chat-policy.mjs';
 
 test('chat policy keeps bounded-game optimization narrow and backwards compatible', () => {
@@ -72,8 +73,8 @@ test('chat policy preserves mission execution budgets', () => {
   const localNormal = chatAgentPolicy({ message: 'Explain DNS', modelProvider: 'ollama' });
   assert.equal(quick.maxSteps, 36);
   assert.equal(quick.maxToolCalls, 56);
-  assert.equal(normal.maxSteps, 100);
-  assert.equal(normal.maxToolCalls, 300);
+  assert.equal(normal.maxSteps, 4);
+  assert.equal(normal.maxToolCalls, 2);
   assert.equal(paidNormal.maxModelTimeoutRetries, 0);
   assert.equal(localNormal.maxModelTimeoutRetries, 1);
   assert.equal(quick.maxModelTimeoutRetries, 0);
@@ -139,4 +140,9 @@ test('ordinary knowledge questions stay on the short chat path', () => {
   assert.equal(isOrdinaryChatQuestion('Vad är DNS?'), true);
   assert.equal(isOrdinaryChatQuestion('Lägg nu till en funktion subtract(a,b) i math.js'), false);
   assert.equal(isOrdinaryChatQuestion('Bygg en enkel Pomodoro-timer i index.html'), false);
+  assert.equal(isDirectKnowledgeQuestion('Förklara kort på 3 punkter skillnaden mellan Durable Objects och vanlig serverless i Cloudflare Workers.'), true);
+  assert.equal(isDirectKnowledgeQuestion('Vad är DNS?'), true);
+  assert.equal(isDirectKnowledgeQuestion('Vad är nytt i Godot 4.5?'), false);
+  assert.equal(isDirectKnowledgeQuestion('What is the latest game engine news?'), false);
+  assert.equal(isDirectKnowledgeQuestion('Lägg nu till en funktion subtract(a,b) i math.js'), false);
 });
