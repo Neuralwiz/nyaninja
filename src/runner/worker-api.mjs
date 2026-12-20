@@ -16,6 +16,7 @@ import { webProductionGuidance } from '../core/web-production-guidance.mjs';
 import { GAME_SLOT_SPEC_PATH } from '../core/game-slot-engine.mjs';
 import { createGameQualityDirectorTool } from '../core/game-quality-director.mjs';
 import { createWorldExperimentTool } from '../core/world-experiment-tool.mjs';
+import { createAdaptiveDiscoveryCycleTool } from '../core/adaptive-discovery-cycle-tool.mjs';
 import { createPerceptionExperimentTool } from '../core/perception-experiment-tool.mjs';
 import { createActiveResearchSelectionTool } from '../core/mission-active-experiment-selection-tool.mjs';
 import { createEcosystemExperimentTool } from '../core/ecosystem-experiment-tool.mjs';
@@ -3039,6 +3040,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       }
     }));
     registry.register(createWorldExperimentTool({ emit }));
+    registry.register(createAdaptiveDiscoveryCycleTool({ emit }));
     registry.register(createPerceptionExperimentTool({ emit }));
     registry.register(createActiveResearchSelectionTool({ emit }));
     registry.register(createEcosystemExperimentTool({ emit }));
@@ -3054,13 +3056,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     const researchRequested = isMissionResearchRequest(body.message, { ownerGoal });
     const gameSimulationRequested = isGameSimulationRequest(body.message, { ownerGoal });
     for (const name of [
-      'game_world_experiment', 'game_ecosystem_experiment', 'mission_perception_experiment',
+      'game_world_experiment', 'game_ecosystem_experiment', 'mission_discovery_cycle', 'mission_perception_experiment',
       'mission_active_experiment_select', 'mission_habitat_experiment', 'mission_failure_cascade_experiment',
       'mission_model_adequacy_review', 'mission_autonomous_research_plan', 'mission_research_independent_verify',
       'mission_research_memory_update', 'mission_research_role_protocol', 'mission_research_role_run'
     ]) {
       if (!registry.get(name)) continue;
-      const gameLab = name === 'game_world_experiment' || name === 'game_ecosystem_experiment';
+      const gameLab = name === 'game_world_experiment' || name === 'game_ecosystem_experiment' || name === 'mission_discovery_cycle';
       const available = gameLab ? gameSimulationRequested : researchRequested;
       registry.setAvailability(name, available, available ? null : 'MISSION_RESEARCH_NOT_REQUESTED');
     }
@@ -3875,7 +3877,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       return { allowed: true };
     }
     const missionResearchReadTools = new Set([
-      'game_world_experiment', 'mission_perception_experiment', 'mission_active_experiment_select', 'game_ecosystem_experiment',
+      'game_world_experiment', 'mission_discovery_cycle', 'mission_perception_experiment', 'mission_active_experiment_select', 'game_ecosystem_experiment',
       'mission_habitat_experiment', 'mission_failure_cascade_experiment',
       'mission_model_adequacy_review', 'mission_autonomous_research_plan',
       'mission_research_independent_verify', 'mission_research_memory_update',

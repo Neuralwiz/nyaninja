@@ -1394,7 +1394,7 @@ test('public chat runs the durable agent, invokes web search and forwards screen
     assert.equal(callsToXai[0].body.tools[0].name, 'search_web');
     const offeredToolNames = new Set(callsToXai[0].body.tools.map(tool => tool.name));
     for (const name of [
-      'game_world_experiment', 'mission_perception_experiment', 'mission_active_experiment_select',
+      'game_world_experiment', 'mission_discovery_cycle', 'mission_perception_experiment', 'mission_active_experiment_select',
       'game_ecosystem_experiment', 'mission_habitat_experiment', 'mission_failure_cascade_experiment',
       'mission_model_adequacy_review', 'mission_autonomous_research_plan',
       'mission_research_independent_verify', 'mission_research_memory_update', 'mission_research_role_protocol'
