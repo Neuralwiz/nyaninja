@@ -1318,6 +1318,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           }
           return projectCoordinator.reserveMissionModelCost({ missionId, reservationId, amountMicroUsd });
         },
+        extendForOwnerRun: missionContinuationAuthorization ||
+          typeof projectCoordinator.continueMissionModelCostBudget !== 'function'
+          ? undefined
+          : async () => projectCoordinator.continueMissionModelCostBudget({ missionId }),
         settle: async ({ reservationId, actualMicroUsd, costSource, outcome }) => {
           const result = await projectCoordinator.settleMissionModelCost({
             missionId, reservationId, actualMicroUsd, costSource, outcome
@@ -4868,7 +4872,7 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
               phase: 'run_budget_exhausted', tone: 'warning',
               reason: event.reason ?? 'RUN_TIME_BUDGET',
               label: event.reason === 'COST_CEILING_EXCEEDED'
-                ? 'Uppdragets kostnadsgräns nåddes'
+                ? 'Pausad · det som redan gjorts finns kvar'
                 : 'Körningens tidsbudget är slut · återstående arbete är inte verifierat'
             });
             else if (event.type === 'agent.model_failed') send('status', {
@@ -5192,17 +5196,10 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
           const read = sourcesReadFromReceipts(result.receipts);
           const candidates = Array.isArray(sources) ? sources.length : 0;
           answer = read.length
-            ? 'Jag hann läsa ' + read.length + ' webbkällor, men kunde inte slutföra analysen inom uppdragets budget.'
-            : candidates ? 'Jag hittade möjliga källor, men hann inte granska dem innan uppdragets budgetgräns nåddes.'
-            : 'Jag kunde inte slutföra uppdraget inom den tillgängliga budgeten.';
-          answer += '\n\nNästa modellanrop stoppades innan det skickades. Det betyder inte att ditt xAI-saldo är slut.';
-          const diagnostic = [...(result.receipts ?? [])].reverse().find(item =>
-            item.kind === 'model' && item.output?.error === 'COST_CEILING_EXCEEDED')?.output;
-          if (Number.isSafeInteger(diagnostic?.remainingMicroUsd) && diagnostic.remainingMicroUsd >= 0 &&
-              Number.isSafeInteger(diagnostic?.requestedMicroUsd) && diagnostic.requestedMicroUsd >= 0) {
-            answer += '\n\nÅterstående uppdragsbudget (USD): ' + (diagnostic.remainingMicroUsd / 1e6).toFixed(4) +
-              '. Reservation som krävdes (USD): ' + (diagnostic.requestedMicroUsd / 1e6).toFixed(4) + '.';
-          }
+            ? 'Jag hann läsa ' + read.length + ' webbkällor och pausade innan analysen var klar.'
+            : candidates ? 'Jag hittade möjliga källor och pausade innan de var granskade.'
+            : 'Jag pausade innan nästa steg. Det som redan gjorts finns kvar.';
+          answer += '\n\nSkriv fortsätt, så tar jag vid där. Inget nytt modellanrop skickades.';
           if (candidates) answer += '\n\nKällorna nedan är underlag för fortsatt granskning, inte ett verifierat slutsvar.';
         }
         else if (result.reason === 'RUN_TIME_BUDGET') {

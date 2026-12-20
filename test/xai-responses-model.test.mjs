@@ -436,6 +436,41 @@ test('continuation budget pressure adapts output before any paid request without
   assert.equal(settlements[0].reservationId, reservations[1].reservationId);
 });
 
+test('owner continuation opens headroom only after a smaller output still cannot fit', async () => {
+  const reservations = [], requests = [];
+  let remainingMicroUsd = 20_000;
+  let grants = 0;
+  const model = createXaiResponsesModel({
+    apiKey: 'fixture', maxOutputTokens: 8192,
+    costBudget: {
+      async reserve(input) {
+        reservations.push(input);
+        return input.amountMicroUsd > remainingMicroUsd
+          ? { reserved: false, reason: 'MISSION_COST_CEILING_EXCEEDED', budget: { remainingMicroUsd } }
+          : { reserved: true };
+      },
+      async settle() { return { settled: true }; },
+      async extendForOwnerRun() {
+        grants++;
+        remainingMicroUsd = 80_000;
+        return { raised: true, budget: { remainingMicroUsd } };
+      }
+    },
+    fetchImpl: async (url, init) => {
+      requests.push(JSON.parse(init.body));
+      return sse({ type: 'response.completed', response: {
+        usage: { cost_in_usd_ticks: 100000 },
+        output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }]
+      } });
+    }
+  });
+  const messages = [{ role: 'user', content: 'x'.repeat(12_000) }];
+  assert.equal((await model.complete({ messages })).text, 'ok');
+  assert.equal(grants, 1);
+  assert.equal(requests.length, 1);
+  assert.ok(reservations.at(-1).amountMicroUsd <= 80_000);
+});
+
 test('opt-in economy fallback preserves input and reserves before the only provider call', async () => {
   const requests = [], reservations = [], settlements = [];
   const remainingMicroUsd = 35000;

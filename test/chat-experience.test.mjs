@@ -52,6 +52,8 @@ test('chat failures are localized and never expose provider internals by default
   assert.match(chatFailureMessage('XAI_RATE_LIMITED', 'Can you continue?'), /Grok is temporarily busy/);
   assert.match(chatFailureMessage('UNKNOWN_INTERNAL_ERROR', 'Hej'), /Inget obekräftat arbete/);
   assert.doesNotMatch(chatFailureMessage('UNKNOWN_INTERNAL_ERROR', 'Hej'), /UNKNOWN_INTERNAL_ERROR/);
+  assert.match(chatFailureMessage('COST_CEILING_EXCEEDED', 'Kan du fortsätta?'), /Skriv fortsätt/);
+  assert.doesNotMatch(chatFailureMessage('COST_CEILING_EXCEEDED', 'Kan du fortsätta?'), /0\.\d{4}|USD/);
 });
 
 test('follow-up suggestions are split off the answer, cleaned, deduplicated and capped', async () => {

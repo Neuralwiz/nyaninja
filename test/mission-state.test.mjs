@@ -409,6 +409,31 @@ test('agent activity rejects an old attempt, sequence gaps and writes after comp
   }), /MISSION_ACTIVITY_RUN_MISMATCH/);
 });
 
+test('agent activity keeps bounded cost and diagnosis details instead of dropping the step log', () => {
+  let m = start();
+  m = apply(m, 'mission.understanding_started');
+  m = apply(m, 'mission.agent_run_started', { runId: 'chat-run-cost', attemptId: 'attempt-cost' });
+  m = apply(m, 'mission.agent_activity', {
+    runId: 'chat-run-cost', attemptId: 'attempt-cost',
+    firstActivityIndex: 1, lastActivityIndex: 1,
+    items: [{
+      index: 1, activityType: 'agent.model_completed', label: 'Modellsteget är klart', tone: 'success',
+      details: {
+        costUsd: 0.023, costSource: 'provider',
+        hypothesisId: 'boundary_isolation', diagnosticKind: 'repeat_boundary_probe',
+        outcome: 'refutes_hypothesis', evidenceSha256: 'a'.repeat(64),
+        subject: 'Askvakt'
+      }
+    }]
+  });
+  assert.equal(m.lastAgentRun.activityCount, 1);
+  assert.throws(() => apply(m, 'mission.agent_activity', {
+    runId: 'chat-run-cost', attemptId: 'attempt-cost',
+    firstActivityIndex: 2, lastActivityIndex: 2,
+    items: [{ index: 2, activityType: 'agent.model_completed', label: 'Bad cost', tone: 'success', details: { costUsd: -1 } }]
+  }), /MISSION_ACTIVITY_DETAIL_INVALID/);
+});
+
 test('agent run completion rejects invalid receipt evidence and unrecognized status', () => {
   const m = apply(apply(start(), 'mission.understanding_started'), 'mission.agent_run_started', { runId: 'chat-run-43' });
   assert.throws(() => apply(m, 'mission.agent_run_completed', {

@@ -159,6 +159,31 @@ export function createDurableObjectMissionCostBudgetStore({
         result = snapshot(record);
       });
       return structuredClone(result);
+    },
+
+    // An explicit owner message may open one more bounded slice when the next
+    // reservation cannot fit. Autonomous continuation never calls this.
+    continueOwnerRun({ missionId } = {}) {
+      const key = keyFor(missionId);
+      let result;
+      storage.transactionSync(() => {
+        const record = validateRecord(storage.kv.get(key) ?? empty());
+        const timestamp = now();
+        if (!Number.isFinite(timestamp)) throw new Error('MISSION_COST_CLOCK_INVALID');
+        const expired = expire(record, timestamp);
+        const capMicroUsd = Math.min(1_000_000_000_000, Math.max(record.budgetMicroUsd, budgetMicroUsd * 10));
+        const nextBudget = Math.min(capMicroUsd, record.budgetMicroUsd + budgetMicroUsd);
+        if (nextBudget <= record.budgetMicroUsd) {
+          if (expired) storage.kv.put(key, record);
+          result = { raised: false, reason: 'MISSION_COST_CEILING_CAP', budget: snapshot(record) };
+          return;
+        }
+        record.budgetMicroUsd = nextBudget;
+        record.ownerRunGrants = (Number.isSafeInteger(record.ownerRunGrants) ? record.ownerRunGrants : 0) + 1;
+        storage.kv.put(key, record);
+        result = { raised: true, reason: null, budget: snapshot(record) };
+      });
+      return structuredClone(result);
     }
   });
 }

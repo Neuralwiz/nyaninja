@@ -93,7 +93,7 @@ export function chatFailureMessage(code, userMessage = '') {
     XAI_RATE_LIMITED: ['Grok är tillfälligt överbelastad. Försök igen om en liten stund.', 'Grok is temporarily busy. Please try again shortly.'],
     XAI_UPSTREAM_FAILED: ['Jag tappade tillfälligt kontakten med Grok. Försök igen om en liten stund.', 'I temporarily lost the connection to Grok. Please try again shortly.'],
     XAI_RESPONSE_INCOMPLETE: ['Svaret bröts innan det blev färdigt. Inget obekräftat arbete markeras som klart – försök igen.', 'The response was interrupted before it finished. No unverified work is marked complete — please try again.'],
-    COST_CEILING_EXCEEDED: ['Uppdragets återstående budget räcker inte för nästa modellanrop. Kontrollera budgeten innan arbetet fortsätter.', 'The remaining mission budget cannot cover the next model request. Review the budget before continuing.'],
+    COST_CEILING_EXCEEDED: ['Jag pausade innan nästa steg. Det som redan gjorts finns kvar. Skriv fortsätt, så tar jag vid där.', 'I paused before the next step. The work already done is still here. Send continue and I will pick up from there.'],
     MODEL_TIMEOUT: ['Det tog för lång tid att få svar den här gången. Försök igen om en liten stund.', 'The response took too long this time. Please try again shortly.'],
     AGENT_RUN_FAILED: ['Något oväntat avbröt körningen. Inget obekräftat arbete markeras som klart. Försök igen – om det upprepas behöver vi felsöka körningen.', 'Something unexpected interrupted the run. No unverified work is marked complete. Please try again; if it repeats, we should inspect the run.']
   };

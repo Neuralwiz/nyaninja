@@ -204,36 +204,54 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
     const multiplier = inputBytes >= price.longAt ? price.longMultiplier : 1;
     const estimate = outputTokens => Math.max(costReservationMicroUsd,
       Math.ceil((inputBytes * price.input + outputTokens * price.output) * multiplier * 1.25));
-    let outputTokens = maxOutputTokens;
-    let amountMicroUsd = estimate(outputTokens);
-    let reservationId = randomUUID();
-    let reservation = await costBudget.reserve({ reservationId, amountMicroUsd });
-    // A denied reservation has not contacted xAI. Adapt the output allowance once,
-    // preserving the full input, tool catalog and durable financial boundary.
-    const remaining = reservation?.budget?.remainingMicroUsd;
-    if (reservation?.reserved !== true && ['MISSION_COST_CEILING_EXCEEDED', 'MISSION_CONTINUATION_MODEL_COST_LIMIT'].includes(reservation?.reason) &&
-        Number.isSafeInteger(remaining) && remaining >= costReservationMicroUsd) {
-      const affordable = Math.floor((remaining / (multiplier * 1.25) - inputBytes * price.input) / price.output);
-      if (affordable >= 64 && affordable < outputTokens) {
-        outputTokens = affordable;
-        amountMicroUsd = estimate(outputTokens);
-        if (amountMicroUsd <= remaining) {
-          reservationId = randomUUID();
-          reservation = await costBudget.reserve({ reservationId, amountMicroUsd });
+    const tryReserve = async () => {
+      let outputTokens = maxOutputTokens;
+      let amountMicroUsd = estimate(outputTokens);
+      let reservationId = randomUUID();
+      let reservation = await costBudget.reserve({ reservationId, amountMicroUsd });
+      // A denied reservation has not contacted xAI. Adapt the output allowance once,
+      // preserving the full input, tool catalog and durable financial boundary.
+      const remaining = reservation?.budget?.remainingMicroUsd;
+      if (reservation?.reserved !== true && ['MISSION_COST_CEILING_EXCEEDED', 'MISSION_CONTINUATION_MODEL_COST_LIMIT'].includes(reservation?.reason) &&
+          Number.isSafeInteger(remaining) && remaining >= costReservationMicroUsd) {
+        const affordable = Math.floor((remaining / (multiplier * 1.25) - inputBytes * price.input) / price.output);
+        if (affordable >= 64 && affordable < outputTokens) {
+          outputTokens = affordable;
+          amountMicroUsd = estimate(outputTokens);
+          while (amountMicroUsd > remaining && outputTokens > 64) {
+            outputTokens -= 1;
+            amountMicroUsd = estimate(outputTokens);
+          }
+          if (amountMicroUsd <= remaining) {
+            reservationId = randomUUID();
+            reservation = await costBudget.reserve({ reservationId, amountMicroUsd });
+          }
         }
       }
+      return { reservation, reservationId, amountMicroUsd, outputTokens };
+    };
+    let attempt = await tryReserve();
+    // Owner chat may open another bounded slice only after the smaller allowance
+    // still cannot fit. Supervisor continuation does not expose this hook.
+    for (let grant = 0; attempt.reservation?.reserved !== true && grant < 10 &&
+        typeof costBudget.extendForOwnerRun === 'function' &&
+        attempt.reservation?.reason === 'MISSION_COST_CEILING_EXCEEDED'; grant++) {
+      let extended = null;
+      try { extended = await costBudget.extendForOwnerRun(); } catch { break; }
+      if (extended?.raised !== true) break;
+      attempt = await tryReserve();
     }
-    if (reservation?.reserved !== true) {
+    if (attempt.reservation?.reserved !== true) {
       const error = new Error('COST_CEILING_EXCEEDED');
       error.code = 'COST_CEILING_EXCEEDED';
-      error.budget = reservation?.budget ?? null;
-      error.requestedMicroUsd = amountMicroUsd;
-      error.reservationReason = reservation?.reason ?? null;
+      error.budget = attempt.reservation?.budget ?? null;
+      error.requestedMicroUsd = attempt.amountMicroUsd;
+      error.reservationReason = attempt.reservation?.reason ?? null;
       error.inputBytes = inputBytes;
       error.toolCount = tools.length;
       throw error;
     }
-    return { reservationId, amountMicroUsd, outputTokens };
+    return { reservationId: attempt.reservationId, amountMicroUsd: attempt.amountMicroUsd, outputTokens: attempt.outputTokens };
   };
   const settleCall = async (reservationId, actualMicroUsd, costSource, outcome = 'completed') => {
     if (!costBudget || !reservationId) return;

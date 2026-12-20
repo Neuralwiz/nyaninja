@@ -1,3 +1,5 @@
+import { MISSION_ACTIVITY_DETAIL_KEYS } from '../core/mission-state.mjs';
+
 const CHAT_AGENT_ACTIVITY_TYPES = new Set([
   'agent.step_started', 'agent.model_started', 'agent.model_progress', 'agent.model_output_progress', 'agent.model_completed', 'agent.model_retry',
   'agent.model_failed', 'agent.answer_repair_started', 'agent.answer_repair_completed',
@@ -397,6 +399,7 @@ export function projectChatAgentActivityFromEvent(event, {
     case 'repair.candidate_selected': label = 'En reparationskandidat valdes för granskning'; tone = 'success'; break;
     case 'repair.loop_completed': label = 'Repair-loopen är klar'; tone = 'success'; break;
   }
+  for (const key of Object.keys(details)) if (!MISSION_ACTIVITY_DETAIL_KEYS.has(key)) delete details[key];
   return { activityType: type, label: label.slice(0, 220), tone, details };
 }
 

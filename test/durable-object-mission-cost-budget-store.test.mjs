@@ -95,6 +95,25 @@ test('late settlement after reservation expiry is rejected and concurrent missio
   assert.equal(store.reserve({ missionId: 'mission-a', reservationId: id(7) }).reserved, false);
 });
 
+test('an owner continuation opens another bounded slice without resetting spend', () => {
+  const store = createDurableObjectMissionCostBudgetStore({ storage: storage(), budgetMicroUsd: 1_000_000 });
+  store.reserve({ missionId: 'mission-askvakt', reservationId: id(201), amountMicroUsd: 229_900 });
+  store.settle({ missionId: 'mission-askvakt', reservationId: id(201), actualMicroUsd: 229_900, costSource: 'provider' });
+  assert.equal(store.get({ missionId: 'mission-askvakt' }).remainingMicroUsd, 770_100);
+  assert.equal(store.reserve({ missionId: 'mission-askvakt', reservationId: id(202), amountMicroUsd: 800_800 }).reason, 'MISSION_COST_CEILING_EXCEEDED');
+  const raised = store.continueOwnerRun({ missionId: 'mission-askvakt' });
+  assert.equal(raised.raised, true);
+  assert.equal(raised.budget.budgetMicroUsd, 2_000_000);
+  assert.equal(raised.budget.spentMicroUsd, 229_900);
+  assert.equal(raised.budget.remainingMicroUsd, 1_770_100);
+  assert.equal(store.reserve({ missionId: 'mission-askvakt', reservationId: id(203), amountMicroUsd: 800_800 }).reserved, true);
+  for (let grant = 0; grant < 12; grant++) store.continueOwnerRun({ missionId: 'mission-askvakt' });
+  const capped = store.continueOwnerRun({ missionId: 'mission-askvakt' });
+  assert.equal(capped.raised, false);
+  assert.equal(capped.reason, 'MISSION_COST_CEILING_CAP');
+  assert.equal(capped.budget.budgetMicroUsd, 10_000_000);
+});
+
 test('budget diagnostics distinguish conservative charges from provider charges', () => {
   let now = 1000;
   const store = createDurableObjectMissionCostBudgetStore({ storage: storage(), budgetMicroUsd: 500_000, reservationTtlMs: 30_000, now: () => now });

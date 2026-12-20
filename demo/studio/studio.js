@@ -867,6 +867,7 @@ function turnVerdict(meta,{recovered=false,game=false}={}){
  else if(outcome?.reason==="PROJECT_PREVIEW_DELIVERY_FAILED"){state="warning";text="Byggt · förhandsvisningen laddar inte";}
  else if(status==="awaiting_approval"){state="waiting";text="Väntar på ditt godkännande";}
  else if(status==="cancelled"){state="warning";text="Avbrutet";}
+ else if(status==="blocked"&&meta?.reason==="COST_CEILING_EXCEEDED"){state="warning";text="Pausad · arbetet finns kvar";}
  else if(status==="blocked"){state="error";text="Körningen stoppades";}
  else if(outcome?.reason==="GAME_CLAIMS_UNPROVEN"){state="warning";text="Speltestet bekräftade inte alla funktioner";}
  else if(outcome?.reason==="LATEST_PROJECT_BUILD_UNAVAILABLE"){state="warning";text="Det senaste bygget kunde inte verifieras";}
@@ -892,7 +893,7 @@ function finishTurn(item,{state,text},{steps=0}={}){
  // A plain answer with no steps needs no work line at all.
  turn.work.hidden=state==="success"&&!turn.steps.children.length&&!turn.panel.querySelector(".agent-screenshot,.terminal-output");
  if(activeTurn===turn){activeTurn=null;clearInterval(turnTicker);turnTicker=null;}
- setOperatorState(state==="warning"&&/Avbrutet/.test(text)?"Avbrutet":GLOBAL_STATE_TEXT[state]||"Redo",state==="waiting"?"warning":state==="success"?"success":state);
+ setOperatorState(state==="warning"&&/Avbrutet/.test(text)?"Avbrutet":state==="warning"&&/Pausad/.test(text)?"Pausad":GLOBAL_STATE_TEXT[state]||"Redo",state==="waiting"?"warning":state==="success"?"success":state);
  renderProgressPanel();
 }
 function setTurnStateText(item,text,state){
