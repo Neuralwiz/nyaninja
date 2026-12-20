@@ -75,7 +75,7 @@ The Agent Loop feeds current-step receipts into the Progress Ledger. The ledger 
 
 ### Game feedback in the Worker
 
-The Worker supplies the bound playtest ledger, restored contract and explicit objective bindings to `gameplay-reality-feedback`. A quality decision feeds the same Agent Loop. The generic runtime keeps these ports unconnected. See [Proof-carrying games](proof-carrying-games.md) for the trust boundary and local browser proof.
+The Worker supplies the bound playtest ledger, restored contract and explicit objective bindings to `gameplay-reality-feedback`. A quality decision feeds the same Agent Loop. The same build also binds playtest and browser faults to the current source line and returns that observation on the next model call, together with any browser recovery step. The generic runtime keeps these ports unconnected. See [Proof-carrying games](proof-carrying-games.md) for the trust boundary and local browser proof.
 
 ## Maturity and safety rules
 

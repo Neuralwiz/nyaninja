@@ -13,6 +13,7 @@ import { gameSlotEngineSource, nyaSlot, GAME_SLOT_ENGINE_PATH, GAME_SLOT_ENGINE_
 import { tuneSlotSpec, verifySlotSpec, validateSlotQualityProfile } from '../core/game-slot-math.mjs';
 import { isGameWorkIntent } from '../core/game-requirement-contract.mjs';
 import { boundGameLedger, latestProjectBuild, projectMutation, summarizeProjectOutcome } from './project-outcome.mjs';
+import { compactObservation } from '../core/observation-chain.mjs';
 
 /** Latest project_build receipt index and its ledger (if it carried one). */
 export function latestBuildLedger(receipts) {
@@ -477,13 +478,16 @@ export async function observeGameBuild({ build, contract, fence, journal, coordi
 
 export function gameFeedback(rows, revision, prior, contractDigest) {
   const { build, ledger, index, changedAfter } = latestBuildLedger(rows);
+  const chain = build?.observationChain && !changedAfter && revision === build.workspaceRevision
+    ? compactObservation(build.observationChain) : null;
+  const withChain = value => chain ? { ...(value ?? { revision }), observationChain: chain } : value;
   if ((changedAfter && rows.slice(index + 1).some(row => row.name !== 'game_register_requirements' && projectMutation(row))) ||
       (build?.qualityFeedback && (changedAfter || revision !== build.workspaceRevision))) {
     return {revision, next:'verify_changed_source'};
   }
   if (index >= 0) {
-    if (!ledger || ledger.requirementContractDigest !== contractDigest || !build.qualityFeedback) return null;
-    return summarizeProjectOutcome(rows, 'game', {workspaceRevision:revision}).qualityFeedback ?? null;
+    if (!ledger || ledger.requirementContractDigest !== contractDigest || !build.qualityFeedback) return withChain(null);
+    return withChain(summarizeProjectOutcome(rows, 'game', {workspaceRevision:revision}).qualityFeedback ?? null);
   }
   // The coordinator returned authenticated history for the same project and
   // contract. A new run must build again to prove its current state.

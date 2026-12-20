@@ -38,6 +38,7 @@ import { generateXaiGameImage, editXaiGameImage } from './xai-image-generation.m
 import { createMissionAssetCostBudget } from '../core/mission-asset-cost-budget.mjs';
 import { decodeCanonicalBase64 } from '../core/base64-validation.mjs';
 import { auditProjectAssetUsage, collectRenderedAnimationAssetEvidence, collectRenderedSpriteAssetEvidence, referencedProjectAssetPaths } from '../core/project-asset-audit.mjs';
+import { buildObservationChain, observationFromReceipts } from '../core/observation-chain.mjs';
 import { inspectRasterImage, buildGameAssetAnimationSequence, inspectAnimationSequenceMotion } from '../core/game-asset-animation-sequence.mjs';
 import { createGameAssetSetTool, composeAssetPrompt, backgroundDirective } from '../core/game-asset-set.mjs';
 import { assertCompleteGameAssetBinding, ensureProjectSpriteDeliveries, ensureSpriteDelivery } from '../core/game-sprite-delivery.mjs';
@@ -2557,6 +2558,16 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           browserStatus: browserEvidence.status,
           browserEvidence,
           assetAudit,
+          observationChain: buildObservationChain({
+            revision: snapshot.revision,
+            artifactDigest: artifactCapture.manifest?.artifactDigest ?? null,
+            faults: [...(claimLedger?.pageErrors ?? []), ...(browserEvidence.pageErrors ?? [])],
+            workspaceFiles: snapshot.files,
+            visual: {
+              screenshotCaptured: browserEvidence.screenshotCaptured === true,
+              failedImages: browserEvidence.failedImages ?? []
+            }
+          }),
           ...(claimLedger ? { claimLedger, playtestRepairBrief: ledgerRepairBrief(claimLedger) } : {}),
           ...(exploration ? { exploration } : {}),
           browserRun,
@@ -3786,6 +3797,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       version: '1.0.0',
       capabilities: ["workspace.read"],
       effects: ["workspace.read"],
+      concurrency: 'parallel',
       inputSchema: {
         type: 'object',
         properties: {
@@ -4410,6 +4422,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   // listing and transferring every path on every step of a large project.
   const readRevision = async () => typeof projectCoordinator?.getWorkspaceRevision === 'function'
     ? projectCoordinator.getWorkspaceRevision() : (await projectCoordinator.getWorkspaceSnapshot())?.revision;
+  let observationSnapshot = null;
   const engineering = Boolean(projectCoordinator && executionAgent && missionId && !isGameWorkIntent(gameGoal) &&
     (isRepositoryEngineeringRequest(policyMessage) ||
      /\b(?:fix|repair|diagnose|investigate|fixa|reparera|felsök)\b[^.!?\n]{0,80}\b(?:tests?|build|compiler|code|bug|tester(?:na)?|bygget|koden|buggen)\b/i.test(policyMessage) ||
@@ -4574,9 +4587,27 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     authorizeTool: authorizeChatTool,
     answerPolicy: withGameLedgerAnswerPolicy(chatAnswerPolicy({ sourceEvidence: researchEvidence })),
     initialInspection,
-    projectFeedback: engineering ? engineeringFeedback : isGameWorkIntent(gameGoal)
-      ? (rows, revision) => gameFeedback(rows, revision, previousObservations.at(-1), gameRequirementContract?.digest)
-      : null,
+    projectFeedback: async (rows, revision) => {
+      const base = engineering ? engineeringFeedback(rows, revision) : isGameWorkIntent(gameGoal)
+        ? gameFeedback(rows, revision, previousObservations.at(-1), gameRequirementContract?.digest)
+        : null;
+      if (base?.next === 'verify_changed_source') return base;
+      let observation = observationFromReceipts(rows, revision);
+      if (observation?.faults?.some(fault => fault.file) && projectCoordinator && Number.isSafeInteger(revision)) {
+        try {
+          const snapshot = observationSnapshot?.revision === revision ? observationSnapshot : await projectCoordinator.getWorkspaceSnapshot();
+          if (snapshot?.revision === revision && Array.isArray(snapshot.files)) {
+            observationSnapshot = snapshot;
+            observation = observationFromReceipts(rows, revision, { workspaceFiles: snapshot.files });
+          }
+        } catch {}
+      }
+      const current = observation ?? base?.observationChain ?? null;
+      if (!base && !current) return null;
+      if (!current) return base;
+      const { observationChain, ...rest } = base ?? { revision };
+      return { ...rest, observation: current };
+    },
     capabilityGraph: runtime.getCapabilityGraph({ gameplay: Boolean(executionAgent && projectCoordinator &&
       missionId && isGameWorkIntent(gameGoal) && typeof projectCoordinator.attestGameplayObservation === 'function') }),
     finishGuard: engineering ? (rows, { workspaceRevision }) =>

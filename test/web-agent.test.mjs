@@ -652,7 +652,7 @@ test('find, extract and devtools return their data and a frozen-tab recovery rea
   reply = carried({ kind: 'devtools', url: 'https://example.com/', consoleErrors: [{ text: 'boom' }], pageErrors: [], failedRequests: [{ url: '/api/x', status: 500 }], apiCalls: [], dialogs: [], pending: [] });
   const devtools = await tools.browser_devtools.execute({});
   assert.equal(devtools.status, 'ok');
-  assert.deepEqual(tools.browser_devtools.toReceiptOutput({ output: devtools }), { status: 'ok', reason: null, url: 'https://example.com/', consoleErrors: 1, pageErrors: 0, failedRequests: 1 });
+  assert.deepEqual(tools.browser_devtools.toReceiptOutput({ output: devtools }), { status: 'ok', reason: null, url: 'https://example.com/', consoleErrors: 1, pageErrors: 0, pageErrorDetails: [], failedRequests: 1 });
   assert.equal(toCsv(null, [['a"b', 'c']]), '"a""b",c\r\n');
 });
 

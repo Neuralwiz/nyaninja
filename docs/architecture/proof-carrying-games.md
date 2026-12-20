@@ -77,7 +77,8 @@ game's assets because "Nytt uppdrag" only rotated the mission inside the same pr
   The browser adapter preserves animation frames and their asset hashes during snapshot compaction.
   If including them exceeds the transport budget, the snapshot omits those frames and they cannot count as proof.
 - Unit tests: `test/game-claim-ledger.test.mjs`, `test/artifact-playtest.test.mjs`,
-  `test/game-runtime-kit.test.mjs`, `test/game-proof-integration.test.mjs`.
+  `test/game-runtime-kit.test.mjs`, `test/game-proof-integration.test.mjs`,
+  `test/observation-chain.test.mjs`.
 
 
 ## Project-derived browser probes
@@ -97,6 +98,8 @@ A compatible game can extend `NyaKit.contract({ snapshot, controls, testPlan })`
 ### Mission feedback from a signed playtest
 
 The Worker calls the existing Quality Director after an inspected, revision-bound build with an available preview, matching asset inventory, owner contract and completed scenario program. The project coordinator checks the current lease and revision, signs a bounded observation using Evidence Ledger and returns it to the same RunJournal. The MAC covers project, Mission, run, revision, artifact, build plan, assets, contract, scenario and claim outcomes. The signing key stays in the coordinator. Model calls to `game_quality_director` provide planning suggestions only.
+
+After the playtest, the same build receipt carries an observation chain. Page errors and failed images are bound to the current workspace file and line when the location is present, including the `message @ file @ line` form from the playtest probe. The next model call sees that packet through the existing project feedback. The packet can recommend parallel `workspace_read_file` reads, `browser_devtools` and a fresh `browser_snapshot`. It is an observation only: it does not authorize a write, certify a visual review, or replace a new playtest. A source change drops the packet until the revision is built again. VLM invocation stays `not_run`.
 
 The Worker restores up to seven observations from each of two recent completed runs in the project after checking their journal chains, signatures and contract. The first model request sees prior unresolved claims as history. Experiment Comparison needs distinct artifacts and a matching scenario digest including controls, operations, viewport, plan assertions and reported seed. A failed claim becoming proven is an improvement. Missing evidence is inconclusive. A regression prompts a targeted correction within existing limits. The recommendation never promotes, rolls back, spends or authorizes a tool. An unavailable signer or more than 40 claims leaves this comparison unavailable. Ordinary playtest results retain their own status.
 
