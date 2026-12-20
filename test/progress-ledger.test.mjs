@@ -152,3 +152,13 @@ test('snapshot data is detached from the live ledger and later snapshots', () =>
  assert.equal(observe(resumed, 'changed', 'receipt-3').progressed, true);
  assert.notDeepEqual(resumed.snapshot().outcomes, before.outcomes);
 });
+
+ test('browser unsuccessful outcomes never count as initial progress or repeated progress', () => {
+ for (const status of ['no_effect','stale_ref','unexpected','incomplete','needs_approval']) {
+  const ledger = createProgressLedger();
+  const receipt = tool('browser_act', {type:'click',ref:'e1'}, {status,reason:'same',screenshot:{bytes:100}});
+  assert.equal(ledger.observeStep([receipt]).progressed,false,status);
+  assert.equal(ledger.observeStep([{...receipt,id:'second',output:{...receipt.output,screenshot:{bytes:200}}}]).transitions[0].transition,'STAGNATED',status);
+  assert.equal(ledger.observeStep([{...receipt,id:'third',output:{status:'ok'}}]).transitions[0].transition,'RESOLVED',status);
+ }
+});
