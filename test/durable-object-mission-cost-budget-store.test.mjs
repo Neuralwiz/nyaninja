@@ -94,3 +94,16 @@ test('late settlement after reservation expiry is rejected and concurrent missio
   assert.equal(result.budget.spentMicroUsd, 150_000);
   assert.equal(store.reserve({ missionId: 'mission-a', reservationId: id(7) }).reserved, false);
 });
+
+test('budget diagnostics distinguish conservative charges from provider charges', () => {
+  let now = 1000;
+  const store = createDurableObjectMissionCostBudgetStore({ storage: storage(), budgetMicroUsd: 500_000, reservationTtlMs: 30_000, now: () => now });
+  store.reserve({ missionId: 'mission-a', reservationId: id(101) });
+  store.settle({ missionId: 'mission-a', reservationId: id(101), actualMicroUsd: 20_000, costSource: 'provider' });
+  store.reserve({ missionId: 'mission-a', reservationId: id(102) });
+  now += 30_001;
+  const budget = store.get({ missionId: 'mission-a' });
+  assert.equal(budget.spentMicroUsd, 170_000);
+  assert.equal(budget.uncertainSpentMicroUsd, 150_000);
+  assert.equal(budget.remainingMicroUsd, 330_000);
+});
