@@ -42,7 +42,7 @@ test('web search reserves Mission spend, applies prompt caching and reconciles p
     }
   });
   assert.equal(captured.url, 'https://api.x.ai/v1/responses');
-  assert.equal(captured.body.model, 'grok-4.7');
+  assert.equal(captured.body.model, 'grok-4.3');
   assert.equal(captured.body.tools[0].type, 'web_search');
   assert.equal(captured.body.max_turns, 3);
   assert.equal(captured.body.prompt_cache_key, 'nyaninja:mission-42:search:web_search');
@@ -72,6 +72,7 @@ test('X search reconciles per-post and per-profile charges when provider total i
       });
     }
   });
+  assert.equal(captured.model, 'grok-4.7');
   assert.equal(captured.max_turns, 2);
   assert.equal(captured.include, undefined);
   assert.equal(captured.prompt_cache_key, 'nyaninja:mission-43:search:x_search');
