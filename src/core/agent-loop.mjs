@@ -755,6 +755,13 @@ export async function runAgent({
       causal:{parentReceiptId:source.id,relation:decision.directive==='RESUME_STRATEGY'?'resumes':'caused_by',fingerprint:decision.fingerprint,strategyId:decision.strategyId.length<=160?decision.strategyId:digest(decision.strategyId),decision:decision.directive}
      });
      if(decision.directive==='HOLD_AND_ESCALATE') {
+      if(mission){
+       const active=mission.plan.find(item=>item.status==='in_progress')??openSteps(mission)[0];
+       if(active){
+        mission={...mission,nextStep:('Reassess '+active.title+' using independent evidence or a materially different approach; avoid the paused strategy.').slice(0,300)};
+        emit({type:'agent.plan_updated',step,goal:mission.goal,plan:mission.plan,findings:mission.findings.length,nextStep:mission.nextStep,openSteps:openSteps(mission).length});
+       }
+      }
       messages.push({role:'system',content:'INERTIA FREEZE: strategy '+decision.strategyId+' is paused until '+new Date(decision.frozenUntilMs).toISOString()+'. Do not repeat this same failing approach. Escalate the cause, inspect independent evidence, or choose a materially different probe. This is a strategy pause, not a permission grant or a system-wide stop.\n'+(mission?planText(mission):'Current goal: '+goal)});
      } else if(decision.directive==='RESUME_STRATEGY') {
       messages.push({role:'system',content:'INERTIA RESUME: new verified progress cleared the pause for '+decision.strategyId+'. Continue only from the current verified state.'});
