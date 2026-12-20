@@ -94,6 +94,103 @@ test('animation is proven only when NyaKit rendered multiple distinct frames', (
   assert.equal(missing.claims[0].reason,'RENDER_TELEMETRY_MISSING');
 });
 
+test('movement is not proven when the player already moved during the idle control', () => {
+  const claims = [{ id: 'movement', label: 'Spelaren rör sig', scenario: 'move' }];
+  const run = {
+    status: 'completed', contract: true, pageLoaded: true, pageErrors: [],
+    scenarios: { move: { snaps: [
+      { label: 'before', state: { player: { x: 1, y: 1 } } },
+      { label: 'idle', state: { player: { x: 4, y: 1 } } },
+      { label: 'after', state: { player: { x: 4.2, y: 1 } } }
+    ] } }
+  };
+  const row = evaluateClaimLedger({ claims, run, artifactDigest: digest }).claims[0];
+  assert.equal(row.status, 'failed');
+  assert.equal(row.reason, 'PLAYER_MOVED_WITHOUT_INPUT');
+});
+
+test('movement is proven only when input moves the player farther than the idle control', () => {
+  const claims = [{ id: 'movement', label: 'Spelaren rör sig', scenario: 'move' }];
+  const run = {
+    status: 'completed', contract: true, pageLoaded: true, pageErrors: [],
+    scenarios: { move: {
+      snaps: [
+        { label: 'before', state: { player: { x: 1, y: 1 } } },
+        { label: 'idle', state: { player: { x: 1.2, y: 1 } } },
+        { label: 'right', state: { player: { x: 8, y: 1 } } },
+        { label: 'after', state: { player: { x: 8, y: 2 } } }
+      ],
+      runtime: { input: { keyDown: 5, keyUp: 5 } }
+    } }
+  };
+  const row = evaluateClaimLedger({ claims, run, artifactDigest: digest }).claims[0];
+  assert.equal(row.status, 'proven');
+  assert.ok(row.evidence.idle < 0.5);
+  assert.ok(row.evidence.after > 4);
+});
+
+test('a fall during idle does not hide a later horizontal move', () => {
+  const claims = [{ id: 'movement', label: 'Spelaren rör sig', scenario: 'move' }];
+  const run = {
+    status: 'completed', contract: true, pageLoaded: true, pageErrors: [],
+    scenarios: { move: { snaps: [
+      { label: 'before', state: { player: { x: 0, y: 0 } } },
+      { label: 'idle', state: { player: { x: 0, y: 200 } } },
+      { label: 'right', state: { player: { x: 60, y: 200 } } }
+    ] } }
+  };
+  const row = evaluateClaimLedger({ claims, run, artifactDigest: digest }).claims[0];
+  assert.equal(row.status, 'proven');
+  assert.equal(row.evidence.signal, 'player.x');
+  assert.equal(row.evidence.after, 60);
+});
+
+test('movement fails when the movement keys never reached the page', () => {
+  const claims = [{ id: 'movement', label: 'Spelaren rör sig', scenario: 'move' }];
+  const run = {
+    status: 'completed', contract: true, pageLoaded: true, pageErrors: [],
+    scenarios: { move: {
+      snaps: [
+        { label: 'before', state: { player: { x: 1, y: 1 } } },
+        { label: 'idle', state: { player: { x: 1, y: 1 } } },
+        { label: 'after', state: { player: { x: 9, y: 1 } } }
+      ],
+      runtime: { input: { keyDown: 0, keyUp: 0 } }
+    } }
+  };
+  const row = evaluateClaimLedger({ claims, run, artifactDigest: digest }).claims[0];
+  assert.equal(row.status, 'failed');
+  assert.equal(row.reason, 'PLAYTEST_INPUT_NOT_DELIVERED');
+});
+
+test('boot fails when the playfield canvas is present but not visible', () => {
+  const claims = [{ id: 'game_starts', label: 'Spelet startar', scenario: 'boot' }];
+  const run = {
+    status: 'completed', contract: true, pageLoaded: true, pageErrors: [],
+    scenarios: { boot: {
+      snaps: [{ label: 'started', state: { scene: 'playing', player: { x: 1, y: 1 } } }],
+      runtime: { frames: 8, maxGapMs: 16, viewport: { w: 390, h: 844 }, canvases: [{ width: 390, height: 700, visible: false, inViewport: false }] }
+    } }
+  };
+  const row = evaluateClaimLedger({ claims, run, artifactDigest: digest }).claims[0];
+  assert.equal(row.status, 'failed');
+  assert.equal(row.reason, 'PLAYFIELD_CANVAS_NOT_VISIBLE');
+});
+
+test('boot fails when the only canvas is a tiny overlay or the frame loop stalls', () => {
+  const claims = [{ id: 'game_starts', label: 'Spelet startar', scenario: 'boot' }];
+  const base = {
+    status: 'completed', contract: true, pageLoaded: true, pageErrors: [],
+    scenarios: { boot: { snaps: [{ label: 'started', state: { scene: 'playing', player: { x: 1, y: 1 } } }] } }
+  };
+  const tiny = evaluateClaimLedger({ claims, run: { ...base, scenarios: { boot: { ...base.scenarios.boot, runtime: { frames: 12, maxGapMs: 16, viewport: { w: 1280, h: 720 }, canvases: [{ width: 32, height: 32, visible: true, inViewport: true }] } } } }, artifactDigest: digest }).claims[0];
+  assert.equal(tiny.reason, 'PLAYFIELD_CANVAS_TOO_SMALL');
+  const stalled = evaluateClaimLedger({ claims, run: { ...base, scenarios: { boot: { ...base.scenarios.boot, runtime: { frames: 12, maxGapMs: 2400, viewport: { w: 1280, h: 720 }, canvases: [{ width: 960, height: 540, visible: true, inViewport: true }] } } } }, artifactDigest: digest }).claims[0];
+  assert.equal(stalled.reason, 'PLAYFIELD_FRAME_STALLED');
+  const visible = evaluateClaimLedger({ claims, run: { ...base, scenarios: { boot: { ...base.scenarios.boot, runtime: { frames: 12, maxGapMs: 16, viewport: { w: 1280, h: 720 }, canvases: [{ width: 960, height: 540, visible: true, inViewport: true }] } } } }, artifactDigest: digest }).claims[0];
+  assert.equal(visible.status, 'proven');
+});
+
 test('missing contract fields are not_implemented, never passed, and no run is not_run', () => {
   const claims = extractGameClaims(ASHEN);
   const bare = { status: 'completed', contract: true, pageLoaded: true, pageErrors: [],
