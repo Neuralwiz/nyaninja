@@ -50,6 +50,7 @@ function latestBuildAttempt(receipts) {
 export function createGameFinishGuard({ goal, buildsRemaining }) {
   if (!isGameWorkIntent(goal) && !extractGameClaims(goal).length) return null;
   let repairNudged = false;
+  let assetNudged = false;
   let lastBuildFailureNudge = null;
   return receipts => {
     const rows = Array.isArray(receipts) ? receipts : [];
@@ -79,6 +80,19 @@ export function createGameFinishGuard({ goal, buildsRemaining }) {
     }
     if (latest.changedAfter) {
       return { reason: 'GAME_CHANGED_AFTER_BUILD', message: 'You changed files after the last project_build, so the final version was never built or playtested. Run project_build once more now (the playtest runs automatically), then answer from its ledger.' };
+    }
+    if (latest.build?.assetAudit?.status === 'failed' && !assetNudged && remaining >= 1) {
+      assetNudged = true;
+      const failed = (latest.build.assetAudit.items ?? []).filter(item =>
+        ['keyed_sprite_drawn_raw', 'game_object_not_found', 'unbound', 'sprite_quality_failed', 'missing_from_build'].includes(item?.status)
+      ).slice(0, 6);
+      const detail = failed.length
+        ? failed.map(item => (item.assetId ?? item.path ?? 'asset') + ' (' + item.status + ')').join(', ')
+        : 'asset audit failed';
+      return {
+        reason: 'GAME_ASSET_DELIVERY_FAILED',
+        message: 'The latest build failed asset delivery: ' + detail + '. Draw each generated sprite from its transparent delivery PNG, or load the keyed file only through NyaKit.loadSprite. Put the bound gameObjectId in the source. Then run project_build once on the changed workspace. Do not present the game as finished while the asset audit is failed.'
+      };
     }
     const ledger = latest.ledger;
     if (ledger && !repairNudged && ['partial', 'unplayable'].includes(ledger.verdict) && remaining >= 1) {

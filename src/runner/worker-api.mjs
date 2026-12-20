@@ -38,6 +38,7 @@ import { decodeCanonicalBase64 } from '../core/base64-validation.mjs';
 import { auditProjectAssetUsage, collectRenderedAnimationAssetEvidence, collectRenderedSpriteAssetEvidence, referencedProjectAssetPaths } from '../core/project-asset-audit.mjs';
 import { inspectRasterImage, buildGameAssetAnimationSequence, inspectAnimationSequenceMotion } from '../core/game-asset-animation-sequence.mjs';
 import { createGameAssetSetTool, composeAssetPrompt, backgroundDirective } from '../core/game-asset-set.mjs';
+import { assertCompleteGameAssetBinding, ensureProjectSpriteDeliveries, ensureSpriteDelivery } from '../core/game-sprite-delivery.mjs';
 import { createGameAssetRasterTool } from '../core/game-asset-raster-tool.mjs';
 import { createGameAssetInspectionTool } from '../core/game-asset-inspection.mjs';
 import { createGameAssetProceduralSpriteTool } from '../core/game-asset-procedural-sprite-tool.mjs';
@@ -2075,6 +2076,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             engineReadiness: readiness
           };
         }
+        if (projectAssetScope !== 'product') {
+          try {
+            const pendingAssets = await projectCoordinator.listProjectAssets({ projectId: requestedProjectId });
+            await ensureProjectSpriteDeliveries({
+              projectCoordinator, bucket: env.GAME_ASSETS, projectId: requestedProjectId, assets: pendingAssets
+            });
+          } catch {}
+        }
         const binaryAssets = await loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId, {
           workspaceFiles: snapshot.files, assetScope: projectAssetScope
         });
@@ -3368,7 +3377,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           },
           execute: async ({ assetId, scope = 'game', kind, role, binding, pathBase, prompt, aspectRatio = 'auto', resolution = '1k', quality = 'medium', expectedSha256, prevalidated = false }, context) => {
             if (!['game','product'].includes(scope)) throw new Error('PROJECT_ASSET_SCOPE_INVALID');
-            if (scope === 'game' && (!binding || typeof binding.gameObjectId !== 'string')) throw new Error('PROJECT_ASSET_BINDING_INVALID');
+            if (scope === 'game') assertCompleteGameAssetBinding(binding);
             if (scope === 'product' && (binding !== undefined || !['ui','icon','background'].includes(kind))) throw new Error('PROJECT_PRODUCT_ASSET_BINDING_INVALID');
             if (!/^[a-z0-9][a-z0-9._-]{1,63}$/.test(assetId)) throw new Error('PROJECT_ASSET_ID_INVALID');
             if (typeof pathBase !== 'string' || !/^public\/assets\/[A-Za-z0-9._/-]+$/.test(pathBase) ||
@@ -3453,9 +3462,20 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
                 sequenceId: binding?.sequenceId ?? null, frameIndex: binding?.frameIndex ?? null,
                 size: result.size, model: generated.model, usage: generated.usage
               });
+              let delivery = null;
+              if (scope === 'game') {
+                try {
+                  delivery = await ensureSpriteDelivery({
+                    projectCoordinator, bucket: env.GAME_ASSETS, projectId,
+                    asset: { ...result, assetId, kind, role, path, binding, scope, contentType: generated.contentType, size: result.size, sha256: result.sha256 }
+                  });
+                } catch (deliveryError) {
+                  delivery = { status: 'failed', reason: String(deliveryError?.message ?? 'GAME_SPRITE_DELIVERY_FAILED').slice(0, 120) };
+                }
+              }
               return {
                 ...result, model: generated.model, revisedPrompt: generated.revisedPrompt,
-                usage: generated.usage,
+                usage: generated.usage, delivery,
                 generationBudget: { generationCallsThisRun: generationNumber, failedCallsThisRun: gameAssetFailedCalls, failedCallLimit: MAX_GAME_ASSET_FAILED_CALLS_PER_RUN }
               };
             } catch (error) {
