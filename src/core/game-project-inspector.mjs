@@ -1,4 +1,4 @@
-const EXT_SOURCE = new Set(['.js','.mjs','.cjs','.ts','.tsx','.jsx']);
+const EXT_SOURCE = new Set(['.js','.mjs','.cjs','.ts','.tsx','.jsx','.gd','.tscn','.tres','.godot']);
 const EXT_ASSET = new Set(['.png','.jpg','.jpeg','.webp','.avif','.svg','.gif','.glb','.gltf','.obj','.fbx','.wav','.mp3','.ogg','.mp4','.webm']);
 const SKIP=/(^|\/)(node_modules|\.git|dist|build|coverage|\.next|\.turbo)(\/|$)/i;
 const ext=p=>{const m=/\.([^.\/]+)$/.exec(p);return m?'.'+m[1].toLowerCase():'';};
@@ -7,7 +7,7 @@ const PRIORITY=[
  /^package\.json$/, /^index\.html$/, /(^|\/)project\.godot$/,
  /(^|\/)(vite|webpack|rollup|next|astro|playwright|vitest|jest)\.config\.[^/]+$/,
  /(^|\/)(src\/)?(main|index|game|app|App)\.[cm]?[jt]sx?$/i,
- /(^|\/)(src|game|games|engine)\/.*\.[cm]?[jt]sx?$/i, /\.[cm]?[jt]sx?$/i
+ /(^|\/)(src|game|games|engine)\/.*\.[cm]?[jt]sx?$/i, /(?:^|\/).*\.(?:gd|tscn|tres|godot)$/i, /\.[cm]?[jt]sx?$/i
 ];
 const ENGINES=[
  ['phaser','Phaser',['phaser'],[/\bPhaser\./,/new Phaser\./]],
@@ -33,7 +33,7 @@ const SIGNALS=[
 ];
 function choose(files){
  return files.filter(f=>safePath(f?.path)&&!SKIP.test(f.path)).map(f=>({...f,rank:PRIORITY.findIndex(r=>r.test(f.path))}))
-  .filter(f=>f.rank>=0&&(EXT_SOURCE.has(ext(f.path))||['package.json','index.html'].includes(f.path)||f.path.endsWith('.godot')))
+  .filter(f=>f.rank>=0&&(EXT_SOURCE.has(ext(f.path))||['package.json','index.html'].includes(f.path)))
   .sort((a,b)=>a.rank-b.rank||a.path.localeCompare(b.path)).slice(0,14);
 }
 function engines(files,sources,manifest){

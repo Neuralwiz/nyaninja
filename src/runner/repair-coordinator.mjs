@@ -551,7 +551,12 @@ export class RepairCoordinator extends DurableObject {
   assertMissionContinuationClaim(input) { return this.missionRunLeaseStore.assertContinuationClaim(input); }
   heartbeatMissionRun(input) { return this.missionRunLeaseStore.heartbeat(input); }
   settleMissionRun(input) { return this.missionRunLeaseStore.settle(input); }
-  assertMissionRunFence(input) { return this.missionRunLeaseStore.assertFence(input); }
+  assertMissionRunFence(input = {}) {
+    // Callers may forward the durable fence identity without a clock. The store
+    // still requires one, so the coordinator stamps the current time.
+    const now = Number.isFinite(input.now) ? input.now : Date.now();
+    return this.missionRunLeaseStore.assertFence({ ...input, now });
+  }
   getMissionRunLease(input) { return this.missionRunLeaseStore.get(input); }
   getMission(query) { return this.missionStore.getMission(query); }
   getMissionExecutionProfileDigests(input) { return this.missionStore.getCurrentProfileDigests(input); }

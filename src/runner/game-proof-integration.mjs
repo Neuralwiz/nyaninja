@@ -98,6 +98,38 @@ export function createGameFinishGuard({ goal, buildsRemaining }) {
  * The run then spends its reserved build on one last build + playtest itself,
  * so "repair → retest" closes even when the model forgot or ran out of builds.
  */
+export function createProjectFinishGuard({ goal, buildsRemaining }) {
+  const gameGuard = createGameFinishGuard({ goal, buildsRemaining });
+  if (typeof gameGuard === 'function') return gameGuard;
+  return receipts => {
+    const rows = Array.isArray(receipts) ? receipts : [];
+    const remaining = typeof buildsRemaining === 'function' ? buildsRemaining() : 0;
+    if (rows.some(row => row?.status === 'unknown' && projectMutation(row))) return null;
+    if (!rows.some(projectMutation)) return null;
+    if (remaining <= 0) return null;
+    const attempt = latestBuildAttempt(rows);
+    if (attempt.failed) {
+      const changedAfterFailure = rows.slice(attempt.index + 1).some(projectMutation);
+      if (!changedAfterFailure) return {
+        reason: 'PROJECT_BUILD_FAILED',
+        message: 'The latest project_build attempt failed or was blocked (' + attempt.reason + '). Do not call project_build again on the unchanged workspace. Inspect the reported failing stage, make one targeted source/configuration correction, and only then rebuild.'
+      };
+      return {
+        reason: 'PROJECT_SOURCE_CHANGED_AFTER_FAILED_BUILD',
+        message: 'The workspace changed after the failed project_build attempt (' + attempt.reason + '). Run project_build once now against this changed workspace, then answer from that exact result.'
+      };
+    }
+    const latest = latestBuildLedger(rows);
+    if (latest.index < 0) {
+      return { reason: 'PROJECT_NEVER_BUILT', message: 'You wrote project files but never ran project_build. Build the current revision before finishing, then answer from that exact artifact and its evidence.' };
+    }
+    if (latest.changedAfter) {
+      return { reason: 'PROJECT_CHANGED_AFTER_BUILD', message: 'You changed files after the last project_build, so the final version was never built. Run project_build once more now, then answer from the new result.' };
+    }
+    return null;
+  };
+}
+
 export function needsClosingRetest(receipts, goal) {
   if (!isGameWorkIntent(goal) && !extractGameClaims(goal).length) return false;
   const rows = Array.isArray(receipts) ? receipts : [];

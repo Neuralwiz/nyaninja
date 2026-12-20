@@ -144,6 +144,7 @@ test('remote execution revalidates Mission lease and kills terminal process grou
   assert.match(source, /createMissionFenceGuard\(missionFence\)/);
   assert.match(source, /abortSignal: guard\.signal/);
   assert.match(api, /generation: missionLeaseGeneration/);
+  assert.match(api, /assertMissionRunFence\(\{ \.\.\.fence, now: Date\.now\(\) \}\)/);
   assert.match(api, /executeTerminalBatch\(\{ commands \}, snapshot, binaryAssets, currentMissionRunFence\(\)\)/);
   assert.match(api, /manageJob\(request, snapshot, binaryAssets, currentMissionRunFence\(\)\)/);
 });
@@ -259,6 +260,8 @@ test('one-time live smoke exercises the real chat, Linux build, artifact capture
   const smoke = await read('../scripts/smoke-live-execution.mjs');
   const api = await read('../src/runner/worker-api.mjs');
   assert.match(smoke, /x-nyaninja-project-key/);
+  assert.match(smoke, /clientMessageId: "live-e2e-" \+ randomUUID\(\)/);
+  assert.match(smoke, /CHAT_MESSAGE_LIMIT = 4000/);
   assert.match(smoke, /terminal_exec/);
   assert.match(smoke, /project_build/);
   assert.match(smoke, /artifactCaptureStatus/);

@@ -64,6 +64,16 @@ export function createBrowserTools({
 }) {
   // Durable scope is Mission-bound; this local copy avoids a storage read on every tool call.
   const worldState = new BrowserWorldState();
+  const staleObservedRef = action => {
+    const current = worldState.current('active');
+    if (!current) return null;
+    for (const ref of [action?.ref, action?.toRef]) {
+      if (typeof ref === 'string' && ref && !worldState.hasRef(ref)) {
+        return { status: 'stale_ref', reason: 'BROWSER_REF_NOT_IN_CURRENT_OBSERVATION', action, url: current.url ?? null, title: current.title ?? null, changes: null, screenshot: null };
+      }
+    }
+    return null;
+  };
   let tabScope = null;
   let tabScopeLoaded = false;
   const loadTabScope = async () => {
@@ -95,8 +105,9 @@ export function createBrowserTools({
     inputSchema: { type: 'object', properties: { maxNodes: { type: 'integer', minimum: 10, maximum: 250 }, maxText: { type: 'integer', minimum: 500, maximum: 12000 }, marks: { type: 'boolean' }, goal: { type: 'string', maxLength: 500 } }, additionalProperties: false },
     execute: async ({ maxNodes = 150, maxText = 6000, marks = true, goal = '' } = {}) => {
       emit({ type: 'execution.browser_started', tool: 'browser_snapshot' });
-      const ticket = worldState.beginObservation('active');
+      let ticket = worldState.beginObservation('active');
       const raw = await runScopedBrowser(buildSnapshotProgram({ maxNodes, maxText, marks }));
+      if (evidenceOf(raw)?.nyaninja?.recoveredBlockedPage) ticket = worldState.beginObservation('active');
       const evidence = evidenceOf(raw);
       const payload = evidence?.nyaninja;
       const observed = payload?.snapshot ? worldState.observe('active', payload.snapshot, Date.now(), ticket) : null;
@@ -106,7 +117,7 @@ export function createBrowserTools({
       const output = payload?.snapshot && !observed && worldState.current('active')
         ? { status: 'failed', reason: 'BROWSER_OBSERVATION_SUPERSEDED', notice: noticeOf(raw), screenshot: null }
         : payload?.snapshot
-        ? { status: 'ok', snapshot: { ...payload.snapshot, websiteMap }, ...(observed ? { worldState: { digest: observed.digest, diff: observed.diff } } : {}), ...(taskPlan ? { taskPlan } : {}), marked: payload.marked === true, notice: noticeOf(raw), screenshot: deliverableScreenshot(evidence) }
+        ? { status: 'ok', snapshot: { ...payload.snapshot, websiteMap }, worldState: observed ? { seq: observed.seq, digest: observed.digest, diff: observed.diff } : null, ...(taskPlan ? { taskPlan } : {}), marked: payload.marked === true, notice: noticeOf(raw), screenshot: deliverableScreenshot(evidence) }
         : { status: 'failed', reason: payload?.error ?? safeError(raw), notice: noticeOf(raw), screenshot: null };
       emit({ type: 'execution.browser_completed', tool: 'browser_snapshot', status: output.status, success: output.status === 'ok' });
       return output;
@@ -133,6 +144,11 @@ export function createBrowserTools({
     execute: async input => {
       const action = validateBrowserAction(input, { normalizeUrl: navigationUrlNormalizer });
       emit({ type: 'execution.browser_started', tool: 'browser_act', action: action.type });
+      const stale = staleObservedRef(action);
+      if (stale) {
+        emit({ type: 'execution.browser_completed', tool: 'browser_act', status: stale.status, success: false });
+        return stale;
+      }
       if (stagnationGuard.shouldBlock(action)) {
         const output = { status: 'no_effect', reason: 'BROWSER_STAGNATION_LIMIT', action, url: null, title: null, changes: null, screenshot: null };
         emit({ type: 'execution.browser_completed', tool: 'browser_act', status: output.status, success: false });
@@ -180,6 +196,12 @@ export function createBrowserTools({
     execute: async ({ steps } = {}) => {
       const actions = validateBrowserSequence(steps);
       emit({ type: 'execution.browser_started', tool: 'browser_act_sequence', steps: actions.length });
+      const staleStep = actions.map(staleObservedRef).find(Boolean);
+      if (staleStep) {
+        const output = { status: 'incomplete', reason: 'STALE_REF', completed: 0, total: actions.length, steps: [], url: null, title: null, notice: null, screenshot: null };
+        emit({ type: 'execution.browser_completed', tool: 'browser_act_sequence', status: output.status, success: false });
+        return output;
+      }
       worldState.invalidate('active');
       const raw = await runScopedBrowser(buildSequenceProgram(actions, {
         classify: classifyBrowserActionRisk, verify: verifyBrowserAct, consequential: RISK_LABELS.consequential, harmless: RISK_LABELS.harmless
@@ -300,6 +322,9 @@ export function createBrowserTools({
       emit({ type: 'execution.browser_started', tool: 'browser_find' });
       const raw = await runScopedBrowser(buildFindProgram({ text: input.text ?? null, role: input.role ?? null, limit: input.limit ?? 20 }));
       const payload = evidenceOf(raw)?.nyaninja;
+      if (payload && !payload.error && Array.isArray(payload.matches) && payload.matches.length) {
+        worldState.extend('active', payload.matches, payload.url ?? null);
+      }
       const output = payload && !payload.error
         ? { status: payload.matches?.length ? 'ok' : 'no_effect', reason: payload.matches?.length ? null : 'NO_MATCH', total: payload.total ?? 0, matches: payload.matches ?? [], url: payload.url ?? null, notice: noticeOf(raw) }
         : { status: 'failed', reason: payload?.error ?? safeError(raw), matches: [], notice: noticeOf(raw) };

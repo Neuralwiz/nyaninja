@@ -1,7 +1,6 @@
 /* ==========================================================================
-   NyaNinja Studio — design system v5 "Lantern"
-   A night workbench: a lantern-lit stage where the game is built, and a quiet
-   conversation beside it. One stylesheet, one source of truth, in cascade order:
+   NyaNinja Studio — graphite workbench
+   Conversation first, game preview on demand. One stylesheet, cascade order:
      1. Fonts & tokens   5. Conversation     9. Libraries & menu
      2. Base             6. Work trace      10. Preview, toast, utilities
      3. Shell & header   7. Evidence cards  11. Responsive
@@ -50,9 +49,9 @@
   --primary-hover: #ffffff;
   --on-primary: #090b10;
 
-  /* The one accent: lantern light. Brand, live state and links only. */
+  /* The one accent: live state, focus and links. */
   --accent: #9aaaff;
-  --accent-strong: #e5e5e5;
+  --accent-strong: #c5ceff;
   --accent-soft: rgba(190, 190, 190, .105);
   --accent-line: rgba(190, 190, 190, .25);
   --accent-glow: rgba(190, 190, 190, .12);
@@ -166,9 +165,7 @@ svg { display: block; }
   min-height: 100svh;
   overflow: hidden;
   isolation: isolate;
-  background: radial-gradient(1100px 560px at 58% -14%, rgba(201, 141, 103, .105), transparent 64%),
-    radial-gradient(900px 600px at 100% 110%, rgba(190, 190, 190, .025), transparent 60%),
-    var(--ink-0);
+  background: var(--ink-0);
 }
 
 .studio-header {
@@ -181,10 +178,10 @@ svg { display: block; }
   gap: 10px;
   padding: var(--safe-top) max(var(--studio-gutter), env(safe-area-inset-right, 0px)) 0 max(calc(var(--studio-gutter) - 8px), env(safe-area-inset-left, 0px));
   border-bottom: 1px solid var(--line-1);
-  background: rgba(8, 10, 15, .88);
-  backdrop-filter: blur(22px) saturate(135%);
-  -webkit-backdrop-filter: blur(22px) saturate(135%);
-  border-bottom-color: rgba(220, 229, 244, .07);
+  background: var(--ink-0);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-bottom-color: var(--line-1);
 }
 .studio-brand { flex: 0 1 auto; display: flex; align-items: center; gap: 9px; min-width: 0; overflow: hidden; color: var(--text-1); }
 .studio-brand-context {
@@ -232,7 +229,7 @@ svg { display: block; }
 }
 .studio-toggle svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }
 .studio-toggle[aria-expanded="true"] { background: var(--accent-soft); color: var(--accent-strong); }
-/* Something new in Studio while it is closed (phones): a lantern dot on the button. */
+/* Something new in Studio while it is closed (phones): a status dot on the button. */
 .studio-toggle[data-attention="true"]::after { content: ""; position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); animation: pulse 1.4s var(--ease) infinite; }
 .studio-toggle ~ .credits { margin-left: 0; }
 
@@ -374,10 +371,10 @@ svg { display: block; }
   text-align: center;
 }
 .ninja-emblem {
-  width: 48px;
-  opacity: 1;
-  filter: drop-shadow(0 10px 24px rgba(0, 0, 0, .4));
-  animation: emblem-arrive .7s var(--ease) both;
+  width: 28px;
+  opacity: .72;
+  filter: none;
+  animation: none;
   position: relative;
 }
 .ninja-emblem svg { width: 100%; height: auto; }
@@ -385,16 +382,14 @@ svg { display: block; }
 .emblem-band { fill: url(#emblemBand); }
 .emblem-eye { fill: var(--ink-0); }
 .home-prompt-title {
-  margin-top: 22px;
-  color: transparent;
-  font-size: clamp(30px, 3.2vw, 42px);
-  font-weight: 620;
-  line-height: 1.08;
-  letter-spacing: -.045em;
+  margin-top: 18px;
+  color: var(--text-1);
+  font-size: clamp(26px, 2.4vw, 34px);
+  font-weight: 540;
+  line-height: 1.12;
+  letter-spacing: -.035em;
   text-wrap: balance;
-  background: linear-gradient(180deg, #ffffff 30%, #b9c2e6);
-  -webkit-background-clip: text;
-  background-clip: text;
+  background: none;
 }
 .home-sub { max-width: 54ch; margin-top: 10px; color: var(--text-3); font-size: 15px; line-height: 1.55; text-wrap: pretty; }
 /* Saved games: the home shelf and "Mina spel". */
@@ -625,17 +620,6 @@ svg { display: block; }
   flex-direction: column;
   padding: var(--space-6) var(--chat-gutter) var(--space-4);
   overflow-y: auto;
-}
-/* The home drawing is fixed to the empty conversation, never the active transcript. */
-.home-contours {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 100%;
-  height: 100%;
-  opacity: .64;
-  pointer-events: none;
-  mask-image: linear-gradient(transparent, black 24%, black 70%, transparent);
 }
 .starters { display: flex; flex-wrap: wrap; justify-content: center; width: min(780px, 100%); gap: 8px; margin-top: 26px; }
 .starter {
@@ -870,7 +854,7 @@ svg { display: block; }
 }
 
 /* 6. Work trace ------------------------------------------------------------ */
-/* Claude-style: no boxes. A working group is one line (three lantern dots, what it does now, elapsed time)
+/* A working group is one line (three status dots, what it does now, elapsed time)
    with its steps listed under it; a finished group is one grey summary that opens to show the steps. */
 .turn-narration { margin: 0 0 10px; color: var(--text-1); }
 .turn-work { margin: 0 0 7px; }
@@ -913,7 +897,7 @@ svg { display: block; }
 .turn-meta:empty { display: none; }
 .turn-work[data-signal="stale"] .turn-meta { color: var(--warn); }
 
-/* Working: three lantern dots that breathe in turn, and the label in full colour. */
+/* Working: three status dots that breathe in turn, and the label in full colour. */
 .turn-work[data-state="working"] > summary { color: var(--text-1); }
 .turn-work[data-state="working"] .turn-label { color: var(--text-1); }
 .turn-work[data-state="working"] .turn-dot {
@@ -1824,20 +1808,7 @@ a.rail-action { text-decoration: none; }
    with history grouped by day, a breadcrumb instead of title bars, and a floating composer that is the
    only lit control. Everything below restyles; layout contracts above stay as they are. */
 
-.studio::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  opacity: .5;
-  background-image: radial-gradient(rgba(255, 255, 255, .035) 1px, transparent 1px);
-  background-size: 24px 24px;
-  -webkit-mask-image: radial-gradient(70% 60% at 55% 30%, #000, transparent 80%);
-  mask-image: radial-gradient(70% 60% at 55% 30%, #000, transparent 80%);
-}
-
-/* Header: brand, then where you are (project › chat), then the two controls that matter. */
+/* Header: where you are (project › chat), then the controls that matter. */
 
 .studio-crumb-sep, .studio-crumb-chat { display: none; }
 .studio .studio-header .studio-brand.crumb-same :is(.studio-brand-context, .studio-crumb-sep) { display: none; }
@@ -1926,17 +1897,7 @@ a.rail-action { text-decoration: none; }
 .prompt-shell:not(:has(.chat-log.active)):not(:has(.mission-library:not([hidden]))) .prompt-row { margin-top: 0; margin-bottom: 0; }
 .prompt-shell:not(:has(.chat-log.active)) .identity { margin: 0 auto; padding-bottom: 18px; }
 
-.ninja-emblem::before {
-  content: "";
-  position: absolute;
-  inset: -60%;
-  z-index: -1;
-  border-radius: 50%;
-  background: radial-gradient(circle, rgba(190, 190, 190, .28), transparent 62%);
-  filter: blur(6px);
-}
-
-/* Studio panel: the same glass language as the sidebar. */
+/* Studio panel stays a quiet preview surface beside the conversation. */
 
 /* Libraries (Mina spel, Projektminne) open as sheets, not page sections. */
 
@@ -2082,7 +2043,6 @@ a.rail-action { text-decoration: none; }
 
 
 /* 14. Studio shell: conversation presentation is owned by experience.css. */
-.studio::before { display: none; }
 .studio-toggle[aria-expanded="true"] { background: var(--accent-soft); color: var(--accent-strong); }
 .studio-header-state[data-tone="success"] { color: var(--text-3); }
 .studio .operator { transition: right var(--slow) var(--ease); }
@@ -2090,7 +2050,6 @@ a.rail-action { text-decoration: none; }
 .studio .chat-message { animation-duration: .16s; }
 .studio .send svg { stroke: currentColor; }
 .studio .ninja-emblem { filter: none; animation: none; }
-.ninja-emblem::before { display: none; }
 .emblem-shell { stroke: var(--accent-line); }
 .emblem-band { fill: var(--accent); }
 .home-prompt-title { background: none; -webkit-text-fill-color: currentColor; }
@@ -2156,7 +2115,7 @@ a.rail-action { text-decoration: none; }
   border-top: 1px solid var(--line-1);
 }
 .rail-foot .credits { flex: 0 0 auto; margin-bottom: 2px; }
-.rail-foot .credits-chip { min-height: 38px; border-radius: 10px; background: var(--ink-1); box-shadow: inset 0 0 0 1px var(--line-1); }
+.rail-foot .credits-chip { width: 100%; min-height: 38px; justify-content: space-between; border-radius: 10px; background: var(--ink-1); box-shadow: inset 0 0 0 1px var(--line-1); }
 .rail-foot .rail-library-action,
 .rail-tools > summary {
   display: flex;
@@ -2393,7 +2352,6 @@ a.rail-action { text-decoration: none; }
 }
 @media (max-width:700px) {
   :root { --studio-header-base:54px; }
-  .studio-brand-context,.studio-crumb-chat { display:none; }
   .studio-toggle { width:44px; min-width:44px; padding:0; }
   .studio-toggle-label { display:none; }
   .studio-header-state { padding-inline:5px; font-size:12px; }

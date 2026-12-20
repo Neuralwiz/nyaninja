@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {
   missionPolicyMessage, chatAgentPolicy, chatReasoningEffort, chatModelForMessage, isQuickBoundedGameRequest,
   isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools,
-  sourcesReadFromReceipts, swedishToolLabel, isBrowserExecutionRequest, shouldResumeRepairVerification
+  sourcesReadFromReceipts, swedishToolLabel, isBrowserExecutionRequest, shouldResumeRepairVerification,
+  isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest
 } from '../src/runner/chat-policy.mjs';
 
 test('chat policy keeps bounded-game optimization narrow and backwards compatible', () => {
@@ -101,6 +102,24 @@ test('read-source projection accepts only successful read receipts and bounds ou
   assert.deepEqual(sourcesReadFromReceipts(receipts), [
     { title: 'A', url: 'https://example.com/a', via: 'web_read', receiptId: null, chars: 12 }
   ]);
+});
+
+test('research labs stay scoped to explicit science work, while game simulations stay on game turns', () => {
+  assert.equal(isMissionResearchRequest('What is the latest game engine news?'), false);
+  assert.equal(isMissionResearchRequest('Skapa ett enkelt Snake-spel'), false);
+  assert.equal(isMissionResearchRequest('Jämför två hypoteser med ett habitat-experiment'), true);
+  assert.equal(isGameSimulationRequest('Skapa ett enkelt Snake-spel'), true);
+  assert.equal(isGameSimulationRequest('What is the latest game engine news?'), false);
+});
+
+test('mission follow-ups keep engineering tools when the bound goal is project work', () => {
+  assert.equal(isPublicResearchRequest('jämför de två filerna'), true);
+  assert.equal(isPublicResearchRequest('jämför de två filerna', { ownerGoal: 'Skapa ett enkelt Snake-spel med poäng' }), false);
+  assert.equal(isPublicResearchRequest('undersök källor för sprites', { ownerGoal: 'Build a multiplayer open-world game' }), false);
+  assert.equal(isPublicResearchRequest('jämför implementationerna', { ownerGoal: 'Audit NyaNinja for unnecessary paid API calls and security bugs' }), false);
+  assert.equal(isPublicResearchRequest('undersök vem som vann VM', { ownerGoal: 'Vad är DNS?' }), true);
+  assert.equal(chatAgentPolicy({ message: 'jämför de två filerna', ownerGoal: 'Skapa ett enkelt Snake-spel med poäng' }).maxContextChars, 240_000);
+  assert.equal(chatAgentPolicy({ message: 'undersök vem som vann VM' }).maxContextChars, 96_000);
 });
 
 test('mission continuation preserves engineering complexity without contaminating unrelated questions',()=>{

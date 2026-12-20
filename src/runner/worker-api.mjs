@@ -2,7 +2,7 @@ import { CHAT_IMAGE, CHAT_IMAGE_LIMIT, chatEvent, chatSseResponse, validChatImag
 import { missionHistoryFromEvents, projectChatMessagesFromEvents, buildProjectMemoryContext } from './project-memory-projection.mjs';
 import { projectChatAgentActivityFromEvent, projectChatActivityFromEvents } from './chat-activity-projection.mjs';
 export { projectChatMessagesFromEvents, buildProjectMemoryContext, projectChatActivityFromEvents };
-import { isRepositoryEngineeringRequest, isPublicResearchRequest, missionPolicyMessage, chatAgentPolicy, chatReasoningEffort, chatModelForMessage, isQuickBoundedGameRequest, shouldResumeRepairVerification, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel } from './chat-policy.mjs';
+import { isRepositoryEngineeringRequest, isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, missionPolicyMessage, chatAgentPolicy, chatReasoningEffort, chatModelForMessage, isQuickBoundedGameRequest, shouldResumeRepairVerification, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel } from './chat-policy.mjs';
 export { chatAgentPolicy, chatReasoningEffort, isQuickBoundedGameRequest, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel };
 export { publicRepairControlEnvironment } from './worker-environment.mjs';
 import { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildPlayableArtifactEvent, buildArtifactStreamEvents } from './artifact-browser-contract.mjs';
@@ -51,7 +51,7 @@ import { runArtifactPlaytest } from '../adapters/game/artifact-playtest.mjs';
 import { extractGameClaims, compactLedger, ledgerRepairBrief } from '../core/game-claim-ledger.mjs';
 import { validateGameRequirementContract, assertGameDesignReady, isGameWorkIntent } from '../core/game-requirement-contract.mjs';
 import { validateRequirementContract } from '../core/requirement-contract.mjs';
-import { createGameFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, playtestStatusLabel, createGameRuntimeKitTool, createGameMomentsTool, createSlotDesignMathTool, needsClosingRetest, closingRetestReceipt } from './game-proof-integration.mjs';
+import { createProjectFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, playtestStatusLabel, createGameRuntimeKitTool, createGameMomentsTool, createSlotDesignMathTool, needsClosingRetest, closingRetestReceipt } from './game-proof-integration.mjs';
 import { createNyaNinjaRuntime } from '../core/runtime.mjs';
 import { createXaiResponsesModel } from '../repair/xai-responses-model.mjs';
 import { runXaiSearchRequest } from './xai-search-adapter.mjs';
@@ -539,8 +539,10 @@ const chatRate = new Map();
 let activeChatRequests = 0;
 const CHAT_BODY_LIMIT = 4 * 1024 * 1024;
 const WORKSPACE_TOOL_CAPABILITIES = Object.freeze([
-  'workspace.read', 'workspace.write', 'workspace.history.read', 'workspace.delete', 'project.intelligence'
+  'workspace.read', 'workspace.write', 'workspace.history.read', 'workspace.delete', 'project.intelligence',
+  'product.experience.inspect'
 ]);
+const GITHUB_READ_CAPABILITIES = Object.freeze(['github.connection.read', 'github.repositories.read']);
 const MISSION_TOOL_CAPABILITIES = Object.freeze(['mission.plan.commit']);
 const MISSION_RESEARCH_TOOL_CAPABILITIES = Object.freeze(['mission.research']);
 const MISSION_EXPERIMENT_TOOL_CAPABILITIES = Object.freeze(['mission.experiment.propose']);
@@ -549,7 +551,8 @@ const MISSION_EXECUTION_TOOL_CAPABILITIES = Object.freeze(['mission.execute']);
 const EXECUTION_TOOL_CAPABILITIES = Object.freeze([
   'process.execute', 'project.build', 'artifact.create',
   'browser.inspect', 'browser.interact', 'browser.handoff',
-  'game.match.create', 'game.match.read', 'game.match.stop'
+  'game.match.create', 'game.match.read', 'game.match.stop',
+  'repair.execute'
 ]);
 
 function optionalMissionBindings(env, key, max = 64) {
@@ -560,6 +563,22 @@ function optionalMissionBindings(env, key, max = 64) {
   try { value = JSON.parse(encoded); } catch { throw new Error(key + '_INVALID'); }
   if (!Array.isArray(value) || value.length < 1 || value.length > max) throw new Error(key + '_INVALID');
   return value;
+}
+function restoreGameRequirementContract(events, ownerGoal) {
+  const priorRequirementActivity = (Array.isArray(events) ? events : []).flatMap(event =>
+    event?.type === 'mission.agent_activity' ? (event.payload?.items ?? []) : []
+  ).reverse().find(item => item?.activityType === 'gameplay.requirements_contract_registered' &&
+    item.details?.requirementContract?.schema === 'nyaninja/game-requirement-contract/v1');
+  if (!priorRequirementActivity?.details?.requirementContract) return null;
+  try {
+    const saved = priorRequirementActivity.details.requirementContract;
+    const restored = validateGameRequirementContract(
+      { objectives: saved.objectives, ...(saved.gameDesign ? { gameDesign: saved.gameDesign } : {}) },
+      saved.intent ?? ownerGoal
+    );
+    if (restored.digest === saved.digest && restored.sourceDigest === saved.sourceDigest) return restored;
+  } catch {}
+  return null;
 }
 function responseText(result) {
   if (typeof result?.output_text === 'string') return result.output_text;
@@ -1054,7 +1073,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const assertCurrentMissionRunFence = async () => {
     const fence = currentMissionRunFence();
     if (!fence) throw new Error('MISSION_RUN_FENCE_REQUIRED');
-    await projectCoordinator.assertMissionRunFence(fence);
+    // The lease store rejects a fence check that has no clock. Terminal, job and
+    // browser tools reach this preflight before the execution agent can add one.
+    await projectCoordinator.assertMissionRunFence({ ...fence, now: Date.now() });
     return fence;
   };
   let missionRunStarted = false;
@@ -1184,6 +1205,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   };
 
   let projectMemoryContext = null;
+  let priorMissionEvents = [];
+  let chatWorkspaceRevision = null;
+  let chatWorkspaceFileCount = null;
   // Curated records (Project Memory v2) are read first and on their own: a failure of the older
   // conversation-excerpt retrieval never hides what the owner told NyaNinja to remember.
   let projectMemoryRecords = null;
@@ -1207,12 +1231,19 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           projectId, missionId: mission.missionId, limit: 120
         })
       })));
+      priorMissionEvents = priorEvents;
       let workspaceSnapshot = null, projectAssets = null;
       [workspaceSnapshot, projectAssets] = await Promise.all([
         projectCoordinator.getWorkspaceSnapshot().catch(() => null),
         typeof projectCoordinator.listProjectAssets === 'function'
           ? projectCoordinator.listProjectAssets({ projectId }).catch(() => null) : Promise.resolve(null)
       ]);
+      if (Number.isSafeInteger(workspaceSnapshot?.revision) && workspaceSnapshot.revision >= 0) {
+        chatWorkspaceRevision = workspaceSnapshot.revision;
+      }
+      if (Number.isSafeInteger(workspaceSnapshot?.fileCount) && workspaceSnapshot.fileCount >= 0) {
+        chatWorkspaceFileCount = workspaceSnapshot.fileCount;
+      }
       projectMemoryContext = buildProjectMemoryContext({
         projectId, currentMissionId: missionId,
         missions: priorMissions, missionEvents: priorEvents, workspaceSnapshot, projectAssets,
@@ -1237,6 +1268,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       });
     }
   };
+
+  if (!Number.isSafeInteger(chatWorkspaceRevision) && typeof projectCoordinator?.getWorkspaceSnapshot === 'function') {
+    try {
+      const snapshot = await projectCoordinator.getWorkspaceSnapshot();
+      if (Number.isSafeInteger(snapshot?.revision) && snapshot.revision >= 0) chatWorkspaceRevision = snapshot.revision;
+      if (Number.isSafeInteger(snapshot?.fileCount) && snapshot.fileCount >= 0) chatWorkspaceFileCount = snapshot.fileCount;
+    } catch {}
+  }
 
   const durableProjectReady = Boolean(durableJournalReady && projectCoordinator);
   let continuationReservedMicroUsd = 0;
@@ -1349,17 +1388,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       missionWorkerModelFactory: () => createConfiguredChatModel(1200), missionWorkerMessageToolFactory });
   emit({ type: 'agent.persistence', mode: durableProjectReady ? 'durable' : 'ephemeral' });
   const registry = new ToolRegistry();
-  let gameRequirementContract = null;
-  const priorRequirementActivity = (missionContext?.events ?? []).flatMap(event =>
-    event?.type === 'mission.agent_activity' ? (event.payload?.items ?? []) : []
-  ).reverse().find(item => item?.activityType === 'gameplay.requirements_contract_registered' &&
-    item.details?.requirementContract?.schema === 'nyaninja/game-requirement-contract/v1');
-  if (priorRequirementActivity?.details?.requirementContract) {
-    try {
-      const saved = priorRequirementActivity.details.requirementContract;
-      const restored = validateGameRequirementContract({ objectives: saved.objectives, ...(saved.gameDesign ? { gameDesign: saved.gameDesign } : {}) }, saved.intent ?? ownerGoal);
-      if (restored.digest === saved.digest && restored.sourceDigest === saved.sourceDigest) gameRequirementContract = restored;
-    } catch {}
+  let gameRequirementContract = restoreGameRequirementContract(missionContext?.events, ownerGoal);
+  if (!gameRequirementContract) {
+    for (const prior of priorMissionEvents) {
+      gameRequirementContract = restoreGameRequirementContract(prior?.events, ownerGoal);
+      if (gameRequirementContract) break;
+    }
   }
   // The Mission ledger is the aggregate spend ceiling; the project ledger is an additional asset-category cap.
   // This per-run count ceiling is a runaway-call guard, not a replacement for either monetary budget.
@@ -3017,6 +3051,19 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     registry.register(createResearchMemoryTool({ emit }));
     registry.register(createResearchRoleProtocolTool({ emit }));
     registry.register(createResearchRoleRunnerTool({ model: researchRoleModel, emit }));
+    const researchRequested = isMissionResearchRequest(body.message, { ownerGoal });
+    const gameSimulationRequested = isGameSimulationRequest(body.message, { ownerGoal });
+    for (const name of [
+      'game_world_experiment', 'game_ecosystem_experiment', 'mission_perception_experiment',
+      'mission_active_experiment_select', 'mission_habitat_experiment', 'mission_failure_cascade_experiment',
+      'mission_model_adequacy_review', 'mission_autonomous_research_plan', 'mission_research_independent_verify',
+      'mission_research_memory_update', 'mission_research_role_protocol', 'mission_research_role_run'
+    ]) {
+      if (!registry.get(name)) continue;
+      const gameLab = name === 'game_world_experiment' || name === 'game_ecosystem_experiment';
+      const available = gameLab ? gameSimulationRequested : researchRequested;
+      registry.setAvailability(name, available, available ? null : 'MISSION_RESEARCH_NOT_REQUESTED');
+    }
     registry.register(createWebScaffoldTool({ projectCoordinator, emit }));
     registry.register({
       name: 'game_validate_assets',
@@ -3882,6 +3929,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     if (projectCoordinator && projectOwned && capabilities.size > 0 && [...capabilities].every(value => workspaceCapabilities.has(value))) {
       return { allowed: true };
     }
+    const githubReadCapabilities = new Set(GITHUB_READ_CAPABILITIES);
+    if (projectCoordinator && projectOwned && tool.risk === 'read' && capabilities.size > 0 &&
+        [...capabilities].every(value => githubReadCapabilities.has(value))) {
+      return { allowed: true };
+    }
     return { allowed: false, reason: 'TOOL_CAPABILITY_NOT_ENABLED_OR_PERSISTENCE_UNAVAILABLE' };
   };
   if (projectCoordinator && projectOwned && missionId) {
@@ -4306,10 +4358,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       'For every substantial non-game creation or substantial change in a persistent project, call project_register_requirements before editing. Decompose the complete owner request into distinct, observable objectives using exact contiguous sourceText excerpts, describe measurable outcomes without inventing scope, and include explicit behaviour, integration, quality and delivery constraints. Map every objective to one or more Mission tasks using requirementIds; no objective may silently disappear. Design a real verifier for each objective and bind resulting evidence to the exact task result, plan digest, source digest, artifact digest and evaluator. If trustworthy verification is unavailable, preserve not_run or awaiting_evidence rather than claiming success.',
       'For every substantial game creation request in a persistent project, call game_register_requirements before editing. Decompose the complete owner request into distinct, observable objectives: quote exact contiguous sourceText spans from the original request, describe the intended outcome without inventing features, and include all explicit mechanics, content, constraints and acceptance conditions. Include an open-vocabulary gameDesign contract that preserves the owner’s own genre language, quotes exact evidence for genre and core loop, describes visual direction and forbidden patterns, and marks readiness as ready or needs_clarification. Do not invent a familiar genre when the request is open-ended. The server-side project_build gate blocks game builds until this contract is registered and ready; a ready design is not proof of semantic conformance. Do not rely on the fixed compatibility claim catalogue as the complete requirement set. After inspecting the project and before implementation, design how each objective will be implemented and how it can be observed and tested. Ensure the project testPlan covers every registered objective; if an objective cannot be tested with trustworthy source-owned state and real input, report it as not_run rather than omitting it or inventing a pass.',
       'When a user names an existing game as a reference, use your general learned knowledge to infer its genre, camera, core loop, combat, progression, pacing, mood, visual language and player feedback. Do not rely on a growing list of hardcoded game-name rules. If the reference is ambiguous or genuinely unfamiliar, ask one focused question or use web search when enabled. Translate the reference into a short internal design brief and create an original playable vertical slice; do not copy protected characters, maps, names, art, music or story text.',
-      'MISSION SCIENCE AND HABITAT EXPERIMENTS. When the owner asks to explore a long-duration habitat, Mars/Moon base, remote station or similar closed resource system, first translate the question into explicit assumptions, units, constraints and measurable failure thresholds. For an early conceptual Mars habitat resource-budget comparison, use mission_habitat_experiment only when its exact model fits: power storage/generation, water recovery/use/leakage, oxygen generation/use, food production/use and coarse thermal power availability across matched explicit fault scenarios. Compare a baseline and candidate configurations on the same scenario set; treat the result as L1 conceptual simulation evidence only. Preserve the caveat and never describe it as a life-support design, medical model, safety assessment, NASA-endorsed result or flight qualification. It omits fluid/chemical physics, pressure, partial pressures, detailed thermal dynamics, crew physiology, radiation, gravity, hardware failure mechanics and maintenance/spares. For out-of-scope questions, do not force this model: design a separate explicit model contract and tests first. Never invent engineering constants or external data; distinguish measured values, sourced estimates and assumptions. Any real-world engineering use requires domain-expert review and independent model verification/validation.',
+      ...(isMissionResearchRequest(body.message, { ownerGoal }) ? ['MISSION SCIENCE AND HABITAT EXPERIMENTS. When the owner asks to explore a long-duration habitat, Mars/Moon base, remote station or similar closed resource system, first translate the question into explicit assumptions, units, constraints and measurable failure thresholds. For an early conceptual Mars habitat resource-budget comparison, use mission_habitat_experiment only when its exact model fits: power storage/generation, water recovery/use/leakage, oxygen generation/use, food production/use and coarse thermal power availability across matched explicit fault scenarios. Compare a baseline and candidate configurations on the same scenario set; treat the result as L1 conceptual simulation evidence only. Preserve the caveat and never describe it as a life-support design, medical model, safety assessment, NASA-endorsed result or flight qualification. It omits fluid/chemical physics, pressure, partial pressures, detailed thermal dynamics, crew physiology, radiation, gravity, hardware failure mechanics and maintenance/spares. For out-of-scope questions, do not force this model: design a separate explicit model contract and tests first. Never invent engineering constants or external data; distinguish measured values, sourced estimates and assumptions. Any real-world engineering use requires domain-expert review and independent model verification/validation.',
       'MISSION FAILURE CASCADE LAB. When investigating resilience, cascading subsystem outages, repair priorities, maintenance capacity or spare-part constraints, use mission_failure_cascade_experiment only when the user has supplied or explicitly accepted a component dependency DAG, criticality labels, diagnosis delays, repair-hour estimates, spare inventory and bounded fault scenarios. Treat each dependency edge as a declared model assumption, not discovered physical causality. Report unresolved faults, critical outage days, repair scheduling and scenario coverage. Never invent empirical failure rates or engineering constants, and never describe the result as a digital twin, validated reliability prediction, safety case or flight qualification. Keep it within the existing Mission journal and evidence path.',
       'ACTIVE EXPERIMENT SELECTION. After mission_autonomous_research_plan returns a validated plan, use mission_active_experiment_select only with the complete plan object in the plan field. The adapter verifies the plan digest, requires the prior to cover exactly the plan hypotheses, requires every experiment ID, cost and discriminated-hypothesis set to match a candidate selected by that plan, and rejects a maxCostUnits value above the plan budget. Provide a normalized prior and, for every candidate, mutually exclusive outcomes with P(outcome | hypothesis) likelihoods that sum to one for each hypothesis. Only construct models for candidates in plan.experimentPlan.selected. Set maxCostUnits from the same Mission budget. The selector computes expected posterior entropy and information gain in bits, then ranks by information gain adjusted for declared cost. Treat the likelihoods and priors as model assumptions, not measured facts; explain their provenance and run sensitivity checks when they are uncertain. Do not invent probabilities to force a preferred result. If no defensible likelihood model exists, do not call the selector; use deterministic gap coverage and state that quantitative information gain is unavailable. Selection is a proposal only: normal owner approval, execution permits, typed adapter policy, execution receipts and independent verification remain mandatory. Never treat a high information-gain score as evidence that the experiment was executed or that its hypothesis is true.',
-      'AUTONOMOUS RESEARCH LOOP. When a research question has competing explanations, first use mission_research_role_run when a configured model is available. It executes two isolated hypothesis scouts in parallel, then an adversarial reviewer and an experiment designer as four bounded, tool-free model calls. It returns per-role digests and a validated plan; it never falls back from the selected local model to a paid provider. If no model is configured, use mission_research_role_protocol only to describe the roles and state clearly that no model roles ran. Then use mission_autonomous_research_plan to record 2–6 explicit hypotheses, predictions, falsifiers, evidence references, adversarial counterexamples and bounded experiment proposals. Experiments must declare what hypotheses they discriminate, method, required evidence, numeric acceptance criteria with units, falsification condition, cost units and execution class (offline, external_data or physical). Treat rankings as deterministic prioritization, never quantified information gain. Preserve unknowns and weak evidence; use mission_research_independent_verify to recompute each experiment predeclared numeric acceptance criteria from separately supplied observations linked to measured or published evidence. A criteria_satisfied verdict is limited to those criteria and does not authenticate source files or sensor calibration. Only its verification receipt may be supplied when recording a completed lifecycle transition. Never state a scientific conclusion before execution and independent verification. Do not mark a research plan approved, running or completed until a trusted owner-approval and execution-permit verifier is configured. Never invent approval or execution receipt digests. Completion still requires an independent verifier receipt bound to the same plan digest. External data collection, physical actions, paid calls and model-scope changes require human approval. Keep all receipts in the same Mission journal. After each independently verified experiment batch, use mission_research_memory_update with same-plan verification receipts, explicit unresolved gaps and candidate follow-up experiments. Preserve criteria_satisfied, falsified and inconclusive outcomes. The memory tool derives missing-observation and unit-mismatch gaps and ranks candidates by declared gap coverage, not statistical information gain. If no affordable candidate covers a gap, report the exact missing evidence and return a design brief instead of claiming progress.\n\nPERCEPTION LAB. For computational questions about how priors, noisy observations, ambiguity and feedback shape an observer’s interpretation, design a small predeclared synthetic trial set with explicit hidden labels, hypothesis space, priors and P(observation | hypothesis) likelihoods. Run mission_perception_experiment to obtain deterministic Bayesian posteriors and independently checked accuracy, Brier score, log loss, calibration, entropy, prediction error and confident-wrong rate. Use matched conditions that vary one factor at a time and include at least one strong-prior conflict with reliable contrary evidence. Treat the synthetic truth as a property of the constructed simulation only, never as measured human perception or neuroscience evidence. This adapter does not model a brain, consciousness, qualia or subjective experience. Keep its digest and metrics in the existing Mission journal; do not use paid models, external data or physical experiments for this local computation. For biological claims, separately research published studies and preserve their sources and limitations.\n\nMISSION MODEL ADEQUACY REVIEW. Before running a model for a consequential research question, use mission_model_adequacy_review when a versioned model manifest and question can be stated. Declare the model domain, supported operating envelope with units, supported outputs, required inputs with explicit provenance (measured, published_estimate, assumption, generated_hypothesis or missing), known limitations and current validation evidence. Supply the intended operating point, requested outputs and decision impact. Treat out-of-envelope values, unsupported outputs, missing inputs and weak provenance as explicit blockers; never silently extrapolate or promote assumptions into facts. The tool only reviews declared metadata and proposes follow-up experiment designs; it does not inspect equations, estimate information gain, validate scientific truth or execute those experiments. A safety-critical request is always outside this reviewer’s approval scope. Keep the receipt in the existing Mission journal.',
+      'AUTONOMOUS RESEARCH LOOP. When a research question has competing explanations, first use mission_research_role_run when a configured model is available. It executes two isolated hypothesis scouts in parallel, then an adversarial reviewer and an experiment designer as four bounded, tool-free model calls. It returns per-role digests and a validated plan; it never falls back from the selected local model to a paid provider. If no model is configured, use mission_research_role_protocol only to describe the roles and state clearly that no model roles ran. Then use mission_autonomous_research_plan to record 2–6 explicit hypotheses, predictions, falsifiers, evidence references, adversarial counterexamples and bounded experiment proposals. Experiments must declare what hypotheses they discriminate, method, required evidence, numeric acceptance criteria with units, falsification condition, cost units and execution class (offline, external_data or physical). Treat rankings as deterministic prioritization, never quantified information gain. Preserve unknowns and weak evidence; use mission_research_independent_verify to recompute each experiment predeclared numeric acceptance criteria from separately supplied observations linked to measured or published evidence. A criteria_satisfied verdict is limited to those criteria and does not authenticate source files or sensor calibration. Only its verification receipt may be supplied when recording a completed lifecycle transition. Never state a scientific conclusion before execution and independent verification. Do not mark a research plan approved, running or completed until a trusted owner-approval and execution-permit verifier is configured. Never invent approval or execution receipt digests. Completion still requires an independent verifier receipt bound to the same plan digest. External data collection, physical actions, paid calls and model-scope changes require human approval. Keep all receipts in the same Mission journal. After each independently verified experiment batch, use mission_research_memory_update with same-plan verification receipts, explicit unresolved gaps and candidate follow-up experiments. Preserve criteria_satisfied, falsified and inconclusive outcomes. The memory tool derives missing-observation and unit-mismatch gaps and ranks candidates by declared gap coverage, not statistical information gain. If no affordable candidate covers a gap, report the exact missing evidence and return a design brief instead of claiming progress.\n\nPERCEPTION LAB. For computational questions about how priors, noisy observations, ambiguity and feedback shape an observer’s interpretation, design a small predeclared synthetic trial set with explicit hidden labels, hypothesis space, priors and P(observation | hypothesis) likelihoods. Run mission_perception_experiment to obtain deterministic Bayesian posteriors and independently checked accuracy, Brier score, log loss, calibration, entropy, prediction error and confident-wrong rate. Use matched conditions that vary one factor at a time and include at least one strong-prior conflict with reliable contrary evidence. Treat the synthetic truth as a property of the constructed simulation only, never as measured human perception or neuroscience evidence. This adapter does not model a brain, consciousness, qualia or subjective experience. Keep its digest and metrics in the existing Mission journal; do not use paid models, external data or physical experiments for this local computation. For biological claims, separately research published studies and preserve their sources and limitations.\n\nMISSION MODEL ADEQUACY REVIEW. Before running a model for a consequential research question, use mission_model_adequacy_review when a versioned model manifest and question can be stated. Declare the model domain, supported operating envelope with units, supported outputs, required inputs with explicit provenance (measured, published_estimate, assumption, generated_hypothesis or missing), known limitations and current validation evidence. Supply the intended operating point, requested outputs and decision impact. Treat out-of-envelope values, unsupported outputs, missing inputs and weak provenance as explicit blockers; never silently extrapolate or promote assumptions into facts. The tool only reviews declared metadata and proposes follow-up experiment designs; it does not inspect equations, estimate information gain, validate scientific truth or execute those experiments. A safety-critical request is always outside this reviewer’s approval scope. Keep the receipt in the existing Mission journal.'] : []),
       gameProductionGuidance({ slotRequested }),
       webProductionGuidance(),
       ...(executionAgent && projectCoordinator && /\b(?:codebase|repository|refactor|debug|kodbas\w*|felsök\w*|omstrukturera|arkitektur|kodförbättring\w*)\b/i.test(policyMessage) ? [engineeringProductionGuidance()] : []),
@@ -4335,6 +4387,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     ...(missionContext?.ownerGoal && missionContext.ownerGoal !== body.message &&
         !missionContext.history.some(item => item.role === 'user' && item.content === missionContext.ownerGoal)
       ? [{ role: 'user', content: 'Original Mission goal (historical context): ' + missionContext.ownerGoal }] : []),
+    ...(Number.isSafeInteger(chatWorkspaceRevision) && chatWorkspaceRevision > 0 ? [{
+      role: 'system',
+      content: 'CURRENT PROJECT STATE: This chat is bound to the selected Studio project at workspace revision ' + chatWorkspaceRevision +
+        (Number.isSafeInteger(chatWorkspaceFileCount) ? ' with ' + chatWorkspaceFileCount + ' file(s)' : '') +
+        '. If the workspace already contains a game or app, inspect that project and continue from the current revision. Do not scaffold a replacement unless the owner asked for a new project.'
+    }] : []),
     ...(projectCoordinator ? missionContext.history : (Array.isArray(body.history) ? body.history.slice(-8) : [])),
     ...(images.length ? [{
       role: 'user',
@@ -4404,8 +4462,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         scope: projectAssetScope, inventory, contract: gameRequirementContract?.digest ?? null
       })).digest('hex');
     },
-    workspaceRevision: projectMemoryContext?.workspaceRevision ?? null,
-    toolCapabilities: isPublicResearchRequest(policyMessage) ? ['web.search', 'web.read'] : [
+    workspaceRevision: chatWorkspaceRevision ?? projectMemoryContext?.workspaceRevision ?? null,
+    toolCapabilities: isPublicResearchRequest(policyMessage, { ownerGoal }) ? ['web.search', 'web.read'] : [
       ...(subNinjaEnabled ? ['agent.review'] : []),
       'web.search',
       'web.read',
@@ -4420,7 +4478,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     ],
     authorizeTool: authorizeChatTool,
     answerPolicy: withGameLedgerAnswerPolicy(chatAnswerPolicy({ sourceEvidence: researchEvidence })),
-    finishGuard: executionAgent && projectCoordinator ? createGameFinishGuard({
+    finishGuard: executionAgent && projectCoordinator ? createProjectFinishGuard({
       goal: gameGoal,
       buildsRemaining: () => Math.max(0, MAX_PROJECT_BUILD_ATTEMPTS - projectBuildAttempts)
     }) : null,
@@ -4431,7 +4489,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           return snapshot?.revision;
         }
       : null,
-    policy: chatAgentPolicy({ message: policyMessage, modelProvider: localModelSelected ? 'ollama' : 'xai', remainingHostMs: Number.isFinite(hostDeadlineAt) ? Math.max(0, hostDeadlineAt - Date.now()) : undefined }),
+    policy: chatAgentPolicy({ message: policyMessage, ownerGoal, modelProvider: localModelSelected ? 'ollama' : 'xai', remainingHostMs: Number.isFinite(hostDeadlineAt) ? Math.max(0, hostDeadlineAt - Date.now()) : undefined }),
     onEvent: emit, signal
   });
     // Close the loop deterministically: never stop a game mission on source the playtester never saw.

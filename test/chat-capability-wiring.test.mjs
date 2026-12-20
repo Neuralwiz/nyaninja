@@ -1,0 +1,17 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+test('chat Operator authorizes registered GitHub, repair and product-inspection tools', async () => {
+  const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  assert.match(source, /'product\.experience\.inspect'/);
+  assert.match(source, /'repair\.execute'/);
+  assert.match(source, /const GITHUB_READ_CAPABILITIES = Object\.freeze\(\['github\.connection\.read', 'github\.repositories\.read'\]\)/);
+  assert.match(source, /githubReadCapabilities\.has\(value\)/);
+  assert.match(source, /isPublicResearchRequest\(policyMessage, \{ ownerGoal \}\)/);
+  assert.match(source, /restoreGameRequirementContract\(prior\?\.events, ownerGoal\)/);
+  assert.match(source, /workspaceRevision: chatWorkspaceRevision \?\? projectMemoryContext\?\.workspaceRevision \?\? null/);
+  assert.match(source, /createProjectFinishGuard\(/);
+  assert.match(source, /MISSION_RESEARCH_NOT_REQUESTED/);
+  assert.match(source, /CURRENT PROJECT STATE:/);
+});

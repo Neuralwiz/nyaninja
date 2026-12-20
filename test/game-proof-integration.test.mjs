@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { evaluateClaimLedger } from '../src/core/game-claim-ledger.mjs';
 import {
-  createGameFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, latestBuildLedger,
+  createGameFinishGuard, createProjectFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, latestBuildLedger,
   playtestStatusLabel, createGameRuntimeKitTool, needsClosingRetest, closingRetestReceipt
 } from '../src/runner/game-proof-integration.mjs';
 import { GAME_RUNTIME_KIT_PATH } from '../src/core/game-runtime-kit.mjs';
@@ -19,6 +19,14 @@ test('finish guard ignores non-game goals and turns without writes', () => {
   const guard = createGameFinishGuard({ goal: GOAL, buildsRemaining: () => 3 });
   assert.equal(typeof guard, 'function');
   assert.equal(guard([]), null);
+});
+
+test('project finish guard closes non-game mutations that were never built', () => {
+  const guard = createProjectFinishGuard({ goal: 'Bygg en enkel projektsida', buildsRemaining: () => 3 });
+  assert.equal(typeof guard, 'function');
+  assert.equal(guard([]), null);
+  assert.equal(guard([write('index.html')]).reason, 'PROJECT_NEVER_BUILT');
+  assert.equal(guard([write('index.html'), build(ledgerFor('ok'))]), null);
 });
 
 test('finish guard demands a build, a closing rebuild and one repair pass, then lets go', () => {

@@ -221,7 +221,12 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
   const started = now();
   let validatedRequirements = null;
   if (requirementContract) {
-    const checked = validateGameRequirementContract({ objectives: requirementContract.objectives }, ownerGoal);
+    const intent = typeof requirementContract.intent === 'string' && requirementContract.intent.trim()
+      ? requirementContract.intent : ownerGoal;
+    const checked = validateGameRequirementContract({
+      objectives: requirementContract.objectives,
+      ...(requirementContract.gameDesign ? { gameDesign: requirementContract.gameDesign } : {})
+    }, intent);
     if (requirementContract.schema !== checked.schema || requirementContract.sourceDigest !== checked.sourceDigest ||
         requirementContract.digest !== checked.digest) throw new Error('PLAYTEST_REQUIREMENT_CONTRACT_INVALID');
     validatedRequirements = checked;

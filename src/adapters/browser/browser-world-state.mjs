@@ -5,6 +5,7 @@ import { sanitizeBrowserText, sanitizeBrowserUrl } from './web-agent-policy.mjs'
 export const BROWSER_WORLD_LIMITS = Object.freeze({
   tabs: 8,
   elements: 64,
+  refs: 250,
   nameChars: 120
 });
 
@@ -51,6 +52,24 @@ function compactElements(snapshot) {
 
 function observationDigest(value) {
   return createHash('sha256').update(canonicalJson(value)).digest('hex');
+}
+
+function collectObservedRefs(snapshot, extra = []) {
+  const refs = [];
+  const seen = new Set();
+  const add = value => {
+    if (typeof value !== 'string' || !value) return;
+    const ref = value.slice(0, 32);
+    if (seen.has(ref) || refs.length >= BROWSER_WORLD_LIMITS.refs) return;
+    seen.add(ref);
+    refs.push(ref);
+  };
+  for (const node of [
+    ...(Array.isArray(snapshot?.nodes) ? snapshot.nodes : []),
+    ...(Array.isArray(snapshot?.frames) ? snapshot.frames.flatMap(frame => Array.isArray(frame?.nodes) ? frame.nodes : []) : [])
+  ]) add(node?.ref);
+  for (const ref of extra) add(ref);
+  return refs;
 }
 
 export function compactBrowserWorldObservation(snapshot) {
@@ -117,6 +136,7 @@ export class BrowserWorldState {
       seq: ticket ?? ++this.sequence,
       observedAt: at,
       ...next,
+      refs: collectObservedRefs(snapshot),
       diff: diffObservations(previous, next)
     };
     this.tabs.delete(key);
@@ -136,14 +156,17 @@ export class BrowserWorldState {
 
   hasRef(ref, tabId = 'active') {
     if (typeof ref !== 'string' || !ref) return false;
-    return this.tabs.get(tabId)?.elements.some(item => item.ref === ref) === true;
+    const entry = this.tabs.get(tabId);
+    if (!entry) return false;
+    if (Array.isArray(entry.refs) && entry.refs.includes(ref)) return true;
+    return entry.elements.some(item => item.ref === ref) === true;
   }
 
   extend(tabId = 'active', matches = [], url = null) {
     const key = typeof tabId === 'string' && tabId.trim() ? tabId.slice(0, 80) : 'active';
     const previous = this.tabs.get(key);
     if (!previous || (url && compactUrl(url) !== previous.url) || !Array.isArray(matches)) return null;
-    const additions = matches.slice(0, BROWSER_WORLD_LIMITS.elements).map(match => ({
+    const additions = matches.slice(0, BROWSER_WORLD_LIMITS.refs).map(match => ({
       ref: match?.ref, role: match?.role, name: match?.name,
       visible: match?.visible !== false && match?.offscreen !== true,
       enabled: match?.enabled !== false,
@@ -156,6 +179,9 @@ export class BrowserWorldState {
     };
     const entry = {
       seq: ++this.sequence, observedAt: Date.now(), ...observation,
+      refs: collectObservedRefs({
+        nodes: [...(previous.refs ?? previous.elements.map(item => item.ref)).map(ref => ({ ref })), ...additions]
+      }),
       digest: observationDigest(observation), diff: diffObservations(previous, { ...observation, digest: observationDigest(observation) })
     };
     this.latestTicket.delete(key);

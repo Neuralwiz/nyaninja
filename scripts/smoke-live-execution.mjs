@@ -1,12 +1,16 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 
 const origin = "https://nyaninja.cryptchat.chat";
 const projectId = randomBytes(16).toString("hex");
 const projectKey = randomBytes(32).toString("hex");
 const missionId = "live-e2e-" + projectId.slice(0, 12);
 const smokePath = "src/nyaninja-live-e2e-" + projectId.slice(0, 12) + ".txt";
+const CHAT_MESSAGE_LIMIT = 4000;
 
 async function runChat(message, turnId) {
+  if (typeof message !== "string" || message.length > CHAT_MESSAGE_LIMIT) {
+    throw new Error("LIVE_CHAT_MESSAGE_TOO_LONG:" + String(message?.length ?? 0));
+  }
   const response = await fetch(origin + "/api/chat", {
     method: "POST",
     headers: {
@@ -22,7 +26,8 @@ async function runChat(message, turnId) {
       webSearch: false,
       stream: true,
       projectId,
-      missionId: turnId
+      missionId: turnId,
+      clientMessageId: "live-e2e-" + randomUUID()
     }),
     signal: AbortSignal.timeout(240_000)
   });
@@ -129,15 +134,16 @@ async function runChat(message, turnId) {
 }
 
 const firstMessage = [
-  "This is an authorized one-time production integration test. You MUST use the real tools, not simulate them.",
-  "Use terminal_exec exactly once to create a tiny static Canvas project with the command below. It must create package.json with packageManager npm@11.6.2, scripts.build = node scripts/build.mjs and scripts.test = node scripts/test.mjs; create src/index.html with title NyaNinja Artifact E2E, heading Artifact Browser Run OK, an Increment button, a visible Clicks: 0 output, a 320x180 canvas with id arena and script src=/app.js; create src/app.js that increments the output when the button is clicked and draws a dark background with one orange square on the canvas; create scripts/build.mjs that copies src/index.html and src/app.js into dist/; create scripts/test.mjs that asserts dist/index.html and dist/app.js exist and contain the expected heading/canvas/draw code.",
+  "Authorized production integration test. Use the real tools.",
+  "Call terminal_exec once with the exact command below. It creates the Canvas project, build script and test script.",
   "Exact shell command:",
   "mkdir -p src scripts && cat > package.json <<'NYA_PACKAGE'\n{\"name\":\"nyaninja-live-artifact-e2e\",\"version\":\"1.0.0\",\"private\":true,\"packageManager\":\"npm@11.6.2\",\"dependencies\":{\"kleur\":\"4.1.5\"},\"scripts\":{\"build\":\"node scripts/build.mjs\",\"test\":\"node scripts/test.mjs\"}}\nNYA_PACKAGE\ncat > src/index.html <<'NYA_HTML'\n<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>NyaNinja Artifact E2E</title></head><body style=\"margin:0;background:#111827;color:#fff;font:16px sans-serif\"><main style=\"padding:24px\"><h1>Artifact Browser Run OK</h1><button id=\"increment\" type=\"button\">Increment</button><output id=\"count\" aria-live=\"polite\">Clicks: 0</output><canvas id=\"arena\" width=\"320\" height=\"180\"></canvas><script src=\"/app.js\"></script></main></body></html>\nNYA_HTML\ncat > src/app.js <<'NYA_APP'\nconst button = document.getElementById('increment');\nconst count = document.getElementById('count');\nlet clicks = 0;\nbutton.addEventListener('click', () => { clicks += 1; count.textContent = 'Clicks: ' + clicks; });\nconst canvas = document.getElementById('arena');\nconst context = canvas.getContext('2d');\ncontext.fillStyle = '#111827'; context.fillRect(0, 0, canvas.width, canvas.height);\ncontext.fillStyle = '#f97316'; context.fillRect(132, 62, 56, 56);\nNYA_APP\ncat > scripts/build.mjs <<'NYA_BUILD'\nimport { mkdirSync, copyFileSync } from 'node:fs';\nimport { createRequire } from 'node:module';\nconst require = createRequire(import.meta.url);\nrequire.resolve('kleur');\nconsole.log('NYANINJA_DEPENDENCY_INSTALL_OK');\nmkdirSync('dist', { recursive: true });\ncopyFileSync('src/index.html', 'dist/index.html');\ncopyFileSync('src/app.js', 'dist/app.js');\nNYA_BUILD\ncat > scripts/test.mjs <<'NYA_TEST'\nimport assert from 'node:assert/strict';\nimport { readFileSync, existsSync } from 'node:fs';\nassert.ok(existsSync('dist/index.html'));\nassert.ok(existsSync('dist/app.js'));\nassert.match(readFileSync('dist/index.html', 'utf8'), /Artifact Browser Run OK/);\nassert.match(readFileSync('dist/index.html', 'utf8'), /button id=\"increment\"/);\nassert.match(readFileSync('dist/app.js', 'utf8'), /addEventListener\\('click'/);\nassert.match(readFileSync('dist/app.js', 'utf8'), /fillRect/);\nconsole.log('NYANINJA_LIVE_ARTIFACT_BUILD_OK');\nNYA_TEST\nprintf 'NYANINJA_LIVE_ARTIFACT_SOURCE_READY\\n' && pwd && node --version && npm --version",
-  "Wait for terminal_exec to finish and confirm the source files synchronized into the durable project workspace.",
-  "Then call project_build with includeTests=true. Wait for its result. It must run build and test, capture the dist/ files into the content-addressed artifact store, open the exact signed dist/index.html in Browser Run automatically, and return browserEvidence plus a screenshot. Do not call browser_snapshot or browser_act; project_build already performs that Browser Run.",
-  "Inspect the returned screenshot and DOM/runtime diagnostics. Confirm the title, heading and canvas are visible. Do not claim gameplay is verified; this test proves only build, artifact capture and rendered browser inspection.",
-  "Keep the final answer short and report the exact artifact digest and Browser Run status."
+  "Wait until terminal_exec finishes and the files are in the durable workspace.",
+  "Then call project_build with includeTests=true. It must build, test, capture dist/, and open the signed dist/index.html in Browser Run. Do not call browser_snapshot or browser_act.",
+  "Confirm the title, heading and canvas in the returned screenshot. This proves build, artifact capture and browser inspection only.",
+  "Answer briefly with the artifact digest and Browser Run status."
 ].join("\n");
+if (firstMessage.length > CHAT_MESSAGE_LIMIT) throw new Error("LIVE_E2E_FIRST_MESSAGE_TOO_LONG:" + firstMessage.length);
 
 const webAgentMessage = [
   "Continue the same authorized live E2E mission. This turn tests the real terminal_job → preview.internal → Browser Run interaction loop.",
