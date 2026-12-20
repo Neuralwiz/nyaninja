@@ -118,6 +118,9 @@ export class ToolRegistry {
   if(typeof version!=='string'||!version.trim()||version.length>64||! /^[A-Za-z0-9][A-Za-z0-9.+-]*$/.test(version))throw new Error('TOOL_VERSION_INVALID');
   const capabilities=stringList(tool.capabilities,{field:'capabilities'});
   const effects=stringList(tool.effects,{field:'effects'});
+  // Advisory evidence types affect strategy matching only. Keep the executable
+  // contract stable so adding a hint never causes a completed action to replay.
+  const observations=stringList(tool.observations,{field:'observations'});
   const approvalPolicy=tool.approvalPolicy??(tool.risk==='external'?'always':'policy');
   const idempotency=tool.idempotency??'required';
   const timeoutMs=tool.timeoutMs??null;
@@ -140,7 +143,7 @@ export class ToolRegistry {
   const contractDigest=toolContractDigest({name:tool.name,version,description:tool.description,risk:tool.risk,capabilities,effects,approvalPolicy,idempotency,timeoutMs,concurrency,pauseRunBudget,inputSchema,outputSchema});
   this.#tools.set(tool.name,Object.freeze({
    name:tool.name,version,contractDigest,description:tool.description.slice(0,24000),risk:tool.risk,
-   capabilities:Object.freeze(capabilities),effects:Object.freeze(effects),
+   capabilities:Object.freeze(capabilities),effects:Object.freeze(effects),observations:Object.freeze(observations),
    approvalPolicy,idempotency,timeoutMs,availability,availabilityReason,concurrency,pauseRunBudget,
    inputSchema,
    ...(outputSchema?{outputSchema}:{}),

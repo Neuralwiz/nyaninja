@@ -1642,6 +1642,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   if (!localModelSelected && env.XAI_API_KEY) {
   registry.register({
     name: 'search_web',
+    observations: ['web.sources'],
     description: 'Search the public web for current information. Returns a summary and ranked source URLs. Search finds candidates; it does not verify or read them. For login/self-assessment tasks, if the owner supplied an exact domain, navigate to that HTTPS homepage and inspect it before searching; use one domain-constrained search only if its sign-in path is not discoverable. Preserve the owner domain, use first-party candidates, and never treat app listings or unrelated results as login destinations. Follow up with web_read on candidate first-party pages or use browser navigation when JavaScript or interaction is required.',
     risk: 'read',
       version: '1.0.0',
@@ -1660,6 +1661,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   });
   registry.register({
     name: 'x_search',
+    observations: ['web.sources'],
     description: 'Search public posts, threads and profiles on X (Twitter) for real-time reactions, announcements, developer and community discussion. Returns a summary plus a ranked list of post URLs. Treat posts as claims to verify, not facts; confirm important points with web_read on primary sources.',
     risk: 'read',
     version: '1.0.0',
@@ -1903,6 +1905,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   if (executionAgent && projectCoordinator) {
     registry.register({
       name: 'terminal_batch',
+      observations: ['source.paths', 'source.text', 'process.diagnostics'],
       description: 'Run 2–6 independent read-only terminal diagnostics concurrently (up to 4 at once) against one immutable project workspace snapshot. This is genuinely parallel inside the Linux container, but accepts only shell-free observational commands (git status/diff/log, rg/grep, ls/find/cat/head/tail/wc, runtime version checks). It rejects shell operators, scripts, installs, writes, destructive git operations and command execution flags. Use it for independent inspections; use terminal_exec for changes/builds/tests and terminal_job for persistent or long-running processes.',
       risk: 'read', version: '1.0.0', capabilities: ['process.execute', 'workspace.read'],
       effects: ['process', 'workspace.read'],
@@ -2784,6 +2787,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   if (projectCoordinator && projectOwned) {
     registry.register({
       name: 'workspace_search',
+      observations: ['source.paths', 'source.text', 'source.imports'],
       description: 'Search source and configuration files in the current project workspace for an exact text or symbol. Returns bounded line excerpts with file hashes and line numbers. Use to find definitions, callers, tests and related code before editing.',
       risk: 'read', version: '1.0.0',
       capabilities: ["workspace.read"], effects: ["workspace.read"],
@@ -2804,6 +2808,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     });
     registry.register({
       name: 'workspace_analyze_project',
+      observations: ['source.paths', 'source.imports'],
       description: 'Build a joined, evidence-linked map of the current project. Inspect manifests, CI/task commands and dependencies, plus a bounded static source map of relative module imports, unresolved or ambiguous links, workspace resources, cycles and entrypoint candidates. Source edges are lexical candidates, not runtime proof. Never executes project code, assumes a language stack, or grants permission. Use before selecting a build, test, repair, modernization or code-navigation strategy.',
       risk: 'read', version: '1.1.0',
       capabilities: ["workspace.read", "project.intelligence"],
@@ -3646,6 +3651,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     }
     registry.register({
       name: 'workspace_list_files',
+      observations: ['source.paths'],
       description: 'List files in the current persistent project workspace. Use before editing to understand the existing project.',
       risk: 'read',
       version: '1.0.0',
@@ -3656,6 +3662,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     });
     registry.register({
       name: 'workspace_read_file',
+      observations: ['source.text'],
       description: 'Read a text file from the current project workspace. Use its returned sha256 as expectedSha256 for a safe replacement or append.',
       risk: 'read',
       version: '1.0.0',
@@ -3674,6 +3681,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     });
     registry.register({
       name: 'workspace_read_file_version',
+      observations: ['source.history'],
       description: 'Read an immutable prior version of a project file. Use this to inspect and recover earlier generated code instead of recreating it.',
       risk: 'read',
       version: '1.0.0',

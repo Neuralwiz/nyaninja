@@ -91,6 +91,7 @@ export function createGitHubAgentTools({
     }),
     Object.freeze({
       name: 'github_list_repositories',
+      observations: ['github.repositories'],
       description: 'Read-only list of repositories actually granted to the connected GitHub account through its installations. Use after github_connection_check or as a preflight when a repository name is unknown. This tool does not read branch protection, secrets or repository administration settings and cannot modify anything.',
       risk: 'read',
       version: '1.0.0',
@@ -123,6 +124,7 @@ export function createGitHubAgentTools({
     }),
     Object.freeze({
       name: 'github_inspect_source',
+      observations: ['github.source'],
       description: 'Read authorized repository source at an exact commit. Omit path to list the first 100 manifest paths matching prefix; provide path to read a verified text file in bounded line ranges (startLine, lineCount). Use the returned commit SHA for subsequent reads. Does not modify GitHub or the workspace.',
       risk: 'read', version: '1.0.0', capabilities: ['github.repositories.read'], effects: ['network.read'],
       concurrency: 'serial',

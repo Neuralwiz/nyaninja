@@ -12,8 +12,8 @@ const safeList = value => Array.isArray(value) ? [...new Set(value.filter(item =
 const hash = value => createHash('sha256').update(value).digest('hex');
 const EVALUATOR_CONTRACT = Object.freeze({
   schema: ADAPTIVE_STRATEGY_SCHEMA,
-  version: 3,
-  ranking: 'capability-effect-overlap-plus-bounded-tool-history-plus-exact-scope-admitted-causal-lessons',
+  version: 4,
+  ranking: 'capability-and-observation-overlap-plus-bounded-tool-history-plus-exact-scope-admitted-causal-lessons',
   evidence: 'tool-operation-receipts-are-not-goal-proof'
 });
 
@@ -37,6 +37,8 @@ export function observeAdaptiveEnvironment({ registry, toolCapabilities = null, 
       risk: ['read', 'write', 'external'].includes(tool.risk) ? tool.risk : 'unknown',
       capabilities: safeList(tool.capabilities),
       effects: safeList(tool.effects),
+      observations: safeList(tool.observations),
+      contractDigest: tool.contractDigest ?? null,
       approvalPolicy: safeText(tool.approvalPolicy, 24) ?? 'policy',
       idempotency: safeText(tool.idempotency, 24) ?? 'unknown',
       availability: tool.availability === true,
@@ -66,7 +68,7 @@ export function adaptiveStrategyLearningScope({ environment, failedToolName, fai
       typeof failureSignature !== 'string' || !/^[A-Z0-9_:-]{1,120}$/.test(failureSignature)) return null;
   const toolchain = environment.tools.map(tool => ({
     name: tool.name, version: tool.version, risk: tool.risk,
-    capabilities: tool.capabilities, effects: tool.effects
+    capabilities: tool.capabilities, effects: tool.effects, observations: tool.observations, contractDigest: tool.contractDigest
   }));
   return Object.freeze({
     projectId,
@@ -155,6 +157,8 @@ export function rankAdaptiveStrategies({
     return observed?.eligible === true && tool?.availability === true &&
       observed.version === (safeText(tool.version, 64) ?? 'unknown') &&
       observed.risk === tool.risk &&
+      observed.contractDigest === (tool.contractDigest ?? null) &&
+      canonicalJson(observed.observations) === canonicalJson(safeList(tool.observations)) &&
       canonicalJson(observed.capabilities) === canonicalJson(safeList(tool.capabilities)) &&
       canonicalJson(observed.effects) === canonicalJson(safeList(tool.effects)) &&
       observed.approvalPolicy === (safeText(tool.approvalPolicy, 24) ?? 'policy') &&
@@ -185,6 +189,7 @@ export function rankAdaptiveStrategies({
   }
   const failedCapabilities = new Set(safeList(failedTool.capabilities));
   const failedEffects = new Set(safeList(failedTool.effects));
+  const failedObservations = new Set(safeList(failedTool.observations));
   const enabled = environment.capabilityFilter === 'explicit_allowlist' ? new Set(environment.enabledCapabilities ?? []) : null;
   const candidates = [];
   for (const name of registry.names()) {
@@ -195,7 +200,11 @@ export function rankAdaptiveStrategies({
     const capabilities = safeList(tool.capabilities), effects = safeList(tool.effects);
     const matchingCapabilities = capabilities.filter(value => failedCapabilities.has(value));
     const matchingEffects = effects.filter(value => failedEffects.has(value));
-    if (!matchingCapabilities.length && !matchingEffects.length) continue;
+    // Generic effects (such as network.read) do not establish equivalent capabilities.
+    if (!matchingCapabilities.length) continue;
+    // A broad permission (e.g. workspace.read) can cover unrelated evidence.
+    const matchingObservations = safeList(tool.observations).filter(value => failedObservations.has(value));
+    if ((failedObservations.size || tool.observations?.length) && !matchingObservations.length) continue;
     const history = receiptHistory(receipts, name);
     if (history.lastStatus === 'unknown' && tool.risk !== 'read') continue;
     const learnedLessons = admittedLessonsForCandidate(admittedLessons, exactLearningScope, name);
@@ -203,11 +212,11 @@ export function rankAdaptiveStrategies({
     const riskPenalty = tool.risk === 'read' ? 0 : tool.risk === 'write' ? 5 : 12;
     const approvalPenalty = requiresOwnerApproval ? 15 : 0;
     const causalLessonBonus = Math.min(20, learnedLessons.length * 10);
-    const score = matchingCapabilities.length * 100 + matchingEffects.length * 20 +
+    const score = matchingCapabilities.length * 100 + matchingObservations.length * 40 + matchingEffects.length * 20 +
       history.ok * 2 - history.failed * 3 - history.unknown * 8 - history.blocked * 4 -
       (history.lastStatus === 'blocked' ? 8 : 0) - riskPenalty - approvalPenalty + causalLessonBonus;
     candidates.push({
-      toolName: name, score, matchingCapabilities, matchingEffects, risk: tool.risk, requiresOwnerApproval,
+      toolName: name, score, matchingCapabilities, matchingObservations, matchingEffects, risk: tool.risk, requiresOwnerApproval,
       learnedLessonCount: learnedLessons.length, learnedLessonIds: learnedLessons.map(lesson => lesson.lessonId),
       learningEvidence: learnedLessons.length ? 'admitted_exact_scope_causal_lesson' : 'none',
       history: { ...history, interpretation: 'operational_observation_not_goal_success_proof' }
@@ -219,7 +228,8 @@ export function rankAdaptiveStrategies({
     ...base,
     status: alternatives.length ? 'alternative_available' : 'no_safe_alternative',
     reason: alternatives.length ? 'ranked_by_capability_effect_overlap_and_observed_tool_history' : 'no_registered_authorized_equivalent',
-    selected: alternatives[0] ?? null,
+    // The journal treats shared object references as circular during compaction.
+    selected: alternatives.length ? structuredClone(alternatives[0]) : null,
     alternatives,
     learningBoundary: 'causal_lessons_are_admitted_and_exact_scope_matched_not_guessed'
   };
@@ -232,8 +242,9 @@ export function formatAdaptiveStrategyInstruction(decision) {
     const selected = decision.selected;
     return [
       'ADAPTIVE STRATEGY ENGINE (runtime-derived recommendation; not permission):',
-      'The previous method failed or was unavailable. The best registered equivalent is "' + selected.toolName + '".',
+      'The previous method failed or was unavailable. The highest-ranked registered capability match is "' + selected.toolName + '".',
       'Why: ' + selected.matchingCapabilities.join(', ') + (selected.matchingEffects.length ? '; effects: ' + selected.matchingEffects.join(', ') : ''),
+      ...(selected.matchingObservations?.length ? ['Shared evidence types: ' + selected.matchingObservations.join(', ')] : []),
       selected.requiresOwnerApproval ? 'This route requires owner approval under its registered risk policy; do not bypass or pre-empt that gate.' : 'The normal trusted authorization gate still applies.',
       decision.learningStatus === 'lookup_failed' || decision.learningStatus === 'reader_unavailable'
         ? 'Cross-run causal lesson retrieval was unavailable; no claim is made that no applicable lesson exists.'

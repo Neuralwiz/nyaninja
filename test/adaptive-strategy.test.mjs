@@ -186,3 +186,37 @@ test('recent blocked alternatives lose priority without becoming permanently una
   assert.equal(decision.selected.toolName,'browser_probe');
   assert.ok(decision.alternatives.some(item=>item.toolName==='browser_extract'));
 });
+
+test('shared generic network effects do not establish tool equivalence',()=>{
+ const value=registry();
+ value.register({name:'source_read',description:'Read source',risk:'read',capabilities:['repository.read'],effects:['network.read'],execute:async()=>({})});
+ value.register({name:'weather_lookup',description:'Weather',risk:'read',capabilities:['weather.read'],effects:['network.read'],execute:async()=>({})});
+ const decision=rankAdaptiveStrategies({environment:observeAdaptiveEnvironment({registry:value}),registry:value,failedToolName:'source_read',diagnosis:{category:'transient_failure'},failedStatus:'failed'});
+ assert.equal(decision.selected,null);
+ assert.equal(decision.alternatives.length,0);
+});
+
+test('shared permissions require matching observations when the registry describes the evidence', () => {
+  const registry = new ToolRegistry();
+  const definition = {
+    name: 'inspect_source', description: 'Read text', risk: 'read',
+    capabilities: ['workspace.read'], effects: ['workspace.read'],
+    observations: ['source.text'], execute: async () => ({})
+  };
+  registry.register(definition)
+    .register({ ...definition, name: 'asset_budget', observations: ['asset.cost'] })
+    .register({ ...definition, name: 'asset_inventory', observations: undefined })
+    .register({ ...definition, name: 'find_matches', observations: ['source.text', 'source.paths'] });
+  const decision = rankAdaptiveStrategies({
+    registry, environment: observeAdaptiveEnvironment({ registry }),
+    failedToolName: 'inspect_source', diagnosis: { category: 'transient_failure' }
+  });
+  assert.deepEqual(decision.alternatives.map(item => item.toolName), ['find_matches']);
+  assert.deepEqual(decision.selected.matchingObservations, ['source.text']);
+  assert.throws(() => new ToolRegistry().register({ ...definition, observations: ['../admin'] }), /TOOL_METADATA_INVALID/);
+  const old = new ToolRegistry().register({ ...definition, observations: undefined });
+  const current = new ToolRegistry().register(definition);
+  assert.equal(old.get(definition.name).contractDigest, current.get(definition.name).contractDigest,
+    'adding recommendation metadata must not invalidate execution receipts');
+  assert.notEqual(observeAdaptiveEnvironment({registry: old}).digest, observeAdaptiveEnvironment({registry: current}).digest);
+});

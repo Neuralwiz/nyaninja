@@ -36,6 +36,7 @@ export function createWebImageSearchTool({ fetchImpl = globalThis.fetch } = {}) 
 
   return Object.freeze({
     name: 'search_images',
+    observations: ['web.images'],
     description: 'Find relevant, reusable editorial images on Wikimedia Commons for an explanation or research answer. Returns HTTPS thumbnail URLs, the original Commons file page, license and attribution. Use only when a visual materially improves understanding; do not decorate every answer. Embed selected results with Markdown image syntax and cite the Commons file page and license. Images illustrate a topic; they do not prove factual claims.',
     risk: 'read',
     version: '1.0.0',
