@@ -93,6 +93,7 @@ export function failureOf(receipt) {
  if (!output || typeof output !== 'object') return null;
  if (Number.isSafeInteger(output.exitCode) && output.exitCode !== 0) return 'EXIT_' + output.exitCode + ':' + fingerprint(output);
  if (typeof output.status === 'string' && /^(blocked|unknown|not_run|awaiting_approval|needs_human|cancelled|output_redacted)$/i.test(output.status)) return output.status.toUpperCase() + ':' + fingerprint(output);
+ if (['browser_act','browser_act_sequence','browser_snapshot','browser_tabs'].includes(receipt.name) && typeof output.status === 'string' && /^(no_effect|stale_ref|unexpected|incomplete|needs_approval)$/i.test(output.status)) return output.status.toUpperCase() + ':' + fingerprint({reason:output.reason??null});
  if (output.ok === false) return 'NOT_OK:' + fingerprint(output);
  if (typeof output.status === 'string' && /^(failed|failure|error|errored)$/i.test(output.status)) return 'FAILED:' + fingerprint(output);
  return null;
