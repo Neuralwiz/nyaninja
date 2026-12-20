@@ -164,7 +164,8 @@ export function chatModelForMessage({ message = '' } = {}) {
 export function chatReasoningEffort({ message = '' } = {}) {
   if (isQuickBoundedGameRequest(message) && !isBrowserExecutionRequest(message)) return 'low';
   if (isRepositoryEngineeringRequest(message) || isGameEngineeringIntent(message) || (isBrowserExecutionRequest(message) && !isPublicResearchRequest(message))) return 'medium';
-  return null;
+  // Ordinary explanations stay on the economical model with bounded reasoning.
+  return 'low';
 }
 
 export function chatAgentPolicy({ message = '', ownerGoal = '', modelProvider = 'xai', remainingHostMs = Infinity } = {}) {

@@ -12,7 +12,7 @@ const safeList = value => Array.isArray(value) ? [...new Set(value.filter(item =
 const hash = value => createHash('sha256').update(value).digest('hex');
 const EVALUATOR_CONTRACT = Object.freeze({
   schema: ADAPTIVE_STRATEGY_SCHEMA,
-  version: 5,
+  version: 6,
   ranking: 'capability-required-effect-overlap-plus-bounded-tool-history-plus-exact-scope-admitted-causal-lessons',
   evidence: 'tool-operation-receipts-are-not-goal-proof'
 });
@@ -186,6 +186,19 @@ export function rankAdaptiveStrategies({
       }
       inspectionCandidates.sort((a,b) => b.matchingCapabilities.length-a.matchingCapabilities.length || a.toolName.localeCompare(b.toolName));
     }
+    // A private connector failure does not establish whether the target has public evidence.
+    // These are discovery candidates only: never equivalent operations or permission grants.
+    if (stopReason === 'owner_or_integration_handoff_required' && failedTool?.risk === 'read' &&
+        ['authentication_required', 'authorization_required'].includes(diagnosis?.category)) {
+      const enabled = environment.capabilityFilter === 'explicit_allowlist' ? new Set(environment.enabledCapabilities ?? []) : null;
+      for (const name of registry.names()) {
+        const tool = registry.get(name);
+        if (name === failedToolName || suppressed.has(name) || !allowedForRun(tool, enabled) || !matchesObservation(name, tool) || tool.risk !== 'read' || tool.approvalPolicy === 'always') continue;
+        const matchingCapabilities = safeList(tool.capabilities).filter(value => value === 'web.read' || value === 'web.search');
+        if (matchingCapabilities.length) inspectionCandidates.push({ toolName: name, matchingCapabilities });
+      }
+      inspectionCandidates.sort((a,b) => a.toolName.localeCompare(b.toolName));
+    }
     const payload = { ...base, status: 'no_safe_alternative', reason: stopReason, selected: null, alternatives: [],
       ...(inspectionCandidates.length ? { inspectionCandidates: inspectionCandidates.slice(0,5) } : {}) };
     return Object.freeze({ ...payload, decisionDigest: hash(canonicalJson(payload)) });
@@ -266,7 +279,7 @@ export function formatAdaptiveStrategyInstruction(decision) {
     decision.reason === 'non_read_effect_requires_reconciliation'
       ? 'First reconcile the exact prior operation using read-only evidence. Do not repeat or route around an effect whose outcome is unknown.'
       : decision.reason === 'owner_or_integration_handoff_required'
-        ? 'Stop this path and request the required owner or integration handoff.'
+        ? 'Stop the protected path. If the task can be satisfied by public evidence, inspect the exact target through an offered read-only discovery candidate first. Never bypass private access controls. Request owner or integration handoff only for the remaining protected operation.'
         : decision.reason === 'correct_arguments_before_changing_strategy'
           ? 'Correct the existing tool arguments against its trusted schema; changing tools is not the right recovery.'
           : 'Inspect available evidence and explain the missing capability. Do not invent tools or retry the failed method blindly.'

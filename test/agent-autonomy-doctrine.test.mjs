@@ -4,6 +4,8 @@ import { readFile } from 'node:fs/promises';
 import { chatAgentPolicy } from '../src/runner/worker-api.mjs';
 
 const workerSource = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+const projectWorkflowSource = await readFile(new URL('../src/core/project-workflow-guidance.mjs', import.meta.url), 'utf8');
+const operatingSource = workerSource + '\n' + projectWorkflowSource;
 
 test('chat agent is outcome-driven and adapts when evidence changes the best route', () => {
   assert.match(workerSource, /infer the smallest useful plan, execute it rather than stopping at the plan/);
@@ -29,7 +31,7 @@ test('chat agent uses the real Linux, build, browser and web capabilities when t
     'a tool being available is not a reason to use it',
     "Choose build/test commands from the project\\'s actual declarations and conventions"
   ]) {
-    assert.ok(workerSource.includes(phrase), 'missing operating guidance: ' + phrase);
+    assert.ok(operatingSource.includes(phrase), 'missing operating guidance: ' + phrase);
   }
 });
 
@@ -42,7 +44,7 @@ test('software project work starts from evidence and verifies each requested out
     'Build an outcome-specific verification chain',
     'Keep source, build, runtime, browser and gameplay evidence distinct',
     'unknown or not_run is never pass'
-  ]) assert.ok(workerSource.includes(phrase), 'missing evidence-led engineering rule: ' + phrase);
+  ]) assert.ok(operatingSource.includes(phrase), 'missing evidence-led engineering rule: ' + phrase);
 });
 
 test('agent loop does not emit periodic model-wait telemetry into the durable activity journal', async () => {

@@ -1407,3 +1407,23 @@ test('revision drift at resume remaps before planning with spent budget and curr
  assert.match(seen,/CURRENT PROJECT EVIDENCE.*readCount/);
  assert.doesNotMatch(seen,/stale source/);
 });
+
+test('cost ceiling is a terminal budget block and never retries paid model work', async () => {
+  const events = [];
+  let calls = 0;
+  const model = { complete: async () => { calls++; const error = new Error('COST_CEILING_EXCEEDED'); error.code = 'COST_CEILING_EXCEEDED'; throw error; } };
+  const result = await runAgent({
+    runId: 'run-cost-ceiling-block',
+    goal: 'Preserve completed research when the spend ceiling is reached',
+    model, registry: new ToolRegistry(), authorizeTool: allow, answerPolicy,
+    policy: runPolicy({ maxModelRetries: 3, retryBaseDelayMs: 1 }),
+    onEvent: event => events.push(event)
+  });
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.reason, 'COST_CEILING_EXCEEDED');
+  assert.equal(calls, 1);
+  assert.ok(events.some(event => event.type === 'agent.run_budget_exhausted' && event.reason === 'COST_CEILING_EXCEEDED'));
+  assert.equal(events.some(event => event.type === 'agent.model_retry'), false);
+  assert.ok(result.receipts.some(receipt => receipt.kind === 'model' && receipt.status === 'blocked'));
+});
+

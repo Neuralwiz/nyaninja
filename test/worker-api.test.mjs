@@ -3291,7 +3291,7 @@ test('game requests use calibrated reasoning effort instead of default high deli
   assert.equal(chatReasoningEffort({ message: 'Bygg ett stort RPG med berättelse' }), 'medium');
   assert.equal(chatReasoningEffort({ message: 'fortsätt göra klart spelet' }), 'medium');
   assert.equal(chatReasoningEffort({ message: 'Build a standalone action-RPG' }), 'medium');
-  assert.equal(chatReasoningEffort({ message: 'Explain how DNS works' }), null);
+  assert.equal(chatReasoningEffort({ message: 'Explain how DNS works' }), 'low');
 });
 
 test('paid game asset tools are available to the Operator without a user art request', async () => {
