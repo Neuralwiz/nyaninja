@@ -502,7 +502,12 @@ export async function runAgent({
     // first and never stored, keeps what the owner reads in the owner's language and voice.
     const requestTools=syncRuntimeToolMap();
     modelContextDigest=refreshSystemSelfModel();
-    const callMessages=[...messages,...readinessMessage()];
+    // Reduce old tool output in the outbound request only. Keep the durable history,
+    // latest batch, original instructions and tool-call IDs intact.
+    const outboundMessages=contextChars(messages)>policy.maxContextChars
+     ? messages.map((message,index)=>index>=baseMessages.length&&index<lastStepStart?compactToolMessage(message,policy.rebasedToolChars):message)
+     : messages;
+    const callMessages=[...outboundMessages,...readinessMessage()];
     if(typeof voiceNote==='string'&&voiceNote&&step>1)callMessages.push({role:'system',content:voiceNote});
     response=await withTimeout((innerSignal,touch)=>model.complete({
      runId,step,messages:callMessages,tools:requestTools,signal:innerSignal,
