@@ -48,6 +48,8 @@ export async function runXaiSearchRequest({
   }
   if (typeof fetchImpl !== 'function') throw new Error('XAI_FETCH_REQUIRED');
 
+  // Do not reserve or submit paid work after the caller has already cancelled.
+  signal?.throwIfAborted();
   const prompt = tool === 'x_search'
     ? 'Search X (Twitter) for this query. Return a short summary and up to 8 relevant individual posts, each as: author — exact post URL — one line on what it says. Prefer official, expert and first-hand accounts; flag rumours as unconfirmed. Fetch a thread only when its parent context materially changes interpretation. Query: '
     : 'Search the web for this query. Return a short factual summary and up to 8 relevant results with title, exact URL and why each result matches. For a login or self-assessment task, first identify the named service, preserve any exact domain the user supplied, and search only for that service official site or first-party portal. Distinguish a search candidate from a verified official destination. Never invent a URL. Exclude app-store listings, app marketing pages, unrelated regional authorities and third-party directories as login destinations. If you cannot establish a plausible first-party candidate, say so and ask for the missing service detail rather than browsing unrelated results. Query: ';
@@ -72,6 +74,10 @@ export async function runXaiSearchRequest({
   const reserved = await costBudget.reserve({ reservationId, amountMicroUsd });
   if (reserved?.reserved !== true) throw makeError('COST_CEILING_EXCEEDED');
 
+  if (signal?.aborted) {
+    await settle(costBudget, reservationId, 0, 'estimate', 'failed');
+    signal.throwIfAborted();
+  }
   let response;
   try {
     response = await fetchImpl('https://api.x.ai/v1/responses', {
@@ -127,7 +133,7 @@ export async function runXaiSearchRequest({
     ? details.web_search_calls
     : (Array.isArray(result?.output) ? result.output.filter(item => item?.type === 'web_search_call').length : null);
   const toolMicroUsd = tool === 'web_search'
-    ? (webCalls === null ? toolAllowance : webCalls * 5_000)
+    ? (webCalls === null ? toolAllowance : Math.max(0, webCalls) * 5_000)
     : hasXCounts
       ? (Math.max(0, details.x_posts_fetched) * 5_000 + Math.max(0, details.x_users_fetched) * 10_000)
       : toolAllowance;
