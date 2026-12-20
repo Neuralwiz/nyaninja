@@ -4962,7 +4962,7 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
             else if (event.type === 'agent.plan_continuation') send('status', { phase: 'plan_continuation', tone: 'working', label: 'Planen har ' + event.openSteps + ' öppna steg · fortsätter arbetet' });
             else if (event.type === 'agent.stall_detected') send('status', { phase: 'stall_detected', tone: 'warning', label: 'Inga framsteg på ' + event.stalledSteps + ' steg · byter angreppssätt' });
             else if (event.type === 'agent.stall_stop') send('status', { phase: 'stall_stop', tone: 'warning', label: 'Fastnat · sammanfattar läget och vad som blockerar' });
-            else if (event.type === 'agent.context_rebased') send('status', { phase: 'context_rebased', tone: 'working', label: 'Komprimerar arbetsminnet · plan, fynd och kvitton behålls' });
+            else if (event.type === 'agent.context_rebased') send('status', { phase: 'context_rebased', tone: 'working', label: 'Samlar ihop tidigare fynd för nästa steg' });
             else if (event.type === 'browser.handoff') {
               send('handoff', { handoffId: event.handoffId ?? null, url: event.url, pageUrl: event.pageUrl, title: event.title, reason: event.reason, waiting: event.waiting === true, missionId: event.missionId ?? null });
               if (event.waiting === true) send('status', { phase: 'handoff_waiting', tone: 'warning', label: 'Väntar på dig i webbläsaren · skriv "klar" när du är färdig' });
@@ -5011,6 +5011,10 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
               deltaChars += text.length;
               send('delta', { text: separator + text });
             }
+            else if (event.type === 'agent.tool_parallel' && event.inFlight > 1 && ['web_read', 'search_web'].includes(event.name)) send('status', {
+              phase: 'tool', tone: 'working', toolName: event.name, step: event.step,
+              label: event.name === 'web_read' ? 'Granskar flera källor parallellt' : 'Söker från flera håll samtidigt'
+            });
             else if (event.type === 'agent.tool_started') send('status', {
               phase: 'tool', tone: 'working', toolName: event.name, step: event.step,
               subject: typeof event.subject === 'string' ? event.subject.slice(0, 120) : null,
