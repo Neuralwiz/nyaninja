@@ -33,17 +33,21 @@ The Live Engineering feed should distinguish:
 
 The implementation uses a quiet, premium engineering timeline: one collapsed summary row shows the current meaningful action; the model lifecycle is coalesced by its streamed phase key, and expanded details show only meaningful activity receipts. Elapsed-time heartbeats are not rendered or persisted as activity. Completed work, warnings and failures remain distinct. Keep the actual game preview as the visual centre when an artifact exists. Do not turn the chat into a noisy terminal or claim that a spinner proves progress.
 
-## Remaining work
+## Limits
 
-This slice improves observability and timeout recovery but does not guarantee xAI availability. The next vertical slice should connect the existing game-oriented tools and proof components to a single project lifecycle: workspace understanding, bounded implementation, build, captured artifact, artifact-bound Browser Run, game-specific interaction tests, repair and evidence-gated promotion. The current separate Playwright exploit/repair proof is not a substitute for verifying a user's generated game.
+Provider availability, independent review and deployment remain separate checks.
+The [game Mission proof](proof-carrying-games.md) covers the Worker and Chromium
+with a controlled model transport. It cannot measure free-form model quality.
 
 ## Persistent project checks
 
 On an existing project the Operator can start with one authorized, budgeted
 read through the normal dispatcher. It selects the joined project map for
 repository debugging and the game inspector for game continuation. A checkpoint
-with tool work already recorded skips this step. No model call is charged for
-selecting the read.
+with tool work already recorded skips this step unless the workspace changed.
+Revision drift discards stale reasoning and remaps within the remaining budgets.
+The coordinator returns a scalar revision for routine replay and checkpoint
+checks. Selecting the read costs no model call.
 
 The Worker projects the current revision, failed check, baseline status and next
 action from the run journal on each model call. It uses the same projection at
@@ -57,7 +61,26 @@ as command evidence. Changes to recognized test and configuration files make
 a comparison inconclusive. This does not certify test coverage, isolation of
 every possible test dependency, artifact delivery or independent verification.
 
-The Worker integration test uses a deterministic Responses adapter, real
-workspace and lease stores over in-memory storage, and a network-isolated
-Bubblewrap process. It exercises a failing assertion, a CAS repair, premature
-finish, and an identical test invocation on the changed revision.
+On a premature final answer, a previously failed foreground check in
+`/workspace` can run again through normal dispatch after a confirmed edit.
+The guard checks revision and recognized evaluator inputs before scheduling
+it. The existing limit on finish continuations, authorization, strategy
+suppression, cost and idempotency still apply. Unknown effects require
+reconciliation. Revision numbers and TAP durations cannot by themselves turn
+a repeated failure into a new diagnosis.
+
+The Worker integration test uses a deterministic Responses adapter, the real
+project coordinator over in-memory storage, and a network-isolated Bubblewrap
+process. Two successive assertions expose defects in separate modules. Both
+edits use current file hashes. The unchanged test suite runs three times.
+The final step searches for remaining uses of the corrected calculation.
+
+## Selective review against main 3021c980
+
+| PR and inspected head | Decision |
+| --- | --- |
+| #319 `3161adcc` | Keep current game inspection, engine discovery, sprite delivery and audit. Align the Mission validator with the animation counters and saved-game events already emitted. |
+| #320 `db1f1fdd` | Apply revision-bound, non-mutating check evidence to the current terminal export contract. Keep existing Mission scheduling and workspace fences. |
+| #322 `765a1fe1` | Keep current stream activity, context shrink on eligible reservation refusal, economy fallback and owner ceilings. Provider activity carries no test evidence. |
+| #336 `aa475c01` | Filter eligibility before truncating large registries. Preserve current blocked-history scoring and private access boundaries. |
+| #368 `ffcf9713` | Adapt experiment comparison in the existing game reality adapter. Require signed, scenario-matched observations. Keep current design gate, project-specific controls and asset delivery. |

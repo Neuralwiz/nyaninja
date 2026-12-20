@@ -162,3 +162,17 @@ test('snapshot data is detached from the live ledger and later snapshots', () =>
   assert.equal(ledger.observeStep([{...receipt,id:'third',output:{status:'ok'}}]).transitions[0].transition,'RESOLVED',status);
  }
 });
+
+test('revision churn and TAP durations cannot disguise a repeated failure or missing gameplay', () => {
+ const ledger=createProgressLedger();
+ const check=(revision,message)=>tool('terminal_exec',{command:'node --test'},{
+   workspaceRevision:revision,checkInputsDigest:'b'.repeat(64),exitCode:1,
+   stdout:message+'\n# duration_ms '+revision+'.73',workspaceSync:{revision,complete:true}
+ });
+ ledger.observeStep([check(1,'wrong answer')]);
+ assert.equal(ledger.observeStep([check(2,'wrong answer')]).transitions[0].transition,'STAGNATED');
+ assert.equal(ledger.observeStep([check(3,'missing file')]).transitions[0].transition,'SHIFTED');
+ const build=verdict=>tool('project_build',{}, {status:'commands_passed',claimLedger:{verdict,claims:[]}});
+ ledger.observeStep([build('proven')]);
+ assert.equal(ledger.observeStep([build('partial')]).transitions[0].transition,'REGRESSED');
+});

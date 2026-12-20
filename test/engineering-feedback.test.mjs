@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { workspaceCheck, checkInputsDigest, engineeringFeedback, engineeringGuard } from '../src/runner/engineering-proof-integration.mjs';
+import { workspaceCheck, checkInputsDigest, engineeringFeedback, engineeringGuard, finishEngineeringStep } from '../src/runner/engineering-proof-integration.mjs';
 
 const edit = {kind:'tool',name:'workspace_write_file',status:'ok'};
 const check = (revision, exitCode, extra = {}) => ({
@@ -38,4 +38,21 @@ test('failed check survives unrelated successes and only nudges once per observa
   const nudge=engineeringGuard(feedback,rows);
   assert.equal(nudge.reason,'ENGINEERING_DIAGNOSE');
   assert.equal(engineeringGuard(feedback,[...rows,{kind:'mission',name:'finish_guard',output:nudge}]),null);
+});
+
+test('automatic retests require a failed, synced check, changed source and unchanged test inputs',async()=>{
+  const files=[{path:'sum.test.mjs',sha256:'c'.repeat(64)}];
+  const snapshot=async()=>({revision:2,files});
+  const failed=check(1,1,{checkInputsDigest:checkInputsDigest(files)});
+  failed.input.cwd='/workspace';
+  const retest=await finishEngineeringStep([failed,edit],2,snapshot);
+  assert.deepEqual(retest.retest,{name:'terminal_exec',arguments:failed.input});
+  const changed=await finishEngineeringStep([failed,edit],2,async()=>({revision:2,files:[]}));
+  assert.equal(changed.reason,'ENGINEERING_REVIEW_CHECK_INPUTS');
+  assert.equal(changed.retest,undefined);
+  for (const rows of [[failed],[failed,{...edit,status:'unknown'}],
+    [{...failed,input:{command:'echo test'}},edit],
+    [{...failed,output:{...failed.output,workspaceSync:{complete:false}}},edit]]) {
+    assert.equal((await finishEngineeringStep(rows,2,snapshot))?.retest,undefined);
+  }
 });

@@ -689,6 +689,7 @@ export class RepairCoordinator extends DurableObject {
     return this.projectWorkspaceStore.readExecutionSnapshot({ snapshotId: manifest.snapshotId });
   }
   getWorkspaceReferenceSnapshot() { return this.projectWorkspaceStore.getReferenceSnapshot(); }
+  getWorkspaceRevision() { return this.projectWorkspaceStore.getRevision(); }
   getWorkspaceSnapshot() { return this.projectWorkspaceStore.getSnapshot(); }
 
   getAgentIdempotency({ key } = {}) { return this.agentIdempotencyStore.get(key); }

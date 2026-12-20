@@ -91,6 +91,19 @@ export function failureOf(receipt) {
   return String(code).slice(0, 100);
  }
  if (!output || typeof output !== 'object') return null;
+ // The workspace revision and command timings change on every attempted fix.
+ // Compare diagnostics, not the synchronization envelope, for root checks.
+ if (receipt.name === 'terminal_exec' && output.checkInputsDigest && Number.isSafeInteger(output.exitCode) && output.exitCode !== 0) {
+  const clean = text => typeof text === 'string' ? text.replace(/(duration_ms:?\s+)\d+(?:\.\d+)?/g, '$1<time>') : null;
+  return 'EXIT_' + output.exitCode + ':' + fingerprint({stdout:clean(output.stdout),stderr:clean(output.stderr),
+   inputs:output.checkInputsDigest, complete:output.workspaceSync?.complete});
+ }
+ if (receipt.name === 'project_build' && output.status === 'commands_passed') {
+  if (output.assetAudit?.status === 'failed' || output.browserStatus === 'failed') return 'BUILD_DELIVERY_FAILED';
+  if (output.claimLedger && !['proven','not_applicable'].includes(output.claimLedger.verdict)) {
+   return 'PLAYTEST_INCOMPLETE:' + fingerprint(output.claimLedger.claims?.map(row => [row?.id,row?.status,row?.reason]));
+  }
+ }
  if (Number.isSafeInteger(output.exitCode) && output.exitCode !== 0) return 'EXIT_' + output.exitCode + ':' + fingerprint(output);
  if (typeof output.status === 'string' && /^(blocked|unknown|not_run|awaiting_approval|needs_human|cancelled|output_redacted)$/i.test(output.status)) return output.status.toUpperCase() + ':' + fingerprint(output);
  if (['browser_act','browser_act_sequence','browser_snapshot','browser_tabs'].includes(receipt.name) && typeof output.status === 'string' && /^(no_effect|stale_ref|unexpected|incomplete|needs_approval)$/i.test(output.status)) return output.status.toUpperCase() + ':' + fingerprint({reason:output.reason??null});
