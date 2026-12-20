@@ -30,7 +30,7 @@ export const UPDATE_PLAN_TOOL = Object.freeze({
   name: 'update_plan',
   version: '1.0.0',
   description: 'Your working memory for this mission (free: no tool budget). Use it at the start of any multi-step research or engineering task, and whenever the situation changes. For research, create steps such as “search official docs”, “read top sources”, “triangulate conflicts”, “summarize verified facts”. ' +
-    '`plan` replaces the whole plan: up to 30 concrete steps, each with a status (pending, in_progress, done, blocked, skipped) and an optional short note; keep exactly one step in_progress. Preserve unfinished steps by title; explicitly mark obsolete steps skipped or blocked before removing them. ' +
+    '`plan` replaces the whole plan: up to 30 concrete steps, each with a status (pending, in_progress, done, blocked, skipped) and an optional short note; keep exactly one step in_progress. For done steps, include receipts from relevant successful work; a receipt reference alone does not establish completion. Preserve unfinished steps by title; explicitly mark obsolete steps skipped or blocked before removing them. ' +
     '`findings` appends up to 10 short facts you have established, each citing the receipt ids (e.g. r12) that prove it. `nextStep` states what you will do next. The owner goal is fixed during a running mission; adapt the plan, not the goal. ' +
     'You cannot finish while steps are pending or in_progress: complete them, or mark them blocked/skipped with a reason. The plan and findings survive context compaction, so record anything you will need later.',
   inputSchema: Object.freeze({
@@ -44,7 +44,8 @@ export const UPDATE_PLAN_TOOL = Object.freeze({
           properties: {
             title: { type: 'string', minLength: 2, maxLength: MISSION_LIMITS.stepTitleChars },
             status: { type: 'string', enum: [...PLAN_STATUSES] },
-            note: { type: 'string', maxLength: MISSION_LIMITS.stepNoteChars }
+            note: { type: 'string', maxLength: MISSION_LIMITS.stepNoteChars },
+            receipts: { type: 'array', maxItems: MISSION_LIMITS.receiptRefsPerFinding, items: { type: 'string', maxLength: 40 } }
           },
           required: ['title', 'status'], additionalProperties: false
         }
@@ -99,7 +100,8 @@ export function applyPlanUpdate(memory, update = {}, { knownReceiptIds = new Set
       id: index + 1,
       title: clean(step.title, MISSION_LIMITS.stepTitleChars),
       status: PLAN_STATUSES.includes(step.status) ? step.status : 'pending',
-      ...(step.note ? { note: clean(step.note, MISSION_LIMITS.stepNoteChars) } : {})
+      ...(step.note ? { note: clean(step.note, MISSION_LIMITS.stepNoteChars) } : {}),
+      ...(lockGoal ? { receipts: [...new Set([...(memory.plan.find(prior => prior.title === clean(step.title, MISSION_LIMITS.stepTitleChars))?.receipts ?? []), ...(Array.isArray(step.receipts) ? step.receipts : [])].filter(ref => knownReceiptIds.has(ref)))].slice(-MISSION_LIMITS.receiptRefsPerFinding) } : {})
     })).filter(step => step.title);
     // A plan rewrite must not silently erase unfinished work. Explicitly mark
     // obsolete steps skipped or blocked with a reason before removing them.
@@ -157,7 +159,8 @@ export function applyPlanUpdate(memory, update = {}, { knownReceiptIds = new Set
 const mark = { pending: '[ ]', in_progress: '[>]', done: '[x]', blocked: '[!]', skipped: '[-]' };
 
 export function planText(memory) {
-  const plan = memory.plan.map(step => mark[step.status] + ' ' + step.id + '. ' + step.title + (step.note ? ' — ' + step.note : '')).join('\n');
+  const plan = memory.plan.map(step => mark[step.status] + ' ' + step.id + '. ' + step.title + (step.note ? ' — ' + step.note : '') +
+    (step.status === 'done' && Array.isArray(step.receipts) ? (step.receipts.length ? ' [receipt references, support not established: ' + step.receipts.join(', ') + ']' : ' [self-reported completion; no receipt references]') : '')).join('\n');
   const findings = memory.findings.map((finding, index) => (index + 1) + '. ' + finding.text + (finding.receipts.length ? ' [receipt references, support not established: ' + finding.receipts.join(', ') + ']' : ' [unverified: no known receipt]')).join('\n');
   return [
     'Goal: ' + (memory.goal || '(not set)'),
