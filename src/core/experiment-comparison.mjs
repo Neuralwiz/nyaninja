@@ -14,3 +14,20 @@ export function compareExperiment({ objectives, baseline, candidate }) {
   const has = status => results.some(r => r.status === status);
   return { results, recommendation: has('regression') ? 'retain_baseline' : has('inconclusive') ? 'collect_evidence' : has('improvement') ? 'review_candidate' : 'retain_baseline' };
 }
+
+/** Validate comparable runtime receipts; authenticity must be checked upstream. */
+export function compareRuntimeExperiment({ objectives, baseline, candidate }) {
+  const digest = /^[a-f0-9]{64}$/;
+  for (const receipt of [baseline, candidate]) {
+    if (!receipt || typeof receipt.projectId !== 'string' || !receipt.projectId.trim() ||
+        typeof receipt.artifactDigest !== 'string' || !digest.test(receipt.artifactDigest) ||
+        typeof receipt.scenarioDigest !== 'string' || !digest.test(receipt.scenarioDigest) ||
+        receipt.status !== 'observed') throw new TypeError('invalid runtime receipt');
+  }
+  if (baseline.projectId !== candidate.projectId ||
+      baseline.scenarioDigest !== candidate.scenarioDigest ||
+      baseline.artifactDigest === candidate.artifactDigest) throw new TypeError('incomparable runtime receipts');
+  return { ...compareExperiment({ objectives, baseline: baseline.metrics, candidate: candidate.metrics }),
+    projectId: baseline.projectId, scenarioDigest: baseline.scenarioDigest,
+    baselineDigest: baseline.artifactDigest, candidateDigest: candidate.artifactDigest };
+}
