@@ -186,7 +186,7 @@ function modelTelemetry(result, model) {
     reasoningTokens: count(usage.output_tokens_details?.reasoning_tokens)
   };
 }
-export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl = globalThis.fetch, maxOutputTokens = 2048, reasoningEffort = null, costBudget = null, requireCostBudget = false, costReservationMicroUsd = 10_000 } = {}) {
+export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl = globalThis.fetch, maxOutputTokens = 2048, reasoningEffort = null, costBudget = null, requireCostBudget = false, costReservationMicroUsd = 10_000, allowEconomyFallback = false } = {}) {
   if (typeof apiKey !== 'string' || !apiKey.trim()) throw new Error('XAI_API_KEY_REQUIRED');
   if (typeof fetchImpl !== 'function') throw new Error('XAI_FETCH_REQUIRED');
   if (!Number.isInteger(maxOutputTokens) || maxOutputTokens < 64 || maxOutputTokens > 8192) throw new Error('XAI_OUTPUT_LIMIT_INVALID');
@@ -194,13 +194,13 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
   if (costBudget !== null && (typeof costBudget.reserve !== 'function' || typeof costBudget.settle !== 'function')) throw new Error('XAI_COST_BUDGET_ADAPTER_INVALID');
   if (requireCostBudget === true && costBudget === null) throw new Error('XAI_COST_BUDGET_REQUIRED');
   if (!Number.isSafeInteger(costReservationMicroUsd) || costReservationMicroUsd < 1 || costReservationMicroUsd > 1_000_000_000) throw new Error('XAI_COST_RESERVATION_INVALID');
-  const reserveCall = async ({ messages, tools }) => {
+  const reserveCall = async ({ messages, tools, requestModel }) => {
     if (!costBudget) return null;
     // UTF-8 bytes conservatively bound text-token count. Reserve against the full request
     // and maximum output before contacting the provider, so large contexts cannot silently
     // overrun the Mission ceiling.
     const inputBytes = requestInputUpperBound(messages, tools);
-    const price = XAI_TEXT_PRICES[model] ?? { input: 2, output: 6, longAt: 200_000, longMultiplier: 2 };
+    const price = XAI_TEXT_PRICES[requestModel] ?? { input: 2, output: 6, longAt: 200_000, longMultiplier: 2 };
     const multiplier = inputBytes >= price.longAt ? price.longMultiplier : 1;
     const estimate = outputTokens => Math.max(costReservationMicroUsd,
       Math.ceil((inputBytes * price.input + outputTokens * price.output) * multiplier * 1.25));
@@ -252,8 +252,20 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
     provider: 'xai-responses', model,
     async complete({ runId, messages, tools = [], signal, onEvent } = {}) {
       const definitions = responseTools(tools);
+      let requestModel = model;
       const send = async () => {
-        const reservation = await reserveCall({ messages, tools });
+        let reservation;
+        try {
+          reservation = await reserveCall({ messages, tools, requestModel });
+        } catch (error) {
+          if (!allowEconomyFallback || requestModel !== 'grok-4.7' ||
+              error?.code !== 'COST_CEILING_EXCEEDED' ||
+              !['MISSION_COST_CEILING_EXCEEDED', 'MISSION_CONTINUATION_MODEL_COST_LIMIT'].includes(error.reservationReason) ||
+              !Number.isSafeInteger(error.budget?.remainingMicroUsd) || error.budget.remainingMicroUsd <= 0) throw error;
+          requestModel = 'grok-4.3';
+          reservation = await reserveCall({ messages, tools, requestModel });
+          onEvent?.({ type: 'model_progress', phase: 'budget_economy_fallback' });
+        }
         const reservationId = reservation?.reservationId ?? null;
         const reservedMicroUsd = reservation?.amountMicroUsd ?? costReservationMicroUsd;
         // An already-cancelled request has not been dispatched to the provider.
@@ -266,7 +278,7 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
             method: 'POST',
             headers: { authorization: 'Bearer ' + apiKey, 'content-type': 'application/json' },
             body: JSON.stringify({
-              model, input: responseInput(messages), max_output_tokens: reservation?.outputTokens ?? maxOutputTokens,
+              model: requestModel, input: responseInput(messages), max_output_tokens: reservation?.outputTokens ?? maxOutputTokens,
               ...(typeof runId === 'string' && runId.trim() ? { prompt_cache_key: ('nyaninja:' + runId).slice(0, 128) } : {}),
               ...(effort ? { reasoning: { effort } } : {}),
               store: false, stream: true, ...(definitions.length ? { tools: definitions, tool_choice: 'auto' } : {})
@@ -289,7 +301,7 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
       };
       const settleRejected = async (reservationId, payload) => {
         const usage = payload?.usage ?? payload?.response?.usage;
-        const measured = modelCallCost({ model, usage });
+        const measured = modelCallCost({ model: requestModel, usage });
         const policyViolation = /policy|guideline|violation/i.test(String(payload?.error?.message ?? payload?.message ?? ''));
         const actualMicroUsd = measured.costUsd == null
           ? (policyViolation ? 50_000 : 0)
@@ -348,7 +360,7 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
         throw providerError(response, payload);
       }
       const result = await readResponseStream(response, onEvent, signal);
-      const baseTelemetry = modelTelemetry(result, model);
+      const baseTelemetry = modelTelemetry(result, requestModel);
       const actualMicroUsd = baseTelemetry.costUsd == null
         ? reservedMicroUsd : Math.max(0, Math.round(baseTelemetry.costUsd * 1_000_000));
       const costSource = baseTelemetry.costSource === 'provider' ? 'provider'
@@ -359,7 +371,7 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
         try { args = JSON.parse(item.arguments ?? '{}'); } catch { throw new Error('XAI_FUNCTION_ARGUMENTS_INVALID'); }
         return { id: item.call_id, name: item.name, arguments: args };
       });
-      const telemetry = { ...baseTelemetry, reasoningEffort: effort ?? 'default' };
+      const telemetry = { ...baseTelemetry, requestedModel: model, effectiveModel: requestModel, reasoningEffort: effort ?? 'default' };
       if (calls.length) return { kind: 'tool_calls', calls, usage: result.usage ?? null, telemetry };
       const text = outputText(result);
       return text.trim() ? { kind: 'final', text, usage: result.usage ?? null, telemetry } : { kind: 'final', text: 'Jag fick inget textinnehåll från modellen.', telemetry };
