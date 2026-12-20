@@ -333,7 +333,7 @@ function appendInlineMarkdown(parent,text){
    if(href){
     const figure=document.createElement("span");figure.className="chat-inline-image";
     const img=document.createElement("img");img.src=href;img.alt=match[2];img.loading="lazy";img.decoding="async";img.referrerPolicy="no-referrer";
-    img.addEventListener("error",()=>figure.remove(),{once:true});
+    img.addEventListener("error",()=>{img.hidden=true;figure.classList.add("image-unavailable");caption.textContent=match[2]+" · Bilden kunde inte laddas";},{once:true});
     figure.append(img);
     const caption=document.createElement("span");caption.className="chat-image-caption";caption.textContent=match[2];figure.append(caption);
     parent.append(figure);
@@ -377,6 +377,8 @@ function renderChatMarkdown(container,text){
    const code=current.querySelector("code"),source=next.querySelector("code").textContent;
    if(code.firstChild&&source.startsWith(code.textContent))code.firstChild.appendData(source.slice(code.textContent.length));
    else code.textContent=source;
+  }else if(current.matches?.(".visual-cards")&&next.matches(".visual-cards")&&current._visualSource===next._visualSource){
+   // Preserve loaded or failed media and focus across streaming and final reconciliation.
   }else if(!current.isEqualNode(next)){
    // Preserve the text node under a selection as ordinary prose grows.
    if(current.nodeName==="P"&&next.nodeName==="P"&&current.childNodes.length===1&&next.childNodes.length===1&&
@@ -403,6 +405,27 @@ function parseChatBlocks(container,text,resume){
    while(i<lines.length&&!new RegExp("^\\s*"+fence[1]+"\\s*$").test(lines[i])){body.push(lines[i]);i++;}
    if(i<lines.length){closed=true;i++;}
    const source=body.join("\n"),language=String(fence[2]||"").toLowerCase();
+   if(!closed&&language==="visual-cards"&&container.classList.contains("is-draft")){
+    const pending=document.createElement("p");pending.className="visual-cards-pending";pending.setAttribute("role","status");pending.textContent="Förbereder visuellt svar…";container.append(pending);continue;
+   }
+   if(closed&&language==="visual-cards"&&source.length<=12000){
+    let items=null;try{items=JSON.parse(source);}catch{}
+    if(Array.isArray(items)&&items.length>0&&items.length<=6&&items.every(item=>item&&typeof item.title==="string"&&item.title.trim().length>0&&item.title.length<=120&&typeof item.description==="string"&&item.description.trim().length>0&&item.description.length<=600)){
+     const group=document.createElement("section");group.className="visual-cards";group._visualSource=source;group.setAttribute("aria-label","Visuellt svar");
+     for(const item of items){
+      const card=document.createElement("article");card.className="visual-card";
+      const href=typeof item.image==="string"&&typeof item.source==="string"&&safeChatHref(item.source)&&typeof item.credit==="string"&&item.credit.trim()?safeChatImageHref(item.image):null;
+      if(href){const img=document.createElement("img");img.alt=typeof item.alt==="string"?item.alt.slice(0,300):item.title;img.loading="lazy";img.decoding="async";img.referrerPolicy="no-referrer";img.addEventListener("error",()=>{img.hidden=true;},{once:true});img.src=href;card.append(img);}
+      const content=document.createElement("div");content.className="visual-card-content";
+      const title=document.createElement("strong");title.textContent=item.title.trim();
+      const description=document.createElement("p");description.textContent=item.description;content.append(title,description);
+      const link=typeof item.source==="string"?safeChatHref(item.source):null;
+      if(link){const a=document.createElement("a");a.href=link;a.target="_blank";a.rel="noopener noreferrer";a.textContent=typeof item.credit==="string"?item.credit.slice(0,200):"Källa";content.append(a);}
+      card.append(content);group.append(card);
+     }
+     container.append(group);continue;
+    }
+   }
    if(closed&&["html","htm","html-preview"].includes(language)&&source.length<=48000){createHtmlPreview(container,source,{draft:container.classList.contains("is-draft")});continue;}
    const block=document.createElement("div"),bar=document.createElement("div");
    block.className="code-block";block.dataset.language=language;

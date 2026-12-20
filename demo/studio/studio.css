@@ -794,10 +794,10 @@ svg { display: block; }
   min-width: 0;
   margin: 18px 0 22px;
   overflow: hidden;
-  border: 1px solid rgba(154, 170, 255, .2);
+  border: 1px solid rgba(255, 255, 255, .12);
   border-radius: 18px;
-  background: linear-gradient(160deg, rgba(22, 29, 41, .98), rgba(11, 16, 24, .98));
-  box-shadow: 0 18px 48px -30px rgba(0, 0, 0, .9), inset 0 1px 0 rgba(255, 255, 255, .035);
+  background: #202020;
+  box-shadow: none;
 }
 .html-preview-head {
   display: flex;
@@ -809,7 +809,7 @@ svg { display: block; }
   border-bottom: 1px solid rgba(255, 255, 255, .065);
 }
 .html-preview-identity { display: grid; gap: 3px; min-width: 0; }
-.html-preview-eyebrow { color: var(--accent-strong); font-size: 12px; font-weight: 750; letter-spacing: .13em; }
+.html-preview-eyebrow { color: #a3a3a3; font-size: 11px; font-weight: 500; letter-spacing: .025em; }
 .html-preview-title { color: var(--text-1); font-size: 13px; font-weight: 650; }
 .html-preview-actions { display: flex; align-items: center; gap: 7px; flex: 0 0 auto; }
 .html-preview-actions button {
@@ -839,11 +839,11 @@ svg { display: block; }
 }
 .html-preview-pending {
   display: grid;
-  min-height: 280px;
+  min-height: clamp(320px, 42vw, 520px);
   place-items: center;
-  color: #667085;
+  color: #a3a3a3;
   font: 500 12px/1.5 var(--font-sans);
-  background: radial-gradient(ellipse at 50% 0%, #fff, #edf0f4);
+  background: #202020;
 }
 .html-preview-source { padding: 12px; border-top: 1px solid rgba(255, 255, 255, .07); }
 .html-preview-source[hidden] { display: none; }
@@ -858,7 +858,9 @@ svg { display: block; }
 .html-preview-source code { color: inherit; }
 @media (max-width: 700px) {
   .html-preview-card { margin: 14px 0 18px; border-radius: 14px; }
-  .html-preview-head { min-height: 54px; padding: 9px 10px; }
+  .html-preview-head { min-height: 54px; padding: 9px 10px; flex-wrap: wrap; gap: 6px; }
+  .html-preview-actions { flex-wrap: wrap; }
+  .html-preview-pending { min-height: max(300px, min(112vw, 440px)); }
   .html-preview-frame { height: min(112vw, 440px); min-height: 300px; }
   .html-preview-actions { gap: 5px; }
   .html-preview-actions button { min-height: 44px; padding: 0 10px; font-size: 12px; }
