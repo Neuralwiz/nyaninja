@@ -35,7 +35,7 @@ import { generateXaiGameImage, editXaiGameImage } from './xai-image-generation.m
 import { createMissionAssetCostBudget } from '../core/mission-asset-cost-budget.mjs';
 import { decodeCanonicalBase64 } from '../core/base64-validation.mjs';
 import { auditProjectAssetUsage, collectRenderedAnimationAssetEvidence, collectRenderedSpriteAssetEvidence, referencedProjectAssetPaths } from '../core/project-asset-audit.mjs';
-import { inspectRasterImage, buildGameAssetAnimationSequence } from '../core/game-asset-animation-sequence.mjs';
+import { inspectRasterImage, buildGameAssetAnimationSequence, inspectAnimationSequenceMotion } from '../core/game-asset-animation-sequence.mjs';
 import { createGameAssetSetTool, composeAssetPrompt, backgroundDirective } from '../core/game-asset-set.mjs';
 import { createGameAssetRasterTool } from '../core/game-asset-raster-tool.mjs';
 import { createGameAssetInspectionTool } from '../core/game-asset-inspection.mjs';
@@ -3214,7 +3214,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       });
       registry.register({
         name: 'game_asset_sequence',
-        description: 'Build a verified, ordered animation sequence from existing private-R2 PNG/JPEG/WebP frame assets. Supply the stable gameObjectId, animationState and 2–64 asset IDs with their exact current SHA-256 values in playback order. The tool verifies each stored object, hash, format and identical frame dimensions, then returns a runtime-ready sequence descriptor with relative public URLs, FPS, duration, loop behavior and a consistent authored pivot when present. It does not generate images or create another asset registry; use the returned descriptor to wire the existing game runtime.',
+        description: 'Build a verified, ordered animation sequence from existing private-R2 PNG/JPEG/WebP frame assets. Supply the stable gameObjectId, animationState and 2–64 asset IDs with their exact current SHA-256 values in playback order. The tool verifies each stored object, hash, format and identical frame dimensions, then measures decoded PNG/JPEG motion. Empty or frozen sequences are rejected. WebP motion stays not_run because those bytes are not decoded. The result is a runtime-ready sequence descriptor with relative public URLs, FPS, duration, loop behavior, a consistent authored pivot when present, and the motion receipt. It does not generate images, certify artistic identity or prove gameplay; use the returned descriptor to wire the existing game runtime.',
         risk: 'read', version: '1.0.0',
         capabilities: ["workspace.read"], effects: ["workspace.read"],
         inputSchema: {
@@ -3297,10 +3297,15 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             verified.push({
               assetId: asset.assetId, path: asset.path, sha256: asset.sha256,
               contentType: asset.contentType, dimensions: inspectRasterImage(bytes, asset.contentType),
-              expectedSha256: frame.expectedSha256
+              expectedSha256: frame.expectedSha256, bytes
             });
           }
-          return { ...buildGameAssetAnimationSequence({ assets: verified, name, fps, loop, ...(authoredPivot ? { pivot: authoredPivot } : {}) }), binding: { gameObjectId, animationState, sequenceId: name } };
+          const sequence = buildGameAssetAnimationSequence({ assets: verified, name, fps, loop, ...(authoredPivot ? { pivot: authoredPivot } : {}) });
+          const motion = await inspectAnimationSequenceMotion(verified.map(frame => ({
+            bytes: frame.bytes, contentType: frame.contentType,
+            width: frame.dimensions.width, height: frame.dimensions.height
+          })));
+          return { ...sequence, motion, binding: { gameObjectId, animationState, sequenceId: name } };
         }
       });
       // Free deterministic raster processing is available independently of paid image generation.

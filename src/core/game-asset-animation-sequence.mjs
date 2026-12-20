@@ -1,3 +1,5 @@
+import { decodeRaster } from './game-asset-raster-tools.mjs';
+
 const fail = code => { throw new Error(code); };
 const hashPattern = /^[a-f0-9]{64}$/;
 
@@ -101,5 +103,99 @@ export function buildGameAssetAnimationSequence({ assets, fps = 8, loop = true, 
     width: frames[0].width, height: frames[0].height,
     frameCount: frames.length, durationMs: Math.round(1000 / fps) * frames.length,
     frames
+  };
+}
+
+function alphaMask(image) {
+  const mask = new Uint8Array(image.width * image.height);
+  let opaque = 0, sumX = 0, sumY = 0;
+  for (let y = 0; y < image.height; y++) {
+    for (let x = 0; x < image.width; x++) {
+      if (image.data[(y * image.width + x) * 4 + 3] === 0) continue;
+      mask[y * image.width + x] = 1;
+      opaque++;
+      sumX += x;
+      sumY += y;
+    }
+  }
+  return {
+    mask, opaque,
+    centroid: opaque ? { x: sumX / opaque, y: sumY / opaque } : null
+  };
+}
+
+function compareMasks(previous, next) {
+  let changed = 0, union = 0, intersection = 0;
+  for (let index = 0; index < previous.length; index++) {
+    const left = previous[index], right = next[index];
+    if (left || right) union++;
+    if (left && right) intersection++;
+    if (left !== right) changed++;
+  }
+  return {
+    change: union ? changed / union : 0,
+    overlap: union ? intersection / union : 0
+  };
+}
+
+/**
+ * Measure decoded PNG/JPEG frames after their hashes are already verified.
+ * Frozen or empty sequences fail closed. WebP stays not_run because the
+ * existing decoder does not read it. Measurements are not gameplay proof.
+ */
+export async function inspectAnimationSequenceMotion(frames) {
+  if (!Array.isArray(frames) || frames.length < 2 || frames.length > 64) fail('GAME_ASSET_SEQUENCE_FRAME_COUNT_INVALID');
+  if (frames.some(frame => frame?.contentType === 'image/webp')) {
+    return {
+      schema: 'nyaninja/game-asset-animation-motion/v1',
+      status: 'not_run',
+      reason: 'RASTER_WEBP_DECODE_UNSUPPORTED',
+      frameCount: frames.length
+    };
+  }
+  const measured = [];
+  for (const [index, frame] of frames.entries()) {
+    if (!frame || !(frame.bytes instanceof Uint8Array)) fail('GAME_ASSET_SEQUENCE_FRAME_INVALID');
+    let image;
+    try { image = await decodeRaster(frame.bytes); }
+    catch { fail('GAME_ASSET_SEQUENCE_FRAME_UNREADABLE'); }
+    if (image.width !== frame.width || image.height !== frame.height) fail('GAME_ASSET_SEQUENCE_DIMENSIONS_MISMATCH');
+    const stats = alphaMask(image);
+    if (!stats.opaque) fail('GAME_ASSET_SEQUENCE_FRAME_EMPTY');
+    measured.push({ index, image, ...stats });
+  }
+  let maxChange = 0, minChange = 1, minOverlap = 1, maxCentroidJump = 0, frozen = true;
+  for (let index = 1; index < measured.length; index++) {
+    const previous = measured[index - 1], next = measured[index];
+    const delta = compareMasks(previous.mask, next.mask);
+    let pixelsChanged = delta.change > 0;
+    if (!pixelsChanged) {
+      for (let offset = 0; offset < previous.image.data.length; offset++) {
+        if (previous.image.data[offset] !== next.image.data[offset]) { pixelsChanged = true; break; }
+      }
+    }
+    if (pixelsChanged) frozen = false;
+    maxChange = Math.max(maxChange, delta.change);
+    minChange = Math.min(minChange, delta.change);
+    minOverlap = Math.min(minOverlap, delta.overlap);
+    const jump = Math.hypot(next.centroid.x - previous.centroid.x, next.centroid.y - previous.centroid.y);
+    maxCentroidJump = Math.max(maxCentroidJump, jump);
+  }
+  if (frozen) fail('GAME_ASSET_SEQUENCE_FROZEN');
+  const round = value => Math.round(value * 1000) / 1000;
+  return {
+    schema: 'nyaninja/game-asset-animation-motion/v1',
+    status: 'measured',
+    frameCount: measured.length,
+    frozen: false,
+    maxChange: round(maxChange),
+    minChange: round(minChange),
+    minOverlap: round(minOverlap),
+    maxCentroidJump: round(maxCentroidJump),
+    frames: measured.map(frame => ({
+      index: frame.index,
+      opaque: frame.opaque,
+      centroid: { x: round(frame.centroid.x), y: round(frame.centroid.y) }
+    }))
   };
 }

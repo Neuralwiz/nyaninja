@@ -1,7 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { inspectRasterImage, buildGameAssetAnimationSequence } from '../src/core/game-asset-animation-sequence.mjs';
+import { inspectRasterImage, buildGameAssetAnimationSequence, inspectAnimationSequenceMotion } from '../src/core/game-asset-animation-sequence.mjs';
+import { encodePng } from '../src/core/game-asset-raster-tools.mjs';
+
+async function solidFrame(width, height, rgba, shiftX = 0) {
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 2; y < height - 2; y++) {
+    for (let x = 2 + shiftX; x < Math.min(width - 2, 6 + shiftX); x++) {
+      data.set(rgba, (y * width + x) * 4);
+    }
+  }
+  return encodePng({ width, height, data });
+}
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 function png(width, height) {
@@ -54,6 +65,35 @@ test('rejects unsupported image signatures and malformed dimensions', () => {
   assert.throws(()=>inspectRasterImage(png(10,10),'image/avif'),/GAME_ASSET_IMAGE_FORMAT_UNSUPPORTED/);
 });
 
+
+test('decoded sequences reject frozen or empty frames and measure real motion', async () => {
+  const still = await solidFrame(16, 16, [220, 80, 40, 255]);
+  const moved = await solidFrame(16, 16, [220, 80, 40, 255], 3);
+  const empty = await encodePng({ width: 16, height: 16, data: new Uint8ClampedArray(16 * 16 * 4) });
+  await assert.rejects(() => inspectAnimationSequenceMotion([
+    { bytes: still, contentType: 'image/png', width: 16, height: 16 },
+    { bytes: still, contentType: 'image/png', width: 16, height: 16 }
+  ]), /GAME_ASSET_SEQUENCE_FROZEN/);
+  await assert.rejects(() => inspectAnimationSequenceMotion([
+    { bytes: still, contentType: 'image/png', width: 16, height: 16 },
+    { bytes: empty, contentType: 'image/png', width: 16, height: 16 }
+  ]), /GAME_ASSET_SEQUENCE_FRAME_EMPTY/);
+  const motion = await inspectAnimationSequenceMotion([
+    { bytes: still, contentType: 'image/png', width: 16, height: 16 },
+    { bytes: moved, contentType: 'image/png', width: 16, height: 16 }
+  ]);
+  assert.equal(motion.schema, 'nyaninja/game-asset-animation-motion/v1');
+  assert.equal(motion.status, 'measured');
+  assert.equal(motion.frozen, false);
+  assert.ok(motion.maxChange > 0);
+  assert.ok(motion.maxCentroidJump > 0);
+  const webp = await inspectAnimationSequenceMotion([
+    { bytes: still, contentType: 'image/webp', width: 16, height: 16 },
+    { bytes: moved, contentType: 'image/webp', width: 16, height: 16 }
+  ]);
+  assert.equal(webp.status, 'not_run');
+  assert.equal(webp.reason, 'RASTER_WEBP_DECODE_UNSUPPORTED');
+});
 
 test('frame URLs resolve under both project preview and signed artifact base paths', () => {
   const a=asset('hero-idle-01','hero-idle-01.png',png(96,128));
