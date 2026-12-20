@@ -1895,7 +1895,7 @@ function showPausedRun(assistant,pendingRun,failure=null){
  const body=assistant.querySelector(".message-body");
  const code=failure?.code&&/^[A-Z0-9_]{3,80}$/.test(failure.code)?failure.code:null;
  const needsImage=pendingRun?.imageAttached===true&&pendingRun.imageAvailable!==true;
- finishTurn(assistant,{state:"warning",text:failure?"Kunde inte fortsätta än":needsImage?"Bilden behöver bifogas igen" :"Uppdrag pausat"});
+ finishTurn(assistant,{state:"warning",text:failure?"Kunde inte fortsätta än":needsImage?"Bilden behöver bifogas igen":"Pausad · väntar på ditt val"});
  setPlainBody(body,failure
   ?(RESUME_FAILURE_TEXT[code]||"Servern svarade"+(code?" "+code:" med ett fel")+".")+" Ingenting körs nu och inget har gjorts två gånger. Välj Fortsätt uppdraget för att försöka igen; redan sparade steg återanvänds."
   :needsImage
