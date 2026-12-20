@@ -250,3 +250,13 @@ test('non-enumerable task outcomes cannot bypass checkpoint evidence', () => {
   assert.equal(result.status, 'continue');
   assert.deepEqual(result.taskIds, ['inspect']);
 });
+
+test('expired or malformed owner approval permits cannot keep a mission waiting indefinitely', () => {
+  const action = { projectId: 'project-1', missionId: 'mission-1', planDigest: compiledPlan.planDigest, taskId: 'inspect' };
+  const actionDigest = createHash('sha256').update(canonicalJson(action)).digest('hex');
+  for (const expiresAt of ['2020-01-01T00:00:00.000Z', 'invalid']) {
+    const result = decide({ mission: mission({ state: 'waiting_for_approval', pendingApproval: { planDigest: compiledPlan.planDigest, actionDigest, expiresAt, permitId: 'permit-1', taskId: 'inspect' } }), approvalPermit: { status: 'pending', projectId: 'project-1', missionId: 'mission-1', ownerId: 'project-1', actionDigest, permitId: 'permit-1', expiresAt, action } });
+    assert.equal(result.status, 'blocked');
+    assert.equal(result.reason, 'MISSION_APPROVAL_PERMIT_EXPIRED_OR_INVALID');
+  }
+});
