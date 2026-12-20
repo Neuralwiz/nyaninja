@@ -5132,7 +5132,8 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
           : undefined;
         const publicError = error?.message === 'REPAIR_CONTROL_COORDINATOR_NOT_CONFIGURED' ? 'AGENT_COORDINATOR_NOT_READY' :
           error?.message === 'RUNNER_RECEIPT_SIGNING_KEY_INVALID' ? 'AGENT_RECEIPT_KEY_NOT_CONFIGURED' :
-          error?.message === 'XAI_RATE_LIMITED' ? 'XAI_RATE_LIMITED' : 'AGENT_RUN_FAILED';
+          error?.message === 'XAI_RATE_LIMITED' ? 'XAI_RATE_LIMITED' :
+          error?.code === 'COST_CEILING_EXCEEDED' ? 'COST_CEILING_EXCEEDED' : 'AGENT_RUN_FAILED';
         console.error('[NyaNinja] chat execution failed', { errorName, errorCode, diagnostic, debugStack });
         send('error', {
           error: publicError,
