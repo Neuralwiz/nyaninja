@@ -124,11 +124,11 @@ const mark = { pending: '[ ]', in_progress: '[>]', done: '[x]', blocked: '[!]', 
 
 export function planText(memory) {
   const plan = memory.plan.map(step => mark[step.status] + ' ' + step.id + '. ' + step.title + (step.note ? ' — ' + step.note : '')).join('\n');
-  const findings = memory.findings.map((finding, index) => (index + 1) + '. ' + finding.text + (finding.receipts.length ? ' (' + finding.receipts.join(', ') + ')' : '')).join('\n');
+  const findings = memory.findings.map((finding, index) => (index + 1) + '. ' + finding.text + (finding.receipts.length ? ' [receipt references, support not established: ' + finding.receipts.join(', ') + ']' : ' [unverified: no known receipt]')).join('\n');
   return [
     'Goal: ' + (memory.goal || '(not set)'),
     'Plan:\n' + (plan || '(no plan yet)'),
-    findings ? 'Findings:\n' + findings : '',
+    findings ? 'Agent findings (working notes, not verified facts):\n' + findings : '',
     memory.nextStep ? 'Next step: ' + memory.nextStep : ''
   ].filter(Boolean).join('\n');
 }
@@ -151,7 +151,7 @@ export function receiptDigest(receipts, limit = 60) {
 export function missionBrief(memory, receipts, { step, maxSteps, toolCalls, maxToolCalls, elapsedMs, reason = 'context_limit' } = {}) {
   return [
     'MISSION BRIEF — the conversation was compacted (' + reason + '). This brief, the owner messages above and the latest tool results below are your full working context. ' +
-      'Receipts listed here are authoritative records of completed work: do not repeat completed reads or actions; continue from the next open plan step.',
+      'Receipts listed here record attempted actions and their reported status, not proof of every claim. Check status and scope before relying on them. Do not repeat verified completed actions; reconcile failed or uncertain actions before continuing.',
     planText(memory),
     'Progress: step ' + step + ' of ' + maxSteps + ', ' + toolCalls + ' of ' + maxToolCalls + ' tool calls used, ' + Math.round((elapsedMs ?? 0) / 1000) + ' s elapsed.',
     'Receipts so far (newest last):\n' + (receiptDigest(receipts) || '(none)')
