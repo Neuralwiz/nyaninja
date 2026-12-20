@@ -662,6 +662,8 @@ export async function runAgent({
    emit({type:'agent.forced_answer_ignored',step,reason:forceFinal});
    return {status:'blocked',reason:forceFinal==='LAST_STEP'?'STEP_BUDGET':forceFinal,receipts:allReceipts,journal,...(mission?{mission}:{})};
   }
+  // A valid batch ends the consecutive protocol-error streak.
+  protocolRecoveries=0;
   const callsWithIds=response.calls.map((call,index)=>({...call,id:typeof call?.id==='string'&&call.id?call.id:'local-'+step+'-'+(index+1)}));
   lastStepStart=messages.length;
   // Consume each settled receipt once, before the next dispatch and before checkpointing.
@@ -734,7 +736,13 @@ export async function runAgent({
     emit({type:'agent.plan_updated',step,goal:mission.goal,plan:mission.plan,findings:mission.findings.length,nextStep:mission.nextStep,openSteps:open});
     continue;
    }
-   toolCalls++; if(toolCalls>policy.maxToolCalls){await drain();return {status:'blocked',reason:'TOOL_CALL_BUDGET',receipts:allReceipts,journal};}
+   if(toolCalls>=policy.maxToolCalls){
+    const early=await drain();if(early)return early;
+    dispatchHold='TOOL_CALL_BUDGET';
+    messages.push({role:'tool',name:call.name,toolCallId:call.id,content:bounded({status:'not_run',reason:dispatchHold})});
+    continue;
+   }
+   toolCalls++;
    const tool=registry.get(call?.name);
    const requestedToolName=String(call?.name||'unknown');
    const suppressedReason=suppressedTools.get(requestedToolName);
