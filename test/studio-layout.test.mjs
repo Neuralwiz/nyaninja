@@ -104,7 +104,7 @@ test("Assistant answers stream in calm batches and render safe, attributed inlin
   assert.match(appScript, /img\.referrerPolicy="no-referrer"/);
   assert.match(appScript, /Math\.min\(4,heading\[1\]\.length\+1\)/, "Markdown headings keep a restrained chat hierarchy");
   assert.match(atlasCssSource, /\.chat-inline-image/);
-  assert.match(atlasCssSource, /78ch/);
+  assert.match(atlasCssSource, /72ch/);
   assert.match(atlasCssSource, /\.message-body\.markdown h2/);
 });
 
@@ -477,7 +477,7 @@ test("Chat and composer use restrained workbench surfaces without losing the mob
   assert.equal(experienceDecl(".studio .prompt-row", "border-radius"), "21px");
   assert.match(experienceDecl(".prompt-row:focus-within", "box-shadow"), /var\(--accent-soft\)/);
   assert.equal(experienceDecl(".studio .chat-message.user", "box-shadow") ?? decl(".studio .chat-message.user", "box-shadow") ?? "none", "none");
-  assert.equal(experienceDecl(".studio .chat-message.assistant", "max-width"), "min(100%,78ch)");
+  assert.equal(experienceDecl(".studio .chat-message.assistant", "max-width"), "min(100%,72ch)");
   assert.equal(experienceDecl(".studio .send", "border-radius"), "14px");
   assert.ok(parseFloat(experienceDecl(".studio .send", "min-width")) >= 44);
 });
@@ -629,11 +629,11 @@ test("Browser handoff is a calm owner action with a concise destination and same
 });
 
 test("Studio chat and live stream keep a calm reading rhythm without nested crowding", () => {
-  assert.equal(experienceDecl(".studio .chat-log.active", "gap"), "clamp(30px,4vh,42px)", "conversation turns keep a measured, consistent rhythm");
+  assert.equal(experienceDecl(".studio .chat-log.active", "gap"), "clamp(18px,2.6vh,28px)", "conversation turns keep a compact Cursor-like rhythm");
   assert.match(experienceDecl(".chat-log", "padding"), /^clamp\(26px,4.2vh,46px\)/, "the transcript has breathing room without losing usable height");
-  assert.equal(experienceDecl(".studio .chat-message.user", "max-width"), "min(78%,680px)", "user bubbles stay compact and readable");
-  assert.equal(experienceDecl(".studio .chat-message.assistant", "max-width"), "min(100%,78ch)", "assistant answers keep an editorial reading width");
-  assert.equal(experienceDecl(".studio .chat-message", "line-height"), "1.78", "long answers remain comfortable without looking loose");
+  assert.equal(experienceDecl(".studio .chat-message.user", "max-width"), "min(78%,640px)", "user bubbles stay compact and readable");
+  assert.equal(experienceDecl(".studio .chat-message.assistant", "max-width"), "min(100%,72ch)", "assistant answers keep a single readable column");
+  assert.equal(experienceDecl(".studio .chat-message", "line-height"), "1.55", "long answers stay compact without looking cramped");
   assert.equal(decl(".turn-panel", "max-height"), "min(34dvh, 320px)", "the live timeline cannot dominate the transcript");
   assert.equal(decl(".turn-panel", "max-height", "(max-width: 700px)"), "30dvh", "the timeline yields more space to the conversation on phones");
   assert.equal(decl(".turn-step", "min-height"), "28px", "timeline rows remain compact");
@@ -696,7 +696,7 @@ test("Atlas chat-first experience keeps the conversation calm, readable and prev
   assert.ok(atlas.includes("@media (prefers-reduced-motion:reduce)"));
   assert.doesNotMatch(atlas, /!important/);
   assert.match(atlas, /\.starters \{ width:min\(100%,620px\); display:grid; grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/, "the start actions form a compact, balanced two-column grid");
-  assert.match(atlas, /\.studio \.ninja-emblem \{ width:34px; opacity:\.68; \}/, "the brand mark stays understated instead of dominating the start screen");
+  assert.match(atlas, /\.studio \.ninja-emblem \{ width:28px; opacity:\.72; \}/, "the brand mark stays understated instead of dominating the start screen");
   assert.match(atlas, /@media \(max-width:360px\)[\s\S]*?\.starters \{ grid-template-columns:1fr; \}/, "very narrow phones retain a readable single-column fallback");
 });
 

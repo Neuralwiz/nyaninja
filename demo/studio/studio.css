@@ -52,7 +52,7 @@
 
   /* The one accent: lantern light. Brand, live state and links only. */
   --accent: #9aaaff;
-  --accent-strong: #e5e5e5;
+  --accent-strong: #c5ceff;
   --accent-soft: rgba(190, 190, 190, .105);
   --accent-line: rgba(190, 190, 190, .25);
   --accent-glow: rgba(190, 190, 190, .12);
@@ -166,9 +166,7 @@ svg { display: block; }
   min-height: 100svh;
   overflow: hidden;
   isolation: isolate;
-  background: radial-gradient(1100px 560px at 58% -14%, rgba(201, 141, 103, .105), transparent 64%),
-    radial-gradient(900px 600px at 100% 110%, rgba(190, 190, 190, .025), transparent 60%),
-    var(--ink-0);
+  background: var(--ink-0);
 }
 
 .studio-header {
@@ -181,10 +179,10 @@ svg { display: block; }
   gap: 10px;
   padding: var(--safe-top) max(var(--studio-gutter), env(safe-area-inset-right, 0px)) 0 max(calc(var(--studio-gutter) - 8px), env(safe-area-inset-left, 0px));
   border-bottom: 1px solid var(--line-1);
-  background: rgba(8, 10, 15, .88);
-  backdrop-filter: blur(22px) saturate(135%);
-  -webkit-backdrop-filter: blur(22px) saturate(135%);
-  border-bottom-color: rgba(220, 229, 244, .07);
+  background: var(--ink-0);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-bottom-color: var(--line-1);
 }
 .studio-brand { flex: 0 1 auto; display: flex; align-items: center; gap: 9px; min-width: 0; overflow: hidden; color: var(--text-1); }
 .studio-brand-context {
@@ -374,10 +372,10 @@ svg { display: block; }
   text-align: center;
 }
 .ninja-emblem {
-  width: 48px;
-  opacity: 1;
-  filter: drop-shadow(0 10px 24px rgba(0, 0, 0, .4));
-  animation: emblem-arrive .7s var(--ease) both;
+  width: 28px;
+  opacity: .72;
+  filter: none;
+  animation: none;
   position: relative;
 }
 .ninja-emblem svg { width: 100%; height: auto; }
@@ -385,16 +383,14 @@ svg { display: block; }
 .emblem-band { fill: url(#emblemBand); }
 .emblem-eye { fill: var(--ink-0); }
 .home-prompt-title {
-  margin-top: 22px;
-  color: transparent;
-  font-size: clamp(30px, 3.2vw, 42px);
-  font-weight: 620;
-  line-height: 1.08;
-  letter-spacing: -.045em;
+  margin-top: 18px;
+  color: var(--text-1);
+  font-size: clamp(26px, 2.4vw, 34px);
+  font-weight: 540;
+  line-height: 1.12;
+  letter-spacing: -.035em;
   text-wrap: balance;
-  background: linear-gradient(180deg, #ffffff 30%, #b9c2e6);
-  -webkit-background-clip: text;
-  background-clip: text;
+  background: none;
 }
 .home-sub { max-width: 54ch; margin-top: 10px; color: var(--text-3); font-size: 15px; line-height: 1.55; text-wrap: pretty; }
 /* Saved games: the home shelf and "Mina spel". */
@@ -627,16 +623,7 @@ svg { display: block; }
   overflow-y: auto;
 }
 /* The home drawing is fixed to the empty conversation, never the active transcript. */
-.home-contours {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 100%;
-  height: 100%;
-  opacity: .64;
-  pointer-events: none;
-  mask-image: linear-gradient(transparent, black 24%, black 70%, transparent);
-}
+.home-contours { display: none; }
 .starters { display: flex; flex-wrap: wrap; justify-content: center; width: min(780px, 100%); gap: 8px; margin-top: 26px; }
 .starter {
   min-height: 38px;
