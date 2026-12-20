@@ -53,7 +53,7 @@ import { runArtifactPlaytest } from '../adapters/game/artifact-playtest.mjs';
 import { extractGameClaims, compactLedger, ledgerRepairBrief } from '../core/game-claim-ledger.mjs';
 import { validateGameRequirementContract, assertGameDesignReady, isGameWorkIntent } from '../core/game-requirement-contract.mjs';
 import { validateRequirementContract } from '../core/requirement-contract.mjs';
-import { createProjectFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, playtestStatusLabel, createGameRuntimeKitTool, createGameMomentsTool, createSlotDesignMathTool, needsClosingRetest, closingRetestReceipt } from './game-proof-integration.mjs';
+import { observeGameBuild, gameFeedback, createProjectFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, playtestStatusLabel, createGameRuntimeKitTool, createGameMomentsTool, createSlotDesignMathTool, needsClosingRetest, closingRetestReceipt } from './game-proof-integration.mjs';
 import { createNyaNinjaRuntime } from '../core/runtime.mjs';
 import { createXaiResponsesModel } from '../repair/xai-responses-model.mjs';
 import { runXaiSearchRequest } from './xai-search-adapter.mjs';
@@ -1677,11 +1677,29 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     }
     return computeAssetInventoryDigest(assets.filter(asset => (asset.scope ?? 'game') === scope));
   };
-  let projectBuildAttempts = 0;
+  const previousObservations = [];
+  if (executionAgent && projectCoordinator && missionId && gameRequirementContract && isGameWorkIntent(gameGoal) && chatWorkspaceRevision > 0) {
+    // Limit historical work independently of project size. Never hydrate another
+    // project's journal or replay historical tool calls as current receipts.
+    const sources = [{missionId, events:missionContext.events}, ...priorMissionEvents];
+    const recent = sources.flatMap(source => (source.events ?? []).filter(e => e.type === 'mission.agent_run_completed')
+      .map(e => ({missionId: source.missionId, runId:e.payload?.runId})).reverse())
+      .filter(ref => ref.runId !== runId && /^[A-Za-z0-9_-]{1,160}$/.test(ref.runId ?? '')).slice(0,2);
+    for (const ref of recent.reverse()) {
+      try {
+        previousObservations.push(...await projectCoordinator.listGameplayObservations({
+          ...ref, projectId, contractDigest: gameRequirementContract.digest
+        }));
+      } catch { emit({type:'gameplay.baseline_unavailable'}); }
+    }
+  }
+  let projectBuildAttempts = runtime.journal.entries.filter(row => row.kind === 'tool' &&
+    row.name === 'project_build' && row.status !== 'duplicate' && !row.output?.reusedForUnchangedRevision &&
+    row.output?.mode !== 'genre_gate' && row.output?.mode !== 'blocked').length;
   // Six distinct builds per run, plus one closing build reserved for the final change so the last
   // fix is always built and playtested instead of being reported as "in the source, not rebuilt".
   const MAX_PROJECT_BUILD_ATTEMPTS = 6;
-  let closingBuildUsed = false;
+  let closingBuildUsed = runtime.journal.entries.some(row => row.name === 'project_build' && row.output?.closingRetest === true);
   // Set only while the run itself performs the closing retest after the model has finished.
   let closingRetestRequested = false;
   let lastBuiltRevision = null;
@@ -2365,14 +2383,16 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         let renderedAnimationAssets = [];
         let renderedSpriteAssets = [];
         let renderEvidenceStatus = 'not_run';
-        const gameClaims = extractGameClaims(ownerGoal, { hasGeneratedArt, usesMoments, usesNyaSlot: Boolean(slotSpec) });
+        const claimGoal = gameRequirementContract?.intent && shouldResumeRepairVerification(body.message)
+          ? gameRequirementContract.intent : ownerGoal;
+        const gameClaims = extractGameClaims(claimGoal, { hasGeneratedArt, usesMoments, usesNyaSlot: Boolean(slotSpec) });
         if ((gameClaims.length || gameRequirementContract?.objectives?.length) && artifactPreview && browserEvidence.status !== 'failed') {
           try {
             const playtest = await runArtifactPlaytest({
               executeBrowser: code => executionAgent.executeBrowserScoped({ missionFence: currentMissionRunFence(), code }),
               artifactUrl: artifactPreview.url,
               artifactDigest: artifactCapture.manifest.artifactDigest,
-              claims: gameClaims, ownerGoal, requirementContract: gameRequirementContract, slotSpec, emit
+              claims: gameClaims, ownerGoal: claimGoal, requirementContract: gameRequirementContract, slotSpec, emit
             });
             claimLedger = playtest.ledger;
             renderedAnimationAssets = collectRenderedAnimationAssetEvidence(playtest.run);
@@ -2540,6 +2560,16 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             note: 'This preview serves index.html from the durable source workspace, not the captured build output.'
           }
         };
+        if (claimLedger && gameRequirementContract && !signal?.aborted) {
+          try {
+            const quality = await observeGameBuild({
+              build: completedBuild, contract: gameRequirementContract, fence: currentMissionRunFence(),
+              journal: runtime.journal, coordinator: projectCoordinator, previous: previousObservations,
+              currentAssetDigest, isAvailable: name => registry.get(name)?.availability === true, emit
+            });
+            if (quality) completedBuild.qualityFeedback = quality;
+          } catch { emit({type:'gameplay.quality_observation_unavailable'}); }
+        }
         projectBuildResults.set(buildKey, completedBuild);
         return completedBuild;
       },
@@ -2547,7 +2577,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         const screenshot = output?.browserRun?.result?.screenshot;
         const safeBrowser = output?.browserRun ? {
           status: output.browserRun.status,
-          inspection: output.browserRun.result?.inspection ?? null,
+          inspection: output.browserRun.result?.inspection ? { ...output.browserRun.result.inspection, url:null } : null,
           screenshot: screenshot ? {
             captured: true, mediaType: screenshot.mediaType,
             bytes: Math.floor((screenshot.data?.length ?? 0) * 3 / 4)
@@ -2600,11 +2630,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           artifactPreview: output?.artifactPreview?.status === 'available'
             ? { ...output.artifactPreview, url: null, capabilityOmittedFromReceipt: true }
             : output?.artifactPreview,
+          browserEvidence: output?.browserEvidence ? { ...output.browserEvidence, url:null } : null,
           browserRun: output?.browserRun ? {
             status: output.browserRun.status,
             result: {
               type: 'build_artifact_browser_run',
-              inspection: output.browserRun.result?.inspection ?? null,
+              inspection: output.browserRun.result?.inspection ? { ...output.browserRun.result.inspection, url:null } : null,
               screenshot: screenshot ? {
                 mediaType: screenshot.mediaType,
                 bytes: Math.floor((screenshot.data?.length ?? 0) * 3 / 4),
@@ -3039,6 +3070,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     registry.register({ ...createSlotDesignMathTool({ projectCoordinator, emit }), availability: slotRequested, availabilityReason: slotRequested ? null : 'SLOT_GAME_MODE_NOT_REQUESTED' });
     registry.register(createGameQualityDirectorTool({
       emit,
+      suggestionsOnly: true,
       isToolAvailable: name => Boolean(registry.get(name)?.availability),
       persistDecision: async decision => {
         if (!missionId || !missionRunStarted) throw new Error('MISSION_JOURNAL_UNAVAILABLE');
@@ -4533,7 +4565,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     authorizeTool: authorizeChatTool,
     answerPolicy: withGameLedgerAnswerPolicy(chatAnswerPolicy({ sourceEvidence: researchEvidence })),
     initialInspection,
-    projectFeedback: engineering ? engineeringFeedback : null,
+    projectFeedback: engineering ? engineeringFeedback : isGameWorkIntent(gameGoal)
+      ? (rows, revision) => gameFeedback(rows, revision, previousObservations.at(-1), gameRequirementContract?.digest)
+      : null,
+    capabilityGraph: runtime.getCapabilityGraph({ gameplay: Boolean(executionAgent && projectCoordinator &&
+      missionId && isGameWorkIntent(gameGoal) && typeof projectCoordinator.attestGameplayObservation === 'function') }),
     finishGuard: engineering ? (rows, { workspaceRevision }) =>
       engineeringGuard(engineeringFeedback(rows, workspaceRevision), rows)
       : executionAgent && projectCoordinator ? createProjectFinishGuard({
@@ -4565,8 +4601,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       emit({ type: 'build.closing_retest_started' });
       closingRetestRequested = true;
       try {
-        const output = await buildTool.execute({ includeTests: true });
-        result = { ...result, receipts: [...(result.receipts ?? []), closingRetestReceipt(output)] };
+        const decision = await authorizeChatTool({ tool: buildTool, arguments: { includeTests: true } });
+        if (!decision.allowed || signal?.aborted) throw new Error('CLOSING_RETEST_NOT_AUTHORIZED');
+        const build = await buildTool.execute({ includeTests: true });
+        const output = { ...buildTool.toReceiptOutput({output:build}), closingRetest:true };
+        const saved = await runtime.journal.append({ ...closingRetestReceipt(output),
+          contractDigest:buildTool.contractDigest, input:{includeTests:true} });
+        result = { ...result, receipts: [...(result.receipts ?? []), {...saved,closingRetest:true}] };
         emit({ type: 'build.closing_retest_completed', status: output?.status ?? null,
           verdict: output?.claimLedger?.verdict ?? null, proven: output?.claimLedger?.summary?.proven ?? null,
           total: output?.claimLedger?.summary?.total ?? null });
@@ -4675,8 +4716,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     try {
       await appendChatMissionEvent(projectCoordinator, {
         projectId, missionId, runId, attemptId, type: 'mission.agent_activity',
-        idempotencyKey: 'mission.artifact-evidence:' + runId + ':' + attemptId + ':' +
-          createHash('sha256').update(JSON.stringify({
+        idempotencyKey: 'mission.artifact-evidence:' + createHash('sha256').update(JSON.stringify({
+            runId, attemptId,
             evidenceDigests: items.map(item => item.details.artifactEvidenceDigest ?? null),
             unavailable: missionArtifactEvidenceUnavailable,
             dropped: missionArtifactEvidenceDropped

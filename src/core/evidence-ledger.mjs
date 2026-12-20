@@ -41,42 +41,53 @@ export function createEvidenceLedger({ journal, signingKey = null, keyId = null,
 
   return Object.freeze({
     async append(input) {
-      validateInput(input);
-      const createdAt = input.createdAt ?? now().toISOString();
-      if (typeof createdAt !== 'string' || !Number.isFinite(Date.parse(createdAt))) throw new Error('EVIDENCE_TIMESTAMP_INVALID');
-      const evidence = Object.freeze({
-        schema: EVIDENCE_SCHEMA,
-        evidenceId: input.evidenceId ?? 'ev_' + randomUUID(),
-        runId: input.runId,
-        projectId: input.projectId,
-        missionId: input.missionId ?? null,
-        kind: input.kind,
-        status: input.status,
-        subject: Object.freeze({ type: input.subjectType, id: input.subjectId }),
-        digests: Object.freeze({
-          source: input.sourceDigest ?? null,
-          artifact: input.artifactDigest ?? null,
-          evaluator: input.evaluatorDigest ?? null,
-          environment: input.environmentDigest ?? null
-        }),
-        references: Object.freeze((input.references ?? []).map(ref => Object.freeze({ kind: ref.kind, id: ref.id, digest: ref.digest ?? null }))),
-        createdAt
-      });
-      const signature = signingKey
-        ? Object.freeze({ algorithm: 'HMAC-SHA256', keyId, value: mac(signingKey, signedBytes(evidence, keyId)) })
-        : null;
-      const receipt = await journal.append({
-        kind: 'evidence',
-        name: input.kind,
-        status: input.status,
-        input: { evidence },
-        output: { signature, signatureStatus: signature ? 'signed' : 'unsigned' },
-        startedAt: createdAt,
-        finishedAt: createdAt
-      });
-      return Object.freeze({ evidence, signature, receipt });
+      const entry = prepareEvidenceEntry(input, { signingKey, keyId, now });
+      const receipt = await journal.append(entry);
+      return Object.freeze({ evidence: entry.input.evidence, signature: entry.output.signature, receipt });
     }
   });
+}
+
+// The project coordinator can sign without exporting its key. The caller appends
+// the prepared entry through the one hydrated run journal.
+export function prepareEvidenceEntry(input, { signingKey, keyId, now = () => new Date() }) {
+  if (signingKey != null && (!Buffer.isBuffer(signingKey) || signingKey.length < 32 || typeof keyId !== 'string' || !keyId.trim())) {
+    throw new Error('EVIDENCE_SIGNING_KEY_INVALID');
+  }
+
+  validateInput(input);
+  const createdAt = input.createdAt ?? now().toISOString();
+  if (typeof createdAt !== 'string' || !Number.isFinite(Date.parse(createdAt))) throw new Error('EVIDENCE_TIMESTAMP_INVALID');
+  const evidence = Object.freeze({
+    schema: EVIDENCE_SCHEMA,
+    evidenceId: input.evidenceId ?? 'ev_' + randomUUID(),
+    runId: input.runId,
+    projectId: input.projectId,
+    missionId: input.missionId ?? null,
+    kind: input.kind,
+    status: input.status,
+    subject: Object.freeze({ type: input.subjectType, id: input.subjectId }),
+    digests: Object.freeze({
+      source: input.sourceDigest ?? null,
+      artifact: input.artifactDigest ?? null,
+      evaluator: input.evaluatorDigest ?? null,
+      environment: input.environmentDigest ?? null
+    }),
+    references: Object.freeze((input.references ?? []).map(ref => Object.freeze({ kind: ref.kind, id: ref.id, digest: ref.digest ?? null }))),
+    createdAt
+  });
+  const signature = signingKey
+    ? Object.freeze({ algorithm: 'HMAC-SHA256', keyId, value: mac(signingKey, signedBytes(evidence, keyId)) })
+    : null;
+  return {
+    kind: 'evidence',
+    name: input.kind,
+    status: input.status,
+    input: { evidence },
+    output: { signature, signatureStatus: signature ? 'signed' : 'unsigned' },
+    startedAt: createdAt,
+    finishedAt: createdAt
+  };
 }
 
 export function verifyEvidenceEntry(entry, { verificationKey = null, expectedKeyId = null } = {}) {

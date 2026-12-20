@@ -569,7 +569,7 @@ export function reduceMission(current, event) {
         const details = item?.details ?? {};
         if (!isRecord(item) || item.index !== payload.firstActivityIndex + index ||
             typeof item.activityType !== 'string' ||
-            !/^(?:agent|workspace|execution|build|browser|project|gameplay|repair)\.[a-z0-9_.-]{1,72}$/.test(item.activityType) ||
+            !/^(?:(?:agent|workspace|execution|build|browser|project|gameplay|repair)\.[a-z0-9_.-]{1,72}|game\.saved|slot\.math_(?:started|completed))$/.test(item.activityType) ||
             typeof item.label !== 'string' || !item.label.trim() || item.label.length > 220 ||
             /[\u0000-\u001f\u007f]/.test(item.label) ||
             !['working', 'success', 'warning', 'error'].includes(item.tone) ||
@@ -641,8 +641,8 @@ export function reduceMission(current, event) {
           } else if (key === 'assetAudit') {
             const counters = ['checked', 'verified', 'failed', 'omittedCount', 'missingReferenceCount',
               'unboundCount', 'gameObjectNotFoundCount', 'unreferencedCount', 'invalidAnimationBindingCount',
-              'missingFromBuildCount', 'browserLoadFailureCount'];
-            if (!isRecord(value) || !['verified', 'failed', 'not_run', 'not_applicable'].includes(value.status) ||
+              'missingFromBuildCount', 'browserLoadFailureCount', 'animationNotObservedCount', 'animationProvenanceMismatchCount'];
+            if (!isRecord(value) || !['verified', 'failed', 'inconclusive', 'not_run', 'not_applicable'].includes(value.status) ||
                 Object.keys(value).some(field => field !== 'status' && !counters.includes(field)) ||
                 counters.some(field => value[field] != null && (!Number.isSafeInteger(value[field]) || value[field] < 0))) {
               fail('MISSION_ACTIVITY_DETAIL_INVALID');

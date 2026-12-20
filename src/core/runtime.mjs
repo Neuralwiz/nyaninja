@@ -452,7 +452,7 @@ export function createNyaNinjaRuntime({
     return [...byId.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   };
 
-  const getCapabilityGraph = () => createCapabilityGraph({
+  const getCapabilityGraph = ({gameplay = false} = {}) => createCapabilityGraph({
     capabilities: [
       {
         id: 'run-journal', version: '1.0.0', domain: 'perception', title: 'Canonical run journal',
@@ -505,8 +505,14 @@ export function createNyaNinjaRuntime({
         description: 'Runs tool steps, consumes strategy feedback and records bounded checkpoint state.',
         maturity: { implementation: 'present', integration: 'connected', verification: 'passed', deployment: 'unverified' },
         inputs: [{ id: 'strategy-decisions', type: 'nyaninja.agent.strategy-decisions.v1' },
-          { id: 'readiness', type: 'nyaninja.reality.projection.v1' }],
-        outputs: [{ id: 'tool-receipts', type: 'nyaninja.agent.tool-receipts.v1' }],
+          { id: 'readiness', type: 'nyaninja.reality.projection.v1' },
+          ...(gameplay ? [{id:'quality', type:'nyaninja.game.quality-decision.v1'}] : [])],
+        outputs: [{ id: 'tool-receipts', type: 'nyaninja.agent.tool-receipts.v1' },
+          ...(gameplay ? [
+            {id:'playtest', type:'nyaninja.game.claim-ledger.v1'},
+            {id:'requirements', type:'nyaninja.game.contract.v1'},
+            {id:'objectives', type:'nyaninja.game.claim-bindings.v1'}
+          ] : [])],
         evidence: [{ kind: 'source', ref: 'src/core/agent-loop.mjs' }, { kind: 'test', ref: 'test/agent-loop.test.mjs' }]
       },
       {
@@ -527,8 +533,8 @@ export function createNyaNinjaRuntime({
       },
       {
         id: 'gameplay-reality-feedback', version: '1.0.0', domain: 'reality', title: 'Gameplay reality feedback adapter',
-        description: 'Maps artifact-bound playtest claims into quality decisions; not yet registered as a live runtime path.',
-        maturity: { implementation: 'present', integration: 'not_connected', verification: 'passed', deployment: 'unverified' },
+        description: 'Maps artifact-bound playtest claims into quality decisions when a game Worker supplies the authenticated build adapter.',
+        maturity: { implementation: 'present', integration: gameplay ? 'connected' : 'not_connected', verification: 'passed', deployment: 'unverified' },
         inputs: [
           { id: 'claim-ledger', type: 'nyaninja.game.claim-ledger.v1' },
           { id: 'contract', type: 'nyaninja.game.contract.v1' },
@@ -539,6 +545,14 @@ export function createNyaNinjaRuntime({
       }
     ],
     connections: [
+      ...(gameplay ? [
+        ...[['playtest','claim-ledger'],['requirements','contract'],['objectives','bindings']].map(([from,to]) => ({
+          from:{capability:'agent-loop',port:from}, to:{capability:'gameplay-reality-feedback',port:to},
+          evidence:'project_build supplies a signed playtest and exact project objective bindings'
+        })),
+        {from:{capability:'gameplay-reality-feedback',port:'quality-decision'}, to:{capability:'agent-loop',port:'quality'},
+          evidence:'Worker passes journal-derived gameFeedback to the model and finish guard'}
+      ] : []),
       { from: { capability: 'run-journal', port: 'entries' }, to: { capability: 'cognitive-attention', port: 'journal' }, evidence: 'evaluateMissionReadiness derives signals from sharedJournal.entries' },
       { from: { capability: 'cognitive-attention', port: 'ranked' }, to: { capability: 'mission-posture', port: 'attention' }, evidence: 'evaluateMissionReadiness maps ranked attention into scoped posture signals' },
       { from: { capability: 'run-journal', port: 'entries' }, to: { capability: 'predictive-reality', port: 'journal' }, evidence: 'buildPredictiveRealitySnapshot reconciles the shared RunJournal' },

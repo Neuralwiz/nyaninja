@@ -22,6 +22,7 @@
     "repair:adversarial-promote-rollback": "node scripts/promote-rollback-adversarial-repair-proof.mjs",
     "repair:exp001-to-chg001": "node scripts/run-exp001-to-chg001.mjs",
     "game:browser-proof": "node scripts/run-browser-game-proof.mjs",
+    "game:mission-proof": "node scripts/run-mission-game-proof.mjs",
     "verify:proof": "node scripts/nyaninja-verify.mjs",
     "proof:bundle": "node scripts/create-proof-bundle.mjs",
     "proof:sign": "node scripts/sign-proof-bundle.mjs",

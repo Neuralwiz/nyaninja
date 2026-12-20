@@ -20,7 +20,8 @@ The graph is immutable, bounded, deterministic and content-digested. It reports 
 
 ## Current runtime graph
 
-The runtime currently declares nine capabilities and ten typed connections. Eight nodes are connected into runtime paths. One deliberately visible node is an implemented adapter that is not yet connected to the live runtime.
+The base runtime declares nine capabilities and ten typed connections. Game Missions with a signing coordinator and execution adapter add four connections between the Operator and game feedback.
+
 
 | Capability | Domain | Inputs → outputs | Integration |
 |---|---|---|---|
@@ -32,7 +33,7 @@ The runtime currently declares nine capabilities and ten typed connections. Eigh
 | `agent-loop` | Execution / control | strategy decisions + predictive readiness → tool receipts | Connected |
 | `progress-ledger` | Learning / feedback | tool receipts → progress transitions | Connected |
 | `mission-inertia` | Adaptation | progress transitions → strategy decisions | Connected |
-| `gameplay-reality-feedback` | Game reality / quality | claim ledger + contract + bindings → quality decision | **Not connected** |
+| `gameplay-reality-feedback` | Game reality / quality | claim ledger + contract + bindings → quality decision | Connected in equipped game Missions |
 
 ### Chain A — sense, prepare and regulate execution
 
@@ -72,11 +73,9 @@ Mission Inertia
 
 The Agent Loop feeds current-step receipts into the Progress Ledger. The ledger distinguishes resolved, shifted, progressed, stagnated and regressed outcomes. Mission Inertia consumes those deterministic transitions and returns bounded probe, freeze/escalate or resume guidance to the same Agent Loop. Checkpoint state preserves continuity. This is a local strategy feedback cycle, not a system-wide stop and not a permission grant.
 
-### Deliberately visible missing connection — game reality feedback
+### Game feedback in the Worker
 
-`gameplay-reality-feedback` adapts artifact-bound claims and explicit objective bindings into a quality decision. It exists and has tests, but it is not registered as a live runtime path in this graph. Keeping it visible as `not_connected` makes the missing bridge explicit instead of implying that a standalone adapter is already part of the end-to-end game loop. The graph reports its three required inputs (claim ledger, contract and explicit bindings) as unconnected.
-
-Its future integration must preserve artifact identity, claim provenance, explicit goal-to-claim bindings, independent verification and the distinction between `not_run`, `failed` and `proven`.
+The Worker supplies the bound playtest ledger, restored contract and explicit objective bindings to `gameplay-reality-feedback`. A quality decision feeds the same Agent Loop. The generic runtime keeps these ports unconnected. See [Proof-carrying games](proof-carrying-games.md) for the trust boundary and local browser proof.
 
 ## Maturity and safety rules
 
@@ -102,7 +101,7 @@ The graph has descriptive authority only:
 The repository also contains project intelligence, browser perception, terminal/build execution, game asset inspection and production, gameplay probes, repair/evaluation, Mission memory, causal learning, specialist delegation and Runner Bridge modules. They should be added only after their actual runtime entry points, typed inputs/outputs and evidence paths have been traced. A file existing is not enough.
 
 Priority connections:
-1. Connect gameplay observations to artifact-bound claims, the quality director and an independent verifier.
+1. Independently verify gameplay beyond the project’s own telemetry.
 2. Connect project/browser observations to the same Mission/run evidence lifecycle.
 3. Connect repair candidates to frozen baselines, holdout evaluation, approval and promotion receipts.
 4. Connect specialist capabilities through explicit contracts and shared Mission/run correlation.

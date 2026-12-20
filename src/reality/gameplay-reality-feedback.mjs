@@ -1,3 +1,4 @@
+import { compareExperiment, compareRuntimeExperiment } from '../core/experiment-comparison.mjs';
 import { evaluateGameQualityDecision } from '../core/game-quality-director.mjs';
 
 export const GAMEPLAY_REALITY_FEEDBACK_SCHEMA = 'nyaninja/gameplay-reality-feedback/v1';
@@ -127,21 +128,25 @@ export function compareGameplayRealityRuns({ baseline, candidate } = {}) {
     fail('GAMEPLAY_COMPARISON_CLAIM_SET_MISMATCH');
   }
 
-  const rows = ids.map(id => {
+  if (!ids.length) fail('GAMEPLAY_COMPARISON_CLAIMS_INVALID');
+  const metrics = map => Object.fromEntries([...map].flatMap(([id, row]) =>
+    row.status === 'proven' ? [[id, 1]] : row.status === 'failed' ? [[id, 0]] : []));
+  const objectives = ids.map(id => ({ id, direction: 'max' }));
+  const comparison = baseline.scenarioDigest || candidate.scenarioDigest
+    ? compareRuntimeExperiment({ objectives, baseline: { ...baseline, metrics: metrics(before) },
+        candidate: { ...candidate, metrics: metrics(after) } })
+    : compareExperiment({ objectives, baseline: metrics(before), candidate: metrics(after) });
+  const rows = comparison.results.map(({ id, status }) => {
     const prior = before.get(id), next = after.get(id);
     if ((prior.scenario ?? null) !== (next.scenario ?? null)) {
       fail('GAMEPLAY_COMPARISON_SCENARIO_MISMATCH');
     }
-    const improved = prior.status !== 'proven' && next.status === 'proven';
-    const regressed = prior.status === 'proven' && next.status === 'failed';
-    const unresolved = next.status !== 'proven' && next.status !== 'failed';
     return {
       id,
       scenario: next.scenario ?? null,
       baseline: prior.status,
       candidate: next.status,
-      outcome: regressed ? 'regression' : improved ? 'improvement'
-        : unresolved ? 'unresolved' : 'unchanged',
+      outcome: status === 'inconclusive' ? 'unresolved' : status,
       baselineArtifactDigest: baseline.artifactDigest,
       candidateArtifactDigest: candidate.artifactDigest
     };
@@ -153,7 +158,7 @@ export function compareGameplayRealityRuns({ baseline, candidate } = {}) {
   const candidateComplete = rows.every(row => row.candidate === 'proven');
   const status = regressions.length ? 'candidate_regressed'
     : candidateFailures.length ? 'repair_required'
-      : candidateComplete ? 'candidate_ready_for_review'
+      : candidateComplete && !unresolved.length ? 'candidate_ready_for_review'
         : 'evidence_required';
 
   return Object.freeze({
@@ -175,6 +180,8 @@ export function compareGameplayRealityRuns({ baseline, candidate } = {}) {
     improvements,
     unresolved,
     rows,
+    recommendation: comparison.recommendation === 'review_candidate' && status !== 'candidate_ready_for_review'
+      ? 'collect_evidence' : comparison.recommendation,
     promotion: 'not_performed',
     caveat: 'A clean matched playtest makes a candidate eligible for review only. It does not establish fun, balance, general quality, or deployment approval.'
   });

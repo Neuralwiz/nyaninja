@@ -164,3 +164,12 @@ test('director refuses actions that are not registered in the current Operator',
   const tool = createGameQualityDirectorTool({ isToolAvailable: name => name === 'gameplay_probe_artifact' });
   await assert.rejects(() => tool.execute({ contract, observations, actions }), /GAME_QUALITY_ACTION_TOOL_UNAVAILABLE/);
 });
+
+test('Worker suggestions cannot persist model assertions as playtest observations', async () => {
+  let saved;
+  const tool = createGameQualityDirectorTool({suggestionsOnly:true, persistDecision:decision=>{ saved=decision; }});
+  await tool.execute({contract,observations,actions});
+  assert.ok(saved.objectiveStates.every(row=>row.status==='not_run' && row.evidenceCount===0));
+  assert.deepEqual(saved.missingEvidence, contract.objectives.map(row=>row.id));
+  assert.ok(!JSON.stringify(saved).includes('browser:artifact:phone'));
+});

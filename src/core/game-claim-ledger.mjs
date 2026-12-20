@@ -282,7 +282,7 @@ function evaluateClaim(claim, run) {
       const canvasHidden = canvases.length > 0 && !canvases.some(item => item?.visible === true && item?.inViewport === true);
       const canvasSmall = canvases.length > 0 && !canvasHidden && !playableCanvas;
       const frameStalled = Number.isSafeInteger(runtime?.frames) && runtime.frames >= 3 && Number.isFinite(runtime?.maxGapMs) && runtime.maxGapMs > 2000;
-      const ok = (anyField([a], PLAYER_X) || anyField([a], ['player']) || anyField([a], ['balance', 'credit', 'balanceMinor']) && anyField([a], ['bet', 'betMinor', 'grid', 'reels'])) && !SCENES_DEAD.has(scene) && run.pageErrors.length === 0 && !canvasHidden && !canvasSmall && !frameStalled;
+      const ok = (run.projectInputObserved || anyField([a], PLAYER_X) || anyField([a], ['player']) || anyField([a], ['balance', 'credit', 'balanceMinor']) && anyField([a], ['bet', 'betMinor', 'grid', 'reels'])) && !SCENES_DEAD.has(scene) && run.pageErrors.length === 0 && !canvasHidden && !canvasSmall && !frameStalled;
       return ok ? proven('boot', { signal: 'scene', after: scene || 'playing', errors: 0 })
         : failed('boot', run.pageErrors.length ? 'PAGE_ERRORS' : canvasHidden ? 'PLAYFIELD_CANVAS_NOT_VISIBLE' : canvasSmall ? 'PLAYFIELD_CANVAS_TOO_SMALL' : frameStalled ? 'PLAYFIELD_FRAME_STALLED' : 'PLAYER_STATE_MISSING_AFTER_START', { scene, pageErrors: run.pageErrors.slice(0, 3), canvases: canvases.slice(0, 3), maxGapMs: runtime?.maxGapMs ?? null });
     }
@@ -568,7 +568,7 @@ function evaluateProjectClaim(claim, scenarios) {
   let passed = false;
   if (op === 'exists') passed = after !== undefined && after !== null;
   else if (op === 'truthy') passed = Boolean(after);
-  else if (op === 'falsy') passed = !after;
+  else if (op === 'falsy') passed = after !== undefined && after !== null && !after;
   else if (op === 'equals') passed = after === value;
   else if (op === 'changed') passed = before !== undefined && after !== undefined && JSON.stringify(before) !== JSON.stringify(after);
   else if (op === 'increased') passed = Number.isFinite(before) && Number.isFinite(after) && after > before;
@@ -585,7 +585,16 @@ export function evaluateClaimLedger({ claims, projectClaims = [], run, artifactD
   const scenarios = run?.scenarios && typeof run.scenarios === 'object' ? run.scenarios : {};
   const allStates = Object.values(scenarios).flatMap(item => (item?.snaps ?? []).map(snap => snap?.state)).filter(s => s && typeof s === 'object' && !Array.isArray(s));
   const pageErrors = Array.isArray(run?.pageErrors) ? run.pageErrors.map(String).slice(0, 12) : [];
-  const ctx = { scenarios, allStates, pageErrors };
+  // A player object has no meaning in many games. A real, owner-bound
+  // keyboard-driven transition can also establish that a native game started.
+  const projectInputObserved = run?.projectPlanStatus === 'accepted' && run.requirementCoveredCount > 0 &&
+    projectClaims.some(claim => {
+      const probe = scenarios[claim.scenario];
+      return run.requirementIds?.includes(claim.id) && !probe?.arranged && probe?.runtime?.input?.keyDown > 0 && probe.runtime.input.keyUp > 0 &&
+        ['changed','increased','decreased'].includes(claim.assertion?.op) &&
+        evaluateProjectClaim(claim, scenarios).status === 'proven';
+    });
+  const ctx = { scenarios, allStates, pageErrors, projectInputObserved };
   const contractPresent = run?.contract === true && allStates.length > 0;
   const rows = claims.map(claim => {
     let result;

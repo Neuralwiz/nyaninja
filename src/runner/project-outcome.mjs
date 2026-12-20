@@ -71,8 +71,8 @@ export function boundGameLedger(build) {
   } : null;
   const ledgerShapeValid = rawClaimLedger && Array.isArray(ledgerRows) && ledgerRows.length <= 64 &&
     ledgerRows.every(row => row && typeof row === 'object' && !Array.isArray(row) &&
-      typeof row.id === 'string' && /^[a-z0-9:_-]{1,80}$/i.test(row.id) &&
-      typeof row.label === 'string' && row.label.length <= 240 &&
+      typeof row.id === 'string' && /^[a-z0-9:_.-]{1,80}$/i.test(row.id) &&
+      typeof row.label === 'string' && row.label.length <= (row.id.startsWith('project:') ? 600 : 240) &&
       ledgerStatuses.has(row.status) &&
       (row.frames == null || (Array.isArray(row.frames) && row.frames.length <= 14 &&
         row.frames.every(frame => frame && typeof frame === 'object' && !Array.isArray(frame) &&
@@ -182,7 +182,7 @@ export function summarizeProjectOutcome(receipts, goal = '', { workspaceRevision
   }
   if (claimLedger) {
     const verdict = claimLedger.verdict;
-    return { ...base, claimLedger,
+    return { ...base, claimLedger, ...(build.qualityFeedback ? { qualityFeedback: build.qualityFeedback } : {}),
       status: verdict === 'proven' ? 'passed' : verdict === 'unplayable' ? 'failed' : 'incomplete',
       reason: verdict === 'proven' ? null : verdict === 'unplayable' ? 'GAME_UNPLAYABLE' : verdict === 'not_run' ? 'GAME_PLAYTEST_NOT_RUN' : 'GAME_CLAIMS_UNPROVEN',
       gameplayStatus: verdict === 'proven' ? 'passed' : verdict === 'unplayable' ? 'failed' : verdict === 'partial' ? 'partial' : 'not_run' };
