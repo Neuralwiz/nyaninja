@@ -138,11 +138,11 @@ const mark = { pending: '[ ]', in_progress: '[>]', done: '[x]', blocked: '[!]', 
 
 export function planText(memory) {
   const plan = memory.plan.map(step => mark[step.status] + ' ' + step.id + '. ' + step.title + (step.note ? ' — ' + step.note : '')).join('\n');
-  const findings = memory.findings.map((finding, index) => (index + 1) + '. ' + finding.text + (finding.receipts.length ? ' (' + finding.receipts.join(', ') + ')' : '')).join('\n');
+  const findings = memory.findings.map((finding, index) => (index + 1) + '. ' + finding.text + (finding.receipts.length ? ' [receipt references, support not established: ' + finding.receipts.join(', ') + ']' : ' [unverified: no known receipt]')).join('\n');
   return [
     'Goal: ' + (memory.goal || '(not set)'),
     'Plan:\n' + (plan || '(no plan yet)'),
-    findings ? 'Findings:\n' + findings : '',
+    findings ? 'Agent findings (working notes, not verified facts):\n' + findings : '',
     memory.nextStep ? 'Next step: ' + memory.nextStep : ''
   ].filter(Boolean).join('\n');
 }
