@@ -26,6 +26,8 @@ test('balance trials are deterministic and digest-verified', () => {
   assert.deepEqual(first, second);
   assert.equal(verifyBalanceTrial(first), true);
   assert.equal(verifyBalanceTrial({ ...first, ticksUpright: first.ticksUpright + 1 }), false);
+  const shifted = runBalanceTrial({ config: baseline, seed: 107, maxTicks: 40 });
+  assert.notEqual(first.evidenceDigest, shifted.evidenceDigest);
 });
 
 test('discovery cycle retains only a holdout-confirmed hypothesis and names the rest', () => {

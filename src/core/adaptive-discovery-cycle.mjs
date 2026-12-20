@@ -62,6 +62,7 @@ function runBalanceCycle(input) {
   const holdout = input.holdoutSeeds;
   if (!Array.isArray(seeds) || seeds.length !== 3 || !Array.isArray(holdout) || holdout.length !== 2) fail('DISCOVERY_SEEDS_INVALID');
   if (new Set([...seeds, ...holdout]).size !== 5) fail('DISCOVERY_SEEDS_INVALID');
+  if ([...seeds, ...holdout].some(seed => !Number.isSafeInteger(seed) || seed < 0)) fail('DISCOVERY_SEEDS_INVALID');
   const maxTicks = input.maxTicks ?? 40;
 
   const trial = (config, seed) => {
@@ -115,8 +116,9 @@ function runWorldCycle(input) {
   const result = runWorldExperiment(input.worldExperiment);
   if (!verifyWorldExperiment(result)) fail('DISCOVERY_EVIDENCE_UNVERIFIED');
   const ranked = [...result.candidatesSummary].sort((a, b) =>
-    b.holdout.medianDelta - a.holdout.medianDelta || a.candidateId.localeCompare(b.candidateId));
+    b.discovery.medianDelta - a.discovery.medianDelta || a.candidateId.localeCompare(b.candidateId));
   const best = ranked[0];
+  // Holdout confirms the discovery winner. It does not choose among candidates.
   const retained = best && best.holdout.medianDelta > 0 && best.holdout.allReproducible;
   return {
     runtime: 'deterministic_world',

@@ -31,7 +31,8 @@ export function runBalanceTrial({ config, seed, maxTicks = 40 } = {}) {
   let tilt = body.comOffset;
   let ticksUpright = 0;
   for (let tick = 0; tick < maxTicks; tick++) {
-    const disturbance = (((seed + tick * 17) % 100) / 100) - 0.5;
+    const mixed = (Math.imul(seed + 1, 1103515245) + Math.imul(tick + 1, 12345)) >>> 0;
+    const disturbance = ((mixed % 1000) / 1000) - 0.5;
     tilt += disturbance * (1 - body.jointGain * 0.25);
     const margin = body.footSpan - Math.abs(tilt);
     if (margin < 0) break;
