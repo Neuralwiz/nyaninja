@@ -306,7 +306,17 @@ function appendDraft(body,value){
  };
  schedule();
 }
-function draftText(raw){return normalizeChatSpacing(raw.replace(/\n?[ \t]*\[\[[^\]\n]*\]?\]?[ \t]*$/u,""));}
+function draftText(raw){
+ // Do not expose unfinished inline Markdown delimiters or half-written links.
+ // Final reconciliation still renders the complete provider response.
+ const text=raw.replace(/\n?[ \t]*\[\[[^\]\n]*\]?\]?[ \t]*$/u,"");
+ const lineStart=text.lastIndexOf("\n")+1,tail=text.slice(lineStart);
+ const fences=text.slice(0,lineStart).match(/^\s*(?:```|~~~)/gm)||[];
+ if(fences.length%2===1)return normalizeChatSpacing(text);
+ const pending=tail.match(/(?:!?)\[[^\]\n]*(?:\]\([^\n)]*)?$/u);
+ if(pending)return normalizeChatSpacing(text.slice(0,lineStart+pending.index));
+ return normalizeChatSpacing(text);
+}
 /** Plain text for the body (notices, failures): never a stale draft or Markdown. */
 function setPlainBody(body,text){if(body._renderTimer)clearTimeout(body._renderTimer);if(body._frame)cancelAnimationFrame(body._frame);body._renderTimer=0;body._frame=0;body._raw="";body._shown=0;body._markdown=undefined;body.classList.remove("is-draft","markdown");body.textContent=text;}
 // Safe Markdown: built only from DOM nodes and textContent, never innerHTML. Links are limited to http(s).
