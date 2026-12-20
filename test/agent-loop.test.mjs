@@ -1367,3 +1367,18 @@ test('finish verification allowance is spent once across an interruption',async(
  assert.equal(resumed.status,'completed');
  assert.equal(checks,1);
 });
+
+test('tool budget exhaustion saves a complete batch checkpoint without dispatching excess calls',async()=>{
+ let executed=0,saved=null;
+ const registry=new ToolRegistry().register({name:'read_probe',description:'Read a probe',risk:'read',execute:async()=>({value:++executed})});
+ const checkpointStore={async get(){return null;},async save({checkpoint}){saved=structuredClone(checkpoint);return {saved:true,version:1};},async clear(){return {cleared:true};}};
+ const result=await runAgent({
+  runId:'budget-batch-checkpoint',goal:'Read two probes',registry,authorizeTool:allow,answerPolicy,checkpointStore,
+  policy:runPolicy({maxSteps:8,maxToolCalls:1}),
+  model:{complete:async()=>({kind:'tool_calls',calls:[{id:'one',name:'read_probe',arguments:{}},{id:'two',name:'read_probe',arguments:{}}]})}
+ });
+ assert.equal(result.reason,'TOOL_CALL_BUDGET');
+ assert.equal(executed,1);
+ assert.ok(saved);
+ assert.equal(result.checkpointSaved,true);
+});

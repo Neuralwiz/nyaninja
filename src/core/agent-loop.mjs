@@ -419,6 +419,18 @@ export async function runAgent({
   if(toolName&&reason&&category==='capability_unavailable')suppressedTools.set(toolName,reason);
   if(toolName&&['TOOL_NOT_REGISTERED','TOOL_RUNTIME_UNAVAILABLE','CAPABILITY_NOT_ENABLED_FOR_RUN'].includes(reason))suppressedTools.set(toolName,reason);
  }
+ // Durable receipts survive context rebases that discard old recovery instructions.
+ // Restore only deterministic capability blocks, never transient failures or unknown effects.
+ for(const receipt of allReceipts){
+  if(receipt?.kind!=='tool'||typeof receipt.name!=='string')continue;
+  const output=receipt.output??{};
+  const reason=output.reason??output.failureCode;
+  if(receipt.status==='ok'){suppressedTools.delete(receipt.name);continue;}
+  if(['blocked','failed'].includes(receipt.status)&&typeof reason==='string'&&
+   (output.classification==='capability_unavailable'||['TOOL_NOT_REGISTERED','TOOL_RUNTIME_UNAVAILABLE','CAPABILITY_NOT_ENABLED_FOR_RUN'].includes(reason))){
+   suppressedTools.set(receipt.name,reason);
+  }
+ }
  // Long-mission working memory (opt-in): plan, findings, stall and early-quit guards, context rebase.
  const planTool={...UPDATE_PLAN_TOOL,capabilities:[],effects:[],approvalPolicy:'policy',idempotency:'per_call'};
  const toolsForModel=()=>{
@@ -502,7 +514,12 @@ export async function runAgent({
     // first and never stored, keeps what the owner reads in the owner's language and voice.
     const requestTools=syncRuntimeToolMap();
     modelContextDigest=refreshSystemSelfModel();
-    const callMessages=[...messages,...readinessMessage()];
+    // Reduce old tool output in the outbound request only. Keep the durable history,
+    // latest batch, original instructions and tool-call IDs intact.
+    const outboundMessages=contextChars(messages)>policy.maxContextChars
+     ? messages.map((message,index)=>index>=baseMessages.length&&index<lastStepStart?compactToolMessage(message,policy.rebasedToolChars):message)
+     : messages;
+    const callMessages=[...outboundMessages,...readinessMessage()];
     if(typeof voiceNote==='string'&&voiceNote&&step>1)callMessages.push({role:'system',content:voiceNote});
     response=await withTimeout((innerSignal,touch)=>model.complete({
      runId,step,messages:callMessages,tools:requestTools,signal:innerSignal,
@@ -662,6 +679,8 @@ export async function runAgent({
    emit({type:'agent.forced_answer_ignored',step,reason:forceFinal});
    return {status:'blocked',reason:forceFinal==='LAST_STEP'?'STEP_BUDGET':forceFinal,receipts:allReceipts,journal,...(mission?{mission}:{})};
   }
+  // A valid batch ends the consecutive protocol-error streak.
+  protocolRecoveries=0;
   const callsWithIds=response.calls.map((call,index)=>({...call,id:typeof call?.id==='string'&&call.id?call.id:'local-'+step+'-'+(index+1)}));
   lastStepStart=messages.length;
   // Consume each settled receipt once, before the next dispatch and before checkpointing.
@@ -709,6 +728,7 @@ export async function runAgent({
   // still written one at a time (intact hash chain) when they settle. Any other call first waits
   // for every in-flight read, so writes, browser steps and approvals never interleave with them.
   const pending=[],pendingActions=new Set();
+  const toolCallsAtBatchStart=toolCalls;
   const drain=async()=>{pendingActions.clear();let first=null;while(pending.length){const outcome=await pending.shift()();if(outcome&&!first)first=outcome;}return first;};
   for(const call of callsWithIds) {
    const actionFingerprint=progressActionFingerprint(call?.name,call?.arguments??null);
@@ -734,7 +754,15 @@ export async function runAgent({
     emit({type:'agent.plan_updated',step,goal:mission.goal,plan:mission.plan,findings:mission.findings.length,nextStep:mission.nextStep,openSteps:open});
     continue;
    }
-   toolCalls++; if(toolCalls>policy.maxToolCalls){await drain();return {status:'blocked',reason:'TOOL_CALL_BUDGET',receipts:allReceipts,journal};}
+   if(toolCalls>=policy.maxToolCalls){
+    const early=await drain();if(early)return early;
+    // No action in this batch was dispatched: preserve the prior checkpoint and step.
+    if(toolCalls===toolCallsAtBatchStart)return {status:'blocked',reason:'TOOL_CALL_BUDGET',receipts:allReceipts,journal};
+    dispatchHold='TOOL_CALL_BUDGET';
+    messages.push({role:'tool',name:call.name,toolCallId:call.id,content:bounded({status:'not_run',reason:dispatchHold})});
+    continue;
+   }
+   toolCalls++;
    const tool=registry.get(call?.name);
    const requestedToolName=String(call?.name||'unknown');
    const suppressedReason=suppressedTools.get(requestedToolName);
@@ -1091,7 +1119,7 @@ export async function runAgent({
     const status=diagnosis.category==='outcome_unknown'?'unknown':initialStatus;
     await idempotency.update(key,{runId,status,executionId,operationId:key,tool:tool.name,arguments:call.arguments,contractDigest:tool.contractDigest});
     const diagnostic=safeToolDiagnostic(error?.message||error);
-    const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{error:diagnostic,idempotencyKey:key,operationId:key,effectRisk:tool.risk,effectState:status==='unknown'?'reconciliation_required':'failed',...(error?.validation?{validation:error.validation}:{})},startedAt:toolStartedAt});
+    const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{error:diagnostic,failureCode,classification:diagnosis.category,idempotencyKey:key,operationId:key,effectRisk:tool.risk,effectState:status==='unknown'?'reconciliation_required':'failed',...(error?.validation?{validation:error.validation}:{})},startedAt:toolStartedAt});
     if(diagnosis.category==='capability_unavailable')suppressedTools.set(tool.name,failureCode);
     const adaptive=await chooseAdaptiveStrategy({toolName:tool.name,diagnosis,failedStatus:status,failureCode});
     const strategyReceipt=await record({kind:'strategy',name:'adaptive.strategy_decision',status:adaptive.selected?'ok':'blocked',
