@@ -95,7 +95,12 @@ export class BrowserWorldState {
   beginObservation(tabId = 'active') {
     const key = typeof tabId === 'string' && tabId.trim() ? tabId.slice(0, 80) : 'active';
     const ticket = ++this.sequence;
+    this.latestTicket.delete(key);
     this.latestTicket.set(key, ticket);
+    while (this.latestTicket.size > this.maxTabs) {
+      const oldest = this.latestTicket.keys().next().value;
+      this.latestTicket.delete(oldest);
+    }
     return ticket;
   }
 
@@ -152,6 +157,7 @@ export class BrowserWorldState {
       seq: ++this.sequence, observedAt: Date.now(), ...observation,
       digest: observationDigest(observation), diff: diffObservations(previous, { ...observation, digest: observationDigest(observation) })
     };
+    this.latestTicket.delete(key);
     this.tabs.delete(key);
     this.tabs.set(key, entry);
     return structuredClone(entry);
