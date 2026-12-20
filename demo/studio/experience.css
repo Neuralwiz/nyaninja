@@ -93,7 +93,7 @@ html, body { background:var(--ink-0); color:var(--text-1); }
 .studio .chat-message {
   min-width: 0;
   font-size: 16.5px;
-  line-height: 1.68;
+  line-height: 1.78;
   letter-spacing: -.006em;
   text-wrap: pretty;
 }
