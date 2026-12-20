@@ -333,7 +333,7 @@ function appendInlineMarkdown(parent,text){
    if(href){
     const figure=document.createElement("span");figure.className="chat-inline-image";
     const img=document.createElement("img");img.src=href;img.alt=match[2];img.loading="lazy";img.decoding="async";img.referrerPolicy="no-referrer";
-    img.addEventListener("error",()=>figure.remove(),{once:true});
+    img.addEventListener("error",()=>{img.hidden=true;figure.classList.add("image-unavailable");caption.textContent=match[2]+" · Bilden kunde inte laddas";},{once:true});
     figure.append(img);
     const caption=document.createElement("span");caption.className="chat-image-caption";caption.textContent=match[2];figure.append(caption);
     parent.append(figure);
