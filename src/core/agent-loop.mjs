@@ -711,6 +711,7 @@ export async function runAgent({
   // still written one at a time (intact hash chain) when they settle. Any other call first waits
   // for every in-flight read, so writes, browser steps and approvals never interleave with them.
   const pending=[],pendingActions=new Set();
+  const toolCallsAtBatchStart=toolCalls;
   const drain=async()=>{pendingActions.clear();let first=null;while(pending.length){const outcome=await pending.shift()();if(outcome&&!first)first=outcome;}return first;};
   for(const call of callsWithIds) {
    const actionFingerprint=progressActionFingerprint(call?.name,call?.arguments??null);
@@ -738,6 +739,8 @@ export async function runAgent({
    }
    if(toolCalls>=policy.maxToolCalls){
     const early=await drain();if(early)return early;
+    // No action in this batch was dispatched: preserve the prior checkpoint and step.
+    if(toolCalls===toolCallsAtBatchStart)return {status:'blocked',reason:'TOOL_CALL_BUDGET',receipts:allReceipts,journal};
     dispatchHold='TOOL_CALL_BUDGET';
     messages.push({role:'tool',name:call.name,toolCallId:call.id,content:bounded({status:'not_run',reason:dispatchHold})});
     continue;
