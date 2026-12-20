@@ -1,4 +1,3 @@
-import { LIVE_RUN_RULES } from '../core/chat-live-run.mjs';
 import { runPolicy } from '../core/agent-loop.mjs';
 import { isGameWorkIntent } from '../core/game-requirement-contract.mjs';
 
@@ -120,7 +119,7 @@ export function chatReasoningEffort({ message = '' } = {}) {
   return null;
 }
 
-export function chatAgentPolicy({ message = '', modelProvider = 'xai', remainingHostMs = LIVE_RUN_RULES.maxWallClockMs } = {}) {
+export function chatAgentPolicy({ message = '', modelProvider = 'xai', remainingHostMs = Infinity } = {}) {
   const quickGame = isQuickBoundedGameRequest(message) && !isBrowserExecutionRequest(message);
   return runPolicy({
     maxSteps: quickGame ? 36 : 100,
