@@ -405,3 +405,21 @@ test('ecosystem holdout evidence is routed into project-specific quality review'
     'actual runtime'
   ]) assert.ok(guidance.includes(phrase), 'missing ecosystem-to-quality evidence bridge: ' + phrase);
 });
+
+test('game continuation is project-bound, evidence-led and does not recreate or guess the existing game', () => {
+  const guidance = gameProductionGuidance();
+  for (const phrase of [
+    'EXISTING-GAME CONTINUATION PROTOCOL',
+    'do not scaffold a new game, create a duplicate project or reset the design',
+    'confirm the project identity from the current project binding',
+    'current source, current asset records and current receipts outrank remembered descriptions',
+    'small falsifiable hypothesis',
+    'CONTINUATION ASSET AND PHYSICS DISCIPLINE',
+    'derive units, scale, timestep, delta handling, coordinate space',
+    'CONTINUATION VERIFICATION AND RECOVERY',
+    'exact new artifact digest',
+    'never repeat an unchanged failing operation',
+    'resume the same objective rather than restarting the game',
+    'what regressed or remains unverified'
+  ]) assert.ok(guidance.includes(phrase), 'missing continuation invariant: ' + phrase);
+});
