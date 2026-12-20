@@ -225,11 +225,23 @@ export function buildSystemSelfModel({
   return Object.freeze({ ...snapshot, digest });
 }
 
-export function formatSystemSelfModel(model) {
+export function formatSystemSelfModel(model, { compact = false } = {}) {
   if (!model || model.schema !== SCHEMA || !/^[a-f0-9]{64}$/.test(model.digest ?? '')) {
     throw new Error('SYSTEM_SELF_MODEL_INVALID');
   }
   const { digest, ...snapshot } = model;
+  if (compact) {
+    // Keep operational authority and identity intact; omit only the descriptive architecture graph.
+    const graph = snapshot.systemContext;
+    if (graph) snapshot.systemContext = {
+      digest: graph.digest,
+      scope: graph.scope,
+      authority: 'descriptive_only',
+      detail: 'omitted_for_operational_context',
+      integrityMap: graph.integrityMap,
+      observationPriorities: graph.observationPriorities
+    };
+  }
   return 'NYANINJA OPERATIONAL SELF-MODEL (runtime-derived; not permission): ' +
     JSON.stringify({ ...snapshot, digest }) +
     '\nUse this as the current map of your actual runtime. Do not invent tools, permissions, project access, computer access or completed work. If the owner asks what you can do, distinguish available tools from actions that still require trusted authorization. The server-side policy and executor always outrank this description.';
