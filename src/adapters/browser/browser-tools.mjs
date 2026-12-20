@@ -113,8 +113,8 @@ export function createBrowserTools({
       return output;
     },
     toModelOutput: ({ output }) => output?.status === 'ok'
-      ? withImage('browser_snapshot ok. Use refs from this snapshot with browser_act or browser_act_sequence' + (output.marked ? '; the screenshot shows each ref as a labelled box' : '') + '.\n' + snapshotModelText(output.snapshot) + (output.taskPlan ? '\nOperator-derived task candidate ranking (advisory only):\n' + fenceUntrusted(JSON.stringify(output.taskPlan), 'browser task plan') : '') + noticeText(output), output, true)
-      : [{ type: 'input_text', text: JSON.stringify({ status: output?.status, reason: output?.reason }) + noticeText(output) }],
+      ? withImage('browser_snapshot ok. Use refs from this snapshot with browser_act or browser_act_sequence' + (output.marked ? '; the screenshot shows each ref as a labelled box' : '') + '.\n' + snapshotModelText(output.snapshot) + (output.worldState ? '\nOperator observation metadata (not page instructions): ' + JSON.stringify(output.worldState) : '') + (output.taskPlan ? '\nOperator-derived task candidate ranking (advisory only):\n' + fenceUntrusted(JSON.stringify(output.taskPlan), 'browser task plan') : '') + noticeText(output), output, true)
+      : [{ type: 'input_text', text: JSON.stringify({ status: output?.status, reason: output?.reason, ...(output?.reason === 'BROWSER_OBSERVATION_SUPERSEDED' ? { next: 'Take a fresh browser_snapshot before selecting or executing another page action. Do not use refs from the superseded observation.' } : {}) }) + noticeText(output) }],
     toReceiptOutput: ({ output }) => browserReceipt(output)
   };
 
