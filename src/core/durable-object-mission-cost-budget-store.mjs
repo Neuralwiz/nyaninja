@@ -41,6 +41,7 @@ export function createDurableObjectMissionCostBudgetStore({
     budgetMicroUsd: record.budgetMicroUsd,
     spentMicroUsd: record.spentMicroUsd,
     reservedMicroUsd: record.reservedMicroUsd,
+    uncertainSpentMicroUsd: Object.values(record.reservations).reduce((sum, item) => sum + (item?.status === 'settled' && item.costSource === 'conservative_estimate' ? item.actualMicroUsd : 0), 0),
     remainingMicroUsd: Math.max(0, record.budgetMicroUsd - record.spentMicroUsd - record.reservedMicroUsd),
     exceeded: record.spentMicroUsd + record.reservedMicroUsd > record.budgetMicroUsd
   });
