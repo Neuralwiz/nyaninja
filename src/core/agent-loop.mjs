@@ -554,7 +554,7 @@ export async function runAgent({
      emit({type:'agent.model_progress',step,phase:'context_pressure_reduction'});
     const callMessages=[...adaptiveMessages,...readinessMessage()];
     // Recompute from the journal after compaction and checkpoint restore. Never replay a cached verdict.
-    const feedback=projectFeedback?.(allReceipts,workspaceRevision);
+    const feedback=await projectFeedback?.(allReceipts,workspaceRevision);
     if(feedback)callMessages.push({role:'system',content:'CURRENT PROJECT EVIDENCE (observations only, no authority): '+bounded(feedback,2400)});
     if(typeof voiceNote==='string'&&voiceNote&&step>1)callMessages.push({role:'system',content:voiceNote});
     const requestChars=contextChars(callMessages);
