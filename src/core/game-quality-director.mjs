@@ -191,12 +191,16 @@ export function evaluateGameQualityExperiment({ decisionInput, objectives, basel
 export function evaluateGameQualityRuntimeExperiment({ decisionInput, objectives, baseline, candidate }) {
   const comparison = compareRuntimeExperiment({ objectives, baseline, candidate });
   const decision = evaluateGameQualityDecision(decisionInput);
-  return finalizeExperimentDecision(decision, comparison);
+  // A verified observation for an older artifact cannot close a candidate gap.
+  const candidateEvidenceComplete = decisionInput.observations.every(row =>
+    row.status === 'verified' && row.evidence.length > 0 &&
+    row.evidence.every(item => item.status === 'observed' && item.artifactDigest === comparison.candidateDigest));
+  return finalizeExperimentDecision(decision, comparison, candidateEvidenceComplete);
 }
 
-function finalizeExperimentDecision(decision, comparison) {
+function finalizeExperimentDecision(decision, comparison, candidateEvidenceComplete = true) {
   // Numeric gains cannot override missing or failed project-level evidence.
-  const evidenceComplete = decision.status === 'no_open_evidence_gaps' &&
+  const evidenceComplete = candidateEvidenceComplete && decision.status === 'no_open_evidence_gaps' &&
     decision.objectiveStates.every(row => row.status === 'verified' && row.evidenceCount > 0);
   const recommendation = comparison.recommendation === 'review_candidate' && !evidenceComplete
     ? 'collect_evidence' : comparison.recommendation;
