@@ -403,13 +403,16 @@ function parseChatBlocks(container,text,resume){
    while(i<lines.length&&!new RegExp("^\\s*"+fence[1]+"\\s*$").test(lines[i])){body.push(lines[i]);i++;}
    if(i<lines.length){closed=true;i++;}
    const source=body.join("\n"),language=String(fence[2]||"").toLowerCase();
+   if(!closed&&language==="visual-cards"&&container.classList.contains("is-draft")){
+    const pending=document.createElement("p");pending.className="visual-cards-pending";pending.setAttribute("role","status");pending.textContent="Förbereder visuellt svar…";container.append(pending);continue;
+   }
    if(closed&&language==="visual-cards"&&source.length<=12000){
     let items=null;try{items=JSON.parse(source);}catch{}
     if(Array.isArray(items)&&items.length>0&&items.length<=6&&items.every(item=>item&&typeof item.title==="string"&&item.title.length<=120&&typeof item.description==="string"&&item.description.length<=600)){
      const group=document.createElement("section");group.className="visual-cards";
      for(const item of items){
       const card=document.createElement("article");card.className="visual-card";
-      const href=typeof item.image==="string"?safeChatImageHref(item.image):null;
+      const href=typeof item.image==="string"&&typeof item.source==="string"&&safeChatHref(item.source)&&typeof item.credit==="string"&&item.credit.trim()?safeChatImageHref(item.image):null;
       if(href){const img=document.createElement("img");img.src=href;img.alt=typeof item.alt==="string"?item.alt.slice(0,300):item.title;img.loading="lazy";img.decoding="async";img.referrerPolicy="no-referrer";img.addEventListener("error",()=>img.remove(),{once:true});card.append(img);}
       const content=document.createElement("div");content.className="visual-card-content";
       const title=document.createElement("strong");title.textContent=item.title;
