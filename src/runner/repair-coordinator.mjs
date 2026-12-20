@@ -551,7 +551,10 @@ export class RepairCoordinator extends DurableObject {
   assertMissionContinuationClaim(input) { return this.missionRunLeaseStore.assertContinuationClaim(input); }
   heartbeatMissionRun(input) { return this.missionRunLeaseStore.heartbeat(input); }
   settleMissionRun(input) { return this.missionRunLeaseStore.settle(input); }
-  assertMissionRunFence(input) { return this.missionRunLeaseStore.assertFence(input); }
+  assertMissionRunFence(input) {
+    // Check at the point of use. Chat passes only the fence identity and a caller clock can be stale.
+    return this.missionRunLeaseStore.assertFence({ ...input, now: Date.now() });
+  }
   getMissionRunLease(input) { return this.missionRunLeaseStore.get(input); }
   getMission(query) { return this.missionStore.getMission(query); }
   getMissionExecutionProfileDigests(input) { return this.missionStore.getCurrentProfileDigests(input); }
