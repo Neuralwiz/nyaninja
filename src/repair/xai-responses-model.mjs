@@ -256,6 +256,11 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
         const reservation = await reserveCall({ messages, tools });
         const reservationId = reservation?.reservationId ?? null;
         const reservedMicroUsd = reservation?.amountMicroUsd ?? costReservationMicroUsd;
+        // An already-cancelled request has not been dispatched to the provider.
+        if (signal?.aborted) {
+          await settleCall(reservationId, 0, 'estimate', 'failed');
+          signal.throwIfAborted();
+        }
         try {
           const response = await fetchImpl('https://api.x.ai/v1/responses', {
             method: 'POST',
