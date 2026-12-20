@@ -140,3 +140,85 @@ test('GitHub OAuth callback sends User-Agent to GitHub API and stores verified c
     globalThis.fetch = originalFetch;
   }
 });
+
+test('GitHub connection listing, repository listing, and disconnect accept numeric account IDs', async () => {
+  const accountId = '4242';
+  const revoked = [];
+  const stub = {
+    async authorizeProjectAccess({ projectKey: key }) { return { authorized: key === projectKey }; },
+    async projectConnectionVaultAvailable() { return true; },
+    async listProjectConnections() {
+      return [{ provider: 'github', accountId, subject: 'Neuralwiz', scopes: [], expiresAt: null, updatedAt: 1 }];
+    },
+    async getProjectConnectionCredential({ accountId: id }) {
+      assert.equal(id, accountId);
+      return {
+        credentials: { accessToken: 'ghu_test_token_12345678', tokenType: 'bearer' },
+        metadata: { provider: 'github', accountId, subject: 'Neuralwiz', scopes: [] }
+      };
+    },
+    async revokeProjectConnection({ accountId: id }) {
+      revoked.push(id);
+      return { revoked: true, provider: 'github', accountId: id };
+    }
+  };
+  const env = {
+    REPAIR_COORDINATOR: { getByName() { return stub; } },
+    GITHUB_APP_CLIENT_ID: 'github-client-id',
+    GITHUB_APP_CLIENT_SECRET: 'github-client-secret'
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const headers = new Headers(init.headers);
+    if (!headers.get('user-agent')) return new Response('User-Agent required', { status: 403 });
+    if (String(url) === 'https://api.github.com/user') {
+      return new Response(JSON.stringify({ id: 4242, login: 'Neuralwiz' }), {
+        status: 200, headers: { 'content-type': 'application/json' }
+      });
+    }
+    if (String(url).startsWith('https://api.github.com/user/installations?')) {
+      return new Response(JSON.stringify({ installations: [{ id: 195337935 }] }), {
+        status: 200, headers: { 'content-type': 'application/json' }
+      });
+    }
+    if (String(url).startsWith('https://api.github.com/user/installations/195337935/repositories?')) {
+      return new Response(JSON.stringify({
+        repositories: [{ id: 1, full_name: 'Neuralwiz/nyaninja', private: false, default_branch: 'main', permissions: { pull: true } }]
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    throw new Error('Unexpected fetch: ' + url);
+  };
+  try {
+    const listRes = await handleRepairControlRequest(
+      githubRequest('/v1/projects/' + projectId + '/connections/github'),
+      env
+    );
+    assert.equal(listRes.status, 200);
+    const listBody = await listRes.json();
+    assert.equal(listBody.ok, true);
+    assert.equal(listBody.connections.length, 1);
+    assert.equal(listBody.connections[0].status, 'verified');
+    assert.equal(listBody.connections[0].subject, 'Neuralwiz');
+    assert.equal(listBody.connections[0].installationCount, 1);
+    assert.equal(listBody.connections[0].repositoryAccess, true);
+
+    const repoRes = await handleRepairControlRequest(
+      githubRequest('/v1/projects/' + projectId + '/connections/github/repositories?accountId=' + accountId),
+      env
+    );
+    assert.equal(repoRes.status, 200);
+    const repoBody = await repoRes.json();
+    assert.equal(repoBody.ok, true);
+    assert.equal(repoBody.repositories.length, 1);
+    assert.equal(repoBody.repositories[0].fullName, 'Neuralwiz/nyaninja');
+
+    const delRes = await handleRepairControlRequest(
+      githubRequest('/v1/projects/' + projectId + '/connections/github/' + accountId, { method: 'DELETE' }),
+      env
+    );
+    assert.equal(delRes.status, 200);
+    assert.deepEqual(revoked, [accountId]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
