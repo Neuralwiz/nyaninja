@@ -498,6 +498,7 @@ export async function runAgent({
   emit({type:'agent.step_started',step});
   emit({type:'agent.model_started',step,provider:model.provider??null,model:model.model??null});
   const modelStartedAt=new Date(now()).toISOString(); let response,modelError=null,modelContextDigest=null;
+  let budgetContextRetry=false, previousRequestChars=0;
   for(let attempt=0;attempt<=policy.maxModelRetries;attempt++) {
    if(signal?.aborted) { modelError=new Error('AGENT_ABORTED'); break; }
    const hold=await refreshReadiness();
@@ -533,14 +534,17 @@ export async function runAgent({
       ?{...message,content:formatSystemSelfModel(systemSelfModel,{compact:true})}:message):outboundMessages;
     // Account for the projected context, not the larger durable snapshot.
     // Preserve the current tool batch, user instructions and tool-call identifiers.
-    const pressure=contextChars(projectedMessages)>policy.maxContextChars;
+    const pressure=budgetContextRetry||contextChars(projectedMessages)>policy.maxContextChars;
     const adaptiveMessages=pressure?projectedMessages.map((message,index)=>
      index>=baseMessages.length&&index<lastStepStart
-      ?compactToolMessage(message,Math.max(1500,Math.floor(policy.rebasedToolChars/2))):message):projectedMessages;
+      ?compactToolMessage(message,budgetContextRetry?1000:Math.max(1500,Math.floor(policy.rebasedToolChars/2))):message):projectedMessages;
     if(pressure&&contextChars(adaptiveMessages)<contextChars(projectedMessages))
      emit({type:'agent.model_progress',step,phase:'context_pressure_reduction'});
     const callMessages=[...adaptiveMessages,...readinessMessage()];
     if(typeof voiceNote==='string'&&voiceNote&&step>1)callMessages.push({role:'system',content:voiceNote});
+    const requestChars=contextChars(callMessages);
+    if(budgetContextRetry&&requestChars>=previousRequestChars)break;
+    previousRequestChars=requestChars;
     response=await withTimeout((innerSignal,touch)=>model.complete({
      runId,step,messages:callMessages,tools:requestTools,signal:innerSignal,
      onEvent:event=>{
@@ -555,6 +559,14 @@ export async function runAgent({
     modelError=null; break;
    } catch(error) {
     modelError=error;
+    if(!budgetContextRetry&&attempt<policy.maxModelRetries&&!signal?.aborted&&
+     error?.code==='COST_CEILING_EXCEEDED'&&
+     ['MISSION_COST_CEILING_EXCEEDED','MISSION_CONTINUATION_MODEL_COST_LIMIT'].includes(error.reservationReason)&&
+     Number.isSafeInteger(error.budget?.remainingMicroUsd)&&error.budget.remainingMicroUsd>0){
+     budgetContextRetry=true;
+     emit({type:'agent.model_progress',step,phase:'context_pressure_reduction'});
+     continue;
+    }
     const timeoutRetryLimit=Number.isSafeInteger(policy.maxModelTimeoutRetries)
      ? Math.max(0,policy.maxModelTimeoutRetries) : 1;
     const retryLimit=error?.message==='MODEL_TIMEOUT'
