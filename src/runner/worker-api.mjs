@@ -919,7 +919,7 @@ function chatReceiptDigest(receipts) {
   return createHash('sha256').update(JSON.stringify(summary)).digest('hex');
 }
 
-async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmit, signal, executionKey, requestUrl, hostedRun = false, hostedRunEpoch = null, hostedRunRecoveryProof = null, missionContinuation = null }) {
+async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmit, signal, executionKey, requestUrl, hostedRun = false, hostedRunEpoch = null, hostDeadlineAt = null, hostedRunRecoveryProof = null, missionContinuation = null }) {
   const requestedProjectId = typeof body.projectId === 'string' && /^[a-f0-9]{32}$/.test(body.projectId)
     ? body.projectId : null;
   const projectId = requestedProjectId;
@@ -4429,7 +4429,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           return snapshot?.revision;
         }
       : null,
-    policy: chatAgentPolicy({ message: policyMessage, modelProvider: localModelSelected ? 'ollama' : 'xai' }),
+    policy: chatAgentPolicy({ message: policyMessage, modelProvider: localModelSelected ? 'ollama' : 'xai', remainingHostMs: Number.isFinite(hostDeadlineAt) ? Math.max(0, hostDeadlineAt - Date.now()) : undefined }),
     onEvent: emit, signal
   });
     // Close the loop deterministically: never stop a game mission on source the playtester never saw.
@@ -4641,7 +4641,7 @@ function chatModelConfigured(env) {
   if (env.MODEL_PROVIDER === 'ollama') return typeof env.OLLAMA_BASE_URL === 'string' && (env.OLLAMA_BASE_URL.startsWith('http://') || env.OLLAMA_BASE_URL.startsWith('https://'));
   return typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim().length > 0;
 }
-export async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch = null, hostedRunRecoveryProof = null, missionContinuation = null } = {}) {
+export async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch = null, hostDeadlineAt = null, hostedRunRecoveryProof = null, missionContinuation = null } = {}) {
   if (request.method !== 'POST') return response(405, { ok: false, error: 'METHOD_NOT_ALLOWED' });
   const origin = request.headers.get('origin');
   if (origin && origin !== new URL(request.url).origin) return response(403, { ok: false, error: 'CHAT_ORIGIN_REJECTED' });
@@ -4739,7 +4739,7 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
       try {
         send('status', { phase: 'agent_start', label: 'NyaNinja startar agentkörningen' });
         const result = await runNyaNinjaChat({
-          body, images, webSearch: body.webSearch === true, env, ip, hostedRun, hostedRunEpoch, hostedRunRecoveryProof, missionContinuation,
+          body, images, webSearch: body.webSearch === true, env, ip, hostedRun, hostedRunEpoch, hostDeadlineAt, hostedRunRecoveryProof, missionContinuation,
           signal: runController.signal,
           executionKey,
           requestUrl: request.url,
