@@ -701,7 +701,7 @@ The unique execution identity is necessary but not sufficient for isolation: the
 
 The existing Operator loop now composes evidence layers rather than creating a second agent runtime:
 
-- progress-ledger classifies new observations, repeated failures, regressions and resolutions. Each transition carries a stable, non-secret fingerprint.
+- progress-ledger classifies new observations, repeated failures, regressions and resolutions. An exact action fingerprint controls dispatch and inertia. A separate outcome fingerprint tracks information gain across checkpoints. GitHub reads bind to the resolved commit, path and returned range. Workspace reads bind to the observed file hash, version and character range. Aliases, unused read limits and oscillations between known outcomes give no new progress credit. A resolution still clears the matching failure streak. These signals do not verify a user goal.
 - mission-inertia-controller maintains bounded, decaying failure history in the agent checkpoint. Repeated failure can pause only the matching tool/failure strategy; verified resolution clears that pause. This is strategy guidance, not an authorization grant or a system-wide execution lock.
 - RunJournal accepts validated causal links from a new Mission decision receipt to an earlier receipt in the same run. The causal edge is included in the existing SHA-256 chain and cannot point to an unknown parent.
 - mission-dependency-impact builds a deterministic relative-import graph from an immutable workspace snapshot and computes direct/transitive dependents plus affected tests for a proposed edit set. mission-task-workspace includes the impact digest and report in the independent-review request and candidate digest.
