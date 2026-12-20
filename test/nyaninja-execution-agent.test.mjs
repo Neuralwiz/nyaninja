@@ -312,7 +312,7 @@ test('chat agent has a larger bounded action horizon and outcome-driven tool rec
   const api = await read('../src/runner/worker-api.mjs');
   const policy = await read('../src/runner/chat-policy.mjs');
   assert.match(policy, /maxSteps:\s*quickGame \? 36 : 100,[\s\S]*maxToolCalls:\s*quickGame \? 56 : 300,[\s\S]*maxCallsPerStep:\s*6/);
-  assert.match(policy, /maxRunMs:\s*quickGame \? 300_000 : 1_200_000/);
+  assert.match(policy, /maxRunMs:\s*Math\.max\(1, Math\.min\(quickGame \? 300_000 : 1_200_000, remainingHostMs - 15_000\)\)/);
   assert.match(policy, /toolTimeoutMs:\s*quickGame \? 180_000 : 360_000/);
   assert.match(policy, /modelTimeoutMs:\s*quickGame \? 240_000 : 300_000/);
   assert.match(api, /observe → decide → act → inspect → adapt/);

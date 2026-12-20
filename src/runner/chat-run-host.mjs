@@ -13,11 +13,11 @@ export class NyaNinjaChatRunHost extends DurableObject {
     this.repairCoordinator = env.REPAIR_COORDINATOR;
     this.host = createChatLiveRunHost({
       storage: ctx.storage,
-      runChat: ({ url, headers, body, epoch, recoveryProof, missionContinuation }) => handleXaiChat(
+      runChat: ({ url, headers, body, epoch, hostDeadlineAt, recoveryProof, missionContinuation }) => handleXaiChat(
         new Request(url, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body }),
         publicRepairControlEnvironment(env),
         // The host launches a run only when none is running for this mission (see chat-live-run start()).
-        { hostedRun: true, hostedRunEpoch: epoch, hostedRunRecoveryProof: recoveryProof, missionContinuation }
+        { hostedRun: true, hostedRunEpoch: epoch, hostDeadlineAt, hostedRunRecoveryProof: recoveryProof, missionContinuation }
       ),
       setAlarm: at => ctx.storage.setAlarm(at),
       waitUntil: promise => ctx.waitUntil(promise)

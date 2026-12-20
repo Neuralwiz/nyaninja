@@ -4287,3 +4287,10 @@ test('the Worker invalidates a successful asset inspection when R2 metadata chan
   assert.equal(reads, 1);
   assert.match(JSON.stringify(finalInput), /GAME_ASSET_INSPECT_CAS_CONFLICT/);
 });
+
+ test('hosted chat policy reserves finalization time without extending the ordinary budget', () => {
+  assert.equal(chatAgentPolicy({ remainingHostMs: 600_000 }).maxRunMs, 585_000);
+  assert.equal(chatAgentPolicy({ remainingHostMs: 90_000 }).maxRunMs, 75_000);
+  assert.equal(chatAgentPolicy({ remainingHostMs: 2_000_000 }).maxRunMs, 1_200_000);
+  assert.equal(chatAgentPolicy({ remainingHostMs: 0 }).maxRunMs, 1);
+});

@@ -119,13 +119,13 @@ export function chatReasoningEffort({ message = '' } = {}) {
   return null;
 }
 
-export function chatAgentPolicy({ message = '', modelProvider = 'xai' } = {}) {
+export function chatAgentPolicy({ message = '', modelProvider = 'xai', remainingHostMs = Infinity } = {}) {
   const quickGame = isQuickBoundedGameRequest(message) && !isBrowserExecutionRequest(message);
   return runPolicy({
     maxSteps: quickGame ? 36 : 100,
     maxToolCalls: quickGame ? 56 : 300,
     maxCallsPerStep: 6,
-    maxRunMs: quickGame ? 300_000 : 1_200_000,
+    maxRunMs: Math.max(1, Math.min(quickGame ? 300_000 : 1_200_000, remainingHostMs - 15_000)),
     modelTimeoutMs: quickGame ? 240_000 : 300_000,
     modelIdleTimeoutMs: 75_000,
     maxModelRetries: quickGame ? 1 : 2,
