@@ -21,6 +21,7 @@ test('HTTP edge exposes only the explicit repair-control environment allowlist',
     XAI_TEAM_ID: 'team-id',
     GITHUB_APP_CLIENT_ID: 'client-id',
     GITHUB_APP_CLIENT_SECRET: 'client-secret',
+    CONNECTION_VAULT_ENCRYPTION_KEY: 'A'.repeat(43) + '=',
     RUNNER_RECEIPT_SIGNING_KEY: 'A'.repeat(43) + '=',
     DATABASE: { secret: true },
     UNRELATED_SECRET: 'must-not-cross-the-boundary'
@@ -37,6 +38,7 @@ test('HTTP edge exposes only the explicit repair-control environment allowlist',
   ].sort());
   assert.equal(exposed.RECEIPT_SIGNING_KEY_CONFIGURED, true);
   assert.equal('RUNNER_RECEIPT_SIGNING_KEY' in exposed, false);
+  assert.equal('CONNECTION_VAULT_ENCRYPTION_KEY' in exposed, false);
   assert.equal('DATABASE' in exposed, false);
   assert.equal('UNRELATED_SECRET' in exposed, false);
 });
