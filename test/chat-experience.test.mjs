@@ -71,3 +71,12 @@ test('owner voice note keeps run narration in the owner language and quiet', asy
   assert.match(ownerVoiceNote('Build a dungeon crawler'), /language of the owner's latest message/);
   assert.match(ownerVoiceNote('hej'), /at most one short sentence/);
 });
+
+ test('visual composition guidance keeps native cards bounded and previews exceptional', () => {
+  const guidance = chatConversationGuidance();
+  assert.match(guidance, /closed fenced visual-cards block/);
+  assert.match(guidance, /JSON array of 1–6 objects/);
+  assert.match(guidance, /exact tool-returned Wikimedia image URLs and attribution/);
+  assert.match(guidance, /Never turn every answer into a card or dashboard/);
+  assert.match(guidance, /label illustrative or simulated data explicitly/);
+});
