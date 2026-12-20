@@ -5061,7 +5061,17 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
                 const page = event.output?.url ?? event.output?.snapshot?.url ?? null;
                 send('screenshot', { mediaType: screenshot.mediaType, data: screenshot.data, title: event.name === 'project_build' ? 'Byggd artefakt · skärmbild' : 'Webbläsaren · ' + String(page || 'skärmbild').slice(0, 120) });
               }
-              for (const source of event.output?.sources ?? []) if (source?.url && !sources.some(item => item.url === source.url)) sources.push(source);
+              for (const source of Array.isArray(event.output?.sources) ? event.output.sources : []) {
+                if (typeof source?.url === 'string' && /^https?:\/\//.test(source.url) && !sources.some(item => item.url === source.url)) sources.push(source);
+              }
+              // A successful reader result is stronger evidence than a discovery candidate.
+              const read = sourcesReadFromReceipts([{ kind: 'tool', name: event.name,
+                status: event.output?.status === 'ok' ? 'ok' : 'failed', output: event.output }]);
+              for (const source of read) {
+                const existing = sources.findIndex(item => item.url === source.url);
+                if (existing >= 0) sources.splice(existing, 1);
+                sources.unshift({ ...source, read: true });
+              }
               send('sources', { sources: sources.slice(0, 8) });
             } else if (event.type === 'agent.tool_retry_suppressed') send('status', {
               phase: 'tool_issue', tone: 'warning',
