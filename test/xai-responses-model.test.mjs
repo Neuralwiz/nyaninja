@@ -435,3 +435,35 @@ test('continuation budget pressure adapts output before any paid request without
   assert.match(JSON.stringify(requests[0].input), /Inspect the repository/);
   assert.equal(settlements[0].reservationId, reservations[1].reservationId);
 });
+
+test('opt-in economy fallback preserves input and reserves before the only provider call', async () => {
+  const requests = [], reservations = [], settlements = [];
+  const remainingMicroUsd = 35000;
+  const messages = [{ role: 'user', content: 'x'.repeat(15000) }];
+  const model = createXaiResponsesModel({
+    apiKey: 'fixture', model: 'grok-4.7', maxOutputTokens: 8192, allowEconomyFallback: true,
+    costBudget: {
+      async reserve(input) {
+        reservations.push(input);
+        return input.amountMicroUsd > remainingMicroUsd
+          ? { reserved: false, reason: 'MISSION_COST_CEILING_EXCEEDED', budget: { remainingMicroUsd } }
+          : { reserved: true };
+      },
+      async settle(input) { settlements.push(input); return { settled: true }; }
+    },
+    fetchImpl: async (url, init) => {
+      requests.push(JSON.parse(init.body));
+      return sse({ type: 'response.completed', response: {
+        usage: { input_tokens: 1000, output_tokens: 100 },
+        output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }]
+      } });
+    }
+  });
+  const result = await model.complete({ messages });
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].model, 'grok-4.3');
+  assert.deepEqual(requests[0].input, messages);
+  assert.equal(result.telemetry.effectiveModel, 'grok-4.3');
+  assert.equal(settlements[0].actualMicroUsd, 1500);
+  assert.ok(reservations.at(-1).amountMicroUsd <= remainingMicroUsd);
+});
