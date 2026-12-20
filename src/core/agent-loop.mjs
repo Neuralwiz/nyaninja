@@ -408,6 +408,17 @@ export async function runAgent({
  // Suppress a runtime capability after its first deterministic block. Rebuild this set from
  // checkpointed recovery instructions so a Worker restart cannot cause the same shell retry.
  const suppressedTools=new Map();
+ for(const message of messages) {
+  if(message?.role!=='system'||typeof message.content!=='string')continue;
+  if(!message.content.startsWith('EXECUTION RECOVERY DECISION'))continue;
+  const messageRunId=message.content.match(/^Run: ([A-Za-z0-9._:-]{1,128})$/m)?.[1];
+  if(messageRunId!==runId)continue;
+  const toolName=message.content.match(/^Tool: ([a-z][a-z0-9_]{1,63})$/m)?.[1];
+  const reason=message.content.match(/^Reason: ([A-Z0-9_:-]{1,120})$/m)?.[1];
+  const category=message.content.match(/^Classification: ([a-z_]{1,64})$/m)?.[1];
+  if(toolName&&reason&&category==='capability_unavailable')suppressedTools.set(toolName,reason);
+  if(toolName&&['TOOL_NOT_REGISTERED','TOOL_RUNTIME_UNAVAILABLE','CAPABILITY_NOT_ENABLED_FOR_RUN'].includes(reason))suppressedTools.set(toolName,reason);
+ }
  // Durable receipts survive context rebases that discard old recovery instructions.
  // Restore only deterministic capability blocks, never transient failures or unknown effects.
  for(const receipt of allReceipts){
@@ -419,17 +430,6 @@ export async function runAgent({
    (output.classification==='capability_unavailable'||['TOOL_NOT_REGISTERED','TOOL_RUNTIME_UNAVAILABLE','CAPABILITY_NOT_ENABLED_FOR_RUN'].includes(reason))){
    suppressedTools.set(receipt.name,reason);
   }
- }
- for(const message of messages) {
-  if(message?.role!=='system'||typeof message.content!=='string')continue;
-  if(!message.content.startsWith('EXECUTION RECOVERY DECISION'))continue;
-  const messageRunId=message.content.match(/^Run: ([A-Za-z0-9._:-]{1,128})$/m)?.[1];
-  if(messageRunId!==runId)continue;
-  const toolName=message.content.match(/^Tool: ([a-z][a-z0-9_]{1,63})$/m)?.[1];
-  const reason=message.content.match(/^Reason: ([A-Z0-9_:-]{1,120})$/m)?.[1];
-  const category=message.content.match(/^Classification: ([a-z_]{1,64})$/m)?.[1];
-  if(toolName&&reason&&category==='capability_unavailable')suppressedTools.set(toolName,reason);
-  if(toolName&&['TOOL_NOT_REGISTERED','TOOL_RUNTIME_UNAVAILABLE','CAPABILITY_NOT_ENABLED_FOR_RUN'].includes(reason))suppressedTools.set(toolName,reason);
  }
  // Long-mission working memory (opt-in): plan, findings, stall and early-quit guards, context rebase.
  const planTool={...UPDATE_PLAN_TOOL,capabilities:[],effects:[],approvalPolicy:'policy',idempotency:'per_call'};
