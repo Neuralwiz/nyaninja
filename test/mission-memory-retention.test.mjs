@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createMissionMemory,applyPlanUpdate,receiptDigest} from '../src/core/mission-memory.mjs';
+import {createMissionMemory,applyPlanUpdate,receiptDigest,planText} from '../src/core/mission-memory.mjs';
 test('repeated findings merge and evidence survives noisy updates',()=>{
  let memory=createMissionMemory({goal:'Audit repository'});
  const knownReceiptIds=new Set(['r1','r2']);
@@ -29,4 +29,12 @@ test('replanning preserves omitted unfinished work',()=>{
  const result=applyPlanUpdate(previous,{plan:[{title:'Inspect API',status:'done'},{title:'Fix bug',status:'in_progress'}]});
  assert.ok(result.corrections.includes('OPEN_PLAN_STEPS_OMITTED'));
  assert.equal(result.memory.plan.find(s=>s.title==='Run tests').status,'pending');
+});
+
+test('compacted findings distinguish receipt references from verified support',()=>{
+ const memory=applyPlanUpdate(createMissionMemory({goal:'Audit'}),{findings:[{text:'Observed issue',receipts:['r1']},{text:'Possible cause'}]},{knownReceiptIds:new Set(['r1'])}).memory;
+ const rendered=planText(memory);
+ assert.match(rendered,/working notes, not verified facts/);
+ assert.match(rendered,/support not established: r1/);
+ assert.match(rendered,/unverified: no known receipt/);
 });
