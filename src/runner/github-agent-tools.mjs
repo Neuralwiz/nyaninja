@@ -137,10 +137,20 @@ export function createGitHubAgentTools({
           if(!Number.isSafeInteger(startLine)||startLine<1||!Number.isSafeInteger(lineCount)||lineCount<1||lineCount>400)throw new Error('GITHUB_SOURCE_RANGE_INVALID');
           const {content,...metadata}=file;
           const lines=content.split(/\r?\n/);
-          const selected=lines.slice(startLine-1,startLine-1+lineCount);
-          const excerpt=selected.join('\n');
+          if(startLine>lines.length)throw new Error('GITHUB_SOURCE_RANGE_OUT_OF_BOUNDS');
           const maxChars=24000;
-          return {...metadata,status:'ok',startLine,endLine:Math.min(lines.length,startLine+selected.length-1),totalLines:lines.length,content:excerpt.slice(0,maxChars),characterTruncated:excerpt.length>maxChars,hasMore:startLine-1+selected.length<lines.length};
+          const selected=[];
+          let chars=0;
+          for(const line of lines.slice(startLine-1,startLine-1+lineCount)){
+            if(chars+line.length+(selected.length?1:0)>maxChars){
+              if(!selected.length)throw new Error('GITHUB_SOURCE_LINE_TOO_LARGE');
+              break;
+            }
+            chars+=line.length+(selected.length?1:0);
+            selected.push(line);
+          }
+          const endLine=startLine+selected.length-1;
+          return {...metadata,status:'ok',startLine,endLine,totalLines:lines.length,content:selected.join('\n'),characterTruncated:selected.length<Math.min(lineCount,lines.length-startLine+1),hasMore:endLine<lines.length,nextStartLine:endLine<lines.length?endLine+1:null};
         }
         const matches=manifest.files.filter(file=>file.path.startsWith(prefix));
         return {status:'ok',repository:manifest.repository,commitSha:manifest.resolvedCommitSha,manifestSha256:snapshot.manifestSha256,complete:manifest.complete,fileCount:manifest.fileCount,matchingCount:matches.length,truncated:matches.length>100,files:matches.slice(0,100).map(({path,size,sha})=>({path,size,sha}))};
