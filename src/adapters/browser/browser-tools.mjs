@@ -262,6 +262,7 @@ export function createBrowserTools({
         status: verdict.status, reason: verdict.reason ?? null, action,
         url: after?.url ?? null, title: after?.title ?? null, changes: verdict.changes ?? null,
         prediction, attention,
+        ...(afterObservation ? { observation: observationReceipt(afterObservation) } : {}),
         ...(verdict.coveredBy ? { coveredBy: verdict.coveredBy } : {}),
         ...(verdict.dialogs ? { dialogs: verdict.dialogs } : {}),
         ...(evidence?.nyaninja?.nativeDialogsDismissed ? { nativeDialogsDismissed: evidence.nyaninja.nativeDialogsDismissed } : {}),

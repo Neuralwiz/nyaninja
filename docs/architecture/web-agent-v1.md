@@ -37,12 +37,12 @@ The WebAgent proof workflow runs the exact generated programs in real Chromium w
 
 ## Multimodal observation connected to Operator
 
-`browser_snapshot` now assembles one timestamped observation (`nyaninja/browser-observation/v1`) from the modalities that were actually captured: screenshot digest, DOM/accessibility roles and names, a coarse pixel grid, compact console diagnostics, and browser state. Missing modalities stay `not_run`. Receipts keep digests and counts, not image bytes or the full grid.
+`browser_snapshot` now assembles one timestamped observation (`nyaninja/browser-observation/v1`) from the modalities that were actually captured: screenshot digest, DOM/accessibility roles and names, a coarse pixel grid, compact console diagnostics, and browser state. Missing modalities stay `not_run`. Receipts keep digests, counts and bounded page-error text, not image bytes or the full grid. The same receipt fields feed the Operator observation chain on the next model call.
 
 Click targets are fused from semantic identity and spatial boxes. Before `browser_act`, the adapter relocates the live ref and refuses the click if the target is gone, renamed, covered or moved. The action program still refuses a target that is no longer visible. Canvas targets may fall back to coordinates when a ref is missing.
 
 Attention is two-speed. A cheap luminance-grid diff decides whether the page is unchanged, changed in a bounded region, or needs deeper inspection. Black frames, page errors and prediction mismatches escalate. The Operator still decides; attention does not authorize actions.
 
-Each `browser_act` records a bounded forecast and compares it with the next observation, including fresh console diagnostics from the page state after the action. A mismatch asks the Operator to investigate with snapshot, DevTools and source. Verified strategies may be recalled only from journal records with an evidence digest; unverified notes are ignored.
+Each `browser_act` records a bounded forecast and compares it with the next observation, including fresh console diagnostics from the page state after the action. The receipt keeps that prediction, the post-action observation and any black-frame flag. A mismatch, bound page error or black frame is returned on the next Operator step as observation only: inspect source, DevTools or a fresh snapshot. It does not authorize a write. Verified strategies may be recalled only from journal records with an evidence digest; unverified notes are ignored.
 
 This is a connected observation/action chain, not a second agent loop. Autonomous repair of an unknown site is not claimed until a live Operator run produces independent evidence. The Chromium proof `scripts/run-web-observe-repair-proof.mjs` exercises the chain against a fixture app: multi-step navigation, visual failure, source repair and visual re-check.

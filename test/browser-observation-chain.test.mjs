@@ -7,6 +7,7 @@ import { compareBrowserPrediction, forecastBrowserAction } from '../src/adapters
 import { recallVerifiedBrowserStrategy, verifiedBrowserStrategyRecord } from '../src/adapters/browser/browser-strategy-recall.mjs';
 import { verifyBrowserAct } from '../src/adapters/browser/web-agent-policy.mjs';
 import { createBrowserTools } from '../src/adapters/browser/browser-tools.mjs';
+import { observationFromReceipts } from '../src/core/observation-chain.mjs';
 
 const SHOT = 'A'.repeat(400);
 const completed = nyaninja => ({ status: 'completed', result: { type: 'browser_screenshot', mediaType: 'image/jpeg', data: SHOT, nyaninja } });
@@ -19,7 +20,7 @@ test('unified observation labels missing modalities as not_run and never stores 
     snapshot: {
       url: 'https://example.test/app', title: 'App', readyState: 'complete',
       nodes: [{ ref: 'e1', role: 'button', name: 'Start Game', box: [10, 10, 80, 24] }],
-      diagnostics: { consoleErrors: [], pageErrors: [], failedRequests: [] }
+      diagnostics: { consoleErrors: [], pageErrors: [{ text: 'lamp is not defined', where: 'game.js:2' }], failedRequests: [] }
     },
     screenshot: { mediaType: 'image/jpeg', data: 'abc123' },
     visual: visual(90),
@@ -32,6 +33,9 @@ test('unified observation labels missing modalities as not_run and never stores 
   const receipt = observationReceipt(observation);
   assert.equal(JSON.stringify(receipt).includes('abc123'), false);
   assert.equal(receipt.screenshotDigest.length, 64);
+  assert.equal(receipt.pageErrors, 1);
+  assert.match(receipt.pageErrorDetails[0], /lamp is not defined/);
+  assert.match(receipt.pageErrorDetails[0], /game\.js:2/);
   const missing = assembleBrowserObservation({ snapshot: { url: 'https://example.test/', title: 'X', nodes: [] } });
   assert.equal(missing.modalities.screenshot, 'not_run');
   assert.equal(missing.modalities.pixels, 'not_run');
@@ -176,6 +180,53 @@ test('browser_act does not reuse click targets from a previous page after naviga
   const next = await tools.browser_act.execute({ type: 'click', ref: 'e2' });
   assert.notEqual(next.reason, 'TARGET_IDENTITY_CHANGED');
   assert.notEqual(next.reason, 'TARGET_MOVED');
+});
+
+test('browser_act keeps the post-action observation so page errors can bind on the next Operator step', async () => {
+  let calls = 0;
+  const tools = Object.fromEntries(createBrowserTools({
+    runBrowser: async () => {
+      calls += 1;
+      if (calls === 1) {
+        return completed({
+          kind: 'snapshot',
+          snapshot: {
+            url: 'https://example.test/menu', title: 'Menu', readyState: 'complete',
+            nodes: [{ ref: 'e2', role: 'button', name: 'Start Game', box: [40, 50, 100, 30] }],
+            totalNodes: 1, text: 'Menu'
+          }
+        });
+      }
+      if (calls === 2) {
+        return completed({
+          kind: 'target',
+          target: { found: true, role: 'button', name: 'Start Game', x: 90, y: 65, visible: true }
+        });
+      }
+      return completed({
+        kind: 'act',
+        target: { found: true, role: 'button', name: 'Start Game', x: 90, y: 65 },
+        before: { url: 'https://example.test/menu', title: 'Menu', readyState: 'complete', textDigest: 'a', scrollY: 0 },
+        after: {
+          url: 'https://example.test/play', title: 'Play', readyState: 'complete', textDigest: 'b', scrollY: 0,
+          diagnostics: { consoleErrors: [], pageErrors: ['Cannot read lamp @ game.js:2'], failedRequests: [] }
+        },
+        pixels: visual(80)
+      });
+    }
+  }).map(tool => [tool.name, tool]));
+  assert.equal((await tools.browser_snapshot.execute({})).status, 'ok');
+  const acted = await tools.browser_act.execute({ type: 'click', ref: 'e2' });
+  assert.equal(acted.status, 'ok');
+  assert.equal(acted.observation.schema, 'nyaninja/browser-observation/v1');
+  assert.equal(acted.observation.pageErrors, 1);
+  assert.match(acted.observation.pageErrorDetails[0], /game\.js:2/);
+  const packet = observationFromReceipts([{
+    kind: 'tool', name: 'browser_act', status: 'ok', output: acted
+  }], 4, { workspaceFiles: [{ path: 'game.js', content: 'const ready = false;\nthrow new Error("lamp");\n', sha256: 'a'.repeat(64) }] });
+  assert.equal(packet.next, 'inspect_bound_source');
+  assert.equal(packet.faults[0].binding, 'source_bound');
+  assert.equal(packet.authority, 'observation_only');
 });
 
 test('only journaled verified strategies with evidence digests can be recalled', () => {

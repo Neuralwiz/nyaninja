@@ -10,7 +10,10 @@ const compact = (value, max) => sanitizeBrowserText(String(value ?? '').replace(
 function compactDiagnostics(diagnostics) {
   if (!diagnostics || typeof diagnostics !== 'object') return null;
   const take = (list, maxItems, maxChars) => Array.isArray(list)
-    ? list.slice(-maxItems).map(item => compact(typeof item === 'string' ? item : item?.text ?? item?.url ?? '', maxChars)).filter(Boolean)
+    ? list.slice(-maxItems).map(item => compact(
+      typeof item === 'string' ? item : [item?.text ?? item?.message ?? item?.url ?? '', item?.where ?? [item?.filename, item?.lineno ?? item?.line].filter(value => value != null && value !== '').join(':')].filter(Boolean).join(' @ '),
+      maxChars
+    )).filter(Boolean)
     : [];
   return {
     consoleErrors: take(diagnostics.consoleErrors, 8, 200),
@@ -92,6 +95,9 @@ export function observationReceipt(observation) {
     blackFrame: observation.visual?.blackFrame === true,
     consoleErrors: observation.diagnostics?.consoleErrors?.length ?? 0,
     pageErrors: observation.diagnostics?.pageErrors?.length ?? 0,
+    pageErrorDetails: Array.isArray(observation.diagnostics?.pageErrors)
+      ? observation.diagnostics.pageErrors.slice(0, 6).map(item => compact(item, 240)).filter(Boolean)
+      : [],
     elementCount: observation.elements?.length ?? 0
   };
 }
