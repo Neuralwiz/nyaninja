@@ -51,10 +51,10 @@ html, body { background:var(--ink-0); color:var(--text-1); }
 .identity .ninja-emblem svg { display:block; transform:scale(1.48); }
 .home-prompt-title {
   margin-top:22px;
-  font-size:clamp(32px,3.3vw,46px);
+  font-size:clamp(28px,2.5vw,36px);
   color:var(--text-1);
   font-weight:510;
-  letter-spacing:-.05em;
+  letter-spacing:-.035em;
   line-height:1.08;
 }
 .home-sub { max-width:460px; margin:11px auto 0; color:var(--text-3); font-size:14px; line-height:1.65; }
@@ -279,7 +279,7 @@ html, body { background:var(--ink-0); color:var(--text-1); }
   width:min(var(--rail-width),calc(100vw - 54px));
   background:var(--ink-2);
   border-right-color:var(--line-2);
-  box-shadow: 12px 0 32px -24px rgba(0,0,0,.65);
+  box-shadow:none;
 }
 .rail-new { min-height:42px; border:1px solid var(--line-2); border-radius:11px; background:rgba(255,255,255,.045); }
 .rail-chats button, .rail-projects button { border-radius:10px; }
