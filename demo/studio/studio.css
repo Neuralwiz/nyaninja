@@ -120,7 +120,7 @@
   --studio-gutter: clamp(16px, 2.4vw, 30px);
   --studio-safe-bottom: env(safe-area-inset-bottom, 0px);
   --panel-pad: clamp(20px, 4vw, 42px);
-  --rail-width: 304px;
+  --rail-width: 280px;
   /* Set from visualViewport: keyboard height and visible height (iOS does not resize the page). */
   --kb: 0px;
   --vvh: 100dvh;
@@ -1123,7 +1123,7 @@ svg { display: block; }
   padding: 0 var(--space-4);
   border: 0;
   border-radius: var(--radius-pill);
-  background: #a8b5ff;
+  background: var(--primary);
   color: #0a0c12;
   font-size: var(--fs-sm);
   font-weight: 600;
@@ -1268,7 +1268,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: linear-gradient(180deg, #bac5ff 0%, #9aaaff 100%);
+  background: var(--primary);
   box-shadow: 0 0 0 1px rgba(240, 178, 125, .5), 0 6px 20px -6px rgba(190, 190, 190, .65), inset 0 1px 0 rgba(255, 255, 255, .55);
   color: #0a0c14;
   white-space: nowrap;
@@ -2132,20 +2132,19 @@ a.rail-action { text-decoration: none; }
 .rail-search input {
   height: 42px;
   border-radius: 11px;
-  background: #141617;
+  background: var(--ink-1);
   box-shadow: inset 0 0 0 1px var(--line-1);
 }
-.rail-search input:focus { background: #171a1b; box-shadow: inset 0 0 0 1px var(--accent-line); }
+.rail-search input:focus { background: var(--ink-2); box-shadow: inset 0 0 0 1px var(--accent-line); }
 .rail-heading { padding-top: 16px; letter-spacing: .045em; }
 .rail-chats, .rail-projects { gap: 3px; }
 .rail-chat { border-radius: 10px; }
 .rail-chat[aria-current="true"] {
-  background: rgba(190,190,190,.085);
-  box-shadow: inset 0 0 0 1px rgba(190,190,190,.14);
+  background: var(--ink-4);
+  box-shadow: none;
 }
 .rail-chat[aria-current="true"]::before {
-  background: var(--accent);
-  box-shadow: none;
+  display: none;
 }
 .rail-chat-open { min-height: 39px; padding-inline: 11px 5px; }
 .rail-foot {
@@ -2157,7 +2156,7 @@ a.rail-action { text-decoration: none; }
   border-top: 1px solid var(--line-1);
 }
 .rail-foot .credits { flex: 0 0 auto; margin-bottom: 2px; }
-.rail-foot .credits-chip { min-height: 38px; border-radius: 10px; background: #151718; box-shadow: inset 0 0 0 1px var(--line-1); }
+.rail-foot .credits-chip { min-height: 38px; border-radius: 10px; background: var(--ink-1); box-shadow: inset 0 0 0 1px var(--line-1); }
 .rail-foot .rail-library-action,
 .rail-tools > summary {
   display: flex;
