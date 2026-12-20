@@ -89,7 +89,7 @@ html, body { background:var(--ink-0); color:var(--text-1); }
   scrollbar-width:thin;
   scrollbar-color:rgba(255,255,255,.14) transparent;
 }
-.studio .chat-log.active { gap: clamp(26px,3.5vh,36px); }
+.studio .chat-log.active { gap: clamp(30px,4vh,42px); }
 .studio .chat-message {
   min-width: 0;
   font-size: 16.5px;
