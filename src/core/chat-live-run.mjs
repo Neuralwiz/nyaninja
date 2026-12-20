@@ -201,7 +201,7 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
     await storage.put(LIVE_RUN_RECORD_KEY, next);
     await setAlarm(Math.min(now() + rules.watchdogMs, next.deadlineAt));
     let response;
-    try { response = await runChat({ url, headers, body: requestBody, epoch: runEpoch, recoveryProof: recoveryProof ?? null, missionContinuation: continuation }); }
+    try { response = await runChat({ url, headers, body: requestBody, epoch: runEpoch, hostDeadlineAt: next.deadlineAt, recoveryProof: recoveryProof ?? null, missionContinuation: continuation }); }
     catch (error) { response = json(503, { ok: false, error: 'LIVE_RUN_START_FAILED', message: String(error?.message ?? error).slice(0, 160) }); }
     if (!isEventStream(response)) {
       // Rejected before any agent step (auth, validation, rate limit): nothing to keep alive.
