@@ -5,6 +5,7 @@
  * already wrote and returns decisions for it.
  */
 import { extractGameClaims, unprovenClaimsInAnswer, ledgerAnswerSection } from '../core/game-claim-ledger.mjs';
+import { buildGameplayRealityFeedback, compareGameplayRealityRuns } from '../reality/gameplay-reality-feedback.mjs';
 import { createHash } from 'node:crypto';
 import { gameRuntimeKitSource, GAME_RUNTIME_KIT_PATH, GAME_RUNTIME_KIT_VERSION } from '../core/game-runtime-kit.mjs';
 import { gameMomentsSource, GAME_MOMENTS_PATH, GAME_MOMENTS_VERSION } from '../core/game-moments.mjs';
@@ -95,6 +96,13 @@ export function createGameFinishGuard({ goal, buildsRemaining }) {
       };
     }
     const ledger = latest.ledger;
+    const quality = latest.build?.qualityFeedback;
+    if (ledger && quality?.regressions?.length && !rows.slice(latest.index + 1).some(row =>
+        row.kind === 'mission' && row.name === 'finish_guard' && row.output?.reason === 'GAME_REGRESSION')) {
+      return { reason: 'GAME_REGRESSION', message: 'A matched playtest regressed on ' +
+        quality.regressions.slice(0,6).join(', ') + ' since revision ' + quality.baselineRevision +
+        '. Preserve the baseline. Trace the changed input and source path, test a different hypothesis and rebuild after a targeted correction.' };
+    }
     if (ledger && !repairNudged && ['partial', 'unplayable'].includes(ledger.verdict) && remaining >= 1) {
       const open = ledger.claims.filter(row => row.status === 'failed' || row.status === 'not_implemented').slice(0, 8);
       if (open.length) {
@@ -379,4 +387,109 @@ function kitUsage(path) {
           contract: 'NyaKit.contract({ seed, canvas, worldToCanvas: (x,y)=>({x,y}), controls: { attack: "mouse"|"Space", interact: "KeyE", inventory: "KeyI", pause: "Escape", restart: "KeyR" }, snapshot: () => state, arrange: name => bool }) — see game production guidance for the state shape and arrange names.',
           play: 'Optional, only when this game needs them: NyaKit.createControls({ move: { left:["KeyA","ArrowLeft"], right:["KeyD","ArrowRight"], up:["KeyW","ArrowUp"], down:["KeyS","ArrowDown"] }, actions: { strike: { keys:["Space"], label: "the game’s own verb" } }, touch: true }), NyaKit.createCamera({ lerp, deadzone, bounds }), NyaKit.createActionClock({ windupMs, activeMs, recoveryMs }). Timings, labels and keys come from this game. Do not mount touch controls or a default action HUD unless the game contract requires them.'
         };
+}
+
+/** One signed evidence entry per real playtest. Historical entries can be
+ * baselines only, never evidence of the current revision. */
+export async function observeGameBuild({ build, contract, fence, journal, coordinator, previous = [],
+  currentAssetDigest, isAvailable, emit }) {
+  const ledger = boundGameLedger(build);
+  const manifest = build.artifactManifest;
+  const revision = build.workspaceRevision;
+  if (!fence || build.schema !== 'nyaninja/project-build-result/v1' || !ledger?.scenarioDigest || !ledger.contractPresent || !contract?.digest ||
+      ledger.requirementContractDigest !== contract.digest || !ledger.claims.length ||
+      build.status !== 'commands_passed' || build.workspaceIntegrityStatus !== 'verified' ||
+      build.artifactStatus !== 'captured' || manifest.workspaceRevision !== revision ||
+      manifest.planDigest !== build.planDigest || build.browserEvidence?.artifactDigest !== manifest.artifactDigest ||
+      build.browserEvidence.status !== 'inspected' || build.browserStatus !== 'inspected' ||
+      !['verified','not_applicable'].includes(build.assetAudit?.status) ||
+      build.artifactPreview?.status !== 'available' || !Number.isFinite(build.artifactPreview.expiresAt) || build.artifactPreview.expiresAt <= Date.now() ||
+      typeof coordinator.attestGameplayObservation !== 'function' ||
+      await currentAssetDigest() !== build.assetInventoryDigest) return null;
+  const claims = ledger.claims.map(({ id, status }) => ({ id, status }));
+  const entry = await coordinator.attestGameplayObservation({
+    fence, revision, artifactDigest: manifest.artifactDigest, planDigest: build.planDigest,
+    assetInventoryDigest: build.assetInventoryDigest, scenarioDigest: ledger.scenarioDigest, contractDigest: contract.digest, claims
+  });
+  const receipt = await journal.append(entry);
+  const read = async row => {
+    const evidence = row.input?.evidence;
+    if (row.kind !== 'evidence' || evidence?.subject?.type !== 'artifact_playtest' ||
+        row.projectId !== fence.projectId || evidence.projectId !== row.projectId ||
+        evidence.missionId !== row.missionId || evidence.runId !== row.runId ||
+        evidence.digests?.evaluator !== ledger.scenarioDigest || evidence.references?.[0]?.digest !== contract.digest ||
+        await coordinator.verifyGameplayObservation(row) !== true) return null;
+    return {
+      schema: ledger.schema, projectId: row.projectId, revision: Number(evidence.subject.id),
+      artifactDigest: evidence.digests.artifact, scenarioDigest: evidence.digests.evaluator,
+      status: 'observed', claims: evidence.references.map(ref => ({id:ref.id, status:ref.kind}))
+    };
+  };
+  const candidate = await read(receipt);
+  if (!candidate || receipt.runId !== fence.runId || receipt.missionId !== fence.missionId || candidate.revision !== revision || candidate.artifactDigest !== ledger.artifactDigest ||
+      JSON.stringify(candidate.claims) !== JSON.stringify(claims) ||
+      entry.input.evidence.digests.source !== build.planDigest ||
+      entry.input.evidence.digests.environment !== build.assetInventoryDigest) return null;
+
+  // Prefer the last fully proven control. A regression must not become the
+  // new standard just because the next build follows it chronologically.
+  const history = [...previous, ...journal.entries].filter(row => row.kind === 'evidence' &&
+    row.input?.evidence?.subject?.type === 'artifact_playtest' && row.hash !== receipt.hash);
+  let baseline = null;
+  for (const row of history.slice(-16).reverse()) {
+    const prior = await read(row);
+    if (!prior || prior.revision >= revision || prior.artifactDigest === candidate.artifactDigest) continue;
+    if (prior.claims.every(c => c.status === 'proven')) { baseline = prior; break; }
+    baseline ??= prior;
+  }
+  const comparison = baseline ? compareGameplayRealityRuns({ baseline, candidate }) : null;
+  const regressions = comparison?.regressions.map(row => row.id) ?? [];
+  const objectives = contract.objectives;
+  const bindings = objectives.map(objective => ({
+    objectiveId: objective.id, claimIds: ['project:' + objective.id], impact: 1
+  }));
+  const actions = bindings.flatMap(({objectiveId, claimIds:[id]}, index) => {
+    const claim = claims.find(row => row.id === id);
+    if (claim?.status === 'proven') return [];
+    const regression = regressions.includes(id);
+    const tool = claim?.status === 'failed' ? 'workspace_search' : 'game_inspect_project';
+    return [{ id: 'inspect.' + index, type: 'inspect', tool, objectiveId,
+      description: 'Trace the source and input path for ' + objectiveId,
+      rationale: regression ? 'Previously proven behavior regressed.' : 'The playtest did not prove this objective.',
+      confidence: 1, expectedGain: regression ? 1 : 0.6, cost: 0.2, dependenciesReady: isAvailable(tool),
+      evidenceRefs: ['playtest:' + candidate.artifactDigest + ':' + id] }];
+  });
+  const {decision} = buildGameplayRealityFeedback({ ledger, contract: {intent:contract.intent.slice(0,4000),objectives}, bindings, actions });
+  const recommendation = regressions.length ? 'retain_baseline'
+    : !comparison || decision.status !== 'no_open_evidence_gaps' || ledger.verdict !== 'proven'
+      ? 'collect_evidence' : comparison.recommendation;
+  emit({type:'gameplay.quality_decision_recorded',qualityDecision:decision,status:decision.status,
+    name:decision.selected?.tool ?? 'game_quality_director',action:decision.selected?.id ?? decision.status});
+  return {
+    observation: receipt.id, revision, artifactDigest: candidate.artifactDigest,
+    scenarioDigest: candidate.scenarioDigest, baselineDigest: baseline?.artifactDigest ?? null,
+    baselineRevision: baseline?.revision ?? null, recommendation, regressions,
+    improvements: comparison?.improvements.map(row => row.id) ?? [],
+    unresolved: comparison?.unresolved.map(row => row.id) ?? [],
+    selected: decision.selected, promotionAuthorized:false
+  };
+}
+
+export function gameFeedback(rows, revision, prior, contractDigest) {
+  const { build, ledger, index, changedAfter } = latestBuildLedger(rows);
+  if ((changedAfter && rows.slice(index + 1).some(row => row.name !== 'game_register_requirements' && projectMutation(row))) ||
+      (build?.qualityFeedback && (changedAfter || revision !== build.workspaceRevision))) {
+    return {revision, next:'verify_changed_source'};
+  }
+  if (index >= 0) {
+    if (!ledger || ledger.requirementContractDigest !== contractDigest || !build.qualityFeedback) return null;
+    return summarizeProjectOutcome(rows, 'game', {workspaceRevision:revision}).qualityFeedback ?? null;
+  }
+  // The coordinator returned authenticated history for the same project and
+  // contract. A new run must build again to prove its current state.
+  const history = prior?.input?.evidence;
+  if (!history || history.references[0]?.digest !== contractDigest) return null;
+  return { revision, next:'inspect_prior_findings', historicalOnly:true,
+    previousRevision:Number(history.subject.id), previousArtifact:history.digests.artifact,
+    unresolved:history.references.filter(row => row.kind !== 'proven').map(row => row.id) };
 }

@@ -155,6 +155,7 @@ export function buildPlaytestScenarioCode(artifactUrl, scenarioId, ops, { naviga
     'const errs = await evalValue("JSON.stringify(window.__nyaPlaytest || {})"); try { out.page = JSON.parse(errs); } catch { out.page = {}; }',
     'const runtime = await evalValue("JSON.stringify((() => { try { const p = window.__nyaPlaytest || {}; const canvases = [...document.querySelectorAll(\'canvas\')].slice(0, 4).map(c => { const r = c.getBoundingClientRect(); const s = getComputedStyle(c); return { width: Math.round(r.width), height: Math.round(r.height), visible: r.width > 0 && r.height > 0 && s.display !== \'none\' && s.visibility !== \'hidden\' && Number(s.opacity) !== 0, inViewport: r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth }; }); return { frames: p.frames || 0, maxGapMs: Number.isFinite(p.maxGap) ? Math.round(p.maxGap) : null, canvases, viewport: { w: innerWidth, h: innerHeight }, keys: { d: p.keyDown || 0, u: p.keyUp || 0 } }; } catch { return null; } })())"); try { const rawRuntime = JSON.parse(runtime); if (rawRuntime) { rawRuntime.input = { keyDown: Math.max(0, (rawRuntime.keys?.d || 0) - (keyStart.d || 0)), keyUp: Math.max(0, (rawRuntime.keys?.u || 0) - (keyStart.u || 0)) }; delete rawRuntime.keys; out.runtime = rawRuntime; } else out.runtime = null; } catch { out.runtime = null; }',
     'out.testPlan = last.testPlan || out.testPlan || null; const text = JSON.stringify(out); if (text.length > 22000) { for (const s of out.snaps.slice(0, -1)) if (s.state) delete s.state.render; }',
+    'if (await evalValue("location.origin + location.pathname") !== ' + JSON.stringify(target.origin + target.pathname) + ') throw new Error("PLAYTEST_ARTIFACT_ORIGIN_MISMATCH");',
     'return out;',
     '}'
   ].filter(Boolean).join('\n');
@@ -247,6 +248,7 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
   let projectClaims = [];
   const run = { status: 'completed', scenarios: {}, pageErrors: [], contract: false, pageLoaded: false, seed: null, slotSpec, projectPlanStatus: 'not_provided' };
   const errorSet = new Set();
+  const probes = [];
   const frames = [];
   emit({ type: 'gameplay.playtest_started', artifactDigest, scenarioCount: plan.length, claimCount: claims.length });
   for (let index = 0; index < plan.length; index++) {
@@ -269,6 +271,10 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
       const dynamicScenario = projectPlan?.scenarios && Object.hasOwn(projectPlan.scenarios, id) && !Object.hasOwn(PLAYTEST_SCENARIOS, id);
       const ops = dynamicScenario ? [{ op: 'snap', label: 'before' }, ...selectedOps, { op: 'snap', label: 'after' }] : selectedOps;
       result = await executeBrowser(buildPlaytestScenarioCode(artifactUrl, id, ops, { navigate: index === 0 }));
+      const observed = result?.result;
+      if (result?.status === 'completed' && observed?.scenario === id && !observed.error) {
+        probes.push({ id, ops, controls: observed.controls ?? null, viewport: observed.runtime?.viewport ?? null });
+      }
     } catch (error) {
       result = { status: 'error', error: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? '')) ? error.message : 'PLAYTEST_BROWSER_FAILED' };
     }
@@ -364,6 +370,7 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
     }));
   }
   run.requirementContractDigest = validatedRequirements?.digest ?? null;
+  run.requirementIds = validatedRequirements?.objectives.map(row => row.id) ?? [];
   run.requirementCount = validatedRequirements?.objectives.length ?? 0;
   run.requirementCoveredCount = validatedRequirements
     ? validatedRequirements.objectives.filter(objective => projectClaims.some(claim =>
@@ -379,6 +386,13 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
     status: run.requirementCoveredCount === run.requirementCount ? 'covered' : 'gaps'
   } : null;
   ledger.projectPlanDigest = run.projectPlanDigest ?? null;
+  // Fingerprint the actual test program, including project-defined assertions and
+  // controls. Artifact URLs contain per-build credentials and never belong here.
+  ledger.scenarioDigest = probes.length === plan.length && run.status === 'completed' &&
+    run.pageLoaded && run.projectPlanStatus !== 'rejected' && run.contract
+    ? createHash('sha256').update(JSON.stringify({ evaluator: 'artifact-playtest/v1', probes,
+        claims, requirements: run.requirementContractDigest, plan: ledger.projectPlanDigest,
+        seed: run.seed, slotSpec })).digest('hex') : null;
   ledger.durationMs = now() - started;
   ledger.scenarioTrace = Object.fromEntries(Object.entries(run.scenarios).map(([id, item]) => [id, { arranged: item.arranged === true, trace: item.trace ?? [], error: item.error ?? null }]));
   emit({ type: 'gameplay.playtest_completed', artifactDigest, verdict: ledger.verdict, summary: ledger.summary, projectPlanStatus: ledger.projectPlanStatus, projectPlanDigest: ledger.projectPlanDigest, requirementCoverage: ledger.requirementCoverage, durationMs: ledger.durationMs });

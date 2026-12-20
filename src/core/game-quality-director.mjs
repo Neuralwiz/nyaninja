@@ -175,10 +175,12 @@ export function evaluateGameQualityDecision(input = {}) {
 }
 
 /** Operator tool that records each decision in the existing mission journal. */
-export function createGameQualityDirectorTool({ persistDecision = null, emit = () => {}, isToolAvailable = null } = {}) {
+export function createGameQualityDirectorTool({ suggestionsOnly = false, persistDecision = null, emit = () => {}, isToolAvailable = null } = {}) {
   return {
     name: 'game_quality_director',
-    description: 'Evaluate a game-specific creative contract against current evidence and rank the next improvement using expected gain, importance, confidence, dependencies and cost. Objectives and priorities must come from this game, not a fixed genre checklist. Evidence status must reflect actual source/build/browser/playtest/simulation/asset observations; not_run and inconclusive are never passes. Returns one recommended existing tool action and persists the decision in the current mission journal. It does not execute the selected action or certify quality.',
+    description: suggestionsOnly
+      ? 'Rank proposed actions for this game. Submitted observations are ignored. Only project_build supplies runtime observations. No action is executed or authorized.'
+      : 'Evaluate a game-specific creative contract against current evidence and rank the next improvement using expected gain, importance, confidence, dependencies and cost. Objectives and priorities must come from this game, not a fixed genre checklist. Evidence status must reflect actual source/build/browser/playtest/simulation/asset observations; not_run and inconclusive are never passes. Returns one recommended existing tool action and persists the decision in the current mission journal. It does not execute the selected action or certify quality.',
     risk: 'write', version: '1.0.0',
     capabilities: ['workspace.write'], effects: ['workspace.write'],
     inputSchema: {
@@ -232,13 +234,21 @@ export function createGameQualityDirectorTool({ persistDecision = null, emit = (
           }, required: ['id','objectiveId','type','tool','description','rationale','expectedGain','confidence','cost','dependenciesReady'], additionalProperties: false }
         }
       },
-      required: ['contract','observations','actions'], additionalProperties: false
+      required: suggestionsOnly ? ['contract','actions'] : ['contract','observations','actions'], additionalProperties: false
     },
     execute: async input => {
       if (typeof isToolAvailable === 'function' && input.actions.some(action => !isToolAvailable(action.tool))) {
         throw new Error('GAME_QUALITY_ACTION_TOOL_UNAVAILABLE');
       }
-      const decision = evaluateGameQualityDecision(input);
+      // Model-authored observations may guide brainstorming but cannot persist
+      // verified or failed objective states. Only the build adapter supplies those.
+      const decision = evaluateGameQualityDecision(suggestionsOnly ? {
+        contract: input.contract,
+        observations: input.contract.objectives.map(({id}) => ({
+          objectiveId:id, status:'not_run', evidence:[], impact:1, confidence:0.5
+        })),
+        actions: input.actions.map(action => ({...action, evidenceRefs:[]}))
+      } : input);
       if (typeof persistDecision === 'function') {
         await persistDecision(decision);
         return { ...decision, journal: 'persisted' };

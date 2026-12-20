@@ -1,6 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
-import { canonicalJson } from '../core/journal.mjs';
+import { canonicalJson, RunJournal } from '../core/journal.mjs';
+import { attestGameplayObservation, verifyGameplayObservation } from './gameplay-observation.mjs';
 import { DurableObject } from 'cloudflare:workers';
 import { createDurableObjectRunnerStore } from './durable-object-store.mjs';
 import { createDurableObjectJournalStore } from '../core/durable-object-journal-store.mjs';
@@ -86,6 +87,7 @@ function missionBindingsFromEnvironment(env, key) {
  * All job transitions and lease CAS operations remain inside this DO's SQLite storage.
  */
 export class RepairCoordinator extends DurableObject {
+  #receiptKey;
   constructor(ctx, env) {
     super(ctx, env);
     const encodedKey = env.RUNNER_RECEIPT_SIGNING_KEY ?? '';
@@ -94,6 +96,7 @@ export class RepairCoordinator extends DurableObject {
     }
     const signingKey = Buffer.from(encodedKey, 'base64');
     if (signingKey.length !== 32) throw new Error('RUNNER_RECEIPT_SIGNING_KEY_INVALID');
+    this.#receiptKey = signingKey;
     this.journalStore = createDurableObjectJournalStore({ storage: ctx.storage, prefix: 'nyaninja:journal:' });
     this.agentIdempotencyStore = createDurableObjectAgentIdempotencyStore({
       storage: ctx.storage,
@@ -461,6 +464,22 @@ export class RepairCoordinator extends DurableObject {
     return snapshot;
   }
 
+  async attestGameplayObservation(input) {
+    await this.assertMissionRunFence({ ...input.fence, now: Date.now() });
+    if (this.projectWorkspaceStore.getRevision() !== input.revision) throw new Error('GAME_OBSERVATION_STALE');
+    return attestGameplayObservation(input, this.#receiptKey);
+  }
+  verifyGameplayObservation(entry) { return verifyGameplayObservation(entry, this.#receiptKey); }
+  async listGameplayObservations({ projectId, missionId, runId, contractDigest }) {
+    // Verify the chain where it lives. Only compact authenticated observations
+    // cross the RPC boundary, never the older run's file contents or tool inputs.
+    const prior = new RunJournal({ projectId, missionId, runId, store:this.journalStore });
+    await prior.hydrate();
+    return prior.entries.filter(row => row.kind === 'evidence' &&
+      row.projectId === projectId && row.missionId === missionId && row.runId === runId &&
+      row.input?.evidence?.references?.[0]?.digest === contractDigest &&
+      this.verifyGameplayObservation(row)).slice(-7);
+  }
   appendJournalEntry({ key, value } = {}) { return this.journalStore.append(key, value); }
   listJournalEntries({ prefix } = {}) { return this.journalStore.list(prefix); }
 
