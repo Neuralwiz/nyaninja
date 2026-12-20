@@ -196,7 +196,8 @@ export function evaluateGameQualityRuntimeExperiment({ decisionInput, objectives
 
 function finalizeExperimentDecision(decision, comparison) {
   // Numeric gains cannot override missing or failed project-level evidence.
-  const evidenceComplete = decision.objectiveStates.every(row => row.status === 'verified');
+  const evidenceComplete = decision.status === 'no_open_evidence_gaps' &&
+    decision.objectiveStates.every(row => row.status === 'verified' && row.evidenceCount > 0);
   const recommendation = comparison.recommendation === 'review_candidate' && !evidenceComplete
     ? 'collect_evidence' : comparison.recommendation;
   return { decision, comparison, recommendation, promotionAuthorized: false };
