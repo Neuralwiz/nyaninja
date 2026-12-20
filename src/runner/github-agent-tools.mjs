@@ -123,18 +123,24 @@ export function createGitHubAgentTools({
     }),
     Object.freeze({
       name: 'github_inspect_source',
-      description: 'Read authorized repository source at an exact commit. Omit path to list the first 100 manifest paths matching prefix; provide path to read one verified text file. Use the returned commit SHA for subsequent reads. Does not modify GitHub or the workspace.',
+      description: 'Read authorized repository source at an exact commit. Omit path to list the first 100 manifest paths matching prefix; provide path to read a verified text file in bounded line ranges (startLine, lineCount). Use the returned commit SHA for subsequent reads. Does not modify GitHub or the workspace.',
       risk: 'read', version: '1.0.0', capabilities: ['github.repositories.read'], effects: ['network.read'],
       concurrency: 'serial',
-      inputSchema: {type:'object',properties:{accountId:{type:'string',pattern:'^\\d{1,20}$'},repository:{type:'string',maxLength:201},ref:{type:'string',maxLength:255},path:{type:'string',maxLength:512},prefix:{type:'string',maxLength:512}},required:['accountId','repository'],additionalProperties:false},
-      execute: async ({accountId,repository,ref,path,prefix=''}={})=>{
+      inputSchema: {type:'object',properties:{accountId:{type:'string',pattern:'^\\d{1,20}$'},repository:{type:'string',maxLength:201},ref:{type:'string',maxLength:255},path:{type:'string',maxLength:512},prefix:{type:'string',maxLength:512},startLine:{type:'integer',minimum:1},lineCount:{type:'integer',minimum:1,maximum:400}},required:['accountId','repository'],additionalProperties:false},
+      execute: async ({accountId,repository,ref,path,prefix='',startLine=1,lineCount=200}={})=>{
         const {provider}=await resolveConnection(accountId);
         if(typeof provider.createSnapshot!=='function'||typeof provider.readSnapshotFile!=='function')throw new Error('GITHUB_AGENT_PROVIDER_INVALID');
         const snapshot=await provider.createSnapshot({repository,ref});
         const manifest=snapshot.manifest;
         if(path){
           const file=await provider.readSnapshotFile({snapshot,path});
-          return {...file,status:'ok'};
+          if(!Number.isSafeInteger(startLine)||startLine<1||!Number.isSafeInteger(lineCount)||lineCount<1||lineCount>400)throw new Error('GITHUB_SOURCE_RANGE_INVALID');
+          const {content,...metadata}=file;
+          const lines=content.split(/\r?\n/);
+          const selected=lines.slice(startLine-1,startLine-1+lineCount);
+          const excerpt=selected.join('\n');
+          const maxChars=24000;
+          return {...metadata,status:'ok',startLine,endLine:Math.min(lines.length,startLine+selected.length-1),totalLines:lines.length,content:excerpt.slice(0,maxChars),characterTruncated:excerpt.length>maxChars,hasMore:startLine-1+selected.length<lines.length};
         }
         const matches=manifest.files.filter(file=>file.path.startsWith(prefix));
         return {status:'ok',repository:manifest.repository,commitSha:manifest.resolvedCommitSha,manifestSha256:snapshot.manifestSha256,complete:manifest.complete,fileCount:manifest.fileCount,matchingCount:matches.length,truncated:matches.length>100,files:matches.slice(0,100).map(({path,size,sha})=>({path,size,sha}))};
