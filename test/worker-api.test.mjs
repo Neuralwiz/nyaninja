@@ -1398,14 +1398,14 @@ test('public chat runs the durable agent, invokes web search and forwards screen
       'game_ecosystem_experiment', 'mission_habitat_experiment', 'mission_failure_cascade_experiment',
       'mission_model_adequacy_review', 'mission_autonomous_research_plan',
       'mission_research_independent_verify', 'mission_research_memory_update', 'mission_research_role_protocol'
-    ]) assert.ok(offeredToolNames.has(name), `active Missions expose ${name} through mission.research`);
+    ]) assert.ok(!offeredToolNames.has(name), `ordinary news chat does not expose ${name}`);
     assert.ok(!offeredToolNames.has('mission_research_lifecycle_transition'), 'write-risk lifecycle transitions remain withheld');
     for (const name of ['slot_playtest', 'slot_design_math', 'slot_asset_plan']) {
       assert.ok(!offeredToolNames.has(name), `${name} stays unavailable outside an explicit slot-game request`);
     }
     const modelSelfDescription = JSON.stringify(callsToXai[0].body.input);
     assert.match(modelSelfDescription, /SLOT_GAME_MODE_NOT_REQUESTED/);
-    assert.match(modelSelfDescription, /MISSION_RESEARCH_MODEL_NOT_CONFIGURED/);
+    assert.doesNotMatch(modelSelfDescription, /MISSION SCIENCE AND HABITAT EXPERIMENTS/);
     assert.ok(callsToXai[0].body.input.some(item =>
       Array.isArray(item.content) && item.content.some(part => part.type === 'input_image' && part.image_url === 'data:image/jpeg;base64,AAAA')
     ));

@@ -90,6 +90,24 @@ function missionKeepsEngineeringCatalog(ownerGoal = '') {
   return /\b(?:audit|refactor|debug|debugging|implement|implementation|codebase|repository|workspace|website|web\s*app|webapp|hemsida|projekt|project files?)\b/i.test(goal);
 }
 
+function researchScopeText(message = '', ownerGoal = '') {
+  return (String(ownerGoal ?? '') + '\n' + String(message ?? '')).trim();
+}
+
+/** Science and experiment labs stay off ordinary game, site and news turns. */
+export function isMissionResearchRequest(message = '', { ownerGoal = '' } = {}) {
+  const text = researchScopeText(message, ownerGoal);
+  return /\b(?:hypotes(?:er|is)?|hypothesis|hypotheses|experiment(?:et|en)?|habitat|marsbas|moon base|failure cascade|perception lab|model adequacy|autonoma? research|forsknings(?:plan|loop|fråga)|scientific|vetenskaplig\w*|competing explanations|information gain|research role)\b/i.test(text);
+}
+
+/** Bounded game simulations stay available for game work and explicit research. */
+export function isGameSimulationRequest(message = '', { ownerGoal = '' } = {}) {
+  if (isMissionResearchRequest(message, { ownerGoal })) return true;
+  const text = researchScopeText(message, ownerGoal);
+  return isGameTaskRequest(text) &&
+    /\b(?:skapa|bygg|create|build|improve|förbättra|fortsätt|continue|repair|fix|utveckla|develop|spelmekanik|gameplay)\b/i.test(text);
+}
+
 /** Public information research does not require interactive browser control. */
 export function isPublicResearchRequest(message = '', { ownerGoal = '' } = {}) {
   if (!isStandalonePublicResearch(message)) return false;

@@ -12,4 +12,6 @@ test('chat Operator authorizes registered GitHub, repair and product-inspection 
   assert.match(source, /restoreGameRequirementContract\(prior\?\.events, ownerGoal\)/);
   assert.match(source, /workspaceRevision: chatWorkspaceRevision \?\? projectMemoryContext\?\.workspaceRevision \?\? null/);
   assert.match(source, /createProjectFinishGuard\(/);
+  assert.match(source, /MISSION_RESEARCH_NOT_REQUESTED/);
+  assert.match(source, /CURRENT PROJECT STATE:/);
 });

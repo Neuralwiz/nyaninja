@@ -4,7 +4,7 @@ import {
   missionPolicyMessage, chatAgentPolicy, chatReasoningEffort, chatModelForMessage, isQuickBoundedGameRequest,
   isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools,
   sourcesReadFromReceipts, swedishToolLabel, isBrowserExecutionRequest, shouldResumeRepairVerification,
-  isPublicResearchRequest
+  isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest
 } from '../src/runner/chat-policy.mjs';
 
 test('chat policy keeps bounded-game optimization narrow and backwards compatible', () => {
@@ -102,6 +102,14 @@ test('read-source projection accepts only successful read receipts and bounds ou
   assert.deepEqual(sourcesReadFromReceipts(receipts), [
     { title: 'A', url: 'https://example.com/a', via: 'web_read', receiptId: null, chars: 12 }
   ]);
+});
+
+test('research labs stay scoped to explicit science work, while game simulations stay on game turns', () => {
+  assert.equal(isMissionResearchRequest('What is the latest game engine news?'), false);
+  assert.equal(isMissionResearchRequest('Skapa ett enkelt Snake-spel'), false);
+  assert.equal(isMissionResearchRequest('Jämför två hypoteser med ett habitat-experiment'), true);
+  assert.equal(isGameSimulationRequest('Skapa ett enkelt Snake-spel'), true);
+  assert.equal(isGameSimulationRequest('What is the latest game engine news?'), false);
 });
 
 test('mission follow-ups keep engineering tools when the bound goal is project work', () => {
