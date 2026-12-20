@@ -52,6 +52,8 @@ The default recommended model is Qwen3.5 4B. Ollama lists this model at roughly 
 
 In local-model mode, the Worker does not offer xAI-backed image generation, web search or X search tools. Other features that explicitly call external services must still be reviewed individually; this switch is not a universal network-egress firewall.
 
+The local chat adapter sends the Operator's scoped tools and conversation together, including all call and result IDs. It rejects requests above 1 MiB of serialized UTF-8 before network access. The model's actual context window can be smaller. The adapter sends text only and marks omitted images explicitly. It can use DOM observations and tool receipts, but cannot visually inspect a screenshot.
+
 ## Important deployment boundary
 
 A deployed Cloudflare Worker cannot reach your PC's `127.0.0.1`. The configuration above is for local Worker development on the same computer as Ollama.
