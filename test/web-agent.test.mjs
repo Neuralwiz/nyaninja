@@ -325,13 +325,13 @@ test('page function survives the Worker bundler wrapping nested functions in __n
   await new Function('browser', 'return (' + buildSnapshotProgram() + ')()')(browser);
   assert.ok(expression, 'a Runtime.evaluate expression was sent');
   // esbuild keepNames turns `const f = () => …` inside nyaninjaPage into `__name(() => …, "f")`; the page has no such global.
-  const bundled = expression.replace('function nyaninjaPage(op, input = {}) {', 'function nyaninjaPage(op, input = {}) { __name(() => 0, "probe");');
+  const bundled = expression.replace('async function nyaninjaPage(op, input = {}) {', 'async function nyaninjaPage(op, input = {}) { __name(() => 0, "probe");');
   assert.notEqual(bundled, expression);
   const { runInNewContext } = await import('node:vm');
   const attributes = new Map();
   const root = { getAttribute: name => attributes.get(name) ?? null, setAttribute: (name, value) => attributes.set(name, value), scrollHeight: 10 };
   const document = { readyState: 'complete', title: 'T', documentElement: root, body: { innerText: 'hello' }, querySelectorAll: () => [] };
-  const snapshot = runInNewContext(bundled, { document, location: { href: 'https://x.example/' }, innerHeight: 5, scrollY: 0, getComputedStyle: () => ({}) });
+  const snapshot = await runInNewContext(bundled, { document, location: { href: 'https://x.example/' }, innerHeight: 5, scrollY: 0, getComputedStyle: () => ({}) });
   assert.equal(snapshot.title, 'T');
   assert.equal(snapshot.url, 'https://x.example/');
 });
@@ -652,7 +652,7 @@ test('find, extract and devtools return their data and a frozen-tab recovery rea
   reply = carried({ kind: 'devtools', url: 'https://example.com/', consoleErrors: [{ text: 'boom' }], pageErrors: [], failedRequests: [{ url: '/api/x', status: 500 }], apiCalls: [], dialogs: [], pending: [] });
   const devtools = await tools.browser_devtools.execute({});
   assert.equal(devtools.status, 'ok');
-  assert.deepEqual(tools.browser_devtools.toReceiptOutput({ output: devtools }), { status: 'ok', reason: null, url: 'https://example.com/', consoleErrors: 1, pageErrors: 0, failedRequests: 1 });
+  assert.deepEqual(tools.browser_devtools.toReceiptOutput({ output: devtools }), { status: 'ok', reason: null, url: 'https://example.com/', consoleErrors: 1, pageErrors: 0, pageErrorDetails: [], failedRequests: 1 });
   assert.equal(toCsv(null, [['a"b', 'c']]), '"a""b",c\r\n');
 });
 

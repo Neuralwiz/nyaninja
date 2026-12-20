@@ -43,7 +43,8 @@ function compactElements(snapshot) {
       name,
       visible: node.visible !== false && node.offscreen !== true,
       enabled: node.enabled !== false,
-      ...(node.covered === true ? { covered: true } : {})
+      ...(Array.isArray(node.box) && node.box.length === 4 ? { box: node.box.map(value => Math.round(Number(value) || 0)) } : {}),
+      ...(node.covered === true || typeof node.covered === 'string' ? { covered: true } : {})
     });
     if (result.length >= BROWSER_WORLD_LIMITS.elements) break;
   }
