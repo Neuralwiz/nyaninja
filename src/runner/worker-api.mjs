@@ -595,10 +595,9 @@ async function searchWebWithXai(apiKey, query, signal, { tool = 'web_search', co
   if (!(cache instanceof Map)) return load();
   let pending = cache.get(cacheKey);
   if (pending) {
-    await pending;
+    const previous = await pending;
     return {
-      answer: 'This exact search was already executed earlier in this Mission. Reuse its earlier answer and citations; no additional provider request was made.',
-      sources: [], cost: { costUsd: 0, costSource: 'cached' }, cached: true
+      ...previous, cost: { costUsd: 0, costSource: 'cached' }, cached: true
     };
   }
   pending = load();
@@ -5048,7 +5047,7 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
                 const reason = [event.output?.reason, event.output?.verification?.reason, event.output?.error]
                   .find(value => typeof value === 'string' && /^[A-Z0-9_:-]{2,120}$/.test(value)) ?? null;
                 const screenshotIssues = Array.isArray(event.output?.screenshotIssues) ? event.output.screenshotIssues.slice(0, 2).map(String) : [];
-                send('status', { phase: 'tool_complete', tone, toolName: event.name, subject: typeof event.subject === 'string' ? event.subject.slice(0, 120) : null, label: event.name === 'search_web' && tone === 'success' ? (Array.isArray(event.output?.sources) && event.output.sources.length ? 'Hittade ' + event.output.sources.length + ' källkandidater · ännu inte verifierade' : 'Sökningen avslutad · inga källkandidater rapporterade') : event.name === 'web_read' && event.output?.status === 'ok' ? 'Läste källan · granskar innehållet' : subject + ' ' + done, ...(reason && tone !== 'success' ? { reason } : {}), ...(screenshotIssues.length ? { screenshotIssues } : {}) });
+                send('status', { phase: 'tool_complete', tone, toolName: event.name, subject: typeof event.subject === 'string' ? event.subject.slice(0, 120) : null, label: event.name === 'search_web' && tone === 'success' ? (event.output?.cached === true ? 'Återanvänder tidigare sökresultat' : Array.isArray(event.output?.sources) && event.output.sources.length ? 'Hittade ' + event.output.sources.length + ' källkandidater · ännu inte verifierade' : 'Sökningen avslutad · inga källkandidater rapporterade') : event.name === 'web_read' && event.output?.status === 'ok' ? 'Läste källan · granskar innehållet' : subject + ' ' + done, ...(reason && tone !== 'success' ? { reason } : {}), ...(screenshotIssues.length ? { screenshotIssues } : {}) });
               }
               const screenshot = toolOutputScreenshot(event.name, event.output);
               if (screenshot) {
