@@ -408,6 +408,18 @@ export async function runAgent({
  // Suppress a runtime capability after its first deterministic block. Rebuild this set from
  // checkpointed recovery instructions so a Worker restart cannot cause the same shell retry.
  const suppressedTools=new Map();
+ // Durable receipts survive context rebases that discard old recovery instructions.
+ // Restore only deterministic capability blocks, never transient failures or unknown effects.
+ for(const receipt of allReceipts){
+  if(receipt?.kind!=='tool'||typeof receipt.name!=='string')continue;
+  const output=receipt.output??{};
+  const reason=output.reason??output.failureCode;
+  if(receipt.status==='ok'){suppressedTools.delete(receipt.name);continue;}
+  if(['blocked','failed'].includes(receipt.status)&&typeof reason==='string'&&
+   (output.classification==='capability_unavailable'||['TOOL_NOT_REGISTERED','TOOL_RUNTIME_UNAVAILABLE','CAPABILITY_NOT_ENABLED_FOR_RUN'].includes(reason))){
+   suppressedTools.set(receipt.name,reason);
+  }
+ }
  for(const message of messages) {
   if(message?.role!=='system'||typeof message.content!=='string')continue;
   if(!message.content.startsWith('EXECUTION RECOVERY DECISION'))continue;
@@ -1107,7 +1119,7 @@ export async function runAgent({
     const status=diagnosis.category==='outcome_unknown'?'unknown':initialStatus;
     await idempotency.update(key,{runId,status,executionId,operationId:key,tool:tool.name,arguments:call.arguments,contractDigest:tool.contractDigest});
     const diagnostic=safeToolDiagnostic(error?.message||error);
-    const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{error:diagnostic,idempotencyKey:key,operationId:key,effectRisk:tool.risk,effectState:status==='unknown'?'reconciliation_required':'failed',...(error?.validation?{validation:error.validation}:{})},startedAt:toolStartedAt});
+    const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{error:diagnostic,failureCode,classification:diagnosis.category,idempotencyKey:key,operationId:key,effectRisk:tool.risk,effectState:status==='unknown'?'reconciliation_required':'failed',...(error?.validation?{validation:error.validation}:{})},startedAt:toolStartedAt});
     if(diagnosis.category==='capability_unavailable')suppressedTools.set(tool.name,failureCode);
     const adaptive=await chooseAdaptiveStrategy({toolName:tool.name,diagnosis,failedStatus:status,failureCode});
     const strategyReceipt=await record({kind:'strategy',name:'adaptive.strategy_decision',status:adaptive.selected?'ok':'blocked',
