@@ -1,0 +1,18 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createMissionMemory,applyPlanUpdate,receiptDigest} from '../src/core/mission-memory.mjs';
+test('repeated findings merge and evidence survives noisy updates',()=>{
+ let memory=createMissionMemory({goal:'Audit repository'});
+ const knownReceiptIds=new Set(['r1','r2']);
+ const update=findings=>{memory=applyPlanUpdate(memory,{findings},{knownReceiptIds}).memory;};
+ update([{text:'Root cause',receipts:['r1']}]);
+ update([{text:'Root cause',receipts:['r2']}]);
+ for(let i=0;i<60;i++)update([{text:'Unverified observation '+i}]);
+ assert.deepEqual(memory.findings.find(f=>f.text==='Root cause').receipts,['r1','r2']);
+ assert.equal(memory.findings.length,40);
+ assert.equal(memory.findings.filter(f=>f.text==='Root cause').length,1);
+});
+test('source receipt digest retains revision and exact read range',()=>{
+ const digest=receiptDigest([{kind:'tool',id:'r1',name:'github_inspect_source',status:'ok',input:{repository:'owner/repo',path:'src/main.mjs'},output:{commitSha:'abc123',startLine:10,endLine:20,revision:7}}]);
+ for(const value of ['owner/repo','src/main.mjs','abc123','lines 10–20','revision 7'])assert.ok(digest.includes(value));
+});
