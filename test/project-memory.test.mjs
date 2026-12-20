@@ -278,3 +278,18 @@ test('context budget prioritizes owner preferences over agent decisions', async 
   assert.match(rendered, /more records omitted by the context budget/);
   assert.ok(rendered.indexOf('Preserve the original art direction') < rendered.indexOf('Agent note'));
 });
+
+
+test('memory deduplication cannot bypass supersession ownership or leave stale active notes', async () => {
+  const memory = store();
+  const owner = await memory.remember({ projectId, kind: 'decision', text: 'Keep original', by: 'owner', source });
+  const note = await memory.remember({ projectId, kind: 'decision', text: 'New direction', by: 'agent', source });
+  await assert.rejects(() => memory.remember({ projectId, kind: 'decision', text: 'New direction', by: 'agent', source, supersedes: owner.record.id }), /PROJECT_MEMORY_OWNER_RECORD/);
+  const stale = await memory.remember({ projectId, kind: 'decision', text: 'Old direction', by: 'agent', source });
+  await memory.remember({ projectId, kind: 'decision', text: 'New direction', by: 'agent', source, supersedes: stale.record.id });
+  assert.equal((await memory.list({ projectId })).some(r => r.id === stale.record.id), false);
+  const confirmation = { missionId: 'mission-2', runId: 'chat-run-2' };
+  const confirmed = await memory.remember({ projectId, kind: 'decision', text: 'New direction', by: 'owner', source: confirmation });
+  assert.equal(confirmed.record.id, note.record.id);
+  assert.deepEqual(confirmed.record.source, confirmation);
+});
