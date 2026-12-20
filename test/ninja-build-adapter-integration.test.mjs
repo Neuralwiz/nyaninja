@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 
 test('Ninja build adapter is connected to the existing NyaNinja chat Operator', async () => {
   const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
-  assert.match(source, /import \{ runNinjaBuildPlan \} from '\.\.\/build\/ninja-build-plan\.mjs'/);
+  assert.match(source, /import \{ runNinjaBuildPlan, selectBuildRoot \} from '\.\.\/build\/ninja-build-plan\.mjs'/);
   assert.match(source, /name: 'project_build'/);
   assert.match(source, /projectCoordinator\.getWorkspaceExecutionSnapshot\(\)/);
   assert.match(source, /executeCommand: async \(\{ command \}\) => executionAgent\.executeTerminal/);

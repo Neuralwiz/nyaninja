@@ -55,7 +55,7 @@ function showProjectPreview(revision,artifactUrl=null){
  const frame=$("#projectPreviewFrame");
  if(previewRevision===revisionKey&&frame.src===target&&$("#projectPreview").classList.contains("active"))return;
  previewRevision=revisionKey;$("#projectPreview").classList.add("active");
- const label=target.includes("/artifacts/")?"Öppnar byggd spelversion":"Startar källkodsförhandsvisning";
+ const label=target.includes("/artifacts/")?"Öppnar byggd version":"Startar källkodsförhandsvisning";
  setPreviewState(label+(hasRevision?" · revision "+revision:""));
  frame.src=target;
 }
@@ -2123,6 +2123,9 @@ async function deleteSavedGame(game,button){
   const payload=await response.json().catch(()=>null);
   if(!response.ok||payload?.ok!==true)throw new Error(payload?.error||"SAVED_GAME_DELETE_FAILED");
   gameLibraryItems=gameLibraryItems.filter(item=>!(item.projectId===game.projectId&&item.gameId===game.gameId));
+  if(!gameLibraryItems.some(item=>item.projectId===game.projectId&&item.saved)){
+   try{localStorage.setItem("nyaninja.hidden-workspace-game.v1:"+game.projectId,"1");}catch{}
+  }
   $("#gameLibraryStatus").textContent=gameLibraryItems.length+" versioner i "+new Set(gameLibraryItems.map(item=>item.projectId)).size+" projekt";
   renderGameLibrary();toast("Spelversionen raderades");
  }catch(error){button.disabled=false;button.textContent="Radera";toast(error.message==="PROJECT_ACCESS_KEY_MISSING"?"Projektets åtkomstnyckel saknas.":"Kunde inte radera spelversionen.");}
@@ -2190,7 +2193,9 @@ async function loadGameLibrary(){
     const games=payload.games.filter(game=>game&&game.launchable===true&&(game.saved===true?typeof game.artifactUrl==="string":Number.isSafeInteger(game.revision)&&game.revision>0&&game.entrypoint==="index.html"));
     // A project with saved builds lists those; the bare working copy only shows when nothing is saved yet.
     const hasSaved=games.some(game=>game.saved);
-    return games.filter(game=>game.saved||!hasSaved).map(game=>({...game,projectId:item.id,projectTitle:item.title||"",current:item.id===projectId}));
+    let hideWorkspace=false;try{hideWorkspace=localStorage.getItem("nyaninja.hidden-workspace-game.v1:"+item.id)==="1";}catch{}
+    if(hasSaved){try{localStorage.removeItem("nyaninja.hidden-workspace-game.v1:"+item.id);}catch{} hideWorkspace=false;}
+    return games.filter(game=>game.saved||(!hasSaved&&!hideWorkspace)).map(game=>({...game,projectId:item.id,projectTitle:item.title||"",current:item.id===projectId}));
    }catch(error){if(item.id===projectId)throw error;return [];}
   }));
   gameLibraryItems=results.flat().sort((a,b)=>(b.savedAt||Date.parse(b.updatedAt||"")||0)-(a.savedAt||Date.parse(a.updatedAt||"")||0));

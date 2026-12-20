@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { createNinjaBuildPlan, ninjaBuildCommand, runNinjaBuildPlan, classifyNinjaBuildFailure, validateNinjaBuildArtifactBundle } from '../src/build/ninja-build-plan.mjs';
+import { createNinjaBuildPlan, ninjaBuildCommand, runNinjaBuildPlan, classifyNinjaBuildFailure, validateNinjaBuildArtifactBundle, selectBuildRoot, filesForBuildRoot } from '../src/build/ninja-build-plan.mjs';
 
 const runtimeProfile = (npmVersion = '11.6.2') => {
   const body = {
@@ -437,4 +437,15 @@ test('standalone HTML may load its own project scripts by relative path, never m
     const page = '<html><body>' + bad + '</body></html>';
     assert.throws(() => createNinjaBuildPlan({ files: [{ path: 'index.html', content: page }, ...files.slice(1)] }), /BUILD_STANDALONE_HTML_EXTERNAL_DEPENDENCY/);
   }
+});
+
+test('a product turn builds the nested app instead of a leftover root game', () => {
+  const files = [
+    { path: 'index.html', content: '<html><body>Askvakt</body></html>' },
+    { path: 'flowly-app/package.json', content: '{"name":"flowly"}' },
+    { path: 'flowly-app/src/App.tsx', content: 'export default function App(){return null}' }
+  ];
+  assert.equal(selectBuildRoot(files, { productTask: true, taskText: 'Bygg en komplett webbapp som heter Flowly' }), 'flowly-app');
+  assert.equal(selectBuildRoot(files, { productTask: false, taskText: 'Fortsätt spelet' }), '');
+  assert.deepEqual(filesForBuildRoot(files, 'flowly-app').map(file => file.path), ['package.json', 'src/App.tsx']);
 });

@@ -286,6 +286,8 @@ test("Studio exposes an owner-scoped My Games shelf with a real preview launch a
   assert.match(html, /id="recentGames" hidden/);
   assert.match(html, /function renderRecentGames/);
   assert.match(html, /id="closeProjectPreview"/);
+  assert.match(html, /Stäng förhandsvisningen/);
+  assert.match(html, /nyaninja\.hidden-workspace-game\.v1/);
   assert.match(html, /function closeProjectPreview/);
   assert.match(html, /about:blank/);
 });

@@ -155,9 +155,10 @@ test('Mission browser scope preflight and page action are serialized inside the 
   assert.match(source, /browserQueue = Promise\.resolve\(\)/);
   assert.match(source, /runBrowserExclusive\(operation\)/);
   assert.match(source, /executeBrowserScoped\(\{ code, missionFence \} = \{\}\)/);
-  assert.match(source, /const scope = await this\.browserTabScopeStore\.get\(\{ missionFence \}\)/);
+  assert.match(source, /let scope = await this\.browserTabScopeStore\.get\(\{ missionFence \}\)/);
   assert.match(source, /buildTabsProgram\(\{ op: "new_root" \}\)/);
-  assert.match(source, /await this\.executeBrowserProgram\(preflightCode, guard\)/);
+  assert.match(source, /const preflight = await this\.executeBrowserProgram\(code, guard\)/);
+  assert.match(source, /BROWSER_TAB_SCOPE_PREFLIGHT_FAILED/);
   assert.match(source, /await this\.executeBrowserProgram\(code, guard\)/);
   assert.match(source, /buildTabsProgram\(\{ op: "adopt_root" \}\)/, 'a recovered Browser Run page becomes the Mission root');
   assert.match(source, /browserTabScopeStore\.set\(\{ scope: adoptedPayload\.scope, missionFence \}\)/);

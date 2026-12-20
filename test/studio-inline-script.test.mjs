@@ -105,7 +105,7 @@ test('Studio auto-opens the exact signed build artifact even while gameplay veri
   assert.match(source, /artifactPreviewUrl/);
   assert.match(source, /showProjectPreview\(meta\.workspaceRevision,outcome\.artifactPreviewUrl\)/);
   assert.match(source, /url\.origin===location\.origin&&url\.pathname\.startsWith\(prefix\)/);
-  assert.match(source, /Öppnar byggd spelversion/);
+  assert.match(source, /Öppnar byggd version/);
 });
 
 test('Studio opens the signed build artifact as soon as its SSE event arrives', () => {

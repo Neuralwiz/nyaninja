@@ -231,6 +231,10 @@ test('chat answer policy accepts only project-file claims backed by successful m
   assert.equal((await policy.validate('I created package.json.', [writeReceipt])).ok, false);
   assert.equal((await policy.validate('I created index.html and built the game.', [writeReceipt])).ok, false);
   assert.equal((await policy.validate('Jag har skapat filen index.html.', [writeReceipt])).ok, true);
+  assert.equal((await policy.validate('Flowly är verifierad via källan och designsystemet.', [writeReceipt])).ok, false);
+  assert.equal((await policy.validate('Flowly är verifierad via källan.', [{
+    kind: 'tool', name: 'browser_snapshot', status: 'ok', output: { status: 'ok', url: 'http://preview.internal/' }
+  }])).ok, true);
 });
 
 test('chat answer policy never claims no files changed after a successful write receipt', async () => {
