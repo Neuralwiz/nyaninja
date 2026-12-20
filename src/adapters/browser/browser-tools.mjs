@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { canonicalJson } from '../../core/journal.mjs';
+import { BrowserWorldState } from './browser-world-state.mjs';
 import { createBrowserStagnationGuard } from './browser-stagnation-guard.mjs';
 import { buildBrowserTaskPlan, buildWebsiteMap } from './website-intelligence.mjs';
 import { buildWebsiteAuditPlan, normalizeWebsiteAuditUrl, summarizeWebsiteAuditPage, websiteAuditOriginMatches } from './website-audit.mjs';
@@ -62,6 +63,7 @@ export function createBrowserTools({
   getTabScope = null, setTabScope = null, clearTabScope = null
 }) {
   // Durable scope is Mission-bound; this local copy avoids a storage read on every tool call.
+  const worldState = new BrowserWorldState();
   let tabScope = null;
   let tabScopeLoaded = false;
   const loadTabScope = async () => {
@@ -77,9 +79,11 @@ export function createBrowserTools({
     if (evidenceOf(raw)?.nyaninja?.recoveredBlockedPage) {
       tabScope = await getTabScope?.() ?? null;
       tabScopeLoaded = true;
+      worldState.invalidate('active');
     } else if (raw?.status === 'error' && ['BROWSER_TAB_SCOPE_LOST', 'BROWSER_TAB_SCOPE_UNAVAILABLE'].includes(raw.error)) {
       tabScope = null;
       tabScopeLoaded = false;
+      worldState.invalidate('active');
     }
     return raw;
   };
@@ -91,14 +95,17 @@ export function createBrowserTools({
     inputSchema: { type: 'object', properties: { maxNodes: { type: 'integer', minimum: 10, maximum: 250 }, maxText: { type: 'integer', minimum: 500, maximum: 12000 }, marks: { type: 'boolean' }, goal: { type: 'string', maxLength: 500 } }, additionalProperties: false },
     execute: async ({ maxNodes = 150, maxText = 6000, marks = true, goal = '' } = {}) => {
       emit({ type: 'execution.browser_started', tool: 'browser_snapshot' });
+      let ticket = worldState.beginObservation('active');
       const raw = await runScopedBrowser(buildSnapshotProgram({ maxNodes, maxText, marks }));
+      if (evidenceOf(raw)?.nyaninja?.recoveredBlockedPage) ticket = worldState.beginObservation('active');
       const evidence = evidenceOf(raw);
       const payload = evidence?.nyaninja;
+      const observed = payload?.snapshot ? worldState.observe('active', payload.snapshot, Date.now(), ticket) : null;
       const websiteMap = payload?.snapshot ? buildWebsiteMap(payload.snapshot) : null;
       const taskPlan = payload?.snapshot && typeof goal === 'string' && goal.trim()
         ? buildBrowserTaskPlan({ ...payload.snapshot, websiteMap }, goal) : null;
       const output = payload?.snapshot
-        ? { status: 'ok', snapshot: { ...payload.snapshot, websiteMap }, ...(taskPlan ? { taskPlan } : {}), marked: payload.marked === true, notice: noticeOf(raw), screenshot: deliverableScreenshot(evidence) }
+        ? { status: 'ok', snapshot: { ...payload.snapshot, websiteMap }, worldState: observed ? { seq: observed.seq, digest: observed.digest, diff: observed.diff } : null, ...(taskPlan ? { taskPlan } : {}), marked: payload.marked === true, notice: noticeOf(raw), screenshot: deliverableScreenshot(evidence) }
         : { status: 'failed', reason: payload?.error ?? safeError(raw), notice: noticeOf(raw), screenshot: null };
       emit({ type: 'execution.browser_completed', tool: 'browser_snapshot', status: output.status, success: output.status === 'ok' });
       return output;
@@ -130,6 +137,7 @@ export function createBrowserTools({
         emit({ type: 'execution.browser_completed', tool: 'browser_act', status: output.status, success: false });
         return output;
       }
+      worldState.invalidate('active');
       const raw = await runScopedBrowser(buildActProgram(action));
       const evidence = evidenceOf(raw);
       const verdict = evidence ? verifyBrowserAct({ action, evidence: evidence.nyaninja }) : { status: 'failed', reason: safeError(raw) };
