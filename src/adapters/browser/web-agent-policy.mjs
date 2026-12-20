@@ -237,6 +237,10 @@ export function verifyBrowserAct({ action, evidence } = {}) {
     if (action.expect.urlIncludes && !String(after.url ?? '').includes(action.expect.urlIncludes)) { status = 'unexpected'; reason = 'EXPECTED_URL_NOT_REACHED'; }
     else if (action.expect.textIncludes && after.containsText !== true) { status = 'unexpected'; reason = 'EXPECTED_TEXT_NOT_FOUND'; }
   }
+  if (status === 'ok' && evidence.pixels?.ok === true && evidence.pixels?.blackFrame === true && ['click', 'press'].includes(action.type)) {
+    status = 'unexpected';
+    reason = 'VISUAL_BLACK_SCREEN';
+  }
   return { status, reason, changes, ...(dialogs.length ? { dialogs } : {}) };
 }
 
