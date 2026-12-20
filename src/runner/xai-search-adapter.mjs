@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { modelCallCost, XAI_TEXT_PRICES } from '../core/xai-credits.mjs';
 
 const MODEL = 'grok-4.7';
+const WEB_DISCOVERY_MODEL = 'grok-4.3';
 const MAX_OUTPUT_TOKENS = 1200;
 const TOOL_ALLOWANCE_MICRO_USD = Object.freeze({ web_search: 20_000, x_search: 150_000 });
 
@@ -54,8 +55,9 @@ export async function runXaiSearchRequest({
     ? 'Search X (Twitter) for this query. Return a short summary and up to 8 relevant individual posts, each as: author — exact post URL — one line on what it says. Prefer official, expert and first-hand accounts; flag rumours as unconfirmed. Fetch a thread only when its parent context materially changes interpretation. Query: '
     : 'Search the web for this query. Return a short factual summary and up to 8 relevant results with title, exact URL and why each result matches. For a login or self-assessment task, first identify the named service, preserve any exact domain the user supplied, and search only for that service official site or first-party portal. Distinguish a search candidate from a verified official destination. Never invent a URL. Exclude app-store listings, app marketing pages, unrelated regional authorities and third-party directories as login destinations. If you cannot establish a plausible first-party candidate, say so and ask for the missing service detail rather than browsing unrelated results. Query: ';
   const input = [{ role: 'user', content: prompt + query.trim() }];
+  const requestModel = tool === 'web_search' ? WEB_DISCOVERY_MODEL : MODEL;
   const body = {
-    model: MODEL,
+    model: requestModel,
     input,
     tools: [{ type: tool }],
     tool_choice: 'auto',
@@ -66,7 +68,7 @@ export async function runXaiSearchRequest({
     ...(typeof runId === 'string' && runId.trim()
       ? { prompt_cache_key: ('nyaninja:' + runId + ':search:' + tool).slice(0, 128) } : {})
   };
-  const price = XAI_TEXT_PRICES[MODEL];
+  const price = XAI_TEXT_PRICES[requestModel];
   const toolAllowance = TOOL_ALLOWANCE_MICRO_USD[tool];
   const requestBytes = new TextEncoder().encode(JSON.stringify(body)).byteLength;
   const amountMicroUsd = Math.ceil((requestBytes * price.input + MAX_OUTPUT_TOKENS * price.output + toolAllowance) * 1.25);
@@ -103,7 +105,7 @@ export async function runXaiSearchRequest({
     const message = payload?.error?.message ?? payload?.message ?? '';
     if ((response.status >= 400 && response.status < 500 && response.status !== 408) ||
         (response.status === 400 && /policy|guideline|violation/i.test(String(message)))) {
-      const measured = modelCallCost({ model: MODEL, usage: payload?.usage ?? payload?.response?.usage });
+      const measured = modelCallCost({ model: requestModel, usage: payload?.usage ?? payload?.response?.usage });
       const policyViolation = response.status === 400 && /policy|guideline|violation/i.test(String(message));
       const actualMicroUsd = measured.costUsd == null
         ? (policyViolation ? 50_000 : 0)
@@ -126,7 +128,7 @@ export async function runXaiSearchRequest({
   try { result = await response.json(); }
   catch { throw makeError('XAI_SEARCH_RESPONSE_INVALID'); }
   const usage = result?.usage;
-  const measured = modelCallCost({ model: MODEL, usage });
+  const measured = modelCallCost({ model: requestModel, usage });
   const details = usage?.server_side_tool_usage_details;
   const hasXCounts = Number.isFinite(details?.x_posts_fetched) && Number.isFinite(details?.x_users_fetched);
   const webCalls = Number.isFinite(details?.web_search_calls)
@@ -149,7 +151,7 @@ export async function runXaiSearchRequest({
       costUsd: actualMicroUsd / 1_000_000,
       costSource,
       reservedUsd: amountMicroUsd / 1_000_000,
-      model: MODEL,
+      model: requestModel,
       tool
     }
   };
