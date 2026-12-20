@@ -352,3 +352,22 @@ test('answer repair receives fresh observations without enabling tools', async (
   assert.equal(seen.length, 2);
   assert.equal(result.receipts.find(receipt => receipt.name === 'answer_repair').input.selfModelDigest, seen[1].digest);
 });
+
+
+test('compact operational context preserves identity and tool authority without the architecture map', async () => {
+  const { createNyaNinjaRuntime } = await import('../src/core/runtime.mjs');
+  const graph = createNyaNinjaRuntime({ runId: 'compact-context' }).getCapabilityGraph();
+  const model = buildSystemSelfModel({
+    runId: 'compact-context', registry: registryFixture(),
+    toolCapabilities: ['project.read'], capabilityGraph: graph
+  });
+  const full = formatSystemSelfModel(model);
+  const compact = formatSystemSelfModel(model, { compact: true });
+  assert.ok(compact.length < full.length);
+  assert.ok(compact.includes(model.digest));
+  assert.ok(compact.includes('read_project'));
+  assert.ok(compact.includes('trusted authorizer'));
+  assert.ok(compact.includes('omitted_for_operational_context'));
+  assert.ok(!compact.includes('"structureMap":'));
+  assert.equal(formatSystemSelfModel(model), full, 'projection must not mutate durable self-model');
+});
