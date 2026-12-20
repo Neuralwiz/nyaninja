@@ -4764,7 +4764,7 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
             });
             else if (event.type === 'agent.model_started') send('status', {
               phase: 'model_started', tone: 'working',
-              label: 'Grok analyserar nästa steg' + (Number.isInteger(event.step) ? ' · steg ' + event.step : ''),
+              label: 'Bedömer nästa steg',
               step: event.step, provider: event.provider, model: event.model
             });
             else if (event.type === 'agent.model_progress') send('status', {
@@ -4779,9 +4779,7 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
               phase: 'model_completed', tone: 'working',
               label: event.responseKind === 'tool_calls'
                 ? 'Nästa steg: ' + (Array.isArray(event.toolNames) && event.toolNames.length ? [...new Set(event.toolNames.map(swedishToolLabel))].join(' · ') : 'verktygssteg')
-                : 'Modellsvar mottaget · kontrollerar resultatet' +
-                (Number.isFinite(event.telemetry?.firstTextDeltaMs) && event.telemetry.firstTextDeltaMs >= 0
-                  ? ' · första text ' + (Math.round(event.telemetry.firstTextDeltaMs / 100) / 10).toFixed(1) + ' s' : ''),
+                : 'Kontrollerar resultatet',
               step: event.step, toolName: Array.isArray(event.toolNames) ? event.toolNames.join(', ') : null,
               telemetry: event.telemetry ?? null
             });
@@ -5115,14 +5113,14 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
         } else if (result.status === 'completed' || result.status === 'completed_with_caveat') answer = result.answer;
         else if (result.status === 'awaiting_approval') answer = typeof result.answer === 'string' ? result.answer : 'Det här verktyget kräver ägarens godkännande innan det får köras.';
         else if (result.reason === 'COST_CEILING_EXCEEDED') {
-          const denied = [...(result.receipts ?? [])].reverse().find(item => item.kind === 'model' && item.output?.error === 'COST_CEILING_EXCEEDED')?.output;
-          const usd = value => Number.isSafeInteger(value) && value >= 0 ? '$' + (value / 1_000_000).toFixed(6) : null;
-          const requested = usd(denied?.requestedMicroUsd), remaining = usd(denied?.remainingMicroUsd);
-          answer = 'Kostnadsbudgeten räcker inte för nästa modellanrop. Inget nytt modellanrop gjordes.';
-          if (requested && remaining) answer += '\n\nReservation som behövdes: ' + requested + '. Återstående uppdragsbudget: ' + remaining + '.';
-          if (Number.isSafeInteger(denied?.inputBytes) && denied.inputBytes >= 0) answer += '\nKontextens konservativa storleksmått: ' + denied.inputBytes + '.';
-          if (denied?.reservationReason === 'MISSION_CONTINUATION_MODEL_COST_LIMIT') answer += '\nGränsen gäller den aktuella fortsättningen av uppdraget.';
-          answer += '\nDetta är en intern budgetkontroll, inte en bekräftelse på att ditt xAI-saldo är slut.';
+          const read = sourcesReadFromReceipts(result.receipts);
+          const candidates = Array.isArray(sources) ? sources.length : 0;
+          answer = read.length
+            ? 'Jag hann läsa ' + read.length + ' webbkällor, men kunde inte slutföra analysen inom uppdragets budget.'
+            : candidates ? 'Jag hittade möjliga källor, men hann inte granska dem innan uppdragets budgetgräns nåddes.'
+            : 'Jag kunde inte slutföra uppdraget inom den tillgängliga budgeten.';
+          answer += '\n\nNästa modellanrop stoppades innan det skickades. Det betyder inte att ditt xAI-saldo är slut.';
+          if (candidates) answer += '\n\nKällorna nedan är underlag för fortsatt granskning, inte ett verifierat slutsvar.';
         }
         else answer = 'Agentkörningen stoppades säkert (' + String(result.reason || result.status) + '). Inga obekräftade åtgärder rapporteras som utförda.';
         send('done', { status: result.status, reason: result.reason ?? null, answer, projectOutcome: result.projectOutcome, runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: sources.slice(0, 8), sourcesRead: sourcesReadFromReceipts(result.receipts), sourceCheck: result.sourceCheck ?? null, suggestions: Array.isArray(result.suggestions) ? result.suggestions.slice(0, 3) : [], receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
