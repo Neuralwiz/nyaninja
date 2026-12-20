@@ -113,3 +113,37 @@ test('search refuses before xAI when Mission budget cannot reserve the request',
   }), error => error.code === 'COST_CEILING_EXCEEDED');
   assert.equal(requests, 0);
 });
+
+test('pre-cancelled search neither reserves nor dispatches paid work', async () => {
+  const recorded = budgetRecorder();
+  const controller = new AbortController();
+  controller.abort(new Error('cancelled'));
+  let requests = 0;
+  await assert.rejects(runXaiSearchRequest({
+    apiKey: 'test', query: 'robotics', signal: controller.signal, costBudget: recorded.adapter,
+    fetchImpl: async () => { requests++; return response({}); }
+  }), /cancelled/);
+  assert.equal(requests, 0);
+  assert.equal(recorded.reservations.length, 0);
+});
+
+test('cancellation during reservation releases undispatched spend', async () => {
+  const recorded = budgetRecorder();
+  const controller = new AbortController();
+  const reserve = recorded.adapter.reserve;
+  recorded.adapter.reserve = async input => {
+    const result = await reserve(input);
+    controller.abort(new Error('cancelled'));
+    return result;
+  };
+  let requests = 0;
+  await assert.rejects(runXaiSearchRequest({
+    apiKey: 'test', query: 'robotics', signal: controller.signal, costBudget: recorded.adapter,
+    fetchImpl: async () => { requests++; return response({}); }
+  }), /cancelled/);
+  assert.equal(requests, 0);
+  assert.equal(recorded.reservations.length, 1);
+  assert.equal(recorded.settlements.length, 1);
+  assert.equal(recorded.settlements[0].actualMicroUsd, 0);
+  assert.equal(recorded.settlements[0].reservationId, recorded.reservations[0].reservationId);
+});
