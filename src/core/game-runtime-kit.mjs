@@ -820,17 +820,21 @@ export function installNyaKit(root) {
       down.add(code); pressed.add(code); syncAxis(); telemetry.input.events++;
     };
     const onUp = event => { down.delete(String(event.code || event.key || '')); syncAxis(); };
-    if (root.addEventListener) { root.addEventListener('keydown', onDown); root.addEventListener('keyup', onUp); }
+    const clearHeld = () => { down.clear(); pressed.clear(); syncAxis(); };
+    if (root.addEventListener) { root.addEventListener('keydown', onDown); root.addEventListener('keyup', onUp); root.addEventListener('blur', clearHeld); }
     if (config.touch === true && doc && doc.body) {
       touchRoot = doc.createElement('div');
       touchRoot.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:5';
       Object.keys(actions).slice(0, 4).forEach((name, index) => {
         const spec = actions[name], el = doc.createElement('button');
         el.type = 'button'; el.textContent = String(spec && spec.label || name).slice(0, 24);
-        el.style.cssText = 'pointer-events:auto;position:absolute;right:18px;bottom:' + (18 + index * 72) + 'px;min-width:64px;min-height:64px;border-radius:999px;color:#fff;background:rgba(8,8,10,.45)';
+        el.style.cssText = 'pointer-events:auto;touch-action:none;position:absolute;right:18px;bottom:' + (18 + index * 72) + 'px;min-width:64px;min-height:64px;border-radius:999px;color:#fff;background:rgba(8,8,10,.45)';
         const code = codesFor(name)[0] || name;
-        el.addEventListener('pointerdown', event => { event.preventDefault(); onDown({ code }); });
-        el.addEventListener('pointerup', event => { event.preventDefault(); onUp({ code }); });
+        const release = event => { event.preventDefault(); onUp({ code }); };
+        el.addEventListener('pointerdown', event => { event.preventDefault(); if (el.setPointerCapture && event.pointerId != null) el.setPointerCapture(event.pointerId); onDown({ code }); });
+        el.addEventListener('pointerup', release);
+        el.addEventListener('pointercancel', release);
+        el.addEventListener('lostpointercapture', release);
         touchRoot.appendChild(el);
       });
       doc.body.appendChild(touchRoot);
@@ -840,7 +844,12 @@ export function installNyaKit(root) {
       held: action => codesFor(action).some(code => down.has(code)),
       consume(action) { const codes = codesFor(action), hit = codes.some(code => pressed.has(code)); codes.forEach(code => pressed.delete(code)); return hit; },
       endFrame() { pressed.clear(); },
-      destroy() { if (touchRoot) touchRoot.remove(); touchRoot = null; }
+      destroy() {
+        if (root.removeEventListener) { root.removeEventListener('keydown', onDown); root.removeEventListener('keyup', onUp); root.removeEventListener('blur', clearHeld); }
+        clearHeld();
+        if (touchRoot) touchRoot.remove();
+        touchRoot = null;
+      }
     };
   }
   function createCamera(config = {}) {

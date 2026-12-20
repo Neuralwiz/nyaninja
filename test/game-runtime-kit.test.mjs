@@ -293,6 +293,50 @@ test('optional controls, camera and action clock follow the game contract and st
   assert.equal(root.document, undefined);
 });
 
+test('controls drop held input on focus loss, pointer cancel and destroy', () => {
+  const listeners = {};
+  const buttons = [];
+  const root = {
+    performance: { now: () => 1000 },
+    addEventListener(type, handler) { listeners[type] = handler; },
+    removeEventListener(type, handler) { if (listeners[type] === handler) delete listeners[type]; },
+    document: {
+      body: { appendChild(node) { buttons.push(...node.children); } },
+      createElement(tag) {
+        if (tag === 'div') return { style: {}, children: [], appendChild(child) { this.children.push(child); }, remove() { this.removed = true; } };
+        const handlers = {};
+        return { style: {}, handlers, addEventListener(type, handler) { handlers[type] = handler; }, setPointerCapture() {} };
+      }
+    }
+  };
+  const kit = installNyaKit(root);
+  const controls = kit.createControls({
+    move: { left: ['KeyA'], right: ['KeyD'], up: ['KeyW'], down: ['KeyS'] },
+    actions: { strike: { keys: ['Space'], label: 'Hugg' } }
+  });
+  listeners.keydown({ code: 'KeyD' });
+  listeners.keydown({ code: 'Space' });
+  assert.equal(controls.axis.x, 1);
+  listeners.blur();
+  assert.equal(controls.axis.x, 0);
+  assert.equal(controls.held('strike'), false);
+  assert.equal(controls.consume('strike'), false);
+
+  const touch = kit.createControls({ touch: true, actions: { strike: { keys: ['Space'], label: 'Hugg' } } });
+  const button = buttons[0];
+  button.handlers.pointerdown({ pointerId: 1, preventDefault() {} });
+  assert.equal(touch.held('strike'), true);
+  button.handlers.pointercancel({ preventDefault() {} });
+  assert.equal(touch.held('strike'), false);
+  button.handlers.pointerdown({ pointerId: 2, preventDefault() {} });
+  assert.equal(touch.consume('strike'), true);
+
+  touch.destroy();
+  assert.equal(touch.axis.x, 0);
+  assert.equal(listeners.keydown, undefined);
+  assert.equal(listeners.blur, undefined);
+});
+
 test('animation poses share a foot anchor based on visible height, not transparent padding', () => {
   const source = gameRuntimeKitSource();
   assert.match(source, /const target = Number\(opts\.height\) > 0 \? Number\(opts\.height\) : b\.h;/);
