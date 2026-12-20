@@ -84,7 +84,7 @@ import { inspectProjectIntelligence } from '../core/project-intelligence.mjs';
 import { inspectProjectSourceMap } from '../core/project-source-map.mjs';
 import { inspectProductExperience } from '../core/product-experience-intelligence.mjs';
 import { projectAccessCookieHeader, projectAccessKeyFromRequest } from './project-access.mjs';
-import { createGitHubRepositoryProvider, exchangeGitHubUserCode, refreshGitHubUserToken } from './github-repository-provider.mjs';
+import { GITHUB_API_USER_AGENT, createGitHubRepositoryProvider, exchangeGitHubUserCode, refreshGitHubUserToken } from './github-repository-provider.mjs';
 import { materializeGitHubRepositoryWorkspace } from './github-repository-workspace-bridge.mjs';
 import { createGitHubAgentTools } from './github-agent-tools.mjs';
 import { assessRepositoryWorkspaceManifest } from './repository-workspace-preflight.mjs';
@@ -5776,7 +5776,8 @@ async function handleGitHubOAuthCallback(request, env) {
     });
     const profileResponse = await fetch('https://api.github.com/user', {
       headers: { authorization: 'Bearer ' + token.accessToken,
-        accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28' }
+        accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28',
+        'user-agent': GITHUB_API_USER_AGENT }
     });
     if (profileResponse.status === 401) throw new Error('GITHUB_TOKEN_REAUTH_REQUIRED');
     if (!profileResponse.ok) throw new Error('GITHUB_PROFILE_LOOKUP_FAILED');

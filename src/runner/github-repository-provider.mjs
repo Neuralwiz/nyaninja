@@ -4,6 +4,7 @@ import { assessRepositoryWorkspaceManifest } from './repository-workspace-prefli
 
 const API = 'https://api.github.com';
 const API_VERSION = '2022-11-28';
+export const GITHUB_API_USER_AGENT = 'NyaNinja-Studio/1.0';
 const REPOSITORY = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
 const MAX_REPOSITORIES = 500;
 const MAX_TREE_ENTRIES = 12_000;
@@ -53,7 +54,8 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch 
       headers: {
         authorization: 'Bearer ' + accessToken,
         accept: 'application/vnd.github+json',
-        'x-github-api-version': API_VERSION
+        'x-github-api-version': API_VERSION,
+        'user-agent': GITHUB_API_USER_AGENT
       }
     });
     if (response.status === 401) fail('GITHUB_TOKEN_REAUTH_REQUIRED');
@@ -344,7 +346,7 @@ async function tokenRequest({ clientId, clientSecret, body, fetchImpl = fetch } 
       typeof fetchImpl !== 'function') fail('GITHUB_OAUTH_NOT_CONFIGURED');
   const response = await fetchImpl('https://github.com/login/oauth/access_token', {
     method: 'POST',
-    headers: { accept: 'application/json', 'content-type': 'application/json' },
+    headers: { accept: 'application/json', 'content-type': 'application/json', 'user-agent': GITHUB_API_USER_AGENT },
     body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, ...body })
   });
   if (!response.ok) fail('GITHUB_OAUTH_TOKEN_EXCHANGE_FAILED');

@@ -356,3 +356,44 @@ test('GitHub snapshot materialization rejects binary and non-UTF-8 blobs before 
   }), /GITHUB_SNAPSHOT_FILE_NOT_UTF8/);
   assert.equal(writerCalled, false);
 });
+
+test('GitHub provider and OAuth helpers send a User-Agent header on every GitHub request', async () => {
+  const seen = [];
+  const fetchImpl = async (url, init = {}) => {
+    const headers = new Headers(init.headers);
+    const userAgent = headers.get('user-agent');
+    seen.push({ url: String(url), userAgent });
+    if (!userAgent) return new Response('User-Agent required', { status: 403 });
+    if (String(url).endsWith('/user')) {
+      return new Response(JSON.stringify({ id: 7, login: 'Neuralwiz' }), {
+        status: 200, headers: { 'content-type': 'application/json' }
+      });
+    }
+    if (String(url).includes('/user/installations')) {
+      return new Response(JSON.stringify({ installations: [] }), {
+        status: 200, headers: { 'content-type': 'application/json' }
+      });
+    }
+    if (String(url) === 'https://github.com/login/oauth/access_token') {
+      return new Response(JSON.stringify({ access_token: 'ghu_test_token_999999', token_type: 'bearer' }), {
+        status: 200, headers: { 'content-type': 'application/json' }
+      });
+    }
+    throw new Error('Unexpected URL: ' + url);
+  };
+  const provider = createGitHubRepositoryProvider({ accessToken: 'ghu_test_token_12345678', fetchImpl });
+  const identity = await provider.verifyConnection();
+  assert.equal(identity.login, 'Neuralwiz');
+  const exchanged = await exchangeGitHubUserCode({
+    code: 'abc123',
+    clientId: 'client-id',
+    clientSecret: 'client-secret',
+    redirectUri: 'https://nyaninja.cryptchat.chat/api/connections/github/callback',
+    fetchImpl
+  });
+  assert.equal(exchanged.accessToken, 'ghu_test_token_999999');
+  assert.equal(seen.length, 3);
+  for (const call of seen) {
+    assert.ok(call.userAgent && call.userAgent.startsWith('NyaNinja-Studio/'), 'missing User-Agent for ' + call.url);
+  }
+});
