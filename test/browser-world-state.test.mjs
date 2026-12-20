@@ -81,3 +81,40 @@ test('browser_find extends the current observation so offscreen refs can be used
   const acted = await tools.browser_act.execute({ type: 'click', ref: 'e8' });
   assert.notEqual(acted.reason, 'BROWSER_REF_NOT_IN_CURRENT_OBSERVATION');
 });
+
+test('ref validation uses the full snapshot membership, not the compact 64-element view', async () => {
+  const nodes = Array.from({ length: 100 }, (_, index) => ({
+    ref: 'e' + (index + 1), role: 'button', name: 'Item ' + (index + 1), visible: true
+  }));
+  const world = new BrowserWorldState();
+  const ticket = world.beginObservation('active');
+  const observed = world.observe('active', {
+    url: 'https://example.com/catalog', title: 'Catalog', nodes, totalNodes: 100
+  }, Date.now(), ticket);
+  assert.equal(observed.elements.length, 64);
+  assert.equal(world.hasRef('e100'), true);
+  world.extend('active', [{ ref: 'e100', role: 'button', name: 'Item 100', offscreen: true }], 'https://example.com/catalog');
+  assert.equal(world.hasRef('e100'), true);
+
+  let calls = 0;
+  const tools = Object.fromEntries(createBrowserTools({
+    runBrowser: async () => {
+      calls += 1;
+      if (calls === 1) {
+        return completed({
+          kind: 'snapshot',
+          snapshot: { url: 'https://example.com/catalog', title: 'Catalog', nodes, totalNodes: 100, text: 'Catalog' }
+        });
+      }
+      return completed({
+        kind: 'act',
+        target: { found: true },
+        before: { url: 'https://example.com/catalog', title: 'Catalog', readyState: 'complete', textDigest: 'aa', scrollY: 0, activeRef: null, target: { found: true, value: '' }, containsText: null },
+        after: { url: 'https://example.com/catalog', title: 'Catalog', readyState: 'complete', textDigest: 'bb', scrollY: 40, activeRef: null, target: { found: true, value: '' }, containsText: null }
+      });
+    }
+  }).map(tool => [tool.name, tool]));
+  assert.equal((await tools.browser_snapshot.execute({})).status, 'ok');
+  const acted = await tools.browser_act.execute({ type: 'click', ref: 'e100' });
+  assert.notEqual(acted.reason, 'BROWSER_REF_NOT_IN_CURRENT_OBSERVATION');
+});

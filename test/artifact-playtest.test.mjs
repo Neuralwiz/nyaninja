@@ -203,6 +203,29 @@ test('registered requirements remain visible as not-run when the project provide
   assert.equal(result.ledger.claims.find(row => row.id === 'project:door-open').status, 'not_run');
 });
 
+test('playtest revalidates a registered contract against its original owner intent', async () => {
+  const intent = 'Create a puzzle game. Open the ancient door.';
+  const requirementContract = validateGameRequirementContract({
+    objectives: [{ id: 'door-open', sourceText: 'Open the ancient door', outcome: 'The door opens', importance: 1 }],
+    gameDesign: {
+      genre: 'puzzle', genreEvidence: 'puzzle game', certainty: 'explicit',
+      coreLoop: 'open the ancient door', coreLoopEvidence: 'Open the ancient door',
+      visualDirection: 'ancient stone', constraints: [], forbiddenPatterns: [],
+      readiness: 'ready', blockingQuestion: null
+    }
+  }, intent);
+  const executeBrowser = async () => ({ status: 'completed', result: {
+    type: 'playtest_scenario', scenario: 'boot', contract: true, pageLoaded: true,
+    snaps: [{ label: 'loaded', state: { scene: 'playing' } }], shots: [], page: { pageErrors: [] }
+  } });
+  const result = await runArtifactPlaytest({
+    executeBrowser, artifactUrl: URL_, artifactDigest: digest,
+    claims: [], ownerGoal: 'Continue improving the existing game.', requirementContract
+  });
+  assert.equal(result.ledger.requirementCoverage.total, 1);
+  assert.equal(result.ledger.claims.find(row => row.id === 'project:door-open').status, 'not_run');
+});
+
 test('project claims outside the owner request are rejected, not silently trusted', async () => {
   let calls = 0;
   const executeBrowser = async () => ({ status: 'completed', result: {
