@@ -195,3 +195,12 @@ test('shared generic network effects do not establish tool equivalence',()=>{
  assert.equal(decision.selected,null);
  assert.equal(decision.alternatives.length,0);
 });
+
+
+test('partial capability recovery is explicitly bounded to a subtask', () => {
+  const value = registry();
+  value.register({ name: 'browser_combined', description: 'Read and inspect', risk: 'read', capabilities: ['web.read', 'web.inspect'], effects: ['observe.page'], execute: async () => ({}) });
+  const decision = rankAdaptiveStrategies({ environment: observeAdaptiveEnvironment({ registry: value }), registry: value, failedToolName: 'browser_combined', diagnosis: { category: 'transient_failure' } });
+  assert.equal(decision.selected.completeCapabilityMatch, false);
+  assert.match(formatAdaptiveStrategyInstruction(decision), /partial capability match, not a full replacement/);
+});
