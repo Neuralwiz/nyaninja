@@ -560,6 +560,8 @@ test("Studio uses one midnight and moonlight design-token system", () => {
   assert.match(cssSource, /#commandForm\[data-mode="idle"\]\[data-empty="true"\] \.send \{ background: var\(--ink-3\)/, "quiet until there is something to send");
   assert.match(atlasCssSource, /\.starters \{ width:min\(100%,620px\); display:grid; grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/, "start actions use a deliberate responsive grid");
   assert.match(markup, /Vad bygger vi idag\?/);
+  assert.doesNotMatch(markup, /home-contours/);
+  assert.doesNotMatch(cssSource, /\.studio-brand-context,\.studio-crumb-chat \{ display:none; \}/);
   assert.match(markup, /Bygg, undersök och förbättra – och se vad som faktiskt blev klart\./);
   // A desktop tool, not a page: breadcrumb, grouped history and one deliberate tools disclosure.
   assert.match(markup, /<span class="studio-crumb-chat" id="headerChatTitle"><\/span>/);
