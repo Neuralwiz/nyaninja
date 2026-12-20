@@ -20,7 +20,27 @@
 
 <section class="scene" id="gameRoom" aria-label="Studio">
   <div class="studio-panel-head"><button type="button" class="studio-panel-close" id="studioClose" aria-label="Stäng förhandsvisningen">×</button></div>
-  <p class="studio-empty" id="studioEmpty">Här visas projektet medan NyaNinja bygger det, förloppet medan den arbetar och det du startar.</p>
+  <p class="studio-empty" id="studioEmpty">Här visas filer, diffar, terminalutskrift och förhandsvisning när projektet har något att visa.</p>
+  <section class="workspace-panel" id="workspacePanel" hidden aria-label="Arbetsyta">
+    <div class="workspace-tabs" role="tablist" aria-label="Arbetsytans vyer">
+      <button type="button" class="workspace-tab" role="tab" id="workspaceTabFiles" data-tab="files" aria-selected="true">Filer</button>
+      <button type="button" class="workspace-tab" role="tab" id="workspaceTabDiff" data-tab="diff" aria-selected="false">Diff</button>
+      <button type="button" class="workspace-tab" role="tab" id="workspaceTabTerminal" data-tab="terminal" aria-selected="false">Terminal</button>
+      <button type="button" class="workspace-tab" role="tab" id="workspaceTabPreview" data-tab="preview" aria-selected="false">Förhandsvisning</button>
+    </div>
+    <div class="workspace-body">
+      <div class="workspace-pane" id="workspaceFilesPane" role="tabpanel" aria-labelledby="workspaceTabFiles">
+        <p class="workspace-empty" id="workspaceFilesEmpty">Inga projektfiler ännu.</p>
+        <ul class="workspace-file-list" id="workspaceFileList"></ul>
+        <pre class="workspace-file-view" id="workspaceFileView" hidden></pre>
+      </div>
+      <pre class="workspace-pane workspace-diff" id="workspaceDiffPane" role="tabpanel" aria-labelledby="workspaceTabDiff" hidden>Ingen diff ännu. Öppna en ändrad fil för att jämföra med föregående version.</pre>
+      <div class="workspace-pane" id="workspaceTerminalPane" role="tabpanel" aria-labelledby="workspaceTabTerminal" hidden>
+        <p class="workspace-empty" id="workspaceTerminalEmpty">Ingen terminalutskrift ännu.</p>
+        <div id="workspaceTerminalLog"></div>
+      </div>
+    </div>
+  </section>
   <div class="project-preview" id="projectPreview" aria-label="Liveförhandsvisning av projekt">
     <iframe id="projectPreviewFrame" title="Interaktiv förhandsvisning i NyaNinja" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads" allow="autoplay; fullscreen; gamepad; clipboard-read; clipboard-write" allowfullscreen referrerpolicy="no-referrer"></iframe>
     <button type="button" class="preview-exit" id="closeProjectPreview">Stäng förhandsvisningen</button>

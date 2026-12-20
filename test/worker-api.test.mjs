@@ -97,8 +97,15 @@ const stub = {
       ? '<html><head><script type="module" src="/src/game.js"></script><link rel="stylesheet" href="/styles.css"></head><body></body></html>'
       : input.path === 'styles.css'
         ? 'body { background-image: url("/assets/hero.png"); }'
-        : '<main>game</main>';
-    return { path: input.path, sha256: 'a'.repeat(64), content, version: 1 };
+        : input.path === 'math.js'
+          ? 'export function add(a,b){return a+b;}\n'
+          : '<main>game</main>';
+    return { path: input.path, sha256: 'a'.repeat(64), content, version: input.path === 'math.js' ? 2 : 1 };
+  },
+  async readWorkspaceFileVersion(input) {
+    calls.push(['readWorkspaceFileVersion', input]);
+    if (input.path !== 'math.js' || input.version !== 1) return null;
+    return { path: 'math.js', sha256: 'c'.repeat(64), content: 'export function add(a,b){return a+b;}\n', version: 1 };
   },
   async writeWorkspaceFile(input) { calls.push(['writeWorkspaceFile', input]); return { path: input.path, sha256: 'b'.repeat(64), version: 1, created: true }; },
   async appendWorkspaceFile(input) { calls.push(['appendWorkspaceFile', input]); return { path: input.path, sha256: 'c'.repeat(64), version: 2 }; },
@@ -1601,6 +1608,7 @@ test('project preview serves saved HTML with an isolated screenshot bridge and s
   assert.match(result.headers.get('content-type'), /text\/html/);
   assert.match(result.headers.get('content-security-policy'), /connect-src 'none'/);
   assert.match(result.headers.get('content-security-policy'), /frame-ancestors 'self'/);
+  assert.match(result.headers.get('content-security-policy'), /cdn\.tailwindcss\.com/);
   const html = await result.text();
   assert.match(html, /src="\/v1\/projects\/[^"]+\/preview-file\/[A-Za-z0-9_-]{43}\/src\/game\.js"/);
   assert.match(html, /nyaninja\.preview\.screenshot/);
@@ -1609,6 +1617,59 @@ test('project preview serves saved HTML with an isolated screenshot bridge and s
   assert.equal(calls.find(call => call[0] === 'getByName')[1], previewProjectId);
 });
 
+
+test('project workspace listing and file reads stay behind the project key and hide sensitive paths', async () => {
+  calls.length = 0;
+  const workspaceCoordinator = {
+    ...stub,
+    async listWorkspaceFiles() {
+      calls.push(['listWorkspaceFiles']);
+      return [
+        { path: 'index.html', sha256: 'a'.repeat(64), version: 1, size: 120 },
+        { path: 'math.js', sha256: 'b'.repeat(64), version: 2, size: 40 },
+        { path: '.env', sha256: 'd'.repeat(64), version: 1, size: 12 }
+      ];
+    }
+  };
+  const workspaceEnv = { ...env, REPAIR_COORDINATOR: { getByName(name) { calls.push(['getByName', name]); return workspaceCoordinator; } } };
+  const denied = await parsed(await handleRepairControlRequest(new Request(
+    'https://repair.example/v1/projects/' + previewProjectId + '/workspace',
+    { method: 'GET' }
+  ), workspaceEnv));
+  assert.equal(denied.status, 401);
+
+  const listed = await parsed(await handleRepairControlRequest(new Request(
+    'https://repair.example/v1/projects/' + previewProjectId + '/workspace',
+    { method: 'GET', headers: { 'x-nyaninja-project-key': projectAccessKey } }
+  ), workspaceEnv));
+  assert.equal(listed.status, 200);
+  assert.equal(listed.body.ok, true);
+  assert.equal(listed.body.revision, 1);
+  assert.deepEqual(listed.body.files.map(file => file.path), ['index.html', 'math.js']);
+
+  const current = await parsed(await handleRepairControlRequest(new Request(
+    'https://repair.example/v1/projects/' + previewProjectId + '/workspace/file?path=math.js',
+    { method: 'GET', headers: { 'x-nyaninja-project-key': projectAccessKey } }
+  ), workspaceEnv));
+  assert.equal(current.status, 200);
+  assert.equal(current.body.file.path, 'math.js');
+  assert.equal(current.body.file.version, 2);
+  assert.match(current.body.file.content, /export function add/);
+
+  const previous = await parsed(await handleRepairControlRequest(new Request(
+    'https://repair.example/v1/projects/' + previewProjectId + '/workspace/file?path=math.js&version=1',
+    { method: 'GET', headers: { 'x-nyaninja-project-key': projectAccessKey } }
+  ), workspaceEnv));
+  assert.equal(previous.status, 200);
+  assert.equal(previous.body.file.version, 1);
+
+  const hidden = await parsed(await handleRepairControlRequest(new Request(
+    'https://repair.example/v1/projects/' + previewProjectId + '/workspace/file?path=.env',
+    { method: 'GET', headers: { 'x-nyaninja-project-key': projectAccessKey } }
+  ), workspaceEnv));
+  assert.equal(hidden.status, 400);
+  assert.equal(hidden.body.error, 'PROJECT_WORKSPACE_PATH_INVALID');
+});
 
 test('project preview resolves relative source files from the same persistent workspace', async () => {
   calls.length = 0;

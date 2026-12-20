@@ -1,5 +1,7 @@
 const CHAT_IMAGE_LIMIT = 1_200_000;
 const CHAT_IMAGE = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/;
+/** Journal restore may return assistant text up to 12_000 characters. */
+export const HISTORY_CONTENT_LIMIT = 12_000;
 
 export { CHAT_IMAGE, CHAT_IMAGE_LIMIT };
 
@@ -12,10 +14,10 @@ export function validChatImage(value) {
 }
 
 export function validHistoryContent(content) {
-  if (typeof content === 'string') return content.length <= 4000;
+  if (typeof content === 'string') return content.length <= HISTORY_CONTENT_LIMIT;
   if (!Array.isArray(content) || content.length > 2) return false;
   return content.every(item => item && typeof item === 'object' &&
-    ((item.type === 'input_text' && typeof item.text === 'string' && item.text.length <= 4000) ||
+    ((item.type === 'input_text' && typeof item.text === 'string' && item.text.length <= HISTORY_CONTENT_LIMIT) ||
      (item.type === 'input_image' && validChatImage(item.image_url))));
 }
 

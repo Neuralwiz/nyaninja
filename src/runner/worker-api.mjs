@@ -4,7 +4,7 @@ import { CHAT_IMAGE, CHAT_IMAGE_LIMIT, chatEvent, chatSseResponse, validChatImag
 import { missionHistoryFromEvents, projectChatMessagesFromEvents, buildProjectMemoryContext } from './project-memory-projection.mjs';
 import { projectChatAgentActivityFromEvent, projectChatActivityFromEvents } from './chat-activity-projection.mjs';
 export { projectChatMessagesFromEvents, buildProjectMemoryContext, projectChatActivityFromEvents };
-import { isRepositoryEngineeringRequest, isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, missionPolicyMessage, chatAgentPolicy, chatReasoningEffort, chatModelForMessage, isQuickBoundedGameRequest, shouldResumeRepairVerification, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel } from './chat-policy.mjs';
+import { isRepositoryEngineeringRequest, isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, missionPolicyMessage, chatAgentPolicy, chatReasoningEffort, chatModelForMessage, isQuickBoundedGameRequest, isOrdinaryChatQuestion, shouldResumeRepairVerification, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel } from './chat-policy.mjs';
 export { chatAgentPolicy, chatReasoningEffort, isQuickBoundedGameRequest, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel };
 export { publicRepairControlEnvironment } from './worker-environment.mjs';
 import { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildPlayableArtifactEvent, buildArtifactStreamEvents } from './artifact-browser-contract.mjs';
@@ -68,7 +68,8 @@ import { createWorkspaceEditTools } from '../tools/workspace-edit.mjs';
 import { createRepositoryRepairTool } from '../repair/repository-repair-tool.mjs';
 
 import { isUserProjectWorkspacePath } from '../policy/project-workspace-paths.mjs';
-import { runNinjaBuildPlan, selectBuildRoot } from '../build/ninja-build-plan.mjs';
+import { runNinjaBuildPlan, selectBuildRoot, workspaceHasBuildTarget } from '../build/ninja-build-plan.mjs';
+import { previewCdnCspSources } from '../build/preview-cdn.mjs';
 import { detectProjectEngine } from '../adapters/game/project-engine-detection.mjs';
 import { resolveChatMissionRecovery } from '../core/chat-mission-recovery.mjs';
 import { chatConversationGuidance, chatFailureMessage, ownerVoiceNote, splitAnswerSuggestions } from '../core/chat-experience.mjs';
@@ -1241,7 +1242,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     try { projectMemoryRecords = await projectCoordinator.listProjectMemory({ projectId }); }
     catch { projectMemoryRecords = null; }
   }
-  if (projectCoordinator && missionId && typeof projectCoordinator.listRecentMissions === 'function') {
+  const ordinaryQuestion = isOrdinaryChatQuestion(body.message);
+  if (projectCoordinator && missionId && !ordinaryQuestion && typeof projectCoordinator.listRecentMissions === 'function') {
     try {
       const recentMissionResult = await projectCoordinator.listRecentMissions({
         projectId, limit: 6, excludeMissionId: missionId
@@ -1295,7 +1297,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     }
   };
 
-  if (!Number.isSafeInteger(chatWorkspaceRevision) && typeof projectCoordinator?.getWorkspaceSnapshot === 'function') {
+  if (!ordinaryQuestion && !Number.isSafeInteger(chatWorkspaceRevision) && typeof projectCoordinator?.getWorkspaceSnapshot === 'function') {
     try {
       const snapshot = await projectCoordinator.getWorkspaceSnapshot();
       if (Number.isSafeInteger(snapshot?.revision) && snapshot.revision >= 0) chatWorkspaceRevision = snapshot.revision;
@@ -1853,7 +1855,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           fileCount: snapshot.files.length,
           totalBytes: snapshot.totalBytes
         });
-        emit({ type: 'execution.terminal_started' });
+        emit({ type: 'execution.terminal_started', command: String(input.command ?? '').slice(0, 2000) });
         const binaryAssets = await loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId, {
           workspaceFiles: snapshot.files, assetScope: projectAssetScope
         });
@@ -1862,6 +1864,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         const result = await executionAgent.executeTerminal({ ...input, session: true }, snapshot, binaryAssets, currentMissionRunFence());
         emit({
           type: 'execution.terminal_output',
+          command: String(input.command ?? '').slice(0, 2000),
           stdout: result.stdout,
           stderr: result.stderr,
           exitCode: result.exitCode,
@@ -2085,6 +2088,22 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         if (genreGate.status === 'ready') emit({ type: 'build.genre_gate_passed', ...genreGate });
         const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
         if (!snapshot || !Array.isArray(snapshot.files)) throw new Error('BUILD_WORKSPACE_SNAPSHOT_UNAVAILABLE');
+        if (!workspaceHasBuildTarget(snapshot.files)) {
+          emit({ type: 'build.project_build_skipped', revision: snapshot.revision, reason: 'NO_BUILD_TARGET' });
+          return {
+            schema: 'nyaninja/project-build-result/v1',
+            mode: 'not_applicable',
+            workspaceRevision: snapshot.revision,
+            status: 'not_applicable',
+            workspaceIntegrityStatus: 'verified',
+            buildCommandStatus: 'not_required',
+            artifactStatus: 'not_captured',
+            browserStatus: 'not_run',
+            gameplayStatus: 'not_run',
+            reason: 'NO_BUILD_TARGET',
+            note: 'The workspace has no package.json, index.html or project.godot, so NyaNinja did not run an npm build. Use terminal_exec for targeted commands such as node tests.'
+          };
+        }
         // A root project.godot is an explicit engine declaration. Never feed it
         // into the generic npm/standalone-web builder merely because the model
         // also created package.json or index.html. The production Godot
@@ -4483,7 +4502,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       webProductionGuidance(),
       ...(executionAgent && projectCoordinator && /\b(?:codebase|repository|refactor|debug|kodbas\w*|felsök\w*|omstrukturera|arkitektur|kodförbättring\w*)\b/i.test(policyMessage) ? [engineeringProductionGuidance()] : []),
       'When a game needs multiple related visual assets, prefer game_asset_generate_set over a long chain of isolated image calls. Each set contains two or three items and applies one deliberate shared art direction plus specific per-asset subject prompts. Use referenceAssetId only when a new asset should preserve the identity or visual construction of an earlier character/creature/prop; use independent generation for unrelated environments and objects. Keep the set purposeful, inspect returned asset hashes and bindings, wire the actual game code to generated paths, create verified animation sequences where needed, then rebuild and inspect the exact artifact. The set tool creates real images; it does not automatically wire gameplay, synthesize motion, or prove artistic quality.',
-      'Create files incrementally so completed work is durable even if a later model call or network request fails. Prefer a small cohesive implementation over scaffolding many empty files. Inspect existing files first and preserve unrelated user work. The live preview serves index.html plus text-based local project files through relative paths; prefer local CSS and JavaScript modules or a self-contained Canvas implementation. Do not depend on external CDNs or network APIs because preview network access is deliberately disabled.',
+      'Create files incrementally so completed work is durable even if a later model call or network request fails. Prefer a small cohesive implementation over scaffolding many empty files. Inspect existing files first and preserve unrelated user work. The live preview serves index.html plus text-based local project files through relative paths; prefer local CSS and JavaScript modules or a self-contained Canvas implementation. If a well-known static CDN is unavoidable, use only cdn.tailwindcss.com, cdn.jsdelivr.net, unpkg.com, cdnjs.cloudflare.com or Google Fonts. Do not depend on other external CDNs or network APIs because preview network access is deliberately disabled.',
       'Dependency installation: normal project-declared npm dependencies may be installed automatically by project_build inside the isolated Linux computer. This is a bounded project-local action, not a global/system install; never expose secrets to package scripts. Do not ask the owner for routine dependency installation approval. Ask before global/system changes or external account/security actions.',
       'Execution environment: when the execution computer is available, use terminal_exec for real Linux shell work in an isolated Debian container with internet access, Node.js/npm and a writable /workspace; use browser_snapshot to observe (refs for elements in the page, in shadow DOM and in frames such as cookie banners, a ref-labelled screenshot, and the page\'s own game state when it has one) and browser_act to interact in a persistent Cloudflare Browser Run session: by ref, or by viewport x,y for canvas, maps, games and anything without a ref (click, double click, hover, drag, wheel scroll, held keys). Use browser_act_sequence for several routine steps whose refs you already have (fill a form, open a menu and pick an item, a burst of game inputs); it stops at the first step that fails or needs approval. Use browser_tabs when a link or popup opened a new tab (a browser notice says so) or to work in a second tab. If an action returns TARGET_COVERED, dismiss what lies over the target first. Consequential actions pause for owner approval automatically. Use terminal_batch for multiple independent read-only inspections. Use terminal_exec for edits, installs, builds and tests. For important architecture and mission decisions, use subninja_review for parallel Skeptic, Architect and Failure Hunter findings, then verify concrete findings yourself. The terminal is one persistent session (cd, export and activated environments carry over). Run servers, watchers and long jobs with terminal_job, not terminal_exec; a web server started with a port (bound to 0.0.0.0) opens in the browser at http://preview.internal/, so build → serve → look → fix in one loop, and stop jobs you no longer need. On long pages use browser_find instead of scrolling blindly; take tables and lists as data with browser_extract (saveAs for the full CSV) rather than retyping them; when a page misbehaves, or after you build something, read browser_devtools (console errors, failed requests, API calls) before guessing. Move data between web and code with browser_download (the browser\'s logged-in session; saved under /root/downloads for terminal work) and browser_upload (needs owner approval outside preview.internal). Browser tabs, cookies and logins survive between turns while the browser session remains alive. Use browser_handoff for login, MFA, CAPTCHA, BankID or sensitive user input; it freezes this run while the owner works in the live browser and returns as soon as they reply in chat (for example "klar"), so continue the same mission immediately with browser_snapshot instead of ending the turn; if it returns still_waiting, call it again while the task still needs them; never ask for passwords in chat and never expose the Live View bearer URL to the model. The Linux container cannot read Worker environment variables, bindings, API keys or signing secrets. Use the existing durable project workspace for source-of-truth project files; use project_build for a structured npm build/test/typecheck pass when the durable execution computer is available and package.json has a build script; otherwise use terminal_exec only when that tool is actually available. project_build automatically runs one Browser Run against the exact compiled artifact when a signed artifactPreview is available. Inspect its returned browserEvidence and screenshot, then feed concrete DOM/runtime/resource errors into the next source edit; do not repeat the same Browser Run manually unless deeper inspection is needed. If no compiled artifact preview is available, preview.url is only a source-workspace fallback and must be labelled as such. After edits, rerun project_build so the new revision is rebuilt, recaptured and inspected. If build or workspace integrity is failed/unknown/inconclusive, do not report success. A clean render inspection is not gameplay proof or independent Playwright verification. Truthfully distinguish files saved, build commands passed, artifacts captured, compiled artifact inspected, gameplay verified and deployment; a screenshot alone is not gameplay proof and never claim an operation without its actual result.',
       'When the owner asks to test a public website without a repository, start with browser_site_audit using the exact owner-supplied URL. It performs bounded same-origin navigation and render inspection in the existing Browser Run session; it is smoke evidence only, not proof of business logic or gameplay. Then inspect specific pages with browser_snapshot and browser_devtools. The audit never clicks controls, submits forms, places bets, purchases, deposits, withdraws, posts, deletes or changes account state. Betting, wagers, raises, folds, chip purchases, deposits, withdrawals and other account mutations remain consequential and require the existing owner-approval policy.' ,
@@ -4853,7 +4872,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     activityTruncated: activityDropped > 0,
     projectId,
     workspaceRevision: workspaceSnapshot?.revision ?? null,
-    hasPreview: !productTurn && workspaceSnapshot?.files?.some(file => file.path === 'index.html') === true,
+    hasPreview: workspaceSnapshot?.files?.some(file => file.path === 'index.html') === true,
     sourceCheck: (() => {
       const evidence = researchEvidence();
       if (!evidence.applies || typeof result?.answer !== 'string') return null;
@@ -5201,6 +5220,7 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
             else if (event.type === 'workspace.snapshot_ready') send('status', { phase: 'workspace_snapshot_ready', tone: 'working', label: 'Arbetsyta redo · ' + event.fileCount + ' filer · revision ' + event.revision });
             else if (event.type === 'execution.terminal_started') send('status', { phase: 'terminal_started', tone: 'working', label: 'Startar Linux-terminalen' });
             else if (event.type === 'execution.terminal_output') send('terminal_output', {
+              command: String(event.command ?? '').slice(0, 2000),
               stdout: String(event.stdout ?? '').slice(-10_000),
               stderr: String(event.stderr ?? '').slice(-10_000),
               exitCode: Number.isInteger(event.exitCode) ? event.exitCode : null,
@@ -5611,7 +5631,7 @@ async function serveBuildArtifact(projectId, artifactDigest, token, artifactPath
           : textContent + bridge;
       }
       headers['content-type'] = 'text/html; charset=utf-8';
-      headers['content-security-policy'] = "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' " + artifactOrigin + "; style-src 'self' 'unsafe-inline' " + artifactOrigin + "; img-src 'self' data: blob: " + artifactOrigin + "; font-src 'self' data: " + artifactOrigin + "; media-src 'self' data: blob: " + artifactOrigin + "; connect-src 'none'; form-action 'none'; base-uri " + artifactOrigin + "; object-src 'none'; frame-ancestors 'self'";
+      headers['content-security-policy'] = "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' " + artifactOrigin + " " + previewCdnCspSources() + "; style-src 'self' 'unsafe-inline' " + artifactOrigin + " " + previewCdnCspSources() + "; img-src 'self' data: blob: https: " + artifactOrigin + "; font-src 'self' data: " + artifactOrigin + " https://fonts.gstatic.com; media-src 'self' data: blob: " + artifactOrigin + "; connect-src 'none'; form-action 'none'; base-uri " + artifactOrigin + "; object-src 'none'; frame-ancestors 'self'";
     } else {
       textContent = textContent
         .replace(/url\((\s*["']?)\/(?!\/)/gi, (_match, prefix) => 'url(' + prefix + artifactBasePath)
@@ -5717,7 +5737,7 @@ async function serveProjectPreview(projectId, request, env) {
       'cache-control': 'no-store, no-cache, must-revalidate, no-transform',
       'x-content-type-options': 'nosniff',
       'referrer-policy': 'no-referrer',
-      'content-security-policy': "default-src 'none'; script-src 'self' 'unsafe-inline' " + previewOrigin + "; style-src 'self' 'unsafe-inline' " + previewOrigin + "; img-src 'self' data: blob: " + previewOrigin + "; font-src 'self' data: " + previewOrigin + "; media-src 'self' data: blob: " + previewOrigin + "; connect-src 'none'; form-action 'none'; base-uri " + previewOrigin + "; object-src 'none'; frame-ancestors 'self'"
+      'content-security-policy': "default-src 'none'; script-src 'self' 'unsafe-inline' " + previewOrigin + " " + previewCdnCspSources() + "; style-src 'self' 'unsafe-inline' " + previewOrigin + " " + previewCdnCspSources() + "; img-src 'self' data: blob: https: " + previewOrigin + "; font-src 'self' data: " + previewOrigin + " https://fonts.gstatic.com; media-src 'self' data: blob: " + previewOrigin + "; connect-src 'none'; form-action 'none'; base-uri " + previewOrigin + "; object-src 'none'; frame-ancestors 'self'"
     }
   });
 }
@@ -6165,6 +6185,63 @@ export async function handleRepairControlRequest(request, env) {
     }
     if (parts[3] === 'connections' && parts[4] === 'github') {
       return await handleGitHubProjectRoutes(request, env, url, parts, projectId);
+    }
+    if (parts[3] === 'workspace' && request.method === 'GET') {
+      const access = await authorizeProjectPreview(request, projectId, env);
+      if (access.response) return access.response;
+      if (typeof access.project.listWorkspaceFiles !== 'function' || typeof access.project.readWorkspaceFile !== 'function') {
+        return response(503, { ok: false, error: 'PROJECT_WORKSPACE_UNAVAILABLE' });
+      }
+      try {
+        if (parts.length === 4) {
+          const files = (await access.project.listWorkspaceFiles())
+            .filter(file => typeof file?.path === 'string' && isUserProjectWorkspacePath(file.path))
+            .map(file => ({ path: file.path, sha256: file.sha256, size: file.size, version: file.version, updatedAt: file.updatedAt ?? null }));
+          const snapshot = typeof access.project.getWorkspaceSnapshot === 'function'
+            ? await access.project.getWorkspaceSnapshot().catch(() => null) : null;
+          const revision = Number.isSafeInteger(snapshot?.revision) && snapshot.revision >= 0 ? snapshot.revision : null;
+          return response(200, { ok: true, revision, files });
+        }
+        if (parts.length === 5 && parts[4] === 'file') {
+          const path = url.searchParams.get('path');
+          if (typeof path !== 'string' || !isUserProjectWorkspacePath(path)) {
+            return response(400, { ok: false, error: 'PROJECT_WORKSPACE_PATH_INVALID' });
+          }
+          const versionParam = url.searchParams.get('version');
+          const version = versionParam == null || versionParam === '' ? null : Number(versionParam);
+          if (version != null && (!Number.isSafeInteger(version) || version < 1)) {
+            return response(400, { ok: false, error: 'PROJECT_WORKSPACE_VERSION_INVALID' });
+          }
+          const read = version == null
+            ? await access.project.readWorkspaceFile({ path, offset: 0, maxChars: 24_000 })
+            : typeof access.project.readWorkspaceFileVersion === 'function'
+              ? await access.project.readWorkspaceFileVersion({ path, version, offset: 0, maxChars: 24_000 })
+              : null;
+          if (!read) return response(404, { ok: false, error: 'PROJECT_WORKSPACE_FILE_NOT_FOUND' });
+          let content = read.content ?? '';
+          let nextOffset = read.nextOffset;
+          while (nextOffset != null && content.length < 80_000) {
+            const more = version == null
+              ? await access.project.readWorkspaceFile({ path, offset: nextOffset, maxChars: 24_000 })
+              : await access.project.readWorkspaceFileVersion({ path, version, offset: nextOffset, maxChars: 24_000 });
+            if (!more) break;
+            content += more.content ?? '';
+            nextOffset = more.nextOffset;
+          }
+          return response(200, {
+            ok: true,
+            file: {
+              path: read.path, sha256: read.sha256, size: read.size, version: read.version,
+              content: content.slice(0, 80_000), truncated: nextOffset != null || content.length > 80_000
+            }
+          });
+        }
+        return response(404, { ok: false, error: 'PROJECT_WORKSPACE_ROUTE_NOT_FOUND' });
+      } catch (error) {
+        const code = typeof error?.message === 'string' && /^[A-Z0-9_]{3,80}$/.test(error.message)
+          ? error.message : 'PROJECT_WORKSPACE_READ_FAILED';
+        return response(code.endsWith('_INVALID') ? 400 : 503, { ok: false, error: code });
+      }
     }
     if (parts.length === 4 && parts[3] === 'assets' && request.method === 'GET') {
       const access = await authorizeProjectPreview(request, projectId, env);

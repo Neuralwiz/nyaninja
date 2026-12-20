@@ -55,6 +55,7 @@ function showProjectPreview(revision,artifactUrl=null){
  const frame=$("#projectPreviewFrame");
  if(previewRevision===revisionKey&&frame.src===target&&$("#projectPreview").classList.contains("active"))return;
  previewRevision=revisionKey;$("#projectPreview").classList.add("active");
+ workspacePanel.show("preview");
  const label=target.includes("/artifacts/")?"Öppnar byggd version":"Startar källkodsförhandsvisning";
  setPreviewState(label+(hasRevision?" · revision "+revision:""));
  frame.src=target;
@@ -117,7 +118,7 @@ async function inspectPreview(image,revision,runtimeError=null){
  try{
   await streamChat({
    message:requestMessage,clientMessageId:crypto.randomUUID(),
-   history:priorHistory,image:image||null,webSearch:false,signal:inspectController.signal,
+   history:priorHistory.map(item=>({...item,content:clipHistoryContent(item.content)})),image:image||null,webSearch:false,signal:inspectController.signal,
    ...turnStreamHandlers(assistant,body,meta=>{
     body.classList.remove("is-draft");renderChatMarkdown(body,typeof meta.answer==="string"?meta.answer:body._raw?draftText(body._raw):chatBodyText(body));
     const ok=meta.status==="completed";inspectionFinished=ok;
@@ -153,10 +154,15 @@ function knownProjects(){
 }
 function saveProjects(list){try{localStorage.setItem(PROJECTS_KEY,JSON.stringify(list.slice(0,24)));}catch{}}
 saveProjects(knownProjects());
+function shortProjectTitle(message){
+ const words=String(message||"").replace(/\s+/g," ").trim().split(" ").filter(Boolean).slice(0,3);
+ const title=words.join(" ").slice(0,28).trim();
+ return title||"Nytt projekt";
+}
 function nameCurrentProject(message){
  const list=knownProjects(),current=list.find(item=>item.id===projectId);
  if(!current||current.title)return;
- current.title=String(message||"").replace(/\s+/g," ").trim().slice(0,60);saveProjects(list);renderProjectTitle();
+ current.title=shortProjectTitle(message);saveProjects(list);renderProjectTitle();
 }
 /** The header names the project you are in; a new one is named by its first message. */
 function renderProjectTitle(){
@@ -231,8 +237,8 @@ function setMissionLocation(missionId=null){
  else url.searchParams.delete("mission");
  history.replaceState(null,"",url.pathname+url.search+url.hash);
 }
-// A normal visit always opens a clean start screen. History is restored only when
-// the owner explicitly opens a conversation from the rail or supplies ?mission=<id>.
+// Reload keeps the confirmed open conversation. A first visit still opens the start screen.
+// Restoring history is a read; it never starts a paid model run.
 const requestedStartupMissionId=new URLSearchParams(location.search).get("mission");
 let activeMissionId=(()=>{try{
  const prior=localStorage.getItem(missionStorageKey),confirmed=localStorage.getItem(missionConfirmationKey);
@@ -241,7 +247,10 @@ let activeMissionId=(()=>{try{
   localStorage.setItem(missionConfirmationKey,requestedStartupMissionId);
   return requestedStartupMissionId;
  }
- // Keep valid history pointers for diagnostics, but never silently reopen them on a fresh visit.
+ if(prior&&confirmed===prior&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(prior)){
+  setMissionLocation(prior);
+  return prior;
+ }
  if(prior&&confirmed!==prior){localStorage.removeItem(missionStorageKey);localStorage.removeItem(missionConfirmationKey);}
 }catch{}return null;})();
 /** A paid model run always belongs to a real Mission, including the first chat turn
@@ -505,7 +514,7 @@ function createHtmlPreview(container,source,{draft=false}={}){
  if(draft){const pending=document.createElement("div");pending.className="html-preview-pending";pending.textContent="Förbereder visuell förhandsvisning…";frameWrap.append(pending);}
  else{
   const frame=document.createElement("iframe");frame.className="html-preview-frame";frame.title="Isolerad HTML-designförhandsvisning";frame.setAttribute("sandbox","allow-scripts");frame.setAttribute("referrerpolicy","no-referrer");frame.setAttribute("loading","lazy");
-  const policy="default-src 'none'; script-src 'unsafe-inline'; img-src data: blob: https:; style-src 'unsafe-inline'; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; media-src 'none'";
+  const policy="default-src 'none'; script-src 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com; img-src data: blob: https:; style-src 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com https://fonts.googleapis.com; font-src data: https://fonts.gstatic.com; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; media-src 'none'";
   const safeSource=String(source).slice(0,48000);
   frame.srcdoc='<!doctype html><html lang="sv"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="'+policy+'"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html{min-height:100%;background:#f5f6f8}body{box-sizing:border-box;min-height:100vh;margin:0;padding:0;font-family:Inter,ui-sans-serif,system-ui,-apple-system,sans-serif}*,*::before,*::after{box-sizing:border-box}img{max-width:100%}</style></head><body>'+safeSource+'</body></html>';
   frameWrap.append(frame);
@@ -929,10 +938,139 @@ function renderMissionPlan(assistant,payload){
  progress.plan={steps:rows(),next};
  renderTurnMeta(turn);renderProgressPanel();followChat();
 }
+const HISTORY_CONTENT_LIMIT=12000;
+function clipHistoryContent(content){
+ if(typeof content==="string")return content.length>HISTORY_CONTENT_LIMIT?content.slice(0,HISTORY_CONTENT_LIMIT):content;
+ if(!Array.isArray(content))return content;
+ return content.map(item=>{
+  if(!item||typeof item!=="object")return item;
+  if(item.type==="input_text"&&typeof item.text==="string"&&item.text.length>HISTORY_CONTENT_LIMIT)return {...item,text:item.text.slice(0,HISTORY_CONTENT_LIMIT)};
+  return item;
+ });
+}
+const workspacePanel=(()=>{
+ let files=[],selected=null,tab="files",terminalEntries=[],workspaceRevision=null;
+ const panel=()=>$("#workspacePanel");
+ const headers=()=>({"accept":"application/json","x-nyaninja-project-key":projectAccessKey});
+ function setTab(next){
+  tab=next;
+  for(const button of panel()?.querySelectorAll(".workspace-tab")||[])button.setAttribute("aria-selected",button.dataset.tab===next?"true":"false");
+  $("#workspaceFilesPane").hidden=next!=="files";
+  $("#workspaceDiffPane").hidden=next!=="diff";
+  $("#workspaceTerminalPane").hidden=next!=="terminal";
+  if(next==="preview"&&previewRevision)$("#projectPreview").classList.add("active");
+ }
+ function show(next="files"){
+  const root=panel();if(!root)return;
+  root.hidden=false;setTab(next);studioHasNews();
+ }
+ function lineDiff(before,after){
+  const left=String(before||"").split("\n"),right=String(after||"").split("\n");
+  const rows=[];
+  const max=Math.max(left.length,right.length);
+  if(max>800)return after;
+  let i=0,j=0;
+  while(i<left.length||j<right.length){
+   if(i<left.length&&j<right.length&&left[i]===right[j]){rows.push("  "+left[i]);i++;j++;continue;}
+   if(j<right.length&&(i>=left.length||!left.slice(i,i+8).includes(right[j]))){rows.push("+ "+right[j]);j++;continue;}
+   if(i<left.length){rows.push("- "+left[i]);i++;continue;}
+   rows.push("+ "+right[j]);j++;
+  }
+  return rows.join("\n");
+ }
+ async function readFile(path,version=null){
+  const query="path="+encodeURIComponent(path)+(version?"&version="+encodeURIComponent(version):"");
+  const response=await fetch("/v1/projects/"+encodeURIComponent(projectId)+"/workspace/file?"+query,{headers:headers(),credentials:"same-origin",cache:"no-store"});
+  if(!response.ok)throw new Error("WORKSPACE_FILE_UNAVAILABLE");
+  const payload=await response.json();
+  if(payload?.ok!==true||typeof payload.file?.content!=="string")throw new Error("WORKSPACE_FILE_INVALID");
+  return payload.file;
+ }
+ async function openFile(path){
+  selected=path;
+  for(const button of $("#workspaceFileList").querySelectorAll("button"))button.setAttribute("aria-current",button.dataset.path===path?"true":"false");
+  const view=$("#workspaceFileView");view.hidden=false;view.textContent="Läser "+path+"…";
+  try{
+   const file=await readFile(path);
+   view.textContent=file.content+(file.truncated?"\n\nFilen är förkortad i visningen.":"");
+   const diff=$("#workspaceDiffPane");
+   if(Number.isSafeInteger(file.version)&&file.version>1){
+    try{
+     const previous=await readFile(path,file.version-1);
+     diff.textContent=path+" · version "+(file.version-1)+" → "+file.version+"\n\n"+lineDiff(previous.content,file.content);
+    }catch{diff.textContent=path+"\n\n"+file.content;}
+   }else diff.textContent=path+" · ny fil\n\n"+String(file.content).split("\n").map(line=>"+ "+line).join("\n");
+  }catch{view.textContent="Filen kunde inte läsas.";}
+ }
+ function renderFiles(){
+  const list=$("#workspaceFileList"),empty=$("#workspaceFilesEmpty");
+  list.replaceChildren();
+  empty.hidden=files.length>0;
+  for(const file of files){
+   const item=document.createElement("li");
+   const button=document.createElement("button");button.type="button";button.dataset.path=file.path;button.textContent=file.path;
+   button.addEventListener("click",()=>openFile(file.path));
+   item.append(button);list.append(item);
+  }
+  if(selected&&files.some(file=>file.path===selected))openFile(selected);
+  else if(files[0])openFile(files[0].path);
+  else{$("#workspaceFileView").hidden=true;$("#workspaceDiffPane").textContent="Ingen diff ännu. Öppna en ändrad fil för att jämföra med föregående version.";}
+ }
+ function recordTerminal(payload){
+  terminalEntries.push({
+   command:typeof payload?.command==="string"?payload.command:"",
+   stdout:typeof payload?.stdout==="string"?payload.stdout.slice(-10000):"",
+   stderr:typeof payload?.stderr==="string"?payload.stderr.slice(-10000):"",
+   exitCode:Number.isInteger(payload?.exitCode)?payload.exitCode:null,
+   truncated:payload?.outputTruncated===true
+  });
+  if(terminalEntries.length>20)terminalEntries=terminalEntries.slice(-20);
+  const log=$("#workspaceTerminalLog"),empty=$("#workspaceTerminalEmpty");
+  if(!log)return;
+  empty.hidden=terminalEntries.length>0;
+  log.replaceChildren(...terminalEntries.map(entry=>{
+   const block=document.createElement("article");block.className="workspace-terminal-entry";
+   const head=document.createElement("header");
+   head.textContent=(entry.command||"kommando")+(entry.exitCode==null?"":" · exit "+entry.exitCode);
+   const pre=document.createElement("pre");
+   pre.textContent=(entry.stdout||"(ingen utdata)")+(entry.stderr?"\n\nFelutdata:\n"+entry.stderr:"")+(entry.truncated?"\n\nUtdata förkortad":"");
+   block.append(head,pre);return block;
+  }));
+  show("terminal");
+ }
+ async function refresh(){
+  if(!projectId||!projectAccessKey)return;
+  try{
+   const response=await fetch("/v1/projects/"+encodeURIComponent(projectId)+"/workspace",{headers:headers(),credentials:"same-origin",cache:"no-store"});
+   if(!response.ok)return;
+   const payload=await response.json();
+   files=Array.isArray(payload?.files)?payload.files.filter(file=>typeof file?.path==="string"):[];
+   if(Number.isSafeInteger(payload?.revision)&&payload.revision>=0)workspaceRevision=payload.revision;
+   if(!files.length&&!terminalEntries.length)return;
+   if($("#gameRoom").querySelector(".build-board")){renderFiles();return;}
+   renderFiles();show(files.some(file=>file.path==="index.html")&&tab==="preview"?"preview":tab==="terminal"&&terminalEntries.length?"terminal":"files");
+  }catch{}
+ }
+ function bind(){
+  const root=panel();if(!root||root.dataset.bound==="true")return;
+  root.dataset.bound="true";
+  for(const button of root.querySelectorAll(".workspace-tab"))button.addEventListener("click",()=>{
+   if(button.dataset.tab==="preview"){
+    const revision=Number.isSafeInteger(previewRevision)&&previewRevision>=1?previewRevision:workspaceRevision;
+    if(!$("#projectPreview").classList.contains("active")&&files.some(file=>file.path==="index.html")&&Number.isSafeInteger(revision)&&revision>=1)showProjectPreview(revision);
+    setTab("preview");return;
+   }
+   setTab(button.dataset.tab);
+  });
+ }
+ bind();
+ return {refresh,recordTerminal,show};
+})();
 function renderTerminalOutput(assistant,payload){
  const turn=assistant?._turn;if(!turn)return;
  const stdout=typeof payload?.stdout==="string"?payload.stdout.slice(-10000):"";
  const stderr=typeof payload?.stderr==="string"?payload.stderr.slice(-10000):"";
+ workspacePanel.recordTerminal(payload);
  let details=turn.terminal;
  if(!details){
   details=document.createElement("details");details.className="terminal-output";
@@ -940,7 +1078,8 @@ function renderTerminalOutput(assistant,payload){
  }
  details.dataset.tone=payload?.exitCode===0?"success":"error";
  const output=document.createElement("pre");
- output.textContent=(stdout||"(ingen utdata)")+(stderr?"\n\nFelutdata:\n"+stderr:"")+(payload?.outputTruncated?"\n\nUtdata förkortad":"");
+ const command=typeof payload?.command==="string"&&payload.command.trim()?payload.command.trim()+"\n\n":"";
+ output.textContent=command+(stdout||"(ingen utdata)")+(stderr?"\n\nFelutdata:\n"+stderr:"")+(payload?.outputTruncated?"\n\nUtdata förkortad":"");
  details.append(output);
  const count=details.querySelectorAll("pre").length;
  details.querySelector("summary").textContent="Terminalutdata · "+count+(count===1?" kommando":" kommandon")+(payload?.exitCode===0?"":" · med fel");
@@ -1074,8 +1213,8 @@ const buildBoard=(()=>{
  let turn=null,el=null,stages={},assets=new Map(),files=new Set(),seenMath=false;
  const ensure=()=>{
   if(el)return el;
-  el=document.createElement("section");el.className="build-board";el.id="buildBoard";el.setAttribute("aria-label","Spelbygget live");
-  el.innerHTML='<header class="bb-head"><span class="bb-kicker">Bygger live</span><strong class="bb-title">Nytt spel</strong><span class="bb-now" role="status" aria-live="polite"></span></header>'+
+  el=document.createElement("section");el.className="build-board";el.id="buildBoard";el.setAttribute("aria-label","Bygget live");
+  el.innerHTML='<header class="bb-head"><span class="bb-kicker">Bygger live</span><strong class="bb-title">Projekt</strong><span class="bb-now" role="status" aria-live="polite"></span></header>'+
    '<ol class="bb-stages"></ol><div class="bb-body"><div class="bb-col bb-art" hidden><h3>Grafik</h3><div class="bb-assets"></div></div>'+
    '<div class="bb-col bb-math" hidden><h3>Matematik</h3><dl class="bb-math-grid"></dl></div>'+
    '<div class="bb-col bb-test" hidden><h3>Speltest</h3><div class="bb-frames"></div><p class="bb-verdict"></p></div>'+
@@ -1101,14 +1240,14 @@ const buildBoard=(()=>{
  };
  const reset=assistant=>{
   turn=assistant;stages={};assets=new Map();files=new Set();seenMath=false;ensure();
-  el.querySelector(".bb-title").textContent="Nytt spel";el.querySelector(".bb-now").textContent="";
+  el.querySelector(".bb-title").textContent=$("#projectTitle")?.textContent||"Projekt";el.querySelector(".bb-now").textContent="";
   for(const sel of [".bb-assets",".bb-math-grid",".bb-frames",".bb-files"])el.querySelector(sel).replaceChildren();
   const verdict=el.querySelector(".bb-verdict");verdict.textContent="";delete verdict.dataset.verdict;
   for(const col of el.querySelectorAll(".bb-col"))col.hidden=true;
   renderStages();
   $("#gameRoom").classList.add("building");studioHasNews();
  };
- const isGameEvent=p=>Boolean(BOARD_TOOL_STAGE[p?.toolName])||/^(asset_item_|art_bible_|slot_math|playtest|exploration|game_saved|closing_build|closing_retest)/.test(String(p?.phase||""));
+ const isGameEvent=p=>/^(?:web_scaffold_app|game_|slot_|project_build)/.test(String(p?.toolName||""))||/^(asset_item_|art_bible_|slot_math|playtest|exploration|game_saved|closing_build|closing_retest)/.test(String(p?.phase||""));
  const assetTile=(id,state,path)=>{
   const host=el.querySelector(".bb-assets");el.querySelector(".bb-art").hidden=false;
   let tile=assets.get(id);
@@ -1143,6 +1282,7 @@ const buildBoard=(()=>{
   if(phase==="workspace_saved"&&typeof p.path==="string"){
    mark("code","active");files.add(p.path);el.querySelector(".bb-code").hidden=false;
    const ul=el.querySelector(".bb-files");ul.replaceChildren(...[...files].slice(-8).map(path=>{const li=document.createElement("li");li.textContent=path;return li;}));
+   workspacePanel.refresh();
   }
   if(phase==="closing_build")mark("build","active");
   if(phase==="playtest"){mark("test",p.tone==="working"?"active":p.tone==="success"?"done":"warn");el.querySelector(".bb-test").hidden=false;}
@@ -1420,6 +1560,7 @@ $("#commandForm").addEventListener("drop",async e=>{
 
 function chatHttpFailureCopy(code){
  const messages={
+  CHAT_HISTORY_INVALID:"Den sparade chatten kunde inte skickas vidare. Ladda om sidan och försök igen.",
   CHAT_RATE_LIMITED:"Du har skickat många meddelanden på kort tid. Vänta en liten stund och försök igen.",
   CHAT_BUSY:"NyaNinja arbetar redan med andra förfrågningar. Försök igen om en liten stund.",
   LIVE_RUN_TIMED_OUT:"Körningen stoppades automatiskt vid den serverstyrda tidsgränsen. Inget fortsätter i bakgrunden; granska sparade steg och fortsätt uttryckligen om du vill.",
@@ -1823,8 +1964,9 @@ function finishChatResponse(assistant,body,meta,{recovered=false}={}){
  if(shouldRefreshMissionProof(meta))refreshMissionProof(assistant,activeMissionId);else renderMissionProof(assistant,null);
  const outcome=meta.projectOutcome||null;
  if(outcome?.status==="passed"&&Number.isSafeInteger(meta.workspaceRevision)&&typeof outcome.artifactPreviewUrl==="string")showProjectPreview(meta.workspaceRevision,outcome.artifactPreviewUrl);
- else if(meta.hasPreview&&Number.isSafeInteger(meta.workspaceRevision)&&(!outcome||(outcome.status==="passed"&&!outcome.gameRequired)))showProjectPreview(meta.workspaceRevision);
- const finalText=chatBodyText(body);if(finalText.trim()){chatHistory.push({role:"assistant",content:finalText});while(chatHistory.length>8)chatHistory.shift();}
+ else if(meta.hasPreview&&Number.isSafeInteger(meta.workspaceRevision)&&(!outcome||outcome.status==="passed"||outcome.gameRequired!==true))showProjectPreview(meta.workspaceRevision);
+ const finalText=chatBodyText(body);if(finalText.trim()){chatHistory.push({role:"assistant",content:clipHistoryContent(finalText)});while(chatHistory.length>8)chatHistory.shift();}
+ workspacePanel.refresh();
  refreshChatMenu();
  followChat();
 }
@@ -2034,7 +2176,7 @@ async function restoreChatSession({showError=false}={}){
     for(const approval of message.ownerApprovals||[])renderOwnerApproval(item,approval);
    }else for(const card of log.querySelectorAll(".approval-card"))card.dataset.supersededOnLoad="true";
    if(message.imageAttached===true){const attachment=document.createElement("span");attachment.className="chat-receipt";attachment.textContent=message.attachmentAvailable===true?"Skärmbild sparad privat · kan användas vid återupptagning":"Skärmbild bifogad · behöver bifogas igen för en ny körning";item.append(attachment);}
-   chatHistory.push({role:message.role,content:message.content});
+   chatHistory.push({role:message.role,content:clipHistoryContent(message.content)});
   }
   while(chatHistory.length>8)chatHistory.shift();
   const pending=payload.pendingRun;
@@ -2062,6 +2204,7 @@ async function restoreChatSession({showError=false}={}){
    const verdict=turnVerdict({status:lastAssistant._savedStatus||"completed"},{game:lastAssistant._turn.game});
    finishTurn(lastAssistant,verdict);if(verdict.state!=="waiting")setOperatorState("Redo","success");
   }
+  workspacePanel.refresh();
   return true;
  }catch(error){
   if(showError)toast("Den sparade sessionen kunde inte öppnas. Kontrollera projektåtkomsten och försök igen.");
@@ -2689,12 +2832,12 @@ $("#commandForm").addEventListener("submit",async e=>{
  nameCurrentProject(message);const firstMessage=!$("#chatLog").classList.contains("active");if(firstMessage)setChatTitle(message||"Skärmbild");
  addChatMessage("user",message||"Analysera den bifogade skärmbilden.",{image});
  if(firstMessage)renderMissionLibrary();
- chatHistory.push({role:"user",content:image?[{type:"input_text",text:message||"Please inspect this screenshot."},{type:"input_image",image_url:image}]:(message||"Please inspect this screenshot.")});while(chatHistory.length>8)chatHistory.shift();
+ chatHistory.push({role:"user",content:image?[{type:"input_text",text:clipHistoryContent(message||"Please inspect this screenshot.")},{type:"input_image",image_url:image}]:clipHistoryContent(message||"Please inspect this screenshot.")});while(chatHistory.length>8)chatHistory.shift();
  activeChatController=new AbortController();const controller=activeChatController,signal=controller.signal;setComposerBusy(true);
  const clientMessageId=crypto.randomUUID();
  const assistant=addChatMessage("assistant","",{streaming:true}),body=assistant.querySelector(".message-body");
  const effectiveMessage=message||"Analysera den bifogade skärmbilden och förklara vad du ser.";
- const requestHistory=structuredClone(chatHistory.slice(-3,-1)),requestWebSearch=WEB_SEARCH;
+ const requestHistory=structuredClone(chatHistory.slice(-3,-1)).map(item=>({...item,content:clipHistoryContent(item.content)})),requestWebSearch=WEB_SEARCH;
  try{
   await streamChat({
    clientMessageId,signal,message:effectiveMessage,
@@ -2735,7 +2878,7 @@ document.querySelectorAll(".starter").forEach(button=>button.addEventListener("c
 const mobileChatQuery=window.matchMedia("(max-width: 700px)");
 let studioDismissed=false;
 function studioHasContent(){
- return $("#projectPreview").classList.contains("active")||$("#gameRoom").classList.contains("building")||!$("#progressPanel").hidden;
+ return $("#projectPreview").classList.contains("active")||$("#gameRoom").classList.contains("building")||!$("#progressPanel").hidden||!$("#workspacePanel")?.hidden;
 }
 function setStudioOpen(open,{auto=false}={}){
  if(auto&&open&&(studioDismissed||mobileChatQuery.matches))return;
@@ -2842,7 +2985,7 @@ document.addEventListener("keydown",e=>{
  if(studioOpen()){setStudioOpen(false);$("#studioToggle").focus();return;}
 });
 
-void restoreChatSession().then(async()=>{await resumeFreshProjectDraft();await loadMissionLibrary();});
+void restoreChatSession().then(async()=>{await resumeFreshProjectDraft();await loadMissionLibrary();workspacePanel.refresh();});
 const connectionDraft=new URLSearchParams(location.search).get("draft");
 if(connectionDraft&&connectionDraft.length<=1200){const field=$("#commandInput");if(field&&!field.value){field.value=connectionDraft;field.dispatchEvent(new Event("input",{bubbles:true}));}}
 

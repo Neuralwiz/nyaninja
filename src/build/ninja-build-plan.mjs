@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Buffer } from 'node:buffer';
+import { isAllowedPreviewCdnUrl } from './preview-cdn.mjs';
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -21,18 +22,38 @@ function sameProjectReference(value, existingPaths) {
   const path = value.replace(/^\.\//, '').replace(/[?#].*$/, '');
   return path.length > 0 && existingPaths.has(path);
 }
+function allowedStandaloneResource(value, existingPaths) {
+  return sameProjectReference(value, existingPaths) || isAllowedPreviewCdnUrl(value);
+}
+function cssUrlsAreLocalOrAllowedCdn(html) {
+  const imports = [...html.matchAll(/@import\s+(?:url\(\s*)?(["']?)([^"')\s]+)\1/gi)];
+  const urls = [...html.matchAll(/url\(\s*(["']?)([^"')]+)\1\s*\)/gi)];
+  return [...imports, ...urls].every(match => {
+    const value = match[2];
+    return /^(?:data:|blob:|#)/i.test(value) || isAllowedPreviewCdnUrl(value) ||
+      (!/^(?:[a-z][a-z0-9+.-]*:|\/|\\)/i.test(value) && !value.includes('..'));
+  });
+}
 function validateStandaloneHtml(html, existingPaths = null) {
   if (typeof html !== 'string' || new TextEncoder().encode(html).byteLength > MAX_STANDALONE_HTML_BYTES ||
       !/<html\b/i.test(html) || !/<body\b/i.test(html) || !/<\/html\s*>/i.test(html)) {
     fail('BUILD_STANDALONE_HTML_INVALID');
   }
   const tagResources = /<(?:script|img|audio|video|source|iframe|link)\b[^>]*\b(?:src|href)\s*=\s*(["'])((?!data:|blob:|#)[^"']*)\1/gi;
-  const external = [...html.matchAll(tagResources)].some(match => !sameProjectReference(match[2], existingPaths));
-  if (external || /@import\s|url\(\s*(["']?)(?!data:|blob:|#)/i.test(html) ||
+  const external = [...html.matchAll(tagResources)].some(match => !allowedStandaloneResource(match[2], existingPaths));
+  if (external || !cssUrlsAreLocalOrAllowedCdn(html) ||
       /\b(?:fetch|XMLHttpRequest|WebSocket)\s*\(/i.test(html) ||
       /\bimport\s*(?:\(|["'{*])/i.test(html)) {
     fail('BUILD_STANDALONE_HTML_EXTERNAL_DEPENDENCY');
   }
+}
+
+/** True when the workspace has a declared npm package, standalone page or Godot project. */
+export function workspaceHasBuildTarget(files) {
+  return (Array.isArray(files) ? files : []).some(file => {
+    const path = typeof file === 'string' ? file : file?.path;
+    return typeof path === 'string' && /(?:^|\/)(?:package\.json|index\.html|project\.godot)$/.test(path);
+  });
 }
 const BUILD_OUTPUT_PATH = /^(?:dist|build)\/[A-Za-z0-9_@+.-][A-Za-z0-9_@+./-]*$/;
 

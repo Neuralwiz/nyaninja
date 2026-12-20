@@ -13,6 +13,26 @@ const WRITE_TOOLS = new Set([
   'project_asset_upload', 'project_visual_asset_generate'
 ]);
 
+const BUILD_TARGET_PATH = /(?:^|\/)(?:package\.json|index\.html|project\.godot)$/;
+
+export function mutationPaths(receipt) {
+  const output = receipt?.output ?? {};
+  if (typeof output.path === 'string') return [output.path];
+  if (Array.isArray(output.files)) return output.files.map(file => file?.path).filter(path => typeof path === 'string');
+  const saved = receipt?.output?.workspaceSync?.saved;
+  if (Array.isArray(saved)) return saved.map(item => typeof item === 'string' ? item : item?.path).filter(path => typeof path === 'string');
+  return [];
+}
+
+/** npm/HTML/Godot builds are required only when a mutation touched a build target, or paths are unknown. */
+export function mutationsNeedProjectBuild(receipts) {
+  const mutations = (Array.isArray(receipts) ? receipts : []).filter(projectMutation);
+  if (!mutations.length) return false;
+  const paths = mutations.flatMap(mutationPaths);
+  if (!paths.length) return true;
+  return paths.some(path => BUILD_TARGET_PATH.test(path));
+}
+
 export function projectMutation(receipt) {
   if (receipt?.kind !== 'tool') return false;
   // A timed-out write may have reached durable storage. Do not certify the old build.
@@ -115,6 +135,15 @@ export function summarizeProjectOutcome(receipts, goal = '', { workspaceRevision
     gameRequired,
     gameplayStatus: 'not_run'
   };
+  if (buildReceipt.status === 'ok' && buildReceipt.output?.schema === 'nyaninja/project-build-result/v1' &&
+      buildReceipt.output?.status === 'not_applicable') {
+    return {
+      status: gameRequired ? 'not_run' : 'not_applicable',
+      reason: buildReceipt.output.reason ?? 'NO_BUILD_TARGET',
+      gameRequired,
+      gameplayStatus: 'not_run'
+    };
+  }
   if (buildReceipt.status !== 'ok' || buildReceipt.output?.schema !== 'nyaninja/project-build-result/v1') {
     return {
       gameRequired, status:'incomplete', reason:'LATEST_PROJECT_BUILD_UNAVAILABLE',

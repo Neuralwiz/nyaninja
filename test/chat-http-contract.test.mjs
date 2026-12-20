@@ -16,15 +16,15 @@ test('chat image validation accepts supported image data URLs within the byte li
 });
 
 test('chat history validation preserves text and image input shapes and size limits', () => {
-  assert.equal(validHistoryContent('x'.repeat(4000)), true);
-  assert.equal(validHistoryContent('x'.repeat(4001)), false);
+  assert.equal(validHistoryContent('x'.repeat(12000)), true);
+  assert.equal(validHistoryContent('x'.repeat(12001)), false);
   assert.equal(validHistoryContent([{ type: 'input_text', text: 'hello' }]), true);
   assert.equal(validHistoryContent([{ type: 'input_image', image_url: 'data:image/png;base64,AQ==' }]), true);
   assert.equal(validHistoryContent([
     { type: 'input_text', text: 'hello' },
     { type: 'input_image', image_url: 'data:image/png;base64,AQ==' }
   ]), true);
-  assert.equal(validHistoryContent([{ type: 'input_text', text: 'x'.repeat(4001) }]), false);
+  assert.equal(validHistoryContent([{ type: 'input_text', text: 'x'.repeat(12001) }]), false);
   assert.equal(validHistoryContent([{ type: 'input_image', image_url: 'https://example.com/image.png' }]), false);
   assert.equal(validHistoryContent([{}, {}, {}]), false);
   assert.equal(validHistoryContent({ type: 'input_text', text: 'hello' }), false);

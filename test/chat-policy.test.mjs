@@ -4,7 +4,7 @@ import {
   missionPolicyMessage, chatAgentPolicy, chatReasoningEffort, chatModelForMessage, isQuickBoundedGameRequest,
   isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools,
   sourcesReadFromReceipts, swedishToolLabel, isBrowserExecutionRequest, shouldResumeRepairVerification,
-  isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest
+  isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, isOrdinaryChatQuestion
 } from '../src/runner/chat-policy.mjs';
 
 test('chat policy keeps bounded-game optimization narrow and backwards compatible', () => {
@@ -132,4 +132,11 @@ test('mission continuation preserves engineering complexity without contaminatin
   const quick=missionPolicyMessage({message:'fortsätt',ownerGoal:'Skapa ett enkelt Snake-spel med poäng och restart-knapp',hasMission:true});
   assert.equal(chatAgentPolicy({message:quick}).maxSteps,36);
   assert.equal(chatAgentPolicy({message}).maxSteps,100);
+});
+
+test('ordinary knowledge questions stay on the short chat path', () => {
+  assert.equal(isOrdinaryChatQuestion('Förklara kort på 3 punkter skillnaden mellan Durable Objects och vanlig serverless i Cloudflare Workers.'), true);
+  assert.equal(isOrdinaryChatQuestion('Vad är DNS?'), true);
+  assert.equal(isOrdinaryChatQuestion('Lägg nu till en funktion subtract(a,b) i math.js'), false);
+  assert.equal(isOrdinaryChatQuestion('Bygg en enkel Pomodoro-timer i index.html'), false);
 });

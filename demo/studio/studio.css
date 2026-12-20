@@ -359,7 +359,8 @@ svg { display: block; }
 .credits-panel dl { margin: 0; display: grid; gap: 9px; }
 .credits-panel dl div { display: flex; justify-content: space-between; gap: 14px; }
 .credits-panel dt { color: var(--text-3); }
-.credits-panel dd { margin: 0; color: var(--text-1); text-align: right; font-variant-numeric: tabular-nums; }
+.credits-panel dd { margin: 0; color: var(--text-1); text-align: right; font-variant-numeric: tabular-nums; white-space: normal; overflow-wrap: anywhere; }
+.credits-today { color: var(--text-4); font-style: normal; font-weight: 500; }
 .credits-note { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--line-1); color: var(--text-4); font-size: var(--fs-xs); }
 
 /* 4. Studio panel & home ------------------------------------------------- */
@@ -758,8 +759,8 @@ svg { display: block; }
   left: -36px;
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 44px;
+  height: 44px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -1089,7 +1090,7 @@ svg { display: block; }
 .turn-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
 .turn-actions { display: flex; gap: 2px; margin-left: -6px; opacity: 0; transition: opacity var(--fast) var(--ease); order: -1; }
 .chat-message.assistant:is(:hover, :focus-within, :last-child) .turn-actions { opacity: 1; }
-.turn-action { display: grid; place-items: center; width: 34px; height: 34px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-3); transition: color var(--fast) var(--ease), background var(--fast) var(--ease); }
+.turn-action { display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-3); transition: color var(--fast) var(--ease), background var(--fast) var(--ease); }
 .turn-action:hover { background: var(--ink-3); color: var(--text-1); }
 .turn-action:focus-visible { outline: none; box-shadow: var(--ring); }
 .turn-action svg + svg, .turn-action[data-copied] svg:first-child { display: none; }
@@ -2187,6 +2188,8 @@ a.rail-action { text-decoration: none; }
   .preview-inspect, .preview-expand, .preview-exit { height:var(--control-touch); min-height:var(--control-touch); }
   #commandInput { height: var(--control-touch); min-height: var(--control-touch); padding: 11px 0; }
   .send { width: var(--control-touch); min-width: var(--control-touch); height: var(--control-touch); }
+  .message-edit, .turn-action { width: var(--control-touch); height: var(--control-touch); min-width: var(--control-touch); min-height: var(--control-touch); }
+  .message-edit { left: -48px; }
 }
 
 /* Phones: the composer's own stop button is right under the thumb, so the header does not repeat it. */
@@ -2233,6 +2236,31 @@ html:not(.keyboard-open) .prompt-shell:not(:has(.chat-log.active)):not(:has(.mis
 @media (max-width: 560px) {
   .sonic-toggle { width: 44px; min-width: 44px; min-height: 44px; padding: 0; gap: 0; }
   .sonic-toggle span { display: none; }
+}
+
+/* Workspace panel: files, diffs, terminal and preview share the right stage. */
+.workspace-panel { display: flex; flex-direction: column; min-height: 0; height: 100%; padding-top: 48px; }
+.workspace-panel[hidden] { display: none; }
+.workspace-tabs { display: flex; gap: 4px; padding: 10px 12px 0; }
+.workspace-tab { min-height: 36px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: var(--text-3); font: inherit; font-size: var(--fs-xs); font-weight: 600; }
+.workspace-tab[aria-selected="true"] { background: var(--ink-3); color: var(--text-1); }
+.workspace-tab:focus-visible { outline: none; box-shadow: var(--ring); }
+.workspace-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 12px; }
+.workspace-pane[hidden] { display: none; }
+.workspace-empty { margin: 8px 0; color: var(--text-3); }
+.workspace-file-list { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 2px; }
+.workspace-file-list button { width: 100%; min-height: 36px; padding: 6px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--text-2); font: 500 13px/1.4 var(--mono, ui-monospace, monospace); text-align: left; }
+.workspace-file-list button[aria-current="true"], .workspace-file-list button:hover { background: var(--ink-3); color: var(--text-1); }
+.workspace-file-view, .workspace-diff, .workspace-terminal-entry pre { margin: 0; padding: 12px; overflow: auto; border-radius: 10px; background: var(--ink-0); color: var(--text-1); font: 12px/1.5 var(--mono, ui-monospace, monospace); white-space: pre-wrap; }
+.workspace-terminal-entry { margin: 0 0 12px; }
+.workspace-terminal-entry header { margin: 0 0 6px; color: var(--text-3); font: 12px/1.4 var(--mono, ui-monospace, monospace); }
+.workspace-diff .diff-add { color: #4fd6a0; }
+.workspace-diff .diff-del { color: #ff7482; }
+.gameRoom:has(.workspace-panel:not([hidden])) .studio-empty, #gameRoom:has(#workspacePanel:not([hidden])) #studioEmpty { display: none; }
+#gameRoom:has(.build-board) #workspacePanel { display: none; }
+@media (max-width: 700px), (pointer: coarse) {
+  .workspace-tab, .workspace-file-list button { min-height: var(--control-touch); }
+  .studio-panel-close { width: var(--control-touch); height: var(--control-touch); }
 }
 
 /* 12. Motion preferences (keep last) --------------------------------------- */

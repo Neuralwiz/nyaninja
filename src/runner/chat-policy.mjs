@@ -150,6 +150,15 @@ export function missionPolicyMessage({message='',ownerGoal='',hasMission=false,r
   return original+'\n'+current;
 }
 
+/** Short knowledge questions can skip prior-mission fanout and still keep this chat's history. */
+export function isOrdinaryChatQuestion(message = '') {
+  const value = String(message ?? '').trim();
+  if (!value || value.length > 500) return false;
+  if (isRepositoryEngineeringRequest(value) || isGameTaskRequest(value) || isBrowserExecutionRequest(value)) return false;
+  if (/\b(?:bygg|skapa|skriv|ändra|lägg\s+till|ta\s+bort|kör|testa|implementera|fixa|reparera|filer?|filen|kod|html|css|javascript|npm|node|git|deploy|commit|workspace|create|build|write|edit|add|remove|run|test|file|code|function|funktion)\b/i.test(value)) return false;
+  return /^(?:förklara|vad|hur|varför|vilken|vilka|what|why|how|explain|describe)\b/i.test(value) || /[?？]\s*$/.test(value);
+}
+
 export function chatModelForMessage({ message = '' } = {}) {
   const value = String(message ?? '').trim();
   if (!value || (isQuickBoundedGameRequest(value) && !isBrowserExecutionRequest(value))) return 'grok-4.3';
