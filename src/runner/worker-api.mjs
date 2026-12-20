@@ -55,6 +55,7 @@ import { explorationNotRun, explorationStatusLabel, isExplorationOnlyEvidence, r
 import { runArtifactPlaytest } from '../adapters/game/artifact-playtest.mjs';
 import { extractGameClaims, compactLedger, ledgerRepairBrief } from '../core/game-claim-ledger.mjs';
 import { validateGameRequirementContract, assertGameDesignReady, isGameWorkIntent } from '../core/game-requirement-contract.mjs';
+import { isProjectStatusRequest, renderCurrentProjectTask, resolveCurrentProjectTask, withCurrentProjectStatusAnswerPolicy } from '../core/current-project-task.mjs';
 import { validateRequirementContract } from '../core/requirement-contract.mjs';
 import { observeGameBuild, gameFeedback, createProjectFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, playtestStatusLabel, createGameRuntimeKitTool, createGameMomentsTool, createSlotDesignMathTool, needsClosingRetest, closingRetestReceipt } from './game-proof-integration.mjs';
 import { createNyaNinjaRuntime } from '../core/runtime.mjs';
@@ -1086,10 +1087,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const ownerGoal = missionContext?.ownerGoal || body.message;
   // A new web-app request in a project that previously held a game is this turn's task.
   // The stored mission goal stays the game only while the current message continues it.
-  const productTurn = /\b(?:website|web\s*app|webapp|landing\s*page|dashboard|hemsida|webbsida|webbplats|webbapp|landningssida)\b/i.test(body.message)
+  let productTurn = /\b(?:website|web\s*app|webapp|landing\s*page|dashboard|hemsida|webbsida|webbplats|webbapp|landningssida)\b/i.test(body.message)
     && !isGameWorkIntent(body.message);
-  const gameGoal = productTurn ? body.message : (isGameWorkIntent(ownerGoal) ? ownerGoal : body.message);
-  const projectAssetScope = projectAssetScopeForGoal(ownerGoal, body.message);
+  let gameGoal = productTurn ? body.message : (isGameWorkIntent(ownerGoal) ? ownerGoal : body.message);
+  let projectAssetScope = productTurn ? 'product' : projectAssetScopeForGoal(ownerGoal, body.message);
   const slotRequested = isExplicitSlotRequest(ownerGoal) || isExplicitSlotRequest(body.message);
   const ownerApprovalRequests = [];
   if (missionContext?.runId) runId = missionContext.runId;
@@ -1234,6 +1235,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   let priorMissionEvents = [];
   let chatWorkspaceRevision = null;
   let chatWorkspaceFileCount = null;
+  let chatWorkspaceFiles = [];
+  let chatProjectAssets = [];
+  let priorMissionGoals = [];
+  let currentProjectTask = null;
   // Curated records (Project Memory v2) are read first and on their own: a failure of the older
   // conversation-excerpt retrieval never hides what the owner told NyaNinja to remember.
   let projectMemoryRecords = null;
@@ -1248,6 +1253,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       });
       const priorMissions = Array.isArray(recentMissionResult)
         ? recentMissionResult : Array.isArray(recentMissionResult?.missions) ? recentMissionResult.missions : [];
+      priorMissionGoals = priorMissions
+        .filter(mission => mission?.projectId === projectId && typeof mission.goal === 'string')
+        .sort((left, right) => Date.parse(right.updatedAt ?? '') - Date.parse(left.updatedAt ?? ''))
+        .map(mission => mission.goal);
       const memoryBackfillComplete = Array.isArray(recentMissionResult)
         ? true : recentMissionResult?.backfillComplete === true;
       const priorEvents = await Promise.all(priorMissions.map(async mission => ({
@@ -1270,6 +1279,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       if (Number.isSafeInteger(workspaceSnapshot?.fileCount) && workspaceSnapshot.fileCount >= 0) {
         chatWorkspaceFileCount = workspaceSnapshot.fileCount;
       }
+      if (Array.isArray(workspaceSnapshot?.files)) chatWorkspaceFiles = workspaceSnapshot.files;
+      if (Array.isArray(projectAssets)) chatProjectAssets = projectAssets;
       projectMemoryContext = buildProjectMemoryContext({
         projectId, currentMissionId: missionId,
         missions: priorMissions, missionEvents: priorEvents, workspaceSnapshot, projectAssets,
@@ -1300,7 +1311,40 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       const snapshot = await projectCoordinator.getWorkspaceSnapshot();
       if (Number.isSafeInteger(snapshot?.revision) && snapshot.revision >= 0) chatWorkspaceRevision = snapshot.revision;
       if (Number.isSafeInteger(snapshot?.fileCount) && snapshot.fileCount >= 0) chatWorkspaceFileCount = snapshot.fileCount;
+      if (Array.isArray(snapshot?.files)) chatWorkspaceFiles = snapshot.files;
     } catch {}
+  }
+
+  if (projectCoordinator && chatWorkspaceFiles.length) {
+    const currentMissionUserMessages = (Array.isArray(missionContext?.events) ? missionContext.events : [])
+      .flatMap(event => {
+        if (event?.type === 'mission.message_received' && typeof event.payload?.message === 'string') {
+          return [event.payload.message];
+        }
+        if (event?.type === 'mission.accepted' && typeof event.payload?.goal === 'string') {
+          return [event.payload.goal];
+        }
+        return [];
+      })
+      .reverse();
+    const recentMessages = [
+      ...currentMissionUserMessages,
+      ...(currentMissionUserMessages.length ? [] : (Array.isArray(missionContext?.history)
+        ? missionContext.history.filter(item => item?.role === 'user').map(item => item.content).reverse() : [])),
+      ...priorMissionGoals
+    ];
+    currentProjectTask = resolveCurrentProjectTask({
+      message: body.message, ownerGoal, recentMessages, files: chatWorkspaceFiles, assets: chatProjectAssets
+    });
+    if (currentProjectTask.kind === 'product' || currentProjectTask.kind === 'mixed') {
+      productTurn = true;
+      gameGoal = body.message;
+      projectAssetScope = 'product';
+    } else if (currentProjectTask.kind === 'game') {
+      productTurn = false;
+      gameGoal = isGameWorkIntent(ownerGoal) ? ownerGoal : body.message;
+      projectAssetScope = 'game';
+    }
   }
 
   const durableProjectReady = Boolean(durableJournalReady && projectCoordinator);
@@ -2940,7 +2984,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           inspectProjectIntelligence({ files, readFile }),
           inspectProjectSourceMap({ files, readFile })
         ]);
-        return { ...projectIntelligence, projectSourceMap };
+        return { ...projectIntelligence, projectSourceMap, ...(currentProjectTask ? { currentProjectTask } : {}) };
       }
     });
     if (executionAgent && missionId) {
@@ -3099,6 +3143,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         }
         return {
           ...game, projectIntelligence, projectSourceMap,
+          ...(currentProjectTask ? { currentProjectTask } : {}),
           ...(slotConfirmed ? { slotDomain, specializedProductionGuidance: slotProductionGuidance() } : {})
         };
       }
@@ -4449,6 +4494,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const inspectExisting = missionId && projectOwned && chatWorkspaceFileCount > 0 &&
     !isPublicResearchRequest(policyMessage, { ownerGoal }) && !missionContinuationAuthorization;
   const initialInspection = !inspectExisting ? null : engineering ? 'workspace_analyze_project'
+    : currentProjectTask?.statusRequest ? currentProjectTask.inspection
+    : currentProjectTask?.kind === 'product' || currentProjectTask?.kind === 'mixed' ? 'workspace_analyze_project'
     : isGameWorkIntent(gameGoal) && /\b(?:improve|continue|fix|repair|expand|develop|fortsätt|vidare|utveckla|förbättra|reparera|fixa)\b/i.test(policyMessage)
       ? 'game_inspect_project' : null;
   const selectedChatModel = chatModelForMessage({ message: policyMessage });
@@ -4510,6 +4557,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       content: 'CURRENT PROJECT STATE: This chat is bound to the selected Studio project at workspace revision ' + chatWorkspaceRevision +
         (Number.isSafeInteger(chatWorkspaceFileCount) ? ' with ' + chatWorkspaceFileCount + ' file(s)' : '') +
         '. If the workspace already contains a game or app, inspect that project and continue from the current revision. Do not scaffold a replacement unless the owner asked for a new project.'
+    }] : []),
+    ...(renderCurrentProjectTask(currentProjectTask, { revision: chatWorkspaceRevision, fileCount: chatWorkspaceFileCount }) ? [{
+      role: 'system',
+      content: renderCurrentProjectTask(currentProjectTask, { revision: chatWorkspaceRevision, fileCount: chatWorkspaceFileCount })
     }] : []),
     ...(projectCoordinator ? missionContext.history : (Array.isArray(body.history) ? body.history.slice(-8) : [])),
     ...(images.length ? [{
@@ -4604,7 +4655,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       ...(missionExecutionReady ? [...MISSION_TOOL_CAPABILITIES, ...MISSION_EXECUTION_TOOL_CAPABILITIES, ...MISSION_EXPERIMENT_TOOL_CAPABILITIES] : [])
     ],
     authorizeTool: authorizeChatTool,
-    answerPolicy: withGameLedgerAnswerPolicy(chatAnswerPolicy({ sourceEvidence: researchEvidence })),
+    answerPolicy: withCurrentProjectStatusAnswerPolicy(
+      withGameLedgerAnswerPolicy(chatAnswerPolicy({ sourceEvidence: researchEvidence })),
+      currentProjectTask ?? (isProjectStatusRequest(body.message) && chatWorkspaceFileCount > 0
+        ? { statusRequest: true, inspection: 'workspace_analyze_project' }
+        : null)
+    ),
     initialInspection,
     projectFeedback: async (rows, revision) => {
       const base = engineering ? engineeringFeedback(rows, revision) : isGameWorkIntent(gameGoal)
