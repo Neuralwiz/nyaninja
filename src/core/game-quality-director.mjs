@@ -1,4 +1,4 @@
-import { compareExperiment } from './experiment-comparison.mjs';
+import { compareExperiment, compareRuntimeExperiment } from './experiment-comparison.mjs';
 
 /**
  * Evidence-led, game-specific quality decisions.
@@ -184,6 +184,17 @@ export function evaluateGameQualityDecision(input = {}) {
 export function evaluateGameQualityExperiment({ decisionInput, objectives, baseline, candidate }) {
   const decision = evaluateGameQualityDecision(decisionInput);
   const comparison = compareExperiment({ objectives, baseline, candidate });
+  return finalizeExperimentDecision(decision, comparison);
+}
+
+/** Internal receipt-based path. The runtime caller must authenticate receipts first. */
+export function evaluateGameQualityRuntimeExperiment({ decisionInput, objectives, baseline, candidate }) {
+  const comparison = compareRuntimeExperiment({ objectives, baseline, candidate });
+  const decision = evaluateGameQualityDecision(decisionInput);
+  return finalizeExperimentDecision(decision, comparison);
+}
+
+function finalizeExperimentDecision(decision, comparison) {
   // Numeric gains cannot override missing or failed project-level evidence.
   const evidenceComplete = decision.objectiveStates.every(row => row.status === 'verified');
   const recommendation = comparison.recommendation === 'review_candidate' && !evidenceComplete
