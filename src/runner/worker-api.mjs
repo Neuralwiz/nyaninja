@@ -67,7 +67,7 @@ import { createWorkspaceEditTools } from '../tools/workspace-edit.mjs';
 import { createRepositoryRepairTool } from '../repair/repository-repair-tool.mjs';
 
 import { isUserProjectWorkspacePath } from '../policy/project-workspace-paths.mjs';
-import { runNinjaBuildPlan } from '../build/ninja-build-plan.mjs';
+import { runNinjaBuildPlan, selectBuildRoot } from '../build/ninja-build-plan.mjs';
 import { detectProjectEngine } from '../adapters/game/project-engine-detection.mjs';
 import { resolveChatMissionRecovery } from '../core/chat-mission-recovery.mjs';
 import { chatConversationGuidance, chatFailureMessage, ownerVoiceNote, splitAnswerSuggestions } from '../core/chat-experience.mjs';
@@ -774,6 +774,12 @@ export function chatAnswerPolicy({ sourceEvidence = null } = {}) {
     // Research answers: every number, date, quote and link must have been seen in this run.
     const evidence = researchEvidence();
     if (evidence) violations.push(...sourceViolations(checkAnswerSources(text, evidence)));
+    if (/\b(?:verifierad|verifierat|verified)\b/i.test(text)) {
+      const built = projectBuildRuns(receipts).some(receipt =>
+        receipt.output?.status === 'commands_passed' && receipt.output?.workspaceIntegrityStatus === 'verified' &&
+        receipt.output?.browserEvidence?.status === 'inspected');
+      if (!built && browserRuns(receipts).length === 0) violations.push('UNVERIFIED_VERIFICATION_CLAIM');
+    }
     return { ok: violations.length === 0, violations };
   };
   return {
@@ -1077,7 +1083,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const browserExecutionReady = Boolean(executionAgent && projectCoordinator && missionId);
   const handoffReadiness = resolveBrowserHandoffReadiness({ executionAgent, projectCoordinator, missionId });
   const ownerGoal = missionContext?.ownerGoal || body.message;
-  const gameGoal = isGameWorkIntent(ownerGoal) ? ownerGoal : body.message;
+  // A new web-app request in a project that previously held a game is this turn's task.
+  // The stored mission goal stays the game only while the current message continues it.
+  const productTurn = /\b(?:website|web\s*app|webapp|landing\s*page|dashboard|hemsida|webbsida|webbplats|webbapp|landningssida)\b/i.test(body.message)
+    && !isGameWorkIntent(body.message);
+  const gameGoal = productTurn ? body.message : (isGameWorkIntent(ownerGoal) ? ownerGoal : body.message);
   const projectAssetScope = projectAssetScopeForGoal(ownerGoal, body.message);
   const slotRequested = isExplicitSlotRequest(ownerGoal) || isExplicitSlotRequest(body.message);
   const ownerApprovalRequests = [];
@@ -1115,7 +1125,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   }
   if (missionId) liveEmit({ type: 'mission.session_ready', missionId, runId, resumed: missionContext?.resumed === true });
   if (missionContext?.resumed) liveEmit({ type: 'mission.agent_run_resumed', missionId, runId, generation: missionLeaseGeneration });
-  const MAX_CHAT_AGENT_ACTIVITY = 128;
+  const MAX_CHAT_AGENT_ACTIVITY = 256;
   const CHAT_AGENT_ACTIVITY_BATCH_SIZE = 4;
   let activityIndex = 0;
   let activityPersistedCount = 0;
@@ -2059,7 +2069,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       },
       execute: async ({ includeTests = true } = {}) => {
         emit({ type: 'build.plan_started' });
-        const genreGate = isGameWorkIntent(ownerGoal)
+        const genreGate = isGameWorkIntent(gameGoal)
           ? assertGameDesignReady(gameRequirementContract)
           : { status: 'not_applicable', reason: null, semanticConformance: 'not_run' };
         if (genreGate.status === 'blocked') {
@@ -2124,7 +2134,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         emit({ type: 'workspace.binary_assets_ready', count: binaryAssets.length, totalBytes: binaryAssetBytes, digest: binaryAssetDigest, purpose: 'project_build' });
         let runtimeProfile = null;
         let runtimeProbeFailure = null;
-        if (snapshot.files.some(file => file.path === 'package.json')) {
+        const buildRoot = selectBuildRoot(snapshot.files, { productTask: productTurn, taskText: body.message });
+        const buildCwd = buildRoot ? '/workspace/' + buildRoot : '/workspace';
+        if (snapshot.files.some(file => file.path === (buildRoot ? buildRoot + '/package.json' : 'package.json'))) {
           emit({ type: 'build.runtime_probe_started', revision: snapshot.revision });
           try {
             const runtimeProbeResult = await executionAgent.executeTerminal({
@@ -2182,16 +2194,18 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           if (runtimeProbeFailure) throw new Error(runtimeProbeFailure);
           result = await runNinjaBuildPlan({
             files: snapshot.files,
+            buildRoot,
             includeTests,
             runtimeProfile,
             workspaceRevision: snapshot.revision,
             emit,
             executeCommand: async ({ command }) => executionAgent.executeTerminal({
               command,
-              cwd: '/workspace',
+              cwd: buildCwd,
               timeoutSeconds: 300
             }, snapshot, binaryAssets)
           });
+          result = { ...result, buildRoot: buildRoot || null };
         } catch (error) {
           const failureCode = /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? ''))
             ? String(error.message) : 'BUILD_PLAN_VALIDATION_FAILED';
@@ -2254,7 +2268,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             })
             : await executionAgent.captureBuildArtifacts({
               workspaceRevision: snapshot.revision,
-              planDigest: result.planDigest
+              planDigest: result.planDigest,
+              buildRoot
             });
         } catch (error) {
           artifactCapture = {
@@ -2390,10 +2405,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         let renderedAnimationAssets = [];
         let renderedSpriteAssets = [];
         let renderEvidenceStatus = 'not_run';
-        const claimGoal = gameRequirementContract?.intent && shouldResumeRepairVerification(body.message)
-          ? gameRequirementContract.intent : ownerGoal;
-        const gameClaims = extractGameClaims(claimGoal, { hasGeneratedArt, usesMoments, usesNyaSlot: Boolean(slotSpec) });
-        if ((gameClaims.length || gameRequirementContract?.objectives?.length) && artifactPreview && browserEvidence.status !== 'failed') {
+        const claimGoal = productTurn ? body.message
+          : gameRequirementContract?.intent && shouldResumeRepairVerification(body.message)
+            ? gameRequirementContract.intent : ownerGoal;
+        const gameClaims = productTurn ? [] : extractGameClaims(claimGoal, { hasGeneratedArt, usesMoments, usesNyaSlot: Boolean(slotSpec) });
+        if (!productTurn && (gameClaims.length || gameRequirementContract?.objectives?.length) && artifactPreview && browserEvidence.status !== 'failed') {
           try {
             const playtest = await runArtifactPlaytest({
               executeBrowser: code => executionAgent.executeBrowserScoped({ missionFence: currentMissionRunFence(), code }),
@@ -2417,7 +2433,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           }
         }
         let exploration = null;
-        if (artifactPreview && browserEvidence.status !== 'failed' && (gameClaims.length || gameRequirementContract?.objectives?.length)) {
+        if (!productTurn && artifactPreview && browserEvidence.status !== 'failed' && (gameClaims.length || gameRequirementContract?.objectives?.length)) {
           try {
             exploration = await runArtifactExploration({
               executeBrowser: code => executionAgent.executeBrowserScoped({ missionFence: currentMissionRunFence(), code }),
@@ -2438,9 +2454,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           const projectAssets = await projectCoordinator.listProjectAssets({ projectId: requestedProjectId });
           const scopedProjectAssets = projectAssets.filter(asset =>
             projectAssetScope === 'product' ? asset?.scope === 'product' : asset?.scope !== 'product');
+          const auditFiles = buildRoot
+            ? snapshot.files.filter(file => typeof file?.path === 'string' && file.path.startsWith(buildRoot + '/'))
+            : snapshot.files;
           assetAudit = auditProjectAssetUsage({
             assets: scopedProjectAssets,
-            workspaceFiles: snapshot.files,
+            workspaceFiles: auditFiles,
             artifactFiles: artifactCapture.status === 'captured' ? artifactCapture.manifest?.files ?? [] : null,
             browserEvidence: { ...browserEvidence, animationAssets: renderedAnimationAssets,
               animationEvidenceStatus: renderEvidenceStatus,
@@ -4803,7 +4822,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     activityTruncated: activityDropped > 0,
     projectId,
     workspaceRevision: workspaceSnapshot?.revision ?? null,
-    hasPreview: workspaceSnapshot?.files?.some(file => file.path === 'index.html') === true,
+    hasPreview: !productTurn && workspaceSnapshot?.files?.some(file => file.path === 'index.html') === true,
     sourceCheck: (() => {
       const evidence = researchEvidence();
       if (!evidence.applies || typeof result?.answer !== 'string') return null;

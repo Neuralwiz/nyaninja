@@ -69,6 +69,14 @@ suppression, cost and idempotency still apply. Unknown effects require
 reconciliation. Revision numbers and TAP durations cannot by themselves turn
 a repeated failure into a new diagnosis.
 
+A later message that asks for a website or web app is that turn's task, even
+when the same project previously held a game. The build then uses the nested
+app package when the task names it or when the workspace root has no package.
+Studio does not reopen the leftover root game as the preview for that turn.
+Deleting the last saved game version also stops the bare working copy from
+returning to the library. A browser tab-scope restore that fails starts one
+fresh root tab and reports the underlying browser error.
+
 The Worker integration test uses a deterministic Responses adapter, the real
 project coordinator over in-memory storage, and a network-isolated Bubblewrap
 process. Two successive assertions expose defects in separate modules. Both
