@@ -2,7 +2,7 @@ import { CHAT_IMAGE, CHAT_IMAGE_LIMIT, chatEvent, chatSseResponse, validChatImag
 import { missionHistoryFromEvents, projectChatMessagesFromEvents, buildProjectMemoryContext } from './project-memory-projection.mjs';
 import { projectChatAgentActivityFromEvent, projectChatActivityFromEvents } from './chat-activity-projection.mjs';
 export { projectChatMessagesFromEvents, buildProjectMemoryContext, projectChatActivityFromEvents };
-import { chatAgentPolicy, chatReasoningEffort, chatModelForMessage, isQuickBoundedGameRequest, shouldResumeRepairVerification, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel } from './chat-policy.mjs';
+import { missionPolicyMessage, chatAgentPolicy, chatReasoningEffort, chatModelForMessage, isQuickBoundedGameRequest, shouldResumeRepairVerification, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel } from './chat-policy.mjs';
 export { chatAgentPolicy, chatReasoningEffort, isQuickBoundedGameRequest, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel };
 export { publicRepairControlEnvironment } from './worker-environment.mjs';
 import { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildPlayableArtifactEvent, buildArtifactStreamEvents } from './artifact-browser-contract.mjs';
@@ -4275,11 +4275,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       })
     });
   }
-  const selectedChatModel = chatModelForMessage({ message: ownerGoal + '\n' + body.message });
+  const policyMessage = missionPolicyMessage({message:body.message,ownerGoal,hasMission:Boolean(missionContext?.missionId),resumed:missionContext?.resumed===true});
+  const selectedChatModel = chatModelForMessage({ message: policyMessage });
   const selectedChatMaxOutputTokens = selectedChatModel === 'grok-4.7' ? 8192 : 4096;
   const model = localModelSelected
     ? createConfiguredChatModel(8192)
-    : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, model: selectedChatModel, allowEconomyFallback: true, maxOutputTokens: selectedChatMaxOutputTokens, reasoningEffort: chatReasoningEffort({ message: ownerGoal + '\n' + body.message }), costBudget: missionModelCostBudget, requireCostBudget: true });
+    : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, model: selectedChatModel, allowEconomyFallback: true, maxOutputTokens: selectedChatMaxOutputTokens, reasoningEffort: chatReasoningEffort({ message: policyMessage }), costBudget: missionModelCostBudget, requireCostBudget: true });
   const history = [
     { role: 'system', content: [
       'You are NyaNinja, an autonomous engineering and game-creation agent.',
@@ -4428,7 +4429,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           return snapshot?.revision;
         }
       : null,
-    policy: chatAgentPolicy({ message: body.message, modelProvider: localModelSelected ? 'ollama' : 'xai' }),
+    policy: chatAgentPolicy({ message: policyMessage, modelProvider: localModelSelected ? 'ollama' : 'xai' }),
     onEvent: emit, signal
   });
     // Close the loop deterministically: never stop a game mission on source the playtester never saw.
