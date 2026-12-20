@@ -93,6 +93,17 @@ test('decoded sequences reject frozen or empty frames and measure real motion', 
   ]);
   assert.equal(webp.status, 'not_run');
   assert.equal(webp.reason, 'RASTER_WEBP_DECODE_UNSUPPORTED');
+  const hidden = async rgb => {
+    const data = new Uint8ClampedArray(16 * 16 * 4);
+    data.set([220, 80, 40, 255], (8 * 16 + 8) * 4);
+    data.set([rgb, 0, 0, 0], 0);
+    return encodePng({ width: 16, height: 16, data });
+  };
+  const hiddenA = await hidden(10), hiddenB = await hidden(200);
+  await assert.rejects(() => inspectAnimationSequenceMotion([
+    { bytes: hiddenA, contentType: 'image/png', width: 16, height: 16 },
+    { bytes: hiddenB, contentType: 'image/png', width: 16, height: 16 }
+  ]), /GAME_ASSET_SEQUENCE_FROZEN/);
 });
 
 test('frame URLs resolve under both project preview and signed artifact base paths', () => {

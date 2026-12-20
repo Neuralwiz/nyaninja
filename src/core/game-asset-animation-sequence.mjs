@@ -153,8 +153,7 @@ export async function inspectAnimationSequenceMotion(frames) {
       frameCount: frames.length
     };
   }
-  const measured = [];
-  for (const [index, frame] of frames.entries()) {
+  const decodeFrame = async (frame, index) => {
     if (!frame || !(frame.bytes instanceof Uint8Array)) fail('GAME_ASSET_SEQUENCE_FRAME_INVALID');
     let image;
     try { image = await decodeRaster(frame.bytes); }
@@ -162,24 +161,35 @@ export async function inspectAnimationSequenceMotion(frames) {
     if (image.width !== frame.width || image.height !== frame.height) fail('GAME_ASSET_SEQUENCE_DIMENSIONS_MISMATCH');
     const stats = alphaMask(image);
     if (!stats.opaque) fail('GAME_ASSET_SEQUENCE_FRAME_EMPTY');
-    measured.push({ index, image, ...stats });
-  }
-  let maxChange = 0, minChange = 1, minOverlap = 1, maxCentroidJump = 0, frozen = true;
-  for (let index = 1; index < measured.length; index++) {
-    const previous = measured[index - 1], next = measured[index];
-    const delta = compareMasks(previous.mask, next.mask);
-    let pixelsChanged = delta.change > 0;
-    if (!pixelsChanged) {
-      for (let offset = 0; offset < previous.image.data.length; offset++) {
-        if (previous.image.data[offset] !== next.image.data[offset]) { pixelsChanged = true; break; }
-      }
+    return { index, image, ...stats };
+  };
+  const visibleChange = (previous, next) => {
+    const length = previous.image.data.length;
+    for (let offset = 0; offset < length; offset += 4) {
+      const previousAlpha = previous.image.data[offset + 3];
+      const nextAlpha = next.image.data[offset + 3];
+      if (previousAlpha === 0 && nextAlpha === 0) continue;
+      if (previousAlpha !== nextAlpha ||
+          previous.image.data[offset] !== next.image.data[offset] ||
+          previous.image.data[offset + 1] !== next.image.data[offset + 1] ||
+          previous.image.data[offset + 2] !== next.image.data[offset + 2]) return true;
     }
-    if (pixelsChanged) frozen = false;
+    return false;
+  };
+  let previous = await decodeFrame(frames[0], 0);
+  const measured = [{ index: 0, opaque: previous.opaque, centroid: previous.centroid }];
+  let maxChange = 0, minChange = 1, minOverlap = 1, maxCentroidJump = 0, frozen = true;
+  for (let index = 1; index < frames.length; index++) {
+    const next = await decodeFrame(frames[index], index);
+    const delta = compareMasks(previous.mask, next.mask);
+    if (delta.change > 0 || visibleChange(previous, next)) frozen = false;
     maxChange = Math.max(maxChange, delta.change);
     minChange = Math.min(minChange, delta.change);
     minOverlap = Math.min(minOverlap, delta.overlap);
     const jump = Math.hypot(next.centroid.x - previous.centroid.x, next.centroid.y - previous.centroid.y);
     maxCentroidJump = Math.max(maxCentroidJump, jump);
+    measured.push({ index, opaque: next.opaque, centroid: next.centroid });
+    previous = next;
   }
   if (frozen) fail('GAME_ASSET_SEQUENCE_FROZEN');
   const round = value => Math.round(value * 1000) / 1000;
