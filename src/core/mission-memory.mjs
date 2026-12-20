@@ -30,7 +30,7 @@ export const UPDATE_PLAN_TOOL = Object.freeze({
   name: 'update_plan',
   version: '1.0.0',
   description: 'Your working memory for this mission (free: no tool budget). Use it at the start of any multi-step research or engineering task, and whenever the situation changes. For research, create steps such as “search official docs”, “read top sources”, “triangulate conflicts”, “summarize verified facts”. ' +
-    '`plan` replaces the whole plan: up to 30 concrete steps, each with a status (pending, in_progress, done, blocked, skipped) and an optional short note; keep exactly one step in_progress. ' +
+    '`plan` replaces the whole plan: up to 30 concrete steps, each with a status (pending, in_progress, done, blocked, skipped) and an optional short note; keep exactly one step in_progress. Preserve unfinished steps by title; explicitly mark obsolete steps skipped or blocked before removing them. ' +
     '`findings` appends up to 10 short facts you have established, each citing the receipt ids (e.g. r12) that prove it. `nextStep` states what you will do next. A new `goal` starts a fresh mission and clears old findings. ' +
     'You cannot finish while steps are pending or in_progress: complete them, or mark them blocked/skipped with a reason. The plan and findings survive context compaction, so record anything you will need later.',
   inputSchema: Object.freeze({
@@ -88,6 +88,7 @@ export function applyPlanUpdate(memory, update = {}, { knownReceiptIds = new Set
     next.goal = clean(update.goal, MISSION_LIMITS.goalChars);
     next.findings = [];
     next.plan = [];
+    next.nextStep = '';
   }
   if (Array.isArray(update.plan)) {
     next.plan = update.plan.slice(0, MISSION_LIMITS.planSteps).map((step, index) => ({
@@ -96,6 +97,15 @@ export function applyPlanUpdate(memory, update = {}, { knownReceiptIds = new Set
       status: PLAN_STATUSES.includes(step.status) ? step.status : 'pending',
       ...(step.note ? { note: clean(step.note, MISSION_LIMITS.stepNoteChars) } : {})
     })).filter(step => step.title);
+    // A plan rewrite must not silently erase unfinished work. Explicitly mark
+    // obsolete steps skipped or blocked with a reason before removing them.
+    const titles=new Set(next.plan.map(step=>step.title));
+    const omitted=memory.goal===next.goal?memory.plan.filter(step=>OPEN.has(step.status)&&!titles.has(step.title)):[];
+    if(omitted.length){
+      corrections.push('OPEN_PLAN_STEPS_OMITTED');
+      const retained=omitted.map(step=>({...step,status:'pending'}));
+      next.plan=[...next.plan.slice(0,Math.max(0,MISSION_LIMITS.planSteps-retained.length)),...retained].map((step,index)=>({...step,id:index+1}));
+    }
     const active = next.plan.filter(step => step.status === 'in_progress');
     if (active.length > 1) {
       for (const step of active.slice(1)) step.status = 'pending';
@@ -109,10 +119,14 @@ export function applyPlanUpdate(memory, update = {}, { knownReceiptIds = new Set
       const cited = (Array.isArray(finding.receipts) ? finding.receipts : []).map(ref => clean(ref, 40)).filter(Boolean);
       const receipts = cited.filter(ref => knownReceiptIds.has(ref));
       if (receipts.length < cited.length) corrections.push('UNKNOWN_RECEIPT_REFERENCES_DROPPED');
-      next.findings.push({ text, receipts: [...new Set(receipts)].slice(0, MISSION_LIMITS.receiptRefsPerFinding) });
+      const existing=next.findings.findIndex(item=>item.text===text);
+      const merged=[...new Set([...(existing>=0?next.findings[existing].receipts:[]),...receipts])].slice(-MISSION_LIMITS.receiptRefsPerFinding);
+      if(existing>=0)next.findings.splice(existing,1);
+      next.findings.push({text,receipts:merged});
     }
     if (next.findings.length > MISSION_LIMITS.findings) {
-      next.findings = next.findings.slice(-MISSION_LIMITS.findings);
+      const ranked=next.findings.map((item,index)=>({item,index})).sort((a,b)=>Number(Boolean(b.item.receipts.length))-Number(Boolean(a.item.receipts.length))||b.index-a.index);
+      next.findings=ranked.slice(0,MISSION_LIMITS.findings).sort((a,b)=>a.index-b.index).map(entry=>entry.item);
       corrections.push('OLDEST_FINDINGS_DROPPED');
     }
   }
@@ -138,7 +152,10 @@ export function receiptDigest(receipts, limit = 60) {
   return (Array.isArray(receipts) ? receipts : []).filter(receipt => receipt?.kind === 'tool').slice(-limit).map(receipt => {
     const output = receipt.output ?? {}, input = receipt.input ?? {};
     const detail = [
-      input.url ?? output.url, input.query, input.path ?? output.path,
+      input.url ?? output.url, input.query, input.repository ?? output.repository, input.path ?? output.path,
+      output.commitSha ? 'commit '+output.commitSha : null,
+      Number.isInteger(output.startLine)&&Number.isInteger(output.endLine)?'lines '+output.startLine+'–'+output.endLine:null,
+      Number.isInteger(output.revision)?'revision '+output.revision:null,
       Number.isInteger(output.exitCode) ? 'exit ' + output.exitCode : null,
       output.title ? '\"' + String(output.title).slice(0, 80) + '\"' : null,
       output.reason ?? output.error ?? null
@@ -151,7 +168,7 @@ export function receiptDigest(receipts, limit = 60) {
 export function missionBrief(memory, receipts, { step, maxSteps, toolCalls, maxToolCalls, elapsedMs, reason = 'context_limit' } = {}) {
   return [
     'MISSION BRIEF — the conversation was compacted (' + reason + '). This brief, the owner messages above and the latest tool results below are your full working context. ' +
-      'Receipts listed here are authoritative records of completed work: do not repeat completed reads or actions; continue from the next open plan step.',
+      'Receipts listed here record observed outcomes, including failures and blocked actions. Do not treat failed or partial reads as completed work. Revalidate observations when the revision changes; continue from the next open plan step.',
     planText(memory),
     'Progress: step ' + step + ' of ' + maxSteps + ', ' + toolCalls + ' of ' + maxToolCalls + ' tool calls used, ' + Math.round((elapsedMs ?? 0) / 1000) + ' s elapsed.',
     'Receipts so far (newest last):\n' + (receiptDigest(receipts) || '(none)')
