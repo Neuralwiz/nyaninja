@@ -51,11 +51,11 @@
   --on-primary: #090b10;
 
   /* The one accent: lantern light. Brand, live state and links only. */
-  --accent: #9aaaff;
-  --accent-strong: #bac5ff;
-  --accent-soft: rgba(154, 170, 255, .105);
-  --accent-line: rgba(154, 170, 255, .25);
-  --accent-glow: rgba(154, 170, 255, .12);
+  --accent: #bcbcbc;
+  --accent-strong: #e5e5e5;
+  --accent-soft: rgba(190, 190, 190, .105);
+  --accent-line: rgba(190, 190, 190, .25);
+  --accent-glow: rgba(190, 190, 190, .12);
 
   /* Semantic state: never decoration. */
   --ok: #4fd6a0;
@@ -148,7 +148,7 @@ button { cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action
 button:disabled { cursor: not-allowed; }
 a { color: var(--accent-strong); -webkit-tap-highlight-color: transparent; }
 svg { display: block; }
-::selection { background: rgba(154, 170, 255, .28); color: var(--text-1); }
+::selection { background: rgba(190, 190, 190, .28); color: var(--text-1); }
 :where(button, a, input, textarea, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
@@ -167,7 +167,7 @@ svg { display: block; }
   overflow: hidden;
   isolation: isolate;
   background: radial-gradient(1100px 560px at 58% -14%, rgba(201, 141, 103, .105), transparent 64%),
-    radial-gradient(900px 600px at 100% 110%, rgba(154, 170, 255, .025), transparent 60%),
+    radial-gradient(900px 600px at 100% 110%, rgba(190, 190, 190, .025), transparent 60%),
     var(--ink-0);
 }
 
@@ -337,7 +337,7 @@ svg { display: block; }
   place-items: center;
   overflow: hidden;
   border-left: 1px solid var(--line-1);
-  background: radial-gradient(80% 45% at 50% 0%, rgba(154, 170, 255, .055), transparent 78%), linear-gradient(180deg, rgba(18, 21, 28, .96), rgba(10, 12, 16, .98));
+  background: radial-gradient(80% 45% at 50% 0%, rgba(190, 190, 190, .055), transparent 78%), linear-gradient(180deg, rgba(18, 21, 28, .96), rgba(10, 12, 16, .98));
   border-left-color: var(--line-2);
   box-shadow: -30px 0 60px -40px rgba(0, 0, 0, .9);
 }
@@ -655,7 +655,7 @@ svg { display: block; }
   transition: background var(--fast) var(--ease), border-color var(--fast) var(--ease), color var(--fast) var(--ease), transform var(--fast) var(--ease);
 }
 .starter svg { width: 16px; height: 16px; flex: 0 0 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; color: var(--text-4); transition: color var(--fast) var(--ease); }
-.starter:hover { background: rgba(154, 170, 255, .08); border-color: var(--accent-line); color: var(--text-1); transform: translateY(-1px); }
+.starter:hover { background: rgba(190, 190, 190, .08); border-color: var(--accent-line); color: var(--text-1); transform: translateY(-1px); }
 .starter:hover svg { color: var(--accent-strong); }
 .prompt-shell:has(.chat-log.active) .starters,
 .prompt-shell:has(.mission-library:not([hidden])) .starters,
@@ -723,7 +723,7 @@ svg { display: block; }
 .chat-message.assistant:has(.message-body.is-draft)::before {
   content: ""; position: absolute; top: 3px; bottom: 5px; left: 10px; width: 2px;
   border-radius: 2px; background: linear-gradient(180deg, var(--accent), var(--accent-line) 72%, transparent);
-  box-shadow: 0 0 14px rgba(154, 170, 255, .16); opacity: .9;
+  box-shadow: 0 0 14px rgba(190, 190, 190, .16); opacity: .9;
 }
 .chat-message.assistant .message-body.is-draft { text-wrap: wrap; }
 .message-edit {
@@ -1269,7 +1269,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   border: 0;
   border-radius: 50%;
   background: linear-gradient(180deg, #bac5ff 0%, #9aaaff 100%);
-  box-shadow: 0 0 0 1px rgba(240, 178, 125, .5), 0 6px 20px -6px rgba(154, 170, 255, .65), inset 0 1px 0 rgba(255, 255, 255, .55);
+  box-shadow: 0 0 0 1px rgba(240, 178, 125, .5), 0 6px 20px -6px rgba(190, 190, 190, .65), inset 0 1px 0 rgba(255, 255, 255, .55);
   color: #0a0c14;
   white-space: nowrap;
   transition: background var(--fast) var(--ease), box-shadow var(--fast) var(--ease), color var(--fast) var(--ease), transform var(--fast) var(--ease), opacity var(--fast) var(--ease);
@@ -1278,7 +1278,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
 .send-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
 .send svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .send .send-stop { display: none; fill: currentColor; stroke: none; }
-.send:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 0 0 1px rgba(240, 178, 125, .7), 0 10px 26px -6px rgba(154, 170, 255, .8), inset 0 1px 0 rgba(255, 255, 255, .6); }
+.send:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 0 0 1px rgba(240, 178, 125, .7), 0 10px 26px -6px rgba(190, 190, 190, .8), inset 0 1px 0 rgba(255, 255, 255, .6); }
 .send:active:not(:disabled) { transform: scale(.94); }
 .send:disabled { cursor: wait; }
 /* Nothing typed: a quiet control, so the page has no lit button asking for nothing. */
@@ -1360,7 +1360,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   transition: background var(--fast) var(--ease), border-color var(--fast) var(--ease);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .05), 0 6px 16px -10px rgba(0, 0, 0, .9);
 }
-.rail-new:hover { background: linear-gradient(180deg, rgba(154, 170, 255, .16), rgba(154, 170, 255, .08)); border-color: var(--accent-line); }
+.rail-new:hover { background: linear-gradient(180deg, rgba(190, 190, 190, .16), rgba(190, 190, 190, .08)); border-color: var(--accent-line); }
 .rail-new svg { color: var(--text-2); }
 .rail-search { position: relative; display: flex; align-items: center; color: var(--text-4); }
 .rail-search svg { position: absolute; left: 11px; pointer-events: none; }
@@ -1387,7 +1387,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
 .rail-chats, .rail-projects { display: flex; flex-direction: column; gap: 1px; margin: 0; padding: 0; list-style: none; }
 .rail-chat { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; border-radius: var(--radius-sm); transition: background var(--fast) var(--ease); }
 .rail-chat:hover, .rail-chat:focus-within { background: var(--ink-2); }
-.rail-chat[aria-current="true"] { background: linear-gradient(90deg, rgba(154, 170, 255, .14), rgba(154, 170, 255, .04)); box-shadow: inset 0 0 0 1px rgba(154, 170, 255, .16); }
+.rail-chat[aria-current="true"] { background: linear-gradient(90deg, rgba(190, 190, 190, .14), rgba(190, 190, 190, .04)); box-shadow: inset 0 0 0 1px rgba(190, 190, 190, .16); }
 .rail-chat[aria-current="true"]::before { content: ""; position: absolute; top: 10px; bottom: 10px; left: 0; width: 2px; border-radius: 2px; background: var(--accent); box-shadow: 0 0 8px var(--accent); }
 .rail-chat-open {
   display: flex;
@@ -1560,7 +1560,7 @@ a.rail-action { text-decoration: none; }
 .memory-forget[data-confirm="true"] { background: var(--bad-soft); color: var(--bad); }
 
 /* 10. Preview, toast, utilities -------------------------------------------- */
-.project-preview { position: absolute; z-index: 3; inset: 48px 0 0; display: none; background: radial-gradient(80% 60% at 50% 0%, rgba(154, 170, 255, .045), transparent 72%), #07080b; }
+.project-preview { position: absolute; z-index: 3; inset: 48px 0 0; display: none; background: radial-gradient(80% 60% at 50% 0%, rgba(190, 190, 190, .045), transparent 72%), #07080b; }
 .project-preview iframe { display: block; width: 100%; height: 100%; min-height: 0; border: 0; background: var(--ink-0); pointer-events: auto; touch-action: auto; }
 .studio.preview-expanded .scene { z-index: 35; inset: 0; width: auto; border: 0; box-shadow: 0 24px 80px rgba(0,0,0,.42); }
 .studio.preview-expanded .project-preview { inset: 0; background: #05070b; }
@@ -1608,7 +1608,7 @@ a.rail-action { text-decoration: none; }
 }
 .preview-expand svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .preview-expand:hover { background: var(--ink-3); box-shadow: 0 0 0 1px var(--accent-line); }
-.preview-expand[aria-pressed="true"] { background: rgba(154,170,255,.2); box-shadow: 0 0 0 1px var(--accent-line); color: var(--accent-strong); }
+.preview-expand[aria-pressed="true"] { background: rgba(190,190,190,.2); box-shadow: 0 0 0 1px var(--accent-line); color: var(--accent-strong); }
 .project-preview.active { display: block; animation: fade .3s var(--ease) both; }
 .preview-state {
   position: absolute;
@@ -1918,7 +1918,7 @@ a.rail-action { text-decoration: none; }
   height: 26px;
   border-radius: 8px;
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2.5 20.5 6.2 19.6 14.8Q18.6 19 12 21.5 5.4 19 4.4 14.8L3.5 6.2Z' fill='%23111722' stroke='%238b9cff' stroke-width='1.4' stroke-linejoin='round'/%3E%3Cpath d='M5.8 9.6Q8.6 7.6 12 8.8 15.4 7.6 18.2 9.6L17.3 13Q14.7 11.9 12 12.7 9.3 11.9 6.7 13Z' fill='%238b9cff'/%3E%3C/svg%3E") center / 18px no-repeat, linear-gradient(180deg, #1a1f2b, #11141b);
-  box-shadow: 0 0 0 1px var(--line-2), 0 4px 14px -6px rgba(154, 170, 255, .35);
+  box-shadow: 0 0 0 1px var(--line-2), 0 4px 14px -6px rgba(190, 190, 190, .35);
 }
 
 /* Home groups the composer and its optional shortcuts around the vertical centre. */
@@ -1932,7 +1932,7 @@ a.rail-action { text-decoration: none; }
   inset: -60%;
   z-index: -1;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(154, 170, 255, .28), transparent 62%);
+  background: radial-gradient(circle, rgba(190, 190, 190, .28), transparent 62%);
   filter: blur(6px);
 }
 
@@ -2106,18 +2106,18 @@ a.rail-action { text-decoration: none; }
   padding: 14px;
   border: 1px solid var(--line-2);
   border-radius: 18px;
-  background: rgba(17,19,20,.98);
-  box-shadow: 0 24px 80px -24px rgba(0,0,0,.82);
-  backdrop-filter: blur(22px);
-  -webkit-backdrop-filter: blur(22px);
+  background: #191919;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   animation: rail-in .16s var(--ease) both;
 }
 .studio-rail[hidden] { display: none !important; }
 .studio-menu-backdrop {
   z-index: 35;
   inset: var(--studio-header-height) 0 0;
-  background: rgba(0,0,0,.48);
-  backdrop-filter: blur(2px);
+  background: rgba(0,0,0,.24);
+  backdrop-filter: none;
 }
 .rail-top { gap: 8px; }
 .rail-new {
@@ -2128,7 +2128,7 @@ a.rail-action { text-decoration: none; }
   color: var(--accent-strong);
   box-shadow: none;
 }
-.rail-new:hover { background: rgba(154,170,255,.17); border-color: var(--accent); }
+.rail-new:hover { background: rgba(190,190,190,.17); border-color: var(--accent); }
 .rail-search input {
   height: 42px;
   border-radius: 11px;
@@ -2140,8 +2140,8 @@ a.rail-action { text-decoration: none; }
 .rail-chats, .rail-projects { gap: 3px; }
 .rail-chat { border-radius: 10px; }
 .rail-chat[aria-current="true"] {
-  background: rgba(154,170,255,.085);
-  box-shadow: inset 0 0 0 1px rgba(154,170,255,.14);
+  background: rgba(190,190,190,.085);
+  box-shadow: inset 0 0 0 1px rgba(190,190,190,.14);
 }
 .rail-chat[aria-current="true"]::before {
   background: var(--accent);
