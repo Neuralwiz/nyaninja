@@ -69,12 +69,19 @@ function isGameEngineeringIntent(value = '') {
     /\b(?:multiplayer|open[- ]world|procedural generation|physics system|game engine architecture|3d game|full game production)\b/i.test(text);
 }
 
+/** Repository work must retain engineering tools even when the owner asks to investigate first. */
+export function isRepositoryEngineeringRequest(message = '') {
+  const value = String(message ?? '');
+  return /(?:\b(?:repo(?:sitory|t)?|github|codebase|kodbas\w*|källkod\w*|source code)\b|\bnyaninja\b)/i.test(value) &&
+    /\b(?:undersök\w*|granska\w*|analysera\w*|fixa\w*|reparera\w*|utveckla\w*|optimera\w*|testa\w*|implementera\w*|inspect|investigate|review|analyze|fix|repair|develop|refactor|implement|test|debug)\b/i.test(value);
+}
+
 /** Public information research does not require interactive browser control. */
 export function isPublicResearchRequest(message = '') {
   const value = String(message ?? '');
   return /\b(?:undersök\w*|jämför\w*|research|compare|webbsök\w*|källor)\b/i.test(value) &&
     !/\b(?:logga\s+in|sign\s+in|log\s+in|klicka|click|spela|play|interagera|interact|fyll\s+i|fill\s+out|köp|buy|boka|book|ladda\s+(?:upp|ned)|upload|download|mina|mitt|min|my|our)\b/i.test(value) &&
-    !isGameTaskRequest(value);
+    !isRepositoryEngineeringRequest(value) && !isGameTaskRequest(value);
 }
 
 /** Browser tasks are execution requests when an action is aimed at a named site or browser surface. */
@@ -115,7 +122,7 @@ export function chatModelForMessage({ message = '' } = {}) {
   if (!value || (isQuickBoundedGameRequest(value) && !isBrowserExecutionRequest(value))) return 'grok-4.3';
   const gameEngineeringIntent = isGameEngineeringIntent(value);
   const browserExecutionIntent = isBrowserExecutionRequest(value) && !isPublicResearchRequest(value);
-  const expertIntent = browserExecutionIntent || /\b(?:architecture|architect|refactor|debug|debugging|repair|implement|code|codebase|repository|security|deploy|audit|review|analyze|analysis|optimization|optimize|billing|credits|cost|bug|bugs|robust|risk|mission runtime|end[- ]to[- ]end|full chain|deep dive|complex reasoning|felsök|buggar|kostnad|krediter|granska|granskning|optimera|säkerhet|reparera|omstrukturera|implementera|arkitektur|djupdyk|verifiera hela kedjan)\b/i.test(value) ||
+  const expertIntent = isRepositoryEngineeringRequest(value) || browserExecutionIntent || /\b(?:architecture|architect|refactor|debug|debugging|repair|implement|code|codebase|repository|security|deploy|audit|review|analyze|analysis|optimization|optimize|billing|credits|cost|bug|bugs|robust|risk|mission runtime|end[- ]to[- ]end|full chain|deep dive|complex reasoning|felsök|buggar|kostnad|krediter|granska|granskning|optimera|säkerhet|reparera|omstrukturera|implementera|arkitektur|djupdyk|verifiera hela kedjan)\b/i.test(value) ||
     value.length >= 1200 ||
     gameEngineeringIntent;
   return expertIntent ? 'grok-4.7' : 'grok-4.3';
@@ -123,7 +130,7 @@ export function chatModelForMessage({ message = '' } = {}) {
 
 export function chatReasoningEffort({ message = '' } = {}) {
   if (isQuickBoundedGameRequest(message) && !isBrowserExecutionRequest(message)) return 'low';
-  if (isGameEngineeringIntent(message) || (isBrowserExecutionRequest(message) && !isPublicResearchRequest(message))) return 'medium';
+  if (isRepositoryEngineeringRequest(message) || isGameEngineeringIntent(message) || (isBrowserExecutionRequest(message) && !isPublicResearchRequest(message))) return 'medium';
   return null;
 }
 
