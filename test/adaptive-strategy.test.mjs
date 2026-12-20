@@ -204,3 +204,12 @@ test('partial capability recovery is explicitly bounded to a subtask', () => {
   assert.equal(decision.selected.completeCapabilityMatch, false);
   assert.match(formatAdaptiveStrategyInstruction(decision), /partial capability match, not a full replacement/);
 });
+
+test('eligible tools survive a bounded registry full of disabled and suppressed tools', () => {
+  const names = [...Array.from({length:145},(_,i)=>'a'+i), 'z_workspace_read'];
+  const registry = { names:()=>names, get:name=>({name, availability:true, risk:'read',
+    capabilities:[name.startsWith('z') || name === 'a0' ? 'workspace.read' : 'other']}) };
+  const env = observeAdaptiveEnvironment({registry,toolCapabilities:['workspace.read'],suppressedToolNames:['a0']});
+  assert.equal(env.tools.length,128);
+  assert.deepEqual(env.tools.filter(tool=>tool.eligible).map(tool=>tool.name),['z_workspace_read']);
+});

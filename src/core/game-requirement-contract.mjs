@@ -106,6 +106,11 @@ export function isGameWorkIntent(value) {
   const productIntent = /\b(?:website|web\s*app|webapp|landing\s*page|dashboard|hemsida|webbsida|webbplats|webbapp|landningssida)\b/i.test(value);
   const playableGameIntent = /\b(?:playable|gameplay|game demo|playable demo)\b/i.test(value);
   if (productIntent && !playableGameIntent) return false;
+  // A test, recovery or implementation strategy is common in repository
+  // work. Preserve all explicit game signals and other genre terms.
+  if (/\b(?:repo(?:sitory)?|codebase|source code|kodbas\w*|källkod\w*|tests?|testing|refactor|debug)\b/i.test(value)) {
+    value = value.replace(/\bstrategy\b/gi, '');
+  }
   // Common genre aliases recognize terse prompts; they never select a template.
   // The gameDesign contract preserves the owner's arbitrary genre vocabulary.
   return /\b(?:games?|gameplay|game world|video games?|playable|rpg|roguelikes?|roguelites?|metroidvania|platformers?|racing|racer|simulator|strategy|tactics|tower\s*defen[cs]e|survival|adventure|puzzle|shooter|arcade|horror|rhythm|sports|fighting|battle royale|\p{L}*spel(?:et|en|ar|a|värld|mekanik|generering|utveckling|projekt|studio)?|spela)\b/iu.test(value);

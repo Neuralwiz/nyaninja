@@ -28,7 +28,14 @@ export function observeAdaptiveEnvironment({ registry, toolCapabilities = null, 
   const enabled = Array.isArray(toolCapabilities) ? new Set(safeList(toolCapabilities)) : null;
   const suppressed = new Set(safeList(suppressedToolNames));
   const names = registry.names();
-  const tools = names.slice().sort().slice(0, 128).map(name => {
+  // Unavailable and suppressed adapters cannot crowd out usable alternatives.
+  // Keep the original stable ordering when no truncation is needed.
+  const ordered = names.slice().sort();
+  if (ordered.length > 128) {
+    const eligible = new Set(ordered.filter(name => allowedForRun(registry.get(name), enabled) && !suppressed.has(name)));
+    ordered.sort((a, b) => Number(eligible.has(b)) - Number(eligible.has(a)));
+  }
+  const tools = ordered.slice(0, 128).map(name => {
     const tool = registry.get(name);
     if (!tool) return null;
     return {

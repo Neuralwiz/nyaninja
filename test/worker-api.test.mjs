@@ -4297,28 +4297,30 @@ test('the Worker invalidates a successful asset inspection when R2 metadata chan
 
 test('existing codebase is mapped, a real failing suite is repaired and the identical check runs again on the changed revision', async t => {
   const { spawnSync } = await import('node:child_process');
+  if (process.env.NYANINJA_REQUIRE_BWRAP !== '1' &&
+      (process.platform !== 'linux' || spawnSync('bwrap',['--version']).status !== 0)) {
+    return t.skip('Requires Linux with Bubblewrap');
+  }
   const { mkdtemp, writeFile, rm } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');
-  const { createDurableObjectProjectWorkspaceStore } = await import('../src/core/durable-object-project-workspace-store.mjs');
-  const kv = new Map();
-  const storage = { transactionSync: fn => fn(), kv: {
-    get: key => structuredClone(kv.get(key)), put: (key,value) => kv.set(key,structuredClone(value)),
-    list: ({prefix}) => [...kv].filter(([key])=>key.startsWith(prefix)).values()
-  }};
-  const project = createDurableObjectProjectWorkspaceStore({storage});
-  const {createDurableObjectMissionRunLeaseStore} = await import('../src/core/durable-object-mission-run-lease-store.mjs');
-  const lease = createDurableObjectMissionRunLeaseStore({storage});
+  await import('./support/cloudflare-stubs.mjs');
+  const { projectStorage } = await import('./support/project-storage.mjs');
+  const { RepairCoordinator } = await import('../src/runner/repair-coordinator.mjs');
+  const coordinator = new RepairCoordinator({storage:projectStorage()}, {
+    RUNNER_RECEIPT_SIGNING_KEY:Buffer.alloc(32,7).toString('base64')
+  });
   const path = 'sum.mjs';
   const original = 'export const sum = (a,b) => a-b;';
-  const suite = "import assert from 'node:assert/strict'; import {sum} from './sum.mjs'; assert.equal(sum(2,3),5); assert.equal(sum(4,-2),2);";
-  for (const [file,content] of [[path,original],['sum.test.mjs',suite]]) {
-    await project.writeFile({path:file,content,mode:'create',expectedSha256:null});
+  const caller = "import {sum} from './sum.mjs'; export const total = (a,b,credit) => sum(a,b)+credit;";
+  const suite = [
+    "import assert from 'node:assert/strict';",
+    "import {sum} from './sum.mjs'; import {total} from './total.mjs';",
+    "assert.equal(sum(2,3),5,'addition'); assert.equal(sum(4,-2),2);",
+    "assert.equal(total(2,3,1),4,'deduct credit'); assert.equal(total(7,4,0),11);"
+  ].join('\n');
+  for (const [file,content] of [[path,original],['total.mjs',caller],['sum.test.mjs',suite]]) {
+    await coordinator.writeWorkspaceFile({path:file,content,mode:'create',expectedSha256:null});
   }
-  const coordinator = {...stub, listProjectAssets:async()=>[], listWorkspaceFiles:()=>project.listFiles(),
-    claimMissionRun:lease.claim, assertMissionRunFence:lease.assertFence, heartbeatMissionRun:lease.heartbeat, settleMissionRun:lease.settle,
-    readWorkspaceFile:args=>project.readFile(args), writeWorkspaceFile:args=>project.writeFile(args),
-    getWorkspaceSnapshot:()=>project.getSnapshot(),
-    getWorkspaceExecutionSnapshot:async()=>project.readExecutionSnapshot(await project.createExecutionSnapshot())};
   const executions = [];
   const execution = { async setWorkspaceManifest(){}, async executeTerminal(input,snapshot) {
     assert.equal(input.command,'node --test');
@@ -4344,29 +4346,46 @@ test('existing codebase is mapped, a real failing suite is repaired and the iden
     const evidence = input.findLast(item=>JSON.stringify(item).includes('CURRENT PROJECT EVIDENCE'));
     const state = JSON.stringify(evidence ?? {});
     let next;
-    if (observations.length>8) next=answer('Avbrutet.');
-    else if (state.includes('review_diff')) next=answer('Summan är nu korrekt.');
-    else if (state.includes('diagnose') && context.includes('ERR_ASSERTION')) {
-      const read=input.findLast(item=>item.type==='function_call_output' && JSON.stringify(item).includes(original));
-      const hash=read && JSON.stringify(read).match(/[a-f0-9]{64}/)?.[0];
-      next=hash ? call('workspace_write_file',{path,mode:'replace',expectedSha256:hash,content:original.replace('a-b','a+b')})
-        : call('workspace_read_file',{path});
-    } else if (state.includes('verify') && !context.includes('NOT FINISHED')) next=answer('Klar.');
+    const result = input.findLast(item=>item.type==='function_call_output');
+    const latest = result && JSON.parse(result.output).output;
+    if (observations.length>10) next=answer('Avbrutet.');
+    else if (state.includes('review_diff')) {
+      next=latest?.query === 'credit' ? answer('Summan och avdraget är korrigerade.')
+        : call('workspace_search',{query:'credit'});
+    } else if (state.includes('diagnose') && context.includes('ERR_ASSERTION')) {
+      const second = context.includes('deduct credit');
+      const target = second ? 'total.mjs' : path;
+      const content = second ? caller.replace('+credit','-credit') : original.replace('a-b','a+b');
+      next=latest?.path === target && latest?.sha256
+        ? call('workspace_write_file',{path:target,mode:'replace',expectedSha256:latest.sha256,content})
+        : call('workspace_read_file',{path:target});
+    } else if (state.includes('verify')) next=answer('Klar.');
     else next=call('terminal_exec',{command:'node --test',cwd:'/workspace'});
-    return new Response('data: '+JSON.stringify({type:'response.completed',response:{model:'grok-4.7',output:[next]}})+'\n\n',
+    return new Response('data: '+JSON.stringify({type:'response.completed',response:{model:'grok-4.7',usage:{input_tokens:1000,output_tokens:100,total_tokens:1100},output:[next]}})+'\n\n',
       {headers:{'content-type':'text/event-stream'}});
   });
   const res=await handleRepairControlRequest(new Request('https://repair.example/api/chat',{
     method:'POST',headers:{'content-type':'application/json','x-nyaninja-project-key':projectAccessKey,'cf-connecting-ip':'198.51.100.96'},
-    body:JSON.stringify({projectId:'f'.repeat(32),missionId:'7'.repeat(32),message:'Debug this codebase and fix the failing tests',clientMessageId:'code-loop-retest-0001'})
+    body:JSON.stringify({projectId:'f'.repeat(32),missionId:'7'.repeat(32),message:'Debug this codebase and fix the failing tests. Change strategy if the first fix fails.',clientMessageId:'code-loop-retest-0001'})
   }),{...env,XAI_API_KEY:'test',RECEIPT_SIGNING_KEY_CONFIGURED:true,GAME_ASSETS:{get:async()=>null},
     REPAIR_COORDINATOR:{getByName:()=>coordinator},NYANINJA_EXECUTION:{getByName:()=>execution}});
   const stream=await res.text();
   assert.match(observations[0]??'',/function_call_output.*projectSourceMap/);
-  assert.deepEqual(executions.map(e=>[e.revision,e.exit]),[[2,1],[3,0]], JSON.stringify(executions)+stream.slice(-1800));
+  assert.deepEqual(executions.map(e=>[e.revision,e.exit]),[[3,1],[4,1],[5,0]], JSON.stringify(executions)+stream.slice(-1800));
   assert.match(executions[0].log,/ERR_ASSERTION/);
-  assert.match(executions[1].log,/pass 1/);
-  assert.equal((await project.readFile({path:'sum.test.mjs'})).content,suite);
+  assert.match(executions[1].log,/deduct credit/);
+  assert.match(executions[2].log,/pass 1/);
+  const done=stream.split('\n').filter(line=>line.startsWith('data: ')).map(line=>JSON.parse(line.slice(6))).findLast(item=>item.runId&&item.projectOutcome);
+  assert.equal(done.status,'completed');
+  assert.equal(done.activityPersistenceStatus,'durable');
+  assert.equal(done.missionResponsePersisted,true);
+  const rows=await coordinator.listJournalEntries({prefix:'run:'+done.runId+':'});
+  assert.equal(rows.filter(row=>row.name==='finish_guard' && row.output.reason==='ENGINEERING_VERIFY').length,2);
+  assert.equal(rows.filter(row=>row.name==='workspace_search' && row.status==='ok').length,1);
+  assert.equal(rows.filter(row=>row.name==='terminal_exec' && row.status==='ok').length,3);
+  assert.equal(observations.length,9);
+  t.diagnostic('Isolated node --test revision and exit code: '+JSON.stringify(executions.map(e=>[e.revision,e.exit])));
+  assert.equal((await coordinator.readWorkspaceFile({path:'sum.test.mjs'})).content,suite);
   assert.ok(observations.some(item=>item.includes('NOT FINISHED')));
   assert.match(stream,/"next":"review_diff"/);
   assert.match(stream,/"baseline":"failed"/);
@@ -4379,6 +4398,7 @@ test('a later failure, source edit, incomplete sync or echoed command cannot sup
     [pass,{...pass,output:{exitCode:1}}],
     [pass,{kind:'tool',name:'workspace_write_file',status:'ok',output:{path:'index.js'}}],
     [{...pass,input:{command:'echo npm test'}}],
+    [{...pass,input:{command:'npm run lint'}}],
     [{...pass,output:{exitCode:0,workspaceSync:{complete:false}}}]
   ]) assert.equal((await policy.validate('I tested the project.',receipts)).ok,false);
 });

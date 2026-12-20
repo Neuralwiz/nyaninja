@@ -141,7 +141,7 @@ export async function runAgent({
  let progressLedger=createProgressLedger(),inertiaController=createMissionInertiaController(),lastNoProgress=null;
  let messages=[...history,{role:'user',content:goal}],mission=missionMemory?createMissionMemory({goal}):null;
  let baseMessages=[...messages],lastStepStart=messages.length;
- let checkpoint=null;
+ let checkpoint=null,remapWorkspace=false;
  if(checkpointStore) {
   const stored=await checkpointStore.get({runId:checkpointKey});
   let staleRevision=null;
@@ -194,6 +194,7 @@ export async function runAgent({
    // Keep the version fence and spent budgets until CAS replacement or final
    // cleanup. An interruption here must not grant fresh steps on the next try.
    checkpointSequence=checkpoint.sequence;
+   remapWorkspace=true;
    checkpoint=null;
    messages.push({role:'system',content:'RESUMED AFTER AN INTERRUPTION: an earlier attempt at this same request was cut off mid-step, after it had already changed the project (workspace revision '+staleRevision.checkpoint+' → '+(staleRevision.current??'unknown')+'). You are starting over from the owner\'s request with the earlier reasoning discarded. Inspect the current state of the project before changing anything, keep what the earlier attempt already did correctly instead of redoing it, and never repeat an external action (sending, posting, buying, deploying) that may already have happened — check first and ask the owner if unsure.'});
    baseMessages=[...messages];
@@ -497,9 +498,10 @@ export async function runAgent({
   }
   emit({type:'agent.step_started',step});
   // A preselected read still goes through the normal dispatcher, fences, limits and journal.
-  const inspect=step===1&&!forceFinal&&toolCalls===0&&policy.maxToolCalls>0&&
+  const inspect=!forceFinal&&toolCalls<policy.maxToolCalls&&
+   ((step===1&&toolCalls===0&&!allReceipts.some(row=>row.kind==='tool'))||(remapWorkspace&&step===nextStep))&&
    initialInspection&&registry.get(initialInspection)?.risk==='read'&&
-   toolsForModel().some(tool=>tool.name===initialInspection)&&!allReceipts.some(row=>row.kind==='tool');
+   toolsForModel().some(tool=>tool.name===initialInspection);
   if(!inspect)emit({type:'agent.model_started',step,provider:model.provider??null,model:model.model??null});
   const modelStartedAt=new Date(now()).toISOString(); let response,modelError=null,modelContextDigest=null;
   let budgetContextRetry=false, previousRequestChars=0;
@@ -507,7 +509,7 @@ export async function runAgent({
    if(signal?.aborted) { modelError=new Error('AGENT_ABORTED'); break; }
    const hold=await refreshReadiness();
    if(hold)return {status:signal?.aborted?'cancelled':'blocked',reason:hold,receipts:allReceipts,journal};
-   if(observeReadiness&&getWorkspaceRevision){
+   if((observeReadiness||projectFeedback)&&getWorkspaceRevision){
     try {
      const revision=await withTimeout(()=>getWorkspaceRevision({runId,tool:'project_build'}),Math.max(1,Math.min(remainingRunMs(),policy.toolTimeoutMs)),'REVISION_TIMEOUT',signal);
      workspaceRevision=Number.isSafeInteger(revision)&&revision>=0?revision:null;
@@ -661,7 +663,12 @@ export async function runAgent({
      emit({type:'agent.finish_guard',step,reason:String(nudge.reason||'FINISH_GUARD').slice(0,80)});
      messages.push({role:'assistant',content:response.text});
      messages.push({role:'system',content:'NOT FINISHED: '+nudge.message.slice(0,2000)});
-     continuePlan=true;
+     // A trusted guard can schedule a previously observed check in this same
+     // step. It still passes the ordinary schema, policy, budget and replay gates.
+     if(nudge.retest && toolCalls<policy.maxToolCalls &&
+        toolsForModel().some(tool=>tool.name===nudge.retest.name)){
+      response={kind:'tool_calls',calls:[nudge.retest]};
+     }else continuePlan=true;
     }
    }
    if(continuePlan){
@@ -670,6 +677,8 @@ export async function runAgent({
     if(failure)return failure;
     continue;
    }
+  }
+  if(response?.kind==='final'&&typeof response.text==='string'){
    let first; try{first=await answerPolicy.validate(response.text,allReceipts);}catch{first={ok:false,violations:['ANSWER_POLICY_FAILED']};}
    if(first?.ok){await clearCheckpoint();emit({type:'agent.answer_ready'});return {status:'completed',answer:withRemainingPlan(response.text),receipts:allReceipts,journal,...(mission?{mission}:{})};}
    emit({type:'agent.answer_repair_started',step,violations:(first?.violations||[]).slice(0,8)});

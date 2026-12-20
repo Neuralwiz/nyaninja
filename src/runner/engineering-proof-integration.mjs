@@ -15,6 +15,11 @@ export function checkInputsDigest(files) {
   return createHash('sha256').update(JSON.stringify(inputs.map(file => [file.path, file.sha256]).sort())).digest('hex');
 }
 
+export function isTestCommand(input) {
+  const command = workspaceCheck(input);
+  return Boolean(command && !['npm run typecheck','npm run lint','npm run check'].includes(command));
+}
+
 function checkResult(row) {
   if (row.kind !== 'tool' || row.status === 'duplicate') return null;
   const out = row.output ?? {};
@@ -76,4 +81,26 @@ export function engineeringGuard(feedback, rows) {
       ? 'Test or configuration inputs changed. Review the diff against the original checks. Do not infer a fix from a changed evaluator.'
       : 'Verify the changed revision using the original check in /workspace or the declared project build with tests. Report any missing runner or unavailable check.';
   return { reason, message: message + ' ' + JSON.stringify(feedback) };
+}
+
+// Replay only an observed, failed, foreground root check after an actual source
+// mutation. Do not copy model-provided shell arguments, flags or session changes.
+export async function finishEngineeringStep(rows, revision, getSnapshot) {
+  const feedback = engineeringFeedback(rows, revision);
+  const guard = engineeringGuard(feedback, rows);
+  if (!guard || feedback.next !== 'verify' || !feedback.changed || !Number.isSafeInteger(revision)) return guard;
+  if (!feedback.check) return guard;
+  const prior = rows.findLast(row => row.kind === 'tool' && row.name === 'terminal_exec' &&
+    row.status !== 'duplicate' && workspaceCheck(row.input) === feedback.check);
+  if (!prior || checkResult(prior)?.status !== 'failed' ||
+      prior.input.cwd !== '/workspace' || prior.output.workspaceRevision >= revision ||
+      !rows.slice(rows.lastIndexOf(prior) + 1).some(projectMutation)) return guard;
+  let snapshot;
+  try { snapshot = await getSnapshot(); } catch { return guard; }
+  if (snapshot?.revision !== revision || !Array.isArray(snapshot.files)) return guard;
+  if (checkInputsDigest(snapshot.files) !== prior.output.checkInputsDigest) {
+    return engineeringGuard({...feedback, next:'review_check_inputs'}, rows);
+  }
+  return {...guard, message:'The original check is being dispatched on the edited revision. Inspect its new result before concluding.',
+    retest:{name:'terminal_exec', arguments:{command:feedback.check, cwd:'/workspace'}}};
 }

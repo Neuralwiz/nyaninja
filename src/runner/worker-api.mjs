@@ -70,7 +70,7 @@ import { detectProjectEngine } from '../adapters/game/project-engine-detection.m
 import { resolveChatMissionRecovery } from '../core/chat-mission-recovery.mjs';
 import { chatConversationGuidance, chatFailureMessage, ownerVoiceNote, splitAnswerSuggestions } from '../core/chat-experience.mjs';
 import { createProjectMemoryTools, renderProjectMemoryRecords, PROJECT_MEMORY_KINDS } from '../core/project-memory.mjs';
-import { workspaceCheck, checkInputsDigest, engineeringFeedback, engineeringGuard } from './engineering-proof-integration.mjs';
+import { workspaceCheck, isTestCommand, checkInputsDigest, engineeringFeedback, finishEngineeringStep } from './engineering-proof-integration.mjs';
 import { engineeringProductionGuidance } from '../core/engineering-production-guidance.mjs';
 import { gameProductionGuidance, slotProductionGuidance, isExplicitSlotRequest } from '../core/game-production-guidance.mjs';
 import { inspectGameProject } from '../core/game-project-inspector.mjs';
@@ -701,11 +701,16 @@ export function chatAnswerPolicy({ sourceEvidence = null } = {}) {
   const testedCurrentSource = receipts => {
     const current = receipts.slice(receipts.findLastIndex(projectMutation) + 1);
     const attempt = current.findLast(row => row?.kind === 'tool' && row.status !== 'duplicate' &&
-      (row.name === 'terminal_exec' && workspaceCheck(row.input) ||
+      (row.name === 'terminal_exec' && isTestCommand(row.input) ||
        row.name === 'project_build' && row.output?.stages?.some(stage => stage.id === 'test')));
     if (attempt?.status !== 'ok') return false;
     if (attempt.name === 'project_build') return attempt.output.stages.some(stage => stage.id === 'test' && stage.status === 'passed');
-    return terminalRuns([attempt]).length === 1;
+    if (!terminalRuns([attempt]).length) return false;
+    // Standalone terminal receipts predate the durable workspace. They can
+    // support a command claim only when there is no project mutation.
+    if (!attempt.output.workspaceSync && attempt.output.workspaceRevision == null) return !receipts.some(projectMutation);
+    const feedback = engineeringFeedback(receipts, attempt.output.workspaceRevision);
+    return feedback?.next === 'review_diff';
   };
   const terminalEvidence = (verb, receipts) => {
     const builds = projectBuildRuns(receipts);
@@ -4398,8 +4403,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     });
   }
   const policyMessage = missionPolicyMessage({message:body.message,ownerGoal,hasMission:Boolean(missionContext?.missionId),resumed:missionContext?.resumed===true});
+  // Planning, checkpoints and replay keys need the revision only. Avoid
+  // listing and transferring every path on every step of a large project.
+  const readRevision = async () => typeof projectCoordinator?.getWorkspaceRevision === 'function'
+    ? projectCoordinator.getWorkspaceRevision() : (await projectCoordinator.getWorkspaceSnapshot())?.revision;
   const engineering = Boolean(projectCoordinator && executionAgent && missionId && !isGameWorkIntent(gameGoal) &&
-    (isRepositoryEngineeringRequest(policyMessage) || /\b(?:refactor|debug|felsök\w*|omstrukturera|kodförbättring\w*)\b/i.test(policyMessage)));
+    (isRepositoryEngineeringRequest(policyMessage) ||
+     /\b(?:fix|repair|diagnose|investigate|fixa|reparera|felsök)\b[^.!?\n]{0,80}\b(?:tests?|build|compiler|code|bug|tester(?:na)?|bygget|koden|buggen)\b/i.test(policyMessage) ||
+     /\b(?:refactor|debug|felsök\w*|omstrukturera|kodförbättring\w*)\b/i.test(policyMessage)));
   const inspectExisting = missionId && projectOwned && chatWorkspaceFileCount > 0 &&
     !isPublicResearchRequest(policyMessage, { ownerGoal }) && !missionContinuationAuthorization;
   const initialInspection = !inspectExisting ? null : engineering ? 'workspace_analyze_project'
@@ -4528,7 +4539,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           workspaceCheck(row.input) === args.command && row.status !== 'duplicate');
         if (previous && (previous.status !== 'ok' || previous.output?.workspaceSync?.complete !== true ||
             projectMutation(previous))) throw new Error('CHECK_RECONCILIATION_REQUIRED');
-        const { revision } = await projectCoordinator.getWorkspaceSnapshot();
+        const revision = await readRevision();
         if (!Number.isSafeInteger(revision) || revision < 0) throw new Error('CHECK_REVISION_UNKNOWN');
         return createHash('sha256').update('workspace-check:' + revision).digest('hex');
       }
@@ -4571,16 +4582,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     capabilityGraph: runtime.getCapabilityGraph({ gameplay: Boolean(executionAgent && projectCoordinator &&
       missionId && isGameWorkIntent(gameGoal) && typeof projectCoordinator.attestGameplayObservation === 'function') }),
     finishGuard: engineering ? (rows, { workspaceRevision }) =>
-      engineeringGuard(engineeringFeedback(rows, workspaceRevision), rows)
+      finishEngineeringStep(rows, workspaceRevision, () => projectCoordinator.getWorkspaceSnapshot())
       : executionAgent && projectCoordinator ? createProjectFinishGuard({
       goal: gameGoal,
       buildsRemaining: () => Math.max(0, MAX_PROJECT_BUILD_ATTEMPTS - projectBuildAttempts)
     }) : null,
     getWorkspaceRevision: typeof projectCoordinator?.getWorkspaceSnapshot === 'function'
       ? async ({ tool }) => {
-          if (!REVISION_BOUND_TOOLS.has(tool)) return null;
-          const snapshot = await projectCoordinator.getWorkspaceSnapshot();
-          return snapshot?.revision;
+          return REVISION_BOUND_TOOLS.has(tool) ? readRevision() : null;
         }
       : null,
     policy: chatAgentPolicy({ message: policyMessage, ownerGoal, modelProvider: localModelSelected ? 'ollama' : 'xai', remainingHostMs: Number.isFinite(hostDeadlineAt) ? Math.max(0, hostDeadlineAt - Date.now()) : undefined }),

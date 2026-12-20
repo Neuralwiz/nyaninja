@@ -1382,3 +1382,28 @@ test('tool budget exhaustion saves a complete batch checkpoint without dispatchi
  assert.ok(saved);
  assert.equal(result.checkpointSaved,true);
 });
+
+test('revision drift at resume remaps before planning with spent budget and current feedback',async()=>{
+ const runId='remap-checkpoint',goal='Repair the utility';
+ const journal=new RunJournal({runId});
+ await journal.append({kind:'tool',name:'workspace_analyze_project',status:'ok',output:{revision:1}});
+ const registry=new ToolRegistry().register({
+  name:'workspace_analyze_project',description:'Inspect workspace',risk:'read',execute:async()=>({revision:2,entry:'new.mjs'})
+ });
+ let saved,seen;
+ const checkpointStore={
+  async get(){return {version:1,checkpoint:{runId,sequence:1,nextStep:2,toolCalls:1,workspaceRevision:1,
+   goalDigest:createHash('sha256').update(goal).digest('hex'),messages:[{role:'user',content:'stale source'}],baseMessages:[]}};},
+  async save({checkpoint}){saved=checkpoint;return {saved:true,version:2};},
+  async clear(){return {cleared:true};}
+ };
+ const result=await runAgent({runId,goal,journal,registry,authorizeTool:allow,answerPolicy,checkpointStore,
+  initialInspection:'workspace_analyze_project',getWorkspaceRevision:async()=>2,
+  projectFeedback:(rows,revision)=>({revision,readCount:rows.filter(r=>r.kind==='tool').length}),
+  model:{complete:async({messages})=>{seen=JSON.stringify(messages);return {kind:'final',text:'Done.'};}}});
+ assert.equal(result.status,'completed');
+ assert.equal(saved.toolCalls,2);
+ assert.match(seen,/new\.mjs/);
+ assert.match(seen,/CURRENT PROJECT EVIDENCE.*readCount/);
+ assert.doesNotMatch(seen,/stale source/);
+});
