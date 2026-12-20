@@ -9,7 +9,7 @@ test('a run killed by a deploy is resumable only with a host-bound termination p
   const live = await read('../src/core/chat-live-run.mjs');
   const api = await read('../src/runner/worker-api.mjs');
   const lease = await read('../src/core/durable-object-mission-run-lease-store.mjs');
-  assert.match(host, /hostedRunEpoch: epoch, hostedRunRecoveryProof: recoveryProof/);
+  assert.match(host, /hostedRunEpoch: epoch, hostDeadlineAt, hostedRunRecoveryProof: recoveryProof/);
   assert.match(live, /schema: 'nyaninja\/live-run-termination-proof\/v1'[\s\S]{0,400}previousHostEpoch: record\.epoch[\s\S]{0,300}hostObservedIdle: pump === null && starting === null/);
   assert.match(api, /hostedRunRecoveryProof: hostedRun === true \? hostedRunRecoveryProof : null/);
   assert.match(api, /proof\.previousHostEpoch === priorLease\.hostEpoch/);
