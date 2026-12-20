@@ -652,3 +652,10 @@ html, body { background:var(--ink-0); color:var(--text-1); }
 .chat-inline-image img[hidden] { display:none; }
 
 .visual-card > img[hidden] { display:none; }
+
+/* Keep long technical references readable without widening the mobile transcript. */
+.studio .chat-message.assistant .message-body.markdown { min-width: 0; overflow-wrap: anywhere; }
+.message-body.markdown :not(pre) > code { box-decoration-break: clone; -webkit-box-decoration-break: clone; overflow-wrap: anywhere; }
+.message-body.markdown li > p { margin-block: .25em; }
+.message-body.markdown .chat-inline-image { max-width: 100%; }
+.message-body.markdown .chat-inline-image img { max-width: 100%; height: auto; }
