@@ -93,6 +93,15 @@ export function shouldResumeRepairVerification(message = '') {
     /\b(?:fortsätt(?:a)?\s+(?:med|uppdraget|arbetet)|slutför\s+(?:uppdraget|arbetet|det)|verifiera\s+(?:ändringen|reparationen|det)|testa\s+igen|fixa\s+(?:det|felet|buggen)|reparera\s+(?:det|felet)|åtgärda\s+(?:felet|buggen))\b/i.test(value);
 }
 
+/** Only an established mission supplies historical intent; ordinary questions stay independent. */
+export function missionPolicyMessage({message='',ownerGoal='',hasMission=false,resumed=false}={}) {
+  const current=String(message??'').trim();
+  const original=String(ownerGoal??'').trim();
+  if(!hasMission||!original||original===current)return current;
+  if(!resumed&&!shouldResumeRepairVerification(current))return current;
+  return original+'\n'+current;
+}
+
 export function chatModelForMessage({ message = '' } = {}) {
   const value = String(message ?? '').trim();
   if (!value || (isQuickBoundedGameRequest(value) && !isBrowserExecutionRequest(value))) return 'grok-4.3';
