@@ -23,3 +23,10 @@ test('new mission goal cannot inherit stale next action',()=>{
  assert.equal(next.nextStep,'');
  assert.equal(previous.nextStep,'Edit old file');
 });
+
+test('replanning preserves omitted unfinished work',()=>{
+ const previous=applyPlanUpdate(createMissionMemory({goal:'Audit repository'}),{plan:[{title:'Inspect API',status:'in_progress'},{title:'Run tests',status:'pending'}]}).memory;
+ const result=applyPlanUpdate(previous,{plan:[{title:'Inspect API',status:'done'},{title:'Fix bug',status:'in_progress'}]});
+ assert.ok(result.corrections.includes('OPEN_PLAN_STEPS_OMITTED'));
+ assert.equal(result.memory.plan.find(s=>s.title==='Run tests').status,'pending');
+});
