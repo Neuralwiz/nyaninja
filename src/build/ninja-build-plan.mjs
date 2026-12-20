@@ -294,11 +294,46 @@ export function classifyNinjaBuildFailure({ stdout = '', stderr = '', exitCode =
   };
 }
 
+const BUILD_ROOT = /^[A-Za-z0-9._-]{1,80}$/;
+
+/** Files under one build root, with that prefix removed so the plan sees a normal package. */
+export function filesForBuildRoot(files, buildRoot = '') {
+  if (!buildRoot) return files;
+  if (!BUILD_ROOT.test(buildRoot)) fail('BUILD_ROOT_INVALID');
+  const prefix = buildRoot + '/';
+  return (Array.isArray(files) ? files : [])
+    .filter(file => typeof file?.path === 'string' && file.path.startsWith(prefix))
+    .map(file => ({ ...file, path: file.path.slice(prefix.length) }));
+}
+
+function rootMentioned(root, taskText) {
+  const text = String(taskText ?? '').toLowerCase();
+  const name = root.toLowerCase();
+  const short = name.replace(/-app$/, '');
+  return text.includes(name) || (short.length >= 3 && text.includes(short));
+}
+
+/**
+ * A product turn must not rebuild a leftover root game when the requested app
+ * lives in one nested package. Game turns keep the workspace root.
+ */
+export function selectBuildRoot(files, { productTask = false, taskText = '' } = {}) {
+  if (!productTask) return '';
+  const paths = (Array.isArray(files) ? files : []).map(file => file?.path).filter(path => typeof path === 'string');
+  const nested = [...new Set(paths
+    .filter(path => /^[A-Za-z0-9._-]+\/package\.json$/.test(path))
+    .map(path => path.split('/')[0]))];
+  const mentioned = nested.filter(root => rootMentioned(root, taskText));
+  if (mentioned.length === 1) return mentioned[0];
+  if (!paths.includes('package.json') && nested.length === 1) return nested[0];
+  return '';
+}
+
 /** Execute a compiled plan through an injected isolated command adapter. */
 export async function runNinjaBuildPlan({
-  files, includeTests = true, runtimeProfile = null, workspaceRevision = null, executeCommand, emit = null
+  files, buildRoot = '', includeTests = true, runtimeProfile = null, workspaceRevision = null, executeCommand, emit = null
 } = {}) {
-  const plan = createNinjaBuildPlan({ files, includeTests, runtimeProfile });
+  const plan = createNinjaBuildPlan({ files: filesForBuildRoot(files, buildRoot), includeTests, runtimeProfile });
   if (plan.mode !== 'standalone_html' && typeof executeCommand !== 'function') fail('BUILD_EXECUTOR_REQUIRED');
   const baseline = new Map();
   for (const file of files) {

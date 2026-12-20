@@ -152,8 +152,11 @@ const CAPTURE_BUILD_ARTIFACTS_SCRIPT = [
   "data = json.load(sys.stdin)",
   "files, total, complete = [], 0, True",
   "max_files, max_file, max_total = 100, 2097152, 8388608",
+  "prefix = data.get('root') if isinstance(data, dict) else ''",
+  "prefix = prefix if isinstance(prefix, str) and prefix and '/' not in prefix and prefix not in ('.', '..') else ''",
+  "output_base = workspace / prefix if prefix else workspace",
   "for output_root in ('dist', 'build'):",
-  "    root = workspace / output_root",
+  "    root = output_base / output_root",
   "    if not root.exists(): continue",
   "    if root.is_symlink() or not root.is_dir(): complete = False; continue",
   "    for base, dirs, names in os.walk(root, followlinks=False):",
@@ -169,7 +172,7 @@ const CAPTURE_BUILD_ARTIFACTS_SCRIPT = [
   "            path = current / name",
   "            if path.is_symlink() or not path.is_file(): complete = False; continue",
   "            if name.startswith('.') or name.lower().endswith('.map'): continue",
-  "            rel = path.relative_to(workspace).as_posix()",
+  "            rel = path.relative_to(output_base).as_posix()",
   "            try: raw = path.read_bytes()",
   "            except Exception: complete = False; continue",
   "            if len(raw) > max_file or total + len(raw) > max_total or len(files) >= max_files:",
@@ -730,14 +733,15 @@ export class NyaNinjaExecutionAgent extends Agent {
     return execution;
   }
 
-  async captureBuildArtifactsSerial({ workspaceRevision, planDigest } = {}) {
+  async captureBuildArtifactsSerial({ workspaceRevision, planDigest, buildRoot = "" } = {}) {
     if (typeof planDigest !== "string" || !/^[a-f0-9]{64}$/.test(planDigest) ||
-        (typeof workspaceRevision !== "string" && !Number.isSafeInteger(workspaceRevision))) {
+        (typeof workspaceRevision !== "string" && !Number.isSafeInteger(workspaceRevision)) ||
+        (buildRoot !== "" && !/^[A-Za-z0-9._-]{1,80}$/.test(buildRoot))) {
       throw new Error("BUILD_ARTIFACT_BINDING_INVALID");
     }
     const container = await this.ensureContainer();
     const process = await container.exec(["python3", "-c", CAPTURE_BUILD_ARTIFACTS_SCRIPT], {
-      cwd: "/workspace", stdin: byteStream({})
+      cwd: "/workspace", stdin: byteStream({ root: buildRoot })
     });
     const output = await process.output();
     if (output.exitCode !== 0) throw new Error("BUILD_ARTIFACT_EXPORT_FAILED");
@@ -1022,17 +1026,35 @@ export class NyaNinjaExecutionAgent extends Agent {
       let guard = null;
       try {
         guard = await this.createMissionFenceGuard(missionFence);
-        const scope = await this.browserTabScopeStore.get({ missionFence });
-        const preflightCode = scope
+        const readPayload = result => {
+          const body = result?.result;
+          if (body?.nyaninja && typeof body.nyaninja === "object") return body.nyaninja;
+          if (body?.result?.nyaninja && typeof body.result.nyaninja === "object") return body.result.nyaninja;
+          if (body && typeof body === "object" && (body.scope || body.error)) return body;
+          return null;
+        };
+        const runPreflight = async code => {
+          const preflight = await this.executeBrowserProgram(code, guard);
+          const payload = preflight?.status === "completed" ? readPayload(preflight) : null;
+          return { preflight, payload };
+        };
+        let scope = await this.browserTabScopeStore.get({ missionFence });
+        let { preflight, payload } = await runPreflight(scope
           ? buildTabsProgram({ op: "restore", targetId: scope.activeTargetId ?? scope.rootTargetId, scope })
-          : buildTabsProgram({ op: "new_root" });
-        const preflight = await this.executeBrowserProgram(preflightCode, guard);
-        const payload = preflight?.status === "completed" ? preflight.result?.nyaninja : null;
+          : buildTabsProgram({ op: "new_root" }));
+        if (scope && (!payload || payload.error || !payload.scope)) {
+          await this.browserTabScopeStore.clear({ missionFence });
+          scope = null;
+          ({ preflight, payload } = await runPreflight(buildTabsProgram({ op: "new_root" })));
+        }
         if (!payload || payload.error || !payload.scope) {
           if (payload?.error === "BROWSER_TAB_SCOPE_LOST" || payload?.error === "BROWSER_TAB_SCOPE_UNAVAILABLE") {
             await this.browserTabScopeStore.clear({ missionFence });
           }
-          throw new Error(payload?.error ?? "BROWSER_TAB_SCOPE_PREFLIGHT_FAILED");
+          const reason = payload?.error
+            ?? (typeof preflight?.error === "string" && /^[A-Z0-9_:-]{1,120}$/.test(preflight.error) ? preflight.error : null)
+            ?? "BROWSER_TAB_SCOPE_PREFLIGHT_FAILED";
+          throw new Error(reason);
         }
         await this.browserTabScopeStore.set({ scope: payload.scope, missionFence });
         const result = await this.executeBrowserProgram(code, guard);
