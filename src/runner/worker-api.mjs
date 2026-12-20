@@ -4807,7 +4807,10 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
             }
             else if (event.type === 'agent.run_budget_exhausted') send('status', {
               phase: 'run_budget_exhausted', tone: 'warning',
-              label: 'Körningens tidsbudget är slut · sparade ändringar behålls och återstående arbete är inte verifierat'
+              reason: event.reason ?? 'RUN_TIME_BUDGET',
+              label: event.reason === 'COST_CEILING_EXCEEDED'
+                ? 'Uppdragets kostnadsgräns nåddes'
+                : 'Körningens tidsbudget är slut · återstående arbete är inte verifierat'
             });
             else if (event.type === 'agent.model_failed') send('status', {
               phase: 'model_failed', tone: 'error',
@@ -5133,7 +5136,19 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
           }
           if (candidates) answer += '\n\nKällorna nedan är underlag för fortsatt granskning, inte ett verifierat slutsvar.';
         }
+        else if (result.reason === 'RUN_TIME_BUDGET') {
+          const read = sourcesReadFromReceipts(result.receipts);
+          answer = read.length
+            ? 'Jag hann läsa ' + read.length + ' webbkällor innan körtiden tog slut.'
+            : 'Körtiden tog slut innan jag kunde slutföra uppdraget.';
+          answer += '\n\nAnalysen är inte färdig.';
+        }
         else answer = 'Agentkörningen stoppades säkert (' + String(result.reason || result.status) + '). Inga obekräftade åtgärder rapporteras som utförda.';
+        if (['COST_CEILING_EXCEEDED', 'RUN_TIME_BUDGET'].includes(result.reason)) {
+          const read = sourcesReadFromReceipts(result.receipts);
+          if (read.length) answer += '\n\n**Lästa källor:**\n' + read.slice(0, 8).map(source =>
+            '- ' + source.url).join('\n');
+        }
         send('done', { status: result.status, reason: result.reason ?? null, answer, projectOutcome: result.projectOutcome, runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: sources.slice(0, 8), sourcesRead: sourcesReadFromReceipts(result.receipts), sourceCheck: result.sourceCheck ?? null, suggestions: Array.isArray(result.suggestions) ? result.suggestions.slice(0, 3) : [], receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
         if (!closed) controllerStream.close();
       } catch (error) {
