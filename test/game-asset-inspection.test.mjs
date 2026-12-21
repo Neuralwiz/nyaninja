@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { decodeRaster, encodePng } from '../src/core/game-asset-raster-tools.mjs';
-import { createGameAssetInspectionTool, inspectGameAssetPixels } from '../src/core/game-asset-inspection.mjs';
+import { createGameAssetInspectionTool, diagnoseGameAssetVisual, inspectGameAssetPixels } from '../src/core/game-asset-inspection.mjs';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 async function keyedSprite() {
@@ -21,7 +21,7 @@ async function transparentSprite() {
   const width = 8, height = 8, data = new Uint8ClampedArray(width * height * 4);
   for (let y = 2; y < 6; y++) for (let x = 2; x < 6; x++) {
     const i = (y * width + x) * 4;
-    data[i] = 220; data[i + 1] = 40; data[i + 2] = 30; data[i + 3] = 255;
+    data[i] = 245; data[i + 1] = 245; data[i + 2] = 240; data[i + 3] = 255;
   }
   return encodePng({ width, height, data });
 }
@@ -32,7 +32,7 @@ async function transparentMagentaSprite() {
   }
   for (let y = 2; y < 6; y++) for (let x = 2; x < 6; x++) {
     const i = (y * width + x) * 4;
-    data[i] = 220; data[i + 1] = 40; data[i + 2] = 30; data[i + 3] = 255;
+    data[i] = 245; data[i + 1] = 245; data[i + 2] = 240; data[i + 3] = 255;
   }
   return encodePng({ width, height, data });
 }
@@ -76,6 +76,9 @@ test('pixel inspection detects a magenta matte despite sparse edge alpha', async
   assert.ok(result.issues.includes('MAGENTA_KEY_BACKGROUND_REMAINS'));
   assert.deepEqual(result.visibleBounds, { x: 5, y: 3, width: 6, height: 11 });
   assert.equal(result.boundsMethod, 'border-colour-distance-heuristic');
+  assert.equal(result.diagnosis.cause, 'matte');
+  assert.equal(result.diagnosis.cheapestAction, 'game_asset_process:cutout');
+  assert.equal(result.diagnosis.paidGeneration, false);
 });
 
 test('pixel inspection uses alpha bounds for already transparent artwork', async () => {
@@ -84,6 +87,10 @@ test('pixel inspection uses alpha bounds for already transparent artwork', async
   assert.equal(result.alpha.transparentRatio, 0.75);
   assert.deepEqual(result.visibleBounds, { x: 2, y: 2, width: 4, height: 4 });
   assert.equal(result.issues.includes('MAGENTA_KEY_BACKGROUND_REMAINS'), false);
+  assert.ok(result.readability.edgeContrastScore >= 0.35);
+  assert.equal(result.readability.boundingBoxUtilization, 0.25);
+  assert.equal(result.diagnosis.paidGeneration, false);
+  assert.equal(result.diagnosis.cheapestAction, 'check_runtime_scale_camera_contrast_or_binding');
 });
 
 test('pixel inspection does not mistake transparent magenta RGB for a visible matte', async () => {
@@ -105,8 +112,39 @@ test('asset inspection verifies exact R2 bytes and performs no writes or provide
   assert.equal(result.status, 'inspected');
   assert.equal(result.inspected, 1);
   assert.equal(result.assets[0].issues.includes('MAGENTA_KEY_BACKGROUND_REMAINS'), true);
+  assert.equal(result.assets[0].diagnosis.paidGeneration, false);
   assert.equal(setupResult.reads, 1);
   assert.equal(setupResult.writes, 0);
+});
+
+test('visual diagnosis prefers raster repair over paid regeneration', () => {
+  const diagnosis = diagnoseGameAssetVisual({ issues: ['CHROMA_KEY_BLEED'], alphaBased: true });
+  assert.equal(diagnosis.cause, 'chroma_bleed');
+  assert.equal(diagnosis.cheapestAction, 'game_asset_process:cutout');
+  assert.equal(diagnosis.paidGeneration, false);
+  assert.equal(diagnosis.runtimeScale, 'not_run');
+});
+
+test('pixel inspection flags chroma bleed and low edge contrast on transparent sprites', async () => {
+  const width = 8, height = 8;
+  const bleed = new Uint8ClampedArray(width * height * 4);
+  const dull = new Uint8ClampedArray(width * height * 4);
+  for (let y = 2; y < 6; y++) for (let x = 2; x < 6; x++) {
+    const i = (y * width + x) * 4;
+    const edge = x === 2 || y === 2 || x === 5 || y === 5;
+    bleed[i] = edge ? 255 : 40; bleed[i + 1] = edge ? 0 : 180; bleed[i + 2] = edge ? 255 : 50;
+    bleed[i + 3] = edge ? 180 : 255;
+    dull[i] = 36; dull[i + 1] = 36; dull[i + 2] = 36; dull[i + 3] = 255;
+  }
+  const bleedResult = inspectGameAssetPixels({ width, height, data: bleed });
+  assert.ok(bleedResult.issues.includes('CHROMA_KEY_BLEED'));
+  assert.equal(bleedResult.diagnosis.cause, 'chroma_bleed');
+  assert.equal(bleedResult.diagnosis.paidGeneration, false);
+  const dullResult = inspectGameAssetPixels({ width, height, data: dull });
+  assert.ok(dullResult.issues.includes('EDGE_CONTRAST_LOW'));
+  assert.equal(dullResult.diagnosis.cause, 'asset_contrast');
+  assert.equal(dullResult.diagnosis.cheapestAction, 'game_asset_process:outline');
+  assert.equal(dullResult.diagnosis.paidGeneration, false);
 });
 
 test('asset inspection refuses stale hashes before reading binary content', async () => {

@@ -106,6 +106,37 @@ export function inspectGameAssetPixels(image) {
   const magentaRatio = Number((magentaPixels / total).toFixed(4));
   const magentaBorderRatio = Number((magentaBorderSamples / Math.max(1, opaqueBorderSamples)).toFixed(4));
   const uniformBorderRatio = Number((uniformBorderSamples / Math.max(1, opaqueBorderSamples)).toFixed(4));
+  const lum = i => (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255;
+  const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+  let edgeContrast = 0, edgeSamples = 0, bleed = 0, semiEdges = 0;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      const alpha = data[i + 3];
+      if (alpha <= 16) continue;
+      let edge = false;
+      for (const [dx, dy] of dirs) {
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+        const ni = (ny * width + nx) * 4;
+        if (data[ni + 3] <= 16) {
+          edgeContrast += Math.abs(lum(i) - lum(ni));
+          edgeSamples++;
+          edge = true;
+        }
+      }
+      if (edge && alpha < 250) {
+        semiEdges++;
+        const r = data[i], g = data[i + 1], b = data[i + 2];
+        if ((g > r * 1.25 && g > b * 1.25) || (r > g * 1.25 && b > g * 1.25)) bleed++;
+      }
+    }
+  }
+  const readability = {
+    edgeContrastScore: edgeSamples ? Number((edgeContrast / edgeSamples).toFixed(4)) : 0,
+    chromaKeyBleedScore: semiEdges ? Number((bleed / semiEdges).toFixed(4)) : 0,
+    boundingBoxUtilization: boundsAreaRatio
+  };
   const issues = [];
   if (!bounds) issues.push('NO_VISIBLE_PIXELS');
   if (transparentRatio < 0.02 && magentaBorderRatio >= 0.6) issues.push('MAGENTA_KEY_BACKGROUND_REMAINS');
@@ -113,6 +144,9 @@ export function inspectGameAssetPixels(image) {
   if (bounds && (bounds.x === 0 || bounds.y === 0 || bounds.x + bounds.width >= width || bounds.y + bounds.height >= height)) {
     issues.push('SUBJECT_TOUCHES_FRAME_EDGE');
   }
+  if (alphaBased && readability.chromaKeyBleedScore > 0.12) issues.push('CHROMA_KEY_BLEED');
+  if (alphaBased && edgeSamples > 0 && readability.edgeContrastScore < 0.35) issues.push('EDGE_CONTRAST_LOW');
+  if (bounds && boundsAreaRatio < 0.08) issues.push('BOUNDS_UNDERFILLED');
   return {
     dimensions: { width, height, aspectRatio: Number((width / height).toFixed(4)) },
     alpha: {
@@ -131,10 +165,59 @@ export function inspectGameAssetPixels(image) {
     visiblePixelRatio: Number((visiblePixels / total).toFixed(4)),
     boundsAreaRatio,
     boundsMethod: alphaBased ? 'alpha-channel' : 'border-colour-distance-heuristic',
+    readability,
     issues,
+    diagnosis: diagnoseGameAssetVisual({ issues, readability, alphaBased }),
     limitations: alphaBased
       ? ['Bounds use alpha only; semantic foot contact and intended world scale are not inferred.']
       : ['Opaque-image bounds are a border-colour heuristic; busy backgrounds can make bounds inconclusive.']
+  };
+}
+
+/**
+ * Choose the cheapest repair from pixel evidence. Paid regeneration stays last:
+ * a leftover matte, bleed, framing or contrast defect is not proof that a new
+ * image is required. Runtime scale, camera and scene contrast stay not_run here.
+ */
+export function diagnoseGameAssetVisual({ issues = [], readability = null, alphaBased = false } = {}) {
+  const found = Array.isArray(issues) ? issues : [];
+  if (found.includes('NO_VISIBLE_PIXELS')) {
+    return {
+      cause: 'empty_asset', cheapestAction: 'replace_or_regenerate_after_hash_check',
+      paidGeneration: 'last_resort', runtimeScale: 'not_run', sceneContrast: 'not_run'
+    };
+  }
+  if (found.includes('MAGENTA_KEY_BACKGROUND_REMAINS') || found.includes('OPAQUE_UNIFORM_BORDER_BACKGROUND')) {
+    return {
+      cause: 'matte', cheapestAction: 'game_asset_process:cutout',
+      paidGeneration: false, runtimeScale: 'not_run', sceneContrast: 'not_run'
+    };
+  }
+  if (found.includes('CHROMA_KEY_BLEED')) {
+    return {
+      cause: 'chroma_bleed', cheapestAction: 'game_asset_process:cutout',
+      paidGeneration: false, runtimeScale: 'not_run', sceneContrast: 'not_run'
+    };
+  }
+  if (found.includes('SUBJECT_TOUCHES_FRAME_EDGE') || found.includes('BOUNDS_UNDERFILLED')) {
+    return {
+      cause: 'framing', cheapestAction: 'game_asset_process:trim',
+      paidGeneration: false, runtimeScale: 'not_run', sceneContrast: 'not_run'
+    };
+  }
+  if (found.includes('EDGE_CONTRAST_LOW')) {
+    return {
+      cause: 'asset_contrast', cheapestAction: 'game_asset_process:outline',
+      paidGeneration: false, runtimeScale: 'not_run', sceneContrast: 'not_run'
+    };
+  }
+  return {
+    cause: alphaBased ? 'pixels_clean' : 'pixels_inconclusive',
+    cheapestAction: 'check_runtime_scale_camera_contrast_or_binding',
+    paidGeneration: false,
+    runtimeScale: 'not_run',
+    sceneContrast: 'not_run',
+    readability: readability ?? null
   };
 }
 
@@ -145,7 +228,7 @@ export function createGameAssetInspectionTool({ projectCoordinator, bucket, proj
 
   return {
     name: 'game_asset_inspect',
-    description: 'Read-only inspection of up to four existing project-owned PNG/JPEG game assets. Verifies R2 bytes against the exact asset SHA-256, then reports pixel dimensions, alpha coverage, estimated border colour, remaining magenta/chroma coverage, visible bounds and frame-edge issues. No files are written and no image provider is called. Use before deciding whether to reuse, process, edit or replace an existing asset; WebP/AVIF are reported unsupported rather than guessed.',
+    description: 'Read-only inspection of up to four existing project-owned PNG/JPEG game assets. Verifies R2 bytes against the exact asset SHA-256, then reports pixel dimensions, alpha coverage, estimated border colour, remaining magenta/chroma coverage, visible bounds, edge contrast, chroma bleed and a cheapest-repair diagnosis. No files are written and no image provider is called. Use before deciding whether to reuse, process, edit or replace an existing asset; WebP/AVIF are reported unsupported rather than guessed.',
     risk: 'read',
     version: '1.0.0',
     capabilities: ['workspace.read'],
@@ -222,7 +305,7 @@ export function createGameAssetInspectionTool({ projectCoordinator, bucket, proj
         inspected: results.filter(row => row.status === 'inspected').length,
         unsupported: results.filter(row => row.status === 'unsupported').length,
         assets: results,
-        nextStep: 'Use these measurements with the actual game binding and rendered browser evidence. For remaining magenta on an opaque sprite, first verify that the game loads it through NyaKit.loadSprite or create a transparent derivative with game_asset_process cutout. Do not call a paid image tool merely to remove a flat background or correct dimensions.'
+        nextStep: 'Use these measurements with the actual game binding and rendered browser evidence. Follow each asset diagnosis: cutout, trim or outline before any paid image call. If pixels are clean, check runtime scale, pivot, camera, lighting and scene contrast before regenerating. Do not call a paid image tool merely to remove a flat background or correct dimensions.'
       };
     }
   };

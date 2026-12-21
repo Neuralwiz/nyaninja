@@ -364,6 +364,7 @@ test("Continuing or improving a game never silently creates a new project", () =
     assert.equal(requestsNewProject(prompt), true, prompt);
   }
   assert.match(appScript, /function submitNewProjectPrompt\(message,resumed=false\)/);
+  assert.match(appScript, /const title=startScreenActive\(\)\?"":stored;/, "the empty start screen does not keep a leftover project title");
 });
 test("Game library groups versions by project and exposes a real owner-authorized delete action", () => {
   assert.match(appScript, /function deleteSavedGame\(game,button\)/);
@@ -417,7 +418,7 @@ test("Studio restores the confirmed open conversation after reload without start
   assert.match(html, /if\(requestedStartupMissionId&&\/\^\[A-Za-z0-9\]/);
   assert.match(html, /if\(prior&&confirmed===prior&&\/\^\[A-Za-z0-9\]/);
   assert.match(html, /if\(!activeMissionId\)return false/, "a first visit has no active Mission to restore");
-  assert.match(html, /void restoreChatSession\(\)\.then\(async\(\)=>\{await resumeFreshProjectDraft\(\);await loadMissionLibrary\(\);workspacePanel\.refresh\(\);\}\)/);
+  assert.match(html, /void restoreChatSession\(\)\.then\(async\(\)=>\{renderProjectTitle\(\);await resumeFreshProjectDraft\(\);await loadMissionLibrary\(\);workspacePanel\.refresh\(\);\}\)/);
   assert.match(html, /setMissionLocation\(missionId\)/, "an explicitly selected conversation survives a project switch");
   assert.match(html, /setMissionLocation\(null\)/, "starting a new chat removes the old conversation deep link");
   assert.match(html, /openOtherProjectChat\(id,missionId\)[\s\S]*?switchProject\(id,\{missionId\}\)/, "opening a chat in another project carries only that explicit Mission");

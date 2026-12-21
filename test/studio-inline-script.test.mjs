@@ -224,7 +224,19 @@ test('explicit new game and project prompts switch to a clean project before the
   for (const prompt of ['Lägg till ett nytt spel-läge i det här spelet', 'Skapa en ny fiende i projektet', 'Fortsätt med mitt befintliga spel', 'Create a new game mode in this project']) {
     assert.equal(detect(prompt), false, prompt);
   }
-  assert.match(source, /if\(message&&requestsNewProject\(message\)\)\{startNewProject\(\{prompt:message\}\);return;\}/);
+  assert.match(source, /if\(message&&\(requestsNewProject\(message\)\|\|startsFreshGameFromStartScreen\(message\)\)\)\{startNewProject\(\{prompt:message\}\);return;\}/);
+  const freshStart = source.indexOf('function startsFreshGameFromStartScreen(');
+  const freshEnd = source.indexOf('function submitNewProjectPrompt(', freshStart);
+  assert.ok(freshStart >= 0 && freshEnd > freshStart);
+  const startsFresh = new Function(
+    'startScreenActive', 'knownProjects', 'projectId',
+    source.slice(freshStart, freshEnd) + '\nreturn startsFreshGameFromStartScreen;'
+  )(() => true, () => [{ id: 'p1', title: 'Askvakt' }], 'p1');
+  assert.equal(startsFresh('Skapa ett originellt spel med en röd panda'), true);
+  assert.equal(startsFresh('Create a new game mode in this project'), false);
+  assert.equal(startsFresh('Fortsätt med mitt befintliga spel'), false);
+  assert.match(source, /function startScreenActive\(\)\{return !\$\("#chatLog"\)\?\.classList\.contains\("active"\);\}/);
+  assert.match(source, /const title=startScreenActive\(\)\?"":stored;/);
   assert.match(source, /switchProject\(id,\{newChat:true,draft:prompt\}\)/);
   assert.match(source, /localStorage\.getItem\("nyaninja\.project\.v1"\)!==id/);
   assert.match(source, /pending\.projectId!==projectId/);

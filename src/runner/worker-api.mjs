@@ -81,6 +81,7 @@ import { gameProductionGuidance, slotProductionGuidance, isExplicitSlotRequest }
 import { inspectGameProject } from '../core/game-project-inspector.mjs';
 import { inspectSlotProject } from '../adapters/slots/slot-project-inspector.mjs';
 import { createSlotAssetPlanTool } from '../adapters/slots/slot-asset-plan.mjs';
+import { createGameAssetPlanTool } from '../core/game-asset-plan.mjs';
 import { validateGameAssetManifest } from '../core/game-asset-pipeline.mjs';
 import { searchProjectWorkspace } from '../core/project-workspace-search.mjs';
 import { inspectProjectIntelligence } from '../core/project-intelligence.mjs';
@@ -3264,6 +3265,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           };
         }
       });
+      registry.register(createGameAssetPlanTool({
+        projectCoordinator, projectId,
+        getRunBudget: () => ({ generationCallsThisRun: gameAssetGenerationCalls, failedCallsThisRun: gameAssetFailedCalls, failedCallLimit: MAX_GAME_ASSET_FAILED_CALLS_PER_RUN })
+      }));
       registry.register({
         name: 'game_asset_list',
         idempotency: 'per_call',

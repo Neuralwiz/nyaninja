@@ -415,6 +415,17 @@ test('ecosystem holdout evidence is routed into project-specific quality review'
   ]) assert.ok(guidance.includes(phrase), 'missing ecosystem-to-quality evidence bridge: ' + phrase);
 });
 
+test('general game art is planned from the brief before leftover assets are reused', () => {
+  const guidance = gameProductionGuidance();
+  for (const phrase of [
+    'GAME ASSET DEMAND PLAN',
+    'call game_asset_plan',
+    'unique silhouette',
+    'never reuse leftover art from another game',
+    'Planned, reused, generated, bound, loaded and used stay separate states'
+  ]) assert.ok(guidance.includes(phrase), 'missing game asset plan rule: ' + phrase);
+});
+
 test('game continuation is project-bound, evidence-led and does not recreate or guess the existing game', () => {
   const guidance = gameProductionGuidance();
   for (const phrase of [
