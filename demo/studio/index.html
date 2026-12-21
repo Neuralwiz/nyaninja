@@ -261,10 +261,12 @@
     <div class="mission-library-heading"><div><strong>Synka enheter</strong><span>Telefon och dator delar samma spel, chattar och projekt när de är kopplade. Befintligt arbete raderas inte.</span></div><button type="button" class="mission-library-close" id="workspaceSyncClose" aria-label="Stäng synkning">×</button></div>
     <p class="mission-library-status" id="workspaceSyncStatus" role="status">Synkar arbetsytan…</p>
     <p class="workspace-sync-recovery" id="workspaceRecoveryKey" hidden></p>
+    <button type="button" class="rail-action" id="workspaceRecoveryCopy" hidden>Kopiera nyckeln</button>
     <button type="button" class="rail-action" id="workspaceRecoveryAck" hidden>Jag har sparat nyckeln</button>
     <button type="button" class="rail-action" id="workspacePairStart">Visa kopplingskod</button>
     <p class="workspace-sync-code" id="workspacePairCode" aria-live="polite"></p>
-    <label class="workspace-sync-field">Kod från den andra enheten<input id="workspacePairInput" maxlength="8" autocomplete="one-time-code" spellcheck="false"></label>
+    <button type="button" class="rail-action" id="workspacePairCopy" hidden>Kopiera koden</button>
+    <label class="workspace-sync-field">Kod från den andra enheten<input id="workspacePairInput" maxlength="8" autocomplete="one-time-code" spellcheck="false" autocapitalize="characters"></label>
     <button type="button" class="rail-action" id="workspacePairComplete">Koppla den här enheten</button>
     <label class="workspace-sync-field">Återställningsnyckel<input id="workspaceRecoverInput" maxlength="64" autocomplete="off" spellcheck="false"></label>
     <button type="button" class="rail-action" id="workspaceRecover">Återställ arbetsytan</button>

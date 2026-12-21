@@ -25,7 +25,7 @@ Reuse the existing `RepairCoordinator` Durable Object namespace. Do not add a se
 | Conversations | Existing project Mission journal |
 | Game library | Existing per-project saved games, listed from the workspace project set |
 | Assets | Existing per-project asset inventory, shown for every claimed project |
-| Active work | Existing Mission checkpoint and journal on the shared project |
+| Active work | Existing Mission checkpoint and journal on the shared project; the workspace also records the last confirmed project and conversation so a newly paired device can open it |
 | Project memory | Existing per-project memory store |
 | Settings | Workspace settings record, currently the rail open/closed preference |
 | Live updates | Studio polls the workspace revision and refreshes lists |

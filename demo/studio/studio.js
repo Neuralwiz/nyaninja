@@ -257,6 +257,7 @@ function switchProject(id,{autoplay=null,autoplayUrl=null,newChat=false,draft=nu
  }catch{try{sessionStorage.removeItem("nyaninja.new-project-draft.v1");}catch{}toast("Kunde inte öppna ett separat projekt. Ditt nuvarande projekt är oförändrat.");return false;}
  // Only an explicitly selected conversation follows a project switch.
  setMissionLocation(missionId);
+ window.nyaNinjaRememberWorkspaceActive?.({projectId:id,missionId});
  location.reload();return true;
 }
 function startNewProject({prompt=null}={}){
@@ -1991,6 +1992,7 @@ async function consumeChatResponse(response,{missionId,attach=null,lockMission=f
     const changed=activeMissionId!==payload.missionId;
     activeMissionId=payload.missionId;announceMissionReplayContext();try{localStorage.setItem(missionStorageKey,activeMissionId);localStorage.setItem(missionConfirmationKey,activeMissionId);}catch{}
     if(changed)renderMissionLibrary();
+    window.nyaNinjaRememberWorkspaceActive?.();
    }
   }
   else if(event==="reset")onReset?.(payload);
@@ -3645,8 +3647,8 @@ document.addEventListener("keydown",e=>{
  if(studioOpen()){setStudioOpen(false);$("#studioToggle").focus();return;}
 });
 
-void Promise.resolve(window.nyaNinjaWorkspaceReady).catch(()=>null).then(()=>restoreChatSession()).then(async()=>{renderProjectTitle();await resumeFreshProjectDraft();await loadMissionLibrary();workspacePanel.refresh();});
-window.addEventListener("nyaninja:workspace",()=>{loadMissionLibrary();if(!$("#gameLibrary").hidden)loadGameLibrary();});
+void Promise.resolve(window.nyaNinjaWorkspaceReady).catch(()=>null).then(()=>restoreChatSession()).then(async()=>{renderProjectTitle();await resumeFreshProjectDraft();await loadMissionLibrary();workspacePanel.refresh();window.nyaNinjaRememberWorkspaceActive?.();});
+window.addEventListener("nyaninja:workspace",()=>{renderProjectTitle();loadMissionLibrary();loadGameLibrary();});
 {const connectionsLink=$("#connectionsLink");if(connectionsLink&&/^[a-f0-9]{32}$/.test(projectId||"")){const next=new URL("./connections.html",location.href);next.searchParams.set("projectId",projectId);if(activeMissionId)next.searchParams.set("mission",activeMissionId);connectionsLink.href=next.pathname+next.search;}}
 const connectionDraft=new URLSearchParams(location.search).get("draft");
 if(connectionDraft&&connectionDraft.length<=1200){const field=$("#commandInput");if(field&&!field.value){field.value=connectionDraft;field.dispatchEvent(new Event("input",{bubbles:true}));}}
