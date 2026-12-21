@@ -594,21 +594,22 @@ export async function locateInvestigationImplementation({ goal, observer } = {})
   });
 }
 
-function operatorObservationText(journal, answer) {
+function operatorObservationText(journal) {
   const receipts = (journal?.entries ?? []).filter(entry =>
-    entry?.kind === 'tool' && OPERATOR_OBSERVATION_TOOLS.has(entry.name));
+    entry?.kind === 'tool' && OPERATOR_OBSERVATION_TOOLS.has(entry.name) &&
+    entry.input?.source !== 'operator_observation_bind');
   return receipts.map(entry => JSON.stringify({
     name: entry.name, status: entry.status, input: entry.input ?? null, output: entry.output ?? null
-  })).join('\n') + '\n' + String(answer ?? '');
+  })).join('\n');
 }
 
 /**
  * Bind a finished Operator run to an investigation result only when the
- * Operator's own observations cite the independently located implementation.
- * The verifier may re-read source; it may not invent a successful Operator outcome.
+ * Operator's own tool observations cite the independently located implementation.
+ * A final answer, or the later bind receipt, cannot invent a successful outcome.
  */
 export async function deriveOperatorInvestigationResult({
-  journal, goal, observer, liveFetch = null, answer = ''
+  journal, goal, observer, liveFetch = null
 } = {}) {
   if (!journal || !Array.isArray(journal.entries)) fail('INVESTIGATION_JOURNAL_REQUIRED');
   let object;
@@ -635,7 +636,7 @@ export async function deriveOperatorInvestigationResult({
     catch { live = null; }
   }
 
-  const observed = operatorObservationText(journal, answer);
+  const observed = operatorObservationText(journal);
   const operatorLocated = Boolean(located.implementation?.path) && observed.includes(located.implementation.path);
   const literal = object.locator.replace(/^\/+/, '') || 'index';
   const literalMiss = (journal.entries ?? []).some(entry =>

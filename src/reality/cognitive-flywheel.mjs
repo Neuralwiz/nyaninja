@@ -32,6 +32,7 @@ function currentSkillRetrieval(journal, goal) {
 function investigationReceipts(journal) {
   return journal.entries.filter(entry =>
     entry?.kind === 'tool' &&
+    entry.input?.source !== 'operator_observation_bind' &&
     ['source_read', 'source_search', 'live_observe', 'workspace_read_file', 'workspace_search',
       'github_inspect_public_source', 'github_inspect_source'].includes(entry.name));
 }

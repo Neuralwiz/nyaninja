@@ -574,3 +574,48 @@ test('a literal Operator miss is not admitted as recovered experience', async ()
     query: 'Inspect GET /health in Neuralwiz/nyaninja and report where it is implemented.'
   })).length, 0);
 });
+
+test('a guessed implementation path in the Operator answer is not admitted', async () => {
+  const root = await fixtureRoot();
+  const observer = createLocalSourceObserver({ root });
+  const journal = new RunJournal({
+    runId: 'flywheel-operator-guess', projectId: 'project-flywheel', missionId: 'mission-operator-guess'
+  });
+  const runtime = createNyaNinjaRuntime({
+    runId: 'flywheel-operator-guess', journal, projectId: 'project-flywheel', missionId: 'mission-operator-guess',
+    investigationObserver: observer,
+    verifyPatternProof: async ({ scope }) => ({
+      verified: true, independent: true, status: 'passed', scope, verifierId: 'independent-pattern-proof'
+    }),
+    verifySkill: createIndependentSkillVerifier({ journal, observer })
+  });
+  const registry = new ToolRegistry()
+    .register({
+      name: 'workspace_read_file', version: '1.0.0', description: 'Read a workspace file.',
+      risk: 'read', capabilities: ['workspace.read'], effects: ['workspace.read'],
+      inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
+      execute: async ({ path }) => observer.read(path)
+    });
+  let step = 0;
+  await runtime.runAgent({
+    runId: 'flywheel-operator-guess',
+    goal: 'Inspect GET /health in Neuralwiz/nyaninja and report where it is implemented.',
+    registry,
+    authorizeTool: async () => ({ allowed: true }),
+    answerPolicy: { validate: async () => ({ ok: true }), strip: async text => text },
+    model: {
+      complete: async () => {
+        step += 1;
+        if (step === 1) {
+          return { kind: 'tool_calls', calls: [{ id: 'c1', name: 'workspace_read_file', arguments: { path: 'health' } }] };
+        }
+        return { kind: 'final', text: 'GET /health is implemented in src/runner/worker-api.mjs.' };
+      }
+    }
+  });
+  const closed = journal.entries.findLast(entry => entry.name === 'cognition.flywheel_closed');
+  assert.notEqual(closed.output.admittedStatus, 'proven_in_scope');
+  assert.equal((await runtime.cognitiveSkillEngine.retrieveSkills({
+    query: 'Inspect GET /health in Neuralwiz/nyaninja and report where it is implemented.'
+  })).length, 0);
+});
