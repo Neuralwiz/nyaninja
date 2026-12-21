@@ -2544,7 +2544,7 @@ function gameCard(game,{compact=false}={}){
  if(game.thumbnailUrl){const img=document.createElement("img");img.alt="";img.loading="lazy";img.decoding="async";img.src=game.thumbnailUrl;img.addEventListener("error",()=>img.remove(),{once:true});thumb.append(img);}
  else{const glyph=document.createElement("span");glyph.className="game-card-glyph";glyph.textContent=game.kind==="slot"?"◆":"▶";thumb.append(glyph);}
  const badges=document.createElement("span");badges.className="game-card-badges";
- if(game.kind==="slot"){const b=document.createElement("span");b.className="game-badge slot";b.textContent="SLOT"+(Number.isFinite(game.rtp)?(compact?" · ":" · RTP ")+(Math.round(game.rtp*1000)/10).toLocaleString("sv-SE")+" %":"");badges.append(b);}
+ if(game.kind==="slot"){const b=document.createElement("span");b.className="game-badge slot";b.textContent="Slot"+(Number.isFinite(game.rtp)?(compact?" · ":" · RTP ")+(Math.round(game.rtp*1000)/10).toLocaleString("sv-SE")+" %":"");badges.append(b);}
  if(GAME_VERDICT_LABEL[game.verdict]){const b=document.createElement("span");b.className="game-badge verdict "+game.verdict;const ratio=Number.isSafeInteger(game.proven)&&Number.isSafeInteger(game.total)&&game.total?game.proven+"/"+game.total:"";b.textContent=compact?(game.verdict==="proven"?"✓ ":game.verdict==="partial"?"◐ ":"")+(ratio||GAME_VERDICT_LABEL[game.verdict]):GAME_VERDICT_LABEL[game.verdict]+(ratio?" "+ratio:"");b.title=GAME_VERDICT_LABEL[game.verdict]+(ratio?" "+ratio:"");badges.append(b);}
  thumb.append(badges);
  const copy=document.createElement("span");copy.className="game-card-copy";
@@ -2567,7 +2567,7 @@ function gameCard(game,{compact=false}={}){
 function renderGameLibrary(){
  const list=$("#gameLibraryList");list.replaceChildren();
  if(!gameLibraryItems.length){
-  const empty=document.createElement("div");empty.className="mission-library-empty";empty.textContent="Inga spelversioner ännu. Fortsätt utveckla ett befintligt projekt eller skapa ett separat projekt när du verkligen vill börja om.";list.append(empty);renderRecentGames();return;
+  const empty=document.createElement("div");empty.className="mission-library-empty";empty.textContent="Inga sparade spel ännu.";list.append(empty);renderRecentGames();return;
  }
  const groups=new Map();
  for(const game of gameLibraryItems){const key=game.projectId||"unknown";if(!groups.has(key))groups.set(key,[]);groups.get(key).push(game);}
@@ -2608,12 +2608,12 @@ async function loadGameLibrary(){
   gameLibraryItems=results.flat().sort((a,b)=>(b.savedAt||Date.parse(b.updatedAt||"")||0)-(a.savedAt||Date.parse(a.updatedAt||"")||0));
   $("#gameLibraryStatus").textContent=gameLibraryItems.length
    ?gameLibraryItems.length+" versioner i "+new Set(gameLibraryItems.map(item=>item.projectId)).size+" projekt"
-   :"Inga startbara spel ännu";
+   :"";
   renderGameLibrary();
  }catch{
-  gameLibraryItems=[];$("#gameLibraryStatus").textContent="Spelbiblioteket kunde inte läsas";
+  gameLibraryItems=[];  $("#gameLibraryStatus").textContent="";
   $("#gameLibraryList").replaceChildren();
-  const note=document.createElement("div");note.className="mission-library-empty";note.textContent="Projektägarskapet kunde inte verifieras eller spelbiblioteket är tillfälligt otillgängligt.";$("#gameLibraryList").append(note);
+  const note=document.createElement("div");note.className="mission-library-empty";note.textContent="Spelen kunde inte läsas just nu.";$("#gameLibraryList").append(note);
  }finally{gameLibraryLoading=false;}
 }
 function setGameLibraryOpen(open){
