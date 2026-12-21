@@ -11,6 +11,14 @@ if (projectLabel) {
     ? 'Projekt ' + projectId.slice(0, 8) + ' · GitHub binds hit, inte till hela kontot.'
     : 'Öppna studion för att binda anslutningen till ett projekt.';
 }
+const studioReturn = (() => {
+  const next = new URL('./index.html', location.href);
+  if (/^[a-f0-9]{32}$/.test(projectId)) next.searchParams.set('projectId', projectId);
+  const mission = params.get('mission');
+  if (mission && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(mission)) next.searchParams.set('mission', mission);
+  return next.pathname + next.search;
+})();
+for (const link of [$('#connectionsHome'), $('#connectionsBack')]) if (link) link.href = studioReturn;
 const base = '/v1/projects/' + encodeURIComponent(projectId) + '/connections/github';
 const status = $('#githubStatusText');
 const statusWrap = $('#githubStatus');

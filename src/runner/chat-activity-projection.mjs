@@ -1,4 +1,5 @@
 import { MISSION_ACTIVITY_DETAIL_KEYS } from '../core/mission-state.mjs';
+import { redactSensitiveText } from '../core/secret-redaction.mjs';
 
 const CHAT_AGENT_ACTIVITY_TYPES = new Set([
   'agent.step_started', 'agent.model_started', 'agent.model_progress', 'agent.model_output_progress', 'agent.model_completed', 'agent.model_retry',
@@ -40,6 +41,23 @@ function safeChatActivityText(value, maxLength = 180) {
   if (typeof value !== 'string') return null;
   const text = value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
   return text ? text.slice(0, maxLength) : null;
+}
+
+const OWNER_TERMINAL_TEXT_LIMITS = Object.freeze({ command: 2000, stdout: 8000, stderr: 4000 });
+
+function boundOwnerTerminalText(value, key) {
+  if (typeof value !== 'string' || !value) return null;
+  const limit = OWNER_TERMINAL_TEXT_LIMITS[key] ?? 120;
+  const text = redactSensitiveText(value).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '');
+  if (!text) return null;
+  return text.length > limit ? text.slice(-limit) : text;
+}
+
+function attachOwnerTerminalDetails(details, event) {
+  for (const key of ['command', 'stdout', 'stderr']) {
+    const text = boundOwnerTerminalText(event?.[key], key);
+    if (text) details[key] = text;
+  }
 }
 
 export function projectChatAgentActivityFromEvent(event, {
@@ -138,6 +156,9 @@ export function projectChatAgentActivityFromEvent(event, {
     if (typeof event.stdout === 'string') details.stdoutBytes = event.stdout.length;
     if (typeof event.stderr === 'string') details.stderrBytes = event.stderr.length;
     if (event.outputTruncated === true) details.outputTruncated = true;
+  }
+  if (type === 'execution.terminal_output' || type === 'execution.terminal_completed') {
+    attachOwnerTerminalDetails(details, event);
   }
   if (typeof event.artifactDigest === 'string' && /^[a-f0-9]{64}$/.test(event.artifactDigest)) {
     details.artifactDigest = event.artifactDigest;
@@ -476,6 +497,9 @@ export function projectChatActivityFromEvents(events, limit = 120, filter = {}) 
         if (typeof value === 'string' || typeof value === 'boolean' || Number.isSafeInteger(value)) {
           details[key] = typeof value === 'string' ? value.slice(0, key === 'toolPurpose' ? 180 : 120) : value;
         }
+      }
+      if (item.activityType === 'execution.terminal_output' || item.activityType === 'execution.terminal_completed') {
+        attachOwnerTerminalDetails(details, item.details);
       }
       if (item.details?.responsiveCoverage && typeof item.details.responsiveCoverage === 'object') {
         const coverage = item.details.responsiveCoverage;

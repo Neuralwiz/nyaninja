@@ -918,7 +918,7 @@ test('project memory keeps binary asset inventory visible when the text workspac
   assert.ok(memory.content.includes('"sha256":"' + 'd'.repeat(64) + '"'));
 });
 
-test('chat activity replay is attempt-scoped and never returns raw terminal output', () => {
+test('chat activity replay is attempt-scoped and returns redacted owner terminal output', () => {
   const events = [{
     eventId: 'activity-event',
     type: 'mission.agent_activity',
@@ -944,7 +944,7 @@ test('chat activity replay is attempt-scoped and never returns raw terminal outp
         {
           index: 3, activityType: 'execution.terminal_output',
           label: 'Linux-steget avslutat · exit 0', tone: 'success',
-          details: { exitCode: 0, stdoutBytes: 20, stderrBytes: 0, stdout: 'SECRET TERMINAL OUTPUT' }
+          details: { exitCode: 0, stdoutBytes: 42, stderrBytes: 0, command: 'node math.test.mjs', stdout: 'All tests passed!\nTOKEN=xai-abcdefghijklmnop\n', stderr: '' }
         }
       ]
     }
@@ -960,8 +960,10 @@ test('chat activity replay is attempt-scoped and never returns raw terminal outp
   assert.equal(activity[0].details.elapsedMs, 30000);
   assert.equal(activity[0].details.stage, 'execution');
   assert.equal(activity[1].details.exitCode, 0);
-  assert.equal(Object.hasOwn(activity[1].details, 'stdout'), false);
-  assert.doesNotMatch(JSON.stringify(activity), /SECRET TERMINAL OUTPUT|must-not-return|hidden|private-token/);
+  assert.equal(activity[1].details.command, 'node math.test.mjs');
+  assert.match(activity[1].details.stdout, /All tests passed!/);
+  assert.match(activity[1].details.stdout, /TOKEN=\[redacted\]/);
+  assert.doesNotMatch(JSON.stringify(activity), /xai-abcdefghijklmnop|must-not-return|hidden|private-token/);
   assert.deepEqual(projectChatActivityFromEvents(events, 120, {
     runId: 'another-run', attemptId: 'attempt-activity'
   }), []);

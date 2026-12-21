@@ -624,6 +624,17 @@ test("Usage details are removed from the global header and live with project too
   assert.doesNotMatch(markup, /aria-label="Visa förhandsvisning"/);
   assert.match(appScript, /function renderDiff\(/);
   assert.match(appScript, /workspacePanel\.restoreFromActivity\(activity\)/);
+  assert.match(appScript, /restoreChatTerminal\(lastAssistant,activity\)/);
+  assert.match(appScript, /restoreChatTerminal\(lastAssistant,activity\);\n   const verdict=/);
+  assert.match(appScript, /Körde ett kommando/);
+  assert.match(markup, /id="workspaceFileSearch"/);
+  assert.equal(decl(".workspace-file-view", "align-content"), "start");
+  assert.equal(decl(".project-preview.active", "display"), "grid");
+  assert.match(cssSource, /\.studio\.preview-expanded \.project-preview\.active \{ display: block;/);
+  assert.match(markup, /id="workspaceFileCopy"/);
+  assert.match(appScript, /workspacePanel\.focusSearch\(\)/);
+  assert.match(appScript, /e\.key\.toLowerCase\(\)==="b"/);
+  assert.match(appScript, /if\(search\)search\.hidden=true/);
   assert.match(appScript, /className=row\.startsWith\("\+ "\)\?"diff-add"/);
   assert.equal(decl(".workspace-panel", "padding-top"), "48px", "workspace tabs sit below the stage close control");
   assert.equal(decl(".workspace-diff .diff-add", "color"), "#4fd6a0");

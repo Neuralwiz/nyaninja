@@ -141,7 +141,8 @@ async function inspectPreview(image,revision,runtimeError=null){
   }
  }finally{if(!inspectionFinished)previewInspectionRevision=null;autoInspectBusy=false;if(activeChatController===inspectController)activeChatController=null;setComposerBusy(false);}
 }
-const projectId=(()=>{const key="nyaninja.project.v1";try{const prior=localStorage.getItem(key);if(prior&&/^[a-f0-9]{32}$/.test(prior))return prior;const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);const id=[...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");localStorage.setItem(key,id);return id;}catch{const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);return [...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");}})();
+const requestedStartupProjectId=new URLSearchParams(location.search).get("projectId");
+const projectId=(()=>{const key="nyaninja.project.v1";try{if(requestedStartupProjectId&&/^[a-f0-9]{32}$/.test(requestedStartupProjectId)&&/^[a-f0-9]{64}$/.test(localStorage.getItem("nyaninja.project-key.v1:"+requestedStartupProjectId)||"")){localStorage.setItem(key,requestedStartupProjectId);return requestedStartupProjectId;}const prior=localStorage.getItem(key);if(prior&&/^[a-f0-9]{32}$/.test(prior))return prior;const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);const id=[...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");localStorage.setItem(key,id);return id;}catch{const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);return [...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");}})();
 const projectAccessKey=(()=>{const key="nyaninja.project-key.v1:"+projectId;try{const prior=localStorage.getItem(key);if(prior&&/^[a-f0-9]{64}$/.test(prior))return prior;const bytes=new Uint8Array(32);crypto.getRandomValues(bytes);const value=[...bytes].map(byte=>byte.toString(16).padStart(2,"0")).join("");localStorage.setItem(key,value);return value;}catch{const bytes=new Uint8Array(32);crypto.getRandomValues(bytes);return [...bytes].map(byte=>byte.toString(16).padStart(2,"0")).join("");}})();
 window.nyaNinjaProjectContext=Object.freeze({projectId,projectAccessKey});
 /** Every game is its own project: own workspace, assets, budget and history. The list lives only in this browser. */
@@ -899,7 +900,7 @@ function finishTurn(item,{state,text},{steps=0}={}){
  for(const work of turn.groups)if(work!==turn.work)settleTurnGroup(work,"done");
  turn.work.dataset.state=state;turn.work.open=false;
  // A plain success says what was done; anything else (waiting, failed, not tested, recovered) says so plainly.
- setTurnLive(turn,text==="Klart"?(groupSummary(turn.work)||text):text);renderTurnMeta(turn);
+ setTurnLive(turn,text==="Klart"?(groupSummary(turn.work)||(turn.panel.querySelector(".terminal-output")?"Körde ett kommando":text)):text);renderTurnMeta(turn);
  // A plain answer with no steps needs no work line at all.
  turn.work.hidden=state==="success"&&!turn.steps.children.length&&!turn.panel.querySelector(".agent-screenshot,.terminal-output");
  if(activeTurn===turn){activeTurn=null;clearInterval(turnTicker);turnTicker=null;}
@@ -949,7 +950,7 @@ function clipHistoryContent(content){
  });
 }
 const workspacePanel=(()=>{
- let files=[],selected=null,tab="files",terminalEntries=[],workspaceRevision=null,filesKey="",openedKey="";
+ let files=[],selected=null,tab="files",terminalEntries=[],workspaceRevision=null,filesKey="",openedKey="",fileQuery="",openedContent="";
  const panel=()=>$("#workspacePanel");
  const headers=()=>({"accept":"application/json","x-nyaninja-project-key":projectAccessKey});
  function hidePreviewOverlay(){
@@ -994,7 +995,11 @@ const workspacePanel=(()=>{
  function renderDiff(title,rows){
   const pane=$("#workspaceDiffPane");if(!pane)return;
   pane.replaceChildren();
-  const head=document.createElement("header");head.className="workspace-pane-head";head.textContent=title;
+  const head=document.createElement("header");head.className="workspace-pane-head";
+  const label=document.createElement("span");label.textContent=title;
+  const copy=document.createElement("button");copy.type="button";copy.className="workspace-copy";copy.textContent="Kopiera";
+  copy.addEventListener("click",()=>copyText(rows.join("\n"),copy));
+  head.append(label,copy);
   const pre=document.createElement("pre");pre.className="workspace-diff-body";
   for(const row of rows){
    const line=document.createElement("span");
@@ -1021,30 +1026,53 @@ const workspacePanel=(()=>{
  function markSelected(path){
   for(const button of $("#workspaceFileList").querySelectorAll("button"))button.setAttribute("aria-current",button.dataset.path===path?"true":"false");
  }
+ function renderFileView(content,{truncated=false,loading=false}={}){
+  const view=$("#workspaceFileView");if(!view)return;
+  view.hidden=false;view.replaceChildren();
+  if(loading){view.textContent=content;return;}
+  const lines=String(content||"").split("\n");
+  lines.forEach((line,index)=>{
+   const no=document.createElement("span");no.className="workspace-line-no";no.textContent=String(index+1);
+   const text=document.createElement("span");text.className="workspace-line";text.textContent=line||" ";
+   view.append(no,text);
+  });
+  if(truncated){
+   const note=document.createElement("span");note.className="workspace-line";note.textContent="Filen är förkortad i visningen.";
+   view.append(document.createElement("span"),note);
+  }
+ }
  async function openFile(path,{force=false}={}){
   selected=path;markSelected(path);
-  const head=$("#workspaceFileHead"),view=$("#workspaceFileView");
-  if(head){head.hidden=false;head.textContent=path;}
+  const head=$("#workspaceFileHead"),pathLabel=$("#workspaceFilePath"),copy=$("#workspaceFileCopy"),view=$("#workspaceFileView");
+  if(head)head.hidden=false;
+  if(pathLabel)pathLabel.textContent=path;
   const key=path+"@"+workspaceRevision;
-  if(!force&&openedKey===key&&view&&!view.hidden&&view.textContent&&view.textContent!=="Läser "+path+"…")return;
-  view.hidden=false;view.textContent="Läser "+path+"…";
+  if(!force&&openedKey===key&&view&&!view.hidden&&openedContent)return;
+  renderFileView("Läser "+path+"…",{loading:true});
+  if(copy)copy.hidden=true;
   try{
    const file=await readFile(path);
-   view.textContent=file.content+(file.truncated?"\n\nFilen är förkortad i visningen.":"");
+   openedContent=file.content+(file.truncated?"\n\nFilen är förkortad i visningen.":"");
+   renderFileView(file.content,{truncated:file.truncated===true});
    openedKey=key;
+   if(copy)copy.hidden=false;
    if(Number.isSafeInteger(file.version)&&file.version>1){
     try{
      const previous=await readFile(path,file.version-1);
      renderDiff(path+" · version "+(file.version-1)+" → "+file.version,lineDiff(previous.content,file.content));
     }catch{renderDiff(path,String(file.content).split("\n").map(line=>"  "+line));}
    }else renderDiff(path+" · ny fil",String(file.content).split("\n").map(line=>"+ "+line));
-  }catch{view.textContent="Filen kunde inte läsas.";openedKey="";}
+  }catch{renderFileView("Filen kunde inte läsas.",{loading:true});openedKey="";openedContent="";}
  }
  function renderFiles({reopen=true}={}){
   const list=$("#workspaceFileList"),empty=$("#workspaceFilesEmpty");
   list.replaceChildren();
+  const query=fileQuery.trim().toLocaleLowerCase("sv");
+  const visible=files.filter(file=>!query||file.path.toLocaleLowerCase("sv").includes(query));
   empty.hidden=files.length>0;
-  const sorted=[...files].sort((a,b)=>a.path.localeCompare(b.path,"sv"));
+  empty.textContent=files.length&&!visible.length?"Ingen fil matchar sökningen.":"Inga projektfiler ännu.";
+  if(files.length&&!visible.length)empty.hidden=false;
+  const sorted=[...visible].sort((a,b)=>a.path.localeCompare(b.path,"sv"));
   let lastDir=null;
   for(const file of sorted){
    const slash=file.path.lastIndexOf("/");
@@ -1057,6 +1085,7 @@ const workspacePanel=(()=>{
    lastDir=dir;
    const item=document.createElement("li");
    const button=document.createElement("button");button.type="button";button.dataset.path=file.path;button.title=file.path;
+   if(dir)button.style.paddingLeft="18px";
    const label=document.createElement("span");label.className="workspace-file-name";label.textContent=name;
    const meta=document.createElement("span");meta.className="workspace-file-meta";
    meta.textContent=Number.isSafeInteger(file.version)?"v"+file.version:"";
@@ -1064,7 +1093,7 @@ const workspacePanel=(()=>{
    button.addEventListener("click",()=>openFile(file.path,{force:true}));
    item.append(button);list.append(item);
   }
-  if(selected&&files.some(file=>file.path===selected)){if(reopen)openFile(selected);else markSelected(selected);}
+  if(selected&&visible.some(file=>file.path===selected)){if(reopen)openFile(selected);else markSelected(selected);}
   else if(sorted[0])openFile(sorted[0].path,{force:true});
   else{$("#workspaceFileView").hidden=true;const head=$("#workspaceFileHead");if(head)head.hidden=true;renderDiffEmpty("Ingen diff ännu. Öppna en ändrad fil för att jämföra med föregående version.");}
  }
@@ -1075,7 +1104,12 @@ const workspacePanel=(()=>{
   log.replaceChildren(...terminalEntries.map(entry=>{
    const block=document.createElement("article");block.className="workspace-terminal-entry";
    const head=document.createElement("header");
-   head.textContent=(entry.command||"kommando")+(entry.exitCode==null?"":" · exit "+entry.exitCode);
+   const title=document.createElement("span");
+   title.textContent=(entry.command||"kommando")+(entry.exitCode==null?"":" · exit "+entry.exitCode);
+   const copy=document.createElement("button");copy.type="button";copy.className="workspace-copy";copy.textContent="Kopiera";
+   const body=(entry.command?entry.command+"\n\n":"")+(entry.stdout||"(ingen utdata)")+(entry.stderr?"\n\nFelutdata:\n"+entry.stderr:"")+(entry.truncated?"\n\nUtdata förkortad":"");
+   copy.addEventListener("click",()=>copyText(body,copy));
+   head.append(title,copy);
    const pre=document.createElement("pre");
    pre.textContent=(entry.stdout||"(ingen utdata)")+(entry.stderr?"\n\nFelutdata:\n"+entry.stderr:"")+(entry.truncated?"\n\nUtdata förkortad":"");
    block.append(head,pre);return block;
@@ -1146,15 +1180,30 @@ const workspacePanel=(()=>{
    const next=event.key==="Home"?0:event.key==="End"?items.length-1:event.key==="ArrowRight"?(index+1)%items.length:(index-1+items.length)%items.length;
    items[next].focus();items[next].click();
   });
+  $("#workspaceFileSearch")?.addEventListener("input",event=>{
+   fileQuery=String(event.target.value||"");
+   renderFiles({reopen:false});
+  });
+  $("#workspaceFileCopy")?.addEventListener("click",()=>copyText(openedContent,$("#workspaceFileCopy")));
  }
  bind();
- return {refresh,recordTerminal,restoreFromActivity,show};
+ return {refresh,recordTerminal,restoreFromActivity,show,focusSearch(){show("files");$("#workspaceFileSearch")?.focus();}};
 })();
-function renderTerminalOutput(assistant,payload){
+function restoreChatTerminal(assistant,activity){
+ if(!assistant?._turn)return;
+ for(const item of Array.isArray(activity)?activity:[]){
+  const kind=String(item?.kind||"");
+  if(!/terminal_output/.test(kind))continue;
+  const details=item.details&&typeof item.details==="object"?item.details:{};
+  if(typeof details.stdout!=="string"&&typeof details.command!=="string")continue;
+  renderTerminalOutput(assistant,{...details,outputTruncated:details.outputTruncated===true},{record:false,reveal:false});
+ }
+}
+function renderTerminalOutput(assistant,payload,{record=true,reveal=true}={}){
  const turn=assistant?._turn;if(!turn)return;
  const stdout=typeof payload?.stdout==="string"?payload.stdout.slice(-10000):"";
  const stderr=typeof payload?.stderr==="string"?payload.stderr.slice(-10000):"";
- workspacePanel.recordTerminal(payload);
+ if(record)workspacePanel.recordTerminal(payload,{reveal});
  let details=turn.terminal;
  if(!details){
   details=document.createElement("details");details.className="terminal-output";
@@ -1606,7 +1655,7 @@ function syncComposerContext(){
    image.textContent=name;image.title=name;
   }
  }
- if(search)search.hidden=!WEB_SEARCH;
+ if(search)search.hidden=true;
  const context=$("#composerContext");
  if(context)context.hidden=[project,chat,image,search].every(chip=>!chip||chip.hidden);
 }
@@ -2289,9 +2338,10 @@ async function restoreChatSession({showError=false}={}){
   }else if(lastAssistant&&activity.length){
    createTurn(lastAssistant,{live:false});
    for(const item of activity)turnEvent(lastAssistant,item,{replay:true});
+   restoreChatTerminal(lastAssistant,activity);
    const verdict=turnVerdict({status:lastAssistant._savedStatus||"completed"},{game:lastAssistant._turn.game});
    finishTurn(lastAssistant,verdict);if(verdict.state!=="waiting")setOperatorState("Redo","success");
-  }
+  }else if(lastAssistant)restoreChatTerminal(lastAssistant,activity);
   workspacePanel.restoreFromActivity(activity);
   workspacePanel.refresh();
   return true;
@@ -3063,6 +3113,8 @@ $("#studioRail").addEventListener("click",e=>{
 });
 document.addEventListener("keydown",e=>{
  if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="k"){e.preventDefault();showChatSurface();$("#commandInput").focus();return;}
+ if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="b"){e.preventDefault();if(studioOpen())setStudioOpen(false);else{studioDismissed=false;setStudioOpen(true);}return;}
+ if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="p"){e.preventDefault();studioDismissed=false;setStudioOpen(true);workspacePanel.focusSearch();return;}
  // "/" searches the chats, as in most desktop tools, unless you are typing somewhere.
  if(e.key==="/"&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&!e.target.closest?.("input,textarea,select,[contenteditable]")){
   e.preventDefault();if($("#studioRail").hidden)setStudioMenu(true,{focus:false});$("#missionLibrarySearch").focus();return;}
@@ -3075,7 +3127,7 @@ document.addEventListener("keydown",e=>{
 });
 
 void restoreChatSession().then(async()=>{await resumeFreshProjectDraft();await loadMissionLibrary();workspacePanel.refresh();});
-{const connectionsLink=$("#connectionsLink");if(connectionsLink&&/^[a-f0-9]{32}$/.test(projectId||""))connectionsLink.href="./connections.html?projectId="+encodeURIComponent(projectId);}
+{const connectionsLink=$("#connectionsLink");if(connectionsLink&&/^[a-f0-9]{32}$/.test(projectId||"")){const next=new URL("./connections.html",location.href);next.searchParams.set("projectId",projectId);if(activeMissionId)next.searchParams.set("mission",activeMissionId);connectionsLink.href=next.pathname+next.search;}}
 const connectionDraft=new URLSearchParams(location.search).get("draft");
 if(connectionDraft&&connectionDraft.length<=1200){const field=$("#commandInput");if(field&&!field.value){field.value=connectionDraft;field.dispatchEvent(new Event("input",{bubbles:true}));}}
 

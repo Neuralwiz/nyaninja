@@ -6,6 +6,7 @@ import { Script } from "node:vm";
 const page = await readFile(new URL("../demo/studio/connections.html", import.meta.url), "utf8");
 const css = await readFile(new URL("../demo/studio/connections.css", import.meta.url), "utf8");
 const studio = await readFile(new URL("../demo/studio/studio.js", import.meta.url), "utf8");
+const connections = await readFile(new URL("../demo/studio/connections.js", import.meta.url), "utf8");
 const index = await readFile(new URL("../demo/studio/index.html", import.meta.url), "utf8");
 
 test("connections page presents GitHub and Cloudflare honestly without user key fields or fake controls", () => {
@@ -15,6 +16,9 @@ test("connections page presents GitHub and Cloudflare honestly without user key 
   assert.match(page, /GITHUB ANSLUTS PER PROJEKT/);
   assert.match(page, /GitHub kan anslutas per projekt/);
   assert.match(page, /id="connectionsProject"/);
+  assert.match(page, /id="connectionsBack"/);
+  assert.match(connections, /searchParams\.set\('mission'/);
+  assert.match(studio, /requestedStartupProjectId/);
   assert.doesNotMatch(page, /Plattformsanslutningar inväntar aktivering/);
   assert.match(page, /id="githubConnect"/);
   assert.match(page, /id="githubWorkspace"/);

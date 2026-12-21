@@ -166,3 +166,20 @@ test('durable repair diagnosis activity preserves immutable experiment and evalu
   assert.equal(activity[0].details.targetDigest, targetDigest);
   assert.equal(activity[0].details.evaluatorSha256, evaluatorSha256);
 });
+
+test('owner chat activity keeps redacted terminal output for reload without putting it in the label', () => {
+  const projected = projectChatAgentActivityFromEvent({
+    type: 'execution.terminal_output',
+    command: 'node math.test.mjs',
+    stdout: 'All tests passed!\nAuthorization: Bearer super-secret-token\n',
+    stderr: '',
+    exitCode: 0
+  });
+  assert.equal(projected.activityType, 'execution.terminal_output');
+  assert.equal(projected.label, 'Linux-steget avslutat · exit 0');
+  assert.equal(projected.details.command, 'node math.test.mjs');
+  assert.match(projected.details.stdout, /All tests passed!/);
+  assert.match(projected.details.stdout, /\[redacted\]/);
+  assert.doesNotMatch(projected.label, /All tests passed|super-secret-token/);
+  assert.doesNotMatch(JSON.stringify(projected), /super-secret-token/);
+});

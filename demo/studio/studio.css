@@ -1940,7 +1940,18 @@ a.rail-action { text-decoration: none; }
 .preview-expand svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .preview-expand:hover { background: var(--ink-3); box-shadow: 0 0 0 1px var(--accent-line); }
 .preview-expand[aria-pressed="true"] { background: rgba(190,190,190,.2); box-shadow: 0 0 0 1px var(--accent-line); color: var(--accent-strong); }
-.project-preview.active { display: block; animation: fade .3s var(--ease) both; }
+.project-preview.active { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr); align-items: center; gap: 8px; padding: 8px 10px 10px; animation: fade .3s var(--ease) both; }
+.project-preview.active .preview-exit,
+.project-preview.active .preview-expand,
+.project-preview.active .preview-state { position: static; top: auto; right: auto; left: auto; transform: none; }
+.project-preview.active .preview-exit { grid-column: 1; grid-row: 1; }
+.project-preview.active .preview-state { grid-column: 2; grid-row: 1; justify-self: center; max-width: 100%; }
+.project-preview.active .preview-expand { grid-column: 3; grid-row: 1; }
+.project-preview.active iframe { grid-column: 1 / -1; grid-row: 2; border-radius: 10px; }
+.studio.preview-expanded .project-preview.active { display: block; padding: 0; gap: 0; }
+.studio.preview-expanded .preview-exit,
+.studio.preview-expanded .preview-expand,
+.studio.preview-expanded .preview-state { position: absolute; }
 .preview-state {
   position: absolute;
   z-index: 4;
@@ -2252,7 +2263,9 @@ html:not(.keyboard-open) .prompt-shell:not(:has(.chat-log.active)):not(:has(.mis
 .workspace-pane[hidden] { display: none; }
 .workspace-empty { margin: 8px 0; color: var(--text-3); }
 .workspace-files-pane { display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
-.workspace-file-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; overflow: auto; min-height: 0; flex: 0 1 34%; max-height: 34%; }
+.workspace-file-search input { width: 100%; min-height: 36px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--ink-0); color: var(--text-1); font: inherit; font-size: var(--fs-sm); }
+.workspace-file-search input:focus-visible { outline: none; box-shadow: var(--ring); }
+.workspace-file-list { list-style: none; margin: 0; padding: 0; display: grid; align-content: start; gap: 2px; overflow: auto; min-height: 0; flex: 0 1 42%; max-height: 42%; }
 .workspace-file-view { flex: 1 1 auto; min-height: 0; }
 .workspace-folder { padding: 8px 10px 2px; color: var(--text-4); font: 600 11px/1.3 var(--mono, ui-monospace, monospace); letter-spacing: .03em; }
 .workspace-file-list button { width: 100%; min-height: 36px; padding: 6px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--text-2); font: 500 13px/1.4 var(--mono, ui-monospace, monospace); text-align: left; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
@@ -2260,11 +2273,21 @@ html:not(.keyboard-open) .prompt-shell:not(:has(.chat-log.active)):not(:has(.mis
 .workspace-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-file-meta { color: var(--text-4); font-size: 11px; font-weight: 500; }
 .workspace-file-head, .workspace-pane-head { margin: 0; color: var(--text-3); font: 600 12px/1.4 var(--mono, ui-monospace, monospace); }
-.workspace-file-head[hidden] { display: none; }
+.workspace-file-head, .workspace-pane-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.workspace-file-head[hidden], .workspace-file-view[hidden], .workspace-copy[hidden] { display: none; }
+.workspace-copy { min-height: 28px; padding: 0 8px; border: 0; border-radius: 7px; background: transparent; color: var(--text-3); font: inherit; font-size: 12px; }
+.workspace-copy:hover, .workspace-copy[data-copied] { color: var(--text-1); }
+.workspace-copy[data-copied] { color: var(--ok); }
 .workspace-file-view, .workspace-diff-body, .workspace-terminal-entry pre { margin: 0; padding: 12px; overflow: auto; border-radius: 10px; background: var(--ink-0); color: var(--text-1); font: 12px/1.5 var(--mono, ui-monospace, monospace); white-space: pre-wrap; }
-.workspace-diff { display: flex; flex-direction: column; gap: 8px; }
-.workspace-terminal-entry { margin: 0 0 12px; }
-.workspace-terminal-entry header { margin: 0 0 6px; color: var(--text-3); font: 12px/1.4 var(--mono, ui-monospace, monospace); }
+.workspace-file-view { display: grid; grid-template-columns: auto 1fr; column-gap: 12px; align-content: start; }
+.workspace-line-no { color: var(--text-4); text-align: right; user-select: none; }
+.workspace-line { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.workspace-diff { display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+.workspace-diff-body { flex: 1 1 auto; min-height: 0; }
+#workspaceTerminalPane:not([hidden]) { display: flex; flex-direction: column; }
+.workspace-terminal-entry { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; margin: 0 0 12px; }
+.workspace-terminal-entry header { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 6px; color: var(--text-3); font: 12px/1.4 var(--mono, ui-monospace, monospace); }
+.workspace-terminal-entry pre { flex: 1 1 auto; min-height: 0; }
 .workspace-diff .diff-add { display: block; color: #4fd6a0; background: rgba(79, 214, 160, .08); }
 .workspace-diff .diff-del { display: block; color: #ff7482; background: rgba(255, 116, 130, .08); }
 .workspace-diff .diff-ctx { display: block; color: var(--text-2); }
@@ -2272,7 +2295,7 @@ html:not(.keyboard-open) .prompt-shell:not(:has(.chat-log.active)):not(:has(.mis
 .gameRoom:has(.workspace-panel:not([hidden])) .studio-empty, #gameRoom:has(#workspacePanel:not([hidden])) #studioEmpty { display: none; }
 #gameRoom:has(.build-board) #workspacePanel { display: none; }
 @media (max-width: 700px), (pointer: coarse) {
-  .workspace-tab, .workspace-file-list button { min-height: var(--control-touch); }
+  .workspace-tab, .workspace-file-list button, .workspace-file-search input, .workspace-copy { min-height: var(--control-touch); }
   .studio-panel-close { width: var(--control-touch); height: var(--control-touch); }
 }
 

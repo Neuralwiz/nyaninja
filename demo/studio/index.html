@@ -30,16 +30,20 @@
     </div>
     <div class="workspace-body">
       <div class="workspace-pane workspace-files-pane" id="workspaceFilesPane" role="tabpanel" aria-labelledby="workspaceTabFiles">
+        <label class="workspace-file-search"><span class="sr-only">Sök bland filerna</span><input id="workspaceFileSearch" type="search" autocomplete="off" placeholder="Sök fil"></label>
         <p class="workspace-empty" id="workspaceFilesEmpty">Inga projektfiler ännu.</p>
         <ul class="workspace-file-list" id="workspaceFileList"></ul>
-        <div class="workspace-file-head" id="workspaceFileHead" hidden></div>
+        <div class="workspace-file-head" id="workspaceFileHead" hidden>
+          <span id="workspaceFilePath"></span>
+          <button type="button" class="workspace-copy" id="workspaceFileCopy" hidden>Kopiera</button>
+        </div>
         <pre class="workspace-file-view" id="workspaceFileView" hidden></pre>
       </div>
       <div class="workspace-pane workspace-diff" id="workspaceDiffPane" role="tabpanel" aria-labelledby="workspaceTabDiff" hidden>
         <p class="workspace-empty">Ingen diff ännu. Öppna en ändrad fil för att jämföra med föregående version.</p>
       </div>
       <div class="workspace-pane" id="workspaceTerminalPane" role="tabpanel" aria-labelledby="workspaceTabTerminal" hidden>
-        <p class="workspace-empty" id="workspaceTerminalEmpty">Ingen terminalutskrift i den här vyn. Kommandon visas här medan NyaNinja kör. Efter omladdning finns resultatet kvar i filerna.</p>
+        <p class="workspace-empty" id="workspaceTerminalEmpty">Ingen terminalutskrift ännu. Kommandon visas här medan NyaNinja kör, och de kommer tillbaka när chatten öppnas igen.</p>
         <div id="workspaceTerminalLog"></div>
       </div>
       <div class="workspace-pane" id="workspacePreviewPane" role="tabpanel" aria-labelledby="workspaceTabPreview" hidden>
