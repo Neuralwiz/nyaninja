@@ -153,6 +153,34 @@ test('terminal outcomes without a persisted response resume the same run to fini
  }
 });
 
+test('an explicit continuation resumes unfinished caveat work under the original run',()=>{
+ const rows=[
+  event('mission.accepted',null,{goal:'Compare the releases'}),
+  event('mission.agent_run_started','run-open'),
+  event('mission.agent_run_completed','run-open',{status:'completed_with_caveat'}),
+  event('mission.assistant_response','run-open',{message:'Partial result',status:'completed_with_caveat'})
+ ];
+ assert.deepEqual(resolveChatMissionRecovery(rows,'fortsätt',{continuation:true}),{status:'resume',runId:'run-open',continuation:true});
+ assert.deepEqual(resolveChatMissionRecovery(rows,'Add a contact page'),{status:'fresh',runId:null});
+ assert.deepEqual(resolveChatMissionRecovery(rows,'fortsätt'),{status:'fresh',runId:null});
+});
+
+test('a successful completed run stays fresh even when the owner says continue',()=>{
+ assert.deepEqual(resolveChatMissionRecovery([
+  event('mission.accepted',null,{goal:'Build a site'}),
+  event('mission.agent_run_started','run-stable'),
+  event('mission.agent_run_completed','run-stable',{status:'completed'}),
+  event('mission.assistant_response','run-stable',{message:'The site is ready.'})
+ ],'fortsätt',{continuation:true}),{status:'fresh',runId:null});
+});
+
+test('a continuation message can resume an unresolved run without changing its identity',()=>{
+ assert.deepEqual(resolveChatMissionRecovery([
+  event('mission.accepted',null,{goal:'Build a site'}),
+  event('mission.agent_run_started','run-stable')
+ ],'fortsätt',{continuation:true}),{status:'resume',runId:'run-stable',continuation:true});
+});
+
 test('a latest user turn without sequence metadata never inherits an older turn boundary',()=>{
  const rows=[
   {seq:1,type:'mission.accepted',payload:{goal:'First task'}},

@@ -3,7 +3,7 @@
  * Reuse the original run ID for an interrupted logical turn so durable tool
  * idempotency can replay completed work and quarantine ambiguous outcomes.
  */
-export function resolveChatMissionRecovery(events, message) {
+export function resolveChatMissionRecovery(events, message, { continuation = false } = {}) {
   const rows = Array.isArray(events) ? events : [];
   const runStates = new Map();
   const responseRuns = new Set();
@@ -54,8 +54,20 @@ export function resolveChatMissionRecovery(events, message) {
     status === 'running' || status === 'failed' || status === 'cancelled' ||
     (['completed', 'completed_with_caveat', 'blocked', 'awaiting_approval', 'awaiting_input'].includes(status) && !responseRuns.has(runId))
   );
-  if (resumable.length === 0) return { status: 'fresh', runId: null };
+  if (resumable.length === 0) {
+    // A finished answer with remaining work is persisted as completed_with_caveat.
+    // Ordinary follow-up questions stay fresh; an explicit continuation resumes
+    // the same run so the checkpoint, journal and original goal stay bound.
+    if (continuation) {
+      const unfinished = [...runStates].filter(([runId, status]) =>
+        status === 'completed_with_caveat' && responseRuns.has(runId)
+      );
+      if (unfinished.length === 1) return { status: 'resume', runId: unfinished[0][0], continuation: true };
+      if (unfinished.length > 1) return { status: 'blocked', reason: 'MISSION_MULTIPLE_INTERRUPTED_RUNS' };
+    }
+    return { status: 'fresh', runId: null };
+  }
   if (resumable.length !== 1) return { status: 'blocked', reason: 'MISSION_MULTIPLE_INTERRUPTED_RUNS' };
-  if (latestUserMessage !== message) return { status: 'blocked', reason: 'MISSION_RECOVERY_REQUIRED' };
-  return { status: 'resume', runId: resumable[0][0] };
+  if (latestUserMessage !== message && !continuation) return { status: 'blocked', reason: 'MISSION_RECOVERY_REQUIRED' };
+  return { status: 'resume', runId: resumable[0][0], ...(continuation && latestUserMessage !== message ? { continuation: true } : {}) };
 }

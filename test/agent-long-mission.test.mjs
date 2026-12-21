@@ -36,7 +36,7 @@ test('working memory: plan updates are validated, bounded and only cite receipts
   memory = applyPlanUpdate(memory, { goal: 'A different mission' }).memory;
   assert.deepEqual([memory.goal, memory.plan.length, memory.findings.length], ['A different mission', 0, 0]);
   assert.equal(remainingPlanText(applyPlanUpdate(memory, { plan: [{ title: 'Write report', status: 'pending' }, { title: 'Done', status: 'done' }] }).memory),
-    '\n\nÅterstående plan (arbetet är sparat i kvitton och arbetsytan; nästa körning tar vid där):\n- Write report');
+    '\n\nÅterstående plan (arbetet är sparat i samma uppdrag och kan återupptas):\n- Write report');
 });
 
 test('update_plan is offered only to long missions, costs no tool budget and is journaled', async () => {
@@ -80,13 +80,109 @@ test('the agent cannot quit early while its plan has open steps', async () => {
     return { kind: 'final', text: 'Compared A and B.' };
   } };
   const result = await runAgent({ runId: 'no-early-quit', goal: 'Compare A and B', model, registry: reg, authorizeTool: allow, answerPolicy, missionMemory: true });
-  assert.equal(result.status, 'completed');
+  assert.equal(result.status, 'completed_with_caveat');
   assert.match(transcript[2], /NOT FINISHED: your plan still has 3 open step\(s\)/);
   assert.match(result.answer, /^Compared A and B\.\n\nÅterstående plan[\s\S]*- Compare \(pågår\)$/, 'after the continuation limit the open work is stated, not hidden');
-  assert.ok(result.receipts.filter(receipt => receipt.name === 'continue_open_plan').length >= 3,
-    'the loop keeps refusing premature finals while the plan stays open');
+  assert.equal(result.receipts.filter(receipt => receipt.name === 'continue_open_plan').length, 3,
+    'progress still continues the plan, but a repeated identical final stops instead of spending more calls');
+  assert.equal(result.progress.modelCalls, 6);
+  assert.equal(result.progress.openPlanSteps, 1);
   assert.ok(result.receipts.some(receipt => receipt.name === 'mission.intelligence'),
     'each model step receives a runtime intelligence snapshot');
+});
+
+test('an owner continuation resumes the saved checkpoint instead of starting over', async () => {
+  const { reg, reads } = registry();
+  const rows = new Map();
+  const checkpointStore = {
+    async get({ runId }) { return rows.has(runId) ? structuredClone(rows.get(runId)) : null; },
+    async save({ runId, expectedVersion = 0, checkpoint }) {
+      const prior = rows.get(runId), version = prior?.version ?? 0;
+      if (version !== expectedVersion) return { saved: false, reason: 'AGENT_CHECKPOINT_VERSION_CONFLICT', version };
+      rows.set(runId, { version: version + 1, checkpoint: structuredClone(checkpoint), integrity: 'digest_checked' });
+      return { saved: true, version: version + 1 };
+    },
+    async clear({ runId, expectedVersion }) {
+      const prior = rows.get(runId);
+      if (!prior || (expectedVersion !== undefined && prior.version !== expectedVersion)) return { cleared: false };
+      rows.delete(runId);
+      return { cleared: true };
+    }
+  };
+  let turn = 0;
+  const first = await runAgent({
+    runId: 'resume-open-plan', goal: 'Compare A and B', model: { complete: async () => {
+      turn++;
+      if (turn === 1) return calls(1, plan(['Read A', 'in_progress'], ['Compare', 'pending']));
+      return { kind: 'final', text: 'Partial comparison.' };
+    } },
+    registry: reg, authorizeTool: allow, answerPolicy, missionMemory: true, checkpointStore
+  });
+  assert.equal(first.status, 'completed_with_caveat');
+  assert.equal(first.progress.modelCalls, 4);
+  assert.equal(rows.has('resume-open-plan'), true);
+
+  const resumedGoals = [];
+  const second = await runAgent({
+    runId: 'resume-open-plan', goal: 'Compare A and B', resumeNote: 'OWNER ASKED TO CONTINUE the same Mission.',
+    model: { complete: async ({ messages }) => {
+      resumedGoals.push(messages.some(message => String(message.content ?? '').includes('OWNER ASKED TO CONTINUE')));
+      if (reads() === 0) return calls(2, { name: 'read_source', arguments: { id: 1 } },
+        plan(['Read A', 'done'], ['Compare', 'done']));
+      return { kind: 'final', text: 'A and B were compared from the saved plan.' };
+    } },
+    registry: reg, authorizeTool: allow, answerPolicy, missionMemory: true, checkpointStore
+  });
+  assert.equal(second.status, 'completed');
+  assert.equal(second.answer, 'A and B were compared from the saved plan.');
+  assert.equal(reads(), 1, 'resume continues from the saved plan instead of redoing the first observation');
+  assert.ok(resumedGoals.every(Boolean));
+  assert.equal(rows.has('resume-open-plan'), false);
+});
+
+test('an owner continuation gets a fresh bounded attempt without losing the saved plan', async () => {
+  const { reg, reads } = registry();
+  const rows = new Map();
+  const checkpointStore = {
+    async get({ runId }) { return rows.has(runId) ? structuredClone(rows.get(runId)) : null; },
+    async save({ runId, expectedVersion = 0, checkpoint }) {
+      const prior = rows.get(runId), version = prior?.version ?? 0;
+      if (version !== expectedVersion) return { saved: false, reason: 'AGENT_CHECKPOINT_VERSION_CONFLICT', version };
+      rows.set(runId, { version: version + 1, checkpoint: structuredClone(checkpoint), integrity: 'digest_checked' });
+      return { saved: true, version: version + 1 };
+    },
+    async clear({ runId, expectedVersion }) {
+      const prior = rows.get(runId);
+      if (!prior || (expectedVersion !== undefined && prior.version !== expectedVersion)) return { cleared: false };
+      rows.delete(runId);
+      return { cleared: true };
+    }
+  };
+  const first = await runAgent({
+    runId: 'resume-budget', goal: 'Compare A and B', model: { complete: async () => {
+      if (reads() === 0 && !rows.has('resume-budget')) return calls(1, plan(['Read A', 'in_progress'], ['Compare', 'pending']));
+      return { kind: 'final', text: 'Partial comparison.' };
+    } },
+    registry: reg, authorizeTool: allow, answerPolicy, missionMemory: true, checkpointStore,
+    policy: runPolicy({ maxSteps: 3, maxToolCalls: 4, maxOpenPlanContinuations: 1 })
+  });
+  assert.equal(first.status, 'completed_with_caveat');
+  assert.equal(rows.get('resume-budget').checkpoint.nextStep > 3, true);
+
+  const second = await runAgent({
+    runId: 'resume-budget', goal: 'Compare A and B', resumeNote: 'OWNER ASKED TO CONTINUE the same Mission.',
+    model: { complete: async ({ tools }) => {
+      assert.ok(tools.some(tool => tool.name === 'read_source'), 'continuation keeps tools after the previous turn exhausted its step budget');
+      if (reads() === 0) return calls(2, { name: 'read_source', arguments: { id: 1 } },
+        plan(['Read A', 'done'], ['Compare', 'done']));
+      return { kind: 'final', text: 'A and B were compared after the saved plan resumed.' };
+    } },
+    registry: reg, authorizeTool: allow, answerPolicy, missionMemory: true, checkpointStore,
+    policy: runPolicy({ maxSteps: 3, maxToolCalls: 4, maxOpenPlanContinuations: 1 })
+  });
+  assert.equal(second.status, 'completed');
+  assert.equal(reads(), 1);
+  assert.equal(second.progress.openPlanSteps, 0);
 });
 
 test('rewriting an unchanged plan without new tool evidence cannot evade the continuation guard', async () => {
@@ -101,7 +197,7 @@ test('rewriting an unchanged plan without new tool evidence cannot evade the con
   const result = await runAgent({ runId: 'plan-rewrite-stall', goal: 'Read source',
     model, registry: reg, authorizeTool: allow, answerPolicy, missionMemory: true,
     policy: runPolicy({ maxSteps: 20, maxToolCalls: 20, maxOpenPlanContinuations: 2 }) });
-  assert.equal(result.status, 'completed');
+  assert.equal(result.status, 'completed_with_caveat');
   assert.match(result.answer, /Återstående plan/);
   assert.equal(result.receipts.filter(receipt => receipt.name === 'continue_open_plan').length, 2);
   assert.ok(turn < 10, 'the agent does not loop on identical plan rewrites');
@@ -145,7 +241,7 @@ test('stalled missions are told to change approach, then must answer instead of 
     return calls(turn, { name: 'read_source', arguments: { id: turn } });
   } };
   const result = await runAgent({ runId: 'stall', goal: 'Get data', model, registry: reg, authorizeTool: allow, answerPolicy, missionMemory: true, policy: runPolicy({ maxSteps: 20, maxToolCalls: 20 }) });
-  assert.equal(result.status, 'completed');
+  assert.equal(result.status, 'completed_with_caveat');
   assert.match(result.answer, /^Blocked: every source failed\./);
   assert.ok(seen.some(entry => /STALL NOTICE: 3 steps/.test(entry.last)), 'a change-approach notice was given');
   const stopIndex = seen.findIndex(entry => entry.tools === 0);
@@ -243,7 +339,7 @@ test('re-reading the same source is activity, not progress: the stall guard fire
     return calls(turn, { name: 'read_source', arguments: { id: 7 } });
   } };
   const result = await runAgent({ runId: 'reread', goal: 'Get data', model, registry: reg, authorizeTool: allow, answerPolicy, missionMemory: true, policy: runPolicy({ maxSteps: 20, maxToolCalls: 20 }) });
-  assert.equal(result.status, 'completed');
+  assert.equal(result.status, 'completed_with_caveat');
   assert.ok(seen.some(text => /STALL NOTICE: 3 steps in a row without progress\./.test(text)), 'the agent is told it is repeating itself');
   assert.ok(result.receipts.some(receipt => receipt.name === 'stall_notice' && /Repeated without effect|already seen/.test(receipt.output?.detail ?? '')), 'the journal records why');
 });
@@ -281,7 +377,7 @@ test('a blocked browser write lets the honest partial answer finish instead of b
     authorizeTool: async ({ tool }) => tool.name === 'browser_act' ? { allowed: false, reason: 'BROWSER_APPROVAL_GATE_FAILED' } : { allowed: true },
     answerPolicy, missionMemory: true, policy: runPolicy({ maxSteps: 8, maxToolCalls: 8 })
   });
-  assert.equal(result.status, 'completed');
+  assert.equal(result.status, 'completed_with_caveat');
   assert.match(result.answer, /^The click was blocked, so the remaining pages were not opened\./);
   assert.match(result.answer, /Återstående plan/);
   assert.equal(result.receipts.filter(receipt => receipt.name === 'continue_open_plan').length, 0);

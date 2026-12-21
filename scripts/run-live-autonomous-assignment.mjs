@@ -1,0 +1,147 @@
+#!/usr/bin/env node
+/**
+ * Start or record a bounded live NyaNinja self-maintenance assignment.
+ * Secrets are read from the environment and never printed. A missing project
+ * key, chat URL or model connection is reported as blocked, not as success.
+ */
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const OUT = resolve(ROOT, 'artifacts/live-autonomous-assignment.json');
+const chatUrl = process.env.NYANINJA_CHAT_URL || 'https://nyaninja.cryptchat.chat/api/chat';
+const healthUrl = process.env.NYANINJA_HEALTH_URL || 'https://nyaninja.cryptchat.chat/health';
+const projectId = process.env.NYANINJA_PROJECT_ID || '';
+const projectKey = process.env.NYANINJA_PROJECT_KEY || '';
+const missionId = process.env.NYANINJA_MISSION_ID || ('live-self-' + randomUUID());
+const message = process.env.NYANINJA_ASSIGNMENT_MESSAGE ||
+  'Inspect NyaNinja’s own codebase Neuralwiz/nyaninja, identify one real bounded defect, repair it in an isolated workspace, run the relevant tests, and stop before GitHub writeback so the owner can approve publication.';
+
+function redact(value) {
+  return String(value ?? '')
+    .replace(/(?:sk|xai)-[A-Za-z0-9_-]{12,}/gi, '[redacted]')
+    .replace(/[A-Za-z0-9+/]{40,}={0,2}/g, '[redacted]');
+}
+
+async function writeReceipt(receipt) {
+  await mkdir(dirname(OUT), { recursive: true });
+  await writeFile(OUT, JSON.stringify(receipt, null, 2) + '\n');
+  process.stdout.write(JSON.stringify({
+    status: receipt.status,
+    liveModelAutonomy: receipt.liveModelAutonomy,
+    out: OUT,
+    reason: receipt.reason ?? null
+  }) + '\n');
+}
+
+function parseDone(stream) {
+  return [...String(stream).matchAll(/^data: (.+)$/gm)].map(([, value]) => {
+    try { return JSON.parse(value); } catch { return null; }
+  }).find(item => item && typeof item.answer === 'string');
+}
+
+async function readHealth() {
+  try {
+    const response = await fetch(healthUrl);
+    const body = await response.json();
+    return {
+      ok: response.ok && body?.ok === true,
+      tag: typeof body?.version?.tag === 'string' ? body.version.tag : null,
+      versionId: typeof body?.version?.id === 'string' ? body.version.id : null
+    };
+  } catch (error) {
+    return { ok: false, tag: null, versionId: null, reason: redact(error?.message).slice(0, 160) };
+  }
+}
+
+async function postChat({ message: text, missionId: id, clientMessageId }) {
+  const response = await fetch(chatUrl, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-nyaninja-project-key': projectKey
+    },
+    body: JSON.stringify({
+      clientMessageId,
+      missionId: id,
+      projectId,
+      message: text,
+      history: [],
+      images: [],
+      webSearch: false,
+      stream: true
+    })
+  });
+  const stream = await response.text();
+  return { response, done: parseDone(stream), stream };
+}
+
+const started = Date.now();
+const health = await readHealth();
+const base = {
+  schema: 'nyaninja/live-autonomous-assignment/v1',
+  chatUrl,
+  healthUrl,
+  productionHealth: health,
+  projectIdPresent: /^[a-f0-9]{32}$/.test(projectId),
+  projectKeyPresent: projectKey.length >= 32,
+  missionId,
+  assignmentDigest: createHash('sha256').update(message).digest('hex'),
+  writeback: 'owner_approval_required',
+  startedAt: new Date(started).toISOString()
+};
+
+if (!/^[a-f0-9]{32}$/.test(projectId) || projectKey.length < 32) {
+  await writeReceipt({
+    ...base,
+    status: 'blocked',
+    liveModelAutonomy: 'not_run',
+    reason: 'PRODUCTION_PROJECT_ACCESS_UNAVAILABLE',
+    reproduciblePath: {
+      studio: 'https://nyaninja.cryptchat.chat',
+      chat: 'POST /api/chat with the existing Studio project key',
+      health: 'GET /health and compare version.tag with the intended main SHA',
+      message,
+      continuation: 'If the first turn ends with remaining plan, send fortsätt in the same Mission. NyaNinja resumes the saved run, original goal, journal and checkpoint.',
+      writeback: 'github_writeback_prepare then owner-approved github_writeback_publish; never the default branch',
+      command: 'NYANINJA_PROJECT_ID=... NYANINJA_PROJECT_KEY=... npm run mission:live-assignment'
+    },
+    elapsedMs: Date.now() - started
+  });
+  process.exitCode = 2;
+} else {
+  const first = await postChat({
+    message,
+    missionId,
+    clientMessageId: 'live-assignment-' + randomUUID()
+  });
+  let done = first.done;
+  let continued = false;
+  if (first.response.ok && done?.status === 'completed_with_caveat' && done.missionId) {
+    continued = true;
+    const second = await postChat({
+      message: 'fortsätt',
+      missionId: done.missionId,
+      clientMessageId: 'live-assignment-continue-' + randomUUID()
+    });
+    done = second.done ?? done;
+  }
+  const live = Boolean(done && ['completed', 'completed_with_caveat'].includes(done.status));
+  await writeReceipt({
+    ...base,
+    status: live ? done.status : 'blocked',
+    liveModelAutonomy: live ? 'attempted' : 'not_run',
+    httpStatus: first.response.status,
+    continued,
+    runId: done?.runId ?? null,
+    missionId: done?.missionId ?? missionId,
+    progress: done?.progress ?? null,
+    runCostUsd: Number.isFinite(done?.runCostUsd) ? done.runCostUsd : done?.progress?.costUsd ?? null,
+    answer: done?.answer ? redact(done.answer).slice(0, 2000) : null,
+    reason: live ? null : redact(done?.reason || first.stream).slice(0, 240),
+    elapsedMs: Date.now() - started
+  });
+  if (!live) process.exitCode = 1;
+}
