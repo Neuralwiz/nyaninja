@@ -559,9 +559,9 @@ export async function independentlyVerifyInvestigation({
   });
 }
 
-const OPERATOR_OBSERVATION_TOOLS = new Set([
-  'source_read', 'source_search', 'source_list', 'live_observe',
-  'workspace_read_file', 'workspace_search', 'workspace_list_files',
+const IMPLEMENTATION_OBSERVATION_TOOLS = new Set([
+  'source_read', 'source_search',
+  'workspace_read_file', 'workspace_search',
   'github_inspect_public_source', 'github_inspect_source', 'github_diagnose_source'
 ]);
 
@@ -594,13 +594,28 @@ export async function locateInvestigationImplementation({ goal, observer } = {})
   });
 }
 
-function operatorObservationText(journal) {
-  const receipts = (journal?.entries ?? []).filter(entry =>
-    entry?.kind === 'tool' && OPERATOR_OBSERVATION_TOOLS.has(entry.name) &&
-    entry.input?.source !== 'operator_observation_bind');
-  return receipts.map(entry => JSON.stringify({
-    name: entry.name, status: entry.status, input: entry.input ?? null, output: entry.output ?? null
-  })).join('\n');
+function currentInvocationEntries(journal) {
+  const entries = journal?.entries ?? [];
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    if (entries[index]?.kind === 'cognition' && entries[index]?.name === 'cognition.flywheel_closed') {
+      return entries.slice(index + 1);
+    }
+  }
+  return entries;
+}
+
+function observationIdentifiesImplementation(entry, path) {
+  if (entry?.kind !== 'tool' || entry.status !== 'ok' || typeof path !== 'string' || !path) return false;
+  if (entry.input?.source === 'operator_observation_bind') return false;
+  if (!IMPLEMENTATION_OBSERVATION_TOOLS.has(entry.name)) return false;
+  if (entry.name === 'source_read' || entry.name === 'workspace_read_file') {
+    return String(entry.input?.path ?? '').replace(/^\/+/, '') === path;
+  }
+  return JSON.stringify(entry.output ?? null).includes(path);
+}
+
+function operatorLocatedImplementation(journal, path) {
+  return currentInvocationEntries(journal).some(entry => observationIdentifiesImplementation(entry, path));
 }
 
 /**
@@ -636,10 +651,9 @@ export async function deriveOperatorInvestigationResult({
     catch { live = null; }
   }
 
-  const observed = operatorObservationText(journal);
-  const operatorLocated = Boolean(located.implementation?.path) && observed.includes(located.implementation.path);
+  const operatorLocated = operatorLocatedImplementation(journal, located.implementation?.path);
   const literal = object.locator.replace(/^\/+/, '') || 'index';
-  const literalMiss = (journal.entries ?? []).some(entry =>
+  const literalMiss = currentInvocationEntries(journal).some(entry =>
     entry?.kind === 'tool' && ['source_read', 'workspace_read_file'].includes(entry.name) &&
     entry.status === 'failed' && String(entry.input?.path ?? '').replace(/^\/+/, '') === literal);
 
