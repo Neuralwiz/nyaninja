@@ -40,3 +40,21 @@ test('expanded mobile preview controls remain thumb-sized and safe-area aware', 
   assert.match(css, /\.preview-exit-full,\s*\n\.preview-exit-short,\s*\n\.preview-expand-label,\s*\n\.play-chat-label \{ display: none; \}/,
     'preview chrome is icon-first; text labels stay for accessibility only');
 });
+
+test('phone immersive preview keeps floating workspace controls tappable', () => {
+  assert.match(
+    css,
+    /@media \(max-width: 700px\) \{\s*\.studio\.preview-expanded \.studio-header \{[\s\S]*?transform:\s*none;[\s\S]*?opacity:\s*1;[\s\S]*?pointer-events:\s*none;/s,
+    'phone immersive play must not slide the floating chrome off-screen'
+  );
+  assert.match(
+    css,
+    /\.studio\.preview-expanded \.studio-toggle,[\s\S]*?pointer-events:\s*auto;/s,
+    'phone workspace toggle stays interactive above the fullscreen scene'
+  );
+  assert.match(
+    css,
+    /\.studio\.preview-active \.studio-toggle,[\s\S]*?\.studio\.preview-expanded \.studio-toggle \{[\s\S]*?left:\s*calc\(/s,
+    'preview chrome owns the top-right; the workspace toggle parks with the left cluster'
+  );
+});

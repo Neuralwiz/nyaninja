@@ -1896,6 +1896,22 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   pointer-events: none;
   transition: transform .22s var(--ease), opacity .18s var(--ease);
 }
+/* Phones keep the floating chrome clickable during immersive preview — the
+   header is only a stacking context; the fullscreen scene must not steal taps. */
+@media (max-width: 700px) {
+  .studio.preview-expanded .studio-header {
+    transform: none;
+    opacity: 1;
+    pointer-events: none;
+  }
+  .studio.preview-expanded .studio-menu-toggle,
+  .studio.preview-expanded .quick-chat,
+  .studio.preview-expanded .studio-toggle,
+  .studio.preview-expanded .studio-header-state:not([data-idle="true"]) {
+    pointer-events: auto;
+    opacity: 1;
+  }
+}
 .studio.preview-expanded .studio-panel-head { display: none; }
 .studio.preview-expanded.preview-active .workspace-panel,
 .studio.preview-expanded.preview-active .studio-empty { display: none; }
@@ -2222,6 +2238,12 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
     padding: 0;
     margin-left: 0;
     box-shadow: 0 0 0 1px var(--line-2), 0 10px 28px -14px rgba(0, 0, 0, .72);
+  }
+  /* Preview chrome owns the top-right; park the workspace toggle with the left cluster. */
+  .studio.preview-active .studio-toggle,
+  .studio.preview-expanded .studio-toggle {
+    right: auto;
+    left: calc(max(12px, env(safe-area-inset-left, 0px)) + (var(--control-touch) + 8px) * 2);
   }
   .studio-toggle[data-attention="true"]::after { top: 7px; right: 7px; box-shadow: 0 0 0 2px color-mix(in srgb, var(--ink-1) 90%, transparent); }
   .studio-toggle-label { display: none; }
