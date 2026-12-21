@@ -180,11 +180,17 @@ test('the owner API lists, adds, pins and forgets memory with the project key on
 
 test('the chat loads curated memory on its own, gives the agent the tool and shows memory updates as steps', async () => {
   const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
-  assert.match(source, /projectMemoryRecords = selectProjectMemoryForMission\(/);
+  assert.match(source, /projectMemoryRecords = newGameCreation \? \[\] : selectProjectMemoryForMission\(/);
   assert.match(source, /content: renderProjectMemoryRecords\(projectMemoryRecords, \{ missionId \}\)/);
   assert.match(source, /createProjectMemoryTools\(\{ projectCoordinator, projectId, missionId, getRunId: \(\) => runId, emit \}\)/);
   assert.match(source, /projectCoordinator && projectOwned && missionId \? MEMORY_TOOL_CAPABILITIES : \[\]/);
   assert.match(source, /event\.type === 'project\.memory_updated'\) send\('status'/);
+  // New creative games must not inherit prior Mission goal, chat history or leftover task surfaces.
+  assert.match(source, /missionContext\?\.ownerGoal && !newGameCreation && missionContext\.ownerGoal !== body\.message/);
+  assert.match(source, /newGameCreation \? \[\]\s*\n\s*: \(projectCoordinator \? missionContext\.history/);
+  assert.match(source, /chatWorkspaceFiles\.length && !newGameCreation/);
+  assert.match(source, /projectOutcome\?\.gameRequired === true && result\.status === 'completed'/);
+  assert.match(source, /mutationsNeedProjectBuild\(receipts\)/);
 });
 
 test('verified experience metadata is accepted only as digest-bound independent evidence', async () => {

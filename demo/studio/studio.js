@@ -421,13 +421,30 @@ function startNewProject({prompt=null}={}){
  if(opened)window.nyaNinjaClaimWorkspace?.();
  return opened;
 }
-/** Explicit requests to create a new game/project must never inherit the current workspace. */
+/** Explicit "nytt spel/projekt" phrases always fork; broader game creation is handled below. */
 function requestsNewProject(message){
  const value=String(message||"").replace(/\s+/g," ").trim();
  if(!value)return false;
- // Project switching is deliberately conservative. A casual "make the game better",
- // "continue the game" or a quoted discussion about a new game must never fork a project.
+ // Project switching is deliberately conservative for feature talk, but an explicit
+ // "new game/project" phrase must never inherit the current workspace.
  return /^(?:(?:skapa|bygg(?:a)?|starta|gör)\s+(?:ett\s+)?nytt\s+(?:spel|projekt)(?![-\s]+(?:läge|mode|level|feature|karaktär|character)\b)|(?:create|build|make|start)\s+(?:a\s+)?new\s+(?:game|project)(?!\s+(?:mode|level|feature|character)\b)|(?:jag vill|vi vill)\s+(?:skapa|bygga|göra)\s+(?:ett\s+)?nytt\s+(?:spel|projekt))\b/i.test(value);
+}
+/** A creative "skapa … spel" request is a new identity even without the word "nytt". */
+function requestsNewGameCreation(message){
+ const value=String(message||"").replace(/\s+/g," ").trim();
+ if(!value||value.length>2000)return false;
+ if(continuesCurrentProject(value)||promptNamesCurrentProject(value)||repairsCurrentGame(value))return false;
+ // Asset Studio: a boss/model that would fit a genre must not fork a new game project.
+ if(/\b(?:modell|model|3d|glb|gltf|asset)\b/i.test(value)&&/\b(?:passa(?:r)?\s+i|för\s+ett|for\s+(?:a|an)|in\s+(?:a|an)|som\s+skulle\s+passa)\b/i.test(value))return false;
+ if(/\b(?:slutboss|boss|fiende|enemy|karaktär|character|monster|creature|varelse)\b/i.test(value)&&/\b(?:passa(?:r)?\s+i|som\s+skulle\s+passa|för\s+ett\s+\p{L}*spel|for\s+(?:a|an)\s+\w*game)\b/iu.test(value)&&!/\b(?:skapa|bygg(?:a)?|create|build|make)\s+(?:ett\s+|a\s+)?(?:\p{L}+\s+){0,4}(?:\p{L}*spel|game)\b/iu.test(value))return false;
+ if(requestsNewProject(value))return true;
+ if(/^(?:vad|hur|varför|vilken|vilka|what|why|how|explain|describe|förklara)\b|[?？]\s*$/i.test(value)&&!/^(?:skapa|bygg(?:a)?|gör|create|build|make)\b/i.test(value))return false;
+ if(/\b(?:spel[- ]?läge|game[- ]?mode|level|feature|karaktär|character|fiende|enemy)\b/i.test(value)&&/\b(?:i\s+(?:det\s+här\s+)?spelet|in\s+(?:this\s+)?(?:game|project)|till\s+spelet)\b/i.test(value))return false;
+ if(/\b(?:nytt|new)\s+(?:spel|game)[- ]?(?:läge|mode|level|feature|karaktär|character)\b/i.test(value))return false;
+ const lead=value.match(/^(?:(?:skapa|bygg(?:a)?|starta|gör|designa|utveckla)|(?:create|build|make|start|design|develop)|(?:jag|vi)\s+vill\s+(?:skapa|bygga|göra|designa)|(?:i\s+want\s+to|we\s+want\s+to)\s+(?:create|build|make|design))\b/i);
+ if(!lead)return false;
+ const window=value.slice(lead.index||0,(lead.index||0)+140);
+ return /\b(?:\p{L}*spel|projekt|games?|projects?)\b/iu.test(window);
 }
 let resumingFreshProjectDraft=false;
 async function resumeFreshProjectDraft(){
@@ -447,11 +464,7 @@ function startsFreshGameFromStartScreen(message){
  if(!startScreenActive())return false;
  const stored=knownProjects().find(item=>item.id===projectId)?.title||"";
  if(!stored)return false;
- const value=String(message||"").replace(/\s+/g," ").trim();
- if(!value)return false;
- if(/^(?:fortsätt|continue|förbättra|improve|gör\s+spelet\s+bättre|bygg\s+vidare)\b/i.test(value))return false;
- if(/\b(?:spel[- ]?läge|game[- ]?mode|level|feature|karaktär|character)\b/i.test(value))return false;
- return /(?:skapa|bygg(?:a)?|gör|create|build|make)\s+(?:ett\s+|a\s+)?(?:originellt\s+|original\s+)?(?:nytt\s+|new\s+)?(?:spel|game)(?![-\s]+(?:läge|mode|level|feature|karaktär|character)\b)/i.test(value);
+ return requestsNewGameCreation(message);
 }
 function refersToCurrentGame(message){
  return /\b(?:spelet|spelets|karaktären|karaktärerna|karaktärernas|bakgrunden|striden|striderna|this game|the current game|the game|this character|the characters|the background)\b/i.test(String(message||""));
@@ -470,12 +483,14 @@ function promptNamesCurrentProject(message){
 function continuesCurrentProject(message){
  const value=String(message||"").replace(/\s+/g," ").trim();
  if(!value)return false;
- if(/^(?:fortsätt|continue|förbättra|improve|gör\s+spelet|bygg\s+vidare|utveckla)\b/i.test(value))return true;
+ // Bare "utveckla" alone is not continuation: "Utveckla ett diablo-liknande spel" is a new game.
+ if(/^(?:fortsätt|continue|förbättra|improve|gör\s+spelet|bygg\s+vidare|ta\s+det\s+(?:här|detta)\s+spelet|take\s+this\s+game)\b/i.test(value))return true;
+ if(/^(?:utveckla|develop)\b/i.test(value)&&/\b(?:det\s+här|this|befintliga?|existing|spelet|the\s+game|projektet|the\s+project)\b/i.test(value))return true;
  if(/\b(?:det här spelet|this game|current project|det här projektet|i projektet|in this project|this project|workspace)\b/i.test(value))return true;
  return promptNamesCurrentProject(value);
 }
 function startsIndependentWebMission(message){
- if(continuesCurrentProject(message)||requestsNewProject(message)||startsFreshGameFromStartScreen(message))return false;
+ if(continuesCurrentProject(message)||requestsNewProject(message)||requestsNewGameCreation(message)||startsFreshGameFromStartScreen(message))return false;
  const value=String(message||"").replace(/\s+/g," ").trim();
  if(!value)return false;
  const fileLikeHost=/\.(?:mjs|cjs|js|jsx|ts|tsx|json|md|markdown|css|html?|py|rb|go|rs|java|ya?ml|toml|xml|svg|png|jpe?g|webp|gif|txt|pdf)$/i;
@@ -487,7 +502,9 @@ function startsIndependentWebMission(message){
 }
 function submitNewProjectPrompt(message,resumed=false){
  if(resumed)return true;
- if(!pendingHandoff&&message&&(requestsNewProject(message)||startsFreshGameFromStartScreen(message))){
+ // A new creative game request must fork even when Askvakt (or any prior game) is open
+ // with chat, mission or preview active — unless the owner continues/repairs/names it.
+ if(!pendingHandoff&&message&&(requestsNewProject(message)||requestsNewGameCreation(message)||startsFreshGameFromStartScreen(message))){
   if(pendingScreenshot){toast("Öppna ett nytt projekt först och bifoga bilden där, så att den inte försvinner.");return false;}
   startNewProject({prompt:message});return false;
  }

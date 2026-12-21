@@ -13,6 +13,18 @@ test('game production guidance registers complete owner-grounded requirements be
   ]) assert.ok(guidance.includes(phrase), 'missing owner requirement rule: ' + phrase);
 });
 
+test('new-game guidance requires an original Game Bible and suppresses continuation protocol', () => {
+  const fresh = gameProductionGuidance({ newGame: true });
+  for (const phrase of [
+    'NEW-GAME IDENTITY PROTOCOL',
+    'Game Bible',
+    'GENERATIVE PRODUCTION LOOP',
+    'never continue, rename into, or borrow the identity'
+  ]) assert.ok(fresh.includes(phrase), 'missing new-game rule: ' + phrase);
+  assert.equal(fresh.includes('EXISTING-GAME CONTINUATION PROTOCOL'), false);
+  assert.ok(gameProductionGuidance().includes('EXISTING-GAME CONTINUATION PROTOCOL'));
+});
+
 test('game production guidance preserves genre-defining interactions instead of genericizing games', () => {
   const guidance = gameProductionGuidance();
   for (const phrase of [
@@ -312,11 +324,12 @@ test('game production guidance forbids permanent control overlays and uses game-
   for (const phrase of [
     'CONTEXTUAL ONBOARDING, NOT A FIXED OVERLAY TEMPLATE',
     'WASD card',
-    'Askvakt',
+    'branded control label borrowed from another project',
     'Do not inject a generic permanent keyboard/tutorial overlay',
     'The game canvas/world is the product',
     'explicitly opened pause/help/settings surface'
   ]) assert.ok(guidance.includes(phrase), 'missing clean-game rule: ' + phrase);
+  assert.equal(guidance.includes('Askvakt'), false, 'must not hardcode a prior game identity');
 });
 
 test('game production guidance adopts reusable modular world methods and Ninja procedural 2D atlases', () => {
