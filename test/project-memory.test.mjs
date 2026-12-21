@@ -189,7 +189,8 @@ test('the chat loads curated memory on its own, gives the agent the tool and sho
   assert.match(source, /missionContext\?\.ownerGoal && !newGameCreation && missionContext\.ownerGoal !== body\.message/);
   assert.match(source, /newGameCreation \? \[\]\s*\n\s*: \(projectCoordinator \? missionContext\.history/);
   assert.match(source, /chatWorkspaceFiles\.length && !newGameCreation/);
-  assert.match(source, /projectOutcome\?\.gameRequired === true && \['completed', 'completed_with_caveat'\]\.includes\(result\.status\)/);
+  assert.match(source, /projectOutcome\?\.gameRequired === true && result\.status === 'completed'/);
+  assert.match(source, /mutationsNeedProjectBuild\(receipts\)/);
 });
 
 test('verified experience metadata is accepted only as digest-bound independent evidence', async () => {

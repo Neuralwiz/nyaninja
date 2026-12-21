@@ -84,6 +84,7 @@ test('worker source isolates history, ownerGoal and unfinished-game Klar for new
   assert.match(source, /Brand-new creative games must not inherit prior-mission chat turns/);
   assert.match(source, /Do not classify leftover files from another game/);
   assert.match(source, /must not present as plain completed\/Klar/);
+  assert.match(source, /mutationsNeedProjectBuild\(receipts\)/);
 });
 
 test('each new-game turn keeps apply_edits available under budget pressure', () => {

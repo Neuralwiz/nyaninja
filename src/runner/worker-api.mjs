@@ -687,7 +687,7 @@ const ASSET_FAILURE_TEXT = Object.freeze({
   PROJECT_ASSET_PATH_ALREADY_CLAIMED: 'sökvägen används redan'
 });
 
-import { latestProjectBuild, projectMutation, summarizeProjectOutcome } from './project-outcome.mjs';
+import { latestProjectBuild, mutationsNeedProjectBuild, projectMutation, summarizeProjectOutcome } from './project-outcome.mjs';
 export { summarizeProjectOutcome };
 const SOURCE_VIOLATION = /^(?:UNBACKED_FACT|QUOTE_NOT_ON_READ_PAGE|LINK_NOT_READ):/;
 export function chatAnswerPolicy({ sourceEvidence = null } = {}) {
@@ -5505,11 +5505,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       }
     }
   }
-  // Game turns must not present as plain completed/Klar when build or playtest evidence is missing,
-  // failed or incomplete — match the engineering demotion path.
-  if (projectOutcome?.gameRequired === true && ['completed', 'completed_with_caveat'].includes(result.status) &&
-      ['incomplete', 'not_run', 'failed'].includes(projectOutcome.status)) {
-    result = { ...result, status: 'completed_with_caveat' };
+  // Game turns must not present as plain completed/Klar when a build/playtest was attempted
+  // and left incomplete/failed, or when the agent mutated the game without rebuilding.
+  // Pure planning/outline turns (gameRequired + not_run, no mutations) stay completed.
+  if (projectOutcome?.gameRequired === true && result.status === 'completed') {
+    if (['incomplete', 'failed'].includes(projectOutcome.status) ||
+        (projectOutcome.status === 'not_run' && mutationsNeedProjectBuild(receipts))) {
+      result = { ...result, status: 'completed_with_caveat' };
+    }
   }
   // The playtest ledger, not model prose, is the owner-facing record of what the game can do.
   if (typeof result?.answer === 'string' && (['completed', 'completed_with_caveat'].includes(result.status) ||
