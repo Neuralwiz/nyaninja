@@ -27,6 +27,7 @@ import { recordPrediction as recordPredictionInJournal, resolvePrediction as res
 import { runMissionIntelligencePulse } from './mission-intelligence-pulse.mjs';
 import { createCognitiveSkillEngine } from '../reality/cognitive-skill-engine.mjs';
 import { closeCognitiveFlywheel, recordFlywheelPrediction } from '../reality/cognitive-flywheel.mjs';
+import { deriveOperatorInvestigationResult } from '../reality/investigation-runtime.mjs';
 
 /**
  * Compose one NyaNinja runtime around one authoritative run journal.
@@ -215,7 +216,7 @@ export function createNyaNinjaRuntime({
       for (const key of ['reason', 'verification', 'resultDigest', 'permitId', 'toolName', 'actionDigest', 'expiresAt', 'status', 'workerProfileId', 'workerProfileVersion', 'workerRunId', 'phase', 'planMaxParallelism', 'effectiveParallelism', 'activeTaskCount', 'source', 'posture', 'postureScore', 'scope']) {
         if (event?.[key] !== undefined) output[key] = event[key];
       }
-      const status = type.endsWith('_completed') ? 'completed'
+      const status = type.endsWith('_completed') || type === 'mission.task_reverified' ? 'completed'
         : type.endsWith('_unknown') ? 'unknown'
         : type.endsWith('_blocked') || type.endsWith('_unavailable') ? 'blocked' : 'running';
       const write = sharedJournal.append({
@@ -280,11 +281,16 @@ export function createNyaNinjaRuntime({
     await evaluateJournalAttention();
     await consolidateMissionExperience();
     try {
+      const observer = input?.investigationObserver ?? investigationObserver;
+      const liveFetch = input?.investigationLiveFetch ?? investigationLiveFetch;
+      const investigationResult = input?.investigationResult ?? (observer
+        ? await deriveOperatorInvestigationResult({
+          journal: sharedJournal, goal: input?.goal ?? '', observer, liveFetch
+        })
+        : null);
       await closeCognitiveFlywheel({
         journal: sharedJournal, skillEngine: cognitiveSkillEngine, projectId,
-        goal: input?.goal ?? '', observer: input?.investigationObserver ?? investigationObserver,
-        liveFetch: input?.investigationLiveFetch ?? investigationLiveFetch,
-        investigationResult: input?.investigationResult ?? null
+        goal: input?.goal ?? '', observer, liveFetch, investigationResult
       });
     } catch (error) {
       await sharedJournal.append({
@@ -742,11 +748,17 @@ export function createNyaNinjaRuntime({
         await evaluateJournalAttention();
         await consolidateMissionExperience();
         try {
+          const observer = input?.investigationObserver ?? investigationObserver;
+          const liveFetch = input?.investigationLiveFetch ?? investigationLiveFetch;
+          const investigationResult = input?.investigationResult ?? result?.investigationResult ?? (observer
+            ? await deriveOperatorInvestigationResult({
+              journal: sharedJournal, goal: input?.goal ?? '', observer, liveFetch,
+              answer: result?.answer ?? ''
+            })
+            : null);
           await closeCognitiveFlywheel({
             journal: sharedJournal, skillEngine: cognitiveSkillEngine, projectId,
-            goal: input?.goal ?? '', observer: input?.investigationObserver ?? investigationObserver,
-            liveFetch: input?.investigationLiveFetch ?? investigationLiveFetch,
-            investigationResult: input?.investigationResult ?? result?.investigationResult ?? null
+            goal: input?.goal ?? '', observer, liveFetch, investigationResult
           });
         } catch (error) {
           await sharedJournal.append({

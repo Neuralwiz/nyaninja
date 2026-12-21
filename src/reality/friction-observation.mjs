@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { latestIndependentVerification } from '../core/mission-outcome-verification.mjs';
 import { canonicalJson } from '../core/journal.mjs';
 import { classifyEvidenceLayers } from './evidence-layers.mjs';
 
@@ -32,7 +33,8 @@ function citedReceipts(observation) {
 
 function matchCitation(journal, citation) {
   if (citation.seq) {
-    return journal.entries.find(item => item.seq === citation.seq && item.hash === citation.hash) ?? null;
+    return journal.entries.find(item => item.seq === citation.seq && item.hash === citation.hash &&
+      citation.id === item.runId + ':' + item.seq + ':' + item.hash) ?? null;
   }
   return journal.entries.find(item => item.id === citation.id && item.hash === citation.hash) ?? null;
 }
@@ -50,6 +52,7 @@ export function verifyFrictionObservation({ observation, journal, journalIntegri
       typeof observation.claim !== 'string' || observation.claim.trim().length < 8 ||
       observation.claim.length > 400) fail('FRICTION_OBSERVATION_INVALID');
   if (!journal || !Array.isArray(journal.entries)) fail('FRICTION_JOURNAL_REQUIRED');
+  if (journal.missionId && journal.missionId !== observation.missionId) fail('FRICTION_MISSION_INVALID');
   const citations = citedReceipts(observation);
   const matched = [];
   const matchedEntries = [];
@@ -108,6 +111,9 @@ export async function recordFrictionObservation({ journal, observation, observer
   }
   if (!await journal.verify()) fail('FRICTION_JOURNAL_INTEGRITY_FAILED');
   const verified = verifyFrictionObservation({ observation, journal, journalIntegrity: 'valid' });
+  const prior = journal.entries.find(row => row.kind === 'cognition' && row.name === 'friction.observation' &&
+    row.input?.observerId === redact(observerId, 80) && row.input?.observationSha256 === verified.observationSha256);
+  if (prior) return Object.freeze({ ...verified, journalReceipt: { id: prior.id, hash: prior.hash } });
   const receipt = await journal.append({
     kind: 'cognition',
     name: 'friction.observation',
@@ -175,8 +181,7 @@ export function createMirrorPacket({ missionId, journal, sourceSha = null, hop =
     citableReceipts,
     failures,
     friction,
-    outcomeVerification: journal.entries.some(entry =>
-      entry?.kind === 'verification' && entry.status === 'passed') ? 'passed' : 'not_run'
+    outcomeVerification: latestIndependentVerification(journal.entries).status
   };
   return Object.freeze({ ...body, packetSha256: digest(body) });
 }
@@ -185,10 +190,11 @@ export function forwardMirrorPacket(packet, target) {
   if (!isRecord(packet) || packet.schema !== MIRROR_PACKET_SCHEMA ||
       packet.authority !== 'signal-only' || packet.externalSend !== false ||
       packet.grantsPermission !== false || !Number.isSafeInteger(packet.hop) ||
-      packet.hop >= packet.maxHops || typeof target !== 'string' ||
+      packet.changesApproval !== false || packet.maxHops !== 2 || packet.hop < 0 || packet.hop >= packet.maxHops || typeof target !== 'string' ||
       !['external-review', 'development-agent', 'owner-review'].includes(target) ||
       target === packet.target) return null;
   const { packetSha256, ...rest } = packet;
+  if (packetSha256 !== digest(rest)) return null;
   const next = { ...rest, target, hop: packet.hop + 1 };
   return Object.freeze({ ...next, packetSha256: digest(next) });
 }

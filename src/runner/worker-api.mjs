@@ -37,6 +37,8 @@ import {
   createMirrorPacket,
   recordFrictionObservation
 } from '../reality/friction-observation.mjs';
+import { consolidateMissionExperience } from '../reality/experience-consolidation.mjs';
+import { runMissionIntelligencePulse } from '../core/mission-intelligence-pulse.mjs';
 import { GAME_MOMENTS_PATH } from '../core/game-moments.mjs';
 import { captureActivePageScreenshot, screenshotDataUrl } from '../core/screenshot-image.mjs';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -8042,7 +8044,35 @@ export async function handleRepairControlRequest(request, env) {
             observedLatencyMs: body.observedLatencyMs
           }
         });
-        return response(200, { ok: true, observation: recorded });
+        // A late signal may arrive after the run's ordinary consolidation.
+        // Bound extra work to one zero-model pulse per settled journal. Never
+        // run a new chat, persist a lesson or retry the accepted signal on error.
+        let feedback = null;
+        if (typeof journal.hydrate === 'function') await journal.hydrate();
+        const prior = journal.entries.filter(row => row.kind === 'cognition');
+        if (recorded.status === 'verified_against_journal' && journal.entries.length < 1950 &&
+            prior.some(row => row.name === 'cognition.experience_consolidated') &&
+            !prior.some(row => row.name === 'intelligence.pulse' && row.output?.pulseId === 'external-friction')) {
+          try {
+            await consolidateMissionExperience({ journal });
+            const pulse = await runMissionIntelligencePulse({
+              journal, missionId, projectId, pulseId: 'external-friction'
+            });
+            if (typeof journal.hydrate === 'function') await journal.hydrate();
+            const completed = journal.entries.filter(row =>
+              row.kind === 'cognition' && row.name === 'intelligence.pulse' &&
+              row.output?.pulseId === 'external-friction' && row.output?.status === 'completed');
+            feedback = {
+              status: completed.length ? 'completed' : pulse.status,
+              nextQuestionId: pulse.nextQuestionId ?? null,
+              modelCalls: 0,
+              duplicateDelivery: completed.length > 1 || pulse.duplicateDelivery === true
+            };
+          } catch {
+            feedback = { status: 'not_run', nextQuestionId: null, modelCalls: 0 };
+          }
+        }
+        return response(200, { ok: true, observation: recorded, feedback });
       } catch (error) {
         const code = String(error?.message ?? 'MISSION_FRICTION_FAILED');
         const status = /INVALID|REQUIRED/.test(code) ? 400 : /CORRUPT|INTEGRITY/.test(code) ? 409 : 503;
