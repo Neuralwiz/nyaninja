@@ -104,6 +104,15 @@
   let snapshot = null;
   let syncing = null;
   let lastActive = "";
+  let bootSettled = false;
+
+  function reloadAdopted(active) {
+    const url = new URL(location.href);
+    const missionId = typeof active?.missionId === "string" ? active.missionId : "";
+    if (/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(missionId)) url.searchParams.set("mission", missionId);
+    else url.searchParams.delete("mission");
+    location.replace(url.pathname + url.search + url.hash);
+  }
 
   async function claimLocal() {
     const projects = localProjects().filter(item => item.projectKey);
@@ -121,11 +130,13 @@
       const claimed = await claimLocal();
       snapshot = claimed;
       const applied = applySnapshot(claimed, { followActive: adoptActive && claimed.paired === true });
-      if (adoptActive && applied.changedIdentity && sessionStorage.getItem(RELOAD_FLAG) !== "1") {
-        try { sessionStorage.setItem(RELOAD_FLAG, "1"); } catch {}
-        location.reload();
+      const adoptTarget = (claimed.active?.projectId || "") + ":" + (claimed.active?.missionId || "");
+      if (adoptActive && applied.changedIdentity && sessionStorage.getItem(RELOAD_FLAG) !== adoptTarget) {
+        try { sessionStorage.setItem(RELOAD_FLAG, adoptTarget); } catch {}
+        reloadAdopted(claimed.active);
         return claimed;
       }
+      bootSettled = true;
       rememberActive();
       try { sessionStorage.removeItem(RELOAD_FLAG); } catch {}
       renderPanel();
@@ -313,6 +324,12 @@
     if (missionId && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(missionId)) missionId = null;
     const signature = projectId + ":" + (missionId || "");
     if (signature === lastActive) return;
+    // A paired device that has not finished opening the shared conversation must not
+    // publish its previous local project or mission over the workspace.
+    if (!bootSettled && snapshot?.paired === true && snapshot.active?.projectId &&
+        (snapshot.active.projectId !== projectId || (snapshot.active.missionId || null) !== (missionId || null))) {
+      return;
+    }
     lastActive = signature;
     api("/v1/workspace/active", {
       method: "PUT",

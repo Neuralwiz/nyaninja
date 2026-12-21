@@ -45,7 +45,7 @@ A workspace holds at most 256 projects. Claim and merge report `OWNER_WORKSPACE_
 
 Pairing completion is covered by the existing `/v1/` API rate limit of 120 requests per minute, plus a pairing-failure limit of 8 unknown codes per client in 10 minutes. Project keys are encrypted with `CONNECTION_VAULT_ENCRYPTION_KEY`.
 
-A paired browser that already has local projects still opens the shared active project and conversation. Opening that conversation only reads the Mission journal and follows a live run when the server is already running it. It does not start a new paid run.
+A paired browser that already has local projects still opens the shared active project and conversation. A leftover conversation link from that browser is replaced with the shared conversation, and the device does not publish its previous local mission over the workspace while it is still opening. Opening that conversation only reads the Mission journal and follows a live run when the server is already running it. It does not start a new paid run.
 
 While a device is idle, it follows the shared active conversation, including messages, planning, verified results and pending owner decisions that are already stored on that Mission. A device that is sending, following a live run, or typing a draft stays on its current view until that action finishes.
 
