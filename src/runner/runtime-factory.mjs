@@ -4,6 +4,10 @@ import { createRemoteDurableObjectJournalStore } from '../core/durable-object-jo
 import { createRemoteDurableObjectAgentIdempotencyStore } from '../core/durable-object-agent-idempotency-store.mjs';
 import { createRemoteDurableObjectAgentCheckpointStore } from '../core/durable-object-agent-checkpoint-store.mjs';
 import { createRemoteDurableObjectMissionTaskStore } from '../core/mission-task-scheduler.mjs';
+import { createWorkspaceSourceObserver } from '../reality/investigation-runtime.mjs';
+import {
+  createIndependentPatternVerifier, createIndependentSkillVerifier
+} from '../reality/cognitive-flywheel.mjs';
 
 /**
  * Compose a project runtime over its RepairCoordinator's SQLite journal.
@@ -56,6 +60,15 @@ export async function createProjectNyaNinjaRuntime({
     attemptId: runtimeOptions.attemptId ?? null
   });
   await journal.hydrate();
+  const workspaceObserverReady = [
+    'listWorkspaceFiles', 'readWorkspaceFile'
+  ].every(method => typeof coordinator?.[method] === 'function');
+  const investigationObserver = runtimeOptions.investigationObserver ?? (workspaceObserverReady
+    ? createWorkspaceSourceObserver({
+      listFiles: () => coordinator.listWorkspaceFiles(),
+      readFile: input => coordinator.readWorkspaceFile(input)
+    })
+    : null);
   const runtime = createNyaNinjaRuntime({
     ...runtimeOptions,
     runId,
@@ -64,7 +77,12 @@ export async function createProjectNyaNinjaRuntime({
     agentCheckpointStore,
     missionTaskStore,
     projectWorkspaceStore,
-    projectMemoryStore
+    projectMemoryStore,
+    investigationObserver,
+    verifyPatternProof: runtimeOptions.verifyPatternProof ?? createIndependentPatternVerifier({ journal }),
+    verifySkill: runtimeOptions.verifySkill ?? createIndependentSkillVerifier({
+      journal, observer: investigationObserver, liveFetch: runtimeOptions.investigationLiveFetch ?? null
+    })
   });
   // Sovereign's diary/scorecard pattern becomes project continuity: only scoped,
   // typed pattern outcomes are restored; candidate cards never become trusted memory.

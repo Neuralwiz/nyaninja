@@ -26,6 +26,7 @@ import { findCausalLessons as findCausalLessonsInJournal, recordCausalExperiment
 import { recordPrediction as recordPredictionInJournal, resolvePrediction as resolvePredictionInJournal, summarizePredictionCalibration as summarizeCalibration, derivePredictionPreparation as derivePreparation } from '../reality/prediction-calibration.mjs';
 import { runMissionIntelligencePulse } from './mission-intelligence-pulse.mjs';
 import { createCognitiveSkillEngine } from '../reality/cognitive-skill-engine.mjs';
+import { closeCognitiveFlywheel, recordFlywheelPrediction } from '../reality/cognitive-flywheel.mjs';
 
 /**
  * Compose one NyaNinja runtime around one authoritative run journal.
@@ -33,6 +34,7 @@ import { createCognitiveSkillEngine } from '../reality/cognitive-skill-engine.mj
  */
 export function createNyaNinjaRuntime({
   runId, journal = null, store = memoryJournalStore(), idempotency = null, verifyPatternProof = null,
+  verifySkill = null, investigationObserver = null, investigationLiveFetch = null,
   specialists = [], botProfiles = [], projectId = null, missionId = null, attemptId = null, repository = null,
   sourceCommitSha = null, workspaceRevision = null, now = () => new Date(),
   missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null, executeWorkspaceTask = null, projectMemoryStore = null, verifyMissionTwinTrial = null, getMissionConcurrencyTelemetry = null, getMissionPostureSignals = null, missionPostureState = null, missionRunnerExecutor = null, missionRunnerCapabilityBindings = [], missionWorkerModelFactory = null, missionWorkerMessageToolFactory = null
@@ -69,6 +71,7 @@ export function createNyaNinjaRuntime({
     journal: sharedJournal,
     patternEngine,
     projectId,
+    verifySkill,
     persistSkill: projectMemoryStore?.remember && projectId ? async ({ skill, receipt }) => {
       await projectMemoryStore.remember({
         projectId, kind: 'lesson',
@@ -225,6 +228,20 @@ export function createNyaNinjaRuntime({
       try { input.onEvent?.(event); } catch {}
       return write;
     };
+    if (projectId) {
+      try {
+        let reusedSkillIds = [];
+        try {
+          await cognitiveSkillEngine.hydrate?.();
+          const skills = await cognitiveSkillEngine.retrieveSkills({ query: input?.goal ?? '', limit: 3 });
+          reusedSkillIds = Array.isArray(skills) ? skills.map(item => item.skillId).filter(Boolean) : [];
+        } catch {}
+        await recordFlywheelPrediction({
+          journal: sharedJournal, projectId, goal: input?.goal ?? '',
+          reusedSkillIds, phase: reusedSkillIds.length ? 'reuse' : 'investigation'
+        });
+      } catch {}
+    }
     let result;
     if (input.toolRegistry) {
       const dispatcher = createMissionTaskDispatcher({
@@ -262,6 +279,20 @@ export function createNyaNinjaRuntime({
     if (journalWriteError) throw new Error('MISSION_JOURNAL_EVENT_PERSISTENCE_FAILED');
     await evaluateJournalAttention();
     await consolidateMissionExperience();
+    try {
+      await closeCognitiveFlywheel({
+        journal: sharedJournal, skillEngine: cognitiveSkillEngine, projectId,
+        goal: input?.goal ?? '', observer: input?.investigationObserver ?? investigationObserver,
+        liveFetch: input?.investigationLiveFetch ?? investigationLiveFetch,
+        investigationResult: input?.investigationResult ?? null
+      });
+    } catch (error) {
+      await sharedJournal.append({
+        kind: 'cognition', name: 'cognition.flywheel_closed', status: 'failed',
+        input: { projectId, goalDigest: createHash('sha256').update(String(input?.goal ?? '')).digest('hex') },
+        output: { reason: String(error?.message ?? error).slice(0, 120), authority: 'observation_only' }
+      }).catch(() => null);
+    }
     if (projectId && missionId) {
       await runMissionIntelligencePulse({ journal: sharedJournal, missionId, projectId });
     }
@@ -675,6 +706,20 @@ export function createNyaNinjaRuntime({
         };
       };
       if (!await sharedJournal.verify()) return { status: 'blocked', reason: 'JOURNAL_INTEGRITY_INVALID', dispatchPaused: true, receipts: [], journal: sharedJournal };
+      if (projectId) {
+        try {
+          let reusedSkillIds = [];
+          try {
+            await cognitiveSkillEngine.hydrate?.();
+            const skills = await cognitiveSkillEngine.retrieveSkills({ query: input?.goal ?? '', limit: 3 });
+            reusedSkillIds = Array.isArray(skills) ? skills.map(item => item.skillId).filter(Boolean) : [];
+          } catch {}
+          await recordFlywheelPrediction({
+            journal: sharedJournal, projectId, goal: input?.goal ?? '',
+            reusedSkillIds, phase: reusedSkillIds.length ? 'reuse' : 'investigation'
+          });
+        } catch {}
+      }
       const result = await runAgent({
         ...input,
         runId: input?.runId ?? runId,
@@ -696,6 +741,20 @@ export function createNyaNinjaRuntime({
       if (result.reason !== 'JOURNAL_INTEGRITY_INVALID') {
         await evaluateJournalAttention();
         await consolidateMissionExperience();
+        try {
+          await closeCognitiveFlywheel({
+            journal: sharedJournal, skillEngine: cognitiveSkillEngine, projectId,
+            goal: input?.goal ?? '', observer: input?.investigationObserver ?? investigationObserver,
+            liveFetch: input?.investigationLiveFetch ?? investigationLiveFetch,
+            investigationResult: input?.investigationResult ?? result?.investigationResult ?? null
+          });
+        } catch (error) {
+          await sharedJournal.append({
+            kind: 'cognition', name: 'cognition.flywheel_closed', status: 'failed',
+            input: { projectId, goalDigest: createHash('sha256').update(String(input?.goal ?? '')).digest('hex') },
+            output: { reason: String(error?.message ?? error).slice(0, 120), authority: 'observation_only' }
+          }).catch(() => null);
+        }
         if (projectId && missionId) {
           await runMissionIntelligencePulse({ journal: sharedJournal, missionId, projectId });
         }
