@@ -181,23 +181,6 @@ export async function runMissionIntelligencePulse({
     });
   }
 
-  const fence = typeof leaseFence === 'string' && leaseFence.trim()
-    ? leaseFence.trim().slice(0, 120)
-    : ('pulse-lease-' + id + '-' + randomUUID());
-  await journal.append({
-    kind: 'cognition', name: 'intelligence.pulse_lease', status: 'running',
-    input: { pulseId: id, evidenceDigest, leaseFence: fence },
-    output: { pulseId: id, evidenceDigest, leaseFence: fence, leaseExpiresAt: now() + leaseMs }
-  });
-  if (typeof journal.hydrate === 'function') await journal.hydrate();
-  const owner = activeLeaseOwner(journal, evidenceDigest, now());
-  if (owner?.output?.leaseFence && owner.output.leaseFence !== fence) {
-    return Object.freeze({
-      status: 'leased', pulseId: id, evidenceDigest,
-      leaseFence: owner.output.leaseFence, leaseExpiresAt: owner.output.leaseExpiresAt, modelCalls: 0
-    });
-  }
-
   const prediction = predictCapabilityBlockers({
     receipts: journal.entries, availableTools, connection, remainingUsd
   });
@@ -213,6 +196,23 @@ export async function runMissionIntelligencePulse({
   if (failures < 1 && prediction.blockers.length < 1 && verifiedFriction < 1 && productGaps < 1 && skillReverify < 1) {
     return Object.freeze({
       status: 'idle', reason: 'no_competence_gap', pulseId: id, sourceDigest, evidenceDigest, modelCalls: 0
+    });
+  }
+
+  const fence = typeof leaseFence === 'string' && leaseFence.trim()
+    ? leaseFence.trim().slice(0, 120)
+    : ('pulse-lease-' + id + '-' + randomUUID());
+  await journal.append({
+    kind: 'cognition', name: 'intelligence.pulse_lease', status: 'running',
+    input: { pulseId: id, evidenceDigest, leaseFence: fence },
+    output: { pulseId: id, evidenceDigest, leaseFence: fence, leaseExpiresAt: now() + leaseMs }
+  });
+  if (typeof journal.hydrate === 'function') await journal.hydrate();
+  const owner = activeLeaseOwner(journal, evidenceDigest, now());
+  if (owner?.output?.leaseFence && owner.output.leaseFence !== fence) {
+    return Object.freeze({
+      status: 'leased', pulseId: id, evidenceDigest,
+      leaseFence: owner.output.leaseFence, leaseExpiresAt: owner.output.leaseExpiresAt, modelCalls: 0
     });
   }
 

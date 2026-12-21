@@ -458,6 +458,90 @@ test('later verified reuse does not demote an already proven skill', async () =>
   assert.equal((await later.cognitiveSkillEngine.retrieveSkills({ query: laterGoal })).length, 1);
 });
 
+test('operator runtime observes an investigation goal and crystallizes a verified skill', async () => {
+  const root = await fixtureRoot();
+  const observer = createLocalSourceObserver({ root });
+  const goal = 'Inspect GET /health in Neuralwiz/nyaninja and report where it is implemented.';
+  const journal = new RunJournal({
+    runId: 'flywheel-runtime-observe', projectId: 'project-flywheel', missionId: 'mission-observe'
+  });
+  const runtime = createNyaNinjaRuntime({
+    runId: 'flywheel-runtime-observe', projectId: 'project-flywheel', missionId: 'mission-observe',
+    journal,
+    investigationObserver: observer,
+    verifyPatternProof: async ({ scope }) => ({
+      verified: true, independent: true, status: 'passed', scope, verifierId: 'independent-pattern-proof'
+    }),
+    verifySkill: createIndependentSkillVerifier({ journal, observer })
+  });
+  const registry = new ToolRegistry().register({
+    name: 'read_project', version: '1.0.0', description: 'Read project files.',
+    risk: 'read', capabilities: ['project.read'], effects: ['workspace.read'],
+    execute: async () => ({ ok: true })
+  });
+  await runtime.runAgent({
+    runId: 'flywheel-runtime-observe',
+    goal,
+    registry,
+    authorizeTool: async () => ({ allowed: true }),
+    answerPolicy: { validate: async () => ({ ok: true }), strip: async text => text },
+    model: { complete: async () => ({ kind: 'final', text: 'observed' }) }
+  });
+  const closed = runtime.journal.entries.find(entry => entry.name === 'cognition.flywheel_closed');
+  const prediction = runtime.journal.entries.find(entry => entry.name === 'reality.prediction_recorded');
+  const observation = runtime.journal.entries.find(entry =>
+    entry.kind === 'tool' && ['source_read', 'source_search', 'live_observe'].includes(entry.name));
+  assert.equal(closed?.output?.verificationStatus, 'passed');
+  assert.equal(closed?.output?.admittedStatus, 'proven_in_scope');
+  assert.equal(closed?.output?.predictionResolved, true);
+  assert.equal(prediction.seq < observation.seq, true);
+});
+
+test('a later run with the same investigation goal records a new forecast', async () => {
+  const journal = new RunJournal({
+    runId: 'flywheel-forecast-1', projectId: 'project-flywheel', missionId: 'mission-forecast'
+  });
+  const goal = 'Inspect GET /health in Neuralwiz/nyaninja and report where it is implemented.';
+  const first = await recordFlywheelPrediction({
+    journal, projectId: 'project-flywheel', goal, phase: 'investigation'
+  });
+  assert.equal(first.status, 'recorded');
+  const later = new RunJournal({
+    runId: 'flywheel-forecast-2', projectId: 'project-flywheel', missionId: 'mission-forecast'
+  });
+  const second = await recordFlywheelPrediction({
+    journal: later, projectId: 'project-flywheel', goal, phase: 'investigation'
+  });
+  assert.equal(second.status, 'recorded');
+  assert.notEqual(first.predictionId, second.predictionId);
+});
+
+test('ordinary chat goals do not invent an investigation observation', async () => {
+  const root = await fixtureRoot();
+  const observer = createLocalSourceObserver({ root });
+  const runtime = createNyaNinjaRuntime({
+    runId: 'flywheel-chat', projectId: 'project-flywheel', missionId: 'mission-chat',
+    investigationObserver: observer
+  });
+  const registry = new ToolRegistry().register({
+    name: 'read_project', version: '1.0.0', description: 'Read project files.',
+    risk: 'read', capabilities: ['project.read'], effects: ['workspace.read'],
+    execute: async () => ({ ok: true })
+  });
+  await runtime.runAgent({
+    runId: 'flywheel-chat',
+    goal: 'Summarize the current project status.',
+    registry,
+    authorizeTool: async () => ({ allowed: true }),
+    answerPolicy: { validate: async () => ({ ok: true }), strip: async text => text },
+    model: { complete: async () => ({ kind: 'final', text: 'status unchanged' }) }
+  });
+  assert.equal(runtime.journal.entries.some(entry =>
+    entry.kind === 'tool' && ['source_read', 'source_search', 'live_observe'].includes(entry.name)), false);
+  const closed = runtime.journal.entries.find(entry => entry.name === 'cognition.flywheel_closed');
+  assert.equal(closed?.output?.verificationStatus, 'not_run');
+});
+
 test('skill outcome attribution ignores an earlier retrieval from another goal', async () => {
   const journal = new RunJournal({
     runId: 'flywheel-attribution', projectId: 'project-flywheel', missionId: 'mission-attribution'

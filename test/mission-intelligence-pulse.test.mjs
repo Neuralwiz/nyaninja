@@ -72,6 +72,23 @@ test('pulse lease blocks a second fence until expiry and stays model-free', asyn
   assert.equal(blocked.modelCalls, 0);
 });
 
+test('pulse idle without a competence gap does not take a lease', async () => {
+  const journal = new RunJournal({
+    runId: 'pulse-idle-1', missionId: 'mission-pulse', projectId: 'project-pulse'
+  });
+  await journal.append({
+    kind: 'tool', name: 'workspace_read', status: 'ok',
+    input: { path: 'README.md' }, output: { digest: 'a'.repeat(64) }
+  });
+  await consolidateMissionExperience({ journal });
+  const idle = await runMissionIntelligencePulse({
+    journal, missionId: 'mission-pulse', projectId: 'project-pulse'
+  });
+  assert.equal(idle.status, 'idle');
+  assert.equal(idle.reason, 'no_competence_gap');
+  assert.equal(journal.entries.some(entry => entry.name === 'intelligence.pulse_lease'), false);
+});
+
 test('pulse backoff and zero model-call budget stay in force after completion', async () => {
   const journal = new RunJournal({
     runId: 'pulse-backoff-1', missionId: 'mission-pulse', projectId: 'project-pulse'

@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '../core/journal.mjs';
-import { independentlyVerifyInvestigation, identifyInvestigationObject } from './investigation-runtime.mjs';
+import {
+  independentlyVerifyInvestigation, identifyInvestigationObject, runInvestigation
+} from './investigation-runtime.mjs';
 import { recordPrediction, resolvePrediction, PREDICTION_SCHEMA } from './prediction-calibration.mjs';
 import { FROZEN_SKILL_VERIFICATION } from './cognitive-skill-engine.mjs';
 import {
@@ -14,6 +16,14 @@ import { rankResearchFrontier } from './research-frontier.mjs';
 const HASH = /^[a-f0-9]{64}$/;
 const digest = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
 const operatorGoalDigest = goal => createHash('sha256').update(String(goal ?? '')).digest('hex');
+
+function investigationGoal(goal) {
+  try {
+    return identifyInvestigationObject(goal);
+  } catch {
+    return null;
+  }
+}
 const fail = code => { throw new Error(code); };
 
 function currentSkillRetrieval(journal, goal) {
@@ -35,8 +45,8 @@ function investigationReceipts(journal) {
     ['source_read', 'source_search', 'live_observe'].includes(entry.name));
 }
 
-export function flywheelPredictionId({ projectId, goal, phase = 'investigation' } = {}) {
-  return ('flywheel-' + digest({ projectId, goal, phase })).slice(0, 80);
+export function flywheelPredictionId({ projectId, goal, phase = 'investigation', runId = null } = {}) {
+  return ('flywheel-' + digest({ projectId, goal, phase, runId })).slice(0, 80);
 }
 
 function unresolvedPrediction(journal, predictionId) {
@@ -54,7 +64,7 @@ export async function recordFlywheelPrediction({
 } = {}) {
   if (!journal || typeof journal.append !== 'function') fail('COGNITIVE_FLYWHEEL_JOURNAL_INVALID');
   if (typeof projectId !== 'string' || !projectId.trim()) fail('COGNITIVE_FLYWHEEL_PROJECT_REQUIRED');
-  const predictionId = flywheelPredictionId({ projectId, goal, phase });
+  const predictionId = flywheelPredictionId({ projectId, goal, phase, runId: journal.runId ?? null });
   if (unresolvedPrediction(journal, predictionId) ||
       journal.entries.some(entry => entry.name === 'reality.prediction_recorded' &&
         entry.input?.predictionId === predictionId)) {
@@ -103,10 +113,26 @@ export async function closeCognitiveFlywheel({
   let verification = { status: 'not_run', independent: true, reason: 'NO_INVESTIGATION_RESULT' };
   let skillOutcome = null;
   let prediction = null;
+  let observedResult = investigationResult;
 
-  if (investigationResult && observer) {
+  if (!observedResult && observer && investigationGoal(goal)) {
+    try {
+      await skillEngine.hydrate?.();
+      const skills = typeof skillEngine.retrieveSkills === 'function'
+        ? await skillEngine.retrieveSkills({ query: goal, limit: 1 }) : [];
+      const skill = Array.isArray(skills) ? skills[0] ?? null : null;
+      observedResult = await runInvestigation({
+        goal, journal, observer, liveFetch, skill, skillEngine, projectId: projectId ?? 'investigation',
+        mode: skill?.status === 'proven_in_scope' ? 'candidate' : 'recover'
+      });
+    } catch {
+      observedResult = null;
+    }
+  }
+
+  if (observedResult && observer) {
     verification = await independentlyVerifyInvestigation({
-      goal, result: investigationResult, observer, liveFetch
+      goal, result: observedResult, observer, liveFetch
     });
     const receipts = investigationReceipts(journal).slice(-8).map(entry => ({
       id: entry.id, hash: entry.hash, name: entry.name, status: entry.status,
@@ -118,7 +144,7 @@ export async function closeCognitiveFlywheel({
     if (receipts.length && verification.status === 'passed') {
       await journal.append({
         kind: 'cognition', name: 'cognition.investigation_verified', status: 'completed',
-        input: { goalDigest: digest(goal) },
+        input: { goalDigest: operatorGoalDigest(goal) },
         output: {
           status: verification.status, independent: true,
           verifierId: verification.verifierId, evidenceDigest: verification.evidenceDigest
@@ -140,7 +166,7 @@ export async function closeCognitiveFlywheel({
               skillId: candidate.skillId,
               verification: {
                 ...verification, skillSha256: candidate.skillSha256,
-                goal, investigationResult
+                goal, investigationResult: observedResult
               }
             });
           } catch (error) {
@@ -164,7 +190,7 @@ export async function closeCognitiveFlywheel({
   if (reusedSkillIds.length) {
     const laterFailure = journal.entries.some(entry =>
       retrieval && entry.seq > retrieval.seq && ['failed', 'blocked'].includes(entry.status));
-    const laterSuccess = investigationResult?.status === 'completed' && verification.status === 'passed';
+    const laterSuccess = observedResult?.status === 'completed' && verification.status === 'passed';
     const degraded = laterFailure && !laterSuccess;
     skillOutcome = {
       skillIds: reusedSkillIds,
@@ -196,15 +222,16 @@ export async function closeCognitiveFlywheel({
     }
   }
 
-  if (projectId && investigationResult) {
-    const phases = reusedSkillIds.length ? ['reuse', 'investigation', 'recovery'] : ['investigation', 'recovery', 'baseline'];
-    const pendingId = phases.map(phase => flywheelPredictionId({ projectId, goal, phase }))
-      .find(id => unresolvedPrediction(journal, id));
+  if (projectId && observedResult) {
+    const phases = ['reuse', 'investigation', 'recovery', 'baseline'];
+    const pendingId = phases.map(phase => flywheelPredictionId({
+      projectId, goal, phase, runId: journal.runId ?? null
+    })).find(id => unresolvedPrediction(journal, id));
     if (!pendingId) {
       prediction = { status: 'not_run', reason: 'PREDICTION_NOT_RECORDED_BEFORE_OBSERVATION' };
     } else {
       try {
-        const observedOutcome = investigationResult.status === 'completed' && verification.status === 'passed'
+        const observedOutcome = observedResult.status === 'completed' && verification.status === 'passed'
           ? 'recovered' : 'unresolved';
         prediction = await resolvePrediction({
           journal,
@@ -212,8 +239,8 @@ export async function closeCognitiveFlywheel({
           outcomeId: observedOutcome,
           evidence: {
             kind: 'observed',
-            ref: investigationResult.resultSha256 ?? pendingId,
-            digest: HASH.test(investigationResult.resultSha256 ?? '') ? investigationResult.resultSha256 : digest(investigationResult),
+            ref: observedResult.resultSha256 ?? pendingId,
+            digest: HASH.test(observedResult.resultSha256 ?? '') ? observedResult.resultSha256 : digest(observedResult),
             observedAt: new Date().toISOString()
           }
         });
@@ -238,7 +265,7 @@ export async function closeCognitiveFlywheel({
   const receipt = await journal.append({
     kind: 'cognition', name: 'cognition.flywheel_closed',
     status: admitted?.status === 'proven_in_scope' || skillOutcome ? 'completed' : 'unknown',
-    input: { projectId, goalDigest: digest(goal) },
+    input: { projectId, goalDigest: operatorGoalDigest(goal) },
     output: body
   });
   return Object.freeze({ ...body, journalReceipt: { id: receipt.id, hash: receipt.hash }, admitted, verification, prediction });

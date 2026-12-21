@@ -14,10 +14,11 @@ If later reuse worsens the verified outcome, the skill is marked for re-verifica
 
 | From | To | Runtime effect |
 |---|---|---|
-| Investigation receipts | Prediction Calibration | Runtime records the forecast before the observation; closure without that forecast leaves calibration `not_run` |
+| Investigation receipts | Prediction Calibration | Runtime records the forecast before the observation; closure without that forecast leaves calibration `not_run`. Each run gets its own forecast id |
 | Resolved prediction / friction / skill outcome | Intelligence Pulse | Evidence digest wakes a new pulse after an earlier completed pulse |
 | Pulse | Research Frontier | Calibration samples adjust uncertainty; verified friction and skill re-verification become questions |
 | Frontier question | Investigation runtime | Recovery experiment is the selected observation class, not a repeated literal read |
+| Operator / Mission completion | Investigation runtime | An identifiable investigation goal with a source observer is observed after the forecast and independently verified |
 | Matched discovery + holdout | Causal Learning | Lesson admitted only with independent digest attestation |
 | Recovered vs degraded scores | Evolution Cycle | Degraded candidate stays ineligible |
 | Independently verified recovery | Cognitive Skill Engine | Admission fail-closed without re-observation |
@@ -43,6 +44,8 @@ The existing skill engine already stores typed, bounded investigation strategies
 - A later verified reuse keeps an already proven skill. Closure does not overwrite it with an unverified candidate.
 - Pulse leases are confirmed after the journal append, so concurrent fences cannot both own the same evidence cycle.
 - Frontier calibration is applied once, from raw question values.
+- Pulse idle paths return before taking a lease.
+- Ordinary chat goals that do not identify an investigation object stay unobserved.
 - Friction remains signal, not a work method.
 - Skills cannot grant permission, raise budget or change verification rules.
 - Live-model autonomy is not claimed from this deterministic proof.
