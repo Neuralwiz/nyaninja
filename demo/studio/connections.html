@@ -37,9 +37,9 @@
 <button class="provider-connect" id="githubConnect" type="button">Anslut GitHub</button>
 </div>
 <section class="github-workspace" id="githubWorkspace" hidden aria-label="GitHub repository">
-<div class="github-workspace-head"><div><h3>Välj ett projekt</h3><p>Välj ett repo och lås dess nuvarande källversion innan NyaNinja börjar arbeta.</p></div><button class="quiet-action" id="githubDisconnect" type="button">Koppla från</button></div>
+<div class="github-workspace-head"><div><h3>Välj ett projekt</h3><p>Välj ett repo, lås en exakt commit och importera den till en tom projektarbetsyta innan NyaNinja bygger eller reparerar.</p></div><button class="quiet-action" id="githubDisconnect" type="button">Koppla från</button></div>
 <div class="github-controls"><label>GitHub-konto<select id="githubAccount"></select></label><label>Repository<select id="githubRepository"><option value="">Laddar repos…</option></select></label><label>Branch eller ref<input id="githubRef" type="text" placeholder="Lämna tomt för standardbranch" autocomplete="off"></label><button class="snapshot-action" id="githubSnapshot" type="button">Lås källversion</button></div>
-<div class="github-feedback" id="githubFeedback" role="status" aria-live="polite">Repository-manifest sparas separat från arbetskopian.</div>
+<div class="github-feedback" id="githubFeedback" role="status" aria-live="polite">Lås först en källversion. Import till arbetsytan kräver en tom projektarbetsyta.</div>
 <div class="github-snapshots" id="githubSnapshots"></div>
 </section>
 </section>
@@ -53,7 +53,7 @@
     <article><span class="principle-index">03</span><h3>Verifierat innan det räknas</h3><p>Anslutningen visas som aktiv först när identitet, scopes och ett riktigt API-test har gått igenom.</p></article>
   </div>
 </section>
-<footer class="footnote"><span>GITHUB ANSLUTS PER PROJEKT</span><span>När GitHub är kopplat kan du välja repo och låsa en källversion. Cloudflare-integrationen är fortfarande separat.</span></footer>
+<footer class="footnote"><span>GITHUB ANSLUTS PER PROJEKT</span><span>När GitHub är kopplat kan du låsa en källversion och importera den till projektet. Cloudflare-integrationen är fortfarande separat.</span></footer>
 </main>
 <script type="module" src="./connections.js"></script>
 </body>

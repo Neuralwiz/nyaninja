@@ -8,7 +8,10 @@ const TOOL_LABELS = Object.freeze({
   browser_snapshot: 'Läser av webbsidan', browser_site_audit: 'Granskar webbplatsens sidor', browser_act: 'Utför ett webbsteg', browser_act_sequence: 'Utför flera webbsteg', browser_tabs: 'Hanterar webbläsarflikar', browser_download: 'Laddar ned en fil', browser_upload: 'Laddar upp en fil', browser_find: 'Söker på sidan', browser_extract: 'Hämtar data från sidan', browser_devtools: 'Läser sidans fel och anrop', terminal_job: 'Hanterar en bakgrundsprocess', browser_handoff: 'Förbereder mänsklig övertagning',
   gameplay_probe_artifact: 'Speltestar funktioner och kontroller', explore_signed_artifact: 'Provar spelet utan att godkänna det', game_asset_generate_set: 'Skapar bilder i samma stil',
   workspace_list_files: 'Läser projektets filer', workspace_read_file: 'Läser projektfil', workspace_search: 'Söker i projektet', workspace_analyze_project: 'Kartlägger projektets förmågor', repository_repair: 'Undersöker och reparerar projektfel', workspace_analyze_product_experience: 'Analyserar produktens designunderlag', project_asset_budget: 'Kontrollerar projektets assetbudget', project_asset_list: 'Hämtar produktens visuella tillgångar', project_asset_upload: 'Lagrar produktens visuella tillgång', project_visual_asset_generate: 'Skapar produktens visuella tillgång',
-  workspace_write_file: 'Skriver kod', workspace_apply_edits: 'Ändrar kod', workspace_delete_file: 'Tar bort projektfil'
+  workspace_write_file: 'Skriver kod', workspace_apply_edits: 'Ändrar kod', workspace_delete_file: 'Tar bort projektfil',
+  github_connection_check: 'Kontrollerar GitHub-anslutningen', github_list_repositories: 'Listar GitHub-repon',
+  github_inspect_source: 'Läser GitHub-källkod', github_list_snapshots: 'Listar låsta källversioner',
+  github_snapshot_repository: 'Låser en GitHub-källversion', github_materialize_workspace: 'Importerar GitHub-källan till projektet'
 });
 export function swedishToolLabel(name) {
   const tool = String(name ?? '');
@@ -16,7 +19,8 @@ export function swedishToolLabel(name) {
     : tool.startsWith('gameplay_') ? 'Speltestar funktioner och kontroller'
     : tool.startsWith('workspace_') ? 'Arbetar med projektfiler'
     : tool === 'slot_playtest' ? 'Testar slotspelet i webbläsaren'
-    : tool.startsWith('browser_') ? 'Arbetar i webbläsaren' : 'Arbetar');
+    : tool.startsWith('browser_') ? 'Arbetar i webbläsaren'
+    : tool.startsWith('github_') ? 'Arbetar med GitHub' : 'Arbetar');
 }
 
 

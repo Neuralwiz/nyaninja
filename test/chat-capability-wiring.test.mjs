@@ -6,8 +6,11 @@ test('chat Operator authorizes registered GitHub, repair and product-inspection 
   const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
   assert.match(source, /'product\.experience\.inspect'/);
   assert.match(source, /'repair\.execute'/);
-  assert.match(source, /const GITHUB_READ_CAPABILITIES = Object\.freeze\(\['github\.connection\.read', 'github\.repositories\.read'\]\)/);
+  assert.match(source, /const GITHUB_READ_CAPABILITIES = Object\.freeze\(\['github\.connection\.read', 'github\.repositories\.read', 'github\.snapshot\.read'\]\)/);
   assert.match(source, /githubReadCapabilities\.has\(value\)/);
+  assert.match(source, /github\.snapshot\.write/);
+  assert.match(source, /authorizeGitHubWorkspaceMaterialize/);
+  assert.match(source, /runStoredGitHubWorkspaceMaterialization/);
   assert.match(source, /isPublicResearchRequest\(policyMessage, \{ ownerGoal \}\)/);
   assert.match(source, /restoreGameRequirementContract\(prior\?\.events, ownerGoal\)/);
   assert.match(source, /workspaceRevision: chatWorkspaceRevision \?\? projectMemoryContext\?\.workspaceRevision \?\? null/);

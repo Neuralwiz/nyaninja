@@ -14,6 +14,10 @@ function githubEnv({ vaultAvailable = true, snapshots = [], githubConfigured = f
     async listProjectConnections() { return []; },
     async listGitHubRepositorySnapshots({ limit }) {
       return snapshots.slice(0, limit);
+    },
+    async getGitHubRepositorySnapshot({ snapshotId }) {
+      const snapshot = snapshots.find(item => item.snapshotId === snapshotId);
+      return snapshot ? { ...snapshot, manifest: snapshot.manifest ?? null } : null;
     }
   };
   return {
@@ -46,21 +50,34 @@ test('GitHub connection listing fails closed when the project vault key is unava
 });
 
 test('GitHub snapshot listing accepts the default limit and numeric query limits', async () => {
-  const snapshots = [{ snapshotId: '12345678-1234-4234-8234-123456789abc', repository: 'Neuralwiz/nyaninja' }];
+  const snapshots = [{
+    snapshotId: '12345678-1234-4234-8234-123456789abc',
+    repository: 'Neuralwiz/nyaninja',
+    manifest: {
+      schema: 'nyaninja/github-repository-manifest/v1', provider: 'github',
+      complete: true, fileCount: 1, totalBytes: 12,
+      files: [{ path: 'src/index.js', sha: 'c'.repeat(40), size: 12 }]
+    }
+  }];
   const env = githubEnv({ snapshots });
   const defaultList = await handleRepairControlRequest(
     githubRequest(`/v1/projects/${projectId}/connections/github/snapshots`),
     env
   );
   assert.equal(defaultList.status, 200);
-  assert.deepEqual(await defaultList.json(), { ok: true, snapshots });
+  const defaultBody = await defaultList.json();
+  assert.equal(defaultBody.ok, true);
+  assert.equal(defaultBody.snapshots[0].snapshotId, snapshots[0].snapshotId);
+  assert.equal(defaultBody.snapshots[0].materializationPreflight.ready, true);
 
   const limited = await handleRepairControlRequest(
     githubRequest(`/v1/projects/${projectId}/connections/github/snapshots?limit=20`),
     env
   );
   assert.equal(limited.status, 200);
-  assert.deepEqual(await limited.json(), { ok: true, snapshots });
+  const limitedBody = await limited.json();
+  assert.equal(limitedBody.snapshots[0].repository, 'Neuralwiz/nyaninja');
+  assert.equal(limitedBody.snapshots[0].materializationPreflight.ready, true);
 
   const invalid = await handleRepairControlRequest(
     githubRequest(`/v1/projects/${projectId}/connections/github/snapshots?limit=99`),

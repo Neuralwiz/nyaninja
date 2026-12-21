@@ -52,7 +52,11 @@ function explain(code) {
     GITHUB_REPOSITORY_NOT_GRANTED: 'Det här repot ingår inte i GitHub App-installationens åtkomst.',
     GITHUB_PERMISSION_DENIED: 'GitHub App saknar läsbehörighet till repository-innehåll.',
     GITHUB_RATE_LIMITED: 'GitHub API har tillfälligt begränsat anropen. Försök igen senare.',
-    GITHUB_REPOSITORY_TREE_TRUNCATED: 'GitHub kunde inte ge ett komplett källträd. Ingen snapshot sparades.'
+    GITHUB_REPOSITORY_TREE_TRUNCATED: 'GitHub kunde inte ge ett komplett källträd. Ingen snapshot sparades.',
+    GITHUB_SNAPSHOT_WORKSPACE_PREFLIGHT_BLOCKED: 'Den låsta källversionen får inte plats i den nuvarande arbetsytepolicyn. Inga filer importerades.',
+    GITHUB_WORKSPACE_NOT_EMPTY: 'Projektets arbetsyta är inte tom. Import kräver en tom arbetsyta så att befintliga filer inte skrivs över.',
+    GITHUB_ACCOUNT_SELECTION_REQUIRED: 'Välj vilket GitHub-konto som ska användas för importen.',
+    GITHUB_REPOSITORY_SNAPSHOT_NOT_FOUND: 'Den låsta källversionen finns inte längre i projektet.'
   };
   return messages[code] || 'Anslutningen kunde inte slutföras (' + String(code || 'UNKNOWN').slice(0, 80) + ').';
 }
@@ -70,7 +74,11 @@ async function api(path = '', init = {}) {
   });
   let payload = {};
   try { payload = await response.json(); } catch {}
-  if (!response.ok || payload.ok === false) throw new Error(payload.error || 'GITHUB_REQUEST_FAILED');
+  if (!response.ok || payload.ok === false) {
+    const error = new Error(payload.error || 'GITHUB_REQUEST_FAILED');
+    error.payload = payload;
+    throw error;
+  }
   return payload;
 }
 function fillSelect(select, items, valueOf, labelOf, emptyLabel) {
@@ -104,7 +112,7 @@ async function loadRepositories() {
   repositories = result.repositories || [];
   fillSelect(repositorySelect, repositories, item => item.fullName,
     item => item.fullName + (item.private ? ' · privat' : ''), 'Inga repos tillgängliga');
-  setFeedback(repositories.length + ' repos tillgängliga. NyaNinja har ännu inte hämtat projektfilerna.');
+  setFeedback(repositories.length + ' repos tillgängliga. Lås en källversion och importera den till arbetsytan när du vill att NyaNinja ska arbeta i projektet.');
 }
 async function loadSnapshots() {
   const result = await api('/snapshots');
@@ -130,7 +138,18 @@ async function loadSnapshots() {
       snapshot.fileCount + ' filer · ' + snapshot.status;
     const digest = document.createElement('code');
     digest.textContent = snapshot.manifestSha256.slice(0, 16);
-    row.append(title, detail, digest);
+    const importButton = document.createElement('button');
+    importButton.type = 'button';
+    importButton.className = 'snapshot-action snapshot-import';
+    const ready = snapshot.materializationPreflight?.ready === true;
+    importButton.textContent = ready ? 'Importera till projektet' : 'Kan inte importeras';
+    importButton.disabled = !ready;
+    if (!ready) {
+      const blockers = (snapshot.materializationPreflight?.blockers || []).map(item => item.code).filter(Boolean);
+      importButton.title = blockers.length ? blockers.join(', ') : 'Förkontrollen blockerade importen.';
+    }
+    importButton.addEventListener('click', () => materializeSnapshot(snapshot, importButton));
+    row.append(title, detail, digest, importButton);
     snapshotList.append(row);
   }
 }
@@ -200,8 +219,11 @@ $('#githubSnapshot').addEventListener('click', async event => {
     if (refInput.value.trim()) body.ref = refInput.value.trim();
     const result = await api('/snapshot', { method: 'POST', body: JSON.stringify(body) });
     const commit = result.snapshot.resolvedCommitSha;
+    const preflight = result.materializationPreflight;
     setFeedback('Källmanifest sparat. Commit ' + commit.slice(0, 12) +
-      ' · ' + result.snapshot.fileCount + ' filer. Kodmaterialisering är ännu inte körd.', 'success');
+      ' · ' + (result.manifest?.fileCount ?? result.snapshot.fileCount) + ' filer. '
+      (preflight?.ready ? 'Källan kan importeras till en tom arbetsyta.' : 'Import är blockerad av arbetsytepolicyn.'),
+      preflight?.ready ? 'success' : 'error');
     await loadSnapshots();
   } catch (error) {
     setFeedback(explain(error.message), 'error');
@@ -210,6 +232,31 @@ $('#githubSnapshot').addEventListener('click', async event => {
     button.innerHTML = 'Lås källversion <span aria-hidden="true">↗</span>';
   }
 });
+async function materializeSnapshot(snapshot, button) {
+  const connection = selectedConnection();
+  if (!connection) {
+    setFeedback('Välj först ett GitHub-konto.', 'error');
+    return;
+  }
+  if (!confirm('Importera ' + snapshot.repository + ' @ ' + snapshot.resolvedCommitSha.slice(0, 12) +
+      ' till den tomma projektarbetsytan? GitHub ändras inte.')) return;
+  button.disabled = true;
+  button.textContent = 'Importerar…';
+  try {
+    const result = await api('/snapshots/' + encodeURIComponent(snapshot.snapshotId) + '/materialize', {
+      method: 'POST',
+      body: JSON.stringify({ accountId: connection.accountId })
+    });
+    setFeedback('Import verifierad. ' + result.fileCount + ' filer ligger nu i projektets arbetsyta vid revision ' +
+      result.workspaceRevision + '. Öppna studion för att bygga, reparera eller inspektera.', 'success');
+    await loadSnapshots();
+  } catch (error) {
+    const blockers = (error.payload?.preflight?.blockers || []).map(item => item.path || item.code).filter(Boolean);
+    setFeedback(explain(error.message) + (blockers.length ? ' Blockeringar: ' + blockers.slice(0, 6).join(', ') + '.' : ''), 'error');
+    button.disabled = snapshot.materializationPreflight?.ready !== true;
+    button.textContent = snapshot.materializationPreflight?.ready === true ? 'Importera till projektet' : 'Kan inte importeras';
+  }
+}
 $('#githubDisconnect').addEventListener('click', async () => {
   const connection = selectedConnection();
   if (!connection || !confirm('Koppla från ' + (connection.subject || 'GitHub-kontot') + ' från det här projektet?')) return;
@@ -220,6 +267,6 @@ $('#githubDisconnect').addEventListener('click', async () => {
   } catch (error) { setFeedback(explain(error.message), 'error'); }
 });
 const callbackState = params.get('github');
-if (callbackState === 'connected') setFeedback('GitHub är anslutet. Välj ett repository för att låsa dess källversion.', 'success');
+if (callbackState === 'connected') setFeedback('GitHub är anslutet. Välj ett repository, lås källversionen och importera den till projektet.', 'success');
 else if (callbackState === 'error') setFeedback(explain(params.get('reason')), 'error');
 loadConnections();
