@@ -711,8 +711,10 @@ test("Live stream additions follow the transcript unless the owner has scrolled 
   const terminalEnd = appScript.indexOf("\nfunction renderAgentScreenshot(", terminalStart);
   assert.match(appScript.slice(terminalStart, terminalEnd), /followChat\(\)/,
     "terminal output does not silently grow below the visible transcript");
-  assert.match(appScript, /if\(force\|\|log\._pinned!==false\)\{log\.scrollTop=log\.scrollHeight/,
+  assert.match(appScript, /requestAnimationFrame\(\(\)=>\{[\s\S]*?if\(force\|\|log\._pinned!==false\)\{log\.scrollTop=log\.scrollHeight/,
     "manual scroll position is still respected");
+  assert.match(appScript, /Webbläsaren är tillbaka hos NyaNinja\./,
+    "a released handoff card states that the browser returned to NyaNinja");
 });
 
 

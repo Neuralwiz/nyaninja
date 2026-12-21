@@ -15,7 +15,7 @@ The cycle reuses:
 
 ## Runtime wiring
 
-`mission_intelligence_cycle` is a read-scoped Mission research tool. It appends compact checkpoints to the existing RunJournal. `mission_research_memory_update` hydrates verified receipts from that same journal when the caller omits prior cycles.
+`mission_intelligence_cycle` is a read-scoped Mission research tool. It appends compact checkpoints to the existing RunJournal. `mission_research_memory_update` hydrates verified receipts from that same journal when the caller omits prior cycles. Product knowledge-gap receipts from Adaptive Product Intelligence are hydrated into the same Research Memory and can become the pulse frontier question.
 
 Research plan and verification tools persist compact capsules through `toReceiptOutput`, because full research plans exceed RunJournal `boundedPayload` depth. Truncated legacy plan bodies stay unrecoverable. Digest-valid verification receipts remain usable.
 

@@ -103,6 +103,8 @@ import { inspectProjectSourceMap } from '../core/project-source-map.mjs';
 import { inspectProductExperience } from '../core/product-experience-intelligence.mjs';
 import { runAdaptiveProductProbe } from '../adapters/browser/adaptive-product-probe.mjs';
 import { understandProduct } from '../reality/adaptive-product-intelligence.mjs';
+import { journalProductKnowledgeGaps } from '../reality/product-intelligence-bridge.mjs';
+import { answerDeterministicHealthObservation, isDeterministicHealthObservation } from './deterministic-status-observation.mjs';
 import { productRealityFeedback } from '../reality/product-reality-loop.mjs';
 import { projectAccessCookieHeader, projectAccessKeyFromRequest } from './project-access.mjs';
 import { handleOwnerWorkspaceRequest, resolveWorkspaceProjectKey } from './owner-workspace-http.mjs';
@@ -2812,6 +2814,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             };
             emit({ type: 'product.reality_completed', status: 'not_run', reason: productReality.reason });
           }
+          try {
+            await journalProductKnowledgeGaps({
+              journal: runtime.journal, productReality, question: ownerGoal
+            });
+          } catch {
+            emit({ type: 'product.knowledge_gap_journal_failed', status: 'not_run' });
+          }
         }
         let exploration = null;
         if (!productTurn && artifactPreview && browserEvidence.status !== 'failed' && (gameClaims.length || gameRequirementContract?.objectives?.length)) {
@@ -5014,7 +5023,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   });
   const selectedChatModel = resourcePlan.model;
   const selectedChatMaxOutputTokens = resourcePlan.maxOutputTokens;
-  const model = localModelSelected
+  const deterministicHealth = isDeterministicHealthObservation(body.message) &&
+    !(Array.isArray(images) && images.length) && webSearch !== true;
+  const model = deterministicHealth ? null : localModelSelected
     ? createConfiguredChatModel(8192)
     : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, model: selectedChatModel, allowEconomyFallback: true, maxOutputTokens: selectedChatMaxOutputTokens, reasoningEffort: resourcePlan.reasoningEffort, costBudget: missionModelCostBudget, requireCostBudget: true });
   const history = [
@@ -5200,7 +5211,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   }
   let result;
   try {
-    result = await runtime.runAgent({
+    result = deterministicHealth
+      ? await answerDeterministicHealthObservation({ journal: runtime.journal, env })
+      : await runtime.runAgent({
     runId, goal: agentGoal,
     history, model, registry,
     voiceNote: ownerVoiceNote(body.message),

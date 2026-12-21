@@ -10,6 +10,7 @@ import { extractExternalResearchMechanisms, verifyExternalResearchExtract } from
 import { planAutonomousResearch, verifyAutonomousResearchPlan } from '../reality/autonomous-research-loop.mjs';
 import { independentlyVerifyResearchResult, verifyResearchVerificationReceipt } from '../reality/research-result-verifier.mjs';
 import { validateAdaptiveExperiment } from './adaptive-experiment-contract.mjs';
+import { productResearchMemoryGaps } from '../reality/product-intelligence-bridge.mjs';
 
 export const MISSION_INTELLIGENCE_CYCLE_SCHEMA = 'nyaninja/mission-intelligence-cycle/v1';
 export const INTELLIGENCE_CYCLE_STEPS = Object.freeze([
@@ -152,7 +153,9 @@ export async function runMissionIntelligenceCycle({
   }
 
   if (!state.completedSteps.includes('hydrate')) {
-    state.hydration = await hydrateResearchMemoryFromJournal({ journal, question, budget });
+    state.hydration = await hydrateResearchMemoryFromJournal({
+      journal, question, budget, knowledgeGaps: productResearchMemoryGaps(journal)
+    });
     if (!verifyResearchJournalHydration(state.hydration)) fail('INTELLIGENCE_CYCLE_HYDRATION_INVALID');
     state.completedSteps.push('hydrate');
     await appendCheckpoint(journal, state);
@@ -161,7 +164,9 @@ export async function runMissionIntelligenceCycle({
       return Object.freeze({ status: 'interrupted', checkpoint: await appendCheckpoint(journal, state), state });
     }
   } else {
-    state.hydration = await hydrateResearchMemoryFromJournal({ journal, question, budget });
+    state.hydration = await hydrateResearchMemoryFromJournal({
+      journal, question, budget, knowledgeGaps: productResearchMemoryGaps(journal)
+    });
   }
 
   const frontierInput = () => (Array.isArray(frontierQuestions) && frontierQuestions.length

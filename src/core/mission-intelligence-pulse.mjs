@@ -3,6 +3,7 @@ import { canonicalJson } from './journal.mjs';
 import { runMissionIntelligenceCycle } from './mission-intelligence-cycle.mjs';
 import { predictCapabilityBlockers, verifyPredictiveCapability } from '../reality/predictive-capability-intelligence.mjs';
 import { rankResearchFrontier } from '../reality/research-frontier.mjs';
+import { productGapFrontierQuestions } from '../reality/product-intelligence-bridge.mjs';
 
 export const MISSION_INTELLIGENCE_PULSE_SCHEMA = 'nyaninja/mission-intelligence-pulse/v1';
 const HASH = /^[a-f0-9]{64}$/;
@@ -50,6 +51,7 @@ function frontierFromJournal(journal, prediction) {
       frequency: 0.75, consequence: 0.8, uncertainty: 0.65, potentialImprovement: 0.7, experimentCostUnits: 1
     });
   }
+  questions.push(...productGapFrontierQuestions(journal));
   if (!questions.length) {
     questions.push({
       id: 'journal-recovery',
@@ -106,7 +108,8 @@ export async function runMissionIntelligencePulse({
   const verifiedFriction = journal.entries.filter(entry =>
     entry?.kind === 'cognition' && entry?.name === 'friction.observation' &&
     entry.output?.status === 'verified_against_journal').length;
-  if (failures < 1 && prediction.blockers.length < 1 && verifiedFriction < 1) {
+  const productGaps = productGapFrontierQuestions(journal).length;
+  if (failures < 1 && prediction.blockers.length < 1 && verifiedFriction < 1 && productGaps < 1) {
     return Object.freeze({
       status: 'idle', reason: 'no_competence_gap', pulseId: id, sourceDigest, modelCalls: 0
     });
