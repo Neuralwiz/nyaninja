@@ -8,7 +8,7 @@ const headers = await readFile(new URL('_headers',root),'utf8');
 const policy = headers.split('\n/robot/\n')[1].split('\n\n')[0];
 const server = createServer(async (req,res)=>{
   const path = req.url === '/robot/' ? 'robot/index.html' : req.url.slice(1);
-  if (!/^(robot\/[a-z0-9.-]+|app.webmanifest|fonts\/geist.woff2)$/.test(path)) return res.writeHead(404).end();
+  if (!/^(robot\/[a-z0-9.-]+|app.webmanifest|favicon\.svg|fonts\/geist.woff2)$/.test(path)) return res.writeHead(404).end();
   try {
     const data = await readFile(new URL(path,root));
     if (path === 'robot/index.html') {
