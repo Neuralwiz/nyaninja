@@ -34,6 +34,8 @@ Unauthenticated chat, credits and mission reads fail closed. A wrong project key
 - Mission model spend stays on the existing durable Mission budget. A grant adds a second, smaller ceiling. A grant denial reports remaining micro-USD so the model adapter can shrink output or fall back to the economy model before any paid request. Grants cannot raise the owner Mission budget.
 - The client in `scripts/run-external-agent-mission.mjs` refuses to start when remaining credits are below `NYANINJA_MAX_SPEND_USD`.
 - Replay proves journal integrity. Snapshot `outcomeVerification` is `not_run`, `passed` or `failed` from independent digest-bound verification. A completed model turn is not a verified goal.
+- Replay includes a bounded `diagnostic` capsule for `github_diagnose_source`: `publicRead`, `publicError`, `connection` and `visibility`. Tool payloads and recovery prose stay out of replay.
+- A request that names `github_diagnose_source` or `github_inspect_public_source` stays on the inspect catalog and runs `github_diagnose_source` before the first model call. A default delegated grant of `0.25` USD is treated as a tight budget for non-repair observation, because the full Operator catalog can exhaust that ceiling before the first paid call.
 - Public source listing is not a content search. `github_inspect_public_source` accepts `query` for a bounded content search over verified snapshot files.
 - When the project has one authorized GitHub connection, public inspection uses that installation identity after confirming the repository is public.
 

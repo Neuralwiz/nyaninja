@@ -207,8 +207,9 @@ export function isSimpleConversation(message = '') {
 /** Read-only repository inspection can stay on the source tools without the full production catalog. */
 export function isBoundedSourceInspectRequest(message = '') {
   const value = String(message ?? '');
-  return isRepositoryEngineeringRequest(value) &&
-    /\b(?:inspect|investigate|review|analyze|undersök\w*|granska\w*|analysera\w*|report|visa|läs)\b/i.test(value) &&
+  const sourceTool = /\bgithub_(?:diagnose_source|inspect_public_source)\b/.test(value);
+  return (isRepositoryEngineeringRequest(value) || sourceTool) &&
+    (sourceTool || /\b(?:inspect|investigate|review|analyze|undersök\w*|granska\w*|analysera\w*|report|visa|läs)\b/i.test(value)) &&
     !/\b(?:fix|repair|implement|refactor|debug|patch|write|edit|commit|publish|reparera\w*|implementera\w*|ändra)\b/i.test(value);
 }
 
@@ -242,7 +243,7 @@ export function composeAdaptiveResourcePlan({
     message, ownerGoal, hasMission: Boolean(String(ownerGoal ?? '').trim()), resumed: false
   }) || String(message ?? '');
   const remaining = Number.isFinite(remainingUsd) ? remainingUsd : null;
-  const tightBudget = remaining != null && remaining < 0.25;
+  const tightBudget = remaining != null && remaining <= 0.25;
   const simple = webSearch !== true &&
     (isDirectKnowledgeQuestion(policyMessage) || isSimpleConversation(policyMessage)) &&
     (!ownerGoal || isDirectKnowledgeQuestion(ownerGoal) || isSimpleConversation(ownerGoal));

@@ -4,7 +4,7 @@ import { CHAT_IMAGE, CHAT_IMAGE_LIMIT, chatEvent, chatSseResponse, validChatImag
 import { missionHistoryFromEvents, projectChatMessagesFromEvents, buildProjectMemoryContext } from './project-memory-projection.mjs';
 import { projectChatAgentActivityFromEvent, projectChatActivityFromEvents } from './chat-activity-projection.mjs';
 export { projectChatMessagesFromEvents, buildProjectMemoryContext, projectChatActivityFromEvents };
-import { isRepositoryEngineeringRequest, isOwnProductSourceRequest, isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, missionPolicyMessage, chatAgentPolicy, chatReasoningEffort, chatModelForMessage, composeAdaptiveResourcePlan, isQuickBoundedGameRequest, isOrdinaryChatQuestion, isDirectKnowledgeQuestion, isSimpleConversation, shouldResumeRepairVerification, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel, isIndependentWebMission, isBrowserExecutionRequest } from './chat-policy.mjs';
+import { isRepositoryEngineeringRequest, isOwnProductSourceRequest, isBoundedSourceInspectRequest, isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, missionPolicyMessage, chatAgentPolicy, chatReasoningEffort, chatModelForMessage, composeAdaptiveResourcePlan, isQuickBoundedGameRequest, isOrdinaryChatQuestion, isDirectKnowledgeQuestion, isSimpleConversation, shouldResumeRepairVerification, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel, isIndependentWebMission, isBrowserExecutionRequest } from './chat-policy.mjs';
 export { chatAgentPolicy, chatReasoningEffort, isQuickBoundedGameRequest, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel };
 export { publicRepairControlEnvironment } from './worker-environment.mjs';
 import { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildPlayableArtifactEvent, buildArtifactStreamEvents } from './artifact-browser-contract.mjs';
@@ -4961,7 +4961,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     !isPublicResearchRequest(policyMessage, { ownerGoal }) && !isIndependentWebMission(policyMessage) &&
     !missionContinuationAuthorization;
   const sourceDiagnoseFirst = registry.get('github_diagnose_source')?.availability === true &&
-    (isOwnProductSourceRequest(policyMessage) || isRepositoryEngineeringRequest(policyMessage));
+    (isOwnProductSourceRequest(policyMessage) || isRepositoryEngineeringRequest(policyMessage) ||
+      isBoundedSourceInspectRequest(policyMessage));
   const initialInspection = !inspectExisting
     ? (sourceDiagnoseFirst ? 'github_diagnose_source' : null)
     : engineering ? 'workspace_analyze_project'

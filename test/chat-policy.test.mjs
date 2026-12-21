@@ -180,6 +180,14 @@ test('simple conversation and bounded inspect stay off the full Operator catalog
   assert.equal(isSimpleConversation('Inspect GET /health in Neuralwiz/nyaninja'), false);
   assert.equal(isBoundedSourceInspectRequest('Inspect GET /health in Neuralwiz/nyaninja and report the production health tag currently served. Use github_inspect_public_source. Do not modify files.'), true);
   assert.equal(isBoundedSourceInspectRequest('Repair the health route in Neuralwiz/nyaninja'), false);
+  assert.equal(isBoundedSourceInspectRequest('Call only github_diagnose_source for Neuralwiz/nyaninja. Quote publicRead, publicError, connection, visibility and next from that receipt. Do not call github_inspect_public_source or any other tool. Do not modify files.'), true);
+  const diagnoseOnly = composeAdaptiveResourcePlan({
+    message: 'Call only github_diagnose_source for Neuralwiz/nyaninja. Quote publicRead, publicError, connection, visibility and next from that receipt. Do not call github_inspect_public_source or any other tool. Do not modify files.',
+    remainingUsd: 0.25
+  });
+  assert.equal(diagnoseOnly.promptScope, 'inspect');
+  assert.equal(diagnoseOnly.toolScope, 'source_inspect');
+  assert.equal(diagnoseOnly.tightBudget, true);
   const hello = composeAdaptiveResourcePlan({ message: 'Say hello in one word.' });
   assert.equal(hello.promptScope, 'simple');
   assert.equal(hello.toolScope, 'none');

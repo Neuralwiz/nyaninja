@@ -4,6 +4,19 @@ import { toolCallSubject } from './tool-subject.mjs';
 
 const MAX_REPLAY_ITEMS = 600;
 const DIGEST = /^[a-f0-9]{64}$/;
+const DIAGNOSTIC_TEXT = /^[A-Za-z0-9_.:-]{1,80}$/;
+
+function sourceDiagnostic(entry) {
+  if (entry?.kind !== 'tool' || entry.name !== 'github_diagnose_source' ||
+      !entry.output || typeof entry.output !== 'object' || Array.isArray(entry.output)) return null;
+  const text = value => typeof value === 'string' && DIAGNOSTIC_TEXT.test(value) ? value : null;
+  return Object.freeze({
+    publicRead: entry.output.publicRead === true,
+    publicError: text(entry.output.publicError),
+    connection: text(entry.output.connection),
+    visibility: text(entry.output.visibility)
+  });
+}
 
 function fail(code) {
   throw new Error(code);
@@ -46,6 +59,7 @@ export async function createMissionReplaySnapshot({ journal, missionId, limit = 
     if (!DIGEST.test(entry.hash ?? '') || !validPreviousHash) {
       fail('MISSION_REPLAY_RECEIPT_HASH_INVALID');
     }
+    const diagnostic = sourceDiagnostic(entry);
     return Object.freeze({
       id: entry.runId + ':' + entry.seq + ':' + entry.hash,
       runId: entry.runId,
@@ -61,7 +75,8 @@ export async function createMissionReplaySnapshot({ journal, missionId, limit = 
       previousHash: entry.previousHash,
       chainIntegrity: 'verified',
       outcomeVerification: 'not_asserted',
-      ...(entry.kind === 'tool' ? { subject: toolCallSubject(entry.name, entry.input ?? {}) } : {})
+      ...(entry.kind === 'tool' ? { subject: toolCallSubject(entry.name, entry.input ?? {}) } : {}),
+      ...(diagnostic ? { diagnostic } : {})
     });
   });
 

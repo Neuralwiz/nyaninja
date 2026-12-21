@@ -336,6 +336,7 @@ test('chat agent has a larger bounded action horizon and outcome-driven tool rec
   assert.match(api, /Do not blindly repeat the same failed action/);
   assert.match(api, /Stop for owner approval at external, irreversible, financial, account-security or production-publication boundaries/);
   assert.match(api, /A tool call succeeding is not itself proof that the user outcome succeeded/);
+  assert.match(api, /isBoundedSourceInspectRequest\(policyMessage\)/);
 });
 
 

@@ -65,6 +65,31 @@ test('Mission Replay exposes a tool subject without leaking private tool payload
   assert.equal(JSON.stringify(snapshot).includes('secret-query'), false);
 });
 
+test('Mission Replay exposes a bounded GitHub diagnose capsule without tool payloads', async () => {
+  const runtime = createNyaNinjaRuntime({
+    runId: 'replay-diagnose-run',
+    projectId: 'project-alpha',
+    missionId: 'mission-alpha'
+  });
+  await runtime.journal.append({
+    kind: 'tool', name: 'github_diagnose_source', status: 'ok',
+    input: { missionId: 'mission-alpha', repository: 'Neuralwiz/nyaninja' },
+    output: {
+      status: 'ok', repository: 'Neuralwiz/nyaninja', visibility: 'unknown',
+      publicRead: false, publicError: 'GITHUB_RATE_LIMITED', connection: 'missing',
+      next: 'private recovery prose must not leak', commitSha: null
+    }
+  });
+  const snapshot = await runtime.getMissionReplaySnapshot({ missionId: 'mission-alpha' });
+  assert.deepEqual(snapshot.items[0].diagnostic, {
+    publicRead: false,
+    publicError: 'GITHUB_RATE_LIMITED',
+    connection: 'missing',
+    visibility: 'unknown'
+  });
+  assert.equal(JSON.stringify(snapshot).includes('private recovery prose must not leak'), false);
+});
+
 test('Mission Replay snapshot exposes bounded history and honest truncation', async () => {
   const runtime = await journalWithEntries();
   const snapshot = await createMissionReplaySnapshot({

@@ -14,6 +14,7 @@ The live production Mission `intel-live-3c2c0c1e3d82` spent 9 model calls and `0
 - `predictCapabilityBlockers` reads journal receipts and cheap connection state. It is advisory only.
 - Mission Intelligence includes the predicted next action and cheapest diagnostic.
 - `github_connection_check` reports `missing` instead of throwing, so a missing private connection is a diagnostic rather than a public-read failure.
+- Mission Replay exposes the diagnose capsule so an external agent can bind a later claim such as `GITHUB_RATE_LIMITED` to the receipt instead of model prose.
 - After `GITHUB_RATE_LIMITED`, recovery uses an authorized project installation identity when one is connected. Rate limits, grants and owner authorization are never bypassed.
 - `product_source_checkout` may resolve the public commit through that same authorized identity after an unauthenticated rate limit.
 
