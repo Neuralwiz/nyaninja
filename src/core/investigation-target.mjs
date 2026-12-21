@@ -409,6 +409,10 @@ export function composeObservationWorkingSet({
       lastRepository = github.repository ?? lastRepository;
       lastCommit = github.commitSha;
     }
+    if (entry?.kind === 'tool' && entry.status === 'ok' && entry.name === 'product_source_checkout' && isRecord(entry.output)) {
+      lastRepository = clip(entry.output.repository ?? entry.input?.repository, 201) ?? lastRepository;
+      if (COMMIT.test(entry.output.commitSha ?? '')) lastCommit = entry.output.commitSha;
+    }
     const workspace = workspaceObservation(entry);
     if (workspace?.path && workspace.sha256) latestShaByPath.set(workspace.path, workspace.sha256);
     for (const path of mutatedPaths(entry)) mutated.set(path, entry.id ?? true);
@@ -463,6 +467,18 @@ export function composeObservationWorkingSet({
     knowledgeGaps.push('check_failed');
   }
   if (invalidated.length) knowledgeGaps.push('stale_observations_need_reread');
+  const lastCheckout = [...rows].reverse().find(entry =>
+    entry?.kind === 'tool' && entry.name === 'product_source_checkout');
+  if (lastCheckout && lastCheckout.status === 'ok' && lastCheckout.output?.shallow === true) {
+    knowledgeGaps.push('checkout_history_shallow');
+  }
+  if (lastCheckout && lastCheckout.status === 'ok' && Number.isSafeInteger(lastCheckout.output?.dirtyFiles) &&
+      lastCheckout.output.dirtyFiles > 0) {
+    knowledgeGaps.push('checkout_dirty_uncommitted');
+  }
+  const engineeringReads = rows.some(entry => entry?.kind === 'tool' &&
+    ['github_inspect_public_source', 'github_inspect_source', 'github_diagnose_source'].includes(entry.name));
+  if (engineeringReads && !lastCheckout) knowledgeGaps.push('checkout_missing_for_large_repository');
 
   return Object.freeze({
     schema: OBSERVATION_WORKING_SET_SCHEMA,
@@ -487,6 +503,11 @@ export function composeObservationWorkingSet({
 
 export function formatObservationWorkingSet(workingSet) {
   if (!workingSet || workingSet.schema !== OBSERVATION_WORKING_SET_SCHEMA) return null;
+  if (!workingSet.retained.length && !workingSet.invalidated.length && !workingSet.knowledgeGaps.length &&
+      !workingSet.radar.repeatedIdenticalReads && !workingSet.identity.repository && !workingSet.identity.commitSha &&
+      !Number.isSafeInteger(workingSet.identity.workspaceRevision)) {
+    return null;
+  }
   const identity = [
     workingSet.identity.repository ? 'repository ' + workingSet.identity.repository : null,
     workingSet.identity.commitSha ? 'commit ' + workingSet.identity.commitSha : null,

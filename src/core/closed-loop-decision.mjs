@@ -214,6 +214,10 @@ export function composeMissionIntelligence({
   else if (capability?.nextAction === 'use_authorized_identity') nextAction = 'use_authorized_identity';
   else if (capability?.nextAction === 'diagnose' && !lastTool) nextAction = 'diagnose';
   else if (observations.knowledgeGaps.includes('source_not_read') && !lastTool) nextAction = 'diagnose';
+  else if (observations.knowledgeGaps.includes('source_contradicted')) nextAction = 'diagnose';
+  else if (observations.knowledgeGaps.includes('check_failed')) nextAction = 'diagnose';
+  else if (observations.knowledgeGaps.includes('check_missing_after_write')) nextAction = 'verify';
+  else if (observations.knowledgeGaps.includes('stale_observations_need_reread')) nextAction = 'observe';
   else if (verification.status === 'failed') nextAction = 'diagnose';
   else if (verification.status !== 'passed' && lastTool) nextAction = 'verify';
   else if (verification.status === 'passed' && !open.length) nextAction = 'review';

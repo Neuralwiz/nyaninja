@@ -2060,7 +2060,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   if (executionAgent && projectCoordinator && projectOwned) {
     registry.register({
       name: 'product_source_checkout',
-      description: 'Create or refresh a persistent isolated checkout of a confirmed-public repository at ' + PRODUCT_SOURCE_ROOT + '. Use this for NyaNinja’s own source instead of cloning into /workspace or /tmp. The checkout keeps recent Git history, survives later commands in the same computer, and does not import the repository into the Studio project workspace. GitHub push and pull-request creation are not available.',
+      description: 'Create or refresh a persistent isolated checkout of a confirmed-public repository at ' + PRODUCT_SOURCE_ROOT + '. Use this for large GitHub repositories, including NyaNinja’s own source, instead of cloning into /workspace or /tmp or importing into the size-limited Studio workspace. An unchanged checkout of the same commit is reused. A dirty checkout is preserved and not overwritten. Publishing still uses github_writeback_prepare and github_writeback_publish after owner approval.',
       risk: 'write', version: '1.0.0', capabilities: ['process.execute', 'workspace.read'], effects: ['process', 'network.read'],
       concurrency: 'serial',
       inputSchema: {
@@ -2096,7 +2096,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         if (missionId) await assertCurrentMissionRunFence();
         const workspace = await projectCoordinator.getWorkspaceExecutionSnapshot();
         const result = await executionAgent.executeTerminal({ command, cwd: '/workspace', timeoutSeconds: 120, session: true }, workspace, [], currentMissionRunFence());
-        if (result?.success !== true) throw new Error('PRODUCT_SOURCE_CHECKOUT_FAILED');
+        if (result?.success !== true) {
+          try { parseProductSourceCheckoutOutput(result?.stdout ?? ''); }
+          catch (error) {
+            if (String(error?.message ?? '') === 'PRODUCT_SOURCE_CHECKOUT_DIRTY') throw error;
+          }
+          throw new Error('PRODUCT_SOURCE_CHECKOUT_FAILED');
+        }
         const parsed = parseProductSourceCheckoutOutput(result.stdout);
         if (parsed.commitSha !== probe.commitSha) throw new Error('PRODUCT_SOURCE_COMMIT_MISMATCH');
         return {
@@ -2106,6 +2112,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           root: PRODUCT_SOURCE_ROOT,
           shallow: parsed.shallow,
           dirtyFiles: parsed.dirtyFiles,
+          reused: parsed.reused === true,
           workspaceImported: false,
           durableProjectWorkspace: false,
           persistence: 'execution_computer',

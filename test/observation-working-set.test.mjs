@@ -73,6 +73,31 @@ test('github observations bind to repository identity and become stale after a c
   assert.equal(working.invalidated[0].staleReason, 'commit_changed');
 });
 
+test('checkout receipts bind repository identity and Beacon gaps without inventing proof', () => {
+  const working = composeObservationWorkingSet({
+    receipts: [
+      { id: 'd1', seq: 1, kind: 'tool', name: 'github_diagnose_source', status: 'ok', output: { repository: 'Neuralwiz/nyaninja', commitSha: 'e'.repeat(40) } },
+      { id: 'c1', seq: 2, kind: 'tool', name: 'product_source_checkout', status: 'ok', output: { repository: 'Neuralwiz/nyaninja', commitSha: 'e'.repeat(40), shallow: true, dirtyFiles: 0 } }
+    ]
+  });
+  assert.equal(working.identity.repository, 'Neuralwiz/nyaninja');
+  assert.equal(working.identity.commitSha, 'e'.repeat(40));
+  assert.ok(working.knowledgeGaps.includes('checkout_history_shallow'));
+  const snapshot = composeMissionIntelligence({
+    receipts: [
+      { id: 'w1', seq: 1, kind: 'tool', name: 'workspace_write_file', status: 'ok', input: { path: 'src/a.mjs' }, output: { path: 'src/a.mjs' } }
+    ]
+  });
+  assert.equal(snapshot.execute.nextAction, 'verify');
+  assert.equal(snapshot.authority.claimsSuccess, false);
+});
+
+test('empty working sets stay off simple turns', () => {
+  const snapshot = composeMissionIntelligence({ receipts: [] });
+  assert.equal(formatObservationWorkingSet(snapshot.observations), null);
+  assert.doesNotMatch(formatMissionIntelligence(snapshot), /OBSERVATION WORKING SET/);
+});
+
 test('mission intelligence carries the working set without granting authority', () => {
   const receipts = [{
     id: 'r9', seq: 9, kind: 'tool', name: 'workspace_read_file', status: 'ok',

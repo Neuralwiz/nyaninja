@@ -18,15 +18,19 @@ test('product source checkout uses a fixed isolated root and rejects unsafe targ
   assert.match(command, /git clone --depth 50/);
   assert.match(command, /fetch --depth 50 origin/);
   assert.match(command, /fetch --deepen=50 origin/);
+  assert.match(command, /reused=true/);
+  assert.match(command, /dirty_checkout/);
   assert.doesNotMatch(command, /\/tmp|\/workspace\/nyaninja/);
   assert.doesNotMatch(command, /rm -rf \//);
 });
 
 test('checkout and patch receipts require an exact commit and bounded patch path', () => {
-  const checkout = parseProductSourceCheckoutOutput('commit=' + 'b'.repeat(40) + '\nshallow=true\ndirty=2\nroot=/opt/nyaninja-source\n');
+  const checkout = parseProductSourceCheckoutOutput('commit=' + 'b'.repeat(40) + '\nshallow=true\ndirty=2\nreused=false\nroot=/opt/nyaninja-source\n');
   assert.equal(checkout.commitSha, 'b'.repeat(40));
   assert.equal(checkout.shallow, true);
   assert.equal(checkout.dirtyFiles, 2);
+  assert.equal(checkout.reused, false);
+  assert.throws(() => parseProductSourceCheckoutOutput('status=dirty_checkout\ncommit=' + 'b'.repeat(40) + '\ndirty=1\n'), /PRODUCT_SOURCE_CHECKOUT_DIRTY/);
   assert.throws(() => parseProductSourceCheckoutOutput('ok'), /PRODUCT_SOURCE_CHECKOUT_UNVERIFIED/);
 
   const patch = productSourcePatchCommand();
