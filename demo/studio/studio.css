@@ -1895,7 +1895,18 @@ a.rail-action { text-decoration: none; }
 #gameRoom:has(#workspacePanel:not([hidden])) .project-preview { inset: 96px 0 0; }
 .project-preview iframe { display: block; width: 100%; height: 100%; min-height: 0; border: 0; background: var(--ink-0); pointer-events: auto; touch-action: auto; }
 .studio.preview-expanded .scene { z-index: 35; inset: 0; width: auto; border: 0; position: fixed; transform: none; animation: none; border-radius: 0; box-shadow: none; background: #05070b; }
-.studio.preview-expanded .project-preview { inset: 0; background: #05070b; }
+.studio.preview-expanded.play-chat-open .scene { left: min(420px, 38vw); }
+.studio.preview-expanded.play-chat-open .operator {
+  z-index: 36;
+  top: 0;
+  right: auto;
+  left: 0;
+  width: min(420px, 38vw);
+  background: var(--ink-0);
+  border-right: 1px solid var(--line-1);
+}
+.studio.preview-expanded .project-preview,
+.studio.preview-expanded #gameRoom:has(#workspacePanel:not([hidden])) .project-preview { inset: 0; background: #05070b; }
 .studio.preview-expanded .studio-header {
   transform: translateY(calc(-1 * var(--studio-header-height)));
   opacity: 0;
@@ -1903,8 +1914,12 @@ a.rail-action { text-decoration: none; }
   transition: transform .22s var(--ease), opacity .18s var(--ease);
 }
 .studio.preview-expanded .studio-panel-head { display: none; }
+.studio.preview-expanded.preview-active .workspace-panel,
+.studio.preview-expanded.preview-active .studio-empty { display: none; }
 .studio.preview-expanded .preview-exit,
-.studio.preview-expanded .preview-expand {
+.studio.preview-expanded .preview-expand,
+.studio.preview-expanded .play-chat-toggle,
+.studio.preview-active .play-chat-toggle {
   position: absolute;
   top: max(12px, env(safe-area-inset-top, 0px));
   height: 38px;
@@ -1926,6 +1941,8 @@ a.rail-action { text-decoration: none; }
 /* Immersive game controls stay clear of notches and home indicators on mobile. */
 .studio.preview-expanded .preview-exit { left: max(12px, env(safe-area-inset-left, 0px)); }
 .studio.preview-expanded .preview-expand { right: max(12px, env(safe-area-inset-right, 0px)); }
+.studio.preview-expanded .play-chat-toggle,
+.studio.preview-active .play-chat-toggle { left: 50%; transform: translateX(-50%); z-index: 7; }
 .studio.preview-expanded .preview-inspect {
   right: max(14px, env(safe-area-inset-right, 0px));
   bottom: max(14px, env(safe-area-inset-bottom, 0px));
@@ -1937,6 +1954,8 @@ a.rail-action { text-decoration: none; }
     max-width: calc(100% - 150px);
   }
   .studio.preview-expanded .preview-exit { min-height: 44px; }
+  .studio.preview-expanded .preview-exit-full { display: none; }
+  .studio.preview-expanded .preview-exit-short { display: inline; }
   .studio.preview-expanded .preview-expand { min-width: 44px; min-height: 44px; }
 }
 .preview-expand {
@@ -1962,18 +1981,49 @@ a.rail-action { text-decoration: none; }
 .preview-expand svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .preview-expand:hover { background: var(--ink-3); box-shadow: 0 0 0 1px var(--accent-line); }
 .preview-expand[aria-pressed="true"] { background: rgba(190,190,190,.2); box-shadow: 0 0 0 1px var(--accent-line); color: var(--accent-strong); }
+.play-chat-toggle {
+  position: absolute;
+  z-index: 6;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: rgba(11, 15, 23, .86);
+  box-shadow: 0 0 0 1px var(--line-2);
+  color: var(--text-1);
+  font-size: var(--fs-sm);
+  font-weight: 550;
+  backdrop-filter: blur(14px);
+}
+.play-chat-toggle[hidden] { display: none !important; }
+.play-chat-toggle[aria-pressed="true"] { background: rgba(190,190,190,.2); box-shadow: 0 0 0 1px var(--accent-line); color: var(--accent-strong); }
 .project-preview.active { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr); align-items: center; gap: 8px; padding: 8px 10px 10px; animation: fade .3s var(--ease) both; }
 .project-preview.active .preview-exit,
 .project-preview.active .preview-expand,
-.project-preview.active .preview-state { position: static; top: auto; right: auto; left: auto; transform: none; }
+.project-preview.active .preview-state,
+.project-preview.active .play-chat-toggle { position: static; top: auto; right: auto; left: auto; transform: none; }
 .project-preview.active .preview-exit { grid-column: 1; grid-row: 1; }
 .project-preview.active .preview-state { grid-column: 2; grid-row: 1; justify-self: center; max-width: 100%; }
 .project-preview.active .preview-expand { grid-column: 3; grid-row: 1; }
+.project-preview.active .play-chat-toggle { grid-column: 2; grid-row: 1; justify-self: end; }
 .project-preview.active iframe { grid-column: 1 / -1; grid-row: 2; border-radius: 10px; }
 .studio.preview-expanded .project-preview.active { display: block; padding: 0; gap: 0; }
-.studio.preview-expanded .preview-exit,
-.studio.preview-expanded .preview-expand,
-.studio.preview-expanded .preview-state { position: absolute; }
+.studio.preview-expanded .project-preview .preview-exit,
+.studio.preview-expanded .project-preview .preview-expand,
+.studio.preview-expanded .project-preview .preview-state,
+.studio.preview-expanded .project-preview .play-chat-toggle {
+  position: absolute;
+  top: max(12px, env(safe-area-inset-top, 0px));
+}
+.studio.preview-expanded .project-preview .preview-exit { left: max(12px, env(safe-area-inset-left, 0px)); right: auto; transform: none; }
+.studio.preview-expanded .project-preview .preview-expand { right: max(12px, env(safe-area-inset-right, 0px)); left: auto; transform: none; }
+.studio.preview-expanded .project-preview .play-chat-toggle { left: 50%; right: auto; transform: translateX(-50%); }
 .preview-state {
   position: absolute;
   z-index: 4;
@@ -2022,6 +2072,7 @@ a.rail-action { text-decoration: none; }
   backdrop-filter: blur(14px);
 }
 .preview-exit:hover { box-shadow: 0 0 0 1px var(--line-3); }
+.preview-exit-short { display: none; }
 /* A preview error is offered for inspection, never started by itself. */
 .preview-inspect {
   position: absolute;
@@ -2150,9 +2201,46 @@ a.rail-action { text-decoration: none; }
   .mission-proof-receipt { margin-top: 7px; }
   .mission-proof-list li { align-items: flex-start; }
   .studio.preview-expanded .preview-exit,
-  .studio.preview-expanded .preview-expand {
+  .studio.preview-expanded .preview-expand,
+  .studio.preview-active .play-chat-toggle {
     top: max(8px, calc(var(--safe-top) + 8px));
     height: 40px;
+  }
+  .studio.studio-open.preview-active .scene { z-index: 35; }
+  .studio.preview-expanded.play-chat-open .scene { left: 0; right: 0; width: auto; }
+  .studio.studio-open.preview-active .operator { transition: none; }
+  .studio.studio-open.preview-active:not(.play-chat-open) .operator { visibility: hidden; pointer-events: none; }
+  .studio.studio-open.preview-active.play-chat-open .operator {
+    visibility: visible;
+    pointer-events: auto;
+    z-index: 40;
+    top: auto;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    height: min(72dvh, 640px);
+    background: var(--ink-0);
+    border-top: 1px solid var(--line-1);
+    border-radius: 18px 18px 0 0;
+    box-shadow: var(--shadow-pop);
+  }
+  .studio.preview-active .project-preview .play-chat-toggle,
+  .studio.preview-expanded .project-preview .play-chat-toggle {
+    top: auto;
+    bottom: max(16px, env(safe-area-inset-bottom, 0px));
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+  }
+  /* The chat sheet sits above the game layer, so the hide control stays in the visible strip above the sheet. */
+  .studio.preview-active.play-chat-open .project-preview .play-chat-toggle,
+  .studio.preview-expanded.play-chat-open .project-preview .play-chat-toggle {
+    top: max(8px, calc(var(--safe-top) + 8px));
+    bottom: auto;
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
   }
   .studio-toggle span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
   .studio-toggle { width: var(--control-touch); padding: 0; }

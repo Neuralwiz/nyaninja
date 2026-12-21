@@ -164,14 +164,15 @@ export const SCENARIO_ORDER = Object.freeze(['boot', 'slotplay', 'move', 'chase'
 
 /**
  * When is a figure readable in a real game? Heuristics, stated openly: the player must be at least
- * 28 CSS px tall on a phone (32 on desktop), other figures 16 (18); nothing may fill more than 55 %
- * of the screen height; and a figure must differ from what is behind it either in brightness
+ * 28 CSS px tall on a phone (32 on desktop), other figures 16 (18); an ordinary figure may fill at most 42 %
+ * of the screen height and a boss 58 %; and a figure must differ from what is behind it either in brightness
  * (contrast ratio of average colours ≥ 1.5) or in colour (distance ≥ 0.18 of the RGB range).
  */
 export const READABILITY_RULES = Object.freeze({
-  phone: { hero: 28, other: 16 }, desktop: { hero: 32, other: 18 }, maxShare: 0.55, minContrast: 1.5, minColorDistance: 0.18
+  phone: { hero: 28, other: 16 }, desktop: { hero: 32, other: 18 }, maxShare: 0.42, bossMaxShare: 0.58, minContrast: 1.5, minColorDistance: 0.18
 });
 const HERO_TYPE = /^(player|hero|spelare|hjälte)/i;
+const BOSS_TYPE = /^(boss|slutboss)/i;
 export function readabilityFindings(views = {}) {
   const issues = [], fixes = [], summary = {}, measuredViews = [];
   for (const name of ['desktop', 'phone']) {
@@ -188,9 +189,10 @@ export function readabilityFindings(views = {}) {
         const factor = Math.ceil((min / Math.max(1, row.cssHeight)) * 100) / 100;
         fixes.push('Make ' + type + ' at least ×' + factor + ' larger ' + where + ' (' + Math.round(row.cssHeight) + ' → ' + min + ' px): raise its NyaKit.loadSprite height or the camera zoom on small screens, and make sure the page has a width=device-width viewport tag and a window-sized canvas.');
       }
-      if (Number.isFinite(row.viewportShare) && row.viewportShare > READABILITY_RULES.maxShare) {
+      const maxShare = BOSS_TYPE.test(type) ? READABILITY_RULES.bossMaxShare : READABILITY_RULES.maxShare;
+      if (Number.isFinite(row.viewportShare) && row.viewportShare > maxShare) {
         issues.push(name + ':' + type + ':TOO_LARGE:' + Math.round(row.viewportShare * 100) + '%');
-        fixes.push('Shrink ' + type + ' ' + where + ' to under ' + Math.round(READABILITY_RULES.maxShare * 100) + ' % of the screen height.');
+        fixes.push('Shrink ' + type + ' ' + where + ' to under ' + Math.round(maxShare * 100) + ' % of the screen height.');
       }
       if (Number.isFinite(row.contrast) && Number.isFinite(row.colorDistance) &&
           row.contrast < READABILITY_RULES.minContrast && row.colorDistance < READABILITY_RULES.minColorDistance) {
@@ -265,6 +267,9 @@ function evaluateClaim(claim, run) {
   const missing = (reason, fields) => ({ status: 'not_implemented', reason, fields });
   const notRun = (id, reason) => ({ status: 'not_run', scenario: id, reason });
   const scenarioId = claim.scenario;
+  if (claim.id === 'sprite_alpha' && run.renderedVisuals?.status === 'failed') {
+    return failed('global', 'RENDERED_MAGENTA_BACKGROUND', { frames: run.renderedVisuals.magentaFrames ?? [], findings: (run.renderedVisuals.findings ?? []).slice(0, 6) });
+  }
   if (scenarioId !== 'global' && !sc(scenarioId)) return notRun(scenarioId, 'SCENARIO_NOT_RUN');
   if (scenarioId !== 'global' && sc(scenarioId)?.error) return notRun(scenarioId, String(sc(scenarioId).error).slice(0, 120));
   const b = scenarioId === 'global' ? all[0] : beforeOf(scenarioId);
@@ -469,9 +474,14 @@ function evaluateClaim(claim, run) {
         : proven('global', { signal: 'render.entityModes', after: Object.keys(modes).slice(0, 10) });
     }
     case 'sprite_alpha': {
+      if (run.renderedVisuals?.status === 'failed') {
+        return failed('global', 'RENDERED_MAGENTA_BACKGROUND', { frames: run.renderedVisuals.magentaFrames ?? [], findings: (run.renderedVisuals.findings ?? []).slice(0, 6) });
+      }
       const assets = at(a, 'render.assets');
       if (!Array.isArray(assets) || !assets.length) return missing('RENDER_TELEMETRY_MISSING', ['render.assets (NyaKit.loadSprite)']);
       const sprites = assets.filter(item => !['tile', 'background'].includes(item?.kind));
+      const sheets = sprites.filter(item => (item.issues ?? []).includes('SPRITE_SHEET_LIKELY'));
+      if (sheets.length) return failed('global', 'SPRITE_SHEET_RENDERED', { sprites: sheets.map(item => item.id).slice(0, 8) });
       const bad = sprites.filter(item => !(item.keyed || item.hadAlpha) || (item.issues ?? []).length);
       if (!sprites.length) return failed('global', 'NO_SPRITES_LOADED');
       return bad.length ? failed('global', 'SPRITE_BACKGROUND_NOT_REMOVED', { sprites: bad.map(item => item.id + ':' + (item.issues ?? []).join('|')).slice(0, 8) })
@@ -594,13 +604,15 @@ export function evaluateClaimLedger({ claims, projectClaims = [], run, artifactD
         ['changed','increased','decreased'].includes(claim.assertion?.op) &&
         evaluateProjectClaim(claim, scenarios).status === 'proven';
     });
-  const ctx = { scenarios, allStates, pageErrors, projectInputObserved };
+  const ctx = { scenarios, allStates, pageErrors, projectInputObserved, renderedVisuals: run?.renderedVisuals ?? null };
   const contractPresent = run?.contract === true && allStates.length > 0;
   const rows = claims.map(claim => {
     let result;
     if (run?.status !== 'completed') result = { status: 'not_run', reason: String(run?.reason ?? 'PLAYTEST_NOT_RUN').slice(0, 120) };
     else if (claim.id === 'slot_rounds') result = evaluateSlotRounds(scenarios, run?.slotSpec ?? null);
-    else if (!contractPresent) result = claim.id === 'game_starts' && pageErrors.length === 0 && run?.pageLoaded === true
+    else if (!contractPresent) result = claim.id === 'sprite_alpha' && run?.renderedVisuals?.status === 'failed'
+      ? { status: 'failed', scenario: 'global', reason: 'RENDERED_MAGENTA_BACKGROUND', observed: { frames: run.renderedVisuals.magentaFrames ?? [] } }
+      : claim.id === 'game_starts' && pageErrors.length === 0 && run?.pageLoaded === true
       ? { status: 'failed', scenario: 'boot', reason: 'PLAYTEST_CONTRACT_MISSING' }
       : { status: 'not_implemented', reason: 'PLAYTEST_CONTRACT_MISSING', fields: ['window.__NYANINJA_GAMEPLAY__.snapshot()'] };
     else { try { result = evaluateClaim(claim, ctx); } catch { result = { status: 'not_run', reason: 'CLAIM_EVALUATION_FAILED' }; } }
@@ -617,12 +629,13 @@ export function evaluateClaimLedger({ claims, projectClaims = [], run, artifactD
   }
   const count = status => rows.filter(row => row.status === status).length;
   const summary = { total: rows.length, proven: count('proven'), failed: count('failed'), notImplemented: count('not_implemented'), notRun: count('not_run') };
-  const verdict = !rows.length ? 'not_applicable'
+  let verdict = !rows.length ? 'not_applicable'
     : summary.notRun === rows.length ? 'not_run'
     : summary.proven === rows.length ? 'proven'
     : rows.find(row => row.id === 'game_starts')?.status === 'failed' ? 'unplayable'
     : 'partial';
-  return { schema: 'nyaninja/game-claim-ledger/v1', artifactDigest, inspectedAt, verdict, summary, contractPresent, seed: run?.seed ?? null, claims: rows, pageErrors: pageErrors.slice(0, 5) };
+  if (run?.renderedVisuals?.status === 'failed' && verdict === 'proven') verdict = 'partial';
+  return { schema: 'nyaninja/game-claim-ledger/v1', artifactDigest, inspectedAt, verdict, summary, contractPresent, seed: run?.seed ?? null, claims: rows, pageErrors: pageErrors.slice(0, 5), renderedVisuals: run?.renderedVisuals ?? null };
 }
 
 const REASON_TEXT = {
@@ -660,6 +673,8 @@ const REASON_TEXT = {
   NO_SOUND_PLAYED_DURING_PLAYTEST: 'inget ljud spelades',
   ENTITIES_DRAWN_AS_PLAIN_SHAPES: 'några figurer ritas som enkla former',
   SPRITE_BACKGROUND_NOT_REMOVED: 'några sprites har kvar bakgrunden',
+  SPRITE_SHEET_RENDERED: 'ett helt spriteark ritades som en figur',
+  RENDERED_MAGENTA_BACKGROUND: 'den renderade spelbilden visar kvarvarande magenta bakgrund',
   NO_SPRITES_LOADED: 'inga sprites laddades',
   ONLY_ONE_ANIMATION_STATE_SHOWN: 'bara ett animationsläge syntes',
   NO_MULTI_FRAME_ANIMATION_RENDERED: 'ingen animation med flera faktiska bildrutor visades i speltestet',
@@ -697,6 +712,9 @@ export function ledgerRepairBrief(ledger) {
       (row.fields ? ' · expose: ' + row.fields.join(', ') : '') +
       (row.observed ? ' · observed: ' + JSON.stringify(row.observed).slice(0, 220) : '') +
       (steps ? ' · scenario: ' + steps : ledger.scenarioTrace?.[row.scenario]?.trace?.length ? ' · observed trace: ' + ledger.scenarioTrace[row.scenario].trace.slice(0, 8).join(' → ') : ''));
+  }
+  if (ledger.renderedVisuals?.status === 'failed') {
+    lines.push('Rendered frames still show a magenta key background: ' + (ledger.renderedVisuals.magentaFrames ?? []).join(', ') + '. Repair the bound sprite cutout or the draw path, rebuild, and compare a new playtest frame.');
   }
   const visual = ledger.visualEvidence;
   if (visual?.artifactDigest === ledger.artifactDigest && Array.isArray(visual.scenarios)) {

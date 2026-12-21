@@ -3,6 +3,7 @@ import { Buffer } from 'node:buffer';
 import { GAMEPLAY_KEYS, isProjectResourceError } from './artifact-gameplay-probe.mjs';
 import { screenshotIssue } from '../../core/screenshot-image.mjs';
 import { PLAYTEST_SCENARIOS, DEFAULT_CONTROLS, scenariosForClaims, evaluateClaimLedger } from '../../core/game-claim-ledger.mjs';
+import { inspectRenderedFrames } from '../../core/game-rendered-visuals.mjs';
 import { validateGameRequirementContract } from '../../core/game-requirement-contract.mjs';
 
 /**
@@ -387,7 +388,9 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
     ? validatedRequirements.objectives.filter(objective => projectClaims.some(claim =>
       claim.id === objective.id && claim.scenario !== '__requirement_not_planned__')).length : 0;
   run.pageErrors = [...errorSet].slice(0, 12);
+  run.renderedVisuals = await inspectRenderedFrames(frames);
   const ledger = evaluateClaimLedger({ claims, projectClaims, run, artifactDigest, inspectedAt: now() });
+  ledger.renderedVisuals = run.renderedVisuals;
   ledger.projectPlanStatus = run.projectPlanStatus;
   ledger.projectClaimCount = projectClaims.length;
   ledger.requirementContractDigest = run.requirementContractDigest;

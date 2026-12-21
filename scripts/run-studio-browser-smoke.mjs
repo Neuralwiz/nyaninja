@@ -162,6 +162,20 @@ try {
   assert.ok(split.railHidden && Math.abs(split.chat.right - split.studio.left) <= 1, 'chat and Studio form one stable split view: ' + JSON.stringify(split));
   assert.ok(split.chat.width >= 480, 'chat keeps a readable column beside Studio');
   await page.screenshot({ path: resolve(OUTPUT, 'desktop-studio-open.png') });
+  await page.evaluate(() => document.querySelector('#projectPreview').classList.add('active'));
+  await page.locator('#expandProjectPreview').click();
+  await page.waitForFunction(() => document.querySelector('#studio').classList.contains('play-chat-open'));
+  const desktopPlay = await page.evaluate(() => {
+    const chat = document.querySelector('#operator').getBoundingClientRect();
+    const scene = document.querySelector('#gameRoom').getBoundingClientRect();
+    return { chatWidth: chat.width, chatLeft: chat.left, chatRight: chat.right, sceneLeft: scene.left, sceneRight: scene.right, previewActive: document.querySelector('#projectPreview').classList.contains('active') };
+  });
+  assert.ok(desktopPlay.previewActive && desktopPlay.chatWidth >= 280 && desktopPlay.chatLeft <= 1 && desktopPlay.sceneLeft >= desktopPlay.chatRight - 2, 'desktop play hid the chat or overlapped it: ' + JSON.stringify(desktopPlay));
+  await page.screenshot({ path: resolve(OUTPUT, 'desktop-play-chat.png') });
+  await page.locator('#playChatToggle').click();
+  const desktopHidden = await page.evaluate(() => document.querySelector('#gameRoom').getBoundingClientRect());
+  assert.ok(desktopHidden.left <= 1 && desktopHidden.width >= 1200, 'hiding chat did not give the desktop game the viewport: ' + JSON.stringify(desktopHidden));
+  await page.locator('#closeProjectPreview').click();
   await page.locator('#studioClose').click();
   await page.setViewportSize({ width: 390, height: 844 });
   report.interactions.overlayChatsMenu = 'passed';
@@ -189,11 +203,49 @@ try {
     };
   });
   assert.ok(immersive.scene.top <= 1 && immersive.scene.left <= 1 && immersive.scene.right >= 389 && immersive.scene.bottom >= 843, 'expanded play does not use the full phone viewport: ' + JSON.stringify(immersive));
+  const immersivePreview = await page.locator('#projectPreview').boundingBox();
+  assert.ok(immersivePreview && immersivePreview.y <= 1 && immersivePreview.x <= 1 && immersivePreview.width >= 389 && immersivePreview.height >= 843, 'expanded phone preview leaves a workspace gap above the game: ' + JSON.stringify(immersivePreview));
   assert.equal(immersive.headerOpacity, '0', 'Studio header remains visible over expanded gameplay');
   assert.equal(immersive.headerPointerEvents, 'none', 'hidden Studio header still intercepts gameplay input');
   assert.equal(immersive.panelHeadDisplay, 'none', 'Studio panel chrome remains visible in immersive play');
   assert.equal(immersive.previewStateDisplay, 'none', 'preview status overlay competes with the game in immersive play');
   await page.screenshot({ path: resolve(OUTPUT, 'phone-immersive-play.png') });
+  await page.evaluate(() => {
+    const studio = document.querySelector('#studio');
+    studio.classList.add('preview-active');
+    document.querySelector('#playChatToggle').hidden = false;
+  });
+  await page.locator('#playChatToggle').click();
+  await page.waitForFunction(() => document.querySelector('#operator').getBoundingClientRect().width >= 380);
+  const phoneChat = await page.evaluate(() => ({
+    studioOpen: document.querySelector('#studio').classList.contains('studio-open'),
+    previewActive: document.querySelector('#projectPreview').classList.contains('active'),
+    chatOpen: document.querySelector('#studio').classList.contains('play-chat-open'),
+    operatorVisibility: getComputedStyle(document.querySelector('#operator')).visibility,
+    operatorWidth: document.querySelector('#operator').getBoundingClientRect().width,
+    sceneLeft: document.querySelector('#gameRoom').getBoundingClientRect().left,
+    iframe: Boolean(document.querySelector('#projectPreviewFrame'))
+  }));
+  assert.equal(phoneChat.studioOpen, true, 'opening chat closed the phone game');
+  assert.equal(phoneChat.previewActive, true, 'opening chat unloaded the phone preview');
+  assert.equal(phoneChat.chatOpen, true, 'phone chat panel did not open over the game');
+  assert.equal(phoneChat.operatorVisibility, 'visible', 'phone chat stayed hidden over the game');
+  assert.ok(phoneChat.operatorWidth >= 380 && phoneChat.sceneLeft <= 1, 'phone chat did not open as a full-width panel over the game: ' + JSON.stringify(phoneChat));
+  assert.equal(phoneChat.iframe, true, 'phone preview iframe disappeared when chat opened');
+  const phoneChatChrome = await page.evaluate(() => {
+    const box = selector => { const r = document.querySelector(selector).getBoundingClientRect(); return { top: r.top, right: r.right, bottom: r.bottom, left: r.left, width: r.width, height: r.height }; };
+    const toggle = box('#playChatToggle');
+    const close = box('#closeProjectPreview');
+    const expand = box('#expandProjectPreview');
+    const operator = box('#operator');
+    const overlaps = (a, b) => a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1;
+    return { toggle, close, expand, operatorTop: operator.top, toggleAboveSheet: toggle.bottom <= operator.top + 1, overlapsClose: overlaps(toggle, close), overlapsExpand: overlaps(toggle, expand) };
+  });
+  assert.equal(phoneChatChrome.toggleAboveSheet, true, 'phone hide-chat control is covered by the chat sheet: ' + JSON.stringify(phoneChatChrome));
+  assert.equal(phoneChatChrome.overlapsClose || phoneChatChrome.overlapsExpand, false, 'phone hide-chat control overlaps another preview control: ' + JSON.stringify(phoneChatChrome));
+  await page.screenshot({ path: resolve(OUTPUT, 'phone-play-chat.png') });
+  await page.locator('#playChatToggle').click();
+  assert.equal(await page.locator('#studio').evaluate(node => node.classList.contains('play-chat-open')), false, 'phone chat could not be hidden');
   await page.evaluate(() => document.querySelector('#studio').classList.remove('preview-expanded'));
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('#studioToggle').getAttribute('aria-expanded'), 'false', 'Escape did not give the chat back');
