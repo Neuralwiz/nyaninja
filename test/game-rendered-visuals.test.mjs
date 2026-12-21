@@ -24,4 +24,10 @@ test('playtest frames with a visible magenta field fail closed', async () => {
   assert.equal(checked.status, 'checked');
   const missing = await inspectRenderedFrames([]);
   assert.equal(missing.status, 'not_run');
+  const later = await inspectRenderedFrames([
+    ...Array.from({ length: 8 }, (_, index) => ({ label: 'early-' + index, data: Buffer.from(clean).toString('base64') })),
+    { label: 'phone', data: Buffer.from(png).toString('base64') }
+  ]);
+  assert.equal(later.status, 'failed');
+  assert.deepEqual(later.magentaFrames, ['phone']);
 });

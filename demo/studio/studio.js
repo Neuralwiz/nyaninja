@@ -286,6 +286,9 @@ function startsFreshGameFromStartScreen(message){
 function refersToCurrentGame(message){
  return /\b(?:spelet|spelets|karaktär(?:en|erna|ernas)?|bakgrund(?:en)?|sprites?|strid(?:en|erna)?|game|characters?|background)\b/i.test(String(message||""));
 }
+function repairsCurrentGame(message){
+ return refersToCurrentGame(message)&&/\b(?:fixa|reparera|rätta|ta bort|fix|repair|remove)\b/i.test(String(message||""));
+}
 function leftoverNamedProjectOnStartScreen(){
  const stored=knownProjects().find(item=>item.id===projectId)?.title||"";
  return startScreenActive()&&Boolean(stored)&&!activeMissionId&&!pendingHandoff;
@@ -320,7 +323,7 @@ function submitNewProjectPrompt(message,resumed=false){
  }
  // A leftover titled project on the start screen is previous work, not the default home for a new prompt.
  // Stay when the owner names that project, continues it, repairs the open game, or already has its preview open.
- if(message&&leftoverNamedProjectOnStartScreen()&&!promptNamesCurrentProject(message)&&!continuesCurrentProject(message)&&!previewSessionActive()&&!refersToCurrentGame(message)){
+ if(message&&leftoverNamedProjectOnStartScreen()&&!promptNamesCurrentProject(message)&&!continuesCurrentProject(message)&&!previewSessionActive()&&!repairsCurrentGame(message)){
   if(pendingScreenshot){toast("Öppna ett nytt projekt först och bifoga bilden där, så att den inte försvinner.");return false;}
   startNewProject({prompt:message});return false;
  }
@@ -3182,6 +3185,15 @@ document.querySelectorAll(".starter").forEach(button=>button.addEventListener("c
  * a game you start, a build that begins, a plan — and stays closed for the rest of the chat once you
  * close it, until you open it again. */
 const mobileChatQuery=window.matchMedia("(max-width: 700px)");
+mobileChatQuery.addEventListener("change",()=>{
+ if(!previewSessionActive())return;
+ const studio=$("#studio");
+ if(playChatViewportIsPhone()){
+  if(!studio.classList.contains("play-chat-open"))setPlayChatOpen(false);
+  else syncPlayChatChrome();
+ }else if(studio.classList.contains("preview-expanded"))setPlayChatOpen(true);
+ else{studio.classList.remove("play-chat-open","play-chat-hidden");syncPlayChatChrome();}
+});
 let studioDismissed=false;
 function studioHasContent(){
  return $("#projectPreview").classList.contains("active")||$("#gameRoom").classList.contains("building")||!$("#progressPanel").hidden||!$("#workspacePanel")?.hidden;

@@ -28,7 +28,7 @@ export function magentaCoverage(image) {
  */
 export async function inspectRenderedFrames(frames = []) {
   const findings = [];
-  for (const frame of (Array.isArray(frames) ? frames : []).slice(0, 8)) {
+  for (const frame of (Array.isArray(frames) ? frames : []).slice(0, 14)) {
     if (typeof frame?.data !== 'string' || !frame.data) continue;
     try {
       const image = await decodeRaster(Buffer.from(frame.data, 'base64'));

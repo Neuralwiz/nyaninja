@@ -253,6 +253,8 @@ test('explicit new game and project prompts switch to a clean project before the
   assert.equal(api.submitNewProjectPrompt('Fortsätt utveckla spelet. Fixa storleken på karaktärerna, ta bort den rosa bakgrunden och förbättra striderna.'), true);
   assert.equal(api.submitNewProjectPrompt('Fixa det där rosa som syns i spelet'), true);
   assert.deepEqual(calls, []);
+  assert.equal(api.submitNewProjectPrompt('Build a landing page with a blue background'), false);
+  assert.deepEqual(calls, ['switch']);
   const previewCalls = [];
   const previewApi = route(() => [{ id: 'p1', title: 'The Ashen Crown' }], 'p1', () => true, null, null, null, () => false, () => false, () => true, () => previewCalls.push('switch'), () => previewCalls.push('blocked'));
   assert.equal(previewApi.submitNewProjectPrompt('Bygg en enkel startsida'), true);

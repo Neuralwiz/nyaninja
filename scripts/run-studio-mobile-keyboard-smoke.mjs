@@ -100,6 +100,23 @@ try {
   check('the live iframe fills the expanded preview', preview.preview.x === 0 && preview.preview.y === 0 && preview.preview.width === 390 && preview.preview.height === 844 && preview.frame.width === 390 && preview.frame.height > 700, JSON.stringify(preview));
   check('expanded preview controls are at least 44 px tall', preview.exit.height >= 44 && preview.expand.height >= 44 && preview.expand.width >= 44, JSON.stringify(preview));
   await page.screenshot({ path: OUTPUT + '/phone-preview-expanded.png' });
+  await page.evaluate(() => {
+    const studio = document.querySelector('#studio');
+    studio.classList.add('preview-active', 'play-chat-open');
+    document.querySelector('#playChatToggle').hidden = false;
+  });
+  await page.locator('#commandInput').tap();
+  await page.evaluate(() => window.__keyboard(336, 0));
+  await page.waitForTimeout(120);
+  const playChatKeyboard = await page.evaluate(() => {
+    const op = document.querySelector('#operator').getBoundingClientRect();
+    const input = document.querySelector('#commandInput').getBoundingClientRect();
+    const vv = window.visualViewport;
+    return { open: document.documentElement.classList.contains('keyboard-open'), opBottom: Math.round(op.bottom), inputBottom: Math.round(input.bottom), visibleBottom: Math.round(vv.offsetTop + vv.height), inputVisible: input.bottom <= vv.offsetTop + vv.height && input.top >= vv.offsetTop };
+  });
+  check('play-chat composer stays above the phone keyboard', playChatKeyboard.open && playChatKeyboard.inputVisible && playChatKeyboard.opBottom <= playChatKeyboard.visibleBottom + 1, JSON.stringify(playChatKeyboard));
+  await page.screenshot({ path: OUTPUT + '/phone-play-chat-keyboard.png' });
+  await page.evaluate(() => window.__keyboard(0, 0));
   check('no page errors', errors.length === 0, errors.join(' | '));
   await page.close();
 

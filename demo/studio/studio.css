@@ -2278,6 +2278,16 @@ a.rail-action { text-decoration: none; }
     padding-bottom: 6px;
     transition: none;
   }
+  /* Play-chat is more specific than the normal phone sheet, so keyboard mode must reclaim the visual viewport. */
+  html.keyboard-open .studio.studio-open.preview-active.play-chat-open .operator {
+    top: max(0px, var(--vvtop, 0px));
+    right: 0;
+    bottom: auto;
+    left: 0;
+    width: 100%;
+    height: max(180px, calc(var(--vvbottom, 100dvh) - max(0px, var(--vvtop, 0px))));
+    border-radius: 0;
+  }
   /* While typing, the composer wins the space: the hero steps aside and the log scrolls. */
   .keyboard-open .operator-empty { display: none; }
   .keyboard-open .prompt-shell .prompt-row { margin-top: auto; margin-bottom: 0; }

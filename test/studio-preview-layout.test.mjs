@@ -18,6 +18,8 @@ test('expanded Studio preview has one edge-to-edge scene contract', () => {
     'phone play opens chat as a panel above the still-loaded game');
   assert.match(css, /\.studio\.studio-open\.preview-active:not\(\.play-chat-open\)\s+\.operator\s*\{[^}]*visibility:\s*hidden;/s,
     'closing Studio returns the phone chat even while the game preview stays loaded');
+  assert.match(css, /html\.keyboard-open\s+\.studio\.studio-open\.preview-active\.play-chat-open\s+\.operator\s*\{[^}]*var\(--vvbottom/s,
+    'the phone play-chat sheet follows the visual viewport when the keyboard opens');
   assert.match(css, /\.studio\.preview-active\.play-chat-open\s+\.project-preview\s+\.play-chat-toggle[\s\S]*?top:\s*max\(8px,\s*calc\(var\(--safe-top\)\s*\+\s*8px\)\);/,
     'phone hide-chat control stays in the visible game strip above the chat sheet');
   assert.match(css, /\.studio\.preview-expanded\s+\.scene\s*\{[^}]*position:\s*fixed;/s,

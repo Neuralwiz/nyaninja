@@ -56,7 +56,7 @@ game's assets because "Nytt uppdrag" only rotated the mission inside the same pr
    Only the requested text travels in a short-lived, single-use draft, and the destination is checked again
    before submission. Ambiguous names, missing access or conflicting revisions leave the draft unsent.
    A generic “Fortsätt” stays in the current conversation. This does not discover projects from other browsers.
-   While a project preview is open, continue/repair language and references to the current game stay on that same project. Studio keeps the existing chat available during play: beside the game on a wide screen, and as a panel over the still-loaded game on a phone. A message sent while that preview is open attaches the current preview screenshot when the capture succeeds. Closing Studio on a phone returns the chat without unloading the preview artifact.
+   While a project preview is open, continue and repair requests stay on that same project. On a leftover start screen, a repair request that names the current game also stays; an unrelated description does not. Studio keeps the existing chat available during play: beside the game on a wide screen, and as a panel over the still-loaded game on a phone. A message sent while that preview is open attaches the current preview screenshot when the capture succeeds. Closing Studio on a phone returns the chat without unloading the preview artifact.
 
 ## Boundaries
 

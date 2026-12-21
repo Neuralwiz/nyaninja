@@ -319,6 +319,15 @@ test('a rendered magenta frame or a sprite sheet fails the alpha claim', () => {
     artifactDigest: digest
   });
   assert.equal(sheet.claims[0].reason, 'SPRITE_SHEET_RENDERED');
+  const bare = evaluateClaimLedger({
+    claims: [{ id: 'game_starts', scenario: 'boot', label: 'start' }],
+    run: { status: 'completed', contract: true, pageLoaded: true, renderedVisuals: { status: 'failed', magentaFrames: ['phone'], findings: [{ label: 'phone', issue: 'MAGENTA_KEY_VISIBLE', ratio: 0.2 }] }, scenarios: { boot: { snaps: [{ state: { scene: 'play', player: { x: 1 } } }], shots: [] } } },
+    artifactDigest: digest
+  });
+  assert.equal(bare.claims.some(row => row.id === 'rendered_visuals' && row.status === 'failed'), true);
+  assert.equal(bare.verdict, 'partial');
+  assert.match(ledgerRepairBrief(bare), /magenta key background/);
+  assert.doesNotMatch(ledgerRepairBrief(bare), /All 1 claimed features are proven/);
 });
 
 test('the readability claim is asked for by art words, runs its own scenario and fails honestly', () => {

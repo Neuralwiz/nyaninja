@@ -627,6 +627,18 @@ export function evaluateClaimLedger({ claims, projectClaims = [], run, artifactD
         : evaluateProjectClaim(claim, scenarios);
     rows.push({ id: 'project:' + claim.id, label: claim.label, source: 'project_intent', intent: claim.intent, ...result, frames: [] });
   }
+  if (run?.status === 'completed' && run?.renderedVisuals?.status === 'failed' &&
+      !rows.some(row => row.reason === 'RENDERED_MAGENTA_BACKGROUND')) {
+    rows.push({
+      id: 'rendered_visuals',
+      label: 'Den renderade spelbilden är fri från magenta bakgrund',
+      status: 'failed',
+      scenario: 'global',
+      reason: 'RENDERED_MAGENTA_BACKGROUND',
+      observed: { frames: run.renderedVisuals.magentaFrames ?? [], findings: (run.renderedVisuals.findings ?? []).slice(0, 6) },
+      frames: []
+    });
+  }
   const count = status => rows.filter(row => row.status === status).length;
   const summary = { total: rows.length, proven: count('proven'), failed: count('failed'), notImplemented: count('not_implemented'), notRun: count('not_run') };
   let verdict = !rows.length ? 'not_applicable'
@@ -702,7 +714,7 @@ export const claimReasonText = reason => REASON_TEXT[String(reason ?? '').split(
 export function ledgerRepairBrief(ledger) {
   if (!ledger?.claims?.length) return '';
   const open = ledger.claims.filter(row => row.status !== 'proven');
-  if (!open.length) return 'All ' + ledger.claims.length + ' claimed features are proven by the playtest on artifact ' + ledger.artifactDigest.slice(0, 12) + '.';
+  if (!open.length && ledger.renderedVisuals?.status !== 'failed') return 'All ' + ledger.claims.length + ' claimed features are proven by the playtest on artifact ' + ledger.artifactDigest.slice(0, 12) + '.';
   const lines = ['Playtest ledger for artifact ' + ledger.artifactDigest.slice(0, 12) + ': ' + ledger.summary.proven + '/' + ledger.summary.total + ' claims proven. Repair these before claiming them:'];
   for (const row of open.slice(0, 16)) {
     const steps = row.scenario && PLAYTEST_SCENARIOS[row.scenario] ? PLAYTEST_SCENARIOS[row.scenario].filter(op => !['snap', 'shot'].includes(op.op)).map(op => op.op + (op.key ? ':' + op.key : op.name ? ':' + op.name : op.target ? ':' + op.target : '')).join(' → ') : '';
