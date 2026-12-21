@@ -22,7 +22,7 @@ const isPublicSourceTool = tool => ['github_diagnose_source', 'github_inspect_pu
 
 // Presentation order only. The caller already applied capability and suppression gates.
 // Never use free-form tool output to create a recommendation or change permissions.
-export function focusMissionTools(tools, { goal, mission, receipts = [] }) {
+export function focusMissionTools(tools, { goal, mission, receipts = [], budgetPressure = false } = {}) {
   if (tools.length < 2) return tools;
   const active = mission?.plan?.find(step => step.status === 'in_progress');
   const focus = terms([active?.title, mission?.nextStep].join(' '));
@@ -56,5 +56,11 @@ export function focusMissionTools(tools, { goal, mission, receipts = [] }) {
     item.score = relevance / (1 + relevance) - Math.min(1, (failures.get(tool.name) ?? 0) * 0.6)
       + (tool.name === alternative ? 2 : 0);
   }
-  return candidates.sort((a, b) => b.score - a.score || a.index - b.index).map(item => item.tool);
+  const ranked = candidates.sort((a, b) => b.score - a.score || a.index - b.index);
+  if (!budgetPressure) return ranked.map(item => item.tool);
+  const kept = ranked.filter((item, index) =>
+    index < 8 || item.score > 0 || item.tool.name === 'update_plan' ||
+    ['github_diagnose_source', 'github_inspect_public_source', 'workspace_read_file', 'workspace_search'].includes(item.tool.name)
+  );
+  return (kept.length ? kept : ranked.slice(0, 8)).map(item => item.tool);
 }
