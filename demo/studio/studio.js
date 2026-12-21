@@ -1117,7 +1117,7 @@ function clipHistoryContent(content){
  });
 }
 const workspacePanel=(()=>{
- let files=[],selected=null,tab="preview",terminalEntries=[],workspaceRevision=null,filesKey="",openedKey="",fileQuery="",openedContent="";
+ let files=[],selected=null,tab="files",terminalEntries=[],workspaceRevision=null,filesKey="",openedKey="",fileQuery="",openedContent="";
  const panel=()=>$("#workspacePanel");
  const headers=()=>({"accept":"application/json","x-nyaninja-project-key":projectAccessKey});
  function hidePreviewOverlay(){
@@ -1360,8 +1360,9 @@ const workspacePanel=(()=>{
  bind();
  return {refresh,recordTerminal,restoreFromActivity,show,openOverview(){
   if(!$("#progressPanel").hidden&&!$("#projectPreview").classList.contains("active")){panel().hidden=true;return;}
-  panel().hidden=false;setTab("preview");
-  if(files.some(file=>file.path==="index.html")&&Number.isSafeInteger(workspaceRevision)&&workspaceRevision>=1&&!$("#projectPreview").classList.contains("active"))showProjectPreview(workspaceRevision);
+  const hasPreview=files.some(file=>file.path==="index.html");
+  panel().hidden=false;setTab(hasPreview||$("#projectPreview").classList.contains("active")?"preview":"files");
+  if(hasPreview&&Number.isSafeInteger(workspaceRevision)&&workspaceRevision>=1&&!$("#projectPreview").classList.contains("active"))showProjectPreview(workspaceRevision);
  },focusSearch(){show("files");renderFiles();$("#workspaceFileSearch")?.focus();}};
 })();
 function restoreChatTerminal(assistant,activity){
