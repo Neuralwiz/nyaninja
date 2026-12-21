@@ -1,10 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import vm from 'node:vm';
 import { chatAssetIntent } from '../src/core/chat-asset-intent.mjs';
 import { creatureGraphFromBrief, validateCreatureGraph } from '../src/core/creature-graph.mjs';
 import { inspectChatAssetGlb } from '../src/core/chat-asset-doctor.mjs';
 import { produceChatAsset } from '../src/core/chat-asset-produce.mjs';
+import {
+  bindChatAssetToOpenGame,
+  boundModelRuntimeSource,
+  namedProjectMatchesOpenProject,
+  openProjectIdentity,
+  workspaceLooksLikeGame
+} from '../src/core/chat-asset-bind.mjs';
 import { buildAsset, exportGlb } from '../src/assets/factory/asset-factory-core.js';
 import { projectChatMessagesFromEvents } from '../src/runner/project-memory-projection.mjs';
 
@@ -148,7 +156,7 @@ test('using a stored model binds the exact hash into the matching open game', as
   assert.equal(saved.length, 1);
   assert.equal(saved[0].binding.gameObjectId, 'the-abyssal-sovereign');
   assert.equal(writes.some(item => item.path === 'assets/bound-models.json' && item.content.includes(created.chatAsset.sha256)), true);
-  assert.equal(writes.some(item => item.path === 'bound-model.js' && item.content.includes(created.chatAsset.path.replace(/^public\//, ''))), true);
+  assert.equal(writes.some(item => item.path === 'bound-model.js' && item.content.includes('SHA-256') && item.content.includes('assets/bound-models.json')), true);
   assert.equal(writes.some(item => item.path === 'index.html' && item.content.includes('bound-model.js')), true);
 
   const mismatch = await produceChatAsset({
@@ -189,6 +197,195 @@ test('using a stored model binds the exact hash into the matching open game', as
   });
   assert.match(noPage.answer, /inget spel/);
   assert.equal(noPage.chatAsset.bound, undefined);
+});
+
+test('a second bind keeps the earlier model and the loader checks exact hashes', async () => {
+  const saved = [];
+  const files = [{ path: 'index.html', content: '<html><head><title>Askvakt</title></head><body><canvas id="game"></canvas></body></html>' }];
+  const putProjectAsset = async input => {
+    const sha256 = createHash('sha256').update(input.bytes).digest('hex');
+    const row = { ...input, sha256, objectKey: 'obj-' + sha256, version: 1, updatedAt: new Date(Date.now() + saved.length * 1000).toISOString() };
+    const index = saved.findIndex(item => item.assetId === row.assetId);
+    if (index >= 0) saved[index] = row;
+    else saved.push(row);
+    return row;
+  };
+  const writeWorkspaceFile = async input => {
+    const current = files.find(file => file.path === input.path);
+    if (current) current.content = input.content;
+    else files.push({ path: input.path, content: input.content });
+    return { path: input.path, sha256: createHash('sha256').update(input.content).digest('hex'), version: 1 };
+  };
+  const first = await produceChatAsset({ message: BOSS, assets: [], projectId: 'a'.repeat(32), putProjectAsset });
+  const boundFirst = await produceChatAsset({
+    message: 'Använd den sparade bossen i Askvakt.',
+    assets: saved,
+    projectId: 'a'.repeat(32),
+    ownerGoal: 'Fortsätt utveckla Askvakt.',
+    files,
+    putProjectAsset,
+    readProjectAssetBytes: async asset => saved.find(item => item.assetId === asset.assetId).bytes,
+    writeWorkspaceFile
+  });
+  assert.equal(boundFirst.chatAsset.bound, true);
+
+  const second = await produceChatAsset({
+    message: 'Skapa en tentakelvarelse med 10 tentakler',
+    assets: saved,
+    projectId: 'a'.repeat(32),
+    putProjectAsset
+  });
+  const boundSecond = await produceChatAsset({
+    message: 'Använd den sparade bossen i Askvakt.',
+    assets: saved,
+    projectId: 'a'.repeat(32),
+    ownerGoal: 'Fortsätt utveckla Askvakt.',
+    files,
+    putProjectAsset,
+    readProjectAssetBytes: async asset => saved.find(item => item.assetId === asset.assetId).bytes,
+    writeWorkspaceFile
+  });
+  assert.equal(boundSecond.chatAsset.bound, true);
+  assert.equal(boundSecond.chatAsset.assetId, second.chatAsset.assetId);
+  const manifest = JSON.parse(files.find(file => file.path === 'assets/bound-models.json').content);
+  assert.equal(manifest.models.length, 2);
+  assert.equal(manifest.models.some(model => model.sha256 === first.chatAsset.sha256), true);
+  assert.equal(manifest.models.some(model => model.sha256 === second.chatAsset.sha256), true);
+  assert.equal(manifest.models.every(model => model.gameplay === 'not_run'), true);
+
+  const loader = files.find(file => file.path === 'bound-model.js').content;
+  const firstBytes = saved.find(item => item.assetId === first.chatAsset.assetId).bytes;
+  const secondBytes = saved.find(item => item.assetId === second.chatAsset.assetId).bytes;
+  const context = {
+    window: {},
+    crypto: globalThis.crypto,
+    fetch: async url => {
+      if (url === 'assets/bound-models.json') {
+        return { ok: true, json: async () => manifest };
+      }
+      const asset = saved.find(item => item.path.replace(/^public\//, '') === url);
+      if (!asset) return { ok: false };
+      const bytes = asset.assetId === first.chatAsset.assetId ? firstBytes : secondBytes;
+      return { ok: true, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) };
+    }
+  };
+  vm.runInNewContext(loader, context);
+  for (let i = 0; i < 40 && context.window.__NYANINJA_BOUND_MODELS__?.status === 'not_run'; i++) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.equal(context.window.__NYANINJA_BOUND_MODELS__.status, 'loaded');
+  assert.equal(context.window.__NYANINJA_BOUND_MODELS__.models.length, 2);
+
+  const tampered = {
+    window: {},
+    crypto: globalThis.crypto,
+    fetch: async url => {
+      if (url === 'assets/bound-models.json') return { ok: true, json: async () => manifest };
+      const wrong = new Uint8Array(firstBytes);
+      wrong[wrong.length - 1] ^= 1;
+      return { ok: true, arrayBuffer: async () => wrong.buffer };
+    }
+  };
+  vm.runInNewContext(boundModelRuntimeSource({ sha256: first.chatAsset.sha256 }), tampered);
+  for (let i = 0; i < 40 && tampered.window.__NYANINJA_BOUND_MODELS__?.status === 'not_run'; i++) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.equal(tampered.window.__NYANINJA_BOUND_MODELS__.status, 'failed');
+  assert.match(String(tampered.window.__NYANINJA_BOUND_MODELS__.reason), /HASH_MISMATCH|NOT_GLB|FETCH_FAILED/);
+});
+
+test('project identity uses whole tokens, and a website without a game surface is refused', async () => {
+  assert.equal(namedProjectMatchesOpenProject('Askvakt', openProjectIdentity({
+    ownerGoal: 'Fortsätt utveckla Askvakt.',
+    files: [{ path: 'index.html', content: '<html><body><canvas></canvas></body></html>' }]
+  })), true);
+  assert.equal(namedProjectMatchesOpenProject('Ask', openProjectIdentity({
+    ownerGoal: 'Fortsätt utveckla Askvakt.',
+    files: [{ path: 'game.js', content: 'window.Askvakt = true;' }]
+  })), false);
+  assert.equal(namedProjectMatchesOpenProject('Askvakt', openProjectIdentity({
+    ownerGoal: 'Bygg ett pusselspel.',
+    files: [{ path: 'game.js', content: 'window.Askvakt = true;' }]
+  })), false);
+  assert.equal(workspaceLooksLikeGame([{ path: 'index.html', content: '<html><body>hello</body></html>' }]), false);
+  assert.equal(workspaceLooksLikeGame([{ path: 'index.html', content: '<html><body><canvas id="game"></canvas></body></html>' }]), true);
+
+  const saved = [];
+  const putProjectAsset = async input => {
+    const sha256 = createHash('sha256').update(input.bytes).digest('hex');
+    const row = { ...input, sha256, objectKey: 'obj-' + sha256, version: 1, updatedAt: new Date().toISOString() };
+    saved.push(row);
+    return row;
+  };
+  await produceChatAsset({ message: BOSS, assets: [], projectId: 'a'.repeat(32), putProjectAsset });
+  const website = await produceChatAsset({
+    message: 'Använd den sparade bossen i Askvakt.',
+    assets: saved,
+    projectId: 'a'.repeat(32),
+    ownerGoal: 'Fortsätt utveckla Askvakt.',
+    files: [{ path: 'index.html', content: '<html><head><title>Askvakt</title></head><body>studio notes</body></html>' }],
+    putProjectAsset,
+    readProjectAssetBytes: async asset => saved.find(item => item.assetId === asset.assetId).bytes,
+    writeWorkspaceFile: async () => { throw new Error('WRITE_SHOULD_NOT_RUN'); }
+  });
+  assert.match(website.answer, /inget spel/);
+  assert.equal(website.chatAsset.bound, undefined);
+});
+
+test('a partial workspace write can be retried without dropping the first file', async () => {
+  const saved = [];
+  const files = [{ path: 'index.html', content: '<html><body><canvas id="game"></canvas></body></html>' }];
+  const putProjectAsset = async input => {
+    const sha256 = createHash('sha256').update(input.bytes).digest('hex');
+    const row = { ...input, sha256, objectKey: 'obj-' + sha256, version: 1, updatedAt: new Date().toISOString() };
+    const index = saved.findIndex(item => item.assetId === row.assetId);
+    if (index >= 0) saved[index] = row;
+    else saved.push(row);
+    return row;
+  };
+  const created = await produceChatAsset({ message: BOSS, assets: [], projectId: 'a'.repeat(32), putProjectAsset });
+  let writes = 0;
+  const failed = await bindChatAssetToOpenGame({
+    focus: { ...saved[0], projectId: 'a'.repeat(32) },
+    meta: { name: created.chatAsset.name, version: created.chatAsset.version, parentId: null, kind: 'humanoid' },
+    requestedProject: 'Askvakt',
+    ownerGoal: 'Fortsätt utveckla Askvakt.',
+    files,
+    readProjectAssetBytes: async asset => saved.find(item => item.assetId === asset.assetId).bytes,
+    putProjectAsset,
+    writeWorkspaceFile: async input => {
+      writes += 1;
+      if (writes === 2) throw new Error('DISK_FULL');
+      const current = files.find(file => file.path === input.path);
+      if (current) current.content = input.content;
+      else files.push({ path: input.path, content: input.content });
+      return { path: input.path, sha256: createHash('sha256').update(input.content).digest('hex') };
+    }
+  });
+  assert.equal(failed.reason, 'CHAT_ASSET_WORKSPACE_WRITE_FAILED');
+  assert.match(failed.answer, /redan skrivits/);
+  assert.equal(files.some(file => file.path === 'assets/bound-models.json'), true);
+  assert.equal(files.some(file => file.path === 'bound-model.js'), false);
+
+  const retried = await bindChatAssetToOpenGame({
+    focus: { ...saved[0], projectId: 'a'.repeat(32) },
+    meta: { name: created.chatAsset.name, version: created.chatAsset.version, parentId: null, kind: 'humanoid' },
+    requestedProject: 'Askvakt',
+    ownerGoal: 'Fortsätt utveckla Askvakt.',
+    files,
+    readProjectAssetBytes: async asset => saved.find(item => item.assetId === asset.assetId).bytes,
+    putProjectAsset,
+    writeWorkspaceFile: async input => {
+      const current = files.find(file => file.path === input.path);
+      if (current) current.content = input.content;
+      else files.push({ path: input.path, content: input.content });
+      return { path: input.path, sha256: createHash('sha256').update(input.content).digest('hex') };
+    }
+  });
+  assert.equal(retried.chatAsset.bound, true);
+  assert.equal(retried.chatAsset.gameplay, 'not_run');
+  assert.equal(files.some(file => file.path === 'bound-model.js'), true);
+  assert.equal(JSON.parse(files.find(file => file.path === 'assets/bound-models.json').content).models.length, 1);
 });
 
 test('chat history restores the stored model card with the assistant answer', () => {
