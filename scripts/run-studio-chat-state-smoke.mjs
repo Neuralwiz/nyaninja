@@ -526,6 +526,14 @@ const continued = chatRequestIdentities.at(-1);
 check('approve starts exactly one continuation', chatCalls === beforeApprove + 1, 'chat calls ' + chatCalls);
 check('approve continues the original goal', continued?.message === 'Fyll i beställningen på httpbin och skicka den', continued?.message);
 check('approve sends a bound owner continuation', continued?.ownerContinuation?.kind === 'approval' && continued.ownerContinuation.permitId === permitId && continued.ownerContinuation.actionDigest === digest, JSON.stringify(continued?.ownerContinuation));
+const settledApproval = await page.evaluate(() => {
+  const card = document.querySelector('.approval-card');
+  return { state: card?.dataset.state ?? null, heading: card?.querySelector('strong')?.textContent ?? null,
+    buttons: [...(card?.querySelectorAll('button') ?? [])].filter(button => !button.hidden && button.offsetParent).map(button => button.textContent) };
+});
+check('continued approval card no longer offers another continue', settledApproval.state === 'done' && settledApproval.buttons.length === 0, JSON.stringify(settledApproval));
+const priorApprovalTurn = await page.evaluate(() => document.querySelector('.approval-card')?.closest('.chat-message')?.querySelector('.turn-label')?.textContent ?? null);
+check('approved turn no longer claims to wait', priorApprovalTurn === 'Godkänt · fortsätter', priorApprovalTurn);
 await page.screenshot({ path: resolve(OUTPUT, 'approval-continued.png') });
 
 // 3c. A blocking choice shows a recommended option and resumes only after the owner picks it.
@@ -545,11 +553,14 @@ check('choice placeholder guides the decision', /Välj ett alternativ/.test(choi
 const beforeChoice = chatCalls;
 await page.waitForTimeout(400);
 check('opening a choice does not start a paid continuation', chatCalls === beforeChoice, 'chat calls ' + chatCalls);
+await page.screenshot({ path: resolve(OUTPUT, 'choice-pending.png') });
 await page.click('.decision-card button.button-primary');
 await page.waitForFunction(() => [...document.querySelectorAll('.chat-message.assistant .message-body')].some(node => /fortsätter med Staging/.test(node.textContent)), null, { timeout: 10000 });
 const chosen = chatRequestIdentities.at(-1);
 check('choice continues the original goal', chosen?.message === 'Publicera utkastet', chosen?.message);
 check('choice sends the selected option', chosen?.ownerContinuation?.kind === 'choice' && chosen.ownerContinuation.optionId === 'staging', JSON.stringify(chosen?.ownerContinuation));
+const priorChoiceTurn = await page.evaluate(() => document.querySelector('.decision-card')?.closest('.chat-message')?.querySelector('.turn-label')?.textContent ?? null);
+check('answered choice turn no longer claims to wait', priorChoiceTurn === 'Valet är sparat', priorChoiceTurn);
 await page.screenshot({ path: resolve(OUTPUT, 'choice.png') });
 
 // 4. A reloaded session reads like the live one: one quiet line, the real step, no plumbing.
