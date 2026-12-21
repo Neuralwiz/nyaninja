@@ -2463,7 +2463,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               command: 'node --version && npm --version && (python3 --version 2>/dev/null || echo MISSING) && (git --version 2>/dev/null || echo MISSING)',
               cwd: '/workspace',
               timeoutSeconds: 30
-            }, snapshot, binaryAssets);
+            }, snapshot, binaryAssets, currentMissionRunFence());
             runtimeProfile = createVerifiedRunnerRuntimeProfile(runtimeProbeResult);
             emit({ type: 'build.runtime_probe_completed', revision: snapshot.revision,
               profileDigest: runtimeProfile.digest, tools: runtimeProfile.tools });
@@ -2523,7 +2523,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               command,
               cwd: buildCwd,
               timeoutSeconds: 300
-            }, snapshot, binaryAssets)
+            }, snapshot, binaryAssets, currentMissionRunFence())
           });
           result = { ...result, buildRoot: buildRoot || null };
         } catch (error) {
