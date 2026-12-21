@@ -301,7 +301,8 @@ test('explicit new game and project prompts switch to a clean project before the
 });
 
 test('rebuilding an open game preserves the phone chat state and refreshes controls on resize', () => {
-  assert.match(source, /const keepPlayChat=previewSessionActive\(\)&&\$\("#studio"\)\.classList\.contains\("play-chat-open"\)/);
+  assert.match(source, /function previewBelongsToCurrentProject\(\)\{\s*return previewProjectId===projectId&&previewSessionActive\(\);\s*\}/);
+  assert.match(source, /const keepPlayChat=previewBelongsToCurrentProject\(\)&&\$\("#studio"\)\.classList\.contains\("play-chat-open"\)/);
   assert.match(source, /if\(playChatViewportIsPhone\(\)\)setPlayChatOpen\(keepPlayChat\)/);
   assert.match(source, /mobileChatQuery\.addEventListener\("change",\(\)=>/);
 });
