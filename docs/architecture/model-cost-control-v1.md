@@ -14,6 +14,12 @@ This change makes the existing Mission model-cost ledger more conservative and r
 
 Routing is deterministic and intentionally conservative: it selects a model, not an execution permission or verification result.
 
+## Adaptive Resource Intelligence
+
+`composeAdaptiveResourcePlan` reuses this router, the existing Mission budget and capability discovery. Simple conversation skips the Operator catalog and omits the unavailable-tool dump from the projected self-model. Bounded public-source inspection uses `grok-4.3`, a short inspect prompt and GitHub read tools. Complex repair still receives the full chain when the remaining budget can support it. If remaining grant or Mission budget is tight, the plan prefers the economy model and a smaller output ceiling. Budget recovery may shrink output, compact context, narrow tools or continue in a later stage. It never raises the owner ceiling and never treats a tool receipt as verification.
+
+Blocked runs still report accrued `runCostUsd` so a delegated grant can record spend that already happened.
+
 ## Mission spend ceiling
 
 New Mission cost records default to **USD 1.00**. `MISSION_MODEL_COST_BUDGET_USD` remains the deployment override. Existing Durable Object records keep their persisted ceilings; the new default applies to newly created Mission records. A deployment override continues to control the default for new records.

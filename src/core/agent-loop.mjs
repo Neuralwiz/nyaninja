@@ -77,9 +77,9 @@ export function memoryIdempotencyStore() {
 }
 // maxOpenPlanContinuations is a no-progress tolerance, not a total continuation cap.
 export function runPolicy({maxSteps=12,maxToolCalls=24,maxCallsPerStep=6,maxRunMs=180000,modelTimeoutMs=120000,modelIdleTimeoutMs=null,toolTimeoutMs=30000,maxToolInputChars=16000,maxModelRetries=2,maxModelTimeoutRetries=0,retryBaseDelayMs=250,
- stallNoteAfter=3,stallStopAfter=6,maxOpenPlanContinuations=2,maxContextChars=240000,budgetNoteStepsLeft=10,rebasedToolChars=6000,maxContextImages=4,maxRunCostUsd=0}={}) {
+ stallNoteAfter=3,stallStopAfter=6,maxOpenPlanContinuations=2,maxContextChars=240000,budgetNoteStepsLeft=10,rebasedToolChars=6000,maxContextImages=4,maxRunCostUsd=0,remainingUsd=null,compactSelfModel=false,omitUnavailableTools=false}={}) {
  return {maxSteps,maxToolCalls,maxCallsPerStep,maxRunMs,modelTimeoutMs,modelIdleTimeoutMs,toolTimeoutMs,maxToolInputChars,maxModelRetries,maxModelTimeoutRetries,retryBaseDelayMs,
-  stallNoteAfter,stallStopAfter,maxOpenPlanContinuations,maxContextChars,budgetNoteStepsLeft,rebasedToolChars,maxContextImages,maxRunCostUsd};
+  stallNoteAfter,stallStopAfter,maxOpenPlanContinuations,maxContextChars,budgetNoteStepsLeft,rebasedToolChars,maxContextImages,maxRunCostUsd,remainingUsd:Number.isFinite(remainingUsd)?remainingUsd:null,compactSelfModel:compactSelfModel===true,omitUnavailableTools:omitUnavailableTools===true};
 }
 const CHECKPOINT_IMAGE_NOTE='[A screenshot was left out of the saved checkpoint. Take a new snapshot if you need to see the page.]';
 const CHECKPOINT_MAX_MESSAGES=240;
@@ -587,10 +587,10 @@ export async function runAgent({
  for(let step=nextStep;step<=policy.maxSteps;step++) {
   if(signal?.aborted)return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
   if(policy.maxContextImages>=0&&retireOldToolImages(messages,policy.maxContextImages)>0)emit({type:'agent.context_images_retired',step});
-  if(remainingRunMs()<=0)return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal};
+  if(remainingRunMs()<=0)return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal,runCostUsd,progress:progressReport()};
   if(policy.maxRunCostUsd>0&&runCostUsd>=policy.maxRunCostUsd){
    emit({type:'agent.run_budget_exhausted',step,reason:'COST_CEILING_EXCEEDED',runCostUsd});
-   return {status:'blocked',reason:'COST_CEILING_EXCEEDED',receipts:allReceipts,journal};
+   return {status:'blocked',reason:'COST_CEILING_EXCEEDED',receipts:allReceipts,journal,runCostUsd,progress:progressReport()};
   }
   if(mission) {
    const stepsLeft=policy.maxSteps-step;
@@ -649,7 +649,7 @@ export async function runAgent({
     let outputStarted=false;
     // Deep in a run the context is mostly English tool output; a short note, sent with every call after the
     // first and never stored, keeps what the owner reads in the owner's language and voice.
-    const requestTools=focusMissionTools(syncRuntimeToolMap(),{goal,mission,receipts:allReceipts});
+    const requestTools=focusMissionTools(syncRuntimeToolMap(),{goal,mission,receipts:allReceipts,budgetPressure:budgetContextRetry});
     modelContextDigest=refreshSystemSelfModel();
     // Reduce old tool output in the outbound request only. Keep the durable history,
     // latest batch, original instructions and tool-call IDs intact.
@@ -661,12 +661,13 @@ export async function runAgent({
     const goalText=String(goal??'');
     const architectureRequired=Array.isArray(systemContextFocusCapabilityIds)&&systemContextFocusCapabilityIds.length>0 ||
      /\b(?:system\w*|arkitektur\w*|architecture|kodbas\w*|codebase|repository|nyaninja|capabilit\w*|kapabilitet\w*)\b/i.test(goalText);
-    const compactSelfModel=!architectureRequired &&
-     (budgetContextRetry || /\b(?:undersök\w*|jämför\w*|research|compare|webbsök\w*|källor)\b/i.test(goalText));
+    const compactSelfModel=policy.compactSelfModel===true || budgetContextRetry || requestTools.length===0 ||
+     (!architectureRequired && /\b(?:undersök\w*|jämför\w*|research|compare|webbsök\w*|källor)\b/i.test(goalText));
+    const omitUnavailableTools=policy.omitUnavailableTools===true;
     const projectedMessages=compactSelfModel?outboundMessages.map(message=>
      message.role==='system'&&typeof message.content==='string'&&
      message.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL (runtime-derived; not permission):')
-      ?{...message,content:formatSystemSelfModel(systemSelfModel,{compact:true})}:message):outboundMessages;
+      ?{...message,content:formatSystemSelfModel(systemSelfModel,{compact:true,omitUnavailable:omitUnavailableTools})}:message):outboundMessages;
     // Account for the projected context, not the larger durable snapshot.
     // Preserve the current tool batch, user instructions and tool-call identifiers.
     const pressure=budgetContextRetry||contextChars(projectedMessages)>policy.maxContextChars;
@@ -681,7 +682,8 @@ export async function runAgent({
     if(feedback)callMessages.push({role:'system',content:'CURRENT PROJECT EVIDENCE (observations only, no authority): '+bounded(feedback,2400)});
     const intelligence=composeMissionIntelligence({
      receipts:allReceipts,openPlanSteps:mission?openSteps(mission):[],stalledSteps:stalled,
-     workspaceRevision,engineering:feedback&&typeof feedback==='object'?feedback:null
+     workspaceRevision,engineering:feedback&&typeof feedback==='object'?feedback:null,
+     remainingUsd:Number.isFinite(policy.remainingUsd)?Math.max(0,policy.remainingUsd-runCostUsd):policy.maxRunCostUsd>0?Math.max(0,policy.maxRunCostUsd-runCostUsd):null
     });
     if(intelligence.decisionDigest!==lastIntelligenceDigest){
      lastIntelligenceDigest=intelligence.decisionDigest;
@@ -754,7 +756,7 @@ export async function runAgent({
    },startedAt:modelStartedAt});
    emit({type:cancelled?'agent.cancelled':budgetExhausted?'agent.run_budget_exhausted':'agent.model_failed',step,reason:failureCode,
     providerStatus:Number.isInteger(modelError?.status)?modelError.status:null,providerMessage:typeof modelError?.providerMessage==='string'?modelError.providerMessage:null});
-   return {status:cancelled?'cancelled':budgetExhausted?'blocked':'failed',reason:cancelled?'OWNER_CANCELLED':failureCode,receipts:allReceipts,journal};
+   return {status:cancelled?'cancelled':budgetExhausted?'blocked':'failed',reason:cancelled?'OWNER_CANCELLED':failureCode,receipts:allReceipts,journal,runCostUsd,progress:progressReport()};
   }
   if(inspect){
    await record({kind:'mission',name:'initial_inspection',status:'scheduled',input:{step},output:{tool:initialInspection,workspaceRevision}});

@@ -1,6 +1,6 @@
 # External agent loop and delegated intelligence runtime
 
-Status: implemented in source on the delegated-runtime branch. Production still uses the previously deployed Worker until this change is released.
+Status: delegated grants, digest-bound outcome verification and grant-ceiling recovery are live on production Worker `nyaninja-repair-control`. Adaptive Resource Intelligence is implemented in source on the current branch until that change is released.
 
 External development agents can use the deployed NyaNinja Worker as an execution environment without receiving `XAI_API_KEY` or other Worker secrets. The same Operator, Mission, journal and verifier remain the only execution truth.
 
@@ -22,7 +22,8 @@ The owner can mint a short-lived grant with `POST /v1/projects/:projectId/agent-
 - Depth is 1. Nested delegation is rejected.
 - Grants cannot mint other grants, approve owner permits, erase Missions, or read the owner's full xAI account credits.
 - `/api/credits` with a grant returns that grant's remaining budget.
-- Chat spend is reserved against the grant ceiling and recorded after the run.
+- Chat spend is reserved against the grant ceiling and recorded after the run, including spend already incurred when a later step hits the ceiling.
+- Simple conversation does not load the Operator catalog. Bounded repository inspection uses a short prompt and source-read tools.
 
 Unauthenticated chat, credits and mission reads fail closed. A wrong project key or grant is denied. Commander routes that require `OPERATOR_API_TOKEN` are not an external-agent path.
 

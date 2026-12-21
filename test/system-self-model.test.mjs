@@ -370,5 +370,10 @@ test('compact operational context preserves identity and tool authority without 
   assert.ok(compact.includes('trusted authorizer'));
   assert.ok(compact.includes('omitted_for_operational_context'));
   assert.ok(!compact.includes('"structureMap":'));
+  const omitted = formatSystemSelfModel(model, { compact: true, omitUnavailable: true });
+  assert.ok(omitted.length < compact.length);
+  assert.ok(omitted.includes('omitted_for_operational_context'));
+  assert.ok(omitted.includes('read_project'));
+  assert.ok(!omitted.includes('publish_site'));
   assert.equal(formatSystemSelfModel(model), full, 'projection must not mutate durable self-model');
 });

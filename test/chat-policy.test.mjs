@@ -5,7 +5,8 @@ import {
   isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools,
   sourcesReadFromReceipts, swedishToolLabel, isBrowserExecutionRequest, shouldResumeRepairVerification,
   isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, isOrdinaryChatQuestion,
-  isDirectKnowledgeQuestion, isIndependentWebMission, isOwnProductSourceRequest, isRepositoryEngineeringRequest
+  isDirectKnowledgeQuestion, isIndependentWebMission, isOwnProductSourceRequest, isRepositoryEngineeringRequest,
+  isSimpleConversation, isBoundedSourceInspectRequest, composeAdaptiveResourcePlan
 } from '../src/runner/chat-policy.mjs';
 
 test('chat policy keeps bounded-game optimization narrow and backwards compatible', () => {
@@ -170,4 +171,31 @@ test('ordinary knowledge questions stay on the short chat path', () => {
   assert.equal(isDirectKnowledgeQuestion('Vad är nytt i Godot 4.5?'), false);
   assert.equal(isDirectKnowledgeQuestion('What is the latest game engine news?'), false);
   assert.equal(isDirectKnowledgeQuestion('Lägg nu till en funktion subtract(a,b) i math.js'), false);
+});
+
+test('simple conversation and bounded inspect stay off the full Operator catalog', () => {
+  assert.equal(isSimpleConversation('Say hello in one word.'), true);
+  assert.equal(isSimpleConversation('Inspect GET /health in Neuralwiz/nyaninja'), false);
+  assert.equal(isBoundedSourceInspectRequest('Inspect GET /health in Neuralwiz/nyaninja and report the production health tag currently served. Use github_inspect_public_source. Do not modify files.'), true);
+  assert.equal(isBoundedSourceInspectRequest('Repair the health route in Neuralwiz/nyaninja'), false);
+  const hello = composeAdaptiveResourcePlan({ message: 'Say hello in one word.' });
+  assert.equal(hello.promptScope, 'simple');
+  assert.equal(hello.toolScope, 'none');
+  assert.equal(hello.model, 'grok-4.3');
+  assert.equal(hello.maxOutputTokens, 1024);
+  assert.equal(hello.raisesBudgetCeiling, false);
+  const inspect = composeAdaptiveResourcePlan({
+    message: 'Inspect GET /health in Neuralwiz/nyaninja and report the production health tag currently served. Use github_inspect_public_source. Do not modify files.',
+    remainingUsd: 0.93
+  });
+  assert.equal(inspect.promptScope, 'inspect');
+  assert.equal(inspect.toolScope, 'source_inspect');
+  assert.equal(inspect.model, 'grok-4.3');
+  const repair = composeAdaptiveResourcePlan({ message: 'Repair the failing health test in Neuralwiz/nyaninja', remainingUsd: 0.9 });
+  assert.equal(repair.promptScope, 'full');
+  assert.equal(repair.model, 'grok-4.7');
+  const tight = composeAdaptiveResourcePlan({ message: 'Repair the failing health test in Neuralwiz/nyaninja', remainingUsd: 0.1 });
+  assert.equal(tight.model, 'grok-4.3');
+  assert.equal(tight.tightBudget, true);
+  assert.equal(chatAgentPolicy({ message: 'Say hello in one word.' }).maxSteps, 4);
 });

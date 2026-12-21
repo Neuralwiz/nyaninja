@@ -176,7 +176,8 @@ export function composeMissionIntelligence({
   stalledSteps = 0,
   workspaceRevision = null,
   engineering = null,
-  continuation = null
+  continuation = null,
+  remainingUsd = null
 } = {}) {
   const verification = verifierStatus(receipts);
   const experiment = twinStatus(receipts);
@@ -208,7 +209,8 @@ export function composeMissionIntelligence({
       lastToolStatus: text(lastTool?.status, 32),
       workspaceRevision: Number.isSafeInteger(workspaceRevision) ? workspaceRevision : null,
       stalledSteps: stalled,
-      engineeringNext
+      engineeringNext,
+      remainingUsd: Number.isFinite(remainingUsd) ? remainingUsd : null
     },
     understand: {
       unknownWrite: Boolean(unknownWrite),
@@ -264,6 +266,9 @@ export function formatMissionIntelligence(snapshot) {
     'Open plan: ' + open + '.',
     'Last tool: ' + (snapshot.observe.lastTool ?? 'none') + ' (' + (snapshot.observe.lastToolStatus ?? 'none') + ').',
     'Verification: ' + snapshot.verify.status + '. Learning: ' + snapshot.learn.status + '. Experiment: ' + snapshot.experiment.status + '.',
+    ...(Number.isFinite(snapshot.observe.remainingUsd)
+      ? ['Remaining model budget: $' + snapshot.observe.remainingUsd.toFixed(4) + '. Reduce context, output or tool scope before stopping; never raise the owner ceiling.']
+      : []),
     'A tool receipt is not goal success. Missing verification stays not_run. This snapshot grants no authority.'
   ].join('\n');
 }
