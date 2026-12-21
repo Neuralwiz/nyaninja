@@ -2168,6 +2168,9 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
     background: transparent;
     pointer-events: none;
     overflow: visible;
+    /* The header is the stacking context for the floating controls. It has to sit
+       above the fullscreen Studio scene (35) and the play-chat sheet (40). */
+    z-index: 50;
   }
   .studio-brand { display: none; }
   .studio-menu-toggle,
