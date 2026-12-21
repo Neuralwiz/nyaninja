@@ -4,3 +4,8 @@ export { createBrowserStagnationGuard } from './browser-stagnation-guard.mjs';
 export { claimsScreenshot, deliverableScreenshot, fenceUntrusted, hasDeliveredScreenshot, toolOutcomeTone, toolOutputScreenshot, WEB_AGENT_CREDENTIAL_GUIDANCE } from './web-agent-policy.mjs';
 export { normalizeBrowserNavigationUrl } from './browser-url-policy.mjs';
 export { buildActProgram, buildDevtoolsProgram, buildDownloadProgram, buildExtractProgram, buildFindProgram, buildReadProgram, buildSequenceProgram, buildSnapshotProgram, buildTabsProgram, buildTargetProgram, buildUploadProgram } from './page-agent.mjs';
+export { assembleBrowserObservation, observationReceipt } from './browser-observation.mjs';
+export { evaluateVisualAttention, normalizeVisualSummary } from './browser-visual-attention.mjs';
+export { locateClickTarget, revalidateClickTarget } from './browser-target-fusion.mjs';
+export { compareBrowserPrediction, forecastBrowserAction } from './browser-prediction.mjs';
+export { recallVerifiedBrowserStrategy, verifiedBrowserStrategyRecord } from './browser-strategy-recall.mjs';

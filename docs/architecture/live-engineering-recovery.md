@@ -43,7 +43,13 @@ with a controlled model transport. It cannot measure free-form model quality.
 
 On an existing project the Operator can start with one authorized, budgeted
 read through the normal dispatcher. It selects the joined project map for
-repository debugging and the game inspector for game continuation. A checkpoint
+repository debugging, product work and project-status questions, and the game
+inspector for game continuation. The current task is the latest owner intent,
+not leftover files from an earlier game or app. File versions and asset counts
+are inventory, not the project status. A project-status answer is accepted
+only after a successful inspection receipt for the current surface. After that
+inspection, leftover game files and kit versions still cannot be reported as
+the current product. A checkpoint
 with tool work already recorded skips this step unless the workspace changed.
 Revision drift discards stale reasoning and remaps within the remaining budgets.
 The coordinator returns a scalar revision for routine replay and checkpoint
@@ -52,9 +58,11 @@ checks. Selecting the read costs no model call.
 The Worker projects the current revision, failed check, baseline status and next
 action from the run journal on each model call. When a failed terminal or build
 receipt names a source file and line, the same projection binds that location to
-the current workspace file and recommends reading it. The binding is recomputed
-from receipts. It is not a passing check and it does not survive a later source
-write. It uses the same projection at
+the current workspace file and recommends reading it. Browser snapshot and
+action receipts contribute the same way: bounded page-error text, a prediction
+mismatch or a black frame stay observations for the next step. The binding is
+recomputed from receipts. It is not a passing check and it does not survive a
+later source write. It uses the same projection at
 the finish guard and at settlement. A successful tool transport with a failing
 exit cannot supply a successful plan reference. An unchanged failed check leads
 to diagnosis. A source change calls for retesting. An ambiguous write requires

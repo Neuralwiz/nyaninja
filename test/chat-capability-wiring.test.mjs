@@ -14,4 +14,7 @@ test('chat Operator authorizes registered GitHub, repair and product-inspection 
   assert.match(source, /createProjectFinishGuard\(/);
   assert.match(source, /MISSION_RESEARCH_NOT_REQUESTED/);
   assert.match(source, /CURRENT PROJECT STATE:/);
+  assert.match(source, /renderCurrentProjectTask/);
+  assert.match(source, /resolveCurrentProjectTask/);
+  assert.match(source, /withCurrentProjectStatusAnswerPolicy/);
 });

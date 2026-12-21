@@ -40,7 +40,8 @@
     "game:moments-proof": "node scripts/run-moments-proof.mjs",
     "slot:rounds-proof": "node scripts/run-slot-rounds-proof.mjs",
     "web:design-proof": "node scripts/run-web-design-proof.mjs",
-    "web:agent-proof": "node scripts/run-web-agent-proof.mjs && node scripts/run-web-agent-proof.mjs --no-site-isolation"
+    "web:agent-proof": "node scripts/run-web-agent-proof.mjs && node scripts/run-web-agent-proof.mjs --no-site-isolation",
+    "web:observe-repair-proof": "node scripts/run-web-observe-repair-proof.mjs"
   },
   "dependencies": {
     "@cloudflare/codemode": "0.5.6",
