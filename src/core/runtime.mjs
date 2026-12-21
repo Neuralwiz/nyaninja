@@ -756,8 +756,7 @@ export function createNyaNinjaRuntime({
           const liveFetch = input?.investigationLiveFetch ?? investigationLiveFetch;
           const investigationResult = input?.investigationResult ?? result?.investigationResult ?? (observer
             ? await deriveOperatorInvestigationResult({
-              journal: sharedJournal, goal: input?.goal ?? '', observer, liveFetch,
-              answer: result?.answer ?? ''
+              journal: sharedJournal, goal: input?.goal ?? '', observer, liveFetch
             })
             : null);
           await closeCognitiveFlywheel({

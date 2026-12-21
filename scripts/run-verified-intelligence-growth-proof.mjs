@@ -246,7 +246,9 @@ const report = {
     staleWithheld: staleSkills.length === 0,
     independentAdmission: recoveredTrain.admittedStatus === 'proven_in_scope' &&
       recoveredTrain.verificationStatus === 'passed',
-    beforeExperienceFails: treatmentTrain.correct === false && treatmentTrain.skillRetrieved === false
+    beforeExperienceFails: treatmentTrain.correct === false && treatmentTrain.skillRetrieved === false,
+    negativeExperienceNotAdmitted: treatmentTrain.admittedStatus !== 'proven_in_scope' &&
+      treatmentTrain.verificationStatus !== 'passed'
   }
 };
 report.passed = Object.values(report.gates).every(Boolean);
