@@ -21,15 +21,19 @@ const overwrite = args.includes('--overwrite');
 const outDir = resolve(args.includes('--out') ? args[args.indexOf('--out') + 1] : resolve(ROOT, 'artifacts/playtest-proof'));
 const externalUrl = args.includes('--url') ? args[args.indexOf('--url') + 1] : null;
 const promptFile = args.includes('--prompt') ? args[args.indexOf('--prompt') + 1] : null;
+const gameDir = args.includes('--game') ? resolve(args[args.indexOf('--game') + 1]) : resolve(ROOT, 'fixtures/proof-game');
 const check = args.includes('--check');
-if (check && (externalUrl || promptFile || overwrite)) throw new Error('CHECK_REQUIRES_STANDARD_LOCAL_FIXTURE');
+if (check && (externalUrl || promptFile || overwrite || gameDir !== resolve(ROOT, 'fixtures/proof-game'))) throw new Error('CHECK_REQUIRES_STANDARD_LOCAL_FIXTURE');
 // Freeze the served bytes before starting Chrome. The server port is ephemeral
 // and is not the identity of the game or the selected fault injection.
 const files = new Map([
-  ['/index.html', await readFile(resolve(ROOT, 'fixtures/proof-game/index.html'))],
-  ['/game.js', await readFile(resolve(ROOT, 'fixtures/proof-game/game.js'))],
+  ['/index.html', await readFile(resolve(gameDir, 'index.html'))],
+  ['/game.js', await readFile(resolve(gameDir, 'game.js'))],
   ['/nyaninja-kit.js', Buffer.from(gameRuntimeKitSource())]
 ]);
+for (const name of ['dungeon-graph.json', 'nav-grid.json']) {
+  try { files.set('/' + name, await readFile(resolve(gameDir, name))); } catch {}
+}
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const manifest = {
   files: [...files].map(([path, bytes]) => ({ path, sha256: sha(bytes) })),

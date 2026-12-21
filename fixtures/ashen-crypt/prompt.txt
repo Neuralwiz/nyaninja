@@ -1,0 +1,1 @@
+Skapa ett Diablo-liknande action-RPG i mörk fantasy med WASD-rörelse, musattacker, minst tre olika fiendetyper som jagar spelaren, hälsa, erfarenhet och nivåer, loot, inventarie, minst tre utrustningsföremål, minst tre sammanhängande områden, en boss med flera attackmönster, pausmeny, död och omstart, ljud och riktiga spelassets med animationer.

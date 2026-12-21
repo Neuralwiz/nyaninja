@@ -1,11 +1,64 @@
 import { compareExperiment, compareRuntimeExperiment } from '../core/experiment-comparison.mjs';
 import { evaluateGameQualityDecision } from '../core/game-quality-director.mjs';
+import { extractGameClaims } from '../core/game-claim-ledger.mjs';
+import { gameVisualContract } from '../core/game-visual-contract.mjs';
 
 export const GAMEPLAY_REALITY_FEEDBACK_SCHEMA = 'nyaninja/gameplay-reality-feedback/v1';
 
 const DIGEST = /^[a-f0-9]{64}$/;
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const fail = code => { throw new Error(code); };
+
+/**
+ * Score whether the owner's requested mechanics were actually proven.
+ * Adapted from Neuralwiz/Ninja `src/reality-loop.mjs` at
+ * `74e0d348326542cc99519e1c717c904483ec071c`: a moving canvas is not proof of
+ * loot, combat or a boss. Missing ledger rows stay not_run.
+ */
+export function judgeGameplayClaimFidelity({ goal = '', ledger = null } = {}) {
+  const requested = extractGameClaims(goal);
+  if (!requested.length) {
+    return Object.freeze({
+      schema: 'nyaninja/gameplay-claim-fidelity/v1',
+      status: 'not_run',
+      reasons: Object.freeze(['NO_REQUESTED_GAME_CLAIMS']),
+      proven: Object.freeze([]),
+      unproven: Object.freeze([]),
+      authority: 'advisory_only'
+    });
+  }
+  if (!isRecord(ledger) || !Array.isArray(ledger.claims)) {
+    return Object.freeze({
+      schema: 'nyaninja/gameplay-claim-fidelity/v1',
+      status: 'not_run',
+      reasons: Object.freeze(['NO_PLAYTEST_LEDGER']),
+      proven: Object.freeze([]),
+      unproven: Object.freeze(requested.map(row => row.id)),
+      authority: 'advisory_only'
+    });
+  }
+  const byId = new Map(ledger.claims.filter(row => isRecord(row) && typeof row.id === 'string').map(row => [row.id, row]));
+  const proven = [];
+  const unproven = [];
+  const reasons = [];
+  for (const claim of requested) {
+    const row = byId.get(claim.id);
+    if (row?.status === 'proven') proven.push(claim.id);
+    else {
+      unproven.push(claim.id);
+      reasons.push((row?.status === 'failed' ? 'MECHANIC_FAILED:' : 'MECHANIC_NOT_PROVEN:') + claim.id);
+    }
+  }
+  const status = unproven.length === 0 ? 'proven' : proven.length ? 'partial' : reasons.some(reason => reason.startsWith('MECHANIC_FAILED:')) ? 'failed' : 'not_run';
+  return Object.freeze({
+    schema: 'nyaninja/gameplay-claim-fidelity/v1',
+    status,
+    reasons: Object.freeze(reasons),
+    proven: Object.freeze(proven),
+    unproven: Object.freeze(unproven),
+    authority: 'advisory_only'
+  });
+}
 
 /**
  * Turn the existing artifact-bound playtest ledger into evidence-backed inputs
@@ -80,8 +133,10 @@ export function buildGameplayRealityFeedback({
   });
 
   const decision = evaluateGameQualityDecision({ contract, observations, actions });
-  const failed = observations.some(row => row.status === 'failed');
-  const missing = decision.missingEvidence.length > 0;
+  const fidelity = judgeGameplayClaimFidelity({ goal: contract.intent, ledger });
+  const visual = gameVisualContract({ goal: contract.intent });
+  const failed = observations.some(row => row.status === 'failed') || fidelity.status === 'failed';
+  const missing = decision.missingEvidence.length > 0 || fidelity.unproven.length > 0;
   const posture = failed ? 'cautious' : missing ? 'alert' : 'normal';
 
   return Object.freeze({
@@ -89,6 +144,8 @@ export function buildGameplayRealityFeedback({
     artifactDigest: ledger.artifactDigest,
     playtestVerdict: ledger.verdict ?? 'unknown',
     playtestSummary: ledger.summary ?? null,
+    fidelity,
+    visual,
     observations,
     decision,
     posture,

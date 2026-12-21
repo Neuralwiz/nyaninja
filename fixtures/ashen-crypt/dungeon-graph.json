@@ -1,0 +1,115 @@
+{
+  "schema": "nyaninja/game-dungeon-graph/v1",
+  "topology": "branching_catacomb",
+  "startRoomId": "entrance",
+  "bossRoomId": "boss",
+  "rooms": [
+    {
+      "id": "entrance",
+      "kind": "entrance",
+      "label": "Den förseglade ingången",
+      "x": 0,
+      "z": 0.72,
+      "width": 0.28,
+      "depth": 0.18
+    },
+    {
+      "id": "nexus",
+      "kind": "hub",
+      "label": "Benvalvets korsning",
+      "x": 0,
+      "z": 0.3,
+      "width": 0.25,
+      "depth": 0.19
+    },
+    {
+      "id": "chapel",
+      "kind": "altar",
+      "label": "Askaltaret",
+      "x": 0.48,
+      "z": -0.02,
+      "width": 0.27,
+      "depth": 0.22,
+      "encounterId": "encounter_chapel"
+    },
+    {
+      "id": "ossuary",
+      "kind": "combat",
+      "label": "Benhålan",
+      "x": -0.48,
+      "z": -0.02,
+      "width": 0.27,
+      "depth": 0.22,
+      "encounterId": "encounter_ossuary"
+    },
+    {
+      "id": "treasury",
+      "kind": "treasure",
+      "label": "Skattkammaren",
+      "x": -0.48,
+      "z": 0.43,
+      "width": 0.22,
+      "depth": 0.17
+    },
+    {
+      "id": "boss",
+      "kind": "boss",
+      "label": "Gravväktaren",
+      "x": 0,
+      "z": -0.6,
+      "width": 0.36,
+      "depth": 0.27,
+      "encounterId": "encounter_boss"
+    }
+  ],
+  "edges": [
+    {
+      "id": "entry-nexus",
+      "from": "entrance",
+      "to": "nexus",
+      "kind": "corridor",
+      "width": 3.4,
+      "initialState": "open"
+    },
+    {
+      "id": "nexus-chapel",
+      "from": "nexus",
+      "to": "chapel",
+      "kind": "corridor",
+      "width": 3.2,
+      "initialState": "open"
+    },
+    {
+      "id": "nexus-ossuary",
+      "from": "nexus",
+      "to": "ossuary",
+      "kind": "corridor",
+      "width": 3.2,
+      "initialState": "open"
+    },
+    {
+      "id": "ossuary-treasury",
+      "from": "ossuary",
+      "to": "treasury",
+      "kind": "secret_passage",
+      "width": 2.8,
+      "initialState": "closed"
+    },
+    {
+      "id": "chapel-boss",
+      "from": "chapel",
+      "to": "boss",
+      "kind": "locked_gate",
+      "width": 4,
+      "initialState": "locked",
+      "requiresKey": "ash_seal"
+    }
+  ],
+  "keys": [
+    {
+      "id": "ash_seal",
+      "roomId": "chapel",
+      "label": "Sigillet från Askaltaret"
+    }
+  ]
+}

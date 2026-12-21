@@ -61,4 +61,29 @@ test('inspection reads Godot scripts and scene resources instead of stopping at 
  assert.ok(f.reads.includes('scripts/player.gd'));
  assert.ok(f.reads.includes('scenes/world.tscn'));
  assert.ok(result.inspectedFiles.some(file => file.path === 'scripts/player.gd'));
+ assert.equal(result.dungeonTopology.status, 'not_run');
+ assert.equal(result.navGrid.status, 'not_run');
+});
+
+test('inspection reports dungeon topology and nav walkability without treating them as gameplay proof', async () => {
+ const { createDungeonGraph } = await import('../src/core/game-dungeon-graph.mjs');
+ const files = {
+  'src/game.js': 'function movePlayer() {}',
+  'dungeon-graph.json': JSON.stringify(createDungeonGraph({ seed: 3 })),
+  'nav-grid.json': JSON.stringify({
+   schema: 'nyaninja/game-nav-grid/v1',
+   grid: [[1, 1, 1], [1, 0, 1], [1, 0, 1], [1, 1, 1]],
+   starts: [{ x: 1, y: 1 }],
+   targets: [{ x: 1, y: 2 }],
+   clearance: 1
+  })
+ };
+ const f = fixture(files);
+ const result = await inspectGameProject({
+  files: Object.keys(files).map(path => ({ path })),
+  readFile: f.readFile
+ });
+ assert.equal(result.dungeonTopology.status, 'topology_valid');
+ assert.equal(result.navGrid.status, 'topology_valid');
+ assert.ok(result.cautions.some(note => note.includes('topology receipts only')));
 });
