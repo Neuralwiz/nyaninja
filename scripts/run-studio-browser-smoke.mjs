@@ -223,10 +223,25 @@ try {
   assert.ok(immersive.scene.top <= 1 && immersive.scene.left <= 1 && immersive.scene.right >= 389 && immersive.scene.bottom >= 843, 'expanded play does not use the full phone viewport: ' + JSON.stringify(immersive));
   const immersivePreview = await page.locator('#projectPreview').boundingBox();
   assert.ok(immersivePreview && immersivePreview.y <= 1 && immersivePreview.x <= 1 && immersivePreview.width >= 389 && immersivePreview.height >= 843, 'expanded phone preview leaves a workspace gap above the game: ' + JSON.stringify(immersivePreview));
-  assert.equal(immersive.headerOpacity, '0', 'Studio header remains visible over expanded gameplay');
+  // Phone chrome is a transparent zero-height stacking context so floating controls stay
+  // tappable; the bar itself must not swallow gameplay taps, and panel chrome stays gone.
+  assert.equal(immersive.headerOpacity, '1', 'phone immersive header stacking context collapsed');
   assert.equal(immersive.headerPointerEvents, 'none', 'hidden Studio header still intercepts gameplay input');
   assert.equal(immersive.panelHeadDisplay, 'none', 'Studio panel chrome remains visible in immersive play');
   assert.equal(immersive.previewStateDisplay, 'none', 'preview status overlay competes with the game in immersive play');
+  const toggleReachable = await page.evaluate(() => {
+    const toggle = document.querySelector('#studioToggle');
+    const rect = toggle.getBoundingClientRect();
+    const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    return {
+      opacity: getComputedStyle(toggle).opacity,
+      pointerEvents: getComputedStyle(toggle).pointerEvents,
+      onTop: hit === toggle || toggle.contains(hit)
+    };
+  });
+  assert.equal(toggleReachable.opacity, '1', 'phone workspace toggle faded during immersive play: ' + JSON.stringify(toggleReachable));
+  assert.equal(toggleReachable.pointerEvents, 'auto', 'phone workspace toggle not interactive during immersive play: ' + JSON.stringify(toggleReachable));
+  assert.equal(toggleReachable.onTop, true, 'phone workspace toggle covered during immersive play: ' + JSON.stringify(toggleReachable));
   await page.screenshot({ path: resolve(OUTPUT, 'phone-immersive-play.png') });
   await page.evaluate(() => {
     const studio = document.querySelector('#studio');
