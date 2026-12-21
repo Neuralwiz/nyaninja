@@ -29,6 +29,17 @@ export function swedishToolLabel(name) {
 }
 
 
+function isPublicReadUrl(url) {
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+    if (!host || host === 'preview.internal' || host === 'localhost' || host.endsWith('.internal') || host.endsWith('.local') || host.endsWith('.localhost')) return false;
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 /** Pages actually read by this run, deduplicated and bounded to the newest 40. */
 export function sourcesReadFromReceipts(receipts) {
   const seen = new Map();
@@ -36,7 +47,7 @@ export function sourcesReadFromReceipts(receipts) {
     if (receipt?.kind !== 'tool' || receipt.status !== 'ok' || !['web_read', 'browser_read', 'browser_snapshot', 'browser_act'].includes(receipt.name)) continue;
     const output = receipt.output ?? {};
     const url = typeof output.url === 'string' ? output.url : typeof output.snapshot?.url === 'string' ? output.snapshot.url : null;
-    if (output.status !== 'ok' || typeof url !== 'string' || !/^https?:\/\//.test(url)) continue;
+    if (output.status !== 'ok' || typeof url !== 'string' || !isPublicReadUrl(url)) continue;
     seen.set(url, {
       title: String(output.title || output.snapshot?.title || new URL(url).hostname).slice(0, 180), url,
       via: receipt.name, receiptId: receipt.id ?? null, chars: Number.isSafeInteger(output.totalChars) ? output.totalChars : null
@@ -258,6 +269,9 @@ export function composeAdaptiveResourcePlan({
   const promptScope = simple ? 'simple' : inspect ? 'inspect' : compact ? 'compact' : 'full';
   const toolScope = simple ? 'none' : inspect ? 'source_inspect' : research ? 'research' : compact ? 'compact' : 'full';
   const maxOutputTokens = simple || compact ? 1024 : inspect || tightBudget ? 4096 : model === 'grok-4.7' ? 8192 : 4096;
+  // Full repair keeps its tool chain, but the outbound history stays under the
+  // long-context threshold once tool schemas and the system prompt are counted.
+  const maxContextChars = simple || compact ? 48_000 : inspect || research || tightBudget ? 96_000 : 160_000;
   return Object.freeze({
     schema: 'nyaninja/adaptive-resource-plan/v1',
     complexity: simple ? 'simple' : inspect || research || compact ? 'bounded' : expert ? 'complex' : 'standard',
@@ -266,7 +280,7 @@ export function composeAdaptiveResourcePlan({
     model,
     maxOutputTokens,
     reasoningEffort: simple || inspect || compact ? 'low' : chatReasoningEffort({ message: policyMessage }),
-    maxContextChars: simple || compact ? 48_000 : inspect || research || tightBudget ? 96_000 : 240_000,
+    maxContextChars,
     remainingUsd: remaining,
     tightBudget,
     recovery: Object.freeze(['shrink_output', 'compact_context', 'narrow_tools', 'economy_model', 'stage_continue']),

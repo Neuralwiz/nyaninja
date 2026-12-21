@@ -6101,14 +6101,8 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
         else if (result.status === 'awaiting_approval') answer = typeof result.answer === 'string' ? result.answer : 'Det här verktyget kräver ägarens godkännande innan det får köras.';
         else if (result.status === 'awaiting_input') answer = typeof result.answer === 'string' ? result.answer : 'Jag behöver ditt val innan jag fortsätter. Välj i kortet, så tar jag vid i samma uppdrag.';
         else if (result.reason === 'COST_CEILING_EXCEEDED') {
-          const read = sourcesReadFromReceipts(result.receipts);
-          const candidates = Array.isArray(sources) ? sources.length : 0;
-          answer = read.length
-            ? 'Jag hann läsa ' + read.length + ' webbkällor och pausade innan analysen var klar.'
-            : candidates ? 'Jag hittade möjliga källor och pausade innan de var granskade.'
-            : 'Jag pausade innan nästa steg. Det som redan gjorts finns kvar.';
-          answer += '\n\nSkriv fortsätt, så tar jag vid där. Inget nytt modellanrop skickades.';
-          if (candidates) answer += '\n\nKällorna nedan är underlag för fortsatt granskning, inte ett verifierat slutsvar.';
+          answer = 'Jag pausade innan nästa modellsteg, eftersom det inte rymdes i den återstående budgeten. Det som redan gjorts finns kvar.';
+          answer += '\n\nSkriv fortsätt, så tar jag vid där med ett mindre nästa steg.';
         }
         else if (result.reason === 'RUN_TIME_BUDGET') {
           const read = sourcesReadFromReceipts(result.receipts);

@@ -19,6 +19,15 @@ const isWebSearchTool = tool =>
   (tool.capabilities ?? []).includes('web.search') || ['search_web', 'web_read', 'x_search'].includes(tool.name);
 const CODEBASE_TERMS = new Set(['codebase', 'kodbas', 'kodbasen', 'repository', 'källkod']);
 const isPublicSourceTool = tool => ['github_diagnose_source', 'github_inspect_public_source', 'github_inspect_source', 'product_source_checkout', 'product_source_save_patch', 'github_writeback_prepare', 'github_writeback_publish', 'github_writeback_verify'].includes(tool.name);
+const REPAIR_KEEP = new Set([
+  'update_plan', 'mission_requirement_status', 'project_build', 'repository_repair',
+  'workspace_list_files', 'workspace_read_file', 'workspace_search', 'workspace_analyze_project',
+  'workspace_analyze_product_experience', 'workspace_write_file', 'workspace_apply_edits', 'workspace_delete_file',
+  'terminal_exec', 'terminal_job', 'terminal_batch',
+  'browser_snapshot', 'browser_act', 'browser_act_sequence', 'browser_devtools', 'browser_find', 'browser_tabs'
+]);
+const isRepairGoal = goal =>
+  /\b(?:repair|fix|implement|build|debug|reparera|implementera|bygg|verifiera|verify|workspace|preview)\b/i.test(String(goal ?? ''));
 
 // Presentation order only. The caller already applied capability and suppression gates.
 // Never use free-form tool output to create a recommendation or change permissions.
@@ -58,9 +67,11 @@ export function focusMissionTools(tools, { goal, mission, receipts = [], budgetP
   }
   const ranked = candidates.sort((a, b) => b.score - a.score || a.index - b.index);
   if (!budgetPressure) return ranked.map(item => item.tool);
+  const repair = isRepairGoal(goal);
   const kept = ranked.filter((item, index) =>
-    index < 8 || item.score > 0 || item.tool.name === 'update_plan' ||
-    ['github_diagnose_source', 'github_inspect_public_source', 'workspace_read_file', 'workspace_search'].includes(item.tool.name)
+    item.score > 0 || item.tool.name === 'update_plan' ||
+    ['github_diagnose_source', 'github_inspect_public_source', 'workspace_read_file', 'workspace_search'].includes(item.tool.name) ||
+    (repair ? REPAIR_KEEP.has(item.tool.name) : index < 8)
   );
   return (kept.length ? kept : ranked.slice(0, 8)).map(item => item.tool);
 }

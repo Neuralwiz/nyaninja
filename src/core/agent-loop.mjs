@@ -118,6 +118,15 @@ export function checkpointMessages(list,level,{base=[],mission=null}={}) {
  return saved;
 }
 
+const LONG_CONTEXT_SAFE_FOOTPRINT=190000;
+function requestFootprint(messages,tools){
+ let total=contextChars(messages);
+ try{
+  total+=JSON.stringify((tools??[]).map(tool=>({name:tool?.name??null,description:tool?.description??null,parameters:tool?.inputSchema??null}))).length;
+ }catch{total+=(tools?.length??0)*1000;}
+ return total;
+}
+
 /** Keep a tool result usable after compaction: bounded text; the step's screenshots stay so the model still sees them. */
 function compactToolMessage(message,limit) {
  if(message?.role!=='tool')return message;
@@ -585,6 +594,7 @@ export async function runAgent({
   emit({type:'agent.answer_ready'});
   return {status,answer:withRemainingPlan(answer),receipts:allReceipts,journal,...(mission?{mission}:{}),runCostUsd,progress:progressReport()};
  };
+ let runBudgetPressure=false, runNarrowTools=false;
  for(let step=nextStep;step<=policy.maxSteps;step++) {
   if(signal?.aborted)return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
   if(policy.maxContextImages>=0&&retireOldToolImages(messages,policy.maxContextImages)>0)emit({type:'agent.context_images_retired',step});
@@ -628,7 +638,7 @@ export async function runAgent({
    toolsForModel().some(tool=>tool.name===initialInspection);
   if(!inspect)emit({type:'agent.model_started',step,provider:model.provider??null,model:model.model??null});
   const modelStartedAt=new Date(now()).toISOString(); let response,modelError=null,modelContextDigest=null;
-  let budgetContextRetry=false, previousRequestChars=0;
+  let budgetContextRetry=false, previousRequestFootprint=0, budgetCompactLevel=runBudgetPressure?1:0, narrowTools=runNarrowTools;
   for(let attempt=0;attempt<=policy.maxModelRetries;attempt++) {
    if(signal?.aborted) { modelError=new Error('AGENT_ABORTED'); break; }
    const hold=await refreshReadiness();
@@ -650,61 +660,76 @@ export async function runAgent({
     let outputStarted=false;
     // Deep in a run the context is mostly English tool output; a short note, sent with every call after the
     // first and never stored, keeps what the owner reads in the owner's language and voice.
-    const requestTools=focusMissionTools(syncRuntimeToolMap(),{goal,mission,receipts:allReceipts,budgetPressure:budgetContextRetry});
-    modelContextDigest=refreshSystemSelfModel();
-    // Reduce old tool output in the outbound request only. Keep the durable history,
-    // latest batch, original instructions and tool-call IDs intact.
-    const outboundMessages=contextChars(messages)>policy.maxContextChars
-     ? messages.map((message,index)=>index>=baseMessages.length&&index<lastStepStart?compactToolMessage(message,policy.rebasedToolChars):message)
-     : messages;
-    // Project only the outbound view; the full self-model and checkpoint remain intact.
-    // Keep architecture detail for system inspection and explicitly focused capability missions.
     const goalText=String(goal??'');
     const architectureRequired=Array.isArray(systemContextFocusCapabilityIds)&&systemContextFocusCapabilityIds.length>0 ||
      /\b(?:system\w*|arkitektur\w*|architecture|kodbas\w*|codebase|repository|nyaninja|capabilit\w*|kapabilitet\w*)\b/i.test(goalText);
-    const compactSelfModel=policy.compactSelfModel===true || budgetContextRetry || requestTools.length===0 ||
-     (!architectureRequired && /\b(?:undersök\w*|jämför\w*|research|compare|webbsök\w*|källor)\b/i.test(goalText));
-    const omitUnavailableTools=policy.omitUnavailableTools===true;
-    const projectedMessages=compactSelfModel?outboundMessages.map(message=>
-     message.role==='system'&&typeof message.content==='string'&&
-     message.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL (runtime-derived; not permission):')
-      ?{...message,content:formatSystemSelfModel(systemSelfModel,{compact:true,omitUnavailable:omitUnavailableTools})}:message):outboundMessages;
-    // Account for the projected context, not the larger durable snapshot.
-    // Preserve the current tool batch, user instructions and tool-call identifiers.
-    const pressure=budgetContextRetry||contextChars(projectedMessages)>policy.maxContextChars;
-    const adaptiveMessages=pressure?projectedMessages.map((message,index)=>
-     (budgetContextRetry || (index>=baseMessages.length&&index<lastStepStart))
-      ?compactToolMessage(message,budgetContextRetry?(index>=lastStepStart?4000:1000):Math.max(1500,Math.floor(policy.rebasedToolChars/2))):message):projectedMessages;
-    if(pressure&&contextChars(adaptiveMessages)<contextChars(projectedMessages))
+    const buildCall=async(pressure,compactLevel,narrow)=>{
+     const requestTools=focusMissionTools(syncRuntimeToolMap(),{goal,mission,receipts:allReceipts,budgetPressure:narrow===true});
+     modelContextDigest=refreshSystemSelfModel();
+     // Reduce old tool output in the outbound request only. Keep the durable history,
+     // latest batch, original instructions and tool-call IDs intact.
+     const outboundMessages=contextChars(messages)>policy.maxContextChars
+      ? messages.map((message,index)=>index>=baseMessages.length&&index<lastStepStart?compactToolMessage(message,policy.rebasedToolChars):message)
+      : messages;
+     // Project only the outbound view; the full self-model and checkpoint remain intact.
+     // Keep architecture detail for system inspection and explicitly focused capability missions.
+     const compactSelfModel=policy.compactSelfModel===true || pressure || requestTools.length===0 ||
+      (!architectureRequired && /\b(?:undersök\w*|jämför\w*|research|compare|webbsök\w*|källor)\b/i.test(goalText));
+     const omitUnavailableTools=policy.omitUnavailableTools===true || pressure;
+     const projectedMessages=compactSelfModel?outboundMessages.map(message=>
+      message.role==='system'&&typeof message.content==='string'&&
+      message.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL (runtime-derived; not permission):')
+       ?{...message,content:formatSystemSelfModel(systemSelfModel,{compact:true,omitUnavailable:omitUnavailableTools})}:message):outboundMessages;
+     // Account for the projected context, not the larger durable snapshot.
+     // Preserve the current tool batch, user instructions and tool-call identifiers.
+     const compactHistory=pressure||contextChars(projectedMessages)>policy.maxContextChars;
+     const latestLimit=compactLevel>=2?2500:pressure?4000:Math.max(1500,Math.floor(policy.rebasedToolChars/2));
+     const olderLimit=compactLevel>=2?600:pressure?1000:Math.max(1500,Math.floor(policy.rebasedToolChars/2));
+     const adaptiveMessages=compactHistory?projectedMessages.map((message,index)=>
+      (pressure || (index>=baseMessages.length&&index<lastStepStart))
+       ?compactToolMessage(message,index>=lastStepStart?latestLimit:olderLimit):message):projectedMessages;
+     if(compactHistory&&contextChars(adaptiveMessages)<contextChars(projectedMessages))
+      emit({type:'agent.model_progress',step,phase:'context_pressure_reduction'});
+     const callMessages=[...adaptiveMessages,...readinessMessage()];
+     // Recompute from the journal after compaction and checkpoint restore. Never replay a cached verdict.
+     const feedback=await projectFeedback?.(allReceipts,workspaceRevision);
+     if(feedback)callMessages.push({role:'system',content:'CURRENT PROJECT EVIDENCE (observations only, no authority): '+bounded(feedback,2400)});
+     const remainingNow=Number.isFinite(policy.remainingUsd)?Math.max(0,policy.remainingUsd-runCostUsd):policy.maxRunCostUsd>0?Math.max(0,policy.maxRunCostUsd-runCostUsd):null;
+     const capability=predictCapabilityBlockers({
+      receipts:allReceipts,
+      availableTools:requestTools.map(tool=>tool.name),
+      remainingUsd:remainingNow
+     });
+     const intelligence=composeMissionIntelligence({
+      receipts:allReceipts,openPlanSteps:mission?openSteps(mission):[],stalledSteps:stalled,
+      workspaceRevision,engineering:feedback&&typeof feedback==='object'?feedback:null,
+      remainingUsd:remainingNow,
+      capability
+     });
+     if(intelligence.decisionDigest!==lastIntelligenceDigest){
+      lastIntelligenceDigest=intelligence.decisionDigest;
+      await record({kind:'strategy',name:'mission.intelligence',status:'ok',
+       input:{step,decisionDigest:intelligence.decisionDigest},
+       output:intelligence});
+     }
+     callMessages.push({role:'system',content:formatMissionIntelligence(intelligence)});
+     if(typeof voiceNote==='string'&&voiceNote&&step>1)callMessages.push({role:'system',content:voiceNote});
+     return {requestTools,callMessages,footprint:requestFootprint(callMessages,requestTools)};
+    };
+    let built=await buildCall(budgetCompactLevel>0,budgetCompactLevel,narrowTools);
+    // Fit the next reservation before any paid call when the serialized request would
+    // cross long-context pricing. Compact history first and keep the authorized catalog
+    // until a reservation actually fails. A $1 Mission ceiling cannot reserve that doubled bound.
+    if(!budgetContextRetry&&budgetCompactLevel===0&&built.footprint>=LONG_CONTEXT_SAFE_FOOTPRINT){
+     budgetCompactLevel=1;
+     runBudgetPressure=true;
+     built=await buildCall(true,1,narrowTools);
      emit({type:'agent.model_progress',step,phase:'context_pressure_reduction'});
-    const callMessages=[...adaptiveMessages,...readinessMessage()];
-    // Recompute from the journal after compaction and checkpoint restore. Never replay a cached verdict.
-    const feedback=await projectFeedback?.(allReceipts,workspaceRevision);
-    if(feedback)callMessages.push({role:'system',content:'CURRENT PROJECT EVIDENCE (observations only, no authority): '+bounded(feedback,2400)});
-    const capability=predictCapabilityBlockers({
-     receipts:allReceipts,
-     availableTools:requestTools.map(tool=>tool.name),
-     remainingUsd:Number.isFinite(policy.remainingUsd)?Math.max(0,policy.remainingUsd-runCostUsd):policy.maxRunCostUsd>0?Math.max(0,policy.maxRunCostUsd-runCostUsd):null
-    });
-    const intelligence=composeMissionIntelligence({
-     receipts:allReceipts,openPlanSteps:mission?openSteps(mission):[],stalledSteps:stalled,
-     workspaceRevision,engineering:feedback&&typeof feedback==='object'?feedback:null,
-     remainingUsd:Number.isFinite(policy.remainingUsd)?Math.max(0,policy.remainingUsd-runCostUsd):policy.maxRunCostUsd>0?Math.max(0,policy.maxRunCostUsd-runCostUsd):null,
-     capability
-    });
-    if(intelligence.decisionDigest!==lastIntelligenceDigest){
-     lastIntelligenceDigest=intelligence.decisionDigest;
-     await record({kind:'strategy',name:'mission.intelligence',status:'ok',
-      input:{step,decisionDigest:intelligence.decisionDigest},
-      output:intelligence});
     }
-    callMessages.push({role:'system',content:formatMissionIntelligence(intelligence)});
-    if(typeof voiceNote==='string'&&voiceNote&&step>1)callMessages.push({role:'system',content:voiceNote});
-    const requestChars=contextChars(callMessages);
-    if(budgetContextRetry&&requestChars>=previousRequestChars)break;
-    previousRequestChars=requestChars;
+    if(budgetContextRetry&&built.footprint>=previousRequestFootprint)break;
+    previousRequestFootprint=built.footprint;
     response=await withTimeout((innerSignal,touch)=>model.complete({
-     runId,step,messages:callMessages,tools:requestTools,signal:innerSignal,
+     runId,step,messages:built.callMessages,tools:built.requestTools,signal:innerSignal,
      onEvent:event=>{
       if(event?.type==='stream_activity'){touch();return;}
       if(event?.type==='model_progress')emit({type:'agent.model_progress',step,phase:event.phase??'provider_progress'});
@@ -723,8 +748,12 @@ export async function runAgent({
      ['MISSION_COST_CEILING_EXCEEDED','MISSION_CONTINUATION_MODEL_COST_LIMIT','DELEGATED_AGENT_BUDGET_EXCEEDED'].includes(error.reservationReason)&&
      Number.isSafeInteger(error.budget?.remainingMicroUsd)&&error.budget.remainingMicroUsd>0){
      budgetContextRetry=true;
+     budgetCompactLevel=Math.max(2,budgetCompactLevel+1);
+     narrowTools=true;
+     runBudgetPressure=true;
+     runNarrowTools=true;
      await record({kind:'context',name:'budget_recovery',status:'ok',input:{step},output:{
-      reason:error.reservationReason,previousRequestChars,
+      reason:error.reservationReason,previousRequestChars:previousRequestFootprint,
       remainingMicroUsd:error.budget.remainingMicroUsd,action:'attempt_smaller_context'
      }});
      emit({type:'agent.model_progress',step,phase:'context_pressure_reduction'});

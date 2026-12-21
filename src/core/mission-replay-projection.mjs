@@ -18,6 +18,21 @@ function sourceDiagnostic(entry) {
   });
 }
 
+function costCeilingDiagnostic(entry) {
+  if (entry?.kind !== 'model' || entry.name !== 'complete' || entry.status !== 'blocked') return null;
+  if (entry.output?.error !== 'COST_CEILING_EXCEEDED') return null;
+  const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
+  const reason = typeof entry.output.reservationReason === 'string' && DIAGNOSTIC_TEXT.test(entry.output.reservationReason)
+    ? entry.output.reservationReason : null;
+  return Object.freeze({
+    reservationReason: reason,
+    inputBytes: count(entry.output.inputBytes),
+    toolCount: count(entry.output.toolCount),
+    requestedMicroUsd: count(entry.output.requestedMicroUsd),
+    remainingMicroUsd: count(entry.output.remainingMicroUsd)
+  });
+}
+
 function fail(code) {
   throw new Error(code);
 }
@@ -59,7 +74,7 @@ export async function createMissionReplaySnapshot({ journal, missionId, limit = 
     if (!DIGEST.test(entry.hash ?? '') || !validPreviousHash) {
       fail('MISSION_REPLAY_RECEIPT_HASH_INVALID');
     }
-    const diagnostic = sourceDiagnostic(entry);
+    const diagnostic = sourceDiagnostic(entry) ?? costCeilingDiagnostic(entry);
     return Object.freeze({
       id: entry.runId + ':' + entry.seq + ':' + entry.hash,
       runId: entry.runId,

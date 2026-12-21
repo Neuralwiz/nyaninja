@@ -199,6 +199,11 @@ export function wrapDelegatedGrantCostBudget(innerBudget, remainingUsd) {
         if (result?.reserved !== true) {
           grantReservedMicroUsd = Math.max(0, grantReservedMicroUsd - amountMicroUsd);
           grantReservations.delete(input.reservationId);
+          const innerRemaining = result?.budget?.remainingMicroUsd;
+          const remaining = Number.isSafeInteger(innerRemaining)
+            ? Math.min(remainingMicroUsd(), innerRemaining)
+            : remainingMicroUsd();
+          return { ...result, budget: { ...(result?.budget ?? {}), remainingMicroUsd: remaining } };
         }
         return result;
       } catch (error) {

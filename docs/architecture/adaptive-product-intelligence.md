@@ -51,8 +51,10 @@ The first turn spent `$0.323049` and stopped with `COST_CEILING_EXCEEDED`. Repla
 
 A later grant message `fortsätt` spent another `$0.085318`, ran `workspace_analyze_product_experience`, and stopped again with `COST_CEILING_EXCEEDED` while `$0.591633` remained on the grant. Repair, rebuild, independent re-verification and reusable strategy storage stayed `not_run`. No false accept was recorded: the run never claimed a passed product.
 
+That production stop was a reservation-fit failure, not an exhausted grant. Later steps reserved a conservative full-catalog request, recovered once, then aborted the retry when message text did not shrink even though a narrower repair catalog could still fit. The candidate fix keeps the USD 1 Mission/grant ceiling, fits the next request before the paid call, and leaves the live measurement above as evidence of the old production behavior until a new deploy.
+
 ## Boundaries
 
 - Static artifact preview can observe client flows. Server persistence and isolation require a reachable same-origin API, such as the fixture server or `terminal_job` preview at `http://preview.internal/`. If that runtime is missing, those invariants stay `not_run`.
-- A delegated grant cannot raise the Mission cost ceiling. The live repair measurement above stayed blocked by that ceiling before repair.
+- A delegated grant cannot raise the Mission cost ceiling. The live repair measurement above stayed blocked before repair while grant budget remained; that is a reservation-fit defect on production `cb620c7f`, not permission to raise the ceiling.
 - Production deploy still requires the exact-head CI gate. A local proof or a merged source change is not a live Worker version.
