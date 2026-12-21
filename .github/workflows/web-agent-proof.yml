@@ -8,8 +8,11 @@ on:
       - 'src/runner/worker-api.mjs'
       - 'src/core/chat-experience.mjs'
       - 'scripts/run-web-agent-proof.mjs'
+      - 'scripts/run-web-observe-repair-proof.mjs'
       - 'fixtures/web-agent/**'
+      - 'fixtures/web-observe-repair/**'
       - 'test/web-agent.test.mjs'
+      - 'test/browser-observation-chain.test.mjs'
       - 'test/browser-handoff-target.test.mjs'
       - 'test/chat-experience.test.mjs'
       - 'package.json'
@@ -22,8 +25,11 @@ on:
       - 'src/runner/worker-api.mjs'
       - 'src/core/chat-experience.mjs'
       - 'scripts/run-web-agent-proof.mjs'
+      - 'scripts/run-web-observe-repair-proof.mjs'
       - 'fixtures/web-agent/**'
+      - 'fixtures/web-observe-repair/**'
       - 'test/web-agent.test.mjs'
+      - 'test/browser-observation-chain.test.mjs'
       - 'test/browser-handoff-target.test.mjs'
       - 'test/chat-experience.test.mjs'
       - 'package.json'
@@ -70,11 +76,17 @@ jobs:
         run: |
           CHROME="$(node -e 'console.log(require("playwright").chromium.executablePath())')"
           node scripts/run-web-agent-proof.mjs --chrome "$CHROME" --no-site-isolation --out artifacts/web-agent/no-site-isolation
+      - name: Run multimodal observation and visual repair chain in real Chromium
+        run: |
+          CHROME="$(node -e 'console.log(require("playwright").chromium.executablePath())')"
+          node scripts/run-web-observe-repair-proof.mjs --chrome "$CHROME" --out artifacts/web-observe-repair
       - name: Upload web-agent proof, screenshots and receipts
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: nyaninja-web-agent-proof
-          path: artifacts/web-agent/
+          path: |
+            artifacts/web-agent/
+            artifacts/web-observe-repair/
           if-no-files-found: warn
           retention-days: 14

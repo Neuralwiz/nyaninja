@@ -2,6 +2,11 @@ import { createHash } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { canonicalJson } from '../../core/journal.mjs';
 import { BrowserWorldState } from './browser-world-state.mjs';
+import { assembleBrowserObservation, observationReceipt } from './browser-observation.mjs';
+import { evaluateVisualAttention } from './browser-visual-attention.mjs';
+import { locateClickTarget, revalidateClickTarget } from './browser-target-fusion.mjs';
+import { compareBrowserPrediction, forecastBrowserAction } from './browser-prediction.mjs';
+import { recallVerifiedBrowserStrategy } from './browser-strategy-recall.mjs';
 import { createBrowserStagnationGuard } from './browser-stagnation-guard.mjs';
 import { buildBrowserTaskPlan, buildWebsiteMap } from './website-intelligence.mjs';
 import { buildWebsiteAuditPlan, normalizeWebsiteAuditUrl, summarizeWebsiteAuditPage, websiteAuditOriginMatches } from './website-audit.mjs';
@@ -41,7 +46,10 @@ function browserReceipt(output) {
       signals: snapshot.websiteMap.affordances?.signals ?? [],
       planningHints: snapshot.websiteMap.planningHints ?? []
     } } : {}),
-    screenshot: screenshot ? { mediaType: screenshot.mediaType, bytes: Math.floor(screenshot.data.length * 3 / 4), delivered: true } : { delivered: false }
+    screenshot: screenshot ? { mediaType: screenshot.mediaType, bytes: Math.floor(screenshot.data.length * 3 / 4), delivered: true } : { delivered: false },
+    ...(output?.observation ? { observation: output.observation } : {}),
+    ...(output?.attention ? { attention: { level: output.attention.level, reason: output.attention.reason, changedCells: output.attention.changedCells } } : {}),
+    ...(output?.prediction ? { prediction: { status: output.prediction.status, reason: output.prediction.reason, investigate: output.prediction.investigate } } : {})
   };
 }
 
@@ -60,10 +68,11 @@ function withImage(text, output, attachImage) {
 export function createBrowserTools({
   runBrowser, emit = () => {}, onDocument = null, files = null,
   stagnationGuard = createBrowserStagnationGuard(), navigationUrlNormalizer = normalizeBrowserNavigationUrl,
-  getTabScope = null, setTabScope = null, clearTabScope = null
+  getTabScope = null, setTabScope = null, clearTabScope = null, getJournalEntries = null
 }) {
   // Durable scope is Mission-bound; this local copy avoids a storage read on every tool call.
   const worldState = new BrowserWorldState();
+  let lastObservation = null;
   const staleObservedRef = action => {
     const current = worldState.current('active');
     if (!current) return null;
@@ -73,6 +82,43 @@ export function createBrowserTools({
       }
     }
     return null;
+  };
+  const liveRevalidateTarget = async action => {
+    if (!TARGET_ACTIONS.has(action?.type) || typeof action?.ref !== 'string' || !lastObservation) return null;
+    const previous = lastObservation.elements.find(element => element.ref === action.ref);
+    if (!previous) return null;
+    const raw = await runScopedBrowser(buildTargetProgram(action.ref));
+    const target = evidenceOf(raw)?.nyaninja?.target;
+    const liveObservation = {
+      elements: target?.found ? [{
+        ref: action.ref,
+        role: target.role ?? previous.role,
+        name: target.name ?? '',
+        x: target.x,
+        y: target.y,
+        visible: target.visible !== false,
+        enabled: target.disabled !== true,
+        covered: Boolean(target.coveredBy)
+      }] : []
+    };
+    const live = revalidateClickTarget(previous, liveObservation);
+    if (live.status === 'ok') {
+      if (Number.isFinite(target.x) && Number.isFinite(target.y)) {
+        previous.x = target.x;
+        previous.y = target.y;
+      }
+      if (typeof target.name === 'string' && target.name) previous.name = target.name;
+      return null;
+    }
+    return {
+      status: live.status === 'blocked' ? 'blocked' : 'stale_ref',
+      reason: live.reason,
+      action,
+      url: lastObservation.url ?? null,
+      title: lastObservation.title ?? null,
+      changes: null,
+      screenshot: null
+    };
   };
   let tabScope = null;
   let tabScopeLoaded = false;
@@ -114,16 +160,37 @@ export function createBrowserTools({
       const websiteMap = payload?.snapshot ? buildWebsiteMap(payload.snapshot) : null;
       const taskPlan = payload?.snapshot && typeof goal === 'string' && goal.trim()
         ? buildBrowserTaskPlan({ ...payload.snapshot, websiteMap }, goal) : null;
+      const screenshot = payload?.snapshot ? deliverableScreenshot(evidence) : null;
+      const observation = payload?.snapshot ? assembleBrowserObservation({
+        snapshot: payload.snapshot, screenshot, visual: payload.pixels, worldState: observed, observedAt: Date.now()
+      }) : null;
+      const attention = observation ? evaluateVisualAttention({
+        previous: lastObservation?.visual, current: payload.pixels, diagnostics: observation.diagnostics
+      }) : null;
+      if (observation) lastObservation = observation;
+      const located = observation && typeof goal === 'string' && goal.trim()
+        ? locateClickTarget(observation, { name: goal.trim().slice(0, 80) })
+        : null;
+      const fusedTarget = located?.status === 'ok' ? located : null;
+      let strategyRecall = null;
+      if (typeof getJournalEntries === 'function' && observation?.url) {
+        try {
+          const recalled = recallVerifiedBrowserStrategy(await getJournalEntries(), { signature: observation.url });
+          strategyRecall = recalled.status === 'ok'
+            ? { status: 'ok', signature: recalled.strategy.signature, evidenceDigest: recalled.strategy.evidenceDigest, steps: recalled.strategy.steps }
+            : { status: 'not_run', reason: recalled.reason };
+        } catch { strategyRecall = { status: 'not_run', reason: 'JOURNAL_UNAVAILABLE' }; }
+      }
       const output = payload?.snapshot && !observed && worldState.current('active')
         ? { status: 'failed', reason: 'BROWSER_OBSERVATION_SUPERSEDED', notice: noticeOf(raw), screenshot: null }
         : payload?.snapshot
-        ? { status: 'ok', snapshot: { ...payload.snapshot, websiteMap }, worldState: observed ? { seq: observed.seq, digest: observed.digest, diff: observed.diff } : null, ...(taskPlan ? { taskPlan } : {}), marked: payload.marked === true, notice: noticeOf(raw), screenshot: deliverableScreenshot(evidence) }
+        ? { status: 'ok', snapshot: { ...payload.snapshot, websiteMap }, worldState: observed ? { seq: observed.seq, digest: observed.digest, diff: observed.diff } : null, observation: observationReceipt(observation), attention, ...(fusedTarget ? { fusedTarget } : {}), ...(strategyRecall ? { strategyRecall } : {}), ...(taskPlan ? { taskPlan } : {}), marked: payload.marked === true, notice: noticeOf(raw), screenshot }
         : { status: 'failed', reason: payload?.error ?? safeError(raw), notice: noticeOf(raw), screenshot: null };
       emit({ type: 'execution.browser_completed', tool: 'browser_snapshot', status: output.status, success: output.status === 'ok' });
       return output;
     },
     toModelOutput: ({ output }) => output?.status === 'ok'
-      ? withImage('browser_snapshot ok. Use refs from this snapshot with browser_act or browser_act_sequence' + (output.marked ? '; the screenshot shows each ref as a labelled box' : '') + '.\n' + snapshotModelText(output.snapshot) + (output.worldState ? '\nObservation metadata: ' + JSON.stringify(output.worldState) : '') + (output.taskPlan ? '\nOperator-derived task candidate ranking (advisory only):\n' + fenceUntrusted(JSON.stringify(output.taskPlan), 'browser task plan') : '') + noticeText(output), output, true)
+      ? withImage('browser_snapshot ok. Use refs from this snapshot with browser_act or browser_act_sequence' + (output.marked ? '; the screenshot shows each ref as a labelled box' : '') + '.\n' + snapshotModelText(output.snapshot) + (output.observation ? '\nUnified observation: ' + JSON.stringify(output.observation) : '') + (output.attention ? '\nVisual attention: ' + JSON.stringify({ level: output.attention.level, reason: output.attention.reason, changedCells: output.attention.changedCells, changedRegion: output.attention.changedRegion, reuseCached: output.attention.reuseCached }) : '') + (output.fusedTarget ? '\nFused click target (advisory): ' + JSON.stringify(output.fusedTarget) : '') + (output.strategyRecall ? '\nVerified strategy recall: ' + JSON.stringify(output.strategyRecall) : '') + (output.worldState ? '\nObservation metadata: ' + JSON.stringify(output.worldState) : '') + (output.taskPlan ? '\nOperator-derived task candidate ranking (advisory only):\n' + fenceUntrusted(JSON.stringify(output.taskPlan), 'browser task plan') : '') + noticeText(output), output, true)
       : [{ type: 'input_text', text: JSON.stringify({ status: output?.status, reason: output?.reason, ...(output?.reason === 'BROWSER_OBSERVATION_SUPERSEDED' ? { next: 'Take a fresh browser_snapshot; do not act on superseded observations.' } : {}) }) + noticeText(output) }],
     toReceiptOutput: ({ output }) => browserReceipt(output)
   };
@@ -149,27 +216,60 @@ export function createBrowserTools({
         emit({ type: 'execution.browser_completed', tool: 'browser_act', status: stale.status, success: false });
         return stale;
       }
+      const moved = await liveRevalidateTarget(action);
+      if (moved) {
+        emit({ type: 'execution.browser_completed', tool: 'browser_act', status: moved.status, success: false });
+        return moved;
+      }
       if (stagnationGuard.shouldBlock(action)) {
         const output = { status: 'no_effect', reason: 'BROWSER_STAGNATION_LIMIT', action, url: null, title: null, changes: null, screenshot: null };
         emit({ type: 'execution.browser_completed', tool: 'browser_act', status: output.status, success: false });
         return output;
       }
+      const forecast = forecastBrowserAction(action, lastObservation);
       worldState.invalidate('active');
       const raw = await runScopedBrowser(buildActProgram(action));
       const evidence = evidenceOf(raw);
       const verdict = evidence ? verifyBrowserAct({ action, evidence: evidence.nyaninja }) : { status: 'failed', reason: safeError(raw) };
       stagnationGuard.record(action, verdict.status, verdict.changes);
       const after = evidence?.nyaninja?.after;
+      const screenshot = evidence ? deliverableScreenshot(evidence) : null;
+      const afterObservation = after ? assembleBrowserObservation({
+        snapshot: { url: after.url, title: after.title, readyState: after.readyState, diagnostics: after.diagnostics ?? null },
+        screenshot, visual: evidence?.nyaninja?.pixels, observedAt: Date.now()
+      }) : null;
+      const prediction = compareBrowserPrediction(forecast, afterObservation ?? lastObservation, verdict);
+      const attention = evaluateVisualAttention({
+        previous: lastObservation?.visual, current: evidence?.nyaninja?.pixels, diagnostics: afterObservation?.diagnostics, prediction
+      });
+      if (afterObservation) {
+        const samePage = Boolean(lastObservation?.url) && afterObservation.url === lastObservation.url;
+        const elements = samePage ? (lastObservation?.elements ?? []) : [];
+        const liveTarget = evidence?.nyaninja?.target;
+        if (samePage && action.ref && liveTarget?.found) {
+          const current = elements.find(element => element.ref === action.ref);
+          if (current) {
+            if (Number.isFinite(liveTarget.x) && Number.isFinite(liveTarget.y)) {
+              current.x = liveTarget.x;
+              current.y = liveTarget.y;
+            }
+            if (typeof liveTarget.name === 'string' && liveTarget.name) current.name = liveTarget.name;
+          }
+        }
+        lastObservation = { ...afterObservation, elements };
+      }
       const output = {
         status: verdict.status, reason: verdict.reason ?? null, action,
         url: after?.url ?? null, title: after?.title ?? null, changes: verdict.changes ?? null,
+        prediction, attention,
+        ...(afterObservation ? { observation: observationReceipt(afterObservation) } : {}),
         ...(verdict.coveredBy ? { coveredBy: verdict.coveredBy } : {}),
         ...(verdict.dialogs ? { dialogs: verdict.dialogs } : {}),
         ...(evidence?.nyaninja?.nativeDialogsDismissed ? { nativeDialogsDismissed: evidence.nyaninja.nativeDialogsDismissed } : {}),
         ...(evidence?.nyaninja?.frame ? { frame: evidence.nyaninja.frame } : {}),
         ...(evidence?.nyaninja?.animated ? { animated: true } : {}),
         notice: noticeOf(raw),
-        screenshot: evidence ? deliverableScreenshot(evidence) : null
+        screenshot
       };
       emit({ type: 'execution.browser_completed', tool: 'browser_act', status: output.status, success: output.status === 'ok' });
       return output;
@@ -180,7 +280,9 @@ export function createBrowserTools({
       ...(output?.coveredBy ? { coveredBy: output.coveredBy } : {}), ...(output?.frame ? { frame: output.frame } : {}),
       ...(output?.dialogs ? { dialogs: output.dialogs } : {}),
       ...(output?.animated ? { note: 'The page animates by itself, so the frame comparison could not judge this action; check the screenshot or game state.' } : {}),
-      next: output?.reason === 'BROWSER_STAGNATION_LIMIT' ? 'This exact click or navigation just produced no observable change. Do not repeat it; inspect the page and choose a different target or approach.' : output?.status === 'ok' ? 'Take browser_snapshot before using refs again if the page changed.' : output?.reason === 'PAGE_CONFIRM_DIALOG' ? 'The page asked for confirmation and was answered no, so nothing happened. If the owner wants it, repeat the same action with acceptDialog: true (it pauses for owner approval).' : output?.reason === 'TARGET_COVERED' ? 'Something lies over the target: dismiss it (e.g. its close or accept button) and retry.' : 'Not achieved. Take browser_snapshot, then choose a different ref, point or approach; do not report success.'
+      ...(output?.prediction ? { prediction: { status: output.prediction.status, reason: output.prediction.reason, investigate: output.prediction.investigate } } : {}),
+      ...(output?.attention ? { attention: { level: output.attention.level, reason: output.attention.reason, changedRegion: output.attention.changedRegion } } : {}),
+      next: output?.reason === 'BROWSER_STAGNATION_LIMIT' ? 'This exact click or navigation just produced no observable change. Do not repeat it; inspect the page and choose a different target or approach.' : output?.prediction?.status === 'mismatch' ? 'The expected result did not happen. Investigate with ' + (output.prediction.investigate ?? []).join(', ') + '; do not report success.' : output?.status === 'ok' ? 'Take browser_snapshot before using refs again if the page changed.' : output?.reason === 'PAGE_CONFIRM_DIALOG' ? 'The page asked for confirmation and was answered no, so nothing happened. If the owner wants it, repeat the same action with acceptDialog: true (it pauses for owner approval).' : output?.reason === 'TARGET_COVERED' ? 'Something lies over the target: dismiss it (e.g. its close or accept button) and retry.' : 'Not achieved. Take browser_snapshot, then choose a different ref, point or approach; do not report success.'
     })) + noticeText(output), output, output?.status !== 'ok' || !output?.action?.ref && ['click', 'hover', 'drag', 'press', 'scroll'].includes(output?.action?.type)),
     toReceiptOutput: ({ output }) => browserReceipt(output)
   };

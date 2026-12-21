@@ -129,20 +129,24 @@ export function buildObservationChain({
   const recovery = recoveryOf(browser);
   const failedImages = (Array.isArray(visual?.failedImages) ? visual.failedImages : [])
     .map(item => clip(item, 160)).filter(Boolean).slice(0, 4);
+  const blackFrame = visual?.blackFrame === true;
+  const predictionMismatch = browser?.prediction?.status === 'mismatch';
   const tracking = trackingOf(browser?.diff ?? browser?.worldState?.diff);
-  const next = recovery
-    ?? (sourceBound.length ? 'inspect_bound_source'
-      : failedImages.length ? 'review_visual_fault'
-        : bound.length ? 'reobserve_fault'
-          : tracking && (tracking.added.length || tracking.removed.length || tracking.changed.length || tracking.navigated)
-            ? 'continue_from_tracked_page'
-            : 'none');
+  const next = recovery && recovery !== 'recover_with_fresh_snapshot'
+    ? recovery
+    : sourceBound.length ? 'inspect_bound_source'
+      : failedImages.length || blackFrame ? 'review_visual_fault'
+        : recovery
+          ?? (bound.length || predictionMismatch ? 'reobserve_fault'
+            : tracking && (tracking.added.length || tracking.removed.length || tracking.changed.length || tracking.navigated)
+              ? 'continue_from_tracked_page'
+              : 'none');
   const parallelReads = [];
   for (const fault of sourceBound.slice(0, 3)) {
     parallelReads.push({ tool: 'workspace_read_file', path: fault.source.path, line: fault.source.line });
   }
-  if (bound.length || failedImages.length) parallelReads.push({ tool: 'browser_devtools' });
-  if (recovery || bound.length || failedImages.length) parallelReads.push({ tool: 'browser_snapshot' });
+  if (bound.length || failedImages.length || blackFrame || predictionMismatch) parallelReads.push({ tool: 'browser_devtools' });
+  if (recovery || bound.length || failedImages.length || blackFrame || predictionMismatch) parallelReads.push({ tool: 'browser_snapshot' });
   return {
     schema: 'nyaninja/observation-chain/v1',
     revision,
@@ -154,8 +158,14 @@ export function buildObservationChain({
     visual: {
       screenshotCaptured: visual?.screenshotCaptured === true,
       failedImages,
-      review: visual?.screenshotCaptured === true ? 'model_review_required' : 'not_run'
+      blackFrame,
+      review: visual?.screenshotCaptured === true || blackFrame ? 'model_review_required' : 'not_run'
     },
+    prediction: predictionMismatch ? {
+      status: 'mismatch',
+      reason: clip(browser.prediction.reason, 80) || null,
+      investigate: Array.isArray(browser.prediction.investigate) ? browser.prediction.investigate.slice(0, 4) : []
+    } : null,
     parallelReads: parallelReads.slice(0, 4),
     modelCallRequired: false
   };
@@ -163,7 +173,8 @@ export function buildObservationChain({
 
 export function compactObservation(chain) {
   if (!chain || chain.schema !== 'nyaninja/observation-chain/v1') return null;
-  if (chain.next === 'none' && !(chain.faults ?? []).length && !(chain.visual?.failedImages ?? []).length) return null;
+  if (chain.next === 'none' && !(chain.faults ?? []).length && !(chain.visual?.failedImages ?? []).length &&
+      chain.visual?.blackFrame !== true && chain.prediction?.status !== 'mismatch') return null;
   return {
     schema: chain.schema,
     revision: chain.revision,
@@ -181,6 +192,7 @@ export function compactObservation(chain) {
     })),
     tracking: chain.tracking,
     visual: chain.visual,
+    prediction: chain.prediction ?? null,
     parallelReads: (chain.parallelReads ?? []).slice(0, 4),
     modelCallRequired: false
   };
@@ -189,7 +201,16 @@ export function compactObservation(chain) {
 function receiptFaults(output) {
   const details = Array.isArray(output?.pageErrorDetails) ? output.pageErrorDetails : [];
   const errors = Array.isArray(output?.pageErrors) ? output.pageErrors : [];
-  return [...details, ...errors];
+  const observed = Array.isArray(output?.observation?.pageErrorDetails) ? output.observation.pageErrorDetails : [];
+  return [...details, ...errors, ...observed];
+}
+
+function receiptVisual(output) {
+  return {
+    screenshotCaptured: output?.screenshot?.delivered === true || output?.observation?.screenshotDigest != null,
+    failedImages: Array.isArray(output?.failedImages) ? output.failedImages : [],
+    blackFrame: output?.observation?.blackFrame === true || output?.attention?.reason === 'VISUAL_BLACK_SCREEN'
+  };
 }
 
 function terminalFaults(row) {
@@ -218,14 +239,16 @@ export function observationFromReceipts(rows, revision, { workspaceFiles = [], l
     const output = row.output ?? {};
     if (BROWSER_TOOLS.has(row.name)) {
       const faults = receiptFaults(output);
+      const visual = receiptVisual(output);
       const browser = {
         status: output.status ?? row.status ?? null,
         reason: output.reason ?? null,
-        diff: output.worldState?.diff ?? null
+        diff: output.worldState?.diff ?? null,
+        prediction: output.prediction ?? null
       };
       const recovery = recoveryOf(browser);
-      if (!faults.length && !recovery) return null;
-      return compactObservation(buildObservationChain({ revision, faults, workspaceFiles, lessons, browser }));
+      if (!faults.length && !recovery && visual.blackFrame !== true && output.prediction?.status !== 'mismatch') return null;
+      return compactObservation(buildObservationChain({ revision, faults, workspaceFiles, lessons, browser, visual }));
     }
     if (row.name === 'project_build') {
       if (output.workspaceRevision !== revision) return null;

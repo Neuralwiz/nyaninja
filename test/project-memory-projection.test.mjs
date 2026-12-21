@@ -53,6 +53,7 @@ test('project memory projection excludes foreign and current mission data and bo
     workspaceSnapshot: { revision: 3, fileCount: 0, files: [] }
   });
   assert.match(memory.content, /Earlier project goal/);
+  assert.match(memory.content, /inventory/);
   assert.doesNotMatch(memory.content, /Current private request|Foreign secret/);
   assert.equal(memory.missionCount, 1);
   assert.equal(buildProjectMemoryContext({ projectId: '../invalid' }), null);

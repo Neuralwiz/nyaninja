@@ -55,6 +55,7 @@ import { explorationNotRun, explorationStatusLabel, isExplorationOnlyEvidence, r
 import { runArtifactPlaytest } from '../adapters/game/artifact-playtest.mjs';
 import { extractGameClaims, compactLedger, ledgerRepairBrief } from '../core/game-claim-ledger.mjs';
 import { validateGameRequirementContract, assertGameDesignReady, isGameWorkIntent } from '../core/game-requirement-contract.mjs';
+import { isProjectStatusRequest, renderCurrentProjectTask, resolveCurrentProjectTask, withCurrentProjectStatusAnswerPolicy } from '../core/current-project-task.mjs';
 import { validateRequirementContract } from '../core/requirement-contract.mjs';
 import { observeGameBuild, gameFeedback, createProjectFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, playtestStatusLabel, createGameRuntimeKitTool, createGameMomentsTool, createSlotDesignMathTool, needsClosingRetest, closingRetestReceipt } from './game-proof-integration.mjs';
 import { createNyaNinjaRuntime } from '../core/runtime.mjs';
@@ -1086,10 +1087,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const ownerGoal = missionContext?.ownerGoal || body.message;
   // A new web-app request in a project that previously held a game is this turn's task.
   // The stored mission goal stays the game only while the current message continues it.
-  const productTurn = /\b(?:website|web\s*app|webapp|landing\s*page|dashboard|hemsida|webbsida|webbplats|webbapp|landningssida)\b/i.test(body.message)
+  let productTurn = /\b(?:website|web\s*app|webapp|landing\s*page|dashboard|hemsida|webbsida|webbplats|webbapp|landningssida)\b/i.test(body.message)
     && !isGameWorkIntent(body.message);
-  const gameGoal = productTurn ? body.message : (isGameWorkIntent(ownerGoal) ? ownerGoal : body.message);
-  const projectAssetScope = projectAssetScopeForGoal(ownerGoal, body.message);
+  let gameGoal = productTurn ? body.message : (isGameWorkIntent(ownerGoal) ? ownerGoal : body.message);
+  let projectAssetScope = productTurn ? 'product' : projectAssetScopeForGoal(ownerGoal, body.message);
   const slotRequested = isExplicitSlotRequest(ownerGoal) || isExplicitSlotRequest(body.message);
   const ownerApprovalRequests = [];
   if (missionContext?.runId) runId = missionContext.runId;
@@ -1234,6 +1235,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   let priorMissionEvents = [];
   let chatWorkspaceRevision = null;
   let chatWorkspaceFileCount = null;
+  let chatWorkspaceFiles = [];
+  let chatProjectAssets = [];
+  let priorMissionGoals = [];
+  let currentProjectTask = null;
   // Curated records (Project Memory v2) are read first and on their own: a failure of the older
   // conversation-excerpt retrieval never hides what the owner told NyaNinja to remember.
   let projectMemoryRecords = null;
@@ -1248,6 +1253,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       });
       const priorMissions = Array.isArray(recentMissionResult)
         ? recentMissionResult : Array.isArray(recentMissionResult?.missions) ? recentMissionResult.missions : [];
+      priorMissionGoals = priorMissions
+        .filter(mission => mission?.projectId === projectId && typeof mission.goal === 'string')
+        .sort((left, right) => Date.parse(right.updatedAt ?? '') - Date.parse(left.updatedAt ?? ''))
+        .map(mission => mission.goal);
       const memoryBackfillComplete = Array.isArray(recentMissionResult)
         ? true : recentMissionResult?.backfillComplete === true;
       const priorEvents = await Promise.all(priorMissions.map(async mission => ({
@@ -1270,6 +1279,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       if (Number.isSafeInteger(workspaceSnapshot?.fileCount) && workspaceSnapshot.fileCount >= 0) {
         chatWorkspaceFileCount = workspaceSnapshot.fileCount;
       }
+      if (Array.isArray(workspaceSnapshot?.files)) chatWorkspaceFiles = workspaceSnapshot.files;
+      if (Array.isArray(projectAssets)) chatProjectAssets = projectAssets;
       projectMemoryContext = buildProjectMemoryContext({
         projectId, currentMissionId: missionId,
         missions: priorMissions, missionEvents: priorEvents, workspaceSnapshot, projectAssets,
@@ -1300,7 +1311,40 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       const snapshot = await projectCoordinator.getWorkspaceSnapshot();
       if (Number.isSafeInteger(snapshot?.revision) && snapshot.revision >= 0) chatWorkspaceRevision = snapshot.revision;
       if (Number.isSafeInteger(snapshot?.fileCount) && snapshot.fileCount >= 0) chatWorkspaceFileCount = snapshot.fileCount;
+      if (Array.isArray(snapshot?.files)) chatWorkspaceFiles = snapshot.files;
     } catch {}
+  }
+
+  if (projectCoordinator && chatWorkspaceFiles.length) {
+    const currentMissionUserMessages = (Array.isArray(missionContext?.events) ? missionContext.events : [])
+      .flatMap(event => {
+        if (event?.type === 'mission.message_received' && typeof event.payload?.message === 'string') {
+          return [event.payload.message];
+        }
+        if (event?.type === 'mission.accepted' && typeof event.payload?.goal === 'string') {
+          return [event.payload.goal];
+        }
+        return [];
+      })
+      .reverse();
+    const recentMessages = [
+      ...currentMissionUserMessages,
+      ...(currentMissionUserMessages.length ? [] : (Array.isArray(missionContext?.history)
+        ? missionContext.history.filter(item => item?.role === 'user').map(item => item.content).reverse() : [])),
+      ...priorMissionGoals
+    ];
+    currentProjectTask = resolveCurrentProjectTask({
+      message: body.message, ownerGoal, recentMessages, files: chatWorkspaceFiles, assets: chatProjectAssets
+    });
+    if (currentProjectTask.kind === 'product' || currentProjectTask.kind === 'mixed') {
+      productTurn = true;
+      gameGoal = body.message;
+      projectAssetScope = 'product';
+    } else if (currentProjectTask.kind === 'game') {
+      productTurn = false;
+      gameGoal = isGameWorkIntent(ownerGoal) ? ownerGoal : body.message;
+      projectAssetScope = 'game';
+    }
   }
 
   const durableProjectReady = Boolean(durableJournalReady && projectCoordinator);
@@ -2817,7 +2861,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     const clearTabScope = () => executionAgent.clearBrowserTabScope({ missionFence: currentMissionRunFence() });
     const browserTools = createBrowserTools({
       runBrowser, emit, onDocument: rememberPage, files: containerFiles, stagnationGuard: browserStagnationGuard,
-      getTabScope, setTabScope, clearTabScope
+      getTabScope, setTabScope, clearTabScope,
+      getJournalEntries: () => runtime.journal.entries
     });
     for (const tool of browserTools) registry.register(tool);
     const browserSnapshotTool = browserTools.find(tool => tool.name === 'browser_snapshot');
@@ -2939,7 +2984,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           inspectProjectIntelligence({ files, readFile }),
           inspectProjectSourceMap({ files, readFile })
         ]);
-        return { ...projectIntelligence, projectSourceMap };
+        return { ...projectIntelligence, projectSourceMap, ...(currentProjectTask ? { currentProjectTask } : {}) };
       }
     });
     if (executionAgent && missionId) {
@@ -3098,6 +3143,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         }
         return {
           ...game, projectIntelligence, projectSourceMap,
+          ...(currentProjectTask ? { currentProjectTask } : {}),
           ...(slotConfirmed ? { slotDomain, specializedProductionGuidance: slotProductionGuidance() } : {})
         };
       }
@@ -4448,6 +4494,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const inspectExisting = missionId && projectOwned && chatWorkspaceFileCount > 0 &&
     !isPublicResearchRequest(policyMessage, { ownerGoal }) && !missionContinuationAuthorization;
   const initialInspection = !inspectExisting ? null : engineering ? 'workspace_analyze_project'
+    : currentProjectTask?.statusRequest ? currentProjectTask.inspection
+    : currentProjectTask?.kind === 'product' || currentProjectTask?.kind === 'mixed' ? 'workspace_analyze_project'
     : isGameWorkIntent(gameGoal) && /\b(?:improve|continue|fix|repair|expand|develop|fortsätt|vidare|utveckla|förbättra|reparera|fixa)\b/i.test(policyMessage)
       ? 'game_inspect_project' : null;
   const selectedChatModel = chatModelForMessage({ message: policyMessage });
@@ -4485,7 +4533,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       'When a game needs multiple related visual assets, prefer game_asset_generate_set over a long chain of isolated image calls. Each set contains two or three items and applies one deliberate shared art direction plus specific per-asset subject prompts. Use referenceAssetId only when a new asset should preserve the identity or visual construction of an earlier character/creature/prop; use independent generation for unrelated environments and objects. Keep the set purposeful, inspect returned asset hashes and bindings, wire the actual game code to generated paths, create verified animation sequences where needed, then rebuild and inspect the exact artifact. The set tool creates real images; it does not automatically wire gameplay, synthesize motion, or prove artistic quality.',
       'Create files incrementally so completed work is durable even if a later model call or network request fails. Prefer a small cohesive implementation over scaffolding many empty files. Inspect existing files first and preserve unrelated user work. The live preview serves index.html plus text-based local project files through relative paths; prefer local CSS and JavaScript modules or a self-contained Canvas implementation. Do not depend on external CDNs or network APIs because preview network access is deliberately disabled.',
       'Dependency installation: normal project-declared npm dependencies may be installed automatically by project_build inside the isolated Linux computer. This is a bounded project-local action, not a global/system install; never expose secrets to package scripts. Do not ask the owner for routine dependency installation approval. Ask before global/system changes or external account/security actions.',
-      'Execution environment: when the execution computer is available, use terminal_exec for real Linux shell work in an isolated Debian container with internet access, Node.js/npm and a writable /workspace; use browser_snapshot to observe (refs for elements in the page, in shadow DOM and in frames such as cookie banners, a ref-labelled screenshot, and the page\'s own game state when it has one) and browser_act to interact in a persistent Cloudflare Browser Run session: by ref, or by viewport x,y for canvas, maps, games and anything without a ref (click, double click, hover, drag, wheel scroll, held keys). Use browser_act_sequence for several routine steps whose refs you already have (fill a form, open a menu and pick an item, a burst of game inputs); it stops at the first step that fails or needs approval. Use browser_tabs when a link or popup opened a new tab (a browser notice says so) or to work in a second tab. If an action returns TARGET_COVERED, dismiss what lies over the target first. Consequential actions pause for owner approval automatically. Use terminal_batch for multiple independent read-only inspections. Use terminal_exec for edits, installs, builds and tests. For important architecture and mission decisions, use subninja_review for parallel Skeptic, Architect and Failure Hunter findings, then verify concrete findings yourself. The terminal is one persistent session (cd, export and activated environments carry over). Run servers, watchers and long jobs with terminal_job, not terminal_exec; a web server started with a port (bound to 0.0.0.0) opens in the browser at http://preview.internal/, so build → serve → look → fix in one loop, and stop jobs you no longer need. On long pages use browser_find instead of scrolling blindly; take tables and lists as data with browser_extract (saveAs for the full CSV) rather than retyping them; when a page misbehaves, or after you build something, read browser_devtools (console errors, failed requests, API calls) before guessing. Move data between web and code with browser_download (the browser\'s logged-in session; saved under /root/downloads for terminal work) and browser_upload (needs owner approval outside preview.internal). Browser tabs, cookies and logins survive between turns while the browser session remains alive. Use browser_handoff for login, MFA, CAPTCHA, BankID or sensitive user input; it freezes this run while the owner works in the live browser and returns as soon as they reply in chat (for example "klar"), so continue the same mission immediately with browser_snapshot instead of ending the turn; if it returns still_waiting, call it again while the task still needs them; never ask for passwords in chat and never expose the Live View bearer URL to the model. The Linux container cannot read Worker environment variables, bindings, API keys or signing secrets. Use the existing durable project workspace for source-of-truth project files; use project_build for a structured npm build/test/typecheck pass when the durable execution computer is available and package.json has a build script; otherwise use terminal_exec only when that tool is actually available. project_build automatically runs one Browser Run against the exact compiled artifact when a signed artifactPreview is available. Inspect its returned browserEvidence and screenshot, then feed concrete DOM/runtime/resource errors into the next source edit; do not repeat the same Browser Run manually unless deeper inspection is needed. If no compiled artifact preview is available, preview.url is only a source-workspace fallback and must be labelled as such. After edits, rerun project_build so the new revision is rebuilt, recaptured and inspected. If build or workspace integrity is failed/unknown/inconclusive, do not report success. A clean render inspection is not gameplay proof or independent Playwright verification. Truthfully distinguish files saved, build commands passed, artifacts captured, compiled artifact inspected, gameplay verified and deployment; a screenshot alone is not gameplay proof and never claim an operation without its actual result.',
+      'Execution environment: when the execution computer is available, use terminal_exec for real Linux shell work in an isolated Debian container with internet access, Node.js/npm and a writable /workspace; use browser_snapshot to observe (refs for elements in the page, in shadow DOM and in frames such as cookie banners, a ref-labelled screenshot, and the page\'s own game state when it has one) and browser_act to interact in a persistent Cloudflare Browser Run session: by ref, or by viewport x,y for canvas, maps, games and anything without a ref (click, double click, hover, drag, wheel scroll, held keys). Use browser_act_sequence for several routine steps whose refs you already have (fill a form, open a menu and pick an item, a burst of game inputs); it stops at the first step that fails or needs approval. Use browser_tabs when a link or popup opened a new tab (a browser notice says so) or to work in a second tab. If an action returns TARGET_COVERED, dismiss what lies over the target first. Consequential actions pause for owner approval automatically. Use terminal_batch for multiple independent read-only inspections. Use terminal_exec for edits, installs, builds and tests. For important architecture and mission decisions, use subninja_review for parallel Skeptic, Architect and Failure Hunter findings, then verify concrete findings yourself. The terminal is one persistent session (cd, export and activated environments carry over). Run servers, watchers and long jobs with terminal_job, not terminal_exec; a web server started with a port (bound to 0.0.0.0) opens in the browser at http://preview.internal/, so build → serve → look → fix in one loop, and stop jobs you no longer need. On long pages use browser_find instead of scrolling blindly; take tables and lists as data with browser_extract (saveAs for the full CSV) rather than retyping them; browser_snapshot now returns one timestamped observation that binds screenshot, DOM/accessibility roles, pixel summary, console diagnostics and page state; use visual attention to inspect only changed regions, re-check that a click target is still present, and if the predicted result diverges (black screen, page errors, unexpected state) investigate with browser_devtools and the source before repairing. When a page misbehaves, or after you build something, read browser_devtools (console errors, failed requests, API calls) before guessing. Move data between web and code with browser_download (the browser\'s logged-in session; saved under /root/downloads for terminal work) and browser_upload (needs owner approval outside preview.internal). Browser tabs, cookies and logins survive between turns while the browser session remains alive. Use browser_handoff for login, MFA, CAPTCHA, BankID or sensitive user input; it freezes this run while the owner works in the live browser and returns as soon as they reply in chat (for example "klar"), so continue the same mission immediately with browser_snapshot instead of ending the turn; if it returns still_waiting, call it again while the task still needs them; never ask for passwords in chat and never expose the Live View bearer URL to the model. The Linux container cannot read Worker environment variables, bindings, API keys or signing secrets. Use the existing durable project workspace for source-of-truth project files; use project_build for a structured npm build/test/typecheck pass when the durable execution computer is available and package.json has a build script; otherwise use terminal_exec only when that tool is actually available. project_build automatically runs one Browser Run against the exact compiled artifact when a signed artifactPreview is available. Inspect its returned browserEvidence and screenshot, then feed concrete DOM/runtime/resource errors into the next source edit; do not repeat the same Browser Run manually unless deeper inspection is needed. If no compiled artifact preview is available, preview.url is only a source-workspace fallback and must be labelled as such. After edits, rerun project_build so the new revision is rebuilt, recaptured and inspected. If build or workspace integrity is failed/unknown/inconclusive, do not report success. A clean render inspection is not gameplay proof or independent Playwright verification. Truthfully distinguish files saved, build commands passed, artifacts captured, compiled artifact inspected, gameplay verified and deployment; a screenshot alone is not gameplay proof and never claim an operation without its actual result.',
       'When the owner asks to test a public website without a repository, start with browser_site_audit using the exact owner-supplied URL. It performs bounded same-origin navigation and render inspection in the existing Browser Run session; it is smoke evidence only, not proof of business logic or gameplay. Then inspect specific pages with browser_snapshot and browser_devtools. The audit never clicks controls, submits forms, places bets, purchases, deposits, withdraws, posts, deletes or changes account state. Betting, wagers, raises, folds, chip purchases, deposits, withdrawals and other account mutations remain consequential and require the existing owner-approval policy.' ,
       
       'Web search is available on every turn. ' + (webSearch ? 'The user enabled web search; prioritize it for current external facts.' : 'Use it whenever current facts or external sources materially help, even when the optional search preference is off.'),
@@ -4509,6 +4557,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       content: 'CURRENT PROJECT STATE: This chat is bound to the selected Studio project at workspace revision ' + chatWorkspaceRevision +
         (Number.isSafeInteger(chatWorkspaceFileCount) ? ' with ' + chatWorkspaceFileCount + ' file(s)' : '') +
         '. If the workspace already contains a game or app, inspect that project and continue from the current revision. Do not scaffold a replacement unless the owner asked for a new project.'
+    }] : []),
+    ...(renderCurrentProjectTask(currentProjectTask, { revision: chatWorkspaceRevision, fileCount: chatWorkspaceFileCount }) ? [{
+      role: 'system',
+      content: renderCurrentProjectTask(currentProjectTask, { revision: chatWorkspaceRevision, fileCount: chatWorkspaceFileCount })
     }] : []),
     ...(projectCoordinator ? missionContext.history : (Array.isArray(body.history) ? body.history.slice(-8) : [])),
     ...(images.length ? [{
@@ -4603,7 +4655,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       ...(missionExecutionReady ? [...MISSION_TOOL_CAPABILITIES, ...MISSION_EXECUTION_TOOL_CAPABILITIES, ...MISSION_EXPERIMENT_TOOL_CAPABILITIES] : [])
     ],
     authorizeTool: authorizeChatTool,
-    answerPolicy: withGameLedgerAnswerPolicy(chatAnswerPolicy({ sourceEvidence: researchEvidence })),
+    answerPolicy: withCurrentProjectStatusAnswerPolicy(
+      withGameLedgerAnswerPolicy(chatAnswerPolicy({ sourceEvidence: researchEvidence })),
+      currentProjectTask ?? (isProjectStatusRequest(body.message) && chatWorkspaceFileCount > 0
+        ? { statusRequest: true, inspection: 'workspace_analyze_project' }
+        : null)
+    ),
     initialInspection,
     projectFeedback: async (rows, revision) => {
       const base = engineering ? engineeringFeedback(rows, revision) : isGameWorkIntent(gameGoal)

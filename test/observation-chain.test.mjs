@@ -87,3 +87,40 @@ test('game feedback keeps the bound chain only for the built revision', () => {
   assert.equal(compactObservation(chain).modelCallRequired, false);
   assert.equal(gameFeedback(rows, 7, null, 'c'.repeat(64)), null);
 });
+
+test('snapshot observation details, prediction mismatch and a black frame reach the next Operator packet', () => {
+  const snapshot = observationFromReceipts([{
+    kind: 'tool', name: 'browser_snapshot', status: 'ok',
+    output: {
+      status: 'ok',
+      observation: {
+        blackFrame: false,
+        pageErrorDetails: ['Cannot read lamp @ https://preview.test/game.js @ 2']
+      }
+    }
+  }], 3, { workspaceFiles: files });
+  assert.equal(snapshot.next, 'inspect_bound_source');
+  assert.equal(snapshot.faults[0].binding, 'source_bound');
+  assert.equal(snapshot.faults[0].file, 'game.js');
+  assert.equal(snapshot.authority, 'observation_only');
+
+  const mismatch = observationFromReceipts([{
+    kind: 'tool', name: 'browser_act', status: 'ok',
+    output: {
+      status: 'ok',
+      prediction: { status: 'mismatch', reason: 'PAGE_ERRORS', investigate: ['browser_snapshot', 'browser_devtools', 'source'] },
+      observation: { blackFrame: false, pageErrorDetails: [] }
+    }
+  }], 3);
+  assert.equal(mismatch.next, 'reobserve_fault');
+  assert.equal(mismatch.prediction.status, 'mismatch');
+  assert.equal(mismatch.parallelReads.some(read => read.tool === 'browser_devtools'), true);
+
+  const black = observationFromReceipts([{
+    kind: 'tool', name: 'browser_act', status: 'ok',
+    output: { status: 'ok', observation: { blackFrame: true, pageErrorDetails: [] } }
+  }], 3);
+  assert.equal(black.next, 'review_visual_fault');
+  assert.equal(black.visual.blackFrame, true);
+  assert.equal(black.visual.review, 'model_review_required');
+});
