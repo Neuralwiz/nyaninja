@@ -27,7 +27,7 @@ Do not describe a capability as available merely because another repository cont
 - `src/adapters/browser/browser-tools.mjs`: real Browser Run tools for observing and acting on the active page, with scoped tabs, policy and receipts.
 - `src/core/mission-autonomous-research-tools.mjs` and research verifier/memory: external research and source-backed findings.
 - `src/runner/github-repository-provider.mjs`: project-bound GitHub connection, repository grant checks, immutable commit/tree snapshots, blob verification, protected-path exclusions and bounded materialization.
-- `src/runner/github-agent-tools.mjs`: currently exposes only read-only GitHub connection and repository listing to the agent.
+- `src/runner/github-agent-tools.mjs`: exposes GitHub connection check, repository listing, source inspection, snapshot pinning and owner-approved workspace materialization to the same Operator.
 - `src/core/self-development-gate.mjs` (PR #223): proposed fail-closed promotion evidence gate. It must pass CI and review before it is treated as integrated.
 
 ### Ninja
@@ -226,7 +226,7 @@ A second source inspection confirms that several foundations are stronger than a
 ### GitHub provider boundary
 
 - `src/runner/github-repository-provider.mjs` verifies GitHub account identity and installation grants, resolves refs to immutable commit/tree identities, excludes protected paths, validates complete bounded manifests, and verifies each Git blob before materialization.
-- `src/runner/github-agent-tools.mjs` currently exposes only `github_connection_check` and `github_list_repositories`; both are read-only.
+- `src/runner/github-agent-tools.mjs` exposes connection check, repository listing, source inspection, snapshot listing/pinning and owner-approved workspace materialization.
 - The provider's public surface currently includes connection verification, repository listing, snapshot creation, snapshot file reads and snapshot materialization. It does not expose a clone, branch, commit, push, PR or merge operation.
 
 **Implication:** build a separate write-back broker with narrow typed operations and project-vault credential resolution. Do not add a generic arbitrary GitHub HTTP tool or pass the OAuth token into model-visible terminal environment variables.

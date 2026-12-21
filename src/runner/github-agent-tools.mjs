@@ -1,6 +1,13 @@
+import { randomUUID } from 'node:crypto';
 import { createGitHubRepositoryProvider } from './github-repository-provider.mjs';
+import {
+  consumeGitHubWorkspaceMaterializePermit,
+  runStoredGitHubWorkspaceMaterialization
+} from './github-workspace-materialization.mjs';
+import { assessRepositoryWorkspaceManifest } from './repository-workspace-preflight.mjs';
 
 const ACCOUNT_ID = /^\d{1,20}$/;
+const SNAPSHOT_ID = /^[a-f0-9-]{36}$/i;
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 function validateInput({ coordinator, projectId, loadConnection, providerFactory }) {
@@ -14,13 +21,30 @@ function validateInput({ coordinator, projectId, loadConnection, providerFactory
   }
 }
 
+function snapshotToolsAvailable(coordinator) {
+  return typeof coordinator.putGitHubRepositorySnapshot === 'function' &&
+    typeof coordinator.getGitHubRepositorySnapshot === 'function' &&
+    typeof coordinator.listGitHubRepositorySnapshots === 'function';
+}
+
+function materializeToolsAvailable(coordinator) {
+  return snapshotToolsAvailable(coordinator) &&
+    typeof coordinator.getWorkspaceSnapshot === 'function' &&
+    typeof coordinator.getWorkspaceRepositoryImportReceipt === 'function' &&
+    typeof coordinator.verifyWorkspaceRepositoryImportReceipt === 'function' &&
+    typeof coordinator.importWorkspaceRepositorySnapshot === 'function';
+}
+
 /**
- * Project-scoped, read-only GitHub tools for the Operator registry.
+ * Project-scoped GitHub tools for the Operator registry.
  * Credentials remain in the project vault and are never returned to the model.
+ * Snapshot pinning stores a manifest. Workspace materialization is a separate
+ * owner-approved write into an empty project workspace.
  */
 export function createGitHubAgentTools({
   coordinator,
   projectId,
+  missionId = null,
   loadConnection,
   providerFactory = createGitHubRepositoryProvider
 } = {}) {
@@ -56,7 +80,7 @@ export function createGitHubAgentTools({
     return { accountId: selectedAccountId, subject: identity.login, identity, provider };
   };
 
-  return Object.freeze([
+  const tools = [
     Object.freeze({
       name: 'github_connection_check',
       description: 'Read-only preflight for GitHub work. Verify the project-bound GitHub OAuth connection, current token and account identity before attempting any private repository operation. If no connection exists or it needs reauthentication, the runtime will stop and ask the owner to connect GitHub. If multiple accounts are connected, return their safe account IDs and subjects so the agent can ask the owner which identity to use before any repository call. This tool cannot change repository settings or grant permissions.',
@@ -156,5 +180,119 @@ export function createGitHubAgentTools({
         return {status:'ok',repository:manifest.repository,commitSha:manifest.resolvedCommitSha,manifestSha256:snapshot.manifestSha256,complete:manifest.complete,fileCount:manifest.fileCount,matchingCount:matches.length,truncated:matches.length>100,files:matches.slice(0,100).map(({path,size,sha})=>({path,size,sha}))};
       }
     })
-  ]);
+  ];
+
+  if (snapshotToolsAvailable(coordinator)) {
+    tools.push(Object.freeze({
+      name: 'github_list_snapshots',
+      description: 'List pinned GitHub source snapshots already stored for this project. Use this before creating another snapshot of the same repository and commit. Listing does not import files into the workspace.',
+      risk: 'read',
+      version: '1.0.0',
+      capabilities: ['github.snapshot.read'],
+      effects: ['project.snapshot.read'],
+      concurrency: 'serial',
+      inputSchema: {
+        type: 'object',
+        properties: { limit: { type: 'integer', minimum: 1, maximum: 50 } },
+        additionalProperties: false
+      },
+      execute: async ({ limit = 20 } = {}) => {
+        const snapshots = await coordinator.listGitHubRepositorySnapshots({ projectId, limit });
+        return { status: 'ok', count: snapshots.length, snapshots };
+      }
+    }));
+    tools.push(Object.freeze({
+      name: 'github_snapshot_repository',
+      description: 'Pin an authorized GitHub repository to an exact commit and store the immutable source manifest for this project. Reuses an existing snapshot of the same repository and commit. Returns materialization preflight blockers. Does not copy files into the workspace and does not modify GitHub.',
+      risk: 'write',
+      version: '1.0.0',
+      capabilities: ['github.snapshot.write'],
+      effects: ['network.read', 'project.snapshot.write'],
+      concurrency: 'serial',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          accountId: { type: 'string', pattern: '^\\d{1,20}$' },
+          repository: { type: 'string', maxLength: 201 },
+          ref: { type: 'string', maxLength: 255 }
+        },
+        required: ['accountId', 'repository'],
+        additionalProperties: false
+      },
+      execute: async ({ accountId, repository, ref } = {}) => {
+        const { provider } = await resolveConnection(accountId);
+        if (typeof provider.createSnapshot !== 'function') throw new Error('GITHUB_AGENT_PROVIDER_INVALID');
+        const snapshot = await provider.createSnapshot({ repository, ref });
+        const existing = (await coordinator.listGitHubRepositorySnapshots({ projectId, limit: 50 }))
+          .find(item => item.repository === snapshot.manifest.repository &&
+            item.resolvedCommitSha === snapshot.manifest.resolvedCommitSha &&
+            item.manifestSha256 === snapshot.manifestSha256);
+        const stored = existing ?? await coordinator.putGitHubRepositorySnapshot({
+          projectId,
+          snapshotId: randomUUID(),
+          manifest: snapshot.manifest,
+          manifestSha256: snapshot.manifestSha256
+        });
+        const snapshotId = stored.snapshotId;
+        const preflight = assessRepositoryWorkspaceManifest(snapshot.manifest);
+        return {
+          status: 'pinned',
+          reused: Boolean(existing),
+          snapshotId,
+          repository: snapshot.manifest.repository,
+          commitSha: snapshot.manifest.resolvedCommitSha,
+          manifestSha256: snapshot.manifestSha256,
+          fileCount: snapshot.manifest.fileCount,
+          totalBytes: snapshot.manifest.totalBytes,
+          materialization: 'not_run',
+          materializationPreflight: preflight
+        };
+      }
+    }));
+  }
+
+  if (materializeToolsAvailable(coordinator)) {
+    tools.push(Object.freeze({
+      name: 'github_materialize_workspace',
+      description: 'Import one pinned GitHub snapshot into this project workspace after owner approval. The workspace must be empty. Protected paths, oversized files and incomplete manifests fail closed. A previously verified import of the same snapshot is replayed. Does not push to GitHub or run repository scripts.',
+      risk: 'write',
+      version: '1.0.0',
+      capabilities: ['github.workspace.materialize'],
+      effects: ['network.read', 'workspace.write'],
+      concurrency: 'serial',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          snapshotId: { type: 'string', pattern: '^[a-f0-9-]{36}$' },
+          accountId: { type: 'string', pattern: '^\\d{1,20}$' }
+        },
+        required: ['snapshotId', 'accountId'],
+        additionalProperties: false
+      },
+      execute: async ({ snapshotId, accountId } = {}) => {
+        if (!SNAPSHOT_ID.test(snapshotId ?? '')) throw new Error('GITHUB_REPOSITORY_SNAPSHOT_NOT_FOUND');
+        const result = await runStoredGitHubWorkspaceMaterialization({
+          coordinator,
+          projectId,
+          snapshotId,
+          accountId,
+          loadConnection,
+          providerFactory
+        });
+        if (result.replayed !== true) {
+          try {
+            await consumeGitHubWorkspaceMaterializePermit({
+              coordinator, projectId, missionId, snapshotId, accountId
+            });
+          } catch {
+            // The import receipt is the authority. A consume failure must not
+            // hide a verified workspace import from the owner.
+          }
+        }
+        return result;
+      }
+    }));
+  }
+
+  return Object.freeze(tools);
 }

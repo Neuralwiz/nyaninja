@@ -78,11 +78,65 @@ test('GitHub tool preflight distinguishes unavailable vault, expired token and i
   await assert.rejects(mismatch.tools[0].execute({}), /GITHUB_ACCOUNT_IDENTITY_MISMATCH/);
 });
 
-test('GitHub agent tools are explicitly read-only and reject invalid configuration', () => {
+test('GitHub agent tools stay read-only until snapshot storage is available', () => {
   const { tools } = fixture();
   assert.ok(tools.every(tool => tool.risk === 'read'));
   assert.ok(tools.every(tool => tool.effects.includes('network.read')));
+  assert.deepEqual(tools.map(tool => tool.name), [
+    'github_connection_check', 'github_list_repositories', 'github_inspect_source'
+  ]);
   assert.throws(() => createGitHubAgentTools({ projectId: '../project' }), /GITHUB_AGENT_TOOLS_CONFIGURATION_INVALID/);
+});
+
+test('GitHub snapshot and materialize tools register only when the project store can persist them', async () => {
+  const stored = [];
+  const coordinator = {
+    projectConnectionVaultAvailable: async () => true,
+    listProjectConnections: async () => [{ provider: 'github', accountId: '42' }],
+    putGitHubRepositorySnapshot: async input => {
+      stored.push(input);
+      return { snapshotId: input.snapshotId, repository: input.manifest.repository, resolvedCommitSha: input.manifest.resolvedCommitSha };
+    },
+    getGitHubRepositorySnapshot: async () => null,
+    listGitHubRepositorySnapshots: async () => stored.map(item => ({
+      snapshotId: item.snapshotId, repository: item.manifest.repository,
+      resolvedCommitSha: item.manifest.resolvedCommitSha, manifestSha256: item.manifestSha256
+    })),
+    getWorkspaceSnapshot: async () => ({ revision: 0, files: [] }),
+    getWorkspaceRepositoryImportReceipt: async () => null,
+    verifyWorkspaceRepositoryImportReceipt: async () => null,
+    importWorkspaceRepositorySnapshot: async () => null
+  };
+  const tools = createGitHubAgentTools({
+    coordinator,
+    projectId,
+    loadConnection: async () => ({ credentials: { accessToken: 'never-return-this-token' } }),
+    providerFactory: () => ({
+      verifyConnection: async () => identity,
+      listAccessibleRepositories: async () => [],
+      createSnapshot: async () => ({
+        manifest: {
+          schema: 'nyaninja/github-repository-manifest/v1', provider: 'github',
+          repository: 'Neuralwiz/nyaninja', resolvedCommitSha: 'a'.repeat(40),
+          upstreamTreeSha: 'b'.repeat(40), complete: true, status: 'ready',
+          fileCount: 1, totalBytes: 12, excludedPaths: [], unsupportedPaths: [],
+          files: [{ path: 'src/index.js', sha: 'c'.repeat(40), size: 12 }]
+        },
+        manifestSha256: 'd'.repeat(64)
+      })
+    })
+  });
+  assert.deepEqual(tools.map(tool => tool.name), [
+    'github_connection_check', 'github_list_repositories', 'github_inspect_source',
+    'github_list_snapshots', 'github_snapshot_repository', 'github_materialize_workspace'
+  ]);
+  const pinned = await tools.find(tool => tool.name === 'github_snapshot_repository')
+    .execute({ accountId: '42', repository: 'Neuralwiz/nyaninja' });
+  assert.equal(pinned.status, 'pinned');
+  assert.equal(pinned.materialization, 'not_run');
+  assert.equal(pinned.materializationPreflight.ready, true);
+  assert.equal(stored.length, 1);
+  assert.doesNotMatch(JSON.stringify(pinned), /never-return-this-token/);
 });
 
 test('source range pagination never skips lines at the character budget boundary',async()=>{

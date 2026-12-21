@@ -22,6 +22,9 @@ test("connections page presents GitHub and Cloudflare honestly without user key 
   assert.doesNotMatch(page, /Plattformsanslutningar inväntar aktivering/);
   assert.match(page, /id="githubConnect"/);
   assert.match(page, /id="githubWorkspace"/);
+  assert.match(connections, /Importera till projektet/);
+  assert.match(connections, /\/materialize/);
+  assert.match(studio, /github\.workspace\.materialize/);
   assert.match(page, /connections\.js/);
   assert.doesNotMatch(page, /type=["']password|Personal Access Token/i);
   assert.match(page, /class="provider"/);

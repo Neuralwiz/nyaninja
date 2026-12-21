@@ -278,12 +278,13 @@ h1 {
 .snapshot-list-heading { color: var(--quiet); font-size: 12px; }
 .snapshot-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
   gap: 10px;
   align-items: center;
   padding: 8px 0;
   border-top: 1px solid var(--line);
 }
+.snapshot-import { min-height: 36px; }
 .snapshot-row strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 560; }
 .snapshot-row span { color: var(--muted); font-size: 12px; }
 .snapshot-row code { color: var(--quiet); font: 11px var(--mono); }

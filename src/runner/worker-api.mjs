@@ -91,6 +91,10 @@ import { projectAccessCookieHeader, projectAccessKeyFromRequest } from './projec
 import { GITHUB_API_USER_AGENT, createGitHubRepositoryProvider, exchangeGitHubUserCode, refreshGitHubUserToken } from './github-repository-provider.mjs';
 import { materializeGitHubRepositoryWorkspace } from './github-repository-workspace-bridge.mjs';
 import { createGitHubAgentTools } from './github-agent-tools.mjs';
+import {
+  authorizeGitHubWorkspaceMaterialize,
+  runStoredGitHubWorkspaceMaterialization
+} from './github-workspace-materialization.mjs';
 import { assessRepositoryWorkspaceManifest } from './repository-workspace-preflight.mjs';
 import { handleProjectImport } from './project-import.mjs';
 import { createBuildRepairContext, decideRepairAction } from '../repair/build-repair-bridge.mjs';
@@ -498,6 +502,7 @@ function statusFor(code) {
       code === 'GITHUB_OAUTH_ORIGIN_REJECTED' || code === 'GITHUB_REPOSITORY_ORIGIN_REJECTED') return 403;
   if (code === 'GITHUB_RESOURCE_NOT_FOUND' || code === 'GITHUB_CONNECTION_NOT_FOUND' ||
       code === 'GITHUB_REPOSITORY_SNAPSHOT_NOT_FOUND' || code === 'GITHUB_CONNECTION_ROUTE_NOT_FOUND') return 404;
+  if (code === 'GITHUB_SNAPSHOT_WORKSPACE_PREFLIGHT_BLOCKED' || code === 'GITHUB_WORKSPACE_NOT_EMPTY') return 409;
   if (code === 'GITHUB_OAUTH_NOT_CONFIGURED' || code === 'GITHUB_REPOSITORY_SNAPSHOT_STORAGE_UNAVAILABLE' ||
       code === 'PROJECT_CONNECTION_VAULT_KEY_UNAVAILABLE') return 503;
   if (code.startsWith('GITHUB_')) return 400;
@@ -551,7 +556,8 @@ const WORKSPACE_TOOL_CAPABILITIES = Object.freeze([
   'workspace.read', 'workspace.write', 'workspace.history.read', 'workspace.delete', 'project.intelligence',
   'product.experience.inspect'
 ]);
-const GITHUB_READ_CAPABILITIES = Object.freeze(['github.connection.read', 'github.repositories.read']);
+const GITHUB_READ_CAPABILITIES = Object.freeze(['github.connection.read', 'github.repositories.read', 'github.snapshot.read']);
+const GITHUB_SNAPSHOT_WRITE_CAPABILITIES = Object.freeze(['github.snapshot.write']);
 const MISSION_TOOL_CAPABILITIES = Object.freeze(['mission.plan.commit']);
 const MISSION_RESEARCH_TOOL_CAPABILITIES = Object.freeze(['mission.research']);
 const MISSION_EXPERIMENT_TOOL_CAPABILITIES = Object.freeze(['mission.experiment.propose']);
@@ -1869,6 +1875,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     for (const tool of createGitHubAgentTools({
       coordinator: projectCoordinator,
       projectId,
+      missionId,
       loadConnection: accountId => loadGitHubConnection(projectCoordinator, projectId, accountId, env)
     })) registry.register(tool);
   }
@@ -4069,6 +4076,27 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       }
       return { allowed: true };
     }
+    if (tool.name === 'github_materialize_workspace') {
+      if (!projectCoordinator || !projectOwned || !missionId) {
+        return { allowed: false, reason: 'GITHUB_WORKSPACE_MATERIALIZE_APPROVAL_UNAVAILABLE' };
+      }
+      try {
+        const gate = await authorizeGitHubWorkspaceMaterialize({
+          coordinator: projectCoordinator, projectId, missionId, arguments: args
+        });
+        if (gate.approvalRequest) {
+          if (!ownerApprovalRequests.some(item => item.permitId === gate.approvalRequest.permitId)) {
+            ownerApprovalRequests.push(gate.approvalRequest);
+          }
+          emit({ type: 'mission.approval_required', missionId, ...gate.approvalRequest });
+        }
+        return gate.decision;
+      } catch (error) {
+        const reason = typeof error?.message === 'string' && /^[A-Z0-9_:-]{1,120}$/.test(error.message)
+          ? error.message : 'GITHUB_WORKSPACE_MATERIALIZE_GATE_FAILED';
+        return { allowed: false, reason };
+      }
+    }
     if (tool.name === 'browser_act' || tool.name === 'browser_upload') {
       if (!executionAgent || !projectCoordinator) return { allowed: false, reason: 'TOOL_CAPABILITY_NOT_ENABLED_OR_PERSISTENCE_UNAVAILABLE' };
       try {
@@ -4117,6 +4145,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     const githubReadCapabilities = new Set(GITHUB_READ_CAPABILITIES);
     if (projectCoordinator && projectOwned && tool.risk === 'read' && capabilities.size > 0 &&
         [...capabilities].every(value => githubReadCapabilities.has(value))) {
+      return { allowed: true };
+    }
+    const githubSnapshotWriteCapabilities = new Set(GITHUB_SNAPSHOT_WRITE_CAPABILITIES);
+    if (projectCoordinator && projectOwned && tool.risk === 'write' && capabilities.size > 0 &&
+        [...capabilities].every(value => githubSnapshotWriteCapabilities.has(value))) {
       return { allowed: true };
     }
     return { allowed: false, reason: 'TOOL_CAPABILITY_NOT_ENABLED_OR_PERSISTENCE_UNAVAILABLE' };
@@ -4541,7 +4574,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       'Keep the answer short unless the user asked for more detail. Prefer a few clear points over a long essay.'
     ].join(' ') : [
       'You are NyaNinja, an autonomous engineering and game-creation agent.',
-      ...(isRepositoryEngineeringRequest(policyMessage) ? ['Repository engineering: establish the exact repository identity, checkout and revision before editing. Inspect the existing implementation and tests, reproduce the defect, make a minimal coherent patch in the isolated workspace, run targeted tests and inspect the final diff. Preserve owner scope and record evidence in the mission plan. Never assume the current workspace is the requested repository. If the repository is not available, report the missing connection or checkout. Do not modify trust roots, bypass tests, weaken authorization or deploy changes to your own running system; deliver a reviewable patch for independent verification.'] : []),
+      ...(isRepositoryEngineeringRequest(policyMessage) ? ['Repository engineering: establish the exact repository identity, checkout and revision before editing. Inspect the existing implementation and tests, reproduce the defect, make a minimal coherent patch in the isolated workspace, run targeted tests and inspect the final diff. Preserve owner scope and record evidence in the mission plan. Never assume the current workspace is the requested repository. If the repository is not available, connect GitHub, pin the requested commit with github_snapshot_repository, and import it with github_materialize_workspace after owner approval. If the repository is still unavailable, report the missing connection, snapshot or checkout. Do not modify trust roots, bypass tests, weaken authorization or deploy changes to your own running system; deliver a reviewable patch for independent verification.'] : []),
       'Conversation first: answer ordinary questions naturally and directly; do not invoke an agent workflow or call tools unless the user request genuinely needs external information or action.',
       'For substantial tasks, infer the smallest useful plan, execute it rather than stopping at the plan, and adapt when real tool output changes the best route. Work in an observe → decide → act → inspect → adapt loop.',
       'Use terminal_batch to run independent read-only terminal diagnostics concurrently against one immutable workspace snapshot; Use terminal_exec for real repository inspection, file operations, builds and tests; use terminal_job for persistent servers and long-running processes; project_build automatically resolves declared npm dependencies inside the isolated Linux container before building, without global installation or source-manifest mutation; use browser_snapshot and browser_act for actual website navigation, interaction and screenshots; use search_web for current external facts. When browser_snapshot returns websiteMap, treat affordances.signals as structural observations only, never as semantic classification or authorization. Infer page intent from actual headings, labels, form relationships, URL, screenshot and observed state changes. Prefer accessible roles, names, href and form metadata over fixed language assumptions; when evidence is incomplete or conflicting, observe again or choose a different capability instead of guessing. Inspect before editing and verify meaningful results.',
@@ -4638,7 +4671,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   // Capability-first recovery: public search is not a substitute for private, authenticated account state.
   if (!directKnowledge) history.push({
     role: 'system',
-    content: 'CAPABILITY-FIRST EXECUTION CONTRACT: Before choosing a tool, inspect the runtime-derived operational self-model and the exact tools currently offered. A tool omitted from the available catalog, unavailable in this run, or missing a required capability must not be retried. After a blocked tool, follow the trusted recovery diagnosis and choose only a materially different available alternative when it can satisfy the same objective safely. Distinguish an observed tool failure from a conclusion about the target itself. Before declaring an investigation blocked, inspect the exact failure scope and test an available independent read-only route when it could resolve the uncertainty. Preserve the requested target and continue gathering relevant evidence; do not substitute an unrelated workspace or ask the owner to choose a workaround that you can safely evaluate yourself. Report partial findings and the exact remaining access gap if no route succeeds. For GitHub work requiring private access or account-specific grants, call github_connection_check first when it is listed. For public repository inspection, verify visibility using the exact repository URL or public GitHub metadata; a blocked account connector is not evidence that a repository is private. If public access is confirmed, continue using available public web reading or authorized isolated read-only Git operations. Do not send credentials, bypass access controls, or infer private access from public visibility. Ask for a connection only if the requested operation actually requires it. If it returns account_selection_required, ask the owner to choose one of the returned account IDs and wait; do not call github_list_repositories until an accountId is known. Then call github_list_repositories with that explicit accountId only to establish actual repository grants. After confirming the repository grant, use github_inspect_source to inspect its actual commit and source files without importing or modifying the workspace. Pin subsequent reads to the returned commit SHA. Never substitute an unrelated workspace for the requested repository. These are read-only capabilities and do not expose or modify branch protection, secrets or repository administration settings. Never use terminal_exec as a substitute GitHub API adapter. Never use public web search to infer private GitHub repository settings, branch protection, secrets, collaborators or account permissions. If a GitHub operation reports authentication_required, stop private operations and ask the owner to connect or reconnect GitHub through NyaNinja Connections; never request passwords, tokens or secrets in chat. If it reports authorization_required, explain the missing repository grant or permission instead of repeatedly asking for login. Use browser_handoff for interactive login/MFA only when an authenticated browser session is actually required.'
+    content: 'CAPABILITY-FIRST EXECUTION CONTRACT: Before choosing a tool, inspect the runtime-derived operational self-model and the exact tools currently offered. A tool omitted from the available catalog, unavailable in this run, or missing a required capability must not be retried. After a blocked tool, follow the trusted recovery diagnosis and choose only a materially different available alternative when it can satisfy the same objective safely. Distinguish an observed tool failure from a conclusion about the target itself. Before declaring an investigation blocked, inspect the exact failure scope and test an available independent read-only route when it could resolve the uncertainty. Preserve the requested target and continue gathering relevant evidence; do not substitute an unrelated workspace or ask the owner to choose a workaround that you can safely evaluate yourself. Report partial findings and the exact remaining access gap if no route succeeds. For GitHub work requiring private access or account-specific grants, call github_connection_check first when it is listed. For public repository inspection, verify visibility using the exact repository URL or public GitHub metadata; a blocked account connector is not evidence that a repository is private. If public access is confirmed, continue using available public web reading or authorized isolated read-only Git operations. Do not send credentials, bypass access controls, or infer private access from public visibility. Ask for a connection only if the requested operation actually requires it. If it returns account_selection_required, ask the owner to choose one of the returned account IDs and wait; do not call github_list_repositories until an accountId is known. Then call github_list_repositories with that explicit accountId only to establish actual repository grants. After confirming the repository grant, use github_inspect_source to inspect its actual commit and source files. Pin subsequent reads to the returned commit SHA. When the owner asks to repair, build, test or continue work on that repository, pin it with github_snapshot_repository and then call github_materialize_workspace. Materialization writes the pinned files into an empty project workspace only after the owner approves the exact snapshot. Do not claim the workspace contains the repository until materialization returns materialization=verified. After a verified import, use the existing workspace, build, repair and browser tools. Never substitute an unrelated workspace for the requested repository. These GitHub capabilities do not expose or modify branch protection, secrets or repository administration settings, and they never push commits. Never use terminal_exec as a substitute GitHub API adapter. Never use public web search to infer private GitHub repository settings, branch protection, secrets, collaborators or account permissions. If a GitHub operation reports authentication_required, stop private operations and ask the owner to connect or reconnect GitHub through NyaNinja Connections; never request passwords, tokens or secrets in chat. If it reports authorization_required, explain the missing repository grant or permission instead of repeatedly asking for login. Use browser_handoff for interactive login/MFA only when an authenticated browser session is actually required.'
   });
   let result;
   try {
@@ -6072,7 +6105,17 @@ async function handleGitHubProjectRoutes(request, env, url, parts, projectId) {
     if (rawLimit !== null && (!/^\d{1,2}$/.test(rawLimit) || !Number.isSafeInteger(limit) || limit < 1 || limit > 50)) {
       return response(400, { ok: false, error: 'GITHUB_SNAPSHOT_LIST_INPUT_INVALID' });
     }
-    return response(200, { ok: true, snapshots: await project.listGitHubRepositorySnapshots({ projectId, limit }) });
+    const snapshots = await project.listGitHubRepositorySnapshots({ projectId, limit });
+    return response(200, {
+      ok: true,
+      snapshots: await Promise.all(snapshots.map(async snapshot => {
+        const record = await project.getGitHubRepositorySnapshot({ projectId, snapshotId: snapshot.snapshotId });
+        return {
+          ...snapshot,
+          materializationPreflight: record ? assessRepositoryWorkspaceManifest(record.manifest) : { status: 'blocked', ready: false, blockers: [{ code: 'GITHUB_REPOSITORY_SNAPSHOT_NOT_FOUND' }] }
+        };
+      }))
+    });
   }
   if (parts.length === 8 && parts[5] === 'snapshots' && parts[7] === 'materialize' && request.method === 'POST') {
     const origin = request.headers.get('origin');
@@ -6083,73 +6126,33 @@ async function handleGitHubProjectRoutes(request, env, url, parts, projectId) {
       return response(400, { ok: false, error: 'GITHUB_SNAPSHOT_MATERIALIZATION_INPUT_INVALID' });
     }
     const snapshotId = parts[6];
-    const record = await project.getGitHubRepositorySnapshot({ projectId, snapshotId });
-    if (!record) return response(404, { ok: false, error: 'GITHUB_REPOSITORY_SNAPSHOT_NOT_FOUND' });
-    const preflight = assessRepositoryWorkspaceManifest(record.manifest);
-    if (!preflight.ready) {
-      return response(409, { ok: false, error: 'GITHUB_SNAPSHOT_WORKSPACE_PREFLIGHT_BLOCKED', preflight });
-    }
-    const importId = createHash('sha256').update(
-      'nyaninja:github-workspace-import:v1\n' + projectId + '\n' + snapshotId + '\n' + record.manifestSha256
-    ).digest('hex');
-    const receiptMatchesSnapshot = receipt =>
-      receipt?.projectId === projectId && receipt?.snapshotId === snapshotId &&
-      receipt?.repository === record.repository && receipt?.commitSha === record.resolvedCommitSha &&
-      receipt?.treeSha === record.manifest.upstreamTreeSha &&
-      receipt?.manifestSha256 === record.manifestSha256;
-
-    // A previous request may have committed the atomic import and then lost its HTTP response.
-    // Reconcile that exact receipt before making another network request to GitHub.
-    const priorReceipt = await project.getWorkspaceRepositoryImportReceipt({ importId });
-    if (priorReceipt) {
-      const verified = await project.verifyWorkspaceRepositoryImportReceipt({ importId });
-      if (!receiptMatchesSnapshot(verified.receipt)) {
-        throw new Error('PROJECT_WORKSPACE_REPOSITORY_IMPORT_IDENTITY_MISMATCH');
-      }
-      const workspace = await project.getWorkspaceSnapshot();
-      const imported = verified.receipt.files;
-      const actual = [...(workspace?.files ?? [])].sort((a, b) => a.path.localeCompare(b.path));
-      if (workspace?.revision !== verified.receipt.revision || actual.length !== imported.length ||
-          imported.some((file, index) => actual[index]?.path !== file.path ||
-            actual[index]?.sha256 !== file.sha256 || actual[index]?.size !== file.size)) {
-        throw new Error('PROJECT_WORKSPACE_REPOSITORY_IMPORT_READBACK_MISMATCH');
-      }
-      return response(200, {
-        ok: true, materialization: 'verified', replayed: true,
-        snapshotId, importId, repository: verified.receipt.repository,
-        commitSha: verified.receipt.commitSha, manifestSha256: verified.receipt.manifestSha256,
-        workspaceRevision: verified.receipt.revision, fileCount: imported.length,
-        totalBytes: verified.receipt.totalBytes, receiptSha256: verified.receipt.receiptSha256
+    try {
+      const materialization = await runStoredGitHubWorkspaceMaterialization({
+        coordinator: project,
+        projectId,
+        snapshotId,
+        accountId: body.accountId ?? null,
+        loadConnection: accountId => loadGitHubConnection(project, projectId, accountId, env),
+        providerFactory: createGitHubRepositoryProvider,
+        materialize: input => materializeGitHubRepositoryWorkspace(input)
       });
+      return response(materialization.replayed ? 200 : 201, materialization);
+    } catch (error) {
+      if (error?.message === 'GITHUB_SNAPSHOT_WORKSPACE_PREFLIGHT_BLOCKED') {
+        return response(409, { ok: false, error: error.message, preflight: error.preflight ?? null });
+      }
+      throw error;
     }
-
-    const connections = (await project.listProjectConnections({ projectId }))
-      .filter(item => item.provider === 'github');
-    const accountId = body.accountId ?? (connections.length === 1 ? connections[0].accountId : null);
-    if (!accountId) return response(400, { ok: false, error: 'GITHUB_ACCOUNT_SELECTION_REQUIRED' });
-    const loaded = await loadGitHubConnection(project, projectId, accountId, env);
-    const provider = createGitHubRepositoryProvider({ accessToken: loaded.credentials.accessToken });
-    const materialization = await materializeGitHubRepositoryWorkspace({
-      provider, coordinator: project, projectId, snapshotId,
-      snapshot: { manifest: record.manifest, manifestSha256: record.manifestSha256 }
-    });
-    return response(201, {
-      ok: true, materialization: 'verified', replayed: false,
-      snapshotId, importId: materialization.importId,
-      repository: materialization.repository,
-      commitSha: materialization.commitSha,
-      manifestSha256: materialization.manifestSha256,
-      workspaceRevision: materialization.revision,
-      fileCount: materialization.fileCount,
-      totalBytes: materialization.totalBytes,
-      receiptSha256: materialization.workspaceReceiptSha256
-    });
   }
   if (parts.length === 7 && parts[5] === 'snapshots' && request.method === 'GET') {
     const snapshotId = parts[6];
     const record = await project.getGitHubRepositorySnapshot({ projectId, snapshotId });
     if (!record) return response(404, { ok: false, error: 'GITHUB_REPOSITORY_SNAPSHOT_NOT_FOUND' });
-    return response(200, { ok: true, snapshot: record });
+    return response(200, {
+      ok: true,
+      snapshot: record,
+      materializationPreflight: assessRepositoryWorkspaceManifest(record.manifest)
+    });
   }
   if (parts.length === 6 && GITHUB_ACCOUNT_ID.test(parts[5]) && request.method === 'DELETE') {
     const result = await project.revokeProjectConnection({ projectId, provider: 'github', accountId: parts[5] });

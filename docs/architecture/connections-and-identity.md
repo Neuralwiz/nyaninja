@@ -69,7 +69,7 @@ Nödvändiga plattformsinställningar:
 
 - Finns: en Operator/ToolRegistry, beständig Linux-container, persistent Browser Run, projekt-DO och mission/journal/evidence-infrastruktur.
 - Tillagt: AES-256-GCM vault i befintlig projekt-RepairCoordinator DO, projektbunden GitHub App OAuth callback med engångs-state, refresh-token-stöd, GitHub identity/installations health check, repo-listning och beständiga pinned commit/tree manifests.
-- Studio visar endast GitHub som verifierat efter ett riktigt API health check. Repo manifest är ännu inte en materialiserad checkout.
-- Inte färdigt: blob-materialisering, beständigt exekverbart repo-arbetsutrymme, build/test/Browser Run för externa repos, GitHub write/export via ToolRegistry, global account principal och Cloudflare OAuth.
+- Studio visar endast GitHub som verifierat efter ett riktigt API health check. Anslutningssidan kan låsa en källversion och importera den till en tom projektarbetsyta. Operatorn kan pinna samma snapshot och begära import; första importen kräver ägarens godkännande.
+- Inte färdigt: GitHub write/export via ToolRegistry, global account principal och Cloudflare OAuth. Build, repair och Browser Run för ett importerat repo använder den befintliga projektarbetsytan och ska redovisas med samma evidenskrav som övriga projekt.
 
 Ingen användar-API-nyckel ska behövas när officiella OAuth/App-flöden är registrerade och aktiverade av plattformsägaren.

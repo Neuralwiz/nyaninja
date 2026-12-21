@@ -768,6 +768,9 @@ const TURN_TOOL_TEXT={
  workspace_search:s=>s?"Söker i projektet: "+s:"Söker i projektet",workspace_analyze_project:()=>"Analyserar projektet",
  workspace_write_file:s=>s?"Skriver "+s:"Skriver kod",workspace_edit_file:s=>s?"Ändrar "+s:"Ändrar kod",
  workspace_delete_file:s=>s?"Tar bort "+s:"Tar bort en fil",project_build:()=>"Bygger och testar projektet",
+ github_connection_check:()=>"Kontrollerar GitHub-anslutningen",github_list_repositories:()=>"Listar GitHub-repon",
+ github_inspect_source:s=>s?"Läser "+s:"Läser GitHub-källkod",github_list_snapshots:()=>"Listar låsta källversioner",
+ github_snapshot_repository:s=>s?"Låser "+s:"Låser en GitHub-källversion",github_materialize_workspace:()=>"Importerar GitHub-källan till projektet",
  terminal_exec:()=>"Kör kommandon i en isolerad miljö",game_inspect_project:()=>"Går igenom spelprojektet"
 };
 function plainServerLabel(label){return String(label||"").split(" · ")[0].trim().slice(0,120);}
@@ -1946,6 +1949,11 @@ function describeApprovalAction(action,fallback){
  if(action?.kind==="repair.candidate.apply"){
   const files=Array.isArray(action.patch)?new Set(action.patch.map(item=>item?.path).filter(Boolean)).size:0;
   return ["Ändra projektets filer med reparationsförslaget"+(files?" ("+files+(files===1?" fil":" filer")+")":"")+".","Ändringen gäller exakt den här versionen av projektet."];
+ }
+ if(action?.kind==="github.workspace.materialize"){
+  const repo=typeof action.repository==="string"?action.repository:"det valda repot";
+  const commit=typeof action.commitSha==="string"?action.commitSha.slice(0,12):"";
+  return ["Importera "+repo+(commit?" @ "+commit:"")+" till den tomma projektarbetsytan.","Inga filer kopieras innan du godkänner. GitHub ändras inte."];
  }
  return [typeof fallback==="string"&&fallback?fallback:"Utföra en skyddad åtgärd som kräver ditt godkännande."];
 }
