@@ -4,7 +4,7 @@ import { CHAT_IMAGE, CHAT_IMAGE_LIMIT, chatEvent, chatSseResponse, validChatImag
 import { missionHistoryFromEvents, projectChatMessagesFromEvents, buildProjectMemoryContext } from './project-memory-projection.mjs';
 import { projectChatAgentActivityFromEvent, projectChatActivityFromEvents } from './chat-activity-projection.mjs';
 export { projectChatMessagesFromEvents, buildProjectMemoryContext, projectChatActivityFromEvents };
-import { isRepositoryEngineeringRequest, isOwnProductSourceRequest, isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, missionPolicyMessage, chatAgentPolicy, chatReasoningEffort, chatModelForMessage, isQuickBoundedGameRequest, isOrdinaryChatQuestion, isDirectKnowledgeQuestion, shouldResumeRepairVerification, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel, isIndependentWebMission, isBrowserExecutionRequest } from './chat-policy.mjs';
+import { isRepositoryEngineeringRequest, isOwnProductSourceRequest, isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, missionPolicyMessage, chatAgentPolicy, chatReasoningEffort, chatModelForMessage, composeAdaptiveResourcePlan, isQuickBoundedGameRequest, isOrdinaryChatQuestion, isDirectKnowledgeQuestion, isSimpleConversation, shouldResumeRepairVerification, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel, isIndependentWebMission, isBrowserExecutionRequest } from './chat-policy.mjs';
 export { chatAgentPolicy, chatReasoningEffort, isQuickBoundedGameRequest, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel };
 export { publicRepairControlEnvironment } from './worker-environment.mjs';
 import { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildPlayableArtifactEvent, buildArtifactStreamEvents } from './artifact-browser-contract.mjs';
@@ -856,6 +856,17 @@ export function chatMessageIdempotencyKey({ clientMessageId, message, runId } = 
   return 'chat-message:' + identity + ':' + digest;
 }
 
+function accruedRunCostUsd(result) {
+  if (Number.isFinite(result?.runCostUsd) && result.runCostUsd > 0) return result.runCostUsd;
+  let total = 0;
+  for (const receipt of Array.isArray(result?.receipts) ? result.receipts : []) {
+    const cost = receipt?.output?.telemetry?.costUsd ?? receipt?.telemetry?.costUsd;
+    if (Number.isFinite(cost) && cost > 0) total += cost;
+  }
+  if (total > 0) return Number(total.toFixed(6));
+  return Number.isFinite(result?.runCostUsd) ? result.runCostUsd : null;
+}
+
 async function recordChatMission(projectCoordinator, { projectId, requestedMissionId, message, runId, attemptId, clientMessageId = null, images = [], hostedRunEpoch = null, hostedRunRecoveryProof = null, ownerContinuation = null }) {
   let missionId = requestedMissionId || randomUUID();
   let current = await projectCoordinator.getMission({ projectId, missionId });
@@ -1341,8 +1352,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   // Curated records (Project Memory v2) are read first and on their own: a failure of the older
   // conversation-excerpt retrieval never hides what the owner told NyaNinja to remember.
   let projectMemoryRecords = null;
-  const ordinaryQuestion = isOrdinaryChatQuestion(body.message);
-  const directKnowledge = isDirectKnowledgeQuestion(body.message) && webSearch !== true;
+  const ordinaryQuestion = isOrdinaryChatQuestion(body.message) || isSimpleConversation(body.message);
+  const directKnowledge = (isDirectKnowledgeQuestion(body.message) || isSimpleConversation(body.message)) && webSearch !== true;
   if (projectCoordinator && missionId && !directKnowledge && typeof projectCoordinator.listProjectMemory === 'function') {
     try {
       projectMemoryRecords = selectProjectMemoryForMission(
@@ -4924,16 +4935,34 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     : currentProjectTask?.kind === 'product' || currentProjectTask?.kind === 'mixed' ? 'workspace_analyze_project'
     : isGameWorkIntent(gameGoal) && /\b(?:improve|continue|fix|repair|expand|develop|fortsätt|vidare|utveckla|förbättra|reparera|fixa)\b/i.test(policyMessage)
       ? 'game_inspect_project' : null;
-  const selectedChatModel = chatModelForMessage({ message: policyMessage });
-  const selectedChatMaxOutputTokens = selectedChatModel === 'grok-4.7' ? 8192 : 4096;
+  let remainingUsd = Number.isFinite(agentGrant?.remainingUsd) ? agentGrant.remainingUsd : null;
+  if (projectCoordinator && missionId && typeof projectCoordinator.getMissionModelCostBudget === 'function') {
+    try {
+      const budget = await projectCoordinator.getMissionModelCostBudget({ missionId });
+      const missionRemaining = Number.isSafeInteger(budget?.remainingMicroUsd) ? budget.remainingMicroUsd / 1_000_000 : null;
+      if (missionRemaining != null) remainingUsd = remainingUsd == null ? missionRemaining : Math.min(remainingUsd, missionRemaining);
+    } catch {}
+  }
+  const resourcePlan = composeAdaptiveResourcePlan({
+    message: policyMessage, ownerGoal, remainingUsd, webSearch
+  });
+  const selectedChatModel = resourcePlan.model;
+  const selectedChatMaxOutputTokens = resourcePlan.maxOutputTokens;
   const model = localModelSelected
     ? createConfiguredChatModel(8192)
-    : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, model: selectedChatModel, allowEconomyFallback: true, maxOutputTokens: selectedChatMaxOutputTokens, reasoningEffort: chatReasoningEffort({ message: policyMessage }), costBudget: missionModelCostBudget, requireCostBudget: true });
+    : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, model: selectedChatModel, allowEconomyFallback: true, maxOutputTokens: selectedChatMaxOutputTokens, reasoningEffort: resourcePlan.reasoningEffort, costBudget: missionModelCostBudget, requireCostBudget: true });
   const history = [
-    { role: 'system', content: directKnowledge ? [
+    { role: 'system', content: resourcePlan.promptScope === 'simple' ? [
       'You are NyaNinja. Answer the user directly and concisely in the language they used.',
-      'This turn is a knowledge question. Do not call tools, inspect the workspace, or start a build.',
+      isDirectKnowledgeQuestion(policyMessage)
+        ? 'This turn is a knowledge question. Do not call tools, inspect the workspace, or start a build.'
+        : 'This turn is a simple conversation. Do not call tools, inspect the workspace, or start a build.',
       'Keep the answer short unless the user asked for more detail. Prefer a few clear points over a long essay.'
+    ].join(' ') : resourcePlan.promptScope === 'inspect' ? [
+      'You are NyaNinja. Inspect the named public repository with github_diagnose_source and github_inspect_public_source.',
+      'Search for the actual route, handler or symbol that implements the requested behavior. A URL path is not automatically a file path.',
+      'Do not modify files, start a build, open a browser, or publish. Report the observed source evidence and what remains unverified.',
+      'If the remaining budget is tight, read only the files needed to answer. Never treat a tool receipt as independent outcome verification.'
     ].join(' ') : [
       'You are NyaNinja, an autonomous engineering and game-creation agent.',
       ...(isRepositoryEngineeringRequest(policyMessage) ? ['Repository engineering: establish the exact repository identity, checkout and revision before editing. Inspect the existing implementation and tests, reproduce the defect, make a minimal coherent patch in the isolated workspace, run targeted tests and inspect the final diff. Preserve owner scope and record evidence in the mission plan. Never assume the current workspace is the requested repository. If the repository is public, inspect it with github_inspect_public_source even when no GitHub connection exists. If the repository is not available, connect GitHub, pin the requested commit with github_snapshot_repository, and import it with github_materialize_workspace after owner approval. If the repository is still unavailable, report the missing connection, snapshot or checkout. NyaNinja’s own repository exceeds workspace import limits; inspect it in place. Do not modify trust roots, bypass tests, weaken authorization or deploy changes to your own running system; deliver a reviewable patch for independent verification.'] : []),
@@ -5045,7 +5074,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   }
 
   // Capability-first recovery: public search is not a substitute for private, authenticated account state.
-  if (!directKnowledge) history.push({
+  if (resourcePlan.promptScope === 'inspect') history.push({
+    role: 'system',
+    content: 'CAPABILITY-FIRST EXECUTION CONTRACT: Use only the tools currently offered. For public repository inspection, call github_diagnose_source if access is unclear, then github_inspect_public_source. Search for the implementing route, handler or symbol; a URL path is not automatically a file path. Do not treat a blocked account connector as proof that a public repository is private. Do not modify files, publish, or treat a tool receipt as independent outcome verification.'
+  });
+  else if (resourcePlan.promptScope !== 'simple') history.push({
     role: 'system',
     content: 'CAPABILITY-FIRST EXECUTION CONTRACT: Before choosing a tool, inspect the runtime-derived operational self-model and the exact tools currently offered. A tool omitted from the available catalog, unavailable in this run, or missing a required capability must not be retried. After a blocked tool, follow the trusted recovery diagnosis and choose only a materially different available alternative when it can satisfy the same objective safely. Distinguish an observed tool failure from a conclusion about the target itself. Before declaring an investigation blocked, inspect the exact failure scope and test an available independent read-only route when it could resolve the uncertainty. Preserve the requested target and continue gathering relevant evidence; do not substitute an unrelated workspace or ask the owner to choose a workaround that you can safely evaluate yourself. Report partial findings and the exact remaining access gap if no route succeeds. For GitHub work requiring private access or account-specific grants, call github_connection_check first when it is listed. For public repository inspection, use github_inspect_public_source. It confirms the repository is public and reads pinned source without a GitHub connection. A blocked account connector is not evidence that a repository is private. An empty Studio workspace is not the product source. For NyaNinja’s own codebase, inspect Neuralwiz/nyaninja. Do not use web_read of GitHub HTML or terminal_exec as a substitute for that source tool. If public inspection reports the repository unavailable, then ask for a connection only if the requested operation actually requires private access. Do not send credentials, bypass access controls, or infer private access from public visibility. Ask for a connection only if the requested operation actually requires it. If it returns account_selection_required, ask the owner to choose one of the returned account IDs and wait; do not call github_list_repositories until an accountId is known. Then call github_list_repositories with that explicit accountId only to establish actual repository grants. After confirming the repository grant, use github_inspect_source to inspect its actual commit and source files. Pin subsequent reads to the returned commit SHA. When the owner asks to repair, build, test or continue work on that repository, pin it with github_snapshot_repository and then call github_materialize_workspace. Materialization writes the pinned files into an empty project workspace only after the owner approves the exact snapshot. Do not claim the workspace contains the repository until materialization returns materialization=verified. After a verified import, use the existing workspace, build, repair and browser tools. Never substitute an unrelated workspace for the requested repository. GitHub writeback may create a mission branch and pull request only after owner approval and only when the grant has contents write. It never updates the default branch, force-pushes, or changes branch protection, secrets or repository administration settings. Never use terminal_exec as a substitute GitHub API adapter. Never use public web search to infer private GitHub repository settings, branch protection, secrets, collaborators or account permissions. If a GitHub operation reports authentication_required, stop private operations and ask the owner to connect or reconnect GitHub through NyaNinja Connections; never request passwords, tokens or secrets in chat. If it reports authorization_required, explain the missing repository grant or permission instead of repeatedly asking for login. Use browser_handoff for interactive login/MFA only when an authenticated browser session is actually required.'
   });
@@ -5097,7 +5130,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     runId, goal: agentGoal,
     history, model, registry,
     voiceNote: ownerVoiceNote(body.message),
-    missionMemory: !directKnowledge,
+    missionMemory: resourcePlan.promptScope !== 'simple',
     missionIdentity: projectCoordinator && missionId ? { projectId, missionId } : null,
     missionExecutionCatalog,
     getToolInputDigest: async ({ tool, arguments: args }) => {
@@ -5130,7 +5163,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     repository: isOwnProductSourceRequest(policyMessage) ? 'Neuralwiz/nyaninja' : null,
     sourceCommitSha: isOwnProductSourceRequest(policyMessage) && /^[a-f0-9]{40}$/i.test(env.CF_VERSION_METADATA?.tag ?? '')
       ? env.CF_VERSION_METADATA.tag : null,
-    toolCapabilities: directKnowledge ? [] : isPublicResearchRequest(policyMessage, { ownerGoal }) ? ['web.search', 'web.read'] : [
+    toolCapabilities: resourcePlan.toolScope === 'none' ? [] : resourcePlan.toolScope === 'research' ? ['web.search', 'web.read'] : resourcePlan.toolScope === 'source_inspect' ? [
+      'github.connection.read', 'github.repositories.read', 'mission.plan.commit'
+    ] : isPublicResearchRequest(policyMessage, { ownerGoal }) ? ['web.search', 'web.read'] : [
       ...(subNinjaEnabled ? ['agent.review'] : []),
       'web.search',
       'web.read',
@@ -5177,7 +5212,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     },
     capabilityGraph: runtime.getCapabilityGraph({ gameplay: Boolean(executionAgent && projectCoordinator &&
       missionId && isGameWorkIntent(gameGoal) && typeof projectCoordinator.attestGameplayObservation === 'function') }),
-    finishGuard: directKnowledge ? null : engineering ? (rows, { workspaceRevision }) =>
+    finishGuard: resourcePlan.promptScope === 'simple' ? null : engineering ? (rows, { workspaceRevision }) =>
       finishEngineeringStep(rows, workspaceRevision, () => projectCoordinator.getWorkspaceSnapshot())
       : executionAgent && projectCoordinator ? createProjectFinishGuard({
       goal: gameGoal,
@@ -5188,7 +5223,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           return REVISION_BOUND_TOOLS.has(tool) ? readRevision() : null;
         }
       : null,
-    policy: chatAgentPolicy({ message: policyMessage, ownerGoal, modelProvider: localModelSelected ? 'ollama' : 'xai', remainingHostMs: Number.isFinite(hostDeadlineAt) ? Math.max(0, hostDeadlineAt - Date.now()) : undefined }),
+    policy: chatAgentPolicy({ message: policyMessage, ownerGoal, modelProvider: localModelSelected ? 'ollama' : 'xai', remainingHostMs: Number.isFinite(hostDeadlineAt) ? Math.max(0, hostDeadlineAt - Date.now()) : undefined, remainingUsd }),
     onEvent: emit, signal,
     resumeNote: continuationResumeNote
   });
@@ -5369,7 +5404,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           runId, attemptId, status: result.status,
           receiptCount: Array.isArray(result.receipts) ? result.receipts.length : 0,
           receiptDigest: chatReceiptDigest(result.receipts),
-          runCostUsd: Number.isFinite(result.runCostUsd) ? result.runCostUsd : null,
+          runCostUsd: accruedRunCostUsd(result),
           outcomeVerification: composeMissionOutcomeVerification({
             receipts: result.receipts, executionStatus: result.status, goal: body.message
           }).outcomeVerification
@@ -6007,16 +6042,17 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
         const outcome = composeMissionOutcomeVerification({
           receipts: result.receipts, executionStatus: result.status, goal: body.message
         });
-        if (agentGrant && Number.isFinite(result.runCostUsd) && result.runCostUsd > 0) {
+        const accruedCostUsd = accruedRunCostUsd(result);
+        if (agentGrant && Number.isFinite(accruedCostUsd) && accruedCostUsd > 0) {
           try {
             await coordinator(env, body.projectId).recordDelegatedAgentGrantSpend({
-              projectId: body.projectId, grantId: agentGrant.grantId, costUsd: result.runCostUsd
+              projectId: body.projectId, grantId: agentGrant.grantId, costUsd: accruedCostUsd
             });
           } catch {
             send('status', { phase: 'grant_spend', tone: 'warning', label: 'Delegationsbudgeten kunde inte bokföras' });
           }
         }
-        send('done', { status: result.status, reason: result.reason ?? null, answer, projectOutcome: result.projectOutcome, runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: finalSources, sourcesRead: confirmedRead, sourceCheck: result.sourceCheck ?? null, suggestions: Array.isArray(result.suggestions) ? result.suggestions.slice(0, 3) : [], ownerApprovals: Array.isArray(result.ownerApprovals) ? result.ownerApprovals.slice(0, 12) : [], ownerDecisions: Array.isArray(result.ownerDecisions) ? result.ownerDecisions.slice(0, 4) : [], receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })), chatAsset: result.chatAsset ?? null, runCostUsd: Number.isFinite(result.runCostUsd) ? result.runCostUsd : null, progress: result.progress && typeof result.progress === 'object' ? { modelCalls: result.progress.modelCalls ?? null, costUsd: result.progress.costUsd ?? null, openPlanSteps: result.progress.openPlanSteps ?? null, successfulTools: result.progress.successfulTools ?? null } : null, executionCompleted: outcome.executionCompleted, outcomeVerification: outcome.outcomeVerification, resultDigest: outcome.resultDigest, recoveryNeeded: outcome.recoveryNeeded });
+        send('done', { status: result.status, reason: result.reason ?? null, answer, projectOutcome: result.projectOutcome, runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: finalSources, sourcesRead: confirmedRead, sourceCheck: result.sourceCheck ?? null, suggestions: Array.isArray(result.suggestions) ? result.suggestions.slice(0, 3) : [], ownerApprovals: Array.isArray(result.ownerApprovals) ? result.ownerApprovals.slice(0, 12) : [], ownerDecisions: Array.isArray(result.ownerDecisions) ? result.ownerDecisions.slice(0, 4) : [], receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })), chatAsset: result.chatAsset ?? null, runCostUsd: accruedRunCostUsd(result), progress: result.progress && typeof result.progress === 'object' ? { modelCalls: result.progress.modelCalls ?? null, costUsd: result.progress.costUsd ?? null, openPlanSteps: result.progress.openPlanSteps ?? null, successfulTools: result.progress.successfulTools ?? null } : null, executionCompleted: outcome.executionCompleted, outcomeVerification: outcome.outcomeVerification, resultDigest: outcome.resultDigest, recoveryNeeded: outcome.recoveryNeeded });
         if (!closed) controllerStream.close();
       } catch (error) {
         const errorName = String(error?.name ?? 'Error').slice(0, 48);

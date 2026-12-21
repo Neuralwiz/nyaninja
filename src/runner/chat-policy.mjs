@@ -192,6 +192,26 @@ export function isDirectKnowledgeQuestion(message = '') {
   return !/\b(?:latest|news|nytt|nyheter|idag|aktuell\w*|release|pris|kostar|who\s+won|vem\s+vann)\b/i.test(value);
 }
 
+/** Greetings and other short non-task turns should not load the Operator catalog. */
+export function isSimpleConversation(message = '') {
+  const value = String(message ?? '').trim();
+  if (!value || value.length > 160) return false;
+  if (isDirectKnowledgeQuestion(value)) return true;
+  if (isRepositoryEngineeringRequest(value) || isGameTaskRequest(value) || isBrowserExecutionRequest(value)) return false;
+  if (isPublicResearchRequest(value) || isMissionResearchRequest(value)) return false;
+  if (/\b(?:bygg|skapa|skriv|ändra|lägg\s+till|ta\s+bort|kör|testa|implementera|fixa|reparera|filer?|filen|kod|html|css|javascript|npm|node|git|deploy|commit|workspace|create|build|write|edit|add|remove|run|test|file|code|function|funktion|inspect|investigate|debug)\b/i.test(value)) return false;
+  return /^(?:hi|hello|hey|hej|hallå|thanks|thank you|tack|ok|okej)\b/i.test(value) ||
+    /\b(?:säg|say)\s+hello\b/i.test(value);
+}
+
+/** Read-only repository inspection can stay on the source tools without the full production catalog. */
+export function isBoundedSourceInspectRequest(message = '') {
+  const value = String(message ?? '');
+  return isRepositoryEngineeringRequest(value) &&
+    /\b(?:inspect|investigate|review|analyze|undersök\w*|granska\w*|analysera\w*|report|visa|läs)\b/i.test(value) &&
+    !/\b(?:fix|repair|implement|refactor|debug|patch|write|edit|commit|publish|reparera\w*|implementera\w*|ändra)\b/i.test(value);
+}
+
 export function chatModelForMessage({ message = '' } = {}) {
   const value = String(message ?? '').trim();
   if (!value || (isQuickBoundedGameRequest(value) && !isBrowserExecutionRequest(value))) return 'grok-4.3';
@@ -210,13 +230,54 @@ export function chatReasoningEffort({ message = '' } = {}) {
   return 'low';
 }
 
-export function chatAgentPolicy({ message = '', ownerGoal = '', modelProvider = 'xai', remainingHostMs = Infinity } = {}) {
+/**
+ * Resource plan over the existing model router, capability scopes and Mission budget.
+ * It never raises a ceiling or weakens verification; it only chooses a cheaper
+ * sufficient path before the first paid call.
+ */
+export function composeAdaptiveResourcePlan({
+  message = '', ownerGoal = '', remainingUsd = null, webSearch = false
+} = {}) {
+  const policyMessage = missionPolicyMessage({
+    message, ownerGoal, hasMission: Boolean(String(ownerGoal ?? '').trim()), resumed: false
+  }) || String(message ?? '');
+  const remaining = Number.isFinite(remainingUsd) ? remainingUsd : null;
+  const tightBudget = remaining != null && remaining < 0.25;
+  const simple = webSearch !== true &&
+    (isDirectKnowledgeQuestion(policyMessage) || isSimpleConversation(policyMessage)) &&
+    (!ownerGoal || isDirectKnowledgeQuestion(ownerGoal) || isSimpleConversation(ownerGoal));
+  const inspect = !simple && isBoundedSourceInspectRequest(policyMessage);
+  const research = !simple && isPublicResearchRequest(policyMessage, { ownerGoal });
+  const expert = chatModelForMessage({ message: policyMessage }) === 'grok-4.7';
+  const model = simple || inspect || research || tightBudget ? 'grok-4.3' : (expert ? 'grok-4.7' : 'grok-4.3');
+  const promptScope = simple ? 'simple' : inspect ? 'inspect' : 'full';
+  const toolScope = simple ? 'none' : inspect ? 'source_inspect' : research ? 'research' : 'full';
+  const maxOutputTokens = simple ? 1024 : inspect || tightBudget ? 4096 : model === 'grok-4.7' ? 8192 : 4096;
+  return Object.freeze({
+    schema: 'nyaninja/adaptive-resource-plan/v1',
+    complexity: simple ? 'simple' : inspect || research ? 'bounded' : expert ? 'complex' : 'standard',
+    promptScope,
+    toolScope,
+    model,
+    maxOutputTokens,
+    reasoningEffort: simple || inspect ? 'low' : chatReasoningEffort({ message: policyMessage }),
+    maxContextChars: simple ? 48_000 : inspect || research || tightBudget ? 96_000 : 240_000,
+    remainingUsd: remaining,
+    tightBudget,
+    recovery: Object.freeze(['shrink_output', 'compact_context', 'narrow_tools', 'economy_model', 'stage_continue']),
+    raisesBudgetCeiling: false,
+    weakensVerification: false
+  });
+}
+
+export function chatAgentPolicy({ message = '', ownerGoal = '', modelProvider = 'xai', remainingHostMs = Infinity, remainingUsd = null } = {}) {
   const browserMission = isBrowserExecutionRequest(message) || isBrowserExecutionRequest(ownerGoal);
   const quickGame = isQuickBoundedGameRequest(message) && !browserMission;
-  const directKnowledge = !browserMission && isDirectKnowledgeQuestion(message) && (!ownerGoal || isDirectKnowledgeQuestion(ownerGoal));
+  const resourcePlan = composeAdaptiveResourcePlan({ message, ownerGoal, remainingUsd });
+  const directKnowledge = !browserMission && resourcePlan.promptScope === 'simple';
   return runPolicy({
-    maxSteps: quickGame ? 36 : directKnowledge ? 4 : 100,
-    maxToolCalls: quickGame ? 56 : directKnowledge ? 2 : 300,
+    maxSteps: quickGame ? 36 : directKnowledge ? 4 : resourcePlan.promptScope === 'inspect' ? 24 : 100,
+    maxToolCalls: quickGame ? 56 : directKnowledge ? 2 : resourcePlan.promptScope === 'inspect' ? 16 : 300,
     maxCallsPerStep: 6,
     maxRunMs: Math.max(1, Math.min(quickGame ? 300_000 : 1_200_000, remainingHostMs - 15_000)),
     modelTimeoutMs: quickGame ? 240_000 : 300_000,
@@ -227,10 +288,13 @@ export function chatAgentPolicy({ message = '', ownerGoal = '', modelProvider = 
     maxModelTimeoutRetries: modelProvider === 'ollama' && !quickGame ? 1 : 0,
     toolTimeoutMs: quickGame ? 180_000 : 360_000,
     // Compact accumulated tool history earlier for bounded research; preserve the latest batch and receipts.
-    maxContextChars: isPublicResearchRequest(message, { ownerGoal }) ? 96_000 : 240_000,
+    maxContextChars: resourcePlan.maxContextChars,
     maxToolInputChars: 56_000,
     maxContextImages: 2,
     maxRunCostUsd: (isBrowserExecutionRequest(message) || isBrowserExecutionRequest(ownerGoal)) ? 2 : 0,
+    remainingUsd: resourcePlan.remainingUsd,
+    compactSelfModel: resourcePlan.promptScope === 'simple' || resourcePlan.promptScope === 'inspect',
+    omitUnavailableTools: resourcePlan.toolScope === 'none' || resourcePlan.toolScope === 'source_inspect',
     // Keep working while the plan is open. The stall stop remains the no-progress brake.
     maxOpenPlanContinuations: directKnowledge ? 2 : 6
   });

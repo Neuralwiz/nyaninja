@@ -225,7 +225,7 @@ export function buildSystemSelfModel({
   return Object.freeze({ ...snapshot, digest });
 }
 
-export function formatSystemSelfModel(model, { compact = false } = {}) {
+export function formatSystemSelfModel(model, { compact = false, omitUnavailable = false } = {}) {
   if (!model || model.schema !== SCHEMA || !/^[a-f0-9]{64}$/.test(model.digest ?? '')) {
     throw new Error('SYSTEM_SELF_MODEL_INVALID');
   }
@@ -240,6 +240,13 @@ export function formatSystemSelfModel(model, { compact = false } = {}) {
       detail: 'omitted_for_operational_context',
       integrityMap: graph.integrityMap,
       observationPriorities: graph.observationPriorities
+    };
+  }
+  if (omitUnavailable && snapshot.tools && typeof snapshot.tools === 'object') {
+    snapshot.tools = {
+      ...snapshot.tools,
+      unavailable: [],
+      unavailableDetail: 'omitted_for_operational_context'
     };
   }
   return 'NYANINJA OPERATIONAL SELF-MODEL (runtime-derived; not permission): ' +

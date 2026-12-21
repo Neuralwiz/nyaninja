@@ -61,3 +61,26 @@ test('an own-codebase investigation presents public source inspection ahead of i
     mission: { plan: [] }
   })[0].name, 'github_inspect_public_source');
 });
+
+test('budget pressure keeps source inspection tools and drops incidental catalog entries', () => {
+  const tools = [
+    { name: 'game_inspect_project', capabilities: ['workspace.read'], description: 'Inspect the existing game project.' },
+    { name: 'browser_act', capabilities: ['browser.interact'], description: 'Click a page control.' },
+    { name: 'github_inspect_public_source', capabilities: ['github.repositories.read'], description: 'Read confirmed-public GitHub source.' },
+    { name: 'slot_design_math', capabilities: ['workspace.write'], description: 'Tune slot math.' },
+    { name: 'web_scaffold_app', capabilities: ['workspace.write'], description: 'Scaffold a website.' },
+    { name: 'game_asset_generate', capabilities: ['asset.generate'], description: 'Generate an image.' },
+    { name: 'browser_tabs', capabilities: ['browser.inspect'], description: 'List browser tabs.' },
+    { name: 'search_images', capabilities: ['web.search'], description: 'Search images.' },
+    { name: 'chat_asset_produce', capabilities: ['asset.generate'], description: 'Produce a 3D model.' },
+    { name: 'update_plan', capabilities: ['mission.plan.commit'], description: 'Update the mission plan.' }
+  ];
+  const focused = focusMissionTools(tools, {
+    goal: 'Inspect GET /health in Neuralwiz/nyaninja',
+    mission: { plan: [] },
+    budgetPressure: true
+  }).map(tool => tool.name);
+  assert.equal(focused.includes('github_inspect_public_source'), true);
+  assert.equal(focused.includes('update_plan'), true);
+  assert.ok(focused.length < tools.length);
+});
