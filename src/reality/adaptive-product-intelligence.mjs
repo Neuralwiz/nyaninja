@@ -617,7 +617,7 @@ export function compileProductResearchMemory({ question, judgement, gaps, observ
     })),
     budget: { maxCostUnits: 4, maxExperiments: 4 }
   });
-  return freeze({ planSha256: plan.receiptSha256, verification: receipt, memory });
+  return freeze({ plan, planSha256: plan.receiptSha256, verification: receipt, memory });
 }
 
 /** Record a verified or falsified strategy in the existing Pattern Engine. */

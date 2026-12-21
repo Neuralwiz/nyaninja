@@ -14,8 +14,8 @@ It is not a second agent, template engine, design scorer or project journal.
 4. `planProductExperiments` selects only registered tools: `browser.observe`, `browser.interact`, `browser.reload`, `browser.viewport` and `http.request`. A model proposal cannot add a tool or drop required evidence.
 5. `project_build` runs `src/adapters/browser/adaptive-product-probe.mjs`. For a server-backed product it prefers a reachable `http://preview.internal/` runtime started with `terminal_job`; otherwise it uses the signed artifact. The probe discovers live forms and APIs instead of requiring note selectors.
 6. `judgeProductInvariants` stays fail-closed. Screenshot-only, build-only, persist-without-reload, stale digest, page errors, auth without a session, isolation without a second user, and a candidate-weakened approval contract cannot pass.
-7. Unverified invariants become explicit knowledge gaps. Those gaps compile into existing Research Memory and can motivate research, an isolated experiment and a better test method.
-8. Verified or falsified strategies are stored through the existing Pattern Engine with a validity scope. A negative result in the same scope blocks reuse.
+7. Unverified invariants become explicit knowledge gaps. Those gaps compile into existing Research Memory and are journaled as `product_knowledge_gap` receipts. The existing intelligence pulse can then wake a Research Frontier question, and `mission_intelligence_cycle` hydrates the same journal. A missing product observation stays `not_run` and becomes a method gap rather than a pass.
+8. Verified or falsified strategies are stored through the existing Pattern Engine with a validity scope. Project Memory restores those scoped outcomes on a later Mission, and a negative result in the same scope blocks reuse.
 9. `projectFeedback` still fences product evidence to the workspace revision. The Product Reality Loop self-attack, visual identity fingerprints and loop guard remain in force.
 
 Missing, stale, screenshot-only or build-only evidence stays `not_run`, `partial` or `failed`. A numeric quality or health score is not produced.

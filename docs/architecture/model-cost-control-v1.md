@@ -20,6 +20,8 @@ Routing is deterministic and intentionally conservative: it selects a model, not
 
 Blocked runs still report accrued `runCostUsd` so a delegated grant can record spend that already happened.
 
+A bounded question that only asks for the live `GET /health` `version.tag` is answered from Worker `CF_VERSION_METADATA`. That path journals `observe_worker_health`, spends no model budget and does not open a cost reservation. Repair, source inspection and unrelated status questions still use the normal model and tool path.
+
 Live delegated measurement on `b2d6ce49` after this path shipped: Hello used `grok-4.3`, 1,870 input tokens and `$0.002686`. A bounded inspect used `grok-4.3` and `$0.023409`, then stopped after `github_inspect_public_source` returned `GITHUB_RATE_LIMITED` for path `health`. A later diagnosis that asked for a minimal patch left the inspect scope because the word `patch` is treated as repair intent, loaded the full catalog, and still failed to recover a source read.
 
 ## Mission spend ceiling
