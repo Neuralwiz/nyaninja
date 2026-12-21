@@ -28,4 +28,4 @@ A guessed path in the final answer, a file listing, a failed read, or the later 
 
 ## Live and cost
 
-No live model call was made in this measurement. `XAI_API_KEY`, `OPENAI_API_KEY` and a delegated grant were unset. Historical live costs remain in `docs/experiments/verified-experience/`. Production health during the flywheel proof still reported `f219fcf97a71348776d363a3112405d2c7dc0b1a`.
+No live model call was made in this measurement. `XAI_API_KEY`, `OPENAI_API_KEY` and a delegated grant were unset. Historical live costs remain in `docs/experiments/verified-experience/`. Production health during the flywheel proof still reported `f219fcf97a71348776d363a3112405d2c7dc0b1a`. A later `/health` check at 21:57 Europe/Stockholm reported `f201f61f32f67da1075ef678cf1ce2e02a23f6cc`.
