@@ -12,9 +12,13 @@ const BOSS = 'Skapa en riktigt snygg modell av en slutboss som skulle passa i et
 test('chat asset intent leaves game and image requests on their existing routes', () => {
   assert.equal(chatAssetIntent(BOSS)?.action, 'create');
   assert.equal(chatAssetIntent('Skapa ett Diablo-liknande spel'), null);
+  assert.equal(chatAssetIntent('Skapa en karaktär i spelet'), null);
+  assert.equal(chatAssetIntent('Bygg en boss till spelet'), null);
   assert.equal(chatAssetIntent('Skapa en bild av en slutboss'), null);
   assert.equal(chatAssetIntent('Gör honom dubbelt så stor och ge honom fyra armar.'), null);
   assert.equal(chatAssetIntent('Gör honom dubbelt så stor och ge honom fyra armar.', { focus: true })?.action, 'modify');
+  assert.equal(chatAssetIntent('Ändra modellen mdl-abc123 och gör den mindre.', { focus: true })?.action, 'modify');
+  assert.equal(chatAssetIntent('Skapa en ny modell av en slutboss.', { focus: true })?.action, 'create');
 });
 
 test('a Diablo boss is an armored humanoid, and tentacle horror stays an explicit recipe', () => {
@@ -91,7 +95,19 @@ test('each chat change stores a new version and keeps the previous asset id', as
   });
   assert.equal(used.status, 'completed_with_caveat');
   assert.match(used.answer, /inte byggt in/);
+  assert.equal(used.chatAsset.doctor, null);
+  assert.deepEqual(used.chatAsset.clips, []);
   assert.equal(saved.length, 3);
+
+  const older = saved[0];
+  const targeted = await produceChatAsset({
+    message: 'Ändra modellen ' + older.assetId + ' och gör den mindre.',
+    assets: saved,
+    projectId: 'a'.repeat(32),
+    putProjectAsset
+  });
+  assert.equal(targeted.chatAsset.parentId, older.assetId);
+  assert.equal(saved.length, 4);
 });
 
 test('chat history restores the stored model card with the assistant answer', () => {

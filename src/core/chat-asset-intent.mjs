@@ -52,16 +52,21 @@ export function chatAssetIntent(value, { focus = false } = {}) {
   }
   if (W('jämför|compare').test(v) && focus) return { action: 'compare' };
 
-  if (object != null && (CREATURE.test(object) || BOSS.test(object) || ASSET_CONTEXT.test(object) || ASSET_CONTEXT.test(v))) {
-    const unsupported = UNSUPPORTED.find(([, re]) => re.test(object));
-    if (unsupported && !CREATURE.test(object) && !BOSS.test(object)) return { action: 'unsupported', subject: unsupported[0] };
-    if (CREATURE.test(v) || BOSS.test(v) || ASSET_CONTEXT.test(v)) return { action: 'create' };
+  const change = W('gör|make|ändra|change|byt|ge|give|lägg till|add|ta bort|remove|större|mindre|bigger|smaller|tyngre|heavier|hotfull|fas|phase|armar|arms|dubbelt|twice');
+  const pronoun = W('den|det|honom|henne|bossen|monstret|modellen|varelsen|it|him|her|the boss|the model|the creature');
+  const wantsNew = W('ny|nytt|nya|new|another').test(v);
+  // An edit of the model already in focus must not become a second create just because the sentence says "modellen".
+  if (focus && !asksGame && !wantsNew && change.test(v) && (pronoun.test(v) || /^(?:gör|make|ändra|change|ge|give|lägg|add)\b/iu.test(v))) {
+    return { action: 'modify' };
   }
 
-  if (focus && !asksGame) {
-    const change = W('gör|make|ändra|change|byt|ge|give|lägg till|add|ta bort|remove|större|mindre|bigger|smaller|tyngre|heavier|hotfull|fas|phase|armar|arms|dubbelt|twice');
-    const pronoun = W('den|det|honom|henne|bossen|monstret|modellen|varelsen|it|him|her|the boss|the model|the creature');
-    if (change.test(v) && (pronoun.test(v) || /^(?:gör|make|ändra|change|ge|give|lägg|add)\b/iu.test(v))) return { action: 'modify' };
+  if (object != null && (CREATURE.test(object) || BOSS.test(object) || ASSET_CONTEXT.test(object))) {
+    const unsupported = UNSUPPORTED.find(([, re]) => re.test(object));
+    if (unsupported && !CREATURE.test(object) && !BOSS.test(object)) return { action: 'unsupported', subject: unsupported[0] };
+    // "i spelet" asks the game builder to place a creature. A named model or GLB stays an asset request.
+    const intoGame = W('i spelet|till spelet|i mitt spel|för spelet|in the game|into the game').test(v);
+    if (intoGame && !ASSET_CONTEXT.test(v)) return null;
+    if (CREATURE.test(v) || BOSS.test(v) || ASSET_CONTEXT.test(v)) return { action: 'create' };
   }
   return null;
 }

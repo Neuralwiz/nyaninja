@@ -2,6 +2,7 @@
    Plan, sources and suggestions stay in studio.css so the conversation has one finish. */
 
 .chat-asset { display: flex; flex-direction: column; gap: 10px; margin: 12px 0 6px; }
+.chat-asset-missing { margin: 8px 0 0; color: var(--text-3); font-size: var(--fs-xs); }
 .chat-asset-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .chat-asset-head strong { color: var(--text-1); font-size: var(--fs-md); font-weight: 600; letter-spacing: -.02em; }
 .chat-asset-head span { color: var(--text-3); font-size: var(--fs-xs); }

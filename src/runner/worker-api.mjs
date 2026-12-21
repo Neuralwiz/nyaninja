@@ -12,6 +12,7 @@ export { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode
 import { createAssetPackTool, serveAssetPackFile } from './asset-pack-integration.mjs';
 import { createProjectAssetDeleteTool } from './project-asset-tools.mjs';
 import { produceChatAsset } from '../core/chat-asset-produce.mjs';
+import { chatAssetIntent } from '../core/chat-asset-intent.mjs';
 import { normalizeCreativeStudioComposition } from '../core/creative-studio-composition.mjs';
 import { createWebScaffoldTool } from './web-studio-integration.mjs';
 import { webProductionGuidance } from '../core/web-production-guidance.mjs';
@@ -1140,11 +1141,26 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     throw new Error('MISSION_RUN_START_NOT_PERSISTED');
   }
   if (missionId) liveEmit({ type: 'mission.session_ready', missionId, runId, resumed: missionContext?.resumed === true });
+  let missionLeaseTail = Promise.resolve();
+  let missionLeaseLost = false;
+  const renewMissionLease = () => {
+    if (!projectCoordinator || !missionId || !missionRunStarted || missionLeaseLost) return;
+    missionLeaseTail = missionLeaseTail.then(async () => {
+      const result = await projectCoordinator.heartbeatMissionRun({ missionId, runId, attemptId, generation: missionLeaseGeneration, now: Date.now() });
+      if (result?.renewed !== true) missionLeaseLost = true;
+    }).catch(() => { missionLeaseLost = true; });
+  };
+  // Agent/tool calls can be quiet for minutes. Renew independently of emitted
+  // activity so a healthy in-flight request does not look abandoned.
+  const missionLeaseHeartbeat = projectCoordinator && missionId && missionRunStarted
+    ? setInterval(renewMissionLease, 30_000) : null;
+  try {
   // A standalone model request is produced here, before the game-building agent loop.
   // "Skapa ett spel" does not match, and a failed doctor check stores nothing.
   // The turn still falls through to the normal mission persist and lease settlement.
   let chatAssetTurn = null;
   if (projectCoordinator && missionId && missionRunStarted && typeof env.GAME_ASSETS?.put === 'function' && !images.length) {
+    renewMissionLease();
     try {
       const assets = await projectCoordinator.listProjectAssets({ projectId });
       const produced = await produceChatAsset({
@@ -1159,13 +1175,17 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           status: produced.status,
           answer: produced.answer,
           chatAsset: produced.chatAsset,
-          receipts: produced.chatAsset ? [{ kind: 'chat_asset', name: produced.chatAsset.assetId, status: produced.chatAsset.doctor }] : [],
-          suggestions: produced.chatAsset ? ['Gör honom dubbelt så stor och ge honom fyra armar', 'Gör rörelserna tyngre och mer hotfulla', 'Spara den här versionen i mitt bibliotek'] : []
+          receipts: produced.chatAsset ? [{ kind: 'chat_asset', name: produced.chatAsset.assetId, status: produced.chatAsset.doctor ?? 'stored' }] : [],
+          suggestions: produced.chatAsset ? ['Gör den dubbelt så stor och ge den fyra armar', 'Gör rörelserna tyngre och mer hotfulla', 'Spara den här versionen i mitt bibliotek'] : []
         };
       }
     } catch (error) {
       liveEmit({ type: 'chat.asset_failed', reason: String(error?.message ?? 'CHAT_ASSET_FAILED').slice(0, 120) });
-      chatAssetTurn = { status: 'completed_with_caveat', answer: 'Modellen kunde inte byggas. Inget har sparats. (' + String(error?.message ?? 'CHAT_ASSET_FAILED').slice(0, 80) + ')', chatAsset: null, receipts: [], suggestions: [] };
+      // Inventory or factory failures must not rewrite an ordinary chat turn.
+      const assetRequest = Boolean(chatAssetIntent(body.message) || chatAssetIntent(body.message, { focus: true }));
+      if (assetRequest) {
+        chatAssetTurn = { status: 'completed_with_caveat', answer: 'Modellen kunde inte byggas. Inget har sparats. (' + String(error?.message ?? 'CHAT_ASSET_FAILED').slice(0, 80) + ')', chatAsset: null, receipts: [], suggestions: [] };
+      }
     }
   }
   if (missionContext?.resumed) liveEmit({ type: 'mission.agent_run_resumed', missionId, runId, generation: missionLeaseGeneration });
@@ -1207,19 +1227,6 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     });
     return activityWriteTail;
   };
-  let missionLeaseTail = Promise.resolve();
-  let missionLeaseLost = false;
-  const renewMissionLease = () => {
-    if (!projectCoordinator || !missionId || !missionRunStarted || missionLeaseLost) return;
-    missionLeaseTail = missionLeaseTail.then(async () => {
-      const result = await projectCoordinator.heartbeatMissionRun({ missionId, runId, attemptId, generation: missionLeaseGeneration, now: Date.now() });
-      if (result?.renewed !== true) missionLeaseLost = true;
-    }).catch(() => { missionLeaseLost = true; });
-  };
-  // Agent/tool calls can be quiet for minutes. Renew independently of emitted
-  // activity so a healthy in-flight request does not look abandoned.
-  const missionLeaseHeartbeat = projectCoordinator && missionId && missionRunStarted
-    ? setInterval(renewMissionLease, 30_000) : null;
   const missionArtifactEvidence = [];
   let missionArtifactEvidenceUnavailable = 0;
   let missionArtifactEvidenceDropped = 0;
@@ -4716,11 +4723,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     content: 'CAPABILITY-FIRST EXECUTION CONTRACT: Before choosing a tool, inspect the runtime-derived operational self-model and the exact tools currently offered. A tool omitted from the available catalog, unavailable in this run, or missing a required capability must not be retried. After a blocked tool, follow the trusted recovery diagnosis and choose only a materially different available alternative when it can satisfy the same objective safely. Distinguish an observed tool failure from a conclusion about the target itself. Before declaring an investigation blocked, inspect the exact failure scope and test an available independent read-only route when it could resolve the uncertainty. Preserve the requested target and continue gathering relevant evidence; do not substitute an unrelated workspace or ask the owner to choose a workaround that you can safely evaluate yourself. Report partial findings and the exact remaining access gap if no route succeeds. For GitHub work requiring private access or account-specific grants, call github_connection_check first when it is listed. For public repository inspection, verify visibility using the exact repository URL or public GitHub metadata; a blocked account connector is not evidence that a repository is private. If public access is confirmed, continue using available public web reading or authorized isolated read-only Git operations. Do not send credentials, bypass access controls, or infer private access from public visibility. Ask for a connection only if the requested operation actually requires it. If it returns account_selection_required, ask the owner to choose one of the returned account IDs and wait; do not call github_list_repositories until an accountId is known. Then call github_list_repositories with that explicit accountId only to establish actual repository grants. After confirming the repository grant, use github_inspect_source to inspect its actual commit and source files. Pin subsequent reads to the returned commit SHA. When the owner asks to repair, build, test or continue work on that repository, pin it with github_snapshot_repository and then call github_materialize_workspace. Materialization writes the pinned files into an empty project workspace only after the owner approves the exact snapshot. Do not claim the workspace contains the repository until materialization returns materialization=verified. After a verified import, use the existing workspace, build, repair and browser tools. Never substitute an unrelated workspace for the requested repository. These GitHub capabilities do not expose or modify branch protection, secrets or repository administration settings, and they never push commits. Never use terminal_exec as a substitute GitHub API adapter. Never use public web search to infer private GitHub repository settings, branch protection, secrets, collaborators or account permissions. If a GitHub operation reports authentication_required, stop private operations and ask the owner to connect or reconnect GitHub through NyaNinja Connections; never request passwords, tokens or secrets in chat. If it reports authorization_required, explain the missing repository grant or permission instead of repeatedly asking for login. Use browser_handoff for interactive login/MFA only when an authenticated browser session is actually required.'
   });
   let result;
+  try {
   if (chatAssetTurn) {
     result = chatAssetTurn;
-    clearInterval(missionLeaseHeartbeat);
     activityCaptureOpen = false;
-  } else try {
+  } else {
     result = await runtime.runAgent({
     runId, goal: body.message.trim() || 'Inspect the attached screenshot and describe the relevant details.',
     history, model, registry,
@@ -4846,6 +4853,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         emit({ type: 'build.closing_retest_failed', reason });
       } finally { closingRetestRequested = false; }
     }
+  }
   } finally {
     if (missionLeaseHeartbeat) clearInterval(missionLeaseHeartbeat);
     await flushAgentActivity();
@@ -4880,8 +4888,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       catch { assetInventoryDigest = null; }
     }
   }
-  const projectOutcome = summarizeProjectOutcome(receipts, buildIndex >= 0 ? gameGoal : body.message,
-    { workspaceRevision: workspaceSnapshot?.revision ?? null, assetInventoryDigest });
+  const projectOutcome = chatAssetTurn
+    ? { status: 'not_applicable', reason: null, gameRequired: false, gameplayStatus: 'not_required' }
+    : summarizeProjectOutcome(receipts, buildIndex >= 0 ? gameGoal : body.message,
+      { workspaceRevision: workspaceSnapshot?.revision ?? null, assetInventoryDigest });
   if (engineering) {
     const feedback = engineeringFeedback(receipts, workspaceSnapshot?.revision);
     if (feedback) {
@@ -5034,6 +5044,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       });
     })()
   };
+  } catch (error) {
+    if (missionLeaseHeartbeat) clearInterval(missionLeaseHeartbeat);
+    throw error;
+  }
 }
 function chatModelConfigured(env) {
   if (env.MODEL_PROVIDER === 'ollama') return typeof env.OLLAMA_BASE_URL === 'string' && (env.OLLAMA_BASE_URL.startsWith('http://') || env.OLLAMA_BASE_URL.startsWith('https://'));

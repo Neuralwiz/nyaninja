@@ -32,7 +32,7 @@ function askToEdit(asset){
   const input=$("#commandInput");
   if(!input)return;
   input.value=String(asset.role||"").startsWith("chat-asset:")
-    ?"Ändra den sparade modellen "+(String(asset.role).split(":").slice(15).join(":")||asset.assetId)+"."
+    ?"Ändra modellen "+asset.assetId+"."
     :"Hjälp mig att förbättra asseten "+asset.assetId+" ("+asset.path+"). Granska först hur den används i det aktuella projektet och föreslå en ändring innan du genererar eller skriver över något.";
   input.dispatchEvent(new Event("input",{bubbles:true}));
   close();input.focus();input.setSelectionRange(input.value.length,input.value.length);

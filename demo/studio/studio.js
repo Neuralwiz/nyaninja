@@ -2188,7 +2188,10 @@ async function refreshMissionProof(assistant,missionId){
 }
 function showChatAsset(assistant,asset){
  if(!assistant||!asset||typeof asset.path!=="string")return;
- import("./asset-chat.js").then(module=>module.renderChatAsset(assistant,asset)).catch(()=>{});
+ import("./asset-chat.js").then(module=>module.renderChatAsset(assistant,asset)).catch(()=>{
+  if(assistant.querySelector(".chat-asset-missing"))return;
+  const note=document.createElement("p");note.className="chat-asset-missing";note.textContent="3D-vyn kunde inte öppnas.";assistant.append(note);
+ });
 }
 function finishChatResponse(assistant,body,meta,{recovered=false}={}){
  if(pendingHandoff?.assistant===assistant)endHandoffWaiting("ended");

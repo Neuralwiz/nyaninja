@@ -10,11 +10,12 @@ import { chatAssetIntent } from './chat-asset-intent.mjs';
 
 const ROLE_PREFIX = 'chat-asset:';
 
-export function chatAssetFocusFromInventory(assets) {
+export function chatAssetFocusFromInventory(assets, message = '') {
   const rows = (Array.isArray(assets) ? assets : [])
     .filter(asset => asset && asset.contentType === 'model/gltf-binary' && String(asset.role || '').startsWith(ROLE_PREFIX))
     .sort((a, b) => String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')));
-  return rows[0] || null;
+  const named = typeof message === 'string' ? rows.find(asset => typeof asset.assetId === 'string' && message.includes(asset.assetId)) : null;
+  return named || rows[0] || null;
 }
 
 const PALETTE_KEYS = ['armor', 'cloth', 'skin', 'trim', 'glow'];
@@ -49,7 +50,8 @@ function parseRole(role) {
 
 function roleFor(assetId, version, parentId, graph) {
   const palette = graph.recipe.palette || {};
-  return ('chat-asset:' + assetId + ':' + version + ':' + (parentId || '-') + ':' + graph.recipe.kind + ':' + graph.recipe.arms + ':' + (graph.recipe.tentacles || 0) + ':' + graph.recipe.height + ':' + graph.phase + ':' + graph.motion + ':' + PALETTE_KEYS.map(key => hexSlot(palette[key])).join(':') + ':' + graph.name).slice(0, 180);
+  const prefix = 'chat-asset:' + assetId + ':' + version + ':' + (parentId || '-') + ':' + graph.recipe.kind + ':' + graph.recipe.arms + ':' + (graph.recipe.tentacles || 0) + ':' + graph.recipe.height + ':' + graph.phase + ':' + graph.motion + ':' + PALETTE_KEYS.map(key => hexSlot(palette[key])).join(':') + ':';
+  return prefix + String(graph.name || 'Asset').slice(0, Math.max(0, 180 - prefix.length));
 }
 
 function slowClips(asset, factor) {
@@ -83,7 +85,7 @@ function crackArmor(asset) {
 }
 
 export async function produceChatAsset({ message, assets, projectId, putProjectAsset }) {
-  const focus = chatAssetFocusFromInventory(assets);
+  const focus = chatAssetFocusFromInventory(assets, message);
   const intent = chatAssetIntent(message, { focus: Boolean(focus) });
   if (!intent) return null;
   if (intent.action === 'unsupported') {
@@ -206,7 +208,7 @@ function publicAsset(focus, meta) {
     version: meta.version,
     parentId: meta.parentId,
     name: meta.name,
-    clips: ['Idle'],
-    doctor: 'passed'
+    clips: [],
+    doctor: null
   };
 }

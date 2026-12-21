@@ -31,7 +31,7 @@ The next UI work belongs inside the main NyaNinja chat/workspace and must consum
 
 ## Chat-native 3D models
 
-A standalone model request in the existing Studio chat is produced before the game-building agent loop. `src/core/chat-asset-intent.mjs` leaves game and image requests on their current routes. `src/core/creature-graph.mjs` compiles the owner's words into a bounded factory recipe. The adapted Ninja Asset Factory writes a rigged GLB, `src/core/chat-asset-doctor.mjs` checks the bytes, and a passing model is stored through the existing project asset inventory.
+A standalone model request in the existing Studio chat is produced before the game-building agent loop. `src/core/chat-asset-intent.mjs` leaves game and image requests on their current routes, including a request to place a creature in the open game. An inventory failure fails closed only when the message is an asset request; ordinary chat continues. A finished model turn is not scored as an unverified game. `src/core/creature-graph.mjs` compiles the owner's words into a bounded factory recipe. The adapted Ninja Asset Factory writes a rigged GLB, `src/core/chat-asset-doctor.mjs` checks the bytes, and a passing model is stored through the existing project asset inventory.
 
 The chat shows a small WebGL view of those exact GLB bytes: orbit, zoom, and clip playback. A later message such as "Gör honom dubbelt så stor och ge honom fyra armar" stores a new asset id and keeps the previous version. "Använd den i Askvakt" reports that the hash is saved and that the model is not yet bound into that game.
 
