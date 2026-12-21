@@ -694,3 +694,83 @@ test('completed-generation Runner task writes are rejected after a new Mission g
     missionFence: oldFence
   }), /MISSION_RUN_FENCE_REJECTED/);
 });
+
+test('transient verifier outage retries the same digest without replaying the tool or releasing dependencies early', async () => {
+  const compiled = plan([task('build'), task('release', ['build'])]);
+  const events = [];
+  const executions = [];
+  const digests = [];
+  const result = await runMissionTaskGraph({
+    compiledPlan: compiled, store: createMemoryMissionTaskStore(), authorizeTask: allow,
+    onEvent: event => events.push(event),
+    executeTask: async ({ task }) => { executions.push(task.id); return { output: task.id }; },
+    verifyTask: async ({ task, resultDigest, result }) => {
+      if (task.id === 'build') {
+        digests.push(resultDigest);
+        assert.deepEqual(executions, ['build']);
+        assert.deepEqual(result, { output: 'build' });
+        if (digests.length === 1) throw new Error('connection lost');
+      }
+      return { status: 'passed', resultDigest };
+    }
+  });
+  assert.equal(result.status, 'completed');
+  assert.deepEqual(executions, ['build', 'release']);
+  assert.equal(digests.length, 2);
+  assert.equal(digests[0], digests[1]);
+  assert.equal(events.filter(event => event.type === 'mission.task_verification_retry').length, 1);
+});
+
+test('persistent verifier outage is bounded and keeps dependent work blocked', async () => {
+  const compiled = plan([task('build'), task('release', ['build'])]);
+  let executions = 0, verifications = 0;
+  const input = {
+    compiledPlan: compiled, store: createMemoryMissionTaskStore(), authorizeTask: allow,
+    executeTask: async () => { executions++; return { ok: true }; },
+    verifyTask: async ({ resultDigest }) => { verifications++; return { status: 'not_run', reason: 'VERIFIER_UNAVAILABLE', resultDigest }; }
+  };
+  assert.equal((await runMissionTaskGraph(input)).status, 'needs_verification');
+  assert.equal((await runMissionTaskGraph(input)).status, 'needs_verification');
+  assert.equal(executions, 1);
+  assert.equal(verifications, 2);
+});
+
+test('cancellation while waiting for the run fence cannot dispatch a late mutation', async () => {
+  const controller = new AbortController();
+  let releaseFence, announceFence;
+  const fenceEntered = new Promise(resolve => { announceFence = resolve; });
+  const fenceWait = new Promise(resolve => { releaseFence = resolve; });
+  let executions = 0;
+  const pending = runMissionTaskGraph({
+    compiledPlan: plan([task('mutate')]), store: createMemoryMissionTaskStore(), authorizeTask: allow,
+    signal: controller.signal,
+    assertMissionRunFence: async () => { announceFence(); await fenceWait; },
+    executeTask: async () => { executions++; return { changed: true }; },
+    verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest })
+  });
+  await fenceEntered;
+  controller.abort();
+  const result = await pending;
+  releaseFence();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(result.status, 'cancelled');
+  assert.equal(result.taskStates.mutate.status, 'cancelled');
+  assert.equal(executions, 0);
+});
+
+test('cancellation during verifier retry telemetry prevents a new verification or downstream dispatch', async () => {
+  const controller = new AbortController();
+  let verifications = 0, executions = 0;
+  const result = await runMissionTaskGraph({
+    compiledPlan: plan([task('build'), task('release', ['build'])]), store: createMemoryMissionTaskStore(),
+    authorizeTask: allow, signal: controller.signal,
+    onEvent: event => { if (event.type === 'mission.task_verification_retry') controller.abort(); },
+    executeTask: async () => { executions++; return { ok: true }; },
+    verifyTask: async () => { verifications++; throw new Error('connection lost'); }
+  });
+  assert.equal(result.status, 'cancelled');
+  assert.equal(result.taskStates.build.status, 'completed');
+  assert.equal(result.taskStates.build.verification.status, 'not_run');
+  assert.equal(verifications, 1);
+  assert.equal(executions, 1);
+});
