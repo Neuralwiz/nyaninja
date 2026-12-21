@@ -15,3 +15,13 @@ test('missing evidence is unknown',()=>{
  assert.equal(compareGameStructure({},{}).status,'unknown');
  assert.equal(compareGameStructure({}, {mechanics:[{rules:[{op:'move'}]}]}).dimensions.mechanics.distance,null);
 });
+
+test('continuation reports retained and added mechanics without imposing novelty',()=>{
+ const a={mechanics:[{rules:[{op:'move'}]}]};
+ const b={mechanics:[{rules:[{op:'move'},{op:'jump'}]}]};
+ const result=compareGameStructure(a,b);
+ assert.equal(result.advisory,true);
+ assert.deepEqual(result.dimensions.mechanics,{distance:0.5,leftCount:1,rightCount:2,sharedCount:1,addedCount:1,removedCount:0,evidence:'comparable'});
+ assert.equal(result.dimensions.verbs.evidence,'missing');
+ assert.equal(compareGameStructure({},b).dimensions.mechanics.evidence,'one_sided');
+});
