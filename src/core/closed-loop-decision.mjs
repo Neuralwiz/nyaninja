@@ -142,3 +142,128 @@ export function formatClosedLoopInstruction(decision) {
   ];
   return lines.join('\n');
 }
+
+export const MISSION_INTELLIGENCE_SCHEMA = 'nyaninja/mission-intelligence/v1';
+
+function lastToolReceipt(receipts) {
+  const rows = Array.isArray(receipts) ? receipts : [];
+  for (let index = rows.length - 1; index >= 0; index--) {
+    if (rows[index]?.kind === 'tool') return rows[index];
+  }
+  return null;
+}
+
+function pendingUnknownWrite(receipts) {
+  const rows = Array.isArray(receipts) ? receipts : [];
+  for (let index = rows.length - 1; index >= 0; index--) {
+    const row = rows[index];
+    if (row?.kind !== 'tool') continue;
+    if (row.status === 'unknown' && row.output?.effectRisk && row.output.effectRisk !== 'read') return row;
+    if (row.status === 'ok' || row.status === 'failed' || row.status === 'blocked') return null;
+  }
+  return null;
+}
+
+/**
+ * Non-authorizing reality snapshot for the existing Operator loop.
+ * Recomputed from the current journal, plan and engineering evidence.
+ * It never grants permission, retries an unknown write, or treats a tool
+ * receipt as independent verification.
+ */
+export function composeMissionIntelligence({
+  receipts = [],
+  openPlanSteps = [],
+  stalledSteps = 0,
+  workspaceRevision = null,
+  engineering = null,
+  continuation = null
+} = {}) {
+  const verification = verifierStatus(receipts);
+  const experiment = twinStatus(receipts);
+  const lastTool = lastToolReceipt(receipts);
+  const unknownWrite = pendingUnknownWrite(receipts);
+  const open = Array.isArray(openPlanSteps) ? openPlanSteps.slice(0, 12).map(step => ({
+    id: step?.id ?? null,
+    title: text(step?.title, 80),
+    status: text(step?.status, 24)
+  })) : [];
+  const engineeringNext = text(engineering?.next, 40);
+  const stalled = Number.isSafeInteger(stalledSteps) ? Math.max(0, stalledSteps) : 0;
+
+  let nextAction = 'observe';
+  if (unknownWrite) nextAction = 'reconcile';
+  else if (engineeringNext === 'reconcile') nextAction = 'reconcile';
+  else if (engineeringNext === 'diagnose') nextAction = 'diagnose';
+  else if (engineeringNext === 'verify' || engineeringNext === 'review_check_inputs') nextAction = 'verify';
+  else if (stalled >= 3) nextAction = 'change_strategy';
+  else if (open.length) nextAction = 'advance_plan';
+  else if (verification.status === 'failed') nextAction = 'diagnose';
+  else if (verification.status !== 'passed' && lastTool) nextAction = 'verify';
+  else if (verification.status === 'passed' && !open.length) nextAction = 'review';
+
+  const body = {
+    schema: MISSION_INTELLIGENCE_SCHEMA,
+    observe: {
+      lastTool: text(lastTool?.name, 64),
+      lastToolStatus: text(lastTool?.status, 32),
+      workspaceRevision: Number.isSafeInteger(workspaceRevision) ? workspaceRevision : null,
+      stalledSteps: stalled,
+      engineeringNext
+    },
+    understand: {
+      unknownWrite: Boolean(unknownWrite),
+      unknownReceiptId: unknownWrite?.id ?? null,
+      verificationFailed: verification.status === 'failed'
+    },
+    plan: {
+      openSteps: open,
+      openCount: open.length,
+      nextAction
+    },
+    experiment,
+    execute: {
+      nextAction,
+      retryAllowed: false,
+      equivalentMutationAllowed: false
+    },
+    verify: verification,
+    learn: {
+      status: verification.status === 'passed' ? 'eligible_after_verification' : 'not_eligible'
+    },
+    continue: continuation && typeof continuation.status === 'string'
+      ? { status: text(continuation.status, 40), reason: text(continuation.reason, 80) }
+      : { status: 'not_evaluated', reason: null },
+    authority: {
+      authorizesTools: false,
+      promotesChanges: false,
+      claimsSuccess: false
+    }
+  };
+  return Object.freeze({ ...body, decisionDigest: hash(body) });
+}
+
+export function formatMissionIntelligence(snapshot) {
+  if (!snapshot || snapshot.schema !== MISSION_INTELLIGENCE_SCHEMA) throw new Error('MISSION_INTELLIGENCE_INVALID');
+  const open = snapshot.plan.openSteps.length
+    ? snapshot.plan.openSteps.map(step => (step.id ?? '?') + '. ' + (step.title ?? 'untitled') + ' (' + (step.status ?? 'open') + ')').join('; ')
+    : 'none';
+  return [
+    'MISSION INTELLIGENCE (runtime-derived; not permission and not proof):',
+    'Next action: ' + snapshot.execute.nextAction + '.',
+    snapshot.execute.nextAction === 'reconcile'
+      ? 'An unknown write is still open. Reconcile that exact operation with read-only evidence before any new mutation.'
+      : snapshot.execute.nextAction === 'change_strategy'
+        ? 'Progress has stalled. Change the method: a different registered tool, a smaller probe, or independent evidence. Do not repeat the same action.'
+        : snapshot.execute.nextAction === 'advance_plan'
+          ? 'Open plan steps remain. Continue the next unfinished step from current receipts; do not answer as if the mission were done.'
+          : snapshot.execute.nextAction === 'verify'
+            ? 'A change or tool result is not goal success until the original check or independent verifier passes on the current revision.'
+            : snapshot.execute.nextAction === 'diagnose'
+              ? 'The current check or verifier failed. Inspect the failing evidence, form a different hypothesis, then retest.'
+              : 'Re-observe the current project state before claiming completion.',
+    'Open plan: ' + open + '.',
+    'Last tool: ' + (snapshot.observe.lastTool ?? 'none') + ' (' + (snapshot.observe.lastToolStatus ?? 'none') + ').',
+    'Verification: ' + snapshot.verify.status + '. Learning: ' + snapshot.learn.status + '. Experiment: ' + snapshot.experiment.status + '.',
+    'A tool receipt is not goal success. Missing verification stays not_run. This snapshot grants no authority.'
+  ].join('\n');
+}

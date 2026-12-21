@@ -99,6 +99,18 @@ test('another Mission cannot inject its open issues or lessons into the current 
   assert.match(rendered, /Den här sidans formulär/);
 });
 
+test('verified experience from an earlier Mission remains available as historical evidence', () => {
+  const records = [
+    { id: 'mem_aaaaaaaaaaaa', kind: 'lesson', by: 'agent', status: 'active', pinned: false, source: { missionId: 'mission-old' },
+      text: 'Verifierat uppdrag: oberoende kontroll godkänd.',
+      metadata: { schema: 'nyaninja/verified-experience-memory/v1' } },
+    { id: 'mem_bbbbbbbbbbbb', kind: 'lesson', by: 'agent', status: 'active', pinned: false, source: { missionId: 'mission-old' },
+      text: 'Obestyrkt anteckning från ett annat uppdrag' }
+  ];
+  const selected = selectProjectMemoryForMission(records, { missionId: 'mission-now' }).map(record => record.id);
+  assert.deepEqual(selected, ['mem_aaaaaaaaaaaa']);
+});
+
 test('every run starts with the records, owner first-class, inside a budget, as data not instructions', async () => {
   const empty = renderProjectMemoryRecords([]);
   assert.match(empty, /No records yet/);
@@ -173,6 +185,29 @@ test('the chat loads curated memory on its own, gives the agent the tool and sho
   assert.match(source, /createProjectMemoryTools\(\{ projectCoordinator, projectId, missionId, getRunId: \(\) => runId, emit \}\)/);
   assert.match(source, /projectCoordinator && projectOwned && missionId \? MEMORY_TOOL_CAPABILITIES : \[\]/);
   assert.match(source, /event\.type === 'project\.memory_updated'\) send\('status'/);
+});
+
+test('verified experience metadata is accepted only as digest-bound independent evidence', async () => {
+  const memory = store();
+  const digest = 'c'.repeat(64);
+  const metadata = {
+    schema: 'nyaninja/verified-experience-memory/v1',
+    projectId,
+    verificationStatus: 'passed',
+    independentVerifier: true,
+    resultDigest: digest,
+    sourceDigest: digest,
+    conclusion: 'Verifierat uppdrag: oberoende kontroll godkänd.',
+    sourceReceipt: { runId: 'chat-run-1', receiptId: 'r4', receiptHash: digest }
+  };
+  const stored = await memory.remember({
+    projectId, kind: 'lesson', text: metadata.conclusion, by: 'agent', source, metadata
+  });
+  assert.equal(stored.record.metadata.schema, 'nyaninja/verified-experience-memory/v1');
+  await assert.rejects(memory.remember({
+    projectId, kind: 'lesson', text: 'Saknar digest', by: 'agent', source,
+    metadata: { ...metadata, resultDigest: 'nope' }
+  }), /PROJECT_MEMORY_VERIFIED_EXPERIENCE_INVALID/);
 });
 
 test('causal lesson metadata is accepted only as trusted, scoped lesson evidence', async () => {

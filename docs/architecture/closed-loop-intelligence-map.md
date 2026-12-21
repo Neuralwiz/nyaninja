@@ -23,9 +23,11 @@ The commercial first target is autonomous software maintenance of a bounded code
 
 The `closed_loop.decision` receipt binds those existing outputs into one next action after a tool failure. It reads the current run journal, so Mission verification written during the same run is visible even when the agent loop did not append that receipt itself. Unknown writes become `reconcile` with `retryAllowed: false`. If the tool exposes a read-only `reconcile` adapter, the same run performs that check immediately and closes the pending effect only when provider evidence proves completion. The original write is not executed again.
 
+Before every model call the same Operator loop also recomputes a `mission.intelligence` snapshot from the current journal, open plan, stall count and engineering evidence. That snapshot is not permission and not proof. An open plan keeps the loop working instead of accepting an early final answer; the stall stop remains the no-progress brake. After a run, digest-bound independent verification can persist a lesson into the existing project memory so a later Mission can reuse it as historical evidence.
+
 ## What is still unproven
 
-- One real defect in this repository repaired through observe → patch → independent verification → PR, without the model grading itself.
+- One live model-driven defect repair in this repository through observe → patch → independent verification → PR, without the model grading itself. `scripts/run-adaptive-mission-acceptance.mjs` exercises the Operator loop, isolated workspace, obstacle recovery, interruption resume and independent tests; without a configured model endpoint that run is loop evidence, not live model autonomy.
 - Mission Twin or evolution selecting a strategy that later wins on an unseen holdout task.
 - Experience compounding that measurably lowers cost or failure rate against a frozen baseline.
 - Production deployment of this decision path.

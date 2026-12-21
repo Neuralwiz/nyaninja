@@ -14,7 +14,7 @@ import { createCapabilityGraph } from './capability-graph.mjs';
 import { buildPredictiveRealitySnapshot } from '../reality/predictive-reality-loop.mjs';
 import { evaluateMissionTwin as evaluateMissionTwinEvidence } from './mission-twin.mjs';
 import { currentJournalActions, deriveAttentionSignalsFromJournal, rankCognitiveAttention } from './cognitive-attention.mjs';
-import { consolidateMissionExperience as consolidateExperience } from '../reality/experience-consolidation.mjs';
+import { consolidateMissionExperience as consolidateExperience, deriveVerifiedExperienceLesson } from '../reality/experience-consolidation.mjs';
 import { runRepairAgent, runRepairAgentLoop } from '../repair/repair-agent.mjs';
 import { createPatternEngine } from '../patterns/pattern-engine.mjs';
 import { createSubNinjaBridge } from '../patterns/subninja-bridge.mjs';
@@ -295,8 +295,35 @@ export function createNyaNinjaRuntime({
     });
   };
 
-  const consolidateMissionExperience = async ({ limit = 500 } = {}) =>
-    consolidateExperience({ journal: sharedJournal, limit });
+  const consolidateMissionExperience = async ({ limit = 500 } = {}) => {
+    const result = await consolidateExperience({ journal: sharedJournal, limit });
+    if (result.status !== 'consolidated' || typeof projectMemoryStore?.remember !== 'function' || !projectId || !missionId) {
+      return result;
+    }
+    const lesson = deriveVerifiedExperienceLesson({ journal: sharedJournal, projectId, consolidation: result });
+    if (lesson.status !== 'eligible') {
+      return Object.freeze({ ...result, projectMemoryPersistence: { status: 'not_eligible', reason: lesson.reason } });
+    }
+    try {
+      const stored = await projectMemoryStore.remember({
+        projectId,
+        kind: 'lesson',
+        text: lesson.text,
+        by: 'agent',
+        source: { missionId, runId },
+        metadata: lesson.metadata
+      });
+      return Object.freeze({
+        ...result,
+        projectMemoryPersistence: { status: 'persisted', recordId: stored?.record?.id ?? null }
+      });
+    } catch {
+      return Object.freeze({
+        ...result,
+        projectMemoryPersistence: { status: 'not_run', reason: 'VERIFIED_EXPERIENCE_PROJECT_MEMORY_WRITE_FAILED' }
+      });
+    }
+  };
 
   const getMissionReplaySnapshot = async ({ missionId: requestedMissionId = missionId, limit = 600 } = {}) =>
     createMissionReplaySnapshot({ journal: sharedJournal, missionId: requestedMissionId, limit });
