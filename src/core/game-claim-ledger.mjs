@@ -698,6 +698,16 @@ export function ledgerRepairBrief(ledger) {
       (row.observed ? ' · observed: ' + JSON.stringify(row.observed).slice(0, 220) : '') +
       (steps ? ' · scenario: ' + steps : ledger.scenarioTrace?.[row.scenario]?.trace?.length ? ' · observed trace: ' + ledger.scenarioTrace[row.scenario].trace.slice(0, 8).join(' → ') : ''));
   }
+  const visual = ledger.visualEvidence;
+  if (visual?.artifactDigest === ledger.artifactDigest && Array.isArray(visual.scenarios)) {
+    const relevant = new Set(open.map(row => row.scenario));
+    for (const scenario of visual.scenarios.filter(row => relevant.has(row.scenarioId))) {
+      const captured = [...new Set((scenario.captured ?? []).map(frame => frame.label))];
+      const missing = [...new Set(scenario.missing ?? [])];
+      if (captured.length) lines.push('Visual evidence for ' + scenario.scenarioId + ': ' + captured.join(', ') + '. Inspect available frames before choosing visual changes; a frame hash alone is not a quality judgment.');
+      if (missing.length) lines.push('Missing visual evidence for ' + scenario.scenarioId + ': ' + missing.join(', ') + '. Reobserve if material to the repair; do not infer appearance from missing frames.');
+    }
+  }
   lines.push('Fix the simulation (not the snapshot) so the scenario produces the signal, keep arrange() a pure test set-up, rebuild, and the playtest runs again automatically on the new artifact.');
   return lines.join('\n');
 }
