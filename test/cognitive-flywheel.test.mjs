@@ -150,16 +150,19 @@ test('skill reuse that worsens a later outcome triggers re-verification', async 
     output: { skillIds: ['skill-investigation-recovery'], authority: 'reference_only' }
   });
   await journal.append({
-    kind: 'tool', name: 'source_read', status: 'failed',
-    input: { path: 'health' }, output: { error: 'SOURCE_READ_FAILED' }
+    kind: 'tool', name: 'workspace_search', status: 'ok',
+    input: { query: "pathname === '/health'" }, output: { matchCount: 0 }
   });
   const closed = await closeCognitiveFlywheel({
     journal, skillEngine, projectId: 'project-flywheel',
     goal: 'Inspect GET /health', investigationResult: {
-      schema: 'nyaninja/investigation-result/v1', status: 'failed', resultSha256: 'b'.repeat(64)
+      schema: 'nyaninja/investigation-result/v1', status: 'failed', resultSha256: 'b'.repeat(64),
+      skillUsed: true
     }
   });
   assert.equal(closed.degraded, true);
+  assert.equal(closed.attribution.applied, true);
+  assert.equal(closed.attribution.negativeTransfer, true);
   assert.equal(journal.entries.some(entry => entry.name === 'cognition.skill_reverification'), true);
 });
 
@@ -332,14 +335,19 @@ test('worsened skill reuse is withheld from later retrieval', async () => {
     input: { goalDigest: goalDigest(goal) },
     output: { skillIds: reused.map(item => item.skillId), authority: 'reference_only' }
   });
+  await later.journal.append({
+    kind: 'tool', name: 'workspace_search', status: 'failed',
+    input: { query: "pathname === '/health'" }, output: { error: 'SOURCE_SEARCH_FAILED' }
+  });
   const worsened = await runInvestigation({
     goal, journal: later.journal, observer, mode: 'baseline', projectId: 'project-flywheel'
   });
   const feedback = await closeCognitiveFlywheel({
     journal: later.journal, skillEngine: later.cognitiveSkillEngine, projectId: 'project-flywheel',
-    goal, observer, investigationResult: worsened
+    goal, observer, investigationResult: { ...worsened, skillUsed: true }
   });
   assert.equal(feedback.degraded, true);
+  assert.equal(feedback.attribution.applied, true);
   assert.equal((await later.cognitiveSkillEngine.retrieveSkills({ query: goal })).length, 0);
 });
 
@@ -711,4 +719,81 @@ test('a guessed implementation path in the Operator answer is not admitted', asy
   assert.equal((await runtime.cognitiveSkillEngine.retrieveSkills({
     query: 'Inspect GET /health in Neuralwiz/nyaninja and report where it is implemented.'
   })).length, 0);
+});
+
+test('a later run with the same investigation goal records a new forecast', async () => {
+  const journal = new RunJournal({
+    runId: 'flywheel-forecast-1', projectId: 'project-flywheel', missionId: 'mission-forecast'
+  });
+  const goal = 'Inspect GET /health in Neuralwiz/nyaninja and report where it is implemented.';
+  const first = await recordFlywheelPrediction({
+    journal, projectId: 'project-flywheel', goal, phase: 'investigation'
+  });
+  assert.equal(first.status, 'recorded');
+  const later = new RunJournal({
+    runId: 'flywheel-forecast-2', projectId: 'project-flywheel', missionId: 'mission-forecast'
+  });
+  const second = await recordFlywheelPrediction({
+    journal: later, projectId: 'project-flywheel', goal, phase: 'investigation'
+  });
+  assert.equal(second.status, 'recorded');
+  assert.notEqual(first.predictionId, second.predictionId);
+});
+
+test('retrieved skill context is not treated as applied improvement', async () => {
+  const journal = new RunJournal({
+    runId: 'flywheel-false-attribution', projectId: 'project-flywheel', missionId: 'mission-false-attribution'
+  });
+  const patternEngine = createPatternEngine({ journal });
+  const skillEngine = createCognitiveSkillEngine({ journal, patternEngine, projectId: 'project-flywheel' });
+  const goal = 'Inspect GET /health';
+  await journal.append({
+    kind: 'cognition', name: 'skill.retrieval', status: 'ok',
+    input: { goalDigest: goalDigest(goal) },
+    output: { skillIds: ['skill-investigation-recovery'], authority: 'reference_only' }
+  });
+  await journal.append({
+    kind: 'tool', name: 'workspace_read_file', status: 'failed',
+    input: { path: 'health' }, output: { error: 'SOURCE_READ_FAILED' }
+  });
+  const closed = await closeCognitiveFlywheel({
+    journal, skillEngine, projectId: 'project-flywheel', goal,
+    investigationResult: {
+      schema: 'nyaninja/investigation-result/v1', status: 'completed',
+      resultSha256: 'c'.repeat(64), skillUsed: false
+    }
+  });
+  assert.equal(closed.attribution.retrieved, true);
+  assert.equal(closed.attribution.applied, false);
+  assert.equal(closed.attribution.verifiedEffect, false);
+  assert.equal(closed.attribution.falseAttribution, true);
+  assert.equal(closed.degraded, false);
+  assert.equal(journal.entries.some(entry => entry.name === 'cognition.skill_reverification'), false);
+});
+
+test('ordinary chat goals do not invent an investigation observation', async () => {
+  const root = await fixtureRoot();
+  const observer = createLocalSourceObserver({ root });
+  const runtime = createNyaNinjaRuntime({
+    runId: 'flywheel-chat', projectId: 'project-flywheel', missionId: 'mission-chat',
+    investigationObserver: observer
+  });
+  const registry = new ToolRegistry().register({
+    name: 'read_project', version: '1.0.0', description: 'Read project files.',
+    risk: 'read', capabilities: ['project.read'], effects: ['workspace.read'],
+    execute: async () => ({ ok: true })
+  });
+  await runtime.runAgent({
+    runId: 'flywheel-chat',
+    goal: 'Summarize the current project status.',
+    registry,
+    authorizeTool: async () => ({ allowed: true }),
+    answerPolicy: { validate: async () => ({ ok: true }), strip: async text => text },
+    model: { complete: async () => ({ kind: 'final', text: 'status unchanged' }) }
+  });
+  assert.equal(runtime.journal.entries.some(entry =>
+    entry.kind === 'tool' && ['source_read', 'source_search', 'live_observe'].includes(entry.name)), false);
+  const closed = runtime.journal.entries.find(entry => entry.name === 'cognition.flywheel_closed');
+  assert.equal(closed?.output?.verificationStatus, 'not_run');
+  assert.equal(closed?.output?.attribution?.verifiedEffect, false);
 });

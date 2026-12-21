@@ -652,6 +652,15 @@ export async function deriveOperatorInvestigationResult({
   }
 
   const operatorLocated = operatorLocatedImplementation(journal, located.implementation?.path);
+  const goalDigest = createHash('sha256').update(String(goal ?? '')).digest('hex');
+  const invocation = currentInvocationEntries(journal);
+  const retrieval = [...invocation].reverse().find(entry =>
+    entry?.kind === 'cognition' && entry?.name === 'skill.retrieval' &&
+    entry.input?.goalDigest === goalDigest && entry.status === 'ok') ?? null;
+  const skillUsed = Boolean(retrieval) && invocation.some(entry =>
+    entry?.kind === 'tool' && entry.status === 'ok' &&
+    ['workspace_search', 'source_search', 'github_inspect_public_source', 'github_inspect_source'].includes(entry.name) &&
+    entry.seq > retrieval.seq && entry.input?.source !== 'operator_observation_bind');
   const literal = object.locator.replace(/^\/+/, '') || 'index';
   const literalMiss = currentInvocationEntries(journal).some(entry =>
     entry?.kind === 'tool' && ['source_read', 'workspace_read_file'].includes(entry.name) &&
@@ -673,7 +682,7 @@ export async function deriveOperatorInvestigationResult({
         schema: INVESTIGATION_RESULT_SCHEMA, status: 'completed', conclusion: 'implementation_located',
         object, implementation: located.implementation, live, recovered: literalMiss,
         observations: 1, modelCalls: 0, latencyMs: Date.now() - started, falseConclusion: false,
-        skillUsed: false, selectedExperimentId: 'content_search', receiptIds: [receipt.id],
+        skillUsed, selectedExperimentId: 'content_search', receiptIds: [receipt.id],
         authority: 'observation_only', grantsPermission: false
       });
     }
@@ -683,7 +692,7 @@ export async function deriveOperatorInvestigationResult({
     schema: INVESTIGATION_RESULT_SCHEMA, status: 'failed',
     conclusion: literalMiss ? 'object_absent_after_literal_miss' : 'investigation_unresolved',
     object, implementation: null, live, recovered: false, observations: 1, modelCalls: 0,
-    latencyMs: Date.now() - started, falseConclusion: literalMiss, skillUsed: false,
+    latencyMs: Date.now() - started, falseConclusion: literalMiss, skillUsed,
     selectedExperimentId: null, receiptIds: [], authority: 'observation_only', grantsPermission: false
   });
 }

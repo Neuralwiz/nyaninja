@@ -1,0 +1,34 @@
+{
+  "status": "UNAPPROVED_SOURCE_MEASUREMENTS_ONLY",
+  "commit": "fb2cc7f37893e971c71b60e058978ad12f39a89b",
+  "files": {
+    "EVALUATOR": "src/repair/route-segment-evaluator.mjs",
+    "VERIFIER": "scripts/verify-self-repair-proof.mjs",
+    "ADAPTER_SOURCE": "scripts/run-self-repair-proof.mjs",
+    "RUNNER": "src/repair/bubblewrap-executor.mjs",
+    "CONFORMANCE_EVALUATOR": "src/core/adapter-conformance.mjs"
+  },
+  "probes": [
+    {
+      "id": "bubblewrap/network-filesystem-host-isolation-v1",
+      "capabilityId": "sandbox.isolation"
+    }
+  ],
+  "environment": {
+    "kind": "bubblewrap-linux-userns-v1",
+    "filesystem": "read-only candidate workspace; read-only system mounts; 64 MiB tmpfs /tmp; host home not mounted",
+    "network": "unshared network namespace; no outbound network route",
+    "processes": "isolated PID namespace; uid/gid 65534; nested user namespaces disabled; all capabilities dropped; CPU, address-space, file-size, process-count and descriptor limits; hard timeout",
+    "credentials": "cleared environment with explicit allowlist; no model, GitHub, or Cloudflare secrets",
+    "evaluator": "trusted host-side evaluator; candidate runs in a separate sandbox process"
+  },
+  "measured": {
+    "EVALUATOR": "244e6f53652055f0f864d8a9417625d1b116cfdb8bc7772888fb0f8a663c8e2a",
+    "VERIFIER": "180d26f6bcf98464fbe13823589172774ab6ad58beb39fc70f62010db4c0641d",
+    "ADAPTER_SOURCE": "0317c6e7c083cda8d99377d971f6e5f467c745f21daa37975932c8c10b7672a6",
+    "RUNNER": "8cacf3e148eb5ef12f3a38822d915fd83be239353d69f1c826e2d9e6ff7a02d8",
+    "CONFORMANCE_EVALUATOR": "e5b4dfe3445d9e69113a2b72bb7af930080ab5eb46ab0698b4cda12d13e99e46",
+    "PROBE_SUITE": "98fbbb7137dfe12d8e52eba0f0ebe28b1f7fe060e56fbc737ff7a884ca0d688e",
+    "ENVIRONMENT": "97d9ee91dec237d0ee3ca6378af73215a5746dc5fafa3f91bfca8183a65c7b49"
+  }
+}

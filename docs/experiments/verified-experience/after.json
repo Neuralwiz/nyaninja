@@ -1,0 +1,86 @@
+{
+  "schema": "nyaninja/cognitive-flywheel-proof/v1",
+  "modelCalls": 0,
+  "liveDelegatedIntelligence": "not_run",
+  "liveHealthObservation": {
+    "status": "observed",
+    "tag": "9a1e2ecfd2d3a5a630719ccdc36dfeca5b800be2",
+    "ok": true
+  },
+  "baseline": {
+    "correct": false,
+    "falseConclusion": true,
+    "observations": 2,
+    "latencyMs": 15
+  },
+  "recovered": {
+    "correct": true,
+    "observations": 1,
+    "latencyMs": 132,
+    "skillStatus": "proven_in_scope"
+  },
+  "degradedRejected": true,
+  "pulse": {
+    "first": "completed",
+    "afterFriction": "completed",
+    "nextQuestionId": "friction-missing-capability"
+  },
+  "restartReuse": {
+    "skills": 1,
+    "correct": true,
+    "modelSawSkill": true,
+    "laterClosed": "passed",
+    "predictionResolved": true
+  },
+  "generalization": {
+    "discoveryCorrect": 3,
+    "holdoutCorrect": 2,
+    "holdoutCases": 2
+  },
+  "negativeTransfer": {
+    "degradedReuse": true,
+    "withheldAfterWorsening": true
+  },
+  "strategyComparison": {
+    "causalStatus": "admitted",
+    "selectedCandidateId": "content-recovery",
+    "degradedEligible": false
+  },
+  "cost": {
+    "baselineObservations": 2,
+    "recoveredObservations": 1,
+    "laterObservations": 1,
+    "modelCalls": 0
+  },
+  "latencyMs": {
+    "baseline": 15,
+    "recovered": 132,
+    "later": 92
+  },
+  "informationGain": {
+    "baselineFalseConclusion": true,
+    "recoveredImplementation": "src/runner/worker-api.mjs",
+    "laterImplementation": "src/runner/worker-api.mjs"
+  },
+  "calibration": {
+    "recorded": 2,
+    "resolved": 2,
+    "hitRate": 0.5
+  },
+  "frontierSelected": [
+    "live-model-skill-reuse",
+    "health-literal-miss"
+  ],
+  "persistedRecords": 9,
+  "gates": {
+    "baselineFailed": true,
+    "recoveredPassed": true,
+    "degradedRejected": true,
+    "pulseWokeOnFriction": true,
+    "restartReuse": true,
+    "causalHoldout": true,
+    "evolutionRejectedDegraded": true,
+    "worsenedReuseWithheld": true
+  },
+  "passed": true
+}

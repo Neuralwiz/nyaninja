@@ -36,8 +36,14 @@ function experienceWindow(entries, limit) {
   // The externally submitted signal arrives after Operator consolidation.
   // Include its receipt in the identity without counting it as task success.
   const friction = entries.filter(row => row?.kind === 'cognition' && row.name === 'friction.observation').slice(-limit);
-  const sourceDigest = friction.length ? digest({ sourceRefs, friction: friction.map(row => row.hash) }) : digest(sourceRefs);
-  return { source, sourceRefs, sourceDigest, friction };
+  const attribution = [...entries].reverse().find(row =>
+    row?.kind === 'cognition' && row.name === 'cognition.skill_attribution') ?? null;
+  const sourceDigest = digest({
+    sourceRefs,
+    friction: friction.map(row => row.hash),
+    attribution: attribution?.hash ?? null
+  });
+  return { source, sourceRefs, sourceDigest, friction, attribution };
 }
 
 /**
@@ -91,6 +97,8 @@ export async function consolidateMissionExperience({ journal, limit = 500 } = {}
       unknown: group.unknown, latestStatus: group.latestStatus,
       recovered: group.latestCategory === 'success' && group.failure + group.unknown > 0
     }));
+  const attribution = [...journal.entries].reverse().find(entry =>
+    entry?.kind === 'cognition' && entry?.name === 'cognition.skill_attribution') ?? null;
   const summary = Object.freeze({
     schema: 'nyaninja/experience-summary/v1',
     sourceCount: source.length,
@@ -102,6 +110,15 @@ export async function consolidateMissionExperience({ journal, limit = 500 } = {}
     unverifiedFrictionCount: friction.filter(entry => entry.output?.status !== 'verified_against_journal').length,
     semanticallySupportedFrictionCount: friction.filter(entry => entry.output?.claimSupport === 'supported').length,
     frictionClaimStatus: 'hypothesis',
+    skillAttribution: attribution ? Object.freeze({
+      retrieved: attribution.output?.retrieved === true,
+      selected: attribution.output?.selected === true,
+      applied: attribution.output?.applied === true,
+      verifiedEffect: attribution.output?.verifiedEffect === true,
+      falseAttribution: attribution.output?.falseAttribution === true,
+      negativeTransfer: attribution.output?.negativeTransfer === true,
+      receiptId: attribution.id
+    }) : null,
     causalClaims: Object.freeze([]),
     strategyPromotions: 0,
     projectMemoryWrites: 0

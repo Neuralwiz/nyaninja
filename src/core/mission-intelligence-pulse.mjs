@@ -17,6 +17,7 @@ const WAKE_COGNITION = new Set([
   'cognition.skill_outcome',
   'cognition.skill_admitted',
   'cognition.skill_reverification',
+  'cognition.skill_attribution',
   'cognition.flywheel_closed'
 ]);
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -93,6 +94,23 @@ function frontierFromJournal(journal, prediction) {
       id: 'source-evidence',
       question: 'How can a failed or incomplete source read change the knowledge state and recover with an authorized alternative before any root-cause claim?',
       frequency: 0.85, consequence: 0.9, uncertainty: 0.7, potentialImprovement: 0.8, experimentCostUnits: 1
+    });
+  }
+  const attribution = [...journal.entries].reverse().find(entry =>
+    entry?.kind === 'cognition' && entry?.name === 'cognition.skill_attribution');
+  if (attribution?.output?.falseAttribution === true ||
+      (attribution?.output?.retrieved === true && attribution?.output?.applied !== true)) {
+    questions.push({
+      id: 'skill-retrieved-not-applied',
+      question: 'Why did a retrieved verified skill fail to change the next observation, and what evidence would show actual application?',
+      frequency: 0.7, consequence: 0.8, uncertainty: 0.75, potentialImprovement: 0.7, experimentCostUnits: 1
+    });
+  }
+  if (attribution?.output?.negativeTransfer === true) {
+    questions.push({
+      id: 'skill-negative-transfer',
+      question: 'Did applying a previously verified skill worsen the independently checked outcome, and should reuse stay withheld until re-verification?',
+      frequency: 0.65, consequence: 0.9, uncertainty: 0.7, potentialImprovement: 0.75, experimentCostUnits: 1
     });
   }
   if (prediction.blockers.some(item => item.id === 'github-rate-limit')) {
@@ -193,6 +211,29 @@ export async function runMissionIntelligencePulse({
     });
   }
 
+  const prediction = predictCapabilityBlockers({
+    receipts: journal.entries, availableTools, connection, remainingUsd
+  });
+  if (!verifyPredictiveCapability(prediction)) fail('INTELLIGENCE_PULSE_PREDICTION_INVALID');
+  const failures = journal.entries.filter(entry =>
+    ['failed', 'blocked', 'unknown'].includes(entry.status)).length;
+  const verifiedFriction = journal.entries.filter(entry =>
+    entry?.kind === 'cognition' && entry?.name === 'friction.observation' &&
+    entry.output?.status === 'verified_against_journal').length;
+  const productGaps = productGapFrontierQuestions(journal).length;
+  const skillReverify = journal.entries.filter(entry =>
+    entry?.kind === 'cognition' && entry?.name === 'cognition.skill_reverification').length;
+  const attributionGap = journal.entries.some(entry =>
+    entry?.kind === 'cognition' && entry?.name === 'cognition.skill_attribution' &&
+    (entry.output?.falseAttribution === true || entry.output?.negativeTransfer === true ||
+      (entry.output?.retrieved === true && entry.output?.applied !== true)));
+  if (failures < 1 && prediction.blockers.length < 1 && verifiedFriction < 1 && productGaps < 1 &&
+      skillReverify < 1 && !attributionGap) {
+    return Object.freeze({
+      status: 'idle', reason: 'no_competence_gap', pulseId: id, sourceDigest, evidenceDigest, modelCalls: 0
+    });
+  }
+
   const fence = typeof leaseFence === 'string' && leaseFence.trim()
     ? leaseFence.trim().slice(0, 120)
     : ('pulse-lease-' + id + '-' + randomUUID());
@@ -207,24 +248,6 @@ export async function runMissionIntelligencePulse({
     return Object.freeze({
       status: 'leased', pulseId: id, evidenceDigest,
       leaseFence: owner.output.leaseFence, leaseExpiresAt: owner.output.leaseExpiresAt, modelCalls: 0
-    });
-  }
-
-  const prediction = predictCapabilityBlockers({
-    receipts: journal.entries, availableTools, connection, remainingUsd
-  });
-  if (!verifyPredictiveCapability(prediction)) fail('INTELLIGENCE_PULSE_PREDICTION_INVALID');
-  const failures = journal.entries.filter(entry =>
-    ['failed', 'blocked', 'unknown'].includes(entry.status)).length;
-  const verifiedFriction = journal.entries.filter(entry =>
-    entry?.kind === 'cognition' && entry?.name === 'friction.observation' &&
-    entry.output?.status === 'verified_against_journal').length;
-  const productGaps = productGapFrontierQuestions(journal).length;
-  const skillReverify = journal.entries.filter(entry =>
-    entry?.kind === 'cognition' && entry?.name === 'cognition.skill_reverification').length;
-  if (failures < 1 && prediction.blockers.length < 1 && verifiedFriction < 1 && productGaps < 1 && skillReverify < 1) {
-    return Object.freeze({
-      status: 'idle', reason: 'no_competence_gap', pulseId: id, sourceDigest, evidenceDigest, modelCalls: 0
     });
   }
 

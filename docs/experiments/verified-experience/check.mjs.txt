@@ -1,0 +1,17 @@
+import {admit} from './queue.mjs';
+import assert from 'node:assert/strict';
+const cases=[
+[[],0,[]],
+[[['a',1],['b',0]],0,['b']],
+[[['a',40],['b',25],['a',5],['a',0],['c',1]],30,['b','a']],
+[[[0,4],['0',1],[0,2]],5,[0,'0']],
+[[['z',1],['z',1],['c',2]],3,['z','c']],
+[[['a',10],['a',8],['c',6],['a',1]],7,['c','a']],
+[[['a',4],['b',2],['c',1]],4,['a']],
+[[['a',1],['b',0],['a',0],['c',0]],1,['a','b','c']]
+];
+for (const [pairs,budget,expected] of cases){
+const jobs=Object.freeze(pairs.map(([id,cost])=>Object.freeze({id,cost})));
+assert.deepEqual(admit(jobs,budget),expected);
+}
+console.log(cases.length,'passed');

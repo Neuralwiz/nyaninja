@@ -236,13 +236,19 @@ await restarted.journal.append({
   input: { goalDigest: digest(laterGoal) },
   output: { skillIds: laterSkills.map(item => item.skillId), authority: 'reference_only' }
 });
+await restarted.journal.append({
+  kind: 'tool', name: 'workspace_search', status: 'ok',
+  input: { query: laterGoal },
+  output: { matchCount: 0, matches: [], digest: digest('applied-empty-search') }
+});
 const worsened = await runInvestigation({
   goal: laterGoal, journal: restarted.journal, observer, mode: 'baseline',
   projectId: 'project-flywheel-proof'
 });
 const degradedReuse = await closeCognitiveFlywheel({
   journal: restarted.journal, skillEngine: restarted.cognitiveSkillEngine,
-  projectId: 'project-flywheel-proof', goal: laterGoal, observer, investigationResult: worsened
+  projectId: 'project-flywheel-proof', goal: laterGoal, observer,
+  investigationResult: worsened
 });
 const withheld = await restarted.cognitiveSkillEngine.retrieveSkills({ query: laterGoal });
 

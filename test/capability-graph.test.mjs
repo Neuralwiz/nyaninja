@@ -60,10 +60,10 @@ test('capability path queries are bounded and reject unknown nodes', () => {
 test('runtime exposes the real readiness-to-reality-to-scheduler capability chain without granting authority', () => {
   const runtime = createNyaNinjaRuntime({ runId: 'capability-graph-runtime' });
   const graph = runtime.getCapabilityGraph();
-  assert.equal(graph.capabilities.length, 10);
-  assert.equal(graph.connections.length, 12);
+  assert.equal(graph.capabilities.length, 11);
+  assert.equal(graph.connections.length, 14);
   assert.deepEqual(findCapabilityPaths(graph, { from: 'cognitive-skill-engine', to: 'agent-loop' }).paths,
-    [['cognitive-skill-engine', 'agent-loop']]);
+    [['cognitive-skill-engine', 'agent-loop'], ['cognitive-skill-engine', 'cognitive-skill-composition', 'agent-loop']]);
   assert.deepEqual(findCapabilityPaths(graph, { from: 'predictive-reality', to: 'agent-loop' }).paths,
     [['predictive-reality', 'agent-loop']]);
   assert.deepEqual(findCapabilityPaths(graph, { from: 'run-journal', to: 'predictive-reality' }).paths[0],

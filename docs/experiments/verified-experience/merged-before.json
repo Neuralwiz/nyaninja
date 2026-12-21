@@ -1,0 +1,86 @@
+{
+  "schema": "nyaninja/cognitive-flywheel-proof/v1",
+  "modelCalls": 0,
+  "liveDelegatedIntelligence": "not_run",
+  "liveHealthObservation": {
+    "status": "observed",
+    "tag": "9a1e2ecfd2d3a5a630719ccdc36dfeca5b800be2",
+    "ok": true
+  },
+  "baseline": {
+    "correct": false,
+    "falseConclusion": true,
+    "observations": 2,
+    "latencyMs": 12
+  },
+  "recovered": {
+    "correct": true,
+    "observations": 1,
+    "latencyMs": 129,
+    "skillStatus": "proven_in_scope"
+  },
+  "degradedRejected": true,
+  "pulse": {
+    "first": "completed",
+    "afterFriction": "completed",
+    "nextQuestionId": "friction-missing-capability"
+  },
+  "restartReuse": {
+    "skills": 1,
+    "correct": true,
+    "modelSawSkill": false,
+    "laterClosed": "passed",
+    "predictionResolved": true
+  },
+  "generalization": {
+    "discoveryCorrect": 2,
+    "holdoutCorrect": 1,
+    "holdoutCases": 2
+  },
+  "negativeTransfer": {
+    "degradedReuse": true,
+    "withheldAfterWorsening": true
+  },
+  "strategyComparison": {
+    "causalStatus": "rejected",
+    "selectedCandidateId": "content-recovery",
+    "degradedEligible": false
+  },
+  "cost": {
+    "baselineObservations": 2,
+    "recoveredObservations": 1,
+    "laterObservations": 1,
+    "modelCalls": 0
+  },
+  "latencyMs": {
+    "baseline": 12,
+    "recovered": 129,
+    "later": 95
+  },
+  "informationGain": {
+    "baselineFalseConclusion": true,
+    "recoveredImplementation": "src/runner/worker-api.mjs",
+    "laterImplementation": "src/runner/worker-api.mjs"
+  },
+  "calibration": {
+    "recorded": 3,
+    "resolved": 3,
+    "hitRate": 0.6666666666666666
+  },
+  "frontierSelected": [
+    "live-model-skill-reuse",
+    "health-literal-miss"
+  ],
+  "persistedRecords": 9,
+  "gates": {
+    "baselineFailed": true,
+    "recoveredPassed": true,
+    "degradedRejected": true,
+    "pulseWokeOnFriction": true,
+    "restartReuse": false,
+    "causalHoldout": false,
+    "evolutionRejectedDegraded": true,
+    "worsenedReuseWithheld": true
+  },
+  "passed": false
+}

@@ -8,7 +8,7 @@ Status: wiring over the existing Operator, RunJournal, Pattern Engine, Cognitive
 
 A real failure is the literal path miss. Recovery is a different observation class. A degraded strategy that repeats the failed literal read stays unverified and is not admitted. Causal Learning admits the recovery only when discovery and unseen holdout cases agree. Evolution Cycle compares the recovered strategy with the degraded repeat and does not promote repository changes.
 
-If later reuse worsens the verified outcome, the skill is marked for re-verification and withheld from retrieval.
+Skill use is attributed in four stages: retrieved, selected, applied and verified effect. Retrieval or prompt injection alone is not application. Application requires the Operator or investigation runtime to use the skill strategy, for example a content search after retrieval. A verified effect requires application plus independent verification. If a skill is retrieved and the run still completes without applying it, that is false attribution and is not counted as improvement. If later application worsens the verified outcome, the skill is marked for re-verification and withheld from retrieval.
 
 ## Connection map
 
@@ -23,7 +23,8 @@ If later reuse worsens the verified outcome, the skill is marked for re-verifica
 | Independently verified recovery | Cognitive Skill Engine | Admission fail-closed without re-observation |
 | Proven skill | Project Memory | Same project/tenant restore after restart |
 | Restored skill | Operator | Retrieval is journaled as untrusted reference data |
-| Later worsened outcome | Skill lifecycle | Re-verification; reuse limited |
+| Retrieved skill | Cognitive Attribution | Selection, application and verified effect stay separate receipts |
+| Later worsened outcome | Skill lifecycle | Re-verification only after the skill was applied; reuse limited |
 | Project workspace | Investigation observer | Project runtime can re-read workspace files for independent verification |
 
 ## Pulse wake
@@ -32,7 +33,7 @@ Pulse identity follows an evidence digest of tool receipts plus later cognition 
 
 ## Cognitive Compiler
 
-The existing skill engine already stores typed, bounded investigation strategies: preconditions, primitives, cost profile, validity scope and frozen verification requirements. `composeSkills` combines only proven skills. That is the current compiler surface. A broader compiler that emits executable plans remains unimplemented; skills stay reference-only and cannot grant permission or skip verification.
+The existing skill engine already stores typed, bounded investigation strategies: preconditions, primitives, cost profile, validity scope and frozen verification requirements. `composeSkills` combines only proven skills. The Capability Graph describes that composition as a reference-only path into the Operator. The graph does not execute skills. A broader compiler that emits executable plans remains unimplemented; skills stay reference-only and cannot grant permission or skip verification.
 
 ## Trust boundary
 
@@ -50,8 +51,11 @@ The existing skill engine already stores typed, bounded investigation strategies
 
 ## Remaining gaps
 
-- Operator `runAgent` now binds a finished investigation goal to an investigation result only when a successful current-invocation tool observation identifies the independently located implementation. A file listing, a failed read, a final answer, a guessed path, or a literal miss stays unverified and is not admitted.
+- Operator `runAgent` binds a finished investigation goal to an investigation result only when a successful current-invocation tool observation identifies the independently located implementation. A file listing, a failed read, a final answer, a guessed path, or a literal miss stays unverified and is not admitted.
+- Skill application requires a successful content search after retrieval, or an investigation result that itself records `skillUsed`. A failed search after retrieval is not application.
 - Live Delegated Intelligence measurement stays `not_run` without an isolated project grant.
 - Skeptic Ratchet and Product Reality Loop still run on their existing game/product paths; they are not yet the investigation flywheel's promotion gate.
 - Mission worker execution still depends on the shared project runtime; ephemeral Worker runtimes without a project stay fail-closed for skill admission.
-- Capability Graph still describes composition; it does not invoke the flywheel.
+- Capability Graph describes skill retrieval and proven-skill composition; it does not invoke the flywheel or execute a composed strategy.
+- The skill engine currently crystallizes one investigation-recovery skill, so a two-skill composition stays unavailable until a second independently proven skill exists.
+- Live same-model measurement with and without verified skills stays `not_run` without an isolated project grant.
