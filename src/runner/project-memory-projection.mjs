@@ -58,6 +58,7 @@ export function projectChatMessagesFromEvents(events, limit = 80) {
         role: 'assistant', content: payload.message.slice(0, 12_000),
         occurredAt: event.occurredAt ?? null,
         status: typeof payload.status === 'string' ? payload.status : 'unknown',
+        ...(payload.chatAsset && typeof payload.chatAsset === 'object' && typeof payload.chatAsset.path === 'string' ? { chatAsset: payload.chatAsset } : {}),
         ownerApprovals: Array.isArray(payload.ownerApprovals) ? payload.ownerApprovals
           .filter(item => item && typeof item.permitId === 'string' &&
             /^[A-Za-z0-9_-]{16,80}$/.test(item.permitId) &&

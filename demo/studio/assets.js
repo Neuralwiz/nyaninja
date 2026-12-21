@@ -29,7 +29,9 @@ function textNode(tag,className,value){
 function askToEdit(asset){
   const input=$("#commandInput");
   if(!input)return;
-  input.value="Hjälp mig att förbättra asseten "+asset.assetId+" ("+asset.path+"). Granska först hur den används i det aktuella projektet och föreslå en ändring innan du genererar eller skriver över något.";
+  input.value=String(asset.role||"").startsWith("chat-asset:")
+    ?"Ändra den sparade modellen "+(String(asset.role).split(":").slice(15).join(":")||asset.assetId)+"."
+    :"Hjälp mig att förbättra asseten "+asset.assetId+" ("+asset.path+"). Granska först hur den används i det aktuella projektet och föreslå en ändring innan du genererar eller skriver över något.";
   input.dispatchEvent(new Event("input",{bubbles:true}));
   close();input.focus();input.setSelectionRange(input.value.length,input.value.length);
 }
@@ -55,9 +57,10 @@ function render(payload){
     if(typeof asset.previewUrl==="string"&&/^\/v1\/projects\/[a-f0-9]{32}\/preview-file\/[A-Za-z0-9_-]{43}\//.test(asset.previewUrl)){
       const img=document.createElement("img");img.loading="lazy";img.alt=asset.role||asset.assetId;
       img.src=asset.previewUrl;img.addEventListener("error",()=>{img.remove();media.append(textNode("span","asset-file-icon","Bildförhandsvisning utgången"));},{once:true});media.append(img);
-    }else media.append(textNode("span","asset-file-icon",String(asset.contentType||"Fil").replace(/^image\//,"Bild · ")));
+    }else media.append(textNode("span","asset-file-icon",asset.contentType==="model/gltf-binary"?"3D-modell":String(asset.contentType||"Fil").replace(/^image\//,"Bild · ")));
     const details=textNode("div","asset-card-details","");
-    const title=textNode("strong","asset-card-title",asset.role||asset.assetId);
+    const chatName=String(asset.role||"").startsWith("chat-asset:")?String(asset.role).split(":").slice(15).join(":"):"";
+    const title=textNode("strong","asset-card-title",chatName||asset.role||asset.assetId);
     const identity=textNode("span","asset-card-identity",asset.assetId+" · "+(asset.scope||"game")+" · v"+(asset.version??"?"));
     const path=textNode("code","asset-card-path",asset.path);
     const meta=textNode("span","asset-card-meta",formatBytes(asset.size)+" · "+(asset.contentType||"okänd typ"));

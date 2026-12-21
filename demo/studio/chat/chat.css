@@ -1,6 +1,21 @@
 /* Live activity that Studio does not already own. Shared tokens live in studio.css.
    Plan, sources and suggestions stay in studio.css so the conversation has one finish. */
 
+.chat-asset { display: flex; flex-direction: column; gap: 8px; margin: 10px 0 4px; }
+.chat-asset-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.chat-asset-head strong { color: var(--text-1); font-size: var(--fs-md); font-weight: 650; }
+.chat-asset-head span { color: var(--text-3); font-size: var(--fs-xs); }
+.chat-asset-open { margin-left: auto; border: 0; background: transparent; color: var(--text-2); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
+.chat-asset-canvas { display: block; width: 100%; height: 280px; border-radius: 16px; background: #111318; touch-action: none; }
+.chat-asset.is-open .chat-asset-canvas { height: min(72vh, 640px); }
+.chat-asset-clips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chat-asset-clip { border: 0; border-radius: 999px; padding: 4px 10px; background: var(--ink-2); color: var(--text-2); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
+.chat-asset-clip[aria-pressed="true"] { color: var(--text-1); background: var(--ink-3); }
+@media (max-width: 700px) {
+  .chat-asset-canvas { height: 240px; }
+  .chat-asset.is-open .chat-asset-canvas { height: min(68vh, 520px); }
+}
+
 .turn-work, .activity-group {
   margin: 2px 0 8px;
   padding: 0;

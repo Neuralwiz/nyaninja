@@ -2186,12 +2186,17 @@ async function refreshMissionProof(assistant,missionId){
   renderMissionProof(assistant,null);
  }
 }
+function showChatAsset(assistant,asset){
+ if(!assistant||!asset||typeof asset.path!=="string")return;
+ import("./asset-chat.js").then(module=>module.renderChatAsset(assistant,asset)).catch(()=>{});
+}
 function finishChatResponse(assistant,body,meta,{recovered=false}={}){
  if(pendingHandoff?.assistant===assistant)endHandoffWaiting("ended");
  if(body._renderTimer)clearTimeout(body._renderTimer);if(body._frame)cancelAnimationFrame(body._frame);body._renderTimer=0;body._frame=0;
  body.classList.remove("is-draft");
  renderChatMarkdown(body,typeof meta.answer==="string"?normalizeChatSpacing(meta.answer):body._raw?draftText(body._raw):chatBodyText(body));
  for(const approval of Array.isArray(meta.ownerApprovals)?meta.ownerApprovals:[])renderOwnerApproval(assistant,approval);
+ if(meta.chatAsset)showChatAsset(assistant,meta.chatAsset);
  // One honest state: the moment the answer is final, nothing keeps claiming the run is still working.
  $("#commandInput").placeholder=meta.status==="awaiting_approval"?APPROVAL_WAITING_PLACEHOLDER:defaultCommandPlaceholder;
  if(!assistant._turn)createTurn(assistant,{live:false});
@@ -2412,6 +2417,7 @@ async function restoreChatSession({showError=false}={}){
     for(const card of log.querySelectorAll(".approval-card"))card.dataset.supersededOnLoad="true";
     lastAssistant=item;lastAssistant._savedStatus=typeof message.status==="string"?message.status:null;
     for(const approval of message.ownerApprovals||[])renderOwnerApproval(item,approval);
+    if(message.chatAsset)showChatAsset(item,message.chatAsset);
    }else for(const card of log.querySelectorAll(".approval-card"))card.dataset.supersededOnLoad="true";
    if(message.imageAttached===true){const attachment=document.createElement("span");attachment.className="chat-receipt";attachment.textContent=message.attachmentAvailable===true?"Skärmbild sparad privat · kan användas vid återupptagning":"Skärmbild bifogad · behöver bifogas igen för en ny körning";item.append(attachment);}
    chatHistory.push({role:message.role,content:clipHistoryContent(message.content)});
