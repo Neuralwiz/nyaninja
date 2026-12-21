@@ -267,3 +267,252 @@ export function unsubstantiatedSourceClaim(text, receipts = []) {
   }
   return null;
 }
+
+export const OBSERVATION_WORKING_SET_SCHEMA = 'nyaninja/observation-working-set/v1';
+const WORKSPACE_READ_TOOLS = new Set(['workspace_read_file', 'mission_workspace_read']);
+const WORKSPACE_MUTATION_TOOLS = new Set([
+  'workspace_write_file', 'workspace_apply_edits', 'workspace_delete_file',
+  'workspace_append_file', 'workspace_restore_file', 'workspace_edit_file',
+  'product_source_save_patch'
+]);
+const CHECK_TOOLS = new Set(['terminal_exec', 'project_build', 'run_tests']);
+const SHA256 = /^[a-f0-9]{64}$/;
+const COMMIT = /^[a-f0-9]{7,64}$/i;
+const clip = (value, max = 160) => typeof value === 'string' ? value.trim().slice(0, max) : null;
+
+function observationPath(entry) {
+  return clip(entry?.output?.path ?? entry?.input?.path, 240);
+}
+
+function observationExcerpt(output) {
+  if (typeof output?.content === 'string' && output.content) return output.content.replace(/\s+/g, ' ').trim().slice(0, 180);
+  if (Array.isArray(output?.matches) && output.matches.length) {
+    return output.matches.slice(0, 3).map(item =>
+      [item?.path, item?.line, item?.text].filter(value => value != null && value !== '').join(':')
+    ).join(' | ').slice(0, 180);
+  }
+  return null;
+}
+
+function workspaceObservation(entry) {
+  if (entry?.kind !== 'tool' || entry.status !== 'ok' || !WORKSPACE_READ_TOOLS.has(entry.name)) return null;
+  const output = isRecord(entry.output) ? entry.output : {};
+  const path = observationPath(entry);
+  if (!path || typeof output.content !== 'string') return null;
+  const sha256 = SHA256.test(output.sha256 ?? '') ? output.sha256 : null;
+  return {
+    kind: 'workspace_file',
+    tool: entry.name,
+    path,
+    receiptId: clip(entry.id, 40),
+    sha256,
+    version: Number.isSafeInteger(output.version) ? output.version : null,
+    offset: Number.isSafeInteger(output.offset) ? output.offset : (Number.isSafeInteger(entry.input?.offset) ? entry.input.offset : 0),
+    workspaceRevision: Number.isSafeInteger(output.workspaceRevision) ? output.workspaceRevision : null,
+    excerpt: observationExcerpt(output),
+    identity: 'ws:' + path + ':' + (sha256 ?? 'unknown') + ':' + (Number.isSafeInteger(output.offset) ? output.offset : 0)
+  };
+}
+
+function githubObservation(entry) {
+  if (entry?.kind !== 'tool' || entry.status !== 'ok' || !SOURCE_TOOLS.has(entry.name)) return null;
+  if (!sourceWasRead(entry)) return null;
+  const output = isRecord(entry.output) ? entry.output : {};
+  const repository = clip(output.repository ?? entry.input?.repository, 201);
+  const commitSha = COMMIT.test(output.commitSha ?? '') ? output.commitSha : null;
+  const path = observationPath(entry);
+  const query = clip(output.query ?? entry.input?.query, 80);
+  if (!repository || (!path && !query)) return null;
+  const startLine = Number.isSafeInteger(output.startLine) ? output.startLine : (Number.isSafeInteger(entry.input?.startLine) ? entry.input.startLine : null);
+  return {
+    kind: 'github_source',
+    tool: entry.name,
+    path: path ?? null,
+    query: query ?? null,
+    receiptId: clip(entry.id, 40),
+    repository,
+    commitSha,
+    startLine,
+    excerpt: observationExcerpt(output),
+    identity: 'gh:' + repository + ':' + (commitSha ?? 'unknown') + ':' + (path ?? query) + ':' + (startLine ?? 0)
+  };
+}
+
+function searchObservation(entry) {
+  if (entry?.kind !== 'tool' || entry.status !== 'ok' || entry.name !== 'workspace_search') return null;
+  const output = isRecord(entry.output) ? entry.output : {};
+  if (!Array.isArray(output.matches) || !output.matches.length) return null;
+  const query = clip(entry.input?.query ?? output.query, 160);
+  if (!query) return null;
+  return {
+    kind: 'workspace_search',
+    tool: entry.name,
+    path: null,
+    query,
+    receiptId: clip(entry.id, 40),
+    workspaceRevision: Number.isSafeInteger(output.workspaceRevision) ? output.workspaceRevision : null,
+    excerpt: observationExcerpt(output),
+    identity: 'search:' + query + ':' + (clip(entry.input?.pathPrefix, 120) ?? '')
+  };
+}
+
+function mutatedPaths(entry) {
+  if (entry?.kind !== 'tool' || !WORKSPACE_MUTATION_TOOLS.has(entry.name)) return [];
+  if (!['ok', 'unknown'].includes(entry.status)) return [];
+  const paths = [];
+  const single = clip(entry.output?.path ?? entry.input?.path, 240);
+  if (single) paths.push(single);
+  if (Array.isArray(entry.input?.edits)) {
+    for (const edit of entry.input.edits.slice(0, 24)) {
+      const path = clip(edit?.path, 240);
+      if (path) paths.push(path);
+    }
+  }
+  if (Array.isArray(entry.output?.files)) {
+    for (const file of entry.output.files.slice(0, 24)) {
+      const path = clip(typeof file === 'string' ? file : file?.path, 240);
+      if (path) paths.push(path);
+    }
+  }
+  return [...new Set(paths)];
+}
+
+/**
+ * Receipt-derived observation working set for the existing Operator loop.
+ * Recomputed from the current journal. It is not a memory store, not permission
+ * and not proof. Observations become stale when revision, commit or file hash change.
+ */
+export function composeObservationWorkingSet({
+  receipts = [],
+  workspaceRevision = null,
+  repository = null,
+  sourceCommitSha = null
+} = {}) {
+  const rows = Array.isArray(receipts) ? receipts : [];
+  const retained = [];
+  const invalidated = [];
+  const seen = new Map();
+  let repeatedIdenticalReads = 0;
+  let lastRepository = clip(repository, 201);
+  let lastCommit = COMMIT.test(sourceCommitSha ?? '') ? sourceCommitSha : null;
+  const currentRevision = Number.isSafeInteger(workspaceRevision) && workspaceRevision >= 0 ? workspaceRevision : null;
+  const latestShaByPath = new Map();
+  const mutated = new Map();
+
+  for (const entry of rows) {
+    if (entry?.kind === 'tool' && entry.status === 'ok' && entry.name === 'github_diagnose_source' && isRecord(entry.output)) {
+      lastRepository = clip(entry.output.repository, 201) ?? lastRepository;
+      if (COMMIT.test(entry.output.commitSha ?? '')) lastCommit = entry.output.commitSha;
+    }
+    const github = githubObservation(entry);
+    if (github?.commitSha) {
+      lastRepository = github.repository ?? lastRepository;
+      lastCommit = github.commitSha;
+    }
+    const workspace = workspaceObservation(entry);
+    if (workspace?.path && workspace.sha256) latestShaByPath.set(workspace.path, workspace.sha256);
+    for (const path of mutatedPaths(entry)) mutated.set(path, entry.id ?? true);
+  }
+
+  for (const entry of rows) {
+    const observation = workspaceObservation(entry) ?? githubObservation(entry) ?? searchObservation(entry);
+    if (!observation) continue;
+    let staleReason = null;
+    if (observation.kind === 'workspace_file') {
+      if (currentRevision !== null && observation.workspaceRevision !== null && observation.workspaceRevision !== currentRevision) {
+        staleReason = 'workspace_revision_changed';
+      } else if (observation.path && mutated.has(observation.path)) {
+        staleReason = 'file_mutated';
+      } else if (observation.path && observation.sha256 && latestShaByPath.get(observation.path) &&
+          latestShaByPath.get(observation.path) !== observation.sha256) {
+        staleReason = 'file_hash_changed';
+      }
+    } else if (observation.kind === 'github_source') {
+      if (lastCommit && observation.commitSha && observation.commitSha !== lastCommit) staleReason = 'commit_changed';
+      else if (lastRepository && observation.repository && observation.repository !== lastRepository) staleReason = 'repository_changed';
+    } else if (observation.kind === 'workspace_search' && currentRevision !== null &&
+        observation.workspaceRevision !== null && observation.workspaceRevision !== currentRevision) {
+      staleReason = 'workspace_revision_changed';
+    }
+    if (staleReason) {
+      invalidated.push({ ...observation, staleReason });
+      continue;
+    }
+    const prior = seen.get(observation.identity);
+    if (prior) {
+      repeatedIdenticalReads += 1;
+      retained.splice(retained.findIndex(item => item.identity === observation.identity), 1);
+    }
+    seen.set(observation.identity, observation);
+    retained.push(observation);
+  }
+
+  const source = composeSourceKnowledgeState(rows);
+  const knowledgeGaps = [];
+  if (source.applies && !source.sourceRead) knowledgeGaps.push('source_not_read');
+  if (source.contradicted) knowledgeGaps.push('source_contradicted');
+  const lastWrite = [...rows].reverse().find(entry => entry?.kind === 'tool' && WORKSPACE_MUTATION_TOOLS.has(entry.name) && entry.status === 'ok');
+  if (lastWrite) {
+    const laterCheck = rows.some(entry => entry?.kind === 'tool' && CHECK_TOOLS.has(entry.name) &&
+      typeof entry.seq === 'number' && typeof lastWrite.seq === 'number' ? entry.seq > lastWrite.seq : rows.indexOf(entry) > rows.indexOf(lastWrite));
+    if (!laterCheck) knowledgeGaps.push('check_missing_after_write');
+  }
+  const lastCheck = [...rows].reverse().find(entry => entry?.kind === 'tool' && CHECK_TOOLS.has(entry.name));
+  if (lastCheck && (lastCheck.status !== 'ok' || lastCheck.output?.status === 'failed' ||
+      (Number.isSafeInteger(lastCheck.output?.exitCode) && lastCheck.output.exitCode !== 0))) {
+    knowledgeGaps.push('check_failed');
+  }
+  if (invalidated.length) knowledgeGaps.push('stale_observations_need_reread');
+
+  return Object.freeze({
+    schema: OBSERVATION_WORKING_SET_SCHEMA,
+    identity: Object.freeze({
+      repository: lastRepository,
+      commitSha: lastCommit,
+      workspaceRevision: currentRevision
+    }),
+    retained: Object.freeze(retained.slice(-8).map(item => Object.freeze(item))),
+    invalidated: Object.freeze(invalidated.slice(-4).map(item => Object.freeze({
+      path: item.path, tool: item.tool, receiptId: item.receiptId, staleReason: item.staleReason
+    }))),
+    radar: Object.freeze({
+      repeatedIdenticalReads,
+      retainedCount: retained.length,
+      invalidatedCount: invalidated.length
+    }),
+    knowledgeGaps: Object.freeze([...new Set(knowledgeGaps)].slice(0, 6)),
+    authority: Object.freeze({ authorizesTools: false, claimsSuccess: false })
+  });
+}
+
+export function formatObservationWorkingSet(workingSet) {
+  if (!workingSet || workingSet.schema !== OBSERVATION_WORKING_SET_SCHEMA) return null;
+  const identity = [
+    workingSet.identity.repository ? 'repository ' + workingSet.identity.repository : null,
+    workingSet.identity.commitSha ? 'commit ' + workingSet.identity.commitSha : null,
+    Number.isSafeInteger(workingSet.identity.workspaceRevision) ? 'workspace revision ' + workingSet.identity.workspaceRevision : null
+  ].filter(Boolean).join(', ') || 'unresolved';
+  const retained = workingSet.retained.length
+    ? workingSet.retained.map(item =>
+      (item.receiptId ?? '?') + ' ' + item.tool + ' ' + (item.path ?? item.query ?? '') +
+      (item.sha256 ? ' sha256 ' + item.sha256.slice(0, 12) : '') +
+      (item.commitSha ? ' @' + item.commitSha.slice(0, 12) : '') +
+      (item.excerpt ? ' :: ' + item.excerpt : '')
+    ).join('\n')
+    : '(none still valid)';
+  const stale = workingSet.invalidated.length
+    ? workingSet.invalidated.map(item => (item.path ?? item.tool) + ' (' + item.staleReason + ')').join('; ')
+    : 'none';
+  const gaps = workingSet.knowledgeGaps.length ? workingSet.knowledgeGaps.join(', ') : 'none';
+  return [
+    'OBSERVATION WORKING SET (journal-derived; reuse still-valid receipts; not permission and not proof):',
+    'Identity: ' + identity + '.',
+    'Retained observations:\n' + retained,
+    'Invalidated: ' + stale + '.',
+    'Knowledge gaps: ' + gaps + '.',
+    workingSet.radar.repeatedIdenticalReads
+      ? 'Radar: ' + workingSet.radar.repeatedIdenticalReads + ' repeated identical read(s). Reuse the retained receipt instead of reading the same unchanged source again.'
+      : 'Radar: no repeated identical source reads in the current working set.',
+    'A later mutation, hash change, revision change or commit change invalidates the matching observation. Re-read only then.'
+  ].join('\n');
+}
