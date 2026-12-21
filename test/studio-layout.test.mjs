@@ -433,7 +433,7 @@ test("Studio restores the confirmed open conversation after reload without start
   assert.match(html, /if\(requestedStartupMissionId&&\/\^\[A-Za-z0-9\]/);
   assert.match(html, /if\(prior&&confirmed===prior&&\/\^\[A-Za-z0-9\]/);
   assert.match(html, /if\(!activeMissionId\)return false/, "a first visit has no active Mission to restore");
-  assert.match(html, /void Promise\.resolve\(window\.nyaNinjaWorkspaceReady\)\.catch\(\(\)=>null\)\.then\(\(\)=>restoreChatSession\(\)\)\.then\(async\(\)=>\{renderProjectTitle\(\);await resumeFreshProjectDraft\(\);await loadMissionLibrary\(\);workspacePanel\.refresh\(\);\}\)/);
+  assert.match(html, /void Promise\.resolve\(window\.nyaNinjaWorkspaceReady\)\.catch\(\(\)=>null\)\.then\(\(\)=>restoreChatSession\(\)\)\.then\(async\(\)=>\{renderProjectTitle\(\);await resumeFreshProjectDraft\(\);await loadMissionLibrary\(\);workspacePanel\.refresh\(\);window\.nyaNinjaRememberWorkspaceActive\?\.\(\);\}\)/);
   assert.match(html, /setMissionLocation\(missionId\)/, "an explicitly selected conversation survives a project switch");
   assert.match(html, /setMissionLocation\(null\)/, "starting a new chat removes the old conversation deep link");
   assert.match(html, /openOtherProjectChat\(id,missionId\)[\s\S]*?switchProject\(id,\{missionId\}\)/, "opening a chat in another project carries only that explicit Mission");
@@ -586,7 +586,14 @@ test("Studio uses one midnight and moonlight design-token system", () => {
   assert.match(markup, /<div class="rail-foot" role="toolbar" aria-label="Projektverktyg">/);
   assert.match(markup, /class="rail-tools"/);
   assert.match(markup, /<summary aria-label="Visa projektverktyg">/);
-  assert.equal((markup.match(/class="rail-action-label"/g) || []).length, 1, "the game library remains a single named destination; other tools live in one group");
+  assert.equal((markup.match(/class="rail-action-label"/g) || []).length, 2, "Mina spel and Synka enheter are the named rail destinations; other tools live in one group");
+  assert.match(markup, /class="rail-action rail-library-action" id="workspaceSyncToggle"/, "device sync stays visible in the rail foot");
+  assert.doesNotMatch(markup, /rail-tools-item" id="workspaceSyncToggle"/, "device sync is not buried in the project-tools group");
+  assert.match(markup, /id="workspaceRecoveryAck" hidden/, "the recovery acknowledgement stays hidden until a key is shown");
+  assert.match(markup, /id="workspaceRecoveryCopy" hidden/, "the recovery key can be copied once it is shown");
+  assert.match(markup, /id="workspacePairCopy" hidden/, "the pairing code can be copied once it is shown");
+  assert.match(appScript, /nyaNinjaRememberWorkspaceActive/, "Studio records the open project so a newly paired device can continue it");
+  assert.match(cssSource, /\.workspace-sync-card \.rail-action\[hidden\][\s\S]*?display: none/, "a hidden recovery acknowledgement is not forced visible by the panel button style");
   assert.match(markup, /class="rail-action rail-tools-item" id="assetLibraryToggle"/, "Asset Library belongs inside the existing project-tools group");
   assert.match(cssSource, /\.studio \.studio-rail \{[\s\S]*?position: absolute;[\s\S]*?border-radius: 18px/);
   assert.match(appScript, /menu\.hidden=!open;backdrop\.hidden=!open/);

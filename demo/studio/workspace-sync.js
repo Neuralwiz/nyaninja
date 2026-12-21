@@ -3,6 +3,7 @@
   const PROJECT_KEY = "nyaninja.project.v1";
   const RELOAD_FLAG = "nyaninja.workspace-reload.v1";
   const RECOVERY_FLAG = "nyaninja.workspace-recovery.v1";
+  const RECOVERY_DISMISS = "nyaninja.workspace-recovery-dismiss.v1";
   const $ = selector => document.querySelector(selector);
 
   function readJson(key, fallback) {
@@ -95,6 +96,7 @@
 
   let snapshot = null;
   let syncing = null;
+  let lastActive = "";
 
   async function claimLocal() {
     const projects = localProjects().filter(item => item.projectKey);
@@ -107,6 +109,7 @@
       const session = await api("/v1/workspace/session", { method: "POST", body: "{}" });
       if (session.created && session.recoveryKey) {
         try { sessionStorage.setItem(RECOVERY_FLAG, session.recoveryKey); } catch {}
+        openPanel(true);
       }
       const claimed = await claimLocal();
       snapshot = claimed;
@@ -116,8 +119,10 @@
         location.reload();
         return claimed;
       }
+      rememberActive();
       try { sessionStorage.removeItem(RELOAD_FLAG); } catch {}
       renderPanel();
+      showUnsavedRecovery();
       return claimed;
     })().finally(() => { syncing = null; });
     return syncing;
@@ -131,15 +136,26 @@
   function renderPanel() {
     const recovery = (() => { try { return sessionStorage.getItem(RECOVERY_FLAG) || ""; } catch { return ""; } })();
     const recoveryBox = $("#workspaceRecoveryKey");
+    const recoveryAck = $("#workspaceRecoveryAck");
     if (recoveryBox) {
       recoveryBox.hidden = !recovery;
       recoveryBox.textContent = recovery ? "Återställningsnyckel: " + recovery : "";
     }
+    if (recoveryAck) recoveryAck.hidden = !recovery;
+    const recoveryCopy = $("#workspaceRecoveryCopy");
+    if (recoveryCopy) recoveryCopy.hidden = !recovery;
+    const pairCopy = $("#workspacePairCopy");
+    const pairCode = ($("#workspacePairCode")?.textContent || "").trim();
+    if (pairCopy) pairCopy.hidden = !/^[A-Z0-9]{8}$/.test(pairCode);
     if (!snapshot) { setStatus("Arbetsytan synkas när servern svarar."); return; }
     const count = Array.isArray(snapshot.projects) ? snapshot.projects.length : 0;
     const limit = Number.isSafeInteger(snapshot.projectLimit) ? snapshot.projectLimit : null;
-    setStatus(count + (count === 1 ? " projekt" : " projekt") + " i den gemensamma arbetsytan." +
-      (limit ? " Högst " + limit + " projekt." : ""));
+    const blocked = Array.isArray(snapshot.conflicts) ? snapshot.conflicts.length : 0;
+    setStatus((snapshot.paired ? "Kopplad. " : "Inte kopplad än. ") +
+      count + " projekt i den gemensamma arbetsytan." +
+      (limit ? " Högst " + limit + " projekt." : "") +
+      (blocked === 1 ? " 1 projekt kunde inte tas med eftersom det redan hör till en annan arbetsyta."
+        : blocked ? " " + blocked + " projekt kunde inte tas med eftersom de redan hör till en annan arbetsyta." : ""));
   }
 
   function openPanel(open) {
@@ -151,20 +167,32 @@
     if (open) renderPanel();
   }
 
+  function showUnsavedRecovery() {
+    try {
+      if (sessionStorage.getItem(RECOVERY_FLAG) && sessionStorage.getItem(RECOVERY_DISMISS) !== "1") openPanel(true);
+    } catch {}
+  }
+
   async function startPairing() {
     try {
       const payload = await api("/v1/workspace/pair/start", { method: "POST", body: "{}" });
       const code = $("#workspacePairCode");
       if (code) code.textContent = payload.code;
+      renderPanel();
       setStatus("Koden gäller i 10 minuter. Skriv in den på den andra enheten.");
     } catch {
       setStatus("Kopplingskoden kunde inte skapas.");
     }
   }
 
+  function pairingCodeFromInput() {
+    return String($("#workspacePairInput")?.value || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
+  }
+
   async function completePairing() {
     const input = $("#workspacePairInput");
-    const code = String(input?.value || "").trim().toUpperCase();
+    const code = pairingCodeFromInput();
+    if (input) input.value = code;
     try {
       const payload = await api("/v1/workspace/pair/complete", { method: "POST", body: JSON.stringify({ code }) });
       applySnapshot(payload);
@@ -198,15 +226,85 @@
     }
   }
 
+  async function copyText(value, done) {
+    if (!value) return;
+    try {
+      await navigator.clipboard.writeText(value);
+      setStatus(done);
+    } catch {
+      setStatus("Kunde inte kopiera. Markera texten och kopiera den själv.");
+    }
+  }
+
+  function rememberActive(override = {}) {
+    const context = window.nyaNinjaProjectContext || {};
+    const storedId = (() => { try { return localStorage.getItem(PROJECT_KEY); } catch { return ""; } })();
+    const projectId = /^[a-f0-9]{32}$/.test(override.projectId || "") ? override.projectId
+      : /^[a-f0-9]{32}$/.test(context.projectId || "") ? context.projectId
+      : storedId;
+    if (!/^[a-f0-9]{32}$/.test(projectId || "") || !snapshot) return;
+    let missionId = typeof override.missionId === "string" ? override.missionId : null;
+    if (!missionId) {
+      try { missionId = localStorage.getItem("nyaninja.mission.v1:" + projectId + ":confirmed"); } catch {}
+    }
+    if (missionId && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(missionId)) missionId = null;
+    const signature = projectId + ":" + (missionId || "");
+    if (signature === lastActive) return;
+    lastActive = signature;
+    api("/v1/workspace/active", {
+      method: "PUT",
+      body: JSON.stringify({ projectId, missionId })
+    }).then(payload => {
+      snapshot = payload;
+    }).catch(() => {
+      if (lastActive === signature) lastActive = "";
+    });
+  }
+
+  function closePanel() {
+    try {
+      if (sessionStorage.getItem(RECOVERY_FLAG)) sessionStorage.setItem(RECOVERY_DISMISS, "1");
+    } catch {}
+    openPanel(false);
+  }
+
   function bindUi() {
     $("#workspaceSyncToggle")?.addEventListener("click", () => openPanel($("#workspaceSyncPanel")?.hidden !== false));
-    $("#workspaceSyncClose")?.addEventListener("click", () => openPanel(false));
+    $("#workspaceSyncClose")?.addEventListener("click", closePanel);
+    $("#workspaceSyncPanel")?.addEventListener("click", event => {
+      if (event.target === $("#workspaceSyncPanel")) closePanel();
+    });
     $("#workspacePairStart")?.addEventListener("click", startPairing);
     $("#workspacePairComplete")?.addEventListener("click", completePairing);
     $("#workspaceRecover")?.addEventListener("click", recoverWorkspace);
+    $("#workspacePairInput")?.addEventListener("input", event => {
+      event.target.value = pairingCodeFromInput();
+    });
+    $("#workspacePairInput")?.addEventListener("keydown", event => {
+      if (event.key === "Enter") { event.preventDefault(); completePairing(); }
+    });
+    $("#workspaceRecoverInput")?.addEventListener("keydown", event => {
+      if (event.key === "Enter") { event.preventDefault(); recoverWorkspace(); }
+    });
+    $("#workspaceRecoveryCopy")?.addEventListener("click", () => {
+      const recovery = (() => { try { return sessionStorage.getItem(RECOVERY_FLAG) || ""; } catch { return ""; } })();
+      copyText(recovery, "Nyckeln är kopierad. Spara den innan du stänger.");
+    });
+    $("#workspacePairCopy")?.addEventListener("click", () => {
+      copyText(($("#workspacePairCode")?.textContent || "").trim(), "Koden är kopierad.");
+    });
     $("#workspaceRecoveryAck")?.addEventListener("click", () => {
-      try { sessionStorage.removeItem(RECOVERY_FLAG); } catch {}
+      try {
+        sessionStorage.removeItem(RECOVERY_FLAG);
+        sessionStorage.removeItem(RECOVERY_DISMISS);
+      } catch {}
       renderPanel();
+    });
+    document.addEventListener("keydown", event => {
+      if (event.key !== "Escape" || $("#workspaceSyncPanel")?.hidden !== false) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      closePanel();
     });
   }
 
@@ -218,6 +316,7 @@
   window.nyaNinjaWorkspaceReady = ready;
   window.nyaNinjaClaimWorkspace = () => syncWorkspace({ adoptActive: false }).catch(() => null);
   window.nyaNinjaWorkspaceSnapshot = () => snapshot;
+  window.nyaNinjaRememberWorkspaceActive = override => rememberActive(override);
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bindUi, { once: true });
   else bindUi();
@@ -227,7 +326,12 @@
     api("/v1/workspace").then(payload => {
       if (!snapshot || payload.revision === snapshot.revision) return;
       snapshot = payload;
-      applySnapshot(payload);
+      const applied = applySnapshot(payload);
+      if (applied.changedIdentity && sessionStorage.getItem(RELOAD_FLAG) !== "1") {
+        try { sessionStorage.setItem(RELOAD_FLAG, "1"); } catch {}
+        location.reload();
+        return;
+      }
       window.dispatchEvent(new CustomEvent("nyaninja:workspace"));
       renderPanel();
     }).catch(() => {});
