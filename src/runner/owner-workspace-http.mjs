@@ -62,12 +62,22 @@ function errorResponse(error) {
   return json(statusFor(code), body);
 }
 
+async function readOwnerAccount(env) {
+  const directory = coordinator(env, OWNER_WORKSPACE_DIRECTORY);
+  if (typeof directory.readOwnerAccount !== 'function') return { enrolled: false, workspaceId: null };
+  return directory.readOwnerAccount();
+}
+
 async function requireSession(request, env, { allowMerged = false } = {}) {
   const session = ownerWorkspaceSessionFromRequest(request);
   if (!session) return { response: json(401, { ok: false, error: 'OWNER_WORKSPACE_SESSION_REQUIRED' }) };
   const workspace = coordinator(env, ownerWorkspaceCoordinatorName(session.workspaceId));
   const access = await workspace.authorizeOwnerWorkspace(session);
   if (!access?.authorized) return { response: json(401, { ok: false, error: 'OWNER_WORKSPACE_SESSION_DENIED' }) };
+  const account = await readOwnerAccount(env);
+  if (account.enrolled && session.workspaceId !== account.workspaceId && access.mergedInto !== account.workspaceId) {
+    return { response: json(401, { ok: false, error: 'OWNER_ACCOUNT_LOGIN_REQUIRED' }) };
+  }
   if (access.mergedInto && !allowMerged) {
     return { response: json(401, { ok: false, error: 'OWNER_WORKSPACE_SESSION_DENIED' }) };
   }
@@ -142,7 +152,7 @@ async function settleMergedProjects(env, toWorkspaceId, projects) {
   }
 }
 
-async function finishMerge({ env, sourceSession, source, targetId, merge, directory }) {
+export async function finishOwnerWorkspaceMerge({ env, sourceSession, source, targetId, merge, directory }) {
   const incoming = await source.exportOwnerWorkspaceForMerge({ session: sourceSession });
   await source.beginOwnerWorkspaceOutgoingMerge({
     session: sourceSession,
@@ -203,6 +213,8 @@ export async function handleOwnerWorkspaceRequest(request, env) {
     return json(403, { ok: false, error: 'OWNER_WORKSPACE_ORIGIN_REJECTED' });
   }
   try {
+    const account = await readOwnerAccount(env);
+
     if (url.pathname === '/v1/workspace/session' && request.method === 'POST') {
       const existing = ownerWorkspaceSessionFromRequest(request);
       if (existing) {
@@ -210,15 +222,24 @@ export async function handleOwnerWorkspaceRequest(request, env) {
           const workspace = coordinator(env, ownerWorkspaceCoordinatorName(existing.workspaceId));
           const access = await workspace.authorizeOwnerWorkspace(existing);
           if (access?.authorized && access.mergedInto) {
+            if (account.enrolled && access.mergedInto !== account.workspaceId && existing.workspaceId !== account.workspaceId) {
+              return json(401, { ok: false, error: 'OWNER_ACCOUNT_LOGIN_REQUIRED' });
+            }
             return switchToMergedWorkspace(env, access.mergedInto);
           }
           if (access?.authorized) {
+            if (account.enrolled && existing.workspaceId !== account.workspaceId) {
+              return json(401, { ok: false, error: 'OWNER_ACCOUNT_LOGIN_REQUIRED' });
+            }
             const snapshot = await workspace.readOwnerWorkspace({ session: existing, includeKeys: true });
             return json(200, { ok: true, created: false, ...snapshot });
           }
         } catch (error) {
           if (String(error?.message) === 'OWNER_WORKSPACE_VAULT_UNAVAILABLE') throw error;
         }
+      }
+      if (account.enrolled) {
+        return json(401, { ok: false, error: 'OWNER_ACCOUNT_LOGIN_REQUIRED' });
       }
       const workspaceIdBytes = crypto.getRandomValues(new Uint8Array(16));
       const workspaceId = [...workspaceIdBytes].map(value => value.toString(16).padStart(2, '0')).join('');
@@ -350,6 +371,7 @@ export async function handleOwnerWorkspaceRequest(request, env) {
     }
 
     if (url.pathname === '/v1/workspace/pair/start' && request.method === 'POST') {
+      if (account.enrolled) return json(410, { ok: false, error: 'OWNER_ACCOUNT_PAIRING_RETIRED' });
       const access = await requireSession(request, env);
       if (access.response) return access.response;
       const pairing = await access.workspace.startOwnerWorkspacePairing({ session: access.session });
@@ -363,6 +385,7 @@ export async function handleOwnerWorkspaceRequest(request, env) {
     }
 
     if (url.pathname === '/v1/workspace/pair/complete' && request.method === 'POST') {
+      if (account.enrolled) return json(410, { ok: false, error: 'OWNER_ACCOUNT_PAIRING_RETIRED' });
       const access = await requireSession(request, env, { allowMerged: true });
       if (access.response) return access.response;
       if (access.mergedInto) return switchToMergedWorkspace(env, access.mergedInto);
@@ -387,7 +410,7 @@ export async function handleOwnerWorkspaceRequest(request, env) {
         return json(200, { ok: true, merged: false, ...snapshot });
       }
       if (merge.status === 'settled') return switchToMergedWorkspace(env, merge.targetWorkspaceId);
-      const finished = await finishMerge({
+      const finished = await finishOwnerWorkspaceMerge({
         env,
         sourceSession: access.session,
         source: access.workspace,
@@ -407,7 +430,36 @@ export async function handleOwnerWorkspaceRequest(request, env) {
       const workspaceId = await directory.lookupOwnerWorkspaceRecovery({ recoveryKey });
       if (!workspaceId) return json(401, { ok: false, error: 'OWNER_WORKSPACE_RECOVERY_DENIED' });
       const current = ownerWorkspaceSessionFromRequest(request);
-      const target = coordinator(env, ownerWorkspaceCoordinatorName(workspaceId));
+      const recoverTargetId = account.enrolled ? account.workspaceId : workspaceId;
+      const target = coordinator(env, ownerWorkspaceCoordinatorName(recoverTargetId));
+      if (account.enrolled && workspaceId !== account.workspaceId) {
+        const recovered = coordinator(env, ownerWorkspaceCoordinatorName(workspaceId));
+        const issuedRecovered = await recovered.issueOwnerWorkspaceSession({ workspaceId });
+        const recoveredSession = {
+          workspaceId: issuedRecovered.workspaceId,
+          sessionId: issuedRecovered.sessionId,
+          sessionSecret: issuedRecovered.sessionSecret
+        };
+        const merge = await directory.beginOwnerWorkspaceRecoveryMerge({
+          sourceWorkspaceId: workspaceId,
+          targetWorkspaceId: account.workspaceId
+        });
+        if (merge.status !== 'settled') {
+          await finishOwnerWorkspaceMerge({
+            env,
+            sourceSession: recoveredSession,
+            source: recovered,
+            targetId: account.workspaceId,
+            merge,
+            directory
+          });
+        }
+        const issued = await target.issueOwnerWorkspaceSession({ workspaceId: account.workspaceId });
+        const session = { workspaceId: issued.workspaceId, sessionId: issued.sessionId, sessionSecret: issued.sessionSecret };
+        const snapshot = await target.readOwnerWorkspace({ session, includeKeys: true });
+        return json(200, { ok: true, merged: true, ...snapshot },
+          ownerWorkspaceCookieHeader(issued.workspaceId, issued.sessionId, issued.sessionSecret));
+      }
       if (current && current.workspaceId !== workspaceId) {
         const source = coordinator(env, ownerWorkspaceCoordinatorName(current.workspaceId));
         const sourceAccess = await source.authorizeOwnerWorkspace(current);
@@ -420,7 +472,7 @@ export async function handleOwnerWorkspaceRequest(request, env) {
             targetWorkspaceId: workspaceId
           });
           if (merge.status === 'settled') return switchToMergedWorkspace(env, workspaceId);
-          const finished = await finishMerge({
+          const finished = await finishOwnerWorkspaceMerge({
             env,
             sourceSession: current,
             source,

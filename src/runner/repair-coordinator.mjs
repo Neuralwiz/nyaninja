@@ -454,6 +454,8 @@ export class RepairCoordinator extends DurableObject {
   markOwnerWorkspaceMerged(input) { return this.ownerWorkspaceStore.markMerged(input?.session, input?.survivingWorkspaceId); }
   beginOwnerWorkspaceOutgoingMerge(input) { return this.ownerWorkspaceStore.beginOutgoingMerge(input?.session, input); }
   ownerWorkspaceOutgoingMerge(input) { return this.ownerWorkspaceStore.outgoingMerge(input?.session); }
+  bindOwnerWorkspace(input) { return this.ownerWorkspaceStore.bindOwner(input?.session); }
+  bindOwnerWorkspaceTrusted(input) { return this.ownerWorkspaceStore.bindOwnerTrusted(input?.workspaceId); }
   rotateOwnerWorkspaceRecovery(input) { return this.ownerWorkspaceStore.rotateRecovery(input?.session); }
   rememberOwnerWorkspaceRecovery(input) { return this.ownerWorkspaceDirectoryStore.rememberRecovery(input); }
   lookupOwnerWorkspaceRecovery(input) { return this.ownerWorkspaceDirectoryStore.lookupRecovery(input); }
@@ -465,6 +467,14 @@ export class RepairCoordinator extends DurableObject {
   settleOwnerWorkspaceMerge(input) { return this.ownerWorkspaceDirectoryStore.settleMerge(input); }
   ownerWorkspacePairingBlocked(input) { return this.ownerWorkspaceDirectoryStore.pairingBlocked(input); }
   noteOwnerWorkspacePairingFailure(input) { return this.ownerWorkspaceDirectoryStore.notePairingFailure(input); }
+  readOwnerAccount() { return this.ownerWorkspaceDirectoryStore.readAccount(); }
+  ensureOwnerAccountUserId() { return this.ownerWorkspaceDirectoryStore.ensureUserId(); }
+  beginOwnerAccountChallenge(input) { return this.ownerWorkspaceDirectoryStore.beginChallenge(input); }
+  consumeOwnerAccountChallenge(input) { return this.ownerWorkspaceDirectoryStore.consumeChallenge(input); }
+  enrollOwnerAccount(input) { return this.ownerWorkspaceDirectoryStore.enrollAccount(input); }
+  addOwnerPasskey(input) { return this.ownerWorkspaceDirectoryStore.addPasskey(input); }
+  findOwnerPasskey(input) { return this.ownerWorkspaceDirectoryStore.findPasskey(input); }
+  updateOwnerPasskeySignCount(input) { return this.ownerWorkspaceDirectoryStore.updatePasskeySignCount(input); }
   async issueMissionContinuationHandoff(input = {}) {
     const { projectId, missionId, authorizationId, planDigest, claimId, runId, attemptId, generation, now = Date.now() } = input;
     const authorization = await this.getMissionContinuationAuthorization({ missionId, now });

@@ -107,6 +107,7 @@ import { journalProductKnowledgeGaps } from '../reality/product-intelligence-bri
 import { answerDeterministicHealthObservation, isDeterministicHealthObservation } from './deterministic-status-observation.mjs';
 import { productRealityFeedback } from '../reality/product-reality-loop.mjs';
 import { projectAccessCookieHeader, projectAccessKeyFromRequest } from './project-access.mjs';
+import { handleOwnerAccountRequest } from './owner-account-http.mjs';
 import { handleOwnerWorkspaceRequest, resolveWorkspaceProjectKey } from './owner-workspace-http.mjs';
 import { GITHUB_API_USER_AGENT, createGitHubPublicRepositoryProvider, createGitHubRepositoryProvider, exchangeGitHubUserCode, refreshGitHubUserToken } from './github-repository-provider.mjs';
 import { materializeGitHubRepositoryWorkspace } from './github-repository-workspace-bridge.mjs';
@@ -7034,6 +7035,8 @@ export async function handleRepairControlRequest(request, env) {
           : null
       });
     }
+    const accountResponse = await handleOwnerAccountRequest(request, env);
+    if (accountResponse) return accountResponse;
     const workspaceResponse = await handleOwnerWorkspaceRequest(request, env);
     if (workspaceResponse) return workspaceResponse;
     const parts = url.pathname.split('/').filter(Boolean);

@@ -292,7 +292,8 @@ test('explicit new game and project prompts switch to a clean project before the
   assert.equal(api.startsIndependentWebMission('Förbättra Askvakt och lägg till en boss'), false);
   assert.equal(api.startsIndependentWebMission('Lägg till apple.com som länk i spelet'), false);
   assert.match(source, /function startScreenActive\(\)\{return !\$\("#chatLog"\)\?\.classList\.contains\("active"\);\}/);
-  assert.match(source, /const title=startScreenActive\(\)\?"":stored;/);
+  assert.match(source, /const title=stored;/);
+  assert.match(source, /el\.textContent=title\|\|"Nytt projekt"/);
   assert.match(source, /switchProject\(id,\{newChat:true,draft:prompt\}\)/);
   assert.match(source, /localStorage\.getItem\("nyaninja\.project\.v1"\)!==id/);
   assert.match(source, /pending\.projectId!==projectId/);
@@ -301,7 +302,7 @@ test('explicit new game and project prompts switch to a clean project before the
 });
 
 test('rebuilding an open game preserves the phone chat state and refreshes controls on resize', () => {
-  assert.match(source, /const keepPlayChat=previewSessionActive\(\)&&\$\("#studio"\)\.classList\.contains\("play-chat-open"\)/);
+  assert.match(source, /const keepPlayChat=previewBelongsToCurrentProject\(\)&&\$\("#studio"\)\.classList\.contains\("play-chat-open"\)/);
   assert.match(source, /if\(playChatViewportIsPhone\(\)\)setPlayChatOpen\(keepPlayChat\)/);
   assert.match(source, /mobileChatQuery\.addEventListener\("change",\(\)=>/);
 });

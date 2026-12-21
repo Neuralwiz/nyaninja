@@ -24,6 +24,9 @@ test("connections page presents GitHub and Cloudflare honestly without user key 
   assert.match(page, /id="githubWorkspace"/);
   assert.match(connections, /Importera till projektet/);
   assert.match(connections, /\/materialize/);
+  assert.match(connections, /installationCount === 0/);
+  assert.match(connections, /\/v1\/workspace/);
+  assert.match(connections, /GITHUB_OAUTH_TOKEN_EXCHANGE_FAILED/);
   assert.match(studio, /github\.workspace\.materialize/);
   assert.match(page, /connections\.js/);
   assert.doesNotMatch(page, /type=["']password|Personal Access Token/i);
@@ -40,6 +43,7 @@ test("provider intent returns to chat as a draft and is never auto-submitted", (
   const draftHandler=studio.slice(studio.lastIndexOf("const connectionDraft="));
   assert.doesNotMatch(draftHandler, /\.submit\(|click\(\)/);
   assert.doesNotThrow(() => new Script(studio));
+  assert.doesNotThrow(() => new Script(connections, { filename: 'demo/studio/connections.js' }));
 });
 
 test("integration contract separates project access from account identity and documents required provider setup", async () => {

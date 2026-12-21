@@ -17,6 +17,14 @@
 <link rel="icon" href="./favicon.svg" type="image/svg+xml">
 </head>
 <body>
+<section class="owner-account-gate" id="ownerAccountGate" hidden aria-label="NyaNinja-konto">
+  <div class="owner-account-card">
+    <strong id="ownerAccountTitle">Logga in på NyaNinja</strong>
+    <p id="ownerAccountCopy">Samma arbetsyta på alla enheter. Logga in med passkey första gången på en ny enhet.</p>
+    <button type="button" class="rail-action" id="ownerAccountAction" data-mode="login">Logga in med passkey</button>
+    <p class="owner-account-status" id="ownerAccountStatus" role="status"></p>
+  </div>
+</section>
 <main class="studio" id="studio">
 
 <section class="scene" id="gameRoom" aria-label="Studio">
@@ -54,7 +62,7 @@
   </section>
   <div class="project-preview" id="projectPreview" aria-label="Liveförhandsvisning av projekt">
     <iframe id="projectPreviewFrame" title="Interaktiv förhandsvisning i NyaNinja" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads" allow="autoplay; fullscreen; gamepad; clipboard-read; clipboard-write" allowfullscreen referrerpolicy="no-referrer"></iframe>
-    <button type="button" class="preview-exit" id="closeProjectPreview" aria-label="Stäng förhandsvisningen"><span class="preview-exit-full">Stäng förhandsvisningen</span><span class="preview-exit-short" aria-hidden="true">Stäng</span></button>
+    <button type="button" class="preview-exit" id="closeProjectPreview" aria-label="Stäng förhandsvisningen"><span class="preview-exit-full">Stäng</span><span class="preview-exit-short" aria-hidden="true">Stäng</span></button>
     <button type="button" class="preview-expand" id="expandProjectPreview" aria-pressed="false" aria-label="Utöka förhandsvisningen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H4v4M16 4h4v4M20 16v4h-4M4 16v4h4"/></svg><span>Utöka</span></button>
     <button type="button" class="play-chat-toggle" id="playChatToggle" hidden aria-pressed="false">Chatt</button>
     <div class="preview-state" id="previewState" data-tone="working">Förhandsvisning · laddar</div>
@@ -122,8 +130,6 @@
   </div>
   <div class="rail-foot" role="toolbar" aria-label="Projektverktyg">
     <button type="button" class="rail-action rail-library-action" id="gameLibraryToggle" aria-expanded="false" aria-controls="gameLibrary"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="6" width="17" height="12" rx="3.5"/><path d="M8 10.5v3M6.5 12h3"/><circle cx="15.5" cy="11" r=".9"/><circle cx="17.2" cy="13.4" r=".9"/></svg><span class="rail-action-label">Mina spel</span></button>
-    <button type="button" class="rail-action rail-library-action" id="workspaceSyncToggle" aria-expanded="false" aria-controls="workspaceSyncPanel"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="3.5" width="10" height="17" rx="2"/><path d="M4 8.5h3M17 15.5h3M10 18.5h4"/></svg><span class="rail-action-label">Synka enheter</span></button>
-
     <details class="rail-tools">
       <summary aria-label="Visa projektverktyg"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1a1.8 1.8 0 0 1-2.5 2.5l-.1-.1a1.8 1.8 0 0 0-3 .9v.2a1.8 1.8 0 0 1-3.6 0v-.2a1.8 1.8 0 0 0-3-.9l-.1.1a1.8 1.8 0 0 1-2.5-2.5l.1-.1a1.8 1.8 0 0 0-.9-3h-.2a1.8 1.8 0 0 1 0-3.6h.2a1.8 1.8 0 0 0 .9-3l-.1-.1a1.8 1.8 0 0 1 2.5-2.5l.1.1a1.8 1.8 0 0 0 3-.9v-.2a1.8 1.8 0 0 1 3.6 0v.2a1.8 1.8 0 0 0 3 .9l.1-.1a1.8 1.8 0 0 1 2.5 2.5l-.1.1a1.8 1.8 0 0 0 .9 3h.2a1.8 1.8 0 0 1 0 3.6h-.2a1.8 1.8 0 0 0-.9 3Z"/></svg><span>Projektverktyg</span><svg class="rail-tools-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></summary>
       <div class="rail-tools-menu">
@@ -135,6 +141,7 @@
         <input type="file" id="importGameInput" webkitdirectory directory multiple hidden>
         <button type="button" class="rail-action rail-tools-item" id="memoryToggle" aria-expanded="false" aria-controls="memoryPanel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5c-3.6 0-6.5 2.6-6.5 6 0 1.8.8 3.3 2.1 4.4V19h8.8v-4.1c1.3-1.1 2.1-2.6 2.1-4.4 0-3.4-2.9-6-6.5-6Z"/><path d="M9.5 19v1.5h5V19M12 8v4.5M9.8 10.2h4.4"/></svg><span>Projektminne</span></button>
         <button type="button" class="rail-action rail-tools-item" id="newProjectButton"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8.5v7M8.5 12h7"/></svg><span>Nytt projekt</span></button>
+        <button type="button" class="rail-action rail-tools-item" id="ownerAccountLogout"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 7V5.5A1.5 1.5 0 0 1 11.5 4h7A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 10 18.5V17"/><path d="M4 12h10M11 9l3 3-3 3"/></svg><span>Logga ut</span></button>
       </div>
     </details>
   </div>
@@ -256,23 +263,6 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </main>
-<section class="workspace-sync-panel" id="workspaceSyncPanel" hidden aria-label="Synka enheter">
-  <div class="workspace-sync-card">
-    <div class="mission-library-heading"><div><strong>Synka enheter</strong><span>Telefon och dator delar samma spel, chattar och projekt när de är kopplade. Befintligt arbete raderas inte.</span></div><button type="button" class="mission-library-close" id="workspaceSyncClose" aria-label="Stäng synkning">×</button></div>
-    <p class="mission-library-status" id="workspaceSyncStatus" role="status">Synkar arbetsytan…</p>
-    <div class="workspace-sync-devices" id="workspaceDeviceList" hidden></div>
-    <p class="workspace-sync-recovery" id="workspaceRecoveryKey" hidden></p>
-    <button type="button" class="rail-action" id="workspaceRecoveryCopy" hidden>Kopiera nyckeln</button>
-    <button type="button" class="rail-action" id="workspaceRecoveryAck" hidden>Jag har sparat nyckeln</button>
-    <button type="button" class="rail-action" id="workspacePairStart">Visa kopplingskod</button>
-    <p class="workspace-sync-code" id="workspacePairCode" aria-live="polite"></p>
-    <button type="button" class="rail-action" id="workspacePairCopy" hidden>Kopiera koden</button>
-    <label class="workspace-sync-field">Kod från den andra enheten<input id="workspacePairInput" maxlength="8" autocomplete="one-time-code" spellcheck="false" autocapitalize="characters"></label>
-    <button type="button" class="rail-action" id="workspacePairComplete">Koppla den här enheten</button>
-    <label class="workspace-sync-field">Återställningsnyckel<input id="workspaceRecoverInput" maxlength="64" autocomplete="off" spellcheck="false"></label>
-    <button type="button" class="rail-action" id="workspaceRecover">Återställ arbetsytan</button>
-  </div>
-</section>
 <script type="module" src="./sonic.js"></script>
 
 <script src="./workspace-sync.js" defer></script>

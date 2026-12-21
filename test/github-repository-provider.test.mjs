@@ -509,3 +509,31 @@ test('source inspection can read a listed file larger than the workspace import 
   assert.equal(result.size, source.length);
   assert.equal(result.verified, true);
 });
+
+test('public inspect index can list a repository that exceeds the workspace import file limit', async () => {
+  const source = Buffer.from('export const answer = 42;\n', 'utf8');
+  const sha = createHash('sha1').update('blob ' + source.length + '\0').update(source).digest('hex');
+  const tree = Array.from({ length: 1001 }, (_, index) => ({
+    path: 'src/file-' + String(index).padStart(4, '0') + '.mjs',
+    mode: '100644', type: 'blob', sha, size: source.length
+  }));
+  tree[0] = { path: 'src/answer.mjs', mode: '100644', type: 'blob', sha, size: source.length };
+  const provider = createGitHubPublicRepositoryProvider({
+    fetchImpl: fixtureFetch({
+      '/repos/Neuralwiz/nyaninja': { id: 42, full_name: 'Neuralwiz/nyaninja', default_branch: 'main', private: false },
+      '/repos/Neuralwiz/nyaninja/commits/main': { sha: 'a'.repeat(40), commit: { tree: { sha: 'b'.repeat(40) } } },
+      '/repos/Neuralwiz/nyaninja/git/trees/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb?recursive=1': {
+        truncated: false, tree
+      },
+      ['/repos/Neuralwiz/nyaninja/git/blobs/' + sha]: {
+        sha, encoding: 'base64', size: source.length, content: source.toString('base64')
+      }
+    })
+  });
+  await assert.rejects(provider.createSnapshot({ repository: 'Neuralwiz/nyaninja' }), /GITHUB_REPOSITORY_FILE_LIMIT_EXCEEDED/);
+  const index = await provider.createInspectIndex({ repository: 'Neuralwiz/nyaninja' });
+  assert.equal(index.inspect, true);
+  assert.equal(index.manifest.fileCount, 1001);
+  const result = await provider.readSnapshotFile({ snapshot: index, path: 'src/answer.mjs' });
+  assert.equal(result.content, source.toString('utf8'));
+});

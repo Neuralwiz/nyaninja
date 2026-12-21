@@ -22,7 +22,7 @@ Terminal och Browser Run är redan befintliga exekveringsverktyg i Operatorn: `t
 
 ## Säkerhetsgräns och credential vault
 
-Nuvarande project-owner cookie/key är projektbehörighet, inte en global användaridentitet. Den får inte återanvändas som kontoidentitet eller som nyckel för att dela integrationer mellan projekt.
+Nuvarande project-owner cookie/key är projektbehörighet, inte en global användaridentitet. Den får inte återanvändas som kontoidentitet eller som nyckel för att dela integrationer mellan projekt. En owner-account med passkey kan öppna samma arbetsyta på flera enheter; GitHub-credentials förblir projektbundna i vaulten.
 
 En första projekt-scopad krypterad vault är nu kopplad till den befintliga `RepairCoordinator` DO:n via `src/runner/project-connection-vault.mjs`. Den använder AES-256-GCM, unika IV:n och additional authenticated data bundet till project/provider/account. Endast krypterad token-payload lagras; listning returnerar enbart metadata och scopes. Vaultens interna DO-metoder kan lagra, läsa server-side, lista och återkalla en credential.
 
@@ -38,7 +38,7 @@ GitHub OAuth-state är implementerad som ett projektbundet, engångsanvänt nonc
 
 Använd GitHub App user-authorization flow för att koppla ett GitHub-konto till ett NyaNinja-projekt. Appen måste installeras på de repositories som användaren vill exponera. Begär endast repository metadata read och contents read. Worker byter OAuth code mot kortlivad user access token, lagrar access/refresh token krypterat i projektets vault och förnyar token server-side. API:t verifierar därefter GitHub user ID och app-installationer innan UI visar anslutningen som verifierad. Repository-listning och källmanifest kräver att repot faktiskt finns bland installationernas grants. Den här första versionen använder user access token; den mintar inte installation tokens och behöver därför inte App private key.
 
-Publik källäsning är en separat, oautentiserad väg. `github_diagnose_source` skiljer publik läsning, saknad projektanslutning och saknad skrivväg. `github_inspect_public_source` får bara läsa ett repository efter att GitHub bekräftat att det är publikt. Verktyget skickar ingen token, misslyckas stängt för privata eller saknade repon och importerar inte filer till arbetsytan. En saknad projektanslutning stoppar privata GitHub-åtgärder, men inte den publika läsningen. Skrivning tillbaka till GitHub kräver en ansluten grant med contents write och ett ägargodkännande bundet till exakt repository, baskommit och patch. Publiceringen skapar en ny gren och en pull request och uppdaterar aldrig standardgrenen. Projektidentitet och anslutningar är fortfarande bundna till den här webbläsaren; en gemensam kontoidentitet mellan telefon och dator finns inte ännu.
+Publik källäsning är en separat, oautentiserad väg. `github_diagnose_source` skiljer publik läsning, saknad projektanslutning och saknad skrivväg. `github_inspect_public_source` får bara läsa ett repository efter att GitHub bekräftat att det är publikt. Inspektionen får läsa enstaka filer även när repot är större än arbetsytans importgräns. En URL-sökväg behandlas som sökfråga, inte som filnamn. Verktyget skickar ingen token, misslyckas stängt för privata eller saknade repon och importerar inte filer till arbetsytan. En saknad projektanslutning stoppar privata GitHub-åtgärder, men inte den publika läsningen. Skrivning tillbaka till GitHub kräver en ansluten grant med contents write och ett ägargodkännande bundet till exakt repository, baskommit och patch. Publiceringen skapar en ny gren och en pull request och uppdaterar aldrig standardgrenen. GitHub-anslutningen är fortfarande projektbunden. En owner-account kan öppna samma projekt på telefon och dator, men GitHub-token delas inte automatiskt mellan projekt.
 
 Nödvändiga plattformsinställningar:
 - `GITHUB_APP_CLIENT_ID`
@@ -64,7 +64,7 @@ Nödvändiga plattformsinställningar:
 3. Materialisera manifestets blobbar i en separat content-addressed repository snapshot store och bind generationen till Mission.
 4. Kör approved build/test i befintlig isolerad execution container och verifiera samma candidate i Browser Run.
 5. Lägg GitHub read/write-operationer i befintlig ToolRegistry med explicit capability, approval och evidence; inga credentials i shell.
-6. Global NyaNinja principal behövs innan kontoanslutningar kan delas eller återanvändas över projekt. Cloudflare OAuth implementeras separat.
+6. Owner-account öppnar samma arbetsyta på flera enheter. GitHub-credentials förblir projektbundna tills en separat, granskad delningsmodell finns. Cloudflare OAuth implementeras separat.
 7. E2E proof: repo grants respekteras, revoked/expired token stängs, manifestet matchar upstream tree, kandidatdiff och build/test/browser-evidence hör till samma pinned commit.
 
 ## Nuvarande status
@@ -72,6 +72,6 @@ Nödvändiga plattformsinställningar:
 - Finns: en Operator/ToolRegistry, beständig Linux-container, persistent Browser Run, projekt-DO och mission/journal/evidence-infrastruktur.
 - Tillagt: AES-256-GCM vault i befintlig projekt-RepairCoordinator DO, projektbunden GitHub App OAuth callback med engångs-state, refresh-token-stöd, GitHub identity/installations health check, repo-listning och beständiga pinned commit/tree manifests.
 - Studio visar endast GitHub som verifierat efter ett riktigt API health check. Anslutningssidan kan låsa en källversion och importera den till en tom projektarbetsyta. Operatorn kan pinna samma snapshot och begära import; första importen kräver ägarens godkännande.
-- Inte färdigt: GitHub write/export via ToolRegistry, global account principal och Cloudflare OAuth. Build, repair och Browser Run för ett importerat repo använder den befintliga projektarbetsytan och ska redovisas med samma evidenskrav som övriga projekt.
+- Inte färdigt: GitHub write/export via ToolRegistry som produktionsverifierad väg, delade GitHub-credentials över projekt, och Cloudflare OAuth. Owner-account med passkey är implementerad i kandidaten och är inte produktionsdeployad. Build, repair och Browser Run för ett importerat repo använder den befintliga projektarbetsytan och ska redovisas med samma evidenskrav som övriga projekt.
 
 Ingen användar-API-nyckel ska behövas när officiella OAuth/App-flöden är registrerade och aktiverade av plattformsägaren.

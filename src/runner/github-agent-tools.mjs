@@ -55,20 +55,39 @@ function searchCandidateScore(file, needle) {
   return score;
 }
 
+function inspectPathHint(path) {
+  if (typeof path !== 'string' || !path) return { path: null, queryHint: null };
+  if (path.startsWith('/') || /^https?:\/\//i.test(path)) {
+    const hint = path.replace(/^https?:\/\/[^/]+/i, '').replace(/^\/+/, '').slice(0, 80);
+    return { path: null, queryHint: hint.length >= 3 ? hint : null };
+  }
+  return { path, queryHint: null };
+}
+
 async function inspectSnapshotSource(provider, { repository, ref, path, prefix = '', query = null, startLine = 1, lineCount = 200 } = {}, cache = null) {
-  if (typeof provider.createSnapshot !== 'function' || typeof provider.readSnapshotFile !== 'function') {
+  if ((typeof provider.createInspectIndex !== 'function' && typeof provider.createSnapshot !== 'function') ||
+      typeof provider.readSnapshotFile !== 'function') {
     throw new Error('GITHUB_AGENT_PROVIDER_INVALID');
   }
+  const hinted = inspectPathHint(path);
+  path = hinted.path;
+  if (!query && hinted.queryHint) query = hinted.queryHint;
   const cacheKey = String(repository ?? '').toLowerCase() + '@' + String(ref ?? '');
   let snapshot = cache?.get(cacheKey) ?? null;
   if (!snapshot) {
-    snapshot = await provider.createSnapshot({ repository, ref });
+    snapshot = typeof provider.createInspectIndex === 'function'
+      ? await provider.createInspectIndex({ repository, ref })
+      : await provider.createSnapshot({ repository, ref });
     cache?.set(cacheKey, snapshot);
     if (snapshot?.manifest?.resolvedCommitSha) {
       cache?.set(String(repository ?? '').toLowerCase() + '@' + snapshot.manifest.resolvedCommitSha, snapshot);
     }
   }
   const manifest = snapshot.manifest;
+  if (path && Array.isArray(manifest.files) && !manifest.files.some(file => file.path === path) && !query && path.length >= 3) {
+    query = path.slice(0, 80);
+    path = null;
+  }
   if (path) {
     const fileCacheKey = cacheKey + ':file:' + path;
     const cached = cache?.get(fileCacheKey);
@@ -242,7 +261,7 @@ export function createGitHubPublicInspectTool({
   };
   return Object.freeze({
     name: 'github_inspect_public_source',
-    description: 'Read confirmed-public GitHub source at an exact commit. Use Neuralwiz/nyaninja for NyaNinja’s own codebase. When the project has an authorized GitHub installation, that identity is used for the public read so unauthenticated rate limits are avoided. Omit path to list the first 100 manifest paths matching prefix; provide path to read a verified text file in bounded line ranges (startLine, lineCount). Provide query to search file contents in a bounded prefix; a filename list is not a content search. Private, missing or unconfirmed repositories fail closed. Does not modify GitHub or the workspace, and does not import files.',
+    description: 'Read confirmed-public GitHub source at an exact commit. Use Neuralwiz/nyaninja for NyaNinja’s own codebase. When the project has an authorized GitHub installation, that identity is used for the public read so unauthenticated rate limits are avoided. Omit path to list the first 100 manifest paths matching prefix; provide a repository file path to read a verified text file in bounded line ranges (startLine, lineCount). A URL path is not a file path; pass query with a route or symbol instead. Provide query to search file contents in a bounded prefix; a filename list is not a content search. Repositories larger than the workspace import limit can still be inspected. Private, missing or unconfirmed repositories fail closed. Does not modify GitHub or the workspace, and does not import files.',
     risk: 'read', version: '1.0.0', capabilities: ['github.repositories.read'], effects: ['network.read'],
     concurrency: 'serial',
     inputSchema: {

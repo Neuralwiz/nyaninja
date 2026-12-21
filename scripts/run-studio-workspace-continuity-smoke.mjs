@@ -45,6 +45,7 @@ function snapshot(sessionId) {
     workspaceId: 'f'.repeat(32),
     revision,
     paired: true,
+    shared: true,
     sessionId,
     projects,
     settings: { railOpen: false },
@@ -71,6 +72,9 @@ const server = createServer(async (req, res) => {
       res.writeHead(200, { 'content-type': types[file.split('.').pop()] || 'application/octet-stream' });
       return res.end(data);
     } catch { res.writeHead(404); return res.end(); }
+  }
+  if (path === '/v1/account' && req.method === 'GET') {
+    return json(200, { ok: true, enrolled: true, authenticated: true, canEnroll: false, canAddPasskey: true, loginRequired: false, passkeyCount: 1 });
   }
   if (path === '/v1/workspace/session' && req.method === 'POST') {
     const existing = cookieOf(req);
@@ -248,13 +252,16 @@ await phone.page.reload({ waitUntil: 'load' });
 await phone.page.waitForFunction(() => document.querySelector('#chatLog')?.textContent.includes('Tornet är klart efter återanslutning.'), null, { timeout: 15000 });
 check('after reconnect the phone still shows the same conversation', true);
 
-if (await desktop.page.locator('#studioRail').evaluate(node => node.hidden)) await desktop.page.click('#studioMenuToggle');
-await desktop.page.click('#workspaceSyncToggle');
-await desktop.page.waitForSelector('#workspaceDeviceList .workspace-sync-device');
+check('manual pairing controls are gone from the normal studio flow', await desktop.page.locator('#workspaceSyncToggle').count() === 0 && await desktop.page.locator('#workspaceSyncPanel').count() === 0);
 const phoneSession = [...sessions.entries()].find(([, item]) => !item.revoked && item.id !== '0000000000000001');
-await desktop.page.locator('#workspaceDeviceList .workspace-sync-device').filter({ hasText: 'Annan enhet' }).locator('button').click();
-await desktop.page.waitForFunction(() => document.querySelector('#workspaceSyncStatus')?.textContent.includes('frånkopplad'));
-check('the computer can disconnect the other device', Boolean(phoneSession) && [...sessions.values()].some(item => item.revoked));
+const revoked = await desktop.page.evaluate(async sessionId => {
+  const response = await fetch('/v1/workspace/devices/revoke', {
+    method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ sessionId })
+  });
+  return response.json();
+}, phoneSession?.[1]?.id);
+check('the computer can disconnect the other device', Boolean(phoneSession) && revoked?.ok === true && [...sessions.values()].some(item => item.revoked));
 await phone.page.reload({ waitUntil: 'load' });
 await phone.page.waitForTimeout(500);
 const phoneWorkspace = await phone.page.evaluate(async () => {

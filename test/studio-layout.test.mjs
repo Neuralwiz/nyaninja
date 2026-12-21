@@ -358,8 +358,11 @@ test("Studio restores menu focus and accounts for mobile safe-area insets", () =
 });
 
 test("Launching a saved game opens Studio, and closing it gives a phone its chat back", () => {
-  assert.match(html, /function showProjectPreview\(revision,artifactUrl=null\)\{\s*const hasRevision=Number\.isSafeInteger\(revision\)&&revision>=1;/);
-  assert.match(html, /if\(!target&&hasRevision\)target=new URL\("\/v1\/projects\/"\+encodeURIComponent\(projectId\)\+"\/preview\?revision="\+revision,location\.origin\)\.href;\s*if\(!target\)return;\s*studioDismissed=false;setStudioOpen\(true\)/);
+  assert.match(html, /function showProjectPreview\(revision,artifactUrl=null\)\{\s*if\(!\/\^\[a-f0-9\]\{32\}\$\/\.test\(projectId\|\|""\)\)return;\s*const hasRevision=Number\.isSafeInteger\(revision\)&&revision>=1;/);
+  assert.match(html, /if\(!target&&hasRevision\)target=new URL\("\/v1\/projects\/"\+encodeURIComponent\(projectId\)\+"\/preview\?revision="\+revision,location\.origin\)\.href;/);
+  assert.match(html, /previewProjectId=projectId/);
+  assert.match(html, /function previewBelongsToCurrentProject/);
+  assert.doesNotMatch(html, /if\(hasPreview&&Number\.isSafeInteger\(workspaceRevision\)&&workspaceRevision>=1&&!\$\("#projectPreview"\)\.classList\.contains\("active"\)\)showProjectPreview\(workspaceRevision\)/);
   assert.match(html, /\$\("#projectPreview"\)\.classList\.remove\("active"\);syncPlayChatChrome\(\);\$\("#studioEmpty"\)\.hidden=studioHasContent\(\);showChatSurface\(\)/);
 });
 
@@ -379,7 +382,8 @@ test("Continuing or improving a game never silently creates a new project", () =
     assert.equal(requestsNewProject(prompt), true, prompt);
   }
   assert.match(appScript, /function submitNewProjectPrompt\(message,resumed=false\)/);
-  assert.match(appScript, /const title=startScreenActive\(\)\?"":stored;/, "the empty start screen does not keep a leftover project title");
+  assert.match(appScript, /const title=stored;/, "the header names the current project even when the chat start screen is empty");
+  assert.match(appScript, /el\.textContent=title\|\|"Nytt projekt"/);
 });
 test("Game library groups versions by project and exposes a real owner-authorized delete action", () => {
   assert.match(appScript, /function deleteSavedGame\(game,button\)/);
@@ -586,19 +590,18 @@ test("Studio uses one midnight and moonlight design-token system", async () => {
   assert.match(markup, /<div class="rail-foot" role="toolbar" aria-label="Projektverktyg">/);
   assert.match(markup, /class="rail-tools"/);
   assert.match(markup, /<summary aria-label="Visa projektverktyg">/);
-  assert.equal((markup.match(/class="rail-action-label"/g) || []).length, 2, "Mina spel and Synka enheter are the named rail destinations; other tools live in one group");
-  assert.match(markup, /class="rail-action rail-library-action" id="workspaceSyncToggle"/, "device sync stays visible in the rail foot");
-  assert.doesNotMatch(markup, /rail-tools-item" id="workspaceSyncToggle"/, "device sync is not buried in the project-tools group");
-  assert.match(markup, /id="workspaceRecoveryAck" hidden/, "the recovery acknowledgement stays hidden until a key is shown");
-  assert.match(markup, /id="workspaceRecoveryCopy" hidden/, "the recovery key can be copied once it is shown");
-  assert.match(markup, /id="workspacePairCopy" hidden/, "the pairing code can be copied once it is shown");
-  assert.match(appScript, /nyaNinjaRememberWorkspaceActive/, "Studio records the open project so a newly paired device can continue it");
-  assert.match(cssSource, /\.workspace-sync-card \.rail-action\[hidden\][\s\S]*?display: none/, "a hidden recovery acknowledgement is not forced visible by the panel button style");
-  assert.match(markup, /id="workspaceDeviceList"/, "paired devices can be disconnected from the same sync panel");
-  assert.match(appScript, /followSharedWorkspace/, "an idle paired device follows the shared conversation");
+  assert.equal((markup.match(/class="rail-action-label"/g) || []).length, 1, "Mina spel is the named rail destination; other tools live in one group");
+  assert.doesNotMatch(markup, /id="workspaceSyncToggle"/, "manual device pairing is gone from the normal Studio flow");
+  assert.doesNotMatch(markup, /Synka enheter|Koppla den här enheten|Visa kopplingskod/, "pairing codes and the sync dialog are not part of normal use");
+  assert.match(markup, /id="ownerAccountGate"/, "a new device signs in with the owner account");
+  assert.match(markup, /id="ownerAccountLogout"/, "the current device can sign out from project tools");
+  assert.match(appScript, /nyaNinjaRememberWorkspaceActive/, "Studio records the open project so another signed-in device can continue it");
+  assert.match(appScript, /followSharedWorkspace/, "an idle signed-in device follows the shared conversation");
   const workspaceSync = await readFile(new URL("../demo/studio/workspace-sync.js", import.meta.url), "utf8");
   assert.match(workspaceSync, /location\.replace/, "opening the shared conversation replaces a leftover mission link");
   assert.match(workspaceSync, /publish its previous local project or mission/, "a device still opening the shared conversation does not overwrite it");
+  assert.match(workspaceSync, /\/v1\/account\/passkey\/login/, "a new device joins the same workspace with a passkey");
+  assert.doesNotMatch(workspaceSync, /pair\/start|pair\/complete|workspacePairInput/, "the client no longer administers pairing codes");
   assert.match(appScript, /MISSION_RUN_ALREADY_ACTIVE/, "a second send follows the run that is already active");
   assert.match(markup, /class="rail-action rail-tools-item" id="assetLibraryToggle"/, "Asset Library belongs inside the existing project-tools group");
   assert.match(cssSource, /\.studio \.studio-rail \{[\s\S]*?position: absolute;[\s\S]*?border-radius: 18px/);

@@ -47,8 +47,8 @@ The Wrangler config is authoritative for resource bindings. The currently deploy
 - Worker Loader: `LOADER`.
 - Rate limiters: `CHAT_RATE_LIMITER`, `API_RATE_LIMITER`.
 - Version metadata: `CF_VERSION_METADATA`.
-- Secrets (names only): `XAI_API_KEY`, `XAI_MANAGEMENT_KEY`, `XAI_TEAM_ID`, `RUNNER_RECEIPT_SIGNING_KEY`, `CONNECTION_VAULT_ENCRYPTION_KEY`.
-- GitHub App OAuth also requires `GITHUB_APP_CLIENT_ID` and `GITHUB_APP_CLIENT_SECRET` on this same script. Those values are not interchangeable with secrets on the separate `ninja` or `ngen` Workers.
+- Secrets (names only): `XAI_API_KEY`, `XAI_MANAGEMENT_KEY`, `XAI_TEAM_ID`, `RUNNER_RECEIPT_SIGNING_KEY`, `CONNECTION_VAULT_ENCRYPTION_KEY`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`.
+- GitHub App OAuth uses `GITHUB_APP_CLIENT_ID` and `GITHUB_APP_CLIENT_SECRET` on this same script. Those values are not interchangeable with secrets on the separate `ninja` or `ngen` Workers.
 
 The connection vault key is read by the existing `RepairCoordinator` Durable Object from the Worker environment. It is intentionally omitted from the HTTP request-handler allowlist. GitHub App client credentials are forwarded to the HTTP handler because OAuth authorize, callback and token refresh run there.
 
@@ -64,7 +64,7 @@ Never commit secret values. If a secret is rotated, update it on this canonical 
 6. Never delete or recreate the canonical Worker, Durable Object namespaces, R2 bucket or rate-limit namespaces as a cleanup shortcut.
 7. Do not spend xAI credits in smoke tests unless the test explicitly needs a live model call; cap and record any such call.
 
-## Current verified Cloudflare snapshot (2026-12-20)
+## Current verified Cloudflare snapshot (2026-12-21)
 
 - Scripts present: `ninja`, `ngen`, `nyaninja-repair-control`.
 - `nyaninja.cryptchat.chat` → `nyaninja-repair-control` (enabled).
@@ -72,6 +72,6 @@ Never commit secret values. If a secret is rotated, update it on this canonical 
 - Canonical NyaNinja Worker has a 100% deployment allocation.
 - Wrangler and deployed settings agree on the main binding inventory and the production compatibility date.
 - Worker Logs and Traces are enabled; query-string redaction is enabled; automatic invocation payload logging is disabled.
-- Production secret names on `nyaninja-repair-control` include `CONNECTION_VAULT_ENCRYPTION_KEY`. `GITHUB_APP_CLIENT_ID` and `GITHUB_APP_CLIENT_SECRET` were not present at this snapshot.
+- Production secret names on `nyaninja-repair-control` include `CONNECTION_VAULT_ENCRYPTION_KEY`, `GITHUB_APP_CLIENT_ID` and `GITHUB_APP_CLIENT_SECRET`. Secret values were not read.
 
 This snapshot is a dated observation, not a substitute for rechecking Cloudflare before a later deployment.

@@ -140,7 +140,8 @@ function snapshotOf(record, { includeKeys = false, secret = null } = {}) {
   return {
     workspaceId: record.workspaceId,
     revision: record.revision,
-    paired: record.sessions.length > 1 || record.pairCount > 0,
+    paired: record.sessions.length > 1 || record.pairCount > 0 || record.ownerBound === true,
+    shared: record.ownerBound === true || record.sessions.length > 1 || record.pairCount > 0,
     projects,
     settings: { ...record.settings },
     active: { ...record.active },
@@ -156,9 +157,18 @@ function emptyDirectory() {
     recovery: {},
     merges: {},
     claims: {},
-    pairingFailures: {}
+    pairingFailures: {},
+    account: null,
+    challenges: {},
+    pendingUserId: null
   };
 }
+
+const ACCOUNT_SCHEMA = 'nyaninja/owner-account/v1';
+const CHALLENGE_TTL_MS = 5 * 60 * 1000;
+const MAX_PASSKEYS = 8;
+const CREDENTIAL_ID = /^[A-Za-z0-9_-]{16,1024}$/;
+const CHALLENGE = /^[A-Za-z0-9_-]{32,128}$/;
 
 function publicMerge(merge) {
   return {
@@ -189,7 +199,10 @@ export function createOwnerWorkspaceDirectoryStore({ storage, now = () => Date.n
       recovery: record.recovery,
       merges: record.merges && typeof record.merges === 'object' ? record.merges : {},
       claims: record.claims && typeof record.claims === 'object' ? record.claims : {},
-      pairingFailures: record.pairingFailures && typeof record.pairingFailures === 'object' ? record.pairingFailures : {}
+      pairingFailures: record.pairingFailures && typeof record.pairingFailures === 'object' ? record.pairingFailures : {},
+      account: record.account && typeof record.account === 'object' ? record.account : null,
+      challenges: record.challenges && typeof record.challenges === 'object' ? record.challenges : {},
+      pendingUserId: HASH.test(record.pendingUserId ?? '') ? record.pendingUserId : null
     };
   };
   const prune = (record, at) => {
@@ -234,7 +247,35 @@ export function createOwnerWorkspaceDirectoryStore({ storage, now = () => Date.n
         pairingFailures[client] = { count: item.count, resetAt: item.resetAt };
       }
     }
-    return { schema: record.schema, pairing, recovery, merges, claims, pairingFailures };
+    const challenges = {};
+    for (const [challenge, item] of Object.entries(record.challenges || {})) {
+      if (CHALLENGE.test(challenge) && (item?.purpose === 'register' || item?.purpose === 'login') &&
+          Number.isSafeInteger(item?.expiresAt) && item.expiresAt > at) {
+        challenges[challenge] = {
+          purpose: item.purpose,
+          expiresAt: item.expiresAt,
+          workspaceId: WORKSPACE_ID.test(item?.workspaceId ?? '') ? item.workspaceId : null
+        };
+      }
+    }
+    let account = null;
+    if (record.account?.schema === ACCOUNT_SCHEMA && WORKSPACE_ID.test(record.account?.workspaceId ?? '') &&
+        HASH.test(record.account?.userId ?? '') && Array.isArray(record.account?.passkeys)) {
+      account = {
+        schema: ACCOUNT_SCHEMA,
+        userId: record.account.userId,
+        workspaceId: record.account.workspaceId,
+        createdAt: typeof record.account.createdAt === 'string' ? record.account.createdAt : new Date(at).toISOString(),
+        passkeys: record.account.passkeys.filter(item =>
+          CREDENTIAL_ID.test(item?.credentialId ?? '') &&
+          item?.publicKeyJwk?.kty === 'EC' && item?.publicKeyJwk?.crv === 'P-256' &&
+          typeof item?.publicKeyJwk?.x === 'string' && typeof item?.publicKeyJwk?.y === 'string' &&
+          Number.isSafeInteger(item?.signCount) && item.signCount >= 0
+        ).slice(0, MAX_PASSKEYS)
+      };
+    }
+    const pendingUserId = HASH.test(record.pendingUserId ?? '') ? record.pendingUserId : null;
+    return { schema: record.schema, pairing, recovery, merges, claims, pairingFailures, account, challenges, pendingUserId };
   };
   return Object.freeze({
     rememberRecovery({ recoverySha256, workspaceId } = {}) {
@@ -393,6 +434,134 @@ export function createOwnerWorkspaceDirectoryStore({ storage, now = () => Date.n
       if (!MERGE_ID.test(mergeId ?? '')) return null;
       const record = prune(read(), now());
       return record.merges[mergeId] ? publicMerge(record.merges[mergeId]) : null;
+    },
+    readAccount() {
+      const record = prune(read(), now());
+      if (!record.account) {
+        return {
+          enrolled: false, workspaceId: null,
+          userId: record.pendingUserId, passkeys: []
+        };
+      }
+      return {
+        enrolled: record.account.passkeys.length > 0,
+        workspaceId: record.account.workspaceId,
+        userId: record.account.userId,
+        passkeys: record.account.passkeys.map(item => ({
+          credentialId: item.credentialId,
+          publicKeyJwk: item.publicKeyJwk,
+          signCount: item.signCount,
+          createdAt: item.createdAt
+        }))
+      };
+    },
+    ensureUserId() {
+      let userId = null;
+      storage.transactionSync(() => {
+        const record = prune(read(), now());
+        if (HASH.test(record.account?.userId ?? '')) {
+          userId = record.account.userId;
+          return;
+        }
+        if (HASH.test(record.pendingUserId ?? '')) {
+          userId = record.pendingUserId;
+          return;
+        }
+        userId = sha256Hex(randomBytes(32));
+        record.pendingUserId = userId;
+        storage.kv.put(DIRECTORY_KEY, record);
+      });
+      return { userId };
+    },
+    beginChallenge({ purpose, workspaceId = null } = {}) {
+      if (purpose !== 'register' && purpose !== 'login') fail('OWNER_ACCOUNT_CHALLENGE_INVALID');
+      if (workspaceId != null && !WORKSPACE_ID.test(workspaceId)) fail('OWNER_WORKSPACE_ID_INVALID');
+      const challenge = Buffer.from(randomBytes(32)).toString('base64url');
+      storage.transactionSync(() => {
+        const record = prune(read(), now());
+        record.challenges[challenge] = {
+          purpose,
+          workspaceId,
+          expiresAt: now() + CHALLENGE_TTL_MS
+        };
+        storage.kv.put(DIRECTORY_KEY, record);
+      });
+      return { challenge, expiresAt: now() + CHALLENGE_TTL_MS };
+    },
+    consumeChallenge({ challenge, purpose } = {}) {
+      if (!CHALLENGE.test(challenge ?? '') || (purpose !== 'register' && purpose !== 'login')) return null;
+      let found = null;
+      storage.transactionSync(() => {
+        const record = prune(read(), now());
+        const item = record.challenges[challenge];
+        if (item && item.purpose === purpose && item.expiresAt > now()) found = item;
+        delete record.challenges[challenge];
+        storage.kv.put(DIRECTORY_KEY, record);
+      });
+      return found;
+    },
+    enrollAccount({ workspaceId, userId, passkey } = {}) {
+      if (!WORKSPACE_ID.test(workspaceId ?? '') || !HASH.test(userId ?? '')) fail('OWNER_ACCOUNT_ENROLL_INVALID');
+      if (!CREDENTIAL_ID.test(passkey?.credentialId ?? '') || passkey?.publicKeyJwk?.kty !== 'EC') {
+        fail('OWNER_ACCOUNT_PASSKEY_INVALID');
+      }
+      storage.transactionSync(() => {
+        const record = prune(read(), now());
+        if (record.account?.passkeys?.length) fail('OWNER_ACCOUNT_ALREADY_ENROLLED');
+        const createdAt = new Date(now()).toISOString();
+        const stableUserId = HASH.test(record.pendingUserId ?? '') ? record.pendingUserId : userId;
+        record.pendingUserId = null;
+        record.account = {
+          schema: ACCOUNT_SCHEMA,
+          userId: stableUserId,
+          workspaceId,
+          createdAt,
+          passkeys: [{
+            credentialId: passkey.credentialId,
+            publicKeyJwk: passkey.publicKeyJwk,
+            signCount: Number.isSafeInteger(passkey.signCount) ? passkey.signCount : 0,
+            createdAt
+          }]
+        };
+        storage.kv.put(DIRECTORY_KEY, record);
+      });
+      return this.readAccount();
+    },
+    addPasskey({ passkey } = {}) {
+      if (!CREDENTIAL_ID.test(passkey?.credentialId ?? '') || passkey?.publicKeyJwk?.kty !== 'EC') {
+        fail('OWNER_ACCOUNT_PASSKEY_INVALID');
+      }
+      storage.transactionSync(() => {
+        const record = prune(read(), now());
+        if (!record.account?.passkeys?.length) fail('OWNER_ACCOUNT_NOT_ENROLLED');
+        if (record.account.passkeys.some(item => item.credentialId === passkey.credentialId)) return;
+        if (record.account.passkeys.length >= MAX_PASSKEYS) fail('OWNER_ACCOUNT_PASSKEY_LIMIT');
+        record.account.passkeys.push({
+          credentialId: passkey.credentialId,
+          publicKeyJwk: passkey.publicKeyJwk,
+          signCount: Number.isSafeInteger(passkey.signCount) ? passkey.signCount : 0,
+          createdAt: new Date(now()).toISOString()
+        });
+        storage.kv.put(DIRECTORY_KEY, record);
+      });
+      return this.readAccount();
+    },
+    findPasskey({ credentialId } = {}) {
+      if (!CREDENTIAL_ID.test(credentialId ?? '')) return null;
+      const account = this.readAccount();
+      return account.passkeys.find(item => item.credentialId === credentialId) ?? null;
+    },
+    updatePasskeySignCount({ credentialId, signCount } = {}) {
+      if (!CREDENTIAL_ID.test(credentialId ?? '') || !Number.isSafeInteger(signCount) || signCount < 0) {
+        fail('OWNER_ACCOUNT_PASSKEY_INVALID');
+      }
+      storage.transactionSync(() => {
+        const record = prune(read(), now());
+        const passkey = record.account?.passkeys?.find(item => item.credentialId === credentialId);
+        if (!passkey) fail('OWNER_ACCOUNT_PASSKEY_DENIED');
+        passkey.signCount = signCount;
+        storage.kv.put(DIRECTORY_KEY, record);
+      });
     }
   });
 }
@@ -442,6 +611,7 @@ export function createOwnerWorkspaceStore({ storage, encryptionKey, now = () => 
         active: { projectId: null, missionId: null, updatedAt: createdAt },
         pairing: null,
         pairCount: 0,
+        ownerBound: false,
         mergedInto: null,
         createdAt,
         updatedAt: createdAt
@@ -758,6 +928,32 @@ export function createOwnerWorkspaceStore({ storage, encryptionKey, now = () => 
         if (record.workspaceId === survivingWorkspaceId) fail('OWNER_WORKSPACE_MERGE_INVALID');
         record.mergedInto = survivingWorkspaceId;
         record.mergeOut = null;
+        record.updatedAt = new Date(now()).toISOString();
+        write(record);
+      });
+    },
+
+    bindOwner(session) {
+      storage.transactionSync(() => {
+        const record = authorizeRecord(read(), session);
+        if (!record) fail('OWNER_WORKSPACE_SESSION_DENIED');
+        if (record.ownerBound === true) return;
+        record.ownerBound = true;
+        record.revision += 1;
+        record.updatedAt = new Date(now()).toISOString();
+        write(record);
+      });
+      return this.read(session, { includeKeys: true });
+    },
+
+    bindOwnerTrusted(workspaceId) {
+      if (!WORKSPACE_ID.test(workspaceId ?? '')) fail('OWNER_WORKSPACE_ID_INVALID');
+      storage.transactionSync(() => {
+        const record = read();
+        if (!record || record.workspaceId !== workspaceId || record.mergedInto) fail('OWNER_WORKSPACE_SESSION_DENIED');
+        if (record.ownerBound === true) return;
+        record.ownerBound = true;
+        record.revision += 1;
         record.updatedAt = new Date(now()).toISOString();
         write(record);
       });

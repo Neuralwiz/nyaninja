@@ -4,7 +4,7 @@ function safeStorageGet(key) {
   try { return localStorage.getItem(key) || ''; } catch { return ''; }
 }
 const projectId = params.get('projectId') || safeStorageGet('nyaninja.project.v1');
-const projectKey = projectId ? safeStorageGet('nyaninja.project-key.v1:' + projectId) : '';
+let projectKey = projectId ? safeStorageGet('nyaninja.project-key.v1:' + projectId) : '';
 const projectLabel = $('#connectionsProject');
 if (projectLabel) {
   projectLabel.textContent = /^[a-f0-9]{32}$/.test(projectId)
@@ -46,6 +46,11 @@ function explain(code) {
     PROJECT_ACCESS_DENIED: 'Projektåtkomsten kunde inte verifieras.',
     PROJECT_CONNECTION_VAULT_KEY_UNAVAILABLE: 'Krypteringsnyckeln för anslutningar är inte konfigurerad.',
     GITHUB_OAUTH_NOT_CONFIGURED: 'GitHub App-klienten är inte konfigurerad på Worker.',
+    GITHUB_OAUTH_DENIED: 'GitHub-inloggningen avbröts. Anslut kontot igen när du är redo.',
+    GITHUB_OAUTH_STATE_INVALID: 'GitHub-svaret saknade en giltig projektbindning. Starta anslutningen från den här sidan.',
+    GITHUB_OAUTH_STATE_EXPIRED_OR_UNKNOWN: 'GitHub-svaret hade gått ut. Starta anslutningen igen från det här projektet.',
+    GITHUB_OAUTH_TOKEN_EXCHANGE_FAILED: 'GitHub kunde inte byta inloggningskoden mot en token. Kontrollera App-klienten och callback-adressen.',
+    GITHUB_OAUTH_CALLBACK_FAILED: 'GitHub-callbacken kunde inte slutföras. Starta anslutningen igen.',
     GITHUB_TOKEN_REAUTH_REQUIRED: 'GitHub-sessionen har gått ut. Anslut kontot igen.',
     GITHUB_ACCOUNT_IDENTITY_MISMATCH: 'GitHub-identiteten matchar inte den sparade anslutningen. Anslut kontot igen.',
     GITHUB_CONNECTION_HEALTH_CHECK_FAILED: 'GitHub kunde inte verifiera anslutningen just nu. Försök igen.',
@@ -67,7 +72,7 @@ async function api(path = '', init = {}) {
     cache: 'no-store',
     headers: {
       accept: 'application/json',
-      'x-nyaninja-project-key': projectKey,
+      ...( /^[a-f0-9]{64}$/.test(projectKey) ? { 'x-nyaninja-project-key': projectKey } : {}),
       ...(init.body ? { 'content-type': 'application/json' } : {}),
       ...init.headers
     }
@@ -153,18 +158,32 @@ async function loadSnapshots() {
     snapshotList.append(row);
   }
 }
+async function restoreProjectKeyFromWorkspace() {
+  if (/^[a-f0-9]{64}$/.test(projectKey) || !/^[a-f0-9]{32}$/.test(projectId)) return;
+  try {
+    const response = await fetch('/v1/workspace', { credentials: 'same-origin', cache: 'no-store', headers: { accept: 'application/json' } });
+    const payload = await response.json().catch(() => ({}));
+    const match = Array.isArray(payload?.projects) ? payload.projects.find(item => item.projectId === projectId) : null;
+    if (/^[a-f0-9]{64}$/.test(match?.projectKey || '')) {
+      projectKey = match.projectKey;
+      try { localStorage.setItem('nyaninja.project-key.v1:' + projectId, projectKey); } catch {}
+    }
+  } catch {}
+}
 async function loadConnections() {
-  if (!/^[a-f0-9]{32}$/.test(projectId) || !/^[a-f0-9]{64}$/.test(projectKey)) {
+  if (!/^[a-f0-9]{32}$/.test(projectId)) {
     connectButton.disabled = true;
     setStatus('Öppna studion för att välja projekt', 'error');
     setFeedback('Anslutningen måste bindas till ett befintligt NyaNinja-projekt.');
     return;
   }
+  await restoreProjectKeyFromWorkspace();
   try {
     const result = await api();
     const allConnections = result.connections || [];
     connections = allConnections.filter(item => item.status === 'verified');
     const needsReconnect = allConnections.length - connections.length;
+    const missingInstall = connections.filter(item => item.installationCount === 0);
     if (!connections.length) {
       workspace.hidden = true;
       connectButton.disabled = false;
@@ -178,6 +197,7 @@ async function loadConnections() {
     connectButton.textContent = 'Lägg till konto';
     setStatus(connections.length + ' konto' + (connections.length === 1 ? '' : 'n') + ' verifierat', 'connected');
     if (needsReconnect) setFeedback(needsReconnect + ' konto behöver återanslutas innan det kan användas.', 'error');
+    else if (missingInstall.length) setFeedback('GitHub-kontot är kopplat, men GitHub App är inte installerad på något repository. Installera appen på de repon NyaNinja ska läsa och uppdatera sedan sidan.', 'error');
     fillSelect(accountSelect, connections, item => item.accountId,
       item => (item.subject || item.accountId) + ' · GitHub', 'Välj konto');
     await loadRepositories();
@@ -221,7 +241,7 @@ $('#githubSnapshot').addEventListener('click', async event => {
     const commit = result.snapshot.resolvedCommitSha;
     const preflight = result.materializationPreflight;
     setFeedback('Källmanifest sparat. Commit ' + commit.slice(0, 12) +
-      ' · ' + (result.manifest?.fileCount ?? result.snapshot.fileCount) + ' filer. '
+      ' · ' + (result.manifest?.fileCount ?? result.snapshot.fileCount) + ' filer. ' +
       (preflight?.ready ? 'Källan kan importeras till en tom arbetsyta.' : 'Import är blockerad av arbetsytepolicyn.'),
       preflight?.ready ? 'success' : 'error');
     await loadSnapshots();

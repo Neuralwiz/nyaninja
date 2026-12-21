@@ -219,6 +219,42 @@ test('public source query searches verified file contents instead of filenames',
   await assert.rejects(tool.execute({ repository: 'Neuralwiz/nyaninja', query: 'x' }), /GITHUB_SOURCE_QUERY_INVALID/);
 });
 
+test('public inspection searches a URL path and can use an inspect index larger than the import limit', async () => {
+  const reads = [];
+  const tool = createGitHubPublicInspectTool({
+    providerFactory: () => ({
+      createSnapshot: async () => { throw new Error('GITHUB_REPOSITORY_FILE_LIMIT_EXCEEDED'); },
+      createInspectIndex: async () => ({
+        inspect: true,
+        manifest: {
+          repository: 'Neuralwiz/nyaninja', resolvedCommitSha: 'a'.repeat(40), complete: true, fileCount: 2,
+          files: [
+            { path: 'README.md', size: 12, sha: 'b'.repeat(40) },
+            { path: 'src/runner/worker-api.mjs', size: 80, sha: 'c'.repeat(40) }
+          ]
+        },
+        manifestSha256: 'd'.repeat(64)
+      }),
+      readSnapshotFile: async ({ path }) => {
+        reads.push(path);
+        return {
+          content: path === 'src/runner/worker-api.mjs'
+            ? "if (url.pathname === '/api/connections/github/callback' && request.method === 'GET') {\n"
+            : 'NyaNinja studio\n',
+          verified: true, commitSha: 'a'.repeat(40), path
+        };
+      }
+    })
+  });
+  const found = await tool.execute({
+    repository: 'Neuralwiz/nyaninja',
+    path: '/api/connections/github/callback'
+  });
+  assert.equal(found.query, 'api/connections/github/callback');
+  assert.equal(found.matches[0].path, 'src/runner/worker-api.mjs');
+  assert.equal(reads.includes('src/runner/worker-api.mjs'), true);
+});
+
 test('public inspection uses an installation identity only after confirming the repository is public', async () => {
   const calls = [];
   const tool = createGitHubPublicInspectTool({
