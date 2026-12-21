@@ -503,6 +503,8 @@ The operator may communicate with external AI agents through explicit connectors
 
 A long objective is a durable parent Mission, not one enormous model call. Each wake-up executes a bounded run, persists task transitions and evidence, then records a continuation decision. Durable alarms/scheduling may resume it later, subject to owner-configured budgets, quiet periods, stop/pause controls, lease validity and circuit breakers.
 
+Studio can authorize that existing continuation path for the current compiled plan. After a completed owner run, an authorized Mission may start the next bounded wakeup through `/continuation/run`. The checkpoint uses the Mission's authoritative `lastSeq`, so a history longer than one 500-event page does not block continuation. Viewing a chat, loading Studio, or an alarm still does not start a paid run.
+
 On resume, the operator reconstructs state from the journal and verified artifacts—not from a guessed chat summary. It checks which actions completed, which are still running, which are unknown and which inputs have changed. Completed work is not repeated; stale work is re-planned; uncertain side effects are reconciled first. The owner receives concise reports that distinguish verified progress, blocked work, cost and the next proposed action.
 
 ### The operator's decision loop

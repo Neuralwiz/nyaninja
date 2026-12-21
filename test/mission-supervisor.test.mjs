@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { canonicalJson } from '../src/core/journal.mjs';
 import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
 import {
+  continuationCheckpointSequence,
   createMissionContinuationCheckpoint,
   decideMissionContinuation
 } from '../src/core/mission-supervisor.mjs';
@@ -249,6 +250,14 @@ test('non-enumerable task outcomes cannot bypass checkpoint evidence', () => {
   const result = decide({ taskStates: states });
   assert.equal(result.status, 'continue');
   assert.deepEqual(result.taskIds, ['inspect']);
+});
+
+test('a long mission can checkpoint from its authoritative last sequence even when the event page is full', () => {
+  const events = Array.from({ length: 500 }, (_, index) => ({ seq: index + 12 }));
+  assert.equal(continuationCheckpointSequence({ lastSeq: 511, events }), 511);
+  assert.equal(continuationCheckpointSequence({ lastSeq: 400, events }), null);
+  assert.equal(continuationCheckpointSequence({ events: [{ seq: 3 }, { seq: 4 }] }), 4);
+  assert.equal(continuationCheckpointSequence({ events }), null);
 });
 
 test('expired or malformed owner approval permits cannot keep a mission waiting indefinitely', () => {

@@ -2659,6 +2659,8 @@ test('Mission continuation can only be enabled, inspected and revoked with the p
   assert.equal(read.status, 200);
   assert.equal(read.body.continuation.status, 'enabled');
   assert.equal(read.body.continuation.usedWakeups, 0);
+  assert.equal(read.body.planDigest, planDigest);
+  assert.equal(read.body.missionState, 'executing');
 
   const revoked = await api('DELETE');
   assert.equal(revoked.status, 200);

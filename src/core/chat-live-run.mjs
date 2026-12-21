@@ -13,7 +13,7 @@
 
 export const LIVE_RUN_RULES = Object.freeze({
   watchdogMs: 30_000,          // how often a running host checks that its run is still alive
-  maxWallClockMs: 10 * 60_000, // absolute lifetime; independent of subscriber presence or active-time accounting
+  maxWallClockMs: 15 * 60_000, // absolute lifetime; matches the continuation wakeup ceiling
   retainMs: 15 * 60_000,       // how long a finished run's events stay replayable
   heartbeatMs: 15_000,         // keep-alive for subscribers while the agent is quiet
   maxFrames: 20_000,           // replay window; older frames make a late subscriber fall back to the journal

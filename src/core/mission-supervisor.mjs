@@ -210,6 +210,23 @@ export function decideMissionContinuation({
   return decision('wait', 'MISSION_DEPENDENCIES_NOT_READY', { readiness });
 }
 
+/**
+ * Continuation only needs the mission's authoritative last sequence. A bounded
+ * newest-event page is enough to confirm that cursor; history longer than the
+ * page must not block a healthy long mission.
+ */
+export function continuationCheckpointSequence({ lastSeq = null, events = [] } = {}) {
+  const newest = Array.isArray(events)
+    ? events.reduce((max, event) => Number.isSafeInteger(event?.seq) && event.seq > max ? event.seq : max, 0)
+    : 0;
+  if (Number.isSafeInteger(lastSeq) && lastSeq >= 1) {
+    if (newest > 0 && newest !== lastSeq) return null;
+    return lastSeq;
+  }
+  if (!Array.isArray(events) || events.length === 0 || events.length >= 500 || newest < 1) return null;
+  return newest;
+}
+
 export function createMissionContinuationCheckpoint({
   projectId, missionId, planDigest, runId, attemptId, generation, sequence, taskStates
 } = {}) {

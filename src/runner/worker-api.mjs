@@ -74,7 +74,7 @@ import { previewCdnCspSources } from '../build/preview-cdn.mjs';
 import { detectProjectEngine } from '../adapters/game/project-engine-detection.mjs';
 import { resolveChatMissionRecovery } from '../core/chat-mission-recovery.mjs';
 import { chatConversationGuidance, chatFailureMessage, ownerVoiceNote, splitAnswerSuggestions } from '../core/chat-experience.mjs';
-import { createProjectMemoryTools, renderProjectMemoryRecords, PROJECT_MEMORY_KINDS } from '../core/project-memory.mjs';
+import { createProjectMemoryTools, renderProjectMemoryRecords, selectProjectMemoryForMission, PROJECT_MEMORY_KINDS } from '../core/project-memory.mjs';
 import { workspaceCheck, isTestCommand, checkInputsDigest, engineeringFeedback, finishEngineeringStep } from './engineering-proof-integration.mjs';
 import { engineeringProductionGuidance } from '../core/engineering-production-guidance.mjs';
 import { gameProductionGuidance, slotProductionGuidance, isExplicitSlotRequest } from '../core/game-production-guidance.mjs';
@@ -1258,7 +1258,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const ordinaryQuestion = isOrdinaryChatQuestion(body.message);
   const directKnowledge = isDirectKnowledgeQuestion(body.message) && webSearch !== true;
   if (projectCoordinator && missionId && !directKnowledge && typeof projectCoordinator.listProjectMemory === 'function') {
-    try { projectMemoryRecords = await projectCoordinator.listProjectMemory({ projectId }); }
+    try {
+      projectMemoryRecords = selectProjectMemoryForMission(
+        await projectCoordinator.listProjectMemory({ projectId }),
+        { missionId }
+      );
+    }
     catch { projectMemoryRecords = null; }
   }
   if (projectCoordinator && missionId && !ordinaryQuestion && typeof projectCoordinator.listRecentMissions === 'function') {
@@ -1296,9 +1301,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       }
       if (Array.isArray(workspaceSnapshot?.files)) chatWorkspaceFiles = workspaceSnapshot.files;
       if (Array.isArray(projectAssets)) chatProjectAssets = projectAssets;
+      const independentWeb = isIndependentWebMission(body.message);
       projectMemoryContext = buildProjectMemoryContext({
         projectId, currentMissionId: missionId,
-        missions: priorMissions, missionEvents: priorEvents, workspaceSnapshot, projectAssets,
+        missions: independentWeb ? [] : priorMissions,
+        missionEvents: independentWeb ? [] : priorEvents,
+        workspaceSnapshot, projectAssets,
         backfillComplete: memoryBackfillComplete
       });
       if (projectMemoryContext) {
@@ -1346,7 +1354,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       ...currentMissionUserMessages,
       ...(currentMissionUserMessages.length ? [] : (Array.isArray(missionContext?.history)
         ? missionContext.history.filter(item => item?.role === 'user').map(item => item.content).reverse() : [])),
-      ...priorMissionGoals
+      ...((isProjectStatusRequest(body.message) || shouldResumeRepairVerification(body.message)) ? priorMissionGoals : [])
     ];
     currentProjectTask = resolveCurrentProjectTask({
       message: body.message, ownerGoal, recentMessages, files: chatWorkspaceFiles, assets: chatProjectAssets,
@@ -4624,7 +4632,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     ].join(' ') },
     ...(Array.isArray(projectMemoryRecords) ? [{
       role: 'system',
-      content: renderProjectMemoryRecords(projectMemoryRecords)
+      content: renderProjectMemoryRecords(projectMemoryRecords, { missionId })
     }] : []),
     ...(projectMemoryContext?.content ? [{
       role: 'system',
@@ -7212,6 +7220,8 @@ export async function handleRepairControlRequest(request, env) {
         const authorization = await project.getMissionContinuationAuthorization({ missionId, now: Date.now() });
         return response(200, {
           ok: true,
+          planDigest: mission.planDigest ?? null,
+          missionState: mission.state ?? null,
           continuation: authorization ? {
             enabled: authorization.enabled === true && authorization.effectiveStatus === 'enabled',
             status: authorization.effectiveStatus,

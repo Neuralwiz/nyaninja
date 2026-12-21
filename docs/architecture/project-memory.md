@@ -10,7 +10,7 @@ What NyaNinja should know at the start of every conversation in a project, as ty
 
 - **Written by** the agent through the `project_memory` tool (remember, update, resolve, forget) and by the owner in Studio (Projektminne) through `GET/POST /v1/projects/:id/memory`, `POST /memory/:recordId/pin` and `DELETE /memory/:recordId` (project owner key).
 - **Enforced in the store, not the prompt:** the agent cannot rewrite, resolve, pin or forget an owner record; facts and lessons cannot be marked as owner-stated; text that looks like a credential is refused; at most 120 active records, so memory has to stay curated; an identical active record is refreshed, not duplicated; superseded and resolved records stay as bounded history (200) and are not injected.
-- **Read** at the start of every chat run, on its own (a failure of the v1 retrieval never hides it), and rendered as a budgeted `PROJECT MEMORY — CURATED RECORDS` block: pinned first, then by kind and recency, record text JSON-quoted as data. Owner records are standing decisions; agent records are notes to re-check against current files and receipts.
+- **Read** at the start of every chat run, on its own (a failure of the v1 retrieval never hides it), and rendered as a budgeted `PROJECT MEMORY — CURATED RECORDS` block: pinned first, then by kind and recency, record text JSON-quoted as data. Owner records are standing decisions; agent records are notes to re-check against current files and receipts. Each rendered record names its source Mission. Agent `open_issue` and `lesson` records from another Mission stay out of the current assignment unless the owner pinned them.
 - **Erased** with the conversation it came from: deleting a chat removes the records whose source is that Mission. Forgetting a record deletes it.
 - **Visible** in the chat as a step ("Sparade i projektminnet") and in Studio's Projektminne panel.
 
@@ -23,7 +23,7 @@ Project Memory gives the normal chat agent bounded continuity across separate ch
 ## Retrieval path
 
 1. The authenticated chat request resolves its project through the existing owner-access credential and project-scoped Durable Object.
-2. The current Mission is excluded from historical retrieval because its current conversation is already supplied through the normal Mission history.
+2. The current Mission is excluded from historical retrieval because its current conversation is already supplied through the normal Mission history. A standalone website mission does not receive prior Mission conversation excerpts from the currently selected project.
 3. `listRecentMissions` reads a bounded, time-ordered project index. Existing Mission projections are backfilled in bounded pages with a persisted cursor; later accepted/user/assistant chat events update the index atomically with the event append. The API reports whether backfill is complete.
 4. The Worker reads a bounded recent event window for up to six prior Missions.
 5. `buildProjectMemoryContext` admits only same-project `mission.accepted`, `mission.message_received`, and `mission.assistant_response` content. It includes source Mission IDs, timestamps, state, last recorded agent-run status, and a bounded current workspace manifest excerpt.
