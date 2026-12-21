@@ -136,6 +136,21 @@ test('remote adapter delegates all idempotency operations to the same coordinato
 });
 
 
+test('pending owner holds can resume as a new started execution', async () => {
+  const store = createDurableObjectAgentIdempotencyStore({ storage: mockSqliteStorage() });
+  await store.create('act_hold', { status: 'pending_approval', tool: 'browser_act', arguments: { action: 'click' } });
+  await store.update('act_hold', {
+    status: 'started', executionId: 'exec-hold',
+    leaseExpiresAt: new Date(Date.now()+30_000).toISOString(),
+    tool: 'browser_act', arguments: { action: 'click' }
+  });
+  await store.update('act_hold', {
+    status: 'pending_input', executionId: 'exec-hold',
+    tool: 'ask_owner', arguments: { prompt: 'Vilken miljö?' }
+  });
+  assert.equal((await store.get('act_hold')).status, 'pending_input');
+});
+
 test('cancelled is a valid terminal outcome for a tool whose execution was aborted', async () => {
   const store = createDurableObjectAgentIdempotencyStore({ storage: mockSqliteStorage() });
   await store.create('act_cancelled', {

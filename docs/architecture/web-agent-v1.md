@@ -37,6 +37,8 @@ Studio start-screen routing uses project lifecycle, not a website command list: 
 
 A tool result is not proof of a real-world external action. Sending, paying, signing, filing, deleting, or publishing still requires the separate owner-approval flow. A `search_web` receipt is not proof that a named site was opened or inspected.
 
+When a consequential action needs an owner permit, Studio shows the existing approval card with **Godkänn · rekommenderas**. Approving records the permit and continues the same Mission run from the saved checkpoint. A blocking owner choice uses `ask_owner`: the run pauses as `awaiting_input`, Studio shows the options with one recommended choice, and the recorded answer resumes that same run. Loading the page never starts the continuation. A new owner message supersedes an open card.
+
 ## Verification
 
 The WebAgent proof workflow runs the exact generated programs in real Chromium with site isolation enabled and disabled. Its tab-scope scenario creates an unrelated root page and verifies that the active Mission cannot list or switch to it while preserving owned popup navigation and switching back to the root.

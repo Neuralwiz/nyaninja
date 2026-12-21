@@ -34,12 +34,53 @@ test('non-mission agent runs observe progress and persist the feedback state',as
   'progress evidence is included in the durable checkpoint');
  assert.equal(savedCheckpoint?.inertia?.schema,'nyaninja/mission-inertia/v1');
 });
+test('owner input pauses durably and resumes the same pending tool after the answer',async()=>{
+ let toolCalls=0,answered=false;
+ const idempotency=memoryIdempotencyStore();
+ const registry=new ToolRegistry().register({
+  name:'ask_owner',description:'Ask the owner',risk:'read',capabilities:['owner.decision'],
+  execute:async()=>{toolCalls++;return answered?{status:'answered',answer:{message:'Staging'}}:{status:'awaiting_input',decision:{decisionId:'d_'+'a'.repeat(32),prompt:'Vilken miljö?',options:[{id:'staging',label:'Staging',recommended:true},{id:'prod',label:'Produktion'}]}};}
+ });
+ const model={complete:async()=>(!answered||toolCalls<2)
+  ? {kind:'tool_calls',calls:[{id:'ask-1',name:'ask_owner',arguments:{prompt:'Vilken miljö?',options:[{label:'Staging'},{label:'Produktion'}]}}]}
+  : {kind:'final',text:'Continued with Staging.'}};
+ const checkpoints=new Map();
+ const checkpointStore={
+  async get({runId}){const row=checkpoints.get(runId);return row?structuredClone(row):null;},
+  async save({runId,checkpoint}){const version=(checkpoints.get(runId)?.version??0)+1;checkpoints.set(runId,{version,checkpoint:structuredClone(checkpoint),integrity:'verified'});return {saved:true,version};},
+  async clear({runId}){checkpoints.delete(runId);return {cleared:true};}
+ };
+ const first=await runAgent({runId:'owner-input-run',goal:'Choose an environment',model,registry,authorizeTool:allow,answerPolicy,idempotency,checkpointStore,toolCapabilities:['owner.decision']});
+ assert.equal(first.status,'awaiting_input');
+ assert.equal(toolCalls,1);
+ answered=true;
+ let sawDecision=false;
+ const second=await runAgent({
+  runId:'owner-input-run',goal:'Choose an environment',registry,authorizeTool:allow,answerPolicy,idempotency,checkpointStore,toolCapabilities:['owner.decision'],
+  resumeNote:'OWNER DECISION: The owner answered the pending question with: "Staging".',
+  model:{complete:async({messages})=>{
+   sawDecision=messages.some(message=>message?.role==='system'&&/OWNER DECISION: The owner answered/.test(message.content));
+   return (!answered||toolCalls<2)
+    ? {kind:'tool_calls',calls:[{id:'ask-1',name:'ask_owner',arguments:{prompt:'Vilken miljö?',options:[{label:'Staging'},{label:'Produktion'}]}}]}
+    : {kind:'final',text:'Continued with Staging.'};
+  }}
+ });
+ assert.equal(sawDecision,true);
+ assert.equal(second.status,'completed');
+ assert.equal(second.answer,'Continued with Staging.');
+ assert.equal(toolCalls,2);
+});
+
 test('memory idempotency store mirrors durable execution fencing and terminal transitions',async()=>{
  const store=memoryIdempotencyStore();
  await store.create('op_1',{status:'started',executionId:'exec_1',operationId:'op_1'});
  await assert.rejects(()=>store.update('op_1',{status:'completed',executionId:'exec_other',output:{ok:true}}),/AGENT_IDEMPOTENCY_EXECUTION_MISMATCH/);
  await store.update('op_1',{status:'completed',executionId:'exec_1',operationId:'op_1',output:{ok:true}});
  await assert.rejects(()=>store.update('op_1',{status:'started',executionId:'exec_1',operationId:'op_1',leaseExpiresAt:new Date(Date.now()+1000).toISOString()}),/IDEMPOTENCY_TRANSITION_DENIED/);
+ await store.create('op_hold',{status:'pending_input',tool:'ask_owner',arguments:{prompt:'Vilken miljö?'}});
+ await store.update('op_hold',{status:'started',executionId:'exec_hold',operationId:'op_hold',leaseExpiresAt:new Date(Date.now()+1000).toISOString(),tool:'ask_owner',arguments:{prompt:'Vilken miljö?'}});
+ await store.update('op_hold',{status:'pending_input',executionId:'exec_hold',tool:'ask_owner',arguments:{prompt:'Vilken miljö?'}});
+ assert.equal((await store.get('op_hold')).status,'pending_input');
  await store.create('op_2',{status:'started',executionId:'exec_2',operationId:'op_2'});
  await store.update('op_2',{status:'unknown',executionId:'exec_2',operationId:'op_2'});
  await assert.rejects(()=>store.update('op_2',{status:'completed',executionId:'exec_2',operationId:'op_2',output:{ok:true}}),/IDEMPOTENCY_TRANSITION_DENIED/);

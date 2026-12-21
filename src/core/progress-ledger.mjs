@@ -106,7 +106,7 @@ export function failureOf(receipt) {
   }
  }
  if (Number.isSafeInteger(output.exitCode) && output.exitCode !== 0) return 'EXIT_' + output.exitCode + ':' + fingerprint(output);
- if (typeof output.status === 'string' && /^(blocked|unknown|not_run|awaiting_approval|needs_human|cancelled|output_redacted)$/i.test(output.status)) return output.status.toUpperCase() + ':' + fingerprint(output);
+ if (typeof output.status === 'string' && /^(blocked|unknown|not_run|awaiting_approval|awaiting_input|needs_human|cancelled|output_redacted)$/i.test(output.status)) return output.status.toUpperCase() + ':' + fingerprint(output);
  if (['browser_act','browser_act_sequence','browser_snapshot','browser_tabs'].includes(receipt.name) && typeof output.status === 'string' && /^(no_effect|stale_ref|unexpected|incomplete|needs_approval)$/i.test(output.status)) return output.status.toUpperCase() + ':' + fingerprint({reason:output.reason??null});
  if (receipt.name === 'terminal_exec' && (output.success === false || output.workspaceSync?.complete === false))
   return 'TERMINAL_INCOMPLETE:' + fingerprint({ exit: output.exitCode, rejected: output.workspaceSync?.rejected });

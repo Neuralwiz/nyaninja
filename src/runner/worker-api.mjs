@@ -73,6 +73,10 @@ import { runNinjaBuildPlan, selectBuildRoot, workspaceHasBuildTarget } from '../
 import { previewCdnCspSources } from '../build/preview-cdn.mjs';
 import { detectProjectEngine } from '../adapters/game/project-engine-detection.mjs';
 import { resolveChatMissionRecovery } from '../core/chat-mission-recovery.mjs';
+import {
+  findOwnerDecisionAnswer, findOwnerDecisionRequest, latestPausedOwnerRun,
+  normalizeOwnerContinuation, normalizeOwnerQuestion, ownerContinuationNote, publicOwnerDecision
+} from '../core/owner-decision.mjs';
 import { chatConversationGuidance, chatFailureMessage, ownerVoiceNote, splitAnswerSuggestions } from '../core/chat-experience.mjs';
 import { createProjectMemoryTools, renderProjectMemoryRecords, PROJECT_MEMORY_KINDS } from '../core/project-memory.mjs';
 import { workspaceCheck, isTestCommand, checkInputsDigest, engineeringFeedback, finishEngineeringStep } from './engineering-proof-integration.mjs';
@@ -840,7 +844,7 @@ export function chatMessageIdempotencyKey({ clientMessageId, message, runId } = 
   return 'chat-message:' + identity + ':' + digest;
 }
 
-async function recordChatMission(projectCoordinator, { projectId, requestedMissionId, message, runId, attemptId, clientMessageId = null, images = [], hostedRunEpoch = null, hostedRunRecoveryProof = null }) {
+async function recordChatMission(projectCoordinator, { projectId, requestedMissionId, message, runId, attemptId, clientMessageId = null, images = [], hostedRunEpoch = null, hostedRunRecoveryProof = null, ownerContinuation = null }) {
   let missionId = requestedMissionId || randomUUID();
   let current = await projectCoordinator.getMission({ projectId, missionId });
   if (current && ['completed', 'cancelled', 'failed'].includes(current.state)) {
@@ -857,8 +861,53 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
       actor: { kind: 'operator', id: 'studio-chat' },
       correlationId: missionId, causationId, idempotencyKey, payload
     });
-  const recovery = isNewMission ? { status: 'fresh', runId: null }
+  let recovery = isNewMission ? { status: 'fresh', runId: null }
     : resolveChatMissionRecovery(priorEvents, message);
+  if (ownerContinuation) {
+    if (isNewMission) throw new Error('OWNER_CONTINUATION_MISSION_REQUIRED');
+    const paused = latestPausedOwnerRun(priorEvents);
+    if (!paused) throw new Error('OWNER_CONTINUATION_NOT_WAITING');
+    const latestOwnerMessage = [...priorEvents].reverse().find(event =>
+      (event?.type === 'mission.accepted' && typeof event.payload?.goal === 'string') ||
+      (event?.type === 'mission.message_received' && event.actor?.id !== 'studio-handoff' &&
+        event.actor?.id !== 'studio-owner-decision' && typeof event.payload?.message === 'string')
+    );
+    const expectedMessage = latestOwnerMessage?.type === 'mission.accepted'
+      ? latestOwnerMessage.payload.goal : latestOwnerMessage?.payload?.message;
+    if (expectedMessage !== message) throw new Error('OWNER_CONTINUATION_GOAL_MISMATCH');
+    if (ownerContinuation.kind === 'approval') {
+      if (paused.status !== 'awaiting_approval') throw new Error('OWNER_CONTINUATION_NOT_WAITING');
+      const permit = await projectCoordinator.getOwnerPermit({ permitId: ownerContinuation.permitId, projectId, ownerId: projectId });
+      if (!permit || permit.missionId !== missionId) throw new Error('OWNER_PERMIT_NOT_FOUND');
+      if (permit.actionDigest !== ownerContinuation.actionDigest) throw new Error('OWNER_PERMIT_ACTION_MISMATCH');
+      if (!['approved', 'consumed'].includes(permit.status)) throw new Error('OWNER_CONTINUATION_NOT_APPROVED');
+    } else {
+      if (paused.status !== 'awaiting_input') throw new Error('OWNER_CONTINUATION_NOT_WAITING');
+      const request = findOwnerDecisionRequest(priorEvents, ownerContinuation.decisionId);
+      if (!request) throw new Error('OWNER_DECISION_NOT_FOUND');
+      const existing = findOwnerDecisionAnswer(priorEvents, ownerContinuation.decisionId);
+      if (existing && existing.optionId && existing.optionId !== ownerContinuation.optionId) {
+        throw new Error('OWNER_DECISION_ALREADY_ANSWERED');
+      }
+      if (!existing) {
+        const option = ownerContinuation.optionId === 'other'
+          ? { id: 'other', label: ownerContinuation.otherText }
+          : (request.options ?? []).find(item => item.id === ownerContinuation.optionId);
+        if (!option) throw new Error('OWNER_CONTINUATION_OPTION_INVALID');
+        await projectCoordinator.appendMissionEvent({
+          projectId, missionId, type: 'mission.message_received',
+          actor: { kind: 'owner', id: 'studio-owner-decision' },
+          correlationId: missionId, causationId: paused.runId,
+          idempotencyKey: 'owner-decision:' + ownerContinuation.decisionId,
+          payload: {
+            message: option.label, decisionId: ownerContinuation.decisionId,
+            optionId: option.id, ...(ownerContinuation.otherText ? { otherText: ownerContinuation.otherText } : {})
+          }
+        });
+      }
+    }
+    recovery = { status: 'resume', runId: paused.runId };
+  }
   if (recovery.status === 'blocked') throw new Error(recovery.reason);
 
   let effectiveRunId = recovery.runId ?? runId;
@@ -941,8 +990,16 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
     },
       chatMessageIdempotencyKey({ clientMessageId, message, runId }));
   }
-  const history = missionHistoryFromEvents(priorEvents);
+  const historyEvents = ownerContinuation
+    ? await projectCoordinator.listMissionEvents({ projectId, missionId })
+    : priorEvents;
+  const history = missionHistoryFromEvents(historyEvents);
   if (resumed && history.at(-1)?.role === 'user' && history.at(-1)?.content === message) history.pop();
+  if (ownerContinuation) {
+    const answer = ownerContinuation.kind === 'choice'
+      ? findOwnerDecisionAnswer(historyEvents, ownerContinuation.decisionId) : null;
+    history.push({ role: 'system', content: ownerContinuationNote(ownerContinuation, answer) });
+  }
 
   const lease = await projectCoordinator.claimMissionRun({
     missionId, runId: effectiveRunId, attemptId, now: Date.now(),
@@ -954,7 +1011,11 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
   const ownerGoal = priorEvents.find(event => event?.type === 'mission.accepted' &&
     typeof event.payload?.goal === 'string')?.payload.goal ?? current.goal ?? message;
   return { missionId, ownerGoal, history, events: priorEvents, runId: effectiveRunId, resumed,
-    leaseGeneration: lease.generation, images: persistedImage ? [persistedImage] : [] };
+    leaseGeneration: lease.generation, images: persistedImage ? [persistedImage] : [],
+    ownerContinuationNote: ownerContinuation
+      ? ownerContinuationNote(ownerContinuation, ownerContinuation.kind === 'choice'
+        ? findOwnerDecisionAnswer(historyEvents, ownerContinuation.decisionId) : null)
+      : null };
 }
 async function appendChatMissionEvent(projectCoordinator, { projectId, missionId, runId, attemptId, type, payload, idempotencyKey = null }) {
   return projectCoordinator.appendMissionEvent({
@@ -1090,7 +1151,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       clientMessageId: body.clientMessageId ?? null,
       images,
       hostedRunEpoch: hostedRun === true ? hostedRunEpoch : null,
-      hostedRunRecoveryProof: hostedRun === true ? hostedRunRecoveryProof : null
+      hostedRunRecoveryProof: hostedRun === true ? hostedRunRecoveryProof : null,
+      ownerContinuation: body.ownerContinuation ?? null
     });
   }
   if (missionContext?.images?.length) images = missionContext.images;
@@ -1106,6 +1168,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   let projectAssetScope = productTurn ? 'product' : projectAssetScopeForGoal(ownerGoal, body.message);
   const slotRequested = isExplicitSlotRequest(ownerGoal) || isExplicitSlotRequest(body.message);
   const ownerApprovalRequests = [];
+  const ownerDecisionRequests = [];
+  const rememberOwnerDecision = decision => {
+    const published = publicOwnerDecision(decision);
+    if (!published) return null;
+    if (!ownerDecisionRequests.some(item => item.decisionId === published.decisionId)) ownerDecisionRequests.push(published);
+    return published;
+  };
   if (missionContext?.runId) runId = missionContext.runId;
   let missionLeaseGeneration = missionContext?.leaseGeneration ?? null;
   const currentMissionRunFence = () => projectCoordinator && missionId
@@ -2990,6 +3059,62 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     });
   }
 
+  if (projectCoordinator && missionId) {
+    registry.register({
+      name: 'ask_owner',
+      description: 'Pause this Mission and ask the owner one blocking question with 2–6 concrete options. Mark exactly one option as recommended. Use this when a missing owner choice would change the next action. Do not use it for secrets, login, or consequential side effects; those use browser_handoff or the existing approval permit. The run waits until the owner answers, then continues from the same checkpoint.',
+      risk: 'read',
+      version: '1.0.0',
+      capabilities: ['owner.decision'],
+      effects: ['owner.decision'],
+      inputSchema: {
+        type: 'object',
+        properties: {
+          prompt: { type: 'string', minLength: 1, maxLength: 240 },
+          options: {
+            type: 'array', minItems: 2, maxItems: 6,
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string', maxLength: 64 },
+                label: { type: 'string', minLength: 1, maxLength: 80 },
+                recommended: { type: 'boolean' },
+                detail: { type: 'string', maxLength: 160 }
+              },
+              required: ['label'],
+              additionalProperties: false
+            }
+          },
+          allowOther: { type: 'boolean' }
+        },
+        required: ['prompt', 'options'],
+        additionalProperties: false
+      },
+      execute: async (args = {}, context = {}) => {
+        let decision;
+        try { decision = normalizeOwnerQuestion(args, { runId: context.runId }); }
+        catch (error) { return { status: 'error', error: String(error?.message ?? 'OWNER_DECISION_INVALID').slice(0, 80) }; }
+        const events = await projectCoordinator.listMissionEvents({ projectId, missionId }).catch(() => null);
+        if (!Array.isArray(events)) return { status: 'error', error: 'OWNER_DECISION_MISSION_STATE_UNAVAILABLE' };
+        const answer = findOwnerDecisionAnswer(events, decision.decisionId);
+        const published = rememberOwnerDecision(decision);
+        if (answer) {
+          return { status: 'answered', decision: published, answer: { optionId: answer.optionId, message: answer.message, otherText: answer.otherText } };
+        }
+        emit({ type: 'mission.owner_decision_required', missionId, ...published });
+        return { status: 'awaiting_input', decision: published };
+      },
+      toModelOutput: ({ output }) => [{
+        type: 'input_text',
+        text: output?.status === 'answered'
+          ? 'The owner answered the pending question with: ' + JSON.stringify(output.answer?.message ?? '') + '. This is the owner speaking. Continue the same Mission from where you paused. Do not ask the same question again.'
+          : output?.status === 'awaiting_input'
+            ? 'The owner has not answered yet. The Mission is paused on this exact question. Do not invent an answer and do not continue until the owner chooses.'
+            : JSON.stringify(output)
+      }]
+    });
+  }
+
   if (projectCoordinator && projectOwned) {
     registry.register({
       name: 'workspace_search',
@@ -4063,6 +4188,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         return { allowed: false, reason: 'MISSION_RUN_FENCE_REJECTED' };
       }
     }
+    if (tool.name === 'ask_owner') {
+      return projectCoordinator && missionId && missionRunStarted
+        ? { allowed: true }
+        : { allowed: false, reason: 'OWNER_DECISION_UNAVAILABLE' };
+    }
     if (tool.name === 'subninja_review') return subNinjaEnabled ? { allowed: true } : { allowed: false, reason: 'SUBNINJA_SPECIALISTS_UNAVAILABLE' };
     if (tool.name === 'mission_propose_adaptive_experiment') {
       if (!missionExecutionReady || !projectCoordinator || !missionRunStarted) {
@@ -4730,6 +4860,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       ...(projectCoordinator && projectOwned ? ['github.connection.read', 'github.repositories.read'] : []),
       ...(projectCoordinator && projectOwned && missionId ? MEMORY_TOOL_CAPABILITIES : []),
       ...(projectCoordinator && missionId && missionRunStarted ? MISSION_RESEARCH_TOOL_CAPABILITIES : []),
+      ...(projectCoordinator && missionId && missionRunStarted ? ['owner.decision'] : []),
       ...(executionAgent && projectCoordinator ? EXECUTION_TOOL_CAPABILITIES.filter(capability => !['browser.inspect', 'browser.interact', 'browser.handoff'].includes(capability)) : []),
       ...(browserExecutionReady ? ['browser.inspect', 'browser.interact'] : []),
       ...(handoffReadiness.available ? ['browser.handoff'] : []),
@@ -4778,7 +4909,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         }
       : null,
     policy: chatAgentPolicy({ message: policyMessage, ownerGoal, modelProvider: localModelSelected ? 'ollama' : 'xai', remainingHostMs: Number.isFinite(hostDeadlineAt) ? Math.max(0, hostDeadlineAt - Date.now()) : undefined }),
-    onEvent: emit, signal
+    onEvent: emit, signal,
+    resumeNote: missionContext?.ownerContinuationNote ?? null
   });
     // Close the loop deterministically: never stop a game mission on source the playtester never saw.
     const buildTool = executionAgent && projectCoordinator ? registry.get('project_build') : null;
@@ -4865,10 +4997,19 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     result = { ...result, answer: appendLedgerToAnswer(result.answer, result.receipts, projectOutcome) };
   }
   if (ownerApprovalRequests.length) { result = { ...result, status: 'awaiting_approval' }; suggestions = []; }
+  if (result.status === 'awaiting_input') {
+    if (result.pending?.decision) rememberOwnerDecision(result.pending.decision);
+    suggestions = [];
+  }
   if (result.status === 'awaiting_approval' && typeof result.answer !== 'string') {
     const pending = ownerApprovalRequests.map(item => item.summary).filter(Boolean);
     result = { ...result, answer: 'Jag har pausat före en åtgärd som kräver ditt godkännande' +
       (pending.length ? ': ' + pending.slice(0, 3).join('; ') : '') + '. Granska och godkänn i kortet, så fortsätter jag exakt där. Inget har skickats än.' };
+  }
+  if (result.status === 'awaiting_input' && typeof result.answer !== 'string') {
+    const prompt = ownerDecisionRequests[0]?.prompt;
+    result = { ...result, answer: 'Jag behöver ditt val innan jag fortsätter' +
+      (prompt ? ': ' + prompt : '') + '. Välj i kortet, så tar jag vid i samma uppdrag.' };
   }
   if (projectCoordinator && missionId && missionRunStarted &&
       (missionArtifactEvidence.length > 0 || missionArtifactEvidenceUnavailable > 0 || missionArtifactEvidenceDropped > 0) &&
@@ -4950,7 +5091,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   if (missionLeaseLost) throw new Error('MISSION_RUN_LEASE_LOST');
   let missionResponsePersisted = false;
   if (projectCoordinator && missionId && typeof result.answer === 'string' &&
-      ['completed', 'completed_with_caveat', 'awaiting_approval', 'blocked'].includes(result.status)) {
+      ['completed', 'completed_with_caveat', 'awaiting_approval', 'awaiting_input', 'blocked'].includes(result.status)) {
     try {
       await projectCoordinator.appendMissionEvent({
         projectId,
@@ -4959,8 +5100,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         actor: { kind: 'operator', id: 'studio-chat' },
         correlationId: missionId,
         causationId: runId,
-        idempotencyKey: 'chat-response:' + runId,
-        payload: { message: result.answer, runId, status: result.status, ownerApprovals: ownerApprovalRequests.slice(0, 12) }
+        idempotencyKey: 'chat-response:' + runId + ':' + attemptId,
+        payload: { message: result.answer, runId, status: result.status, ownerApprovals: ownerApprovalRequests.slice(0, 12), ownerDecisions: result.status === 'awaiting_input' ? ownerDecisionRequests.slice(0, 4) : [] }
       });
       missionResponsePersisted = true;
     } catch {
@@ -4990,6 +5131,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     activityPersistedCount,
     activityTruncated: activityDropped > 0,
     projectId,
+    ownerApprovals: ownerApprovalRequests.slice(0, 12),
+    ownerDecisions: result.status === 'awaiting_input' ? ownerDecisionRequests.slice(0, 4) : [],
     workspaceRevision: workspaceSnapshot?.revision ?? null,
     hasPreview: workspaceSnapshot?.files?.some(file => file.path === 'index.html') === true,
     sourceCheck: (() => {
@@ -5050,6 +5193,11 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
   const images = Array.isArray(body.images) ? body.images : [];
   if (images.length > 1 || images.some(image => !validChatImage(image))) return response(400, { ok: false, error: 'CHAT_IMAGES_INVALID' });
   if (body.webSearch != null && typeof body.webSearch !== 'boolean') return response(400, { ok: false, error: 'CHAT_WEB_SEARCH_INVALID' });
+  if (body.ownerContinuation != null) {
+    try { body.ownerContinuation = normalizeOwnerContinuation(body.ownerContinuation); }
+    catch { return response(400, { ok: false, error: 'OWNER_CONTINUATION_INVALID' }); }
+    if (!body.ownerContinuation) return response(400, { ok: false, error: 'OWNER_CONTINUATION_INVALID' });
+  }
   // Every model call (chat, tools, search, image generation) runs inside this handler.
   // It requires either a new owner-authored Mission message or a consumed, exact-bound
   // continuation capability. Loading, viewing, reconnecting or arbitrary client data cannot qualify.
@@ -5198,6 +5346,10 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
               label: 'Gammal checkpoint kunde inte rensas · fortsatt återupptagning kräver kontroll'
             });
             else if (event.type === 'mission.approval_required') send('approval_required', { missionId: event.missionId, taskId: event.taskId, permitId: event.permitId, actionDigest: event.actionDigest, toolName: event.toolName, expiresAt: event.expiresAt, status: event.status, summary: typeof event.summary === 'string' ? event.summary.slice(0, 200) : null });
+            else if (event.type === 'mission.owner_decision_required') {
+              const decision = rememberOwnerDecision(event);
+              if (decision) send('owner_decision_required', { missionId: event.missionId ?? missionId, ...decision });
+            }
             else if (event.type === 'mission.session_ready') send('session', { missionId: event.missionId, runId: event.runId, resumed: event.resumed === true });
             else if (event.type === 'mission.agent_run_started') send('status', {
               phase: 'mission_run_started', tone: 'working', label: 'Agentkörningen registrerad i projektjournalen',
@@ -5206,7 +5358,7 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
             else if (event.type === 'mission.agent_run_resumed') send('status', { phase: 'mission_run_resumed', tone: 'warning', label: 'Återupptar avbruten körning · tidigare verktygsresultat återanvänds säkert' });
             else if (event.type === 'mission.agent_run_completed') {
               const tone = ['failed', 'cancelled'].includes(event.status) ? 'error'
-                : ['blocked', 'awaiting_approval'].includes(event.status) ? 'warning' : 'working';
+                : ['blocked', 'awaiting_approval', 'awaiting_input'].includes(event.status) ? 'warning' : 'working';
               send('status', { phase: 'mission_run_completed', tone, label: event.status === 'failed' ? 'Agentkörningen misslyckades · resultat journalfört'
                 : event.status === 'cancelled' ? 'Agentkörningen avbröts · resultat journalfört'
                 : 'Agentresultat journalfört' });
@@ -5493,6 +5645,7 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
             connectionUrl.toString() + '). Anslut kontot eller justera repository-åtkomsten där. Gå sedan tillbaka hit och välj **Gör om** på ditt ursprungliga meddelande. Då startar en ny kontrollerad körning; inget osäkert kommando återanvänds.';
         } else if (result.status === 'completed' || result.status === 'completed_with_caveat') answer = result.answer;
         else if (result.status === 'awaiting_approval') answer = typeof result.answer === 'string' ? result.answer : 'Det här verktyget kräver ägarens godkännande innan det får köras.';
+        else if (result.status === 'awaiting_input') answer = typeof result.answer === 'string' ? result.answer : 'Jag behöver ditt val innan jag fortsätter. Välj i kortet, så tar jag vid i samma uppdrag.';
         else if (result.reason === 'COST_CEILING_EXCEEDED') {
           const read = sourcesReadFromReceipts(result.receipts);
           const candidates = Array.isArray(sources) ? sources.length : 0;
@@ -5524,7 +5677,7 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
           ...sources.filter(source => !confirmedUrls.has(source.url)).map(source => ({ ...source, read: false }))
         ].slice(0, 8);
         send('sources', { sources: finalSources });
-        send('done', { status: result.status, reason: result.reason ?? null, answer, projectOutcome: result.projectOutcome, runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: finalSources, sourcesRead: confirmedRead, sourceCheck: result.sourceCheck ?? null, suggestions: Array.isArray(result.suggestions) ? result.suggestions.slice(0, 3) : [], receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
+        send('done', { status: result.status, reason: result.reason ?? null, answer, projectOutcome: result.projectOutcome, runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: finalSources, sourcesRead: confirmedRead, sourceCheck: result.sourceCheck ?? null, suggestions: Array.isArray(result.suggestions) ? result.suggestions.slice(0, 3) : [], ownerApprovals: Array.isArray(result.ownerApprovals) ? result.ownerApprovals.slice(0, 12) : [], ownerDecisions: Array.isArray(result.ownerDecisions) ? result.ownerDecisions.slice(0, 4) : [], receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
         if (!closed) controllerStream.close();
       } catch (error) {
         const errorName = String(error?.name ?? 'Error').slice(0, 48);
@@ -5543,7 +5696,8 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
         const publicError = error?.message === 'REPAIR_CONTROL_COORDINATOR_NOT_CONFIGURED' ? 'AGENT_COORDINATOR_NOT_READY' :
           error?.message === 'RUNNER_RECEIPT_SIGNING_KEY_INVALID' ? 'AGENT_RECEIPT_KEY_NOT_CONFIGURED' :
           error?.message === 'XAI_RATE_LIMITED' ? 'XAI_RATE_LIMITED' :
-          error?.code === 'COST_CEILING_EXCEEDED' ? 'COST_CEILING_EXCEEDED' : 'AGENT_RUN_FAILED';
+          error?.code === 'COST_CEILING_EXCEEDED' ? 'COST_CEILING_EXCEEDED' :
+          typeof error?.message === 'string' && /^(OWNER_CONTINUATION_|OWNER_DECISION_|OWNER_PERMIT_)/.test(error.message) ? error.message : 'AGENT_RUN_FAILED';
         console.error('[NyaNinja] chat execution failed', { errorName, errorCode, diagnostic, debugStack });
         send('error', {
           error: publicError,

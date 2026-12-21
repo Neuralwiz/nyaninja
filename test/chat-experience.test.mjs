@@ -22,6 +22,7 @@ test('chat guidance prioritizes natural conversation and evidence-based action',
   assert.match(guidance, /AUTHENTICATED WEBSITE TASKS/);
   assert.match(guidance, /Open the exact site with browser_act navigate/);
   assert.match(guidance, /call browser_handoff immediately/);
+  assert.match(guidance, /call ask_owner with 2–6 concrete options/);
   assert.match(guidance, /releases the same run and browser session/);
   assert.match(guidance, /never invent answers/);
   assert.match(guidance, /explicit approval before final submission/);
@@ -56,6 +57,7 @@ test('chat failures are localized and never expose provider internals by default
   assert.doesNotMatch(chatFailureMessage('UNKNOWN_INTERNAL_ERROR', 'Hej'), /UNKNOWN_INTERNAL_ERROR/);
   assert.match(chatFailureMessage('COST_CEILING_EXCEEDED', 'Kan du fortsätta?'), /Skriv fortsätt/);
   assert.doesNotMatch(chatFailureMessage('COST_CEILING_EXCEEDED', 'Kan du fortsätta?'), /0\.\d{4}|USD/);
+  assert.match(chatFailureMessage('OWNER_CONTINUATION_NOT_WAITING', 'Kan du publicera utkastet?'), /väntande godkännande eller val/);
 });
 
 test('follow-up suggestions are split off the answer, cleaned, deduplicated and capped', async () => {

@@ -82,8 +82,10 @@ export function createDurableObjectAgentIdempotencyStore({
         if (!Number.isSafeInteger(current.version) || current.version < 1 || !isRecord(current.value)) {
           throw new Error('AGENT_IDEMPOTENCY_RECORD_CORRUPT');
         }
-        if (typeof current.value.executionId !== 'string' ||
-            current.value.executionId !== value.executionId) {
+        const pendingHold = ['pending_approval', 'pending_input'].includes(current.value.status) &&
+          value.status === 'started' && typeof value.executionId === 'string' && value.executionId.trim();
+        if (!pendingHold && (typeof current.value.executionId !== 'string' ||
+            current.value.executionId !== value.executionId)) {
           throw new Error('AGENT_IDEMPOTENCY_EXECUTION_MISMATCH');
         }
         const recoveryAlreadyApplied = current.value.status === 'unknown' && value.status === 'unknown';
@@ -91,7 +93,10 @@ export function createDurableObjectAgentIdempotencyStore({
           isRecord(value.reconciliation) && value.reconciliation.status === 'completed' &&
           isRecord(value.reconciliation.evidence) && Object.keys(value.reconciliation.evidence).length > 0 &&
           Object.prototype.hasOwnProperty.call(value, 'output');
-        if (!recoveryAlreadyApplied && !evidenceBackedCompletion &&
+        const holdAgain = current.value.status === 'started' &&
+          ['pending_approval', 'pending_input'].includes(value.status) &&
+          current.value.executionId === value.executionId;
+        if (!pendingHold && !holdAgain && !recoveryAlreadyApplied && !evidenceBackedCompletion &&
             (current.value.status !== 'started' ||
              !['completed', 'unknown', 'failed', 'cancelled'].includes(value.status))) {
           throw new Error('AGENT_IDEMPOTENCY_TRANSITION_DENIED');

@@ -61,13 +61,13 @@ test('SSE frames received after the terminal done event cannot mutate or duplica
 });
 test('owner approval UI distinguishes an applied repair candidate from an approved-but-unapplied action', async () => {
   const source = await readFile(new URL('../demo/studio/studio.js', import.meta.url), 'utf8');
-const credits = await readFile(new URL('../demo/studio/credits.js', import.meta.url), 'utf8');
+  assert.match(source, /continueOwnerRun\(\{goal:ownerGoal,ownerContinuation:approvalContinuation\(\)/);
+  assert.match(source, /Godkänn · rekommenderas/);
+  assert.doesNotMatch(source, /Fortsätt samma uppdrag nu när den exakta åtgärden har godkänts/);
   assert.match(source, /data\.application\?\.status==="applied"/);
   assert.match(source, /Reparationskandidaten applicerades atomiskt/);
   assert.match(source, /data\.permit\.status==="consumed"/);
   assert.match(source, /Fortsätt med bygge och verifiering/);
-  assert.match(source, /Bygg om den applicerade reparationskandidaten/);
-  assert.match(source, /gameplay-verifiering mot exakt det nya artifact-digestet/);
 });
 
 test('chat Markdown is rendered from DOM nodes only and links are limited to http(s)', () => {
@@ -83,6 +83,7 @@ test('a paused run says it waits for approval and is never reported as finished'
   const verdictSource = source.slice(source.indexOf('function turnVerdict'), source.indexOf('const GLOBAL_STATE_TEXT'));
   const turnVerdict = new Function(verdictSource + '\nreturn turnVerdict;')();
   assert.deepEqual(turnVerdict({ status: 'awaiting_approval' }), { state: 'waiting', text: 'Väntar på ditt godkännande' });
+  assert.deepEqual(turnVerdict({ status: 'awaiting_input' }), { state: 'waiting', text: 'Väntar på ditt val' });
   assert.deepEqual(turnVerdict({ status: 'blocked' }), { state: 'error', text: 'Körningen stoppades' });
   assert.deepEqual(turnVerdict({ status: 'blocked', reason: 'COST_CEILING_EXCEEDED' }), { state: 'warning', text: 'Pausad · arbetet finns kvar' });
   assert.deepEqual(turnVerdict({ status: 'completed' }), { state: 'success', text: 'Klart' });

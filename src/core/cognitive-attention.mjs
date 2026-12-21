@@ -150,9 +150,9 @@ export function currentJournalActions(entries) {
     const signature = digest({ kind: entry.kind, name: entry.name, contract: entry.contractDigest, input: entry.input ?? null });
     let status = entry.status;
     if (entry.kind === 'tool') {
-      if (['in_progress', 'awaiting_approval', 'cancelled'].includes(status)) status = 'unknown';
+      if (['in_progress', 'awaiting_approval', 'awaiting_input', 'cancelled'].includes(status)) status = 'unknown';
       if (status === 'ok' && failureOf(entry)) {
-        status = /^(unknown|not_run|needs_human|awaiting_approval|output_redacted)$/i.test(entry.output?.status) ? 'unknown' : 'failed';
+        status = /^(unknown|not_run|needs_human|awaiting_approval|awaiting_input|output_redacted)$/i.test(entry.output?.status) ? 'unknown' : 'failed';
       }
     }
     latest.set(signature, { entry, index, status });
