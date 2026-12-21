@@ -30,7 +30,7 @@ import { parseBotProfilesConfig } from '../core/bot-profiles.mjs';
 import { armRunnerReconciliationAlarm } from './runner-lifecycle-alarm.mjs';
 import { assertExpectedMissionFence, isDeferredTaskFenceRejection } from './mission-fence.mjs';
 import { reconcileRunnerTaskSettlements } from './runner-mission-settlement.mjs';
-import { createMissionContinuationCheckpoint, decideMissionContinuation } from '../core/mission-supervisor.mjs';
+import { continuationCheckpointSequence, createMissionContinuationCheckpoint, decideMissionContinuation } from '../core/mission-supervisor.mjs';
 
 function missionCapabilityProfilesFromEnvironment(env) {
   const encoded = env.MISSION_CAPABILITY_PROFILES_JSON;
@@ -543,10 +543,10 @@ export class RepairCoordinator extends DurableObject {
     }
     const taskStates = await this.getMissionTaskStates({ projectId, missionId, planDigest });
     const events = await this.listMissionEvents({ projectId, missionId, limit: 500 });
-    if (!Array.isArray(events) || events.length >= 500) {
+    const sequence = continuationCheckpointSequence({ lastSeq: mission.lastSeq, events });
+    if (!Number.isSafeInteger(sequence) || sequence < 1) {
       return { claimed: false, reason: 'MISSION_CONTINUATION_CHECKPOINT_HISTORY_INCOMPLETE' };
     }
-    const sequence = Math.max(1, ...events.map(event => Number.isSafeInteger(event?.seq) ? event.seq : 0));
     const checkpoint = createMissionContinuationCheckpoint({
       projectId, missionId, planDigest, runId: previousRunId,
       attemptId: previousAttemptId, generation: previousGeneration, sequence, taskStates

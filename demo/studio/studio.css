@@ -662,10 +662,12 @@ svg { display: block; }
   flex: 0 0 auto;
   display: none;
   align-items: center;
+  gap: 12px;
   min-height: 48px;
   padding: 12px var(--chat-gutter) 10px;
   border-bottom: 1px solid var(--line-1);
 }
+.prompt-shell:has(.chat-log.active) .prompt-meta { display: flex; }
 .prompt-shell:not(:has(.chat-log.active)) .prompt-meta { display: none; }
 .prompt-title { min-width: 0; overflow: hidden; color: var(--text-1); font-size: var(--fs-md); font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
 
@@ -1863,6 +1865,8 @@ a.rail-action { text-decoration: none; }
 .mission-library-empty { grid-column: 1 / -1; padding: 28px 16px; color: var(--text-3); font-size: var(--fs-sm); line-height: 1.5; text-align: center; }
 
 /* Projektminne: the owner's view of what NyaNinja remembers. */
+.continuation-toggle { margin-left: auto; border: 0; background: transparent; color: var(--text-3); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
+.continuation-toggle[aria-pressed="true"] { color: var(--text-1); }
 .memory-form { display: grid; gap: 8px; }
 .memory-form textarea {
   width: 100%;

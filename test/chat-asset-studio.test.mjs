@@ -110,6 +110,35 @@ test('each chat change stores a new version and keeps the previous asset id', as
   assert.equal(saved.length, 4);
 });
 
+test('an unrelated later message leaves the focused asset revision available', async () => {
+  const saved = [];
+  const putProjectAsset = async input => {
+    const row = { ...input, sha256: 'b'.repeat(64), version: 1, updatedAt: new Date(Date.now() + saved.length * 1000).toISOString() };
+    saved.push(row);
+    return row;
+  };
+  const created = await produceChatAsset({ message: BOSS, assets: [], projectId: 'a'.repeat(32), putProjectAsset });
+  assert.equal(created.chatAsset.version, 1);
+  const unrelated = await produceChatAsset({
+    message: 'Sammanfatta läget kort.',
+    assets: saved,
+    projectId: 'a'.repeat(32),
+    putProjectAsset
+  });
+  assert.equal(unrelated, null);
+  assert.equal(saved.length, 1);
+  const modified = await produceChatAsset({
+    message: 'Gör honom dubbelt så stor och ge honom fyra armar.',
+    assets: saved,
+    projectId: 'a'.repeat(32),
+    putProjectAsset
+  });
+  assert.equal(modified.chatAsset.version, 2);
+  assert.equal(modified.chatAsset.parentId, created.chatAsset.assetId);
+  assert.equal(modified.chatAsset.arms, 4);
+  assert.equal(saved.length, 2);
+});
+
 test('chat history restores the stored model card with the assistant answer', () => {
   const messages = projectChatMessagesFromEvents([
     { eventId: 'u1', type: 'mission.accepted', payload: { goal: BOSS } },

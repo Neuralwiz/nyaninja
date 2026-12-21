@@ -37,6 +37,15 @@ test('interrupted missions never resume on page load: a live run is only followe
   assert.doesNotMatch(studio, /previewCaptureTimer=setTimeout\(\(\)=>autoInspectPreview/, 'a preview error no longer starts a paid run by itself');
   assert.match(studio, /attempt<2/);
   assert.match(studio, /recoveringMissionRunId/);
+  assert.match(source, /if\(!signal\.aborted\)await maybeContinueAuthorizedMission\(\);/);
+  assert.doesNotMatch(source, /queueMicrotask\(\(\)=>maybeContinueAuthorizedMission/);
+  assert.doesNotMatch(source, /addEventListener\("load",[^)]*maybeContinueAuthorizedMission/);
+  assert.match(source, /if\(!button\|\|button\.hidden\|\|button\.getAttribute\("aria-pressed"\)!=="true"\|\|!\/\^\[a-f0-9\]\{64\}\$\/\.test\(boundPlanDigest\)\)return;\s*activeChatController=new AbortController\(\);\s*const controller=activeChatController,signal=controller\.signal;\s*setComposerBusy\(true\);/);
+  assert.match(source, /const boundProjectId=projectId,boundMissionId=activeMissionId,boundProjectKey=projectAccessKey;/);
+  assert.match(source, /continuationRequest\("\/run",\{method:"POST",projectId:boundProjectId,missionId:boundMissionId,projectKey:boundProjectKey,signal\}\)/);
+  assert.match(source, /consumeChatResponse\(response,\{missionId:boundMissionId,lockMission:true,signal,/);
+  assert.match(source, /if\(activeChatController===controller\)activeChatController=null;\s*setComposerBusy\(false\);/);
+  assert.match(source, /generation!==continuationRefreshGeneration\|\|projectId!==boundProjectId\|\|activeMissionId!==missionId/);
 });
 
 test('interrupted missions reuse private image attachments and only ask again for legacy images without a stored reference', () => {
@@ -58,6 +67,9 @@ test('SSE frames received after the terminal done event cannot mutate or duplica
   const handle = source.slice(source.indexOf('const handle=frame=>'), source.indexOf('let chunk;', source.indexOf('const handle=frame=>')));
   assert.match(handle, /if\(finished\)return/);
   assert.match(handle, /finished=true;onDone\(payload\)/);
+  assert.match(source, /return consumeChatResponse\(response,\{missionId,attach,signal,onDelta,onStatus,onHeartbeat,onActivity,onPlan,onApprovalRequired,onOwnerDecisionRequired,onReset,onDone,/);
+  assert.match(source, /onApprovalRequired,onOwnerDecisionRequired,onReset,onDone,onHandoff/);
+  assert.match(handle, /owner_decision_required"\)onOwnerDecisionRequired\?\.\(payload\)/);
 });
 test('owner approval UI distinguishes an applied repair candidate from an approved-but-unapplied action', async () => {
   const source = await readFile(new URL('../demo/studio/studio.js', import.meta.url), 'utf8');
@@ -321,4 +333,24 @@ test('durable Runner settlements are rendered as visible chat steps, including s
   assert.match(handler, /pick\("runnerJobId"\)/);
   assert.match(handler, /addTurnStep\(turn,\{text,state:finishState,group:"runner-task:/);
   assert.match(handler, /return;/);
+});
+
+test('automatic continuation shows a truthful pause instead of a stuck working status', () => {
+  const start = source.indexOf('function continuationStopState(');
+  const end = source.indexOf('async function maybeContinueAuthorizedMission(', start);
+  const state = new Function(source.slice(start, end) + '\nreturn continuationStopState;')();
+  assert.deepEqual(state({ decision: { reason: 'MISSION_TASK_REQUIRES_VERIFICATION' } }), { label: 'Pausad · verifiering återstår', tone: 'warning' });
+  assert.equal(state({ decision: { reason: 'ALL_MISSION_TASKS_VERIFIED' } }).tone, 'success');
+  assert.equal(state({ error: 'MISSION_CONTINUATION_NOT_AUTHORIZED' }).label, 'Automatisk fortsättning pausad');
+  assert.equal(state(null).tone, 'warning');
+  assert.match(source, /settle\("done","Godkänt · uppdraget återupptaget\."\);void maybeContinueAuthorizedMission\(\)/);
+  assert.match(source, /settle\("answered","Valet är sparat\. NyaNinja fortsätter i samma uppdrag\."\);void maybeContinueAuthorizedMission\(\)/);
+});
+
+test('locked continuation stream fails closed on a conflicting mission frame', () => {
+  const start = source.indexOf('async function consumeChatResponse(');
+  const end = source.indexOf('function waitForReconnectChance(', start);
+  const stream = source.slice(start, end);
+  assert.match(stream, /if\(lockMission&&typeof payload\.missionId==="string"&&payload\.missionId!==missionId\)\{\s*liveCursor=null;throw new Error\("MISSION_CONTINUATION_STREAM_MISMATCH"\)/);
+  assert.match(stream, /finally\{clearInterval\(stallTimer\);signal\?\.removeEventListener\("abort",abortStream\);reader\.cancel\(\)/);
 });

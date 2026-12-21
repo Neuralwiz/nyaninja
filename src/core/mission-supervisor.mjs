@@ -210,6 +210,55 @@ export function decideMissionContinuation({
   return decision('wait', 'MISSION_DEPENDENCIES_NOT_READY', { readiness });
 }
 
+/**
+ * Continuation only needs the mission's authoritative last sequence. A bounded
+ * newest-event page is enough to confirm that cursor; history longer than the
+ * page must not block a healthy long mission.
+ */
+export function continuationCheckpointSequence({ lastSeq = null, events = [] } = {}) {
+  const newest = Array.isArray(events)
+    ? events.reduce((max, event) => Number.isSafeInteger(event?.seq) && event.seq > max ? event.seq : max, 0)
+    : 0;
+  if (Number.isSafeInteger(lastSeq) && lastSeq >= 1) {
+    if (newest > 0 && newest !== lastSeq) return null;
+    return lastSeq;
+  }
+  if (!Array.isArray(events) || events.length === 0 || events.length >= 500 || newest < 1) return null;
+  return newest;
+}
+
+/**
+ * Compact, non-authorizing view of the committed execution DAG for the next
+ * Operator turn. It contains no result payloads, tool arguments or raw notes.
+ */
+export function buildMissionContinuationFocus({ mission, taskStates } = {}) {
+  if (!isRecord(mission) || !isRecord(taskStates) ||
+      mission.compiledPlan?.planDigest !== mission.planDigest ||
+      !verifyCompiledMissionPlan(mission.compiledPlan, {
+        projectId: mission.projectId, missionId: mission.missionId
+      })) fail('MISSION_CONTINUATION_FOCUS_INVALID');
+  const plan = mission.compiledPlan;
+  const readiness = deriveTaskReadiness(plan, taskStates);
+  const byId = new Map(plan.tasks.map(task => [task.id, task]));
+  const next = readiness.filter(row => row.status === 'ready').slice(0, plan.maxParallelism);
+  return {
+    schema: 'nyaninja/mission-continuation-focus/v1',
+    planDigest: plan.planDigest,
+    nextReadyTasks: next.map(row => {
+      const task = byId.get(row.taskId);
+      return {
+        taskId: task.id, goal: task.goal.slice(0, 1000), goalTruncated: task.goal.length > 1000,
+        dependsOn: task.dependsOn, capability: task.capability,
+        risk: task.risk, requiresApproval: task.requiresApproval === true,
+        requirementIds: task.requirementIds ?? []
+      };
+    }),
+    verifiedTaskIds: readiness.filter(row => row.status === 'verified').map(row => row.taskId),
+    needsVerificationTaskIds: readiness.filter(row => row.status === 'needs_verification').map(row => row.taskId),
+    remaining: readiness.filter(row => row.status !== 'verified').map(row => ({ taskId: row.taskId, status: row.status }))
+  };
+}
+
 export function createMissionContinuationCheckpoint({
   projectId, missionId, planDigest, runId, attemptId, generation, sequence, taskStates
 } = {}) {
