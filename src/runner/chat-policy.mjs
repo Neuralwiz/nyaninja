@@ -111,6 +111,7 @@ export function isGameSimulationRequest(message = '', { ownerGoal = '' } = {}) {
 
 /** Public information research does not require interactive browser control. */
 export function isPublicResearchRequest(message = '', { ownerGoal = '' } = {}) {
+  if (isBrowserExecutionRequest(message)) return false;
   if (!isStandalonePublicResearch(message)) return false;
   // A follow-up such as "jämför de två filerna" must not strip workspace, build,
   // browser or GitHub tools from an already bound game, repository or browser mission.
@@ -127,11 +128,16 @@ export function isBrowserExecutionRequest(message = '') {
   const swedishCapabilityQuestion = /^kan\s+(?:webagenten|webagent|agenten|nyaninja)\b/i.test(value) &&
     !/\b(?:min|mitt|mina|denna|den\s+här)\b/i.test(value);
   if (capabilityQuestion || swedishCapabilityQuestion) return false;
-  const action = /\b(?:go to|open|visit|navigate|browse|find|locate|inspect|check|list|discover|search|look up|log in(?:to)?|sign in(?:to)?|play|click|interact|fill out|use|watch|control)\b|gå\s+(?:in\s+på|till)|öppna|besök|navigera|spela\s+(?:en\s+)?(?:match|parti|omgång|spel)|klicka|interagera|logga\s+in|använd(?:a)?\s+(?:webbläsaren|webby)|titta\s+på/i.test(value);
+  const action = /\b(?:go to|open|visit|navigate|browse|find|locate|inspect|investigate|check|list|discover|search|look up|log in(?:to)?|sign in(?:to)?|play|click|interact|fill out|use|watch|control|review|audit)\b|gå\s+(?:in\s+på|till)|öppna|besök|navigera|undersök\w*|granska\w*|kolla|spela\s+(?:en\s+)?(?:match|parti|omgång|spel)|klicka|interagera|logga\s+in|använd(?:a)?\s+(?:webbläsaren|webby)|titta\s+på/i.test(value);
   const namedSurface = /\b(?:website|web\s*site|site|page|browser|webagent|web\s*agent|railway|chess|stockfish|url|domain|online)\b|hemsida|webbsida|webbplats|webby|webbläsare|sajt|webbsidan|webbplatsen|https?:\/\//i.test(value);
   const fileLikeHost = /\.(?:mjs|cjs|js|jsx|ts|tsx|json|md|markdown|css|html?|py|rb|go|rs|java|kt|kts|swift|ya?ml|toml|xml|svg|png|jpe?g|webp|gif|ico|txt|lock|map|wasm|vue|svelte|php|cs|cpp|cc|hpp|sh|sql|csv|pdf)$/i;
   const hostTarget = (value.match(/\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b/gi) ?? []).some(host => !fileLikeHost.test(host));
   return action && (namedSurface || hostTarget);
+}
+
+/** A standalone site task is independent of the currently selected game or app project. */
+export function isIndependentWebMission(message = '') {
+  return isBrowserExecutionRequest(message);
 }
 
 /** Resume pending repair verification only when the new message continues or requests project work. */

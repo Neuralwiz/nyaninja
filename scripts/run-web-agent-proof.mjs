@@ -21,7 +21,7 @@ import { spawn } from 'node:child_process';
 import { createBrowserTools, authorizeBrowserAct, authorizeBrowserUpload } from '../src/adapters/browser/browser-tools.mjs';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
-import { MAX_BROWSER_PROGRAM_CHARS } from '../src/adapters/browser/page-agent.mjs';
+import { MAX_BROWSER_PROGRAM_CHARS, buildActProgram, buildScopedBrowserProgram, buildTabsProgram } from '../src/adapters/browser/page-agent.mjs';
 import { validateBrowserAction } from '../src/adapters/browser/web-agent-policy.mjs';
 
 const args = process.argv.slice(2);
@@ -169,7 +169,45 @@ const fixtureUrlNormalizer = value => {
   }
   return url.toString();
 };
-const tools = Object.fromEntries(createBrowserTools({ runBrowser, files, navigationUrlNormalizer: fixtureUrlNormalizer }).map(tool => [tool.name, tool]));
+// Production never runs a tool program alone: every Mission call restores or creates the owned tab first.
+let missionScope = null;
+let lastVerifiedUrl = null;
+const rememberUrl = payload => {
+  const url = payload?.snapshot?.url ?? payload?.url ?? null;
+  if (typeof url === 'string' && /^https?:\/\//i.test(url)) lastVerifiedUrl = url;
+};
+const runScopedBrowser = async code => {
+  const preflight = missionScope
+    ? buildTabsProgram({ op: 'restore', targetId: missionScope.activeTargetId ?? missionScope.rootTargetId, scope: missionScope, quick: true })
+    : buildTabsProgram({ op: 'new_root', quick: true });
+  const combined = buildScopedBrowserProgram({ preflight, tool: code });
+  let raw = await runBrowser(combined);
+  let payload = raw?.result?.nyaninja ?? raw?.result?.result?.nyaninja ?? null;
+  if (payload?.scope) missionScope = payload.scope;
+  rememberUrl(payload);
+  if (payload?.error === 'BROWSER_TAB_SCOPE_LOST' || payload?.error === 'BROWSER_TAB_SCOPE_UNAVAILABLE') {
+    missionScope = null;
+    raw = await runBrowser(buildScopedBrowserProgram({ preflight: buildTabsProgram({ op: 'new_root', quick: true }), tool: code }));
+    payload = raw?.result?.nyaninja ?? raw?.result?.result?.nyaninja ?? null;
+    if (payload?.scope) missionScope = payload.scope;
+    if (lastVerifiedUrl && missionScope) {
+      const resume = buildScopedBrowserProgram({
+        preflight: buildTabsProgram({ op: 'restore', targetId: missionScope.activeTargetId ?? missionScope.rootTargetId, scope: missionScope, quick: true }),
+        tool: buildActProgram({ type: 'navigate', url: lastVerifiedUrl })
+      });
+      await runBrowser(resume);
+      raw = await runBrowser(buildScopedBrowserProgram({
+        preflight: buildTabsProgram({ op: 'restore', targetId: missionScope.activeTargetId ?? missionScope.rootTargetId, scope: missionScope, quick: true }),
+        tool: code
+      }));
+      payload = raw?.result?.nyaninja ?? raw?.result?.result?.nyaninja ?? null;
+      if (payload?.scope) missionScope = payload.scope;
+    }
+    rememberUrl(payload);
+  }
+  return raw;
+};
+const tools = Object.fromEntries(createBrowserTools({ runBrowser: runScopedBrowser, files, navigationUrlNormalizer: fixtureUrlNormalizer }).map(tool => [tool.name, tool]));
 const checks = [];
 const check = (name, ok, detail = '') => { checks.push({ name, ok: Boolean(ok), detail }); console.log((ok ? '  ok   ' : '  FAIL ') + name + (detail ? '  — ' + detail : '')); };
 const shots = (label, output) => { if (output?.screenshot?.data) fs.writeFileSync(path.join(out, label + '.jpg'), Buffer.from(output.screenshot.data, 'base64')); };
@@ -185,6 +223,25 @@ const gameScore = async () => JSON.parse((await snapshot('tmp')).snapshot.game ?
 console.log('Chrome ' + (siteIsolation ? 'with' : 'without') + ' site isolation · ' + mainOrigin + ' + ' + crossOrigin);
 try {
   check('navigate', (await act({ type: 'navigate', url: mainOrigin + '/index.html' })).status === 'ok');
+  const restoredAfterNav = await tools.browser_snapshot.execute({ maxNodes: 40, marks: false });
+  check('Mission restore after navigation keeps the same live page', restoredAfterNav.status === 'ok' && restoredAfterNav.snapshot?.url?.startsWith(mainOrigin), restoredAfterNav.status + ' ' + (restoredAfterNav.snapshot?.url ?? restoredAfterNav.reason));
+  const crossNav = await act({ type: 'navigate', url: crossOrigin + '/index.html' });
+  const crossSnap = await tools.browser_snapshot.execute({ maxNodes: 20, marks: false });
+  check('cross-origin navigation keeps a readable restored session', crossNav.status === 'ok' && crossSnap.status === 'ok' && crossSnap.snapshot?.url?.startsWith(crossOrigin), (crossNav.status + ' ' + crossSnap.status + ' ' + (crossSnap.snapshot?.url ?? '')));
+  check('return from the cross-origin page', (await act({ type: 'navigate', url: mainOrigin + '/index.html' })).status === 'ok');
+  const originalCdp = browser.cdp;
+  let failNextEvaluate = 1;
+  browser.cdp = async request => {
+    if (request?.method === 'Runtime.evaluate' && failNextEvaluate > 0) {
+      failNextEvaluate--;
+      throw new Error('Inspected target navigated or closed');
+    }
+    return originalCdp(request);
+  };
+  const afterTransient = await tools.browser_snapshot.execute({ maxNodes: 20, marks: false });
+  browser.cdp = originalCdp;
+  const pagesAfterTransient = (await send('Target.getTargets')).targetInfos.filter(info => info.type === 'page' && String(info.url).startsWith(mainOrigin));
+  check('a transient CDP failure after navigation does not destroy the live tab', afterTransient.status === 'ok' && afterTransient.snapshot?.url?.startsWith(mainOrigin) && pagesAfterTransient.length >= 1 && !/replaced it with a fresh tab/.test(afterTransient.notice ?? ''), afterTransient.status + ' ' + (afterTransient.notice ?? afterTransient.reason ?? ''));
   let productionPolicyBlockedFixture = false;
   try { validateBrowserAction({ type: 'navigate', url: mainOrigin + '/index.html' }); }
   catch (error) { productionPolicyBlockedFixture = error?.message === 'BROWSER_ACTION_URL_PORT_BLOCKED'; }
@@ -427,6 +484,10 @@ try {
   check('switching back works', (await tools.browser_tabs.execute({ action: 'switch', targetId: back.targetId })).url.startsWith(mainOrigin + '/index'));
   const openedTab = await tools.browser_tabs.execute({ action: 'open', url: mainOrigin + '/second.html' });
   check('opening a URL in a new tab makes it active', openedTab.status === 'ok' && openedTab.tabs.find(tab => tab.active)?.url?.endsWith('/second.html'));
+  const lostRoot = missionScope?.rootTargetId;
+  if (lostRoot) await send('Target.closeTarget', { targetId: lostRoot });
+  const afterLoss = await tools.browser_snapshot.execute({ maxNodes: 10, marks: false });
+  check('losing the Mission root resumes the last verified URL instead of looping', afterLoss.status === 'ok' && Boolean(missionScope?.rootTargetId) && missionScope.rootTargetId !== lostRoot && String(afterLoss.snapshot?.url ?? '').startsWith(mainOrigin), afterLoss.status + ' ' + (afterLoss.reason ?? afterLoss.snapshot?.url ?? ''));
 } finally {
   socket.close();
   chrome.kill('SIGKILL');

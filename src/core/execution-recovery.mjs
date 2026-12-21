@@ -37,6 +37,14 @@ const TRANSIENT = new Set([
   'GITHUB_API_REQUEST_FAILED',
   'GITHUB_CONNECTION_HEALTH_CHECK_FAILED'
 ]);
+const BROWSER_SESSION = new Set([
+  'BROWSER_SESSION_RECOVERED',
+  'BROWSER_SESSION_UNAVAILABLE',
+  'BROWSER_TAB_SCOPE_LOST',
+  'BROWSER_TAB_SCOPE_UNAVAILABLE',
+  'BROWSER_TAB_SCOPE_PREFLIGHT_FAILED',
+  'BROWSER_EXECUTION_FAILED'
+]);
 
 function safeCode(value) {
   return typeof value === 'string' && CODE.test(value) ? value : 'TOOL_EXECUTION_FAILED';
@@ -115,6 +123,17 @@ export function classifyExecutionBlocker({ code, toolName = null, availabilityRe
       stopCurrentPath: false
     });
   }
+  if (BROWSER_SESSION.has(reason) || (typeof toolName === 'string' && toolName.startsWith('browser_') &&
+      /SESSION|TAB_SCOPE|CDP|WEBSOCKET|TARGET_CLOSED/i.test(reason))) {
+    return Object.freeze({
+      category: 'browser_session_failure',
+      provider: null,
+      action: 'recover_and_reobserve',
+      reason,
+      safeToRetry: reason === 'BROWSER_SESSION_RECOVERED',
+      stopCurrentPath: false
+    });
+  }
   // A transport failure after a non-read invocation does not prove rollback.
   if (TRANSIENT.has(reason) && outcomeStatus !== null && outcomeStatus !== 'blocked' && toolRisk !== 'read') {
     return Object.freeze({ category: 'outcome_unknown', provider: null,
@@ -167,6 +186,8 @@ export function buildExecutionRecoveryInstruction({
       ? 'Correct the arguments against the tool schema. A corrected call to this same tool is allowed; do not repeat the invalid payload.'
       : category === 'transient_failure'
         ? 'Do not retry immediately. Consider at most one bounded retry after a meaningful delay, or choose a materially different safe path.'
+        : category === 'browser_session_failure'
+          ? 'The browser session failed or was recovered. Take a fresh browser_snapshot before any further click or navigation. Do not blindly repeat the previous action until the new observation confirms page state. If the same session error repeats, stop retrying and report the blocker.'
         : category === 'capability_unavailable' || category === 'authentication_required' || category === 'authorization_required' || category === 'user_selection_required' || category === 'integration_not_configured'
           ? 'Do not call the same unavailable or failed tool again in this run. Do not blindly repeat the same failed action.'
           : 'Do not blindly repeat the same failed action or arguments without new evidence. If the tool itself remains available, a materially different request may be appropriate after inspecting the diagnostic.',

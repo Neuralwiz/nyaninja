@@ -238,11 +238,45 @@ function startsFreshGameFromStartScreen(message){
  if(/\b(?:spel[- ]?läge|game[- ]?mode|level|feature|karaktär|character)\b/i.test(value))return false;
  return /(?:skapa|bygg(?:a)?|gör|create|build|make)\s+(?:ett\s+|a\s+)?(?:originellt\s+|original\s+)?(?:nytt\s+|new\s+)?(?:spel|game)(?![-\s]+(?:läge|mode|level|feature|karaktär|character)\b)/i.test(value);
 }
+function leftoverNamedProjectOnStartScreen(){
+ const stored=knownProjects().find(item=>item.id===projectId)?.title||"";
+ return startScreenActive()&&Boolean(stored)&&!activeMissionId&&!pendingHandoff;
+}
+function promptNamesCurrentProject(message){
+ const stored=(knownProjects().find(item=>item.id===projectId)?.title||"").trim();
+ return stored.length>=2&&String(message||"").toLocaleLowerCase("sv-SE").includes(stored.toLocaleLowerCase("sv-SE"));
+}
+function continuesCurrentProject(message){
+ const value=String(message||"").replace(/\s+/g," ").trim();
+ if(!value)return false;
+ if(/^(?:fortsätt|continue|förbättra|improve|gör\s+spelet|bygg\s+vidare|utveckla)\b/i.test(value))return true;
+ if(/\b(?:det här spelet|this game|current project|det här projektet|i projektet|in this project|this project|workspace)\b/i.test(value))return true;
+ return promptNamesCurrentProject(value);
+}
+function startsIndependentWebMission(message){
+ if(continuesCurrentProject(message)||requestsNewProject(message)||startsFreshGameFromStartScreen(message))return false;
+ const value=String(message||"").replace(/\s+/g," ").trim();
+ if(!value)return false;
+ const fileLikeHost=/\.(?:mjs|cjs|js|jsx|ts|tsx|json|md|markdown|css|html?|py|rb|go|rs|java|ya?ml|toml|xml|svg|png|jpe?g|webp|gif|txt|pdf)$/i;
+ const hostTarget=(value.match(/\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b/gi)||[]).some(host=>!fileLikeHost.test(host));
+ const namedSurface=/\b(?:website|web\s*site|site|page|browser|hemsida|webbsida|webbplats|sajt|webbläsare|url|domain)\b|https?:\/\//i.test(value);
+ const action=/\b(?:go to|open|visit|navigate|browse|inspect|investigate|check|click|review|audit)\b|undersök\w*|granska\w*|kolla|öppna|besök|gå\s+(?:in\s+på|till)|logga\s+in|klicka/i.test(value);
+ const bareTarget=/^(?:https?:\/\/)?(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/\S*)?$/i.test(value);
+ return bareTarget||((hostTarget||namedSurface)&&action);
+}
 function submitNewProjectPrompt(message,resumed=false){
  if(resumed)return true;
- const existingNamedProject=Boolean(knownProjects().find(item=>item.id===projectId)?.title);
- const freshSurface=startScreenActive()&&existingNamedProject&&!activeMissionId;
- if(!pendingHandoff&&message&&(requestsNewProject(message)||startsFreshGameFromStartScreen(message)||freshSurface)){
+ if(!pendingHandoff&&message&&(requestsNewProject(message)||startsFreshGameFromStartScreen(message))){
+  if(pendingScreenshot){toast("Öppna ett nytt projekt först och bifoga bilden där, så att den inte försvinner.");return false;}
+  startNewProject({prompt:message});return false;
+ }
+ // A leftover titled project on the start screen is previous work, not the default home for a new prompt.
+ // Stay only when the owner names that project, already opened a conversation, or started a new chat in it.
+ if(message&&leftoverNamedProjectOnStartScreen()&&!promptNamesCurrentProject(message)){
+  if(pendingScreenshot){toast("Öppna ett nytt projekt först och bifoga bilden där, så att den inte försvinner.");return false;}
+  startNewProject({prompt:message});return false;
+ }
+ if(!pendingHandoff&&message&&startsIndependentWebMission(message)){
   if(pendingScreenshot){toast("Öppna ett nytt projekt först och bifoga bilden där, så att den inte försvinner.");return false;}
   startNewProject({prompt:message});return false;
  }

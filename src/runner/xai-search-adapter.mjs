@@ -27,7 +27,8 @@ async function settle(costBudget, reservationId, actualMicroUsd, costSource, out
   if (!costBudget || !reservationId) return;
   try {
     const result = await costBudget.settle({ reservationId, actualMicroUsd, costSource, outcome });
-    if (result?.settled !== true && result?.duplicate !== true) throw new Error('not_settled');
+    if (result?.settled !== true && result?.duplicate !== true &&
+        result?.reason !== 'MISSION_COST_RESERVATION_EXPIRED') throw new Error('not_settled');
   } catch {
     throw makeError('COST_SETTLEMENT_UNAVAILABLE');
   }

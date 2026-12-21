@@ -38,6 +38,19 @@ test('status after Flowly work keeps the nested app current and marks the root g
   assert.match(rendered, /Workspace revision: 128/);
 });
 
+test('a standalone website mission does not inherit a leftover game project', () => {
+  const task = resolveCurrentProjectTask({
+    message: 'Gå till apple.com och undersök startsidan',
+    ownerGoal: 'Bygg ett 2D-spel i en mörk skog',
+    recentMessages: ['Fortsätt spelet'],
+    files: [{ path: 'index.html' }, { path: 'game.js' }],
+    independentWeb: true
+  });
+  assert.equal(task.kind, 'web');
+  assert.equal(task.inspection, null);
+  assert.equal(task.rootGame, true);
+});
+
 test('an explicit game continuation still inspects the game and does not hide a nested app as current', () => {
   const task = resolveCurrentProjectTask({
     message: 'Fortsätt spelet och förbättra striden',

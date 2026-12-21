@@ -24,6 +24,7 @@ function managementApi({ balance = { total: { val: '-1250' } }, usage = null, va
 
 test('prices: provider cost wins, otherwise tokens × the public price list, long context costs double', () => {
   assert.deepEqual(modelCallCost({ model: 'grok-4.7', usage: { cost_in_usd_ticks: 123_000_000, input_tokens: 5 } }), { costUsd: 0.0123, costSource: 'provider' });
+  assert.deepEqual(modelCallCost({ model: 'grok-4.7', usage: { cost_in_usd_ticks: '123000000', input_tokens: 5 } }), { costUsd: 0.0123, costSource: 'provider' });
   const small = modelCallCost({ model: 'grok-4.7', usage: { input_tokens: 100_000, output_tokens: 10_000, input_tokens_details: { cached_tokens: 40_000 } } });
   // 60k uncached × $2 + 40k cached × $0.5 + 10k out × $6, per million
   assert.deepEqual(small, { costUsd: 0.2, costSource: 'estimate' });

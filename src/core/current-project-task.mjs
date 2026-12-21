@@ -53,7 +53,7 @@ function latestIntent(messages) {
  * older Mission goal are context. They do not become the current task.
  */
 export function resolveCurrentProjectTask({
-  message = '', ownerGoal = '', recentMessages = [], files = [], assets = []
+  message = '', ownerGoal = '', recentMessages = [], files = [], assets = [], independentWeb = false
 } = {}) {
   const surfaces = classifyWorkspaceSurfaces(files, assets);
   const statusRequest = isProjectStatusRequest(message);
@@ -62,7 +62,9 @@ export function resolveCurrentProjectTask({
     ...recentMessages,
     ownerGoal
   ]);
-  let kind = currentIntent ?? (statusRequest ? inherited : null) ?? inherited ?? 'unknown';
+  let kind = independentWeb && !currentIntent
+    ? 'web'
+    : currentIntent ?? (statusRequest ? inherited : null) ?? inherited ?? 'unknown';
   if (kind === 'unknown' && surfaces.nestedApps.length && surfaces.leftoverRootGame) kind = 'mixed';
   else if (kind === 'unknown' && surfaces.nestedApps.length && !surfaces.rootGame) kind = 'product';
   else if (kind === 'unknown' && surfaces.rootGame && !surfaces.nestedApps.length) kind = 'game';

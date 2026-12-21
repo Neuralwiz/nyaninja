@@ -260,7 +260,8 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
     if (!costBudget || !reservationId) return;
     try {
       const settled = await costBudget.settle({ reservationId, actualMicroUsd, costSource, outcome });
-      if (settled?.settled !== true && settled?.duplicate !== true) throw new Error('COST_RESERVATION_NOT_SETTLED');
+      if (settled?.settled !== true && settled?.duplicate !== true &&
+          settled?.reason !== 'MISSION_COST_RESERVATION_EXPIRED') throw new Error('COST_RESERVATION_NOT_SETTLED');
     } catch {
       const error = new Error('COST_SETTLEMENT_UNAVAILABLE');
       error.code = 'COST_SETTLEMENT_UNAVAILABLE';
