@@ -60,7 +60,12 @@ function regionFromCells(cells, gridSize, width, height) {
  */
 export function evaluateVisualAttention({ previous = null, current = null, diagnostics = null, prediction = null } = {}) {
   const visual = normalizeVisualSummary(current);
-  const prior = normalizeVisualSummary(previous);
+  // Previous observations already contain a normalized summary, without the raw ok flag.
+  const prior = normalizeVisualSummary(previous?.schema === BROWSER_VISUAL_SCHEMA
+    ? { ...previous, ok: true }
+    : previous?.gridSize === GRID && Array.isArray(previous.grid)
+      ? { ...previous, ok: true }
+      : previous);
   const consoleErrors = Array.isArray(diagnostics?.consoleErrors) ? diagnostics.consoleErrors.length : 0;
   const pageErrors = Array.isArray(diagnostics?.pageErrors) ? diagnostics.pageErrors.length : 0;
   const reasons = [];
@@ -90,6 +95,15 @@ export function evaluateVisualAttention({ previous = null, current = null, diagn
       changedRegion: { x: 0, y: 0, w: visual.width, h: visual.height },
       reuseCached: false,
       visualDigest: visual.digest
+    };
+  }
+  if (prior.width !== visual.width || prior.height !== visual.height) {
+    return {
+      schema: 'nyaninja/browser-attention/v1', level: 'reason',
+      reason: reasons[0] ?? 'VIEWPORT_CHANGED', reasons,
+      changedCells: visual.grid.length,
+      changedRegion: { x: 0, y: 0, w: visual.width, h: visual.height },
+      reuseCached: false, visualDigest: visual.digest
     };
   }
   const cells = changedCells(prior, visual);
