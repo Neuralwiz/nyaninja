@@ -24,8 +24,12 @@ export function compareGameStructure(a,b) {
   const left=features(a), right=features(b);
   const dimensions=Object.fromEntries(Object.keys(left).map(key=>{
     const x=left[key],y=right[key];
-    const distance=x.size&&y.size ? 1-[...x].filter(v=>y.has(v)).length/new Set([...x,...y]).size : null;
-    return [key,{distance,leftCount:x.size,rightCount:y.size}];
+    const comparable=Boolean(x.size&&y.size);
+    const shared=comparable?[...x].filter(v=>y.has(v)).length:null;
+    const distance=comparable?1-shared/new Set([...x,...y]).size:null;
+    return [key,{distance,leftCount:x.size,rightCount:y.size,sharedCount:shared,
+      addedCount:comparable?y.size-shared:null,removedCount:comparable?x.size-shared:null,
+      evidence:comparable?'comparable':x.size||y.size?'one_sided':'missing'}];
   }));
   return {schema:'nyaninja-game-structure/v1',advisory:true,status:Object.values(dimensions).every(d=>d.distance===null)?'unknown':'observed',dimensions};
 }
