@@ -728,7 +728,7 @@ export function compactLedger(ledger) {
   return { schema: ledger.schema, artifactDigest: ledger.artifactDigest, verdict: ledger.verdict, summary: ledger.summary, contractPresent: ledger.contractPresent,
     scenarioDigest: ledger.scenarioDigest ?? null, visualEvidence: ledger.visualEvidence ?? null,
     projectPlanStatus: ledger.projectPlanStatus ?? 'not_provided', projectPlanDigest: ledger.projectPlanDigest ?? null, projectClaimCount: ledger.projectClaimCount ?? 0, requirementContractDigest: ledger.requirementContractDigest ?? null, requirementCoverage: ledger.requirementCoverage ?? null,
-    claims: ledger.claims.map(row => ({ id: row.id, label: row.label, ...(row.source ? { source: row.source } : {}), ...(row.intent ? { intent: row.intent } : {}), status: row.status, reason: row.reason ?? null, reasonText: row.status !== 'proven' && row.reason ? claimReasonText(row.reason) : null, method: row.method ?? null,
+    claims: ledger.claims.map(row => ({ id: row.id, label: row.label, ...(row.source ? { source: row.source } : {}), ...(row.intent ? { intent: row.intent } : {}), scenario: row.scenario ?? null, status: row.status, reason: row.reason ?? null, reasonText: row.status !== 'proven' && row.reason ? claimReasonText(row.reason) : null, method: row.method ?? null,
       evidence: compactEvidence(row.evidence),
       frames: (row.frames ?? []).map(frame => frame.label) })) };
 }
