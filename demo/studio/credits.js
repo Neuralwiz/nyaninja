@@ -121,12 +121,12 @@ window.addEventListener("nyaninja:run",event=>{
  const was=running;running=event.detail?.busy===true;mode=String(event.detail?.mode||"idle");
  render();
  // A finished run changed the balance: look again once.
- if(was&&!running&&!panel.hidden)setTimeout(refresh,1500);
+ if(was&&!running)setTimeout(refresh,1500);
 });
 window.addEventListener("nyaninja:cost",event=>{addCost(event.detail||{});render();});
-// Balance reads are free, but there is no reason to poll xAI while the cost panel is closed.
-document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&!panel.hidden)refresh();});
-setInterval(()=>{if(document.visibilityState==="visible"&&!panel.hidden)refresh();},120_000);
+// The visible header balance must remain current even when the detail panel is closed.
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")refresh();});
+setInterval(()=>{if(document.visibilityState==="visible")refresh();},120_000);
 // Pick up a run that was already going when this script loaded.
 {const form=document.getElementById("commandForm");if(form){running=form.classList.contains("busy");mode=form.dataset.mode||"idle";}}
 render();refresh();

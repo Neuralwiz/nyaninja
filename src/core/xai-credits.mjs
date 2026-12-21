@@ -28,7 +28,8 @@ const roundUsd = value => Math.round(value * 1e6) / 1e6;
 export function modelCallCost({ model = 'grok-4.7', usage } = {}) {
   if (!usage || typeof usage !== 'object') return { costUsd: null, costSource: null };
   const ticks = usage.cost_in_usd_ticks;
-  if (Number.isFinite(ticks) && ticks >= 0) return { costUsd: roundUsd(ticks / TICKS_PER_USD), costSource: 'provider' };
+  const providerTicks = typeof ticks === 'string' && /^\d+$/.test(ticks) ? Number(ticks) : ticks;
+  if (Number.isSafeInteger(providerTicks) && providerTicks >= 0) return { costUsd: roundUsd(providerTicks / TICKS_PER_USD), costSource: 'provider' };
   const price = XAI_TEXT_PRICES[model];
   const input = count(usage.input_tokens), output = count(usage.output_tokens);
   if (!price || (!input && !output)) return { costUsd: null, costSource: null };
@@ -39,7 +40,7 @@ export function modelCallCost({ model = 'grok-4.7', usage } = {}) {
 }
 
 const cents = value => {
-  const n = typeof value === 'string' ? Number(value) : value;
+  const n = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
   return Number.isFinite(n) ? n : null;
 };
 
