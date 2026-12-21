@@ -179,6 +179,23 @@ test('provider evidence reconciles an unknown external effect without executing 
  assert.ok(resumed.receipts.some(receipt=>receipt.status==='duplicate'));
 });
 
+test('an unknown write records a closed-loop reconcile decision and does not authorize a retry', async () => {
+  const registry = new ToolRegistry().register({
+    name: 'write_record', description: 'Write a project record', risk: 'write',
+    execute: async () => { throw new Error('TOOL_TIMEOUT_UNKNOWN'); }
+  });
+  const result = await runAgent({
+    runId: 'closed-loop-unknown-write', goal: 'Store a record', registry, authorizeTool: allow, answerPolicy,
+    idempotency: memoryIdempotencyStore(),
+    model: { complete: async () => ({ kind: 'tool_calls', calls: [{ name: 'write_record', arguments: {} }] }) },
+    policy: runPolicy({ maxSteps: 1 })
+  });
+  const decision = result.receipts.find(row => row.name === 'closed_loop.decision');
+  assert.equal(decision?.output?.execute?.nextAction, 'reconcile');
+  assert.equal(decision?.output?.execute?.retryAllowed, false);
+  assert.equal(decision?.output?.authority?.claimsSuccess, false);
+});
+
 test('delayed reconciliation uses the policy timeout when the tool has no override', async () => {
   const store = memoryIdempotencyStore();
   let writes = 0, checks = 0;

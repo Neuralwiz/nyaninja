@@ -39,7 +39,11 @@ Sovereign's `authenticity/loop.py`, `adversaries.py`, `evolve.py`, and `gaps.py`
 
 ## Current implementation boundary
 
-Experiment 001 now demonstrates adversarial gap evolution and a real promotion/rollback cycle against a volatile in-memory reference store. This proves the control flow and receipts, not durable production deployment. The model remains a toy discrete world. Durable Cloudflare storage, independent holdout execution, OS sandboxing and real project patching are still missing.
+The live chat loop now records one `closed_loop.decision` after a failed, blocked or unknown tool outcome. That decision is composed from the existing recovery classifier, adaptive strategy ranking, journal receipts and verifier evidence. It can require reconciliation, handoff, argument correction or a registered alternative. It cannot authorize a tool, retry an unknown mutation, promote a change or treat a missing verifier as success.
+
+Mission Twin, evolution cycles, capability-graph paths and experience consolidation still evaluate or describe work. They are not yet a single autonomous engineering loop that discovers a defect, repairs it and proves the repair on an unseen task. Experiment 001 remains a separate promotion/rollback proof against a volatile reference store.
+
+See [Closed-loop intelligence map](./closed-loop-intelligence-map.md) for the current connection state and the next acceptance gates.
 
 ## Acceptance rule
 
