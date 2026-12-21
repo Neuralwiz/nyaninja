@@ -1,3 +1,6 @@
+import { inspectDungeonTopology } from './game-dungeon-graph.mjs';
+import { inspectNavGrid } from './game-nav-grid.mjs';
+
 const EXT_SOURCE = new Set(['.js','.mjs','.cjs','.ts','.tsx','.jsx','.gd','.tscn','.tres','.godot']);
 const EXT_ASSET = new Set(['.png','.jpg','.jpeg','.webp','.avif','.svg','.gif','.glb','.gltf','.obj','.fbx','.wav','.mp3','.ogg','.mp4','.webm']);
 const SKIP=/(^|\/)(node_modules|\.git|dist|build|coverage|\.next|\.turbo)(\/|$)/i;
@@ -48,6 +51,18 @@ function engines(files,sources,manifest){
  if(/getContext\(['"]2d['"]\)|requestAnimationFrame/.test(text))return [{id:'custom-canvas',name:'Custom Canvas/Web APIs',confidence:'medium',evidence:['Canvas or animation-loop source signature']}];
  return [{id:'unknown',name:'Not identified',confidence:'low',evidence:[]}];
 }
+async function readBoundedJson(readFile,path,maxChars){
+ let offset=0,content='';
+ while(content.length<maxChars){
+  const read=await readFile({path,offset,maxChars:Math.min(24000,maxChars-content.length)});
+  if(typeof read?.content!=='string')return{content:'',truncated:false};
+  if(!read.content.length&&read.nextOffset!=null)return{content,truncated:true};
+  content+=read.content;
+  if(read.nextOffset==null)return{content,truncated:false};
+  offset=read.nextOffset;
+ }
+ return{content,truncated:true};
+}
 /** Bounded, evidence-based project map. Source matches are not runtime proof. */
 export async function inspectGameProject({files=[],readFile}={}){
  if(!Array.isArray(files)||typeof readFile!=='function')throw new Error('GAME_PROJECT_INSPECTOR_INPUT_INVALID');
@@ -69,6 +84,26 @@ export async function inspectGameProject({files=[],readFile}={}){
  for(const key of ['main','module','source','browser'])if(typeof manifest[key]==='string')entrypoints.push(manifest[key]);
  const scripts=manifest.scripts&&typeof manifest.scripts==='object'?Object.fromEntries(Object.entries(manifest.scripts).filter(([,v])=>typeof v==='string').slice(0,20)):{};
  const sourceEvidence=SIGNALS.map(([id,re])=>({id,evidence:sources.flatMap(file=>file.content.split(/\r?\n/).flatMap((line,index)=>re.test(line)?[{path:file.path,line:index+1,excerpt:line.trim().slice(0,240)}]:[])).slice(0,4)})).filter(row=>row.evidence.length);
+ const graphFile=inventory.find(file=>/(^|\/)dungeon-graph\.json$/.test(file.path));
+ let dungeonTopology=inspectDungeonTopology(null);
+ if(graphFile){
+  try{
+   const read=await readBoundedJson(readFile,graphFile.path,24000);
+   dungeonTopology=read.truncated
+    ?{path:graphFile.path,status:'not_run',reason:'DUNGEON_GRAPH_TRUNCATED',caveat:'The dungeon graph was truncated, so topology stays not_run.'}
+    :{path:graphFile.path,...inspectDungeonTopology(read.content)};
+  }catch{dungeonTopology={path:graphFile.path,status:'not_run',reason:'DUNGEON_GRAPH_UNREADABLE',caveat:'The dungeon graph could not be read, so topology stays not_run.'};}
+ }
+ const navFile=inventory.find(file=>/(^|\/)nav-grid\.json$/.test(file.path));
+ let navGrid=inspectNavGrid(null);
+ if(navFile){
+  try{
+   const read=await readBoundedJson(readFile,navFile.path,80000);
+   navGrid=read.truncated
+    ?{path:navFile.path,status:'not_run',reason:'NAV_GRID_TRUNCATED',caveat:'The nav grid was truncated, so walkability stays not_run.'}
+    :{path:navFile.path,...inspectNavGrid(read.content)};
+  }catch{navGrid={path:navFile.path,status:'not_run',reason:'NAV_GRID_UNREADABLE',caveat:'The nav grid could not be read, so walkability stays not_run.'};}
+ }
  return {
   schema:'nyaninja/game-project-inspection/v1',
   evidenceScope:'bounded-workspace-source-inspection-not-runtime-verification',
@@ -77,9 +112,11 @@ export async function inspectGameProject({files=[],readFile}={}){
   entrypoints:[...new Set(entrypoints)].slice(0,20),
   gameplaySignals:SIGNALS.map(([id,re])=>({id,status:re.test(joined)?'source_signal_found':'not_observed_in_inspected_files'})),
   sourceEvidence,
+  dungeonTopology,
+  navGrid,
   availableProjectCommands:Object.entries(scripts).map(([name,command])=>({name,command})),
   inspectedFiles:sources.map(f=>({path:f.path,sha256:f.sha256,version:f.version,chars:f.content.length,truncated:f.truncated})),
   suggestedNextReads:selected.filter(f=>!sources.some(s=>s.path===f.path)).map(f=>f.path).slice(0,12),
-  cautions:['Source signals are not proof that mechanics work.','Engine signatures may be indirect or unused; inspect exact files before choosing an implementation path.','sourceEvidence excerpts are navigation aids; read the complete current file and callers before editing.','availableProjectCommands are declarations only; choose and execute only commands that fit the inspected project and task.','An unobserved signal may exist outside the bounded inspected files.','This inspection does not execute build scripts, launch a browser or verify gameplay.']
+  cautions:['Source signals are not proof that mechanics work.','Engine signatures may be indirect or unused; inspect exact files before choosing an implementation path.','sourceEvidence excerpts are navigation aids; read the complete current file and callers before editing.','availableProjectCommands are declarations only; choose and execute only commands that fit the inspected project and task.','An unobserved signal may exist outside the bounded inspected files.','This inspection does not execute build scripts, launch a browser or verify gameplay.','dungeonTopology and navGrid are topology receipts only; a valid graph or reachable grid does not prove movement, combat, loot or a boss fight.']
  };
 }

@@ -289,6 +289,15 @@ test('optional controls, camera and action clock follow the game contract and st
   assert.equal(clock.step(40), 'active');
   assert.equal(clock.canHit, true);
   assert.equal(clock.step(50), 'idle');
+  const timed = kit.createActionClock({ windupMs: 10, activeMs: 40, recoveryMs: 10, hitstopMs: 30 });
+  timed.start();
+  timed.step(20);
+  assert.equal(timed.canHit, true);
+  timed.hit();
+  assert.equal(timed.frozen, true);
+  assert.equal(timed.canHit, false);
+  timed.step(30);
+  assert.equal(timed.frozen, false);
   assert.throws(() => kit.createActionClock({}), /NYAKIT_ACTION_CLOCK_INVALID/);
   assert.equal(root.document, undefined);
 });
