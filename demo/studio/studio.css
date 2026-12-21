@@ -2168,6 +2168,13 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
     background: transparent;
     pointer-events: none;
     overflow: visible;
+    /* Own stacking context must sit above fullscreen Studio (35) and play-chat (40);
+       child z-index alone cannot escape the desktop header's z-index: 30. */
+    z-index: 50;
+  }
+  /* Keep floating chrome reachable while a game fills the phone viewport. */
+  .studio.preview-expanded .studio-header {
+    transform: none;
   }
   .studio-brand { display: none; }
   .studio-menu-toggle,
@@ -2175,8 +2182,7 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
   .studio-toggle,
   .studio-header-state:not([data-idle="true"]) {
     position: fixed;
-    /* Above fullscreen Studio/preview (35) and the play-chat sheet (40). */
-    z-index: 50;
+    z-index: 1;
     pointer-events: auto;
     border-radius: var(--radius-pill);
     background: color-mix(in srgb, var(--ink-1) 90%, transparent);
