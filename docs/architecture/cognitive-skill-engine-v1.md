@@ -44,3 +44,5 @@ Each skill carries version identity, evidence, validity scope, preconditions, co
 ## Current proof boundary
 
 `npm run skill:proof` runs a deterministic baseline-versus-candidate investigation against this repository’s real source and, when reachable, live `/health`. It also restarts a new runtime from Project Memory and checks that the same controlled model sees the restored skill. That is not live-model autonomy and not a production deployment of the skill engine. Live Delegated Intelligence measurement stays `not_run` without an owner project key or grant.
+
+The later prediction-to-reuse feedback chain is documented in [Cognitive Flywheel v1](cognitive-flywheel-v1.md).

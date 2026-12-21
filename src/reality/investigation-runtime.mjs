@@ -55,6 +55,78 @@ function safeJoin(root, requested) {
   return absolute;
 }
 
+async function readWorkspaceText(readFile, path) {
+  let offset = 0;
+  let content = '';
+  for (let page = 0; page < 32; page += 1) {
+    const row = await readFile({ path, offset, maxChars: 24000 });
+    if (!row || typeof row.content !== 'string') throw new Error('SOURCE_READ_FAILED');
+    content += row.content;
+    if (row.nextOffset == null) return { path: row.path ?? path, content, digest: digest(content) };
+    if (!Number.isSafeInteger(row.nextOffset) || row.nextOffset <= offset) throw new Error('SOURCE_READ_FAILED');
+    offset = row.nextOffset;
+  }
+  throw new Error('SOURCE_READ_FAILED');
+}
+
+/**
+ * Read-only observer over the existing project workspace store.
+ * This is not a second filesystem and never writes.
+ */
+export function createWorkspaceSourceObserver({ listFiles, readFile } = {}) {
+  if (typeof listFiles !== 'function' || typeof readFile !== 'function') {
+    fail('INVESTIGATION_WORKSPACE_OBSERVER_INVALID');
+  }
+
+  async function walk(prefix = '') {
+    const rows = await listFiles();
+    const files = (Array.isArray(rows) ? rows : [])
+      .map(row => typeof row === 'string' ? row : row?.path)
+      .filter(path => typeof path === 'string' && path && !path.includes('..') &&
+        (!prefix || path === prefix || path.startsWith(prefix.endsWith('/') ? prefix : prefix + '/')))
+      .sort();
+    return files;
+  }
+
+  return Object.freeze({
+    async read(path) {
+      const cleaned = String(path ?? '').replace(/^\/+/, '');
+      if (!cleaned || cleaned.includes('\0') || cleaned.split(/[\\/]/).includes('..')) {
+        throw new Error('INVESTIGATION_PATH_DENIED');
+      }
+      return readWorkspaceText(readFile, cleaned);
+    },
+    async list(prefix = 'src/') {
+      const files = (await walk(prefix)).slice(0, 100);
+      return { prefix, files, digest: digest(files) };
+    },
+    async search(query, prefix = 'src/') {
+      if (typeof query !== 'string' || query.trim().length < 3) throw new Error('INVESTIGATION_QUERY_INVALID');
+      const needle = query.toLowerCase();
+      const files = await walk(prefix);
+      const matches = [];
+      let scannedFiles = 0;
+      for (const path of files) {
+        if (!/\.(?:mjs|js|ts|json|md)$/.test(path)) continue;
+        let content = '';
+        try { content = (await readWorkspaceText(readFile, path)).content; } catch { continue; }
+        scannedFiles += 1;
+        const lines = content.split(/\r?\n/);
+        for (let index = 0; index < lines.length; index += 1) {
+          if (!lines[index].toLowerCase().includes(needle)) continue;
+          const textLine = lines[index].trim().slice(0, 240);
+          const definition = new RegExp('(?:class|function|const|let|var)\\s+' + query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b').test(lines[index]);
+          matches.push({ path, line: index + 1, text: textLine, definition });
+        }
+      }
+      matches.sort((left, right) => Number(right.definition) - Number(left.definition) ||
+        left.path.localeCompare(right.path) || left.line - right.line);
+      const ranked = matches.slice(0, 12);
+      return { query, prefix, scannedFiles, matches: ranked, digest: digest(ranked) };
+    }
+  });
+}
+
 export function createLocalSourceObserver({ root } = {}) {
   if (typeof root !== 'string' || !root.trim()) fail('INVESTIGATION_ROOT_REQUIRED');
   const base = resolve(root);

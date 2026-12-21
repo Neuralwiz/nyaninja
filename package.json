@@ -48,6 +48,7 @@
     "web:product-reality-proof": "node scripts/run-product-reality-loop-proof.mjs",
     "web:adaptive-product-proof": "node scripts/run-adaptive-product-intelligence-proof.mjs",
     "skill:proof": "node scripts/run-cognitive-skill-proof.mjs",
+    "flywheel:proof": "node scripts/run-cognitive-flywheel-proof.mjs",
     "mission:acceptance": "node scripts/run-adaptive-mission-acceptance.mjs",
     "mission:live-assignment": "node scripts/run-live-autonomous-assignment.mjs",
     "agent:external": "node scripts/run-external-agent-mission.mjs"
