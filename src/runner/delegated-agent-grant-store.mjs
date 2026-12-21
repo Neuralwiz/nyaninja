@@ -164,3 +164,58 @@ export function delegatedAgentGrantFromRequest(request) {
   const token = request?.headers?.get?.('x-nyaninja-agent-grant') ?? null;
   return typeof token === 'string' && GRANT_TOKEN.test(token) ? token : null;
 }
+
+/**
+ * Second ceiling on the existing Mission model budget. Denials expose remaining
+ * micro-USD so the model adapter can shrink output before any paid request.
+ * Grants cannot raise the owner Mission budget.
+ */
+export function wrapDelegatedGrantCostBudget(innerBudget, remainingUsd) {
+  if (typeof innerBudget?.reserve !== 'function' || typeof innerBudget?.settle !== 'function') {
+    throw new Error('DELEGATED_AGENT_BUDGET_ADAPTER_INVALID');
+  }
+  const grantCeilingMicroUsd = Number.isFinite(remainingUsd)
+    ? Math.max(0, Math.round(Number(remainingUsd) * 1_000_000))
+    : 0;
+  let grantReservedMicroUsd = 0;
+  const grantReservations = new Map();
+  const remainingMicroUsd = () => Math.max(0, grantCeilingMicroUsd - grantReservedMicroUsd);
+  return Object.freeze({
+    reserve: async input => {
+      const amountMicroUsd = input?.amountMicroUsd;
+      if (!Number.isSafeInteger(amountMicroUsd) || amountMicroUsd < 1 ||
+          amountMicroUsd > remainingMicroUsd()) {
+        return {
+          reserved: false,
+          duplicate: false,
+          reason: 'DELEGATED_AGENT_BUDGET_EXCEEDED',
+          budget: { remainingMicroUsd: remainingMicroUsd() }
+        };
+      }
+      grantReservedMicroUsd += amountMicroUsd;
+      grantReservations.set(input.reservationId, amountMicroUsd);
+      try {
+        const result = await innerBudget.reserve(input);
+        if (result?.reserved !== true) {
+          grantReservedMicroUsd = Math.max(0, grantReservedMicroUsd - amountMicroUsd);
+          grantReservations.delete(input.reservationId);
+        }
+        return result;
+      } catch (error) {
+        grantReservedMicroUsd = Math.max(0, grantReservedMicroUsd - amountMicroUsd);
+        grantReservations.delete(input.reservationId);
+        throw error;
+      }
+    },
+    settle: async input => {
+      const result = await innerBudget.settle(input);
+      const reserved = grantReservations.get(input?.reservationId);
+      if (Number.isSafeInteger(reserved)) {
+        const actual = Number.isSafeInteger(input?.actualMicroUsd) ? input.actualMicroUsd : reserved;
+        grantReservedMicroUsd = Math.max(0, grantReservedMicroUsd - reserved + actual);
+        grantReservations.delete(input.reservationId);
+      }
+      return result;
+    }
+  });
+}

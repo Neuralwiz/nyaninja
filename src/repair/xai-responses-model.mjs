@@ -216,7 +216,7 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
       // A denied reservation has not contacted xAI. Adapt the output allowance once,
       // preserving the full input, tool catalog and durable financial boundary.
       const remaining = reservation?.budget?.remainingMicroUsd;
-      if (reservation?.reserved !== true && ['MISSION_COST_CEILING_EXCEEDED', 'MISSION_CONTINUATION_MODEL_COST_LIMIT'].includes(reservation?.reason) &&
+      if (reservation?.reserved !== true && ['MISSION_COST_CEILING_EXCEEDED', 'MISSION_CONTINUATION_MODEL_COST_LIMIT', 'DELEGATED_AGENT_BUDGET_EXCEEDED'].includes(reservation?.reason) &&
           Number.isSafeInteger(remaining) && remaining >= costReservationMicroUsd) {
         const affordable = Math.floor((remaining / (multiplier * 1.25) - inputBytes * price.input) / price.output);
         if (affordable >= 64 && affordable < outputTokens) {
@@ -283,7 +283,7 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
         } catch (error) {
           if (!allowEconomyFallback || requestModel !== 'grok-4.7' ||
               error?.code !== 'COST_CEILING_EXCEEDED' ||
-              !['MISSION_COST_CEILING_EXCEEDED', 'MISSION_CONTINUATION_MODEL_COST_LIMIT'].includes(error.reservationReason) ||
+              !['MISSION_COST_CEILING_EXCEEDED', 'MISSION_CONTINUATION_MODEL_COST_LIMIT', 'DELEGATED_AGENT_BUDGET_EXCEEDED'].includes(error.reservationReason) ||
               !Number.isSafeInteger(error.budget?.remainingMicroUsd) || error.budget.remainingMicroUsd <= 0) {
             if (error?.code === 'COST_CEILING_EXCEEDED') error.safeContextRetry = !providerDispatched;
             throw error;
