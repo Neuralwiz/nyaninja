@@ -21,6 +21,14 @@ test('creative game prompts are new-game creation even without the word nytt/new
   ]) assert.equal(isNewGameCreationRequest(prompt), true, prompt);
 });
 
+test('asset and model requests that mention a genre stay out of new-game creation', () => {
+  for (const prompt of [
+    'Skapa en riktigt snygg modell av en slutboss som skulle passa i ett Diablo-liknande spel.',
+    'Create a cool 3D model of a final boss that would fit in a Diablo-like game.',
+    'Gör en boss som passar i ett action-RPG'
+  ]) assert.equal(isNewGameCreationRequest(prompt), false, prompt);
+});
+
 test('continuation and feature requests are not new-game creation', () => {
   for (const prompt of [
     'Fortsätt utveckla spelet',

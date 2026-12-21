@@ -180,7 +180,7 @@ test('the owner API lists, adds, pins and forgets memory with the project key on
 
 test('the chat loads curated memory on its own, gives the agent the tool and shows memory updates as steps', async () => {
   const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
-  assert.match(source, /projectMemoryRecords = selectProjectMemoryForMission\(/);
+  assert.match(source, /projectMemoryRecords = newGameCreation \? \[\] : selectProjectMemoryForMission\(/);
   assert.match(source, /content: renderProjectMemoryRecords\(projectMemoryRecords, \{ missionId \}\)/);
   assert.match(source, /createProjectMemoryTools\(\{ projectCoordinator, projectId, missionId, getRunId: \(\) => runId, emit \}\)/);
   assert.match(source, /projectCoordinator && projectOwned && missionId \? MEMORY_TOOL_CAPABILITIES : \[\]/);

@@ -35,10 +35,26 @@ export function isGameContinuationRequest(message = '') {
  * Adjectives and reference genres between the verb and "spel"/"game" are allowed.
  * Feature additions inside an existing game are excluded.
  */
+/** Asset/model requests may mention a genre as context ("passa i ett Diablo-spel") without creating that game. */
+function isAssetOrModelRequest(value) {
+  if (/\b(?:modell|model|3d|glb|gltf|asset)\b/i.test(value) &&
+      /\b(?:passa(?:r)?\s+i|för\s+ett|for\s+(?:a|an)|in\s+(?:a|an)|som\s+skulle\s+passa)\b/i.test(value)) {
+    return true;
+  }
+  // "Skapa en slutboss som skulle passa i ett Diablo-liknande spel" is Studio Asset Studio, not a new game fork.
+  if (/\b(?:slutboss|boss|fiende|enemy|karaktär|character|monster|creature|varelse)\b/i.test(value) &&
+      /\b(?:passa(?:r)?\s+i|som\s+skulle\s+passa|för\s+ett\s+\p{L}*spel|for\s+(?:a|an)\s+\w*game)\b/iu.test(value) &&
+      !/\b(?:skapa|bygg(?:a)?|create|build|make)\s+(?:ett\s+|a\s+)?(?:\p{L}+\s+){0,4}(?:\p{L}*spel|game)\b/iu.test(value)) {
+    return true;
+  }
+  return false;
+}
+
 export function isNewGameCreationRequest(message = '') {
   const value = normalizePrompt(message);
   if (!value || value.length > 2000) return false;
   if (isGameContinuationRequest(value)) return false;
+  if (isAssetOrModelRequest(value)) return false;
   if (EXPLICIT_NEW_PROJECT.test(value)) return true;
   if (QUESTION_NOT_CREATE.test(value) && !CREATION_VERB.test(value) && !WANT_NEW.test(value)) return false;
   if (FEATURE_NOT_GAME.test(value) && !/\b(?:nytt|new)\s+(?:spel|game|projekt|project)\b/i.test(value)) {

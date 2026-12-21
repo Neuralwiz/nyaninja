@@ -249,6 +249,9 @@ test('explicit new game and project prompts switch to a clean project before the
   for (const prompt of ['Skapa ett Diablo-liknande spel', 'Skapa ett snyggt roligt diablo liknande spel', 'Create a cozy farming game', 'Utveckla ett diablo-liknande spel']) {
     assert.equal(detectNewGame(prompt), true, prompt);
   }
+  for (const prompt of ['Skapa en riktigt snygg modell av en slutboss som skulle passa i ett Diablo-liknande spel.', 'Gör honom dubbelt så stor och ge honom fyra armar.']) {
+    assert.equal(detectNewGame(prompt), false, prompt);
+  }
   assert.match(source, /leftoverNamedProjectOnStartScreen\(\)/);
   assert.match(source, /promptNamesCurrentProject\(message\)/);
   const routeStart = source.indexOf('function refersToCurrentGame(');

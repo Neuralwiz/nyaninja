@@ -434,6 +434,9 @@ function requestsNewGameCreation(message){
  const value=String(message||"").replace(/\s+/g," ").trim();
  if(!value||value.length>2000)return false;
  if(continuesCurrentProject(value)||promptNamesCurrentProject(value)||repairsCurrentGame(value))return false;
+ // Asset Studio: a boss/model that would fit a genre must not fork a new game project.
+ if(/\b(?:modell|model|3d|glb|gltf|asset)\b/i.test(value)&&/\b(?:passa(?:r)?\s+i|för\s+ett|for\s+(?:a|an)|in\s+(?:a|an)|som\s+skulle\s+passa)\b/i.test(value))return false;
+ if(/\b(?:slutboss|boss|fiende|enemy|karaktär|character|monster|creature|varelse)\b/i.test(value)&&/\b(?:passa(?:r)?\s+i|som\s+skulle\s+passa|för\s+ett\s+\p{L}*spel|for\s+(?:a|an)\s+\w*game)\b/iu.test(value)&&!/\b(?:skapa|bygg(?:a)?|create|build|make)\s+(?:ett\s+|a\s+)?(?:\p{L}+\s+){0,4}(?:\p{L}*spel|game)\b/iu.test(value))return false;
  if(requestsNewProject(value))return true;
  if(/^(?:vad|hur|varför|vilken|vilka|what|why|how|explain|describe|förklara)\b|[?？]\s*$/i.test(value)&&!/^(?:skapa|bygg(?:a)?|gör|create|build|make)\b/i.test(value))return false;
  if(/\b(?:spel[- ]?läge|game[- ]?mode|level|feature|karaktär|character|fiende|enemy)\b/i.test(value)&&/\b(?:i\s+(?:det\s+här\s+)?spelet|in\s+(?:this\s+)?(?:game|project)|till\s+spelet)\b/i.test(value))return false;
