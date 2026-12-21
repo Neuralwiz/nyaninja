@@ -597,12 +597,11 @@ test("Studio uses one midnight and moonlight design-token system", async () => {
   assert.match(markup, /<div class="rail-foot" role="toolbar" aria-label="Projektverktyg">/);
   assert.match(markup, /class="rail-tools"/);
   assert.match(markup, /<summary aria-label="Visa projektverktyg">/);
-  assert.equal((markup.match(/class="rail-action-label"/g) || []).length, 2, "Mina spel and Synka enheter are the named rail destinations; other tools live in one group");
-  assert.match(markup, /class="rail-action rail-library-action" id="workspaceSyncToggle"/, "device sync stays visible in the rail foot");
-  assert.doesNotMatch(markup, /rail-tools-item" id="workspaceSyncToggle"/, "device sync is not buried in the project-tools group");
-  assert.match(markup, /id="workspaceRecoveryAck" hidden/, "the recovery acknowledgement stays hidden until a key is shown");
-  assert.match(markup, /id="workspaceRecoveryCopy" hidden/, "the recovery key can be copied once it is shown");
-  assert.match(markup, /id="workspacePairCopy" hidden/, "the pairing code can be copied once it is shown");
+  assert.equal((markup.match(/class="rail-action-label"/g) || []).length, 2, "Mina spel and Enheter are the named rail destinations; other tools live in one group");
+  assert.match(markup, /class="rail-action rail-library-action" id="workspaceSyncToggle"/, "the device list stays visible in the rail foot");
+  assert.doesNotMatch(markup, /rail-tools-item" id="workspaceSyncToggle"/, "the device list is not buried in the project-tools group");
+  assert.match(markup, /Samma arbetsyta öppnas på varje enhet efter inloggningen/);
+  assert.doesNotMatch(markup, /workspacePairStart|workspaceRecover|Återställningsnyckel|kopplingskod/i);
   assert.match(appScript, /nyaNinjaRememberWorkspaceActive/, "Studio records the open project so a newly paired device can continue it");
   assert.match(cssSource, /\.workspace-sync-card \.rail-action\[hidden\][\s\S]*?display: none/, "a hidden recovery acknowledgement is not forced visible by the panel button style");
   assert.match(markup, /id="workspaceDeviceList"/, "paired devices can be disconnected from the same sync panel");

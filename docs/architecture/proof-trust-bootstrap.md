@@ -64,6 +64,16 @@ The portable verification job checks all required values before invoking
 the missing variable names and exits non-zero. That is intentional: it must
 not silently downgrade missing trust roots to a green result.
 
+Workers Builds treats that non-zero workflow conclusion as a failed product
+deploy. A commit that changes a self-repair path therefore stays off
+production until the nine `NYANINJA_PROOF_*` values above are configured and
+the clean-machine job passes. Do not fill those values from the candidate
+commit, from this repository's own workflow output, or from an agent that
+also writes the code being trusted. An independent operator generates the
+Ed25519 key, stores the private PEM as a secret, and pins each digest from a
+reviewed source revision. The autonomous repair chain stays inactive until
+that independent pin exists. Missing roots remain `INCOMPLETE`, not verified.
+
 A configured run can still fail if a pin no longer matches the checked-out
 source. Such a failure requires review and an intentional trust-root update;
 do not automatically refresh pins from the candidate commit.

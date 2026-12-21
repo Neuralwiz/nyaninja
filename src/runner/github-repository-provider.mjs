@@ -227,7 +227,7 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch,
         manifest.provider !== 'github' || !validRepository(manifest.repository) ||
         !/^[a-f0-9]{40,64}$/i.test(manifest.resolvedCommitSha ?? '') ||
         !Array.isArray(manifest.unsupportedPaths) || !Array.isArray(manifest.files) ||
-        manifest.files.length > MAX_FILES) {
+        manifest.files.length > (snapshot?.inspect === true ? MAX_TREE_ENTRIES : MAX_FILES)) {
       fail('GITHUB_REPOSITORY_SNAPSHOT_INVALID');
     }
     const manifestSha256 = createHash('sha256').update(canonicalJson(manifest)).digest('hex');
@@ -275,7 +275,7 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch,
     });
   }
 
-  async function createSnapshot({ repository, ref } = {}) {
+  async function createSnapshot({ repository, ref, inspect = false } = {}) {
     if (!validRepository(repository)) fail('GITHUB_REPOSITORY_NAME_INVALID');
     if (ref !== undefined && !validRef(ref)) fail('GITHUB_REPOSITORY_REF_INVALID');
     let grant;
@@ -326,13 +326,14 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch,
       if (!/^[a-f0-9]{40,64}$/i.test(entry.sha ?? '') ||
           !Number.isSafeInteger(entry.size) || entry.size < 0) fail('GITHUB_REPOSITORY_TREE_ENTRY_INVALID');
       totalBytes += entry.size;
-      if (totalBytes > MAX_TOTAL_BYTES) fail('GITHUB_REPOSITORY_SIZE_LIMIT_EXCEEDED');
+      if (inspect !== true && totalBytes > MAX_TOTAL_BYTES) fail('GITHUB_REPOSITORY_SIZE_LIMIT_EXCEEDED');
       if (isSensitivePath(entry.path)) {
         excludedPaths.push(entry.path);
         continue;
       }
       files.push({ path: entry.path, sha: entry.sha, size: entry.size, mode: entry.mode ?? '100644' });
-      if (files.length > MAX_FILES) fail('GITHUB_REPOSITORY_FILE_LIMIT_EXCEEDED');
+      if (inspect !== true && files.length > MAX_FILES) fail('GITHUB_REPOSITORY_FILE_LIMIT_EXCEEDED');
+      if (files.length > MAX_TREE_ENTRIES) fail('GITHUB_REPOSITORY_FILE_LIMIT_EXCEEDED');
     }
     files.sort((a, b) => a.path.localeCompare(b.path));
     excludedPaths.sort();
@@ -359,11 +360,16 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch,
     return Object.freeze({
       manifest,
       manifestSha256,
+      inspect: inspect === true,
       source: Object.freeze({
         provider: 'github', repository: grant.fullName,
         requestedRef, resolvedCommitSha: commitSha, upstreamTreeSha: treeSha
       })
     });
+  }
+
+  async function createInspectIndex({ repository, ref } = {}) {
+    return createSnapshot({ repository, ref, inspect: true });
   }
 
   async function confirmPublicRepository({ repository } = {}) {
@@ -512,10 +518,10 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch,
   }
 
   if (publicAccess === true) {
-    return Object.freeze({ probePublicRepository, createSnapshot, readSnapshotFile });
+    return Object.freeze({ probePublicRepository, createSnapshot, createInspectIndex, readSnapshotFile });
   }
   return Object.freeze({
-    verifyConnection, listAccessibleRepositories, createSnapshot, readSnapshotFile, materializeSnapshot,
+    verifyConnection, listAccessibleRepositories, createSnapshot, createInspectIndex, readSnapshotFile, materializeSnapshot,
     confirmPublicRepository,
     readRepositoryGrant, readCommit, readTextFile, createGitBlob, createGitTree, createGitCommit,
     readBranch, createBranch, listOpenPullRequests, createPullRequest, readChecks

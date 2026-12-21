@@ -57,13 +57,14 @@ function searchCandidateScore(file, needle) {
 }
 
 async function inspectSnapshotSource(provider, { repository, ref, path, prefix = '', query = null, startLine = 1, lineCount = 200 } = {}, cache = null) {
-  if (typeof provider.createSnapshot !== 'function' || typeof provider.readSnapshotFile !== 'function') {
+  const createIndex = typeof provider.createInspectIndex === 'function' ? provider.createInspectIndex.bind(provider) : provider.createSnapshot?.bind(provider);
+  if (typeof createIndex !== 'function' || typeof provider.readSnapshotFile !== 'function') {
     throw new Error('GITHUB_AGENT_PROVIDER_INVALID');
   }
   const cacheKey = String(repository ?? '').toLowerCase() + '@' + String(ref ?? '');
   let snapshot = cache?.get(cacheKey) ?? null;
   if (!snapshot) {
-    snapshot = await provider.createSnapshot({ repository, ref });
+    snapshot = await createIndex({ repository, ref });
     cache?.set(cacheKey, snapshot);
     if (snapshot?.manifest?.resolvedCommitSha) {
       cache?.set(String(repository ?? '').toLowerCase() + '@' + snapshot.manifest.resolvedCommitSha, snapshot);

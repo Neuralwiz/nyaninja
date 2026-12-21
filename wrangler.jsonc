@@ -10,6 +10,10 @@
     { "pattern": "nyaninja.cryptchat.chat", "custom_domain": true }
   ],
   "limits": { "cpu_ms": 120000 },
+  "vars": {
+    "ACCESS_TEAM_DOMAIN": "blue-paper-daba.cloudflareaccess.com",
+    "ACCESS_AUD": "1d067369c8b93831c45d5fddd331a03b62a7d891028895c7feb79eef552270c2"
+  },
   "observability": {
     "enabled": true, "head_sampling_rate": 1, "redact_query_string": true,
     "logs": { "enabled": true, "head_sampling_rate": 1, "invocation_logs": false },

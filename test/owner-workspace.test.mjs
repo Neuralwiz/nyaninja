@@ -114,6 +114,8 @@ function harness({ failAbsorb = false, failRebindAfter = null, failSettle = fals
             ownerWorkspaceOutgoingMerge: input => workspace.outgoingMerge(input.session),
             rememberOwnerWorkspaceRecovery: input => directory.rememberRecovery(input),
             lookupOwnerWorkspaceRecovery: input => directory.lookupRecovery(input),
+            lookupOwnerWorkspaceAccount: input => directory.lookupAccount(input),
+            bindOwnerWorkspaceAccount: input => directory.bindAccount(input),
             rememberOwnerWorkspacePairing: input => directory.rememberPairing(input),
             consumeOwnerWorkspacePairing: input => directory.consumePairing(input),
             beginOwnerWorkspacePairingMerge: input => directory.beginPairingMerge(input),
@@ -444,4 +446,55 @@ test('pairing failures are rate limited without accepting an unknown code', asyn
   }
   assert.equal(last.status, 429);
   assert.equal((await last.json()).error, 'OWNER_WORKSPACE_PAIRING_RATE_LIMITED');
+});
+
+function enableAccess(env) {
+  env.ACCESS_AUD = 'a'.repeat(64);
+  env.ACCESS_TEAM_DOMAIN = 'blue-paper-daba.cloudflareaccess.com';
+  env.verifyAccessIdentity = async () => 'neuralviz@outlook.com';
+  return env;
+}
+
+test('an Access login opens the same workspace on every device and retires pairing', async () => {
+  const env = harness();
+  const browser = await openWorkspace(env);
+  const projectId = '9'.repeat(32);
+  const projectKey = '8'.repeat(64);
+  await claimProjects(env, browser.cookie, [{ projectId, projectKey, title: 'Befintligt', createdAt: Date.now() }]);
+  enableAccess(env);
+  const adopted = await handleOwnerWorkspaceRequest(new Request('https://nyaninja.example/v1/workspace/session', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', cookie: browser.cookie },
+    body: '{}'
+  }), env);
+  const adoptedBody = await adopted.json();
+  assert.equal(adopted.status, 200);
+  assert.equal(adoptedBody.account, true);
+  assert.equal(adoptedBody.created, false);
+  assert.equal(adoptedBody.workspaceId, browser.body.workspaceId);
+  assert.equal(adoptedBody.recoveryKey, undefined);
+
+  const phone = await handleOwnerWorkspaceRequest(new Request('https://nyaninja.example/v1/workspace/session', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}'
+  }), env);
+  const phoneBody = await phone.json();
+  assert.equal(phone.status, 200);
+  assert.equal(phoneBody.workspaceId, browser.body.workspaceId);
+  assert.equal(phoneBody.projects[0].projectKey, projectKey);
+  assert.equal(await resolveWorkspaceProjectKey(new Request('https://nyaninja.example/projects', {
+    headers: { cookie: cookieFrom(phone) }
+  }), env, projectId), projectKey);
+
+  const anonymous = await handleOwnerWorkspaceRequest(new Request('https://nyaninja.example/v1/workspace/session', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}'
+  }), { ...env, verifyAccessIdentity: async () => null });
+  assert.equal(anonymous.status, 401);
+  const pairing = await handleOwnerWorkspaceRequest(new Request('https://nyaninja.example/v1/workspace/pair/start', {
+    method: 'POST', headers: { 'content-type': 'application/json', cookie: browser.cookie }, body: '{}'
+  }), env);
+  assert.equal(pairing.status, 410);
+  const recovery = await handleOwnerWorkspaceRequest(new Request('https://nyaninja.example/v1/workspace/recover', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ recoveryKey: 'a'.repeat(64) })
+  }), env);
+  assert.equal(recovery.status, 410);
 });

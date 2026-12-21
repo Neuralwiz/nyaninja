@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { OWNER_ACCESS_EMAIL, verifyAccessIdentity } from './access-identity.mjs';
 import {
   OWNER_WORKSPACE_DIRECTORY,
   OWNER_WORKSPACE_PROJECT_LIMIT,
@@ -187,13 +189,148 @@ async function finishMerge({ env, sourceSession, source, targetId, merge, direct
   return { snapshot, issued };
 }
 
-async function switchToMergedWorkspace(env, survivingWorkspaceId) {
+function accessConfigured(env) {
+  return typeof env?.ACCESS_AUD === 'string' && /^[a-f0-9]{64}$/.test(env.ACCESS_AUD) &&
+    typeof env?.ACCESS_TEAM_DOMAIN === 'string' && env.ACCESS_TEAM_DOMAIN.endsWith('.cloudflareaccess.com');
+}
+
+function accountHash(email) {
+  return createHash('sha256').update('nyaninja:owner-access-email:v1:' + email).digest('hex');
+}
+
+async function readAccessEmail(request, env) {
+  if (typeof env.verifyAccessIdentity === 'function') {
+    const email = await env.verifyAccessIdentity(request);
+    if (email == null) return null;
+    if (email !== OWNER_ACCESS_EMAIL) throw new Error('ACCESS_IDENTITY_DENIED');
+    return email;
+  }
+  const token = request.headers.get('cf-access-jwt-assertion');
+  if (!token) return null;
+  const identity = await verifyAccessIdentity(token, {
+    teamDomain: env.ACCESS_TEAM_DOMAIN,
+    audience: env.ACCESS_AUD
+  });
+  return identity.email;
+}
+
+async function accountSnapshot(workspace, session, { created, cookie = null, merged = false } = {}) {
+  const snapshot = await workspace.readOwnerWorkspace({ session, includeKeys: true });
+  return json(200, { ok: true, created, account: true, ...(merged ? { merged: true } : {}), ...snapshot }, cookie);
+}
+
+async function switchToMergedWorkspace(env, survivingWorkspaceId, { account = false } = {}) {
   const target = coordinator(env, ownerWorkspaceCoordinatorName(survivingWorkspaceId));
   const issued = await target.issueOwnerWorkspaceSession({ workspaceId: survivingWorkspaceId });
   const session = { workspaceId: issued.workspaceId, sessionId: issued.sessionId, sessionSecret: issued.sessionSecret };
   const snapshot = await target.readOwnerWorkspace({ session, includeKeys: true });
-  return json(200, { ok: true, merged: true, ...snapshot },
+  return json(200, { ok: true, merged: true, ...(account ? { account: true } : {}), ...snapshot },
     ownerWorkspaceCookieHeader(issued.workspaceId, issued.sessionId, issued.sessionSecret));
+}
+
+async function openAccountSession(request, env, email) {
+  const directory = coordinator(env, OWNER_WORKSPACE_DIRECTORY);
+  const emailHash = accountHash(email);
+  let bound = await directory.lookupOwnerWorkspaceAccount({ emailHash });
+  const existing = ownerWorkspaceSessionFromRequest(request);
+  let current = null;
+  if (existing) {
+    try {
+      const workspace = coordinator(env, ownerWorkspaceCoordinatorName(existing.workspaceId));
+      const access = await workspace.authorizeOwnerWorkspace(existing);
+      if (access?.authorized) {
+        current = {
+          session: existing,
+          workspace,
+          workspaceId: access.mergedInto || existing.workspaceId,
+          mergedInto: access.mergedInto || null
+        };
+      }
+    } catch (error) {
+      if (String(error?.message) === 'OWNER_WORKSPACE_VAULT_UNAVAILABLE') throw error;
+    }
+  }
+  if (current?.mergedInto && (!bound || bound === current.mergedInto)) {
+    if (!bound) bound = (await directory.bindOwnerWorkspaceAccount({ emailHash, workspaceId: current.mergedInto })).workspaceId;
+    return switchToMergedWorkspace(env, bound, { account: true });
+  }
+  if (!bound && current) {
+    bound = (await directory.bindOwnerWorkspaceAccount({ emailHash, workspaceId: current.workspaceId })).workspaceId;
+    if (bound === current.workspaceId) return accountSnapshot(current.workspace, current.session, { created: false });
+  }
+  if (bound && current && current.workspaceId !== bound) {
+    const merge = await directory.beginOwnerWorkspaceRecoveryMerge({
+      sourceWorkspaceId: current.workspaceId,
+      targetWorkspaceId: bound
+    });
+    if (!merge) throw new Error('OWNER_WORKSPACE_MERGE_INCOMPLETE');
+    if (merge.status === 'settled') return switchToMergedWorkspace(env, bound, { account: true });
+    const finished = await finishMerge({
+      env,
+      sourceSession: current.session,
+      source: current.workspace,
+      targetId: bound,
+      merge,
+      directory
+    });
+    return json(200, {
+      ok: true, created: false, account: true, merged: true, ...finished.snapshot
+    }, ownerWorkspaceCookieHeader(finished.issued.workspaceId, finished.issued.sessionId, finished.issued.sessionSecret));
+  }
+  if (bound) {
+    const target = coordinator(env, ownerWorkspaceCoordinatorName(bound));
+    const issued = await target.issueOwnerWorkspaceSession({ workspaceId: bound });
+    const session = { workspaceId: issued.workspaceId, sessionId: issued.sessionId, sessionSecret: issued.sessionSecret };
+    return accountSnapshot(target, session, {
+      created: false,
+      cookie: ownerWorkspaceCookieHeader(session.workspaceId, session.sessionId, session.sessionSecret)
+    });
+  }
+  const workspaceId = [...crypto.getRandomValues(new Uint8Array(16))].map(value => value.toString(16).padStart(2, '0')).join('');
+  const workspace = coordinator(env, ownerWorkspaceCoordinatorName(workspaceId));
+  const created = await workspace.createOwnerWorkspace({ workspaceId });
+  const saved = await directory.bindOwnerWorkspaceAccount({ emailHash, workspaceId: created.workspaceId });
+  if (saved.workspaceId !== created.workspaceId) {
+    const target = coordinator(env, ownerWorkspaceCoordinatorName(saved.workspaceId));
+    const issued = await target.issueOwnerWorkspaceSession({ workspaceId: saved.workspaceId });
+    const session = { workspaceId: issued.workspaceId, sessionId: issued.sessionId, sessionSecret: issued.sessionSecret };
+    return accountSnapshot(target, session, {
+      created: false,
+      cookie: ownerWorkspaceCookieHeader(session.workspaceId, session.sessionId, session.sessionSecret)
+    });
+  }
+  const session = { workspaceId: created.workspaceId, sessionId: created.sessionId, sessionSecret: created.sessionSecret };
+  return accountSnapshot(workspace, session, {
+    created: true,
+    cookie: ownerWorkspaceCookieHeader(session.workspaceId, session.sessionId, session.sessionSecret)
+  });
+}
+
+async function handleAccessSession(request, env) {
+  let email = null;
+  try {
+    email = await readAccessEmail(request, env);
+  } catch (error) {
+    if (String(error?.message) === 'ACCESS_IDENTITY_UNAVAILABLE') throw error;
+    return json(401, { ok: false, error: 'OWNER_WORKSPACE_ACCESS_DENIED' });
+  }
+  if (!email) {
+    const existing = ownerWorkspaceSessionFromRequest(request);
+    if (!existing) return json(401, { ok: false, error: 'OWNER_WORKSPACE_ACCESS_REQUIRED' });
+    try {
+      const workspace = coordinator(env, ownerWorkspaceCoordinatorName(existing.workspaceId));
+      const access = await workspace.authorizeOwnerWorkspace(existing);
+      if (access?.authorized && access.mergedInto) return switchToMergedWorkspace(env, access.mergedInto, { account: true });
+      if (access?.authorized) {
+        const snapshot = await workspace.readOwnerWorkspace({ session: existing, includeKeys: true });
+        return json(200, { ok: true, created: false, account: true, ...snapshot });
+      }
+    } catch (error) {
+      if (String(error?.message) === 'OWNER_WORKSPACE_VAULT_UNAVAILABLE') throw error;
+    }
+    return json(401, { ok: false, error: 'OWNER_WORKSPACE_ACCESS_REQUIRED' });
+  }
+  return openAccountSession(request, env, email);
 }
 
 export async function handleOwnerWorkspaceRequest(request, env) {
@@ -204,6 +341,7 @@ export async function handleOwnerWorkspaceRequest(request, env) {
   }
   try {
     if (url.pathname === '/v1/workspace/session' && request.method === 'POST') {
+      if (accessConfigured(env)) return handleAccessSession(request, env);
       const existing = ownerWorkspaceSessionFromRequest(request);
       if (existing) {
         try {
@@ -350,6 +488,7 @@ export async function handleOwnerWorkspaceRequest(request, env) {
     }
 
     if (url.pathname === '/v1/workspace/pair/start' && request.method === 'POST') {
+      if (accessConfigured(env)) return json(410, { ok: false, error: 'OWNER_WORKSPACE_ACCESS_REQUIRED' });
       const access = await requireSession(request, env);
       if (access.response) return access.response;
       const pairing = await access.workspace.startOwnerWorkspacePairing({ session: access.session });
@@ -363,6 +502,7 @@ export async function handleOwnerWorkspaceRequest(request, env) {
     }
 
     if (url.pathname === '/v1/workspace/pair/complete' && request.method === 'POST') {
+      if (accessConfigured(env)) return json(410, { ok: false, error: 'OWNER_WORKSPACE_ACCESS_REQUIRED' });
       const access = await requireSession(request, env, { allowMerged: true });
       if (access.response) return access.response;
       if (access.mergedInto) return switchToMergedWorkspace(env, access.mergedInto);
@@ -400,6 +540,7 @@ export async function handleOwnerWorkspaceRequest(request, env) {
     }
 
     if (url.pathname === '/v1/workspace/recover' && request.method === 'POST') {
+      if (accessConfigured(env)) return json(410, { ok: false, error: 'OWNER_WORKSPACE_ACCESS_REQUIRED' });
       const body = await readJson(request);
       const recoveryKey = String(body.recoveryKey ?? '').trim().toLowerCase();
       if (!SECRET.test(recoveryKey)) return json(400, { ok: false, error: 'OWNER_WORKSPACE_RECOVERY_INVALID' });

@@ -156,7 +156,8 @@ function emptyDirectory() {
     recovery: {},
     merges: {},
     claims: {},
-    pairingFailures: {}
+    pairingFailures: {},
+    accounts: {}
   };
 }
 
@@ -189,7 +190,8 @@ export function createOwnerWorkspaceDirectoryStore({ storage, now = () => Date.n
       recovery: record.recovery,
       merges: record.merges && typeof record.merges === 'object' ? record.merges : {},
       claims: record.claims && typeof record.claims === 'object' ? record.claims : {},
-      pairingFailures: record.pairingFailures && typeof record.pairingFailures === 'object' ? record.pairingFailures : {}
+      pairingFailures: record.pairingFailures && typeof record.pairingFailures === 'object' ? record.pairingFailures : {},
+      accounts: record.accounts && typeof record.accounts === 'object' ? record.accounts : {}
     };
   };
   const prune = (record, at) => {
@@ -234,7 +236,11 @@ export function createOwnerWorkspaceDirectoryStore({ storage, now = () => Date.n
         pairingFailures[client] = { count: item.count, resetAt: item.resetAt };
       }
     }
-    return { schema: record.schema, pairing, recovery, merges, claims, pairingFailures };
+    const accounts = {};
+    for (const [hash, workspaceId] of Object.entries(record.accounts || {})) {
+      if (HASH.test(hash) && WORKSPACE_ID.test(workspaceId ?? '')) accounts[hash] = workspaceId;
+    }
+    return { schema: record.schema, pairing, recovery, merges, claims, pairingFailures, accounts };
   };
   return Object.freeze({
     rememberRecovery({ recoverySha256, workspaceId } = {}) {
@@ -250,6 +256,27 @@ export function createOwnerWorkspaceDirectoryStore({ storage, now = () => Date.n
       const hash = sha256Hex('nyaninja:owner-workspace-recovery:v1:' + recoveryKey);
       const record = prune(read(), now());
       return record.recovery[hash] ?? null;
+    },
+    lookupAccount({ emailHash } = {}) {
+      if (!HASH.test(emailHash ?? '')) return null;
+      const record = prune(read(), now());
+      return record.accounts[emailHash] ?? null;
+    },
+    bindAccount({ emailHash, workspaceId } = {}) {
+      if (!HASH.test(emailHash ?? '') || !WORKSPACE_ID.test(workspaceId ?? '')) fail('OWNER_WORKSPACE_ACCOUNT_INVALID');
+      let result = null;
+      storage.transactionSync(() => {
+        const record = prune(read(), now());
+        const current = record.accounts[emailHash];
+        if (current && current !== workspaceId) {
+          result = { workspaceId: current, created: false };
+          return;
+        }
+        record.accounts[emailHash] = workspaceId;
+        storage.kv.put(DIRECTORY_KEY, record);
+        result = { workspaceId, created: !current };
+      });
+      return result;
     },
     rememberPairing({ code, workspaceId, expiresAt } = {}) {
       if (!PAIRING_CODE.test(code ?? '') || !WORKSPACE_ID.test(workspaceId ?? '') ||

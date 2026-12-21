@@ -2,8 +2,6 @@
   const PROJECTS_KEY = "nyaninja.projects.v1";
   const PROJECT_KEY = "nyaninja.project.v1";
   const RELOAD_FLAG = "nyaninja.workspace-reload.v1";
-  const RECOVERY_FLAG = "nyaninja.workspace-recovery.v1";
-  const RECOVERY_DISMISS = "nyaninja.workspace-recovery-dismiss.v1";
   const $ = selector => document.querySelector(selector);
 
   function readJson(key, fallback) {
@@ -60,7 +58,8 @@
     const canFollow = /^[a-f0-9]{32}$/.test(activeProject || "") && list.some(item => item.id === activeProject);
     // A paired device opens the shared active work. An unpaired fresh browser may adopt it only
     // when this browser has no local work of its own. Local projects are never deleted.
-    if (canFollow && (followActive && snapshot.paired === true ||
+    const shared = snapshot.account === true || snapshot.paired === true;
+    if (canFollow && (followActive && shared ||
         (localBefore.length <= 1 && !currentHasLocalMark))) {
       nextId = activeProject;
       try { localStorage.setItem(PROJECT_KEY, nextId); } catch {}
@@ -75,7 +74,7 @@
     const nextMission = nextId ? localStorage.getItem("nyaninja.mission.v1:" + nextId + ":confirmed") : null;
     return {
       changedIdentity: nextId !== startedId || (nextId === startedId && startedKey !== nextKey) ||
-        (followActive && snapshot.paired === true && nextId === startedId && nextMission && nextMission !== startedMission),
+        (followActive && (snapshot.account === true || snapshot.paired === true) && nextId === startedId && nextMission && nextMission !== startedMission),
       revision: snapshot.revision
     };
   }
@@ -123,13 +122,10 @@
     if (syncing) return syncing;
     syncing = (async () => {
       const session = await api("/v1/workspace/session", { method: "POST", body: "{}" });
-      if (session.created && session.recoveryKey) {
-        try { sessionStorage.setItem(RECOVERY_FLAG, session.recoveryKey); } catch {}
-        openPanel(true);
-      }
       const claimed = await claimLocal();
-      snapshot = claimed;
-      const applied = applySnapshot(claimed, { followActive: adoptActive && claimed.paired === true });
+      snapshot = { ...claimed, account: session.account === true || claimed.account === true };
+      const shared = snapshot.account === true || snapshot.paired === true;
+      const applied = applySnapshot(snapshot, { followActive: adoptActive && shared });
       const adoptTarget = (claimed.active?.projectId || "") + ":" + (claimed.active?.missionId || "");
       if (adoptActive && applied.changedIdentity && sessionStorage.getItem(RELOAD_FLAG) !== adoptTarget) {
         try { sessionStorage.setItem(RELOAD_FLAG, adoptTarget); } catch {}
@@ -140,7 +136,6 @@
       rememberActive();
       try { sessionStorage.removeItem(RELOAD_FLAG); } catch {}
       renderPanel();
-      showUnsavedRecovery();
       return claimed;
     })().finally(() => { syncing = null; });
     return syncing;
@@ -152,24 +147,12 @@
   }
 
   function renderPanel() {
-    const recovery = (() => { try { return sessionStorage.getItem(RECOVERY_FLAG) || ""; } catch { return ""; } })();
-    const recoveryBox = $("#workspaceRecoveryKey");
-    const recoveryAck = $("#workspaceRecoveryAck");
-    if (recoveryBox) {
-      recoveryBox.hidden = !recovery;
-      recoveryBox.textContent = recovery ? "Återställningsnyckel: " + recovery : "";
-    }
-    if (recoveryAck) recoveryAck.hidden = !recovery;
-    const recoveryCopy = $("#workspaceRecoveryCopy");
-    if (recoveryCopy) recoveryCopy.hidden = !recovery;
-    const pairCopy = $("#workspacePairCopy");
-    const pairCode = ($("#workspacePairCode")?.textContent || "").trim();
-    if (pairCopy) pairCopy.hidden = !/^[A-Z0-9]{8}$/.test(pairCode);
-    if (!snapshot) { setStatus("Arbetsytan synkas när servern svarar."); return; }
+    if (!snapshot) { setStatus("Arbetsytan öppnas när inloggningen är klar."); return; }
     const count = Array.isArray(snapshot.projects) ? snapshot.projects.length : 0;
     const limit = Number.isSafeInteger(snapshot.projectLimit) ? snapshot.projectLimit : null;
     const blocked = Array.isArray(snapshot.conflicts) ? snapshot.conflicts.length : 0;
-    setStatus((snapshot.paired ? "Kopplad. " : "Inte kopplad än. ") +
+    const shared = snapshot.account === true || snapshot.paired === true;
+    setStatus((shared ? "Samma arbetsyta på alla enheter. " : "Arbetsytan är lokal för den här webbläsaren. ") +
       count + " projekt i den gemensamma arbetsytan." +
       (limit ? " Högst " + limit + " projekt." : "") +
       (blocked === 1 ? " 1 projekt kunde inte tas med eftersom det redan hör till en annan arbetsyta."
@@ -247,75 +230,6 @@
     }
   }
 
-  function showUnsavedRecovery() {
-    try {
-      if (sessionStorage.getItem(RECOVERY_FLAG) && sessionStorage.getItem(RECOVERY_DISMISS) !== "1") openPanel(true);
-    } catch {}
-  }
-
-  async function startPairing() {
-    try {
-      const payload = await api("/v1/workspace/pair/start", { method: "POST", body: "{}" });
-      const code = $("#workspacePairCode");
-      if (code) code.textContent = payload.code;
-      renderPanel();
-      setStatus("Koden gäller i 10 minuter. Skriv in den på den andra enheten.");
-    } catch {
-      setStatus("Kopplingskoden kunde inte skapas.");
-    }
-  }
-
-  function pairingCodeFromInput() {
-    return String($("#workspacePairInput")?.value || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
-  }
-
-  async function completePairing() {
-    const input = $("#workspacePairInput");
-    const code = pairingCodeFromInput();
-    if (input) input.value = code;
-    try {
-      const payload = await api("/v1/workspace/pair/complete", { method: "POST", body: JSON.stringify({ code }) });
-      applySnapshot(payload);
-      location.reload();
-    } catch (error) {
-      if (error?.message === "OWNER_WORKSPACE_MERGE_INCOMPLETE") {
-        setStatus("Kopplingen blev inte klar. Försök med samma kod igen. Inget projekt har tagits bort.");
-        return;
-      }
-      if (error?.message === "OWNER_WORKSPACE_PROJECT_LIMIT") {
-        setStatus("Arbetsytan rymmer inte fler projekt. Inget befintligt projekt togs bort.");
-        return;
-      }
-      setStatus("Koden kunde inte användas. Om kopplingen avbröts, försök med samma kod igen.");
-    }
-  }
-
-  async function recoverWorkspace() {
-    const input = $("#workspaceRecoverInput");
-    const recoveryKey = String(input?.value || "").trim().toLowerCase();
-    try {
-      const payload = await api("/v1/workspace/recover", { method: "POST", body: JSON.stringify({ recoveryKey }) });
-      applySnapshot(payload);
-      location.reload();
-    } catch (error) {
-      if (error?.message === "OWNER_WORKSPACE_MERGE_INCOMPLETE") {
-        setStatus("Återställningen blev inte klar. Försök igen. Inget projekt har tagits bort.");
-        return;
-      }
-      setStatus("Återställningsnyckeln kunde inte användas.");
-    }
-  }
-
-  async function copyText(value, done) {
-    if (!value) return;
-    try {
-      await navigator.clipboard.writeText(value);
-      setStatus(done);
-    } catch {
-      setStatus("Kunde inte kopiera. Markera texten och kopiera den själv.");
-    }
-  }
-
   function rememberActive(override = {}) {
     const context = window.nyaNinjaProjectContext || {};
     const storedId = (() => { try { return localStorage.getItem(PROJECT_KEY); } catch { return ""; } })();
@@ -332,7 +246,7 @@
     if (signature === lastActive) return;
     // A paired device that has not finished opening the shared conversation must not
     // publish its previous local project or mission over the workspace.
-    if (!bootSettled && snapshot?.paired === true && snapshot.active?.projectId &&
+    if (!bootSettled && (snapshot?.account === true || snapshot?.paired === true) && snapshot.active?.projectId &&
         (snapshot.active.projectId !== projectId || (snapshot.active.missionId || null) !== (missionId || null))) {
       return;
     }
@@ -341,16 +255,13 @@
       method: "PUT",
       body: JSON.stringify({ projectId, missionId })
     }).then(payload => {
-      snapshot = { ...payload, devices: snapshot?.devices };
+      snapshot = { ...payload, devices: snapshot?.devices, account: snapshot?.account === true || payload.account === true };
     }).catch(() => {
       if (lastActive === signature) lastActive = "";
     });
   }
 
   function closePanel() {
-    try {
-      if (sessionStorage.getItem(RECOVERY_FLAG)) sessionStorage.setItem(RECOVERY_DISMISS, "1");
-    } catch {}
     openPanel(false);
   }
 
@@ -360,32 +271,6 @@
     $("#workspaceSyncPanel")?.addEventListener("click", event => {
       if (event.target === $("#workspaceSyncPanel")) closePanel();
     });
-    $("#workspacePairStart")?.addEventListener("click", startPairing);
-    $("#workspacePairComplete")?.addEventListener("click", completePairing);
-    $("#workspaceRecover")?.addEventListener("click", recoverWorkspace);
-    $("#workspacePairInput")?.addEventListener("input", event => {
-      event.target.value = pairingCodeFromInput();
-    });
-    $("#workspacePairInput")?.addEventListener("keydown", event => {
-      if (event.key === "Enter") { event.preventDefault(); completePairing(); }
-    });
-    $("#workspaceRecoverInput")?.addEventListener("keydown", event => {
-      if (event.key === "Enter") { event.preventDefault(); recoverWorkspace(); }
-    });
-    $("#workspaceRecoveryCopy")?.addEventListener("click", () => {
-      const recovery = (() => { try { return sessionStorage.getItem(RECOVERY_FLAG) || ""; } catch { return ""; } })();
-      copyText(recovery, "Nyckeln är kopierad. Spara den innan du stänger.");
-    });
-    $("#workspacePairCopy")?.addEventListener("click", () => {
-      copyText(($("#workspacePairCode")?.textContent || "").trim(), "Koden är kopierad.");
-    });
-    $("#workspaceRecoveryAck")?.addEventListener("click", () => {
-      try {
-        sessionStorage.removeItem(RECOVERY_FLAG);
-        sessionStorage.removeItem(RECOVERY_DISMISS);
-      } catch {}
-      renderPanel();
-    });
     document.addEventListener("keydown", event => {
       if (event.key !== "Escape" || $("#workspaceSyncPanel")?.hidden !== false) return;
       event.preventDefault();
@@ -394,8 +279,11 @@
     });
   }
 
-  const ready = syncWorkspace().catch(() => {
+  const ready = syncWorkspace().catch(error => {
     snapshot = null;
+    if (error?.message === "OWNER_WORKSPACE_ACCESS_REQUIRED" || error?.message === "OWNER_WORKSPACE_ACCESS_DENIED") {
+      setStatus("Logga in för att öppna arbetsytan.");
+    }
     return null;
   });
 
@@ -414,11 +302,11 @@
       if (!snapshot) return;
       const devices = snapshot.devices;
       if (payload.revision === snapshot.revision) {
-        snapshot = { ...payload, devices };
+        snapshot = { ...payload, devices, account: snapshot.account === true || payload.account === true };
         window.dispatchEvent(new CustomEvent("nyaninja:workspace", { detail: { unchanged: true } }));
         return;
       }
-      snapshot = { ...payload, devices };
+      snapshot = { ...payload, devices, account: snapshot.account === true || payload.account === true };
       const applied = applySnapshot(payload, { followActive: false });
       if (applied.changedIdentity && sessionStorage.getItem(RELOAD_FLAG) !== "1") {
         try { sessionStorage.setItem(RELOAD_FLAG, "1"); } catch {}

@@ -3790,7 +3790,7 @@ function sharedChatMark(payload){
 async function followSharedWorkspace(){
  if(sharedFollowBusy||!studioIdleForSharedFollow())return;
  const snap=window.nyaNinjaWorkspaceSnapshot?.();
- if(!snap?.paired)return;
+ if(!snap?.paired&&!snap?.account)return;
  const nextProject=snap.active?.projectId;
  const nextMission=typeof snap.active?.missionId==="string"?snap.active.missionId:null;
  if(!/^[a-f0-9]{32}$/.test(nextProject||""))return;

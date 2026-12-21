@@ -457,6 +457,8 @@ export class RepairCoordinator extends DurableObject {
   rotateOwnerWorkspaceRecovery(input) { return this.ownerWorkspaceStore.rotateRecovery(input?.session); }
   rememberOwnerWorkspaceRecovery(input) { return this.ownerWorkspaceDirectoryStore.rememberRecovery(input); }
   lookupOwnerWorkspaceRecovery(input) { return this.ownerWorkspaceDirectoryStore.lookupRecovery(input); }
+  lookupOwnerWorkspaceAccount(input) { return this.ownerWorkspaceDirectoryStore.lookupAccount(input); }
+  bindOwnerWorkspaceAccount(input) { return this.ownerWorkspaceDirectoryStore.bindAccount(input); }
   rememberOwnerWorkspacePairing(input) { return this.ownerWorkspaceDirectoryStore.rememberPairing(input); }
   consumeOwnerWorkspacePairing(input) { return this.ownerWorkspaceDirectoryStore.consumePairing(input); }
   beginOwnerWorkspacePairingMerge(input) { return this.ownerWorkspaceDirectoryStore.beginPairingMerge(input); }
