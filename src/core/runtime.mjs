@@ -67,8 +67,7 @@ export function createNyaNinjaRuntime({
   const subNinja = createSubNinjaBridge({ patternEngine, specialists });
   const cognitiveSkillEngine = createCognitiveSkillEngine({
     journal: sharedJournal,
-    patternEngine,
-    verifySkill: async ({ verification }) => verification
+    patternEngine
   });
   let missionWriteReviewCount = 0;
   const missionWorkspaceEditExecutor = createMissionWorkspaceEditExecutor({

@@ -155,10 +155,37 @@ test('verified investigation crystallizes a Pattern Engine skill that later miss
   assert.equal(baselineLater.status, 'failed');
 });
 
-test('runtime exposes the cognitive skill engine without granting authority', () => {
+test('runtime exposes the cognitive skill engine without granting authority', async () => {
   const runtime = createNyaNinjaRuntime({ runId: 'skill-runtime' });
   assert.equal(typeof runtime.cognitiveSkillEngine.retrieveSkills, 'function');
   const graph = runtime.getCapabilityGraph();
   assert.equal(graph.capabilities.some(node => node.id === 'cognitive-skill-engine'), true);
   assert.equal(graph.permissionsChanged, false);
+  await runtime.journal.append({
+    kind: 'tool', name: 'source_search', status: 'ok',
+    input: { query: "pathname === '/health'" },
+    output: { matchCount: 1 }
+  });
+  const receipt = runtime.journal.entries.at(-1);
+  const candidate = await runtime.cognitiveSkillEngine.crystallizeInvestigationSkill({
+    experience: {
+      claim: 'Content search located the health implementation after a literal path miss.',
+      independentVerification: {
+        status: 'passed', independent: true, verified: true,
+        verifierId: 'independent-investigation-verifier'
+      }
+    },
+    sourceReceipts: [{
+      id: receipt.id, hash: receipt.hash, name: receipt.name, status: receipt.status,
+      input: receipt.input, output: receipt.output
+    }]
+  });
+  await assert.rejects(runtime.cognitiveSkillEngine.admitSkill({
+    skillId: candidate.skillId,
+    verification: {
+      verified: true, independent: true, status: 'passed',
+      verifierId: 'independent-investigation-verifier',
+      skillSha256: candidate.skillSha256
+    }
+  }), /COGNITIVE_SKILL_PROOF_GATE_FAILED/);
 });
