@@ -1,6 +1,6 @@
 # External agent loop and delegated intelligence runtime
 
-Status: delegated grants, digest-bound outcome verification and grant-ceiling recovery are live on production Worker `nyaninja-repair-control`. Adaptive Resource Intelligence is implemented in source on the current branch until that change is released.
+Status: delegated grants, digest-bound outcome verification, grant-ceiling recovery and Adaptive Resource Intelligence are live on production Worker `nyaninja-repair-control`.
 
 External development agents can use the deployed NyaNinja Worker as an execution environment without receiving `XAI_API_KEY` or other Worker secrets. The same Operator, Mission, journal and verifier remain the only execution truth.
 
