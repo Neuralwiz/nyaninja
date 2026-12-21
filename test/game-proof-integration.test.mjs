@@ -70,7 +70,7 @@ test('asset generation, upload and animation binding invalidate an older playtes
     assert.equal(latestBuildLedger(receipts).changedAfter, true, name + ' must stale the previous build ledger');
     assert.equal(needsClosingRetest(receipts, GOAL), true, name + ' must require a closing build and playtest');
   }
-  for (const name of ['game_asset_list', 'game_asset_inventory', 'game_validate_assets', 'game_asset_sequence', 'game_asset_animation_runtime']) {
+  for (const name of ['game_asset_list', 'game_asset_inventory', 'game_asset_plan', 'game_validate_assets', 'game_asset_sequence', 'game_asset_animation_runtime']) {
     const readOnly = { kind: 'tool', status: 'ok', name, output: { assets: [] } };
     assert.equal(latestBuildLedger([build(ok), readOnly]).changedAfter, false, name + ' is inspection/descriptor-only and must not stale a build');
   }

@@ -1,0 +1,87 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { buildGameAssetPlan, createGameAssetPlanTool, deriveGameAssetDemand } from '../src/core/game-asset-plan.mjs';
+
+const styleBible = {
+  styleId: 'ashen-crypt',
+  palette: ['#1a1210', '#c4a574', '#6b2d2d', '#2f3b32'],
+  camera: 'Isometric three-quarter view with readable silhouettes',
+  lighting: 'Warm torch key light with cool crypt fill',
+  outline: 'Strong inked silhouettes',
+  scale: 'Hero readable at gameplay distance',
+  mood: 'Dark fantasy dungeon crawl'
+};
+const brief = 'Skapa ett Diablo-liknande action-RPG i en askkrypta med skelett, kultister, en boss, loot och en låst port.';
+const artDirection = 'Dark fantasy crypt crawl with ash stone, ember accents and readable isometric silhouettes.';
+
+test('game asset demand covers hero, distinct enemies, boss, materials and interactables from the brief', () => {
+  const demand = deriveGameAssetDemand(brief);
+  const roles = demand.map(item => item.role);
+  assert.ok(roles.includes('hero'));
+  assert.ok(roles.includes('tileset'));
+  assert.ok(roles.includes('enemy-skeleton'));
+  assert.ok(roles.includes('enemy-cultist'));
+  assert.ok(roles.includes('boss'));
+  assert.ok(roles.includes('pickup'));
+  assert.ok(roles.includes('interactable'));
+  assert.ok(roles.includes('vfx'));
+  assert.ok(roles.includes('ui'));
+  assert.equal(new Set(demand.map(item => item.silhouette)).size > 3, true);
+});
+
+test('game asset plan is deterministic and returns a generate_set batch without claiming use', () => {
+  const first = buildGameAssetPlan({ brief, gameId: 'ashen-crypt', artDirection, styleBible });
+  const second = buildGameAssetPlan({ brief, gameId: 'ashen-crypt', artDirection, styleBible });
+  assert.deepEqual(first, second);
+  assert.equal(first.schema, 'nyaninja/game-asset-plan/v1');
+  assert.equal(first.status, 'batch_ready');
+  assert.equal(first.assets.length, 6);
+  assert.equal(first.assetSet.assets, first.assets);
+  assert.equal(first.states.generated, 'not_run');
+  assert.equal(first.states.used, 'not_run');
+  assert.ok(first.assets.every(asset => asset.pathBase.startsWith('public/assets/ashen-crypt/')));
+  assert.ok(first.assets.every(asset => asset.binding.gameObjectId.startsWith('go-')));
+});
+
+test('game asset planner reuses only exact identities and leaves leftover art unmatched', () => {
+  const initial = buildGameAssetPlan({ brief, gameId: 'ashen-crypt', artDirection, styleBible });
+  const hero = initial.demand.find(item => item.role === 'hero');
+  const reused = {
+    assetId: hero.assetId, path: 'public/assets/ashen-crypt/hero.webp', sha256: 'a'.repeat(64),
+    role: 'hero', binding: { gameObjectId: hero.gameObjectId }, styleId: 'ashen-crypt'
+  };
+  const leftover = {
+    assetId: 'askvakt-hero', path: 'public/assets/askvakt/hero.webp', sha256: 'b'.repeat(64),
+    role: 'hero', binding: { gameObjectId: 'askvakt-hero' }, styleId: 'askvakt'
+  };
+  const next = buildGameAssetPlan({
+    brief, gameId: 'ashen-crypt', artDirection, styleBible, existingAssets: [reused, leftover]
+  });
+  assert.equal(next.reused.length, 1);
+  assert.equal(next.reused[0].assetId, hero.assetId);
+  assert.equal(next.unmatched.some(asset => asset.assetId === 'askvakt-hero'), true);
+  assert.equal(next.assets.some(asset => asset.role === 'hero'), false);
+  assert.throws(() => buildGameAssetPlan({
+    brief, gameId: 'ashen-crypt', artDirection, styleBible,
+    existingAssets: [{ ...reused, binding: { gameObjectId: 'another-game' } }]
+  }), /GAME_ASSET_EXISTING_BINDING_CONFLICT/);
+});
+
+test('game_asset_plan reads inventory and refuses an unavailable inventory', async () => {
+  const tool = createGameAssetPlanTool({
+    projectId: 'project-1',
+    projectCoordinator: {
+      listProjectAssets: async () => [],
+      getGameAssetBudget: async () => ({ remainingUsd: 4.2 }),
+      readWorkspaceFile: async () => null
+    }
+  });
+  const planned = await tool.execute({ brief, gameId: 'ashen-crypt', artDirection, styleBible });
+  assert.equal(planned.status, 'batch_ready');
+  assert.equal(planned.budget.remainingUsd, 4.2);
+  const broken = createGameAssetPlanTool({
+    projectId: 'project-1',
+    projectCoordinator: { listProjectAssets: async () => null }
+  });
+  await assert.rejects(() => broken.execute({ brief, artDirection, styleBible }), /GAME_ASSET_INVENTORY_UNAVAILABLE/);
+});
