@@ -14,6 +14,7 @@ The system is built around **one Operator, one Mission/task model, policy-govern
 - **Engineering and repair:** controlled build/repair workflows, immutable inputs, isolated execution adapters and independent evaluation.
 - **Game engineering:** the first major proving ground for project understanding, asset/build workflows, browser-based gameplay observation and reproducible repair.
 - **Evidence and safety:** hash-bound receipts, explicit uncertain states, protected evaluation surfaces and owner approval for consequential actions.
+- **Finance review:** a read-only specialist slice that inspects hashed SIE/CSV underlag, surfaces deviations and can keep a project watch. It does not post books, file tax or send mail. See [Finance Intelligence v1](docs/architecture/finance-intelligence-v1.md).
 
 See the [implementation roadmap](docs/architecture/implementation-roadmap.md) and the [mission and collaboration charter](docs/strategy/mission-and-collaboration-charter.md) for direction and acceptance criteria. These documents describe intended progression; they do not override the current code or deployment state.
 

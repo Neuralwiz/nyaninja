@@ -63,7 +63,7 @@ function decl(selector, property, media = null) {
 
 test("Studio loads its deferred application script as a separate asset", () => {
   const scripts = [...markup.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
-  assert.equal(scripts.length, 5, 'Sonic, workspace sync, application, Asset Library and credits scripts are loaded');
+  assert.equal(scripts.length, 6, 'Sonic, workspace sync, application, finance, Asset Library and credits scripts are loaded');
   assert.match(markup, /<script type="module" src="\.\/sonic\.js"><\/script>/);
   assert.doesNotMatch(markup, /mission-replay\.js/, 'Replay is not loaded into the visible Studio interface');
   assert.doesNotMatch(markup, /creative-studio\.js|creativeStudio|Skapa visuellt/);
@@ -72,6 +72,8 @@ test("Studio loads its deferred application script as a separate asset", () => {
   assert.doesNotMatch(cssSource, /\.creative-studio|\.creative-open|\.creative-workspace/);
   assert.match(markup, /<script src="\.\/workspace-sync\.js" defer><\/script>/);
   assert.match(markup, /<script src="\.\/studio\.js" defer><\/script>/);
+  assert.match(markup, /<script src="\.\/finance\.js" defer><\/script>/);
+  assert.match(markup, /id="financeToggle"/);
   assert.match(markup, /<script type="module" src="\.\/assets\.js"><\/script>/);
   assert.match(markup, /<script src="\.\/credits\.js" defer><\/script>/);
   assert.equal(scripts.filter(match => !/\bsrc\s*=/.test(match[1])).length, 0);
@@ -348,6 +350,7 @@ test("Studio restores menu focus and accounts for mobile safe-area insets", () =
   assert.match(html, /let layoutHeight=Math\.max\(window\.innerHeight,document\.documentElement\.clientHeight\)/, "keyboard geometry is measured against the pre-focus layout height");
   assert.match(html, /const kb=Math\.max\(0,Math\.round\(layoutHeight-vv\.height\)\)/, "keyboard detection remains correct when Safari pans the visual viewport");
   assert.ok(html.includes('root.style.setProperty("--vvbottom",visibleBottom+"px")'), "composer receives the actual visible bottom");
+  assert.match(cssSource, /\.toast \{[\s\S]*bottom: calc\(100% - var\(--vvbottom, 100%\) \+ 92px \+ var\(--studio-safe-bottom\)\)/, "toast stays above the composer and the visual viewport");
   assert.match(html, /const open=focusedEditable&&kb>80/, "keyboard mode is only active while an editable control has focus");
   assert.equal(decl(".chat-log", "overscroll-behavior"), "contain");
   assert.equal(decl(".mission-library-list", "overscroll-behavior"), "contain");

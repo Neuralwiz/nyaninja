@@ -1768,7 +1768,9 @@ async function releaseHandoff(message){
   if(!response.ok)throw new Error("HTTP_"+response.status);
   const log=$("#chatLog"),assistant=handoff.assistant,item=addChatMessage("user",text);
   if(assistant?.isConnected){log.insertBefore(item,assistant.nextSibling);}
-  handoff.card._status.textContent="Mottaget · NyaNinja tar över…";
+  // The released stream event can arrive before this status write. Keep the
+  // confirmed same-session handoff text instead of restoring the waiting line.
+  if(handoff.card.dataset.state!=="released")handoff.card._status.textContent="Mottaget · NyaNinja tar över…";
   return true;
  }catch(error){
   handoff.card._status.textContent="Kunde inte nå NyaNinja ("+String(error.message||error).slice(0,40)+"). Försök igen.";

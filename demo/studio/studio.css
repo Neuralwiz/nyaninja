@@ -2130,7 +2130,8 @@ a.rail-action { text-decoration: none; }
 .toast {
   position: absolute;
   z-index: 40;
-  top: calc(var(--studio-header-height) + 10px);
+  /* Stay above the composer and the visual viewport, including iOS keyboards that do not resize the layout. */
+  bottom: calc(100% - var(--vvbottom, 100%) + 92px + var(--studio-safe-bottom));
   left: 50%;
   max-width: calc(100vw - 32px);
   padding: 7px 12px;
@@ -2143,7 +2144,7 @@ a.rail-action { text-decoration: none; }
   line-height: 1.45;
   text-align: center;
   opacity: 0;
-  transform: translate(-50%, -6px);
+  transform: translate(-50%, 6px);
   transition: opacity var(--fast) var(--ease), transform var(--fast) var(--ease);
   pointer-events: none;
 }
