@@ -2087,8 +2087,8 @@ a.rail-action { text-decoration: none; }
 .toast {
   position: absolute;
   z-index: 40;
-  top: auto;
-  bottom: calc(92px + var(--studio-safe-bottom));
+  /* Stay above the composer and the visual viewport, including iOS keyboards that do not resize the layout. */
+  bottom: calc(100% - var(--vvbottom, 100%) + 92px + var(--studio-safe-bottom));
   left: 50%;
   max-width: calc(100vw - 32px);
   padding: 8px 13px;
