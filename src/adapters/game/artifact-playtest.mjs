@@ -23,7 +23,7 @@ export const PLAYTEST_KEYS = Object.freeze({
   Tab: { key: 'Tab', code: 'Tab', virtualKeyCode: 9 },
   Digit5: { key: '5', code: 'Digit5', virtualKeyCode: 53 }
 });
-const FRAME_PRIORITY = ['start', 'attack-1', 'attack-2', 'contact-sheet', 'phone', 'moment-phone', 'moment-desktop', 'kill', 'boss', 'inventory', 'area', 'death', 'restart', 'attack-3', 'move', 'pause'];
+const FRAME_PRIORITY = ['start', 'attack-1', 'attack-2', 'contact-sheet', 'phone', 'readability-desktop', 'moment-phone', 'moment-desktop', 'kill', 'boss', 'inventory', 'area', 'death', 'restart', 'attack-3', 'move', 'pause'];
 const MAX_FRAMES = 14;
 const SHA256 = /^[a-f0-9]{64}$/;
 const safeLabel = value => /^[a-z0-9-]{1,32}$/.test(value);
@@ -350,15 +350,26 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
         ...(raw.error ? { error: raw.error } : {})
       };
     }
-    // Frames live in the page until the next reload, so fetch this scenario's frames now.
-    for (const item of run.scenarios[id].shots) {
-      if (frames.length >= MAX_FRAMES || !FRAME_PRIORITY.includes(item.label)) continue;
+    // Frames live in the page until the next reload. Prefer a fresh observation
+    // of a failing scenario over redundant captures from the same scenario.
+    const scenarioShots = run.scenarios[id].shots;
+    const orderedShots = [...scenarioShots].sort((a,b) =>
+      Number(FRAME_PRIORITY.includes(b.label)) - Number(FRAME_PRIORITY.includes(a.label)));
+    const seenLabels = new Set();
+    for (const item of orderedShots) {
+      if (seenLabels.has(item.label)) continue;
+      seenLabels.add(item.label);
+      if (frames.length >= MAX_FRAMES || now() - started >= maxMs) continue;
+      // Project-defined scenarios may request novel frame labels. Preserve at least
+      // their first observation rather than silently excluding unfamiliar mechanics.
+      if (!FRAME_PRIORITY.includes(item.label) && (!(projectPlan?.scenarios?.[id] || run.scenarios[id].error) || frames.some(frame => frame.scenarioId === id))) continue;
       try {
         const fetched = await executeBrowser(buildPlaytestFrameFetchCode(item.label));
         const sha256 = frameDigest(fetched?.status === 'completed' ? fetched.result : null);
         if (!sha256) continue;
-        item.sha256 = sha256;
-        frames.push({ label: item.label, mediaType: 'image/jpeg', data: fetched.result.data, sha256 });
+        // Duplicate labels refer to the same stored frame in this scenario.
+        for (const shot of scenarioShots) if (shot.label === item.label) shot.sha256 = sha256;
+        frames.push({ label: item.label, scenarioId: id, artifactDigest, mediaType: 'image/jpeg', data: fetched.result.data, sha256 });
       } catch {}
     }
     emit({ type: 'gameplay.playtest_scenario_completed', scenario: id, index: index + 1, count: plan.length, ok: !run.scenarios[id].error });
@@ -393,6 +404,16 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
     ? createHash('sha256').update(JSON.stringify({ evaluator: 'artifact-playtest/v1', probes,
         claims, requirements: run.requirementContractDigest, plan: ledger.projectPlanDigest,
         seed: run.seed, slotSpec })).digest('hex') : null;
+  // Coverage is observation metadata, never a visual quality verdict.
+  ledger.visualEvidence = {
+    artifactDigest,
+    scenarios: Object.entries(run.scenarios).map(([scenarioId, scenario]) => ({
+      scenarioId,
+      requested: scenario.shots.length,
+      captured: scenario.shots.filter(shot => SHA256.test(shot.sha256 ?? '')).map(shot => ({ label: shot.label, sha256: shot.sha256 })),
+      missing: scenario.shots.filter(shot => !SHA256.test(shot.sha256 ?? '')).map(shot => shot.label)
+    }))
+  };
   ledger.durationMs = now() - started;
   ledger.scenarioTrace = Object.fromEntries(Object.entries(run.scenarios).map(([id, item]) => [id, { arranged: item.arranged === true, trace: item.trace ?? [], error: item.error ?? null }]));
   emit({ type: 'gameplay.playtest_completed', artifactDigest, verdict: ledger.verdict, summary: ledger.summary, projectPlanStatus: ledger.projectPlanStatus, projectPlanDigest: ledger.projectPlanDigest, requirementCoverage: ledger.requirementCoverage, durationMs: ledger.durationMs });
