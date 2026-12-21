@@ -2218,10 +2218,6 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
        above the fullscreen Studio scene (35) and the play-chat sheet (40). */
     z-index: 50;
   }
-  /* Keep floating chrome reachable while a game fills the phone viewport. */
-  .studio.preview-expanded .studio-header {
-    transform: none;
-  }
   .studio-brand { display: none; }
   .studio-menu-toggle,
   .quick-chat,
