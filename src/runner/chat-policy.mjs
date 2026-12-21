@@ -215,13 +215,24 @@ export function isSimpleConversation(message = '') {
     /\b(?:säg|say)\s+hello\b/i.test(value);
 }
 
+function isReadOnlyDiagnosisRequest(message = '') {
+  const value = String(message ?? '');
+  if (/\b(?:apply (?:the |this )?(?:patch|fix)|implement the|write the|edit the|commit|reparera\w*|implementera\w*|ändra)\b/i.test(value)) {
+    return false;
+  }
+  return /\b(?:do not modify|don't modify|stop before write(?:back)?|propose (?:a |an )?(?:minimal )?(?:patch|fix)|föreslå(?:\s+\w+){0,4}\s+(?:patch|fix)|diagnos(?:e|is|era)?)\b/i.test(value);
+}
+
 /** Read-only repository inspection can stay on the source tools without the full production catalog. */
 export function isBoundedSourceInspectRequest(message = '') {
   const value = String(message ?? '');
   const sourceTool = /\bgithub_(?:diagnose_source|inspect_public_source)\b/.test(value);
-  return (isRepositoryEngineeringRequest(value) || sourceTool) &&
-    (sourceTool || /\b(?:inspect|investigate|review|analyze|undersök\w*|granska\w*|analysera\w*|report|visa|läs)\b/i.test(value)) &&
-    !/\b(?:fix|repair|implement|refactor|debug|patch|write|edit|commit|publish|reparera\w*|implementera\w*|ändra)\b/i.test(value);
+  const diagnosis = sourceTool ||
+    /\b(?:inspect|investigate|review|analyze|diagnose|undersök\w*|granska\w*|analysera\w*|report|visa|läs)\b/i.test(value);
+  const mutating = isReadOnlyDiagnosisRequest(value)
+    ? /\b(?:apply (?:the |this )?(?:patch|fix)|implement the|write the|edit the|commit)\b/i.test(value)
+    : /\b(?:fix|repair|implement|refactor|debug|patch|write|edit|commit|publish|reparera\w*|implementera\w*|ändra)\b/i.test(value);
+  return (isRepositoryEngineeringRequest(value) || sourceTool) && diagnosis && !mutating;
 }
 
 export function chatModelForMessage({ message = '' } = {}) {

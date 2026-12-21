@@ -12,6 +12,7 @@ import {classifyExecutionBlocker,buildExecutionRecoveryInstruction} from './exec
 import { observeAdaptiveEnvironment, adaptiveStrategyLearningScope, rankAdaptiveStrategies, formatAdaptiveStrategyInstruction } from './adaptive-strategy.mjs';
 import { decideClosedLoopAction, formatClosedLoopInstruction, composeMissionIntelligence, formatMissionIntelligence } from './closed-loop-decision.mjs';
 import { predictCapabilityBlockers } from '../reality/predictive-capability-intelligence.mjs';
+import { composeSourceKnowledgeState, formatSourceKnowledgeInstruction } from './investigation-target.mjs';
 import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const bounded=(value,limit=12000)=>{
@@ -1369,6 +1370,9 @@ export async function runAgent({
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:modelContent});
     if(policy.maxContextImages>=0&&retireOldToolImages(messages,policy.maxContextImages)>0)emit({type:'agent.context_images_retired',step});
     emit({type:'agent.tool_completed',name:tool.name,subject:toolCallSubject(tool.name,call.arguments),output});
+    const knowledge=formatSourceKnowledgeInstruction(composeSourceKnowledgeState(allReceipts));
+    if(knowledge&&['github_inspect_public_source','github_inspect_source'].includes(tool.name))
+     messages.push({role:'system',content:knowledge});
    } catch(error) {
     resumeActiveBudget();
     clearTimeout(timer);if(abortListener)signal.removeEventListener('abort',abortListener); const interrupted=error?.message==='AGENT_ABORTED';
@@ -1396,6 +1400,9 @@ export async function runAgent({
     })});
     emit({type:status==='unknown'?'agent.tool_outcome_unknown':status==='cancelled'?'agent.tool_cancelled':'agent.tool_failed',name:tool.name,subject:toolCallSubject(tool.name,call.arguments),status,reason:failureCode,diagnostic,...(status==='unknown'?{operationId:key,reconciliationRequired:true}:{})});
     messages.push({role:'system',content:recoveryInstruction});
+    const failedKnowledge=formatSourceKnowledgeInstruction(composeSourceKnowledgeState(allReceipts));
+    if(failedKnowledge&&['github_inspect_public_source','github_inspect_source'].includes(tool.name))
+     messages.push({role:'system',content:failedKnowledge});
     if(status==='unknown'&&tool.risk!=='read') {
      const reconciled=await reconcileUnknownEffect({tool,call,key,prior:await idempotency.get(key)});
      if(reconciled?.status==='completed'&&reconciled.output!==undefined) {

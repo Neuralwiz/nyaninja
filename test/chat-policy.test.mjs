@@ -181,6 +181,11 @@ test('simple conversation and bounded inspect stay off the full Operator catalog
   assert.equal(isSimpleConversation('Inspect GET /health in Neuralwiz/nyaninja'), false);
   assert.equal(isBoundedSourceInspectRequest('Inspect GET /health in Neuralwiz/nyaninja and report the production health tag currently served. Use github_inspect_public_source. Do not modify files.'), true);
   assert.equal(isBoundedSourceInspectRequest('Repair the health route in Neuralwiz/nyaninja'), false);
+  assert.equal(isBoundedSourceInspectRequest('Diagnose a real code problem in Neuralwiz/nyaninja: inspect how GET /ready is implemented. Propose a minimal patch only if the source evidence shows a defect. Do not modify files, do not publish, and stop before writeback.'), true);
+  assert.equal(composeAdaptiveResourcePlan({
+    message: 'Diagnose a real code problem in Neuralwiz/nyaninja: inspect how GET /ready is implemented. Propose a minimal patch only if the source evidence shows a defect. Do not modify files, do not publish, and stop before writeback.',
+    remainingUsd: 0.85
+  }).toolScope, 'source_inspect');
   assert.equal(isBoundedSourceInspectRequest('Call only github_diagnose_source for Neuralwiz/nyaninja. Quote publicRead, publicError, connection, visibility and next from that receipt. Do not call github_inspect_public_source or any other tool. Do not modify files.'), true);
   const diagnoseOnly = composeAdaptiveResourcePlan({
     message: 'Call only github_diagnose_source for Neuralwiz/nyaninja. Quote publicRead, publicError, connection, visibility and next from that receipt. Do not call github_inspect_public_source or any other tool. Do not modify files.',

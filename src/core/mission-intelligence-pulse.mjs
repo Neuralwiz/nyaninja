@@ -83,6 +83,18 @@ function frontierFromJournal(journal, prediction) {
       frequency: 0.6, consequence: 0.9, uncertainty: 0.75, potentialImprovement: 0.8, experimentCostUnits: 1
     });
   }
+  const unreadSource = [...journal.entries].reverse().find(entry =>
+    entry?.kind === 'tool' &&
+    ['github_inspect_public_source', 'github_inspect_source'].includes(entry.name) &&
+    (['failed', 'blocked', 'unknown'].includes(entry.status) || entry.output?.sourceRead === false ||
+      entry.output?.status === 'incomplete'));
+  if (unreadSource) {
+    questions.push({
+      id: 'source-evidence',
+      question: 'How can a failed or incomplete source read change the knowledge state and recover with an authorized alternative before any root-cause claim?',
+      frequency: 0.85, consequence: 0.9, uncertainty: 0.7, potentialImprovement: 0.8, experimentCostUnits: 1
+    });
+  }
   if (prediction.blockers.some(item => item.id === 'github-rate-limit')) {
     questions.push({
       id: 'github-recovery',

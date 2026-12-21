@@ -51,7 +51,9 @@ function classifyRecordedEvent(entry) {
  * A verified hash chain proves journal integrity, not the truth of a recorded
  * outcome; the projection deliberately exposes those as separate concepts.
  */
-export async function createMissionReplaySnapshot({ journal, missionId, limit = MAX_REPLAY_ITEMS } = {}) {
+export async function createMissionReplaySnapshot({
+  journal, missionId, limit = MAX_REPLAY_ITEMS, goal = null, executionStatus = null
+} = {}) {
   if (!journal || !Array.isArray(journal.entries) || typeof journal.verify !== 'function') {
     fail('MISSION_REPLAY_JOURNAL_REQUIRED');
   }
@@ -96,7 +98,7 @@ export async function createMissionReplaySnapshot({ journal, missionId, limit = 
   });
 
   const outcome = composeMissionOutcomeVerification({
-    receipts: matching, chainIntegrity: 'verified'
+    receipts: matching, chainIntegrity: 'verified', goal, executionStatus
   });
   return Object.freeze({
     schema: 'nyaninja/mission-replay-snapshot/v1',
