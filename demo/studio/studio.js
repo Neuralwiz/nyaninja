@@ -883,6 +883,7 @@ const TURN_TOOL_TEXT={
  github_connection_check:()=>"Kontrollerar GitHub-anslutningen",github_diagnose_source:s=>s?"Kontrollerar källåtkomst för "+s:"Kontrollerar källåtkomst",github_list_repositories:()=>"Listar GitHub-repon",
  github_inspect_source:s=>s?"Läser "+s:"Läser GitHub-källkod",github_inspect_public_source:s=>s?"Läser "+s:"Läser publik GitHub-källkod",github_list_snapshots:()=>"Listar låsta källversioner",
  github_snapshot_repository:s=>s?"Låser "+s:"Låser en GitHub-källversion",github_materialize_workspace:()=>"Importerar GitHub-källan till projektet",
+ github_writeback_prepare:s=>s?"Förbereder publicering av "+s:"Förbereder GitHub-publicering",github_writeback_publish:s=>s?"Publicerar "+s:"Publicerar en godkänd GitHub-ändring",github_writeback_verify:()=>"Verifierar GitHub-publiceringen",
  product_source_checkout:s=>s?"Hämtar "+s:"Hämtar källkoden",product_source_save_patch:()=>"Sparar ändringarna som en patch",
  terminal_exec:()=>"Kör kommandon i en isolerad miljö",game_inspect_project:()=>"Går igenom spelprojektet"
 };

@@ -13,7 +13,9 @@ const TOOL_LABELS = Object.freeze({
   github_inspect_source: 'Läser GitHub-källkod', github_inspect_public_source: 'Läser publik GitHub-källkod',
   product_source_checkout: 'Hämtar källkoden till den isolerade miljön', product_source_save_patch: 'Sparar ändringarna som en patch',
   github_list_snapshots: 'Listar låsta källversioner',
-  github_snapshot_repository: 'Låser en GitHub-källversion', github_materialize_workspace: 'Importerar GitHub-källan till projektet'
+  github_snapshot_repository: 'Låser en GitHub-källversion', github_materialize_workspace: 'Importerar GitHub-källan till projektet',
+  github_writeback_prepare: 'Förbereder GitHub-publicering', github_writeback_publish: 'Publicerar en godkänd GitHub-ändring',
+  github_writeback_verify: 'Verifierar GitHub-publiceringen'
 });
 export function swedishToolLabel(name) {
   const tool = String(name ?? '');

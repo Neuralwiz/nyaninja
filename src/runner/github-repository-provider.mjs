@@ -52,24 +52,33 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch,
     throw new Error('GITHUB_PROVIDER_CONFIGURATION_INVALID');
   }
 
-  async function api(path) {
+  async function request(method, path, body, { allowNotFound = false } = {}) {
     const headers = {
       accept: 'application/vnd.github+json',
       'x-github-api-version': API_VERSION,
       'user-agent': GITHUB_API_USER_AGENT
     };
     if (publicAccess !== true) headers.authorization = 'Bearer ' + accessToken;
-    const response = await fetchImpl(API + path, { method: 'GET', headers });
+    if (body !== undefined) headers['content-type'] = 'application/json';
+    const response = await fetchImpl(API + path, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body)
+    });
+    if (allowNotFound && response.status === 404) return null;
     if (response.status === 401) fail(publicAccess === true ? 'GITHUB_PUBLIC_REPOSITORY_UNAVAILABLE' : 'GITHUB_TOKEN_REAUTH_REQUIRED');
     if (response.status === 403) {
       if (response.headers.get('x-ratelimit-remaining') === '0') fail('GITHUB_RATE_LIMITED');
       fail(publicAccess === true ? 'GITHUB_PUBLIC_REPOSITORY_UNAVAILABLE' : 'GITHUB_PERMISSION_DENIED');
     }
     if (response.status === 404) fail(publicAccess === true ? 'GITHUB_PUBLIC_REPOSITORY_UNAVAILABLE' : 'GITHUB_RESOURCE_NOT_FOUND');
+    if (response.status === 422) fail('GITHUB_WRITE_REJECTED');
     if (!response.ok) fail('GITHUB_API_REQUEST_FAILED');
+    if (response.status === 204) return null;
     try { return await response.json(); }
     catch { fail('GITHUB_API_RESPONSE_INVALID'); }
   }
+  const api = path => request('GET', path);
 
   async function verifyConnection() {
     const profile = await api('/user');
@@ -382,10 +391,121 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch,
     });
   }
 
+  function repositoryBase(repository) {
+    if (!validRepository(repository)) fail('GITHUB_REPOSITORY_NAME_INVALID');
+    const [owner, name] = repository.split('/');
+    return '/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(name);
+  }
+
+  async function readRepositoryGrant(repository) {
+    const metadata = await api(repositoryBase(repository));
+    if (!validRepository(metadata?.full_name)) fail('GITHUB_REPOSITORY_NAME_INVALID');
+    const contents = metadata.permissions?.contents ?? null;
+    return Object.freeze({
+      repository: metadata.full_name,
+      private: metadata.private === true,
+      defaultBranch: metadata.default_branch ?? 'main',
+      permissions: Object.freeze({
+        contents,
+        pullRequests: metadata.permissions?.pull_requests ?? null
+      }),
+      contentsWrite: contents === 'write' || contents === 'admin'
+    });
+  }
+
+  async function readCommit(repository, ref) {
+    if (!validRef(ref)) fail('GITHUB_REPOSITORY_REF_INVALID');
+    const commit = await api(repositoryBase(repository) + '/commits/' + encodeURIComponent(ref));
+    const sha = commit?.sha;
+    const treeSha = commit?.commit?.tree?.sha;
+    if (!/^[a-f0-9]{40}$/i.test(sha ?? '') || !/^[a-f0-9]{40}$/i.test(treeSha ?? '')) {
+      fail('GITHUB_REPOSITORY_COMMIT_INVALID');
+    }
+    return { sha: sha.toLowerCase(), treeSha: treeSha.toLowerCase() };
+  }
+
+  async function readTextFile(repository, path, ref) {
+    if (!safePath(path) || isSensitivePath(path) || !validRef(ref)) fail('GITHUB_REPOSITORY_FILE_PATH_DENIED');
+    const file = await request('GET', repositoryBase(repository) + '/contents/' + path.split('/').map(encodeURIComponent).join('/') + '?ref=' + encodeURIComponent(ref), undefined, { allowNotFound: true });
+    if (!file) return null;
+    if (file.type !== 'file' || file.encoding !== 'base64' || typeof file.content !== 'string') {
+      fail('GITHUB_REPOSITORY_FILE_INVALID');
+    }
+    const bytes = Buffer.from(file.content.replace(/\n/g, ''), 'base64');
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  }
+
+  async function createGitBlob(repository, content) {
+    const blob = await request('POST', repositoryBase(repository) + '/git/blobs', { content, encoding: 'utf-8' });
+    if (!/^[a-f0-9]{40}$/i.test(blob?.sha ?? '')) fail('GITHUB_WRITE_REJECTED');
+    return blob.sha.toLowerCase();
+  }
+
+  async function createGitTree(repository, baseTreeSha, entries) {
+    const tree = await request('POST', repositoryBase(repository) + '/git/trees', { base_tree: baseTreeSha, tree: entries });
+    if (!/^[a-f0-9]{40}$/i.test(tree?.sha ?? '')) fail('GITHUB_WRITE_REJECTED');
+    return tree.sha.toLowerCase();
+  }
+
+  async function createGitCommit(repository, { message, treeSha, parentSha }) {
+    const commit = await request('POST', repositoryBase(repository) + '/git/commits', {
+      message, tree: treeSha, parents: [parentSha]
+    });
+    if (!/^[a-f0-9]{40}$/i.test(commit?.sha ?? '')) fail('GITHUB_WRITE_REJECTED');
+    return commit.sha.toLowerCase();
+  }
+
+  async function readBranch(repository, branch) {
+    if (!/^[A-Za-z0-9._/-]{1,120}$/.test(branch ?? '') || branch.includes('..')) fail('GITHUB_BRANCH_INVALID');
+    const ref = await request('GET', repositoryBase(repository) + '/git/ref/heads/' + branch.split('/').map(encodeURIComponent).join('/'), undefined, { allowNotFound: true });
+    const sha = ref?.object?.sha;
+    return /^[a-f0-9]{40}$/i.test(sha ?? '') ? sha.toLowerCase() : null;
+  }
+
+  async function createBranch(repository, branch, sha) {
+    const ref = await request('POST', repositoryBase(repository) + '/git/refs', { ref: 'refs/heads/' + branch, sha });
+    if (ref?.object?.sha?.toLowerCase() !== sha) fail('GITHUB_WRITE_REJECTED');
+    return sha;
+  }
+
+  async function listOpenPullRequests(repository, head) {
+    const pulls = await api(repositoryBase(repository) + '/pulls?state=open&head=' + encodeURIComponent(head) + '&per_page=20');
+    if (!Array.isArray(pulls)) fail('GITHUB_API_RESPONSE_INVALID');
+    return pulls.map(item => ({
+      number: item.number,
+      url: item.html_url,
+      headSha: item.head?.sha?.toLowerCase() ?? null,
+      baseSha: item.base?.sha?.toLowerCase() ?? null
+    })).filter(item => Number.isSafeInteger(item.number));
+  }
+
+  async function createPullRequest(repository, { title, body, head, base }) {
+    const pull = await request('POST', repositoryBase(repository) + '/pulls', { title, body, head, base });
+    if (!Number.isSafeInteger(pull?.number) || typeof pull.html_url !== 'string') fail('GITHUB_WRITE_REJECTED');
+    return { number: pull.number, url: pull.html_url, headSha: pull.head?.sha?.toLowerCase() ?? null };
+  }
+
+  async function readChecks(repository, sha) {
+    const result = await request('GET', repositoryBase(repository) + '/commits/' + encodeURIComponent(sha) + '/check-runs?per_page=20', undefined, { allowNotFound: true });
+    const runs = Array.isArray(result?.check_runs) ? result.check_runs : [];
+    if (!runs.length) return { status: 'not_run', count: 0 };
+    if (runs.some(run => run.conclusion === 'failure' || run.conclusion === 'cancelled' || run.conclusion === 'timed_out')) {
+      return { status: 'failed', count: runs.length };
+    }
+    if (runs.every(run => run.status === 'completed' && run.conclusion === 'success')) {
+      return { status: 'passed', count: runs.length };
+    }
+    return { status: 'pending', count: runs.length };
+  }
+
   if (publicAccess === true) {
     return Object.freeze({ probePublicRepository, createSnapshot, readSnapshotFile });
   }
-  return Object.freeze({ verifyConnection, listAccessibleRepositories, createSnapshot, readSnapshotFile, materializeSnapshot });
+  return Object.freeze({
+    verifyConnection, listAccessibleRepositories, createSnapshot, readSnapshotFile, materializeSnapshot,
+    readRepositoryGrant, readCommit, readTextFile, createGitBlob, createGitTree, createGitCommit,
+    readBranch, createBranch, listOpenPullRequests, createPullRequest, readChecks
+  });
 }
 
 /** Unauthenticated read of a confirmed-public GitHub repository. Never sends a token. */

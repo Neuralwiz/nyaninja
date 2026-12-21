@@ -61,7 +61,8 @@ export function toolCallSubject(name, args) {
     const path = clean(args.path ?? args.filePath, 120);
     return path && /^[\w./@+-][\w ./@+-]*$/.test(path) && !path.includes('..') ? path : null;
   }
-  if (tool === 'github_diagnose_source' || tool === 'product_source_checkout') {
+  if (tool === 'github_diagnose_source' || tool === 'product_source_checkout' ||
+      tool === 'github_writeback_prepare' || tool === 'github_writeback_publish') {
     return clean(args.repository, 80);
   }
   if (tool === 'github_inspect_source' || tool === 'github_inspect_public_source') {

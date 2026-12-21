@@ -111,6 +111,7 @@ test('tool labels have stable fallbacks and asset availability is configuration 
   assert.equal(swedishToolLabel('github_inspect_public_source'), 'Läser publik GitHub-källkod');
   assert.equal(swedishToolLabel('github_diagnose_source'), 'Diagnostiserar källåtkomst');
   assert.equal(swedishToolLabel('product_source_save_patch'), 'Sparar ändringarna som en patch');
+  assert.equal(swedishToolLabel('github_writeback_publish'), 'Publicerar en godkänd GitHub-ändring');
   assert.equal(shouldOfferGameAssetTools('configured'), true);
   assert.equal(shouldOfferGameAssetTools(' '), false);
   assert.equal(shouldOfferGameAssetTools(null), false);

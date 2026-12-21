@@ -17,6 +17,7 @@ test('product source checkout uses a fixed isolated root and rejects unsafe targ
   assert.match(command, new RegExp('ROOT=' + PRODUCT_SOURCE_ROOT));
   assert.match(command, /git clone --depth 50/);
   assert.match(command, /fetch --depth 50 origin/);
+  assert.match(command, /fetch --deepen=50 origin/);
   assert.doesNotMatch(command, /\/tmp|\/workspace\/nyaninja/);
   assert.doesNotMatch(command, /rm -rf \//);
 });

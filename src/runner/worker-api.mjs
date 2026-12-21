@@ -104,6 +104,7 @@ import {
   authorizeGitHubWorkspaceMaterialize,
   runStoredGitHubWorkspaceMaterialization
 } from './github-workspace-materialization.mjs';
+import { authorizeGitHubWriteback } from './github-writeback.mjs';
 import { assessRepositoryWorkspaceManifest } from './repository-workspace-preflight.mjs';
 import { handleProjectImport } from './project-import.mjs';
 import { createBuildRepairContext, decideRepairAction } from '../repair/build-repair-bridge.mjs';
@@ -2070,11 +2071,26 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   if (projectCoordinator && projectOwned &&
       typeof projectCoordinator.projectConnectionVaultAvailable === 'function' &&
       typeof projectCoordinator.listProjectConnections === 'function') {
+    const readPatch = async path => {
+      let offset = 0;
+      let content = '';
+      let sha256 = null;
+      for (;;) {
+        const file = await projectCoordinator.readWorkspaceFile({ path, offset, maxChars: 24000 });
+        if (!file || typeof file.content !== 'string') return null;
+        if (sha256 && file.sha256 !== sha256) throw new Error('GITHUB_WRITEBACK_PATCH_CHANGED');
+        sha256 = file.sha256;
+        content += file.content;
+        if (file.nextOffset == null) return content;
+        offset = file.nextOffset;
+      }
+    };
     for (const tool of createGitHubAgentTools({
       coordinator: projectCoordinator,
       projectId,
       missionId,
-      loadConnection: accountId => loadGitHubConnection(projectCoordinator, projectId, accountId, env)
+      loadConnection: accountId => loadGitHubConnection(projectCoordinator, projectId, accountId, env),
+      readPatch
     })) registry.register(tool);
   }
 
@@ -4340,6 +4356,38 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       }
       return { allowed: true };
     }
+    if (tool.name === 'github_writeback_publish') {
+      if (!projectCoordinator || !projectOwned || !missionId) {
+        return { allowed: false, reason: 'GITHUB_WRITEBACK_APPROVAL_UNAVAILABLE' };
+      }
+      try {
+        const gate = await authorizeGitHubWriteback({
+          coordinator: projectCoordinator, projectId, missionId, arguments: args,
+          readPatch: async path => {
+            let offset = 0;
+            let content = '';
+            for (;;) {
+              const file = await projectCoordinator.readWorkspaceFile({ path, offset, maxChars: 24000 });
+              if (!file || typeof file.content !== 'string') return null;
+              content += file.content;
+              if (file.nextOffset == null) return content;
+              offset = file.nextOffset;
+            }
+          }
+        });
+        if (gate.approvalRequest) {
+          if (!ownerApprovalRequests.some(item => item.permitId === gate.approvalRequest.permitId)) {
+            ownerApprovalRequests.push(gate.approvalRequest);
+          }
+          emit({ type: 'mission.approval_required', missionId, ...gate.approvalRequest });
+        }
+        return gate.decision;
+      } catch (error) {
+        const reason = typeof error?.message === 'string' && /^[A-Z0-9_:-]{1,120}$/.test(error.message)
+          ? error.message : 'GITHUB_WRITEBACK_GATE_FAILED';
+        return { allowed: false, reason };
+      }
+    }
     if (tool.name === 'github_materialize_workspace') {
       if (!projectCoordinator || !projectOwned || !missionId) {
         return { allowed: false, reason: 'GITHUB_WORKSPACE_MATERIALIZE_APPROVAL_UNAVAILABLE' };
@@ -4892,7 +4940,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         (/^[a-f0-9]{40}$/i.test(env.CF_VERSION_METADATA?.tag ?? '') ? ' at deployed commit ' + env.CF_VERSION_METADATA.tag : '') +
         '. The current Studio project workspace is a separate user project and may be empty' +
         (Number.isSafeInteger(chatWorkspaceFileCount) ? ' (' + chatWorkspaceFileCount + ' file(s))' : '') +
-        '. First call github_diagnose_source, then inspect with github_inspect_public_source or product_source_checkout. Do not search the web for NyaNinja’s own repository, do not clone it into /workspace or /tmp, and do not treat an empty workspace, a missing GitHub connection, or GitHub HTML as evidence that the codebase is unavailable. Files outside /workspace are not saved in the project workspace; persist edits with product_source_save_patch. This runtime cannot push commits or open pull requests. If git history commands fail, inspect whether the checkout is shallow before retrying.'
+        '. First call github_diagnose_source, then inspect with github_inspect_public_source or product_source_checkout. Do not search the web for NyaNinja’s own repository, do not clone it into /workspace or /tmp, and do not treat an empty workspace, a missing GitHub connection, or GitHub HTML as evidence that the codebase is unavailable. Files outside /workspace are not saved in the project workspace; persist edits with product_source_save_patch. Publishing uses github_writeback_prepare and github_writeback_publish on a new branch after owner approval, and only when the connected grant has contents write. Never push to the default branch. If git history commands fail, inspect whether the checkout is shallow before retrying.'
     }] : []),
     ...(Number.isSafeInteger(chatWorkspaceRevision) && chatWorkspaceRevision > 0 ? [{
       role: 'system',
@@ -4945,7 +4993,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   // Capability-first recovery: public search is not a substitute for private, authenticated account state.
   if (!directKnowledge) history.push({
     role: 'system',
-    content: 'CAPABILITY-FIRST EXECUTION CONTRACT: Before choosing a tool, inspect the runtime-derived operational self-model and the exact tools currently offered. A tool omitted from the available catalog, unavailable in this run, or missing a required capability must not be retried. After a blocked tool, follow the trusted recovery diagnosis and choose only a materially different available alternative when it can satisfy the same objective safely. Distinguish an observed tool failure from a conclusion about the target itself. Before declaring an investigation blocked, inspect the exact failure scope and test an available independent read-only route when it could resolve the uncertainty. Preserve the requested target and continue gathering relevant evidence; do not substitute an unrelated workspace or ask the owner to choose a workaround that you can safely evaluate yourself. Report partial findings and the exact remaining access gap if no route succeeds. For GitHub work requiring private access or account-specific grants, call github_connection_check first when it is listed. For public repository inspection, use github_inspect_public_source. It confirms the repository is public and reads pinned source without a GitHub connection. A blocked account connector is not evidence that a repository is private. An empty Studio workspace is not the product source. For NyaNinja’s own codebase, inspect Neuralwiz/nyaninja. Do not use web_read of GitHub HTML or terminal_exec as a substitute for that source tool. If public inspection reports the repository unavailable, then ask for a connection only if the requested operation actually requires private access. Do not send credentials, bypass access controls, or infer private access from public visibility. Ask for a connection only if the requested operation actually requires it. If it returns account_selection_required, ask the owner to choose one of the returned account IDs and wait; do not call github_list_repositories until an accountId is known. Then call github_list_repositories with that explicit accountId only to establish actual repository grants. After confirming the repository grant, use github_inspect_source to inspect its actual commit and source files. Pin subsequent reads to the returned commit SHA. When the owner asks to repair, build, test or continue work on that repository, pin it with github_snapshot_repository and then call github_materialize_workspace. Materialization writes the pinned files into an empty project workspace only after the owner approves the exact snapshot. Do not claim the workspace contains the repository until materialization returns materialization=verified. After a verified import, use the existing workspace, build, repair and browser tools. Never substitute an unrelated workspace for the requested repository. These GitHub capabilities do not expose or modify branch protection, secrets or repository administration settings, and they never push commits. Never use terminal_exec as a substitute GitHub API adapter. Never use public web search to infer private GitHub repository settings, branch protection, secrets, collaborators or account permissions. If a GitHub operation reports authentication_required, stop private operations and ask the owner to connect or reconnect GitHub through NyaNinja Connections; never request passwords, tokens or secrets in chat. If it reports authorization_required, explain the missing repository grant or permission instead of repeatedly asking for login. Use browser_handoff for interactive login/MFA only when an authenticated browser session is actually required.'
+    content: 'CAPABILITY-FIRST EXECUTION CONTRACT: Before choosing a tool, inspect the runtime-derived operational self-model and the exact tools currently offered. A tool omitted from the available catalog, unavailable in this run, or missing a required capability must not be retried. After a blocked tool, follow the trusted recovery diagnosis and choose only a materially different available alternative when it can satisfy the same objective safely. Distinguish an observed tool failure from a conclusion about the target itself. Before declaring an investigation blocked, inspect the exact failure scope and test an available independent read-only route when it could resolve the uncertainty. Preserve the requested target and continue gathering relevant evidence; do not substitute an unrelated workspace or ask the owner to choose a workaround that you can safely evaluate yourself. Report partial findings and the exact remaining access gap if no route succeeds. For GitHub work requiring private access or account-specific grants, call github_connection_check first when it is listed. For public repository inspection, use github_inspect_public_source. It confirms the repository is public and reads pinned source without a GitHub connection. A blocked account connector is not evidence that a repository is private. An empty Studio workspace is not the product source. For NyaNinja’s own codebase, inspect Neuralwiz/nyaninja. Do not use web_read of GitHub HTML or terminal_exec as a substitute for that source tool. If public inspection reports the repository unavailable, then ask for a connection only if the requested operation actually requires private access. Do not send credentials, bypass access controls, or infer private access from public visibility. Ask for a connection only if the requested operation actually requires it. If it returns account_selection_required, ask the owner to choose one of the returned account IDs and wait; do not call github_list_repositories until an accountId is known. Then call github_list_repositories with that explicit accountId only to establish actual repository grants. After confirming the repository grant, use github_inspect_source to inspect its actual commit and source files. Pin subsequent reads to the returned commit SHA. When the owner asks to repair, build, test or continue work on that repository, pin it with github_snapshot_repository and then call github_materialize_workspace. Materialization writes the pinned files into an empty project workspace only after the owner approves the exact snapshot. Do not claim the workspace contains the repository until materialization returns materialization=verified. After a verified import, use the existing workspace, build, repair and browser tools. Never substitute an unrelated workspace for the requested repository. GitHub writeback may create a mission branch and pull request only after owner approval and only when the grant has contents write. It never updates the default branch, force-pushes, or changes branch protection, secrets or repository administration settings. Never use terminal_exec as a substitute GitHub API adapter. Never use public web search to infer private GitHub repository settings, branch protection, secrets, collaborators or account permissions. If a GitHub operation reports authentication_required, stop private operations and ask the owner to connect or reconnect GitHub through NyaNinja Connections; never request passwords, tokens or secrets in chat. If it reports authorization_required, explain the missing repository grant or permission instead of repeatedly asking for login. Use browser_handoff for interactive login/MFA only when an authenticated browser session is actually required.'
   });
   let result;
   try {
