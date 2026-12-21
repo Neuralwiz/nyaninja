@@ -181,9 +181,10 @@ export function createPatternEngine({ journal, verifyProof = null, now = () => n
       let score = 0;
       for (const token of queryTokens) if (haystack.has(token)) score++;
       if (domain && pattern.applicability.includes(domain)) score += 4;
+      // Confidence only ranks matches. It cannot create relevance.
+      if (queryTokens.size && score === 0) continue;
       if (status === 'proven_in_scope') score += 3;
       else if (status === 'supported') score++;
-      if (queryTokens.size && score === 0) continue;
       ranked.push({ ...clone(pattern), maturity: status, score });
     }
     return ranked.sort((a, b) => b.score - a.score || a.patternId.localeCompare(b.patternId)).slice(0, limit);
@@ -319,6 +320,7 @@ export function createPatternEngine({ journal, verifyProof = null, now = () => n
     for (const memory of records) {
       const metadata = memory?.metadata;
       if (memory?.kind !== 'lesson' || memory.status !== 'active' ||
+          (memory.projectId != null && memory.projectId !== projectId) ||
           metadata?.schema !== 'nyaninja/pattern-memory/v1' || metadata.projectId !== projectId) continue;
       const pattern = metadata.pattern;
       const outcome = metadata.outcome;
@@ -334,6 +336,11 @@ export function createPatternEngine({ journal, verifyProof = null, now = () => n
            !/^[a-f0-9]{64}$/.test(outcome.proofDigest ?? '') || !outcome.scope)) {
         throw new Error('PATTERN_PROJECT_MEMORY_PROOF_INVALID');
       }
+      // A cached positive outcome must never mask contradictory evidence
+      // already replayed from this run. Conflicts require fresh proof.
+      const current = outcomes.get(pattern.patternId)?.at(-1);
+      if (current && !['supported', 'proven_in_scope'].includes(current.outcome) &&
+          ['supported', 'proven_in_scope'].includes(outcome.outcome)) continue;
       patterns.set(pattern.patternId, withScope(pattern,
         PROMOTION_ELIGIBILITY.has(pattern.promotionEligibility) ? pattern.promotionEligibility : 'private_only'));
       outcomes.set(pattern.patternId, [Object.freeze(clone(outcome))]);

@@ -1888,8 +1888,8 @@ test('chat injects source-bound prior project memory and journals its retrieval'
     assert.equal(typeof started.payload.attemptId, 'string');
     assert.equal(completed.payload.attemptId, started.payload.attemptId);
     assert.equal(completed.payload.status, 'completed');
-    // Project-memory retrieval, runtime self-model snapshot, and mission intelligence.
-    assert.equal(completed.payload.receiptCount, 3);
+    // Pre-observation forecast, project-memory retrieval, runtime self-model snapshot, and mission intelligence.
+    assert.equal(completed.payload.receiptCount, 4);
     assert.match(completed.payload.receiptDigest, /^[a-f0-9]{64}$/);
 
     const activityBatches = missionEvents.filter(event => event.type === 'mission.agent_activity');

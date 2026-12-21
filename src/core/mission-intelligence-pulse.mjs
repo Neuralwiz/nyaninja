@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
 import { runMissionIntelligenceCycle } from './mission-intelligence-cycle.mjs';
 import { predictCapabilityBlockers, verifyPredictiveCapability } from '../reality/predictive-capability-intelligence.mjs';
@@ -33,6 +33,13 @@ function lastLease(journal) {
     entry?.kind === 'cognition' && entry?.name === 'intelligence.pulse_lease') ?? null;
 }
 
+function activeLeaseOwner(journal, evidenceDigest, nowMs) {
+  return (journal?.entries ?? []).find(entry =>
+    entry?.kind === 'cognition' && entry?.name === 'intelligence.pulse_lease' &&
+    entry.output?.evidenceDigest === evidenceDigest &&
+    Number.isSafeInteger(entry.output?.leaseExpiresAt) && nowMs < entry.output.leaseExpiresAt) ?? null;
+}
+
 function consolidationDigest(journal) {
   const entry = [...journal.entries].reverse().find(item =>
     item?.kind === 'cognition' && item?.name === 'cognition.experience_consolidated');
@@ -65,6 +72,17 @@ function frontierCalibration(summary) {
 
 function frontierFromJournal(journal, prediction) {
   const questions = [];
+  const lastCall = journal.entries.findLast(entry => entry.kind === 'model' && entry.name === 'complete');
+  if (lastCall?.status === 'blocked' && lastCall.output?.error === 'COST_CEILING_EXCEEDED' &&
+      Number.isSafeInteger(lastCall.output.remainingMicroUsd) && lastCall.output.remainingMicroUsd > 0 &&
+      Number.isSafeInteger(lastCall.output.requestedMicroUsd) &&
+      lastCall.output.requestedMicroUsd > lastCall.output.remainingMicroUsd) {
+    questions.push({
+      id: 'model-reservation-fit',
+      question: 'Which smaller context and tool set can preserve the required evidence and fit the remaining model reservation?',
+      frequency: 0.6, consequence: 0.9, uncertainty: 0.75, potentialImprovement: 0.8, experimentCostUnits: 1
+    });
+  }
   if (prediction.blockers.some(item => item.id === 'github-rate-limit')) {
     questions.push({
       id: 'github-recovery',
@@ -163,12 +181,22 @@ export async function runMissionIntelligencePulse({
     });
   }
 
-  const fence = typeof leaseFence === 'string' && leaseFence.trim() ? leaseFence.trim().slice(0, 120) : ('pulse-lease-' + id);
+  const fence = typeof leaseFence === 'string' && leaseFence.trim()
+    ? leaseFence.trim().slice(0, 120)
+    : ('pulse-lease-' + id + '-' + randomUUID());
   await journal.append({
     kind: 'cognition', name: 'intelligence.pulse_lease', status: 'running',
     input: { pulseId: id, evidenceDigest, leaseFence: fence },
     output: { pulseId: id, evidenceDigest, leaseFence: fence, leaseExpiresAt: now() + leaseMs }
   });
+  if (typeof journal.hydrate === 'function') await journal.hydrate();
+  const owner = activeLeaseOwner(journal, evidenceDigest, now());
+  if (owner?.output?.leaseFence && owner.output.leaseFence !== fence) {
+    return Object.freeze({
+      status: 'leased', pulseId: id, evidenceDigest,
+      leaseFence: owner.output.leaseFence, leaseExpiresAt: owner.output.leaseExpiresAt, modelCalls: 0
+    });
+  }
 
   const prediction = predictCapabilityBlockers({
     receipts: journal.entries, availableTools, connection, remainingUsd
@@ -200,11 +228,7 @@ export async function runMissionIntelligencePulse({
   const cycle = await runMissionIntelligenceCycle({
     journal, missionId, projectId, cycleId: id,
     question: frontier.ranked[0].question,
-    frontierQuestions: frontier.ranked.map(item => ({
-      id: item.id, question: item.question, frequency: item.frequency, consequence: item.consequence,
-      uncertainty: item.uncertainty, potentialImprovement: item.potentialImprovement,
-      experimentCostUnits: item.experimentCostUnits
-    })),
+    frontierQuestions: questions,
     calibration,
     budget: { maxCostUnits: backgroundBudget.maxCostUnits, maxExperiments: backgroundBudget.maxExperiments },
     maxModelCalls: 0

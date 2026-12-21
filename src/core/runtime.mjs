@@ -26,7 +26,7 @@ import { findCausalLessons as findCausalLessonsInJournal, recordCausalExperiment
 import { recordPrediction as recordPredictionInJournal, resolvePrediction as resolvePredictionInJournal, summarizePredictionCalibration as summarizeCalibration, derivePredictionPreparation as derivePreparation } from '../reality/prediction-calibration.mjs';
 import { runMissionIntelligencePulse } from './mission-intelligence-pulse.mjs';
 import { createCognitiveSkillEngine } from '../reality/cognitive-skill-engine.mjs';
-import { closeCognitiveFlywheel } from '../reality/cognitive-flywheel.mjs';
+import { closeCognitiveFlywheel, recordFlywheelPrediction } from '../reality/cognitive-flywheel.mjs';
 
 /**
  * Compose one NyaNinja runtime around one authoritative run journal.
@@ -228,6 +228,20 @@ export function createNyaNinjaRuntime({
       try { input.onEvent?.(event); } catch {}
       return write;
     };
+    if (projectId) {
+      try {
+        let reusedSkillIds = [];
+        try {
+          await cognitiveSkillEngine.hydrate?.();
+          const skills = await cognitiveSkillEngine.retrieveSkills({ query: input?.goal ?? '', limit: 3 });
+          reusedSkillIds = Array.isArray(skills) ? skills.map(item => item.skillId).filter(Boolean) : [];
+        } catch {}
+        await recordFlywheelPrediction({
+          journal: sharedJournal, projectId, goal: input?.goal ?? '',
+          reusedSkillIds, phase: reusedSkillIds.length ? 'reuse' : 'investigation'
+        });
+      } catch {}
+    }
     let result;
     if (input.toolRegistry) {
       const dispatcher = createMissionTaskDispatcher({
@@ -692,6 +706,20 @@ export function createNyaNinjaRuntime({
         };
       };
       if (!await sharedJournal.verify()) return { status: 'blocked', reason: 'JOURNAL_INTEGRITY_INVALID', dispatchPaused: true, receipts: [], journal: sharedJournal };
+      if (projectId) {
+        try {
+          let reusedSkillIds = [];
+          try {
+            await cognitiveSkillEngine.hydrate?.();
+            const skills = await cognitiveSkillEngine.retrieveSkills({ query: input?.goal ?? '', limit: 3 });
+            reusedSkillIds = Array.isArray(skills) ? skills.map(item => item.skillId).filter(Boolean) : [];
+          } catch {}
+          await recordFlywheelPrediction({
+            journal: sharedJournal, projectId, goal: input?.goal ?? '',
+            reusedSkillIds, phase: reusedSkillIds.length ? 'reuse' : 'investigation'
+          });
+        } catch {}
+      }
       const result = await runAgent({
         ...input,
         runId: input?.runId ?? runId,

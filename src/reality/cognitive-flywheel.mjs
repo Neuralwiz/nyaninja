@@ -13,11 +13,20 @@ import { rankResearchFrontier } from './research-frontier.mjs';
 
 const HASH = /^[a-f0-9]{64}$/;
 const digest = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
+const operatorGoalDigest = goal => createHash('sha256').update(String(goal ?? '')).digest('hex');
 const fail = code => { throw new Error(code); };
 
-function latestSkillRetrieval(journal) {
-  return [...journal.entries].reverse().find(entry =>
-    entry?.kind === 'cognition' && entry?.name === 'skill.retrieval' && entry.status === 'ok') ?? null;
+function currentSkillRetrieval(journal, goal) {
+  const goalDigest = operatorGoalDigest(goal);
+  const closed = new Set((journal?.entries ?? [])
+    .filter(entry => entry?.kind === 'cognition' && entry?.name === 'cognition.skill_outcome')
+    .map(entry => entry.input?.retrievalId)
+    .filter(Boolean));
+  const latest = [...(journal?.entries ?? [])].reverse().find(entry =>
+    entry?.kind === 'cognition' && entry?.name === 'skill.retrieval' &&
+    entry.input?.goalDigest === goalDigest) ?? null;
+  if (!latest || latest.status !== 'ok' || closed.has(latest.id)) return null;
+  return latest;
 }
 
 function investigationReceipts(journal) {
@@ -88,7 +97,7 @@ export async function closeCognitiveFlywheel({
   if (!await journal.verify()) fail('COGNITIVE_FLYWHEEL_JOURNAL_INTEGRITY_FAILED');
 
   const started = Date.now();
-  const retrieval = latestSkillRetrieval(journal);
+  const retrieval = currentSkillRetrieval(journal, goal);
   const reusedSkillIds = Array.isArray(retrieval?.output?.skillIds) ? retrieval.output.skillIds : [];
   let admitted = null;
   let verification = { status: 'not_run', independent: true, reason: 'NO_INVESTIGATION_RESULT' };
@@ -103,6 +112,9 @@ export async function closeCognitiveFlywheel({
       id: entry.id, hash: entry.hash, name: entry.name, status: entry.status,
       input: entry.input, output: entry.output
     }));
+    const existing = typeof skillEngine.getSkill === 'function'
+      ? skillEngine.getSkill('skill-investigation-recovery') : null;
+    const alreadyProven = existing?.status === 'proven_in_scope';
     if (receipts.length && verification.status === 'passed') {
       await journal.append({
         kind: 'cognition', name: 'cognition.investigation_verified', status: 'completed',
@@ -112,29 +124,33 @@ export async function closeCognitiveFlywheel({
           verifierId: verification.verifierId, evidenceDigest: verification.evidenceDigest
         }
       });
-      const candidate = await skillEngine.crystallizeInvestigationSkill({
-        experience: {
-          claim: 'A verified investigation recovered the implementation after a failed or incomplete observation.',
-          independentVerification: verification
-        },
-        sourceReceipts: receipts
-      });
-      if (candidate.skillSha256) {
-        try {
-          admitted = await skillEngine.admitSkill({
-            skillId: candidate.skillId,
-            verification: {
-              ...verification, skillSha256: candidate.skillSha256,
-              goal, investigationResult
-            }
-          });
-        } catch (error) {
-          admitted = { status: 'rejected', reason: String(error?.message ?? error).slice(0, 120) };
-        }
+      if (alreadyProven) {
+        admitted = existing;
       } else {
-        admitted = candidate;
+        const candidate = await skillEngine.crystallizeInvestigationSkill({
+          experience: {
+            claim: 'A verified investigation recovered the implementation after a failed or incomplete observation.',
+            independentVerification: verification
+          },
+          sourceReceipts: receipts
+        });
+        if (candidate.skillSha256) {
+          try {
+            admitted = await skillEngine.admitSkill({
+              skillId: candidate.skillId,
+              verification: {
+                ...verification, skillSha256: candidate.skillSha256,
+                goal, investigationResult
+              }
+            });
+          } catch (error) {
+            admitted = { status: 'rejected', reason: String(error?.message ?? error).slice(0, 120) };
+          }
+        } else {
+          admitted = candidate;
+        }
       }
-    } else if (receipts.length) {
+    } else if (receipts.length && !alreadyProven) {
       admitted = await skillEngine.crystallizeInvestigationSkill({
         experience: {
           claim: 'Investigation receipts remain a hypothesis until independent verification passes.',
@@ -184,31 +200,26 @@ export async function closeCognitiveFlywheel({
     const phases = reusedSkillIds.length ? ['reuse', 'investigation', 'recovery'] : ['investigation', 'recovery', 'baseline'];
     const pendingId = phases.map(phase => flywheelPredictionId({ projectId, goal, phase }))
       .find(id => unresolvedPrediction(journal, id));
-    try {
-      const predictionId = pendingId ?? flywheelPredictionId({
-        projectId, goal, phase: reusedSkillIds.length ? 'reuse' : 'investigation'
-      });
-      if (!pendingId) {
-        await recordFlywheelPrediction({
-          journal, projectId, goal, reusedSkillIds,
-          phase: reusedSkillIds.length ? 'reuse' : 'investigation'
+    if (!pendingId) {
+      prediction = { status: 'not_run', reason: 'PREDICTION_NOT_RECORDED_BEFORE_OBSERVATION' };
+    } else {
+      try {
+        const observedOutcome = investigationResult.status === 'completed' && verification.status === 'passed'
+          ? 'recovered' : 'unresolved';
+        prediction = await resolvePrediction({
+          journal,
+          predictionId: pendingId,
+          outcomeId: observedOutcome,
+          evidence: {
+            kind: 'observed',
+            ref: investigationResult.resultSha256 ?? pendingId,
+            digest: HASH.test(investigationResult.resultSha256 ?? '') ? investigationResult.resultSha256 : digest(investigationResult),
+            observedAt: new Date().toISOString()
+          }
         });
+      } catch (error) {
+        prediction = { status: 'not_run', reason: String(error?.message ?? error).slice(0, 120) };
       }
-      const observedOutcome = investigationResult.status === 'completed' && verification.status === 'passed'
-        ? 'recovered' : 'unresolved';
-      prediction = await resolvePrediction({
-        journal,
-        predictionId,
-        outcomeId: observedOutcome,
-        evidence: {
-          kind: 'observed',
-          ref: investigationResult.resultSha256 ?? predictionId,
-          digest: HASH.test(investigationResult.resultSha256 ?? '') ? investigationResult.resultSha256 : digest(investigationResult),
-          observedAt: new Date().toISOString()
-        }
-      });
-    } catch (error) {
-      prediction = { status: 'not_run', reason: String(error?.message ?? error).slice(0, 120) };
     }
   }
 
@@ -267,17 +278,66 @@ export function createIndependentSkillVerifier({ journal, observer = null, liveF
   };
 }
 
+function skillPatternIds(skill) {
+  const ids = skill?.patternIds;
+  if (!ids || typeof ids !== 'object') return [];
+  return [
+    ...(Array.isArray(ids.primitives) ? ids.primitives : []),
+    ids.pattern, ids.patternSystem, ids.metaPattern
+  ].filter(item => typeof item === 'string' && item.trim());
+}
+
+function successfulIndependentProof(entry) {
+  return entry?.kind === 'cognition' && entry.name === 'cognition.investigation_verified' &&
+    entry.status === 'completed' && entry.output?.independent === true &&
+    entry.output?.status === 'passed' && HASH.test(entry.output?.evidenceDigest ?? '');
+}
+
+function skillRecord(entry) {
+  return entry?.kind === 'cognition' && entry.name === 'cognition.skill_recorded' &&
+    entry.output?.skill && HASH.test(entry.input?.skillSha256 ?? entry.output?.skill?.skillSha256 ?? '');
+}
+
+function proofCitesRef(entry, ref) {
+  return entry.id === ref || entry.hash === ref ||
+    entry.input?.skillSha256 === ref ||
+    entry.output?.skill?.skillSha256 === ref ||
+    entry.output?.evidenceDigest === ref ||
+    (Array.isArray(entry.output?.skill?.verifiedHistory) &&
+      entry.output.skill.verifiedHistory.some(item => item?.evidenceDigest === ref));
+}
+
+function proofBindsScope(entry, scope) {
+  if (scope === 'investigation') return true;
+  const domains = entry.output?.skill?.validityScope?.domains;
+  return Array.isArray(domains) && domains.includes(scope);
+}
+
 export function createIndependentPatternVerifier({ journal } = {}) {
-  return async ({ evidenceRefs, scope }) => {
-    if (!journal || !await journal.verify() || typeof scope !== 'string' || !scope.trim()) {
+  return async ({ pattern, evidenceRefs, scope }) => {
+    if (!journal || !await journal.verify() || typeof scope !== 'string' || !scope.trim() ||
+        typeof pattern?.patternId !== 'string' || !pattern.patternId.trim()) {
       return { verified: false, independent: true, status: 'failed', scope };
     }
-    const known = new Set(journal.entries.flatMap(entry => [
-      entry.id, entry.hash, entry.input?.skillSha256, entry.output?.skill?.skillSha256,
-      entry.output?.evidenceDigest
-    ].filter(Boolean)));
-    if (!Array.isArray(evidenceRefs) || evidenceRefs.length < 1 || evidenceRefs.some(ref => !known.has(ref))) {
+    if (!Array.isArray(evidenceRefs) || evidenceRefs.length < 1) {
       return { verified: false, independent: true, status: 'failed', scope, reason: 'EVIDENCE_NOT_IN_JOURNAL' };
+    }
+    const proofs = journal.entries.filter(successfulIndependentProof);
+    const skills = journal.entries.filter(skillRecord);
+    if (!evidenceRefs.some(ref => proofs.some(entry => proofCitesRef(entry, ref)))) {
+      return { verified: false, independent: true, status: 'failed', scope, reason: 'INDEPENDENT_OUTCOME_REQUIRED' };
+    }
+    const cited = evidenceRefs.map(ref =>
+      [...proofs, ...skills].filter(entry => proofCitesRef(entry, ref)));
+    if (cited.some(matches => matches.length < 1)) {
+      return { verified: false, independent: true, status: 'failed', scope, reason: 'INDEPENDENT_OUTCOME_REQUIRED' };
+    }
+    const bound = skills.some(entry =>
+      skillPatternIds(entry.output?.skill).includes(pattern.patternId) &&
+      proofBindsScope(entry, scope) &&
+      evidenceRefs.some(ref => proofCitesRef(entry, ref)));
+    if (!bound) {
+      return { verified: false, independent: true, status: 'failed', scope, reason: 'PATTERN_SCOPE_UNBOUND' };
     }
     return {
       verified: true, independent: true, status: 'passed', scope,

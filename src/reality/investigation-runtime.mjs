@@ -191,26 +191,26 @@ async function journalTool(journal, name, status, input, output) {
   return journal.append({ kind: 'tool', name, status, input, output });
 }
 
-function routeMethodPresent(content, object) {
-  if (object.kind !== 'http_route' && object.kind !== 'web_page') return true;
-  const method = object.method || 'GET';
-  const path = object.locator;
-  const text = String(content ?? '');
-  const hasPath = text.includes("pathname === '" + path + "'") ||
-    text.includes('pathname === "' + path + '"') ||
-    text.includes("'" + path + "'") || text.includes('"' + path + '"');
-  if (!hasPath) return false;
-  return text.includes("method === '" + method + "'") ||
-    text.includes('method === "' + method + '"') ||
-    text.includes("method === '" + method.toLowerCase() + "'");
-}
-
+// This observer proves simple static declarations and conjunctive route
+// guards. A method elsewhere in the file is not evidence for this locator.
 async function matchImplementsObject(observer, match, object) {
-  if (!match?.path) return false;
-  if (object.kind === 'source_symbol') return true;
+  if (!match?.path || !Number.isSafeInteger(match.line) || match.line < 1) return false;
   try {
     const file = await observer.read(match.path);
-    return routeMethodPresent(file.content, object);
+    const line = file.content.split(/\r?\n/)[match.line - 1]?.trim();
+    if (!line || line.slice(0, 240) !== match.text) return false;
+    if (object.kind === 'source_symbol') {
+      const declaration = line.match(/^(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:class|function|const|let|var)\s+([\w$]+)/);
+      return declaration?.[1] === object.locator;
+    }
+    const condition = line.match(/^(?:else\s+)?if\s*\(([^()]*)\)/)?.[1];
+    if (!condition || condition.includes('||')) return false;
+    const clauses = condition.split('&&').map(part => part.trim());
+    const matches = (property, value) => clauses.some(clause => {
+      const equality = clause.match(/^(?:[\w$]+\.)*(pathname|method)\s*===\s*(['"])([^'"]+)\2$/);
+      return equality?.[1] === property && equality[3] === value;
+    });
+    return matches('pathname', object.locator) && matches('method', object.method);
   } catch {
     return false;
   }
@@ -500,13 +500,18 @@ export async function independentlyVerifyInvestigation({
       verifierId: 'independent-investigation-verifier'
     });
   }
-  if (object.liveUrl || result.live) {
-    if (typeof liveFetch !== 'function') {
-      return Object.freeze({
-        status: 'not_run', independent: true, reason: 'LIVE_ADAPTER_REQUIRED',
-        verifierId: 'independent-investigation-verifier'
-      });
-    }
+  if (object.liveUrl && typeof liveFetch !== 'function') {
+    return Object.freeze({ status: 'not_run', independent: true, reason: 'LIVE_ADAPTER_REQUIRED',
+      verifierId: 'independent-investigation-verifier' });
+  }
+  if (!verifyInvestigationResult(result) || result.status !== 'completed' || result.falseConclusion !== false ||
+      !isRecord(result.object) || canonicalJson(result.object) !== canonicalJson(object) ||
+      Boolean(result.live) !== Boolean(object.liveUrl) || result.grantsPermission !== false ||
+      result.authority !== 'observation_only') {
+    return Object.freeze({ status: 'failed', independent: true, reason: 'RESULT_BINDING_INVALID',
+      verifierId: 'independent-investigation-verifier' });
+  }
+  if (object.liveUrl) {
     const live = await liveFetch(object.liveUrl);
     const tag = live?.version?.tag ?? live?.tag ?? null;
     const claimed = result.live?.version?.tag ?? result.live?.tag ?? null;
@@ -517,7 +522,7 @@ export async function independentlyVerifyInvestigation({
       });
     }
   }
-  if (object.kind !== 'web_page' || !result.live) {
+  if (object.kind !== 'web_page' || result.implementation != null) {
     if (!observer || typeof observer.search !== 'function' || typeof observer.read !== 'function') {
       return Object.freeze({
         status: 'not_run', independent: true, reason: 'SOURCE_ADAPTER_REQUIRED',
@@ -533,7 +538,9 @@ export async function independentlyVerifyInvestigation({
       ? (eligible.find(item => item.definition) ?? eligible[0])
       : eligible[0];
     const match = eligible.find(item => item.path === result.implementation?.path) ?? null;
-    if (!match || !preferred || match.path !== preferred.path) {
+    if (!match || !preferred || match.path !== preferred.path ||
+        result.implementation.line !== preferred.line || result.implementation.text !== preferred.text ||
+        !HASH.test(found.digest ?? '') || result.implementation.digest !== found.digest) {
       return Object.freeze({
         status: 'failed', independent: true, reason: object.kind === 'http_route' || object.kind === 'web_page'
           ? 'METHOD_OR_IMPLEMENTATION_MISMATCH' : 'IMPLEMENTATION_MISMATCH',
@@ -542,7 +549,7 @@ export async function independentlyVerifyInvestigation({
     }
   }
   const evidenceDigest = digest({
-    goal, path: result.implementation?.path ?? null, line: result.implementation?.line ?? null,
+    goal, resultSha256: result.resultSha256, path: result.implementation?.path ?? null, line: result.implementation?.line ?? null,
     liveTag: result.live?.version?.tag ?? result.live?.tag ?? null
   });
   return Object.freeze({

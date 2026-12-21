@@ -271,7 +271,7 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
   // Dropped for the rest of this model's life if the provider rejects the parameter.
   let effort = reasoningEffort;
   return Object.freeze({
-    provider: 'xai-responses', model,
+    provider: 'xai-responses', model, inputUpperBound: requestInputUpperBound,
     async complete({ runId, messages, tools = [], signal, onEvent } = {}) {
       const definitions = responseTools(tools);
       let requestModel = model;

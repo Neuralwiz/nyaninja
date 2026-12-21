@@ -46,3 +46,17 @@ Each skill carries version identity, evidence, validity scope, preconditions, co
 `npm run skill:proof` runs a deterministic baseline-versus-candidate investigation against this repository’s real source and, when reachable, live `/health`. It also restarts a new runtime from Project Memory and checks that the same controlled model sees the restored skill. That is not live-model autonomy and not a production deployment of the skill engine. Live Delegated Intelligence measurement stays `not_run` without an owner project key or grant.
 
 The later prediction-to-reuse feedback chain is documented in [Cognitive Flywheel v1](cognitive-flywheel-v1.md).
+
+## Replay and applicability
+
+Operator rebuilds the two reference blocks after checkpoint restore. Project Memory
+does not render their titles a second time as generic advice. Contradictory local
+outcomes take precedence over cached positive records. A restored skill must match
+the project, tenant, immutable body, independent verification history and proof
+digest. The Operator still requires a trusted verifier for admission.
+
+Static source investigation checks the result digest and target, then re-reads
+the selected source line and compares text and search digest. It recognizes
+simple declarations and explicit same-line conjunctive route guards. Delegated
+handlers and dynamic dispatch need further evidence. A different method in the
+same file cannot prove a route. These checks do not prove runtime behavior.

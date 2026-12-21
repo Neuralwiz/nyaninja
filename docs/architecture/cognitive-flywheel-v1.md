@@ -14,7 +14,7 @@ If later reuse worsens the verified outcome, the skill is marked for re-verifica
 
 | From | To | Runtime effect |
 |---|---|---|
-| Investigation receipts | Prediction Calibration | Forecast is recorded before the observation and resolved from the observed result |
+| Investigation receipts | Prediction Calibration | Runtime records the forecast before the observation; closure without that forecast leaves calibration `not_run` |
 | Resolved prediction / friction / skill outcome | Intelligence Pulse | Evidence digest wakes a new pulse after an earlier completed pulse |
 | Pulse | Research Frontier | Calibration samples adjust uncertainty; verified friction and skill re-verification become questions |
 | Frontier question | Investigation runtime | Recovery experiment is the selected observation class, not a repeated literal read |
@@ -28,7 +28,7 @@ If later reuse worsens the verified outcome, the skill is marked for re-verifica
 
 ## Pulse wake
 
-Pulse identity follows an evidence digest of tool receipts plus later cognition evidence such as verified friction, prediction resolutions, skill retrieval and skill outcomes. A completed pulse does not hide new friction that arrives after consolidation. Duplicate delivery of the same evidence stays idempotent. Leases, backoff and a zero model-call budget remain in force.
+Pulse identity follows an evidence digest of tool receipts plus later cognition evidence such as verified friction, prediction resolutions, skill retrieval and skill outcomes. A completed pulse does not hide new friction that arrives after consolidation. Duplicate delivery of the same evidence stays idempotent. After a lease receipt is appended, the earliest unexpired lease for that evidence owns the cycle. Backoff and a zero model-call budget remain in force.
 
 ## Cognitive Compiler
 
@@ -37,7 +37,12 @@ The existing skill engine already stores typed, bounded investigation strategies
 ## Trust boundary
 
 - Runtime skill admission stays fail-closed unless an independent verifier re-observes the investigation.
-- Project runtime injects journal-bound pattern and skill verifiers. Without a workspace or source observer, skill admission still fails closed.
+- Project runtime injects journal-bound pattern and skill verifiers. Pattern proof requires a successful independent investigation receipt bound to the candidate pattern and scope. A failed receipt or journal membership alone cannot mark a pattern `proven_in_scope`.
+- Without a workspace or source observer, skill admission still fails closed.
+- Skill reuse outcomes bind to the current goal retrieval. An earlier retrieval from another invocation cannot trigger re-verification.
+- A later verified reuse keeps an already proven skill. Closure does not overwrite it with an unverified candidate.
+- Pulse leases are confirmed after the journal append, so concurrent fences cannot both own the same evidence cycle.
+- Frontier calibration is applied once, from raw question values.
 - Friction remains signal, not a work method.
 - Skills cannot grant permission, raise budget or change verification rules.
 - Live-model autonomy is not claimed from this deterministic proof.

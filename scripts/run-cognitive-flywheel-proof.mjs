@@ -214,12 +214,12 @@ const discovery = [];
 for (const goal of [
   'Inspect GET /health in Neuralwiz/nyaninja and report where it is implemented.',
   'Find GET /api/credits in Neuralwiz/nyaninja',
-  'Inspect POST /api/chat in Neuralwiz/nyaninja and report where it is implemented.'
+  'Inspect GET /api/connections/github/callback in Neuralwiz/nyaninja and report where it is implemented.'
 ]) discovery.push(await measureCase(goal));
 const holdout = [];
 for (const goal of [
-  'Inspect POST /mcp in Neuralwiz/nyaninja and report where it is implemented.',
-  'Inspect GET /api/connections/github/callback in Neuralwiz/nyaninja and report where it is implemented.'
+  'Inspect GET /v1/workspace in Neuralwiz/nyaninja and report where it is implemented.',
+  'Inspect GET /live in Neuralwiz/nyaninja and report where it is implemented.'
 ]) holdout.push(await measureCase(goal));
 
 const compared = await evaluateFlywheelStrategies({
@@ -233,7 +233,7 @@ const compared = await evaluateFlywheelStrategies({
 
 await restarted.journal.append({
   kind: 'cognition', name: 'skill.retrieval', status: 'ok',
-  input: { goalDigest: digest('degraded-reuse') },
+  input: { goalDigest: digest(laterGoal) },
   output: { skillIds: laterSkills.map(item => item.skillId), authority: 'reference_only' }
 });
 const worsened = await runInvestigation({

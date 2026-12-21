@@ -115,7 +115,8 @@ export function createCognitiveSkillEngine({
     for (const entry of journal.entries ?? []) {
       if (entry?.kind !== 'cognition' || entry?.name !== 'cognition.skill_recorded') continue;
       const skill = entry.output?.skill;
-      if (skill?.schema === COGNITIVE_SKILL_SCHEMA && ID.test(skill.skillId ?? '')) {
+      if (verifyCognitiveSkill(skill) && skill.validityScope?.tenantScope === tenantScope &&
+          ID.test(skill.skillId ?? '')) {
         skills.set(skill.skillId, Object.freeze(structuredClone(skill)));
       }
     }
@@ -126,7 +127,8 @@ export function createCognitiveSkillEngine({
   }
 
   async function hydrateProjectMemory(records = [], { projectId: scopedProjectId = projectId } = {}) {
-    if (typeof scopedProjectId !== 'string' || !scopedProjectId.trim() || !Array.isArray(records)) {
+    if (typeof scopedProjectId !== 'string' || !scopedProjectId.trim() || !Array.isArray(records) ||
+        (projectId != null && scopedProjectId !== projectId)) {
       fail('COGNITIVE_SKILL_PROJECT_MEMORY_INVALID');
     }
     restoredProjectSkills = { records: structuredClone(records), projectId: scopedProjectId };
@@ -135,12 +137,24 @@ export function createCognitiveSkillEngine({
       const metadata = memory?.metadata;
       if (memory?.kind !== 'lesson' || memory.status !== 'active' ||
           metadata?.schema !== 'nyaninja/cognitive-skill-memory/v1' ||
-          metadata.projectId !== scopedProjectId) continue;
+          memory.projectId !== scopedProjectId || metadata.projectId !== scopedProjectId) continue;
       const skill = metadata.skill;
       if (!skill || skill.schema !== COGNITIVE_SKILL_SCHEMA || !ID.test(skill.skillId ?? '')) {
         fail('COGNITIVE_SKILL_PROJECT_MEMORY_INVALID');
       }
-      if (skill.validityScope?.tenantScope && skill.validityScope.tenantScope !== tenantScope) continue;
+      if (skill.validityScope?.tenantScope !== tenantScope || !verifyCognitiveSkill(skill)) continue;
+      if (skill.status === 'proven_in_scope') {
+        const last = skill.verifiedHistory?.at(-1);
+        const receipt = metadata.sourceReceipt;
+        if (metadata.verificationStatus !== 'passed' || metadata.independentVerifier !== true ||
+            !HASH.test(metadata.proofDigest ?? '') || metadata.proofDigest !== skill.proofDigest ||
+            last?.status !== skill.status || last.verifierId !== FROZEN_SKILL_VERIFICATION.verifierId ||
+            last.skillSha256 !== skill.skillSha256 || !HASH.test(last.evidenceDigest ?? '') ||
+            !receipt?.runId || !/^r[1-9][0-9]*$/.test(receipt.receiptId) || !HASH.test(receipt.receiptHash ?? '')) continue;
+        // Never overwrite local invalidation or a different candidate with an old snapshot.
+        const current = skills.get(skill.skillId);
+        if (current && (current.status !== 'proven_in_scope' || current.skillSha256 !== skill.skillSha256)) continue;
+      }
       skills.set(skill.skillId, Object.freeze(structuredClone(skill)));
       restored += 1;
     }
@@ -429,11 +443,11 @@ export function createCognitiveSkillEngine({
         !skill.validityScope.domains.includes('investigation')) {
       return Object.freeze({ decision: 'not_applicable', applicable: false, reason: 'DOMAIN_MISMATCH' });
     }
-    const haystack = [skill.title, ...(skill.preconditions ?? []), ...(skill.validityScope?.domains ?? [])]
-      .join(' ').toLowerCase();
-    const tokens = String(goal ?? '').toLowerCase().split(/[^a-z0-9/_.:-]+/).filter(item => item.length > 2);
-    const matched = tokens.some(token => haystack.includes(token)) ||
-      /inspect|find|observe|health|route|class|repository|implementation/i.test(goal);
+    // Require a locator or explicit investigation intent, not a substring
+    // of an English precondition (for example "and", "page" or "read").
+    const matched = /\b(?:GET|POST|PUT|PATCH|DELETE)\s+\/|https?:\/\/|\b(?:investigation|source_investigation|web_observation)\b/i.test(goal) ||
+      (/\b(?:inspect|find|observe|trace|locate|investigate|granska|hitta|undersök|spåra)\b/i.test(goal) &&
+       /\b(?:route|handler|class|function|symbol|repository|implementation|source|kodbas|källkod|funktion|klass)\b|\b\w+\.\w+\b/i.test(goal));
     if (goal && !matched) {
       return Object.freeze({ decision: 'not_applicable', applicable: false, reason: 'PRECONDITION_MISMATCH' });
     }
@@ -554,7 +568,8 @@ export function verifyCognitiveSkill(skill) {
     const { skillSha256, status, evidenceLayers, proofDigest, verifiedHistory, ...body } = skill;
     return digest(body) === skillSha256 &&
       canonicalJson(skill.verificationRequirements) === canonicalJson(FROZEN_SKILL_VERIFICATION) &&
-      skill.grantsPermission === false && skill.changesVerification === false;
+      skill.authority === 'reference_only' && skill.grantsPermission === false &&
+      skill.changesApproval === false && skill.changesBudget === false && skill.changesVerification === false;
   } catch {
     return false;
   }

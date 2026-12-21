@@ -68,3 +68,9 @@ No general tool catalogue, browser capability, research role or Mission executio
 - The xAI Management API integration remains read-only; it does not change account spending limits.
 - Gemini/Groq adapters are not enabled by this change. Public-data routing to another provider requires a separately reviewed provider adapter, current data-retention/training policy review, secret handling and quality benchmarks.
 - A live paid-provider test is not part of CI. Unit tests use mocked provider responses.
+
+After an eligible pre-dispatch denial, Operator compares the resized request
+including tool schemas using the adapter's input bound. The per-call tool map
+tracks the focused catalog. A smaller request still requires a new successful
+reservation under both ceilings. A final denied reservation with a positive
+remainder can seed a resource question in the zero-model-call intelligence pulse.

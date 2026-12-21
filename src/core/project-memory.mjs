@@ -313,7 +313,10 @@ export function selectProjectMemoryForMission(records, { missionId = null } = {}
 }
 
 export function renderProjectMemoryRecords(records, { maxChars = 6_000, missionId = null } = {}) {
-  const active = sortRecords(selectProjectMemoryForMission(records, { missionId }));
+  // These references have dedicated eligibility gates. Rendering raw titles
+  // would leak retired or out-of-scope strategies into the generic prompt.
+  const active = sortRecords(selectProjectMemoryForMission(records, { missionId }).filter(record =>
+    !['nyaninja/cognitive-skill-memory/v1', 'nyaninja/pattern-memory/v1'].includes(record.metadata?.schema)));
   active.sort((a, b) => Number(b.pinned === true) - Number(a.pinned === true) || Number(b.by === 'owner') - Number(a.by === 'owner'));
   const header = [
     'PROJECT MEMORY — CURATED RECORDS (' + active.length + ')',
