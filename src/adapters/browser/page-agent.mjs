@@ -523,7 +523,8 @@ export async function nyaninjaPage(op, input = {}) {
     const coveredBy = hitTest(el, entry);
     return {
       found: true, x: Math.round(box.x + box.w / 2), y: Math.round(box.y + box.h / 2), visible: isVisible(el),
-      ...(coveredBy ? { coveredBy: { role: coveredBy.role, name: coveredBy.name } } : {}), ...describe(el)
+      ...(coveredBy ? { coveredBy: { role: coveredBy.role, name: coveredBy.name } } : {}), ...describe(el),
+      role: describe(el).role === 'generic' && styleOf(el).cursor === 'pointer' ? 'clickable' : describe(el).role
     };
   }
   if (op === 'point') {
