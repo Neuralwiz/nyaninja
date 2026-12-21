@@ -5,6 +5,12 @@ import {
   runStoredGitHubWorkspaceMaterialization
 } from './github-workspace-materialization.mjs';
 import { assessRepositoryWorkspaceManifest } from './repository-workspace-preflight.mjs';
+import {
+  consumeGitHubWritebackPermit,
+  prepareGitHubWriteback,
+  publishGitHubWriteback,
+  verifyGitHubWriteback
+} from './github-writeback.mjs';
 
 const ACCOUNT_ID = /^\d{1,20}$/;
 const SNAPSHOT_ID = /^[a-f0-9-]{36}$/i;
@@ -143,7 +149,7 @@ export function createGitHubSourceDiagnoseTool({
         gitHubWrite: false,
         pullRequest: false,
         next: visibility === 'public'
-          ? 'Inspect with github_inspect_public_source or product_source_checkout. A missing connection does not block public reads. Delivery is a reviewable patch until a write-capable GitHub path exists.'
+          ? 'Inspect with github_inspect_public_source or product_source_checkout. A missing connection does not block public reads. Save edits with product_source_save_patch, then use github_writeback_prepare. Publishing requires a connected grant with contents write and owner approval.'
           : 'Public source is unavailable. Private access requires a verified project GitHub connection and repository grant.'
       };
     }
@@ -191,7 +197,8 @@ export function createGitHubAgentTools({
   projectId,
   missionId = null,
   loadConnection,
-  providerFactory = createGitHubRepositoryProvider
+  providerFactory = createGitHubRepositoryProvider,
+  readPatch = null
 } = {}) {
   validateInput({ coordinator, projectId, loadConnection, providerFactory });
 
@@ -411,6 +418,98 @@ export function createGitHubAgentTools({
           }
         }
         return result;
+      }
+    }));
+  }
+
+  if (typeof readPatch === 'function' && typeof missionId === 'string' && missionId &&
+      typeof coordinator.putGitHubWriteback === 'function' &&
+      typeof coordinator.getGitHubWriteback === 'function') {
+    tools.push(Object.freeze({
+      name: 'github_writeback_prepare',
+      description: 'Bind a saved self-repair patch to one granted repository and exact base commit. Reports whether the connected GitHub grant can write contents. Does not push, open a pull request, or import files into the project workspace.',
+      risk: 'read',
+      version: '1.0.0',
+      capabilities: ['github.repositories.read'],
+      effects: ['network.read'],
+      concurrency: 'serial',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          accountId: { type: 'string', pattern: '^\\d{1,20}$' },
+          repository: { type: 'string', maxLength: 201 },
+          ref: { type: 'string', maxLength: 255 },
+          patchPath: { type: 'string', maxLength: 120 }
+        },
+        required: ['accountId', 'repository', 'patchPath'],
+        additionalProperties: false
+      },
+      execute: async ({ accountId, repository, ref, patchPath } = {}) => {
+        const { provider } = await resolveConnection(accountId);
+        return prepareGitHubWriteback({
+          provider, coordinator, projectId, missionId, repository, ref, patchPath, readPatch
+        });
+      }
+    }));
+    tools.push(Object.freeze({
+      name: 'github_writeback_publish',
+      description: 'After owner approval, apply one saved patch onto a new mission branch and open or reuse a pull request. Never updates the default branch, never force-pushes, and fails closed when contents write is missing, the base commit moved, the branch diverged, or the patch touches a protected path. A resumed publish reuses the existing branch and pull request.',
+      risk: 'write',
+      version: '1.0.0',
+      capabilities: ['github.writeback'],
+      effects: ['network.write'],
+      concurrency: 'serial',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          accountId: { type: 'string', pattern: '^\\d{1,20}$' },
+          repository: { type: 'string', maxLength: 201 },
+          baseSha: { type: 'string', pattern: '^[a-f0-9]{40}$' },
+          patchPath: { type: 'string', maxLength: 120 },
+          patchSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+          title: { type: 'string', minLength: 1, maxLength: 120 },
+          body: { type: 'string', minLength: 1, maxLength: 4000 }
+        },
+        required: ['accountId', 'repository', 'baseSha', 'patchPath', 'patchSha256', 'title', 'body'],
+        additionalProperties: false
+      },
+      execute: async ({ accountId, repository, baseSha, patchPath, patchSha256, title, body } = {}) => {
+        const { provider } = await resolveConnection(accountId);
+        const result = await publishGitHubWriteback({
+          provider, coordinator, projectId, missionId, repository, baseSha, patchPath, patchSha256, title, body, readPatch
+        });
+        if (result.replayed !== true) {
+          try {
+            await consumeGitHubWritebackPermit({
+              coordinator, projectId, missionId, repository, baseSha, patchSha256, title, body
+            });
+          } catch {
+            // The writeback receipt is the authority. A consume failure must not hide a published pull request.
+          }
+        }
+        return result;
+      }
+    }));
+    tools.push(Object.freeze({
+      name: 'github_writeback_verify',
+      description: 'Read back one writeback receipt, the mission branch head, and GitHub check runs. Reports passed only when the branch still matches the recorded commit and every observed check succeeded. Missing checks stay not_run.',
+      risk: 'read',
+      version: '1.0.0',
+      capabilities: ['github.repositories.read'],
+      effects: ['network.read'],
+      concurrency: 'serial',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          accountId: { type: 'string', pattern: '^\\d{1,20}$' },
+          writebackId: { type: 'string', pattern: '^[a-f0-9]{32}$' }
+        },
+        required: ['accountId', 'writebackId'],
+        additionalProperties: false
+      },
+      execute: async ({ accountId, writebackId } = {}) => {
+        const { provider } = await resolveConnection(accountId);
+        return verifyGitHubWriteback({ provider, coordinator, projectId, writebackId });
       }
     }));
   }

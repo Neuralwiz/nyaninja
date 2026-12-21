@@ -55,7 +55,7 @@ Do not describe a capability as available merely because another repository cont
 ## What is actually missing in NyaNinja
 
 1. **Git-capable repository checkout.** Current GitHub provider resolves and verifies commit/tree/blob snapshots. It does not expose a full Git clone with history and refs to the terminal. Archive/snapshot materialization is not equivalent to `git clone`.
-2. **Trusted write-back.** The current agent-facing GitHub tools are read-only. There is no complete in-runtime adapter for creating a branch, committing a candidate, opening a PR and safely advancing it.
+2. **Trusted write-back.** `github_writeback_prepare`, `github_writeback_publish` and `github_writeback_verify` create a mission branch and pull request from a saved patch after owner approval. They fail closed without contents write, never update the default branch, and do not merge. A live self-repair pull request is proven only when a write-capable grant, the published commit and independent check evidence all exist.
 3. **Workspace groups.** Per-task immutable workspaces exist, but there is not yet a first-class Mission object coordinating multiple competing Git worktrees over one pinned repository generation.
 4. **Continuous orchestration.** Durable tasks and recovery exist, but a true 24/7 improvement service needs explicit durable continuation intent, wake-up scheduling, lease renewal, idle recovery, budget rollover and stop controls. A chat request ending must not be the scheduler.
 5. **Full Mirror-in-Mirror flow.** Browser Run and website audit exist, but the complete operator → isolated target Preview → target chat → human takeover/return → observed build → candidate repair → same-scenario retest workflow is not yet one end-to-end NyaNinja Mission.

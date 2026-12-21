@@ -25,6 +25,7 @@ import { createProjectOwnerAccessStore } from './project-access.mjs';
 import { createProjectConnectionVault } from './project-connection-vault.mjs';
 import { createGitHubOAuthStateStore } from './github-oauth-state.mjs';
 import { createGitHubRepositorySnapshotStore } from './github-repository-snapshot-store.mjs';
+import { createGitHubWritebackStore } from './github-writeback-store.mjs';
 import { createWorldSessionStore } from './world-session-store.mjs';
 import { parseBotProfilesConfig } from '../core/bot-profiles.mjs';
 import { armRunnerReconciliationAlarm } from './runner-lifecycle-alarm.mjs';
@@ -147,6 +148,7 @@ export class RepairCoordinator extends DurableObject {
     });
     this.githubOAuthStateStore = createGitHubOAuthStateStore({ storage: ctx.storage });
     this.githubRepositorySnapshotStore = createGitHubRepositorySnapshotStore({ storage: ctx.storage });
+    this.githubWritebackStore = createGitHubWritebackStore({ storage: ctx.storage });
     this.missionStore = createDurableObjectMissionStore({
       storage: ctx.storage,
       prefix: 'nyaninja:missions:',
@@ -448,6 +450,8 @@ export class RepairCoordinator extends DurableObject {
   putGitHubRepositorySnapshot(input) { return this.githubRepositorySnapshotStore.put(input); }
   getGitHubRepositorySnapshot(input) { return this.githubRepositorySnapshotStore.get(input); }
   listGitHubRepositorySnapshots(input) { return this.githubRepositorySnapshotStore.list(input); }
+  putGitHubWriteback(input) { return this.githubWritebackStore.put(input); }
+  getGitHubWriteback(input) { return this.githubWritebackStore.get(input); }
   projectConnectionVaultAvailable() { return this.projectConnectionVault.available; }
   listProjectConnections(input) { return this.projectConnectionVault.list(input); }
   getProjectConnectionCredential(input) { return this.projectConnectionVault.get(input); }
