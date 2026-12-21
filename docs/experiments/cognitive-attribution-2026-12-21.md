@@ -24,7 +24,17 @@ A guessed path in the final answer, a file listing, a failed read, or the later 
 
 ## Composition
 
-`composeSkills` still requires two proven in-scope skills. The engine currently crystallizes one investigation-recovery skill, so a two-skill composition stays unavailable. The Capability Graph describes that reference-only path and does not execute it.
+The default flywheel still crystallizes one skill id, `skill-investigation-recovery`. A second independently verified recovery, admitted as `skill-content-search`, lets `composeSkills` build a reference-only pattern system. That system grants no permission. The agent retrieves proven skills only, so the candidate composition is not injected, and a restarted runtime does not keep it because candidate patterns are not written to Project Memory.
+
+The comparison uses the same scripted model and the same tool registry. Admission routes were `GET /health` and `GET /api/credits`. Holdouts unseen at admission were `GET /v1/workspace` and `GET /v1/projects`. Every arm used 2 model calls and 1 tool call.
+
+| Arm | Skills retrieved | Correct | Verified effect | Calls |
+|---|---|---|---|---|
+| Individual recovery skill | 1 | yes | yes | 2 model, 1 tool |
+| Individual content-search skill | 1 | yes | yes | 2 model, 1 tool |
+| Both proven skills | 2 | yes | yes | 2 model, 1 tool |
+
+Measured improvement is false: each individual skill already generalized to both holdouts, and combining them did not change correctness or cost. On a fixture that no longer contains the holdout route, the combined skills were retrieved and applied, the answer was wrong, negative transfer was true, and verified effect was false. When the model ignored the retrieved skills, the answer was wrong and verified effect stayed false. Live Delegated Intelligence stayed `not_run`. Production health at the measurement was `2a81f8ca9e70dffae89cef5ca356ef077d39266d`.
 
 ## Live and cost
 

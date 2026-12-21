@@ -57,5 +57,5 @@ The existing skill engine already stores typed, bounded investigation strategies
 - Skeptic Ratchet and Product Reality Loop still run on their existing game/product paths; they are not yet the investigation flywheel's promotion gate.
 - Mission worker execution still depends on the shared project runtime; ephemeral Worker runtimes without a project stay fail-closed for skill admission.
 - Capability Graph describes skill retrieval and proven-skill composition; it does not invoke the flywheel or execute a composed strategy.
-- The skill engine currently crystallizes one investigation-recovery skill, so a two-skill composition stays unavailable until a second independently proven skill exists.
+- The default flywheel crystallizes one investigation-recovery skill. A second independently proven skill can be composed, and that composition stays a reference-only candidate: it grants no permission, is not retrieved as a proven pattern, and is not restored from Project Memory.
 - Live same-model measurement with and without verified skills stays `not_run` without an isolated project grant.

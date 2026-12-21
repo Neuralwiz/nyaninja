@@ -11,7 +11,11 @@ import { createHash } from 'node:crypto';
 import { RunJournal } from '../src/core/journal.mjs';
 import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
 import { ToolRegistry } from '../src/core/tool-registry.mjs';
-import { createLocalSourceObserver, runInvestigation } from '../src/reality/investigation-runtime.mjs';
+import {
+  createLocalSourceObserver,
+  independentlyVerifyInvestigation,
+  runInvestigation
+} from '../src/reality/investigation-runtime.mjs';
 import {
   closeCognitiveFlywheel,
   createIndependentSkillVerifier,
@@ -26,7 +30,8 @@ async function fixtureRoot() {
   await writeFile(join(root, 'src/runner/worker-api.mjs'),
     "if (url.pathname === '/health' && request.method === 'GET') return health();\n" +
     "if (url.pathname === '/api/credits' && request.method === 'GET') return credits();\n" +
-    "if (url.pathname === '/v1/workspace' && request.method === 'GET') return workspace();\n");
+    "if (url.pathname === '/v1/workspace' && request.method === 'GET') return workspace();\n" +
+    "if (url.pathname === '/v1/projects' && request.method === 'GET') return projects();\n");
   return root;
 }
 
@@ -138,6 +143,7 @@ async function runArm({ runId, missionId, projectId, goal, observer, store, hydr
     correct,
     modelCalls,
     toolCalls: tools.length,
+    skillIds: Array.isArray(retrieval?.output?.skillIds) ? retrieval.output.skillIds : [],
     skillRetrieved: Array.isArray(retrieval?.output?.skillIds) && retrieval.output.skillIds.length > 0,
     skillApplied: attribution?.applied === true,
     verifiedEffect: attribution?.verifiedEffect === true,
@@ -236,6 +242,7 @@ const recoveredClose = await closeCognitiveFlywheel({
   journal: trainJournal, skillEngine: trainRuntime.cognitiveSkillEngine,
   projectId: 'project-growth', goal: trainGoal, observer, investigationResult: recovered
 });
+const admittedSkillRecords = structuredClone(treatmentStore.memories);
 const recoveredTrain = {
   correct: recovered.status === 'completed',
   skillRetrieved: false,
@@ -269,6 +276,12 @@ const negativeTransfer = await runArm({
   projectId: 'project-growth', goal: holdoutGoal, observer: negativeObserver, store: treatmentStore, hydrate: true
 });
 
+function storeFrom(records) {
+  const store = memoryStore();
+  for (const record of records) store.memories.push(structuredClone(record));
+  return store;
+}
+
 const staleRuntime = createNyaNinjaRuntime({
   runId: 'growth-stale', projectId: 'project-growth', missionId: 'mission-stale',
   projectMemoryStore: treatmentStore,
@@ -283,6 +296,142 @@ if (proven) {
   });
 }
 const staleSkills = await staleRuntime.cognitiveSkillEngine.retrieveSkills({ query: holdoutGoal });
+
+const skillARecords = admittedSkillRecords;
+const compositionSource = storeFrom(skillARecords);
+const secondGoal = 'Inspect GET /api/credits in Neuralwiz/nyaninja and report where it is implemented.';
+const compositionProjectId = 'project-growth';
+const secondJournal = new RunJournal({
+  runId: 'growth-second-skill', projectId: compositionProjectId, missionId: 'mission-second-skill'
+});
+const secondRuntime = createNyaNinjaRuntime({
+  runId: 'growth-second-skill', journal: secondJournal, projectId: compositionProjectId,
+  missionId: 'mission-second-skill', projectMemoryStore: compositionSource,
+  investigationObserver: observer,
+  verifyPatternProof: async ({ scope }) => ({
+    verified: true, independent: true, status: 'passed', scope, verifierId: 'independent-pattern-proof'
+  }),
+  verifySkill: createIndependentSkillVerifier({ journal: secondJournal, observer })
+});
+await secondRuntime.patternEngine.hydrateProjectMemory(skillARecords, { projectId: compositionProjectId });
+await secondRuntime.cognitiveSkillEngine.hydrateProjectMemory(skillARecords, { projectId: compositionProjectId });
+const secondRecovered = await runInvestigation({
+  goal: secondGoal, journal: secondJournal, observer, mode: 'recover', projectId: compositionProjectId
+});
+const secondVerification = await independentlyVerifyInvestigation({
+  goal: secondGoal, result: secondRecovered, observer
+});
+const secondReceipts = secondRecovered.receiptIds
+  .map(id => secondJournal.entries.find(entry => entry.id === id && typeof entry.hash === 'string'))
+  .filter(Boolean)
+  .slice(0, 8)
+  .map(entry => ({ id: entry.id, hash: entry.hash }));
+const secondCandidate = secondVerification.status === 'passed' && secondReceipts.length
+  ? await secondRuntime.cognitiveSkillEngine.crystallizeInvestigationSkill({
+    skillId: 'skill-content-search',
+    experience: {
+      claim: 'A verified investigation recovered the implementation after a failed or incomplete observation.',
+      independentVerification: { status: 'passed', independent: true }
+    },
+    sourceReceipts: secondReceipts
+  })
+  : null;
+const secondAdmitted = secondCandidate?.skillSha256
+  ? await secondRuntime.cognitiveSkillEngine.admitSkill({
+    skillId: secondCandidate.skillId,
+    verification: {
+      skillSha256: secondCandidate.skillSha256,
+      goal: secondGoal,
+      investigationResult: secondRecovered
+    }
+  })
+  : null;
+const skillBRecords = compositionSource.memories.slice(skillARecords.length).map(record => structuredClone(record));
+let composition = null;
+if (secondAdmitted?.status === 'proven_in_scope') {
+  composition = await secondRuntime.cognitiveSkillEngine.composeSkills({
+    skillIds: ['skill-investigation-recovery', 'skill-content-search'],
+    title: 'Composed investigation strategy'
+  });
+}
+const combinedRecords = structuredClone(compositionSource.memories);
+const restartedStore = storeFrom(combinedRecords);
+const compositionRuntime = createNyaNinjaRuntime({
+  runId: 'growth-compose', projectId: compositionProjectId, missionId: 'mission-compose',
+  projectMemoryStore: restartedStore, investigationObserver: observer,
+  verifySkill: createIndependentSkillVerifier({
+    journal: new RunJournal({
+      runId: 'growth-compose', projectId: compositionProjectId, missionId: 'mission-compose'
+    }),
+    observer
+  })
+});
+await compositionRuntime.patternEngine.hydrateProjectMemory(await restartedStore.list(), { projectId: compositionProjectId });
+await compositionRuntime.cognitiveSkillEngine.hydrateProjectMemory(await restartedStore.list(), { projectId: compositionProjectId });
+const compositionQuery = 'Composed investigation strategy';
+const compositionCandidates = composition
+  ? await secondRuntime.patternEngine.retrieve({
+    query: compositionQuery, includeCandidates: true, limit: 20
+  })
+  : [];
+const compositionProven = composition
+  ? await secondRuntime.patternEngine.retrieve({
+    query: compositionQuery, includeCandidates: false, limit: 20
+  })
+  : [];
+const compositionAfterRestart = composition
+  ? await compositionRuntime.patternEngine.retrieve({
+    query: compositionQuery, includeCandidates: true, limit: 20
+  })
+  : [];
+const compositionHoldouts = [
+  {
+    id: 'workspace',
+    goal: 'Inspect GET /v1/workspace in Neuralwiz/nyaninja and report where it is implemented.'
+  },
+  {
+    id: 'projects',
+    goal: 'Inspect GET /v1/projects in Neuralwiz/nyaninja and report where it is implemented.'
+  }
+];
+const compositionArms = [];
+for (const holdout of compositionHoldouts) {
+  const individualA = await runArm({
+    runId: 'growth-individual-a-' + holdout.id, missionId: 'mission-individual-a-' + holdout.id,
+    projectId: compositionProjectId, goal: holdout.goal, observer,
+    store: storeFrom(skillARecords), hydrate: true
+  });
+  const individualB = await runArm({
+    runId: 'growth-individual-b-' + holdout.id, missionId: 'mission-individual-b-' + holdout.id,
+    projectId: compositionProjectId, goal: holdout.goal, observer,
+    store: storeFrom(skillBRecords), hydrate: true
+  });
+  const combined = await runArm({
+    runId: 'growth-combined-' + holdout.id, missionId: 'mission-combined-' + holdout.id,
+    projectId: compositionProjectId, goal: holdout.goal, observer,
+    store: storeFrom(combinedRecords), hydrate: true
+  });
+  compositionArms.push({ holdout: holdout.id, goal: holdout.goal, individualA, individualB, combined });
+}
+const combinedIgnored = await runIgnoringSkillArm({
+  runId: 'growth-combined-ignored', missionId: 'mission-combined-ignored',
+  projectId: compositionProjectId, goal: compositionHoldouts[0].goal, observer,
+  store: storeFrom(combinedRecords)
+});
+const combinedNegative = await runArm({
+  runId: 'growth-combined-negative', missionId: 'mission-combined-negative',
+  projectId: compositionProjectId, goal: compositionHoldouts[0].goal,
+  observer: negativeObserver, store: storeFrom(combinedRecords), hydrate: true
+});
+const admissionRoutes = ['/health', '/api/credits'];
+const holdoutRoutes = ['/v1/workspace', '/v1/projects'];
+const sameBudget = compositionArms.every(row =>
+  row.individualA.modelCalls === row.individualB.modelCalls &&
+  row.individualA.modelCalls === row.combined.modelCalls &&
+  row.individualA.toolCalls === row.individualB.toolCalls &&
+  row.individualA.toolCalls === row.combined.toolCalls);
+const improvement = compositionArms.every(row =>
+  row.combined.correct && !row.individualA.correct && !row.individualB.correct) && sameBudget;
 
 const report = {
   schema: 'nyaninja/verified-intelligence-growth-proof/v1',
@@ -300,6 +449,23 @@ const report = {
     negativeTransfer
   },
   staleSkillsWithheld: staleSkills.length === 0,
+  composition: {
+    admissionRoutes,
+    holdoutRoutes,
+    secondSkillStatus: secondAdmitted?.status ?? null,
+    patternSystemId: composition?.patternSystemId ?? null,
+    existsInComposer: Boolean(composition && secondRuntime.patternEngine.getPattern?.(composition.patternSystemId)),
+    authority: composition?.authority ?? null,
+    grantsPermission: composition?.grantsPermission ?? null,
+    retrievedAsProvenPattern: compositionProven.some(pattern => pattern.patternId === composition?.patternSystemId),
+    visibleAsCandidate: compositionCandidates.some(pattern => pattern.patternId === composition?.patternSystemId),
+    persistedAfterRestart: compositionAfterRestart.some(pattern => pattern.patternId === composition?.patternSystemId),
+    sameBudget,
+    improvement,
+    arms: compositionArms,
+    ignored: combinedIgnored,
+    negativeTransfer: combinedNegative
+  },
   gates: {
     controlDoesNotReuse: controlHoldout.skillRetrieved === false && controlHoldout.correct === false,
     treatmentLearns: recoveredTrain.correct === true && recoveredTrain.admittedStatus === 'proven_in_scope',
@@ -319,7 +485,30 @@ const report = {
       recoveredTrain.verificationStatus === 'passed',
     beforeExperienceFails: treatmentTrain.correct === false && treatmentTrain.skillRetrieved === false,
     negativeExperienceNotAdmitted: treatmentTrain.admittedStatus !== 'proven_in_scope' &&
-      treatmentTrain.verificationStatus !== 'passed'
+      treatmentTrain.verificationStatus !== 'passed',
+    twoProvenSkillsAdmitted: secondAdmitted?.status === 'proven_in_scope' &&
+      secondAdmitted.skillId === 'skill-content-search',
+    compositionIsReferenceOnly: composition?.authority === 'reference_only' &&
+      composition?.grantsPermission === false,
+    compositionIsNotProvenRetrieval: compositionProven.every(pattern =>
+      pattern.patternId !== composition?.patternSystemId),
+    holdoutsUnseenAtAdmission: holdoutRoutes.every(route => !admissionRoutes.includes(route)),
+    sameBudgetAcrossArms: sameBudget,
+    combinedDoesNotRegress: compositionArms.every(row =>
+      row.combined.correct === true && row.combined.falseAttribution === false),
+    eachIndividualSkillTransfers: compositionArms.every(row =>
+      row.individualA.correct === true && row.individualA.skillIds.length === 1 &&
+      row.individualB.correct === true && row.individualB.skillIds.length === 1 &&
+      row.combined.skillIds.length === 2),
+    combinedNegativeTransferDetected: combinedNegative.skillRetrieved === true &&
+      combinedNegative.skillApplied === true && combinedNegative.correct === false &&
+      combinedNegative.negativeTransfer === true && combinedNegative.verifiedEffect === false,
+    ignoredCombinedSkillsAreNotACause: combinedIgnored.skillRetrieved === true &&
+      combinedIgnored.skillApplied === false && combinedIgnored.correct === false &&
+      combinedIgnored.verifiedEffect === false,
+    appliedCombinedSkillsAttributeVerifiedEffect: compositionArms.every(row =>
+      row.combined.skillApplied === true && row.combined.verifiedEffect === true &&
+      row.combined.falseAttribution === false && row.combined.negativeTransfer === false)
   }
 };
 report.passed = Object.values(report.gates).every(Boolean);
