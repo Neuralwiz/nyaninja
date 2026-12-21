@@ -21,7 +21,7 @@ The commercial first target is autonomous software maintenance of a bounded code
 | Learn | Causal lessons and experience consolidation | Lessons require exact scope and admitted evidence |
 | Continue | Mission supervisor decides whether a checkpointed Mission may wake | Supervisor does not choose the repair |
 
-The new `closed_loop.decision` receipt binds those existing outputs into one next action after a tool failure. Unknown writes become `reconcile` with `retryAllowed: false`.
+The `closed_loop.decision` receipt binds those existing outputs into one next action after a tool failure. Unknown writes become `reconcile` with `retryAllowed: false`. If the tool exposes a read-only `reconcile` adapter, the same run performs that check immediately and closes the pending effect only when provider evidence proves completion. The original write is not executed again.
 
 ## What is still unproven
 

@@ -196,6 +196,25 @@ test('an unknown write records a closed-loop reconcile decision and does not aut
   assert.equal(decision?.output?.authority?.claimsSuccess, false);
 });
 
+test('an unknown write is reconciled in the same run when provider evidence proves completion', async () => {
+  let writes = 0, checks = 0;
+  const registry = new ToolRegistry().register({
+    name: 'write_record', description: 'Write a project record', risk: 'write',
+    execute: async () => { writes++; throw new Error('TOOL_TIMEOUT_UNKNOWN'); },
+    reconcile: async () => { checks++; return { status: 'completed', output: { stored: true }, evidence: { version: 3 } }; }
+  });
+  const result = await runAgent({
+    runId: 'same-run-reconciliation', goal: 'Store a record', registry, authorizeTool: allow, answerPolicy,
+    idempotency: memoryIdempotencyStore(),
+    model: { complete: async () => ({ kind: 'tool_calls', calls: [{ name: 'write_record', arguments: {} }] }) },
+    policy: runPolicy({ maxSteps: 1 })
+  });
+  assert.equal(writes, 1);
+  assert.equal(checks, 1);
+  assert.ok(result.receipts.some(row => row.name === 'write_record' && row.status === 'unknown'));
+  assert.ok(result.receipts.some(row => row.name === 'write_record' && row.status === 'duplicate' && row.output?.reconciled === true));
+});
+
 test('delayed reconciliation uses the policy timeout when the tool has no override', async () => {
   const store = memoryIdempotencyStore();
   let writes = 0, checks = 0;
