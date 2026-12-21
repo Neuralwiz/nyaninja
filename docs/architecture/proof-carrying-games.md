@@ -71,6 +71,8 @@ game's assets because "Nytt uppdrag" only rotated the mission inside the same pr
   `74e0d348326542cc99519e1c717c904483ec071c`. Missing files stay `not_run`. Locked gates
   stay closed until their key is reachable from the start room. Nav points must be integer
   cells inside the grid. A truncated topology file stays `not_run` rather than invalid JSON.
+  A graph that declares keys and locked gates still needs the playable game to enforce those
+  locks; the topology receipt does not prove that the seal can be picked up or that the gate opens.
 - After a signed playtest, `buildGameplayRealityFeedback` scores requested claim fidelity
   against the ledger. A moving canvas is not proof of loot, combat or a boss. Unmeasured
   requested mechanics stay `not_run`. Visual criteria for an action-RPG brief stay
