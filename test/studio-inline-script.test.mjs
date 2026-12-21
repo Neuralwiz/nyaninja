@@ -254,7 +254,8 @@ test('explicit new game and project prompts switch to a clean project before the
   assert.equal(api.submitNewProjectPrompt('Fixa det där rosa som syns i spelet'), true);
   assert.deepEqual(calls, []);
   assert.equal(api.submitNewProjectPrompt('Build a landing page with a blue background'), false);
-  assert.deepEqual(calls, ['switch']);
+  assert.equal(api.submitNewProjectPrompt('What makes a game interesting?'), false);
+  assert.deepEqual(calls, ['switch','switch']);
   const previewCalls = [];
   const previewApi = route(() => [{ id: 'p1', title: 'The Ashen Crown' }], 'p1', () => true, null, null, null, () => false, () => false, () => true, () => previewCalls.push('switch'), () => previewCalls.push('blocked'));
   assert.equal(previewApi.submitNewProjectPrompt('Bygg en enkel startsida'), true);
@@ -278,8 +279,39 @@ test('explicit new game and project prompts switch to a clean project before the
   assert.match(source, /switchProject\(id,\{newChat:true,draft:prompt\}\)/);
   assert.match(source, /localStorage\.getItem\("nyaninja\.project\.v1"\)!==id/);
   assert.match(source, /pending\.projectId!==projectId/);
-  assert.match(source, /if\(!image&&previewSessionActive\(\)\)image=await captureOpenPreviewShot\(\);/);
+  assert.match(source, /if\(!image&&previewSessionActive\(\)&&\(continuesCurrentProject\(message\)\|\|refersToCurrentGame\(message\)\)\)image=await captureOpenPreviewShot\(\);/);
   assert.match(source, /if\(previewSessionActive\(\)\)\{setPlayChatOpen\(true\);return;\}/);
+});
+
+test('rebuilding an open game preserves the phone chat state and refreshes controls on resize', () => {
+  assert.match(source, /const keepPlayChat=previewSessionActive\(\)&&\$\("#studio"\)\.classList\.contains\("play-chat-open"\)/);
+  assert.match(source, /if\(playChatViewportIsPhone\(\)\)setPlayChatOpen\(keepPlayChat\)/);
+  assert.match(source, /mobileChatQuery\.addEventListener\("change",\(\)=>/);
+});
+
+test('live game capture only accepts an exact in-flight request, never a cached or late frame', async () => {
+  const start = source.indexOf('let previewCapture=null,previewGeneration=0;');
+  const end = source.indexOf('/** A preview error', start);
+  const sent = [];
+  const frame = { src: 'https://example.test/preview?revision=1', contentWindow: { postMessage: message => sent.push(message) } };
+  let timer = null, serial = 0;
+  const api = new Function('$', 'previewSessionActive', 'crypto', 'setTimeout', 'clearTimeout', source.slice(start, end) + '\nreturn { captureOpenPreviewShot,acceptPreviewCapture,cancelPreviewCapture,change:()=>{previewGeneration++;cancelPreviewCapture();} };')(
+    () => frame, () => true, { randomUUID: () => 'request-' + ++serial }, callback => (timer = callback, 1), () => { timer = null; });
+  const image = 'data:image/jpeg;base64,AA==';
+  const first = api.captureOpenPreviewShot();
+  assert.equal(api.acceptPreviewCapture({ type: 'nyaninja.preview.screenshot', image }), false);
+  assert.equal(api.acceptPreviewCapture({ type: 'nyaninja.preview.screenshot', image, captureId: sent[0].captureId }), true);
+  assert.equal(await first, image);
+  const second = api.captureOpenPreviewShot();
+  assert.equal(api.acceptPreviewCapture({ type: 'nyaninja.preview.screenshot', image, captureId: sent[0].captureId }), false);
+  timer();
+  assert.equal(await second, null, 'timeout may not use the preceding screenshot');
+  const third = api.captureOpenPreviewShot();
+  api.change();
+  assert.equal(await third, null, 'revision change cancels pending capture');
+  const fourth = api.captureOpenPreviewShot();
+  assert.equal(api.acceptPreviewCapture({ type: 'nyaninja.preview.capture_failed', captureId: sent[3].captureId }), true);
+  assert.equal(await fourth, null);
 });
 
 test('streamed assistant text follows the real response stream without a second typewriter delay', () => {

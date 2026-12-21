@@ -28,11 +28,18 @@ export function magentaCoverage(image) {
  */
 export async function inspectRenderedFrames(frames = []) {
   const findings = [];
-  for (const frame of (Array.isArray(frames) ? frames : []).slice(0, 14)) {
-    if (typeof frame?.data !== 'string' || !frame.data) continue;
+  const selected = (Array.isArray(frames) ? frames : []).slice(0, 14);
+  let decoded = 0;
+  for (const frame of selected) {
+    if (typeof frame?.data !== 'string' || !frame.data) {
+      findings.push({ label: typeof frame?.label === 'string' ? frame.label.slice(0, 32) : 'frame', issue: 'FRAME_UNREADABLE' });
+      continue;
+    }
     try {
       const image = await decodeRaster(Buffer.from(frame.data, 'base64'));
       const coverage = magentaCoverage(image);
+      if (!coverage.samples) throw new Error('FRAME_UNREADABLE');
+      decoded++;
       if (coverage.ratio >= 0.08) {
         findings.push({
           label: typeof frame.label === 'string' ? frame.label.slice(0, 32) : 'frame',
@@ -49,7 +56,6 @@ export async function inspectRenderedFrames(frames = []) {
   }
   const magenta = findings.filter(row => row.issue === 'MAGENTA_KEY_VISIBLE');
   const status = magenta.length ? 'failed'
-    : findings.length && findings.every(row => row.issue === 'FRAME_UNREADABLE') ? 'not_run'
-    : frames?.length ? 'checked' : 'not_run';
-  return { status, findings: findings.slice(0, 8), magentaFrames: magenta.map(row => row.label) };
+    : decoded > 0 && decoded === selected.length ? 'checked' : 'not_run';
+  return { status, framesRequested: selected.length, framesDecoded: decoded, findings: findings.slice(0, 8), magentaFrames: magenta.map(row => row.label) };
 }

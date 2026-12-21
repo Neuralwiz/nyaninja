@@ -31,3 +31,14 @@ test('playtest frames with a visible magenta field fail closed', async () => {
   assert.equal(later.status, 'failed');
   assert.deepEqual(later.magentaFrames, ['phone']);
 });
+
+test('missing or partially unreadable gameplay frames cannot be claimed checked', async () => {
+  const absent = await inspectRenderedFrames([{ label: 'boot' }, null]);
+  assert.equal(absent.status, 'not_run');
+  assert.equal(absent.framesDecoded, 0);
+  const clean = await encodePng(solid(48, 32, [18, 36, 28, 255]));
+  const partial = await inspectRenderedFrames([{ label: 'boot', data: Buffer.from(clean).toString('base64') }, { label: 'move', data: 'invalid' }]);
+  assert.equal(partial.status, 'not_run');
+  assert.equal(partial.framesDecoded, 1);
+  assert.equal(partial.framesRequested, 2);
+});
