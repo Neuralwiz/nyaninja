@@ -214,15 +214,15 @@ export function createBrowserTools({
       const stale = staleObservedRef(action);
       if (stale) {
         emit({ type: 'execution.browser_completed', tool: 'browser_act', status: stale.status, success: false });
-        return stale;
+        return { ...stale, nextEvidence: [{ tool: 'browser_snapshot', reason: 'Refresh stale references before retrying' }] };
       }
       const moved = await liveRevalidateTarget(action);
       if (moved) {
         emit({ type: 'execution.browser_completed', tool: 'browser_act', status: moved.status, success: false });
-        return moved;
+        return { ...moved, nextEvidence: [{ tool: 'browser_snapshot', reason: 'Inspect the changed or blocked target before choosing another action' }] };
       }
       if (stagnationGuard.shouldBlock(action)) {
-        const output = { status: 'no_effect', reason: 'BROWSER_STAGNATION_LIMIT', action, url: null, title: null, changes: null, screenshot: null };
+        const output = { status: 'no_effect', reason: 'BROWSER_STAGNATION_LIMIT', action, url: null, title: null, changes: null, screenshot: null, nextEvidence: [{ tool: 'browser_snapshot', reason: 'Find a materially different approach; do not repeat the same action' }] };
         emit({ type: 'execution.browser_completed', tool: 'browser_act', status: output.status, success: false });
         return output;
       }
