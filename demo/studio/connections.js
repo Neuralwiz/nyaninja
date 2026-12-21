@@ -5,6 +5,12 @@ function safeStorageGet(key) {
 }
 const projectId = params.get('projectId') || safeStorageGet('nyaninja.project.v1');
 const projectKey = projectId ? safeStorageGet('nyaninja.project-key.v1:' + projectId) : '';
+const projectLabel = $('#connectionsProject');
+if (projectLabel) {
+  projectLabel.textContent = /^[a-f0-9]{32}$/.test(projectId)
+    ? 'Projekt ' + projectId.slice(0, 8) + ' · GitHub binds hit, inte till hela kontot.'
+    : 'Öppna studion för att binda anslutningen till ett projekt.';
+}
 const base = '/v1/projects/' + encodeURIComponent(projectId) + '/connections/github';
 const status = $('#githubStatusText');
 const statusWrap = $('#githubStatus');

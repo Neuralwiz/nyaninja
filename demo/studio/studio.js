@@ -949,16 +949,29 @@ function clipHistoryContent(content){
  });
 }
 const workspacePanel=(()=>{
- let files=[],selected=null,tab="files",terminalEntries=[],workspaceRevision=null;
+ let files=[],selected=null,tab="files",terminalEntries=[],workspaceRevision=null,filesKey="",openedKey="";
  const panel=()=>$("#workspacePanel");
  const headers=()=>({"accept":"application/json","x-nyaninja-project-key":projectAccessKey});
+ function hidePreviewOverlay(){
+  if(!$("#projectPreview")?.classList.contains("active"))return;
+  setPreviewExpanded(false);$("#projectPreview").classList.remove("active");
+ }
  function setTab(next){
   tab=next;
-  for(const button of panel()?.querySelectorAll(".workspace-tab")||[])button.setAttribute("aria-selected",button.dataset.tab===next?"true":"false");
+  for(const button of panel()?.querySelectorAll(".workspace-tab")||[]){
+   const on=button.dataset.tab===next;
+   button.setAttribute("aria-selected",on?"true":"false");
+   button.tabIndex=on?0:-1;
+  }
   $("#workspaceFilesPane").hidden=next!=="files";
   $("#workspaceDiffPane").hidden=next!=="diff";
   $("#workspaceTerminalPane").hidden=next!=="terminal";
-  if(next==="preview"&&previewRevision)$("#projectPreview").classList.add("active");
+  const previewPane=$("#workspacePreviewPane");if(previewPane)previewPane.hidden=next!=="preview";
+  if(next==="preview"){
+   const hasPreview=files.some(file=>file.path==="index.html");
+   const empty=$("#workspacePreviewEmpty");if(empty)empty.hidden=hasPreview;
+   if(hasPreview&&previewRevision)$("#projectPreview").classList.add("active");
+  }else hidePreviewOverlay();
  }
  function show(next="files"){
   const root=panel();if(!root)return;
@@ -968,7 +981,7 @@ const workspacePanel=(()=>{
   const left=String(before||"").split("\n"),right=String(after||"").split("\n");
   const rows=[];
   const max=Math.max(left.length,right.length);
-  if(max>800)return after;
+  if(max>800)return right.map(line=>"  "+line);
   let i=0,j=0;
   while(i<left.length||j<right.length){
    if(i<left.length&&j<right.length&&left[i]===right[j]){rows.push("  "+left[i]);i++;j++;continue;}
@@ -976,7 +989,26 @@ const workspacePanel=(()=>{
    if(i<left.length){rows.push("- "+left[i]);i++;continue;}
    rows.push("+ "+right[j]);j++;
   }
-  return rows.join("\n");
+  return rows;
+ }
+ function renderDiff(title,rows){
+  const pane=$("#workspaceDiffPane");if(!pane)return;
+  pane.replaceChildren();
+  const head=document.createElement("header");head.className="workspace-pane-head";head.textContent=title;
+  const pre=document.createElement("pre");pre.className="workspace-diff-body";
+  for(const row of rows){
+   const line=document.createElement("span");
+   line.className=row.startsWith("+ ")?"diff-add":row.startsWith("- ")?"diff-del":"diff-ctx";
+   line.textContent=row+"\n";
+   pre.append(line);
+  }
+  pane.append(head,pre);
+ }
+ function renderDiffEmpty(message){
+  const pane=$("#workspaceDiffPane");if(!pane)return;
+  pane.replaceChildren();
+  const empty=document.createElement("p");empty.className="workspace-empty";empty.textContent=message;
+  pane.append(empty);
  }
  async function readFile(path,version=null){
   const query="path="+encodeURIComponent(path)+(version?"&version="+encodeURIComponent(version):"");
@@ -986,45 +1018,57 @@ const workspacePanel=(()=>{
   if(payload?.ok!==true||typeof payload.file?.content!=="string")throw new Error("WORKSPACE_FILE_INVALID");
   return payload.file;
  }
- async function openFile(path){
-  selected=path;
+ function markSelected(path){
   for(const button of $("#workspaceFileList").querySelectorAll("button"))button.setAttribute("aria-current",button.dataset.path===path?"true":"false");
-  const view=$("#workspaceFileView");view.hidden=false;view.textContent="Läser "+path+"…";
+ }
+ async function openFile(path,{force=false}={}){
+  selected=path;markSelected(path);
+  const head=$("#workspaceFileHead"),view=$("#workspaceFileView");
+  if(head){head.hidden=false;head.textContent=path;}
+  const key=path+"@"+workspaceRevision;
+  if(!force&&openedKey===key&&view&&!view.hidden&&view.textContent&&view.textContent!=="Läser "+path+"…")return;
+  view.hidden=false;view.textContent="Läser "+path+"…";
   try{
    const file=await readFile(path);
    view.textContent=file.content+(file.truncated?"\n\nFilen är förkortad i visningen.":"");
-   const diff=$("#workspaceDiffPane");
+   openedKey=key;
    if(Number.isSafeInteger(file.version)&&file.version>1){
     try{
      const previous=await readFile(path,file.version-1);
-     diff.textContent=path+" · version "+(file.version-1)+" → "+file.version+"\n\n"+lineDiff(previous.content,file.content);
-    }catch{diff.textContent=path+"\n\n"+file.content;}
-   }else diff.textContent=path+" · ny fil\n\n"+String(file.content).split("\n").map(line=>"+ "+line).join("\n");
-  }catch{view.textContent="Filen kunde inte läsas.";}
+     renderDiff(path+" · version "+(file.version-1)+" → "+file.version,lineDiff(previous.content,file.content));
+    }catch{renderDiff(path,String(file.content).split("\n").map(line=>"  "+line));}
+   }else renderDiff(path+" · ny fil",String(file.content).split("\n").map(line=>"+ "+line));
+  }catch{view.textContent="Filen kunde inte läsas.";openedKey="";}
  }
- function renderFiles(){
+ function renderFiles({reopen=true}={}){
   const list=$("#workspaceFileList"),empty=$("#workspaceFilesEmpty");
   list.replaceChildren();
   empty.hidden=files.length>0;
-  for(const file of files){
+  const sorted=[...files].sort((a,b)=>a.path.localeCompare(b.path,"sv"));
+  let lastDir=null;
+  for(const file of sorted){
+   const slash=file.path.lastIndexOf("/");
+   const dir=slash===-1?"":file.path.slice(0,slash);
+   const name=slash===-1?file.path:file.path.slice(slash+1);
+   if(dir&&dir!==lastDir){
+    const folder=document.createElement("li");folder.className="workspace-folder";folder.textContent=dir;
+    list.append(folder);
+   }
+   lastDir=dir;
    const item=document.createElement("li");
-   const button=document.createElement("button");button.type="button";button.dataset.path=file.path;button.textContent=file.path;
-   button.addEventListener("click",()=>openFile(file.path));
+   const button=document.createElement("button");button.type="button";button.dataset.path=file.path;button.title=file.path;
+   const label=document.createElement("span");label.className="workspace-file-name";label.textContent=name;
+   const meta=document.createElement("span");meta.className="workspace-file-meta";
+   meta.textContent=Number.isSafeInteger(file.version)?"v"+file.version:"";
+   button.append(label,meta);
+   button.addEventListener("click",()=>openFile(file.path,{force:true}));
    item.append(button);list.append(item);
   }
-  if(selected&&files.some(file=>file.path===selected))openFile(selected);
-  else if(files[0])openFile(files[0].path);
-  else{$("#workspaceFileView").hidden=true;$("#workspaceDiffPane").textContent="Ingen diff ännu. Öppna en ändrad fil för att jämföra med föregående version.";}
+  if(selected&&files.some(file=>file.path===selected)){if(reopen)openFile(selected);else markSelected(selected);}
+  else if(sorted[0])openFile(sorted[0].path,{force:true});
+  else{$("#workspaceFileView").hidden=true;const head=$("#workspaceFileHead");if(head)head.hidden=true;renderDiffEmpty("Ingen diff ännu. Öppna en ändrad fil för att jämföra med föregående version.");}
  }
- function recordTerminal(payload){
-  terminalEntries.push({
-   command:typeof payload?.command==="string"?payload.command:"",
-   stdout:typeof payload?.stdout==="string"?payload.stdout.slice(-10000):"",
-   stderr:typeof payload?.stderr==="string"?payload.stderr.slice(-10000):"",
-   exitCode:Number.isInteger(payload?.exitCode)?payload.exitCode:null,
-   truncated:payload?.outputTruncated===true
-  });
-  if(terminalEntries.length>20)terminalEntries=terminalEntries.slice(-20);
+ function renderTerminalLog(){
   const log=$("#workspaceTerminalLog"),empty=$("#workspaceTerminalEmpty");
   if(!log)return;
   empty.hidden=terminalEntries.length>0;
@@ -1036,7 +1080,36 @@ const workspacePanel=(()=>{
    pre.textContent=(entry.stdout||"(ingen utdata)")+(entry.stderr?"\n\nFelutdata:\n"+entry.stderr:"")+(entry.truncated?"\n\nUtdata förkortad":"");
    block.append(head,pre);return block;
   }));
-  show("terminal");
+ }
+ function recordTerminal(payload,{reveal=true}={}){
+  terminalEntries.push({
+   command:typeof payload?.command==="string"?payload.command:"",
+   stdout:typeof payload?.stdout==="string"?payload.stdout.slice(-10000):"",
+   stderr:typeof payload?.stderr==="string"?payload.stderr.slice(-10000):"",
+   exitCode:Number.isInteger(payload?.exitCode)?payload.exitCode:null,
+   truncated:payload?.outputTruncated===true
+  });
+  if(terminalEntries.length>20)terminalEntries=terminalEntries.slice(-20);
+  renderTerminalLog();
+  if(reveal)show("terminal");
+ }
+ function restoreFromActivity(activity){
+  if(terminalEntries.length)return;
+  for(const item of Array.isArray(activity)?activity:[]){
+   const kind=String(item?.kind||item?.phase||item?.activityType||"");
+   if(!/terminal_output|terminal_completed/.test(kind))continue;
+   const details=item.details&&typeof item.details==="object"?item.details:item;
+   const stdout=typeof details.stdout==="string"?details.stdout:typeof item.stdout==="string"?item.stdout:"";
+   const command=typeof details.command==="string"?details.command:typeof item.command==="string"?item.command:"";
+   if(!stdout&&!command&&typeof details.stderr!=="string")continue;
+   recordTerminal({
+    command,
+    stdout,
+    stderr:typeof details.stderr==="string"?details.stderr:typeof item.stderr==="string"?item.stderr:"",
+    exitCode:Number.isInteger(details.exitCode)?details.exitCode:Number.isInteger(item.exitCode)?item.exitCode:null,
+    outputTruncated:details.outputTruncated===true||item.outputTruncated===true
+   },{reveal:false});
+  }
  }
  async function refresh(){
   if(!projectId||!projectAccessKey)return;
@@ -1046,25 +1119,36 @@ const workspacePanel=(()=>{
    const payload=await response.json();
    files=Array.isArray(payload?.files)?payload.files.filter(file=>typeof file?.path==="string"):[];
    if(Number.isSafeInteger(payload?.revision)&&payload.revision>=0)workspaceRevision=payload.revision;
+   const nextKey=files.map(file=>file.path+":"+(file.version??"")).join("|")+"@"+workspaceRevision;
+   const same=nextKey===filesKey;filesKey=nextKey;
    if(!files.length&&!terminalEntries.length)return;
-   if($("#gameRoom").querySelector(".build-board")){renderFiles();return;}
-   renderFiles();show(files.some(file=>file.path==="index.html")&&tab==="preview"?"preview":tab==="terminal"&&terminalEntries.length?"terminal":"files");
+   if($("#gameRoom").querySelector(".build-board")){renderFiles({reopen:!same});return;}
+   renderFiles({reopen:!same});show(files.some(file=>file.path==="index.html")&&tab==="preview"?"preview":tab==="terminal"&&terminalEntries.length?"terminal":"files");
   }catch{}
  }
  function bind(){
   const root=panel();if(!root||root.dataset.bound==="true")return;
   root.dataset.bound="true";
+  const tabs=root.querySelector(".workspace-tabs");
   for(const button of root.querySelectorAll(".workspace-tab"))button.addEventListener("click",()=>{
    if(button.dataset.tab==="preview"){
     const revision=Number.isSafeInteger(previewRevision)&&previewRevision>=1?previewRevision:workspaceRevision;
-    if(!$("#projectPreview").classList.contains("active")&&files.some(file=>file.path==="index.html")&&Number.isSafeInteger(revision)&&revision>=1)showProjectPreview(revision);
+    if(files.some(file=>file.path==="index.html")&&Number.isSafeInteger(revision)&&revision>=1)showProjectPreview(revision);
     setTab("preview");return;
    }
    setTab(button.dataset.tab);
   });
+  tabs?.addEventListener("keydown",event=>{
+   if(!["ArrowLeft","ArrowRight","Home","End"].includes(event.key))return;
+   const items=[...root.querySelectorAll(".workspace-tab")];
+   const index=items.indexOf(document.activeElement);if(index<0)return;
+   event.preventDefault();
+   const next=event.key==="Home"?0:event.key==="End"?items.length-1:event.key==="ArrowRight"?(index+1)%items.length:(index-1+items.length)%items.length;
+   items[next].focus();items[next].click();
+  });
  }
  bind();
- return {refresh,recordTerminal,show};
+ return {refresh,recordTerminal,restoreFromActivity,show};
 })();
 function renderTerminalOutput(assistant,payload){
  const turn=assistant?._turn;if(!turn)return;
@@ -1510,8 +1594,10 @@ function updateComposerContext(hasImage){
 }
 function syncComposerContext(){
  const project=$("#contextProject"),chat=$("#contextChat"),image=$("#contextImage"),search=$("#contextSearch");
- if(project){const title=$("#projectTitle")?.textContent||"Nytt projekt";project.textContent=title;project.title=title;}
- if(chat){const title=($("#headerChatTitle")?.textContent||"").trim();chat.hidden=!title;chat.textContent=title;chat.title=title;}
+ const headerProject=($("#projectTitle")?.textContent||"").trim();
+ const headerChat=($("#headerChatTitle")?.textContent||"").trim();
+ if(project){const title=headerProject||"Nytt projekt";project.textContent=title;project.title=title;project.hidden=Boolean(headerProject);}
+ if(chat){chat.textContent=headerChat;chat.title=headerChat;chat.hidden=true;}
  if(image){
   const attached=$("#chatAttachment")?.classList.contains("active");
   image.hidden=!attached;
@@ -1521,6 +1607,8 @@ function syncComposerContext(){
   }
  }
  if(search)search.hidden=!WEB_SEARCH;
+ const context=$("#composerContext");
+ if(context)context.hidden=[project,chat,image,search].every(chip=>!chip||chip.hidden);
 }
 function setAttachment(dataUrl,name){
  pendingScreenshot=dataUrl;$("#attachmentPreview").src=dataUrl;$("#attachmentName").textContent=name.slice(0,44);$("#chatAttachment").classList.add("active");updateComposerContext(true);
@@ -2204,6 +2292,7 @@ async function restoreChatSession({showError=false}={}){
    const verdict=turnVerdict({status:lastAssistant._savedStatus||"completed"},{game:lastAssistant._turn.game});
    finishTurn(lastAssistant,verdict);if(verdict.state!=="waiting")setOperatorState("Redo","success");
   }
+  workspacePanel.restoreFromActivity(activity);
   workspacePanel.refresh();
   return true;
  }catch(error){
@@ -2986,6 +3075,7 @@ document.addEventListener("keydown",e=>{
 });
 
 void restoreChatSession().then(async()=>{await resumeFreshProjectDraft();await loadMissionLibrary();workspacePanel.refresh();});
+{const connectionsLink=$("#connectionsLink");if(connectionsLink&&/^[a-f0-9]{32}$/.test(projectId||""))connectionsLink.href="./connections.html?projectId="+encodeURIComponent(projectId);}
 const connectionDraft=new URLSearchParams(location.search).get("draft");
 if(connectionDraft&&connectionDraft.length<=1200){const field=$("#commandInput");if(field&&!field.value){field.value=connectionDraft;field.dispatchEvent(new Event("input",{bubbles:true}));}}
 

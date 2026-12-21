@@ -14,6 +14,7 @@ test("connections page presents GitHub and Cloudflare honestly without user key 
   assert.match(page, /Väntar på plattformsaktivering/);
   assert.match(page, /GITHUB ANSLUTS PER PROJEKT/);
   assert.match(page, /GitHub kan anslutas per projekt/);
+  assert.match(page, /id="connectionsProject"/);
   assert.doesNotMatch(page, /Plattformsanslutningar inväntar aktivering/);
   assert.match(page, /id="githubConnect"/);
   assert.match(page, /id="githubWorkspace"/);

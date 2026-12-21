@@ -619,7 +619,14 @@ test("Usage details are removed from the global header and live with project too
   assert.match(html, />Diff</);
   assert.match(html, />Terminal</);
   assert.match(html, />Förhandsvisning</);
+  assert.match(markup, /aria-label="Visa arbetsyta"/);
+  assert.match(markup, /aria-label="Stäng arbetsytan"/);
+  assert.doesNotMatch(markup, /aria-label="Visa förhandsvisning"/);
+  assert.match(appScript, /function renderDiff\(/);
+  assert.match(appScript, /workspacePanel\.restoreFromActivity\(activity\)/);
+  assert.match(appScript, /className=row\.startsWith\("\+ "\)\?"diff-add"/);
   assert.equal(decl(".workspace-panel", "padding-top"), "48px", "workspace tabs sit below the stage close control");
+  assert.equal(decl(".workspace-diff .diff-add", "color"), "#4fd6a0");
   assert.match(creditsScript, /header\.insertBefore\(stop,document\.getElementById\("headerOperatorState"\)\|\|null\)/);
   assert.doesNotMatch(markup, /id="creditsChip"/);
 });

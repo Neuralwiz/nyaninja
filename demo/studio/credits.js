@@ -79,7 +79,7 @@ function render(){
  root.dataset.running=running?"true":"false";
  const today=$("creditsChipToday");
  const showToday=snapshot?.connected&&Number.isFinite(snapshot.spentTodayUsd);
- today.hidden=!showToday;if(showToday)today.textContent="Idag "+usd(snapshot.spentTodayUsd);
+ today.hidden=!showToday;if(showToday)today.textContent="· Idag "+usd(snapshot.spentTodayUsd);
  $("creditsRemaining").textContent=snapshot?.connected&&Number.isFinite(snapshot.remainingUsd)?usd(snapshot.remainingUsd)+(snapshot.overdrawn?" (förbrukat över förbetalt)":""):"–";
  $("creditsToday").textContent=snapshot?.connected&&Number.isFinite(snapshot.spentTodayUsd)?usd(snapshot.spentTodayUsd)+(snapshot.spentTodayIncomplete?" (ofullständig)":""):"–";
  $("creditsMission").textContent=mission&&mission.total>0
