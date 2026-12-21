@@ -23,7 +23,7 @@ export const PLAYTEST_KEYS = Object.freeze({
   Tab: { key: 'Tab', code: 'Tab', virtualKeyCode: 9 },
   Digit5: { key: '5', code: 'Digit5', virtualKeyCode: 53 }
 });
-const FRAME_PRIORITY = ['start', 'attack-1', 'attack-2', 'contact-sheet', 'phone', 'moment-phone', 'moment-desktop', 'kill', 'boss', 'inventory', 'area', 'death', 'restart', 'attack-3', 'move', 'pause'];
+const FRAME_PRIORITY = ['start', 'attack-1', 'attack-2', 'contact-sheet', 'phone', 'readability-desktop', 'moment-phone', 'moment-desktop', 'kill', 'boss', 'inventory', 'area', 'death', 'restart', 'attack-3', 'move', 'pause'];
 const MAX_FRAMES = 14;
 const SHA256 = /^[a-f0-9]{64}$/;
 const safeLabel = value => /^[a-z0-9-]{1,32}$/.test(value);
