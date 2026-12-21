@@ -81,7 +81,7 @@ function setPreviewExpanded(expanded){
 }
 function closeProjectPreview(){
  previewGeneration++;cancelPreviewCapture();
- setPreviewExpanded(false);$("#studio").classList.remove("preview-active","play-chat-open","play-chat-hidden");$("#projectPreview").classList.remove("active");syncPlayChatChrome();$("#studioEmpty").hidden=studioHasContent();showChatSurface();$("#projectPreviewFrame").src="about:blank";previewRevision=null;previewInspectionRevision=null;pendingRuntimeError=null;clearTimeout(previewCaptureTimer);clearTimeout(runtimeErrorTimer);clearPreviewInspectionOffer();
+ setPreviewExpanded(false);$("#studio").classList.remove("preview-active","play-chat-open","play-chat-hidden");$("#projectPreview").classList.remove("active","browser-live");syncPlayChatChrome();$("#studioEmpty").hidden=studioHasContent();showChatSurface();restoreProjectPreviewSandbox();$("#projectPreviewFrame").src="about:blank";previewRevision=null;previewInspectionRevision=null;pendingRuntimeError=null;clearTimeout(previewCaptureTimer);clearTimeout(runtimeErrorTimer);clearPreviewInspectionOffer();
 }
 $("#closeProjectPreview").addEventListener("click",closeProjectPreview);
 $("#expandProjectPreview").addEventListener("click",()=>setPreviewExpanded(!$("#studio").classList.contains("preview-expanded")));
@@ -103,7 +103,7 @@ function showProjectPreview(revision,artifactUrl=null){
  if(artifactUrl!==null&&!target)return;
  if(!target&&hasRevision)target=new URL("/v1/projects/"+encodeURIComponent(projectId)+"/preview?revision="+revision,location.origin).href;
  if(!target)return;
- studioDismissed=false;setStudioOpen(true);
+ studioDismissed=false;setStudioOpen(true);$("#projectPreview").classList.remove("browser-live");restoreProjectPreviewSandbox();
  const keepPlayChat=previewSessionActive()&&$("#studio").classList.contains("play-chat-open");
  const revisionKey=hasRevision?revision:null;
  const frame=$("#projectPreviewFrame");
@@ -115,8 +115,32 @@ function showProjectPreview(revision,artifactUrl=null){
  setPreviewState(label+(hasRevision?" · revision "+revision:""));
  frame.src=target;
 }
+const PROJECT_PREVIEW_SANDBOX="allow-scripts allow-forms allow-modals allow-popups allow-downloads";
+function restoreProjectPreviewSandbox(){
+ const frame=$("#projectPreviewFrame");
+ if(frame)frame.setAttribute("sandbox",PROJECT_PREVIEW_SANDBOX);
+}
+function showBrowserLiveView(liveUrl,pageUrl){
+ let target;
+ try{target=liveUrl instanceof URL?new URL(liveUrl.href):new URL(String(liveUrl||""));}catch{return false;}
+ if(target.origin!=="https://live.browser.run")return false;
+ const frame=$("#projectPreviewFrame"),preview=$("#projectPreview");
+ if(!frame||!preview)return false;
+ // The project preview stays opaque-origin. Live View is a different, trusted origin and
+ // needs its own origin for the interactive session. It never receives the Studio origin.
+ frame.setAttribute("sandbox",PROJECT_PREVIEW_SANDBOX+" allow-same-origin allow-popups-to-escape-sandbox");
+ preview.classList.add("active","browser-live");
+ studioDismissed=false;setStudioOpen(true);
+ if(workspacePanel?.show)workspacePanel.show("preview");
+ let host="live.browser.run";
+ try{host=new URL(pageUrl||target.href).hostname.replace(/^www\./,"");}catch{}
+ setPreviewState("Live webbläsare · "+host,"working");
+ frame.src=target.href;
+ return true;
+}
 window.addEventListener("message",event=>{
  const frame=$("#projectPreviewFrame");
+ if($("#projectPreview").classList.contains("browser-live"))return;
  if(event.source!==frame.contentWindow||!event.data||typeof event.data.type!=="string"||!previewSessionActive())return;
  // Correlated captures are ephemeral chat context, not a runtime-health or repair receipt.
  if(typeof event.data.captureId==="string"&&(event.data.type==="nyaninja.preview.screenshot"||event.data.type==="nyaninja.preview.capture_failed")){
@@ -1130,7 +1154,7 @@ const workspacePanel=(()=>{
  const headers=()=>({"accept":"application/json","x-nyaninja-project-key":projectAccessKey});
  function hidePreviewOverlay(){
   if(!$("#projectPreview")?.classList.contains("active"))return;
-  setPreviewExpanded(false);$("#projectPreview").classList.remove("active");
+  setPreviewExpanded(false);$("#projectPreview").classList.remove("active","browser-live");
   syncPlayChatChrome();
  }
  function setTab(next){
@@ -1409,6 +1433,36 @@ function renderTerminalOutput(assistant,payload,{record=true,reveal=true}={}){
  details.querySelector("summary").textContent="Terminalutdata · "+count+(count===1?" kommando":" kommandon")+(payload?.exitCode===0?"":" · med fel");
  followChat();
 }
+function pageHost(value){
+ try{return new URL(String(value||"")).hostname.replace(/^www\./,"");}catch{return "";}
+}
+function ensureWebView(assistant){
+ if(!assistant)return null;
+ let card=assistant.querySelector(":scope > .web-view");
+ if(card)return card;
+ card=document.createElement("section");card.className="web-view";
+ const bar=document.createElement("header");bar.className="web-view-bar";
+ const host=document.createElement("span");host.className="web-view-host";
+ const title=document.createElement("span");title.className="web-view-title";
+ bar.append(host,title);
+ const shot=document.createElement("button");shot.type="button";shot.className="web-view-shot";shot.hidden=true;shot.setAttribute("aria-label","Visa webbsidan större");
+ const image=document.createElement("img");image.alt="";shot.append(image);
+ shot.addEventListener("click",()=>{if(image.src)openLedgerFrame(image.src,title.textContent||"Webbläsaren");});
+ card.append(bar,shot);assistant.append(card);
+ return card;
+}
+function updateWebView(assistant,{src,caption,pageUrl}={}){
+ const card=ensureWebView(assistant);if(!card)return null;
+ const shot=card.querySelector(".web-view-shot"),image=shot?.querySelector("img");
+ if(src&&image){image.src=src;image.alt=caption||"Webbsida";shot.hidden=false;}
+ const host=pageHost(pageUrl);
+ const hostNode=card.querySelector(".web-view-host");
+ if(hostNode&&host)hostNode.textContent=host;
+ const title=card.querySelector(".web-view-title");
+ const pageTitle=String(caption||"").replace(/^Webbläsaren ·\s*/,"");
+ if(title){title.textContent=pageTitle;title.hidden=!pageTitle;}
+ return card;
+}
 function renderAgentScreenshot(assistant,payload){
  const mediaType=payload?.mediaType,data=payload?.data;
  if(!["image/png","image/jpeg","image/webp"].includes(mediaType)||typeof data!=="string"||
@@ -1418,20 +1472,18 @@ function renderAgentScreenshot(assistant,payload){
   ?"Webbläsaren kunde inte nå sidan"
   :rawTitle&&rawTitle.toLowerCase()!=="browser run screenshot"?rawTitle:"Skärmbild från webbläsaren";
  const src="data:"+mediaType+";base64,"+data;
+ updateWebView(assistant,{src,caption,pageUrl:typeof payload.pageUrl==="string"?payload.pageUrl:""});
  const turn=assistant?._turn;
- // The picture belongs to the browser step that took it, as a small thumbnail on that row.
+ // The picture belongs to the browser step that took it, as a small thumbnail on that row,
+ // and to the one web view in the conversation, which updates in place.
  const step=turn?[...turn.steps.querySelectorAll(".turn-step")].reverse().find(li=>/^browser_/.test(li._toolName||"")&&!li.querySelector(".turn-step-thumb")):null;
  if(step){
   const thumb=document.createElement("button");thumb.type="button";thumb.className="turn-step-thumb";thumb.setAttribute("aria-label","Visa skärmbilden: "+caption);
   const image=document.createElement("img");image.alt="";image.src=src;thumb.append(image);
   thumb.addEventListener("click",event=>{event.preventDefault();openLedgerFrame(src,caption);});
-  step.append(thumb);progress.shot=src;progress.caption=caption;renderProgressPanel();followChat();return;
+  step.append(thumb);
  }
- const figure=document.createElement("figure");figure.className="agent-screenshot";
- const image=document.createElement("img");image.alt="Skärmbild från NyaNinjas webbläsare";image.loading="lazy";image.src=src;
- const figcaption=document.createElement("figcaption");figcaption.textContent=caption;
- figure.append(image,figcaption);
- (turn?.panel||assistant).append(figure);progress.shot=src;progress.caption=caption;renderProgressPanel();followChat();
+ progress.shot=src;progress.caption=caption;renderProgressPanel();followChat();
 }
 const LEDGER_STATUS={proven:{icon:"✓",word:"Bevisad"},failed:{icon:"✕",word:"Fungerar inte"},not_implemented:{icon:"–",word:"Saknas"},not_run:{icon:"○",word:"Inte testad"}};
 const LEDGER_FRAME_TEXT={start:"Start",move:"Rörelse",chase:"Fiender jagar","attack-1":"Attack","attack-2":"Träff","attack-3":"Attack",kill:"Besegrad",pickup:"Loot",inventory:"Inventarie",equip:"Utrustning",area:"Nytt område",boss:"Boss",pause:"Paus",death:"Död",restart:"Omstart","contact-sheet":"All grafik",moment:"Stor stund","moment-phone":"Stor stund · mobil","moment-desktop":"Stor stund · dator",spin:"Snurr",win:"Vinst",bonus:"Bonus"};
@@ -1779,7 +1831,10 @@ function endHandoffWaiting(state){
  if(handoff.assistant?._turn)renderTurnMeta(handoff.assistant._turn);
  if(card?.isConnected&&state){card.dataset.state=state;card._title.textContent=state==="released"?"Du är klar · NyaNinja fortsätter":"Överlämningen avslutades";card._message.textContent=state==="released"?"Webbläsaren är tillbaka hos NyaNinja.":"Körningen avslutades medan den väntade på dig.";card._status.textContent=state==="released"?"NyaNinja tog över igen i samma webbläsarsession. Du kan fortsätta titta via Ta över webbläsaren.":"Körningen avslutades medan den väntade på dig.";card._actions.replaceChildren();}
 }
-async function releaseHandoff(message){
+function ownerStillHoldsBrowser(signal){
+ return pendingHandoff?.card?.dataset.state==="waiting"&&signal?.aborted!==true;
+}
+async function releaseHandoff(message,{silent=false}={}){
  const handoff=pendingHandoff;if(!handoff)return false;
  const text=String(message||"Klar").trim().slice(0,2000)||"Klar";
  for(const button of handoff.card.querySelectorAll("button.button-primary"))button.disabled=true;
@@ -1787,8 +1842,10 @@ async function releaseHandoff(message){
  try{
   const response=await fetch("/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(handoff.missionId)+"/handoff/release",{method:"POST",headers:{"content-type":"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",body:JSON.stringify({message:text,handoffId:handoff.handoffId||undefined})});
   if(!response.ok)throw new Error("HTTP_"+response.status);
-  const log=$("#chatLog"),assistant=handoff.assistant,item=addChatMessage("user",text);
-  if(assistant?.isConnected){log.insertBefore(item,assistant.nextSibling);}
+  if(!silent){
+   const log=$("#chatLog"),assistant=handoff.assistant,item=addChatMessage("user",text);
+   if(assistant?.isConnected){log.insertBefore(item,assistant.nextSibling);}
+  }
   // The released stream event can arrive before this status write. Keep the
   // confirmed same-session handoff text instead of restoring the waiting line.
   if(handoff.card.dataset.state!=="released")handoff.card._status.textContent="Mottaget · NyaNinja tar över…";
@@ -1805,24 +1862,30 @@ function renderBrowserHandoff(assistant,payload){
  let liveUrl;
  try{liveUrl=new URL(raw);if(liveUrl.origin!=="https://live.browser.run")return;liveUrl.pathname="/ui/view";liveUrl.searchParams.set("mode","tab");}catch{return;}
  const waiting=payload.waiting===true&&typeof (payload.missionId||activeMissionId)==="string";
- let panel=assistant._handoffCard;
- if(!panel||!panel.isConnected){
-  panel=document.createElement("section");panel.className="browser-handoff";panel.setAttribute("aria-live","polite");
+ const panel=ensureWebView(assistant);
+ if(!panel)return;
+ panel.classList.add("browser-handoff");panel.setAttribute("aria-live","polite");
+ if(!panel._title){
   const title=document.createElement("strong"),message=document.createElement("p"),meta=document.createElement("div"),actions=document.createElement("div"),status=document.createElement("p");
   meta.className="handoff-meta";actions.className="handoff-actions";status.className="handoff-status";
-  panel.append(title,message,meta,actions,status);assistant.append(panel);
-  panel._title=title;panel._message=message;panel._meta=meta;panel._actions=actions;panel._status=status;assistant._handoffCard=panel;
+  panel.append(title,message,meta,actions,status);
+  panel._title=title;panel._message=message;panel._meta=meta;panel._actions=actions;panel._status=status;
  }
+ assistant._handoffCard=panel;
  panel.dataset.state=waiting?"waiting":"handed_over";
  panel._title.textContent=waiting?"Din tur i webbläsaren":"Öppna webbläsaren";
  panel._message.textContent=waiting
   ?"Logga in eller slutför steget i webbläsaren. Uppdraget är pausat och fortsätter här när du är klar."
   :"NyaNinja behöver att du slutför ett steg i webbläsaren.";
  let host="Säker webbläsarsession";
- try{host=new URL(payload.pageUrl||liveUrl.href).hostname.replace(/^www\\./,"");}catch{}
+ try{host=new URL(payload.pageUrl||liveUrl.href).hostname.replace(/^www\./,"");}catch{}
  panel._meta.textContent=host;
- const take=document.createElement("button");take.type="button";take.className="button-primary handoff-open";take.textContent="Öppna webbläsaren";
- take.addEventListener("click",()=>window.open(liveUrl.href,"_blank","noopener,noreferrer"));
+ const hostNode=panel.querySelector(".web-view-host");
+ if(hostNode)hostNode.textContent=host;
+ const take=document.createElement("button");take.type="button";take.className="button-primary handoff-takeover";take.textContent="Ta över";
+ take.addEventListener("click",()=>{showBrowserLiveView(liveUrl,payload.pageUrl);});
+ const open=document.createElement("button");open.type="button";open.className="secondary handoff-open";open.textContent="Öppna i egen flik";
+ open.addEventListener("click",()=>window.open(liveUrl.href,"_blank","noopener,noreferrer"));
  const done=document.createElement("button");done.type="button";done.className=waiting?"secondary handoff-return":"button-primary";
  if(waiting){
   done.textContent="Jag är klar";done.addEventListener("click",()=>releaseHandoff("Klar"));
@@ -1836,7 +1899,7 @@ function renderBrowserHandoff(assistant,payload){
   done.addEventListener("click",()=>{const input=$("#commandInput");input.value="Jag är klar med inloggningen. Fortsätt automatiskt där du pausade i samma webbläsarsession.";$("#commandForm").requestSubmit();});
   panel._status.textContent="";
  }
- panel._actions.replaceChildren(...[take,done,panel._stop].filter(Boolean));
+ panel._actions.replaceChildren(...[take,open,done,panel._stop].filter(Boolean));
  followChat();
 }
 function updateComposerContext(hasImage){
@@ -2743,7 +2806,7 @@ async function resumeInterruptedChat(pendingRun,assistant,attempt=0,{explicit=fa
    }else{finishTurn(assistant,{state:"warning",text:"Inget svar sparades"});setPlainBody(body,"Körningen avslutades utan ett sparat svar"+(error?.code&&/^[A-Z0-9_]{3,80}$/.test(error.code)?" ("+error.code+")":"")+". Ingenting körs nu. Skicka meddelandet igen om du vill att NyaNinja gör om det.");}
   }catch{finishTurn(assistant,{state:"error",text:"Historiken gick inte att läsa"});setPlainBody(body,"Historiken kunde inte läsas, så ingen ny körning startades. Försök igen om en stund.");}
  }
- finally{endHandoffWaiting("ended");if(activeChatController===controller)activeChatController=null;setComposerBusy(false);if(recoveringMissionRunId===pendingRun.runId)recoveringMissionRunId=null;}
+ finally{if(!ownerStillHoldsBrowser(signal))endHandoffWaiting("ended");if(activeChatController===controller)activeChatController=null;setComposerBusy(false);if(recoveringMissionRunId===pendingRun.runId)recoveringMissionRunId=null;}
 }
 let chatRestoreGeneration=0;
 async function restoreChatSession({showError=false}={}){
@@ -3464,7 +3527,7 @@ async function recoverDroppedTurn({assistant,body,message,clientMessageId,image,
  }
 }
 $("#commandForm").addEventListener("submit",async e=>{
- e.preventDefault();const form=e.currentTarget,input=$("#commandInput"),message=input.value.trim();
+ e.preventDefault();const form=e.currentTarget,input=$("#commandInput");let message=input.value.trim();
  const resumedFreshProjectDraft=resumingFreshProjectDraft;resumingFreshProjectDraft=false;
  // The same button stops a running turn.
  if(form.dataset.mode==="stop"){stopActiveRun();return;}
@@ -3473,7 +3536,15 @@ $("#commandForm").addEventListener("submit",async e=>{
  if(namedGame&&!await verifyNamedGame(namedGame,message,resumedFreshProjectDraft))return;
  if(!submitNewProjectPrompt(message,resumedFreshProjectDraft))return;
  showChatSurface();
- if(pendingHandoff){if(await releaseHandoff(message||"Klar")){input.value="";fitComposer();}return;}
+ if(pendingHandoff){
+  const text=message||"Klar";
+  const listening=Boolean(activeChatController);
+  if(!await releaseHandoff(text,{silent:!listening}))return;
+  input.value="";fitComposer();
+  if(listening)return;
+  endHandoffWaiting("released");
+  message=text;
+ }
  if((!message&&!pendingScreenshot)||form.classList.contains("busy"))return;
  setComposerBusy(true);
  let image=pendingScreenshot;
@@ -3522,7 +3593,7 @@ $("#commandForm").addEventListener("submit",async e=>{
    setPlainBody(body,String(error?.message||error||"Okänt fel"));
   }
  }
- finally{endHandoffWaiting("ended");if(activeChatController===controller)activeChatController=null;setComposerBusy(false);if(!window.matchMedia("(hover: none)").matches)input.focus();}
+ finally{if(!ownerStillHoldsBrowser(signal))endHandoffWaiting("ended");if(activeChatController===controller)activeChatController=null;setComposerBusy(false);if(!window.matchMedia("(hover: none)").matches)input.focus();}
  if(!signal.aborted)await maybeContinueAuthorizedMission();
 });
 $("#jumpToLatest").addEventListener("click",()=>{$("#chatLog")._pinned=true;followChat(true);});

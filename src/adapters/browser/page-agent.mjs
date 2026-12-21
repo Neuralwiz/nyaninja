@@ -1138,9 +1138,11 @@ export function buildActProgram(action) {
  * demonstrably work. The risk policy and the verifier run inside the program, below the model:
  * an action the policy would pause or block is not performed and ends the sequence.
  */
-export function buildSequenceProgram(actions, { classify, verify, consequential, harmless }) {
+export function buildSequenceProgram(actions, { classify, verify, consequential, harmless, chrome = null }) {
+  const chromeSource = chrome?.source ?? '(?!)';
+  const chromeFlags = chrome?.flags ?? 'u';
   return `async () => {${PRELUDE}${ENGINE}
-  const RISK_LABELS = { consequential: new RegExp(${JSON.stringify(consequential.source)}, ${JSON.stringify(consequential.flags)}), harmless: new RegExp(${JSON.stringify(harmless.source)}, ${JSON.stringify(harmless.flags)}) };
+  const RISK_LABELS = { consequential: new RegExp(${JSON.stringify(consequential.source)}, ${JSON.stringify(consequential.flags)}), harmless: new RegExp(${JSON.stringify(harmless.source)}, ${JSON.stringify(harmless.flags)}), chrome: new RegExp(${JSON.stringify(chromeSource)}, ${JSON.stringify(chromeFlags)}) };
   const classify = ${classify.toString()};
   const verify = ${verify.toString()};
   const actions = ${JSON.stringify(actions)};

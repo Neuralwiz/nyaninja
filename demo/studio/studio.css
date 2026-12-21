@@ -1029,6 +1029,53 @@ svg { display: block; }
 .agent-screenshot img { display: block; width: 100%; height: auto; max-height: 320px; object-fit: contain; border-radius: var(--radius-md); background: var(--ink-0); box-shadow: 0 0 0 1px var(--line-2); }
 .agent-screenshot figcaption { margin-top: 7px; color: var(--text-3); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 
+/* One live page in the conversation. Later screenshots replace this frame instead of stacking. */
+.web-view {
+  display: grid;
+  gap: 0;
+  margin-top: 14px;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  background: var(--ink-1);
+  box-shadow: 0 0 0 1px var(--line-2);
+}
+.web-view-bar {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line-1);
+}
+.web-view-host { flex: 0 1 auto; color: var(--text-1); font-size: var(--fs-xs); font-weight: 650; }
+.web-view-title {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  font-weight: 450;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.web-view-title[hidden], .web-view-shot[hidden] { display: none; }
+.web-view-shot {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: var(--ink-0);
+  cursor: zoom-in;
+}
+.web-view-shot img {
+  display: block;
+  width: 100%;
+  max-height: min(52vh, 440px);
+  object-fit: contain;
+  object-position: top center;
+  background: var(--ink-0);
+}
+
 /* 7. Evidence cards -------------------------------------------------------- */
 .chat-receipt {
   display: inline-flex;
@@ -1127,6 +1174,18 @@ svg { display: block; }
   background: transparent;
   box-shadow: none;
 }
+.browser-handoff.web-view {
+  gap: 10px;
+  padding: 0 0 12px;
+  border-left: 0;
+  background: var(--ink-1);
+  box-shadow: 0 0 0 1px var(--line-2);
+}
+.browser-handoff.web-view > strong,
+.browser-handoff.web-view > p,
+.browser-handoff.web-view .handoff-meta,
+.browser-handoff.web-view .handoff-actions { padding-right: 14px; padding-left: 14px; }
+.browser-handoff.web-view > strong { padding-top: 2px; }
 .browser-handoff > strong { display: flex; align-items: center; gap: 8px; color: var(--text-1); font-size: var(--fs-md); font-weight: 600; letter-spacing: -.01em; }
 .browser-handoff > strong::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
 .browser-handoff p { margin: 0; max-width: 58ch; color: var(--text-2); font-size: var(--fs-sm); line-height: 1.6; }

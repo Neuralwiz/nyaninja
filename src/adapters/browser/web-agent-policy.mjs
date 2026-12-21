@@ -127,8 +127,11 @@ const word = alternatives => new RegExp('(?<![\\p{L}\\p{N}])(?:' + alternatives 
 const CONSEQUENTIAL_LABEL = word('skicka|send|submit|posta|post|publicera|publish|tweet|dela|share|köp|köpa|buy|purchase|beställ|beställning|order|place order|betala|pay|payment|checkout|kassan|slutför köp|radera|ta bort|delete|remove|erase|rensa|töm|återställ|nollställ|clear|empty|reset|revoke|disconnect|deaktivera|inaktivera|disable|bekräfta|confirm|signera|boka|book|reserve|reservera|överför|transfer|swisha|donera|donate|prenumerera|subscribe|unsubscribe|avsluta konto|avsluta prenumeration|cancel|cancel subscription|cancel order|close account|bet|wager|raise|call|check|all-in|all in|ante|stake|fold|rebuy|re-buy|re buy|satsa|höj|hoj|syn|lägg dig|lagg dig|cashout|cash out|deposit|withdraw|buy chips|purchase chips|top up|recharge');
 // Only clearly low-impact query controls are label-allowlisted. Other actions are classified from live structure.
 const HARMLESS_LABEL = word('sök|search|filter|filtrera|sortera|sort');
+// Browser chrome the owner does not need to approve: closing a layer, paging, or going back.
+// A POST submit or a consequential label still pauses, even when the visible word is one of these.
+const ROUTINE_CHROME_LABEL = word('stäng|close|dismiss|dölj|hide|nästa|föregående|previous|next|tillbaka|back|visa mer|show more|expandera|expand|kollapsa|collapse');
 /** The label rules, exported so the in-browser sequence program enforces exactly the same policy. */
-export const RISK_LABELS = Object.freeze({ consequential: CONSEQUENTIAL_LABEL, harmless: HARMLESS_LABEL });
+export const RISK_LABELS = Object.freeze({ consequential: CONSEQUENTIAL_LABEL, harmless: HARMLESS_LABEL, chrome: ROUTINE_CHROME_LABEL });
 
 /**
  * Deterministic risk class for one action against the real target described by the page.
@@ -168,7 +171,8 @@ export function classifyBrowserActionRisk({ action, target = null, pageUrl = '',
     const structurallyRoutine = safeHttpLink || target.role === 'tab' ||
       Boolean(target.hasPopup) || target.expanded === true || target.expanded === false ||
       Boolean(target.form?.search) || Boolean(target.form?.password) ||
-      (submits && target.form?.method === 'get');
+      (submits && target.form?.method === 'get') ||
+      (!submits && !consequentialLabel && labels.chrome?.test(label) === true);
     if (buttonLike && !structurallyRoutine && !consequentialLabel && !labels.harmless.test(label)) {
       reasons.push('AMBIGUOUS_ACTIVATION');
     }
@@ -283,6 +287,38 @@ const SCREENSHOT_NEGATION = /\b(?:ingen|inte|kunde inte|saknas|no|not|could not|
 export function claimsScreenshot(text) {
   const value = String(text ?? '');
   return SCREENSHOT_CLAIM.test(value.replace(new RegExp(SCREENSHOT_NEGATION.source, 'gi'), ''));
+}
+
+const LOGIN_SUCCESS_CLAIM = /(?:\b(?:du|jag) är inloggad\b|\binloggningen (?:lyckades|är klar|gick igenom)\b|\bjag har loggat in\b|\blogin (?:succeeded|is complete|lyckades)\b|\byou are (?:now )?(?:signed|logged) in\b|\bsigned in successfully\b)/iu;
+const LIVE_HANDOFF_CLAIM = /(?:\blive view (?:är öppen|is open)\b|\bopened (?:a )?live view\b|\bväntar på dig i webbläsaren\b|\bthe owner is waiting in the browser\b|\bdu kan logga in i (?:den öppna )?webbläsaren\b)/iu;
+
+/** True when prose asserts that a login already succeeded. An instruction to log in does not count. */
+export function claimsLoginSuccess(text) {
+  return LOGIN_SUCCESS_CLAIM.test(String(text ?? ''));
+}
+
+/** True when prose asserts that a Live View handoff is open for the owner. */
+export function claimsLiveHandoff(text) {
+  return LIVE_HANDOFF_CLAIM.test(String(text ?? ''));
+}
+
+/** True only after a released handoff and a later successful observation of the same browser. */
+export function hasPostHandoffObservation(receipts) {
+  let released = false;
+  for (const receipt of Array.isArray(receipts) ? receipts : []) {
+    if (receipt?.kind !== 'tool' || receipt.status !== 'ok') continue;
+    if (receipt.name === 'browser_handoff' && receipt.output?.status === 'released') released = true;
+    else if (released && ['browser_snapshot', 'browser_read', 'browser_site_audit'].includes(receipt.name) && receipt.output?.status === 'ok') return true;
+  }
+  return false;
+}
+
+/** True only when this run actually opened a Live View handoff and is waiting or has been released. */
+export function hasLiveHandoff(receipts) {
+  return (Array.isArray(receipts) ? receipts : []).some(receipt =>
+    receipt?.kind === 'tool' && receipt.name === 'browser_handoff' && receipt.status === 'ok' &&
+    receipt.output?.handoffRequired === true &&
+    (receipt.output?.status === 'still_waiting' || receipt.output?.status === 'released'));
 }
 
 /** True only when a journaled tool receipt shows a screenshot that was actually delivered to chat. */

@@ -306,7 +306,7 @@ export function createBrowserTools({
       }
       worldState.invalidate('active');
       const raw = await runScopedBrowser(buildSequenceProgram(actions, {
-        classify: classifyBrowserActionRisk, verify: verifyBrowserAct, consequential: RISK_LABELS.consequential, harmless: RISK_LABELS.harmless
+        classify: classifyBrowserActionRisk, verify: verifyBrowserAct, consequential: RISK_LABELS.consequential, harmless: RISK_LABELS.harmless, chrome: RISK_LABELS.chrome
       }));
       const evidence = evidenceOf(raw);
       const payload = evidence?.nyaninja;
