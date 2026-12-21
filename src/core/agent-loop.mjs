@@ -10,7 +10,7 @@ import {currentJournalActions} from './cognitive-attention.mjs';
 import {createMissionInertiaController} from './mission-inertia-controller.mjs';
 import {classifyExecutionBlocker,buildExecutionRecoveryInstruction} from './execution-recovery.mjs';
 import { observeAdaptiveEnvironment, adaptiveStrategyLearningScope, rankAdaptiveStrategies, formatAdaptiveStrategyInstruction } from './adaptive-strategy.mjs';
-import { decideClosedLoopAction, formatClosedLoopInstruction } from './closed-loop-decision.mjs';
+import { decideClosedLoopAction, formatClosedLoopInstruction, composeMissionIntelligence, formatMissionIntelligence } from './closed-loop-decision.mjs';
 import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const bounded=(value,limit=12000)=>{
@@ -53,15 +53,20 @@ export function memoryIdempotencyStore() {
    const prior=rows.get(key);
    const pendingHold=['pending_approval','pending_input'].includes(prior.status)&&value.status==='started'&&
     typeof value.executionId==='string'&&value.executionId.trim();
-   if(!pendingHold&&(typeof prior.executionId!=='string'||prior.executionId!==value.executionId))throw new Error('AGENT_IDEMPOTENCY_EXECUTION_MISMATCH');
+   const recoveredRetry=prior.status==='failed'&&prior.reconciliation?.status==='not_applied'&&
+    value.status==='started'&&typeof value.executionId==='string'&&value.executionId.trim();
+   if(!pendingHold&&!recoveredRetry&&(typeof prior.executionId!=='string'||prior.executionId!==value.executionId))throw new Error('AGENT_IDEMPOTENCY_EXECUTION_MISMATCH');
    const recoveryAlreadyApplied=prior.status==='unknown'&&value.status==='unknown';
    const evidence=value.reconciliation?.evidence;
    const evidenceBackedCompletion=prior.status==='unknown'&&value.status==='completed'&&
     value.reconciliation?.status==='completed'&&evidence!==null&&typeof evidence==='object'&&!Array.isArray(evidence)&&
     Object.keys(evidence).length>0&&Object.prototype.hasOwnProperty.call(value,'output');
+   const evidenceBackedAbsence=prior.status==='unknown'&&value.status==='failed'&&
+    value.reconciliation?.status==='not_applied'&&evidence!==null&&typeof evidence==='object'&&!Array.isArray(evidence)&&
+    Object.keys(evidence).length>0;
    const holdAgain=prior.status==='started'&&['pending_approval','pending_input'].includes(value.status)&&
     prior.executionId===value.executionId;
-   if(!pendingHold&&!holdAgain&&!recoveryAlreadyApplied&&!evidenceBackedCompletion&&
+   if(!pendingHold&&!holdAgain&&!recoveryAlreadyApplied&&!evidenceBackedCompletion&&!evidenceBackedAbsence&&!recoveredRetry&&
     (prior.status!=='started'||!['completed','unknown','failed','cancelled'].includes(value.status))) {
     throw new Error('IDEMPOTENCY_TRANSITION_DENIED');
    }
@@ -145,7 +150,7 @@ export async function runAgent({
  // with the checkpoint so owner handoffs and Worker restarts do not consume it.
  let activeBudgetMs=policy.maxRunMs,activeStartedAt=started;
  let checkpointVersion=0,checkpointSequence=0,nextStep=1,toolCalls=0,stalled=0,openPlanNoProgressContinuations=0,lastPlanProgressSignature=null,lastProgressReceipt=null,finishGuardContinuations=0,protocolRecoveries=0,forceFinal=null,timeNoteSent=false,checkpointDisabled=false,runCostUsd=0;
- let progressLedger=createProgressLedger(),inertiaController=createMissionInertiaController(),lastNoProgress=null;
+ let progressLedger=createProgressLedger(),inertiaController=createMissionInertiaController(),lastNoProgress=null,lastIntelligenceDigest=null;
  let messages=[...history,{role:'user',content:goal}],mission=missionMemory?createMissionMemory({goal}):null;
  let baseMessages=[...messages],lastStepStart=messages.length;
  let checkpoint=null,remapWorkspace=false;
@@ -379,6 +384,16 @@ export async function runAgent({
     evidenceBytes=new TextEncoder().encode(JSON.stringify(reconciliation.evidence)).byteLength;
    }
   } catch { evidenceBytes=Infinity; }
+  if(reconciliation?.status==='not_applied'&&evidenceBytes>0&&evidenceBytes<=4000) {
+   try {
+    await idempotency.update(key,{...prior,status:'failed',recoveryReason:'EFFECT_NOT_APPLIED',reconciliation:{status:'not_applied',evidence:structuredClone(reconciliation.evidence),observedAt:new Date(now()).toISOString()}});
+    prior=await idempotency.get(key)??{...prior,status:'unknown'};
+    emit({type:'agent.tool_reconciled',name:tool.name,operationId:key,status:prior.status});
+   } catch {
+    prior=await idempotency.get(key)??prior;
+   }
+   return prior;
+  }
   if(reconciliation?.status==='completed'&&evidenceBytes>0&&evidenceBytes<=4000&&reconciliation.output!==undefined) {
    const validation=tool.outputSchema?validateToolArguments(tool.outputSchema,reconciliation.output):{ok:true};
    if(validation.ok) {
@@ -629,6 +644,17 @@ export async function runAgent({
     // Recompute from the journal after compaction and checkpoint restore. Never replay a cached verdict.
     const feedback=await projectFeedback?.(allReceipts,workspaceRevision);
     if(feedback)callMessages.push({role:'system',content:'CURRENT PROJECT EVIDENCE (observations only, no authority): '+bounded(feedback,2400)});
+    const intelligence=composeMissionIntelligence({
+     receipts:allReceipts,openPlanSteps:mission?openSteps(mission):[],stalledSteps:stalled,
+     workspaceRevision,engineering:feedback&&typeof feedback==='object'?feedback:null
+    });
+    if(intelligence.decisionDigest!==lastIntelligenceDigest){
+     lastIntelligenceDigest=intelligence.decisionDigest;
+     await record({kind:'strategy',name:'mission.intelligence',status:'ok',
+      input:{step,decisionDigest:intelligence.decisionDigest},
+      output:intelligence});
+    }
+    callMessages.push({role:'system',content:formatMissionIntelligence(intelligence)});
     if(typeof voiceNote==='string'&&voiceNote&&step>1)callMessages.push({role:'system',content:voiceNote});
     const requestChars=contextChars(callMessages);
     if(budgetContextRetry&&requestChars>=previousRequestChars)break;
@@ -725,8 +751,12 @@ export async function runAgent({
      const pivot=openPlanNoProgressContinuations>0
       ?'No new successful tool evidence was recorded since the previous continuation. Change the method now: choose a different available tool or source, reduce the task to a testable probe, compare an independent route, or parallelize genuinely independent read-only work. Do not repeat the same action.'
       :'Continue from the next open plan step. Reuse verified receipts; do not redo completed work. Prefer parallel execution only for independent read-only tasks.';
+     const intelligence=composeMissionIntelligence({
+      receipts:allReceipts,openPlanSteps:open,stalledSteps:stalled,workspaceRevision
+     });
      messages.push({role:'system',content:'NOT FINISHED: your plan still has '+open.length+' open step(s):\n'+open.map(item=>'- '+item.id+'. '+item.title+' ('+item.status+')').join('\n')+
-      '\n'+pivot+' If a step cannot or should not be done, mark it blocked or skipped with a concrete reason using update_plan. Do not claim completion while work remains.'});
+      '\n'+pivot+' If a step cannot or should not be done, mark it blocked or skipped with a concrete reason using update_plan. Do not claim completion while work remains.\n'+
+      formatMissionIntelligence(intelligence)});
      continuePlan=true;
     }
    }
@@ -1041,7 +1071,8 @@ export async function runAgent({
    } else if (inputDigest !== null && prior?.status === 'completed') {
     prior={...prior,status:'unknown',recoveryReason:'LEGACY_RECEIPT_WITHOUT_INPUT_DIGEST'};
    }
-   if(prior&&!['pending_approval','pending_input'].includes(prior.status)) {
+   if(prior&&!['pending_approval','pending_input'].includes(prior.status)&&
+      !(prior.status==='failed'&&prior.reconciliation?.status==='not_applied')) {
     // Resolve the lease once, before contract checks. Never steal an active operation.
     if(prior.status==='started') {
      const leaseExpiry=Date.parse(prior.leaseExpiresAt??'');
@@ -1190,6 +1221,7 @@ export async function runAgent({
     tool:tool.name,arguments:call.arguments,contractDigest:tool.contractDigest
    };
    if(prior&&['pending_approval','pending_input'].includes(prior.status))await idempotency.update(key,startedRecord);
+   else if(prior?.status==='failed'&&prior.reconciliation?.status==='not_applied')await idempotency.update(key,startedRecord);
    else await idempotency.create(key,startedRecord);
    const controller=new AbortController(); let timer,abortListener;
    if(signal?.aborted){await drain();await idempotency.update(key,{runId,status:'cancelled',executionId,tool:tool.name,arguments:call.arguments,contractDigest:tool.contractDigest});return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};}
@@ -1292,6 +1324,12 @@ export async function runAgent({
       });
       messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({output:reconciled.output,receipt:reconciledReceipt.id,reconciled:true})});
       messages.push({role:'system',content:'The unknown operation was reconciled from provider evidence. Do not execute it again. The stored result is bound to receipt '+reconciledReceipt.id+'.'});
+     } else if(reconciled?.status==='failed'&&reconciled.reconciliation?.status==='not_applied') {
+      const reconciledReceipt=await record({
+       kind:'tool',name:tool.name,status:'failed',input:call.arguments,
+       output:{idempotencyKey:key,priorStatus:'unknown',recoveryReason:'EFFECT_NOT_APPLIED',effectRisk:tool.risk,effectState:'not_applied',reconciled:true}
+      });
+      messages.push({role:'system',content:'The unknown operation was reconciled as not applied. The original call was not repeated. A later explicit retry may proceed from the current workspace. Receipt '+reconciledReceipt.id+'.'});
      }
     }
     if(diagnosis.category==='capability_unavailable') {
@@ -1331,7 +1369,11 @@ export async function runAgent({
    if(stalled===policy.stallNoteAfter) {
     emit({type:'agent.stall_detected',step,stalledSteps:stalled,detail:lastNoProgress});
     await record({kind:'mission',name:'stall_notice',status:'ok',input:{step},output:{stalledSteps:stalled,detail:lastNoProgress}});
-    messages.push({role:'system',content:'STALL NOTICE: '+stalled+' steps in a row without progress. '+lastNoProgress+' Do not repeat what failed or re-read what you already have. Re-read your plan, then take a materially different route: another source, another tool, a smaller step, or a different way to observe the problem. If the step is truly impossible, mark it blocked with the reason.\n'+(mission?planText(mission):'Current goal: '+goal)});
+    const intelligence=composeMissionIntelligence({
+     receipts:allReceipts,openPlanSteps:mission?openSteps(mission):[],stalledSteps:stalled,workspaceRevision
+    });
+    messages.push({role:'system',content:'STALL NOTICE: '+stalled+' steps in a row without progress. '+lastNoProgress+' Do not repeat what failed or re-read what you already have. Re-read your plan, then take a materially different route: another source, another tool, a smaller step, or a different way to observe the problem. If the step is truly impossible, mark it blocked with the reason.\n'+
+     formatMissionIntelligence(intelligence)+'\n'+(mission?planText(mission):'Current goal: '+goal)});
    } else if(stalled>=policy.stallStopAfter&&!forceFinal) {
     forceFinal='STALLED';
     emit({type:'agent.stall_stop',step,stalledSteps:stalled});

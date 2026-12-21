@@ -71,6 +71,8 @@ jobs:
           retention-days: 14
       - name: Run closed repair acceptance and create Change Capsule
         run: npm run repair:acceptance
+      - name: Run bounded adaptive mission acceptance
+        run: npm run mission:acceptance
       - name: Upload Change Capsule
         if: always()
         uses: actions/upload-artifact@v4

@@ -139,6 +139,7 @@ export function currentJournalActions(entries) {
       const operation = digest({ name: entry.name, contract: entry.contractDigest, key });
       if (entry.status === 'duplicate' && entry.output.priorStatus === 'completed' &&
           (entry.output.reconciled === true || latest.get(operation)?.entry.status === 'in_progress')) latest.delete(operation);
+      if (entry.status === 'failed' && entry.output.reconciled === true && entry.output.effectState === 'not_applied') latest.delete(operation);
       if (['unknown', 'in_progress'].includes(entry.status) && entry.output.effectRisk !== 'read') {
         latest.set(operation, { entry, index, status: 'unknown', pendingEffect: true });
         continue;

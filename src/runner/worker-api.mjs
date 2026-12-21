@@ -4210,6 +4210,20 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         const result = await projectCoordinator.writeWorkspaceFile({ path, content, mode, expectedSha256, missionRunFence: currentMissionRunFence() });
         emit({ type: 'workspace.write_completed', path, sha256: result.sha256, version: result.version });
         return result;
+      },
+      reconcile: async ({ path, content, mode, expectedSha256 }, { operationId }) => {
+        if (typeof projectCoordinator.readWorkspaceFile !== 'function') return { status: 'unknown', evidence: { operationId, state: 'unreadable' } };
+        let file = null;
+        try { file = await projectCoordinator.readWorkspaceFile({ path, offset: 0, maxChars: 1 }); } catch { file = null; }
+        const currentSha = typeof file?.sha256 === 'string' ? file.sha256 : null;
+        const intendedSha = createHash('sha256').update(String(content ?? '')).digest('hex');
+        if (currentSha === intendedSha) {
+          return { status: 'completed', output: { path, sha256: currentSha, reconciled: true }, evidence: { operationId, path, state: 'committed', sha256: currentSha } };
+        }
+        if ((mode === 'create' && currentSha === null) || (typeof expectedSha256 === 'string' && currentSha === expectedSha256) || (expectedSha256 === null && currentSha === null)) {
+          return { status: 'not_applied', evidence: { operationId, path, state: 'not_applied', sha256: currentSha } };
+        }
+        return { status: 'unknown', evidence: { operationId, path, state: 'ambiguous', sha256: currentSha } };
       }
     });
     registry.register({

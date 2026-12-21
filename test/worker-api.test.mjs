@@ -1877,8 +1877,8 @@ test('chat injects source-bound prior project memory and journals its retrieval'
     assert.equal(typeof started.payload.attemptId, 'string');
     assert.equal(completed.payload.attemptId, started.payload.attemptId);
     assert.equal(completed.payload.status, 'completed');
-    // One project-memory retrieval receipt plus the new runtime self-model snapshot.
-    assert.equal(completed.payload.receiptCount, 2);
+    // Project-memory retrieval, runtime self-model snapshot, and mission intelligence.
+    assert.equal(completed.payload.receiptCount, 3);
     assert.match(completed.payload.receiptDigest, /^[a-f0-9]{64}$/);
 
     const activityBatches = missionEvents.filter(event => event.type === 'mission.agent_activity');
@@ -3608,13 +3608,14 @@ test('public chat streams the mission plan live and never hides open steps in th
     const result = await handleRepairControlRequest(req, chatEnv);
     const stream = await result.text();
     assert.equal(result.status, 200);
-    assert.equal(xaiCalls.length, 4, 'one plan step, two refused early answers, one accepted answer');
+    assert.equal(xaiCalls.length, 8, 'one plan step, six refused early answers, one accepted answer');
     assert.match(xaiCalls[2].input.map(item => JSON.stringify(item)).join('\n'), /NOT FINISHED: your plan still has 1 open step/);
+    assert.match(xaiCalls[1].input.map(item => JSON.stringify(item)).join('\n'), /MISSION INTELLIGENCE/);
     assert.match(stream, /event: plan/);
     assert.match(stream, /Plan uppdaterad · 1 av 2 steg klara/);
     assert.match(stream, /Planen har 1 öppna steg · fortsätter arbetet/);
     const done = [...stream.matchAll(/^data: (.+)$/gm)].map(([, value]) => JSON.parse(value)).find(item => typeof item.answer === 'string');
-    assert.match(done.answer, /^Här är läget\.\n\nÅterstående plan \(skriv "fortsätt" så tar jag vid här\):\n- Skriv jämförelse \(pågår\)$/);
+    assert.match(done.answer, /^Här är läget\.\n\nÅterstående plan \(arbetet är sparat i kvitton och arbetsytan; nästa körning tar vid där\):\n- Skriv jämförelse \(pågår\)$/);
   } finally { globalThis.fetch = originalFetch; }
 });
 

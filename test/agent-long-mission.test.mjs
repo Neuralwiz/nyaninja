@@ -36,7 +36,7 @@ test('working memory: plan updates are validated, bounded and only cite receipts
   memory = applyPlanUpdate(memory, { goal: 'A different mission' }).memory;
   assert.deepEqual([memory.goal, memory.plan.length, memory.findings.length], ['A different mission', 0, 0]);
   assert.equal(remainingPlanText(applyPlanUpdate(memory, { plan: [{ title: 'Write report', status: 'pending' }, { title: 'Done', status: 'done' }] }).memory),
-    '\n\nÅterstående plan (skriv "fortsätt" så tar jag vid här):\n- Write report');
+    '\n\nÅterstående plan (arbetet är sparat i kvitton och arbetsytan; nästa körning tar vid där):\n- Write report');
 });
 
 test('update_plan is offered only to long missions, costs no tool budget and is journaled', async () => {
@@ -72,7 +72,7 @@ test('the agent cannot quit early while its plan has open steps', async () => {
   let turn = 0;
   const model = { complete: async ({ messages }) => {
     turn++;
-    transcript.push(messages.at(-1)?.content ?? '');
+    transcript.push(messages.map(message => message?.content ?? '').join('\n'));
     if (turn === 1) return calls(1, plan(['Read A', 'in_progress'], ['Read B', 'pending'], ['Compare', 'pending']));
     if (turn === 2) return { kind: 'final', text: 'I think I am done.' };
     if (turn === 3) return calls(3, { name: 'read_source', arguments: { id: 1 } }, { name: 'read_source', arguments: { id: 2 } },
@@ -83,7 +83,10 @@ test('the agent cannot quit early while its plan has open steps', async () => {
   assert.equal(result.status, 'completed');
   assert.match(transcript[2], /NOT FINISHED: your plan still has 3 open step\(s\)/);
   assert.match(result.answer, /^Compared A and B\.\n\nÅterstående plan[\s\S]*- Compare \(pågår\)$/, 'after the continuation limit the open work is stated, not hidden');
-  assert.equal(result.receipts.filter(receipt => receipt.name === 'continue_open_plan').length, 3);
+  assert.ok(result.receipts.filter(receipt => receipt.name === 'continue_open_plan').length >= 3,
+    'the loop keeps refusing premature finals while the plan stays open');
+  assert.ok(result.receipts.some(receipt => receipt.name === 'mission.intelligence'),
+    'each model step receives a runtime intelligence snapshot');
 });
 
 test('rewriting an unchanged plan without new tool evidence cannot evade the continuation guard', async () => {
@@ -136,7 +139,7 @@ test('stalled missions are told to change approach, then must answer instead of 
   let turn = 0;
   const model = { complete: async ({ messages, tools }) => {
     turn++;
-    seen.push({ tools: tools.length, last: messages.filter(message => message.role === 'system').at(-1)?.content ?? '' });
+    seen.push({ tools: tools.length, last: messages.filter(message => message.role === 'system').map(message => message.content).join('\n') });
     if (turn === 1) return calls(1, plan(['Get data', 'in_progress']));
     if (tools.length === 0) return { kind: 'final', text: 'Blocked: every source failed.' };
     return calls(turn, { name: 'read_source', arguments: { id: turn } });
@@ -144,9 +147,9 @@ test('stalled missions are told to change approach, then must answer instead of 
   const result = await runAgent({ runId: 'stall', goal: 'Get data', model, registry: reg, authorizeTool: allow, answerPolicy, missionMemory: true, policy: runPolicy({ maxSteps: 20, maxToolCalls: 20 }) });
   assert.equal(result.status, 'completed');
   assert.match(result.answer, /^Blocked: every source failed\./);
-  assert.ok(seen.some(entry => /^STALL NOTICE: 3 steps/.test(entry.last)), 'a change-approach notice was given');
+  assert.ok(seen.some(entry => /STALL NOTICE: 3 steps/.test(entry.last)), 'a change-approach notice was given');
   const stopIndex = seen.findIndex(entry => entry.tools === 0);
-  assert.ok(stopIndex > 0 && /^STOP: 6 steps without progress/.test(seen[stopIndex].last));
+  assert.ok(stopIndex > 0 && /STOP: 6 steps without progress/.test(seen[stopIndex].last));
   assert.equal(reads(), 5, 'no further reads after the stop');
 });
 
@@ -173,9 +176,10 @@ test('context rebase replaces a huge conversation with a mission brief and keeps
   const brief = afterRebase.find(message => /^MISSION BRIEF/.test(message.content)).content;
   assert.match(brief, /\[>\] 1\. Read 12 sources/);
   assert.match(brief, /r\d+ read_source ok/);
-  assert.equal(afterRebase[afterRebase.length - 1 - 3].role, 'assistant', 'the last step keeps its assistant tool-call message');
-  assert.deepEqual(afterRebase.slice(-3).map(message => message.role), ['tool', 'tool', 'tool']);
-  assert.ok(afterRebase.slice(-3).every(message => message.content.length <= 6000 + 20), 'carried tool results are bounded');
+  const carried = afterRebase.filter(message => message.role !== 'system' || !/^MISSION INTELLIGENCE/.test(message.content));
+  assert.equal(carried[carried.length - 1 - 3].role, 'assistant', 'the last step keeps its assistant tool-call message');
+  assert.deepEqual(carried.slice(-3).map(message => message.role), ['tool', 'tool', 'tool']);
+  assert.ok(carried.slice(-3).every(message => message.content.length <= 6000 + 20), 'carried tool results are bounded');
   assert.ok(contextChars(afterRebase) < 40000);
   assert.ok(events.some(event => event.type === 'agent.context_rebased'));
   assert.equal(await result.journal.verify(), true);
@@ -233,14 +237,14 @@ test('re-reading the same source is activity, not progress: the stall guard fire
   let turn = 0;
   const model = { complete: async ({ messages, tools }) => {
     turn++;
-    seen.push(messages.filter(message => message.role === 'system').at(-1)?.content ?? '');
+    seen.push(messages.filter(message => message.role === 'system').map(message => message.content).join('\n'));
     if (turn === 1) return calls(1, plan(['Get data', 'in_progress']));
     if (tools.length === 0) return { kind: 'final', text: 'Stopped: nothing new to learn.' };
     return calls(turn, { name: 'read_source', arguments: { id: 7 } });
   } };
   const result = await runAgent({ runId: 'reread', goal: 'Get data', model, registry: reg, authorizeTool: allow, answerPolicy, missionMemory: true, policy: runPolicy({ maxSteps: 20, maxToolCalls: 20 }) });
   assert.equal(result.status, 'completed');
-  assert.ok(seen.some(text => /^STALL NOTICE: 3 steps in a row without progress\./.test(text)), 'the agent is told it is repeating itself');
+  assert.ok(seen.some(text => /STALL NOTICE: 3 steps in a row without progress\./.test(text)), 'the agent is told it is repeating itself');
   assert.ok(result.receipts.some(receipt => receipt.name === 'stall_notice' && /Repeated without effect|already seen/.test(receipt.output?.detail ?? '')), 'the journal records why');
 });
 

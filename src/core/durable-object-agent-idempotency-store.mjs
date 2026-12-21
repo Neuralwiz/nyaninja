@@ -84,7 +84,10 @@ export function createDurableObjectAgentIdempotencyStore({
         }
         const pendingHold = ['pending_approval', 'pending_input'].includes(current.value.status) &&
           value.status === 'started' && typeof value.executionId === 'string' && value.executionId.trim();
-        if (!pendingHold && (typeof current.value.executionId !== 'string' ||
+        const recoveredRetry = current.value.status === 'failed' &&
+          current.value.reconciliation?.status === 'not_applied' &&
+          value.status === 'started' && typeof value.executionId === 'string' && value.executionId.trim();
+        if (!pendingHold && !recoveredRetry && (typeof current.value.executionId !== 'string' ||
             current.value.executionId !== value.executionId)) {
           throw new Error('AGENT_IDEMPOTENCY_EXECUTION_MISMATCH');
         }
@@ -93,10 +96,14 @@ export function createDurableObjectAgentIdempotencyStore({
           isRecord(value.reconciliation) && value.reconciliation.status === 'completed' &&
           isRecord(value.reconciliation.evidence) && Object.keys(value.reconciliation.evidence).length > 0 &&
           Object.prototype.hasOwnProperty.call(value, 'output');
+        const evidenceBackedAbsence = current.value.status === 'unknown' && value.status === 'failed' &&
+          isRecord(value.reconciliation) && value.reconciliation.status === 'not_applied' &&
+          isRecord(value.reconciliation.evidence) && Object.keys(value.reconciliation.evidence).length > 0;
         const holdAgain = current.value.status === 'started' &&
           ['pending_approval', 'pending_input'].includes(value.status) &&
           current.value.executionId === value.executionId;
         if (!pendingHold && !holdAgain && !recoveryAlreadyApplied && !evidenceBackedCompletion &&
+            !evidenceBackedAbsence && !recoveredRetry &&
             (current.value.status !== 'started' ||
              !['completed', 'unknown', 'failed', 'cancelled'].includes(value.status))) {
           throw new Error('AGENT_IDEMPOTENCY_TRANSITION_DENIED');

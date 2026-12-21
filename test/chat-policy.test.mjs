@@ -156,6 +156,8 @@ test('mission continuation preserves engineering complexity without contaminatin
   const quick=missionPolicyMessage({message:'fortsätt',ownerGoal:'Skapa ett enkelt Snake-spel med poäng och restart-knapp',hasMission:true});
   assert.equal(chatAgentPolicy({message:quick}).maxSteps,36);
   assert.equal(chatAgentPolicy({message}).maxSteps,100);
+  assert.equal(chatAgentPolicy({ message: 'Reparera den här funktionen och kör testerna' }).maxOpenPlanContinuations, 6);
+  assert.equal(chatAgentPolicy({ message: 'Vad är DNS?' }).maxOpenPlanContinuations, 2);
 });
 
 test('ordinary knowledge questions stay on the short chat path', () => {

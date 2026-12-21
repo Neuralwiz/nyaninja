@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { rankCognitiveAttention } from '../src/core/cognitive-attention.mjs';
 import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
 import { ToolRegistry } from '../src/core/tool-registry.mjs';
-import { consolidateMissionExperience } from '../src/reality/experience-consolidation.mjs';
+import { consolidateMissionExperience, deriveVerifiedExperienceLesson } from '../src/reality/experience-consolidation.mjs';
+import { createDurableObjectProjectMemoryStore } from '../src/core/project-memory.mjs';
 
 const observed = [{ kind: 'observed', ref: 'journal:r7', digest: 'a'.repeat(64) }];
 const signal = (id, overrides = {}) => ({
@@ -164,6 +165,70 @@ test('experience consolidation is deterministic, evidence-linked and idempotent'
   assert.equal(verified.summary.counts.failure, 2);
   assert.equal(verified.summary.counts.success, 2);
   assert.equal(await runtime.journal.verify(), true);
+  const mixed = deriveVerifiedExperienceLesson({
+    journal: runtime.journal, projectId: 'project-1', consolidation: verified
+  });
+  assert.equal(mixed.status, 'not_eligible', 'a later failed task keeps experience from being stored as success');
+});
+
+test('verified experience is derived only from digest-bound independent passes', async () => {
+  const runtime = createNyaNinjaRuntime({ runId: 'verified-experience-test' });
+  await runtime.journal.append({
+    kind: 'tool', name: 'terminal_exec', status: 'ok',
+    input: { command: 'npm test' }, output: { exitCode: 0 }
+  });
+  const toolOnly = await consolidateMissionExperience({ journal: runtime.journal });
+  assert.equal(deriveVerifiedExperienceLesson({
+    journal: runtime.journal, projectId: 'project-1', consolidation: toolOnly
+  }).status, 'not_eligible');
+
+  await runtime.journal.append({
+    kind: 'mission', name: 'mission.task_completed', status: 'completed',
+    input: { taskId: 'repair' }, output: { verification: 'passed', resultDigest: 'e'.repeat(64) }
+  });
+  const passed = await consolidateMissionExperience({ journal: runtime.journal });
+  const lesson = deriveVerifiedExperienceLesson({
+    journal: runtime.journal, projectId: 'project-1', consolidation: passed
+  });
+  assert.equal(lesson.status, 'eligible');
+  assert.equal(lesson.metadata.verificationStatus, 'passed');
+  assert.equal(lesson.metadata.independentVerifier, true);
+  assert.equal(lesson.metadata.resultDigest, 'e'.repeat(64));
+});
+
+test('runtime persists a verified experience lesson only after independent verification', async () => {
+  const rows = new Map();
+  const storage = {
+    kv: {
+      get(key) { const value = rows.get(key); return value === undefined ? undefined : structuredClone(value); },
+      put(key, value) { rows.set(key, structuredClone(value)); },
+      delete(key) { return rows.delete(key); },
+      list({ prefix = '' } = {}) {
+        return [...rows.entries()].filter(([key]) => key.startsWith(prefix)).sort(([a], [b]) => a.localeCompare(b))
+          .map(([key, value]) => [key, structuredClone(value)])[Symbol.iterator]();
+      }
+    },
+    transactionSync(callback) { return callback(); }
+  };
+  const memory = createDurableObjectProjectMemoryStore({ storage });
+  const projectId = 'a'.repeat(32);
+  const runtime = createNyaNinjaRuntime({
+    runId: 'verified-experience-persist', projectId, missionId: 'mission-1', projectMemoryStore: memory
+  });
+  await runtime.journal.append({
+    kind: 'tool', name: 'terminal_exec', status: 'ok',
+    input: { command: 'npm test' }, output: { exitCode: 0 }
+  });
+  const unverified = await runtime.consolidateMissionExperience();
+  assert.equal(unverified.projectMemoryPersistence.status, 'not_eligible');
+  await runtime.journal.append({
+    kind: 'verification', name: 'independent.route_segment', status: 'passed',
+    output: { status: 'passed', resultDigest: 'f'.repeat(64) }
+  });
+  const verified = await runtime.consolidateMissionExperience();
+  assert.equal(verified.projectMemoryPersistence.status, 'persisted');
+  const lessons = await memory.list({ projectId });
+  assert.equal(lessons[0].metadata.schema, 'nyaninja/verified-experience-memory/v1');
 });
 
 test('experience consolidation refuses an invalid journal and excessive bounds', async () => {

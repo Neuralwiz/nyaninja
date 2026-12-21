@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
 import { ToolRegistry } from '../src/core/tool-registry.mjs';
-import { runPolicy } from '../src/core/agent-loop.mjs';
+import { runPolicy, memoryIdempotencyStore } from '../src/core/agent-loop.mjs';
 
 const calls = (...names) => ({ kind: 'tool_calls', calls: names.map(name => ({ name, arguments: {} })) });
 const base = {
@@ -130,6 +130,32 @@ test('ambiguous writes fence alternatives through restart until the exact operat
   await attempt(resumed, 'replace_file');
   assert.equal(writes, 2);
   assert.equal(await resumed.journal.verify(), true);
+});
+
+test('evidence that an unknown write never landed unblocks a later explicit retry without replaying the original call', async () => {
+  const idempotency = memoryIdempotencyStore();
+  let writes = 0, applied = false;
+  const registry = new ToolRegistry()
+    .register({
+      name: 'write_file', description: 'Write a file', risk: 'write',
+      execute: async () => { writes++; if (!applied) throw new Error('TOOL_TIMEOUT_UNKNOWN'); return { saved: true }; },
+      reconcile: async (_, { operationId }) => applied
+        ? { status: 'completed', output: { saved: true }, evidence: { operationId, state: 'committed' } }
+        : { status: 'not_applied', evidence: { operationId, state: 'not_applied' } }
+    });
+  const runtime = createNyaNinjaRuntime({ runId: 'unknown-not-applied', idempotency });
+  const attempt = (...names) => runtime.runAgent({
+    ...base, registry, policy: runPolicy({ maxSteps: 1 }),
+    model: { complete: async () => calls(...names) }
+  });
+  const first = await attempt('write_file');
+  assert.equal(writes, 1);
+  assert.equal(first.dispatchPaused, undefined, 'not_applied evidence closes the pending write fence');
+  assert.ok(first.receipts.some(receipt => receipt.output?.effectState === 'not_applied' && receipt.output?.reconciled === true));
+  applied = true;
+  const retry = await attempt('write_file');
+  assert.equal(writes, 2, 'an explicit retry is allowed only after not_applied reconciliation');
+  assert.equal(retry.receipts.find(receipt => receipt.name === 'write_file' && receipt.status === 'ok')?.status, 'ok');
 });
 
 test('explicit unknown output cannot be converted into a successful write by switching call keys', async () => {

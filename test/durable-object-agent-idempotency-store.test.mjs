@@ -151,6 +151,30 @@ test('pending owner holds can resume as a new started execution', async () => {
   assert.equal((await store.get('act_hold')).status, 'pending_input');
 });
 
+test('not_applied reconciliation can close an unknown write and allow one later explicit retry', async () => {
+  const store = createDurableObjectAgentIdempotencyStore({ storage: mockSqliteStorage() });
+  await store.create('act_unknown', {
+    status: 'started', executionId: 'exec-1',
+    leaseExpiresAt: new Date(Date.now()+30_000).toISOString(),
+    tool: 'workspace_write_file', arguments: { path: 'src/game.js' }
+  });
+  await store.update('act_unknown', {
+    status: 'unknown', executionId: 'exec-1',
+    tool: 'workspace_write_file', arguments: { path: 'src/game.js' }
+  });
+  await store.update('act_unknown', {
+    status: 'failed', executionId: 'exec-1',
+    tool: 'workspace_write_file', arguments: { path: 'src/game.js' },
+    reconciliation: { status: 'not_applied', evidence: { state: 'not_applied' } }
+  });
+  await store.update('act_unknown', {
+    status: 'started', executionId: 'exec-2',
+    leaseExpiresAt: new Date(Date.now()+30_000).toISOString(),
+    tool: 'workspace_write_file', arguments: { path: 'src/game.js' }
+  });
+  assert.equal((await store.get('act_unknown')).executionId, 'exec-2');
+});
+
 test('cancelled is a valid terminal outcome for a tool whose execution was aborted', async () => {
   const store = createDurableObjectAgentIdempotencyStore({ storage: mockSqliteStorage() });
   await store.create('act_cancelled', {
