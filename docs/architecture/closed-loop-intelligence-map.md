@@ -17,11 +17,11 @@ The commercial first target is autonomous software maintenance of a bounded code
 | Plan | `mission-tool-focus.mjs` and `adaptive-strategy.mjs` rank registered tools | Ranking is not permission |
 | Experiment | Mission Twin and evolution cycle can compare bound trials | Not invoked automatically by the chat loop |
 | Execute | Agent loop, Mission scheduler, policy and isolated executors | Unknown non-read outcomes stay unknown |
-| Verify | Independent Mission/task verifiers and answer policy | A successful tool call is not success |
-| Learn | Causal lessons and experience consolidation | Lessons require exact scope and admitted evidence |
+| Verify | `closed_loop.decision` reads independent Mission verification from the current run journal | A successful tool call is not success. A later failed reverification overrides an earlier pass |
+| Learn | Causal lessons and experience consolidation | A Mission task counts as learned success only with passed verification bound to a result digest |
 | Continue | Mission supervisor decides whether a checkpointed Mission may wake | Supervisor does not choose the repair |
 
-The `closed_loop.decision` receipt binds those existing outputs into one next action after a tool failure. Unknown writes become `reconcile` with `retryAllowed: false`. If the tool exposes a read-only `reconcile` adapter, the same run performs that check immediately and closes the pending effect only when provider evidence proves completion. The original write is not executed again.
+The `closed_loop.decision` receipt binds those existing outputs into one next action after a tool failure. It reads the current run journal, so Mission verification written during the same run is visible even when the agent loop did not append that receipt itself. Unknown writes become `reconcile` with `retryAllowed: false`. If the tool exposes a read-only `reconcile` adapter, the same run performs that check immediately and closes the pending effect only when provider evidence proves completion. The original write is not executed again.
 
 ## What is still unproven
 

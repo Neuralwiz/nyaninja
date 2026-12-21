@@ -179,6 +179,38 @@ test('provider evidence reconciles an unknown external effect without executing 
  assert.ok(resumed.receipts.some(receipt=>receipt.status==='duplicate'));
 });
 
+test('a closed-loop decision reads mission verification written directly to the run journal', async () => {
+  const journal = new RunJournal({ runId: 'closed-loop-journal-verification', store: memoryJournalStore() });
+  const digest = 'b'.repeat(64);
+  let turns = 0;
+  const registry = new ToolRegistry()
+    .register({
+      name: 'record_verified_task', description: 'Record an already verified mission task', risk: 'read',
+      execute: async () => {
+        await journal.append({
+          kind: 'mission', name: 'mission.task_completed', status: 'completed',
+          input: { taskId: 'repair' }, output: { verification: 'passed', resultDigest: digest }
+        });
+        return { recorded: true };
+      }
+    })
+    .register({
+      name: 'read_probe', description: 'Read a probe', risk: 'read',
+      execute: async () => { throw new Error('TOOL_EXECUTION_FAILED'); }
+    });
+  const result = await runAgent({
+    runId: 'closed-loop-journal-verification', goal: 'Use verified mission evidence', journal, registry, authorizeTool: allow, answerPolicy,
+    model: { complete: async () => ++turns === 1
+      ? { kind: 'tool_calls', calls: [{ id: 'record-1', name: 'record_verified_task', arguments: {} }] }
+      : { kind: 'tool_calls', calls: [{ id: 'probe-1', name: 'read_probe', arguments: {} }] } },
+    policy: runPolicy({ maxSteps: 3 })
+  });
+  const decision = result.receipts.find(row => row.name === 'closed_loop.decision')
+    ?? journal.entries.find(row => row.name === 'closed_loop.decision');
+  assert.equal(decision?.output?.verify?.status, 'passed');
+  assert.equal(decision?.output?.authority?.claimsSuccess, false);
+});
+
 test('an unknown write records a closed-loop reconcile decision and does not authorize a retry', async () => {
   const registry = new ToolRegistry().register({
     name: 'write_record', description: 'Write a project record', risk: 'write',

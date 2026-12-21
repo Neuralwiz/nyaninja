@@ -18,13 +18,36 @@ function twinStatus(receipts) {
   };
 }
 
+const RESULT_DIGEST = /^[a-f0-9]{64}$/;
+
+function independentVerification(row) {
+  if (row?.kind === 'verification') {
+    const status = row.status === 'passed' || row.output?.status === 'passed' ? 'passed'
+      : row.status === 'failed' || row.output?.status === 'failed' ? 'failed'
+      : null;
+    if (!status) return null;
+    return { key: 'verification:' + (row.id ?? row.hash ?? status), status, receiptId: row.id ?? null };
+  }
+  if (row?.kind !== 'mission' || !['mission.task_completed', 'mission.task_reverified'].includes(row.name)) return null;
+  const taskId = typeof row.input?.taskId === 'string' ? row.input.taskId.trim() : '';
+  const status = row.output?.verification;
+  if (!taskId || !RESULT_DIGEST.test(row.output?.resultDigest || '') || !['passed', 'failed', 'not_run'].includes(status)) return null;
+  return { key: 'task:' + taskId, status, receiptId: row.id ?? null };
+}
+
 function verifierStatus(receipts) {
-  const rows = Array.isArray(receipts) ? receipts : [];
-  const verified = [...rows].reverse().find(row =>
-    row?.kind === 'verification' && (row.status === 'passed' || row.output?.status === 'passed'));
-  return verified
-    ? { status: 'passed', receiptId: verified.id ?? null }
-    : { status: 'not_run', receiptId: null };
+  const latest = new Map();
+  for (const row of Array.isArray(receipts) ? receipts : []) {
+    const item = independentVerification(row);
+    if (item) latest.set(item.key, item);
+  }
+  const rows = [...latest.values()];
+  const failed = rows.find(row => row.status === 'failed');
+  if (failed) return { status: 'failed', receiptId: failed.receiptId };
+  if (rows.length && rows.every(row => row.status === 'passed')) {
+    return { status: 'passed', receiptId: rows.at(-1).receiptId };
+  }
+  return { status: 'not_run', receiptId: null };
 }
 
 /**

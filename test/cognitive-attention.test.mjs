@@ -152,6 +152,17 @@ test('experience consolidation is deterministic, evidence-linked and idempotent'
   const second = await consolidateMissionExperience({ journal: runtime.journal });
   assert.equal(second.status, 'already_consolidated');
   assert.equal(second.receipt.id, first.receipt.id);
+  await runtime.journal.append({
+    kind: 'mission', name: 'mission.task_completed', status: 'completed',
+    input: { taskId: 'repair' }, output: { verification: 'failed', resultDigest: 'c'.repeat(64) }
+  });
+  await runtime.journal.append({
+    kind: 'mission', name: 'mission.task_completed', status: 'completed',
+    input: { taskId: 'inspect' }, output: { verification: 'passed', resultDigest: 'd'.repeat(64) }
+  });
+  const verified = await consolidateMissionExperience({ journal: runtime.journal });
+  assert.equal(verified.summary.counts.failure, 2);
+  assert.equal(verified.summary.counts.success, 2);
   assert.equal(await runtime.journal.verify(), true);
 });
 

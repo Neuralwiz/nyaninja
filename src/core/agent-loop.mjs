@@ -352,7 +352,7 @@ export async function runAgent({
   });
  };
  const composeClosedLoop=async({toolName,diagnosis,failedStatus,adaptive})=>{
-  const decision=decideClosedLoopAction({toolName,diagnosis,failedStatus,adaptive,receipts:allReceipts});
+  const decision=decideClosedLoopAction({toolName,diagnosis,failedStatus,adaptive,receipts:Array.isArray(journal?.entries)?journal.entries:allReceipts});
   const receipt=await record({
    kind:'strategy',name:'closed_loop.decision',
    status:decision.execute.nextAction==='reconcile'||decision.execute.nextAction==='handoff'?'blocked':'ok',

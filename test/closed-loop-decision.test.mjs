@@ -49,3 +49,41 @@ test('holdout support and a passed verifier still do not promote or claim succes
   assert.equal(decision.authority.promotesChanges, false);
   assert.equal(decision.authority.claimsSuccess, false);
 });
+
+test('independent mission verification is read from the journal and a later failure overrides a pass', () => {
+  const digest = 'a'.repeat(64);
+  const passed = decideClosedLoopAction({
+    toolName: 'workspace_write_file',
+    failedStatus: 'failed',
+    diagnosis: { category: 'unclassified_failure', safeToRetry: false },
+    adaptive: { selected: null, learningStatus: 'exact_scope_lessons_loaded' },
+    receipts: [
+      { id: 'tool-1', kind: 'tool', name: 'workspace_write_file', status: 'ok' },
+      { id: 'task-1', kind: 'mission', name: 'mission.task_completed', status: 'completed', input: { taskId: 'repair' }, output: { verification: 'passed', resultDigest: digest } }
+    ]
+  });
+  assert.equal(passed.verify.status, 'passed');
+  assert.equal(passed.verify.receiptId, 'task-1');
+  assert.equal(passed.learn.status, 'eligible_after_verification');
+
+  const failed = decideClosedLoopAction({
+    toolName: 'workspace_write_file',
+    failedStatus: 'failed',
+    diagnosis: { category: 'unclassified_failure', safeToRetry: false },
+    adaptive: { selected: null, learningStatus: 'exact_scope_lessons_loaded' },
+    receipts: [
+      { id: 'task-1', kind: 'mission', name: 'mission.task_completed', status: 'completed', input: { taskId: 'repair' }, output: { verification: 'passed', resultDigest: digest } },
+      { id: 'task-2', kind: 'mission', name: 'mission.task_reverified', status: 'running', input: { taskId: 'repair' }, output: { verification: 'failed', resultDigest: digest } }
+    ]
+  });
+  assert.equal(failed.verify.status, 'failed');
+  assert.equal(failed.learn.status, 'not_eligible');
+
+  const toolOnly = decideClosedLoopAction({
+    toolName: 'workspace_write_file',
+    failedStatus: 'failed',
+    diagnosis: { category: 'unclassified_failure', safeToRetry: false },
+    receipts: [{ id: 'tool-1', kind: 'tool', name: 'workspace_write_file', status: 'ok' }]
+  });
+  assert.equal(toolOnly.verify.status, 'not_run');
+});
