@@ -4,7 +4,7 @@ import { CHAT_IMAGE, CHAT_IMAGE_LIMIT, chatEvent, chatSseResponse, validChatImag
 import { missionHistoryFromEvents, projectChatMessagesFromEvents, buildProjectMemoryContext } from './project-memory-projection.mjs';
 import { projectChatAgentActivityFromEvent, projectChatActivityFromEvents } from './chat-activity-projection.mjs';
 export { projectChatMessagesFromEvents, buildProjectMemoryContext, projectChatActivityFromEvents };
-import { isRepositoryEngineeringRequest, isOwnProductSourceRequest, isBoundedSourceInspectRequest, isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, missionPolicyMessage, chatAgentPolicy, chatReasoningEffort, chatModelForMessage, composeAdaptiveResourcePlan, isQuickBoundedGameRequest, isOrdinaryChatQuestion, isDirectKnowledgeQuestion, isSimpleConversation, shouldResumeRepairVerification, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel, isIndependentWebMission, isBrowserExecutionRequest } from './chat-policy.mjs';
+import { isRepositoryEngineeringRequest, isOwnProductSourceRequest, isBoundedSourceInspectRequest, isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, missionPolicyMessage, chatAgentPolicy, chatReasoningEffort, chatModelForMessage, composeAdaptiveResourcePlan, isQuickBoundedGameRequest, isOrdinaryChatQuestion, isDirectKnowledgeQuestion, isSimpleConversation, shouldResumeRepairVerification, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel, isIndependentWebMission, isBrowserExecutionRequest, isNewGameCreationRequest, isGameContinuationRequest, resolveCreativeGameGoal } from './chat-policy.mjs';
 export { chatAgentPolicy, chatReasoningEffort, isQuickBoundedGameRequest, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel };
 export { publicRepairControlEnvironment } from './worker-environment.mjs';
 import { nonCanonicalWorkerHostResponse } from './access-identity.mjs';
@@ -1218,11 +1218,20 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const handoffReadiness = resolveBrowserHandoffReadiness({ executionAgent, projectCoordinator, missionId });
   const ownerGoal = missionContext?.ownerGoal || body.message;
   // A new web-app request in a project that previously held a game is this turn's task.
-  // The stored mission goal stays the game only while the current message continues it.
+  // A new creative game request uses the current message as design authority — never a prior
+  // Mission's Askvakt/ARPG goal — unless the owner is explicitly continuing that game.
   let productTurn = /\b(?:website|web\s*app|webapp|landing\s*page|dashboard|hemsida|webbsida|webbplats|webbapp|landningssida)\b/i.test(body.message)
     && !isGameWorkIntent(body.message);
-  let gameGoal = productTurn ? body.message : (isGameWorkIntent(ownerGoal) ? ownerGoal : body.message);
-  let projectAssetScope = productTurn ? 'product' : projectAssetScopeForGoal(ownerGoal, body.message);
+  const newGameCreation = !productTurn && isNewGameCreationRequest(body.message) &&
+    !isGameContinuationRequest(body.message) && missionContext?.resumed !== true;
+  let gameGoal = productTurn ? body.message
+    : resolveCreativeGameGoal({
+      message: body.message,
+      ownerGoal,
+      resumed: missionContext?.resumed === true || missionContext?.continuationResume === true
+    });
+  let projectAssetScope = productTurn ? 'product'
+    : (newGameCreation ? 'game' : projectAssetScopeForGoal(ownerGoal, body.message));
   const slotRequested = isExplicitSlotRequest(ownerGoal) || isExplicitSlotRequest(body.message);
   const ownerApprovalRequests = [];
   const ownerDecisionRequests = [];
@@ -1386,7 +1395,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const directKnowledge = (isDirectKnowledgeQuestion(body.message) || isSimpleConversation(body.message)) && webSearch !== true;
   if (projectCoordinator && missionId && !directKnowledge && typeof projectCoordinator.listProjectMemory === 'function') {
     try {
-      projectMemoryRecords = selectProjectMemoryForMission(
+      // Curated memory from a previous game must not shape a brand-new creative identity.
+      projectMemoryRecords = newGameCreation ? [] : selectProjectMemoryForMission(
         await projectCoordinator.listProjectMemory({ projectId }),
         { missionId }
       );
@@ -1429,11 +1439,15 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       if (Array.isArray(workspaceSnapshot?.files)) chatWorkspaceFiles = workspaceSnapshot.files;
       if (Array.isArray(projectAssets)) chatProjectAssets = projectAssets;
       const independentWeb = isIndependentWebMission(body.message);
+      // A brand-new creative game must not inherit prior Mission excerpts, art direction
+      // or the previous game's file manifest as design authority.
+      const isolateNewGame = newGameCreation;
       projectMemoryContext = buildProjectMemoryContext({
         projectId, currentMissionId: missionId,
-        missions: independentWeb ? [] : priorMissions,
-        missionEvents: independentWeb ? [] : priorEvents,
-        workspaceSnapshot, projectAssets,
+        missions: (independentWeb || isolateNewGame) ? [] : priorMissions,
+        missionEvents: (independentWeb || isolateNewGame) ? [] : priorEvents,
+        workspaceSnapshot: isolateNewGame ? null : workspaceSnapshot,
+        projectAssets: isolateNewGame ? null : projectAssets,
         backfillComplete: memoryBackfillComplete
       });
       if (projectMemoryContext) {
@@ -1493,7 +1507,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       projectAssetScope = 'product';
     } else if (currentProjectTask.kind === 'game') {
       productTurn = false;
-      gameGoal = isGameWorkIntent(ownerGoal) ? ownerGoal : body.message;
+      gameGoal = resolveCreativeGameGoal({
+        message: body.message,
+        ownerGoal,
+        resumed: missionContext?.resumed === true || missionContext?.continuationResume === true
+      });
       projectAssetScope = 'game';
     } else if (currentProjectTask.kind === 'web') {
       productTurn = false;
@@ -5124,7 +5142,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         experiments: missionExecutionReady,
         research: Boolean(projectCoordinator && missionId && missionRunStarted)
       }) : []),
-      gameProductionGuidance({ slotRequested }),
+      gameProductionGuidance({ slotRequested, newGame: newGameCreation }),
       webProductionGuidance(),
       ...(executionAgent && projectCoordinator && /\b(?:codebase|repository|refactor|debug|kodbas\w*|felsök\w*|omstrukturera|arkitektur|kodförbättring\w*)\b/i.test(policyMessage) ? [engineeringProductionGuidance()] : []),
       'When a game needs multiple related visual assets, prefer game_asset_generate_set over a long chain of isolated image calls. Each set contains two or three items and applies one deliberate shared art direction plus specific per-asset subject prompts. Use referenceAssetId only when a new asset should preserve the identity or visual construction of an earlier character/creature/prop; use independent generation for unrelated environments and objects. Keep the set purposeful, inspect returned asset hashes and bindings, wire the actual game code to generated paths, create verified animation sequences where needed, then rebuild and inspect the exact artifact. The set tool creates real images; it does not automatically wire gameplay, synthesize motion, or prove artistic quality.',
@@ -5158,11 +5176,15 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         (Number.isSafeInteger(chatWorkspaceFileCount) ? ' (' + chatWorkspaceFileCount + ' file(s))' : '') +
         '. First call github_diagnose_source, then inspect with github_inspect_public_source or product_source_checkout. Do not search the web for NyaNinja’s own repository, do not clone it into /workspace or /tmp, and do not treat an empty workspace, a missing GitHub connection, or GitHub HTML as evidence that the codebase is unavailable. Files outside /workspace are not saved in the project workspace; persist edits with product_source_save_patch. Publishing uses github_writeback_prepare and github_writeback_publish on a new branch after owner approval, and only when the connected grant has contents write. Never push to the default branch. If git history commands fail, inspect whether the checkout is shallow before retrying.'
     }] : []),
-    ...(Number.isSafeInteger(chatWorkspaceRevision) && chatWorkspaceRevision > 0 ? [{
+    ...(Number.isSafeInteger(chatWorkspaceRevision) && chatWorkspaceRevision > 0 && !newGameCreation ? [{
       role: 'system',
       content: 'CURRENT PROJECT STATE: This chat is bound to the selected Studio project at workspace revision ' + chatWorkspaceRevision +
         (Number.isSafeInteger(chatWorkspaceFileCount) ? ' with ' + chatWorkspaceFileCount + ' file(s)' : '') +
         '. If the workspace already contains a game or app, inspect that project and continue from the current revision. Do not scaffold a replacement unless the owner asked for a new project.'
+    }] : []),
+    ...(newGameCreation ? [{
+      role: 'system',
+      content: 'NEW GAME IDENTITY: The owner asked for a brand-new game. Treat the current message as the sole design authority for title, world, genre language, art direction and mechanics. Do not continue, rename into, reuse the identity of, or mutate a previous game in this conversation or workspace. If this Studio project still contains another game\'s files, refuse to overwrite that identity and tell the owner to open a clean project (Studio should already have forked). On an empty workspace, invent an original Game Bible (working title, player fantasy, core loop, camera, controls, world, visual direction, forbidden motifs) and implement that game only. Engine modules and generic helpers may be reused; names, lore, art, levels and HUD from a prior project must not leak.'
     }] : []),
     ...(renderCurrentProjectTask(currentProjectTask, { revision: chatWorkspaceRevision, fileCount: chatWorkspaceFileCount }) ? [{
       role: 'system',
@@ -5600,9 +5622,16 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     }
   }
   if (projectCoordinator && missionId && missionRunStarted) {
+    // Lease terminals are only completed|failed|cancelled|unknown. Never promote blocked
+    // (or any non-success outcome) to completed just because an assistant reply was stored.
     const leaseStatus = result.status === 'cancelled' ? 'cancelled'
       : result.status === 'failed' ? 'failed'
-      : missionResponsePersisted ? 'completed' : 'unknown';
+      : result.status === 'blocked' ? 'unknown'
+      : (result.status === 'completed' || result.status === 'completed_with_caveat') && missionResponsePersisted
+        ? 'completed'
+      : (result.status === 'awaiting_approval' || result.status === 'awaiting_input') && missionResponsePersisted
+        ? 'completed'
+        : 'unknown';
     try {
       await projectCoordinator.settleMissionRun({
         missionId, runId, attemptId, generation: missionLeaseGeneration, status: leaseStatus, now: Date.now()

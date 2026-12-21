@@ -85,6 +85,31 @@ test('budget pressure keeps source inspection tools and drops incidental catalog
   assert.ok(focused.length < tools.length);
 });
 
+test('game-creation budget pressure keeps apply_edits so the loop can write instead of re-reading', () => {
+  const tools = [
+    { name: 'game_asset_generate', capabilities: ['asset.generate'], description: 'Generate an image.' },
+    { name: 'search_images', capabilities: ['web.search'], description: 'Search images.' },
+    { name: 'slot_design_math', capabilities: ['workspace.write'], description: 'Tune slot math.' },
+    { name: 'web_scaffold_app', capabilities: ['workspace.write'], description: 'Scaffold a website.' },
+    { name: 'chat_asset_produce', capabilities: ['asset.generate'], description: 'Produce a 3D model.' },
+    { name: 'workspace_apply_edits', capabilities: ['workspace.write'], description: 'Patch project files.' },
+    { name: 'workspace_write_file', capabilities: ['workspace.write'], description: 'Write a project file.' },
+    { name: 'workspace_read_file', capabilities: ['workspace.read'], description: 'Read a project file.' },
+    { name: 'game_inspect_project', capabilities: ['workspace.read'], description: 'Inspect the game.' },
+    { name: 'game_register_requirements', capabilities: ['workspace.write'], description: 'Register game requirements.' },
+    { name: 'project_build', capabilities: ['workspace.read'], description: 'Build the project.' },
+    { name: 'update_plan', capabilities: ['mission.plan.commit'], description: 'Update the mission plan.' }
+  ];
+  const focused = focusMissionTools(tools, {
+    goal: 'Skapa ett Diablo-liknande spel',
+    mission: { plan: [] },
+    budgetPressure: true
+  }).map(tool => tool.name);
+  for (const name of ['workspace_apply_edits', 'workspace_write_file', 'workspace_read_file', 'project_build', 'update_plan']) {
+    assert.equal(focused.includes(name), true, name);
+  }
+});
+
 test('repair budget pressure keeps the workspace, browser and build chain', () => {
   const tools = [
     { name: 'game_asset_generate', capabilities: ['asset.generate'], description: 'Generate an image.' },

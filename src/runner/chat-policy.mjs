@@ -1,5 +1,18 @@
 import { runPolicy } from '../core/agent-loop.mjs';
 import { isGameWorkIntent } from '../core/game-requirement-contract.mjs';
+import {
+  isGameContinuationRequest,
+  isNewGameCreationRequest,
+  resolveCreativeGameGoal,
+  shouldForkNewProject
+} from '../core/project-creation-intent.mjs';
+
+export {
+  isGameContinuationRequest,
+  isNewGameCreationRequest,
+  resolveCreativeGameGoal,
+  shouldForkNewProject
+};
 
 const TOOL_LABELS = Object.freeze({
   search_web: 'Söker på webben', x_search: 'Söker på X', web_read: 'Läser en webbsida', browser_read: 'Läser sidan i webbläsaren', terminal_exec: 'Arbetar i den isolerade Linux-miljön',

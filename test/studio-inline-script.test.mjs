@@ -234,20 +234,26 @@ test('a resume that cannot continue says what happened and offers Continue again
 
 test('explicit new game and project prompts switch to a clean project before the first write', () => {
   const start = source.indexOf('function requestsNewProject(');
-  const end = source.indexOf('async function resumeFreshProjectDraft', start);
-  assert.ok(start >= 0 && end > start);
-  const detect = new Function(source.slice(start, end) + '\nreturn requestsNewProject;')();
+  const creationEnd = source.indexOf('let resumingFreshProjectDraft', start);
+  assert.ok(start >= 0 && creationEnd > start);
+  // Extract both classifiers; requestsNewGameCreation calls helpers that are injected below for route tests.
+  const detectBundle = source.slice(start, creationEnd);
+  const detectNewProject = new Function(detectBundle + '\nfunction continuesCurrentProject(){return false;} function promptNamesCurrentProject(){return false;} function repairsCurrentGame(){return false;}\nreturn requestsNewProject;')();
+  const detectNewGame = new Function(detectBundle + '\nfunction continuesCurrentProject(){return false;} function promptNamesCurrentProject(){return false;} function repairsCurrentGame(){return false;}\nreturn requestsNewGameCreation;')();
   for (const prompt of ['Skapa ett nytt spel med en egen värld', 'Bygg ett nytt projekt från grunden', 'Create a new game for mobile', 'Make a new project', 'Jag vill göra ett nytt spel', 'Bygga ett nytt projekt']) {
-    assert.equal(detect(prompt), true, prompt);
+    assert.equal(detectNewProject(prompt), true, prompt);
   }
   for (const prompt of ['Lägg till ett nytt spel-läge i det här spelet', 'Skapa en ny fiende i projektet', 'Fortsätt med mitt befintliga spel', 'Create a new game mode in this project']) {
-    assert.equal(detect(prompt), false, prompt);
+    assert.equal(detectNewProject(prompt), false, prompt);
+  }
+  for (const prompt of ['Skapa ett Diablo-liknande spel', 'Skapa ett snyggt roligt diablo liknande spel', 'Create a cozy farming game', 'Utveckla ett diablo-liknande spel']) {
+    assert.equal(detectNewGame(prompt), true, prompt);
   }
   assert.match(source, /leftoverNamedProjectOnStartScreen\(\)/);
   assert.match(source, /promptNamesCurrentProject\(message\)/);
   const routeStart = source.indexOf('function refersToCurrentGame(');
   const routeEnd = source.indexOf('const missionStorageKey=', routeStart);
-  const route = new Function('knownProjects','projectId','startScreenActive','activeMissionId','pendingHandoff','pendingScreenshot','requestsNewProject','startsFreshGameFromStartScreen','previewSessionActive','startNewProject','toast', source.slice(routeStart, routeEnd) + '\nreturn { leftoverNamedProjectOnStartScreen, promptNamesCurrentProject, continuesCurrentProject, startsIndependentWebMission, submitNewProjectPrompt };');
+  const route = new Function('knownProjects','projectId','startScreenActive','activeMissionId','pendingHandoff','pendingScreenshot','requestsNewProject','requestsNewGameCreation','startsFreshGameFromStartScreen','previewSessionActive','startNewProject','toast', source.slice(routeStart, routeEnd) + '\nreturn { leftoverNamedProjectOnStartScreen, promptNamesCurrentProject, continuesCurrentProject, startsIndependentWebMission, submitNewProjectPrompt };');
   for (const [fresh, mission, handoff, attachment, resumed, explicit, expected] of [
     [true,null,null,null,false,false,'switch'],
     [false,'m1',null,null,false,false,'switch'],
@@ -258,12 +264,12 @@ test('explicit new game and project prompts switch to a clean project before the
     [false,'m1',null,null,false,true,'switch']
   ]) {
     const calls=[];
-    const api=route(()=>[{id:'p1',title:'Askvakt'}],'p1',()=>fresh,mission,handoff,attachment,()=>explicit,()=>false,()=>false,()=>calls.push('switch'),()=>calls.push('blocked'));
+    const api=route(()=>[{id:'p1',title:'Askvakt'}],'p1',()=>fresh,mission,handoff,attachment,()=>explicit,()=>false,()=>false,()=>false,()=>calls.push('switch'),()=>calls.push('blocked'));
     assert.equal(api.submitNewProjectPrompt('Öppna apple.com/se',resumed),expected==='keep');
     assert.deepEqual(calls,expected==='keep'?[]:[expected]);
   }
   const calls = [];
-  const api = route(() => [{ id: 'p1', title: 'Askvakt' }], 'p1', () => true, null, null, null, () => false, () => false, () => false, () => calls.push('switch'), () => calls.push('blocked'));
+  const api = route(() => [{ id: 'p1', title: 'Askvakt' }], 'p1', () => true, null, null, null, () => false, () => false, () => false, () => false, () => calls.push('switch'), () => calls.push('blocked'));
   assert.equal(api.leftoverNamedProjectOnStartScreen(), true);
   assert.equal(api.promptNamesCurrentProject('Fortsätt med Askvakt'), true);
   assert.equal(api.submitNewProjectPrompt('Fortsätt med Askvakt'), true);
@@ -273,17 +279,22 @@ test('explicit new game and project prompts switch to a clean project before the
   assert.equal(api.submitNewProjectPrompt('Build a landing page with a blue background'), false);
   assert.equal(api.submitNewProjectPrompt('What makes a game interesting?'), false);
   assert.deepEqual(calls, ['switch','switch']);
+  // A Diablo-like request must fork even when Askvakt is open with chat/mission/preview.
+  const diabloCalls = [];
+  const diabloApi = route(() => [{ id: 'p1', title: 'Askvakt' }], 'p1', () => false, 'm1', null, null, () => false, () => true, () => false, () => true, () => diabloCalls.push('switch'), () => diabloCalls.push('blocked'));
+  assert.equal(diabloApi.submitNewProjectPrompt('Skapa ett Diablo-liknande spel'), false);
+  assert.deepEqual(diabloCalls, ['switch']);
   const previewCalls = [];
-  const previewApi = route(() => [{ id: 'p1', title: 'The Ashen Crown' }], 'p1', () => true, null, null, null, () => false, () => false, () => true, () => previewCalls.push('switch'), () => previewCalls.push('blocked'));
+  const previewApi = route(() => [{ id: 'p1', title: 'The Ashen Crown' }], 'p1', () => true, null, null, null, () => false, () => false, () => false, () => true, () => previewCalls.push('switch'), () => previewCalls.push('blocked'));
   assert.equal(previewApi.submitNewProjectPrompt('Bygg en enkel startsida'), true);
   assert.deepEqual(previewCalls, []);
   const freshStart = source.indexOf('function startsFreshGameFromStartScreen(');
   const freshEnd = source.indexOf('function leftoverNamedProjectOnStartScreen(', freshStart);
   assert.ok(freshStart >= 0 && freshEnd > freshStart);
   const startsFresh = new Function(
-    'startScreenActive', 'knownProjects', 'projectId',
+    'startScreenActive', 'knownProjects', 'projectId', 'requestsNewGameCreation',
     source.slice(freshStart, freshEnd) + '\nreturn startsFreshGameFromStartScreen;'
-  )(() => true, () => [{ id: 'p1', title: 'Askvakt' }], 'p1');
+  )(() => true, () => [{ id: 'p1', title: 'Askvakt' }], 'p1', detectNewGame);
   assert.equal(startsFresh('Skapa ett originellt spel med en röd panda'), true);
   assert.equal(startsFresh('Create a new game mode in this project'), false);
   assert.equal(startsFresh('Fortsätt med mitt befintliga spel'), false);

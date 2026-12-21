@@ -28,6 +28,14 @@ const REPAIR_KEEP = new Set([
 ]);
 const isRepairGoal = goal =>
   /\b(?:repair|fix|implement|build|debug|reparera|implementera|bygg|verifiera|verify|workspace|preview)\b/i.test(String(goal ?? ''));
+const isGameCreationGoal = goal =>
+  /\b(?:skapa|bygg(?:a)?|gör|create|build|make|design|utveckla|develop)\b/i.test(String(goal ?? '')) &&
+  /\b(?:spel|game|gameplay|projekt|project)\b/i.test(String(goal ?? ''));
+const EDIT_KEEP = new Set([
+  'workspace_write_file', 'workspace_edit_file', 'workspace_apply_edits', 'workspace_delete_file',
+  'workspace_read_file', 'workspace_search', 'workspace_list_files', 'project_build',
+  'game_inspect_project', 'game_register_requirements', 'update_plan', 'terminal_exec'
+]);
 
 // Presentation order only. The caller already applied capability and suppression gates.
 // Never use free-form tool output to create a recommendation or change permissions.
@@ -68,12 +76,16 @@ export function focusMissionTools(tools, { goal, mission, receipts = [], budgetP
   const ranked = candidates.sort((a, b) => b.score - a.score || a.index - b.index);
   if (!budgetPressure) return ranked.map(item => item.tool);
   const repair = isRepairGoal(goal);
+  const gameCreate = isGameCreationGoal(goal);
   const kept = ranked.filter((item, index) =>
     // Generic terms often match the entire catalog. Keep a bounded ranked
     // prefix plus the tools needed to plan, inspect, edit and verify.
+    // Game-creation turns must never lose workspace_apply_edits under budget pressure —
+    // that absence was reported as "edit tools blocked" while the loop re-read game.js.
     item.tool.name === alternative || item.tool.name === 'update_plan' ||
-    ['workspace_write_file', 'workspace_edit_file', 'terminal_exec', 'project_build', 'web_read'].includes(item.tool.name) ||
+    ['workspace_write_file', 'workspace_edit_file', 'workspace_apply_edits', 'terminal_exec', 'project_build', 'web_read'].includes(item.tool.name) ||
     ['github_diagnose_source', 'github_inspect_public_source', 'workspace_read_file', 'workspace_search'].includes(item.tool.name) ||
+    (gameCreate && EDIT_KEEP.has(item.tool.name)) ||
     (repair ? REPAIR_KEEP.has(item.tool.name) : index < 8)
   );
   return (kept.length ? kept : ranked.slice(0, 8)).map(item => item.tool);
