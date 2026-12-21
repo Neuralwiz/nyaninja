@@ -57,6 +57,15 @@ test('sprite production derives world scale and requires exact alpha provenance'
   ]) assert.ok(guidance.includes(phrase), 'missing sprite integrity rule: ' + phrase);
 });
 
+test('dungeon receipts stay separate from playable key and gate enforcement', () => {
+  const guidance = gameProductionGuidance();
+  for (const phrase of [
+    'DUNGEON AND NAV RECEIPTS',
+    'A valid graph or reachable grid is not gameplay proof',
+    'the playable game must enforce those same locks with real pickup and door state'
+  ]) assert.ok(guidance.includes(phrase), 'missing dungeon gameplay rule: ' + phrase);
+});
+
 test('game production guidance defines a playable slice and honest verification boundary', () => {
   const guidance = gameProductionGuidance();
   for (const phrase of [

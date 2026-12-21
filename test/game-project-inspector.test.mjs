@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { inspectGameProject } from '../src/core/game-project-inspector.mjs';
+import { createDungeonGraph } from '../src/core/game-dungeon-graph.mjs';
 function fixture(files){const reads=[];return{reads,readFile:async({path,maxChars})=>{reads.push(path);const content=files[path];return content===undefined?null:{path,content:content.slice(0,maxChars),sha256:'a'.repeat(64),version:1,nextOffset:content.length>maxChars?maxChars:null};}};}
 test('inspection identifies framework, entry points, scripts, assets and gameplay source signals',async()=>{
  const files={'package.json':JSON.stringify({name:'ashen-vale',dependencies:{phaser:'^3.90.0'},scripts:{dev:'vite',build:'vite build',test:'vitest run'}}),'index.html':'<canvas id="game"></canvas><script type="module" src="/src/main.js"></script>','src/main.js':"import Phaser from 'phaser';\nnew Phaser.Game({});",'src/player.js':'function movePlayer() {}\nfunction jump() {}\nfunction attack() {}\nfunction applyDamage() {}','assets/hero.png':'metadata','assets/hero.glb':'metadata'};
@@ -61,4 +62,56 @@ test('inspection reads Godot scripts and scene resources instead of stopping at 
  assert.ok(f.reads.includes('scripts/player.gd'));
  assert.ok(f.reads.includes('scenes/world.tscn'));
  assert.ok(result.inspectedFiles.some(file => file.path === 'scripts/player.gd'));
+ assert.equal(result.dungeonTopology.status, 'not_run');
+ assert.equal(result.navGrid.status, 'not_run');
+});
+
+test('inspection reports dungeon topology and nav walkability without treating them as gameplay proof', async () => {
+ const files = {
+  'src/game.js': 'function movePlayer() {}',
+  'dungeon-graph.json': JSON.stringify(createDungeonGraph({ seed: 3 })),
+  'nav-grid.json': JSON.stringify({
+   schema: 'nyaninja/game-nav-grid/v1',
+   grid: [[1, 1, 1], [1, 0, 1], [1, 0, 1], [1, 1, 1]],
+   starts: [{ x: 1, y: 1 }],
+   targets: [{ x: 1, y: 2 }],
+   clearance: 1
+  })
+ };
+ const f = fixture(files);
+ const result = await inspectGameProject({
+  files: Object.keys(files).map(path => ({ path })),
+  readFile: f.readFile
+ });
+ assert.equal(result.dungeonTopology.status, 'topology_valid');
+ assert.equal(result.navGrid.status, 'topology_valid');
+ assert.ok(result.cautions.some(note => note.includes('topology receipts only')));
+});
+
+test('inspection reads a complete nav grid across chunks and keeps truncated topology not_run', async () => {
+ const grid = Array.from({ length: 100 }, (_, y) => Array.from({ length: 100 }, (_, x) => (x === 0 || y === 0 || x === 99 || y === 99) ? 1 : 0));
+ const nav = JSON.stringify({
+  schema: 'nyaninja/game-nav-grid/v1',
+  grid,
+  starts: [{ x: 1, y: 1 }],
+  targets: [{ x: 98, y: 98 }],
+  clearance: 1
+ });
+ assert.ok(nav.length > 20000);
+ const files = { 'src/game.js': 'function movePlayer() {}', 'nav-grid.json': nav };
+ const f = fixture(files);
+ const result = await inspectGameProject({
+  files: Object.keys(files).map(path => ({ path })),
+  readFile: f.readFile
+ });
+ assert.equal(result.navGrid.status, 'topology_valid');
+
+ const huge = 'x'.repeat(80001);
+ const truncated = fixture({ 'src/game.js': 'function movePlayer() {}', 'nav-grid.json': huge });
+ const truncatedResult = await inspectGameProject({
+  files: [{ path: 'src/game.js' }, { path: 'nav-grid.json' }],
+  readFile: truncated.readFile
+ });
+ assert.equal(truncatedResult.navGrid.status, 'not_run');
+ assert.equal(truncatedResult.navGrid.reason, 'NAV_GRID_TRUNCATED');
 });

@@ -461,9 +461,9 @@ export async function observeGameBuild({ build, contract, fence, journal, coordi
       confidence: 1, expectedGain: regression ? 1 : 0.6, cost: 0.2, dependenciesReady: isAvailable(tool),
       evidenceRefs: ['playtest:' + candidate.artifactDigest + ':' + id] }];
   });
-  const {decision} = buildGameplayRealityFeedback({ ledger, contract: {intent:contract.intent.slice(0,4000),objectives}, bindings, actions });
+  const {decision, fidelity} = buildGameplayRealityFeedback({ ledger, contract: {intent:contract.intent.slice(0,4000),objectives}, bindings, actions });
   const recommendation = regressions.length ? 'retain_baseline'
-    : !comparison || decision.status !== 'no_open_evidence_gaps' || ledger.verdict !== 'proven'
+    : !comparison || decision.status !== 'no_open_evidence_gaps' || ledger.verdict !== 'proven' || fidelity.unproven.length
       ? 'collect_evidence' : comparison.recommendation;
   emit({type:'gameplay.quality_decision_recorded',qualityDecision:decision,status:decision.status,
     name:decision.selected?.tool ?? 'game_quality_director',action:decision.selected?.id ?? decision.status});
@@ -473,7 +473,7 @@ export async function observeGameBuild({ build, contract, fence, journal, coordi
     baselineRevision: baseline?.revision ?? null, recommendation, regressions,
     improvements: comparison?.improvements.map(row => row.id) ?? [],
     unresolved: comparison?.unresolved.map(row => row.id) ?? [],
-    selected: decision.selected, promotionAuthorized:false
+    selected: decision.selected, fidelity, promotionAuthorized:false
   };
 }
 

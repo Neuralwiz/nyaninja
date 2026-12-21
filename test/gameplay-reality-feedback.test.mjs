@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildGameplayRealityFeedback } from '../src/reality/gameplay-reality-feedback.mjs';
+import { buildGameplayRealityFeedback, judgeGameplayClaimFidelity } from '../src/reality/gameplay-reality-feedback.mjs';
 
 const digest = 'a'.repeat(64);
 const contract = {
@@ -45,6 +45,21 @@ test('converts exact artifact-bound playtest claims into quality decisions and c
   assert.equal(result.posture, 'cautious');
   assert.equal(result.authority, 'advisory_only');
   assert.equal(result.execution, 'not_performed');
+  assert.equal(result.fidelity.unproven.includes('melee_attack'), true);
+  assert.equal(result.visual.assessment, 'not_run');
+});
+
+test('requested Diablo mechanics stay not_run until the ledger proves them', () => {
+  const goal = 'Skapa ett Diablo-liknande action-RPG med WASD, attacker, loot, inventarie och en boss.';
+  const missing = judgeGameplayClaimFidelity({ goal, ledger: null });
+  assert.equal(missing.status, 'not_run');
+  assert.ok(missing.unproven.includes('boss'));
+  const partial = judgeGameplayClaimFidelity({
+    goal,
+    ledger: { claims: [{ id: 'game_starts', status: 'proven' }, { id: 'movement', status: 'proven' }] }
+  });
+  assert.equal(partial.status, 'partial');
+  assert.ok(partial.unproven.includes('loot_drop') || partial.unproven.includes('boss'));
 });
 
 test('missing or not-run playtest claims remain unknown and raise observation posture', () => {

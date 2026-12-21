@@ -870,21 +870,30 @@ export function installNyaKit(root) {
   }
   function createActionClock(spec = {}) {
     const windup = Number(spec.windupMs), active = Number(spec.activeMs), recovery = Number(spec.recoveryMs);
-    if (![windup, active, recovery].every(value => Number.isFinite(value) && value >= 0) || windup + active + recovery <= 0) throw new Error('NYAKIT_ACTION_CLOCK_INVALID');
-    let elapsed = 0, running = false;
+    const hitstopMs = spec.hitstopMs == null ? 0 : Number(spec.hitstopMs);
+    if (![windup, active, recovery, hitstopMs].every(value => Number.isFinite(value) && value >= 0) || windup + active + recovery <= 0) throw new Error('NYAKIT_ACTION_CLOCK_INVALID');
+    let elapsed = 0, running = false, freezeMs = 0;
     const phaseAt = time => time < windup ? 'windup' : time < windup + active ? 'active' : time < windup + active + recovery ? 'recovery' : 'idle';
     return {
-      start() { elapsed = 0; running = true; telemetry.actions.started++; },
+      start() { elapsed = 0; running = true; freezeMs = 0; telemetry.actions.started++; },
+      hit() { if (hitstopMs > 0) freezeMs = Math.max(freezeMs, hitstopMs); },
       step(dtMs) {
         if (!running) return 'idle';
-        elapsed += Math.max(0, Number(dtMs) || 0);
+        const dt = Math.max(0, Number(dtMs) || 0);
+        if (freezeMs > 0) {
+          freezeMs = Math.max(0, freezeMs - dt);
+          telemetry.actions.phase = phaseAt(elapsed);
+          return phaseAt(elapsed);
+        }
+        elapsed += dt;
         const phase = phaseAt(elapsed);
         if (phase === 'idle') running = false;
         telemetry.actions.phase = phase;
         return phase;
       },
       get phase() { return running ? phaseAt(elapsed) : 'idle'; },
-      get canHit() { return running && phaseAt(elapsed) === 'active'; }
+      get canHit() { return running && freezeMs <= 0 && phaseAt(elapsed) === 'active'; },
+      get frozen() { return freezeMs > 0; }
     };
   }
 
