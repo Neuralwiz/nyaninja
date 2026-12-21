@@ -133,7 +133,7 @@ export function createChatAssetTools({
     },
     {
       name: 'chat_asset_bind',
-      description: 'Bind the focused stored chat GLB into the open game workspace by exact hash. Writes assets/bound-models.json and bound-model.js and loads that binder from index.html. A named project that does not match the open workspace is refused. Binding is not gameplay proof; the receipt stays gameplay: not_run.',
+      description: 'Bind the focused stored chat GLB into the open game workspace by exact hash. Merges into assets/bound-models.json without dropping earlier models, writes bound-model.js, and loads that binder from index.html. The loader checks SHA-256. A named project that does not match the open workspace is refused. Binding is not gameplay proof; the receipt stays gameplay: not_run.',
       risk: 'write',
       version: '1.0.0',
       capabilities: ['workspace.write'],
