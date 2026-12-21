@@ -2386,9 +2386,9 @@ html:not(.keyboard-open) .prompt-shell:not(:has(.chat-log.active)):not(:has(.mis
   .rail-tools-item, .rail-library-action, .rail-tools > summary { min-height: var(--control-touch); }
 }
 @container conversation (max-width: 680px) {
-  .starters { grid-template-columns: repeat(2, minmax(0, 1fr)); width: min(100%, 560px); }
+  .starters { grid-template-columns: repeat(2, minmax(0, 1fr)); width: min(100%, var(--chat-max)); }
   .chat-message.user { max-width: 86%; }
-  .prompt-row { width: calc(100% - 24px); margin-inline: auto; }
+  .prompt-row { width: min(100%, var(--chat-max)); margin-inline: auto; }
 }
 @container conversation (min-width: 900px) {
   .chat-message.user { max-width: min(76%, 680px); }
@@ -2414,7 +2414,7 @@ html:not(.keyboard-open) .prompt-shell:not(:has(.chat-log.active)):not(:has(.mis
 .workspace-tab:focus-visible { outline: none; box-shadow: var(--ring); }
 .workspace-body { flex: 1 1 auto; min-height: 0; overflow: hidden; padding: 12px; display: flex; flex-direction: column; }
 .workspace-pane { flex: 1 1 auto; min-height: 0; overflow: auto; }
-.workspace-empty { margin: 28px auto 0; max-width: 34ch; padding: 0 12px; color: var(--text-3); font-size: var(--fs-sm); line-height: 1.55; text-align: center; }
+.workspace-empty { margin: 36px auto 0; max-width: 36ch; padding: 0 16px; color: var(--text-3); font-size: var(--fs-sm); line-height: 1.55; text-align: center; }
 .workspace-files-pane { display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
 .workspace-file-search input { width: 100%; min-height: 36px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--ink-0); color: var(--text-1); font: inherit; font-size: var(--fs-sm); }
 .workspace-file-search input:focus-visible { outline: none; box-shadow: var(--ring); }
