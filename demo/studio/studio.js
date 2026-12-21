@@ -1680,7 +1680,7 @@ function endHandoffWaiting(state){
  const handoff=pendingHandoff,card=handoff.card;
  setTurnClockPaused(handoff.assistant?._turn,false);pendingHandoff=null;setHandoffWaiting(false);
  if(handoff.assistant?._turn)renderTurnMeta(handoff.assistant._turn);
- if(card?.isConnected&&state){card.dataset.state=state;card._title.textContent=state==="released"?"Du är klar · NyaNinja fortsätter":"Överlämningen avslutades";card._status.textContent=state==="released"?"NyaNinja tog över igen i samma webbläsarsession. Du kan fortsätta titta via Ta över webbläsaren.":"Körningen avslutades medan den väntade på dig.";for(const button of card.querySelectorAll("button.button-primary"))button.disabled=true;}
+ if(card?.isConnected&&state){card.dataset.state=state;card._title.textContent=state==="released"?"Du är klar · NyaNinja fortsätter":"Överlämningen avslutades";card._message.textContent=state==="released"?"Webbläsaren är tillbaka hos NyaNinja.":"Körningen avslutades medan den väntade på dig.";card._status.textContent=state==="released"?"NyaNinja tog över igen i samma webbläsarsession. Du kan fortsätta titta via Ta över webbläsaren.":"Körningen avslutades medan den väntade på dig.";card._actions.replaceChildren();}
 }
 async function releaseHandoff(message){
  const handoff=pendingHandoff;if(!handoff)return false;
@@ -1991,8 +1991,8 @@ document.addEventListener("visibilitychange",()=>{if(document.visibilityState===
 window.addEventListener("online",()=>{if(liveStream&&Date.now()-liveStream.lastByteAt>5_000)liveStream.cancel();});
 
 const defaultCommandPlaceholder=$("#commandInput")?.placeholder||"Beskriv vad du vill skapa…";
-const APPROVAL_WAITING_PLACEHOLDER="Godkänn eller avvisa ovan, eller skriv nytt";
-const DECISION_WAITING_PLACEHOLDER="Välj ett alternativ ovan, eller skriv nytt";
+const APPROVAL_WAITING_PLACEHOLDER="Godkänn eller avvisa";
+const DECISION_WAITING_PLACEHOLDER="Välj ett alternativ";
 function latestOwnerGoal(){
  const users=[...document.querySelectorAll("#chatLog .chat-message.user")];
  return String(users.at(-1)?._text||"").trim();
