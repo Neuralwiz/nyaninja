@@ -557,7 +557,7 @@ export async function runAgent({
     const pressure=budgetContextRetry||contextChars(projectedMessages)>policy.maxContextChars;
     const adaptiveMessages=pressure?projectedMessages.map((message,index)=>
      (budgetContextRetry || (index>=baseMessages.length&&index<lastStepStart))
-      ?compactToolMessage(message,budgetContextRetry?1000:Math.max(1500,Math.floor(policy.rebasedToolChars/2))):message):projectedMessages;
+      ?compactToolMessage(message,budgetContextRetry?(index>=lastStepStart?4000:1000):Math.max(1500,Math.floor(policy.rebasedToolChars/2))):message):projectedMessages;
     if(pressure&&contextChars(adaptiveMessages)<contextChars(projectedMessages))
      emit({type:'agent.model_progress',step,phase:'context_pressure_reduction'});
     const callMessages=[...adaptiveMessages,...readinessMessage()];
