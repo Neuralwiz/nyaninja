@@ -35,3 +35,17 @@ test('ordinary agent loop presents the relevant workspace tool without granting 
     } }, policy: runPolicy({ maxSteps: 1 }) });
   assert.deepEqual(presented, ['workspace_reconcile', 'game_probe']);
 });
+
+test('a current-news question keeps web search ahead of incidental workspace and game tools', () => {
+  const tools = [
+    { name: 'search_web', capabilities: ['web.search'], description: 'Search the public web for current information.' },
+    { name: 'workspace_apply_edits', capabilities: ['workspace.write'], description: 'Use the latest workspace_read_file receipt before editing.' },
+    { name: 'subninja_review', capabilities: ['agent.review'], description: 'Challenge a bounded engineering decision with the Pattern Engine.' },
+    { name: 'game_inspect_project', capabilities: ['workspace.read'], description: 'Inspect the existing game project before changing it.' }
+  ];
+  assert.equal(focusMissionTools(tools, { goal: 'What is the latest game engine news?', mission: { plan: [] } })[0].name, 'search_web');
+  assert.deepEqual(
+    focusMissionTools(tools, { goal: 'the and for with', mission: { plan: [] } }).map(tool => tool.name),
+    tools.map(tool => tool.name)
+  );
+});
