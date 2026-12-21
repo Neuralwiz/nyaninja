@@ -670,7 +670,8 @@ const STEP_KINDS=[
  ["setup",li=>/^game_(install|register|save)|^web_scaffold/.test(li._toolName||""),n=>n===1?"satte upp spelkoden":"satte upp spelkoden i "+n+" steg"],
  ["build",li=>/^stage:/.test(li._group||"")||li._toolName==="project_build"||li._group==="build",()=>"byggde projektet"],
  ["test",li=>li._group==="gameplay"||/^gameplay_/.test(li._toolName||""),()=>"speltestade"],
- ["terminal",li=>li._toolName==="terminal_exec"||li._group==="terminal",n=>n===1?"körde ett kommando":"körde "+n+" kommandon"],
+ ["github",li=>/^github_/.test(li._toolName||"")||/^product_source_/.test(li._toolName||""),n=>n===1?"läste GitHub-källkod":"läste GitHub-källkod "+n+" gånger"],
+ ["terminal",li=>li._toolName==="terminal_exec"||li._group==="terminal",(n,one)=>{const count=one?._terminalCount||n;return count===1?"körde ett kommando":"körde "+count+" kommandon";}],
  ["memory",li=>li._toolName==="project_memory"||li._group==="memory",()=>"uppdaterade projektminnet"]
 ];
 function groupSummary(work){
@@ -696,7 +697,7 @@ function groupSummary(work){
  * The open conversation's plan and what it has used so far, on the stage beside the chat (on wide
  * screens the plan is shown only here; smaller screens keep it inside the working step group). */
 const progress={plan:null,used:new Set(),shot:null,caption:"",costUsd:0,sources:[],browserSteps:[]};
-const USED_LABELS={math:"Slotmatematik",setup:"Spelkod",search:"Webbsökning",read:"Webbsidor",browse:"Webbläsare",inspect:"Projektfiler",write:"Kodändringar",art:"Grafik",build:"Bygge",test:"Speltest",terminal:"Terminal",memory:"Projektminne"};
+const USED_LABELS={math:"Slotmatematik",setup:"Spelkod",search:"Webbsökning",read:"Webbsidor",browse:"Webbläsare",inspect:"Projektfiler",github:"GitHub-källkod",write:"Kodändringar",art:"Grafik",build:"Bygge",test:"Speltest",terminal:"Terminal",memory:"Projektminne"};
 function noteStepUsed(li){
  const kind=STEP_KINDS.find(([,match])=>match(li));
  if(kind&&!progress.used.has(kind[0])){progress.used.add(kind[0]);renderProgressPanel();}
@@ -712,8 +713,9 @@ function renderProgressPanel(){
  if(hasPlan)studioHasQuietNews();
  else if(hasLive)studioHasQuietNews();
  else if($("#studioEmpty"))$("#studioEmpty").hidden=studioHasContent();
- $("#progressLiveSection").hidden=!hasLive&&!hasCost;
- if(hasLive){$("#progressLiveShot").src=progress.shot;$("#progressLiveCaption").textContent=progress.caption||"Senaste skärmbilden";}
+ $("#progressLiveSection").hidden=!hasLive;
+ if(hasLive){$("#progressLiveShot").hidden=false;$("#progressLiveShot").src=progress.shot;$("#progressLiveCaption").textContent=progress.caption||"Senaste skärmbilden";}
+ else {$("#progressLiveShot").removeAttribute("src");$("#progressLiveShot").hidden=true;$("#progressLiveCaption").textContent="";}
  const cost=$("#progressCost");cost.hidden=!hasCost;cost.textContent=hasCost?"Kostnad hittills: $"+progress.costUsd.toFixed(2):"";
  $("#progressPlanSection").hidden=!hasPlan;
  if(hasPlan){
@@ -768,11 +770,20 @@ function renderTurnMeta(turn){
  if(turn.state==="working")parts.push(formatDuration(elapsed));
  else if(turn.startedAt&&turn.endedAt)parts.push(formatDuration(activeTurnElapsedMs(turn,turn.endedAt)));
  turn.meta.textContent=parts.join(" · ");
+ turn.meta.title=formatClock(elapsed);
  if(turn===activeTurn&&!pendingHandoff)setOperatorState(stale?"Ingen signal":"Arbetar · "+formatClock(elapsed),stale?"warning":"working");
 }
 function addTurnStep(turn,{text,state="working",group=null,toolName=null,subject=null,at=Date.now()}){
  const last=turn.steps.lastElementChild;
  if(last&&last._text===text&&last.dataset.state===state)return last;
+ if(toolName==="terminal_exec"&&last&&last._toolName==="terminal_exec"){
+  last._terminalCount=(last._terminalCount||1)+1;
+  const grouped=last._terminalCount+" kommandon i den isolerade miljön";
+  last.querySelector(".turn-step-label").textContent=grouped;last._text=grouped;last.dataset.state=state;
+  if((state==="working"||state==="waiting")&&!turn.open.includes(last))turn.open.push(last);
+  else if(state!=="working"&&state!=="waiting")turn.open=turn.open.filter(li=>li!==last);
+  followChat();return last;
+ }
  const li=document.createElement("li");li.className="turn-step";li.dataset.state=state;
  const label=document.createElement("span");label.className="turn-step-label";label.textContent=text;
  const time=document.createElement("time");time.className="turn-step-time";
@@ -804,9 +815,10 @@ const TURN_TOOL_TEXT={
  workspace_search:s=>s?"Söker i projektet: "+s:"Söker i projektet",workspace_analyze_project:()=>"Analyserar projektet",
  workspace_write_file:s=>s?"Skriver "+s:"Skriver kod",workspace_edit_file:s=>s?"Ändrar "+s:"Ändrar kod",
  workspace_delete_file:s=>s?"Tar bort "+s:"Tar bort en fil",project_build:()=>"Bygger och testar projektet",
- github_connection_check:()=>"Kontrollerar GitHub-anslutningen",github_list_repositories:()=>"Listar GitHub-repon",
- github_inspect_source:s=>s?"Läser "+s:"Läser GitHub-källkod",github_list_snapshots:()=>"Listar låsta källversioner",
+ github_connection_check:()=>"Kontrollerar GitHub-anslutningen",github_diagnose_source:s=>s?"Kontrollerar källåtkomst för "+s:"Kontrollerar källåtkomst",github_list_repositories:()=>"Listar GitHub-repon",
+ github_inspect_source:s=>s?"Läser "+s:"Läser GitHub-källkod",github_inspect_public_source:s=>s?"Läser "+s:"Läser publik GitHub-källkod",github_list_snapshots:()=>"Listar låsta källversioner",
  github_snapshot_repository:s=>s?"Låser "+s:"Låser en GitHub-källversion",github_materialize_workspace:()=>"Importerar GitHub-källan till projektet",
+ product_source_checkout:s=>s?"Hämtar "+s:"Hämtar källkoden",product_source_save_patch:()=>"Sparar ändringarna som en patch",
  terminal_exec:()=>"Kör kommandon i en isolerad miljö",game_inspect_project:()=>"Går igenom spelprojektet"
 };
 function plainServerLabel(label){return String(label||"").split(" · ")[0].trim().slice(0,120);}
@@ -864,7 +876,9 @@ function turnEvent(item,payload,{replay=false}={}){
  if(/^(gameplay|game_)/.test(toolName)||/gameplay/.test(phase))turn.game=true;
  if(TURN_QUIET_PHASES.has(phase))return;
  switch(phase){
-  case "thinking":case "model_started":case "model_progress":live(/webb/i.test(label)?"Söker på webben":"Tänker");return;
+  case "thinking":case "model_started":case "model_progress":
+   if(turn.open.length)return;
+   live(/webb/i.test(label)?"Söker på webben":"Tänker");return;
   case "project_memory":return;
   case "model_output_progress":live("Skriver svaret");return;
   case "answer":live("Sammanställer svaret");closeTurnSteps(turn,li=>li._group!=="tool"&&li._group!=="handoff","done");return;
@@ -1193,6 +1207,7 @@ const workspacePanel=(()=>{
    const head=document.createElement("header");
    const title=document.createElement("span");
    title.textContent=(entry.command||"kommando")+(entry.exitCode==null?"":" · exit "+entry.exitCode);
+   title.title=entry.command||"kommando";
    const copy=document.createElement("button");copy.type="button";copy.className="workspace-copy";copy.textContent="Kopiera";
    const body=(entry.command?entry.command+"\n\n":"")+(entry.stdout||"(ingen utdata)")+(entry.stderr?"\n\nFelutdata:\n"+entry.stderr:"")+(entry.truncated?"\n\nUtdata förkortad":"");
    copy.addEventListener("click",()=>copyText(body,copy));
@@ -2933,10 +2948,16 @@ function projectKeyFor(id){
  if(id===projectId)return projectAccessKey;
  try{const key=localStorage.getItem("nyaninja.project-key.v1:"+id);return /^[a-f0-9]{64}$/.test(key||"")?key:null;}catch{return null;}
 }
-function missionTitle(mission){return String(mission?.goal||"").replace(/\s+/g," ").trim().slice(0,90)||"Chatt utan titel";}
+function conversationTitle(text){
+ const clean=String(text||"").replace(/\s+/g," ").trim();
+ if(!clean)return "";
+ const first=clean.split(/(?<=[.!?])\s/)[0];
+ return first.length>56?first.slice(0,55).trimEnd()+"…":first;
+}
+function missionTitle(mission){return conversationTitle(mission?.goal)||"Chatt utan titel";}
 /** The open conversation's name, above the chat. */
 function setChatTitle(text){
- const title=String(text||"").replace(/\s+/g," ").trim().slice(0,90)||"Ny chatt";
+ const title=conversationTitle(text)||"Ny chatt";
  const el=$("#chatTitle");if(el){el.textContent=title;el.title=title;}
  // The header reads project › chat, so the conversation needs no title bar of its own.
  const crumb=$("#headerChatTitle");if(crumb){crumb.textContent=title==="Ny chatt"?"":title;crumb.title=title;}

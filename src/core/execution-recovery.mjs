@@ -196,12 +196,19 @@ export function buildExecutionRecoveryInstruction({
   if (capabilities.length) lines.push('Missing capabilities: ' + capabilities.join(', '));
   if (tools.length) lines.push('Currently available alternatives: ' + tools.join(', '));
   else lines.push('No alternative tool is currently registered and authorized for this run.');
+  if (toolName === 'terminal_exec') {
+    lines.push('If Git reports an ambiguous revision, inspect whether the checkout is shallow or missing history before retrying. For NyaNinja’s own source, use product_source_checkout instead of cloning into /tmp or /workspace.');
+  }
   if (category === 'capability_unavailable') {
     lines.push('Choose a genuinely different available tool only if it can safely accomplish the same objective. Do not retry shell through another spelling or pretend a public web search can inspect private repository settings.');
   } else if (category === 'authentication_required') {
-    lines.push('Stop private GitHub operations and ask the owner to connect or reconnect GitHub through NyaNinja Connections. Never ask for a password, token or secret in chat.');
+    lines.push(tools.includes('github_inspect_public_source')
+      ? 'Stop private GitHub operations. If the target repository is public, inspect it with github_inspect_public_source before asking the owner to connect GitHub. Never ask for a password, token or secret in chat.'
+      : 'Stop private GitHub operations and ask the owner to connect or reconnect GitHub through NyaNinja Connections. Never ask for a password, token or secret in chat.');
   } else if (category === 'authorization_required') {
-    lines.push('The identity is not sufficient for this repository or action. Explain the exact missing repository grant or permission; do not keep retrying and do not bypass the policy.');
+    lines.push(tools.includes('github_inspect_public_source')
+      ? 'The identity is not sufficient for private repository access. If the target is public, inspect it with github_inspect_public_source. Otherwise explain the exact missing repository grant or permission; do not keep retrying and do not bypass the policy.'
+      : 'The identity is not sufficient for this repository or action. Explain the exact missing repository grant or permission; do not keep retrying and do not bypass the policy.');
   } else if (category === 'integration_not_configured') {
     lines.push('This is a server-side integration configuration problem, not a user login problem. Do not ask the owner to repeatedly sign in.');
   } else if (category === 'user_selection_required') {

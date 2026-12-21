@@ -17,6 +17,8 @@ const terms = value => new Set(
 
 const isWebSearchTool = tool =>
   (tool.capabilities ?? []).includes('web.search') || ['search_web', 'web_read', 'x_search'].includes(tool.name);
+const CODEBASE_TERMS = new Set(['codebase', 'kodbas', 'kodbasen', 'repository', 'källkod']);
+const isPublicSourceTool = tool => ['github_diagnose_source', 'github_inspect_public_source', 'github_inspect_source', 'product_source_checkout'].includes(tool.name);
 
 // Presentation order only. The caller already applied capability and suppression gates.
 // Never use free-form tool output to create a recommendation or change permissions.
@@ -26,6 +28,7 @@ export function focusMissionTools(tools, { goal, mission, receipts = [] }) {
   const focus = terms([active?.title, mission?.nextStep].join(' '));
   const intent = terms(goal);
   const wantsCurrentFacts = [...intent].some(word => CURRENT_FACT_TERMS.has(word));
+  const wantsCodebase = [...intent].some(word => CODEBASE_TERMS.has(word));
   const recent = receipts.slice(-24);
   const last = recent.findLast(row => row.kind === 'tool' || row.name === 'adaptive.strategy_decision');
   const alternative = last?.kind === 'strategy' && last.status === 'ok' ? last.output?.selected?.toolName : null;
@@ -48,7 +51,8 @@ export function focusMissionTools(tools, { goal, mission, receipts = [] }) {
     const { tool, names, matches } = item;
     const relevance = matches.reduce((sum, word) => sum +
       (focus.has(word) ? 3 : 1) * (names.has(word) ? 2 : 1) * Math.log(tools.length / counts.get(word)), 0)
-      + (wantsCurrentFacts && isWebSearchTool(tool) ? 6 : 0);
+      + (wantsCurrentFacts && isWebSearchTool(tool) ? 6 : 0)
+      + (wantsCodebase && isPublicSourceTool(tool) ? 6 : 0);
     item.score = relevance / (1 + relevance) - Math.min(1, (failures.get(tool.name) ?? 0) * 0.6)
       + (tool.name === alternative ? 2 : 0);
   }

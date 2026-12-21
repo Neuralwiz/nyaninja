@@ -244,6 +244,11 @@ test("Each assistant turn reads like a conversation: text, then quiet step group
   assert.match(html, /id="progressPanel"/, "the plan and what was used live in Förlopp on the stage");
   assert.match(html, /id="progressLiveShot"/, "Förlopp shows the latest browser screenshot");
   assert.match(html, /id="progressCost"/, "Förlopp shows the running USD cost");
+  assert.match(html, /id="progressCost"[\s\S]*id="progressLiveSection"/, "cost stays visible without an empty browser screenshot");
+  assert.match(appScript, /progressLiveSection"\)\.hidden=!hasLive/, "the browser pane stays closed until a screenshot exists");
+  assert.match(appScript, /toolName==="terminal_exec"&&last&&last\._toolName==="terminal_exec"/, "repeated terminal commands collapse into one activity");
+  assert.match(appScript, /if\(turn\.open\.length\)return;/, "live status stays on the current work instead of reverting to thinking");
+  assert.match(appScript, /function conversationTitle\(text\)/, "chat titles stay short");
   assert.match(html, /id="progressBrowserSteps"/, "Förlopp lists browser steps with URL and error code");
   assert.match(html, /id="progressSources"/, "Förlopp lists the sources that were actually read");
   assert.match(appScript, /event==="sources"/);
@@ -606,7 +611,7 @@ test("The project WebView is directly interactive and supports common login flow
 });
 
 test("The project stage can take over the full viewport and keeps its own return controls", () => {
-  assert.equal(decl(":root", "--studio-panel-width"), "clamp(440px, 52vw, 960px)");
+  assert.equal(decl(":root", "--studio-panel-width"), "clamp(360px, 38vw, 640px)");
   assert.ok(cssSource.includes(".studio.preview-expanded .scene { z-index: 35; inset: 0; width: auto; border: 0;"));
   assert.match(html, /id="expandProjectPreview" aria-pressed="false"/);
   assert.match(html, /id="closeProjectPreview"/);
@@ -712,7 +717,7 @@ test("Chat activity styling inherits the Studio design tokens", () => {
 test("Studio conversation styling lives in one stylesheet, with context on the composer", () => {
   assert.doesNotMatch(markup, /experience\.css/, "the old override layer is gone");
   assert.match(cssSource, /--chat-max: 760px/);
-  assert.match(cssSource, /--studio-panel-width: clamp\(440px, 52vw, 960px\)/);
+  assert.match(cssSource, /--studio-panel-width: clamp\(360px, 38vw, 640px\)/);
   assert.equal(decl(".chat-message.assistant", "padding-left"), "0");
   assert.equal(decl(".chat-message .speaker", "display"), "none", "repeated role labels do not clutter the conversation");
   assert.match(cssSource, /\.send, \.attach-screenshot \{ width: 44px; min-width: 44px; height: 44px;/);

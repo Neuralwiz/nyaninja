@@ -148,7 +148,7 @@ export function createProgressLedger(state = null) {
     // Only deduplicate observations with explicit source identity. Identical generic
     // acknowledgements from distinct writes are not interchangeable evidence.
     const source=receipt.output;
-    const evidenceKey=!failure&&name==='github_inspect_source'&&source&&typeof source==='object'&&typeof source.commitSha==='string'&&typeof (source.path??receipt.input?.path)==='string'&&typeof (source.repository??receipt.input?.repository)==='string'&&typeof source.content==='string'
+    const evidenceKey=!failure&&(name==='github_inspect_source'||name==='github_inspect_public_source')&&source&&typeof source==='object'&&typeof source.commitSha==='string'&&typeof (source.path??receipt.input?.path)==='string'&&typeof (source.repository??receipt.input?.repository)==='string'&&typeof source.content==='string'
       ? sha(canonicalEvidence({repository:source.repository??receipt.input?.repository,path:source.path??receipt.input?.path,commitSha:source.commitSha,startLine:source.startLine??null,endLine:source.endLine??null,content:source.content})) : null;
     let transition;
     if (before?.failure && !failure) transition = 'RESOLVED';

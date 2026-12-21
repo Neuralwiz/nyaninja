@@ -49,3 +49,15 @@ test('a current-news question keeps web search ahead of incidental workspace and
     tools.map(tool => tool.name)
   );
 });
+
+test('an own-codebase investigation presents public source inspection ahead of incidental tools', () => {
+  const tools = [
+    { name: 'web_read', capabilities: ['web.read'], description: 'Read a public web page.' },
+    { name: 'terminal_exec', capabilities: ['process.execute'], description: 'Run shell commands in the isolated workspace.' },
+    { name: 'github_inspect_public_source', capabilities: ['github.repositories.read'], description: 'Read confirmed-public GitHub source at an exact commit.' }
+  ];
+  assert.equal(focusMissionTools(tools, {
+    goal: 'Undersök din egen kodbas och identifiera ett verkligt problem.',
+    mission: { plan: [] }
+  })[0].name, 'github_inspect_public_source');
+});

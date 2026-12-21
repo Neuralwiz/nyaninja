@@ -1,7 +1,7 @@
 import test from 'node:test';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { createGitHubRepositoryProvider, exchangeGitHubUserCode, refreshGitHubUserToken } from '../src/runner/github-repository-provider.mjs';
+import { createGitHubPublicRepositoryProvider, createGitHubRepositoryProvider, exchangeGitHubUserCode, refreshGitHubUserToken } from '../src/runner/github-repository-provider.mjs';
 
 function response(status, body, headers = {}) {
   return new Response(JSON.stringify(body), { status, headers });
@@ -396,4 +396,68 @@ test('GitHub provider and OAuth helpers send a User-Agent header on every GitHub
   for (const call of seen) {
     assert.ok(call.userAgent && call.userAgent.startsWith('NyaNinja-Studio/'), 'missing User-Agent for ' + call.url);
   }
+});
+
+test('public GitHub inspection reads a confirmed-public repository without sending a token', async () => {
+  const source = Buffer.from('export const answer = 42;\n', 'utf8');
+  const sha = createHash('sha1').update('blob ' + source.length + '\0').update(source).digest('hex');
+  const seen = [];
+  const provider = createGitHubPublicRepositoryProvider({
+    fetchImpl: fixtureFetch({
+      '/repos/Neuralwiz/nyaninja': { id: 42, full_name: 'Neuralwiz/nyaninja', default_branch: 'main', private: false, visibility: 'public' },
+      '/repos/Neuralwiz/nyaninja/commits/main': { sha: 'a'.repeat(40), commit: { tree: { sha: 'b'.repeat(40) } } },
+      '/repos/Neuralwiz/nyaninja/git/trees/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb?recursive=1': {
+        truncated: false, tree: [
+          { path: 'src/answer.mjs', mode: '100644', type: 'blob', sha, size: source.length },
+          { path: '.env', mode: '100644', type: 'blob', sha: 'c'.repeat(40), size: 12 }
+        ]
+      },
+      ['/repos/Neuralwiz/nyaninja/git/blobs/' + sha]: {
+        sha, encoding: 'base64', size: source.length, content: source.toString('base64')
+      }
+    }, seen)
+  });
+  const probe = await provider.probePublicRepository({ repository: 'Neuralwiz/nyaninja' });
+  assert.equal(probe.commitSha, 'a'.repeat(40));
+  assert.equal(probe.private, false);
+  const snapshot = await provider.createSnapshot({ repository: 'Neuralwiz/nyaninja' });
+  const result = await provider.readSnapshotFile({ snapshot, path: 'src/answer.mjs' });
+  assert.equal(result.content, source.toString('utf8'));
+  assert.equal(result.commitSha, 'a'.repeat(40));
+  assert.equal(seen.every(item => item.headers.authorization === undefined), true);
+  await assert.rejects(provider.readSnapshotFile({ snapshot, path: '.env' }), /GITHUB_REPOSITORY_FILE_PATH_DENIED/);
+});
+
+test('public GitHub inspection fails closed for private or missing repositories', async () => {
+  const missing = createGitHubPublicRepositoryProvider({ fetchImpl: fixtureFetch({}) });
+  await assert.rejects(missing.createSnapshot({ repository: 'Neuralwiz/nyaninja' }), /GITHUB_PUBLIC_REPOSITORY_UNAVAILABLE/);
+  const hidden = createGitHubPublicRepositoryProvider({
+    fetchImpl: fixtureFetch({
+      '/repos/Neuralwiz/secret': { id: 9, full_name: 'Neuralwiz/secret', default_branch: 'main', private: true, visibility: 'private' }
+    })
+  });
+  await assert.rejects(hidden.createSnapshot({ repository: 'Neuralwiz/secret' }), /GITHUB_PUBLIC_REPOSITORY_UNAVAILABLE/);
+  assert.throws(() => createGitHubRepositoryProvider({ publicAccess: true, accessToken: 'ghu_should_not_be_accepted' }),
+    /GITHUB_PROVIDER_CONFIGURATION_INVALID/);
+});
+
+test('source inspection can read a listed file larger than the workspace import limit', async () => {
+  const source = Buffer.alloc(256 * 1024 + 32, 97);
+  const sha = createHash('sha1').update('blob ' + source.length + '\0').update(source).digest('hex');
+  const provider = createGitHubPublicRepositoryProvider({
+    fetchImpl: fixtureFetch({
+      '/repos/Neuralwiz/nyaninja': { id: 42, full_name: 'Neuralwiz/nyaninja', default_branch: 'main', private: false },
+      '/repos/Neuralwiz/nyaninja/commits/main': { sha: 'a'.repeat(40), commit: { tree: { sha: 'b'.repeat(40) } } },
+      '/repos/Neuralwiz/nyaninja/git/trees/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb?recursive=1': {
+        truncated: false, tree: [{ path: 'src/runner/worker-api.mjs', mode: '100644', type: 'blob', sha, size: source.length }]
+      },
+      ['/repos/Neuralwiz/nyaninja/git/blobs/' + sha]: {
+        sha, encoding: 'base64', size: source.length, content: source.toString('base64')
+      }
+    })
+  });
+  const snapshot = await provider.createSnapshot({ repository: 'Neuralwiz/nyaninja' });
+  const result = await provider.readSnapshotFile({ snapshot, path: 'src/runner/worker-api.mjs' });
+  assert.equal(result.size, source.length);
+  assert.equal(result.verified, true);
 });

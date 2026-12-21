@@ -1280,10 +1280,15 @@ export async function runAgent({
      },receipts:allReceipts,journal};
     }
     if(['authentication_required','authorization_required','user_selection_required'].includes(diagnosis.category)) {
-     emit({type:'agent.connection_required',provider:diagnosis.provider,action:diagnosis.action,reason:failureCode,toolName:tool.name});
-     return {status:'blocked',reason:failureCode,connectionHandoff:{
-      provider:diagnosis.provider,action:diagnosis.action,reason:failureCode,toolName:tool.name
-     },receipts:allReceipts,journal};
+     const publicSourceAvailable=registry.get('github_inspect_public_source')?.availability===true;
+     const privateGitHubTool=typeof tool.name==='string'&&tool.name.startsWith('github_')&&tool.name!=='github_inspect_public_source'&&tool.name!=='github_diagnose_source';
+     // A missing private connection is not a reason to stop a public source read.
+     if(!(publicSourceAvailable&&privateGitHubTool&&diagnosis.provider==='github')) {
+      emit({type:'agent.connection_required',provider:diagnosis.provider,action:diagnosis.action,reason:failureCode,toolName:tool.name});
+      return {status:'blocked',reason:failureCode,connectionHandoff:{
+       provider:diagnosis.provider,action:diagnosis.action,reason:failureCode,toolName:tool.name
+      },receipts:allReceipts,journal};
+     }
     }
     if(error?.message==='AGENT_ABORTED')return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
     if(failureCode==='RUN_TIME_BUDGET'){emit({type:'agent.run_budget_exhausted',step,tool:tool.name});return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal};}

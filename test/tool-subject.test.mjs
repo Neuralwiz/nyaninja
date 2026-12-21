@@ -10,6 +10,8 @@ test('a tool step names what it works on: the query, the page or the file', () =
   assert.equal(toolCallSubject('browser_act', { type: 'navigate', url: 'https://docs.example.com/guides/start?token=private#top' }), 'docs.example.com/guides/start');
   assert.equal(toolCallSubject('browser_act_sequence', { steps: [{ type: 'click', ref: 'e12' }, { type: 'navigate', url: 'https://example.com/next' }] }), 'example.com/next');
   assert.equal(toolCallSubject('workspace_write_file', { path: 'src/game.js', content: 'secret' }), 'src/game.js');
+  assert.equal(toolCallSubject('github_inspect_public_source', { repository: 'Neuralwiz/nyaninja', path: 'src/core/agent-loop.mjs' }), 'Neuralwiz/nyaninja:src/core/agent-loop.mjs');
+  assert.equal(toolCallSubject('github_diagnose_source', { repository: 'Neuralwiz/nyaninja' }), 'Neuralwiz/nyaninja');
   assert.equal(toolCallSubject('project_build', { anything: 1 }), null);
 });
 

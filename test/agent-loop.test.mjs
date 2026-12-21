@@ -1286,6 +1286,34 @@ test('GitHub authentication failure stops private work and returns a connection 
  assert.ok(result.receipts.some(receipt=>receipt.name==='github_probe'&&receipt.status==='failed'));
 });
 
+test('a missing GitHub connection does not stop public source inspection',async()=>{
+ let modelCalls=0,publicReads=0;
+ const registry=new ToolRegistry()
+  .register({
+   name:'github_connection_check',description:'Verify the connected GitHub account',risk:'read',
+   capabilities:['github.connection.read'],effects:['network.read'],
+   execute:async()=>{throw new Error('GITHUB_CONNECTION_NOT_FOUND');}
+  })
+  .register({
+   name:'github_inspect_public_source',description:'Read confirmed-public GitHub source',risk:'read',
+   capabilities:['github.repositories.read'],effects:['network.read'],
+   execute:async()=>{publicReads++;return {status:'ok',repository:'Neuralwiz/nyaninja',commitSha:'a'.repeat(40),path:'README.md',content:'NyaNinja',verified:true};}
+  });
+ const model={complete:async()=>{
+  modelCalls++;
+  if(modelCalls===1)return {kind:'tool_calls',calls:[{id:'github-auth-1',name:'github_connection_check',arguments:{}}]};
+  if(modelCalls===2)return {kind:'tool_calls',calls:[{id:'github-public-1',name:'github_inspect_public_source',arguments:{repository:'Neuralwiz/nyaninja',path:'README.md'}}]};
+  return {kind:'final',text:'Public source is readable.'};
+ }};
+ const result=await runAgent({
+  runId:'github-public-fallback',goal:'Inspect the public NyaNinja codebase',model,registry,
+  authorizeTool:allow,answerPolicy,toolCapabilities:['github.connection.read','github.repositories.read']
+ });
+ assert.equal(result.status,'completed');
+ assert.equal(publicReads,1);
+ assert.equal(result.connectionHandoff,undefined);
+});
+
 test('blocked terminal runtime is diagnosed and the model receives only real alternatives',async()=>{
  const events=[];let calls=0,secondMessages=null,thirdMessages=null,terminalExecutions=0,alternativeExecutions=0;
  const registry=new ToolRegistry()

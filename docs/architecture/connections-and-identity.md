@@ -38,6 +38,8 @@ GitHub OAuth-state är implementerad som ett projektbundet, engångsanvänt nonc
 
 Använd GitHub App user-authorization flow för att koppla ett GitHub-konto till ett NyaNinja-projekt. Appen måste installeras på de repositories som användaren vill exponera. Begär endast repository metadata read och contents read. Worker byter OAuth code mot kortlivad user access token, lagrar access/refresh token krypterat i projektets vault och förnyar token server-side. API:t verifierar därefter GitHub user ID och app-installationer innan UI visar anslutningen som verifierad. Repository-listning och källmanifest kräver att repot faktiskt finns bland installationernas grants. Den här första versionen använder user access token; den mintar inte installation tokens och behöver därför inte App private key.
 
+Publik källäsning är en separat, oautentiserad väg. `github_diagnose_source` skiljer publik läsning, saknad projektanslutning och saknad skrivväg. `github_inspect_public_source` får bara läsa ett repository efter att GitHub bekräftat att det är publikt. Verktyget skickar ingen token, misslyckas stängt för privata eller saknade repon och importerar inte filer till arbetsytan. En saknad projektanslutning stoppar privata GitHub-åtgärder, men inte den publika läsningen. Projektidentitet och anslutningar är fortfarande bundna till den här webbläsaren; en gemensam kontoidentitet mellan telefon och dator finns inte ännu.
+
 Nödvändiga plattformsinställningar:
 - `GITHUB_APP_CLIENT_ID`
 - `GITHUB_APP_CLIENT_SECRET`
