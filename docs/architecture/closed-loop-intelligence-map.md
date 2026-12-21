@@ -27,7 +27,7 @@ Before every model call the same Operator loop also recomputes a `mission.intell
 
 ## What is still unproven
 
-- One real defect in this repository repaired through observe → patch → independent verification → PR, without the model grading itself.
+- One live model-driven defect repair in this repository through observe → patch → independent verification → PR, without the model grading itself. `scripts/run-adaptive-mission-acceptance.mjs` exercises the Operator loop, isolated workspace, obstacle recovery, interruption resume and independent tests; without a configured model endpoint that run is loop evidence, not live model autonomy.
 - Mission Twin or evolution selecting a strategy that later wins on an unseen holdout task.
 - Experience compounding that measurably lowers cost or failure rate against a frozen baseline.
 - Production deployment of this decision path.
