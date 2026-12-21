@@ -44,6 +44,7 @@ export function createPatternEngine({ journal, verifyProof = null, now = () => n
   const links = [];
   const outcomes = new Map();
   const challenges = [];
+  let restoredProjectMemory = null;
 
   async function emit(event, record, status = 'ok') {
     const scopedRecord = record.tenantScope === tenantScope ? record : withScope(record);
@@ -313,6 +314,7 @@ export function createPatternEngine({ journal, verifyProof = null, now = () => n
     if (typeof projectId !== 'string' || !projectId.trim() || !Array.isArray(records)) {
       throw new Error('PATTERN_PROJECT_MEMORY_INPUT_INVALID');
     }
+    restoredProjectMemory = { records: clone(records), projectId };
     let restored = 0;
     for (const memory of records) {
       const metadata = memory?.metadata;
@@ -358,6 +360,9 @@ export function createPatternEngine({ journal, verifyProof = null, now = () => n
       if (event === 'lineage_linked' && !links.some(x => x.id === scopedRecord.id)) links.push(scopedRecord);
       if (event === 'outcome_recorded') { if (!outcomes.has(scopedRecord.patternId)) outcomes.set(scopedRecord.patternId, []); outcomes.get(scopedRecord.patternId).push(scopedRecord); }
       if (event === 'challenge_recorded' && !challenges.some(x => x.id === scopedRecord.id)) challenges.push(scopedRecord);
+    }
+    if (restoredProjectMemory) {
+      await hydrateProjectMemory(restoredProjectMemory.records, { projectId: restoredProjectMemory.projectId });
     }
     return { observations: observations.size, patterns: patterns.size, links: links.length, challenges: challenges.length };
   }

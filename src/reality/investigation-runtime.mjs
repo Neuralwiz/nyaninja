@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
 import { canonicalJson } from '../core/journal.mjs';
@@ -119,6 +119,31 @@ async function journalTool(journal, name, status, input, output) {
   return journal.append({ kind: 'tool', name, status, input, output });
 }
 
+function routeMethodPresent(content, object) {
+  if (object.kind !== 'http_route' && object.kind !== 'web_page') return true;
+  const method = object.method || 'GET';
+  const path = object.locator;
+  const text = String(content ?? '');
+  const hasPath = text.includes("pathname === '" + path + "'") ||
+    text.includes('pathname === "' + path + '"') ||
+    text.includes("'" + path + "'") || text.includes('"' + path + '"');
+  if (!hasPath) return false;
+  return text.includes("method === '" + method + "'") ||
+    text.includes('method === "' + method + '"') ||
+    text.includes("method === '" + method.toLowerCase() + "'");
+}
+
+async function matchImplementsObject(observer, match, object) {
+  if (!match?.path) return false;
+  if (object.kind === 'source_symbol') return true;
+  try {
+    const file = await observer.read(match.path);
+    return routeMethodPresent(file.content, object);
+  } catch {
+    return false;
+  }
+}
+
 function observationModels(object) {
   const live = Boolean(object.liveUrl);
   return {
@@ -192,7 +217,8 @@ export async function runInvestigation({
   }
   const started = Date.now();
   const object = identifyInvestigationObject(goal);
-  const useSkill = mode === 'recover' || (mode === 'candidate' && skill?.status === 'proven_in_scope');
+  const useSkill = mode === 'recover' || (mode === 'candidate' && skill?.status === 'proven_in_scope' &&
+    skill?.lifecycle !== 'retired' && skill?.lifecycle !== 'superseded');
   let observations = 0;
   let modelCalls = 0;
   const receipts = [];
@@ -252,22 +278,29 @@ export async function runInvestigation({
   let implementation = null;
   let live = null;
   let recovered = false;
+  const invocationId = randomUUID();
 
   for (const experimentId of order) {
     if (implementation && (live || !object.liveUrl)) break;
     spend();
-    const predictionId = 'pred-' + experimentId + '-' + observations;
+    const predictionId = 'pred-' + invocationId + '-' + experimentId + '-' + observations;
     const createdAt = new Date().toISOString();
-    await recordPrediction({
-      journal,
-      prediction: {
-        schema: PREDICTION_SCHEMA, id: predictionId, projectId,
-        proposition: 'Observation ' + experimentId + ' will find the investigation object.',
-        outcomes: [{ id: 'found', probability: 0.7 }, { id: 'missing', probability: 0.3 }],
-        contextDigest: digest({ goal, experimentId, object }),
-        createdAt, expiresAt: new Date(Date.now() + 60_000).toISOString()
-      }
-    }).catch(() => null);
+    let predictionRecorded = false;
+    try {
+      await recordPrediction({
+        journal,
+        prediction: {
+          schema: PREDICTION_SCHEMA, id: predictionId, projectId,
+          proposition: 'Observation ' + experimentId + ' will find the investigation object.',
+          outcomes: [{ id: 'found', probability: 0.7 }, { id: 'missing', probability: 0.3 }],
+          contextDigest: digest({ goal, experimentId, object, invocationId }),
+          createdAt, expiresAt: new Date(Date.now() + 60_000).toISOString()
+        }
+      });
+      predictionRecorded = true;
+    } catch {
+      predictionRecorded = false;
+    }
 
     if (experimentId === 'literal_path_read') {
       const literal = object.locator.replace(/^\/+/, '') || 'index';
@@ -275,23 +308,27 @@ export async function runInvestigation({
         const file = await observer.read(literal);
         implementation = { path: file.path, line: 1, digest: file.digest };
         await journalTool(journal, 'source_read', 'ok', { path: literal }, { path: file.path, digest: file.digest });
-        await resolvePrediction({
-          journal, predictionId, outcomeId: 'found',
-          evidence: { kind: 'observed', ref: file.path, digest: file.digest, observedAt: new Date().toISOString() }
-        }).catch(() => null);
+        if (predictionRecorded) {
+          await resolvePrediction({
+            journal, predictionId, outcomeId: 'found',
+            evidence: { kind: 'observed', ref: file.path, digest: file.digest, observedAt: new Date().toISOString() }
+          }).catch(() => null);
+        }
       } catch (error) {
         recovered = true;
         const receipt = await journalTool(journal, 'source_read', 'failed', { path: literal }, {
           error: String(error?.message ?? 'SOURCE_READ_FAILED').slice(0, 120)
         });
         receipts.push(receipt);
-        await resolvePrediction({
-          journal, predictionId, outcomeId: 'missing',
-          evidence: {
-            kind: 'observed', ref: receipt.id, digest: receipt.hash,
-            observedAt: new Date().toISOString()
-          }
-        }).catch(() => null);
+        if (predictionRecorded) {
+          await resolvePrediction({
+            journal, predictionId, outcomeId: 'missing',
+            evidence: {
+              kind: 'observed', ref: receipt.id, digest: receipt.hash,
+              observedAt: new Date().toISOString()
+            }
+          }).catch(() => null);
+        }
       }
       continue;
     }
@@ -302,16 +339,25 @@ export async function runInvestigation({
         query: object.query
       }, { matchCount: found.matches.length, digest: found.digest, first: found.matches[0] ?? null });
       receipts.push(receipt);
-      if (found.matches[0]) {
+      let accepted = null;
+      for (const match of found.matches) {
+        if (await matchImplementsObject(observer, match, object)) {
+          accepted = match;
+          break;
+        }
+      }
+      if (accepted) {
         implementation = {
-          path: found.matches[0].path, line: found.matches[0].line,
-          text: found.matches[0].text, digest: found.digest
+          path: accepted.path, line: accepted.line,
+          text: accepted.text, digest: found.digest
         };
       }
-      await resolvePrediction({
-        journal, predictionId, outcomeId: found.matches.length ? 'found' : 'missing',
-        evidence: { kind: 'observed', ref: receipt.id, digest: found.digest, observedAt: new Date().toISOString() }
-      }).catch(() => null);
+      if (predictionRecorded) {
+        await resolvePrediction({
+          journal, predictionId, outcomeId: accepted ? 'found' : 'missing',
+          evidence: { kind: 'observed', ref: receipt.id, digest: found.digest, observedAt: new Date().toISOString() }
+        }).catch(() => null);
+      }
       continue;
     }
 
@@ -323,10 +369,12 @@ export async function runInvestigation({
           digest: liveDigest, tag: live?.version?.tag ?? live?.tag ?? null
         });
         receipts.push(receipt);
-        await resolvePrediction({
-          journal, predictionId, outcomeId: 'found',
-          evidence: { kind: 'observed', ref: object.liveUrl, digest: liveDigest, observedAt: new Date().toISOString() }
-        }).catch(() => null);
+        if (predictionRecorded) {
+          await resolvePrediction({
+            journal, predictionId, outcomeId: 'found',
+            evidence: { kind: 'observed', ref: object.liveUrl, digest: liveDigest, observedAt: new Date().toISOString() }
+          }).catch(() => null);
+        }
       } catch (error) {
         recovered = true;
         await journalTool(journal, 'live_observe', 'failed', { url: object.liveUrl }, {
@@ -380,7 +428,13 @@ export async function independentlyVerifyInvestigation({
       verifierId: 'independent-investigation-verifier'
     });
   }
-  if (object.liveUrl && typeof liveFetch === 'function') {
+  if (object.liveUrl || result.live) {
+    if (typeof liveFetch !== 'function') {
+      return Object.freeze({
+        status: 'not_run', independent: true, reason: 'LIVE_ADAPTER_REQUIRED',
+        verifierId: 'independent-investigation-verifier'
+      });
+    }
     const live = await liveFetch(object.liveUrl);
     const tag = live?.version?.tag ?? live?.tag ?? null;
     const claimed = result.live?.version?.tag ?? result.live?.tag ?? null;
@@ -392,14 +446,25 @@ export async function independentlyVerifyInvestigation({
     }
   }
   if (object.kind !== 'web_page' || !result.live) {
+    if (!observer || typeof observer.search !== 'function' || typeof observer.read !== 'function') {
+      return Object.freeze({
+        status: 'not_run', independent: true, reason: 'SOURCE_ADAPTER_REQUIRED',
+        verifierId: 'independent-investigation-verifier'
+      });
+    }
     const found = await observer.search(object.query, 'src/');
+    const eligible = [];
+    for (const item of found.matches) {
+      if (await matchImplementsObject(observer, item, object)) eligible.push(item);
+    }
     const preferred = object.kind === 'source_symbol'
-      ? (found.matches.find(item => item.definition) ?? found.matches[0])
-      : found.matches[0];
-    const match = found.matches.find(item => item.path === result.implementation?.path) ?? null;
+      ? (eligible.find(item => item.definition) ?? eligible[0])
+      : eligible[0];
+    const match = eligible.find(item => item.path === result.implementation?.path) ?? null;
     if (!match || !preferred || match.path !== preferred.path) {
       return Object.freeze({
-        status: 'failed', independent: true, reason: 'IMPLEMENTATION_MISMATCH',
+        status: 'failed', independent: true, reason: object.kind === 'http_route' || object.kind === 'web_page'
+          ? 'METHOD_OR_IMPLEMENTATION_MISMATCH' : 'IMPLEMENTATION_MISMATCH',
         verifierId: 'independent-investigation-verifier'
       });
     }

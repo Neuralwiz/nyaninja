@@ -78,6 +78,9 @@ function validateMetadata({ projectId, kind, by, metadata }) {
   if (metadata?.schema === 'nyaninja/verified-experience-memory/v1') {
     return validateVerifiedExperienceMetadata({ projectId, kind, by, metadata });
   }
+  if (metadata?.schema === 'nyaninja/cognitive-skill-memory/v1') {
+    return validateCognitiveSkillMetadata({ projectId, kind, by, metadata });
+  }
 
   const lesson = metadata?.lesson;
   const scope = lesson?.scope;
@@ -99,6 +102,32 @@ function validateMetadata({ projectId, kind, by, metadata }) {
   }
   const serialized = JSON.stringify(metadata);
   if (serialized.length > 24_000 || SECRET.test(serialized)) fail('PROJECT_MEMORY_CAUSAL_METADATA_INVALID');
+  return clone(metadata);
+}
+
+function validateCognitiveSkillMetadata({ projectId, kind, by, metadata }) {
+  const receipt = metadata?.sourceReceipt;
+  const validReceipt = receipt?.runId != null && RUN_ID.test(receipt.runId) &&
+    /^r[1-9][0-9]*$/.test(receipt?.receiptId ?? '') &&
+    /^[a-f0-9]{64}$/.test(receipt?.receiptHash ?? '');
+  const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+  const skill = metadata?.skill;
+  const validSkill = skill?.schema === 'nyaninja/cognitive-skill/v1' &&
+    typeof skill.skillId === 'string' && skill.skillId.length >= 3 && skill.skillId.length <= 128 &&
+    Number.isInteger(skill.version) && skill.version >= 1 &&
+    digest(skill.skillSha256) &&
+    ['proven_in_scope', 'needs_reverification', 'superseded', 'retired'].includes(skill.status) &&
+    skill.grantsPermission === false && skill.changesVerification === false &&
+    skill.authority === 'reference_only';
+  if (kind !== 'lesson' || by !== 'agent' || metadata.projectId !== projectId ||
+      !validSkill || !validReceipt ||
+      (skill.status === 'proven_in_scope' &&
+        (metadata.verificationStatus !== 'passed' || metadata.independentVerifier !== true ||
+         !digest(metadata.proofDigest)))) {
+    fail('PROJECT_MEMORY_COGNITIVE_SKILL_INVALID');
+  }
+  const serialized = JSON.stringify(metadata);
+  if (serialized.length > 24_000 || SECRET.test(serialized)) fail('PROJECT_MEMORY_COGNITIVE_SKILL_INVALID');
   return clone(metadata);
 }
 
@@ -275,7 +304,8 @@ export function selectProjectMemoryForMission(records, { missionId = null } = {}
     const sourceMission = record.source?.missionId ?? null;
     if (!sourceMission || sourceMission === missionId) return true;
     if (record.kind === 'lesson' && record.by === 'agent' &&
-        ['nyaninja/causal-lesson-memory/v1', 'nyaninja/verified-experience-memory/v1'].includes(record.metadata?.schema)) {
+        ['nyaninja/causal-lesson-memory/v1', 'nyaninja/verified-experience-memory/v1',
+          'nyaninja/cognitive-skill-memory/v1', 'nyaninja/pattern-memory/v1'].includes(record.metadata?.schema)) {
       return true;
     }
     return PROJECT_MEMORY_SHARED_KINDS.has(record.kind);

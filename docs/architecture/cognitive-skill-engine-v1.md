@@ -10,7 +10,7 @@ Turn independently verified investigation experience into reusable, typed strate
 
 The existing Operator and Mission runtime remain the only execution path:
 
-`journal receipts → evidence layers → experience consolidation → Pattern Engine primitives/patterns/systems/meta-patterns → independent skill admission → later Operator retrieval as untrusted reference → observation selection → independent verification`
+`journal receipts → evidence layers → experience consolidation → Pattern Engine primitives/patterns/systems/meta-patterns → independent skill admission → Project Memory persistence → later runtime restore → applicability check → Operator retrieval as untrusted reference → observation selection → independent verification`
 
 Capability Graph describes the connection. Product Genome remains a read-only product projection. Causal Learning still admits only matched holdout experiments. Counterexample Minimizer remains the failure-reduction tool. Mission Intelligence Cycle and Evolution Cycle still evaluate research and isolated candidates; they do not promote skills or code.
 
@@ -33,7 +33,14 @@ These stay separate:
 - Operator runtime skill admission fails closed until an independent verifier is injected. A caller-supplied verification object is not proof.
 - Friction-only experience cannot crystallize a skill.
 - Retrieved skills are untrusted reference data in the Operator loop.
+- Crystallization resolves cited receipts against the authoritative journal. Hash-shaped caller input is not provenance.
+- A skill is retrieved only while its backing patterns remain supported or proven. Falsified, superseded or deprecated patterns retire the skill from reuse.
+- Proven skills persist through existing Project Memory. Restart restores them only inside the same project and tenant scope.
+
+## Lifecycle
+
+Each skill carries version identity, evidence, validity scope, preconditions, cost profile, observable effects, dependencies, falsification conditions and verified history. Applicability requires matching tenant, domain and preconditions. Missing backing proof requires re-verification. A later independent failure retires or supersedes the skill so a false experience cannot spread.
 
 ## Current proof boundary
 
-`npm run skill:proof` runs a deterministic baseline-versus-candidate investigation against this repository’s real source and, when reachable, live `/health`. That is not live-model autonomy and not a production deployment of the skill engine. Live Delegated Intelligence measurement stays `not_run` without an owner project key or grant.
+`npm run skill:proof` runs a deterministic baseline-versus-candidate investigation against this repository’s real source and, when reachable, live `/health`. It also restarts a new runtime from Project Memory and checks that the same controlled model sees the restored skill. That is not live-model autonomy and not a production deployment of the skill engine. Live Delegated Intelligence measurement stays `not_run` without an owner project key or grant.

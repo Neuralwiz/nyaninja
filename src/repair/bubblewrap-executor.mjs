@@ -69,6 +69,20 @@ function probeWrapper(sentinelPath) {
     "process.stdout.write('\\n" + PROBE_MARKER + "' + JSON.stringify(result) + '\\n');"
   ].join('\n');
 }
+function bindHostNodeBinary(argv) {
+  const execPath = process.execPath;
+  if (typeof execPath !== 'string' || !execPath.startsWith('/')) return;
+  const standardRoots = ['/usr', '/bin', '/lib', '/lib64', '/opt'];
+  if (standardRoots.some(root => execPath === root || execPath.startsWith(root + '/'))) return;
+  const parts = execPath.split('/').filter(Boolean);
+  let dir = '';
+  for (const part of parts.slice(0, -1)) {
+    dir += '/' + part;
+    argv.push('--dir', dir);
+  }
+  argv.push('--ro-bind', execPath, execPath);
+}
+
 function buildBubblewrapArgs({ workspacePath, code, args = [], nodeArgs = null, frozenIntrinsics = true }) {
   const argv = [
     '--die-with-parent',
@@ -88,6 +102,9 @@ function buildBubblewrapArgs({ workspacePath, code, args = [], nodeArgs = null, 
   for (const mount of ['/lib64', '/opt']) argv.push('--ro-bind-try', mount, mount);
   argv.push('--dir', '/etc', '--dir', '/etc/ssl');
   for (const mount of ['/etc/ld.so.cache', '/etc/localtime', '/etc/nsswitch.conf', '/etc/passwd', '/etc/group', '/etc/ssl/certs']) argv.push('--ro-bind-try', mount, mount);
+  // Keep isolation intact when the host Node binary lives outside the standard
+  // runtime mounts. Bind only that executable, read-only, at the same path.
+  bindHostNodeBinary(argv);
   argv.push(
     '--dev', '/dev',
     '--proc', '/proc',

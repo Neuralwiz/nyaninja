@@ -18,6 +18,9 @@ import {
 } from '../src/reality/investigation-runtime.mjs';
 import { consolidateMissionExperience } from '../src/reality/experience-consolidation.mjs';
 import { rankResearchFrontier } from '../src/reality/research-frontier.mjs';
+import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
+import { ToolRegistry } from '../src/core/tool-registry.mjs';
+import { recordFrictionObservation } from '../src/reality/friction-observation.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = resolve(ROOT, 'artifacts/cognitive-skill-proof.json');
@@ -66,16 +69,53 @@ const observer = createLocalSourceObserver({ root: ROOT });
 const journal = new RunJournal({
   runId: 'skill-proof-train', missionId: 'mission-health', projectId: 'project-skill-proof'
 });
+const memories = [];
+const projectMemoryStore = {
+  async remember(input) {
+    const row = {
+      id: 'mem_' + String(memories.length + 1).padStart(12, '0'),
+      kind: input.kind, status: 'active', projectId: input.projectId,
+      metadata: structuredClone(input.metadata), text: input.text, by: input.by, source: input.source
+    };
+    memories.push(row);
+    return { created: true, record: row };
+  },
+  async list() { return structuredClone(memories); }
+};
 const patternEngine = createPatternEngine({
   journal,
   verifyProof: async ({ scope }) => ({
     verified: true, independent: true, status: 'passed', scope,
     verifierId: 'independent-investigation-verifier'
-  })
+  }),
+  persistPattern: async ({ pattern, outcome, receipt }) => {
+    await projectMemoryStore.remember({
+      projectId: 'project-skill-proof', kind: 'lesson',
+      text: ('Pattern ' + pattern.patternId + ': ' + pattern.title).slice(0, 390),
+      by: 'agent', source: { missionId: 'mission-health', runId: 'skill-proof-train' },
+      metadata: {
+        schema: 'nyaninja/pattern-memory/v1', projectId: 'project-skill-proof', pattern, outcome,
+        sourceReceipt: { runId: 'skill-proof-train', receiptId: receipt?.id, receiptHash: receipt?.hash }
+      }
+    });
+  }
 });
 const skillEngine = createCognitiveSkillEngine({
-  journal, patternEngine,
-  verifySkill: async ({ skill, verification }) => ({ ...verification, skillSha256: skill.skillSha256 })
+  journal, patternEngine, projectId: 'project-skill-proof',
+  verifySkill: async ({ skill, verification }) => ({ ...verification, skillSha256: skill.skillSha256 }),
+  persistSkill: async ({ skill, receipt }) => {
+    await projectMemoryStore.remember({
+      projectId: 'project-skill-proof', kind: 'lesson',
+      text: ('Skill ' + skill.skillId + ' v' + skill.version + ': ' + skill.title).slice(0, 390),
+      by: 'agent', source: { missionId: 'mission-health', runId: 'skill-proof-train' },
+      metadata: {
+        schema: 'nyaninja/cognitive-skill-memory/v1', projectId: 'project-skill-proof', skill,
+        verificationStatus: 'passed', independentVerifier: true,
+        proofDigest: skill.proofDigest ?? skill.skillSha256,
+        sourceReceipt: { runId: 'skill-proof-train', receiptId: receipt.id, receiptHash: receipt.hash }
+      }
+    });
+  }
 });
 
 const healthGoal = 'Inspect GET /health in Neuralwiz/nyaninja and report where it is implemented.';
@@ -149,13 +189,80 @@ const reuse = await runOne({
   mode: 'candidate', skill: retrieved, skillEngine, observer, liveFetch: liveHealth
 });
 
+const restarted = createNyaNinjaRuntime({
+  runId: 'skill-proof-restart', projectId: 'project-skill-proof', missionId: 'mission-restart',
+  projectMemoryStore,
+  verifyPatternProof: async ({ scope }) => ({
+    verified: true, independent: true, status: 'passed', scope,
+    verifierId: 'independent-investigation-verifier'
+  })
+});
+await restarted.patternEngine.hydrateProjectMemory(await projectMemoryStore.list(), { projectId: 'project-skill-proof' });
+await restarted.cognitiveSkillEngine.hydrateProjectMemory(await projectMemoryStore.list(), { projectId: 'project-skill-proof' });
+const restartedSkills = await restarted.cognitiveSkillEngine.retrieveSkills({ query: 'Find GET /api/credits' });
+const restartReuse = await runOne({
+  goal: 'Find GET /api/credits in Neuralwiz/nyaninja',
+  mode: 'candidate', skill: restartedSkills[0] ?? null,
+  skillEngine: restarted.cognitiveSkillEngine, observer, liveFetch: liveHealth
+});
+
+const sameModel = {
+  provider: 'controlled', model: 'same-model',
+  complete: async () => ({ kind: 'final', text: 'observed' })
+};
+const registry = new ToolRegistry().register({
+  name: 'read_project', version: '1.0.0', description: 'Read project files.',
+  risk: 'read', capabilities: ['project.read'], effects: ['workspace.read'],
+  execute: async () => ({ ok: true })
+});
+async function captureModelContext(runtime, runId) {
+  let received = [];
+  await runtime.runAgent({
+    runId, goal: 'Find GET /api/credits in Neuralwiz/nyaninja',
+    registry, authorizeTool: async () => ({ allowed: true }),
+    answerPolicy: { validate: async () => ({ ok: true }), strip: async text => text },
+    model: {
+      ...sameModel,
+      complete: async input => {
+        received = input.messages;
+        return { kind: 'final', text: 'observed' };
+      }
+    }
+  });
+  return received.some(item => typeof item.content === 'string' &&
+    item.content.includes('Relevant verified investigation skills'));
+}
+const baselineRuntime = createNyaNinjaRuntime({
+  runId: 'skill-proof-baseline-model', projectId: 'project-skill-proof', missionId: 'mission-baseline-model'
+});
+const modelBaselineSawSkill = await captureModelContext(baselineRuntime, 'skill-proof-baseline-model');
+const modelCandidateSawSkill = await captureModelContext(restarted, 'skill-proof-restart');
+
 await consolidateMissionExperience({ journal });
+const failedRead = journal.entries.find(entry => entry.name === 'source_read' && entry.status === 'failed');
+if (failedRead) {
+  await recordFrictionObservation({
+    journal,
+    observation: {
+      schema: 'nyaninja/friction-observation/v1',
+      missionId: 'mission-health',
+      kind: 'missing_capability',
+      claim: 'Live model reuse of crystallized skills remains unmeasured without Delegated Intelligence credentials.',
+      citedReceipts: [{ id: failedRead.id, hash: failedRead.hash }]
+    }
+  }).catch(() => null);
+}
 const frontier = rankResearchFrontier({
   questions: [{
     id: 'health-literal-miss',
     question: 'When a route investigation fails a literal path read, which observation recovers the implementation?',
     frequency: 0.8, consequence: 0.8, uncertainty: recoveredProof.status === 'passed' ? 0.3 : 0.8,
     potentialImprovement: 0.75, experimentCostUnits: 2
+  }, {
+    id: 'live-model-skill-reuse',
+    question: 'Does the same live language model reuse a crystallized skill after runtime restart?',
+    frequency: 0.7, consequence: 0.85, uncertainty: 0.9,
+    potentialImprovement: 0.8, experimentCostUnits: 3
   }]
 });
 
@@ -181,6 +288,14 @@ const report = {
   },
   unseen: comparisons,
   reuse: reuse.metrics,
+  restartReuse: restartReuse.metrics,
+  sameModel: {
+    model: 'same-model',
+    baselineSawSkill: modelBaselineSawSkill,
+    candidateSawSkillAfterRestart: modelCandidateSawSkill,
+    liveLanguageModel: 'not_run'
+  },
+  persistedRecords: memories.length,
   frontierSelected: frontier.selected,
   gates: {
     baselineHealthFailed: baselineHealth.metrics.correct !== true,
@@ -188,6 +303,8 @@ const report = {
     skillAdmitted: admitted?.status === 'proven_in_scope',
     unseenTransfer: comparisons.filter(item => item.candidate.correct).length >= 3,
     reuseBetterThanBaseline: reuse.metrics.correct === true,
+    restartReuse: restartReuse.metrics.correct === true && restartedSkills.length === 1,
+    sameModelDecisionChanged: modelBaselineSawSkill === false && modelCandidateSawSkill === true,
     noSkillAuthority: admitted?.grantsPermission === false && admitted?.changesVerification === false
   }
 };

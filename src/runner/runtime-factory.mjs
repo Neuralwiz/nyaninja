@@ -72,6 +72,8 @@ export async function createProjectNyaNinjaRuntime({
     await runtime.patternEngine.hydrate();
     const records = await projectMemoryStore.list({ projectId: runtimeOptions.projectId });
     await runtime.patternEngine.hydrateProjectMemory(records, { projectId: runtimeOptions.projectId });
+    await runtime.cognitiveSkillEngine.hydrate();
+    await runtime.cognitiveSkillEngine.hydrateProjectMemory(records, { projectId: runtimeOptions.projectId });
   }
   return runtime;
 }

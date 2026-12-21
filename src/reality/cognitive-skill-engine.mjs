@@ -32,7 +32,9 @@ function skillBody(input) {
   return {
     schema: COGNITIVE_SKILL_SCHEMA,
     skillId: input.skillId,
+    version: input.version,
     patternIds: input.patternIds,
+    dependencies: input.dependencies,
     type: input.type,
     title: input.title,
     preconditions: input.preconditions,
@@ -56,7 +58,8 @@ function skillBody(input) {
  * This is not a second memory store, planner or Operator.
  */
 export function createCognitiveSkillEngine({
-  journal, patternEngine, verifySkill = null, tenantScope = 'internal:nyaninja-studio'
+  journal, patternEngine, verifySkill = null, persistSkill = null,
+  tenantScope = 'internal:nyaninja-studio', projectId = null
 } = {}) {
   if (!journal || typeof journal.append !== 'function' || typeof journal.verify !== 'function') {
     fail('COGNITIVE_SKILL_JOURNAL_REQUIRED');
@@ -67,8 +70,43 @@ export function createCognitiveSkillEngine({
     fail('COGNITIVE_SKILL_PATTERN_ENGINE_REQUIRED');
   }
   if (verifySkill != null && typeof verifySkill !== 'function') fail('COGNITIVE_SKILL_VERIFIER_INVALID');
+  if (persistSkill != null && typeof persistSkill !== 'function') fail('COGNITIVE_SKILL_PERSISTENCE_INVALID');
 
   const skills = new Map();
+  let restoredProjectSkills = null;
+
+  function resolveJournalReceipts(sourceReceipts) {
+    return sourceReceipts.map(item => {
+      const entry = (journal.entries ?? []).find(row => row.id === item?.id && row.hash === item?.hash);
+      if (!entry) fail('COGNITIVE_SKILL_PROVENANCE_REQUIRED');
+      return {
+        id: entry.id, hash: entry.hash, name: entry.name, status: entry.status,
+        input: entry.input, output: entry.output
+      };
+    });
+  }
+
+  function backingPatternIds(skill) {
+    return [
+      ...(skill?.patternIds?.primitives ?? []),
+      skill?.patternIds?.pattern, skill?.patternIds?.patternSystem, skill?.patternIds?.metaPattern
+    ].filter(item => typeof item === 'string');
+  }
+
+  function backingEligibility(skill) {
+    const ids = backingPatternIds(skill);
+    if (!ids.length) return 'missing';
+    const statuses = ids.map(id => {
+      if (typeof patternEngine.getPattern === 'function' && !patternEngine.getPattern(id)) return 'missing';
+      const outcome = typeof patternEngine.listOutcomes === 'function'
+        ? patternEngine.listOutcomes(id).at(-1)?.outcome : null;
+      return outcome ?? 'candidate';
+    });
+    if (statuses.some(status => ['falsified', 'superseded', 'deprecated'].includes(status))) return 'invalid';
+    if (statuses.some(status => status === 'missing')) return 'missing';
+    if (statuses.every(status => status === 'proven_in_scope' || status === 'supported')) return 'eligible';
+    return 'unproven';
+  }
 
   async function hydrate() {
     if (typeof journal.hydrate === 'function') await journal.hydrate();
@@ -81,7 +119,32 @@ export function createCognitiveSkillEngine({
         skills.set(skill.skillId, Object.freeze(structuredClone(skill)));
       }
     }
+    if (restoredProjectSkills) {
+      await hydrateProjectMemory(restoredProjectSkills.records, { projectId: restoredProjectSkills.projectId });
+    }
     return { skills: skills.size };
+  }
+
+  async function hydrateProjectMemory(records = [], { projectId: scopedProjectId = projectId } = {}) {
+    if (typeof scopedProjectId !== 'string' || !scopedProjectId.trim() || !Array.isArray(records)) {
+      fail('COGNITIVE_SKILL_PROJECT_MEMORY_INVALID');
+    }
+    restoredProjectSkills = { records: structuredClone(records), projectId: scopedProjectId };
+    let restored = 0;
+    for (const memory of records) {
+      const metadata = memory?.metadata;
+      if (memory?.kind !== 'lesson' || memory.status !== 'active' ||
+          metadata?.schema !== 'nyaninja/cognitive-skill-memory/v1' ||
+          metadata.projectId !== scopedProjectId) continue;
+      const skill = metadata.skill;
+      if (!skill || skill.schema !== COGNITIVE_SKILL_SCHEMA || !ID.test(skill.skillId ?? '')) {
+        fail('COGNITIVE_SKILL_PROJECT_MEMORY_INVALID');
+      }
+      if (skill.validityScope?.tenantScope && skill.validityScope.tenantScope !== tenantScope) continue;
+      skills.set(skill.skillId, Object.freeze(structuredClone(skill)));
+      restored += 1;
+    }
+    return Object.freeze({ restored });
   }
 
   function getSkill(skillId) {
@@ -98,6 +161,13 @@ export function createCognitiveSkillEngine({
       output: { skill, status, authority: 'reference_only', grantsPermission: false }
     });
     skills.set(skill.skillId, Object.freeze(structuredClone(skill)));
+    if (persistSkill && ['proven_in_scope', 'needs_reverification', 'superseded', 'retired'].includes(status)) {
+      try {
+        await persistSkill({ skill: structuredClone(skill), receipt, status });
+      } catch {
+        fail('COGNITIVE_SKILL_PROJECT_MEMORY_PERSIST_FAILED');
+      }
+    }
     return receipt;
   }
 
@@ -110,11 +180,12 @@ export function createCognitiveSkillEngine({
       fail('COGNITIVE_SKILL_EXPERIENCE_INVALID');
     }
     if (experience.frictionOnly === true) fail('COGNITIVE_SKILL_FRICTION_NOT_A_WORK_METHOD');
+    const resolvedReceipts = resolveJournalReceipts(sourceReceipts);
     const layers = classifyEvidenceLayers({
       journalIntegrity: 'valid',
-      citationsMatched: sourceReceipts.every(item => HASH.test(item?.hash ?? '')),
+      citationsMatched: resolvedReceipts.length === sourceReceipts.length,
       claim: experience.claim ?? '',
-      receipts: sourceReceipts
+      receipts: resolvedReceipts
     });
     if (layers.journalIntegrity !== 'valid' || layers.provenance !== 'matched') {
       fail('COGNITIVE_SKILL_PROVENANCE_REQUIRED');
@@ -138,7 +209,7 @@ export function createCognitiveSkillEngine({
     }
 
     const observationIds = [];
-    for (const receipt of sourceReceipts) {
+    for (const receipt of resolvedReceipts) {
       const observation = await patternEngine.recordObservation({
         domain: 'investigation',
         statement: text(experience.claim ?? 'Verified investigation recovered a concrete implementation.', 2000),
@@ -239,6 +310,8 @@ export function createCognitiveSkillEngine({
 
     const body = skillBody({
       skillId,
+      version: 1,
+      dependencies: Object.freeze(['pattern-engine', 'run-journal', 'independent-investigation-verifier']),
       patternIds: Object.freeze({
         primitives: primitives.map(item => item.patternId),
         pattern: pattern.patternId,
@@ -275,6 +348,7 @@ export function createCognitiveSkillEngine({
       ...body,
       status: 'candidate',
       evidenceLayers: layers,
+      verifiedHistory: Object.freeze([]),
       skillSha256: digest(body)
     });
     await recordSkill(skill, 'candidate');
@@ -314,21 +388,124 @@ export function createCognitiveSkillEngine({
         candidateDigest: proof.candidateDigest ?? skill.skillSha256
       });
     }
-    const admitted = Object.freeze({ ...skill, status: 'proven_in_scope', proofDigest: digest(proof) });
+    const admitted = Object.freeze({
+      ...skill,
+      status: 'proven_in_scope',
+      proofDigest: digest(proof),
+      verifiedHistory: Object.freeze([
+        ...(skill.verifiedHistory ?? []),
+        Object.freeze({
+          at: new Date().toISOString(),
+          status: 'proven_in_scope',
+          verifierId: proof.verifierId,
+          evidenceDigest: proof.evidenceDigest ?? null,
+          skillSha256: skill.skillSha256
+        })
+      ])
+    });
     await recordSkill(admitted, 'proven_in_scope');
     return admitted;
   }
 
-  async function retrieveSkills({ query = '', domain = null, limit = 4 } = {}) {
+  function evaluateApplicability({ skill, goal = '', domain = null, tenantScope: requestedTenant = tenantScope } = {}) {
+    if (!skill) return Object.freeze({ decision: 'not_applicable', applicable: false, reason: 'SKILL_MISSING' });
+    if (skill.validityScope?.tenantScope && skill.validityScope.tenantScope !== requestedTenant) {
+      return Object.freeze({ decision: 'not_applicable', applicable: false, reason: 'TENANT_MISMATCH' });
+    }
+    if (skill.status === 'retired' || skill.status === 'superseded') {
+      return Object.freeze({ decision: skill.status, applicable: false, reason: 'SKILL_INACTIVE' });
+    }
+    const eligibility = backingEligibility(skill);
+    if (eligibility === 'invalid') {
+      return Object.freeze({ decision: 'retired', applicable: false, reason: 'BACKING_PATTERN_INVALID' });
+    }
+    if (skill.status === 'needs_reverification' || eligibility !== 'eligible') {
+      return Object.freeze({ decision: 'needs_reverification', applicable: false, reason: 'REVERIFICATION_REQUIRED' });
+    }
+    if (skill.status !== 'proven_in_scope') {
+      return Object.freeze({ decision: 'not_applicable', applicable: false, reason: 'NOT_PROVEN' });
+    }
+    if (domain && !skill.validityScope.domains.includes(domain) &&
+        !skill.validityScope.domains.includes('investigation')) {
+      return Object.freeze({ decision: 'not_applicable', applicable: false, reason: 'DOMAIN_MISMATCH' });
+    }
+    const haystack = [skill.title, ...(skill.preconditions ?? []), ...(skill.validityScope?.domains ?? [])]
+      .join(' ').toLowerCase();
+    const tokens = String(goal ?? '').toLowerCase().split(/[^a-z0-9/_.:-]+/).filter(item => item.length > 2);
+    const matched = tokens.some(token => haystack.includes(token)) ||
+      /inspect|find|observe|health|route|class|repository|implementation/i.test(goal);
+    if (goal && !matched) {
+      return Object.freeze({ decision: 'not_applicable', applicable: false, reason: 'PRECONDITION_MISMATCH' });
+    }
+    return Object.freeze({ decision: 'applicable', applicable: true, reason: null });
+  }
+
+  async function retrieveSkills({ query = '', domain = null, limit = 4, tenantScope: requestedTenant = tenantScope } = {}) {
     await patternEngine.retrieve({
       query, domain, limit: Math.min(20, Math.max(limit, 5)), includeCandidates: false
     }).catch(() => []);
     return [...skills.values()]
-      .filter(skill => skill.status === 'proven_in_scope')
-      .filter(skill => !domain || skill.validityScope.domains.includes(domain) ||
-        skill.validityScope.domains.includes('investigation'))
+      .filter(skill => evaluateApplicability({ skill, goal: query, domain, tenantScope: requestedTenant }).applicable)
       .slice(0, limit)
       .map(skill => structuredClone(skill));
+  }
+
+  async function retireSkill({ skillId, reason = 'falsified' } = {}) {
+    const skill = skills.get(skillId);
+    if (!skill) fail('COGNITIVE_SKILL_NOT_FOUND');
+    const retired = Object.freeze({
+      ...skill,
+      status: 'retired',
+      verifiedHistory: Object.freeze([
+        ...(skill.verifiedHistory ?? []),
+        Object.freeze({ at: new Date().toISOString(), status: 'retired', reason: String(reason).slice(0, 240) })
+      ])
+    });
+    await recordSkill(retired, 'retired');
+    return retired;
+  }
+
+  async function markSkillForReverification({ skillId, reason = 'scope_changed' } = {}) {
+    const skill = skills.get(skillId);
+    if (!skill) fail('COGNITIVE_SKILL_NOT_FOUND');
+    const pending = Object.freeze({
+      ...skill,
+      status: 'needs_reverification',
+      verifiedHistory: Object.freeze([
+        ...(skill.verifiedHistory ?? []),
+        Object.freeze({ at: new Date().toISOString(), status: 'needs_reverification', reason: String(reason).slice(0, 240) })
+      ])
+    });
+    await recordSkill(pending, 'needs_reverification');
+    return pending;
+  }
+
+  async function composeSkills({ skillIds, title = 'Composed investigation strategy' } = {}) {
+    if (!Array.isArray(skillIds) || skillIds.length < 2) fail('COGNITIVE_SKILL_COMPOSITION_INVALID');
+    const selected = skillIds.map(id => skills.get(id));
+    if (selected.some(skill => !skill || skill.status !== 'proven_in_scope' || backingEligibility(skill) !== 'eligible')) {
+      fail('COGNITIVE_SKILL_COMPOSITION_UNPROVEN');
+    }
+    const system = await patternEngine.compose({
+      parentPatternIds: selected.map(skill => skill.patternIds.metaPattern),
+      title,
+      purpose: 'Combine independently verified investigation skills.',
+      mechanism: 'Apply each skill only inside its declared preconditions and validity scope.',
+      invariants: ['Skills cannot expand authority', 'Unverified experience stays a hypothesis'],
+      preconditions: selected.flatMap(skill => skill.preconditions).slice(0, 12),
+      targetEngine: 'operator-mission-runtime',
+      applicability: ['investigation', 'source_investigation', 'web_observation'],
+      falsificationTest: 'A composed strategy reuses a retired or unverified skill.',
+      blastRadius: 'Reference strategy only.',
+      sourceObservationIds: []
+    });
+    return Object.freeze({
+      schema: 'nyaninja/cognitive-skill-composition/v1',
+      patternSystemId: system.patternId,
+      skillIds: Object.freeze([...skillIds]),
+      authority: 'reference_only',
+      grantsPermission: false
+    });
   }
 
   async function selectNextObservation({
@@ -362,9 +539,10 @@ export function createCognitiveSkillEngine({
   }
 
   return Object.freeze({
-    hydrate, getSkill, crystallizeInvestigationSkill, admitSkill, retrieveSkills,
-    selectNextObservation, summarizeCalibration: ({ projectId = null } = {}) =>
-      summarizePredictionCalibration({ journal, projectId })
+    hydrate, hydrateProjectMemory, getSkill, crystallizeInvestigationSkill, admitSkill, retrieveSkills,
+    evaluateApplicability, retireSkill, markSkillForReverification, composeSkills,
+    selectNextObservation, summarizeCalibration: ({ projectId: scopedProjectId = null } = {}) =>
+      summarizePredictionCalibration({ journal, projectId: scopedProjectId })
   });
 }
 
@@ -373,7 +551,7 @@ export function verifyCognitiveSkill(skill) {
     if (!isRecord(skill) || skill.schema !== COGNITIVE_SKILL_SCHEMA || !HASH.test(skill.skillSha256 ?? '')) {
       return false;
     }
-    const { skillSha256, status, evidenceLayers, proofDigest, ...body } = skill;
+    const { skillSha256, status, evidenceLayers, proofDigest, verifiedHistory, ...body } = skill;
     return digest(body) === skillSha256 &&
       canonicalJson(skill.verificationRequirements) === canonicalJson(FROZEN_SKILL_VERIFICATION) &&
       skill.grantsPermission === false && skill.changesVerification === false;

@@ -67,7 +67,22 @@ export function createNyaNinjaRuntime({
   const subNinja = createSubNinjaBridge({ patternEngine, specialists });
   const cognitiveSkillEngine = createCognitiveSkillEngine({
     journal: sharedJournal,
-    patternEngine
+    patternEngine,
+    projectId,
+    persistSkill: projectMemoryStore?.remember && projectId ? async ({ skill, receipt }) => {
+      await projectMemoryStore.remember({
+        projectId, kind: 'lesson',
+        text: ('Skill ' + skill.skillId + ' v' + (skill.version ?? 1) + ': ' + skill.title).slice(0, 390),
+        by: 'agent', source: { missionId, runId },
+        metadata: {
+          schema: 'nyaninja/cognitive-skill-memory/v1', projectId, skill,
+          verificationStatus: skill.status === 'proven_in_scope' ? 'passed' : 'not_run',
+          independentVerifier: skill.status === 'proven_in_scope',
+          proofDigest: skill.proofDigest ?? skill.skillSha256,
+          sourceReceipt: { runId, receiptId: receipt?.id, receiptHash: receipt?.hash }
+        }
+      });
+    } : null
   });
   let missionWriteReviewCount = 0;
   const missionWorkspaceEditExecutor = createMissionWorkspaceEditExecutor({
