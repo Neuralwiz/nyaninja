@@ -75,3 +75,13 @@ export async function verifyAccessIdentity(token, {
   if (identity !== email) fail('ACCESS_IDENTITY_DENIED');
   return { email: identity };
 }
+
+export function nonCanonicalWorkerHostResponse(request) {
+  let hostname = '';
+  try { hostname = new URL(request.url).hostname.toLowerCase(); } catch { return null; }
+  if (!hostname.endsWith('.workers.dev')) return null;
+  return new Response(JSON.stringify({ ok: false, error: 'WORKER_HOST_NOT_CANONICAL' }), {
+    status: 421,
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
+  });
+}

@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { Buffer } from 'node:buffer';
-import { verifyAccessIdentity } from '../src/runner/access-identity.mjs';
+import { nonCanonicalWorkerHostResponse, verifyAccessIdentity } from '../src/runner/access-identity.mjs';
+import { handleRepairControlRequest } from '../src/runner/worker-api.mjs';
+import { ownerWorkspaceCookieHeader } from '../src/runner/owner-workspace.mjs';
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const jwk = publicKey.export({ format: 'jwk' });
@@ -28,6 +30,26 @@ function payload(overrides = {}) {
     ...overrides
   };
 }
+
+test('the workspace cookie survives the top-level return from Access', () => {
+  const header = ownerWorkspaceCookieHeader('a'.repeat(32), 'b'.repeat(16), 'c'.repeat(64));
+  assert.match(header, /Secure; HttpOnly; SameSite=Lax/);
+  assert.equal(header.includes('SameSite=Strict'), false);
+});
+
+test('a workers.dev host is refused and is not redirected', async () => {
+  const direct = nonCanonicalWorkerHostResponse(new Request('https://nyaninja-repair-control.planka.workers.dev/health'));
+  assert.equal(direct.status, 421);
+  assert.equal(direct.headers.get('location'), null);
+  const callback = await handleRepairControlRequest(
+    new Request('https://nyaninja-repair-control.planka.workers.dev/api/connections/github/callback?code=abc&state=abc'),
+    {}
+  );
+  assert.equal(callback.status, 421);
+  assert.equal(callback.headers.get('location'), null);
+  assert.equal((await callback.json()).error, 'WORKER_HOST_NOT_CANONICAL');
+  assert.equal(nonCanonicalWorkerHostResponse(new Request('https://nyaninja.cryptchat.chat/')), null);
+});
 
 test('Access identity accepts the owner PIN assertion and rejects every other claim', async () => {
   const identity = await verifyAccessIdentity(token(payload()), { teamDomain: team, audience, certs });

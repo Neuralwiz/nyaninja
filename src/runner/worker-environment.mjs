@@ -21,6 +21,8 @@ export function publicRepairControlEnvironment(env) {
     XAI_TEAM_ID: env.XAI_TEAM_ID,
     GITHUB_APP_CLIENT_ID: env.GITHUB_APP_CLIENT_ID,
     GITHUB_APP_CLIENT_SECRET: env.GITHUB_APP_CLIENT_SECRET,
+    ACCESS_TEAM_DOMAIN: env.ACCESS_TEAM_DOMAIN,
+    ACCESS_AUD: env.ACCESS_AUD,
     RECEIPT_SIGNING_KEY_CONFIGURED: typeof env.RUNNER_RECEIPT_SIGNING_KEY === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(env.RUNNER_RECEIPT_SIGNING_KEY)
   });
 }

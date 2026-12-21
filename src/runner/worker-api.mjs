@@ -7,6 +7,7 @@ export { projectChatMessagesFromEvents, buildProjectMemoryContext, projectChatAc
 import { isRepositoryEngineeringRequest, isOwnProductSourceRequest, isBoundedSourceInspectRequest, isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, missionPolicyMessage, chatAgentPolicy, chatReasoningEffort, chatModelForMessage, composeAdaptiveResourcePlan, isQuickBoundedGameRequest, isOrdinaryChatQuestion, isDirectKnowledgeQuestion, isSimpleConversation, shouldResumeRepairVerification, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel, isIndependentWebMission, isBrowserExecutionRequest } from './chat-policy.mjs';
 export { chatAgentPolicy, chatReasoningEffort, isQuickBoundedGameRequest, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel };
 export { publicRepairControlEnvironment } from './worker-environment.mjs';
+import { nonCanonicalWorkerHostResponse } from './access-identity.mjs';
 import { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildPlayableArtifactEvent, buildArtifactStreamEvents } from './artifact-browser-contract.mjs';
 export { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildPlayableArtifactEvent, buildArtifactStreamEvents };
 import { createAssetPackTool, serveAssetPackFile } from './asset-pack-integration.mjs';
@@ -7041,6 +7042,8 @@ async function handleGitHubProjectRoutes(request, env, url, parts, projectId) {
 export async function handleRepairControlRequest(request, env) {
   try {
     const url = new URL(request.url);
+    const foreignHost = nonCanonicalWorkerHostResponse(request);
+    if (foreignHost) return foreignHost;
     if (url.pathname === '/api/connections/github/callback' && request.method === 'GET') {
       return await handleGitHubOAuthCallback(request, env);
     }

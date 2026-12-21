@@ -66,11 +66,11 @@ export function ownerWorkspaceCookieHeader(workspaceId, sessionId, sessionSecret
     fail('OWNER_WORKSPACE_SESSION_INVALID');
   }
   return OWNER_WORKSPACE_COOKIE + '=' + workspaceId + '.' + sessionId + '.' + sessionSecret +
-    '; Path=/; Max-Age=31536000; Secure; HttpOnly; SameSite=Strict';
+    '; Path=/; Max-Age=31536000; Secure; HttpOnly; SameSite=Lax';
 }
 
 export function ownerWorkspaceCookieClearHeader() {
-  return OWNER_WORKSPACE_COOKIE + '=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict';
+  return OWNER_WORKSPACE_COOKIE + '=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax';
 }
 
 export function ownerWorkspaceSessionFromRequest(request) {

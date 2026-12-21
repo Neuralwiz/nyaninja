@@ -1,6 +1,7 @@
 import { handleRepairControlRequest } from './worker-api.mjs';
 import { publicRepairControlEnvironment } from './worker-environment.mjs';
 import { enforceRateLimit } from './request-rate-limit.mjs';
+import { nonCanonicalWorkerHostResponse } from './access-identity.mjs';
 export { AgentModelGateway } from './agent-model-gateway.mjs';
 
 export { RepairCoordinator } from './repair-coordinator.mjs';
@@ -22,6 +23,8 @@ export default {
         headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }
       });
     }
+    const foreignHost = nonCanonicalWorkerHostResponse(request);
+    if (foreignHost) return foreignHost;
     const limited = await enforceRateLimit(request, env);
     if (limited) return limited;
     const result = await handleRepairControlRequest(request, publicRepairControlEnvironment(env));

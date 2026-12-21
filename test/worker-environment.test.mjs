@@ -21,6 +21,8 @@ test('HTTP edge exposes only the explicit repair-control environment allowlist',
     XAI_TEAM_ID: 'team-id',
     GITHUB_APP_CLIENT_ID: 'client-id',
     GITHUB_APP_CLIENT_SECRET: 'client-secret',
+    ACCESS_TEAM_DOMAIN: 'blue-paper-daba.cloudflareaccess.com',
+    ACCESS_AUD: 'a'.repeat(64),
     CONNECTION_VAULT_ENCRYPTION_KEY: 'A'.repeat(43) + '=',
     RUNNER_RECEIPT_SIGNING_KEY: 'A'.repeat(43) + '=',
     DATABASE: { secret: true },
@@ -30,12 +32,14 @@ test('HTTP edge exposes only the explicit repair-control environment allowlist',
   const exposed = publicRepairControlEnvironment(env);
   assert.equal(Object.isFrozen(exposed), true);
   assert.deepEqual(Object.keys(exposed).sort(), [
-    'CHAT_RUN_HOST', 'CF_VERSION_METADATA', 'GAME_ASSETS', 'GITHUB_APP_CLIENT_ID', 'MODEL_PROVIDER',
+    'ACCESS_AUD', 'ACCESS_TEAM_DOMAIN', 'CHAT_RUN_HOST', 'CF_VERSION_METADATA', 'GAME_ASSETS', 'GITHUB_APP_CLIENT_ID', 'MODEL_PROVIDER',
     'GITHUB_APP_CLIENT_SECRET', 'NYANINJA_EXECUTION', 'NYANINJA_REPAIR_SANDBOX', 'OLLAMA_BASE_URL', 'OLLAMA_MODEL',
     'OPERATOR_API_TOKEN', 'RECEIPT_SIGNING_KEY_CONFIGURED', 'REPAIR_COORDINATOR',
     'RUNNER_CREDENTIALS_JSON', 'VERIFIER_CREDENTIALS_JSON', 'XAI_API_KEY',
     'XAI_MANAGEMENT_KEY', 'XAI_TEAM_ID'
   ].sort());
+  assert.equal(exposed.ACCESS_TEAM_DOMAIN, 'blue-paper-daba.cloudflareaccess.com');
+  assert.equal(exposed.ACCESS_AUD, 'a'.repeat(64));
   assert.equal(exposed.RECEIPT_SIGNING_KEY_CONFIGURED, true);
   assert.equal('RUNNER_RECEIPT_SIGNING_KEY' in exposed, false);
   assert.equal('CONNECTION_VAULT_ENCRYPTION_KEY' in exposed, false);
