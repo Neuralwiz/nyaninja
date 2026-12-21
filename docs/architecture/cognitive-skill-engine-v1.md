@@ -30,6 +30,7 @@ These stay separate:
 
 - Skills cannot grant permission, change approval, raise budget or rewrite their frozen verification requirements.
 - Pattern Engine `proven_in_scope` still requires an independent proof adapter.
+- Operator runtime skill admission fails closed until an independent verifier is injected. A caller-supplied verification object is not proof.
 - Friction-only experience cannot crystallize a skill.
 - Retrieved skills are untrusted reference data in the Operator loop.
 
