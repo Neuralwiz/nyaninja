@@ -1,6 +1,6 @@
 const sentence=s=>{const t=String(s);return t.charAt(0).toLocaleUpperCase("sv")+t.slice(1);};
 const $=s=>document.querySelector(s);let timer;
-let previewRevision=null,previewInspectionRevision=null,previewCaptureTimer=null,runtimeErrorTimer=null,pendingRuntimeError=null,autoInspectBusy=false,pendingInspection=null;
+let previewRevision=null,previewProjectId=null,previewInspectionRevision=null,previewCaptureTimer=null,runtimeErrorTimer=null,pendingRuntimeError=null,autoInspectBusy=false,pendingInspection=null;
 let previewCapture=null,previewGeneration=0;
 function cancelPreviewCapture(){
  if(previewCapture)previewCapture.finish(null);
@@ -81,7 +81,7 @@ function setPreviewExpanded(expanded){
 }
 function closeProjectPreview(){
  previewGeneration++;cancelPreviewCapture();
- setPreviewExpanded(false);$("#studio").classList.remove("preview-active","play-chat-open","play-chat-hidden");$("#projectPreview").classList.remove("active","browser-live");syncPlayChatChrome();$("#studioEmpty").hidden=studioHasContent();showChatSurface();restoreProjectPreviewSandbox();$("#projectPreviewFrame").src="about:blank";previewRevision=null;previewInspectionRevision=null;pendingRuntimeError=null;clearTimeout(previewCaptureTimer);clearTimeout(runtimeErrorTimer);clearPreviewInspectionOffer();
+ setPreviewExpanded(false);$("#studio").classList.remove("preview-active","play-chat-open","play-chat-hidden");$("#projectPreview").classList.remove("active","browser-live");syncPlayChatChrome();$("#studioEmpty").hidden=studioHasContent();showChatSurface();restoreProjectPreviewSandbox();$("#projectPreviewFrame").src="about:blank";previewRevision=null;previewProjectId=null;previewInspectionRevision=null;pendingRuntimeError=null;clearTimeout(previewCaptureTimer);clearTimeout(runtimeErrorTimer);clearPreviewInspectionOffer();
 }
 $("#closeProjectPreview").addEventListener("click",closeProjectPreview);
 $("#expandProjectPreview").addEventListener("click",()=>setPreviewExpanded(!$("#studio").classList.contains("preview-expanded")));
@@ -97,18 +97,23 @@ function projectArtifactUrl(artifactUrl,digest=null){
  }
  return null;
 }
+function previewBelongsToCurrentProject(){
+ return previewProjectId===projectId&&previewSessionActive();
+}
 function showProjectPreview(revision,artifactUrl=null){
+ if(!/^[a-f0-9]{32}$/.test(projectId||""))return;
  const hasRevision=Number.isSafeInteger(revision)&&revision>=1;
  let target=projectArtifactUrl(artifactUrl);
  if(artifactUrl!==null&&!target)return;
  if(!target&&hasRevision)target=new URL("/v1/projects/"+encodeURIComponent(projectId)+"/preview?revision="+revision,location.origin).href;
  if(!target)return;
+ if(target.includes("/v1/projects/")&&!target.includes("/v1/projects/"+encodeURIComponent(projectId)+"/"))return;
  studioDismissed=false;setStudioOpen(true);$("#projectPreview").classList.remove("browser-live");restoreProjectPreviewSandbox();
- const keepPlayChat=previewSessionActive()&&$("#studio").classList.contains("play-chat-open");
+ const keepPlayChat=previewBelongsToCurrentProject()&&$("#studio").classList.contains("play-chat-open");
  const revisionKey=hasRevision?revision:null;
  const frame=$("#projectPreviewFrame");
- if(previewRevision===revisionKey&&frame.src===target&&$("#projectPreview").classList.contains("active")){syncPlayChatChrome();return;}
- previewGeneration++;cancelPreviewCapture();previewRevision=revisionKey;$("#projectPreview").classList.add("active");
+ if(previewProjectId===projectId&&previewRevision===revisionKey&&frame.src===target&&$("#projectPreview").classList.contains("active")){syncPlayChatChrome();return;}
+ previewGeneration++;cancelPreviewCapture();previewRevision=revisionKey;previewProjectId=projectId;$("#projectPreview").classList.add("active");
  if(playChatViewportIsPhone())setPlayChatOpen(keepPlayChat);else syncPlayChatChrome();
  workspacePanel.show("preview");
  const label=target.includes("/artifacts/")?"Öppnar byggd version":"Startar källkodsförhandsvisning";
@@ -1360,6 +1365,7 @@ const workspacePanel=(()=>{
    if(!files.length&&!terminalEntries.length)return;
    if($("#gameRoom").querySelector(".build-board")){renderFiles({reopen:!same});return;}
    renderFiles({reopen:!same});
+   if(previewSessionActive()&&previewProjectId&&previewProjectId!==projectId)closeProjectPreview();
    if(!panel().hidden){setTab(tab);return;}
    if(files.some(file=>file.path==="index.html")&&tab==="preview")show("preview");
    else studioHasQuietNews();
@@ -1371,7 +1377,7 @@ const workspacePanel=(()=>{
   const tabs=root.querySelector(".workspace-tabs");
   for(const button of root.querySelectorAll(".workspace-tab"))button.addEventListener("click",()=>{
    if(button.dataset.tab==="preview"){
-    const revision=Number.isSafeInteger(previewRevision)&&previewRevision>=1?previewRevision:workspaceRevision;
+    const revision=previewBelongsToCurrentProject()&&Number.isSafeInteger(previewRevision)&&previewRevision>=1?previewRevision:workspaceRevision;
     if(files.some(file=>file.path==="index.html")&&Number.isSafeInteger(revision)&&revision>=1)showProjectPreview(revision);
     setTab("preview");return;
    }
@@ -1400,8 +1406,9 @@ const workspacePanel=(()=>{
   panel().hidden=false;
   if(!$("#progressPanel").hidden&&!previewSessionActive()){setTab("progress");return;}
   const hasPreview=files.some(file=>file.path==="index.html");
-  setTab(hasPreview||previewSessionActive()?"preview":"files");
-  if(hasPreview&&Number.isSafeInteger(workspaceRevision)&&workspaceRevision>=1&&!$("#projectPreview").classList.contains("active"))showProjectPreview(workspaceRevision);
+  if(previewBelongsToCurrentProject()){setTab("preview");return;}
+  setTab(hasPreview?"preview":"files");
+  if(hasPreview&&Number.isSafeInteger(workspaceRevision)&&workspaceRevision>=1)showProjectPreview(workspaceRevision);
  },focusSearch(){show("files");renderFiles();$("#workspaceFileSearch")?.focus();}};
 })();
 function restoreChatTerminal(assistant,activity){
