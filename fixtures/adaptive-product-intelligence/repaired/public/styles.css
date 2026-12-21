@@ -1,0 +1,7 @@
+:root { color-scheme: light; --ink: #1b1b1b; --paper: #f6f1e8; --accent: #8a4b2f; }
+body { margin: 0; font: 16px/1.45 Georgia, serif; background: var(--paper); color: var(--ink); }
+.shell { width: min(720px, 100%); margin: 0 auto; padding: 24px; box-sizing: border-box; }
+label, input, button { display: block; width: 100%; margin: 8px 0; box-sizing: border-box; }
+.row { display: flex; gap: 8px; }
+nav { display: flex; gap: 8px; flex-wrap: wrap; }
+li { display: flex; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px solid #ddd; }

@@ -57,6 +57,6 @@ That proof is fixture evidence for the connected chain. It is not a live Operato
 
 ## Boundaries
 
-- The flow probe currently drives note-like controls (`#note-title`, `[data-note-id]`, `[data-filter]`, `[data-action]`). Other product shapes remain `not_run` or `failed` until a matching probe exists.
+- The original notes probe remains as regression evidence. `project_build` now runs Adaptive Product Intelligence, which discovers live forms and APIs instead of requiring note selectors. See [Adaptive Product Intelligence](adaptive-product-intelligence.md).
 - Live Delegated Intelligence measurement needs an owner project key or grant. Without that credential the live experiment stays `not_run`.
 - Production deploy still requires the exact-head CI gate. A local proof or a merged source change is not a live Worker version.

@@ -95,7 +95,7 @@ import { searchProjectWorkspace } from '../core/project-workspace-search.mjs';
 import { inspectProjectIntelligence } from '../core/project-intelligence.mjs';
 import { inspectProjectSourceMap } from '../core/project-source-map.mjs';
 import { inspectProductExperience } from '../core/product-experience-intelligence.mjs';
-import { runProductFlowProbe } from '../adapters/browser/product-flow-probe.mjs';
+import { runAdaptiveProductProbe } from '../adapters/browser/adaptive-product-probe.mjs';
 import { productRealityFeedback } from '../reality/product-reality-loop.mjs';
 import { projectAccessCookieHeader, projectAccessKeyFromRequest } from './project-access.mjs';
 import { handleOwnerWorkspaceRequest, resolveWorkspaceProjectKey } from './owner-workspace-http.mjs';
@@ -2730,7 +2730,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         };
         if (productTurn && artifactPreview && browserEvidence.status !== 'failed') {
           try {
-            productReality = await runProductFlowProbe({
+            productReality = await runAdaptiveProductProbe({
               executeBrowser: code => executionAgent.executeBrowserScoped({ missionFence: currentMissionRunFence(), code }),
               artifactUrl: artifactPreview.url,
               artifactDigest: artifactCapture.manifest.artifactDigest,
