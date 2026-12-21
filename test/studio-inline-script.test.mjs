@@ -156,6 +156,8 @@ test('turn steps describe the actual work and never the plumbing around it', () 
   }
   const handlers = source.slice(source.indexOf('function turnStreamHandlers'), source.indexOf('function addChatMessage'));
   assert.doesNotMatch(handlers, /onActivity/, 'live activity duplicates status and is not rendered');
+  assert.match(source, /tool_complete \/ tool_issue own the outcome so a failed browser step stays one row/);
+  assert.doesNotMatch(source, /if\(tone==="error"\)closeTurnSteps\(turn,li=>li\._group==="tool"&&\/\^\(browser_\|terminal\)\//);
 });
 
 test('one composer button is always the right action: Skicka, Stoppa or Klar', () => {

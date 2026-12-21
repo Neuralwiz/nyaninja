@@ -165,6 +165,17 @@ const server = createServer(async (req, res) => {
       return sse(res, [['session', { missionId: payload.missionId }], ['delta', { text: 'Askvakt fortsätter i samma projekt.' }],
         ['done', { status: 'completed', answer: 'Askvakt fortsätter i samma projekt.', missionId: payload.missionId }]]);
     }
+    if (scenario === 'browser-failure') {
+      return sse(res, [
+        ['session', { missionId: payload.missionId }],
+        ['status', { phase: 'tool', toolName: 'browser_snapshot', label: 'Läser av webbsidan' }],
+        ['status', { phase: 'browser_started', tone: 'working', label: 'Arbetar i Cloudflare-webbläsaren' }],
+        ['status', { phase: 'browser_completed', tone: 'error', label: 'Webbsteget misslyckades' }],
+        ['status', { phase: 'tool_complete', tone: 'error', toolName: 'browser_snapshot', label: 'Webbsteget misslyckades', reason: 'BROWSER_SESSION_UNAVAILABLE' }],
+        ['status', { phase: 'tool_issue', tone: 'error', toolName: 'browser_snapshot', label: 'Åtgärden misslyckades · undersöker återhämtningsväg' }],
+        ['done', { status: 'failed', answer: 'Webbläsarsessionen dog.', missionId: payload.missionId }]
+      ]);
+    }
   }
   if (path.startsWith('/v1/')) {
     if (path.endsWith('/handoff/release') && scenario === 'handoff') {
@@ -599,6 +610,37 @@ await new Promise((resolveRequest, rejectRequest) => {
 await page.waitForFunction(() => document.querySelector('#chatLog')?.textContent.includes('Askvakt fortsätter i samma projekt.'), null, { timeout: 10000 });
 const continueState = await page.evaluate(() => localStorage.getItem('nyaninja.project.v1'));
 check('naming the current leftover project keeps that project', continueState === beforeContinue, JSON.stringify({ beforeContinue, continueState }));
+
+scenario = 'independent-web';
+const beforeOpenApple = await page.evaluate(() => localStorage.getItem('nyaninja.project.v1'));
+const beforeOpenAppleRequests = chatRequestIdentities.length;
+await send(applePrompt);
+await new Promise((resolveRequest, rejectRequest) => {
+  const deadline = Date.now() + 10000;
+  const poll = () => {
+    if (chatRequestIdentities.length > beforeOpenAppleRequests) return resolveRequest();
+    if (Date.now() >= deadline) return rejectRequest(new Error('OPEN_CONVERSATION_APPLE_CHAT_NOT_SUBMITTED'));
+    setTimeout(poll, 10);
+  };
+  poll();
+});
+await page.waitForFunction(() => document.querySelector('#chatLog')?.textContent.includes('Apple-uppdraget startas i ett eget projekt.'), null, { timeout: 10000 });
+const openAppleState = await page.evaluate(() => localStorage.getItem('nyaninja.project.v1'));
+check('an open Askvakt conversation still forks a standalone Apple prompt', Boolean(openAppleState && openAppleState !== beforeOpenApple), JSON.stringify({ beforeOpenApple, openAppleState }));
+
+scenario = 'browser-failure';
+await page.evaluate(() => startNewMission());
+await send('Öppna apple.com');
+await page.waitForFunction(() => document.querySelector('#chatLog')?.textContent.includes('Webbläsarsessionen dog.'), null, { timeout: 10000 });
+const failedBrowser = await page.evaluate(() => {
+  const item = [...document.querySelectorAll('.chat-message.assistant')].at(-1);
+  return {
+    steps: [...item.querySelectorAll('.turn-step')].map(li => li.dataset.state + ':' + li.querySelector('.turn-step-label')?.textContent),
+    failed: [...item.querySelectorAll('.turn-step[data-state="failed"]')].length
+  };
+});
+check('a failed browser step stays one failed row', failedBrowser.failed === 1 && failedBrowser.steps.filter(step => /Tittar på webbsidan/.test(step)).length === 1, JSON.stringify(failedBrowser));
+await page.screenshot({ path: resolve(OUTPUT, 'browser-failure.png') });
 
 // 6. Browser handoff: the real Studio opens Live View from a user click and releases the same Mission.
 scenario = 'handoff'; handoffResponse = null; handoffReleasePayload = null; handoffReleaseMissionId = null;

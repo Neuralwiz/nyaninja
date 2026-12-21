@@ -861,7 +861,6 @@ function turnEvent(item,payload,{replay=false}={}){
  }}));
  const live=text=>{if(!replay)setTurnLive(turn,text);};
  const finishState=tone==="error"?"failed":tone==="warning"?"warning":"done";
- const hasOpenTool=()=>turn.open.some(li=>li._group==="tool");
  if(/^(gameplay|game_)/.test(toolName)||/gameplay/.test(phase))turn.game=true;
  if(TURN_QUIET_PHASES.has(phase))return;
  switch(phase){
@@ -896,8 +895,10 @@ function turnEvent(item,payload,{replay=false}={}){
   }
   case "tool_complete":case "tool_issue":{
    const state=phase==="tool_issue"?(tone==="warning"?"warning":"failed"):finishState;
-   const closed=closeTurnSteps(turn,li=>li._group==="tool"&&(!toolName||li._toolName===toolName)&&(!subject||!li._subject||li._subject===subject),state,1);
-   if(!closed&&state!=="done")addTurnStep(turn,{text:turnToolText(toolName,subject,label)+(state==="failed"?" · misslyckades":" · gav inget resultat"),state,group:"tool-result",at});
+   const matchTool=li=>li._group==="tool"&&(!toolName||li._toolName===toolName)&&(!subject||!li._subject||li._subject===subject);
+   const closed=closeTurnSteps(turn,matchTool,state,1);
+   const alreadyClosed=[...turn.steps.children].some(li=>matchTool(li)&&li.dataset.state===state);
+   if(!closed&&!alreadyClosed&&state!=="done")addTurnStep(turn,{text:turnToolText(toolName,subject,label)+(state==="failed"?" · misslyckades":" · gav inget resultat"),state,group:"tool-result",at});
    if(/^browser_/.test(toolName)){
     const errorCode=pick("errorCode")||pick("reason");
     const url=typeof subject==="string"&&/^https?:\/\//.test(subject)?subject:null;
@@ -937,7 +938,11 @@ function turnEvent(item,payload,{replay=false}={}){
   }
  }
  // Browser and terminal executions belong to the tool step that started them.
- if(/^(browser|terminal|workspace_sync)/.test(phase)&&hasOpenTool()){if(tone==="error")closeTurnSteps(turn,li=>li._group==="tool"&&/^(browser_|terminal)/.test(li._toolName||""),"failed",1);return;}
+ // tool_complete / tool_issue own the outcome so a failed browser step stays one row.
+ if(/^(browser|terminal|workspace_sync)/.test(phase)){
+  if(tone==="working")live(plainServerLabel(label)||"");
+  return;
+ }
  const family=turnPhaseFamily(phase),text=TURN_FAMILY_TEXT[family]||plainServerLabel(label);
  if(!text)return;
  if(tone!=="working"||/_(completed|complete|done|ready|passed|failed|synced|saved|reused)$/.test(phase)){

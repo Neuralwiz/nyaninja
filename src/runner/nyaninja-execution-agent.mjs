@@ -14,7 +14,7 @@ import {
 import { standaloneArtifactBundle, validateNinjaBuildArtifactBundle } from "../build/ninja-build-plan.mjs";
 import { executeReadOnlyTerminalBatch } from "./terminal-batch-executor.mjs";
 import { createBrowserTabScopeStore } from "./browser-tab-scope-store.mjs";
-import { createBrowserResumeUrlStore } from "./browser-resume-url-store.mjs";
+import { browserResumeUrlFromPayload, createBrowserResumeUrlStore } from "./browser-resume-url-store.mjs";
 import { filterBrowserLiveViewTargets } from "./browser-handoff-target.mjs";
 
 const MAX_TERMINAL_OUTPUT_CHARS = 10_000;
@@ -1042,8 +1042,8 @@ export class NyaNinjaExecutionAgent extends Agent {
   }
 
   async rememberBrowserUrl(missionFence, payload) {
-    const url = payload?.snapshot?.url ?? payload?.url ?? null;
-    if (typeof url !== "string") return;
+    const url = browserResumeUrlFromPayload(payload);
+    if (!url) return;
     try { await this.browserResumeUrlStore.set({ url, missionFence }); } catch {}
   }
 
@@ -1171,29 +1171,24 @@ export class NyaNinjaExecutionAgent extends Agent {
         if (!this.browserSessionLooksDead(result) && result?.error !== "BROWSER_SESSION_RECOVERED") return result;
         if (result?.error === "BROWSER_SESSION_RECOVERED") return result;
         await this.recoverBrowserSession({ missionFence });
+        let recovered;
         try {
-          const recovered = await this.runScopedBrowserOnce({
+          recovered = await this.runScopedBrowserOnce({
             code: this.isBrowserObservationProgram(code) ? code : buildTabsProgram({ op: "list" }),
             missionFence, guard
           });
-          if (this.browserSessionLooksDead(recovered)) {
-            return { status: "error", error: "BROWSER_SESSION_UNAVAILABLE", recovered: true };
-          }
         } catch {
+          return { status: "error", error: "BROWSER_SESSION_UNAVAILABLE", recovered: true };
+        }
+        if (this.browserSessionLooksDead(recovered)) {
           return { status: "error", error: "BROWSER_SESSION_UNAVAILABLE", recovered: true };
         }
         if (!this.isBrowserObservationProgram(code)) {
           return { status: "error", error: "BROWSER_SESSION_RECOVERED", recovered: true };
         }
-        try {
-          result = await this.runScopedBrowserOnce({ code, missionFence, guard });
-        } catch (error) {
-          result = { status: "error", error: this.browserExecutionError(error) };
-        }
-        if (this.browserSessionLooksDead(result)) {
-          return { status: "error", error: "BROWSER_SESSION_UNAVAILABLE", recovered: true };
-        }
-        return result;
+        // The recovered observation is the one allowed retry. Running it again
+        // would look like a recovery loop and spend another Browser Run call.
+        return recovered;
       } catch (error) {
         return { status: "error", error: this.browserExecutionError(error) };
       } finally { guard?.close(); }

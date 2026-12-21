@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createBrowserResumeUrlStore, normalizeBrowserResumeUrl } from "../src/runner/browser-resume-url-store.mjs";
+import { browserResumeUrlFromPayload, createBrowserResumeUrlStore, normalizeBrowserResumeUrl } from "../src/runner/browser-resume-url-store.mjs";
 
 const projectId = "a".repeat(32);
 const missionId = "mission-browser-resume";
@@ -29,6 +29,14 @@ test("resume URLs keep the verified page and drop credentials or secret query ke
   assert.equal(normalizeBrowserResumeUrl("javascript:alert(1)"), null);
   assert.equal(normalizeBrowserResumeUrl("https://example.com/app?token=abc&q=1"), "https://example.com/app?q=1");
   assert.equal(normalizeBrowserResumeUrl("about:blank"), null);
+});
+
+test("resume URL extraction keeps the post-action page from browser_act payloads", () => {
+  assert.equal(browserResumeUrlFromPayload({ snapshot: { url: "https://apple.com/" } }), "https://apple.com/");
+  assert.equal(browserResumeUrlFromPayload({ url: "https://apple.com/iphone/" }), "https://apple.com/iphone/");
+  assert.equal(browserResumeUrlFromPayload({ kind: "act", after: { url: "https://apple.com/mac/" } }), "https://apple.com/mac/");
+  assert.equal(browserResumeUrlFromPayload({ kind: "act", before: { url: "https://apple.com/" } }), null);
+  assert.equal(browserResumeUrlFromPayload({ after: { url: "about:blank" } }), null);
 });
 
 test("browser resume URLs stay isolated by Mission and never mix projects", async () => {
