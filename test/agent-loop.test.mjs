@@ -1041,6 +1041,32 @@ test('active run time freezes at owner approval and resumes from the same durabl
 });
 
 
+test('browser run cost survives owner handoff and still enforces the per-run ceiling',async()=>{
+ let modelCalls=0;
+ const checkpointRows=new Map();
+ const checkpointStore={
+  async get({runId}){const row=checkpointRows.get(runId);return row?structuredClone(row):null;},
+  async save({runId,expectedVersion=0,checkpoint}){const prior=checkpointRows.get(runId);const version=prior?.version??0;if(version!==expectedVersion)return {saved:false,reason:'AGENT_CHECKPOINT_VERSION_CONFLICT',version};checkpointRows.set(runId,{version:version+1,checkpoint:structuredClone(checkpoint)});return {saved:true,version:version+1};},
+  async clear({runId,expectedVersion}){const prior=checkpointRows.get(runId);if(!prior||prior.version!==expectedVersion)return {cleared:false};checkpointRows.delete(runId);return {cleared:true};}
+ };
+ const registry=new ToolRegistry()
+  .register({name:'owner_gate',description:'Wait for owner approval',risk:'external',execute:async()=>({ok:true})})
+  .register({name:'read_probe',description:'Read one probe',risk:'read',execute:async()=>({value:'observed'})});
+ const model={complete:async()=>{
+  modelCalls++;
+  if(modelCalls===1)return {kind:'tool_calls',calls:[{id:'owner-1',name:'owner_gate',arguments:{}}],telemetry:{costUsd:1.5,costSource:'provider'}};
+  if(modelCalls===2)return {kind:'tool_calls',calls:[{id:'probe-1',name:'read_probe',arguments:{}}],telemetry:{costUsd:0.6,costSource:'provider'}};
+  return {kind:'final',text:'This extra model call must not run after the restored cost ceiling.',telemetry:{costUsd:0.1,costSource:'provider'}};
+ }};
+ const first=await runAgent({runId:'cost-handoff-run',checkpointKey:'cost-handoff-run',goal:'Continue after owner approval',model,registry,authorizeTool:allow,answerPolicy,checkpointStore,policy:runPolicy({maxSteps:6,maxRunCostUsd:2})});
+ assert.equal(first.status,'awaiting_approval');
+ assert.equal(checkpointRows.get('cost-handoff-run').checkpoint.runCostUsd,1.5);
+ const second=await runAgent({runId:'cost-handoff-run',checkpointKey:'cost-handoff-run',goal:'Continue after owner approval',model,registry,authorizeTool:allow,answerPolicy,checkpointStore,policy:runPolicy({maxSteps:6,maxRunCostUsd:2})});
+ assert.equal(second.status,'blocked');
+ assert.equal(second.reason,'COST_CEILING_EXCEEDED');
+ assert.equal(modelCalls,2);
+});
+
 test('browser owner handoff freezes active budget while the bounded owner wait is in progress',async()=>{
  let clock=50_000,modelCalls=0,waitCalls=0;
  const events=[];

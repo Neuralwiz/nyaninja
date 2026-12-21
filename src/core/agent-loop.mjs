@@ -154,6 +154,10 @@ export async function runAgent({
    if(stored.integrity!=='legacy_unverified'&&Number.isFinite(checkpoint.remainingActiveMs)) {
     activeBudgetMs=Math.max(0,Math.min(policy.maxRunMs,checkpoint.remainingActiveMs));
    }
+   if(stored.integrity!=='legacy_unverified'&&checkpoint.runCostUsd!==undefined) {
+    if(!Number.isFinite(checkpoint.runCostUsd)||checkpoint.runCostUsd<0)throw new Error('AGENT_CHECKPOINT_VALUE_INVALID');
+    runCostUsd=checkpoint.runCostUsd;
+   }
    if(stored.integrity!=='legacy_unverified'&&checkpoint.workspaceRevision!==null&&checkpoint.workspaceRevision!==undefined) {
     if(typeof getWorkspaceRevision!=='function')throw new Error('AGENT_CHECKPOINT_WORKSPACE_REVISION_UNAVAILABLE');
     let currentRevision=null;
@@ -369,7 +373,7 @@ export async function runAgent({
     mission:mission?structuredClone(mission):null,toolCalls,stalled,progress:progressLedger.snapshot(),inertia:inertiaController.snapshot(),openPlanNoProgressContinuations,lastPlanProgressSignature,
     // The latest step keeps its place counted from the end when older steps were left out.
     forceFinal,timeNoteSent,protocolRecoveries,finishGuardContinuations,lastProgressReceipt,lastStepStart:Math.max(0,savedMessages.length-(messages.length-lastStepStart)),
-    remainingActiveMs:remainingRunMs()
+    remainingActiveMs:remainingRunMs(),runCostUsd
    };
   };
   let saved=null;

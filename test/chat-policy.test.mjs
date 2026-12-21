@@ -51,6 +51,9 @@ test('interactive website tasks are escalated while explanatory WebAgent questio
   const liveGithubIssues = 'gå till github.com/cloudflare/agents, öppna Issues och hämta titel och nummer';
   assert.equal(isBrowserExecutionRequest(liveGithubIssues), true);
   assert.equal(chatAgentPolicy({ message: liveGithubIssues }).maxRunCostUsd, 2);
+  const repositoryFilename = 'Find the bug in src/core/agent-loop.mjs and fix it';
+  assert.equal(isBrowserExecutionRequest(repositoryFilename), false);
+  assert.equal(chatAgentPolicy({ message: repositoryFilename }).maxRunCostUsd, 0);
   const simpleBrowserGame = 'Play a simple game in my browser';
   assert.equal(isQuickBoundedGameRequest(simpleBrowserGame), true);
   assert.equal(chatModelForMessage({ message: simpleBrowserGame }), 'grok-4.7');
