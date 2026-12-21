@@ -111,6 +111,11 @@ import { materializeGitHubRepositoryWorkspace } from './github-repository-worksp
 import { createGitHubAgentTools, createGitHubPublicInspectTool, createGitHubSourceDiagnoseTool } from './github-agent-tools.mjs';
 import { delegatedAgentGrantFromRequest, wrapDelegatedGrantCostBudget } from './delegated-agent-grant-store.mjs';
 import { composeMissionOutcomeVerification } from '../core/mission-outcome-verification.mjs';
+import {
+  composeSourceKnowledgeState,
+  sourceInvestigationFinishGuard,
+  unsubstantiatedSourceClaim
+} from '../core/investigation-target.mjs';
 import { PRODUCT_REPOSITORY, PRODUCT_SOURCE_ROOT, parseProductSourceCheckoutOutput, parseProductSourcePatchOutput, productSourceCheckoutCommand, productSourcePatchCommand } from './product-source-workspace.mjs';
 import {
   authorizeGitHubWorkspaceMaterialize,
@@ -807,6 +812,8 @@ export function chatAnswerPolicy({ sourceEvidence = null } = {}) {
     // Research answers: every number, date, quote and link must have been seen in this run.
     const evidence = researchEvidence();
     if (evidence) violations.push(...sourceViolations(checkAnswerSources(text, evidence)));
+    const sourceClaim = unsubstantiatedSourceClaim(text, receipts);
+    if (sourceClaim) violations.push(sourceClaim);
     if (/\b(?:verifierad|verifierat|verified)\b/i.test(text)) {
       const built = projectBuildRuns(receipts).some(receipt =>
         receipt.output?.status === 'commands_passed' && receipt.output?.workspaceIntegrityStatus === 'verified' &&
@@ -850,6 +857,11 @@ export function chatAnswerPolicy({ sourceEvidence = null } = {}) {
           '. Jag kan däremot inte styrka att bygget eller testerna kördes eller att appen driftsattes utan separata verifieringskvitton.';
       }
       if (summary.length) return 'Verifierade Linux-kommandon: ' + summary.join('; ') + '. Jag kan däremot inte styrka andra åtgärder än dessa.';
+      const knowledge = composeSourceKnowledgeState(receipts);
+      if (knowledge.applies && !knowledge.sourceRead) {
+        return 'Källan lästes inte. Ett misslyckat eller ofullständigt källanrop är inte evidens för filinnehåll. Resultatet är ofullständigt' +
+          (knowledge.lastFailureCode ? ' (' + knowledge.lastFailureCode + ')' : '') + '.';
+      }
       return 'Jag kan inte styrka att projektfiler ändrades eller att några Linux-kommandon kördes i den här körningen.';
     }
   };
@@ -5030,7 +5042,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       'If no offered tool can observe the requested fact, name the missing capability and stop. Never treat model prose as a verified outcome.'
     ].join(' ') : resourcePlan.promptScope === 'inspect' ? [
       'You are NyaNinja. Inspect the named public repository with github_diagnose_source and github_inspect_public_source.',
-      'Search for the actual route, handler or symbol that implements the requested behavior. A URL path is not automatically a file path.',
+      'Search for the actual route, handler or symbol that implements the requested behavior. A URL path is not automatically a file path. Distinguish API routes, URLs, file paths, symbols and functions, and choose the matching read strategy.',
+      'A failed source call is not a successful read. If a path is missing, search once with query. If the source remains unread, report the result as incomplete and do not invent a root cause or patch.',
       'Do not modify files, start a build, open a browser, or publish. Report the observed source evidence and what remains unverified.',
       'If the remaining budget is tight, read only the files needed to answer. Never treat a tool receipt as independent outcome verification.'
     ].join(' ') : [
@@ -5146,7 +5159,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   // Capability-first recovery: public search is not a substitute for private, authenticated account state.
   if (resourcePlan.promptScope === 'inspect') history.push({
     role: 'system',
-    content: 'CAPABILITY-FIRST EXECUTION CONTRACT: Use only the tools currently offered. For public repository inspection, call github_diagnose_source if access is unclear, then github_inspect_public_source. Search for the implementing route, handler or symbol; a URL path is not automatically a file path. Do not treat a blocked account connector as proof that a public repository is private. Do not modify files, publish, or treat a tool receipt as independent outcome verification.'
+    content: 'CAPABILITY-FIRST EXECUTION CONTRACT: Use only the tools currently offered. For public repository inspection, call github_diagnose_source if access is unclear, then github_inspect_public_source. Distinguish API routes, URLs, file paths, symbols and functions. Search for the implementing route, handler or symbol; a URL path is not automatically a file path. A failed source call is not a successful read. If the source remains unread, classify the result as incomplete. Do not treat a blocked account connector as proof that a public repository is private. Do not modify files, publish, or treat a tool receipt as independent outcome verification.'
   });
   else if (resourcePlan.promptScope === 'compact') history.push({
     role: 'system',
@@ -5291,12 +5304,20 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     },
     capabilityGraph: runtime.getCapabilityGraph({ gameplay: Boolean(executionAgent && projectCoordinator &&
       missionId && isGameWorkIntent(gameGoal) && typeof projectCoordinator.attestGameplayObservation === 'function') }),
-    finishGuard: resourcePlan.promptScope === 'simple' ? null : engineering ? (rows, { workspaceRevision }) =>
-      finishEngineeringStep(rows, workspaceRevision, () => projectCoordinator.getWorkspaceSnapshot())
-      : executionAgent && projectCoordinator ? createProjectFinishGuard({
-      goal: gameGoal,
-      buildsRemaining: () => Math.max(0, MAX_PROJECT_BUILD_ATTEMPTS - projectBuildAttempts)
-    }) : null,
+    finishGuard: resourcePlan.promptScope === 'simple' ? null : async (rows, context) => {
+      const sourceGuard = sourceInvestigationFinishGuard(rows);
+      if (sourceGuard) return sourceGuard;
+      if (engineering) {
+        return finishEngineeringStep(rows, context?.workspaceRevision, () => projectCoordinator.getWorkspaceSnapshot());
+      }
+      if (executionAgent && projectCoordinator) {
+        return createProjectFinishGuard({
+          goal: gameGoal,
+          buildsRemaining: () => Math.max(0, MAX_PROJECT_BUILD_ATTEMPTS - projectBuildAttempts)
+        })(rows, context);
+      }
+      return null;
+    },
     getWorkspaceRevision: typeof projectCoordinator?.getWorkspaceSnapshot === 'function'
       ? async ({ tool }) => {
           return REVISION_BOUND_TOOLS.has(tool) ? readRevision() : null;
@@ -7912,12 +7933,19 @@ export async function handleRepairControlRequest(request, env) {
           .map(event => event?.payload?.runId)
           .filter(runId => typeof runId === 'string' && /^[A-Za-z0-9_-]{1,160}$/.test(runId)))];
         if (runIds.length > 32) return response(413, { ok: false, error: 'MISSION_REPLAY_RUN_LIMIT_EXCEEDED' });
+        const goal = typeof mission.goal === 'string' && mission.goal.trim()
+          ? mission.goal
+          : events.find(event => event?.type === 'mission.accepted' && typeof event.payload?.goal === 'string')?.payload.goal ?? null;
+        const lastRun = [...events].reverse().find(event => event?.type === 'mission.agent_run_completed');
+        const executionStatus = typeof lastRun?.payload?.status === 'string' ? lastRun.payload.status : null;
         const store = { list: prefix => access.project.listJournalEntries({ prefix }) };
         const runSnapshots = [];
         for (const runId of runIds) {
           const journal = new RunJournal({ runId, store, projectId, missionId });
           await journal.hydrate();
-          runSnapshots.push(await createMissionReplaySnapshot({ journal, missionId, limit: 600 }));
+          runSnapshots.push(await createMissionReplaySnapshot({
+            journal, missionId, limit: 600, goal, executionStatus
+          }));
           if (runSnapshots.reduce((sum, snapshot) => sum + snapshot.journalEntryCount, 0) > 12_000) {
             return response(413, { ok: false, error: 'MISSION_REPLAY_ENTRY_LIMIT_EXCEEDED' });
           }

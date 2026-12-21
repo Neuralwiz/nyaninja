@@ -65,6 +65,7 @@ test('intelligence pulse wakes the next research question from a consolidated fa
   assert.equal(pulse.status, 'completed');
   assert.equal(pulse.modelCalls, 0);
   assert.equal(pulse.promotionPerformed, false);
+  assert.equal(pulse.cycle.frontier.selected[0], 'source-evidence');
   assert.equal(pulse.nextQuestionId, 'github-recovery');
   const duplicate = await runMissionIntelligencePulse({
     journal,

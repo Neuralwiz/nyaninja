@@ -329,8 +329,12 @@ export function createNyaNinjaRuntime({
     }
   };
 
-  const getMissionReplaySnapshot = async ({ missionId: requestedMissionId = missionId, limit = 600 } = {}) =>
-    createMissionReplaySnapshot({ journal: sharedJournal, missionId: requestedMissionId, limit });
+  const getMissionReplaySnapshot = async ({
+    missionId: requestedMissionId = missionId, limit = 600, goal = null, executionStatus = null
+  } = {}) =>
+    createMissionReplaySnapshot({
+      journal: sharedJournal, missionId: requestedMissionId, limit, goal, executionStatus
+    });
 
   const getMissionDnaSnapshot = async ({ missionId: requestedMissionId = missionId, limit = 600 } = {}) =>
     createMissionDnaSnapshot({ journal: sharedJournal, missionId: requestedMissionId, limit });
