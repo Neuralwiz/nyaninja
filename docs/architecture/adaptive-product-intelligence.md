@@ -1,6 +1,6 @@
 # Adaptive Product Intelligence
 
-Status: implemented in source as the next Product Reality Loop vertical slice. This document is not production-deployment evidence.
+Status: live on production Worker `nyaninja-repair-control` at commit `cb620c7f4dd286705e496be166674c3d33a77689`. `/health` reported that tag after the exact-head CI gate. The Chromium fixture proof remains separate from the live delegated measurement below.
 
 NyaNinja still uses one Operator, one Mission, `project_build`, Browser Run, journal and evidence chain. Adaptive Product Intelligence replaces the notes-specific flow catalogue with a general understanding → invariant → experiment → observation → independent judgement path.
 
@@ -43,8 +43,16 @@ The Chromium proof serves a fullstack Ateljé Tasks app with authentication, ser
 
 That proof is fixture evidence. It is not a live Operator production run and not a deployment receipt.
 
+## Live delegated measurement
+
+On 2026-12-21 a fresh isolated project imported the flawed Ateljé Tasks fixture and a delegated grant with `chat`, `mission.read`, `credits.read` and `workspace.read` ran Mission `live-adaptive-atelje-tasks` against production `cb620c7f`. The grant token was not logged.
+
+The first turn spent `$0.323049` and stopped with `COST_CEILING_EXCEEDED`. Replay chain integrity was `verified`. Observed tools included workspace analysis, reads of `server.mjs`, `public/index.html` and `public/app.js`, `terminal_job`, browser snapshot/act/devtools, and `terminal_exec`. One `browser_act` on `preview.internal` was blocked, then a later act succeeded. Workspace revision stayed `7`. Independent source read still found the injected auth, isolation, complete and delete faults. `project_build` and the Adaptive Product Intelligence probe did not run. Outcome verification stayed `not_run`.
+
+A later grant message `fortsätt` spent another `$0.085318`, ran `workspace_analyze_product_experience`, and stopped again with `COST_CEILING_EXCEEDED` while `$0.591633` remained on the grant. Repair, rebuild, independent re-verification and reusable strategy storage stayed `not_run`. No false accept was recorded: the run never claimed a passed product.
+
 ## Boundaries
 
 - Static artifact preview can observe client flows. Server persistence and isolation require a reachable same-origin API, such as the fixture server or `terminal_job` preview at `http://preview.internal/`. If that runtime is missing, those invariants stay `not_run`.
-- Live Delegated Intelligence measurement needs an owner project key or grant. Without that credential the live experiment stays `not_run`.
+- A delegated grant cannot raise the Mission cost ceiling. The live repair measurement above stayed blocked by that ceiling before repair.
 - Production deploy still requires the exact-head CI gate. A local proof or a merged source change is not a live Worker version.
