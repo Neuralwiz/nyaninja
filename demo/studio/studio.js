@@ -240,7 +240,12 @@ function startsFreshGameFromStartScreen(message){
 }
 function submitNewProjectPrompt(message,resumed=false){
  if(resumed)return true;
- if(message&&(requestsNewProject(message)||startsFreshGameFromStartScreen(message))){startNewProject({prompt:message});return;}
+ const existingNamedProject=Boolean(knownProjects().find(item=>item.id===projectId)?.title);
+ const freshSurface=startScreenActive()&&existingNamedProject&&!activeMissionId;
+ if(!pendingHandoff&&message&&(requestsNewProject(message)||startsFreshGameFromStartScreen(message)||freshSurface)){
+  if(pendingScreenshot){toast("Öppna ett nytt projekt först och bifoga bilden där, så att den inte försvinner.");return false;}
+  startNewProject({prompt:message});return false;
+ }
  return true;
 }
 const missionStorageKey="nyaninja.mission.v1:"+projectId;
