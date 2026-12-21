@@ -238,11 +238,23 @@ function startsFreshGameFromStartScreen(message){
  if(/\b(?:spel[- ]?läge|game[- ]?mode|level|feature|karaktär|character)\b/i.test(value))return false;
  return /(?:skapa|bygg(?:a)?|gör|create|build|make)\s+(?:ett\s+|a\s+)?(?:originellt\s+|original\s+)?(?:nytt\s+|new\s+)?(?:spel|game)(?![-\s]+(?:läge|mode|level|feature|karaktär|character)\b)/i.test(value);
 }
+function leftoverNamedProjectOnStartScreen(){
+ const stored=knownProjects().find(item=>item.id===projectId)?.title||"";
+ return startScreenActive()&&Boolean(stored)&&!activeMissionId&&!pendingHandoff;
+}
+function promptNamesCurrentProject(message){
+ const stored=(knownProjects().find(item=>item.id===projectId)?.title||"").trim();
+ return stored.length>=2&&String(message||"").toLocaleLowerCase("sv-SE").includes(stored.toLocaleLowerCase("sv-SE"));
+}
 function submitNewProjectPrompt(message,resumed=false){
  if(resumed)return true;
- const existingNamedProject=Boolean(knownProjects().find(item=>item.id===projectId)?.title);
- const freshSurface=startScreenActive()&&existingNamedProject&&!activeMissionId;
- if(!pendingHandoff&&message&&(requestsNewProject(message)||startsFreshGameFromStartScreen(message)||freshSurface)){
+ if(!pendingHandoff&&message&&(requestsNewProject(message)||startsFreshGameFromStartScreen(message))){
+  if(pendingScreenshot){toast("Öppna ett nytt projekt först och bifoga bilden där, så att den inte försvinner.");return false;}
+  startNewProject({prompt:message});return false;
+ }
+ // A leftover titled project on the start screen is previous work, not the default home for a new prompt.
+ // Stay only when the owner names that project, already opened a conversation, or started a new chat in it.
+ if(message&&leftoverNamedProjectOnStartScreen()&&!promptNamesCurrentProject(message)){
   if(pendingScreenshot){toast("Öppna ett nytt projekt först och bifoga bilden där, så att den inte försvinner.");return false;}
   startNewProject({prompt:message});return false;
  }

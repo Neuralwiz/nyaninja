@@ -79,7 +79,9 @@ export function assembleBrowserObservation({
     elements: compactNodes(snapshot),
     worldDigest: typeof worldState?.digest === 'string' ? worldState.digest : null
   };
-  return { ...observation, digest: digest({ ...observation, visual: observation.visual ? { digest: observation.visual.digest, blackFrame: observation.visual.blackFrame } : null }) };
+  // Timestamp is receipt metadata. Identical page evidence must keep the same digest.
+  const { observedAt: _observedAt, ...identity } = observation;
+  return { ...observation, digest: digest({ ...identity, visual: observation.visual ? { digest: observation.visual.digest, blackFrame: observation.visual.blackFrame } : null }) };
 }
 
 export function observationReceipt(observation) {

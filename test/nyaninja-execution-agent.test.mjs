@@ -157,7 +157,9 @@ test('Mission browser scope preflight and page action are serialized inside the 
   assert.match(source, /executeBrowserScoped\(\{ code, missionFence \} = \{\}\)/);
   assert.match(source, /let scope = await this\.browserTabScopeStore\.get\(\{ missionFence \}\)/);
   assert.match(source, /buildTabsProgram\(\{ op: "new_root", quick: true \}\)/);
-  assert.match(source, /buildScopedBrowserProgram\(\{ preflight: preflightCode, tool: code \}\)/);
+  assert.match(source, /buildScopedBrowserProgram\(\{ preflight: preflightCode, tool: toolCode \}\)/);
+  assert.match(source, /BROWSER_SESSION_RECOVERED/);
+  assert.match(source, /resumeVerifiedBrowserUrl/);
   assert.match(source, /BROWSER_TAB_SCOPE_PREFLIGHT_FAILED/);
   assert.match(source, /payload\.scoped !== true/);
   const pageAgent = await read('../src/adapters/browser/page-agent.mjs');

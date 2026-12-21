@@ -22,6 +22,10 @@ The scope is not a user-provided claim. It is returned by the fixed Browser Run 
 
 Each Mission-scoped Browser Run call restores or creates the owned tab and then runs the typed tool program in the same `executeBrowserProgram` invocation. A new Browser Run tool instance starts on `about:blank`, so a separate restore call would leave later snapshot/read/find/extract programs on the wrong tab.
 
+Restore must keep the chosen target id in scope for the whole tabs program; a lost restore aborts the next observation and looks like a session crash after the first navigation. A transient CDP or navigation failure reattaches and retries. Only a dialog-frozen tab is replaced. If the Mission tab is actually gone, the execution agent creates a new root, returns to the last verified `http(s)` URL from this Mission, retries observation, and refuses to replay a click or navigation (`BROWSER_SESSION_RECOVERED`).
+
+Studio start-screen routing uses project lifecycle, not a website command list: a leftover titled project with no open conversation is previous work. A new prompt starts a new project unless it names the current project, continues an open conversation, or follows **Ny chatt** in that project.
+
 ## Execution and evidence
 
 1. The model proposes a typed action.

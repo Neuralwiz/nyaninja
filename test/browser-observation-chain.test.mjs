@@ -39,6 +39,17 @@ test('unified observation labels missing modalities as not_run and never stores 
   const missing = assembleBrowserObservation({ snapshot: { url: 'https://example.test/', title: 'X', nodes: [] } });
   assert.equal(missing.modalities.screenshot, 'not_run');
   assert.equal(missing.modalities.pixels, 'not_run');
+  const later = assembleBrowserObservation({
+    snapshot: {
+      url: 'https://example.test/app', title: 'App', readyState: 'complete',
+      nodes: [{ ref: 'e1', role: 'button', name: 'Start Game', box: [10, 10, 80, 24] }],
+      diagnostics: { consoleErrors: [], pageErrors: [{ text: 'lamp is not defined', where: 'game.js:2' }], failedRequests: [] }
+    },
+    screenshot: { mediaType: 'image/jpeg', data: 'abc123' },
+    visual: visual(90),
+    observedAt: 1_700_000_000_999
+  });
+  assert.equal(later.digest, observation.digest, 'identical page evidence keeps the same digest across timestamps');
 });
 
 test('attention reuses a cached grid and escalates black frames or prediction mismatch', () => {

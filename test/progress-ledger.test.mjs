@@ -153,7 +153,21 @@ test('snapshot data is detached from the live ledger and later snapshots', () =>
  assert.notDeepEqual(resumed.snapshot().outcomes, before.outcomes);
 });
 
- test('browser unsuccessful outcomes never count as initial progress or repeated progress', () => {
+ test('repeated identical browser snapshots are stagnation even when timestamps and sequence change', () => {
+ const ledger = createProgressLedger();
+ const snap = (observedAt, seq) => tool('browser_snapshot', { marks: false }, {
+  status: 'ok',
+  snapshot: { url: 'https://example.com/', title: 'Example', nodeCount: 1, totalNodes: 1 },
+  observation: { digest: 'a'.repeat(64), url: 'https://example.com/', observedAt },
+  worldState: { seq, digest: 'b'.repeat(64) }
+ });
+ assert.equal(ledger.observeStep([snap(1, 1)]).progressed, true);
+ const again = ledger.observeStep([snap(2, 2)]);
+ assert.equal(again.progressed, false);
+ assert.equal(again.transitions[0].transition, 'STAGNATED');
+});
+
+test('browser unsuccessful outcomes never count as initial progress or repeated progress', () => {
  for (const status of ['no_effect','stale_ref','unexpected','incomplete','needs_approval']) {
   const ledger = createProgressLedger();
   const receipt = tool('browser_act', {type:'click',ref:'e1'}, {status,reason:'same',screenshot:{bytes:100}});

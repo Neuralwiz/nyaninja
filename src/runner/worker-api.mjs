@@ -2980,6 +2980,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       description: 'Search source and configuration files in the current project workspace for an exact text or symbol. Returns bounded line excerpts with file hashes and line numbers. Use to find definitions, callers, tests and related code before editing.',
       risk: 'read', version: '1.0.0',
       capabilities: ["workspace.read"], effects: ["workspace.read"],
+      concurrency: 'parallel',
       inputSchema: {
         type: 'object',
         properties: {
@@ -3880,6 +3881,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       version: '1.0.0',
       capabilities: ["workspace.read"],
       effects: ["workspace.read"],
+      concurrency: 'parallel',
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       execute: async () => projectCoordinator.listWorkspaceFiles()
     });

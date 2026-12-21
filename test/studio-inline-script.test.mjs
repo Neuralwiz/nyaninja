@@ -224,9 +224,11 @@ test('explicit new game and project prompts switch to a clean project before the
   for (const prompt of ['Lägg till ett nytt spel-läge i det här spelet', 'Skapa en ny fiende i projektet', 'Fortsätt med mitt befintliga spel', 'Create a new game mode in this project']) {
     assert.equal(detect(prompt), false, prompt);
   }
-  const routeStart = source.indexOf('function submitNewProjectPrompt(');
+  assert.match(source, /leftoverNamedProjectOnStartScreen\(\)/);
+  assert.match(source, /promptNamesCurrentProject\(message\)/);
+  const routeStart = source.indexOf('function leftoverNamedProjectOnStartScreen(');
   const routeEnd = source.indexOf('const missionStorageKey=', routeStart);
-  const route = new Function('knownProjects','projectId','startScreenActive','activeMissionId','pendingHandoff','pendingScreenshot','requestsNewProject','startsFreshGameFromStartScreen','startNewProject','toast',source.slice(routeStart,routeEnd)+'\nreturn submitNewProjectPrompt;');
+  const route = new Function('knownProjects','projectId','startScreenActive','activeMissionId','pendingHandoff','pendingScreenshot','requestsNewProject','startsFreshGameFromStartScreen','startNewProject','toast', source.slice(routeStart, routeEnd) + '\nreturn { leftoverNamedProjectOnStartScreen, promptNamesCurrentProject, submitNewProjectPrompt };');
   for (const [fresh, mission, handoff, attachment, resumed, explicit, expected] of [
     [true,null,null,null,false,false,'switch'],
     [false,'m1',null,null,false,false,'keep'],
@@ -237,10 +239,16 @@ test('explicit new game and project prompts switch to a clean project before the
     [false,'m1',null,null,false,true,'switch']
   ]) {
     const calls=[];
-    const submit=route(()=>[{id:'p1',title:'Askvakt'}],'p1',()=>fresh,mission,handoff,attachment,()=>explicit,()=>false,()=>calls.push('switch'),()=>calls.push('blocked'));
-    assert.equal(submit('Öppna apple.com/se',resumed),expected==='keep');
+    const api=route(()=>[{id:'p1',title:'Askvakt'}],'p1',()=>fresh,mission,handoff,attachment,()=>explicit,()=>false,()=>calls.push('switch'),()=>calls.push('blocked'));
+    assert.equal(api.submitNewProjectPrompt('Öppna apple.com/se',resumed),expected==='keep');
     assert.deepEqual(calls,expected==='keep'?[]:[expected]);
   }
+  const calls = [];
+  const api = route(() => [{ id: 'p1', title: 'Askvakt' }], 'p1', () => true, null, null, null, () => false, () => false, () => calls.push('switch'), () => calls.push('blocked'));
+  assert.equal(api.leftoverNamedProjectOnStartScreen(), true);
+  assert.equal(api.promptNamesCurrentProject('Fortsätt med Askvakt'), true);
+  assert.equal(api.submitNewProjectPrompt('Fortsätt med Askvakt'), true);
+  assert.deepEqual(calls, []);
   const freshStart = source.indexOf('function startsFreshGameFromStartScreen(');
   const freshEnd = source.indexOf('function submitNewProjectPrompt(', freshStart);
   assert.ok(freshStart >= 0 && freshEnd > freshStart);
