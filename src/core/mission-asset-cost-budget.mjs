@@ -17,7 +17,8 @@ export function createMissionAssetCostBudget({ missionBudget, projectBudget } = 
     const result = await missionBudget.settle({
       reservationId, actualMicroUsd: 0, costSource: 'estimate', outcome: 'failed'
     });
-    if (result?.settled !== true && result?.duplicate !== true) {
+    if (result?.settled !== true && result?.duplicate !== true &&
+        result?.reason !== 'MISSION_COST_RESERVATION_EXPIRED') {
       throw new Error('MISSION_COST_SETTLEMENT_UNAVAILABLE');
     }
     return result;
@@ -64,7 +65,8 @@ export function createMissionAssetCostBudget({ missionBudget, projectBudget } = 
         reservationId: reservation.missionReservationId,
         actualMicroUsd, costSource: missionCostSource, outcome
       });
-      if (mission?.settled !== true && mission?.duplicate !== true) {
+      if (mission?.settled !== true && mission?.duplicate !== true &&
+          mission?.reason !== 'MISSION_COST_RESERVATION_EXPIRED') {
         throw new Error('MISSION_COST_SETTLEMENT_UNAVAILABLE');
       }
       const project = await projectBudget.settle({

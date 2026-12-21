@@ -25,6 +25,20 @@ test('GitHub authorization and server configuration failures are not confused wi
   assert.equal(classifyExecutionBlocker({ code: 'GITHUB_API_REQUEST_FAILED' }).category, 'transient_failure');
 });
 
+test('a recovered browser session requires a fresh observation instead of repeating the last action', () => {
+  const diagnosis = classifyExecutionBlocker({ code: 'BROWSER_SESSION_RECOVERED', toolName: 'browser_act' });
+  assert.equal(diagnosis.category, 'browser_session_failure');
+  assert.equal(diagnosis.action, 'recover_and_reobserve');
+  assert.equal(diagnosis.safeToRetry, true);
+  const instruction = buildExecutionRecoveryInstruction({
+    toolName: 'browser_act',
+    diagnosis,
+    availableTools: ['browser_snapshot', 'search_web']
+  });
+  assert.match(instruction, /fresh browser_snapshot/);
+  assert.match(instruction, /Do not blindly repeat the previous action/);
+});
+
 test('blocked shell/container execution selects a different capability without retrying shell', () => {
   const diagnosis = classifyExecutionBlocker({ code: 'SHELL_EXECUTION_BLOCKED', toolName: 'terminal_exec' });
   assert.equal(diagnosis.category, 'capability_unavailable');

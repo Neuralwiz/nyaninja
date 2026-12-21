@@ -47,7 +47,8 @@ function browserReceipt(output) {
       planningHints: snapshot.websiteMap.planningHints ?? []
     } } : {}),
     screenshot: screenshot ? { mediaType: screenshot.mediaType, bytes: Math.floor(screenshot.data.length * 3 / 4), delivered: true } : { delivered: false },
-    ...(output?.observation ? { observation: output.observation } : {}),
+    ...(output?.observation ? { observation: (({ observedAt, ...observation }) => observation)(output.observation) } : {}),
+    ...(rest.worldState ? { worldState: { digest: rest.worldState.digest ?? null } } : {}),
     ...(output?.attention ? { attention: { level: output.attention.level, reason: output.attention.reason, changedCells: output.attention.changedCells } } : {}),
     ...(output?.prediction ? { prediction: { status: output.prediction.status, reason: output.prediction.reason, investigate: output.prediction.investigate } } : {})
   };
@@ -136,7 +137,7 @@ export function createBrowserTools({
       tabScope = await getTabScope?.() ?? null;
       tabScopeLoaded = true;
       worldState.invalidate('active');
-    } else if (raw?.status === 'error' && ['BROWSER_TAB_SCOPE_LOST', 'BROWSER_TAB_SCOPE_UNAVAILABLE'].includes(raw.error)) {
+    } else if (raw?.status === 'error' && ['BROWSER_TAB_SCOPE_LOST', 'BROWSER_TAB_SCOPE_UNAVAILABLE', 'BROWSER_SESSION_RECOVERED', 'BROWSER_SESSION_UNAVAILABLE'].includes(raw.error)) {
       tabScope = null;
       tabScopeLoaded = false;
       worldState.invalidate('active');
@@ -191,7 +192,7 @@ export function createBrowserTools({
     },
     toModelOutput: ({ output }) => output?.status === 'ok'
       ? withImage('browser_snapshot ok. Use refs from this snapshot with browser_act or browser_act_sequence' + (output.marked ? '; the screenshot shows each ref as a labelled box' : '') + '.\n' + snapshotModelText(output.snapshot) + (output.observation ? '\nUnified observation: ' + JSON.stringify(output.observation) : '') + (output.attention ? '\nVisual attention: ' + JSON.stringify({ level: output.attention.level, reason: output.attention.reason, changedCells: output.attention.changedCells, changedRegion: output.attention.changedRegion, reuseCached: output.attention.reuseCached }) : '') + (output.fusedTarget ? '\nFused click target (advisory): ' + JSON.stringify(output.fusedTarget) : '') + (output.strategyRecall ? '\nVerified strategy recall: ' + JSON.stringify(output.strategyRecall) : '') + (output.worldState ? '\nObservation metadata: ' + JSON.stringify(output.worldState) : '') + (output.taskPlan ? '\nOperator-derived task candidate ranking (advisory only):\n' + fenceUntrusted(JSON.stringify(output.taskPlan), 'browser task plan') : '') + noticeText(output), output, true)
-      : [{ type: 'input_text', text: JSON.stringify({ status: output?.status, reason: output?.reason, ...(output?.reason === 'BROWSER_OBSERVATION_SUPERSEDED' ? { next: 'Take a fresh browser_snapshot; do not act on superseded observations.' } : {}) }) + noticeText(output) }],
+      : [{ type: 'input_text', text: JSON.stringify({ status: output?.status, reason: output?.reason, ...(output?.reason === 'BROWSER_OBSERVATION_SUPERSEDED' ? { next: 'Take a fresh browser_snapshot; do not act on superseded observations.' } : {}), ...(['BROWSER_SESSION_RECOVERED', 'BROWSER_SESSION_UNAVAILABLE'].includes(output?.reason) ? { next: 'The browser session was restored at the last verified URL. Take a fresh browser_snapshot; do not repeat the previous click or navigation.' } : {}) }) + noticeText(output) }],
     toReceiptOutput: ({ output }) => browserReceipt(output)
   };
 
@@ -281,7 +282,7 @@ export function createBrowserTools({
       ...(output?.prediction ? { prediction: { status: output.prediction.status, reason: output.prediction.reason, investigate: output.prediction.investigate } } : {}),
       ...(output?.attention ? { attention: { level: output.attention.level, reason: output.attention.reason, changedRegion: output.attention.changedRegion } } : {}),
       nextEvidence: output?.nextEvidence ?? [],
-      next: output?.reason === 'BROWSER_STAGNATION_LIMIT' ? 'This exact click or navigation just produced no observable change. Do not repeat it; inspect the page and choose a different target or approach.' : output?.prediction?.status === 'mismatch' ? 'The expected result did not happen. Investigate with ' + (output.prediction.investigate ?? []).join(', ') + '; do not report success.' : output?.status === 'ok' ? 'Take browser_snapshot before using refs again if the page changed.' : output?.reason === 'PAGE_CONFIRM_DIALOG' ? 'The page asked for confirmation and was answered no, so nothing happened. If the owner wants it, repeat the same action with acceptDialog: true (it pauses for owner approval).' : output?.reason === 'TARGET_COVERED' ? 'Something lies over the target: dismiss it (e.g. its close or accept button) and retry.' : 'Not achieved. Take browser_snapshot, then choose a different ref, point or approach; do not report success.'
+      next: output?.reason === 'BROWSER_SESSION_RECOVERED' ? 'The browser session was restored at the last verified URL. Take a fresh browser_snapshot; do not repeat this click or navigation.' : output?.reason === 'BROWSER_SESSION_UNAVAILABLE' ? 'The browser session could not be recovered. Stop retrying the previous click and report the blocker.' : output?.reason === 'BROWSER_STAGNATION_LIMIT' ? 'This exact click or navigation just produced no observable change. Do not repeat it; inspect the page and choose a different target or approach.' : output?.prediction?.status === 'mismatch' ? 'The expected result did not happen. Investigate with ' + (output.prediction.investigate ?? []).join(', ') + '; do not report success.' : output?.status === 'ok' ? 'Take browser_snapshot before using refs again if the page changed.' : output?.reason === 'PAGE_CONFIRM_DIALOG' ? 'The page asked for confirmation and was answered no, so nothing happened. If the owner wants it, repeat the same action with acceptDialog: true (it pauses for owner approval).' : output?.reason === 'TARGET_COVERED' ? 'Something lies over the target: dismiss it (e.g. its close or accept button) and retry.' : 'Not achieved. Take browser_snapshot, then choose a different ref, point or approach; do not report success.'
     })) + noticeText(output), output, output?.status !== 'ok' || !output?.action?.ref && ['click', 'hover', 'drag', 'press', 'scroll'].includes(output?.action?.type)),
     toReceiptOutput: ({ output }) => browserReceipt(output)
   };

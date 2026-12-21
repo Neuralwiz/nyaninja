@@ -23,7 +23,8 @@ const PROGRESSING = new Set(['RESOLVED', 'SHIFTED', 'PROGRESSED']);
 const VOLATILE_KEYS = new Set([
  'receipt', 'receiptId', 'executionId', 'idempotencyKey', 'requestId', 'runId', 'callId', 'toolCallId',
  'at', 'ts', 'time', 'timestamp', 'startedAt', 'finishedAt', 'completedAt', 'createdAt', 'updatedAt', 'fetchedAt', 'capturedAt',
- 'durationMs', 'elapsedMs', 'latencyMs', 'tookMs', 'ms', 'leaseExpiresAt', 'expiresAt', 'nonce'
+ 'durationMs', 'elapsedMs', 'latencyMs', 'tookMs', 'ms', 'leaseExpiresAt', 'expiresAt', 'nonce',
+ 'observedAt', 'seq'
 ]);
 const MAX_ACTIONS = 400;
 const PROGRESS_LEDGER_SCHEMA = 'nyaninja/progress-ledger/v1';

@@ -157,6 +157,14 @@ const server = createServer(async (req, res) => {
       return sse(res, [['session', { missionId: payload.missionId }], ['delta', { text: 'Nya spelet startas i rätt projekt.' }],
         ['done', { status: 'completed', answer: 'Nya spelet startas i rätt projekt.', missionId: payload.missionId }]]);
     }
+    if (scenario === 'independent-web') {
+      return sse(res, [['session', { missionId: payload.missionId }], ['delta', { text: 'Apple-uppdraget startas i ett eget projekt.' }],
+        ['done', { status: 'completed', answer: 'Apple-uppdraget startas i ett eget projekt.', missionId: payload.missionId }]]);
+    }
+    if (scenario === 'named-continue') {
+      return sse(res, [['session', { missionId: payload.missionId }], ['delta', { text: 'Askvakt fortsätter i samma projekt.' }],
+        ['done', { status: 'completed', answer: 'Askvakt fortsätter i samma projekt.', missionId: payload.missionId }]]);
+    }
   }
   if (path.startsWith('/v1/')) {
     if (path.endsWith('/handoff/release') && scenario === 'handoff') {
@@ -524,6 +532,73 @@ await page.waitForTimeout(500);
 const stableProject = await page.evaluate(() => localStorage.getItem('nyaninja.project.v1'));
 check('the restored prompt does not create repeated projects or duplicate chat runs', stableProject === freshState.id && chatRequestIdentities.length === beforeRequests + 1, JSON.stringify({ stableProject, requests: chatRequestIdentities.length - beforeRequests }));
 await page.screenshot({ path: resolve(OUTPUT, 'fresh-project.png') });
+
+// 5b. A leftover titled project on the start screen must not swallow a new standalone prompt.
+scenario = 'independent-web';
+await page.evaluate(() => {
+  const id = localStorage.getItem('nyaninja.project.v1');
+  const list = JSON.parse(localStorage.getItem('nyaninja.projects.v1') || '[]');
+  const current = list.find(item => item.id === id);
+  if (current) current.title = 'Askvakt';
+  localStorage.setItem('nyaninja.projects.v1', JSON.stringify(list));
+  localStorage.removeItem('nyaninja.mission.v1:' + id);
+  localStorage.removeItem('nyaninja.mission.v1:' + id + ':confirmed');
+});
+await page.reload({ waitUntil: 'load' });
+const askvaktProject = await page.evaluate(() => {
+  const id = localStorage.getItem('nyaninja.project.v1');
+  return { id, mission: localStorage.getItem('nyaninja.mission.v1:' + id) };
+});
+const applePrompt = 'Öppna apple.com';
+const beforeAppleRequests = chatRequestIdentities.length;
+await send(applePrompt);
+await new Promise((resolveRequest, rejectRequest) => {
+  const deadline = Date.now() + 10000;
+  const poll = () => {
+    if (chatRequestIdentities.length > beforeAppleRequests) return resolveRequest();
+    if (Date.now() >= deadline) return rejectRequest(new Error('INDEPENDENT_WEB_CHAT_NOT_SUBMITTED'));
+    setTimeout(poll, 10);
+  };
+  poll();
+});
+await page.waitForFunction(() => document.querySelector('#chatLog')?.textContent.includes('Apple-uppdraget startas i ett eget projekt.'), null, { timeout: 10000 });
+const appleIdentity = chatRequestIdentities.at(-1);
+const appleState = await page.evaluate(() => {
+  const id = localStorage.getItem('nyaninja.project.v1');
+  const projects = JSON.parse(localStorage.getItem('nyaninja.projects.v1') || '[]');
+  return { id, titles: projects.map(item => item.title), askvaktKept: projects.some(item => item.id !== id && item.title === 'Askvakt') };
+});
+check('a leftover Askvakt start screen does not keep a standalone Apple prompt', Boolean(appleState.id && appleState.id !== askvaktProject.id), JSON.stringify({ prior: askvaktProject.id, next: appleState.id }));
+check('Askvakt remains available after the Apple mission starts', appleState.askvaktKept, JSON.stringify(appleState.titles));
+check('the Apple prompt is submitted to the new project', appleIdentity.projectId === appleState.id && appleIdentity.message === applePrompt, JSON.stringify(appleIdentity));
+await page.screenshot({ path: resolve(OUTPUT, 'independent-web.png') });
+
+scenario = 'named-continue';
+await page.evaluate(() => {
+  const list = JSON.parse(localStorage.getItem('nyaninja.projects.v1') || '[]');
+  const askvakt = list.find(item => item.title === 'Askvakt');
+  if (!askvakt) return;
+  localStorage.setItem('nyaninja.project.v1', askvakt.id);
+  localStorage.removeItem('nyaninja.mission.v1:' + askvakt.id);
+  localStorage.removeItem('nyaninja.mission.v1:' + askvakt.id + ':confirmed');
+});
+await page.reload({ waitUntil: 'load' });
+const beforeContinue = await page.evaluate(() => localStorage.getItem('nyaninja.project.v1'));
+const continuePrompt = 'Fortsätt med Askvakt';
+const beforeContinueRequests = chatRequestIdentities.length;
+await send(continuePrompt);
+await new Promise((resolveRequest, rejectRequest) => {
+  const deadline = Date.now() + 10000;
+  const poll = () => {
+    if (chatRequestIdentities.length > beforeContinueRequests) return resolveRequest();
+    if (Date.now() >= deadline) return rejectRequest(new Error('NAMED_CONTINUE_CHAT_NOT_SUBMITTED'));
+    setTimeout(poll, 10);
+  };
+  poll();
+});
+await page.waitForFunction(() => document.querySelector('#chatLog')?.textContent.includes('Askvakt fortsätter i samma projekt.'), null, { timeout: 10000 });
+const continueState = await page.evaluate(() => localStorage.getItem('nyaninja.project.v1'));
+check('naming the current leftover project keeps that project', continueState === beforeContinue, JSON.stringify({ beforeContinue, continueState }));
 
 // 6. Browser handoff: the real Studio opens Live View from a user click and releases the same Mission.
 scenario = 'handoff'; handoffResponse = null; handoffReleasePayload = null; handoffReleaseMissionId = null;

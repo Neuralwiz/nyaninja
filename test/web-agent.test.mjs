@@ -183,6 +183,8 @@ test('screenshot claims require a receipt for a screenshot that reached chat', a
   const policy = chatAnswerPolicy();
   assert.deepEqual(await policy.validate('Skärmdumpen är tagen som bevis.', [missing]), { ok: false, violations: ['UNVERIFIED_SCREENSHOT_CLAIM'] });
   assert.deepEqual(await policy.validate('Skärmdumpen är tagen som bevis.', [delivered]), { ok: true, violations: [] });
+  assert.deepEqual(await policy.validate('Jag öppnade apple.com och läste startsidan.', []), { ok: false, violations: ['UNVERIFIED_BROWSER_VISIT_CLAIM'] });
+  assert.deepEqual(await policy.validate('Jag öppnade apple.com och läste startsidan.', [delivered]), { ok: true, violations: [] });
 });
 
 test('page content reaches the model only inside an untrusted fence that the page cannot close', () => {
@@ -455,10 +457,23 @@ test('tabs: scope is rooted to the current run, includes owned popup descendants
   assert.match(program, /const liveAllowed =/);
   assert.match(program, /op === 'switch' \|\| op === 'restore'/);
   assert.match(program, /op === 'restore' && final\.activeTargetId !== restoreTargetId/, 'reattachment to the Mission target is verified before any action runs');
+  assert.match(program, /let openedTargetId = null, restoreTargetId = targetId/, 'restore verification can see the target chosen inside the switch/restore branch');
   assert.match(program, /op === 'restore' && !initial\.scope\.allowedTargetIds\.includes\(targetId\)/, 'a vanished active popup falls back to the still-owned root');
   assert.match(buildTabsProgram({ op: 'new_root' }), /Target\.createTarget.*about:blank/);
   assert.match(buildTabsProgram({ op: 'adopt_root' }), /Target\.getTargetInfo.*active/);
   assert.match(buildTabsProgram({ op: 'restore', targetId: 'A'.repeat(32), scope: { rootTargetId: 'A'.repeat(32), allowedTargetIds: ['A'.repeat(32)] }, quick: true }), /quick = true/);
+  const restoreProgram = buildTabsProgram({ op: 'restore', targetId: 'A'.repeat(32), scope: { rootTargetId: 'A'.repeat(32), allowedTargetIds: ['A'.repeat(32)] }, quick: true });
+  const restored = await new Function('browser', 'return (' + restoreProgram + ')()')({
+    cdp: async ({ method }) => {
+      if (method === 'Target.getTargets') return { targetInfos: [{ type: 'page', targetId: 'A'.repeat(32), url: 'https://example.com/', title: 'Example', attached: true }] };
+      if (method === 'Target.getTargetInfo') return { targetInfo: { type: 'page', targetId: 'A'.repeat(32), url: 'https://example.com/', title: 'Example' } };
+      if (method === 'Runtime.evaluate') return { result: { value: { url: 'https://example.com/', title: 'Example', readyState: 'complete', textDigest: 'aa' } } };
+      return {};
+    },
+    attachToTarget: async () => ({ sessionId: 's' })
+  });
+  assert.equal(restored?.nyaninja?.error ?? null, null, 'restore must reattach the Mission tab instead of throwing');
+  assert.equal(restored?.nyaninja?.scope?.rootTargetId, 'A'.repeat(32));
   assert.match(program, /\[rootTargetId, \.\.\.activeAllowed, \.\.\.liveAllowed\]/, 'the run root is retained before popup descendants');
   assert.match(program, /const orderedPages = \[\.\.\.\(rootPage \? \[rootPage\] : \[\]\)/, 'the root tab remains visible even when browser target ordering changes');
   assert.match(program, /const retained = initial\.scope\.allowedTargetIds\.filter\(id => id !== initial\.scope\.rootTargetId/,'opening a new tab retains the root and active tab while making room for the new target');

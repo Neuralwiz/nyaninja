@@ -16,6 +16,8 @@ test('chat guidance prioritizes natural conversation and evidence-based action',
   assert.match(guidance, /Do not immediately ask for a deployment URL/);
   assert.match(guidance, /first-party dashboard in the persistent browser/);
   assert.match(guidance, /Live interactive tasks/);
+  assert.match(guidance, /search_web may supply a candidate URL/);
+  assert.match(guidance, /Do not substitute public web search or web_read for interactive website work/);
   assert.match(guidance, /verify the opponent response before moving again/);
   assert.match(guidance, /AUTHENTICATED WEBSITE TASKS/);
   assert.match(guidance, /Open the exact site with browser_act navigate/);

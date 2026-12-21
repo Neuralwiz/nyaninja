@@ -6,7 +6,7 @@ import { Browser, browserRun } from "agents/browser";
 import { browserTool } from "agents/browser/ai-sdk";
 import { isUserProjectWorkspacePath } from "../policy/project-workspace-paths.mjs";
 import { assertWorkspaceSnapshotPaths } from "./repository-workspace-preflight.mjs";
-import { buildScopedBrowserProgram, buildTabsProgram, MAX_BROWSER_PROGRAM_CHARS } from "../adapters/browser/page-agent.mjs";
+import { buildActProgram, buildScopedBrowserProgram, buildTabsProgram, MAX_BROWSER_PROGRAM_CHARS } from "../adapters/browser/page-agent.mjs";
 import {
   CONTAINER_FILE_SCRIPT, EXECUTION_CAPACITY_SCRIPT, MAX_DOWNLOAD_BYTES, MAX_RUNNING_JOBS, MAX_UPLOAD_BYTES, TERMINAL_JOB_SCRIPT, TERMINAL_JOB_WRAPPER,
   TERMINAL_SESSION_WRAPPER, readHeadTail, redactTerminalOutput, terminalText, validateJobInput, validateTerminalBatchInput
@@ -14,6 +14,7 @@ import {
 import { standaloneArtifactBundle, validateNinjaBuildArtifactBundle } from "../build/ninja-build-plan.mjs";
 import { executeReadOnlyTerminalBatch } from "./terminal-batch-executor.mjs";
 import { createBrowserTabScopeStore } from "./browser-tab-scope-store.mjs";
+import { createBrowserResumeUrlStore } from "./browser-resume-url-store.mjs";
 import { filterBrowserLiveViewTargets } from "./browser-handoff-target.mjs";
 
 const MAX_TERMINAL_OUTPUT_CHARS = 10_000;
@@ -287,6 +288,10 @@ export class NyaNinjaExecutionAgent extends Agent {
     super(ctx, env);
     this.lifecycle.use(this.browser);
     this.browserTabScopeStore = createBrowserTabScopeStore({
+      storage: ctx.storage,
+      assertMissionRunFence: fence => this.assertMissionRunFence(fence)
+    });
+    this.browserResumeUrlStore = createBrowserResumeUrlStore({
       storage: ctx.storage,
       assertMissionRunFence: fence => this.assertMissionRunFence(fence)
     });
@@ -1018,6 +1023,137 @@ export class NyaNinjaExecutionAgent extends Agent {
     });
   }
 
+  isBrowserObservationProgram(code) {
+    if (typeof code !== "string") return false;
+    if (/kind:\s*['"](?:act|sequence)['"]/.test(code)) return false;
+    return /kind:\s*['"](?:snapshot|read|find|extract|devtools)['"]/.test(code);
+  }
+
+  isBrowserMutationProgram(code) {
+    return typeof code === "string" && /kind:\s*['"](?:act|sequence)['"]/.test(code);
+  }
+
+  browserSessionLooksDead(result) {
+    if (!result || result.status === "completed") return false;
+    const text = String(result.error ?? result.reason ?? "").slice(0, 300);
+    if (!text || text === "BROWSER_CODE_INVALID" || text === "BROWSER_SESSION_RECOVERED") return false;
+    // Ordinary tool failures (stagnation, confirm dialogs, invalid args) must not close a live session.
+    return /BROWSER_TAB_SCOPE_(?:LOST|UNAVAILABLE|PREFLIGHT_FAILED)|BROWSER_SESSION|BROWSER_EXECUTION_FAILED|CDP|WebSocket|Target closed|Session closed|Execution context was destroyed|(?:browser|chromium|page).{0,40}(?:crash|closed|disconnect|unavailable)|(?:crash|closed|disconnect).{0,40}(?:browser|session|cdp)/i.test(text);
+  }
+
+  async rememberBrowserUrl(missionFence, payload) {
+    const url = payload?.snapshot?.url ?? payload?.url ?? null;
+    if (typeof url !== "string") return;
+    try { await this.browserResumeUrlStore.set({ url, missionFence }); } catch {}
+  }
+
+  async resumeVerifiedBrowserUrl({ missionFence, guard }) {
+    let url = null;
+    try { url = await this.browserResumeUrlStore.get({ missionFence }); } catch { return false; }
+    if (typeof url !== "string" || !/^https?:\/\//i.test(url)) return false;
+    const scope = await this.browserTabScopeStore.get({ missionFence });
+    if (!scope) return false;
+    const combined = buildScopedBrowserProgram({
+      preflight: buildTabsProgram({ op: "restore", targetId: scope.activeTargetId ?? scope.rootTargetId, scope, quick: true }),
+      tool: buildActProgram({ type: "navigate", url })
+    });
+    if (combined.length > MAX_BROWSER_PROGRAM_CHARS) return false;
+    const result = await this.executeBrowserProgram(combined, guard);
+    return result?.status === "completed";
+  }
+
+  async recoverBrowserSession({ missionFence } = {}) {
+    // Lifecycle is locked after startup, so the same Browser capability is closed
+    // and the next resolve() creates a fresh provider session.
+    try { await this.browser?.close?.(); } catch {}
+    if (missionFence) {
+      try { await this.browserTabScopeStore.clear({ missionFence }); } catch {}
+    }
+  }
+
+  async runScopedBrowserOnce({ code, missionFence, guard }) {
+    const readPayload = result => {
+      const body = result?.result;
+      if (body?.nyaninja && typeof body.nyaninja === "object") return body.nyaninja;
+      if (body?.result?.nyaninja && typeof body.result.nyaninja === "object") return body.result.nyaninja;
+      if (body && typeof body === "object" && (body.scope || body.error)) return body;
+      return null;
+    };
+    const runScoped = async (preflightCode, toolCode = code) => {
+      const combined = buildScopedBrowserProgram({ preflight: preflightCode, tool: toolCode });
+      if (combined.length > MAX_BROWSER_PROGRAM_CHARS) {
+        return { result: { status: "error", error: "BROWSER_CODE_INVALID" }, payload: null };
+      }
+      const result = await this.executeBrowserProgram(combined, guard);
+      const payload = result?.status === "completed" ? readPayload(result) : null;
+      return { result, payload };
+    };
+    const settleScope = async payload => {
+      if (payload.recoveredBlockedPage && payload.adoptedRoot !== true) {
+        await this.browserTabScopeStore.clear({ missionFence });
+      } else {
+        await this.browserTabScopeStore.set({ scope: payload.scope, missionFence });
+      }
+      await this.rememberBrowserUrl(missionFence, payload);
+    };
+    const recreateRoot = async () => {
+      await this.browserTabScopeStore.clear({ missionFence });
+      const created = await runScoped(buildTabsProgram({ op: "new_root", quick: true }), buildTabsProgram({ op: "list" }));
+      if (created.result?.status !== "completed" || !created.payload?.scope) return created;
+      await this.browserTabScopeStore.set({ scope: created.payload.scope, missionFence });
+      await this.resumeVerifiedBrowserUrl({ missionFence, guard });
+      return created;
+    };
+    let scope = await this.browserTabScopeStore.get({ missionFence });
+    let result = null, payload = null;
+    let resumeUrl = null;
+    if (!scope) {
+      try { resumeUrl = await this.browserResumeUrlStore.get({ missionFence }); } catch { resumeUrl = null; }
+    }
+    const restoreAndRun = currentScope => runScoped(buildTabsProgram({
+      op: "restore",
+      targetId: currentScope.activeTargetId ?? currentScope.rootTargetId,
+      scope: currentScope,
+      quick: true
+    }));
+    // After a closed session the tab scope is gone, but this Mission may still
+    // have a last verified URL. Recreate the root and resume that page before
+    // any observation; never replay a click or navigation on the blank tab.
+    if (!scope && typeof resumeUrl === "string") {
+      const recovered = await recreateRoot();
+      if (recovered.result?.status !== "completed") return recovered.result ?? { status: "error", error: "BROWSER_TAB_SCOPE_PREFLIGHT_FAILED" };
+      if (this.isBrowserMutationProgram(code)) {
+        return { status: "error", error: "BROWSER_SESSION_RECOVERED", recovered: true };
+      }
+      ({ result, payload } = await restoreAndRun(recovered.payload.scope));
+    } else {
+      ({ result, payload } = await runScoped(scope
+        ? buildTabsProgram({ op: "restore", targetId: scope.activeTargetId ?? scope.rootTargetId, scope, quick: true })
+        : buildTabsProgram({ op: "new_root", quick: true })));
+      const lost = result?.status !== "completed" || (scope && (!payload || payload.scoped !== true || !payload.scope));
+      if (lost) {
+        const recovered = await recreateRoot();
+        if (recovered.result?.status !== "completed") return recovered.result ?? result;
+        if (this.isBrowserMutationProgram(code)) {
+          return { status: "error", error: "BROWSER_SESSION_RECOVERED", recovered: true };
+        }
+        ({ result, payload } = await restoreAndRun(recovered.payload.scope));
+      }
+    }
+    if (result?.status !== "completed") return result;
+    if (!payload || payload.scoped !== true || !payload.scope) {
+      if (payload?.error === "BROWSER_TAB_SCOPE_LOST" || payload?.error === "BROWSER_TAB_SCOPE_UNAVAILABLE") {
+        await this.browserTabScopeStore.clear({ missionFence });
+      }
+      const reason = payload?.error
+        ?? (typeof result?.error === "string" && /^[A-Z0-9_:-]{1,120}$/.test(result.error) ? result.error : null)
+        ?? "BROWSER_TAB_SCOPE_PREFLIGHT_FAILED";
+      throw new Error(reason);
+    }
+    await settleScope(payload);
+    return result;
+  }
+
   executeBrowserScoped({ code, missionFence } = {}) {
     return this.runBrowserExclusive(async () => {
       if (typeof code !== "string" || !code.trim() || code.length > MAX_BROWSER_PROGRAM_CHARS) {
@@ -1026,46 +1162,36 @@ export class NyaNinjaExecutionAgent extends Agent {
       let guard = null;
       try {
         guard = await this.createMissionFenceGuard(missionFence);
-        const readPayload = result => {
-          const body = result?.result;
-          if (body?.nyaninja && typeof body.nyaninja === "object") return body.nyaninja;
-          if (body?.result?.nyaninja && typeof body.result.nyaninja === "object") return body.result.nyaninja;
-          if (body && typeof body === "object" && (body.scope || body.error)) return body;
-          return null;
-        };
-        const runScoped = async preflightCode => {
-          const combined = buildScopedBrowserProgram({ preflight: preflightCode, tool: code });
-          if (combined.length > MAX_BROWSER_PROGRAM_CHARS) {
-            return { result: { status: "error", error: "BROWSER_CODE_INVALID" }, payload: null };
-          }
-          const result = await this.executeBrowserProgram(combined, guard);
-          const payload = result?.status === "completed" ? readPayload(result) : null;
-          return { result, payload };
-        };
-        let scope = await this.browserTabScopeStore.get({ missionFence });
-        let { result, payload } = await runScoped(scope
-          ? buildTabsProgram({ op: "restore", targetId: scope.activeTargetId ?? scope.rootTargetId, scope, quick: true })
-          : buildTabsProgram({ op: "new_root", quick: true }));
-        if (result?.status !== "completed") return result;
-        if (scope && (!payload || payload.scoped !== true || !payload.scope)) {
-          await this.browserTabScopeStore.clear({ missionFence });
-          scope = null;
-          ({ result, payload } = await runScoped(buildTabsProgram({ op: "new_root", quick: true })));
-          if (result?.status !== "completed") return result;
+        let result;
+        try {
+          result = await this.runScopedBrowserOnce({ code, missionFence, guard });
+        } catch (error) {
+          result = { status: "error", error: this.browserExecutionError(error) };
         }
-        if (!payload || payload.scoped !== true || !payload.scope) {
-          if (payload?.error === "BROWSER_TAB_SCOPE_LOST" || payload?.error === "BROWSER_TAB_SCOPE_UNAVAILABLE") {
-            await this.browserTabScopeStore.clear({ missionFence });
+        if (!this.browserSessionLooksDead(result) && result?.error !== "BROWSER_SESSION_RECOVERED") return result;
+        if (result?.error === "BROWSER_SESSION_RECOVERED") return result;
+        await this.recoverBrowserSession({ missionFence });
+        try {
+          const recovered = await this.runScopedBrowserOnce({
+            code: this.isBrowserObservationProgram(code) ? code : buildTabsProgram({ op: "list" }),
+            missionFence, guard
+          });
+          if (this.browserSessionLooksDead(recovered)) {
+            return { status: "error", error: "BROWSER_SESSION_UNAVAILABLE", recovered: true };
           }
-          const reason = payload?.error
-            ?? (typeof result?.error === "string" && /^[A-Z0-9_:-]{1,120}$/.test(result.error) ? result.error : null)
-            ?? "BROWSER_TAB_SCOPE_PREFLIGHT_FAILED";
-          throw new Error(reason);
+        } catch {
+          return { status: "error", error: "BROWSER_SESSION_UNAVAILABLE", recovered: true };
         }
-        if (payload.recoveredBlockedPage && payload.adoptedRoot !== true) {
-          await this.browserTabScopeStore.clear({ missionFence });
-        } else {
-          await this.browserTabScopeStore.set({ scope: payload.scope, missionFence });
+        if (!this.isBrowserObservationProgram(code)) {
+          return { status: "error", error: "BROWSER_SESSION_RECOVERED", recovered: true };
+        }
+        try {
+          result = await this.runScopedBrowserOnce({ code, missionFence, guard });
+        } catch (error) {
+          result = { status: "error", error: this.browserExecutionError(error) };
+        }
+        if (this.browserSessionLooksDead(result)) {
+          return { status: "error", error: "BROWSER_SESSION_UNAVAILABLE", recovered: true };
         }
         return result;
       } catch (error) {

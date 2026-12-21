@@ -29,7 +29,10 @@ function normalizedUsage(usage) {
   const directCost = usage.cost_usd;
   const costUsd = typeof directCost === 'number' && Number.isFinite(directCost) && directCost >= 0
     ? directCost
-    : typeof ticks === 'number' && Number.isFinite(ticks) && ticks >= 0 ? ticks / 10_000_000_000 : null;
+    : (() => {
+      const providerTicks = typeof ticks === 'string' && /^\d+$/.test(ticks) ? Number(ticks) : ticks;
+      return Number.isSafeInteger(providerTicks) && providerTicks >= 0 ? providerTicks / 10_000_000_000 : null;
+    })();
   return { costUsd, costSource: 'provider' };
 }
 function imageError(code, usage = null) {

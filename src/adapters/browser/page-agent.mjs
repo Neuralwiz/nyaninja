@@ -731,9 +731,37 @@ const PRELUDE = `
     recoveredBlockedPage = String(info.url || '').slice(0, 300);
     await sleep(600);
   };
+  const probePage = () => browser.cdp({ method: 'Runtime.evaluate', sessionId: 'active', timeoutMs: 4000, params: { expression: '1', returnByValue: true } });
+  const reattachActivePage = async () => {
+    try {
+      const info = pick(await browser.cdp({ method: 'Target.getTargetInfo', sessionId: 'active', timeoutMs: 3000 }), 'targetInfo');
+      if (info?.targetId) await browser.attachToTarget({ targetId: info.targetId });
+    } catch {}
+  };
+  // A native dialog freezes Page.enable as well as Runtime.evaluate. A navigation, timeout or
+  // detached session does not: those must reattach and retry, never destroy a live tab.
+  const pageLooksDialogFrozen = async () => {
+    try { await browser.cdp({ method: 'Page.enable', sessionId: 'active', timeoutMs: 1500 }); return false; }
+    catch { return true; }
+  };
   const ensurePage = () => pageReady ??= (async () => {
-    try { await browser.cdp({ method: 'Runtime.evaluate', sessionId: 'active', timeoutMs: 4000, params: { expression: '1', returnByValue: true } }); }
-    catch { await recoverBlockedTab(); }
+    try { await probePage(); }
+    catch (firstError) {
+      if (await pageLooksDialogFrozen()) await recoverBlockedTab();
+      else {
+        let lastError = firstError;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          await sleep(120 * (attempt + 1));
+          await reattachActivePage();
+          try { await probePage(); lastError = null; break; }
+          catch (error) { lastError = error; }
+        }
+        if (lastError) {
+          if (await pageLooksDialogFrozen()) await recoverBlockedTab();
+          else throw lastError;
+        }
+      }
+    }
     try { await browser.cdp({ method: 'Page.enable', sessionId: 'active', timeoutMs: 5000 }); } catch {}
   })();
   // The Worker bundler (esbuild keepNames) wraps nested functions in __name(); the page has no such helper.
@@ -1216,6 +1244,11 @@ export function buildTabsProgram({ op, targetId = null, url = null, scope = null
     if (adopted.error) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: adopted.error, tabs: [], scope: null } };
     if (adopted.activeTargetId !== activeTargetId) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: 'BROWSER_TAB_ROOT_ADOPT_UNVERIFIED', tabs: [], scope: null } };
     const state = await safeState({});
+    if (recoveredBlockedPage) {
+      scope = null;
+      const recovered = await inspect();
+      if (!recovered.error) return finish({ kind: 'tabs', tabs: recovered.tabs, scope: recovered.scope, url: state?.url ?? null, title: state?.title ?? null });
+    }
     return finish({ kind: 'tabs', tabs: adopted.tabs, scope: adopted.scope, url: state?.url ?? null, title: state?.title ?? null });
   }
   if (op === 'new_root') {
@@ -1229,14 +1262,19 @@ export function buildTabsProgram({ op, targetId = null, url = null, scope = null
     if (rooted.error) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: rooted.error, tabs: [], scope: null } };
     if (rooted.activeTargetId !== openedTargetId) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: 'BROWSER_TAB_ROOT_ATTACH_UNVERIFIED', tabs: [], scope: null } };
     const state = await safeState({});
+    if (recoveredBlockedPage) {
+      scope = null;
+      const recovered = await inspect();
+      if (!recovered.error) return finish({ kind: 'tabs', tabs: recovered.tabs, scope: recovered.scope, url: state?.url ?? null, title: state?.title ?? null });
+    }
     return finish({ kind: 'tabs', tabs: rooted.tabs, scope: rooted.scope, url: state?.url ?? null, title: state?.title ?? null });
   }
   const initial = await inspect();
   if (initial.error) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: initial.error, tabs: [], scope: initial.scope } };
   if (op === 'list') return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', tabs: initial.tabs, scope: initial.scope } };
-  let openedTargetId = null;
+  let openedTargetId = null, restoreTargetId = targetId;
   if (op === 'switch' || op === 'restore') {
-    const restoreTargetId = op === 'restore' && !initial.scope.allowedTargetIds.includes(targetId)
+    restoreTargetId = op === 'restore' && !initial.scope.allowedTargetIds.includes(targetId)
       ? initial.scope.rootTargetId : targetId;
     if (!initial.scope.allowedTargetIds.includes(restoreTargetId)) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: 'TAB_OUTSIDE_RUN_SCOPE', tabs: initial.tabs, scope: initial.scope } };
     await browser.attachToTarget({ targetId: restoreTargetId });
@@ -1257,6 +1295,11 @@ export function buildTabsProgram({ op, targetId = null, url = null, scope = null
   if (op === 'restore' && final.activeTargetId !== restoreTargetId) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: 'BROWSER_TAB_RESTORE_UNVERIFIED', tabs: final.tabs, scope: final.scope } };
   if (op === 'open' && final.activeTargetId !== openedTargetId) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: 'BROWSER_TAB_OPEN_UNVERIFIED', tabs: final.tabs, scope: final.scope } };
   const state = await safeState({});
+  if (recoveredBlockedPage) {
+    scope = null;
+    const recovered = await inspect();
+    if (!recovered.error) return finish({ kind: 'tabs', tabs: recovered.tabs, scope: recovered.scope, url: state?.url ?? null, title: state?.title ?? null });
+  }
   return finish({ kind: 'tabs', tabs: final.tabs, scope: final.scope, url: state?.url ?? null, title: state?.title ?? null });
 }`;
 }
@@ -1273,10 +1316,15 @@ export function buildScopedBrowserProgram({ preflight, tool }) {
   const adopt = buildTabsProgram({ op: 'adopt_root', quick: true });
   return `async () => {
     const preflightResult = await (${preflight})();
-    const preflightPayload = preflightResult?.nyaninja ?? null;
+    let preflightPayload = preflightResult?.nyaninja ?? null;
     if (!preflightPayload || preflightPayload.error || !preflightPayload.scope) return preflightResult;
+    if (preflightPayload.recoveredBlockedPage) {
+      const adopted = await (${adopt})();
+      const adoptedPayload = adopted?.nyaninja ?? null;
+      if (adoptedPayload?.scope && !adoptedPayload.error) preflightPayload = { ...preflightPayload, scope: adoptedPayload.scope, adoptedRoot: true };
+    }
     let toolResult = await (${tool})();
-    if (toolResult?.nyaninja?.recoveredBlockedPage) {
+    if (toolResult?.nyaninja?.recoveredBlockedPage || preflightPayload.recoveredBlockedPage) {
       const adopted = await (${adopt})();
       const adoptedPayload = adopted?.nyaninja ?? null;
       if (toolResult && typeof toolResult === 'object') {
@@ -1284,6 +1332,7 @@ export function buildScopedBrowserProgram({ preflight, tool }) {
         nyaninja.scope = adoptedPayload?.scope && !adoptedPayload.error ? adoptedPayload.scope : preflightPayload.scope;
         nyaninja.scoped = true;
         nyaninja.adoptedRoot = Boolean(adoptedPayload?.scope && !adoptedPayload.error);
+        if (preflightPayload.recoveredBlockedPage && !nyaninja.recoveredBlockedPage) nyaninja.recoveredBlockedPage = preflightPayload.recoveredBlockedPage;
         toolResult = { ...toolResult, nyaninja };
       }
       return toolResult;

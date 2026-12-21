@@ -26,7 +26,7 @@ Before every xAI Responses request, the adapter reserves the larger of:
 - the minimum reservation floor (USD 0.01); and
 - a conservative request estimate derived from serialized text/tool input, a separate per-image token allowance (so base64 screenshot bytes are not miscounted as text tokens), the model's published input/output prices, the configured maximum output tokens, long-context pricing and a 25% margin.
 
-The reservation is made before network I/O. If the Mission has insufficient remaining budget, the provider is not contacted. Production Worker model construction also requires the durable Mission budget adapter; if that adapter is unavailable, paid xAI model construction fails closed rather than silently running unmetered. Provider-reported usage wins at settlement; token-derived usage is next; if usage is absent, the full reservation is charged conservatively. An outcome that cannot be established remains reserved and is charged conservatively on expiry.
+The reservation is made before network I/O. If the Mission has insufficient remaining budget, the provider is not contacted. Production Worker model construction also requires the durable Mission budget adapter; if that adapter is unavailable, paid xAI model construction fails closed rather than silently running unmetered. Provider-reported usage wins at settlement; token-derived usage is next; if usage is absent, the full reservation is charged conservatively. An outcome that cannot be established remains reserved and is charged conservatively on expiry. Explicit late provider evidence may replace that conservative expiry once, including an upward correction. A late estimate cannot refund an expired reservation. Adapters treat an already-expired conservative settlement as complete when no later provider figure is available, so a finished long call is not discarded. Provider `cost_in_usd_ticks` is accepted as a digit string as well as a number.
 
 This is a preflight exposure bound based on the maintained price table, not a guarantee against a provider changing prices or billing rules without notice. Actual provider cost is reconciled and any overrun remains visible.
 ## Retry and request de-duplication
@@ -53,6 +53,7 @@ No general tool catalogue, browser capability, research role or Mission executio
 
 ## Explicit non-goals / remaining work
 
+- Budget recovery keeps up to 4,000 characters of the latest tool batch and compact older tool output more aggressively, so a smaller retry still has the evidence needed to continue.
 - This is a per-Mission ceiling, not a global daily or account-wide xAI spend cap.
 - The xAI Management API integration remains read-only; it does not change account spending limits.
 - Gemini/Groq adapters are not enabled by this change. Public-data routing to another provider requires a separately reviewed provider adapter, current data-retention/training policy review, secret handling and quality benchmarks.
