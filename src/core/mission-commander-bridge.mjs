@@ -675,6 +675,7 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
         compiledPlan,
         projectId,
         missionId,
+        goal: typeof mission.goal === 'string' ? mission.goal : '',
         planDigest: compiledPlan.planDigest,
         toolRegistry: registry,
         missionToolBindings: bindings,

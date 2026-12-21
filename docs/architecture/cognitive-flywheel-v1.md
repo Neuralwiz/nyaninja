@@ -18,7 +18,7 @@ If later reuse worsens the verified outcome, the skill is marked for re-verifica
 | Resolved prediction / friction / skill outcome | Intelligence Pulse | Evidence digest wakes a new pulse after an earlier completed pulse |
 | Pulse | Research Frontier | Calibration samples adjust uncertainty; verified friction and skill re-verification become questions |
 | Frontier question | Investigation runtime | Recovery experiment is the selected observation class, not a repeated literal read |
-| Operator / Mission completion | Investigation runtime | An identifiable investigation goal with a source observer is observed after the forecast and independently verified |
+| Operator / Mission completion | Investigation runtime | An identifiable investigation goal with a source observer is observed after the forecast and independently verified. Commander passes the Mission goal into the task graph |
 | Matched discovery + holdout | Causal Learning | Lesson admitted only with independent digest attestation |
 | Recovered vs degraded scores | Evolution Cycle | Degraded candidate stays ineligible |
 | Independently verified recovery | Cognitive Skill Engine | Admission fail-closed without re-observation |
