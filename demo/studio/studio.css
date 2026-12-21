@@ -1806,6 +1806,10 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
 .workspace-sync-card .rail-action[hidden],
 .workspace-sync-recovery[hidden] { display: none; }
 .workspace-sync-field input { text-transform: uppercase; }
+.workspace-sync-devices { display: grid; gap: 8px; }
+.workspace-sync-devices[hidden] { display: none; }
+.workspace-sync-device { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.workspace-sync-device .rail-action { min-height: 36px; padding: 0 10px; }
 #workspaceRecoverInput { text-transform: none; }
 .sonic-toggle {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px;

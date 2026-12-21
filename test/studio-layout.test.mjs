@@ -564,7 +564,7 @@ test("Every owner-started chat or preview inspection has a durable Mission ident
 });
 
 
-test("Studio uses one midnight and moonlight design-token system", () => {
+test("Studio uses one midnight and moonlight design-token system", async () => {
   assert.match(cssSource, /--ink-0: #141414/);
   assert.match(cssSource, /--accent: #8eb4ff/);
   assert.match(cssSource, /--chat-max: 760px/);
@@ -594,6 +594,12 @@ test("Studio uses one midnight and moonlight design-token system", () => {
   assert.match(markup, /id="workspacePairCopy" hidden/, "the pairing code can be copied once it is shown");
   assert.match(appScript, /nyaNinjaRememberWorkspaceActive/, "Studio records the open project so a newly paired device can continue it");
   assert.match(cssSource, /\.workspace-sync-card \.rail-action\[hidden\][\s\S]*?display: none/, "a hidden recovery acknowledgement is not forced visible by the panel button style");
+  assert.match(markup, /id="workspaceDeviceList"/, "paired devices can be disconnected from the same sync panel");
+  assert.match(appScript, /followSharedWorkspace/, "an idle paired device follows the shared conversation");
+  const workspaceSync = await readFile(new URL("../demo/studio/workspace-sync.js", import.meta.url), "utf8");
+  assert.match(workspaceSync, /location\.replace/, "opening the shared conversation replaces a leftover mission link");
+  assert.match(workspaceSync, /publish its previous local project or mission/, "a device still opening the shared conversation does not overwrite it");
+  assert.match(appScript, /MISSION_RUN_ALREADY_ACTIVE/, "a second send follows the run that is already active");
   assert.match(markup, /class="rail-action rail-tools-item" id="assetLibraryToggle"/, "Asset Library belongs inside the existing project-tools group");
   assert.match(cssSource, /\.studio \.studio-rail \{[\s\S]*?position: absolute;[\s\S]*?border-radius: 18px/);
   assert.match(appScript, /menu\.hidden=!open;backdrop\.hidden=!open/);

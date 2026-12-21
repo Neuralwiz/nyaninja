@@ -1,6 +1,7 @@
 import {
   OWNER_WORKSPACE_DIRECTORY,
   OWNER_WORKSPACE_PROJECT_LIMIT,
+  ownerWorkspaceCookieClearHeader,
   ownerWorkspaceCookieHeader,
   ownerWorkspaceCoordinatorName,
   ownerWorkspaceSessionFromRequest
@@ -48,7 +49,7 @@ function statusFor(code) {
   if (code.endsWith('_CONFLICT')) return 409;
   if (code === 'RATE_LIMITED' || code.endsWith('_RATE_LIMITED')) return 429;
   if (code.endsWith('_INVALID') || code.endsWith('_UNKNOWN') || code.endsWith('_LIMIT') ||
-      code.endsWith('_EXPIRED_OR_UNKNOWN')) return 400;
+      code.endsWith('_EXPIRED_OR_UNKNOWN') || code === 'OWNER_WORKSPACE_SESSION_INVALID') return 400;
   if (code.endsWith('_UNAVAILABLE') || code.endsWith('_NOT_CONFIGURED') || code.endsWith('_INCOMPLETE')) return 503;
   return 503;
 }
@@ -69,6 +70,9 @@ async function requireSession(request, env, { allowMerged = false } = {}) {
   if (!access?.authorized) return { response: json(401, { ok: false, error: 'OWNER_WORKSPACE_SESSION_DENIED' }) };
   if (access.mergedInto && !allowMerged) {
     return { response: json(401, { ok: false, error: 'OWNER_WORKSPACE_SESSION_DENIED' }) };
+  }
+  if (typeof workspace.touchOwnerWorkspaceSession === 'function') {
+    try { await workspace.touchOwnerWorkspaceSession({ session }); } catch {}
   }
   return { session, workspace, mergedInto: access.mergedInto || null };
 }
@@ -308,6 +312,28 @@ export async function handleOwnerWorkspaceRequest(request, env) {
         expectedRevision: body.expectedRevision
       });
       return json(200, { ok: true, ...snapshot });
+    }
+
+    if (url.pathname === '/v1/workspace/devices' && request.method === 'GET') {
+      const access = await requireSession(request, env);
+      if (access.response) return access.response;
+      const listed = await access.workspace.listOwnerWorkspaceSessions({ session: access.session });
+      return json(200, { ok: true, ...listed });
+    }
+
+    if (url.pathname === '/v1/workspace/devices/revoke' && request.method === 'POST') {
+      const access = await requireSession(request, env);
+      if (access.response) return access.response;
+      const body = await readJson(request);
+      const revoked = await access.workspace.revokeOwnerWorkspaceSession({
+        session: access.session,
+        sessionId: body.sessionId
+      });
+      if (revoked.revokedCurrent) {
+        return json(200, { ok: true, revoked: true, current: true }, ownerWorkspaceCookieClearHeader());
+      }
+      const listed = await access.workspace.listOwnerWorkspaceSessions({ session: access.session });
+      return json(200, { ok: true, revoked: true, current: false, ...listed });
     }
 
     if (url.pathname === '/v1/workspace/active' && request.method === 'PUT') {

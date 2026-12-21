@@ -28,10 +28,11 @@
       };
     });
   }
-  function applySnapshot(snapshot) {
+  function applySnapshot(snapshot, { followActive = false } = {}) {
     if (!snapshot || !Array.isArray(snapshot.projects)) return { changedIdentity: false };
     const startedId = localStorage.getItem(PROJECT_KEY);
     const startedKey = startedId ? localStorage.getItem("nyaninja.project-key.v1:" + startedId) : null;
+    const startedMission = startedId ? localStorage.getItem("nyaninja.mission.v1:" + startedId + ":confirmed") : null;
     const localBefore = localProjects();
     const merged = new Map();
     for (const item of localBefore) merged.set(item.projectId, { id: item.projectId, title: item.title, createdAt: item.createdAt });
@@ -54,21 +55,27 @@
     const current = list.find(item => item.id === currentId);
     const currentHasLocalMark = Boolean(current?.title) || Boolean(localStorage.getItem("nyaninja.mission.v1:" + currentId));
     let nextId = currentId;
-    // A fresh browser may adopt the last active project. A browser that already has its own work keeps it.
-    if (localBefore.length <= 1 && !currentHasLocalMark && /^[a-f0-9]{32}$/.test(snapshot.active?.projectId || "") &&
-        list.some(item => item.id === snapshot.active.projectId)) {
-      nextId = snapshot.active.projectId;
+    const activeProject = snapshot.active?.projectId;
+    const activeMission = typeof snapshot.active?.missionId === "string" ? snapshot.active.missionId : null;
+    const canFollow = /^[a-f0-9]{32}$/.test(activeProject || "") && list.some(item => item.id === activeProject);
+    // A paired device opens the shared active work. An unpaired fresh browser may adopt it only
+    // when this browser has no local work of its own. Local projects are never deleted.
+    if (canFollow && (followActive && snapshot.paired === true ||
+        (localBefore.length <= 1 && !currentHasLocalMark))) {
+      nextId = activeProject;
       try { localStorage.setItem(PROJECT_KEY, nextId); } catch {}
-      if (typeof snapshot.active.missionId === "string") {
+      if (activeMission) {
         try {
-          localStorage.setItem("nyaninja.mission.v1:" + nextId, snapshot.active.missionId);
-          localStorage.setItem("nyaninja.mission.v1:" + nextId + ":confirmed", snapshot.active.missionId);
+          localStorage.setItem("nyaninja.mission.v1:" + nextId, activeMission);
+          localStorage.setItem("nyaninja.mission.v1:" + nextId + ":confirmed", activeMission);
         } catch {}
       }
     }
     const nextKey = nextId ? localStorage.getItem("nyaninja.project-key.v1:" + nextId) : null;
+    const nextMission = nextId ? localStorage.getItem("nyaninja.mission.v1:" + nextId + ":confirmed") : null;
     return {
-      changedIdentity: nextId !== startedId || (nextId === startedId && startedKey !== nextKey),
+      changedIdentity: nextId !== startedId || (nextId === startedId && startedKey !== nextKey) ||
+        (followActive && snapshot.paired === true && nextId === startedId && nextMission && nextMission !== startedMission),
       revision: snapshot.revision
     };
   }
@@ -97,6 +104,15 @@
   let snapshot = null;
   let syncing = null;
   let lastActive = "";
+  let bootSettled = false;
+
+  function reloadAdopted(active) {
+    const url = new URL(location.href);
+    const missionId = typeof active?.missionId === "string" ? active.missionId : "";
+    if (/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(missionId)) url.searchParams.set("mission", missionId);
+    else url.searchParams.delete("mission");
+    location.replace(url.pathname + url.search + url.hash);
+  }
 
   async function claimLocal() {
     const projects = localProjects().filter(item => item.projectKey);
@@ -113,12 +129,14 @@
       }
       const claimed = await claimLocal();
       snapshot = claimed;
-      const applied = applySnapshot(claimed);
-      if (adoptActive && applied.changedIdentity && sessionStorage.getItem(RELOAD_FLAG) !== "1") {
-        try { sessionStorage.setItem(RELOAD_FLAG, "1"); } catch {}
-        location.reload();
+      const applied = applySnapshot(claimed, { followActive: adoptActive && claimed.paired === true });
+      const adoptTarget = (claimed.active?.projectId || "") + ":" + (claimed.active?.missionId || "");
+      if (adoptActive && applied.changedIdentity && sessionStorage.getItem(RELOAD_FLAG) !== adoptTarget) {
+        try { sessionStorage.setItem(RELOAD_FLAG, adoptTarget); } catch {}
+        reloadAdopted(claimed.active);
         return claimed;
       }
+      bootSettled = true;
       rememberActive();
       try { sessionStorage.removeItem(RELOAD_FLAG); } catch {}
       renderPanel();
@@ -156,6 +174,62 @@
       (limit ? " Högst " + limit + " projekt." : "") +
       (blocked === 1 ? " 1 projekt kunde inte tas med eftersom det redan hör till en annan arbetsyta."
         : blocked ? " " + blocked + " projekt kunde inte tas med eftersom de redan hör till en annan arbetsyta." : ""));
+    renderDevices();
+  }
+
+  function deviceLabel(device, index) {
+    if (device.current) return "Den här enheten";
+    return "Annan enhet " + index;
+  }
+
+  function renderDevices() {
+    const box = $("#workspaceDeviceList");
+    if (!box) return;
+    const devices = Array.isArray(snapshot?.devices) ? snapshot.devices : [];
+    box.replaceChildren();
+    box.hidden = devices.length < 2;
+    if (devices.length < 2) return;
+    let other = 0;
+    for (const device of devices) {
+      if (!device.current) other += 1;
+      const row = document.createElement("div");
+      row.className = "workspace-sync-device";
+      const name = document.createElement("span");
+      name.textContent = deviceLabel(device, other);
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "rail-action";
+      button.textContent = "Koppla från";
+      button.addEventListener("click", () => revokeDevice(device.sessionId, device.current === true));
+      row.append(name, button);
+      box.append(row);
+    }
+  }
+
+  async function refreshDevices() {
+    if (!snapshot) return;
+    try {
+      const payload = await api("/v1/workspace/devices");
+      snapshot = { ...snapshot, devices: payload.devices || [], sessionId: payload.sessionId || snapshot.sessionId };
+      renderDevices();
+    } catch {}
+  }
+
+  async function revokeDevice(sessionId, current) {
+    try {
+      const payload = await api("/v1/workspace/devices/revoke", { method: "POST", body: JSON.stringify({ sessionId }) });
+      if (payload.current || current) {
+        snapshot = null;
+        setStatus("Den här enheten är frånkopplad. Projekten på enheten finns kvar.");
+        renderDevices();
+        return;
+      }
+      snapshot = { ...snapshot, devices: payload.devices || [] };
+      setStatus("Enheten är frånkopplad. De andra enheterna fortsätter som vanligt.");
+      renderDevices();
+    } catch {
+      setStatus("Enheten kunde inte kopplas från.");
+    }
   }
 
   function openPanel(open) {
@@ -164,7 +238,7 @@
     if (!panel || !toggle) return;
     panel.hidden = !open;
     toggle.setAttribute("aria-expanded", open ? "true" : "false");
-    if (open) renderPanel();
+    if (open) { renderPanel(); refreshDevices(); }
   }
 
   function showUnsavedRecovery() {
@@ -250,12 +324,18 @@
     if (missionId && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(missionId)) missionId = null;
     const signature = projectId + ":" + (missionId || "");
     if (signature === lastActive) return;
+    // A paired device that has not finished opening the shared conversation must not
+    // publish its previous local project or mission over the workspace.
+    if (!bootSettled && snapshot?.paired === true && snapshot.active?.projectId &&
+        (snapshot.active.projectId !== projectId || (snapshot.active.missionId || null) !== (missionId || null))) {
+      return;
+    }
     lastActive = signature;
     api("/v1/workspace/active", {
       method: "PUT",
       body: JSON.stringify({ projectId, missionId })
     }).then(payload => {
-      snapshot = payload;
+      snapshot = { ...payload, devices: snapshot?.devices };
     }).catch(() => {
       if (lastActive === signature) lastActive = "";
     });
@@ -321,12 +401,19 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bindUi, { once: true });
   else bindUi();
 
-  setInterval(() => {
+  async function pollWorkspace() {
     if (document.hidden || !snapshot) return;
-    api("/v1/workspace").then(payload => {
-      if (!snapshot || payload.revision === snapshot.revision) return;
-      snapshot = payload;
-      const applied = applySnapshot(payload);
+    try {
+      const payload = await api("/v1/workspace");
+      if (!snapshot) return;
+      const devices = snapshot.devices;
+      if (payload.revision === snapshot.revision) {
+        snapshot = { ...payload, devices };
+        window.dispatchEvent(new CustomEvent("nyaninja:workspace", { detail: { unchanged: true } }));
+        return;
+      }
+      snapshot = { ...payload, devices };
+      const applied = applySnapshot(payload, { followActive: false });
       if (applied.changedIdentity && sessionStorage.getItem(RELOAD_FLAG) !== "1") {
         try { sessionStorage.setItem(RELOAD_FLAG, "1"); } catch {}
         location.reload();
@@ -334,6 +421,16 @@
       }
       window.dispatchEvent(new CustomEvent("nyaninja:workspace"));
       renderPanel();
-    }).catch(() => {});
-  }, 4000);
+    } catch (error) {
+      if (error?.status === 401) {
+        snapshot = null;
+        setStatus("Den här enheten är inte kopplad längre. Projekten på enheten finns kvar.");
+        window.dispatchEvent(new CustomEvent("nyaninja:workspace", { detail: { revoked: true } }));
+      }
+    }
+  }
+
+  setInterval(pollWorkspace, 2500);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") pollWorkspace(); });
+  window.addEventListener("online", () => { pollWorkspace(); });
 })();

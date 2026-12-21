@@ -1889,7 +1889,9 @@ function chatHttpFailureCopy(code){
   XAI_RATE_LIMITED:"Modellen är tillfälligt överbelastad. Försök igen om en liten stund.",
   PROJECT_ACCESS_DENIED:"Projektets ägarverifiering kunde inte godkänna åtkomsten.",
   PROJECT_ACCESS_STORE_UNAVAILABLE:"Projektets ägarverifiering är tillfälligt otillgänglig.",
-  XAI_API_KEY_NOT_CONFIGURED:"AI-anslutningen är inte konfigurerad just nu."
+  XAI_API_KEY_NOT_CONFIGURED:"AI-anslutningen är inte konfigurerad just nu.",
+  MISSION_RUN_ALREADY_ACTIVE:"NyaNinja arbetar redan i det här uppdraget. Du följer samma körning.",
+  LIVE_RUN_PAUSED:"Körningen pausades. Öppna uppdraget igen och fortsätt själv om du vill."
  };
  return messages[code]||"Jag kunde inte starta förfrågan just nu. Inget obekräftat projektarbete har markerats som klart.";
 }
@@ -3185,9 +3187,10 @@ async function openSavedMission(missionId){
  chatHistory.length=0;$("#chatLog").replaceChildren();$("#chatLog").classList.remove("active");setGameLibraryOpen(false);resetProgress();buildBoard.clear();
  const restored=await restoreChatSession({showError:true});
  if(!studioHasContent())setStudioOpen(false,{auto:true});
- if(restored){
+  if(restored){
   setChatTitle(missionTitle(missionLibraryMissions.find(item=>item.missionId===missionId)));
   renderMissionLibrary();afterMenuChoice();
+  window.nyaNinjaRememberWorkspaceActive?.();
   if(!window.matchMedia("(hover: none)").matches)$("#commandInput").focus();
  }else{
   activeMissionId=previousMissionId;announceMissionReplayContext();try{if(activeMissionId){localStorage.setItem(missionStorageKey,activeMissionId);localStorage.setItem(missionConfirmationKey,activeMissionId);}else{localStorage.removeItem(missionStorageKey);localStorage.removeItem(missionConfirmationKey);}}catch{}
@@ -3206,6 +3209,7 @@ function startNewMission({quiet=false}={}){
  setGameLibraryOpen(false);setMemoryOpen(false);setChatTitle("");resetProgress();buildBoard.clear();studioDismissed=false;if(!studioHasContent())setStudioOpen(false,{auto:true});renderMissionLibrary();renderProjectTitle();
  // A new chat keeps the project. The header already names it, so the transcript stays quiet.
  if(!quiet&&memoryRecords.length)toast("Ny chatt · NyaNinja minns fortfarande projektet");
+ window.nyaNinjaRememberWorkspaceActive?.({missionId:null});
 }
 /* ── Projektminne ───────────────────────────────────────────────────────────────
  * What NyaNinja carries into every new chat in this project, straight from the project's memory store.
@@ -3498,7 +3502,10 @@ $("#commandForm").addEventListener("submit",async e=>{
     error=followError;
    }
   }
-  if(isRecoverableStreamFailure(error)||error?.code==="LIVE_RUN_NOT_FOUND"){
+  if(error?.code==="MISSION_RUN_ALREADY_ACTIVE"||error?.code==="LIVE_RUN_PAUSED"){
+   await restoreChatSession();
+   toast(chatHttpFailureCopy(error.code));
+  }else if(isRecoverableStreamFailure(error)||error?.code==="LIVE_RUN_NOT_FOUND"){
    await recoverDroppedTurn({assistant,body,message:effectiveMessage,clientMessageId,image,history:requestHistory,webSearch:requestWebSearch,signal});
   }else{
    finishTurn(assistant,{state:"error",text:"Kunde inte slutföras"});body.classList.remove("is-draft");
@@ -3648,7 +3655,57 @@ document.addEventListener("keydown",e=>{
 });
 
 void Promise.resolve(window.nyaNinjaWorkspaceReady).catch(()=>null).then(()=>restoreChatSession()).then(async()=>{renderProjectTitle();await resumeFreshProjectDraft();await loadMissionLibrary();workspacePanel.refresh();window.nyaNinjaRememberWorkspaceActive?.();});
-window.addEventListener("nyaninja:workspace",()=>{renderProjectTitle();loadMissionLibrary();loadGameLibrary();});
+let sharedFollowBusy=false,sharedChatFingerprint="";
+function studioIdleForSharedFollow(){
+ if($("#commandForm")?.classList.contains("busy"))return false;
+ const input=$("#commandInput");
+ if(input&&document.activeElement===input&&String(input.value||"").trim())return false;
+ return true;
+}
+function sharedChatMark(payload){
+ const messages=Array.isArray(payload?.messages)?payload.messages:[];
+ const last=messages.at(-1)||{};
+ return [messages.length,last.id||"",String(last.content||"").length,payload?.pendingRun?.status||"",payload?.pendingRun?.runId||"",payload?.mission?.updatedAt||"",payload?.mission?.state||""].join(":");
+}
+async function followSharedWorkspace(){
+ if(sharedFollowBusy||!studioIdleForSharedFollow())return;
+ const snap=window.nyaNinjaWorkspaceSnapshot?.();
+ if(!snap?.paired)return;
+ const nextProject=snap.active?.projectId;
+ const nextMission=typeof snap.active?.missionId==="string"?snap.active.missionId:null;
+ if(!/^[a-f0-9]{32}$/.test(nextProject||""))return;
+ sharedFollowBusy=true;
+ try{
+  if(nextProject!==projectId){switchProject(nextProject,{missionId:nextMission});return;}
+  if(nextMission&&nextMission!==activeMissionId){
+   setMissionLocation(nextMission);
+   activeMissionId=nextMission;announceMissionReplayContext();
+   try{localStorage.setItem(missionStorageKey,activeMissionId);localStorage.setItem(missionConfirmationKey,activeMissionId);}catch{}
+   chatHistory.length=0;$("#chatLog").replaceChildren();$("#chatLog").classList.remove("active");
+   await restoreChatSession();
+   renderMissionLibrary();
+   sharedChatFingerprint="";
+   return;
+  }
+  if(!activeMissionId||!nextMission||nextMission!==activeMissionId)return;
+  const path="/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(activeMissionId)+"/chat";
+  const response=await fetch(path,{headers:{accept:"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store"});
+  if(!response.ok)return;
+  const payload=await response.json();
+  if(payload?.ok!==true||!Array.isArray(payload.messages))return;
+  const mark=sharedChatMark(payload);
+  if(mark===sharedChatFingerprint)return;
+  if(!studioIdleForSharedFollow())return;
+  sharedChatFingerprint=mark;
+  await restoreChatSession();
+ }catch{}
+ finally{sharedFollowBusy=false;}
+}
+window.addEventListener("nyaninja:workspace",event=>{
+ if(!event?.detail?.unchanged){renderProjectTitle();loadMissionLibrary();loadGameLibrary();}
+ if(event?.detail?.revoked)return;
+ followSharedWorkspace();
+});
 {const connectionsLink=$("#connectionsLink");if(connectionsLink&&/^[a-f0-9]{32}$/.test(projectId||"")){const next=new URL("./connections.html",location.href);next.searchParams.set("projectId",projectId);if(activeMissionId)next.searchParams.set("mission",activeMissionId);connectionsLink.href=next.pathname+next.search;}}
 const connectionDraft=new URLSearchParams(location.search).get("draft");
 if(connectionDraft&&connectionDraft.length<=1200){const field=$("#commandInput");if(field&&!field.value){field.value=connectionDraft;field.dispatchEvent(new Event("input",{bubbles:true}));}}

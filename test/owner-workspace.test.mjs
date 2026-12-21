@@ -97,6 +97,9 @@ function harness({ failAbsorb = false, failRebindAfter = null, failSettle = fals
             claimOwnerWorkspaceProjects: input => workspace.claim(input.session, input.projects),
             updateOwnerWorkspaceSettings: input => workspace.updateSettings(input.session, input),
             setOwnerWorkspaceActive: input => workspace.setActive(input.session, input),
+            touchOwnerWorkspaceSession: input => workspace.touch(input.session),
+            listOwnerWorkspaceSessions: input => workspace.listSessions(input.session),
+            revokeOwnerWorkspaceSession: input => workspace.revokeSession(input.session, input.sessionId),
             startOwnerWorkspacePairing: input => workspace.startPairing(input.session),
             exportOwnerWorkspaceForMerge: input => workspace.exportForMerge(input.session),
             absorbOwnerWorkspace: input => {
@@ -372,6 +375,60 @@ test('claim reports the project capacity instead of dropping existing projects',
     title: 'Overflow'
   }]), /OWNER_WORKSPACE_PROJECT_LIMIT/);
   assert.equal(store.read(session, { includeKeys: true }).projects.length, 256);
+});
+
+test('recording the same active conversation does not bump the workspace revision', () => {
+  const store = createOwnerWorkspaceStore({ storage: memoryStorage(), encryptionKey });
+  const created = store.create({ workspaceId: 'a'.repeat(32) });
+  const session = { workspaceId: created.workspaceId, sessionId: created.sessionId, sessionSecret: created.sessionSecret };
+  const projectId = 'b'.repeat(32);
+  store.claim(session, [{ projectId, projectKey: 'c'.repeat(64), title: 'Delat' }]);
+  const first = store.setActive(session, { projectId, missionId: 'mission-1' });
+  const second = store.setActive(session, { projectId, missionId: 'mission-1' });
+  assert.equal(second.revision, first.revision);
+  assert.equal(second.active.missionId, 'mission-1');
+});
+
+test('a paired device can be disconnected without dropping the shared projects', async () => {
+  const env = harness();
+  const phone = await openWorkspace(env);
+  const desktop = await openWorkspace(env);
+  const phoneProject = projectFixture(7);
+  const desktopProject = projectFixture(8);
+  await claimProjects(env, phone.cookie, [phoneProject]);
+  await claimProjects(env, desktop.cookie, [desktopProject]);
+  const started = await handleOwnerWorkspaceRequest(new Request('https://nyaninja.example/v1/workspace/pair/start', {
+    method: 'POST', headers: { 'content-type': 'application/json', cookie: phone.cookie }, body: '{}'
+  }), env);
+  const pairing = await started.json();
+  const merged = await handleOwnerWorkspaceRequest(new Request('https://nyaninja.example/v1/workspace/pair/complete', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', cookie: desktop.cookie },
+    body: JSON.stringify({ code: pairing.code })
+  }), env);
+  const mergedCookie = cookieFrom(merged);
+  const listed = await handleOwnerWorkspaceRequest(new Request('https://nyaninja.example/v1/workspace/devices', {
+    headers: { cookie: phone.cookie }
+  }), env);
+  const listedBody = await listed.json();
+  assert.equal(listed.status, 200);
+  assert.equal(listedBody.devices.length, 2);
+  const other = listedBody.devices.find(item => item.current !== true);
+  const revoked = await handleOwnerWorkspaceRequest(new Request('https://nyaninja.example/v1/workspace/devices/revoke', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', cookie: phone.cookie },
+    body: JSON.stringify({ sessionId: other.sessionId })
+  }), env);
+  assert.equal(revoked.status, 200);
+  const denied = await handleOwnerWorkspaceRequest(new Request('https://nyaninja.example/v1/workspace', {
+    headers: { cookie: mergedCookie }
+  }), env);
+  assert.equal(denied.status, 401);
+  assert.equal(await resolveProject(env, mergedCookie, phoneProject), null);
+  assert.equal(await resolveProject(env, phone.cookie, phoneProject), phoneProject.projectKey);
+  assert.equal(await resolveProject(env, phone.cookie, desktopProject), desktopProject.projectKey);
+  const isolated = await openWorkspace(env);
+  assert.equal(await resolveProject(env, isolated.cookie, phoneProject), null);
 });
 
 test('pairing failures are rate limited without accepting an unknown code', async () => {
