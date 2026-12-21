@@ -367,7 +367,8 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
         const fetched = await executeBrowser(buildPlaytestFrameFetchCode(item.label));
         const sha256 = frameDigest(fetched?.status === 'completed' ? fetched.result : null);
         if (!sha256) continue;
-        item.sha256 = sha256;
+        // Duplicate labels refer to the same stored frame in this scenario.
+        for (const shot of scenarioShots) if (shot.label === item.label) shot.sha256 = sha256;
         frames.push({ label: item.label, scenarioId: id, artifactDigest, mediaType: 'image/jpeg', data: fetched.result.data, sha256 });
       } catch {}
     }
