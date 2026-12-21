@@ -15,11 +15,12 @@
   --bg: #141414;
   --surface: #1a1a1a;
   --raised: #1f1f1f;
+  --ink-3: #262626;
   --line: rgba(255, 255, 255, .09);
   --line-soft: rgba(255, 255, 255, .06);
   --text: #ececec;
   --muted: #9b9b9b;
-  --quiet: #8d8d8d;
+  --quiet: #6e6e6e;
   --accent: #8eb4ff;
   --ok: #4fd6a0;
   --bad: #ff7482;
@@ -37,7 +38,7 @@ a { color: inherit; text-decoration: none; }
 .connections {
   width: min(760px, calc(100% - 40px));
   margin: 0 auto;
-  padding: 0 0 48px;
+  padding: 0 0 56px;
 }
 .topbar {
   position: sticky;
@@ -80,17 +81,17 @@ a { color: inherit; text-decoration: none; }
   font-size: 13px;
 }
 .back-link:hover { color: var(--text); }
-.intro { padding: 28px 0 18px; }
+.intro { padding: 32px 0 20px; }
 h1 {
   margin: 0;
-  font-size: 22px;
-  line-height: 1.2;
-  letter-spacing: -.03em;
+  font-size: 28px;
+  line-height: 1.15;
+  letter-spacing: -.038em;
   font-weight: 560;
 }
 .intro-copy {
   max-width: 62ch;
-  margin: 8px 0 0;
+  margin: 10px 0 0;
   color: var(--muted);
   font-size: 14px;
   line-height: 1.55;
@@ -100,11 +101,11 @@ h1 {
   align-items: flex-end;
   justify-content: space-between;
   gap: 16px;
-  padding: 0 0 12px;
+  padding: 0 0 16px;
 }
 .overview-copy h2, .principle-heading h2 {
   margin: 0 0 4px;
-  font-size: 14px;
+  font-size: 13px;
   letter-spacing: -.02em;
   font-weight: 560;
 }
@@ -117,27 +118,43 @@ h1 {
   display: flex;
   align-items: center;
   gap: 8px;
+  max-width: 34ch;
   color: var(--muted);
   font-size: 12px;
+  line-height: 1.4;
+  text-align: right;
 }
 .state-orb, .status-dot {
   width: 6px;
   height: 6px;
+  flex: 0 0 6px;
   border-radius: 50%;
   background: var(--accent);
 }
-.provider-list { display: grid; gap: 8px; }
+.provider-list { display: grid; gap: 10px; }
+.provider-card {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
 .provider {
   display: grid;
   grid-template-columns: 36px minmax(0, 1fr) auto 16px;
   align-items: center;
   gap: 12px;
-  padding: 14px;
+  padding: 16px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: 14px;
   background: var(--surface);
 }
+.provider-card .provider {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
 .provider:hover { border-color: rgba(255, 255, 255, .16); background: var(--raised); }
+.provider-card:hover { border-color: rgba(255, 255, 255, .16); }
 .provider-icon {
   width: 32px;
   height: 32px;
@@ -150,8 +167,8 @@ h1 {
 .provider-icon svg { width: 16px; height: 16px; fill: currentColor; }
 .github-icon { color: var(--text); }
 .cloudflare-icon { color: #f0a15a; }
-.provider-main { display: grid; gap: 2px; min-width: 0; }
-.provider-name { font-size: 14px; font-weight: 600; }
+.provider-main { display: grid; gap: 3px; min-width: 0; }
+.provider-name { font-size: 14px; font-weight: 600; letter-spacing: -.015em; }
 .provider-description { color: var(--muted); font-size: 13px; line-height: 1.45; }
 .provider-meta { color: var(--quiet); font-size: 12px; }
 .provider-status {
@@ -163,14 +180,18 @@ h1 {
   white-space: nowrap;
 }
 .provider-arrow { color: var(--quiet); }
-.principles { margin-top: 28px; }
-.principle-heading { margin-bottom: 12px; }
+.principles { margin-top: 36px; }
+.principle-heading { margin-bottom: 14px; }
 .principle-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
+  gap: 18px;
 }
-.principle-grid article { min-width: 0; }
+.principle-grid article {
+  min-width: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft);
+}
 .principle-index {
   color: var(--quiet);
   font: 500 12px/1 var(--mono);
@@ -190,11 +211,12 @@ h1 {
   display: flex;
   justify-content: space-between;
   gap: 16px;
-  margin-top: 28px;
+  margin-top: 32px;
   padding-top: 14px;
   border-top: 1px solid var(--line-soft);
   color: var(--quiet);
   font-size: 12px;
+  line-height: 1.45;
 }
 .provider:focus-visible, .back-link:focus-visible, .brand:focus-visible {
   outline: 2px solid var(--accent);
@@ -222,17 +244,19 @@ h1 {
 .provider-status[data-state=error] .status-dot { background: var(--bad); }
 .github-workspace[hidden] { display: none; }
 .github-workspace {
-  margin-top: 8px;
-  padding: 14px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface);
+  margin: 0;
+  padding: 0 16px 16px;
+  border: 0;
+  border-top: 1px solid var(--line-soft);
+  border-radius: 0;
+  background: transparent;
 }
 .github-workspace-head {
   display: flex;
   justify-content: space-between;
   gap: 16px;
   align-items: flex-start;
+  padding-top: 16px;
 }
 .github-workspace-head h3 { margin: 0 0 4px; font-size: 14px; font-weight: 600; }
 .github-workspace-head p { margin: 0; color: var(--muted); font-size: 13px; }
@@ -246,7 +270,7 @@ h1 {
   font: 500 13px/1 var(--font);
   cursor: pointer;
 }
-.quiet-action:hover { color: var(--text); background: #262626; }
+.quiet-action:hover { color: var(--text); background: var(--ink-3); }
 .github-controls {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
@@ -294,13 +318,18 @@ h1 {
   .topbar { height: 52px; gap: 10px; }
   .top-context { display: none; }
   .intro { padding: 22px 0 16px; }
+  h1 { font-size: 24px; }
   .connection-overview, .principle-grid, .footnote { display: grid; }
+  .overview-state { max-width: none; text-align: left; }
   .principle-grid { grid-template-columns: 1fr; }
-  .provider, .provider-card .provider { grid-template-columns: 36px minmax(0, 1fr); }
-  .provider-status, .provider-arrow, .provider-connect { grid-column: 2; justify-self: start; }
+  .provider, .provider-card .provider { grid-template-columns: 36px minmax(0, 1fr); gap: 10px 12px; }
+  .provider-status, .provider-arrow, .provider-connect { grid-column: 1 / -1; justify-self: stretch; }
+  .provider-connect { width: 100%; }
+  .provider-arrow { display: none; }
   .github-controls { grid-template-columns: 1fr; }
   .snapshot-row { grid-template-columns: minmax(0, 1fr); }
   .provider-connect, .snapshot-action, .quiet-action, .github-controls select, .github-controls input { min-height: 44px; }
+  .footnote { gap: 8px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .provider, .provider-connect, .snapshot-action { transition: none; }

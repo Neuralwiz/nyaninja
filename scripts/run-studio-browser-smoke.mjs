@@ -14,6 +14,7 @@ const assets = new Map([
   ['/chat/chat.css', ['chat/chat.css', 'text/css; charset=utf-8']],
   ['/assets.css', ['assets.css', 'text/css; charset=utf-8']],
   ['/studio.css', ['studio.css', 'text/css; charset=utf-8']],
+  ['/favicon.svg', ['favicon.svg', 'image/svg+xml']],
   ['/studio.js', ['studio.js', 'text/javascript; charset=utf-8']],
   ['/credits.js', ['credits.js', 'text/javascript; charset=utf-8']],
   ['/fonts/geist.woff2', ['fonts/geist.woff2', 'font/woff2']],
