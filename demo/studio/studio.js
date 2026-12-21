@@ -594,7 +594,13 @@ function formatDuration(ms){const s=Math.max(1,Math.round(ms/1000));if(s<60)retu
 /* The transcript follows new content only while you are at the bottom; otherwise a quiet button offers the way back. */
 function followChat(force=false){
  const log=$("#chatLog");
- if(force||log._pinned!==false){log.scrollTop=log.scrollHeight;$("#jumpToLatest").hidden=true;}
+ if(force||log._pinned!==false){
+  if(log._followFrame)cancelAnimationFrame(log._followFrame);
+  log._followFrame=requestAnimationFrame(()=>{
+   log._followFrame=0;
+   if(force||log._pinned!==false){log.scrollTop=log.scrollHeight;$("#jumpToLatest").hidden=true;}
+  });
+ }
  else $("#jumpToLatest").hidden=false;
 }
 $("#chatLog").addEventListener("scroll",()=>{const log=$("#chatLog");log._pinned=log.scrollHeight-log.scrollTop-log.clientHeight<96;if(log._pinned)$("#jumpToLatest").hidden=true;},{passive:true});
