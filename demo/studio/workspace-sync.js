@@ -128,6 +128,22 @@
   let readyResolve = null;
   const ready = new Promise(resolve => { readyResolve = resolve; });
 
+  function settleReady(value) {
+    bootSettled = true;
+    if (readyResolve) { readyResolve(value); readyResolve = null; }
+  }
+
+  function loginRequiredByAccount(current = account) {
+    return current?.loginRequired === true || current?.enrolled === true && current?.authenticated !== true;
+  }
+
+  function loginRequiredByError(error) {
+    return error?.status === 401 && (
+      error?.message === "OWNER_ACCOUNT_LOGIN_REQUIRED" ||
+      loginRequiredByAccount()
+    );
+  }
+
   function setGate(open, { mode = "login", message = "" } = {}) {
     const gate = $("#ownerAccountGate");
     const studio = $("#studio");
@@ -177,9 +193,10 @@
     if (syncing) return syncing;
     syncing = (async () => {
       const current = await refreshAccount();
-      if (current?.loginRequired === true) {
+      if (loginRequiredByAccount(current)) {
         snapshot = null;
         setGate(true, { mode: "login" });
+        settleReady(null);
         return null;
       }
       setGate(false);
@@ -187,14 +204,31 @@
       try {
         session = await api("/v1/workspace/session", { method: "POST", body: "{}" });
       } catch (error) {
-        if (error?.status === 401) {
+        if (loginRequiredByError(error)) {
           snapshot = null;
           setGate(true, { mode: "login" });
+          settleReady(null);
           return null;
         }
-        throw error;
+        // Studio browser proofs and a missing account service still open the local project.
+        snapshot = null;
+        settleReady(null);
+        return null;
       }
-      const claimed = await claimLocal();
+      let claimed;
+      try {
+        claimed = await claimLocal();
+      } catch (error) {
+        if (loginRequiredByError(error)) {
+          snapshot = null;
+          setGate(true, { mode: "login" });
+          settleReady(null);
+          return null;
+        }
+        snapshot = session;
+        settleReady(session);
+        return session;
+      }
       snapshot = claimed;
       const applied = applySnapshot(claimed, { followActive: adoptActive && (claimed.shared === true || claimed.paired === true) });
       const adoptTarget = (claimed.active?.projectId || "") + ":" + (claimed.active?.missionId || "");
@@ -203,12 +237,11 @@
         reloadAdopted(claimed.active);
         return claimed;
       }
-      bootSettled = true;
       rememberActive();
       try { sessionStorage.removeItem(RELOAD_FLAG); } catch {}
       const after = await refreshAccount();
       if (after?.canEnroll === true) setGate(true, { mode: "enroll" });
-      if (readyResolve) { readyResolve(claimed); readyResolve = null; }
+      settleReady(claimed);
       return claimed;
     })().finally(() => { syncing = null; });
     return syncing;
@@ -345,7 +378,12 @@
 
   syncWorkspace().catch(() => {
     snapshot = null;
-    setGate(true, { mode: "login", message: "NyaNinja kunde inte nå arbetsytan." });
+    if (loginRequiredByAccount()) {
+      setGate(true, { mode: "login", message: "NyaNinja kunde inte nå arbetsytan." });
+    } else {
+      setGate(false);
+    }
+    settleReady(null);
   });
 
   async function pollWorkspace() {

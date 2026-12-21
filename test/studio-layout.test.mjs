@@ -601,6 +601,8 @@ test("Studio uses one midnight and moonlight design-token system", async () => {
   assert.match(workspaceSync, /location\.replace/, "opening the shared conversation replaces a leftover mission link");
   assert.match(workspaceSync, /publish its previous local project or mission/, "a device still opening the shared conversation does not overwrite it");
   assert.match(workspaceSync, /\/v1\/account\/passkey\/login/, "a new device joins the same workspace with a passkey");
+  assert.match(workspaceSync, /loginRequiredByAccount/, "Studio locks only when the owner account explicitly requires login");
+  assert.match(workspaceSync, /Studio browser proofs and a missing account service still open the local project/, "a missing workspace service does not hide the composer");
   assert.doesNotMatch(workspaceSync, /pair\/start|pair\/complete|workspacePairInput/, "the client no longer administers pairing codes");
   assert.match(appScript, /MISSION_RUN_ALREADY_ACTIVE/, "a second send follows the run that is already active");
   assert.match(markup, /class="rail-action rail-tools-item" id="assetLibraryToggle"/, "Asset Library belongs inside the existing project-tools group");
