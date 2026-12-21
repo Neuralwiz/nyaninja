@@ -2,7 +2,7 @@
 
 The Worker registers workspace_reconcile alongside workspace reads for a project with a reader. The normal tool registry exposes it under workspace.read. No separate scheduler or keyword routing. The caller chooses two files and maps each reference, signed amount and currency column using the header. Use independent exports with the same sign convention, period and granularity. Provenance and completeness of the underlying records remain unverified.
 
-Use synthetic or redacted data only in general project workspaces. Files may be exposed to other project tools and previews. This is not a private accounting archive.
+Use synthetic or redacted data only in general project workspaces. Files may be exposed to other project tools and previews. This is not a private accounting archive. The broader read-only review path is [Finance Intelligence v1](architecture/finance-intelligence-v1.md).
 
 Each input must be a UTF-8 table (quoted fields and doubled quotes allowed, one physical line per record) with a header, up to 24000 characters, delimited by semicolon, comma or tab. Example using semicolons:
 

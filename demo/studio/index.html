@@ -13,6 +13,7 @@
 <link rel="stylesheet" href="./studio.css">
 <link rel="stylesheet" href="./chat/chat.css">
 <link rel="stylesheet" href="./assets.css">
+<link rel="stylesheet" href="./finance.css">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27%3E%3Cpath d=%27M12 2.5 20.5 6.2 19.6 14.8Q18.6 19 12 21.5 5.4 19 4.4 14.8L3.5 6.2Z%27 fill=%27%23181b22%27 stroke=%27%239aaaff%27 stroke-width=%271.4%27/%3E%3Cpath d=%27M5.8 9.6Q8.6 7.6 12 8.8 15.4 7.6 18.2 9.6L17.6 12.4Q15 11.2 12 12.2 9 11.2 6.4 12.4Z%27 fill=%27%239aaaff%27/%3E%3C/svg%3E">
 </head>
 <body>
@@ -126,6 +127,7 @@
       <div class="rail-tools-menu">
         <a class="rail-action rail-tools-item" href="/robot/"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="14" rx="5"/><path d="M12 3v3M8 12v2m8-2v2"/></svg><span class="robot-action-label">Robot</span></a>
         <a class="rail-action rail-tools-item rail-connections-link" id="connectionsLink" href="./connections.html"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 14.5 7.7 16.3a3 3 0 0 1-4.2-4.2l4-4a3 3 0 0 1 4.2 0"/><path d="m14.5 9.5 1.8-1.8a3 3 0 0 1 4.2 4.2l-4 4a3 3 0 0 1-4.2 0"/><path d="m8.5 15.5 7-7"/></svg><span>Anslutningar</span></a>
+        <button type="button" class="rail-action rail-tools-item" id="financeToggle" aria-expanded="false" aria-controls="financePanel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19V9.5M10 19V5M15 19v-7M20 19V8"/><path d="M4 19h16"/></svg><span>Ekonomi</span></button>
         <button type="button" class="rail-action rail-tools-item" id="assetLibraryToggle" aria-expanded="false" aria-controls="assetLibrary"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="8.5" cy="9" r="1.5"/><path d="m5 17 5-5 3 3 2-2 4 4"/></svg><span class="asset-library-action-label">Assetbibliotek</span></button>
         <button type="button" class="rail-action rail-tools-item" id="importGameButton"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v10.5M8 10.5l4 4 4-4"/><path d="M5 15.5V18a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2.5"/></svg><span>Importera spel</span></button>
         <input type="file" id="importGameInput" webkitdirectory directory multiple hidden>
@@ -210,6 +212,34 @@
   </div>
 </div>
 
+<div class="finance-backdrop" id="financeBackdrop" hidden></div>
+<section class="finance-panel" id="financePanel" hidden aria-label="Ekonomi" aria-modal="true" role="dialog" aria-labelledby="financeTitle">
+  <header class="finance-head">
+    <div>
+      <span class="finance-eyebrow">Skrivskyddad redovisningsassistent</span>
+      <h2 id="financeTitle">Ekonomi</h2>
+      <p>Specialisterna läser projektets underlag, hittar avvikelser och sparar arbetet. Inga bokföringsposter ändras och inga mejl skickas.</p>
+    </div>
+    <button type="button" class="finance-close" id="financeClose" aria-label="Stäng ekonomin">×</button>
+  </header>
+  <div class="finance-toolbar">
+    <button type="button" class="finance-primary" id="financeReview">Kör genomgång</button>
+    <button type="button" id="financeExample">Ladda exempel</button>
+    <button type="button" id="financeImport">Importera fil</button>
+    <button type="button" id="financeAsk">Fråga i chatten</button>
+    <label class="finance-watch"><input id="financeWatch" type="checkbox"> Bevaka underlagen</label>
+    <input id="financeFile" type="file" accept=".se,.si,.sie,.csv,.txt,text/plain,text/csv" hidden>
+  </div>
+  <p class="finance-status" id="financeStatus" role="status">Öppna ekonomin för att läsa den senaste genomgången.</p>
+  <div class="finance-body">
+    <div class="finance-metrics" id="financeMetrics"></div>
+    <section class="finance-section"><h3>Specialister</h3><div class="finance-bots" id="financeBots"></div></section>
+    <section class="finance-section"><h3>Behöver din uppmärksamhet</h3><div class="finance-findings" id="financeFindings"></div></section>
+    <section class="finance-section"><h3>Arbete</h3><div class="finance-history" id="financeHistory"></div></section>
+    <p class="finance-footnote">Använd syntetiska eller behöriga underlag. Projektarbetsytan är inte ett sekretessklassat redovisningsarkiv. Exempelfilerna är påhittade.</p>
+  </div>
+</section>
+
 <div class="asset-library-backdrop" id="assetLibraryBackdrop" hidden></div>
 <section class="asset-library" id="assetLibrary" hidden aria-label="Projektets assetbibliotek" aria-modal="true" role="dialog" aria-labelledby="assetLibraryTitle">
   <header class="asset-library-head">
@@ -243,6 +273,7 @@
 
 <script src="./workspace-sync.js" defer></script>
 <script src="./studio.js" defer></script>
+<script src="./finance.js" defer></script>
 <script type="module" src="./assets.js"></script>
 <script src="./credits.js" defer></script>
 </body>

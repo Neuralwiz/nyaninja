@@ -125,6 +125,11 @@ const stub = {
   },
   async getMissionRunLease() { return null; },
   async getWorkspaceSnapshot() { calls.push(['getWorkspaceSnapshot']); return { revision: 1, fileCount: 1, files: [] }; },
+  async getFinanceState() { calls.push(['getFinanceState']); return { schema: 'nyaninja/finance-state/v1', watch: { enabled: false }, review: null, history: [] }; },
+  async runFinanceWatch() { calls.push(['runFinanceWatch']); return this.getFinanceState(); },
+  async saveFinanceReview(review) { calls.push(['saveFinanceReview', review?.reviewDigest ?? null]); return { schema: 'nyaninja/finance-state/v1', watch: { enabled: false }, review, history: [] }; },
+  async setFinanceWatch(input) { calls.push(['setFinanceWatch', input]); return { schema: 'nyaninja/finance-state/v1', watch: { enabled: input.enabled === true }, review: null, history: [] }; },
+  async getWorkspaceRevision() { return (await this.getWorkspaceSnapshot())?.revision ?? 0; },
   async createWorkspaceExecutionSnapshot() { calls.push(['createWorkspaceExecutionSnapshot']); return { snapshotId: 'b'.repeat(32), revision: 3, manifestSha256: 'c'.repeat(64), fileCount: 1, totalBytes: 18 }; },
   async readWorkspaceExecutionSnapshotForRunner(input) { calls.push(['readWorkspaceExecutionSnapshotForRunner', input]); return { snapshotId: 'b'.repeat(32), revision: 3, manifestSha256: 'c'.repeat(64), files: [{ path: 'index.html', content: '<main>game</main>' }] }; }
 };
@@ -4670,6 +4675,27 @@ test('an asset follow-up still revises the focused model after an unrelated miss
     assert.match(revisedStream, /"version":2/);
     assert.match(revisedStream, /"arms":4/);
   } finally { globalThis.fetch = originalFetch; }
+});
+
+test('finance routes stay owner-scoped, read-only and fail closed without a project cookie', async () => {
+  const path = '/v1/projects/' + previewProjectId + '/finance';
+  const denied = await parsed(await handleRepairControlRequest(request(path, { method: 'GET' }), env));
+  assert.equal(denied.status, 401);
+  const headers = { cookie: projectAccessCookieHeader(previewProjectId, projectAccessKey) };
+  const listed = await parsed(await handleRepairControlRequest(new Request('https://repair.example' + path, { headers }), env));
+  assert.equal(listed.status, 200);
+  assert.equal(listed.body.finance.schema, 'nyaninja/finance-state/v1');
+  const watched = await parsed(await handleRepairControlRequest(new Request('https://repair.example' + path + '/watch', {
+    method: 'POST', headers: { ...headers, 'content-type': 'application/json' },
+    body: JSON.stringify({ enabled: true })
+  }), env));
+  assert.equal(watched.status, 200);
+  assert.equal(watched.body.finance.watch.enabled, true);
+  const originRejected = await parsed(await handleRepairControlRequest(new Request('https://repair.example' + path + '/watch', {
+    method: 'POST', headers: { ...headers, origin: 'https://evil.example', 'content-type': 'application/json' },
+    body: JSON.stringify({ enabled: false })
+  }), env));
+  assert.equal(originRejected.status, 403);
 });
 
 test('a later failure, source edit, incomplete sync or echoed command cannot support a test claim', async()=>{

@@ -20,6 +20,12 @@
 /credits.js
   Cache-Control: no-cache
 
+/finance.js
+  Cache-Control: no-cache
+
+/finance.css
+  Cache-Control: no-cache
+
 /robot/
   ! Permissions-Policy
   Permissions-Policy: camera=(self), microphone=(), geolocation=()

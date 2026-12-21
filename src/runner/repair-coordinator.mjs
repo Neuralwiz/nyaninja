@@ -19,6 +19,9 @@ import { createDurableObjectMissionCostBudgetStore } from '../core/durable-objec
 import { createDurableObjectMissionWorkBudgetStore } from '../core/durable-object-mission-work-budget-store.mjs';
 import { createDurableObjectMissionAttachmentStore } from '../core/durable-object-mission-attachment-store.mjs';
 import { createDurableObjectProjectMemoryStore } from '../core/project-memory.mjs';
+import { createDurableObjectFinanceStore } from '../core/durable-object-finance-store.mjs';
+import { financeWatchDue, nextFinanceAlarmAt } from '../core/finance-review.mjs';
+import { runProjectFinanceReview } from '../tools/finance-review.mjs';
 import { createRunnerBridge, projectRunnerJobToMissionTaskState, buildRunnerMissionTaskSettlementEvent } from './runner-bridge.mjs';
 import { createDurableObjectRunnerDeviceStore } from './durable-object-runner-device-store.mjs';
 import { createProjectOwnerAccessStore } from './project-access.mjs';
@@ -162,6 +165,7 @@ export class RepairCoordinator extends DurableObject {
       verifierBindings: missionBindingsFromEnvironment(env, 'MISSION_TASK_VERIFIER_BINDINGS_JSON')
     });
     this.projectMemoryStore = createDurableObjectProjectMemoryStore({ storage: ctx.storage, prefix: 'nyaninja:project-memory:' });
+    this.financeStore = createDurableObjectFinanceStore({ storage: ctx.storage });
     this.missionTaskStore = createDurableObjectMissionTaskStore({ storage: ctx.storage, prefix: 'nyaninja:mission-tasks:', requireMissionFence: true });
     this.missionRunLeaseStore = createDurableObjectMissionRunLeaseStore({ storage: ctx.storage, prefix: 'nyaninja:mission-run-lease:', leaseMs: 2 * 60_000 });
     this.bridge = createRunnerBridge({
@@ -262,6 +266,7 @@ export class RepairCoordinator extends DurableObject {
     } else {
       await this.ctx.storage.deleteAlarm();
     }
+    await this.armFinanceWatchAlarm();
     return { ...recovery, taskSettlements: taskSettlement.settled, taskSettlementsPending: taskSettlement.pending,
       taskLeasesExpired: taskLeases.expired, taskLeaseScanPending: taskLeases.pendingScan,
       delivered: delivery.delivered ?? 0, remaining: delivery.remaining ?? 0 };
@@ -278,8 +283,44 @@ export class RepairCoordinator extends DurableObject {
   async alarm() {
     try {
       await this.reconcileRunnerLifecycle();
+      await this.runFinanceWatch();
+      await this.armFinanceWatchAlarm();
     } catch {
       await this.ctx.storage.setAlarm(Date.now() + 5_000);
+    }
+  }
+
+  async armFinanceWatchAlarm() {
+    const state = await this.financeStore.get();
+    const nextAt = nextFinanceAlarmAt({ watch: state.watch, lastReviewedAt: state.review?.reviewedAt ?? null });
+    if (nextAt == null) return;
+    const current = typeof this.ctx.storage.getAlarm === 'function' ? await this.ctx.storage.getAlarm() : null;
+    if (current == null || nextAt < current) await this.ctx.storage.setAlarm(nextAt);
+  }
+
+  getFinanceState() { return this.financeStore.get(); }
+  async setFinanceWatch(input) {
+    const state = await this.financeStore.setWatch(input);
+    if (state.watch.enabled) {
+      await this.runFinanceWatch({ force: true });
+      await this.armFinanceWatchAlarm();
+    }
+    return this.financeStore.get();
+  }
+  saveFinanceReview(review) { return this.financeStore.saveReview(review); }
+  async runFinanceWatch({ force = false } = {}) {
+    const state = await this.financeStore.get();
+    const revision = await this.getWorkspaceRevision();
+    const stale = state.review?.workspaceRevision !== revision;
+    if (!force && !state.watch.enabled) return state;
+    if (!force && !stale && !financeWatchDue({ watch: state.watch, lastReviewedAt: state.review?.reviewedAt ?? null })) {
+      return state;
+    }
+    try {
+      const review = await runProjectFinanceReview(this, { workspaceRevision: revision });
+      return this.financeStore.saveReview(review);
+    } catch {
+      return state;
     }
   }
 

@@ -13,13 +13,14 @@ const studio = html + '\n' + source;
 const scripts = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)];
 
 test('Studio external application script is deferred and parses as valid JavaScript', () => {
-  assert.equal(scripts.length, 5, 'Studio loads Sonic, workspace sync, application, Asset Library and credits scripts');
+  assert.equal(scripts.length, 6, 'Studio loads Sonic, workspace sync, application, finance, Asset Library and credits scripts');
   assert.match(html, /<script type="module" src="\.\/sonic\.js"><\/script>/);
   assert.match(html, /<script src="\.\/workspace-sync\.js" defer><\/script>/);
   assert.doesNotMatch(html, /mission-replay\.js/, 'Mission Replay stays out of the visible Studio interface');
   assert.doesNotMatch(html, /creative-studio\.js|creativeStudio|Skapa visuellt/);
   assert.doesNotMatch(css, /\.creative-studio|\.creative-open|\.creative-workspace/);
   assert.match(html, /<script src="\.\/studio\.js" defer><\/script>/);
+  assert.match(html, /<script src="\.\/finance\.js" defer><\/script>/);
   assert.match(html, /<script type="module" src="\.\/assets\.js"><\/script>/);
   assert.match(html, /<script src="\.\/credits\.js" defer><\/script>/);
   assert.doesNotThrow(() => new Script(assets), 'Asset Library application script parses as valid JavaScript');
