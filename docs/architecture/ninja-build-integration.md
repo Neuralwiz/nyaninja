@@ -10,6 +10,7 @@ The adapter is a single vertical slice through that existing system:
 - Compile a deterministic plan from `package.json`; require an explicit `packageManager: npm@...` declaration.
 - If the manifest declares dependencies, devDependencies, optionalDependencies or peerDependencies, add a separate dependency-install stage before build. The fixed command is `npm install --no-save --package-lock=false --no-audit --no-fund`.
 - Run dependency installation and every build stage inside the project's isolated Linux execution container. No global packages are installed and Worker bindings or signing secrets are not exposed to package scripts.
+- Bind the runtime probe and every `project_build` command to the current Mission run fence. A missing or stale fence fails closed before the container command starts.
 - Skip installation when the manifest declares no dependencies.
 - Run only fixed npm entry points: `npm run build`, `npm test` and `npm run typecheck`.
 - Stream the plan, each stage's start/completion, workspace integrity, artifact capture, signed preview and Browser Run outcome into the same chat turn.
