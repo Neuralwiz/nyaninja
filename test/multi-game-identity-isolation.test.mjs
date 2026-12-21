@@ -76,6 +76,16 @@ test('resuming each project keeps its own goal and never mixes siblings', () => 
   }
 });
 
+test('worker source isolates history, ownerGoal and unfinished-game Klar for new games', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  assert.match(source, /NEW GAME IDENTITY/);
+  assert.match(source, /!newGameCreation && missionContext\.ownerGoal !== body\.message/);
+  assert.match(source, /Brand-new creative games must not inherit prior-mission chat turns/);
+  assert.match(source, /Do not classify leftover files from another game/);
+  assert.match(source, /must not present as plain completed\/Klar/);
+});
+
 test('each new-game turn keeps apply_edits available under budget pressure', () => {
   const tools = [
     { name: 'workspace_apply_edits', capabilities: ['workspace.write'], description: 'Patch project files.' },

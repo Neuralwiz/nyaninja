@@ -185,6 +185,11 @@ test('the chat loads curated memory on its own, gives the agent the tool and sho
   assert.match(source, /createProjectMemoryTools\(\{ projectCoordinator, projectId, missionId, getRunId: \(\) => runId, emit \}\)/);
   assert.match(source, /projectCoordinator && projectOwned && missionId \? MEMORY_TOOL_CAPABILITIES : \[\]/);
   assert.match(source, /event\.type === 'project\.memory_updated'\) send\('status'/);
+  // New creative games must not inherit prior Mission goal, chat history or leftover task surfaces.
+  assert.match(source, /missionContext\?\.ownerGoal && !newGameCreation && missionContext\.ownerGoal !== body\.message/);
+  assert.match(source, /newGameCreation \? \[\]\s*\n\s*: \(projectCoordinator \? missionContext\.history/);
+  assert.match(source, /chatWorkspaceFiles\.length && !newGameCreation/);
+  assert.match(source, /projectOutcome\?\.gameRequired === true && \['completed', 'completed_with_caveat'\]\.includes\(result\.status\)/);
 });
 
 test('verified experience metadata is accepted only as digest-bound independent evidence', async () => {

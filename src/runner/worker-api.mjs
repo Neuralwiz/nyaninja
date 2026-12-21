@@ -1479,7 +1479,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     } catch {}
   }
 
-  if (projectCoordinator && chatWorkspaceFiles.length) {
+  if (projectCoordinator && chatWorkspaceFiles.length && !newGameCreation) {
     const currentMissionUserMessages = (Array.isArray(missionContext?.events) ? missionContext.events : [])
       .flatMap(event => {
         if (event?.type === 'mission.message_received' && typeof event.payload?.message === 'string') {
@@ -1517,6 +1517,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       productTurn = false;
       gameGoal = body.message;
     }
+  } else if (newGameCreation) {
+    // Do not classify leftover files from another game as this turn's task surface.
+    currentProjectTask = null;
   }
 
   const durableProjectReady = Boolean(durableJournalReady && projectCoordinator);
@@ -5165,7 +5168,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       role: 'system',
       content: projectMemoryContext.content
     }] : []),
-    ...(missionContext?.ownerGoal && missionContext.ownerGoal !== body.message &&
+    ...(missionContext?.ownerGoal && !newGameCreation && missionContext.ownerGoal !== body.message &&
         !missionContext.history.some(item => item.role === 'user' && item.content === missionContext.ownerGoal)
       ? [{ role: 'user', content: 'Original Mission goal (historical context): ' + missionContext.ownerGoal }] : []),
     ...(isOwnProductSourceRequest(policyMessage) ? [{
@@ -5194,7 +5197,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       role: 'system',
       content: chatAssetCapabilityNote(chatProjectAssets, body.message)
     }] : []),
-    ...(projectCoordinator ? missionContext.history : (Array.isArray(body.history) ? body.history.slice(-8) : [])),
+    // Brand-new creative games must not inherit prior-mission chat turns from another identity.
+    ...(newGameCreation ? []
+      : (projectCoordinator ? missionContext.history : (Array.isArray(body.history) ? body.history.slice(-8) : []))),
     ...(images.length ? [{
       role: 'user',
       content: [
@@ -5499,6 +5504,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           answer: reason + (feedback.check ? ' (' + feedback.check + ')' : '') + '.\n\n' + (result.answer ?? '') };
       }
     }
+  }
+  // Game turns must not present as plain completed/Klar when build or playtest evidence is missing,
+  // failed or incomplete — match the engineering demotion path.
+  if (projectOutcome?.gameRequired === true && ['completed', 'completed_with_caveat'].includes(result.status) &&
+      ['incomplete', 'not_run', 'failed'].includes(projectOutcome.status)) {
+    result = { ...result, status: 'completed_with_caveat' };
   }
   // The playtest ledger, not model prose, is the owner-facing record of what the game can do.
   if (typeof result?.answer === 'string' && (['completed', 'completed_with_caveat'].includes(result.status) ||
