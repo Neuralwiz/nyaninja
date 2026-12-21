@@ -139,7 +139,7 @@ export const PLAYTEST_SCENARIOS = Object.freeze({
   boss: [{ op: 'arrange', name: 'boss_arena' }, { op: 'snap', label: 'before' }, { op: 'wait', ms: 1300 }, { op: 'snap', label: 'pattern-1' }, { op: 'wait', ms: 1300 }, { op: 'snap', label: 'pattern-2' }, { op: 'shot', label: 'boss' },
     { op: 'repeat', times: 6, until: null, body: [{ op: 'mouse', target: 'boss' }, { op: 'control', name: 'attack', ms: 80 }, { op: 'wait', ms: 220 }] }, { op: 'wait', ms: 900 }, { op: 'snap', label: 'after' }],
   // Measured in the running game: desktop first, then the same build at phone size (390 × 844).
-  readability: [{ op: 'measure', on: true }, { op: 'wait', ms: 1500 }, { op: 'snap', label: 'desktop' },
+  readability: [{ op: 'measure', on: true }, { op: 'wait', ms: 1500 }, { op: 'snap', label: 'desktop' }, { op: 'shot', label: 'readability-desktop' },
     { op: 'viewport', width: 390, height: 844, mobile: true }, { op: 'wait', ms: 1800 }, { op: 'snap', label: 'phone' }, { op: 'shot', label: 'phone' },
     { op: 'viewport', reset: true }, { op: 'wait', ms: 500 }, { op: 'measure', on: false }],
   // Real clicks on the game's own spin button (bound with __NYANINJA_SLOT__.bind) at desktop and phone size;
