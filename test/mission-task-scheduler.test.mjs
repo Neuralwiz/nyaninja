@@ -774,3 +774,53 @@ test('cancellation during verifier retry telemetry prevents a new verification o
   assert.equal(verifications, 1);
   assert.equal(executions, 1);
 });
+
+test('restart verifies persisted output through the coordinator without re-executing the write', async () => {
+  const storage = fakeStorage();
+  const compiledPlan = plan([task('build'), task('review', ['build'])]);
+  const actions = [];
+  let online = false;
+  const start = Date.now();
+  const run = () => {
+    const durable = createDurableObjectMissionTaskStore({ storage });
+    const store = createRemoteDurableObjectMissionTaskStore({ coordinator: {
+      getMissionTaskStates: durable.getTaskStates, claimMissionTask: durable.claimTask,
+      settleMissionTask: durable.settleTask, renewMissionTaskLease: durable.renewTaskLease,
+      recheckMissionTask: durable.recheckTask
+    } });
+    return runMissionTaskGraph({ compiledPlan, store, authorizeTask: allow, now: () => start + (online ? 60000 : 0),
+      executeTask: async ({ task }) => { actions.push(task.id); return { id: task.id }; },
+      verifyTask: async ({ task, result, resultDigest }) => {
+        assert.equal(result.id, task.id);
+        if (!online) throw Error('offline');
+        return { status: 'passed', resultDigest };
+      } });
+  };
+  const initial = await run();
+  assert.equal(initial.status, 'needs_verification');
+  assert.equal(initial.recheckEligibleAt, start + 30000);
+  online = true;
+  const resumed = await run();
+  assert.equal(resumed.status, 'completed');
+  assert.equal(resumed.taskStates.build.claimId, initial.taskStates.build.claimId);
+  assert.deepEqual(actions, ['build', 'review']);
+});
+
+test('retry budget persists across runs, wrong digests never unlock dependencies', async () => {
+  for (const mismatch of [true, false]) {
+    const store = createMemoryMissionTaskStore();
+    const compiledPlan = plan([task('write'), task('next', ['write'])]);
+    let checks = 0, writes = 0;
+    for (let i = 0; i < 6; i++) {
+      const result = await runMissionTaskGraph({ compiledPlan, store, authorizeTask: allow,
+        now: () => i * 150000, executeTask: async () => ({ n: ++writes }),
+        verifyTask: async () => {
+          if (++checks > 2 && mismatch) return { status: 'passed', resultDigest: 'a'.repeat(64) };
+          throw Error('offline');
+        } });
+      assert.equal(result.status, 'needs_verification');
+    }
+    assert.equal(writes, 1);
+    assert.equal(checks, mismatch ? 3 : 5);
+  }
+});

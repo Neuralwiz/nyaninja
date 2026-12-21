@@ -1,3 +1,4 @@
+import { focusMissionTools } from './mission-tool-focus.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import {redactSensitiveText} from './secret-redaction.mjs';
 import {boundedPayload,canonicalJson,memoryJournalStore,RunJournal} from './journal.mjs';
@@ -547,7 +548,7 @@ export async function runAgent({
     let outputStarted=false;
     // Deep in a run the context is mostly English tool output; a short note, sent with every call after the
     // first and never stored, keeps what the owner reads in the owner's language and voice.
-    const requestTools=syncRuntimeToolMap();
+    const requestTools=focusMissionTools(syncRuntimeToolMap(),{goal,mission,receipts:allReceipts});
     modelContextDigest=refreshSystemSelfModel();
     // Reduce old tool output in the outbound request only. Keep the durable history,
     // latest batch, original instructions and tool-call IDs intact.

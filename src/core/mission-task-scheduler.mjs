@@ -32,6 +32,29 @@ function boundedRecord(value, code) {
   return JSON.parse(encoded);
 }
 
+function retryable(state, at) {
+  const retries = state?.verificationRetries ?? 0;
+  const previous = Date.parse(state?.lastRecheckAt ?? state?.completedAt);
+  if (!Number.isInteger(retries) || retries < 0 || !Number.isFinite(previous) ||
+      !Number.isFinite(at) || at - previous < 30000 * 2 ** retries) return false;
+  return state?.status === 'completed' && state.verification?.status === 'not_run' &&
+    ['VERIFIER_TIMEOUT', 'VERIFIER_UNAVAILABLE'].includes(state.verification.reason) &&
+    (state.verificationRetries ?? 0) < 3 && typeof state.claimId === 'string' &&
+    isRecord(state.result) && digest(canonicalJson(state.result)) === state.resultDigest &&
+    (state.verification.resultDigest === undefined || state.verification.resultDigest === state.resultDigest);
+}
+
+function applyRecheck(row, input) {
+  const state = row?.state;
+  if (!retryable(state, input.now) || row.claimId !== input.claimId || state.claimId !== input.claimId ||
+      state.resultDigest !== input.resultDigest || (state.verificationRetries ?? 0) !== input.expectedRetries)
+    fail('MISSION_VERIFICATION_STATE_CHANGED');
+  const verification = boundedRecord(input.verification, 'MISSION_TASK_VERIFICATION_INVALID');
+  if (!['passed', 'failed', 'not_run'].includes(verification.status) || verification.resultDigest !== state.resultDigest)
+    fail('MISSION_VERIFICATION_BINDING_INVALID');
+  return { ...row, state: { ...state, verification, lastRecheckAt: new Date(input.now).toISOString(), verificationRetries: input.expectedRetries + 1 } };
+}
+
 function validateStore(store) {
   for (const method of ['getTaskStates', 'claimTask', 'settleTask']) {
     if (typeof store?.[method] !== 'function') fail('MISSION_TASK_STORE_INVALID');
@@ -66,13 +89,55 @@ export async function runMissionTaskGraph({
   let states = await store.getTaskStates({ missionId: compiledPlan.missionId, projectId: compiledPlan.projectId, planDigest: compiledPlan.planDigest });
   if (!isRecord(states)) fail('MISSION_TASK_STORE_STATE_INVALID');
 
+  // Only retry work inherited from a previous invocation. Never replay the executor.
+  const inherited = new Set(Object.keys(states).filter(id => retryable(states[id], startedAt)));
   while (true) {
     if (signal?.aborted) return { status: 'cancelled', reason: 'OWNER_CANCELLED', taskStates: states };
     if (remaining() <= 0) return { status: 'blocked', reason: 'MISSION_RUN_BUDGET_EXHAUSTED', taskStates: states };
 
     const readiness = deriveTaskReadiness(compiledPlan, states);
     const unverified = readiness.find(item => item.status === 'needs_verification');
-    if (unverified) return { status: 'needs_verification', reason: unverified.reason, taskStates: states, readiness };
+    if (unverified && inherited.delete(unverified.taskId) && typeof store.recheckTask === 'function' &&
+        retryable(states[unverified.taskId], now()) && !readiness.some(row =>
+          ['unknown', 'failed', 'cancelled', 'verification_failed', 'running'].includes(row.status))) {
+      const taskId = unverified.taskId;
+      const { result, resultDigest, claimId, verificationRetries = 0 } = states[taskId];
+      const identity = { missionId: compiledPlan.missionId, projectId: compiledPlan.projectId, planDigest: compiledPlan.planDigest };
+      await assertMissionRunFence?.();
+      if (remaining() <= 0 || signal?.aborted) continue;
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      signal?.addEventListener('abort', abort, { once: true });
+      const timer = setTimeout(abort, Math.min(taskTimeoutMs, remaining()));
+      let verification;
+      try {
+        const stopped = new Promise((_, reject) => controller.signal.addEventListener('abort', () => reject(new Error('TIMEOUT')), { once: true }));
+        const raw = await Promise.race([verifyTask({ ...identity, task: clone(compiledPlan.tasks.find(t => t.id === taskId)),
+          result: clone(result), resultDigest, signal: controller.signal }), stopped]);
+        verification = raw?.resultDigest === resultDigest && ['passed', 'failed', 'not_run'].includes(raw.status)
+          ? boundedRecord(raw, 'MISSION_TASK_VERIFICATION_INVALID')
+          : { status: 'not_run', reason: 'VERIFIER_CONTRACT_INVALID', resultDigest };
+      } catch {
+        verification = { status: 'not_run', reason: controller.signal.aborted ? 'VERIFIER_TIMEOUT' : 'VERIFIER_UNAVAILABLE', resultDigest };
+      } finally {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', abort);
+      }
+      await assertMissionRunFence?.();
+      if (signal?.aborted || remaining() <= 0) continue;
+      await store.recheckTask({ ...identity, taskId, claimId, resultDigest, expectedRetries: verificationRetries, now: now(),
+        verification, ...(missionFence ? { missionFence } : {}) });
+      await emit({ type: 'mission.task_reverified', taskId, resultDigest, verification: verification.status });
+      states = await store.getTaskStates(identity);
+      continue;
+    }
+    if (unverified) {
+      const state = states[unverified.taskId];
+      const next = Date.parse(state.lastRecheckAt ?? state.completedAt) + 30000 * 2 ** (state.verificationRetries ?? 0);
+      const canRecheck = typeof store.recheckTask === 'function' && retryable(state, next);
+      return { status: 'needs_verification', reason: unverified.reason, taskStates: states, readiness,
+        ...(canRecheck ? { verificationTaskId: unverified.taskId, recheckEligibleAt: next } : {}) };
+    }
     const terminalProblem = readiness.find(item => ['failed', 'cancelled', 'blocked', 'verification_failed', 'unknown'].includes(item.status));
     if (terminalProblem) return { status: terminalProblem.status === 'unknown' ? 'unknown' : 'blocked', reason: terminalProblem.reason || terminalProblem.status, taskStates: states, readiness };
     if (readiness.every(item => item.status === 'verified')) return { status: 'completed', taskStates: states, readiness };
@@ -407,6 +472,16 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
       if (leaseExpired) fail('MISSION_TASK_LEASE_EXPIRED');
       return { renewed };
     },
+    async recheckTask(input) {
+      const key = rowKey(input);
+      storage.transactionSync(() => {
+        if (requireMissionFence || input.missionFence) {
+          if (input.missionFence?.missionId !== input.missionId) fail('MISSION_RUN_FENCE_REJECTED');
+          assertMissionRunFenceInTransaction(storage, input.missionFence, missionRunLeasePrefix);
+        }
+        storage.kv.put(key, applyRecheck(storage.kv.get(key), requireMissionFence ? { ...input, now: Date.now() } : input));
+      });
+    },
     async settleTask(input) {
       const key = rowKey(input);
       if (!isRecord(input.state) || !['completed', 'failed', 'unknown'].includes(input.state.status) ||
@@ -488,6 +563,9 @@ export function createRemoteDurableObjectMissionTaskStore({ coordinator } = {}) 
   return Object.freeze({
     async getTaskStates(input) { return coordinator.getMissionTaskStates(input); },
     async claimTask(input) { return coordinator.claimMissionTask(input); },
+    ...(typeof coordinator.recheckMissionTask === 'function' ? {
+      async recheckTask(input) { return coordinator.recheckMissionTask(input); }
+    } : {}),
     async settleTask(input) { return coordinator.settleMissionTask(input); },
     async renewTaskLease(input) { return coordinator.renewMissionTaskLease(input); }
   });
@@ -535,6 +613,10 @@ export function createMemoryMissionTaskStore() {
       }
       row.state.leaseExpiresAt = input.leaseExpiresAt;
       return { renewed: true };
+    },
+    async recheckTask(input) {
+      const key = keyOf(input);
+      rows.set(key, applyRecheck(rows.get(key), input));
     },
     async settleTask(input) {
       const row = rows.get(keyOf(input));

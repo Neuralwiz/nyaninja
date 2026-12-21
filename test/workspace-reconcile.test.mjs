@@ -64,3 +64,20 @@ test('counts all unresolved groups even when the response is capped', async () =
   assert.equal(result.exceptions.length, 40);
   assert.equal(result.truncated, true);
 });
+
+test('period analysis groups quoted supplier IDs, preserves currency and supports follow-up', async () => {
+  const f = fixture('"a;""b";-10;SEK\n"a;""b";-4;SEK\nz;2;USD', '"a;""b";-19,25;SEK\nz;2;EUR');
+  f.input.mode = 'periods';
+  const out = await f.run();
+  assert.equal(out.groupCount, 3);
+  assert.deepEqual(out.changes.map(x => x.observed), ['later_only', 'both', 'earlier_only']);
+  assert.equal(out.changes[1].deltaHundredths, '-525');
+  assert.deepEqual(out.changes[1].earlierRows, [2,3]);
+  assert.ok(!JSON.stringify(out).includes('a;'));
+  await assert.rejects(fixture('"bad;1;SEK', 'b;1;SEK').run, /INVALID_QUOTING/);
+  const pages = fixture(Array.from({ length: 41 }, (_, i) => i + ';0;SEK').join('\n'), 'z;0;SEK');
+  pages.input.offset = (await pages.run()).nextOffset;
+  const last = await pages.run();
+  assert.equal(last.exceptions.length, 2);
+  assert.equal(last.nextOffset, null);
+});
