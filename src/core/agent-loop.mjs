@@ -245,7 +245,10 @@ export async function runAgent({
   try {
    await cognitiveSkillEngine.hydrate?.();
    const skills=await cognitiveSkillEngine.retrieveSkills({query:goal,limit:3});
-   if(Array.isArray(skills)&&skills.length)references.push({role:'system',content:skillPrefix+bounded(skills,4000)});
+   if(Array.isArray(skills)&&skills.length) {
+    await journal.append({kind:'cognition',name:'skill.retrieval',status:'ok',input:{goalDigest},output:{skillIds:skills.map(item=>item.skillId),skillSha256s:skills.map(item=>item.skillSha256),authority:'reference_only'}});
+    references.push({role:'system',content:skillPrefix+bounded(skills,4000)});
+   }
   } catch {
    await journal.append({kind:'cognition',name:'skill.retrieval',status:'unknown',input:{goalDigest},output:{reason:'COGNITIVE_SKILL_RETRIEVAL_UNAVAILABLE'}});
   }

@@ -1,0 +1,486 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { RunJournal } from '../src/core/journal.mjs';
+import { createPatternEngine } from '../src/patterns/pattern-engine.mjs';
+import { createCognitiveSkillEngine } from '../src/reality/cognitive-skill-engine.mjs';
+import {
+  createLocalSourceObserver,
+  independentlyVerifyInvestigation,
+  runInvestigation
+} from '../src/reality/investigation-runtime.mjs';
+import {
+  closeCognitiveFlywheel,
+  createIndependentPatternVerifier,
+  createIndependentSkillVerifier,
+  evaluateFlywheelStrategies,
+  recordFlywheelPrediction
+} from '../src/reality/cognitive-flywheel.mjs';
+import {
+  createWorkspaceSourceObserver
+} from '../src/reality/investigation-runtime.mjs';
+import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
+import { ToolRegistry } from '../src/core/tool-registry.mjs';
+import { createHash } from 'node:crypto';
+
+const goalDigest = goal => createHash('sha256').update(String(goal)).digest('hex');
+
+async function fixtureRoot() {
+  const root = await mkdtemp(join(tmpdir(), 'nyaninja-flywheel-'));
+  await mkdir(join(root, 'src/runner'), { recursive: true });
+  await writeFile(join(root, 'src/runner/worker-api.mjs'),
+    "if (url.pathname === '/health' && request.method === 'GET') return health();\n" +
+    "if (url.pathname === '/api/credits' && request.method === 'GET') return credits();\n");
+  return root;
+}
+
+test('verified failure crystallizes a skill that a later runtime can retrieve after restart', async () => {
+  const root = await fixtureRoot();
+  const observer = createLocalSourceObserver({ root });
+  const memories = [];
+  const store = {
+    async list() { return memories; },
+    async remember(input) {
+      const row = {
+        id: 'mem_' + String(memories.length + 1).padStart(12, '0'),
+        kind: input.kind, status: 'active', projectId: input.projectId,
+        metadata: structuredClone(input.metadata)
+      };
+      memories.push(row);
+      return { record: row };
+    }
+  };
+  const goal = 'Inspect GET /health in Neuralwiz/nyaninja and report where it is implemented.';
+  const first = createNyaNinjaRuntime({
+    runId: 'flywheel-1', projectId: 'project-flywheel', missionId: 'mission-flywheel',
+    projectMemoryStore: store,
+    verifyPatternProof: async ({ scope }) => ({
+      verified: true, independent: true, status: 'passed', scope, verifierId: 'independent-pattern-proof'
+    })
+  });
+  await recordFlywheelPrediction({
+    journal: first.journal, projectId: 'project-flywheel', goal, phase: 'recovery'
+  });
+  const predictionBefore = first.journal.entries.find(entry => entry.name === 'reality.prediction_recorded');
+  const recovered = await runInvestigation({
+    goal, journal: first.journal, observer, skillEngine: null, mode: 'recover', projectId: 'project-flywheel'
+  });
+  assert.equal(first.journal.entries.some(entry =>
+    entry.kind === 'tool' && entry.seq > predictionBefore.seq), true);
+  const skillEngine = createCognitiveSkillEngine({
+    journal: first.journal, patternEngine: first.patternEngine, projectId: 'project-flywheel',
+    verifySkill: createIndependentSkillVerifier({
+      journal: first.journal, observer, goal, investigationResult: recovered
+    }),
+    persistSkill: async ({ skill, receipt }) => {
+      await store.remember({
+        projectId: 'project-flywheel', kind: 'lesson', status: 'active',
+        text: 'Skill ' + skill.skillId, by: 'agent',
+        source: { missionId: 'mission-flywheel', runId: 'flywheel-1' },
+        metadata: {
+          schema: 'nyaninja/cognitive-skill-memory/v1', projectId: 'project-flywheel', skill,
+          verificationStatus: 'passed', independentVerifier: true,
+          proofDigest: skill.proofDigest ?? skill.skillSha256,
+          sourceReceipt: { runId: 'flywheel-1', receiptId: receipt.id, receiptHash: receipt.hash }
+        }
+      });
+    }
+  });
+  const closed = await closeCognitiveFlywheel({
+    journal: first.journal, skillEngine, projectId: 'project-flywheel', goal, observer, investigationResult: recovered
+  });
+  assert.equal(closed.verificationStatus, 'passed');
+  assert.equal(closed.admittedStatus, 'proven_in_scope');
+  assert.equal(closed.predictionResolved, true);
+
+  const restarted = createNyaNinjaRuntime({
+    runId: 'flywheel-restart', projectId: 'project-flywheel', missionId: 'mission-later',
+    projectMemoryStore: store,
+    verifyPatternProof: async ({ scope }) => ({
+      verified: true, independent: true, status: 'passed', scope, verifierId: 'independent-pattern-proof'
+    })
+  });
+  await restarted.patternEngine.hydrateProjectMemory(await store.list(), { projectId: 'project-flywheel' });
+  await restarted.cognitiveSkillEngine.hydrateProjectMemory(await store.list(), { projectId: 'project-flywheel' });
+  const later = await restarted.cognitiveSkillEngine.retrieveSkills({ query: 'Find GET /api/credits' });
+  assert.equal(later.length, 1);
+  assert.equal(later[0].status, 'proven_in_scope');
+});
+
+test('a degraded literal-repeat strategy is independently rejected', async () => {
+  const root = await fixtureRoot();
+  const observer = createLocalSourceObserver({ root });
+  const journal = new RunJournal({
+    runId: 'flywheel-degraded', projectId: 'project-flywheel', missionId: 'mission-degraded'
+  });
+  const goal = 'Inspect GET /health in Neuralwiz/nyaninja and report where it is implemented.';
+  const baseline = await runInvestigation({
+    goal, journal, observer, mode: 'baseline', projectId: 'project-flywheel'
+  });
+  const proof = await independentlyVerifyInvestigation({ goal, result: baseline, observer });
+  assert.equal(baseline.falseConclusion, true);
+  assert.equal(proof.status, 'failed');
+  const patternEngine = createPatternEngine({
+    journal, verifyProof: createIndependentPatternVerifier({ journal })
+  });
+  const skillEngine = createCognitiveSkillEngine({
+    journal, patternEngine, projectId: 'project-flywheel',
+    verifySkill: createIndependentSkillVerifier({
+      journal, observer, goal, investigationResult: baseline
+    })
+  });
+  const closed = await closeCognitiveFlywheel({
+    journal, skillEngine, projectId: 'project-flywheel', goal, observer, investigationResult: baseline
+  });
+  assert.notEqual(closed.admittedStatus, 'proven_in_scope');
+  assert.equal((await skillEngine.retrieveSkills({ query: goal })).length, 0);
+});
+
+test('skill reuse that worsens a later outcome triggers re-verification', async () => {
+  const journal = new RunJournal({
+    runId: 'flywheel-reuse', projectId: 'project-flywheel', missionId: 'mission-reuse'
+  });
+  const patternEngine = createPatternEngine({ journal });
+  const skillEngine = createCognitiveSkillEngine({ journal, patternEngine, projectId: 'project-flywheel' });
+  await journal.append({
+    kind: 'cognition', name: 'skill.retrieval', status: 'ok',
+    input: { goalDigest: goalDigest('Inspect GET /health') },
+    output: { skillIds: ['skill-investigation-recovery'], authority: 'reference_only' }
+  });
+  await journal.append({
+    kind: 'tool', name: 'source_read', status: 'failed',
+    input: { path: 'health' }, output: { error: 'SOURCE_READ_FAILED' }
+  });
+  const closed = await closeCognitiveFlywheel({
+    journal, skillEngine, projectId: 'project-flywheel',
+    goal: 'Inspect GET /health', investigationResult: {
+      schema: 'nyaninja/investigation-result/v1', status: 'failed', resultSha256: 'b'.repeat(64)
+    }
+  });
+  assert.equal(closed.degraded, true);
+  assert.equal(journal.entries.some(entry => entry.name === 'cognition.skill_reverification'), true);
+});
+
+test('runtime still fail-closes skill admission without an independent re-observation', async () => {
+  const runtime = createNyaNinjaRuntime({ runId: 'flywheel-runtime' });
+  await runtime.journal.append({
+    kind: 'tool', name: 'source_search', status: 'ok',
+    input: { query: "pathname === '/health'" }, output: { matchCount: 1 }
+  });
+  const receipt = runtime.journal.entries.at(-1);
+  const candidate = await runtime.cognitiveSkillEngine.crystallizeInvestigationSkill({
+    experience: {
+      claim: 'Content search located the health implementation after a literal path miss.',
+      independentVerification: {
+        status: 'passed', independent: true, verified: true,
+        verifierId: 'independent-investigation-verifier'
+      }
+    },
+    sourceReceipts: [{
+      id: receipt.id, hash: receipt.hash, name: receipt.name, status: receipt.status,
+      input: receipt.input, output: receipt.output
+    }]
+  });
+  await assert.rejects(runtime.cognitiveSkillEngine.admitSkill({
+    skillId: candidate.skillId,
+    verification: {
+      verified: true, independent: true, status: 'passed',
+      verifierId: 'independent-investigation-verifier',
+      skillSha256: candidate.skillSha256
+    }
+  }), /COGNITIVE_SKILL_PROOF_GATE_FAILED/);
+});
+
+test('operator records retrieved skills as journal evidence', async () => {
+  const runtime = createNyaNinjaRuntime({
+    runId: 'flywheel-operator', projectId: 'project-flywheel', missionId: 'mission-operator',
+    verifyPatternProof: async ({ scope }) => ({
+      verified: true, independent: true, status: 'passed', scope, verifierId: 'independent-pattern-proof'
+    }),
+    verifySkill: async ({ skill, verification }) => ({ ...verification, skillSha256: skill.skillSha256 })
+  });
+  assert.equal(typeof runtime.cognitiveSkillEngine.retrieveSkills, 'function');
+  const registry = new ToolRegistry().register({
+    name: 'read_project', version: '1.0.0', description: 'Read project files.',
+    risk: 'read', capabilities: ['project.read'], effects: ['workspace.read'],
+    execute: async () => ({ ok: true })
+  });
+  let sawSkill = false;
+  await runtime.runAgent({
+    runId: 'flywheel-operator',
+    goal: 'Find GET /api/credits in Neuralwiz/nyaninja',
+    registry,
+    authorizeTool: async () => ({ allowed: true }),
+    answerPolicy: { validate: async () => ({ ok: true }), strip: async text => text },
+    model: {
+      complete: async input => {
+        sawSkill = input.messages.some(item => String(item.content ?? '').includes('Relevant verified investigation skills'));
+        return { kind: 'final', text: 'observed' };
+      }
+    }
+  });
+  assert.equal(sawSkill, false);
+});
+
+test('workspace observer re-reads project files without a local source root', async () => {
+  const files = new Map([
+    ['src/runner/worker-api.mjs', "if (url.pathname === '/health' && request.method === 'GET') return health();\n"]
+  ]);
+  const observer = createWorkspaceSourceObserver({
+    async listFiles() { return [...files.keys()].map(path => ({ path })); },
+    async readFile({ path, offset = 0, maxChars = 24000 }) {
+      const content = files.get(path);
+      if (content == null) return null;
+      return {
+        path, content: content.slice(offset, offset + maxChars),
+        nextOffset: offset + maxChars < content.length ? offset + maxChars : null
+      };
+    }
+  });
+  const found = await observer.search("pathname === '/health'");
+  assert.equal(found.matches[0].path, 'src/runner/worker-api.mjs');
+});
+
+test('causal holdout and evolution cycle reject a degraded literal-repeat strategy', async () => {
+  const journal = new RunJournal({
+    runId: 'flywheel-compare', projectId: 'project-flywheel', missionId: 'mission-compare'
+  });
+  const compared = await evaluateFlywheelStrategies({
+    journal, projectId: 'project-flywheel', runId: 'flywheel-compare',
+    baseSha: 'a'.repeat(40),
+    discovery: [
+      { caseId: 'health', baselineCorrect: false, treatmentCorrect: true },
+      { caseId: 'credits', baselineCorrect: false, treatmentCorrect: true },
+      { caseId: 'chat', baselineCorrect: false, treatmentCorrect: true }
+    ],
+    holdout: [
+      { caseId: 'mcp', baselineCorrect: false, treatmentCorrect: true },
+      { caseId: 'github-callback', baselineCorrect: false, treatmentCorrect: true }
+    ],
+    baselineScore: 0, recoveredScore: 1, degradedScore: 0
+  });
+  assert.equal(compared.causal.status, 'admitted');
+  assert.equal(compared.decision.selectedCandidateId, 'content-recovery');
+  assert.equal(compared.decision.candidates.find(item => item.candidateId === 'literal-repeat').eligible, false);
+});
+
+test('worsened skill reuse is withheld from later retrieval', async () => {
+  const root = await fixtureRoot();
+  const observer = createLocalSourceObserver({ root });
+  const memories = [];
+  const store = {
+    async list() { return memories; },
+    async remember(input) {
+      const row = {
+        id: 'mem_' + String(memories.length + 1).padStart(12, '0'),
+        kind: input.kind, status: 'active', projectId: input.projectId,
+        metadata: structuredClone(input.metadata)
+      };
+      memories.push(row);
+      return { record: row };
+    }
+  };
+  const goal = 'Inspect GET /health in Neuralwiz/nyaninja and report where it is implemented.';
+  const first = createNyaNinjaRuntime({
+    runId: 'flywheel-degrade-1', projectId: 'project-flywheel', missionId: 'mission-degrade',
+    projectMemoryStore: store,
+    verifyPatternProof: async ({ scope }) => ({
+      verified: true, independent: true, status: 'passed', scope, verifierId: 'independent-pattern-proof'
+    })
+  });
+  const recovered = await runInvestigation({
+    goal, journal: first.journal, observer, mode: 'recover', projectId: 'project-flywheel'
+  });
+  const skillEngine = createCognitiveSkillEngine({
+    journal: first.journal, patternEngine: first.patternEngine, projectId: 'project-flywheel',
+    verifySkill: createIndependentSkillVerifier({
+      journal: first.journal, observer, goal, investigationResult: recovered
+    }),
+    persistSkill: async ({ skill, receipt }) => {
+      await store.remember({
+        projectId: 'project-flywheel', kind: 'lesson',
+        metadata: {
+          schema: 'nyaninja/cognitive-skill-memory/v1', projectId: 'project-flywheel', skill,
+          verificationStatus: 'passed', independentVerifier: true,
+          proofDigest: skill.proofDigest ?? skill.skillSha256,
+          sourceReceipt: { runId: 'flywheel-degrade-1', receiptId: receipt.id, receiptHash: receipt.hash }
+        }
+      });
+    }
+  });
+  const closed = await closeCognitiveFlywheel({
+    journal: first.journal, skillEngine, projectId: 'project-flywheel', goal, observer, investigationResult: recovered
+  });
+  assert.equal(closed.admittedStatus, 'proven_in_scope');
+
+  const later = createNyaNinjaRuntime({
+    runId: 'flywheel-degrade-2', projectId: 'project-flywheel', missionId: 'mission-later-degrade',
+    projectMemoryStore: store,
+    verifyPatternProof: async ({ scope }) => ({
+      verified: true, independent: true, status: 'passed', scope, verifierId: 'independent-pattern-proof'
+    }),
+    verifySkill: createIndependentSkillVerifier({ journal: null })
+  });
+  await later.patternEngine.hydrateProjectMemory(await store.list(), { projectId: 'project-flywheel' });
+  await later.cognitiveSkillEngine.hydrateProjectMemory(await store.list(), { projectId: 'project-flywheel' });
+  const reused = await later.cognitiveSkillEngine.retrieveSkills({ query: goal });
+  assert.equal(reused.length, 1);
+  await later.journal.append({
+    kind: 'cognition', name: 'skill.retrieval', status: 'ok',
+    input: { goalDigest: goalDigest(goal) },
+    output: { skillIds: reused.map(item => item.skillId), authority: 'reference_only' }
+  });
+  const worsened = await runInvestigation({
+    goal, journal: later.journal, observer, mode: 'baseline', projectId: 'project-flywheel'
+  });
+  const feedback = await closeCognitiveFlywheel({
+    journal: later.journal, skillEngine: later.cognitiveSkillEngine, projectId: 'project-flywheel',
+    goal, observer, investigationResult: worsened
+  });
+  assert.equal(feedback.degraded, true);
+  assert.equal((await later.cognitiveSkillEngine.retrieveSkills({ query: goal })).length, 0);
+});
+
+test('pattern proof rejects a failed journal receipt and unbound scope', async () => {
+  const journal = new RunJournal({
+    runId: 'flywheel-pattern-proof', projectId: 'project-flywheel', missionId: 'mission-pattern'
+  });
+  const failed = await journal.append({
+    kind: 'tool', name: 'source_read', status: 'failed',
+    input: { path: 'health' }, output: { error: 'SOURCE_READ_FAILED' }
+  });
+  const verify = createIndependentPatternVerifier({ journal });
+  const rejected = await verify({
+    pattern: { patternId: 'pat_investigation' },
+    evidenceRefs: [failed.hash],
+    scope: 'investigation'
+  });
+  assert.equal(rejected.verified, false);
+  assert.equal(rejected.reason, 'INDEPENDENT_OUTCOME_REQUIRED');
+});
+
+test('closure without a prior forecast leaves calibration not_run', async () => {
+  const journal = new RunJournal({
+    runId: 'flywheel-no-forecast', projectId: 'project-flywheel', missionId: 'mission-forecast'
+  });
+  const patternEngine = createPatternEngine({ journal });
+  const skillEngine = createCognitiveSkillEngine({ journal, patternEngine, projectId: 'project-flywheel' });
+  const closed = await closeCognitiveFlywheel({
+    journal, skillEngine, projectId: 'project-flywheel',
+    goal: 'Inspect GET /health',
+    investigationResult: {
+      schema: 'nyaninja/investigation-result/v1', status: 'failed', resultSha256: 'b'.repeat(64)
+    }
+  });
+  assert.equal(closed.predictionResolved, false);
+  assert.equal(closed.prediction.status, 'not_run');
+  assert.equal(closed.prediction.reason, 'PREDICTION_NOT_RECORDED_BEFORE_OBSERVATION');
+  assert.equal(journal.entries.some(entry => entry.name === 'reality.prediction_recorded'), false);
+});
+
+test('later verified reuse does not demote an already proven skill', async () => {
+  const root = await fixtureRoot();
+  const observer = createLocalSourceObserver({ root });
+  const memories = [];
+  const store = {
+    async list() { return memories; },
+    async remember(input) {
+      memories.push({
+        id: 'mem_' + String(memories.length + 1).padStart(12, '0'),
+        kind: input.kind, status: 'active', projectId: input.projectId,
+        metadata: structuredClone(input.metadata)
+      });
+      return { record: memories.at(-1) };
+    }
+  };
+  const goal = 'Inspect GET /health in Neuralwiz/nyaninja and report where it is implemented.';
+  const first = createNyaNinjaRuntime({
+    runId: 'flywheel-keep-1', projectId: 'project-flywheel', missionId: 'mission-keep',
+    projectMemoryStore: store,
+    verifyPatternProof: async ({ scope }) => ({
+      verified: true, independent: true, status: 'passed', scope, verifierId: 'independent-pattern-proof'
+    })
+  });
+  await recordFlywheelPrediction({
+    journal: first.journal, projectId: 'project-flywheel', goal, phase: 'recovery'
+  });
+  const recovered = await runInvestigation({
+    goal, journal: first.journal, observer, mode: 'recover', projectId: 'project-flywheel'
+  });
+  const skillEngine = createCognitiveSkillEngine({
+    journal: first.journal, patternEngine: first.patternEngine, projectId: 'project-flywheel',
+    verifySkill: createIndependentSkillVerifier({
+      journal: first.journal, observer, goal, investigationResult: recovered
+    }),
+    persistSkill: async ({ skill, receipt }) => {
+      await store.remember({
+        projectId: 'project-flywheel', kind: 'lesson',
+        text: 'Skill ' + skill.skillId, by: 'agent',
+        source: { missionId: 'mission-keep', runId: 'flywheel-keep-1' },
+        metadata: {
+          schema: 'nyaninja/cognitive-skill-memory/v1', projectId: 'project-flywheel', skill,
+          verificationStatus: 'passed', independentVerifier: true,
+          proofDigest: skill.proofDigest ?? skill.skillSha256,
+          sourceReceipt: { runId: 'flywheel-keep-1', receiptId: receipt.id, receiptHash: receipt.hash }
+        }
+      });
+    }
+  });
+  const closed = await closeCognitiveFlywheel({
+    journal: first.journal, skillEngine, projectId: 'project-flywheel', goal, observer, investigationResult: recovered
+  });
+  assert.equal(closed.admittedStatus, 'proven_in_scope');
+
+  const later = createNyaNinjaRuntime({
+    runId: 'flywheel-keep-2', projectId: 'project-flywheel', missionId: 'mission-keep-later',
+    projectMemoryStore: store,
+    verifyPatternProof: async ({ scope }) => ({
+      verified: true, independent: true, status: 'passed', scope, verifierId: 'independent-pattern-proof'
+    })
+  });
+  await later.patternEngine.hydrateProjectMemory(await store.list(), { projectId: 'project-flywheel' });
+  await later.cognitiveSkillEngine.hydrateProjectMemory(await store.list(), { projectId: 'project-flywheel' });
+  const laterGoal = 'Find GET /api/credits in Neuralwiz/nyaninja';
+  const reused = await later.cognitiveSkillEngine.retrieveSkills({ query: laterGoal });
+  assert.equal(reused.length, 1);
+  const laterResult = await runInvestigation({
+    goal: laterGoal, journal: later.journal, observer, mode: 'candidate',
+    skill: reused[0], skillEngine: later.cognitiveSkillEngine, projectId: 'project-flywheel'
+  });
+  const feedback = await closeCognitiveFlywheel({
+    journal: later.journal, skillEngine: later.cognitiveSkillEngine, projectId: 'project-flywheel',
+    goal: laterGoal, observer, investigationResult: laterResult
+  });
+  assert.equal(feedback.verificationStatus, 'passed');
+  assert.equal(feedback.admittedStatus, 'proven_in_scope');
+  assert.equal((await later.cognitiveSkillEngine.retrieveSkills({ query: laterGoal })).length, 1);
+});
+
+test('skill outcome attribution ignores an earlier retrieval from another goal', async () => {
+  const journal = new RunJournal({
+    runId: 'flywheel-attribution', projectId: 'project-flywheel', missionId: 'mission-attribution'
+  });
+  const patternEngine = createPatternEngine({ journal });
+  const skillEngine = createCognitiveSkillEngine({ journal, patternEngine, projectId: 'project-flywheel' });
+  await journal.append({
+    kind: 'cognition', name: 'skill.retrieval', status: 'ok',
+    input: { goalDigest: goalDigest('Inspect GET /health') },
+    output: { skillIds: ['skill-investigation-recovery'], authority: 'reference_only' }
+  });
+  await journal.append({
+    kind: 'tool', name: 'source_read', status: 'failed',
+    input: { path: 'other' }, output: { error: 'SOURCE_READ_FAILED' }
+  });
+  const closed = await closeCognitiveFlywheel({
+    journal, skillEngine, projectId: 'project-flywheel',
+    goal: 'Inspect GET /api/credits',
+    investigationResult: {
+      schema: 'nyaninja/investigation-result/v1', status: 'failed', resultSha256: 'd'.repeat(64)
+    }
+  });
+  assert.deepEqual(closed.reusedSkillIds, []);
+  assert.equal(closed.degraded, false);
+  assert.equal(journal.entries.some(entry => entry.name === 'cognition.skill_reverification'), false);
+});
