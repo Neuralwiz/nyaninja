@@ -6,7 +6,7 @@ import {
 } from '../src/adapters/browser/web-agent-policy.mjs';
 import { authorizeBrowserAct, createBrowserTools } from '../src/adapters/browser/browser-tools.mjs';
 import { createBrowserStagnationGuard } from '../src/adapters/browser/browser-stagnation-guard.mjs';
-import { CARRIER_IMAGE, MAX_BROWSER_PROGRAM_CHARS, nyaninjaPage, buildActProgram, buildDevtoolsProgram, buildDownloadProgram, buildExtractProgram, buildFindProgram, buildReadProgram, buildSequenceProgram, buildSnapshotProgram, buildTabsProgram, buildTargetProgram, buildUploadProgram } from '../src/adapters/browser/page-agent.mjs';
+import { CARRIER_IMAGE, MAX_BROWSER_PROGRAM_CHARS, nyaninjaPage, buildActProgram, buildDevtoolsProgram, buildDownloadProgram, buildExtractProgram, buildFindProgram, buildReadProgram, buildScopedBrowserProgram, buildSequenceProgram, buildSnapshotProgram, buildTabsProgram, buildTargetProgram, buildUploadProgram } from '../src/adapters/browser/page-agent.mjs';
 import { RISK_LABELS } from '../src/adapters/browser/web-agent-policy.mjs';
 import { authorizeBrowserUpload, safeDownloadName, toCsv, validateBrowserDownload, validateBrowserSequence, validateBrowserTabs, validateBrowserUpload } from '../src/adapters/browser/browser-tools.mjs';
 import { createDurableObjectOwnerPermitStore } from '../src/core/durable-object-owner-permit-store.mjs';
@@ -458,6 +458,7 @@ test('tabs: scope is rooted to the current run, includes owned popup descendants
   assert.match(program, /op === 'restore' && !initial\.scope\.allowedTargetIds\.includes\(targetId\)/, 'a vanished active popup falls back to the still-owned root');
   assert.match(buildTabsProgram({ op: 'new_root' }), /Target\.createTarget.*about:blank/);
   assert.match(buildTabsProgram({ op: 'adopt_root' }), /Target\.getTargetInfo.*active/);
+  assert.match(buildTabsProgram({ op: 'restore', targetId: 'A'.repeat(32), scope: { rootTargetId: 'A'.repeat(32), allowedTargetIds: ['A'.repeat(32)] }, quick: true }), /quick = true/);
   assert.match(program, /\[rootTargetId, \.\.\.activeAllowed, \.\.\.liveAllowed\]/, 'the run root is retained before popup descendants');
   assert.match(program, /const orderedPages = \[\.\.\.\(rootPage \? \[rootPage\] : \[\]\)/, 'the root tab remains visible even when browser target ordering changes');
   assert.match(program, /const retained = initial\.scope\.allowedTargetIds\.filter\(id => id !== initial\.scope\.rootTargetId/,'opening a new tab retains the root and active tab while making room for the new target');
@@ -714,4 +715,17 @@ test('browser snapshot can rank task-relevant observed controls without turning 
   assert.match(receipt.taskPlan.digest, /^[a-f0-9]{64}$/);
   assert.equal(JSON.stringify(receipt).includes('Profile settings'), false, 'receipt stores a digest, not copied page labels');
   assert.equal(JSON.stringify(receipt).includes('private'), false, 'receipt never retains URL query data');
+});
+
+test('scoped browser programs restore the Mission tab and run the tool in one execution', () => {
+  const program = buildScopedBrowserProgram({
+    preflight: buildTabsProgram({ op: 'restore', targetId: 'A'.repeat(32), scope: { rootTargetId: 'A'.repeat(32), allowedTargetIds: ['A'.repeat(32)] }, quick: true }),
+    tool: buildSnapshotProgram({ maxNodes: 10, marks: false })
+  });
+  assert.match(program, /attachToTarget/);
+  assert.match(program, /kind: 'snapshot'|browser_snapshot|snapshot/);
+  assert.match(program, /nyaninja\.scoped = true/);
+  assert.match(program, /adopt_root/);
+  assert.ok(program.length < MAX_BROWSER_PROGRAM_CHARS);
+  assert.throws(() => buildScopedBrowserProgram({ preflight: '', tool: 'async () => ({})' }), /BROWSER_SCOPED_PROGRAM_INVALID/);
 });

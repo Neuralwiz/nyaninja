@@ -654,25 +654,43 @@ function groupSummary(work){
 /* ── Förlopp ─────────────────────────────────────────────────────────────────
  * The open conversation's plan and what it has used so far, on the stage beside the chat (on wide
  * screens the plan is shown only here; smaller screens keep it inside the working step group). */
-const progress={plan:null,used:new Set()};
+const progress={plan:null,used:new Set(),shot:null,caption:"",costUsd:0,sources:[],browserSteps:[]};
 const USED_LABELS={math:"Slotmatematik",setup:"Spelkod",search:"Webbsökning",read:"Webbsidor",browse:"Webbläsare",inspect:"Projektfiler",write:"Kodändringar",art:"Grafik",build:"Bygge",test:"Speltest",terminal:"Terminal",memory:"Projektminne"};
 function noteStepUsed(li){
  const kind=STEP_KINDS.find(([,match])=>match(li));
  if(kind&&!progress.used.has(kind[0])){progress.used.add(kind[0]);renderProgressPanel();}
 }
-function resetProgress(){progress.plan=null;progress.used.clear();renderProgressPanel();}
+function resetProgress(){progress.plan=null;progress.used.clear();progress.shot=null;progress.caption="";progress.costUsd=0;progress.sources=[];progress.browserSteps=[];renderProgressPanel();}
 function renderProgressPanel(){
  const panel=$("#progressPanel");if(!panel)return;
  const hasPlan=Boolean(progress.plan?.steps?.length),used=[...progress.used];
- panel.hidden=!hasPlan&&!used.length;
+ const hasLive=Boolean(progress.shot),hasBrowser=progress.browserSteps.length>0,hasSources=progress.sources.length>0,hasCost=progress.costUsd>0;
+ panel.hidden=!hasPlan&&!used.length&&!hasLive&&!hasBrowser&&!hasSources&&!hasCost;
  $("#gameRoom").classList.toggle("has-progress",!panel.hidden);
  // A plan is not a reason to move the chat: it stays inline in the turn, Studio just gets a dot.
- if(hasPlan)studioHasQuietNews();else if($("#studioEmpty"))$("#studioEmpty").hidden=studioHasContent();
+ if(hasPlan)studioHasQuietNews();
+ else if(hasLive)studioHasQuietNews();
+ else if($("#studioEmpty"))$("#studioEmpty").hidden=studioHasContent();
+ $("#progressLiveSection").hidden=!hasLive&&!hasCost;
+ if(hasLive){$("#progressLiveShot").src=progress.shot;$("#progressLiveCaption").textContent=progress.caption||"Senaste skärmbilden";}
+ const cost=$("#progressCost");cost.hidden=!hasCost;cost.textContent=hasCost?"Kostnad hittills: $"+progress.costUsd.toFixed(2):"";
  $("#progressPlanSection").hidden=!hasPlan;
  if(hasPlan){
   $("#progressSteps").replaceChildren(...progress.plan.steps);
   const next=$("#progressNext");next.textContent=progress.plan.next?"Nästa: "+progress.plan.next.slice(0,300):"";next.hidden=!progress.plan.next;
  }
+ $("#progressBrowserSection").hidden=!hasBrowser;
+ if(hasBrowser)$("#progressBrowserSteps").replaceChildren(...progress.browserSteps.map(step=>{
+  const li=document.createElement("li");
+  if(step.url){const a=document.createElement("a");a.href=step.url;a.target="_blank";a.rel="noopener noreferrer";a.textContent=step.text;li.append(a);}
+  else li.textContent=step.text;
+  if(step.errorCode){const code=document.createElement("span");code.className="progress-error";code.textContent=" · "+step.errorCode;li.append(code);}
+  return li;
+ }));
+ $("#progressSourcesSection").hidden=!hasSources;
+ if(hasSources)$("#progressSources").replaceChildren(...progress.sources.map(source=>{
+  const li=document.createElement("li");const a=document.createElement("a");a.href=source.url;a.target="_blank";a.rel="noopener noreferrer";a.textContent=source.title||source.url;li.append(a);return li;
+ }));
  $("#progressUsedSection").hidden=!used.length;
  $("#progressUsed").replaceChildren(...used.map(kind=>{const li=document.createElement("li");li.dataset.kind=kind;li.textContent=USED_LABELS[kind];return li;}));
 }
@@ -836,6 +854,12 @@ function turnEvent(item,payload,{replay=false}={}){
    const state=phase==="tool_issue"?(tone==="warning"?"warning":"failed"):finishState;
    const closed=closeTurnSteps(turn,li=>li._group==="tool"&&(!toolName||li._toolName===toolName)&&(!subject||!li._subject||li._subject===subject),state,1);
    if(!closed&&state!=="done")addTurnStep(turn,{text:turnToolText(toolName,subject,label)+(state==="failed"?" · misslyckades":" · gav inget resultat"),state,group:"tool-result",at});
+   if(/^browser_/.test(toolName)){
+    const errorCode=pick("errorCode")||pick("reason");
+    const url=typeof subject==="string"&&/^https?:\/\//.test(subject)?subject:null;
+    progress.browserSteps=[...progress.browserSteps,{text:turnToolText(toolName,subject,label),url,errorCode:errorCode||null}].slice(-12);
+    renderProgressPanel();
+   }
    return;
   }
   case "workspace_write":{
@@ -1247,13 +1271,13 @@ function renderAgentScreenshot(assistant,payload){
   const thumb=document.createElement("button");thumb.type="button";thumb.className="turn-step-thumb";thumb.setAttribute("aria-label","Visa skärmbilden: "+caption);
   const image=document.createElement("img");image.alt="";image.src=src;thumb.append(image);
   thumb.addEventListener("click",event=>{event.preventDefault();openLedgerFrame(src,caption);});
-  step.append(thumb);followChat();return;
+  step.append(thumb);progress.shot=src;progress.caption=caption;renderProgressPanel();followChat();return;
  }
  const figure=document.createElement("figure");figure.className="agent-screenshot";
  const image=document.createElement("img");image.alt="Skärmbild från NyaNinjas webbläsare";image.loading="lazy";image.src=src;
  const figcaption=document.createElement("figcaption");figcaption.textContent=caption;
  figure.append(image,figcaption);
- (turn?.panel||assistant).append(figure);followChat();
+ (turn?.panel||assistant).append(figure);progress.shot=src;progress.caption=caption;renderProgressPanel();followChat();
 }
 const LEDGER_STATUS={proven:{icon:"✓",word:"Bevisad"},failed:{icon:"✕",word:"Fungerar inte"},not_implemented:{icon:"–",word:"Saknas"},not_run:{icon:"○",word:"Inte testad"}};
 const LEDGER_FRAME_TEXT={start:"Start",move:"Rörelse",chase:"Fiender jagar","attack-1":"Attack","attack-2":"Träff","attack-3":"Attack",kill:"Besegrad",pickup:"Loot",inventory:"Inventarie",equip:"Utrustning",area:"Nytt område",boss:"Boss",pause:"Paus",death:"Död",restart:"Omstart","contact-sheet":"All grafik",moment:"Stor stund","moment-phone":"Stor stund · mobil","moment-desktop":"Stor stund · dator",spin:"Snurr",win:"Vinst",bonus:"Bonus"};
@@ -1481,6 +1505,10 @@ function turnStreamHandlers(assistant,body,onDone){
   onReset:(payload)=>{setPlainBody(body,"");if(payload?.live&&payload.fresh&&assistant._turn){const turn=assistant._turn;turn.steps.replaceChildren();turn.open=[];turn.count=0;}},
   onHandoff:payload=>{renderBrowserHandoff(assistant,payload);followChat();},
   onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
+  onSources:payload=>{
+   const next=Array.isArray(payload?.sources)?payload.sources.filter(item=>{try{return ["http:","https:"].includes(new URL(item.url).protocol);}catch{return false;}}).slice(0,12):[];
+   if(next.length){progress.sources=next;renderProgressPanel();}
+  },
   onLedger:payload=>{renderClaimLedger(assistant,payload);buildBoard.ledger(assistant,payload);followChat();},
   onAssetPack:payload=>{renderAssetPack(assistant,payload);followChat();},
   onTerminalOutput:payload=>renderTerminalOutput(assistant,payload),
@@ -1498,6 +1526,8 @@ function turnStreamHandlers(assistant,body,onDone){
     assistant._gameArtifactUrl=null;
     assistant.querySelector('.claim-ledger[data-verdict="proven"]')?.remove();
    }
+   const doneSources=Array.isArray(meta.sourcesRead)&&meta.sourcesRead.length?meta.sourcesRead:Array.isArray(meta.sources)?meta.sources:[];
+   if(doneSources.length){progress.sources=doneSources.filter(item=>{try{return ["http:","https:"].includes(new URL(item.url).protocol);}catch{return false;}}).slice(0,12);renderProgressPanel();}
    buildBoard.finish(assistant,meta);return onDone?.(meta);
   }
  };
@@ -1732,6 +1762,8 @@ function reportCost(event,payload,missionId,epoch){
  let costUsd=null,kind=null,estimated=false;
  if(event==="status"&&payload.telemetry&&Number.isFinite(payload.telemetry.costUsd)){costUsd=payload.telemetry.costUsd;kind="model";estimated=payload.telemetry.costSource!=="provider";}
  else if(event==="activity"&&payload.kind==="workspace.asset_budget_updated"&&Number.isFinite(payload.details?.costUsd)){costUsd=payload.details.costUsd;kind="image";estimated=payload.details.costSource!=="provider";}
+ if(Number.isFinite(payload?.runCostUsd)&&payload.runCostUsd>=0){progress.costUsd=payload.runCostUsd;renderProgressPanel();}
+ else if(costUsd!==null){progress.costUsd=Math.round((progress.costUsd+costUsd)*10000)/10000;renderProgressPanel();}
  if(costUsd===null||!Number.isSafeInteger(payload.seq))return;
  window.dispatchEvent(new CustomEvent("nyaninja:cost",{detail:{missionId,epoch:epoch||"direct",seq:payload.seq,costUsd,kind,estimated}}));
 }
@@ -1750,7 +1782,7 @@ function parseSseFrame(frame){
  }
  return {event,data:data.join("\n")};
 }
-async function streamChat({message,history,image,webSearch,clientMessageId,signal,attach=null,onDelta,onStatus,onHeartbeat,onActivity,onPlan,onApprovalRequired,onReset,onDone,onHandoff,onScreenshot,onTerminalOutput,onLedger,onAssetPack,onArtifact}){
+async function streamChat({message,history,image,webSearch,clientMessageId,signal,attach=null,onDelta,onStatus,onHeartbeat,onActivity,onPlan,onApprovalRequired,onReset,onDone,onHandoff,onScreenshot,onSources,onTerminalOutput,onLedger,onAssetPack,onArtifact}){
  // Only an initial owner-triggered run may create a Mission. A reconnect must retain
  // the exact Mission identity it is attaching to and must never manufacture a new one.
  if(!attach)ensureActiveMissionId();
@@ -1811,6 +1843,7 @@ async function streamChat({message,history,image,webSearch,clientMessageId,signa
   else if(event==="handoff")onHandoff?.(payload);
   else if(event==="handoff_released")onHandoff?.({...payload,released:true});
   else if(event==="screenshot")onScreenshot?.(payload);
+  else if(event==="sources")onSources?.(payload);
   else if(event==="ledger")onLedger?.(payload);
   else if(event==="asset_pack")onAssetPack?.(payload);
   else if(event==="terminal_output")onTerminalOutput?.(payload);

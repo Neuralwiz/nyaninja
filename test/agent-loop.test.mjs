@@ -228,8 +228,26 @@ test('external tools are held for approval and never executed by the loop',async
 test('policy-denied tools are blocked without execution',async()=>{
  let executed=false; const registry=new ToolRegistry().register({name:'delete_data',description:'Delete',risk:'write',execute:async()=>{executed=true;}});
  const model={complete:async()=>({kind:'tool_calls',calls:[{name:'delete_data',arguments:{id:'x'}}]})};
- const result=await runAgent({runId:'run-3',goal:'Delete',model,registry,authorizeTool:async()=>({allowed:false,reason:'DENIED'}),answerPolicy,policy:runPolicy({maxSteps:1})});
- assert.equal(executed,false); assert.ok(result.receipts.some(x=>x.status==='blocked'));
+ const events=[];
+ const result=await runAgent({runId:'run-3',goal:'Delete',model,registry,authorizeTool:async()=>({allowed:false,reason:'DENIED'}),answerPolicy,policy:runPolicy({maxSteps:1}),onEvent:event=>events.push(event)});
+ assert.equal(executed,false); assert.ok(result.receipts.some(x=>x.status==='blocked'&&x.output?.reason==='DENIED'));
+ assert.ok(events.some(event=>event.type==='agent.tool_blocked'&&event.reason==='DENIED'));
+});
+
+test('blocked tools tell the model and the event stream why authorization failed',async()=>{
+ let turn=0; const seen=[];
+ const registry=new ToolRegistry().register({name:'browser_act',description:'Act',risk:'write',execute:async()=>{throw new Error('should not run');}});
+ const model={complete:async input=>{
+  turn++;
+  if(turn===1)return {kind:'tool_calls',calls:[{id:'act-1',name:'browser_act',arguments:{type:'click',ref:'e1'}}]};
+  seen.push(input.messages.filter(message=>message.role==='tool').map(message=>message.content));
+  return {kind:'final',text:'The click was blocked.'};
+ }};
+ const events=[];
+ const result=await runAgent({runId:'blocked-reason',goal:'Click',model,registry,authorizeTool:async()=>({allowed:false,reason:'BROWSER_APPROVAL_GATE_FAILED'}),answerPolicy,policy:runPolicy({maxSteps:3}),onEvent:event=>events.push(event)});
+ assert.equal(result.status,'completed');
+ assert.match(JSON.stringify(seen),/BROWSER_APPROVAL_GATE_FAILED/);
+ assert.ok(events.some(event=>event.type==='agent.tool_blocked'&&event.reason==='BROWSER_APPROVAL_GATE_FAILED'));
 });
 test('same run and exact arguments are idempotent across resumed attempts',async()=>{
  let executions=0; const registry=new ToolRegistry().register({name:'read_data',description:'Read',risk:'read',execute:async()=>{executions++;return {value:1};}});

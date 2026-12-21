@@ -156,12 +156,13 @@ test('Mission browser scope preflight and page action are serialized inside the 
   assert.match(source, /runBrowserExclusive\(operation\)/);
   assert.match(source, /executeBrowserScoped\(\{ code, missionFence \} = \{\}\)/);
   assert.match(source, /let scope = await this\.browserTabScopeStore\.get\(\{ missionFence \}\)/);
-  assert.match(source, /buildTabsProgram\(\{ op: "new_root" \}\)/);
-  assert.match(source, /const preflight = await this\.executeBrowserProgram\(code, guard\)/);
+  assert.match(source, /buildTabsProgram\(\{ op: "new_root", quick: true \}\)/);
+  assert.match(source, /buildScopedBrowserProgram\(\{ preflight: preflightCode, tool: code \}\)/);
   assert.match(source, /BROWSER_TAB_SCOPE_PREFLIGHT_FAILED/);
-  assert.match(source, /await this\.executeBrowserProgram\(code, guard\)/);
-  assert.match(source, /buildTabsProgram\(\{ op: "adopt_root" \}\)/, 'a recovered Browser Run page becomes the Mission root');
-  assert.match(source, /browserTabScopeStore\.set\(\{ scope: adoptedPayload\.scope, missionFence \}\)/);
+  assert.match(source, /payload\.scoped !== true/);
+  const pageAgent = await read('../src/adapters/browser/page-agent.mjs');
+  assert.match(pageAgent, /buildTabsProgram\(\{ op: 'adopt_root', quick: true \}\)/, 'a recovered Browser Run page becomes the Mission root');
+  assert.match(source, /browserTabScopeStore\.set\(\{ scope: payload\.scope, missionFence \}\)/);
   assert.doesNotMatch(api, /executionAgent\.executeBrowser\(/, 'Worker browser lanes must not bypass Mission-scoped execution');
 });
 

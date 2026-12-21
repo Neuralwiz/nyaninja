@@ -48,6 +48,9 @@ test('interactive website tasks are escalated while explanatory WebAgent questio
   assert.equal(isBrowserExecutionRequest('Can you open my chess website and play a match?'), true);
   assert.equal(isBrowserExecutionRequest('Find my Sovereign Chess service in Railway'), true);
   assert.equal(chatModelForMessage({ message: 'Find my Sovereign Chess service in Railway' }), 'grok-4.7');
+  const liveGithubIssues = 'gå till github.com/cloudflare/agents, öppna Issues och hämta titel och nummer';
+  assert.equal(isBrowserExecutionRequest(liveGithubIssues), true);
+  assert.equal(chatAgentPolicy({ message: liveGithubIssues }).maxRunCostUsd, 2);
   const simpleBrowserGame = 'Play a simple game in my browser';
   assert.equal(isQuickBoundedGameRequest(simpleBrowserGame), true);
   assert.equal(chatModelForMessage({ message: simpleBrowserGame }), 'grok-4.7');
@@ -55,6 +58,9 @@ test('interactive website tasks are escalated while explanatory WebAgent questio
   const browserPolicy = chatAgentPolicy({ message: simpleBrowserGame });
   assert.equal(browserPolicy.maxSteps, 100);
   assert.equal(browserPolicy.maxToolCalls, 300);
+  assert.equal(browserPolicy.maxContextImages, 2);
+  assert.equal(browserPolicy.maxRunCostUsd, 2);
+  assert.equal(chatAgentPolicy({ message: 'Explain DNS' }).maxRunCostUsd, 0);
 });
 
 test('pending repair verification resumes only for a project continuation, not ordinary questions', () => {
