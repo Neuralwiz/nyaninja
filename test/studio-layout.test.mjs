@@ -721,7 +721,7 @@ test("Chat activity styling inherits the Studio design tokens", () => {
 test("Studio conversation styling lives in one stylesheet, with context on the composer", () => {
   assert.doesNotMatch(markup, /experience\.css/, "the old override layer is gone");
   assert.match(cssSource, /--chat-max: 760px/);
-  assert.match(cssSource, /--studio-panel-width: clamp\(360px, 38vw, 640px\)/);
+  assert.match(cssSource, /--studio-panel-width: clamp\(440px, 52vw, 960px\)/);
   assert.equal(decl(".chat-message.assistant", "padding-left"), "0");
   assert.equal(decl(".chat-message .speaker", "display"), "none", "repeated role labels do not clutter the conversation");
   assert.match(cssSource, /\.send, \.attach-screenshot \{ width: 44px; min-width: 44px; height: 44px;/);

@@ -160,13 +160,13 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch,
     const files = [];
     for (const entry of manifest.files) {
       const blob = await api(base + '/git/blobs/' + encodeURIComponent(entry.sha));
+      const compact = typeof blob?.content === 'string' ? blob.content.replace(/\s+/g, '') : '';
       if (blob?.sha?.toLowerCase() !== entry.sha.toLowerCase() ||
-          blob?.encoding !== 'base64' || blob?.size !== entry.size || typeof blob.content !== 'string' ||
-          blob.content.length > Math.ceil((entry.size + 2) / 3) * 4 + 8 ||
-          !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?\s*$/.test(blob.content)) {
+          blob?.encoding !== 'base64' || blob?.size !== entry.size || typeof blob?.content !== 'string' ||
+          compact.length > Math.ceil(entry.size / 3) * 4 ||
+          !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(compact)) {
         fail('GITHUB_SNAPSHOT_BLOB_RESPONSE_INVALID');
       }
-      const compact = blob.content.replace(/\s/g, '');
       const bytes = Buffer.from(compact, 'base64');
       if (bytes.length !== entry.size || bytes.toString('base64') !== compact) {
         fail('GITHUB_SNAPSHOT_BLOB_SIZE_OR_ENCODING_MISMATCH');
@@ -243,12 +243,13 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch,
     const [owner, name] = manifest.repository.split('/');
     const blob = await api('/repos/' + encodeURIComponent(owner) + '/' +
       encodeURIComponent(name) + '/git/blobs/' + encodeURIComponent(entry.sha));
+    // GitHub wraps blob base64 at 60 characters. Bound the decoded payload, not the wrapped text.
+    const encoded = typeof blob?.content === 'string' ? blob.content.replace(/\s+/g, '') : '';
     if (blob?.sha?.toLowerCase() !== entry.sha.toLowerCase() || blob?.encoding !== 'base64' ||
         !Number.isSafeInteger(blob?.size) || blob.size !== entry.size ||
-        typeof blob.content !== 'string' || blob.content.length > Math.ceil((entry.size + 2) / 3) * 4 + 8) {
+        typeof blob?.content !== 'string' || encoded.length > Math.ceil(entry.size / 3) * 4) {
       fail('GITHUB_REPOSITORY_FILE_BLOB_MISMATCH');
     }
-    const encoded = blob.content.replace(/\s+/g, '');
     if (encoded.length % 4 !== 0 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) {
       fail('GITHUB_REPOSITORY_FILE_ENCODING_INVALID');
     }
