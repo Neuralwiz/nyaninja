@@ -65,7 +65,7 @@ import { explorationNotRun, explorationStatusLabel, isExplorationOnlyEvidence, r
 import { runArtifactPlaytest } from '../adapters/game/artifact-playtest.mjs';
 import { extractGameClaims, compactLedger, ledgerRepairBrief } from '../core/game-claim-ledger.mjs';
 import { validateGameRequirementContract, assertGameDesignReady, isGameWorkIntent } from '../core/game-requirement-contract.mjs';
-import { isProjectStatusRequest, renderCurrentProjectTask, resolveCurrentProjectTask, withCurrentProjectStatusAnswerPolicy } from '../core/current-project-task.mjs';
+import { isProjectStatusRequest, renderCurrentProjectTask, resolveCurrentProjectTask, withCurrentProjectStatusAnswerPolicy, inspectionStillValid } from '../core/current-project-task.mjs';
 import { validateRequirementContract } from '../core/requirement-contract.mjs';
 import { observeGameBuild, gameFeedback, createProjectFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, playtestStatusLabel, createGameRuntimeKitTool, createGameMomentsTool, createSlotDesignMathTool, needsClosingRetest, closingRetestReceipt } from './game-proof-integration.mjs';
 import { createNyaNinjaRuntime } from '../core/runtime.mjs';
@@ -5034,13 +5034,37 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const sourceDiagnoseFirst = registry.get('github_diagnose_source')?.availability === true &&
     (isOwnProductSourceRequest(policyMessage) || isRepositoryEngineeringRequest(policyMessage) ||
       isBoundedSourceInspectRequest(policyMessage));
-  const initialInspection = !inspectExisting
+  const priorInspectReceipts = [];
+  for (const event of Array.isArray(missionContext?.events) ? missionContext.events : []) {
+    if (event?.type !== 'mission.agent_activity') continue;
+    for (const item of event.payload?.items ?? []) {
+      const toolName = item?.details?.toolName;
+      if (!toolName || !/^(workspace_analyze_project|workspace_analyze_product_experience|game_inspect_project)$/.test(toolName)) continue;
+      if (item?.activityType !== 'agent.tool_completed' && item?.activityType !== 'agent.tool_reused') continue;
+      priorInspectReceipts.push({
+        kind: 'tool', status: 'ok', name: toolName,
+        output: {
+          workspaceRevision: Number.isSafeInteger(item?.details?.revision) ? item.details.revision
+            : Number.isSafeInteger(item?.details?.workspaceRevision) ? item.details.workspaceRevision : null
+        }
+      });
+    }
+  }
+  let initialInspection = !inspectExisting
     ? (sourceDiagnoseFirst ? 'github_diagnose_source' : null)
     : engineering ? 'workspace_analyze_project'
     : currentProjectTask?.statusRequest ? currentProjectTask.inspection
     : currentProjectTask?.kind === 'product' || currentProjectTask?.kind === 'mixed' ? 'workspace_analyze_project'
     : isGameWorkIntent(gameGoal) && /\b(?:improve|continue|fix|repair|expand|develop|fortsätt|vidare|utveckla|förbättra|reparera|fixa)\b/i.test(policyMessage)
       ? 'game_inspect_project' : null;
+  // A successful inspect at this workspace revision is still current — do not force another.
+  if (initialInspection && initialInspection !== 'github_diagnose_source' &&
+      inspectionStillValid(priorInspectReceipts, {
+        inspection: initialInspection,
+        workspaceRevision: chatWorkspaceRevision
+      })) {
+    initialInspection = null;
+  }
   let remainingUsd = Number.isFinite(agentGrant?.remainingUsd) ? agentGrant.remainingUsd : null;
   if (projectCoordinator && missionId && typeof projectCoordinator.getMissionModelCostBudget === 'function') {
     try {
@@ -5269,6 +5293,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       // Inspection verifies an expected hash against current project metadata before
       // reading bytes. Never replay a past success after a replacement or deletion.
       if (tool === 'game_asset_inspect') return currentAssetDigest('game');
+      if (tool === 'workspace_analyze_project' || tool === 'workspace_analyze_product_experience' ||
+          tool === 'game_inspect_project') {
+        const revision = await readRevision();
+        if (!Number.isSafeInteger(revision) || revision < 0) throw new Error('CHECK_REVISION_UNKNOWN');
+        return createHash('sha256').update(tool + ':workspace-revision:' + revision).digest('hex');
+      }
       if (tool !== 'project_build') return null;
       // The design gate can run before R2 is configured. Registering a valid
       // contract must invalidate a previous refusal at the same text revision.

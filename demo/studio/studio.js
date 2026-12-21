@@ -41,7 +41,13 @@ function offerPreviewInspection(patch){
  button.hidden=false;
 }
 function clearPreviewInspectionOffer(){pendingInspection=null;const button=document.getElementById("previewInspect");if(button)button.hidden=true;}
-function setPreviewState(label,tone="working"){const state=$("#previewState");state.textContent=label;state.dataset.tone=tone;}
+function setPreviewState(label,tone="working"){
+ const state=$("#previewState");if(!state)return;
+ const text=String(label||"").trim();
+ state.textContent=text;state.dataset.tone=tone;
+ // Success/idle chips are noise once the frame is open; keep warnings and errors visible.
+ state.hidden=!text||(tone==="success"&&!/fel|error|kräver|stopp/i.test(text));
+}
 /** The header pill is the one global live state. */
 function setOperatorState(label,tone="working"){
  const header=$("#headerOperatorState");if(!header)return;
@@ -59,7 +65,10 @@ function syncPlayChatChrome(){
  const expanded=studio.classList.contains("preview-expanded");
  toggle.hidden=!(preview&&(expanded||playChatViewportIsPhone()));
  const open=studio.classList.contains("play-chat-open");
- toggle.textContent=open?"Dölj chatten":"Chatt";
+ const label=toggle.querySelector(".play-chat-label");
+ const caption=open?"Dölj chatten":"Chatt";
+ if(label)label.textContent=caption;
+ toggle.title=caption;
  toggle.setAttribute("aria-pressed",open?"true":"false");
  toggle.setAttribute("aria-label",open?"Dölj chatten":"Visa chatten");
 }
@@ -74,6 +83,12 @@ function setPreviewExpanded(expanded){
  const studio=$("#studio"),button=$("#expandProjectPreview");
  studio.classList.toggle("preview-expanded",expanded);
  button.setAttribute("aria-pressed",expanded?"true":"false");
+ button.setAttribute("aria-label",expanded?"Återställ förhandsvisningen":"Utöka förhandsvisningen");
+ button.title=expanded?"Återställ":"Helskärm";
+ const enter=button.querySelector(".preview-expand-enter"),exit=button.querySelector(".preview-expand-exit");
+ const label=button.querySelector(".preview-expand-label");
+ if(enter)enter.hidden=expanded;if(exit)exit.hidden=!expanded;
+ if(label)label.textContent=expanded?"Återställ":"Utöka";
  button.setAttribute("aria-label",expanded?"Återställ förhandsvisningen":"Utöka förhandsvisningen");
  button.querySelector("span").textContent=expanded?"Återställ":"Utöka";
  if(expanded)setPlayChatOpen(!playChatViewportIsPhone());
@@ -984,6 +999,7 @@ function renderTurnMeta(turn){
  turn.meta.title=formatClock(elapsed);
  if(turn===activeTurn&&!pendingHandoff)setOperatorState(stale?"Ingen signal":"Arbetar · "+formatClock(elapsed),stale?"warning":"working");
 }
+const INSPECT_TOOLS=/^(workspace_(list_files|read_file|search|analyze)|game_inspect_project)$/;
 function addTurnStep(turn,{text,state="working",group=null,toolName=null,subject=null,at=Date.now()}){
  const last=turn.steps.lastElementChild;
  if(last&&last._text===text&&last.dataset.state===state)return last;
@@ -993,6 +1009,19 @@ function addTurnStep(turn,{text,state="working",group=null,toolName=null,subject
   last.querySelector(".turn-step-label").textContent=grouped;last._text=grouped;last.dataset.state=state;
   if((state==="working"||state==="waiting")&&!turn.open.includes(last))turn.open.push(last);
   else if(state!=="working"&&state!=="waiting")turn.open=turn.open.filter(li=>li!==last);
+  followChat();return last;
+ }
+ // Same-family project inspects stack into one expandable line instead of a noisy ladder.
+ if(toolName&&INSPECT_TOOLS.test(toolName)&&last&&INSPECT_TOOLS.test(last._toolName||"")&&
+    (last.dataset.state==="working"||last.dataset.state==="done"||last.dataset.state===state)){
+  last._inspectCount=(last._inspectCount||1)+1;
+  const subjects=[...new Set([last._subject,subject].filter(Boolean))].slice(0,2);
+  const grouped=last._inspectCount===1?(text||"Tittar i projektet")
+   :"Tittar i projektet · "+last._inspectCount+" steg"+(subjects.length?" · "+subjects.join(", "):"");
+  last.querySelector(".turn-step-label").textContent=grouped;
+  Object.assign(last,{_text:grouped,_toolName:toolName,_subject:subject||last._subject});
+  last.dataset.state=state==="working"||last.dataset.state==="working"?"working":state;
+  if((state==="working"||state==="waiting")&&!turn.open.includes(last))turn.open.push(last);
   followChat();return last;
  }
  const li=document.createElement("li");li.className="turn-step";li.dataset.state=state;

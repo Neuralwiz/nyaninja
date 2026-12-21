@@ -754,7 +754,7 @@ test('project chat history is restored only through the matching owner cookie', 
       payload: {
         runId: 'run-interrupted', attemptId: 'attempt-interrupted',
         firstActivityIndex: 1, lastActivityIndex: 1,
-        items: [{ index: 1, activityType: 'agent.step_started', label: 'Agenten planerar nästa steg', tone: 'working', details: { step: 1 } }]
+        items: [{ index: 1, activityType: 'agent.step_started', label: 'Nästa steg', tone: 'working', details: { step: 1 } }]
       }
     }
   ];
@@ -797,7 +797,7 @@ test('project chat history is restored only through the matching owner cookie', 
   });
   assert.equal(result.body.mission.missionId, missionId);
   assert.deepEqual(result.body.activity.map(item => [item.kind, item.label, item.details.step]), [
-    ['agent.step_started', 'Agenten planerar nästa steg', 1]
+    ['agent.step_started', 'Nästa steg', 1]
   ]);
 });
 

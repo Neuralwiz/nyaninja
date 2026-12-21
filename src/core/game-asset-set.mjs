@@ -34,6 +34,9 @@ const SPRITE_KINDS = new Set(['character', 'enemy', 'prop', 'vfx', 'icon']);
 export function backgroundDirective(kind) {
   if (SPRITE_KINDS.has(kind)) return 'ISOLATED GAME SPRITE: exactly one subject, whole body/object fully inside the frame with about 10% empty margin, centred, on a perfectly flat, uniform, pure magenta (#FF00FF) background. No floor, no ground plane, no cast shadow on the background, no gradient, no vignette, no frame, no text, no magenta anywhere on the subject.';
   if (kind === 'tileset') return 'SEAMLESS TILE: a top-down texture that fills the entire square frame edge to edge and wraps seamlessly on all four sides. No objects cut by the edges, no vignette, no lighting falloff, no perspective, no border.';
+  if (kind === 'background' || kind === 'environment') {
+    return 'FULL SCENE BACKGROUND: paint a complete game environment that fills the entire frame edge to edge. Coherent lighting direction, readable depth (foreground / midground / background), tangible materials and atmosphere. No flat magenta or pure pink key colour anywhere, no chroma-key matte, no UI chrome, no watermark, no text, no empty void. Keep silhouette hierarchy clear so characters can read against the scene.';
+  }
   return '';
 }
 const safeCode = error => {

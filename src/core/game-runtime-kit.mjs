@@ -196,7 +196,8 @@ export function installNyaKit(root) {
     let alphaBorder = 0;
     for (let x = 0; x < w; x += step) if (data[(x) * 4 + 3] < 16) alphaBorder++;
     if (alphaBorder > (w / step) * 0.6) return { keyed: false, hadAlpha: true, key, borderUniformity, removed: 0 };
-    if (borderUniformity < 0.55) return { keyed: false, hadAlpha: false, key, borderUniformity, removed: 0 };
+    // JPEG chroma keys often drift; allow slightly busier borders before bail-out.
+    if (borderUniformity < 0.45) return { keyed: false, hadAlpha: false, key, borderUniformity, removed: 0 };
     const visited = new Uint8Array(w * h);
     const stack = [];
     const pushIf = (x, y) => { if (x < 0 || y < 0 || x >= w || y >= h) return; const p = y * w + x; if (visited[p]) return; if (dist(p * 4) < tol + soft) { visited[p] = 1; stack.push(p); } };
@@ -623,7 +624,7 @@ export function installNyaKit(root) {
     const l = lightLayer.getContext('2d');
     l.globalCompositeOperation = 'source-over';
     l.clearRect(0, 0, w, h);
-    l.fillStyle = o.ambient || 'rgba(8,6,14,0.78)';
+    l.fillStyle = o.ambient || 'rgba(10,11,14,0.72)';
     l.fillRect(0, 0, w, h);
     l.globalCompositeOperation = 'destination-out';
     const t = now() / 1000;
@@ -655,7 +656,7 @@ export function installNyaKit(root) {
     for (const b of fogBlobs) {
       const x = ((b.x + t * b.v) % (w + b.s * 2)) - b.s;
       const g = ctx.createRadialGradient(x, b.y, 0, x, b.y, b.s);
-      g.addColorStop(0, o.color || 'rgba(170,160,190,0.10)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+      g.addColorStop(0, o.color || 'rgba(180,176,168,0.09)'); g.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = g; ctx.fillRect(x - b.s, b.y - b.s, b.s * 2, b.s * 2);
     }
     ctx.restore();

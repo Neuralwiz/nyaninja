@@ -117,6 +117,20 @@ export function hasCurrentProjectInspection(receipts, inspection = null) {
   );
 }
 
+/** True when a prior successful inspect still matches the workspace revision. */
+export function inspectionStillValid(receipts, { inspection = null, workspaceRevision = null } = {}) {
+  const rows = Array.isArray(receipts) ? receipts : [];
+  return rows.some(receipt => {
+    if (receipt?.kind !== 'tool' || receipt.status !== 'ok') return false;
+    if (!(receipt.name === inspection || INSPECTION_TOOLS.has(receipt.name))) return false;
+    if (!Number.isSafeInteger(workspaceRevision)) return true;
+    const seen = receipt.output?.workspaceRevision ?? receipt.output?.projectIntelligence?.workspaceRevision ??
+      receipt.output?.revision ?? receipt.input?.workspaceRevision ?? null;
+    if (!Number.isSafeInteger(seen)) return true;
+    return seen === workspaceRevision;
+  });
+}
+
 const LEFTOVER_LABEL = /\b(?:leftover|kvarleva|kvarlämnat|tidigare spel|gammalt(?:a)? (?:rot-)?spel(?:et)?|rot-spel(?:et)?|root game)\b/i;
 const INVENTORY_AS_STATUS = /\b(?:game\.js|index\.html|nyaninja-kit(?:\.js)?|nyaninja-moments(?:\.js)?|binära tillgångar|binary assets)\b/i;
 const VERSIONED_INVENTORY = /\bv(?:ersion)?\s*\d+\b/i;

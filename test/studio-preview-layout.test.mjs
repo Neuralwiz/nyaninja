@@ -20,8 +20,8 @@ test('expanded Studio preview has one edge-to-edge scene contract', () => {
     'closing Studio returns the phone chat even while the game preview stays loaded');
   assert.match(css, /html\.keyboard-open\s+\.studio\.studio-open\.preview-active\.play-chat-open\s+\.operator\s*\{[^}]*var\(--vvbottom/s,
     'the phone play-chat sheet follows the visual viewport when the keyboard opens');
-  assert.match(css, /\.studio\.preview-active\.play-chat-open\s+\.project-preview\s+\.play-chat-toggle[\s\S]*?top:\s*max\(8px,\s*calc\(var\(--safe-top\)\s*\+\s*8px\)\);/,
-    'phone hide-chat control stays in the visible game strip above the chat sheet');
+  assert.match(css, /\.preview-chrome \{/,
+    'preview controls share one compact glass chrome strip');
   assert.match(css, /\.studio\.preview-expanded\s+\.scene\s*\{[^}]*position:\s*fixed;/s,
     'expanded preview must escape the Studio rail and anchor to the viewport');
   assert.match(css, /\.studio\.preview-expanded\s+\.scene\s*\{[^}]*transform:\s*none;/s,
@@ -34,8 +34,9 @@ test('expanded Studio preview has one edge-to-edge scene contract', () => {
 });
 
 test('expanded mobile preview controls remain thumb-sized and safe-area aware', () => {
-  assert.match(css, /\.studio\.preview-expanded \.preview-exit\s*\{[^}]*min-height:\s*44px/s);
-  assert.match(css, /\.studio\.preview-expanded \.preview-expand\s*\{[^}]*min-width:\s*44px;\s*min-height:\s*44px/s);
-  assert.match(css, /\.studio\.preview-expanded \.preview-exit\s*\{\s*left:\s*max\(12px,\s*env\(safe-area-inset-left,\s*0px\)\)/);
-  assert.match(css, /\.studio\.preview-expanded \.preview-expand\s*\{\s*right:\s*max\(12px,\s*env\(safe-area-inset-right,\s*0px\)\)/);
+  assert.match(css, /@media \(max-width: 700px\), \(pointer: coarse\) \{[\s\S]*?\.preview-expand, \.preview-exit, \.play-chat-toggle \{[\s\S]*?var\(--control-touch\)/);
+  assert.match(css, /\.studio\.preview-expanded \.project-preview \.preview-chrome \{[\s\S]*?safe-area-inset-top/);
+  assert.match(css, /\.studio\.preview-expanded \.project-preview \.preview-chrome \{[\s\S]*?safe-area-inset-right/);
+  assert.match(css, /\.preview-exit-full,\s*\n\.preview-exit-short,\s*\n\.preview-expand-label,\s*\n\.play-chat-label \{ display: none; \}/,
+    'preview chrome is icon-first; text labels stay for accessibility only');
 });
