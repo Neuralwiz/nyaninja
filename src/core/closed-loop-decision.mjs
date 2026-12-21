@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
+import { composeObservationWorkingSet, formatObservationWorkingSet } from './investigation-target.mjs';
 
 export const CLOSED_LOOP_DECISION_SCHEMA = 'nyaninja/closed-loop-decision/v1';
 
@@ -178,7 +179,9 @@ export function composeMissionIntelligence({
   engineering = null,
   continuation = null,
   remainingUsd = null,
-  capability = null
+  capability = null,
+  repository = null,
+  sourceCommitSha = null
 } = {}) {
   const verification = verifierStatus(receipts);
   const experiment = twinStatus(receipts);
@@ -191,6 +194,13 @@ export function composeMissionIntelligence({
   })) : [];
   const engineeringNext = text(engineering?.next, 40);
   const stalled = Number.isSafeInteger(stalledSteps) ? Math.max(0, stalledSteps) : 0;
+  const observations = composeObservationWorkingSet({
+    receipts, workspaceRevision, repository, sourceCommitSha
+  });
+  const lastReadRepeated = Boolean(lastTool && observations.radar.repeatedIdenticalReads > 0 &&
+    ['workspace_read_file', 'mission_workspace_read', 'workspace_search',
+      'github_inspect_public_source', 'github_inspect_source'].includes(lastTool.name) &&
+    observations.retained.some(item => item.receiptId && item.receiptId === lastTool.id));
 
   let nextAction = 'observe';
   if (unknownWrite) nextAction = 'reconcile';
@@ -198,10 +208,16 @@ export function composeMissionIntelligence({
   else if (engineeringNext === 'diagnose') nextAction = 'diagnose';
   else if (engineeringNext === 'verify' || engineeringNext === 'review_check_inputs') nextAction = 'verify';
   else if (stalled >= 3) nextAction = 'change_strategy';
+  else if (lastReadRepeated && !open.length) nextAction = 'reuse_observations';
   else if (open.length) nextAction = 'advance_plan';
   else if (capability?.nextAction === 'report_known_blocker') nextAction = 'report_known_blocker';
   else if (capability?.nextAction === 'use_authorized_identity') nextAction = 'use_authorized_identity';
   else if (capability?.nextAction === 'diagnose' && !lastTool) nextAction = 'diagnose';
+  else if (observations.knowledgeGaps.includes('source_not_read') && !lastTool) nextAction = 'diagnose';
+  else if (observations.knowledgeGaps.includes('source_contradicted')) nextAction = 'diagnose';
+  else if (observations.knowledgeGaps.includes('check_failed')) nextAction = 'diagnose';
+  else if (observations.knowledgeGaps.includes('check_missing_after_write')) nextAction = 'verify';
+  else if (observations.knowledgeGaps.includes('stale_observations_need_reread')) nextAction = 'observe';
   else if (verification.status === 'failed') nextAction = 'diagnose';
   else if (verification.status !== 'passed' && lastTool) nextAction = 'verify';
   else if (verification.status === 'passed' && !open.length) nextAction = 'review';
@@ -217,8 +233,15 @@ export function composeMissionIntelligence({
       remainingUsd: Number.isFinite(remainingUsd) ? remainingUsd : null,
       capabilityNextAction: text(capability?.nextAction, 40),
       cheapestDiagnostic: text(capability?.cheapestDiagnostic, 64),
-      knownBlockerCount: Array.isArray(capability?.blockers) ? capability.blockers.length : 0
+      knownBlockerCount: Array.isArray(capability?.blockers) ? capability.blockers.length : 0,
+      repository: observations.identity.repository,
+      commitSha: observations.identity.commitSha,
+      retainedObservationCount: observations.radar.retainedCount,
+      invalidatedObservationCount: observations.radar.invalidatedCount,
+      repeatedIdenticalReads: observations.radar.repeatedIdenticalReads,
+      knowledgeGaps: observations.knowledgeGaps
     },
+    observations,
     understand: {
       unknownWrite: Boolean(unknownWrite),
       unknownReceiptId: unknownWrite?.id ?? null,
@@ -273,12 +296,15 @@ export function formatMissionIntelligence(snapshot) {
               ? 'A known capability blocker is already evidenced. Do not spend more model calls repeating the same failed path. Report the exact blocker unless a materially different authorized route exists.'
           : snapshot.execute.nextAction === 'use_authorized_identity'
               ? 'Unauthenticated GitHub reads are rate-limited. Use the authorized project installation identity for the same public read. Do not bypass the rate limit.'
+          : snapshot.execute.nextAction === 'reuse_observations'
+              ? 'The last source read repeated an observation that is still valid. Reuse the retained receipt and continue the next unmet information need. Do not re-read the same unchanged file.'
               : 'Re-observe the current project state before claiming completion.',
     'Open plan: ' + open + '.',
     'Last tool: ' + (snapshot.observe.lastTool ?? 'none') + ' (' + (snapshot.observe.lastToolStatus ?? 'none') + ').',
     snapshot.observe.cheapestDiagnostic
       ? 'Cheapest diagnostic: ' + snapshot.observe.cheapestDiagnostic + '. Known blockers: ' + (snapshot.observe.knownBlockerCount ?? 0) + '.'
       : null,
+    formatObservationWorkingSet(snapshot.observations),
     'Verification: ' + snapshot.verify.status + '. Learning: ' + snapshot.learn.status + '. Experiment: ' + snapshot.experiment.status + '.',
     ...(Number.isFinite(snapshot.observe.remainingUsd)
       ? ['Remaining model budget: $' + snapshot.observe.remainingUsd.toFixed(4) + '. Reduce context, output or tool scope before stopping; never raise the owner ceiling.']

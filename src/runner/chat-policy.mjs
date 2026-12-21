@@ -1,5 +1,18 @@
 import { runPolicy } from '../core/agent-loop.mjs';
 import { isGameWorkIntent } from '../core/game-requirement-contract.mjs';
+import {
+  isGameContinuationRequest,
+  isNewGameCreationRequest,
+  resolveCreativeGameGoal,
+  shouldForkNewProject
+} from '../core/project-creation-intent.mjs';
+
+export {
+  isGameContinuationRequest,
+  isNewGameCreationRequest,
+  resolveCreativeGameGoal,
+  shouldForkNewProject
+};
 
 const TOOL_LABELS = Object.freeze({
   search_web: 'Söker på webben', x_search: 'Söker på X', web_read: 'Läser en webbsida', browser_read: 'Läser sidan i webbläsaren', terminal_exec: 'Arbetar i den isolerade Linux-miljön',
@@ -91,10 +104,19 @@ function isGameEngineeringIntent(value = '') {
 }
 
 /** Repository work must retain engineering tools even when the owner asks to investigate first. */
+/** Defect reports that clearly involve code/runtime surfaces, even without an explicit repo noun. */
+function isEngineeringDefectReport(message = '') {
+  const value = String(message ?? '');
+  const failure = /\b(?:failing|fails|failed|broken|regres\w*|crash(?:es|ed)?|exception|stack\s*trace|typeerror|referenceerror|timeout|500|404|ci\b|build\s+fail|test\s+fail|felar|kraschar|går\s+sönder|fungerar\s+inte|returnerar\s+\d{3})\b/i.test(value);
+  const surface = /\b(?:test|build|ci|api|endpoint|route|handler|button|form|page|server|worker|deploy|npm|node|typescript|javascript|tsx?|mjs|css|html|file|fil(?:en|er)?|kod|function|funktion|module|modul|checkout|login|auth|webhook|health)\b/i.test(value);
+  return failure && surface;
+}
+
 export function isRepositoryEngineeringRequest(message = '') {
   const value = String(message ?? '');
-  return /(?:\b(?:repo(?:sitory|t)?|github|codebase|kodbas\w*|källkod\w*|source code)\b|\bnyaninja\b)/i.test(value) &&
+  const namedRepoWork = /(?:\b(?:repo(?:sitory|t)?|github|codebase|kodbas\w*|källkod\w*|source code)\b|\bnyaninja\b)/i.test(value) &&
     /\b(?:undersök\w*|granska\w*|analysera\w*|fixa\w*|reparera\w*|utveckla\w*|optimera\w*|testa\w*|implementera\w*|inspect|investigate|review|analyze|fix|repair|develop|refactor|implement|test|debug)\b/i.test(value);
+  return namedRepoWork || isEngineeringDefectReport(value);
 }
 
 /** Own-product source work targets Neuralwiz/nyaninja, not the current Studio workspace. */
@@ -182,7 +204,13 @@ export function missionPolicyMessage({message='',ownerGoal='',hasMission=false,r
   const current=String(message??'').trim();
   const original=String(ownerGoal??'').trim();
   if(!hasMission||!original||original===current)return current;
-  if(!resumed&&!shouldResumeRepairVerification(current))return current;
+  // Keep engineering context for defect follow-ups inside an open engineering Mission.
+  if(!resumed&&!shouldResumeRepairVerification(current)){
+    if(missionKeepsEngineeringCatalog(original)&&(isEngineeringDefectReport(current)||isRepositoryEngineeringRequest(current))){
+      return original+'\n'+current;
+    }
+    return current;
+  }
   return original+'\n'+current;
 }
 
@@ -261,8 +289,9 @@ export function chatReasoningEffort({ message = '' } = {}) {
 export function composeAdaptiveResourcePlan({
   message = '', ownerGoal = '', remainingUsd = null, webSearch = false
 } = {}) {
+  const hasMission = Boolean(String(ownerGoal ?? '').trim());
   const policyMessage = missionPolicyMessage({
-    message, ownerGoal, hasMission: Boolean(String(ownerGoal ?? '').trim()), resumed: false
+    message, ownerGoal, hasMission, resumed: false
   }) || String(message ?? '');
   const remaining = Number.isFinite(remainingUsd) ? remainingUsd : null;
   const tightBudget = remaining != null && remaining <= 0.25;
@@ -271,8 +300,11 @@ export function composeAdaptiveResourcePlan({
     (!ownerGoal || isDirectKnowledgeQuestion(ownerGoal) || isSimpleConversation(ownerGoal));
   const inspect = !simple && isBoundedSourceInspectRequest(policyMessage);
   const research = !simple && isPublicResearchRequest(policyMessage, { ownerGoal });
-  const repairLike = isRepositoryEngineeringRequest(policyMessage) || isGameTaskRequest(policyMessage) ||
-    isBrowserExecutionRequest(policyMessage) ||
+  // An open engineering Mission keeps the full catalog for short defect follow-ups.
+  const openEngineeringMission = hasMission && missionKeepsEngineeringCatalog(ownerGoal) &&
+    !isDirectKnowledgeQuestion(message) && !isSimpleConversation(message);
+  const repairLike = openEngineeringMission || isRepositoryEngineeringRequest(policyMessage) ||
+    isGameTaskRequest(policyMessage) || isBrowserExecutionRequest(policyMessage) ||
     /\b(?:repair|fix|implement|build|debug|reparera|implementera|bygg)\b/i.test(policyMessage);
   const compact = tightBudget && !simple && !inspect && !research && !repairLike;
   const expert = chatModelForMessage({ message: policyMessage }) === 'grok-4.7';

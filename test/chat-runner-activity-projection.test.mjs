@@ -47,13 +47,13 @@ test('projects durable Runner task settlements into the matching chat run activi
 
   assert.equal(activity.length, 2);
   assert.deepEqual(activity.map(item => item.kind), ['mission.task_completed', 'mission.task_completed']);
-  assert.equal(activity[0].label, 'Runner-uppgift verifierad');
+  assert.equal(activity[0].label, 'Bakgrundsuppgift verifierad');
   assert.equal(activity[0].tone, 'success');
   assert.equal(activity[0].details.taskId, 'task-build');
   assert.equal(activity[0].details.runnerJobId, 'runner-job-123');
   assert.equal(activity[0].details.artifactDigest, digest());
   assert.equal(activity[0].details.verificationStatus, 'passed');
-  assert.equal(activity[1].label, 'Runner-uppgift klar · verifieringen misslyckades');
+  assert.equal(activity[1].label, 'Bakgrundsuppgift klar · verifieringen misslyckades');
   assert.equal(activity[1].tone, 'error');
 });
 

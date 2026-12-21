@@ -1,3 +1,5 @@
+import { composeObservationWorkingSet, formatObservationWorkingSet } from './investigation-target.mjs';
+
 /**
  * Working memory for long agent missions (80–100 steps).
  *
@@ -207,8 +209,9 @@ export function missionBrief(memory, receipts, { step, maxSteps, toolCalls, maxT
         '. For claims of external work, inspect relevant receipts or perform targeted verification. Pure reasoning does not require a tool. Do not repeat work solely to obtain a receipt.']
       : []),
     'Progress: step ' + step + ' of ' + maxSteps + ', ' + toolCalls + ' of ' + maxToolCalls + ' tool calls used, ' + Math.round((elapsedMs ?? 0) / 1000) + ' s elapsed.',
-    'Receipts so far (newest last):\n' + (receiptDigest(receipts) || '(none)')
-  ].join('\n\n');
+    'Receipts so far (newest last):\n' + (receiptDigest(receipts) || '(none)'),
+    formatObservationWorkingSet(composeObservationWorkingSet({ receipts }))
+  ].filter(Boolean).join('\n\n');
 }
 
 /** Visible summary of unfinished work, appended to an answer that ends with open steps. */

@@ -26,11 +26,25 @@ export function productSourceCheckoutCommand({ repository = PRODUCT_REPOSITORY, 
     '  rm -rf "$ROOT"',
     '  git clone --depth 50 "https://github.com/${REPO}.git" "$ROOT"',
     'fi',
-    'git -C "$ROOT" remote set-url origin "https://github.com/${REPO}.git"',
-    'git -C "$ROOT" fetch --depth 50 origin "$REF"',
-    'git -C "$ROOT" checkout --detach FETCH_HEAD',
-    'if [ "$(git -C "$ROOT" rev-parse --is-shallow-repository)" = true ]; then',
-    '  git -C "$ROOT" fetch --deepen=50 origin || true',
+    'CURRENT_REMOTE="$(git -C "$ROOT" remote get-url origin 2>/dev/null || true)"',
+    'CURRENT_HEAD="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)"',
+    'DIRTY="$(git -C "$ROOT" status --porcelain | wc -l | tr -d " ")"',
+    'if [ "$CURRENT_HEAD" = "$REF" ] && [ "$DIRTY" = 0 ] && printf "%s" "$CURRENT_REMOTE" | grep -F "$REPO" >/dev/null; then',
+    '  printf "reused=true\\n"',
+    'else',
+    '  if [ "$DIRTY" != 0 ] && [ "$CURRENT_HEAD" != "$REF" ]; then',
+    '    printf "status=dirty_checkout\\n"',
+    '    printf "commit=%s\\n" "$CURRENT_HEAD"',
+    '    printf "dirty=%s\\n" "$DIRTY"',
+    '    exit 3',
+    '  fi',
+    '  git -C "$ROOT" remote set-url origin "https://github.com/${REPO}.git"',
+    '  git -C "$ROOT" fetch --depth 50 origin "$REF"',
+    '  git -C "$ROOT" checkout --detach FETCH_HEAD',
+    '  if [ "$(git -C "$ROOT" rev-parse --is-shallow-repository)" = true ]; then',
+    '    git -C "$ROOT" fetch --deepen=50 origin || true',
+    '  fi',
+    '  printf "reused=false\\n"',
     'fi',
     'printf "commit=%s\\n" "$(git -C "$ROOT" rev-parse HEAD)"',
     'printf "shallow=%s\\n" "$(git -C "$ROOT" rev-parse --is-shallow-repository)"',
@@ -70,14 +84,17 @@ export function parseProductSourcePatchOutput(stdout = '') {
 
 export function parseProductSourceCheckoutOutput(stdout = '') {
   const text = String(stdout ?? '');
+  if (/^status=dirty_checkout$/m.test(text)) fail('PRODUCT_SOURCE_CHECKOUT_DIRTY');
   const commit = /^commit=([a-f0-9]{40})$/m.exec(text)?.[1] ?? null;
   const shallow = /^shallow=(true|false)$/m.exec(text)?.[1] ?? null;
   const dirty = Number(/^dirty=(\d+)$/m.exec(text)?.[1] ?? NaN);
+  const reused = /^reused=(true|false)$/m.exec(text)?.[1] ?? null;
   if (!commit) fail('PRODUCT_SOURCE_CHECKOUT_UNVERIFIED');
   return {
     root: PRODUCT_SOURCE_ROOT,
     commitSha: commit,
     shallow: shallow === 'true',
-    dirtyFiles: Number.isSafeInteger(dirty) ? dirty : null
+    dirtyFiles: Number.isSafeInteger(dirty) ? dirty : null,
+    reused: reused === 'true'
   };
 }

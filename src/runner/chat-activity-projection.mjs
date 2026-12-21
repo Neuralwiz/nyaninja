@@ -474,7 +474,7 @@ export function projectChatActivityFromEvents(events, limit = 120, filter = {}) 
         id: String(event.eventId ?? 'runner-task-' + String(event.seq ?? projected.length)) + ':runner-task',
         kind: 'mission.task_completed',
         tone: verified ? 'success' : 'error',
-        label: verified ? 'Runner-uppgift verifierad' : 'Runner-uppgift klar · verifieringen misslyckades',
+        label: verified ? 'Bakgrundsuppgift verifierad' : 'Bakgrundsuppgift klar · verifieringen misslyckades',
         occurredAt: event.occurredAt ?? null,
         details
       });

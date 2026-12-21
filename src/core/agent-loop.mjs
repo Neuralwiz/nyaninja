@@ -714,7 +714,7 @@ export async function runAgent({
       receipts:allReceipts,openPlanSteps:mission?openSteps(mission):[],stalledSteps:stalled,
       workspaceRevision,engineering:feedback&&typeof feedback==='object'?feedback:null,
       remainingUsd:remainingNow,
-      capability
+      capability,repository,sourceCommitSha
      });
      if(intelligence.decisionDigest!==lastIntelligenceDigest){
       lastIntelligenceDigest=intelligence.decisionDigest;
@@ -849,7 +849,7 @@ export async function runAgent({
       ?'No new successful tool evidence was recorded since the previous continuation. Change the method now: choose a different available tool or source, reduce the task to a testable probe, compare an independent route, or parallelize genuinely independent read-only work. Do not repeat the same action.'
       :'Continue from the next open plan step. Reuse verified receipts; do not redo completed work. Prefer parallel execution only for independent read-only tasks.';
      const intelligence=composeMissionIntelligence({
-      receipts:allReceipts,openPlanSteps:open,stalledSteps:stalled,workspaceRevision
+      receipts:allReceipts,openPlanSteps:open,stalledSteps:stalled,workspaceRevision,repository,sourceCommitSha
      });
      messages.push({role:'system',content:'NOT FINISHED: your plan still has '+open.length+' open step(s):\n'+open.map(item=>'- '+item.id+'. '+item.title+' ('+item.status+')').join('\n')+
       '\n'+pivot+' If a step cannot or should not be done, mark it blocked or skipped with a concrete reason using update_plan. Do not claim completion while work remains.\n'+
@@ -1471,7 +1471,7 @@ export async function runAgent({
     emit({type:'agent.stall_detected',step,stalledSteps:stalled,detail:lastNoProgress});
     await record({kind:'mission',name:'stall_notice',status:'ok',input:{step},output:{stalledSteps:stalled,detail:lastNoProgress}});
     const intelligence=composeMissionIntelligence({
-     receipts:allReceipts,openPlanSteps:mission?openSteps(mission):[],stalledSteps:stalled,workspaceRevision
+     receipts:allReceipts,openPlanSteps:mission?openSteps(mission):[],stalledSteps:stalled,workspaceRevision,repository,sourceCommitSha
     });
     messages.push({role:'system',content:'STALL NOTICE: '+stalled+' steps in a row without progress. '+lastNoProgress+' Do not repeat what failed or re-read what you already have. Re-read your plan, then take a materially different route: another source, another tool, a smaller step, or a different way to observe the problem. If the step is truly impossible, mark it blocked with the reason.\n'+
      formatMissionIntelligence(intelligence)+'\n'+(mission?planText(mission):'Current goal: '+goal)});

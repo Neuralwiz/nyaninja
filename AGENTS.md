@@ -12,6 +12,7 @@
 10. Preserve user data, journals, checkpoints and migration state unless an explicit reviewed migration says otherwise.
 11. No placeholder capabilities, decorative status, duplicate engines or speculative abstractions without a working vertical slice.
 12. Report exact commit SHA, checks run, checks not run, and whether CI/runtime/browser/deployment evidence exists.
+13. Active development focus is the general autonomous engineering core. Pause game generation, assets, 3D, robotics and new specialist expansion unless a change is required to keep the shared runtime, CI or production Worker healthy. Preserve existing code and project data. Follow [Engineering core focus](docs/strategy/engineering-core-focus-2026-12-21.md).
 
 ## Product and source ownership
 
