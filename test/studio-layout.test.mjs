@@ -586,7 +586,11 @@ test("Studio uses one midnight and moonlight design-token system", () => {
   assert.match(markup, /<div class="rail-foot" role="toolbar" aria-label="Projektverktyg">/);
   assert.match(markup, /class="rail-tools"/);
   assert.match(markup, /<summary aria-label="Visa projektverktyg">/);
-  assert.equal((markup.match(/class="rail-action-label"/g) || []).length, 1, "the game library remains a single named destination; other tools live in one group");
+  assert.equal((markup.match(/class="rail-action-label"/g) || []).length, 2, "Mina spel and Synka enheter are the named rail destinations; other tools live in one group");
+  assert.match(markup, /class="rail-action rail-library-action" id="workspaceSyncToggle"/, "device sync stays visible in the rail foot");
+  assert.doesNotMatch(markup, /rail-tools-item" id="workspaceSyncToggle"/, "device sync is not buried in the project-tools group");
+  assert.match(markup, /id="workspaceRecoveryAck" hidden/, "the recovery acknowledgement stays hidden until a key is shown");
+  assert.match(cssSource, /\.workspace-sync-card \.rail-action\[hidden\][\s\S]*?display: none/, "a hidden recovery acknowledgement is not forced visible by the panel button style");
   assert.match(markup, /class="rail-action rail-tools-item" id="assetLibraryToggle"/, "Asset Library belongs inside the existing project-tools group");
   assert.match(cssSource, /\.studio \.studio-rail \{[\s\S]*?position: absolute;[\s\S]*?border-radius: 18px/);
   assert.match(appScript, /menu\.hidden=!open;backdrop\.hidden=!open/);

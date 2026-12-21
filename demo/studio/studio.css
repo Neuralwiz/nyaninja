@@ -1803,6 +1803,8 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
 .workspace-sync-field input { min-height: 40px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--ink-2); color: var(--text-1); }
 .workspace-sync-code, .workspace-sync-recovery { margin: 0; font-family: var(--font-mono); letter-spacing: .08em; word-break: break-all; }
 .workspace-sync-card .rail-action { display: flex; justify-content: center; min-height: 40px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--ink-2); color: var(--text-1); }
+.workspace-sync-card .rail-action[hidden],
+.workspace-sync-recovery[hidden] { display: none; }
 .sonic-toggle {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px;
   min-height: 34px; padding: 0 10px; border: 1px solid var(--line-2);

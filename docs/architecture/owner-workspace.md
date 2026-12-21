@@ -1,6 +1,6 @@
 # Owner workspace and cross-device continuity
 
-Status: implemented in source. Not live until this change is deployed and verified on `nyaninja.cryptchat.chat`.
+Status: live on `nyaninja.cryptchat.chat`. Two browser contexts paired on 2026-12-21, shared both project lists, opened each other's projects, and kept the same projects after close and reopen. Until two devices are paired they still have separate workspaces.
 
 ## Problem
 
@@ -34,7 +34,7 @@ Reuse the existing `RepairCoordinator` Durable Object namespace. Do not add a se
 ## Device join
 
 1. First visit creates a workspace session cookie and claims every local project whose key still opens that project.
-2. The owner can show an 8-character pairing code, valid for 10 minutes.
+2. The owner opens **Synka enheter** in the project rail and can show an 8-character pairing code, valid for 10 minutes. A newly created workspace shows its recovery key once so it can be saved.
 3. The other device enters the code. Its local projects are merged into the surviving workspace. The code is claimed for that merge, and the same device can retry the same code until the merge settles.
 4. Each project rebind must succeed before the source workspace is marked merged. Until then the source session still opens every project in the merge.
 5. If cookies are lost, the recovery key issued at workspace creation opens the same workspace. A failed recovery merge returns an error and leaves the current workspace session in place.

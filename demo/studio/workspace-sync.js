@@ -3,6 +3,7 @@
   const PROJECT_KEY = "nyaninja.project.v1";
   const RELOAD_FLAG = "nyaninja.workspace-reload.v1";
   const RECOVERY_FLAG = "nyaninja.workspace-recovery.v1";
+  const RECOVERY_DISMISS = "nyaninja.workspace-recovery-dismiss.v1";
   const $ = selector => document.querySelector(selector);
 
   function readJson(key, fallback) {
@@ -107,6 +108,7 @@
       const session = await api("/v1/workspace/session", { method: "POST", body: "{}" });
       if (session.created && session.recoveryKey) {
         try { sessionStorage.setItem(RECOVERY_FLAG, session.recoveryKey); } catch {}
+        openPanel(true);
       }
       const claimed = await claimLocal();
       snapshot = claimed;
@@ -118,6 +120,7 @@
       }
       try { sessionStorage.removeItem(RELOAD_FLAG); } catch {}
       renderPanel();
+      showUnsavedRecovery();
       return claimed;
     })().finally(() => { syncing = null; });
     return syncing;
@@ -131,10 +134,12 @@
   function renderPanel() {
     const recovery = (() => { try { return sessionStorage.getItem(RECOVERY_FLAG) || ""; } catch { return ""; } })();
     const recoveryBox = $("#workspaceRecoveryKey");
+    const recoveryAck = $("#workspaceRecoveryAck");
     if (recoveryBox) {
       recoveryBox.hidden = !recovery;
       recoveryBox.textContent = recovery ? "Återställningsnyckel: " + recovery : "";
     }
+    if (recoveryAck) recoveryAck.hidden = !recovery;
     if (!snapshot) { setStatus("Arbetsytan synkas när servern svarar."); return; }
     const count = Array.isArray(snapshot.projects) ? snapshot.projects.length : 0;
     const limit = Number.isSafeInteger(snapshot.projectLimit) ? snapshot.projectLimit : null;
@@ -149,6 +154,12 @@
     panel.hidden = !open;
     toggle.setAttribute("aria-expanded", open ? "true" : "false");
     if (open) renderPanel();
+  }
+
+  function showUnsavedRecovery() {
+    try {
+      if (sessionStorage.getItem(RECOVERY_FLAG) && sessionStorage.getItem(RECOVERY_DISMISS) !== "1") openPanel(true);
+    } catch {}
   }
 
   async function startPairing() {
@@ -200,12 +211,20 @@
 
   function bindUi() {
     $("#workspaceSyncToggle")?.addEventListener("click", () => openPanel($("#workspaceSyncPanel")?.hidden !== false));
-    $("#workspaceSyncClose")?.addEventListener("click", () => openPanel(false));
+    $("#workspaceSyncClose")?.addEventListener("click", () => {
+      try {
+        if (sessionStorage.getItem(RECOVERY_FLAG)) sessionStorage.setItem(RECOVERY_DISMISS, "1");
+      } catch {}
+      openPanel(false);
+    });
     $("#workspacePairStart")?.addEventListener("click", startPairing);
     $("#workspacePairComplete")?.addEventListener("click", completePairing);
     $("#workspaceRecover")?.addEventListener("click", recoverWorkspace);
     $("#workspaceRecoveryAck")?.addEventListener("click", () => {
-      try { sessionStorage.removeItem(RECOVERY_FLAG); } catch {}
+      try {
+        sessionStorage.removeItem(RECOVERY_FLAG);
+        sessionStorage.removeItem(RECOVERY_DISMISS);
+      } catch {}
       renderPanel();
     });
   }
