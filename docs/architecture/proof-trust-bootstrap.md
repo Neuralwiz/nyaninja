@@ -90,7 +90,9 @@ or agent must not write the pins or approve its own trust roots.
 
 1. On a trusted machine, check out the reviewed source revision that should
    become the trust baseline. Do not use an unreviewed candidate bundle.
-2. Recompute the six SHA-256 pins from that checkout:
+2. Recompute the six SHA-256 pins from that checkout (helper:
+   `node scripts/measure-proof-trust-roots.mjs` prints **unapproved** measurements and
+   GitHub variable names for owner review only):
    `src/repair/route-segment-evaluator.mjs`,
    `scripts/verify-self-repair-proof.mjs`,
    `scripts/run-self-repair-proof.mjs`,

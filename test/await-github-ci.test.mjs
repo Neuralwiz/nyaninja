@@ -8,6 +8,13 @@ const response = body => ({
   headers: { get: () => null },
   json: async () => body
 });
+const errorResponse = (status, options = {}) => ({
+  ok: false,
+  status,
+  headers: { get: key => options.headers?.[key] ?? null },
+  text: async () => options.body ?? "",
+  json: async () => JSON.parse(options.body ?? "{}")
+});
 const check = (status, conclusion = null, options = {}) => ({
   id: options.id ?? 17,
   name: options.name ?? "verify",
@@ -335,8 +342,121 @@ test("CI gate respects rate limit reset beyond the build deadline", async () => 
   let calls = 0;
   await assert.rejects(waitForGitHubCheck({
     sha: "a".repeat(40), now: () => 1000, maxWaitMs: 10000, pollMs: 1000,
-    fetcher: async () => {calls++; return {ok:false,status:403,headers:{get: key => ({"x-ratelimit-remaining":"0","x-ratelimit-reset":"100"}[key] ?? null)}};},
+    fetcher: async () => {
+      calls++;
+      return errorResponse(403, {
+        headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "100" },
+        body: '{"message":"API rate limit exceeded"}'
+      });
+    },
     sleep: async () => assert.fail("must not wait beyond deadline"), log: () => {}
   }), /GITHUB_CI_RATE_LIMIT_BEYOND_DEADLINE/);
   assert.equal(calls, 2);
+});
+
+test("CI gate requires auth when GitHub returns 404 without a token", async () => {
+  const sha = "a".repeat(40);
+  await assert.rejects(waitForGitHubCheck({
+    sha,
+    githubToken: "",
+    fetcher: async () => errorResponse(404),
+    sleep: async () => assert.fail("must not sleep"),
+    now: () => 1,
+    maxWaitMs: 10,
+    pollMs: 1,
+    log: () => {}
+  }), /GITHUB_CI_API_AUTH_REQUIRED/);
+});
+
+test("CI gate rejects invalid tokens with explicit auth guidance", async () => {
+  await assert.rejects(waitForGitHubCheck({
+    sha: "a".repeat(40),
+    githubToken: "stale-token",
+    fetcher: async () => errorResponse(401),
+    sleep: async () => assert.fail("must not sleep"),
+    now: () => 1,
+    maxWaitMs: 10,
+    pollMs: 1,
+    log: () => {}
+  }), /GITHUB_CI_API_HTTP_401.*NYANINJA_CI_READ_TOKEN/);
+});
+
+test("CI gate falls back to the public API when a token gets 404 on a public repository", async () => {
+  const sha = "a".repeat(40);
+  const logs = [];
+  let tokenCalls = 0;
+  const result = await waitForGitHubCheck({
+    sha,
+    githubToken: "limited-token",
+    token404MaxRetries: 0,
+    fetcher: async (url, options) => {
+      if (options.headers.authorization) {
+        tokenCalls += 1;
+        return errorResponse(404);
+      }
+      return url.includes("/actions/runs?")
+        ? response({ workflow_runs: [workflow(sha)] })
+        : response({ check_runs: [check("completed", "success")] });
+    },
+    sleep: async () => {},
+    now: () => 1,
+    maxWaitMs: 10,
+    pollMs: 1,
+    log: message => logs.push(message)
+  });
+  assert.equal(result.conclusion, "success");
+  assert.equal(tokenCalls, 2);
+  assert.ok(logs.some(message => /unauthenticated public API/i.test(message)));
+});
+
+test("CI gate retries token 404 briefly before using the public fallback", async () => {
+  const sha = "a".repeat(40);
+  let tokenCalls = 0;
+  const waits = [];
+  await waitForGitHubCheck({
+    sha,
+    githubToken: "limited-token",
+    token404MaxRetries: 2,
+    fetcher: async () => {
+      tokenCalls += 1;
+      return errorResponse(404);
+    },
+    sleep: async ms => waits.push(ms),
+    now: () => 1,
+    maxWaitMs: 90_000,
+    pollMs: 100,
+    log: () => {}
+  }).then(
+    () => assert.fail("expected auth failure after token retries"),
+    error => assert.match(String(error?.message ?? error), /GITHUB_CI_API_AUTH_REQUIRED/)
+  );
+  // Two consistency retries with the token (2×2 calls), then one more token probe
+  // plus an unauthenticated public fallback (2+2) before AUTH_REQUIRED.
+  assert.equal(tokenCalls, 8);
+  assert.deepEqual(waits, [100, 100]);
+});
+
+test("CI gate treats unauthenticated 403 rate-limit bodies as retryable", async () => {
+  const sha = "a".repeat(40);
+  let calls = 0;
+  const result = await waitForGitHubCheck({
+    sha,
+    githubToken: "",
+    fetcher: async url => {
+      calls += 1;
+      if (calls <= 2) {
+        return errorResponse(403, { body: '{"message":"API rate limit exceeded"}' });
+      }
+      return url.includes("/actions/runs?")
+        ? response({ workflow_runs: [workflow(sha)] })
+        : response({ check_runs: [check("completed", "success")] });
+    },
+    sleep: async () => {},
+    now: () => 1,
+    maxWaitMs: 10_000,
+    pollMs: 1,
+    log: () => {}
+  });
+  assert.equal(result.conclusion, "success");
+  assert.equal(calls, 4);
 });

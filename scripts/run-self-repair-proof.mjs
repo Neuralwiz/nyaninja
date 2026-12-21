@@ -9,6 +9,13 @@ import { createBubblewrapRepairExecutor } from '../src/repair/bubblewrap-executo
 import { evaluateAdapterConformance } from '../src/core/adapter-conformance.mjs';
 import { ROUTE_SEGMENT_EVALUATOR_ID } from '../src/repair/route-segment-evaluator.mjs';
 import { canonicalJson, sha256, verifyChangeCapsule } from '../src/repair/change-capsule.mjs';
+import {
+  ENVIRONMENT_ID,
+  PROBE_SUITE_ID,
+  SELF_REPAIR_PROBE_DEFINITIONS,
+  environmentDigest,
+  probeSuiteDigest
+} from './proof-trust-source-measurements.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TARGET = 'src/repair/fixtures/route-segment.mjs';
@@ -109,7 +116,7 @@ async function main() {
   const adapterSourceBytes = await readFile(fileURLToPath(import.meta.url));
   const runnerSourceBytes = await readFile(resolve(ROOT, 'src/repair/bubblewrap-executor.mjs'));
   const conformanceEvaluatorBytes = await readFile(resolve(ROOT, 'src/core/adapter-conformance.mjs'));
-  const probeSuite = [{ id: 'bubblewrap/network-filesystem-host-isolation-v1', capabilityId: 'sandbox.isolation' }];
+  const probeSuite = SELF_REPAIR_PROBE_DEFINITIONS;
   const adapter = Object.freeze({
     contract: Object.freeze({
       schema: 'nyaninja/adapter-contract/v1',
@@ -126,8 +133,8 @@ async function main() {
     adapterSource: { id: 'nyaninja/bubblewrap-repair-adapter-source-v1', sha256: sha256(adapterSourceBytes) },
     runner: { id: executor.id, sha256: sha256(runnerSourceBytes) },
     evaluator: { id: 'nyaninja/core-adapter-conformance-v1', sha256: sha256(conformanceEvaluatorBytes) },
-    probeSuite: { id: 'nyaninja/bubblewrap-isolation-probes-v1', sha256: sha256(canonicalJson({ probes: probeSuite, adapterSourceSha256: sha256(adapterSourceBytes) })) },
-    environment: { id: 'nyaninja/bubblewrap-linux-userns-environment-v1', sha256: sha256(canonicalJson(executor.environment)) },
+    probeSuite: { id: PROBE_SUITE_ID, sha256: probeSuiteDigest(sha256(adapterSourceBytes)) },
+    environment: { id: ENVIRONMENT_ID, sha256: environmentDigest(executor.environment) },
     runBinding: { runId, sourceCommitSha },
     probes: [{
       ...probeSuite[0],

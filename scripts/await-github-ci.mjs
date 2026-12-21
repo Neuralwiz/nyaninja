@@ -6,6 +6,7 @@ const CHECK_NAME = "verify";
 const DEFAULT_MAX_WAIT_MS = 20 * 60 * 1000;
 const DEFAULT_POLL_MS = 60 * 1000;
 const DEFAULT_EMPTY_COMMIT_GRACE_MS = 3 * 60 * 1000;
+const TOKEN_404_MAX_RETRIES = 2;
 const sleepDefault = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 function defaultCommitChangesNothing(sha) {
@@ -14,6 +15,76 @@ function defaultCommitChangesNothing(sha) {
   } catch {
     return false;
   }
+}
+
+function resolveGithubToken(explicitToken) {
+  if (explicitToken === null || explicitToken === "") return null;
+  if (explicitToken !== undefined) return String(explicitToken);
+  const fromEnv = process.env.NYANINJA_CI_READ_TOKEN;
+  return fromEnv && String(fromEnv).length > 0 ? String(fromEnv) : null;
+}
+
+function requestOptions(githubToken, requestTimeoutMs) {
+  return {
+    headers: {
+      accept: "application/vnd.github+json",
+      "x-github-api-version": "2022-11-28",
+      "user-agent": "nyaninja-workers-build",
+      ...(githubToken ? { authorization: "Bearer " + githubToken } : {})
+    },
+    signal: AbortSignal.timeout(requestTimeoutMs)
+  };
+}
+
+function rateLimitRetryDelayMs(failedResponse, now) {
+  const retryAfter = failedResponse.headers?.get?.("retry-after");
+  const reset = failedResponse.headers?.get?.("x-ratelimit-reset");
+  let retryDelayMs = 0;
+  const retrySeconds = retryAfter == null ? NaN : Number(retryAfter);
+  const retryDate = retryAfter == null ? NaN : Date.parse(retryAfter);
+  const resetSeconds = reset == null ? NaN : Number(reset);
+  if (Number.isFinite(retrySeconds) && retrySeconds >= 0) retryDelayMs = Math.max(retryDelayMs, retrySeconds * 1000);
+  else if (Number.isFinite(retryDate)) retryDelayMs = Math.max(retryDelayMs, retryDate - now());
+  if (failedResponse.headers?.get?.("x-ratelimit-remaining") === "0" && Number.isFinite(resetSeconds)) {
+    retryDelayMs = Math.max(retryDelayMs, resetSeconds * 1000 - now());
+  }
+  return retryDelayMs;
+}
+
+async function responseImpliesRateLimit(response, bodyText) {
+  if (response.status === 429 || response.status >= 500) return true;
+  if (response.headers?.get?.("x-ratelimit-remaining") === "0") return true;
+  if (response.status === 403) {
+    if (typeof bodyText === "string" && /rate limit/i.test(bodyText)) return true;
+    const remaining = response.headers?.get?.("x-ratelimit-remaining");
+    if (remaining === "0") return true;
+  }
+  return false;
+}
+
+function authRequiredError() {
+  return new Error(
+    "GITHUB_CI_API_AUTH_REQUIRED: GitHub returned 401/404 without authentication. " +
+    "Private repositories and unauthenticated Actions API access require a read token. " +
+    "Configure the NYANINJA_CI_READ_TOKEN secret for Workers Builds with repo (or actions read) scope."
+  );
+}
+
+function authDeniedError(status) {
+  return new Error(
+    "GITHUB_CI_API_HTTP_" + status + ": Authenticated GitHub API access was denied or the resource was not found. " +
+    "Confirm NYANINJA_CI_READ_TOKEN has read access to this repository and GitHub Actions metadata, " +
+    "that the commit SHA exists on the default branch, and that the repository name is correct."
+  );
+}
+
+async function fetchStatusPair(fetcher, checkEndpoint, workflowEndpoint, githubToken, requestTimeoutMs) {
+  const options = requestOptions(githubToken, requestTimeoutMs);
+  const [checkResponse, workflowResponse] = await Promise.all([
+    fetcher(checkEndpoint, options),
+    fetcher(workflowEndpoint, options)
+  ]);
+  return { checkResponse, workflowResponse };
 }
 
 /**
@@ -31,9 +102,10 @@ export async function waitForGitHubCheck({
   maxWaitMs = DEFAULT_MAX_WAIT_MS,
   pollMs = DEFAULT_POLL_MS,
   requestTimeoutMs = 10_000,
-  githubToken = null,
+  githubToken: githubTokenOption = undefined,
   emptyCommitGraceMs = DEFAULT_EMPTY_COMMIT_GRACE_MS,
-  commitChangesNothing = defaultCommitChangesNothing
+  commitChangesNothing = defaultCommitChangesNothing,
+  token404MaxRetries = TOKEN_404_MAX_RETRIES
 } = {}) {
   if (typeof sha !== "string" || !/^[0-9a-f]{40}$/i.test(sha)) {
     throw new Error("GITHUB_CI_COMMIT_SHA_INVALID");
@@ -44,53 +116,76 @@ export async function waitForGitHubCheck({
     throw new Error("GITHUB_CI_WAIT_CONFIGURATION_INVALID");
   }
 
+  const configuredToken = resolveGithubToken(githubTokenOption);
   const checkEndpoint = "https://api.github.com/repos/" + REPOSITORY + "/commits/" + sha + "/check-runs?per_page=100";
   const workflowEndpoint = "https://api.github.com/repos/" + REPOSITORY + "/actions/runs?head_sha=" + sha + "&per_page=100";
-  const requestOptions = () => ({
-    headers: {
-      accept: "application/vnd.github+json",
-      "x-github-api-version": "2022-11-28",
-      "user-agent": "nyaninja-workers-build",
-      ...(githubToken ? { authorization: "Bearer " + githubToken } : {})
-    },
-    signal: AbortSignal.timeout(requestTimeoutMs)
-  });
   const started = now();
   const deadline = started + maxWaitMs;
   let lastState = "";
+  let usePublicApiOnly = false;
+  let token404Retries = 0;
 
   while (now() <= deadline) {
     let retryDelayMs = pollMs;
+    let readyToParse = false;
     try {
-      const [checkResponse, workflowResponse] = await Promise.all([
-        fetcher(checkEndpoint, requestOptions()),
-        fetcher(workflowEndpoint, requestOptions())
-      ]);
-      const failedResponse = [checkResponse, workflowResponse].find(item => !item.ok);
-      if (failedResponse) {
-        const retryable = failedResponse.status === 429 || failedResponse.status >= 500 ||
-          (failedResponse.status === 403 && failedResponse.headers?.get?.("x-ratelimit-remaining") === "0");
-        if (!retryable) {
-          if (failedResponse.status === 404) {
-            throw new Error(githubToken
-              ? "GITHUB_CI_API_HTTP_404: NYANINJA_CI_READ_TOKEN cannot see Neuralwiz/nyaninja (private). Refresh a classic PAT or fine-grained token with Actions:read + Contents:read on this repo."
-              : "GITHUB_CI_API_HTTP_404: set Workers Builds secret NYANINJA_CI_READ_TOKEN; unauthenticated GitHub API cannot read this private repository.");
+      const tokenForRequest = usePublicApiOnly ? null : configuredToken;
+      let { checkResponse, workflowResponse } = await fetchStatusPair(
+        fetcher, checkEndpoint, workflowEndpoint, tokenForRequest, requestTimeoutMs
+      );
+      if (!checkResponse.ok || !workflowResponse.ok) {
+        const failedResponse = !checkResponse.ok ? checkResponse : workflowResponse;
+        let bodyText = "";
+        if (typeof failedResponse.text === "function") {
+          try {
+            bodyText = await failedResponse.text();
+          } catch {
+            bodyText = "";
           }
+        }
+        const retryable = await responseImpliesRateLimit(failedResponse, bodyText);
+        if (retryable) {
+          const extraDelay = rateLimitRetryDelayMs(failedResponse, now);
+          if (extraDelay > 0) retryDelayMs = Math.max(retryDelayMs, extraDelay);
+          lastState = "GitHub API temporarily unavailable (" + failedResponse.status + ")";
+          if (retryDelayMs > deadline - now()) throw new Error("GITHUB_CI_RATE_LIMIT_BEYOND_DEADLINE");
+        } else if ((failedResponse.status === 401 || failedResponse.status === 404) && !tokenForRequest) {
+          throw authRequiredError();
+        } else if (failedResponse.status === 401 && tokenForRequest) {
+          throw authDeniedError(401);
+        } else if (failedResponse.status === 404 && tokenForRequest && !usePublicApiOnly) {
+          if (token404Retries < token404MaxRetries) {
+            token404Retries += 1;
+            lastState = "GitHub API returned 404 with token; retrying for eventual consistency (" +
+              token404Retries + "/" + token404MaxRetries + ")";
+          } else {
+            const publicPair = await fetchStatusPair(fetcher, checkEndpoint, workflowEndpoint, null, requestTimeoutMs);
+            const publicFailed = !publicPair.checkResponse.ok
+              ? publicPair.checkResponse
+              : (!publicPair.workflowResponse.ok ? publicPair.workflowResponse : null);
+            if (!publicFailed) {
+              usePublicApiOnly = true;
+              log("Authenticated GitHub API returned 404; using unauthenticated public API for this public repository.");
+              checkResponse = publicPair.checkResponse;
+              workflowResponse = publicPair.workflowResponse;
+              readyToParse = true;
+            } else if (publicFailed.status === 401 || publicFailed.status === 404) {
+              throw authRequiredError();
+            } else {
+              throw authDeniedError(404);
+            }
+          }
+        } else if (failedResponse.status === 404 && usePublicApiOnly) {
+          throw authRequiredError();
+        } else {
           throw new Error("GITHUB_CI_API_HTTP_" + failedResponse.status);
         }
-        const retryAfter = failedResponse.headers?.get?.("retry-after");
-        const reset = failedResponse.headers?.get?.("x-ratelimit-reset");
-        const retrySeconds = retryAfter == null ? NaN : Number(retryAfter);
-        const retryDate = retryAfter == null ? NaN : Date.parse(retryAfter);
-        const resetSeconds = reset == null ? NaN : Number(reset);
-        if (Number.isFinite(retrySeconds) && retrySeconds >= 0) retryDelayMs = Math.max(retryDelayMs, retrySeconds * 1000);
-        else if (Number.isFinite(retryDate)) retryDelayMs = Math.max(retryDelayMs, retryDate - now());
-        if (failedResponse.headers?.get?.("x-ratelimit-remaining") === "0" && Number.isFinite(resetSeconds)) {
-          retryDelayMs = Math.max(retryDelayMs, resetSeconds * 1000 - now());
-        }
-        lastState = "GitHub API temporarily unavailable (" + failedResponse.status + ")";
-        if (retryDelayMs > deadline - now()) throw new Error("GITHUB_CI_RATE_LIMIT_BEYOND_DEADLINE");
       } else {
+        readyToParse = true;
+      }
+
+      if (readyToParse) {
+        token404Retries = 0;
         const [checkBody, workflowBody] = await Promise.all([checkResponse.json(), workflowResponse.json()]);
         if (!Array.isArray(checkBody?.check_runs)) throw new Error("GITHUB_CI_CHECK_RUNS_INVALID");
         if (!Array.isArray(workflowBody?.workflow_runs)) throw new Error("GITHUB_CI_WORKFLOW_RUNS_INVALID");
@@ -199,8 +294,10 @@ export async function waitForGitHubCheck({
 async function main() {
   const sha = process.env.WORKERS_CI_COMMIT_SHA;
   const configuredWait = process.env.NYANINJA_CI_MAX_WAIT_MS;
-  await waitForGitHubCheck({ sha, githubToken: process.env.NYANINJA_CI_READ_TOKEN || null,
-    ...(configuredWait !== undefined ? { maxWaitMs: Number(configuredWait) } : {}) });
+  await waitForGitHubCheck({
+    sha,
+    ...(configuredWait !== undefined ? { maxWaitMs: Number(configuredWait) } : {})
+  });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
