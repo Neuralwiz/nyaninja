@@ -92,6 +92,18 @@ test('a completed run without a persisted assistant response resumes to finish t
 });
 
 
+test('an owner decision answer is a control signal, not a new mission goal',()=>{
+ const rows=[
+  {seq:1,type:'mission.accepted',payload:{goal:'Publicera utkastet'}},
+  {seq:2,type:'mission.agent_run_started',payload:{runId:'run-choice'}},
+  {seq:3,type:'mission.agent_run_completed',payload:{runId:'run-choice',status:'awaiting_input'}},
+  {seq:4,type:'mission.assistant_response',payload:{runId:'run-choice',status:'awaiting_input',message:'Välj miljö'}},
+  {seq:5,type:'mission.message_received',actor:{kind:'owner',id:'studio-owner-decision'},payload:{message:'Staging',decisionId:'d_'+'d'.repeat(32),optionId:'staging'}}
+ ];
+ assert.deepEqual(resolveChatMissionRecovery(rows,'Publicera utkastet'),{status:'fresh',runId:null});
+ assert.deepEqual(resolveChatMissionRecovery(rows,'Staging'),{status:'fresh',runId:null});
+});
+
 test('a browser handoff reply is a control signal, not a new mission goal',()=>{
  const rows=[
   {seq:1,type:'mission.accepted',payload:{goal:'Build a site'}},
@@ -121,7 +133,7 @@ test('a completed run without a response remains resumable, not unknown',()=>{
 });
 
 test('persisted terminal chat outcomes do not poison the next user turn',()=>{
- for (const status of ['completed','completed_with_caveat','blocked','awaiting_approval']) {
+ for (const status of ['completed','completed_with_caveat','blocked','awaiting_approval','awaiting_input']) {
   assert.deepEqual(resolveChatMissionRecovery([
    event('mission.accepted',null,{goal:'Original task'}),
    event('mission.agent_run_started','run-terminal'),

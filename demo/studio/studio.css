@@ -1185,6 +1185,13 @@ svg { display: block; }
 .approval-card:is([data-state="denied"], [data-state="superseded"], [data-state="expired"], [data-state="error"]) { border-left-color: var(--line-3); }
 .approval-card:is([data-state="denied"], [data-state="superseded"], [data-state="expired"], [data-state="error"]) > strong { color: var(--text-3); }
 .approval-card:is([data-state="denied"], [data-state="superseded"], [data-state="expired"], [data-state="error"]) > strong::before { background: var(--text-4); box-shadow: none; }
+.decision-card .decision-actions { align-items: center; }
+.decision-card .decision-other { min-width: min(100%, 220px); flex: 1 1 180px; padding: 8px 10px; border: 0; border-radius: var(--radius-sm); background: var(--ink-0); box-shadow: 0 0 0 1px var(--line-1); color: var(--text-1); font: 400 var(--fs-sm)/1.4 var(--font-sans); }
+.decision-card[data-state="pending"] > strong::before { animation: pulse 1.4s var(--ease) infinite; }
+.decision-card:is([data-state="answered"], [data-state="continued"]) { border-left-color: var(--ok); }
+.decision-card:is([data-state="answered"], [data-state="continued"]) > strong { color: var(--ok); }
+.decision-card[data-state="superseded"] { border-left-color: var(--line-3); }
+.decision-card[data-state="superseded"] > strong { color: var(--text-3); }
 .browser-handoff .handoff-meta {
   justify-self: start;
   max-width: 100%;

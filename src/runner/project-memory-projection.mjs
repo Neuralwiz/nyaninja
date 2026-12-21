@@ -5,7 +5,8 @@ export function missionHistoryFromEvents(events) {
     if (event?.type === 'mission.accepted' && typeof event.payload?.goal === 'string') {
       return [{ role: 'user', content: event.payload.goal }];
     }
-    if (event?.type === 'mission.message_received' && typeof event.payload?.message === 'string') {
+    if (event?.type === 'mission.message_received' && typeof event.payload?.message === 'string' &&
+        event.actor?.id !== 'studio-owner-decision') {
       return [{ role: 'user', content: event.payload.message }];
     }
     if (event?.type === 'mission.assistant_response' && typeof event.payload?.message === 'string') {
@@ -40,7 +41,8 @@ export function projectChatMessagesFromEvents(events, limit = 80) {
         occurredAt: event.occurredAt ?? null, imageAttached: payload.imageAttached === true,
         ...(payload.imageAttached === true ? { attachmentAvailable: /^[a-f0-9]{64}$/.test(payload.attachmentId ?? '') } : {})
       });
-    } else if (event?.type === 'mission.message_received' && typeof payload.message === 'string') {
+    } else if (event?.type === 'mission.message_received' && typeof payload.message === 'string' &&
+      event.actor?.id !== 'studio-owner-decision') {
       messages.push(lastUserMessage = {
         id: event.eventId ?? 'mission-' + String(event.seq ?? messages.length + 1),
         role: 'user', content: payload.message.slice(0, 8_000),
@@ -59,6 +61,20 @@ export function projectChatMessagesFromEvents(events, limit = 80) {
         occurredAt: event.occurredAt ?? null,
         status: typeof payload.status === 'string' ? payload.status : 'unknown',
         ...(payload.chatAsset && typeof payload.chatAsset === 'object' && typeof payload.chatAsset.path === 'string' ? { chatAsset: payload.chatAsset } : {}),
+        ownerDecisions: Array.isArray(payload.ownerDecisions) ? payload.ownerDecisions
+          .filter(item => item && typeof item.decisionId === 'string' && /^d_[a-f0-9]{32}$/.test(item.decisionId) &&
+            typeof item.prompt === 'string' && Array.isArray(item.options))
+          .slice(0, 4).map(item => ({
+            decisionId: item.decisionId,
+            prompt: String(item.prompt).slice(0, 240),
+            allowOther: item.allowOther !== false,
+            options: item.options.slice(0, 6).map(option => ({
+              id: typeof option?.id === 'string' ? option.id.slice(0, 64) : '',
+              label: typeof option?.label === 'string' ? option.label.slice(0, 80) : '',
+              recommended: option?.recommended === true,
+              ...(typeof option?.detail === 'string' && option.detail ? { detail: option.detail.slice(0, 160) } : {})
+            })).filter(option => option.id && option.label)
+          })) : [],
         ownerApprovals: Array.isArray(payload.ownerApprovals) ? payload.ownerApprovals
           .filter(item => item && typeof item.permitId === 'string' &&
             /^[A-Za-z0-9_-]{16,80}$/.test(item.permitId) &&
