@@ -110,7 +110,9 @@ export function createDurableObjectMissionCostBudgetStore({
       return structuredClone(result);
     },
 
-    settle({ missionId, reservationId, actualMicroUsd, costSource = 'provider', outcome = 'completed' } = {}) {
+    settle({ missionId, reservationId, actualMicroUsd, costSource, outcome = 'completed' } = {}) {
+      const explicitProviderCost = costSource === 'provider';
+      costSource ??= 'provider';
       if (typeof reservationId !== 'string' || !UUID.test(reservationId) ||
           !validMicro(actualMicroUsd) ||
           !['provider', 'estimate', 'conservative_estimate'].includes(costSource) ||
@@ -125,7 +127,8 @@ export function createDurableObjectMissionCostBudgetStore({
         if (!reservation) throw new Error('MISSION_COST_RESERVATION_NOT_FOUND');
         const timestamp = now();
         if (!Number.isFinite(timestamp)) throw new Error('MISSION_COST_CLOCK_INVALID');
-        if (reservation.status === 'reserved' && reservation.expiresAtMs <= timestamp) {
+        const expiredNow = reservation.status === 'reserved' && reservation.expiresAtMs <= timestamp;
+        if (expiredNow) {
           expire(record, timestamp);
           storage.kv.put(key, record);
         }
@@ -133,7 +136,7 @@ export function createDurableObjectMissionCostBudgetStore({
           // A timeout estimate is not final provider evidence. Reconcile once,
           // including upward corrections, without releasing an unknown charge.
           if (reservation.reason === 'MODEL_RESERVATION_EXPIRED_OUTCOME_UNKNOWN' &&
-              reservation.costSource === 'conservative_estimate' && costSource === 'provider' &&
+              reservation.costSource === 'conservative_estimate' && explicitProviderCost &&
               outcome !== 'unknown') {
             record.spentMicroUsd += actualMicroUsd - reservation.actualMicroUsd;
             reservation.actualMicroUsd = actualMicroUsd;
@@ -145,7 +148,7 @@ export function createDurableObjectMissionCostBudgetStore({
             result = { settled: true, duplicate: false, budget: snapshot(record) };
             return;
           }
-          result = { settled: false, duplicate: true, budget: snapshot(record) };
+          result = { settled: false, duplicate: !expiredNow, ...(expiredNow ? { reason: 'MISSION_COST_RESERVATION_EXPIRED' } : {}), budget: snapshot(record) };
           return;
         }
         record.reservedMicroUsd = Math.max(0, record.reservedMicroUsd - reservation.amountMicroUsd);
