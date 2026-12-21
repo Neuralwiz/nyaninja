@@ -65,6 +65,18 @@ test('late friction updates consolidation once and cannot reset Mirror hops', as
   assert.equal(forwardMirrorPacket({ ...packet, hop: -1 }, 'development-agent'), null);
 });
 
+test('failed rechecks marked completed are not recovered experience', async () => {
+  const journal = fresh();
+  await journal.append(task('failed', resultDigest));
+  await journal.append(task('failed', resultDigest));
+  const consolidation = await consolidateMissionExperience({ journal });
+  const signature = consolidation.summary.recurringSignatures.find(item => item.name === 'mission.task_reverified');
+  assert.equal(signature.failure, 2);
+  assert.equal(signature.success, 0);
+  assert.equal(signature.recovered, false);
+  assert.equal(deriveVerifiedExperienceLesson({ journal, projectId, consolidation }).status, 'not_eligible');
+});
+
 test('task rechecks bind the plan and latest result, including legacy journal status', () => {
   const recheck = (planDigest, status) => ({ ...task(status, resultDigest), status: 'running', input: { planDigest, taskId: 'sample' } });
   const a = 'a'.repeat(64), b = 'b'.repeat(64);

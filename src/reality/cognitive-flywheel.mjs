@@ -32,7 +32,8 @@ function currentSkillRetrieval(journal, goal) {
 function investigationReceipts(journal) {
   return journal.entries.filter(entry =>
     entry?.kind === 'tool' &&
-    ['source_read', 'source_search', 'live_observe'].includes(entry.name));
+    ['source_read', 'source_search', 'live_observe', 'workspace_read_file', 'workspace_search',
+      'github_inspect_public_source', 'github_inspect_source'].includes(entry.name));
 }
 
 export function flywheelPredictionId({ projectId, goal, phase = 'investigation' } = {}) {

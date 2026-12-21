@@ -8048,14 +8048,26 @@ export async function handleRepairControlRequest(request, env) {
         // Bound extra work to one zero-model pulse per settled journal. Never
         // run a new chat, persist a lesson or retry the accepted signal on error.
         let feedback = null;
+        if (typeof journal.hydrate === 'function') await journal.hydrate();
         const prior = journal.entries.filter(row => row.kind === 'cognition');
         if (recorded.status === 'verified_against_journal' && journal.entries.length < 1950 &&
             prior.some(row => row.name === 'cognition.experience_consolidated') &&
             !prior.some(row => row.name === 'intelligence.pulse' && row.output?.pulseId === 'external-friction')) {
           try {
             await consolidateMissionExperience({ journal });
-            const pulse = await runMissionIntelligencePulse({ journal, missionId, projectId, pulseId: 'external-friction' });
-            feedback = { status: pulse.status, nextQuestionId: pulse.nextQuestionId ?? null, modelCalls: 0 };
+            const pulse = await runMissionIntelligencePulse({
+              journal, missionId, projectId, pulseId: 'external-friction'
+            });
+            if (typeof journal.hydrate === 'function') await journal.hydrate();
+            const completed = journal.entries.filter(row =>
+              row.kind === 'cognition' && row.name === 'intelligence.pulse' &&
+              row.output?.pulseId === 'external-friction' && row.output?.status === 'completed');
+            feedback = {
+              status: completed.length ? 'completed' : pulse.status,
+              nextQuestionId: pulse.nextQuestionId ?? null,
+              modelCalls: 0,
+              duplicateDelivery: completed.length > 1 || pulse.duplicateDelivery === true
+            };
           } catch {
             feedback = { status: 'not_run', nextQuestionId: null, modelCalls: 0 };
           }

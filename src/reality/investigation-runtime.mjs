@@ -559,6 +559,120 @@ export async function independentlyVerifyInvestigation({
   });
 }
 
+const OPERATOR_OBSERVATION_TOOLS = new Set([
+  'source_read', 'source_search', 'source_list', 'live_observe',
+  'workspace_read_file', 'workspace_search', 'workspace_list_files',
+  'github_inspect_public_source', 'github_inspect_source', 'github_diagnose_source'
+]);
+
+function investigationResult(body) {
+  return Object.freeze({ ...body, resultSha256: digest(body) });
+}
+
+/**
+ * Independently locate the implementation for an investigation goal.
+ * This is verification support, not an Operator decision.
+ */
+export async function locateInvestigationImplementation({ goal, observer } = {}) {
+  const object = identifyInvestigationObject(goal);
+  if (!observer || typeof observer.search !== 'function' || typeof observer.read !== 'function') {
+    fail('INVESTIGATION_OBSERVER_REQUIRED');
+  }
+  const found = await observer.search(object.query, 'src/');
+  const eligible = [];
+  for (const item of found.matches) {
+    if (await matchImplementsObject(observer, item, object)) eligible.push(item);
+  }
+  const preferred = object.kind === 'source_symbol'
+    ? (eligible.find(item => item.definition) ?? eligible[0] ?? null)
+    : (eligible[0] ?? null);
+  return Object.freeze({
+    object, found, preferred,
+    implementation: preferred ? {
+      path: preferred.path, line: preferred.line, text: preferred.text, digest: found.digest
+    } : null
+  });
+}
+
+function operatorObservationText(journal, answer) {
+  const receipts = (journal?.entries ?? []).filter(entry =>
+    entry?.kind === 'tool' && OPERATOR_OBSERVATION_TOOLS.has(entry.name));
+  return receipts.map(entry => JSON.stringify({
+    name: entry.name, status: entry.status, input: entry.input ?? null, output: entry.output ?? null
+  })).join('\n') + '\n' + String(answer ?? '');
+}
+
+/**
+ * Bind a finished Operator run to an investigation result only when the
+ * Operator's own observations cite the independently located implementation.
+ * The verifier may re-read source; it may not invent a successful Operator outcome.
+ */
+export async function deriveOperatorInvestigationResult({
+  journal, goal, observer, liveFetch = null, answer = ''
+} = {}) {
+  if (!journal || !Array.isArray(journal.entries)) fail('INVESTIGATION_JOURNAL_REQUIRED');
+  let object;
+  try { object = identifyInvestigationObject(goal); }
+  catch { return null; }
+  if (!observer || typeof observer.search !== 'function') return null;
+
+  const started = Date.now();
+  let located;
+  try { located = await locateInvestigationImplementation({ goal, observer }); }
+  catch {
+    return investigationResult({
+      schema: INVESTIGATION_RESULT_SCHEMA, status: 'failed', conclusion: 'investigation_unresolved',
+      object, implementation: null, live: null, recovered: false, observations: 0, modelCalls: 0,
+      latencyMs: Date.now() - started, falseConclusion: false, skillUsed: false,
+      selectedExperimentId: null, receiptIds: [], authority: 'observation_only', grantsPermission: false
+    });
+  }
+
+  let live = null;
+  if (object.liveUrl) {
+    if (typeof liveFetch !== 'function') return null;
+    try { live = await liveFetch(object.liveUrl); }
+    catch { live = null; }
+  }
+
+  const observed = operatorObservationText(journal, answer);
+  const operatorLocated = Boolean(located.implementation?.path) && observed.includes(located.implementation.path);
+  const literal = object.locator.replace(/^\/+/, '') || 'index';
+  const literalMiss = (journal.entries ?? []).some(entry =>
+    entry?.kind === 'tool' && ['source_read', 'workspace_read_file'].includes(entry.name) &&
+    entry.status === 'failed' && String(entry.input?.path ?? '').replace(/^\/+/, '') === literal);
+
+  if (located.implementation) {
+    const receipt = await journal.append({
+      kind: 'tool', name: 'source_search', status: operatorLocated ? 'ok' : 'failed',
+      input: { query: object.query, source: 'operator_observation_bind' },
+      output: {
+        matchCount: located.found.matches.length,
+        digest: located.found.digest,
+        first: located.preferred,
+        operatorLocated
+      }
+    });
+    if (operatorLocated && (!object.liveUrl || live)) {
+      return investigationResult({
+        schema: INVESTIGATION_RESULT_SCHEMA, status: 'completed', conclusion: 'implementation_located',
+        object, implementation: located.implementation, live, recovered: literalMiss,
+        observations: 1, modelCalls: 0, latencyMs: Date.now() - started, falseConclusion: false,
+        skillUsed: false, selectedExperimentId: 'content_search', receiptIds: [receipt.id],
+        authority: 'observation_only', grantsPermission: false
+      });
+    }
+  }
+
+  return investigationResult({
+    schema: INVESTIGATION_RESULT_SCHEMA, status: 'failed',
+    conclusion: literalMiss ? 'object_absent_after_literal_miss' : 'investigation_unresolved',
+    object, implementation: null, live, recovered: false, observations: 1, modelCalls: 0,
+    latencyMs: Date.now() - started, falseConclusion: literalMiss, skillUsed: false,
+    selectedExperimentId: null, receiptIds: [], authority: 'observation_only', grantsPermission: false
+  });
+}
+
 export function verifyInvestigationResult(result) {
   try {
     if (!isRecord(result) || result.schema !== INVESTIGATION_RESULT_SCHEMA || !HASH.test(result.resultSha256 ?? '')) {

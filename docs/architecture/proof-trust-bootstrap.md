@@ -72,3 +72,31 @@ The producer may create an unsigned archive when the signing secret is absent
 so local inspection and other proof stages remain useful. An unsigned archive
 cannot establish signature trust and must never be reported as
 `VERIFIED`.
+
+## Owner restoration procedure
+
+Only a repository owner can restore these roots. A candidate commit, workflow
+or agent must not write the pins or approve its own trust roots.
+
+1. On a trusted machine, check out the reviewed source revision that should
+   become the trust baseline. Do not use an unreviewed candidate bundle.
+2. Recompute the six SHA-256 pins from that checkout:
+   `src/repair/route-segment-evaluator.mjs`,
+   `scripts/verify-self-repair-proof.mjs`,
+   `scripts/run-self-repair-proof.mjs`,
+   `src/repair/bubblewrap-executor.mjs`,
+   `src/core/adapter-conformance.mjs`,
+   the canonical probe-suite object plus adapter-source digest, and
+   canonical `executor.environment`.
+3. Generate a dedicated Ed25519 key pair out of band. Keep the private PEM
+   off the repository, chat and CI logs.
+4. In **Settings → Secrets and variables → Actions**, store
+   `NYANINJA_PROOF_SIGNING_PRIVATE_KEY` as a secret and the public PEM, key ID
+   and six reviewed digests as variables.
+5. Re-run **Self-repair proof** with `workflow_dispatch` on the reviewed
+   revision. The clean-machine job must report `VERIFIED`. An `INCOMPLETE`
+   result with missing names means the roots are still unset.
+6. After any later change to a pinned file, review and update that pin
+   intentionally. Do not refresh pins from the candidate they are meant to
+   judge.
+

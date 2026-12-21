@@ -40,3 +40,8 @@ only its status and next question. It cannot confer approval or create a skill.
 Mirror, replay and verified experience use the same result-digest checks.
 A receipt hash alone is insufficient. Conflicting verdicts, unbound rechecks
 and stale consolidation windows cannot become positive evidence.
+A completed scheduler status on a failed recheck is not recovery. Recovery
+requires the independent verification category, not the journal status alone.
+The post-run friction pulse rehydrates the journal before the one-pulse guard.
+Concurrent deliveries still claim the existing pulse lease with distinct fences,
+so only the earliest unexpired lease may complete the cycle.

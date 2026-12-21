@@ -50,6 +50,7 @@ The existing skill engine already stores typed, bounded investigation strategies
 
 ## Remaining gaps
 
+- Operator `runAgent` now binds a finished investigation goal to an investigation result only when the Operator's own observations cite the independently located implementation. A literal miss stays unverified and is not admitted.
 - Live Delegated Intelligence measurement stays `not_run` without an isolated project grant.
 - Skeptic Ratchet and Product Reality Loop still run on their existing game/product paths; they are not yet the investigation flywheel's promotion gate.
 - Mission worker execution still depends on the shared project runtime; ephemeral Worker runtimes without a project stay fail-closed for skill admission.

@@ -74,10 +74,11 @@ export async function consolidateMissionExperience({ journal, limit = 500 } = {}
     const category = classifyEntry(entry);
     counts[category]++;
     const key = digest({ kind: entry.kind, name: entry.name, input: entry.input ?? null });
-    const group = groups.get(key) ?? { signature: key, kind: entry.kind, name: entry.name, attempts: 0, success: 0, failure: 0, unknown: 0, latestStatus: null };
+    const group = groups.get(key) ?? { signature: key, kind: entry.kind, name: entry.name, attempts: 0, success: 0, failure: 0, unknown: 0, latestStatus: null, latestCategory: null };
     group.attempts++;
     group[category] = (group[category] ?? 0) + 1;
     group.latestStatus = entry.status;
+    group.latestCategory = category;
     groups.set(key, group);
   }
   const recurring = [...groups.values()]
@@ -88,7 +89,7 @@ export async function consolidateMissionExperience({ journal, limit = 500 } = {}
       signature: group.signature, kind: group.kind, name: group.name,
       attempts: group.attempts, success: group.success, failure: group.failure,
       unknown: group.unknown, latestStatus: group.latestStatus,
-      recovered: SUCCESS.has(group.latestStatus) && group.failure + group.unknown > 0
+      recovered: group.latestCategory === 'success' && group.failure + group.unknown > 0
     }));
   const summary = Object.freeze({
     schema: 'nyaninja/experience-summary/v1',
