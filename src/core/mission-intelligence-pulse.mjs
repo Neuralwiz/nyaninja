@@ -25,6 +25,17 @@ function consolidationDigest(journal) {
 
 function frontierFromJournal(journal, prediction) {
   const questions = [];
+  const lastCall = journal.entries.findLast(entry => entry.kind === 'model' && entry.name === 'complete');
+  if (lastCall?.status === 'blocked' && lastCall.output?.error === 'COST_CEILING_EXCEEDED' &&
+      Number.isSafeInteger(lastCall.output.remainingMicroUsd) && lastCall.output.remainingMicroUsd > 0 &&
+      Number.isSafeInteger(lastCall.output.requestedMicroUsd) &&
+      lastCall.output.requestedMicroUsd > lastCall.output.remainingMicroUsd) {
+    questions.push({
+      id: 'model-reservation-fit',
+      question: 'Which smaller context and tool set can preserve the required evidence and fit the remaining model reservation?',
+      frequency: 0.6, consequence: 0.9, uncertainty: 0.75, potentialImprovement: 0.8, experimentCostUnits: 1
+    });
+  }
   if (prediction.blockers.some(item => item.id === 'github-rate-limit')) {
     questions.push({
       id: 'github-recovery',

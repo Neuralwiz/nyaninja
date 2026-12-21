@@ -59,7 +59,10 @@ export function focusMissionTools(tools, { goal, mission, receipts = [], budgetP
   const ranked = candidates.sort((a, b) => b.score - a.score || a.index - b.index);
   if (!budgetPressure) return ranked.map(item => item.tool);
   const kept = ranked.filter((item, index) =>
-    index < 8 || item.score > 0 || item.tool.name === 'update_plan' ||
+    // Generic terms often match the entire catalog. Keep a bounded ranked
+    // prefix plus the tools needed to plan, inspect, edit and verify.
+    index < 8 || item.tool.name === alternative || item.tool.name === 'update_plan' ||
+    ['workspace_write_file', 'workspace_edit_file', 'terminal_exec', 'project_build', 'web_read'].includes(item.tool.name) ||
     ['github_diagnose_source', 'github_inspect_public_source', 'workspace_read_file', 'workspace_search'].includes(item.tool.name)
   );
   return (kept.length ? kept : ranked.slice(0, 8)).map(item => item.tool);
