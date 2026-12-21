@@ -72,7 +72,7 @@ export function memoryIdempotencyStore() {
 }
 // maxOpenPlanContinuations is a no-progress tolerance, not a total continuation cap.
 export function runPolicy({maxSteps=12,maxToolCalls=24,maxCallsPerStep=6,maxRunMs=180000,modelTimeoutMs=120000,modelIdleTimeoutMs=null,toolTimeoutMs=30000,maxToolInputChars=16000,maxModelRetries=2,maxModelTimeoutRetries=0,retryBaseDelayMs=250,
- stallNoteAfter=3,stallStopAfter=6,maxOpenPlanContinuations=6,maxContextChars=240000,budgetNoteStepsLeft=10,rebasedToolChars=6000,maxContextImages=4,maxRunCostUsd=0}={}) {
+ stallNoteAfter=3,stallStopAfter=6,maxOpenPlanContinuations=1,maxContextChars=240000,budgetNoteStepsLeft=10,rebasedToolChars=6000,maxContextImages=4,maxRunCostUsd=0}={}) {
  return {maxSteps,maxToolCalls,maxCallsPerStep,maxRunMs,modelTimeoutMs,modelIdleTimeoutMs,toolTimeoutMs,maxToolInputChars,maxModelRetries,maxModelTimeoutRetries,retryBaseDelayMs,
   stallNoteAfter,stallStopAfter,maxOpenPlanContinuations,maxContextChars,budgetNoteStepsLeft,rebasedToolChars,maxContextImages,maxRunCostUsd};
 }
@@ -254,9 +254,26 @@ export async function runAgent({
  // Checkpoint restore replaces history, so a verified owner decision has to be
  // reattached here or the resumed run would continue without the owner's answer.
  if(typeof resumeNote==='string'&&resumeNote.trim()){
-  const note=resumeNote.trim().slice(0,2000);
-  if(!messages.some(message=>message?.role==='system'&&message.content===note)){
-   messages.push({role:'system',content:note});
+  const note=resumeNote.trim().slice(0,4000);
+  // A later owner continuation is a new bounded attempt. Keep the journal,
+  // plan, receipts and spent cost, but do not inherit a finished turn's step,
+  // tool, time or no-progress stop as a permanent halt.
+  nextStep=1;
+  toolCalls=0;
+  stalled=0;
+  forceFinal=null;
+  timeNoteSent=false;
+  protocolRecoveries=0;
+  finishGuardContinuations=0;
+  openPlanNoProgressContinuations=0;
+  activeBudgetMs=policy.maxRunMs;
+  activeStartedAt=now();
+  // Keep the note in the durable base context. A later rebase rebuilds from
+  // baseMessages and would otherwise drop an owner continuation instruction.
+  for(const list of [messages,baseMessages]){
+   if(!list.some(message=>message?.role==='system'&&message.content===note)){
+    list.push({role:'system',content:note});
+   }
   }
  }
  // Give the model a live, bounded map of the actual runtime after checkpoint recovery.
@@ -534,6 +551,24 @@ export async function runAgent({
  syncRuntimeToolMap();
  lastStepStart=messages.length;
  const withRemainingPlan=text=>mission?String(text??'')+remainingPlanText(mission):text;
+ const progressReport=()=>({
+  modelCalls:allReceipts.filter(receipt=>receipt.kind==='model').length,
+  costUsd:runCostUsd,
+  openPlanSteps:mission?openSteps(mission).length:0,
+  successfulTools:allReceipts.filter(receipt=>receipt.kind==='tool'&&receipt.status==='ok').length
+ });
+ const finishVisibleAnswer=async({step,status,answer})=>{
+  const open=mission?openSteps(mission):[];
+  if(open.length){
+   const failure=await persistContinuation(step);
+   if(failure)return failure;
+   emit({type:'agent.answer_ready'});
+   return {status:'completed_with_caveat',answer:withRemainingPlan(answer),receipts:allReceipts,journal,mission,runCostUsd,progress:progressReport(),checkpointSaved:!checkpointDisabled&&checkpointVersion>0};
+  }
+  await clearCheckpoint();
+  emit({type:'agent.answer_ready'});
+  return {status,answer:withRemainingPlan(answer),receipts:allReceipts,journal,...(mission?{mission}:{}),runCostUsd,progress:progressReport()};
+ };
  for(let step=nextStep;step<=policy.maxSteps;step++) {
   if(signal?.aborted)return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
   if(policy.maxContextImages>=0&&retireOldToolImages(messages,policy.maxContextImages)>0)emit({type:'agent.context_images_retired',step});
@@ -772,7 +807,7 @@ export async function runAgent({
   }
   if(response?.kind==='final'&&typeof response.text==='string'){
    let first; try{first=await answerPolicy.validate(response.text,allReceipts);}catch{first={ok:false,violations:['ANSWER_POLICY_FAILED']};}
-   if(first?.ok){await clearCheckpoint();emit({type:'agent.answer_ready'});return {status:'completed',answer:withRemainingPlan(response.text),receipts:allReceipts,journal,...(mission?{mission}:{})};}
+   if(first?.ok)return finishVisibleAnswer({step,status:'completed',answer:response.text});
    emit({type:'agent.answer_repair_started',step,violations:(first?.violations||[]).slice(0,8)});
    let repair=null,repairContextDigest=null;
    const repairStartedAt=new Date(now()).toISOString();
@@ -809,9 +844,7 @@ export async function runAgent({
    let second={ok:false}; if(candidate){try{second=await answerPolicy.validate(candidate,allReceipts);}catch{second={ok:false,violations:['ANSWER_POLICY_FAILED']};}}
    let safeAnswer=candidate||response.text;
    if(!second?.ok){try{safeAnswer=await answerPolicy.strip(safeAnswer,allReceipts,second?.violations||first?.violations||[]);}catch{safeAnswer='Uppdraget saknar tillräckligt verifierat underlag för ett säkert svar.';}}
-   await clearCheckpoint();
-   emit({type:'agent.answer_ready'});
-   return {status:'completed_with_caveat',answer:withRemainingPlan(String(safeAnswer||'Uppdraget saknar tillräckligt verifierat underlag för ett säkert svar.')),receipts:allReceipts,journal,...(mission?{mission}:{})};
+   return finishVisibleAnswer({step,status:'completed_with_caveat',answer:String(safeAnswer||'Uppdraget saknar tillräckligt verifierat underlag för ett säkert svar.')});
   }
   // Too many calls in one step is a recoverable planning mistake, not a reason to end the mission:
   // nothing ran, so tell the model the bound and let it resubmit (bounded).

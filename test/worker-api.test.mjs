@@ -3608,14 +3608,96 @@ test('public chat streams the mission plan live and never hides open steps in th
     const result = await handleRepairControlRequest(req, chatEnv);
     const stream = await result.text();
     assert.equal(result.status, 200);
-    assert.equal(xaiCalls.length, 8, 'one plan step, six refused early answers, one accepted answer');
+    assert.equal(xaiCalls.length, 3, 'one plan step, one refused early answer, one stopped identical final');
     assert.match(xaiCalls[2].input.map(item => JSON.stringify(item)).join('\n'), /NOT FINISHED: your plan still has 1 open step/);
     assert.match(xaiCalls[1].input.map(item => JSON.stringify(item)).join('\n'), /MISSION INTELLIGENCE/);
     assert.match(stream, /event: plan/);
     assert.match(stream, /Plan uppdaterad · 1 av 2 steg klara/);
     assert.match(stream, /Planen har 1 öppna steg · fortsätter arbetet/);
     const done = [...stream.matchAll(/^data: (.+)$/gm)].map(([, value]) => JSON.parse(value)).find(item => typeof item.answer === 'string');
-    assert.match(done.answer, /^Här är läget\.\n\nÅterstående plan \(arbetet är sparat i kvitton och arbetsytan; nästa körning tar vid där\):\n- Skriv jämförelse \(pågår\)$/);
+    assert.equal(done.status, 'completed_with_caveat');
+    assert.match(done.answer, /^Här är läget\.\n\nÅterstående plan \(arbetet är sparat i samma uppdrag och kan återupptas\):\n- Skriv jämförelse \(pågår\)$/);
+    assert.equal(checkpointRows.size, 1, 'unfinished work keeps the Operator checkpoint');
+    assert.equal(done.progress.modelCalls, 3);
+    assert.equal(done.progress.openPlanSteps, 1);
+    assert.equal(typeof done.progress.costUsd, 'number');
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('chat fortsätt resumes the same unfinished run instead of starting a new one', async () => {
+  const originalFetch = globalThis.fetch;
+  const xaiCalls = [];
+  const missionEvents = [];
+  let mission = null;
+  const completed = output => new Response('data: ' + JSON.stringify({ type: 'response.completed', response: { model: 'grok-4.7', output } }) + '\n\n', { headers: { 'content-type': 'text/event-stream' } });
+  const missionStub = {
+    ...stub,
+    async getMission() { return mission; },
+    async listMissionEvents() { return structuredClone(missionEvents); },
+    async appendMissionEvent(command) {
+      missionEvents.push({ seq: missionEvents.length + 1, type: command.type, payload: command.payload, actor: command.actor, causationId: command.causationId });
+      if (command.type === 'mission.accepted') mission = { missionId: command.missionId, state: 'accepted', goal: command.payload.goal };
+      return { created: true, event: { seq: missionEvents.length }, mission: mission ?? { missionId: command.missionId, state: 'understanding' } };
+    },
+    async getAgentCheckpoint(input) {
+      const row = checkpointRows.get(input.runId);
+      return row ? { ...structuredClone(row), integrity: 'verified' } : null;
+    }
+  };
+  let resumePlanClosed = false;
+  globalThis.fetch = async (_url, init = {}) => {
+    const body = JSON.parse(init.body);
+    xaiCalls.push(body);
+    const transcript = JSON.stringify(body.input);
+    if (xaiCalls.length === 1) {
+      return completed([{ type: 'function_call', call_id: 'plan-1', name: 'update_plan', arguments: JSON.stringify({
+        plan: [{ title: 'Läs release notes', status: 'done' }, { title: 'Skriv jämförelse', status: 'in_progress' }], nextStep: 'Skriv jämförelsen'
+      }) }]);
+    }
+    if (!transcript.includes('OWNER ASKED TO CONTINUE')) {
+      return completed([{ type: 'message', content: [{ type: 'output_text', text: 'Här är läget.' }] }]);
+    }
+    if (!resumePlanClosed) {
+      resumePlanClosed = true;
+      return completed([{ type: 'function_call', call_id: 'plan-2', name: 'update_plan', arguments: JSON.stringify({
+        plan: [{ title: 'Läs release notes', status: 'done' }, { title: 'Skriv jämförelse', status: 'done' }], nextStep: 'Svara'
+      }) }]);
+    }
+    return completed([{ type: 'message', content: [{ type: 'output_text', text: 'Jämförelsen är klar.' }] }]);
+  };
+  journalRows.clear(); idempotencyRows.clear(); checkpointRows.clear();
+  try {
+    const chatEnv = {
+      ...env, XAI_API_KEY: 'xai-test-secret', RECEIPT_SIGNING_KEY_CONFIGURED: true,
+      REPAIR_COORDINATOR: { getByName() { return missionStub; } }
+    };
+    const first = await handleRepairControlRequest(new Request('https://repair.example/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.83', 'x-nyaninja-project-key': projectAccessKey },
+      body: JSON.stringify({ clientMessageId: 'resume-client-message-0001', missionId: 'resume-mission-0001', message: 'Jämför Godot 4.4 och 4.5 grundligt.', history: [], images: [], webSearch: false, stream: true, projectId: 'c'.repeat(32) })
+    }), chatEnv);
+    const firstStream = await first.text();
+    const firstDone = [...firstStream.matchAll(/^data: (.+)$/gm)].map(([, value]) => JSON.parse(value)).find(item => typeof item.answer === 'string');
+    assert.equal(firstDone.status, 'completed_with_caveat');
+    const firstRunId = firstDone.runId;
+    assert.equal(typeof firstRunId, 'string');
+    assert.equal(xaiCalls.length, 3);
+
+    const second = await handleRepairControlRequest(new Request('https://repair.example/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.84', 'x-nyaninja-project-key': projectAccessKey },
+      body: JSON.stringify({ clientMessageId: 'resume-client-message-0002', missionId: 'resume-mission-0001', message: 'fortsätt', history: [], images: [], webSearch: false, stream: true, projectId: 'c'.repeat(32) })
+    }), chatEnv);
+    const secondStream = await second.text();
+    const secondDone = [...secondStream.matchAll(/^data: (.+)$/gm)].map(([, value]) => JSON.parse(value)).find(item => typeof item.answer === 'string');
+    assert.equal(second.status, 200);
+    assert.equal(secondDone.runId, firstRunId, 'fortsätt resumes the original run identity');
+    assert.match(secondStream, /mission.agent_run_resumed|"resumed":true/);
+    assert.equal(secondDone.status, 'completed');
+    assert.equal(secondDone.answer, 'Jämförelsen är klar.');
+    assert.ok(xaiCalls.length <= 6, 'resume finishes without repeating the earlier no-progress finals');
+    assert.match(JSON.stringify(xaiCalls.at(-1).input), /OWNER ASKED TO CONTINUE/);
+    assert.doesNotMatch(JSON.stringify(xaiCalls.at(-1).input), /"content":"fortsätt"/);
   } finally { globalThis.fetch = originalFetch; }
 });
 

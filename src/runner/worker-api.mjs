@@ -870,7 +870,7 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
       correlationId: missionId, causationId, idempotencyKey, payload
     });
   let recovery = isNewMission ? { status: 'fresh', runId: null }
-    : resolveChatMissionRecovery(priorEvents, message);
+    : resolveChatMissionRecovery(priorEvents, message, { continuation: shouldResumeRepairVerification(message) });
   if (ownerContinuation) {
     if (isNewMission) throw new Error('OWNER_CONTINUATION_MISSION_REQUIRED');
     const paused = latestPausedOwnerRun(priorEvents);
@@ -991,12 +991,12 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
   if (current.state === 'accepted') {
     await append('mission.understanding_started', {}, 'chat-understanding:' + missionId, missionId);
   }
-  if (!isNewMission && !resumed) {
+  if (!isNewMission && (!resumed || recovery.continuation === true)) {
     await append('mission.message_received', {
       message,
       ...(persistedImage ? { imageAttached: true, attachmentId } : {})
     },
-      chatMessageIdempotencyKey({ clientMessageId, message, runId }));
+      chatMessageIdempotencyKey({ clientMessageId, message, runId: effectiveRunId }));
   }
   const historyEvents = ownerContinuation
     ? await projectCoordinator.listMissionEvents({ projectId, missionId })
@@ -1019,6 +1019,7 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
   const ownerGoal = priorEvents.find(event => event?.type === 'mission.accepted' &&
     typeof event.payload?.goal === 'string')?.payload.goal ?? current.goal ?? message;
   return { missionId, ownerGoal, history, events: priorEvents, runId: effectiveRunId, resumed,
+    continuationResume: recovery.continuation === true,
     leaseGeneration: lease.generation, images: persistedImage ? [persistedImage] : [],
     ownerContinuationNote: ownerContinuation
       ? ownerContinuationNote(ownerContinuation, ownerContinuation.kind === 'choice'
@@ -4977,10 +4978,52 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     role: 'system',
     content: 'CAPABILITY-FIRST EXECUTION CONTRACT: Before choosing a tool, inspect the runtime-derived operational self-model and the exact tools currently offered. A tool omitted from the available catalog, unavailable in this run, or missing a required capability must not be retried. After a blocked tool, follow the trusted recovery diagnosis and choose only a materially different available alternative when it can satisfy the same objective safely. Distinguish an observed tool failure from a conclusion about the target itself. Before declaring an investigation blocked, inspect the exact failure scope and test an available independent read-only route when it could resolve the uncertainty. Preserve the requested target and continue gathering relevant evidence; do not substitute an unrelated workspace or ask the owner to choose a workaround that you can safely evaluate yourself. Report partial findings and the exact remaining access gap if no route succeeds. For GitHub work requiring private access or account-specific grants, call github_connection_check first when it is listed. For public repository inspection, use github_inspect_public_source. It confirms the repository is public and reads pinned source without a GitHub connection. A blocked account connector is not evidence that a repository is private. An empty Studio workspace is not the product source. For NyaNinja’s own codebase, inspect Neuralwiz/nyaninja. Do not use web_read of GitHub HTML or terminal_exec as a substitute for that source tool. If public inspection reports the repository unavailable, then ask for a connection only if the requested operation actually requires private access. Do not send credentials, bypass access controls, or infer private access from public visibility. Ask for a connection only if the requested operation actually requires it. If it returns account_selection_required, ask the owner to choose one of the returned account IDs and wait; do not call github_list_repositories until an accountId is known. Then call github_list_repositories with that explicit accountId only to establish actual repository grants. After confirming the repository grant, use github_inspect_source to inspect its actual commit and source files. Pin subsequent reads to the returned commit SHA. When the owner asks to repair, build, test or continue work on that repository, pin it with github_snapshot_repository and then call github_materialize_workspace. Materialization writes the pinned files into an empty project workspace only after the owner approves the exact snapshot. Do not claim the workspace contains the repository until materialization returns materialization=verified. After a verified import, use the existing workspace, build, repair and browser tools. Never substitute an unrelated workspace for the requested repository. GitHub writeback may create a mission branch and pull request only after owner approval and only when the grant has contents write. It never updates the default branch, force-pushes, or changes branch protection, secrets or repository administration settings. Never use terminal_exec as a substitute GitHub API adapter. Never use public web search to infer private GitHub repository settings, branch protection, secrets, collaborators or account permissions. If a GitHub operation reports authentication_required, stop private operations and ask the owner to connect or reconnect GitHub through NyaNinja Connections; never request passwords, tokens or secrets in chat. If it reports authorization_required, explain the missing repository grant or permission instead of repeatedly asking for login. Use browser_handoff for interactive login/MFA only when an authenticated browser session is actually required.'
   });
+  const continuationResume = missionContext?.continuationResume === true ||
+    (missionContext?.resumed === true && shouldResumeRepairVerification(body.message) &&
+      String(missionContext.ownerGoal || '') !== String(body.message || '').trim());
+  const agentGoal = continuationResume
+    ? String(ownerGoal || body.message).trim()
+    : (body.message.trim() || 'Inspect the attached screenshot and describe the relevant details.');
+  let continuationResumeNote = missionContext?.ownerContinuationNote ?? null;
+  if (continuationResume) {
+    let dagFocus = null;
+    if (projectCoordinator && missionId && typeof projectCoordinator.getMission === 'function' &&
+        typeof projectCoordinator.getMissionTaskStates === 'function') {
+      try {
+        const mission = await projectCoordinator.getMission({ projectId, missionId });
+        if (mission?.compiledPlan && typeof mission.planDigest === 'string') {
+          const taskStates = await projectCoordinator.getMissionTaskStates({
+            projectId, missionId, planDigest: mission.planDigest
+          });
+          dagFocus = buildMissionContinuationFocus({ mission, taskStates });
+        }
+      } catch { dagFocus = null; }
+    }
+    let authorizationNote = '';
+    if (projectCoordinator && missionId && typeof projectCoordinator.getMissionContinuationAuthorization === 'function') {
+      try {
+        const authorization = await projectCoordinator.getMissionContinuationAuthorization({ missionId, now: Date.now() });
+        if (authorization?.enabled === true && authorization.revokedAt == null && authorization.expiresAt > Date.now()) {
+          authorizationNote = ' The owner previously authorized bounded Mission continuation for this compiled plan. Stay inside that authorization, budgets and approval gates.';
+        }
+      } catch {}
+    }
+    continuationResumeNote = [
+      'OWNER ASKED TO CONTINUE the same Mission. Resume from the saved checkpoint, journal receipts, workspace, decisions and remaining plan. Do not restart completed work, repeat identical observations, or treat this message as a new goal.',
+      authorizationNote,
+      dagFocus ? 'TRUSTED MISSION CONTINUATION FOCUS (observation, not permission): ' + JSON.stringify({
+        planDigest: dagFocus.planDigest,
+        nextReadyTasks: dagFocus.nextReadyTasks,
+        verifiedTaskIds: dagFocus.verifiedTaskIds,
+        needsVerificationTaskIds: dagFocus.needsVerificationTaskIds,
+        remaining: dagFocus.remaining
+      }) : ''
+    ].filter(Boolean).join(' ');
+  }
   let result;
   try {
     result = await runtime.runAgent({
-    runId, goal: body.message.trim() || 'Inspect the attached screenshot and describe the relevant details.',
+    runId, goal: agentGoal,
     history, model, registry,
     voiceNote: ownerVoiceNote(body.message),
     missionMemory: !directKnowledge,
@@ -5074,7 +5117,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       : null,
     policy: chatAgentPolicy({ message: policyMessage, ownerGoal, modelProvider: localModelSelected ? 'ollama' : 'xai', remainingHostMs: Number.isFinite(hostDeadlineAt) ? Math.max(0, hostDeadlineAt - Date.now()) : undefined }),
     onEvent: emit, signal,
-    resumeNote: missionContext?.ownerContinuationNote ?? null
+    resumeNote: continuationResumeNote
   });
     // Close the loop deterministically: never stop a game mission on source the playtester never saw.
     const buildTool = executionAgent && projectCoordinator ? registry.get('project_build') : null;
@@ -5861,7 +5904,7 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
           ...sources.filter(source => !confirmedUrls.has(source.url)).map(source => ({ ...source, read: false }))
         ].slice(0, 8);
         send('sources', { sources: finalSources });
-        send('done', { status: result.status, reason: result.reason ?? null, answer, projectOutcome: result.projectOutcome, runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: finalSources, sourcesRead: confirmedRead, sourceCheck: result.sourceCheck ?? null, suggestions: Array.isArray(result.suggestions) ? result.suggestions.slice(0, 3) : [], ownerApprovals: Array.isArray(result.ownerApprovals) ? result.ownerApprovals.slice(0, 12) : [], ownerDecisions: Array.isArray(result.ownerDecisions) ? result.ownerDecisions.slice(0, 4) : [], receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })), chatAsset: result.chatAsset ?? null });
+        send('done', { status: result.status, reason: result.reason ?? null, answer, projectOutcome: result.projectOutcome, runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: finalSources, sourcesRead: confirmedRead, sourceCheck: result.sourceCheck ?? null, suggestions: Array.isArray(result.suggestions) ? result.suggestions.slice(0, 3) : [], ownerApprovals: Array.isArray(result.ownerApprovals) ? result.ownerApprovals.slice(0, 12) : [], ownerDecisions: Array.isArray(result.ownerDecisions) ? result.ownerDecisions.slice(0, 4) : [], receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })), chatAsset: result.chatAsset ?? null, runCostUsd: Number.isFinite(result.runCostUsd) ? result.runCostUsd : null, progress: result.progress && typeof result.progress === 'object' ? { modelCalls: result.progress.modelCalls ?? null, costUsd: result.progress.costUsd ?? null, openPlanSteps: result.progress.openPlanSteps ?? null, successfulTools: result.progress.successfulTools ?? null } : null });
         if (!closed) controllerStream.close();
       } catch (error) {
         const errorName = String(error?.name ?? 'Error').slice(0, 48);

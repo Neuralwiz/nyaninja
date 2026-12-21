@@ -215,7 +215,7 @@ export function missionBrief(memory, receipts, { step, maxSteps, toolCalls, maxT
 export function remainingPlanText(memory) {
   const open = openSteps(memory);
   if (!open.length) return '';
-  return '\n\nÅterstående plan (arbetet är sparat i kvitton och arbetsytan; nästa körning tar vid där):\n' +
+  return '\n\nÅterstående plan (arbetet är sparat i samma uppdrag och kan återupptas):\n' +
     open.map(step => '- ' + step.title + (step.status === 'in_progress' ? ' (pågår)' : '') + (step.note ? ' — ' + step.note : '')).join('\n');
 }
 

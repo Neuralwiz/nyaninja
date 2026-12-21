@@ -231,7 +231,8 @@ export function chatAgentPolicy({ message = '', ownerGoal = '', modelProvider = 
     maxToolInputChars: 56_000,
     maxContextImages: 2,
     maxRunCostUsd: (isBrowserExecutionRequest(message) || isBrowserExecutionRequest(ownerGoal)) ? 2 : 0,
-    // Keep working while the plan is open. The stall stop remains the no-progress brake.
-    maxOpenPlanContinuations: directKnowledge ? 2 : 6
+    // One no-progress nudge is enough. Further identical finals keep the checkpoint
+    // and wait for the next owner continuation instead of spending more tokens.
+    maxOpenPlanContinuations: 1
   });
 }
