@@ -69,6 +69,8 @@ export function toolCallSubject(name, args) {
     const repository = clean(args.repository, 80);
     const path = clean(args.path, 80);
     if (repository && path) return clean(repository + ':' + path, MAX_SUBJECT);
+    const query = clean(args.query, 40);
+    if (repository && query) return clean(repository + ':' + query, MAX_SUBJECT);
     return repository;
   }
   return null;

@@ -1,4 +1,5 @@
 import { resolveJournalEntryMissionId } from './mission-scope.mjs';
+import { toolCallSubject } from './tool-subject.mjs';
 
 const MAX_REPLAY_ITEMS = 600;
 const DIGEST = /^[a-f0-9]{64}$/;
@@ -58,7 +59,8 @@ export async function createMissionReplaySnapshot({ journal, missionId, limit = 
       receiptHash: entry.hash,
       previousHash: entry.previousHash,
       chainIntegrity: 'verified',
-      outcomeVerification: 'not_asserted'
+      outcomeVerification: 'not_asserted',
+      ...(entry.kind === 'tool' ? { subject: toolCallSubject(entry.name, entry.input ?? {}) } : {})
     });
   });
 

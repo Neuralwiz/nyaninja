@@ -1486,6 +1486,16 @@ test('public chat rejects cross-origin requests and invalid messages before mode
     assert.equal((await parsed(await handleRepairControlRequest(crossOrigin, chatEnv))).status, 403);
     const invalid = request('/api/chat', { body: { message: '   ' } });
     assert.equal((await parsed(await handleRepairControlRequest(invalid, chatEnv))).status, 400);
+    const nested = await parsed(await handleRepairControlRequest(new Request('https://repair.example/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-nyaninja-delegation-depth': '2' },
+      body: JSON.stringify({
+        message: 'nested', projectId: previewProjectId, missionId: 'nested-mission-0001',
+        clientMessageId: 'nestedclientmessage01', delegationDepth: 2
+      })
+    }), chatEnv));
+    assert.equal(nested.status, 403);
+    assert.equal(nested.body.error, 'DELEGATION_DEPTH_EXCEEDED');
     assert.equal(called, false);
   } finally { globalThis.fetch = originalFetch; }
 });
