@@ -4,19 +4,21 @@ NyaNinja is an autonomous engineering system in development. Its purpose is to h
 
 The system is built around **one Operator, one Mission/task model, policy-governed capabilities and one evidence lineage**. Research, browser interaction, project editing, execution and verification are capabilities within NyaNinja—not separate agents with competing state, journals or schedulers.
 
+> **Current focus (2026-12-21):** finish the general autonomous engineering core—intent, project identity, planning, tools, terminal/GitHub/WebAgent execution, independent verification, recovery and durable memory—before expanding game, asset, 3D, robotics or new specialist surfaces. Existing code and project data stay preserved. See [Engineering core focus](docs/strategy/engineering-core-focus-2026-12-21.md).
+
 > **Implementation status matters:** this repository contains working foundations and connected vertical slices, alongside adapters, prototypes and planned integrations. A module existing or a test passing does not by itself mean the capability is enabled in production.
 
 ## What NyaNinja is building
 
-- **Chat and WebAgent:** model-backed conversation, public web research, source reading and browser interaction through bounded tools.
+- **Chat-first engineering Operator:** a fast, minimal conversation surface over durable Missions. The owner should not need to understand the internal infrastructure.
+- **WebAgent:** public web research, source reading and browser interaction through bounded tools.
 - **Project workspace:** project-scoped files and revisions, with durable storage when the required Cloudflare bindings and configuration are present.
 - **Mission execution:** typed plans, policy authorization, task identity, leases, receipts and verification boundaries. Availability depends on trusted capability and executor bindings.
-- **Engineering and repair:** controlled build/repair workflows, immutable inputs, isolated execution adapters and independent evaluation.
-- **Game engineering:** the first major proving ground for project understanding, asset/build workflows, browser-based gameplay observation and reproducible repair.
+- **Autonomous code development:** repository inspection, terminal work, GitHub integration, adaptive planning, persistent working memory, stuck detection, resume after interrupt and independent verification.
 - **Evidence and safety:** hash-bound receipts, explicit uncertain states, protected evaluation surfaces and owner approval for consequential actions.
-- **Finance review:** a read-only specialist slice that inspects hashed SIE/CSV underlag, surfaces deviations and can keep a project watch. It does not post books, file tax or send mail. See [Finance Intelligence v1](docs/architecture/finance-intelligence-v1.md).
+- **Preserved specialist slices:** game, asset, finance and related modules remain in the repository as earlier proving grounds; they are not the active expansion target while the engineering core is unfinished.
 
-See the [implementation roadmap](docs/architecture/implementation-roadmap.md) and the [mission and collaboration charter](docs/strategy/mission-and-collaboration-charter.md) for direction and acceptance criteria. These documents describe intended progression; they do not override the current code or deployment state.
+See the [engineering core focus](docs/strategy/engineering-core-focus-2026-12-21.md), the [mission and collaboration charter](docs/strategy/mission-and-collaboration-charter.md) and the [autonomous engineering integration plan](docs/architecture/autonomous-engineering-integration-plan.md) for direction and acceptance criteria. Those documents describe intended progression; they do not override the current code or deployment state.
 
 ## Architecture principles
 

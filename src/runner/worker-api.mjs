@@ -93,6 +93,7 @@ import {
 import { chatConversationGuidance, chatFailureMessage, ownerVoiceNote, splitAnswerSuggestions } from '../core/chat-experience.mjs';
 import { createProjectMemoryTools, renderProjectMemoryRecords, selectProjectMemoryForMission, PROJECT_MEMORY_KINDS } from '../core/project-memory.mjs';
 import { workspaceCheck, isTestCommand, checkInputsDigest, engineeringFeedback, finishEngineeringStep } from './engineering-proof-integration.mjs';
+import { projectEngineeringMissionMetrics } from '../core/engineering-mission-metrics.mjs';
 import { engineeringProductionGuidance } from '../core/engineering-production-guidance.mjs';
 import { gameProductionGuidance, slotProductionGuidance, isExplicitSlotRequest } from '../core/game-production-guidance.mjs';
 import { inspectGameProject } from '../core/game-project-inspector.mjs';
@@ -5609,9 +5610,23 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       });
     } catch {}
   }
+  const engineeringMetrics = engineering
+    ? projectEngineeringMissionMetrics({
+      receipts: result.receipts,
+      events: [
+        ...(missionContext?.resumed ? [{ type: 'mission.agent_run_resumed' }] : []),
+        ...(Array.isArray(result.events) ? result.events : [])
+      ],
+      status: result.status,
+      startedAt: missionContext?.startedAt ?? null,
+      endedAt: new Date().toISOString(),
+      costUsd: accruedRunCostUsd(result)
+    })
+    : null;
   return {
     ...result,
     projectOutcome,
+    ...(engineeringMetrics ? { engineeringMetrics } : {}),
     suggestions: ['completed', 'completed_with_caveat'].includes(result.status) ? suggestions : [],
     runId,
     missionId,
@@ -5791,7 +5806,7 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
             });
             else if (event.type === 'project.memory_unavailable') send('status', {
               phase: 'project_memory', tone: 'warning',
-              label: 'Tidigare projektminne kunde inte hämtas · fortsätter med aktuell Mission'
+              label: 'Tidigare projektminne kunde inte hämtas · fortsätter med det som finns sparat'
             });
             else if (event.type === 'agent.model_started') send('status', {
               phase: 'model_started', tone: 'working',
@@ -5852,18 +5867,18 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
               reason: event.reason ?? null, providerStatus: event.providerStatus ?? null, providerMessage: event.providerMessage ?? null
             });
             else if (event.type === 'agent.cancelled') send('status', { phase: 'cancelled', tone: 'error', label: 'Körningen avbröts' });
-            else if (event.type === 'agent.persistence') send('status', { phase: 'persistence', label: event.mode === 'durable' ? 'Projektfiler + körningsjournal · beständig lagring' : 'Session memory · durable journal saknas' });
+            else if (event.type === 'agent.persistence') send('status', { phase: 'persistence', label: event.mode === 'durable' ? 'Projektet sparas säkert' : 'Tillfällig session · sparad historik saknas' });
             else if (event.type === 'agent.checkpoint_untrusted') send('status', {
               phase: 'checkpoint_untrusted', tone: 'warning',
               label: 'Äldre återupptagningsdata saknade integritetsstämpel · tidigare resonemang kasserades och säkra kvitton kontrolleras'
             });
             else if (event.type === 'agent.checkpoint_stale') send('status', {
               phase: 'checkpoint_stale', tone: 'warning',
-              label: 'Projektet har ändrats sedan senaste checkpoint · agenten börjar om från aktuell projektstatus'
+              label: 'Projektet har ändrats sedan senaste sparpunkten · börjar om från aktuell projektstatus'
             });
             else if (event.type === 'agent.checkpoint_cleanup_deferred') send('status', {
               phase: 'checkpoint_cleanup_deferred', tone: 'warning',
-              label: 'Gammal checkpoint kunde inte rensas · fortsatt återupptagning kräver kontroll'
+              label: 'En gammal sparpunkt kunde inte rensas · återupptagning kräver kontroll'
             });
             else if (event.type === 'mission.approval_required') send('approval_required', { missionId: event.missionId, taskId: event.taskId, permitId: event.permitId, actionDigest: event.actionDigest, toolName: event.toolName, expiresAt: event.expiresAt, status: event.status, summary: typeof event.summary === 'string' ? event.summary.slice(0, 200) : null });
             else if (event.type === 'mission.owner_decision_required') {
@@ -5876,16 +5891,16 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
             }
             else if (event.type === 'mission.session_ready') send('session', { missionId: event.missionId, runId: event.runId, resumed: event.resumed === true });
             else if (event.type === 'mission.agent_run_started') send('status', {
-              phase: 'mission_run_started', tone: 'working', label: 'Agentkörningen registrerad i projektjournalen',
+              phase: 'mission_run_started', tone: 'working', label: 'Körningen är igång',
               missionId: event.missionId, runId: event.runId
             });
-            else if (event.type === 'mission.agent_run_resumed') send('status', { phase: 'mission_run_resumed', tone: 'warning', label: 'Återupptar avbruten körning · tidigare verktygsresultat återanvänds säkert' });
+            else if (event.type === 'mission.agent_run_resumed') send('status', { phase: 'mission_run_resumed', tone: 'warning', label: 'Fortsätter där arbetet avbröts · utan att göra samma sak två gånger' });
             else if (event.type === 'mission.agent_run_completed') {
               const tone = ['failed', 'cancelled'].includes(event.status) ? 'error'
                 : ['blocked', 'awaiting_approval', 'awaiting_input'].includes(event.status) ? 'warning' : 'working';
-              send('status', { phase: 'mission_run_completed', tone, label: event.status === 'failed' ? 'Agentkörningen misslyckades · resultat journalfört'
-                : event.status === 'cancelled' ? 'Agentkörningen avbröts · resultat journalfört'
-                : 'Agentresultat journalfört' });
+              send('status', { phase: 'mission_run_completed', tone, label: event.status === 'failed' ? 'Körningen misslyckades · det som gjordes finns kvar'
+                : event.status === 'cancelled' ? 'Körningen avbröts · det som gjordes finns kvar'
+                : 'Körningen är sparad' });
             }
             else if (event.type === 'repair.model_completed') send('status', {
               phase: 'repair_model_completed', tone: 'working',
@@ -6211,7 +6226,7 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
             send('status', { phase: 'grant_spend', tone: 'warning', label: 'Delegationsbudgeten kunde inte bokföras' });
           }
         }
-        send('done', { status: result.status, reason: result.reason ?? null, answer, projectOutcome: result.projectOutcome, runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: finalSources, sourcesRead: confirmedRead, sourceCheck: result.sourceCheck ?? null, suggestions: Array.isArray(result.suggestions) ? result.suggestions.slice(0, 3) : [], ownerApprovals: Array.isArray(result.ownerApprovals) ? result.ownerApprovals.slice(0, 12) : [], ownerDecisions: Array.isArray(result.ownerDecisions) ? result.ownerDecisions.slice(0, 4) : [], receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })), chatAsset: result.chatAsset ?? null, runCostUsd: accruedRunCostUsd(result), progress: result.progress && typeof result.progress === 'object' ? { modelCalls: result.progress.modelCalls ?? null, costUsd: result.progress.costUsd ?? null, openPlanSteps: result.progress.openPlanSteps ?? null, successfulTools: result.progress.successfulTools ?? null } : null, executionCompleted: outcome.executionCompleted, outcomeVerification: outcome.outcomeVerification, resultDigest: outcome.resultDigest, recoveryNeeded: outcome.recoveryNeeded });
+        send('done', { status: result.status, reason: result.reason ?? null, answer, projectOutcome: result.projectOutcome, engineeringMetrics: result.engineeringMetrics ?? null, runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: finalSources, sourcesRead: confirmedRead, sourceCheck: result.sourceCheck ?? null, suggestions: Array.isArray(result.suggestions) ? result.suggestions.slice(0, 3) : [], ownerApprovals: Array.isArray(result.ownerApprovals) ? result.ownerApprovals.slice(0, 12) : [], ownerDecisions: Array.isArray(result.ownerDecisions) ? result.ownerDecisions.slice(0, 4) : [], receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })), chatAsset: result.chatAsset ?? null, runCostUsd: accruedRunCostUsd(result), progress: result.progress && typeof result.progress === 'object' ? { modelCalls: result.progress.modelCalls ?? null, costUsd: result.progress.costUsd ?? null, openPlanSteps: result.progress.openPlanSteps ?? null, successfulTools: result.progress.successfulTools ?? null } : null, executionCompleted: outcome.executionCompleted, outcomeVerification: outcome.outcomeVerification, resultDigest: outcome.resultDigest, recoveryNeeded: outcome.recoveryNeeded });
         if (!closed) controllerStream.close();
       } catch (error) {
         const errorName = String(error?.name ?? 'Error').slice(0, 48);
