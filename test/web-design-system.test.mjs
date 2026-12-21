@@ -66,4 +66,5 @@ test('web_scaffold_app writes the app, refuses to clobber a different project, a
   assert.equal(files.get('src/App.tsx').content, app, 'pages untouched by a re-theme');
   assert.equal((await tool.execute({ name: 'X', direction: { accent: 'red' } })).ok, false);
   assert.match(webProductionGuidance(), /web_scaffold_app/); assert.match(webProductionGuidance(), /designAudit/);
+  assert.match(webProductionGuidance(), /productReality/);
 });

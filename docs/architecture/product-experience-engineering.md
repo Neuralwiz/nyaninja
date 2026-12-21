@@ -12,7 +12,8 @@ NyaNinja creates and improves complete web products through the existing Operato
 4. Inspect the relevant source and existing project conventions before editing. Implement real navigation, state, forms and requested product flows rather than a static mockup.
 5. Run `project_build` against the exact durable workspace snapshot. The existing build adapter captures a content-addressed artifact and opens the signed artifact in the existing Browser Run.
 6. Browser Run records runtime errors, resource failures, screenshot evidence, DOM semantics and responsive layout observations at representative phone, tablet and desktop widths plus a bounded set of widths immediately below and above breakpoints discovered from the rendered artifact's accessible CSS media rules. It records the discovered thresholds, tested widths and inaccessible stylesheet count; it does not pretend inaccessible or dynamically generated rules were inspected.
-7. The same agent turn receives the exact artifact digest, screenshot and diagnostics. It should review visible design quality, resolve concrete issues, test task-specific interactions and rebuild after meaningful changes.
+7. On a website or web-app turn, the same `project_build` then runs the Product Reality Loop probe against that exact artifact: real create, reload persistence, complete, filter, navigate and delete actions, plus phone and desktop overflow. Failed claims are isolated to source, the judge is self-attacked, and `productReality` returns to the same Operator. See [Product Reality Loop](product-reality-loop.md).
+8. The same agent turn receives the exact artifact digest, screenshot, design audit and product-reality receipt. It should review visible design quality, resolve concrete issues, repair unproven flows and rebuild after meaningful changes.
 
 ## Evidence semantics
 
@@ -20,7 +21,7 @@ NyaNinja creates and improves complete web products through the existing Operato
 - Browser viewport observations report `no_overflow_observed`, `issues_found` or `inconclusive`. `no_overflow_observed` is emitted only when every required viewport sample explicitly reports no horizontal overflow; missing/unknown measurements remain `inconclusive`. A separate `responsiveCoverage` value (`observed`, `partial` or `unavailable`) reports whether CSS breakpoint discovery was complete, including inaccessible stylesheets and untested discovered thresholds. A lack of horizontal overflow is not a general responsive-design pass.
 - The accessibility scan reports `no_obvious_issues`, `issues_found` or `inconclusive`. It is a bounded semantic heuristic, not WCAG conformance or an accessibility certification.
 - Visual quality remains a model-reviewed judgment grounded in the screenshot and project brief. The system does not manufacture a numeric aesthetic score.
-- Browser rendering is not proof that every route or interaction works. Task-specific flows require real browser interaction evidence; missing evidence remains `not_run` or `inconclusive`.
+- Browser rendering is not proof that every route or interaction works. Task-specific flows require real browser interaction evidence; missing evidence remains `not_run` or `inconclusive`. `project_build.productReality` is that interaction evidence for the current note-like product probe. A screenshot-only or build-only mutation cannot pass it.
 - Build, artifact, browser, asset, gameplay and deployment states remain separate. A screenshot or successful build alone never means the product is complete.
 
 ## Deliberate boundaries and next integrations

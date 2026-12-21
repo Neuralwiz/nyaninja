@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ateljé Notes</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="shell">
+    <header>
+      <p class="eyebrow">Ateljé</p>
+      <h1>Anteckningar som stannar kvar</h1>
+      <p class="lede">Skriv, filtrera och avsluta arbetet. Allt ska finnas kvar efter omladdning.</p>
+    </header>
+    <nav aria-label="Filter">
+      <button type="button" data-filter="all" data-testid="filter-all">Alla</button>
+      <button type="button" data-filter="open" data-testid="filter-open">Öppna</button>
+      <button type="button" data-filter="done" data-testid="filter-done">Klara</button>
+    </nav>
+    <main>
+      <form id="note-form">
+        <label for="note-title">Ny anteckning</label>
+        <input id="note-title" name="title" data-testid="note-title" maxlength="80" required>
+        <button type="submit" data-action="create" id="create-note">Spara anteckning</button>
+      </form>
+      <ul id="note-list" data-testid="note-list"></ul>
+      <section id="note-detail" data-view="detail" data-testid="note-detail" hidden>
+        <h2 id="detail-title"></h2>
+        <p id="detail-body"></p>
+        <button type="button" data-action="delete" data-testid="delete-note">Ta bort</button>
+      </section>
+    </main>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>
