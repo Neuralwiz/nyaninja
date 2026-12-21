@@ -1976,9 +1976,27 @@ function latestOwnerGoal(){
  const users=[...document.querySelectorAll("#chatLog .chat-message.user")];
  return String(users.at(-1)?._text||"").trim();
 }
-async function continueOwnerRun({goal,ownerContinuation,sourceCard=null}={}){
+// Approval can arrive before the paused SSE stream closes. Wait for that exact run,
+// not a second click or a synthetic user message. A stop or context switch cancels auto-resume.
+function waitForOwnerRunIdle(controller){
  const form=$("#commandForm");
- if(form.classList.contains("busy")){toast("Vänta tills den aktiva körningen har avslutats.");return false;}
+ if(controller?.signal.aborted)return Promise.resolve(false);
+ if(!form.classList.contains("busy"))return Promise.resolve(true);
+ if(!controller||activeChatController!==controller)return Promise.resolve(false);
+ return new Promise(resolve=>{
+  let timer;
+  const finish=ok=>{clearTimeout(timer);window.removeEventListener("nyaninja:run",onState);controller.signal.removeEventListener("abort",onAbort);resolve(ok);};
+  const onAbort=()=>finish(false);
+  const onState=()=>{if(controller.signal.aborted)finish(false);else if(!form.classList.contains("busy"))finish(true);else if(activeChatController!==controller)finish(false);};
+  window.addEventListener("nyaninja:run",onState);controller.signal.addEventListener("abort",onAbort,{once:true});
+  timer=setTimeout(()=>finish(false),15000);onState();
+ });
+}
+async function continueOwnerRun({goal,ownerContinuation,sourceCard=null,ownerMission=activeMissionId,ownerProject=projectId,priorController=activeChatController}={}){
+ const form=$("#commandForm");
+ const sameContext=()=>ownerMission===activeMissionId&&ownerProject===projectId&&(!sourceCard||sourceCard.isConnected);
+ if(!sameContext()||priorController?.signal.aborted)return false;
+ if(!await waitForOwnerRunIdle(priorController)||!sameContext()||priorController?.signal.aborted||form.classList.contains("busy"))return false;
  const message=String(goal||latestOwnerGoal()||"").trim();
  if(!message||!ownerContinuation){toast("Fortsättningen saknar det ursprungliga uppdraget.");return false;}
  if(sourceCard)sourceCard.dataset.state="continued";
@@ -2089,10 +2107,10 @@ function renderOwnerApproval(assistant,payload){
   if(["denied","superseded","expired"].includes(state))summary.querySelectorAll("p:not(:first-child)").forEach(line=>line.remove());
   button.disabled=state!=="approved";denyButton.disabled=true;denyButton.hidden=state!=="pending";
   if(!["pending","approved"].includes(state))actions.hidden=true;
-  heading.textContent=state==="denied"?"Avvisat":state==="superseded"?"Inte längre aktuellt":state==="expired"?"Godkännandet har gått ut":state==="approved"?"Godkänt":state==="done"?"Godkänt och utfört":"Behöver ditt godkännande";
+  heading.textContent=state==="denied"?"Avvisat":state==="superseded"?"Inte längre aktuellt":state==="expired"?"Godkännandet har gått ut":state==="approved"?"Godkänt":state==="done"?"Godkänt":"Behöver ditt godkännande";
  };
  let approved=false,continueLabel="Fortsätt uppdraget · rekommenderas";
- const ownerGoal=latestOwnerGoal();
+ const ownerGoal=latestOwnerGoal(),ownerMission=activeMissionId,ownerProject=projectId;
  const approvalContinuation=()=>({kind:"approval",permitId:payload.permitId,actionDigest:payload.actionDigest});
  card._supersede=(reason,{deny=false}={})=>{
   if(!["pending","loading"].includes(card.dataset.state))return;
@@ -2115,7 +2133,7 @@ function renderOwnerApproval(assistant,payload){
      ?"Reparationskandidaten är applicerad. Nytt bygge och Browser Run återstår."
      :"Du har godkänt åtgärden. Fortsätt uppdraget när du vill.");
    }
-   else if(data.permit.status==="consumed"&&!repairAction)settle("done","Åtgärden är godkänd och utförd.");
+   else if(data.permit.status==="consumed"&&!repairAction)settle("done","Godkännandet har använts. Se uppdragets resultat för verifiering.");
    else if(data.permit.status==="consumed"){
     approved=true;settle("approved","Godkännandet är förbrukat men appliceringskvittot saknas. Försök återuppta samma exakta applicering.");
     continueLabel="Återuppta godkänd applicering";button.textContent=continueLabel;
@@ -2139,9 +2157,17 @@ function renderOwnerApproval(assistant,payload){
    $("#commandInput").placeholder=defaultCommandPlaceholder;
   }catch{status.textContent="Avvisningen kunde inte sparas. Åtgärden är fortfarande inte godkänd och utförs inte.";button.disabled=false;denyButton.disabled=false;}
  });
- const continueApproved=async()=>{
-  const continued=await continueOwnerRun({goal:ownerGoal,ownerContinuation:approvalContinuation(),sourceCard:card});
-  if(continued){settle("done","Godkänt. NyaNinja fortsatte i samma uppdrag.");return;}
+ let resuming=false;
+ const continueApproved=async(priorController=activeChatController)=>{
+  if(resuming)return;
+  resuming=true;button.disabled=true;actions.hidden=true;
+  status.textContent="Godkänt. Fortsätter när föregående steg är sparat…";
+  let continued=false;
+  try{continued=await continueOwnerRun({goal:ownerGoal,ownerContinuation:approvalContinuation(),sourceCard:card,ownerMission,ownerProject,priorController});}
+  finally{resuming=false;}
+  if(continued){settle("done","Godkänt · uppdraget återupptaget.");return;}
+  if(!card.isConnected||ownerMission!==activeMissionId||ownerProject!==projectId)return;
+  actions.hidden=false;
   settle("approved",continueLabel==="Återuppta godkänd applicering"
    ?"Godkännandet är förbrukat men appliceringskvittot saknas. Försök återuppta samma exakta applicering."
    :continueLabel==="Fortsätt med bygge och verifiering"
@@ -2155,6 +2181,7 @@ function renderOwnerApproval(assistant,payload){
    await continueApproved();
    return;
   }
+  const priorController=activeChatController;
   button.disabled=true;denyButton.disabled=true;status.textContent="Sparar ditt godkännande…";
   try{
    const response=await fetch(permitUrl+"/approve",{method:"POST",headers:{"content-type":"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",body:JSON.stringify({actionDigest:payload.actionDigest})});
@@ -2167,7 +2194,7 @@ function renderOwnerApproval(assistant,payload){
     settle("approved","Godkänt. NyaNinja fortsätter nu.");
     continueLabel="Fortsätt uppdraget · rekommenderas";button.textContent=continueLabel;
     // Approving is the decision; continuing is not a second chore for the owner.
-    if(!$("#commandForm").classList.contains("busy"))await continueApproved();
+    await continueApproved(priorController);
    }
   }catch(error){status.textContent="Godkännandet kunde inte sparas. Försök igen.";button.disabled=false;denyButton.disabled=false;}
  });
@@ -2183,7 +2210,7 @@ function renderOwnerDecision(assistant,payload){
  const prompt=document.createElement("p");prompt.textContent=payload.prompt;summary.append(prompt);
  const status=document.createElement("p");status.className="approval-status";status.setAttribute("role","status");status.textContent="Välj ett alternativ. Det rekommenderade valet är markerat.";
  const actions=document.createElement("div");actions.className="approval-actions decision-actions";
- const ownerGoal=latestOwnerGoal();
+ const ownerGoal=latestOwnerGoal(),ownerMission=activeMissionId,ownerProject=projectId;
  const settle=(state,text)=>{
   card.dataset.state=state;status.textContent=text;
   if(["superseded","answered","continued"].includes(state))actions.hidden=true;
@@ -2201,7 +2228,7 @@ function renderOwnerDecision(assistant,payload){
    const continued=await continueOwnerRun({
     goal:ownerGoal,
     ownerContinuation:{kind:"choice",decisionId:payload.decisionId,optionId,...(otherText?{otherText}:{})},
-    sourceCard:card
+    sourceCard:card,ownerMission,ownerProject
    });
    if(!continued)throw new Error("OWNER_CONTINUATION_FAILED");
    settle("answered","Valet är sparat. NyaNinja fortsätter i samma uppdrag.");
