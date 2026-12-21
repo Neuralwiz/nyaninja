@@ -1682,7 +1682,6 @@ function renderBrowserHandoff(assistant,payload){
   panel._status.textContent="Du loggar in direkt hos webbplatsen. Dina lösenord visas inte för NyaNinja.";
   setTurnClockPaused(assistant._turn,true);
   pendingHandoff={missionId:payload.missionId||activeMissionId,handoffId:payload.handoffId||null,assistant,card:panel};setHandoffWaiting(true);
-  toast("Uppdraget väntar på dig");
  }else{
   done.textContent="Lämna tillbaka";
   done.addEventListener("click",()=>{const input=$("#commandInput");input.value="Jag är klar med inloggningen. Fortsätt automatiskt där du pausade i samma webbläsarsession.";$("#commandForm").requestSubmit();});
@@ -2793,7 +2792,8 @@ function startNewMission({quiet=false}={}){
  try{localStorage.setItem(missionStorageKey,activeMissionId);localStorage.removeItem(missionConfirmationKey);}catch{}
  chatHistory.length=0;$("#chatLog").replaceChildren();$("#chatLog").classList.remove("active");activeTurn=null;clearInterval(turnTicker);turnTicker=null;setOperatorState("Redo","success");
  setGameLibraryOpen(false);setMemoryOpen(false);setChatTitle("");resetProgress();buildBoard.clear();studioDismissed=false;if(!studioHasContent())setStudioOpen(false,{auto:true});renderMissionLibrary();renderProjectTitle();
- if(!quiet)toast("Ny chatt · NyaNinja minns fortfarande projektet");
+ // A new chat keeps the project. The header already names it, so the transcript stays quiet.
+ if(!quiet&&memoryRecords.length)toast("Ny chatt · NyaNinja minns fortfarande projektet");
 }
 /* ── Projektminne ───────────────────────────────────────────────────────────────
  * What NyaNinja carries into every new chat in this project, straight from the project's memory store.

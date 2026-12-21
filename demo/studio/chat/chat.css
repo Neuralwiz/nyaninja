@@ -85,6 +85,7 @@
   height: 6px;
   border-radius: 50%;
   background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
   flex: 0 0 6px;
 }
 .reasoning-chain { padding: 2px 0 4px 10px; border-left: 1px solid var(--line-2); }
@@ -124,11 +125,11 @@
   flex-wrap: wrap;
 }
 .mission-phase {
-  font-weight: 600;
+  font-weight: 550;
   color: var(--text-2);
-  padding: 2px 7px;
-  border-radius: 6px;
-  background: var(--ink-3);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
 }
 .mission-phase[data-phase="thinking"],
 .mission-phase[data-phase="generating"],
@@ -136,16 +137,16 @@
 .mission-phase[data-phase="building"],
 .mission-phase[data-phase="verifying"] {
   color: var(--accent-strong);
-  background: var(--accent-soft);
+  background: transparent;
 }
 .mission-phase[data-phase="done"] {
   color: var(--ok);
-  background: var(--ok-soft);
+  background: transparent;
 }
 .mission-phase[data-phase="error"],
 .mission-phase[data-phase="unknown"] {
   color: var(--bad);
-  background: var(--bad-soft);
+  background: transparent;
 }
 .mission-detail { color: var(--text-3); flex: 1; min-width: 0; overflow-wrap: anywhere; }
 
