@@ -40,6 +40,30 @@ function validateAuthorization(authorization, { missionId, planDigest, now }) {
   return true;
 }
 
+// Shared frontier for the durable claim and the freshly loaded Operator focus.
+// This is observation, not authorization: approval, budgets and fences remain
+// independently enforced by the supervisor and caller.
+function assessMissionFrontier(readiness, maxParallelism) {
+  if (readiness.every(item => item.status === 'verified')) return { status: 'complete', reason: 'ALL_MISSION_TASKS_VERIFIED' };
+  const failed = readiness.find(item =>
+    ['failed', 'cancelled', 'verification_failed', 'unknown'].includes(item.status) ||
+    (item.status === 'blocked' && !String(item.reason ?? '').startsWith('DEPENDENCY_NOT_VERIFIED:'))
+  );
+  if (failed) return { status: 'blocked', reason: 'MISSION_TASK_GRAPH_BLOCKED',
+    taskId: failed.taskId, taskStatus: failed.status, detail: failed.reason };
+  const unverified = readiness.find(item => item.status === 'needs_verification');
+  if (unverified) return { status: 'verify', reason: 'MISSION_TASK_REQUIRES_VERIFICATION',
+    taskId: unverified.taskId, detail: unverified.reason };
+  const blocked = readiness.find(item => item.status === 'blocked');
+  if (blocked) return { status: 'blocked', reason: 'MISSION_TASK_GRAPH_BLOCKED',
+    taskId: blocked.taskId, taskStatus: blocked.status, detail: blocked.reason };
+  const running = readiness.filter(item => item.status === 'running');
+  if (running.length) return { status: 'wait', reason: 'MISSION_TASKS_STILL_RUNNING', taskIds: running.map(item => item.taskId) };
+  const ready = readiness.filter(item => item.status === 'ready').map(item => item.taskId);
+  if (ready.length) return { status: 'continue', reason: 'READY_TASKS_AVAILABLE', taskIds: ready.slice(0, maxParallelism) };
+  return { status: 'wait', reason: 'MISSION_DEPENDENCIES_NOT_READY' };
+}
+
 /**
  * Pure, fail-closed supervisor decision over already-persisted Mission facts.
  * It never claims tasks, calls models, consumes permits, or dispatches work.
@@ -177,28 +201,9 @@ export function decideMissionContinuation({
     });
   }
 
-  const failed = readiness.find(item =>
-    ['failed', 'cancelled', 'verification_failed', 'unknown'].includes(item.status) ||
-    (item.status === 'blocked' && !String(item.reason ?? '').startsWith('DEPENDENCY_NOT_VERIFIED:'))
-  );
-  if (failed) return decision('blocked', 'MISSION_TASK_GRAPH_BLOCKED', {
-    taskId: failed.taskId, taskStatus: failed.status, detail: failed.reason
-  });
-  const unverified = readiness.find(item => item.status === 'needs_verification');
-  if (unverified) return decision('verify', 'MISSION_TASK_REQUIRES_VERIFICATION', {
-    taskId: unverified.taskId, readiness
-  });
-  const blocked = readiness.find(item => item.status === 'blocked');
-  if (blocked) return decision('blocked', 'MISSION_TASK_GRAPH_BLOCKED', {
-    taskId: blocked.taskId, taskStatus: blocked.status, detail: blocked.reason
-  });
-  const running = readiness.filter(item => item.status === 'running');
-  if (running.length) return decision('wait', 'MISSION_TASKS_STILL_RUNNING', {
-    taskIds: running.map(item => item.taskId)
-  });
-  const ready = readiness.filter(item => item.status === 'ready').map(item => item.taskId);
-  if (ready.length) return decision('continue', 'READY_TASKS_AVAILABLE', {
-    taskIds: ready.slice(0, mission.compiledPlan.maxParallelism),
+  const { status, reason, ...frontier } = assessMissionFrontier(readiness, mission.compiledPlan.maxParallelism);
+  if (status === 'continue') return decision(status, reason, {
+    ...frontier,
     generationToSupersede: runFence.generation,
     authorizationWakeupsRemaining: authorization.maxWakeups - authorization.usedWakeups,
     budget: {
@@ -207,7 +212,10 @@ export function decideMissionContinuation({
       remainingModelCostMicroUsd: budget.remainingModelCostMicroUsd
     }
   });
-  return decision('wait', 'MISSION_DEPENDENCIES_NOT_READY', { readiness });
+  return decision(status, reason, {
+    ...frontier,
+    ...(status === 'verify' || reason === 'MISSION_DEPENDENCIES_NOT_READY' ? { readiness } : {})
+  });
 }
 
 /**
@@ -240,12 +248,18 @@ export function buildMissionContinuationFocus({ mission, taskStates } = {}) {
   const plan = mission.compiledPlan;
   const readiness = deriveTaskReadiness(plan, taskStates);
   const byId = new Map(plan.tasks.map(task => [task.id, task]));
-  const next = readiness.filter(row => row.status === 'ready').slice(0, plan.maxParallelism);
+  const frontier = ['planned', 'executing', 'verifying'].includes(mission.state)
+    ? assessMissionFrontier(readiness, plan.maxParallelism)
+    : { status: 'wait', reason: 'MISSION_STATE_NOT_CONTINUABLE' };
+  const next = frontier.status === 'continue' ? frontier.taskIds.map(id => byId.get(id)) : [];
+  const counts = {};
+  for (const row of readiness) counts[row.status] = (counts[row.status] ?? 0) + 1;
   return {
     schema: 'nyaninja/mission-continuation-focus/v1',
     planDigest: plan.planDigest,
-    nextReadyTasks: next.map(row => {
-      const task = byId.get(row.taskId);
+    taskStatesDigest: sha256(canonicalJson(taskStates)),
+    reality: { missionState: mission.state ?? null, frontier, counts, totalTasks: plan.tasks.length, observationRequired: true },
+    nextReadyTasks: next.map(task => {
       return {
         taskId: task.id, goal: task.goal.slice(0, 1000), goalTruncated: task.goal.length > 1000,
         dependsOn: task.dependsOn, capability: task.capability,
@@ -255,7 +269,7 @@ export function buildMissionContinuationFocus({ mission, taskStates } = {}) {
     }),
     verifiedTaskIds: readiness.filter(row => row.status === 'verified').map(row => row.taskId),
     needsVerificationTaskIds: readiness.filter(row => row.status === 'needs_verification').map(row => row.taskId),
-    remaining: readiness.filter(row => row.status !== 'verified').map(row => ({ taskId: row.taskId, status: row.status }))
+    remaining: readiness.filter(row => row.status !== 'verified').map(row => ({ taskId: row.taskId, status: row.status, reason: row.reason }))
   };
 }
 

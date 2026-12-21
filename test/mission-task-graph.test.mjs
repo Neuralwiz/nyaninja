@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { canonicalJson } from '../src/core/journal.mjs';
 import { compileMissionPlan, deriveTaskReadiness, selectReadyTasks } from '../src/core/mission-task-graph.mjs';
 
 const profiles = [
@@ -78,8 +80,10 @@ test('dependent work unlocks only after dependency completion and independent ve
   assert.deepEqual(selectReadyTasks(compiled), ['research']);
   assert.deepEqual(deriveTaskReadiness(compiled, { research: { status: 'completed' } }).find(item => item.taskId === 'build'),
     { taskId: 'build', status: 'blocked', reason: 'DEPENDENCY_NOT_VERIFIED:research' });
+  const result = { finding: 'observed' };
+  const resultDigest = createHash('sha256').update(canonicalJson(result)).digest('hex');
   assert.deepEqual(selectReadyTasks(compiled, {
-    research: { status: 'completed', verification: { status: 'passed' } }
+    research: { status: 'completed', result, resultDigest, verification: { status: 'passed', resultDigest } }
   }), ['build']);
 });
 
@@ -172,4 +176,21 @@ test('mission plans bind worker assignments to trusted bot profile versions and 
     })]),
     capabilityProfiles: [...profiles, writeCapability], botProfiles: [readOnlyBot]
   }), /MISSION_BOT_RISK_EXCEEDS_PROFILE/);
+});
+
+test('an unbound or corrupted verified result cannot unlock even a dependency without input bindings', () => {
+  const compiled = compile(plan([task('build', { dependsOn: ['research'] }), task('research')]));
+  const result = { finding: 'observed' };
+  const resultDigest = createHash('sha256').update(canonicalJson(result)).digest('hex');
+  const valid = { status: 'completed', result, resultDigest, verification: { status: 'passed', resultDigest } };
+  for (const state of [
+    { status: 'completed', verification: { status: 'passed' } },
+    { ...valid, result: { finding: 'changed' } },
+    { ...valid, verification: { status: 'passed', resultDigest: 'f'.repeat(64) } }
+  ]) {
+    const readiness = deriveTaskReadiness(compiled, { research: state });
+    assert.equal(readiness.find(row => row.taskId === 'research').status, 'needs_verification');
+    assert.equal(readiness.find(row => row.taskId === 'build').status, 'blocked');
+    assert.deepEqual(selectReadyTasks(compiled, { research: state }), []);
+  }
 });

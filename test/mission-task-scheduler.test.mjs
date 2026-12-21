@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { canonicalJson } from '../src/core/journal.mjs';
 import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
 import { createMemoryMissionTaskStore, createDurableObjectMissionTaskStore, createRemoteDurableObjectMissionTaskStore, runMissionTaskGraph } from '../src/core/mission-task-scheduler.mjs';
 
@@ -122,8 +123,8 @@ test('scheduler blocks a dependent task when a passed dependency result no longe
     executeTask: async () => { executions++; return { ok: true }; },
     verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest })
   });
-  assert.equal(result.status, 'blocked');
-  assert.equal(result.reason, 'DEPENDENCY_RESULT_NOT_VERIFIED_OR_INTEGRITY_INVALID');
+  assert.equal(result.status, 'needs_verification');
+  assert.equal(result.reason, 'VERIFIED_RESULT_EVIDENCE_UNBOUND');
   assert.equal(executions, 0);
 });
 
@@ -453,10 +454,12 @@ test('deferred Runner work remains running until the exact claim is independentl
   assert.ok(Date.parse(first.taskStates['remote-build'].leaseExpiresAt) > Date.now());
   assert.equal(first.taskStates.release, undefined);
   const claimId = first.taskStates['remote-build'].claimId;
+  const result = { runnerJobId: 'a'.repeat(32) };
+  const resultDigest = createHash('sha256').update(canonicalJson(result)).digest('hex');
   await store.settleTask({
     missionId: compiled.missionId, projectId: compiled.projectId, planDigest: compiled.planDigest,
     taskId: 'remote-build', claimId,
-    state: { status: 'completed', verification: { status: 'passed', verifierId: 'independent' } },
+    state: { status: 'completed', result, resultDigest, verification: { status: 'passed', resultDigest, verifierId: 'independent' } },
     now: Date.now()
   });
   const resumed = await runMissionTaskGraph({
@@ -773,4 +776,29 @@ test('cancellation during verifier retry telemetry prevents a new verification o
   assert.equal(result.taskStates.build.verification.status, 'not_run');
   assert.equal(verifications, 1);
   assert.equal(executions, 1);
+});
+
+test('production durable task store records confirmed pre-dispatch cancellation instead of leaving a running lease', async () => {
+  const controller = new AbortController();
+  const compiled = plan([task('mutate')]);
+  const durable = createDurableObjectMissionTaskStore({ storage: fakeStorage() });
+  const store = {
+    getTaskStates: input => durable.getTaskStates(input),
+    claimTask: async input => {
+      const claim = await durable.claimTask(input);
+      controller.abort();
+      return claim;
+    },
+    settleTask: input => durable.settleTask(input)
+  };
+  let executions = 0;
+  const result = await runMissionTaskGraph({
+    compiledPlan: compiled, store, signal: controller.signal, authorizeTask: allow,
+    executeTask: async () => { executions++; return { changed: true }; },
+    verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest })
+  });
+  assert.equal(result.status, 'cancelled');
+  assert.equal(result.taskStates.mutate.status, 'cancelled');
+  assert.equal(result.taskStates.mutate.reason, 'OWNER_CANCELLED_BEFORE_TASK_DISPATCH');
+  assert.equal(executions, 0);
 });

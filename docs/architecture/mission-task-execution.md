@@ -17,7 +17,7 @@ compiled plan
   -> bound and digest result
   -> independently verify exact result digest
   -> atomically settle claim
-  -> release dependents only on verification.status = passed
+  -> release dependents only on digest-bound passed verification
 ```
 
 The scheduler validates the compiled plan digest before it accesses task state. It never trusts a model-provided plan as compiled authority.
@@ -31,7 +31,7 @@ The scheduler validates the compiled plan digest before it accesses task state. 
 - Claim creation and the global parallelism check occur in one `transactionSync`.
 - Settlement requires the exact claim ID and a still-valid lease.
 - New claims and renewals must expire strictly in the future and may extend no more than 20 minutes from the trusted observation time. This bounds stale or malformed lease inputs even when a caller is misconfigured; the scheduler's shorter task/deferred-run limits remain authoritative.
-- A lease that expires before settlement is converted to `unknown`.
+- A lease that expires before settlement is converted to `unknown`. Confirmed cancellation before dispatch is durably recorded as `cancelled`; uncertain in-flight effects remain `unknown`.
 - Existing terminal or ambiguous task rows cannot be claimed again under the same plan digest.
 
 The in-memory adapter exists only for deterministic tests and local simulations.
@@ -40,7 +40,7 @@ The in-memory adapter exists only for deterministic tests and local simulations.
 
 1. **Authorization precedes claiming and execution.** A task requiring approval from its compiled capability profile, the selected tool's approval policy, or its external/destructive effects is held before a task lease is claimed. The scheduler treats the explicit `OWNER_APPROVAL_REQUIRED` result as an approval pause even when the compiled task itself did not carry `requiresApproval`. Other policy denials remain blocked, not mislabeled as approval requests.
 2. **Parallelism is enforced by storage.** The compiled plan's maximum is checked atomically, not merely by one scheduler process.
-3. **Dependencies require independent verification.** `completed` without `verification.status = passed` does not unlock dependent work.
+3. **Dependencies require independent verification.** A completed task unlocks dependent work only if its independent passed verdict names the same SHA-256 digest that is recomputed from its stored result. Missing or changed evidence remains `needs_verification`, including legacy status-only records; it never becomes a new execution attempt. Runner settlements bind the canonical task projection separately from the original signed Runner result and receipt digests. The same frontier assessment governs both the durable continuation decision and the fresh Operator focus, so newly running, uncertain, unverified or approval-paused work cannot leak into `nextReadyTasks`. The focus includes a task-state digest, status counts, reasons and an explicit observation requirement; it is not a permission grant.
 4. **Ambiguous outcomes fail closed.** Executor errors, timeouts and expired leases become `unknown`; no blind retry is attempted.
 5. **Verifier failure is not success.** A failed verifier blocks downstream tasks. A missing verifier returns `needs_verification`. A transient `VERIFIER_UNAVAILABLE` can retry verification once within the existing task deadline and claim, against the same immutable output digest; it never re-executes the original task. Failed verdicts, digest mismatches, cancellation and expired deadlines do not trigger this retry. A persistent outage still requires verification recovery.
 6. **Results are bounded and content-addressed.** Task output is a plain JSON object capped at 64 KiB and SHA-256 bound before verification.

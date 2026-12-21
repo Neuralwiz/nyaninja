@@ -41,6 +41,10 @@ const authorization = (extra = {}) => ({
   maxRunMs: 120_000, maxToolCalls: 30, maxModelCostMicroUsd: 2_000_000,
   ...extra
 });
+const verified = (result = { ok: true }) => {
+  const resultDigest = createHash('sha256').update(canonicalJson(result)).digest('hex');
+  return { status: 'completed', result, resultDigest, verification: { status: 'passed', resultDigest } };
+};
 const taskStates = (extra = {}) => ({ ...extra });
 const checkpoint = states => createMissionContinuationCheckpoint({
   projectId: 'project-1', missionId: 'mission-1',
@@ -188,8 +192,8 @@ test('failed and unverified tasks are routed to block or verification, never dis
 
 test('all tasks must be independently verified before Mission can complete', () => {
   const states = taskStates({
-    inspect: { status: 'completed', verification: { status: 'passed' } },
-    summarize: { status: 'completed', verification: { status: 'passed' } }
+    inspect: verified(),
+    summarize: verified()
   });
   const result = decide({ taskStates: states });
   assert.equal(result.status, 'complete');
@@ -221,8 +225,8 @@ test('budget exhaustion stops continuation, while zero paid-model budget can sti
 
 test('completed Missions require every task to be independently verified before terminal acceptance', () => {
   const states = taskStates({
-    inspect: { status: 'completed', verification: { status: 'passed' } },
-    summarize: { status: 'completed', verification: { status: 'passed' } }
+    inspect: verified(),
+    summarize: verified()
   });
   assert.equal(decide({ mission: mission({ state: 'completed' }), taskStates: states }).reason, 'MISSION_TERMINAL_VERIFIED');
   assert.equal(decide({ mission: mission({ state: 'completed' }) }).reason, 'MISSION_TERMINAL_PROJECTION_MISMATCH');
@@ -237,7 +241,7 @@ test('malformed committed plans and unknown task states fail closed', () => {
 });
 
 test('inherited task outcomes cannot unlock dependent work or falsely complete a mission', () => {
-  const states = Object.create({ inspect: { status: 'completed', verification: { status: 'passed' } } });
+  const states = Object.create({ inspect: verified() });
   const result = decide({ taskStates: states });
   assert.equal(result.status, 'continue');
   assert.deepEqual(result.taskIds, ['inspect']);
@@ -245,7 +249,7 @@ test('inherited task outcomes cannot unlock dependent work or falsely complete a
 
 test('non-enumerable task outcomes cannot bypass checkpoint evidence', () => {
   const states = Object.defineProperty({}, 'inspect', {
-    value: { status: 'completed', verification: { status: 'passed' } },
+    value: verified(),
     enumerable: false
   });
   const result = decide({ taskStates: states });
@@ -272,7 +276,7 @@ test('expired or malformed owner approval permits cannot keep a mission waiting 
 });
 
 test('continuation focus identifies the next ready goal, not a raw result or a completed task', () => {
-  const states = taskStates({ inspect: { status: 'completed', verification: { status: 'passed' }, result: 'private raw result' } });
+  const states = taskStates({ inspect: verified({ secret: 'private raw result' }) });
   const focus = buildMissionContinuationFocus({ mission: mission(), taskStates: states });
   assert.equal(focus.planDigest, compiledPlan.planDigest);
   assert.deepEqual(focus.verifiedTaskIds, ['inspect']);
@@ -282,4 +286,43 @@ test('continuation focus identifies the next ready goal, not a raw result or a c
   assert.deepEqual(beforeVerification.nextReadyTasks, []);
   assert.deepEqual(beforeVerification.needsVerificationTaskIds, ['inspect']);
   assert.throws(() => buildMissionContinuationFocus({ mission: mission({ planDigest: 'f'.repeat(64) }), taskStates: states }), /MISSION_CONTINUATION_FOCUS_INVALID/);
+});
+
+test('unbound or changed results cannot make the supervisor falsely complete a mission', () => {
+  for (const inspect of [
+    { status: 'completed', verification: { status: 'passed' } },
+    { ...verified(), result: { ok: false } },
+    { ...verified(), verification: { status: 'passed', resultDigest: 'a'.repeat(64) } }
+  ]) {
+    const states = taskStates({ inspect, summarize: verified() });
+    const result = decide({ taskStates: states });
+    assert.equal(result.status, 'verify');
+    assert.equal(result.taskId, 'inspect');
+    assert.equal(decide({ mission: mission({ state: 'completed' }), taskStates: states }).status, 'blocked');
+  }
+});
+
+test('fresh Operator focus cannot continue around newly running, uncertain, or unverified work', () => {
+  const independentPlan = compileMissionPlan({
+    plan: { schema: 'nyaninja/mission-plan/v1', projectId: 'project-1', missionId: 'mission-1',
+      maxParallelism: 2, tasks: compiledPlan.tasks.map(task => ({ ...task, dependsOn: [] })) },
+    capabilityProfiles
+  });
+  const activeMission = mission({ compiledPlan: independentPlan, planDigest: independentPlan.planDigest });
+  for (const [inspect, expected] of [
+    [{ status: 'unknown', reason: 'AMBIGUOUS' }, 'blocked'],
+    [{ status: 'running' }, 'wait'],
+    [{ status: 'completed', verification: { status: 'passed' } }, 'verify']
+  ]) {
+    const focus = buildMissionContinuationFocus({ mission: activeMission, taskStates: { inspect } });
+    assert.equal(focus.reality.frontier.status, expected);
+    assert.deepEqual(focus.nextReadyTasks, []);
+    assert.equal(focus.reality.counts.ready, 1);
+    assert.equal(focus.reality.observationRequired, true);
+    assert.match(focus.taskStatesDigest, /^[a-f0-9]{64}$/);
+  }
+  for (const state of ['waiting_for_approval', 'completed', 'cancelled']) {
+    const focus = buildMissionContinuationFocus({ mission: { ...activeMission, state }, taskStates: {} });
+    assert.deepEqual(focus.nextReadyTasks, []);
+  }
 });

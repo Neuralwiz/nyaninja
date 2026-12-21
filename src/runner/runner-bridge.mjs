@@ -72,6 +72,9 @@ export function projectRunnerJobToMissionTaskState(job) {
     DIGEST.test(identity.resultDigest ?? '') && DIGEST.test(identity.receiptDigest ?? '') &&
     validTime(job?.updatedAt);
   const missionArtifactDigest = job?.missionTask ? job.artifactDigest : null;
+  const projectedResult = { ...identity, ...(missionArtifactDigest ? { artifactDigest: missionArtifactDigest } : {}) };
+  // Bind the durable task projection itself, separately from the signed Runner result digest.
+  const projectedResultDigest = sha256(canonicalJson(projectedResult));
   const artifactBound = !job?.missionTask ||
     (DIGEST.test(missionArtifactDigest ?? '') && verification?.artifactDigest === missionArtifactDigest);
   const proofFields = ['verifierProfileDigest', 'implementationSha256', 'environmentSha256', 'challengeDigest', 'attestationDigest'];
@@ -85,9 +88,10 @@ export function projectRunnerJobToMissionTaskState(job) {
       typeof verification.evidenceDigest === 'string') {
     return {
       status: 'completed',
-      result: { ...identity, ...(missionArtifactDigest ? { artifactDigest: missionArtifactDigest } : {}) },
+      result: projectedResult,
+      resultDigest: projectedResultDigest,
       verification: {
-        status: 'passed', verifierId: verification.verifierId,
+        status: 'passed', resultDigest: projectedResultDigest, verifierId: verification.verifierId,
         ...(verification.attestationRequired === true ? { attestationRequired: true } : {}),
         evaluatorSha256: verification.evaluatorSha256,
         evidenceDigest: verification.evidenceDigest,
@@ -109,9 +113,10 @@ export function projectRunnerJobToMissionTaskState(job) {
       typeof verification.evidenceDigest === 'string') {
     return {
       status: 'completed',
-      result: { ...identity, ...(missionArtifactDigest ? { artifactDigest: missionArtifactDigest } : {}) },
+      result: projectedResult,
+      resultDigest: projectedResultDigest,
       verification: {
-        status: 'failed', verifierId: verification.verifierId,
+        status: 'failed', resultDigest: projectedResultDigest, verifierId: verification.verifierId,
         ...(verification.attestationRequired === true ? { attestationRequired: true } : {}),
         evaluatorSha256: verification.evaluatorSha256,
         evidenceDigest: verification.evidenceDigest,
