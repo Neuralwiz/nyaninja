@@ -74,6 +74,7 @@ Useful focused workflows:
 npm run repair:acceptance
 npm run experiment:001
 npm run game:browser-proof
+npm run web:product-reality-proof
 node scripts/check-syntax.mjs
 ```
 

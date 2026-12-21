@@ -104,6 +104,13 @@ export function failureOf(receipt) {
   if (output.claimLedger && !['proven','not_applicable'].includes(output.claimLedger.verdict)) {
    return 'PLAYTEST_INCOMPLETE:' + fingerprint(output.claimLedger.claims?.map(row => [row?.id,row?.status,row?.reason]));
   }
+  if (output.productReality && ['failed','partial'].includes(output.productReality.status)) {
+   return 'PRODUCT_REALITY_INCOMPLETE:' + fingerprint({
+     status: output.productReality.status,
+     unproven: output.productReality.unproven ?? [],
+     reasons: output.productReality.reasons ?? []
+   });
+  }
  }
  if (Number.isSafeInteger(output.exitCode) && output.exitCode !== 0) return 'EXIT_' + output.exitCode + ':' + fingerprint(output);
  if (typeof output.status === 'string' && /^(blocked|unknown|not_run|awaiting_approval|awaiting_input|needs_human|cancelled|output_redacted)$/i.test(output.status)) return output.status.toUpperCase() + ':' + fingerprint(output);

@@ -77,6 +77,8 @@ The Agent Loop feeds current-step receipts into the Progress Ledger. The ledger 
 
 The Worker supplies the bound playtest ledger, restored contract and explicit objective bindings to `gameplay-reality-feedback`. A quality decision feeds the same Agent Loop. The same build also binds playtest and browser faults to the current source line and returns that observation on the next model call, together with any browser recovery step. Snapshot and action receipts keep bounded page-error text, prediction mismatch and black-frame flags so that chain can rebind them without a second observation store. The generic runtime keeps these ports unconnected. See [Proof-carrying games](proof-carrying-games.md) for the trust boundary and local browser proof.
 
+Website and web-app turns use the same `project_build` and Agent Loop. After Browser Run inspects the signed artifact, the Worker runs the Product Reality Loop probe and returns `productReality` on that build receipt. `projectFeedback` treats a later workspace revision as stale product evidence. This path does not add a second capability graph, agent loop or quality score. See [Product Reality Loop](product-reality-loop.md).
+
 ## Maturity and safety rules
 
 Maturity is multidimensional; never collapse it into one "ready" boolean:
