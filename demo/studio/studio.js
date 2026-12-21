@@ -1129,7 +1129,7 @@ function turnEvent(item,payload,{replay=false}={}){
   case "model_failed":addTurnStep(turn,{text:plainServerLabel(label)||"AI-motorn svarade inte",state:"failed",group:"note",at});return;
   case "runner_task_completed":{
    const taskId=pick("taskId"),runnerJobId=pick("runnerJobId");
-   const text=(plainServerLabel(label)||"Runner-uppgift avslutad")+(taskId?" · "+taskId:"");
+   const text=plainServerLabel(label)||"En bakgrundsuppgift är klar";
    addTurnStep(turn,{text,state:finishState,group:"runner-task:"+String(taskId||runnerJobId||at),at});
    return;
   }

@@ -106,6 +106,28 @@ test('own-codebase requests bind NyaNinja source instead of the empty Studio wor
   assert.equal(isOwnProductSourceRequest('Skapa ett enkelt Snake-spel'), false);
 });
 
+test('defect reports keep the engineering catalog without requiring an explicit repo noun', () => {
+  assert.equal(isRepositoryEngineeringRequest('The checkout button returns 500'), true);
+  assert.equal(isRepositoryEngineeringRequest('CI failing on the health worker test'), true);
+  assert.equal(isRepositoryEngineeringRequest('Login-formuläret fungerar inte efter deploy'), true);
+  assert.equal(isRepositoryEngineeringRequest('Vad är DNS?'), false);
+  const followUp = composeAdaptiveResourcePlan({
+    message: 'The checkout button returns 500',
+    ownerGoal: 'Audit NyaNinja for unnecessary paid API calls and security bugs',
+    remainingUsd: 0.9
+  });
+  assert.equal(followUp.toolScope, 'full');
+  assert.equal(followUp.promptScope, 'full');
+  assert.equal(
+    missionPolicyMessage({
+      message: 'The checkout button returns 500',
+      ownerGoal: 'Audit NyaNinja for unnecessary paid API calls and security bugs',
+      hasMission: true
+    }).includes('Audit NyaNinja'),
+    true
+  );
+});
+
 test('tool labels have stable fallbacks and asset availability is configuration based', () => {
   assert.equal(swedishToolLabel('browser_act'), 'Utför ett webbsteg');
   assert.equal(swedishToolLabel('browser_unknown'), 'Arbetar i webbläsaren');
