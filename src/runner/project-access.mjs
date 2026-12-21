@@ -115,6 +115,56 @@ export function createProjectOwnerAccessStore({ storage } = {}) {
         typeof record.executionNamespaceId === 'string' && /^exec-[a-f0-9]{64}$/.test(record.executionNamespaceId)
         ? record.executionNamespaceId : null;
     },
+    getWorkspaceId({ projectId } = {}) {
+      if (typeof projectId !== 'string' || !PROJECT_ID.test(projectId)) return null;
+      const record = storage.kv.get(OWNER_KEY);
+      return record?.schema === 'nyaninja/project-owner/v1' && record.projectId === projectId &&
+        typeof record.workspaceId === 'string' && /^[a-f0-9]{32}$/.test(record.workspaceId)
+        ? record.workspaceId : null;
+    },
+    bindWorkspace({ projectId, projectKey, workspaceId } = {}) {
+      if (typeof workspaceId !== 'string' || !/^[a-f0-9]{32}$/.test(workspaceId)) {
+        return { bound: false, reason: 'PROJECT_WORKSPACE_ID_INVALID' };
+      }
+      const access = this.authorize({ projectId, projectKey });
+      if (!access.authorized) return { bound: false, reason: access.reason || 'PROJECT_ACCESS_DENIED' };
+      let bound = false, conflict = false, current = null;
+      storage.transactionSync(() => {
+        const record = storage.kv.get(OWNER_KEY);
+        if (!record || record.schema !== 'nyaninja/project-owner/v1' || record.projectId !== projectId) {
+          throw new Error('PROJECT_ACCESS_DENIED');
+        }
+        current = typeof record.workspaceId === 'string' ? record.workspaceId : null;
+        if (current && current !== workspaceId) {
+          conflict = true;
+          return;
+        }
+        if (current !== workspaceId) {
+          storage.kv.put(OWNER_KEY, { ...record, workspaceId });
+        }
+        bound = true;
+      });
+      if (conflict) return { bound: false, reason: 'PROJECT_WORKSPACE_CONFLICT', workspaceId: current };
+      return { bound, workspaceId, claimed: access.claimed };
+    },
+    rebindWorkspace({ projectId, fromWorkspaceId, toWorkspaceId } = {}) {
+      if (typeof projectId !== 'string' || !PROJECT_ID.test(projectId) ||
+          typeof fromWorkspaceId !== 'string' || !/^[a-f0-9]{32}$/.test(fromWorkspaceId) ||
+          typeof toWorkspaceId !== 'string' || !/^[a-f0-9]{32}$/.test(toWorkspaceId)) {
+        return { bound: false, reason: 'PROJECT_WORKSPACE_ID_INVALID' };
+      }
+      let bound = false, conflict = false;
+      storage.transactionSync(() => {
+        const record = storage.kv.get(OWNER_KEY);
+        if (!record || record.schema !== 'nyaninja/project-owner/v1' || record.projectId !== projectId) return;
+        if (record.workspaceId === toWorkspaceId) { bound = true; return; }
+        if (record.workspaceId && record.workspaceId !== fromWorkspaceId) { conflict = true; return; }
+        storage.kv.put(OWNER_KEY, { ...record, workspaceId: toWorkspaceId });
+        bound = true;
+      });
+      if (conflict) return { bound: false, reason: 'PROJECT_WORKSPACE_CONFLICT' };
+      return { bound, workspaceId: toWorkspaceId };
+    },
     issueMissionContinuationHandoff(input = {}) {
       const { projectId, missionId, authorizationId, planDigest, claimId, runId,
         attemptId, generation, authorizationExpiresAt, claimDeadlineAt, now = Date.now() } = input;

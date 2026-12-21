@@ -22,6 +22,7 @@ import { createDurableObjectProjectMemoryStore } from '../core/project-memory.mj
 import { createRunnerBridge, projectRunnerJobToMissionTaskState, buildRunnerMissionTaskSettlementEvent } from './runner-bridge.mjs';
 import { createDurableObjectRunnerDeviceStore } from './durable-object-runner-device-store.mjs';
 import { createProjectOwnerAccessStore } from './project-access.mjs';
+import { createOwnerWorkspaceDirectoryStore, createOwnerWorkspaceStore } from './owner-workspace.mjs';
 import { createProjectConnectionVault } from './project-connection-vault.mjs';
 import { createGitHubOAuthStateStore } from './github-oauth-state.mjs';
 import { createGitHubRepositorySnapshotStore } from './github-repository-snapshot-store.mjs';
@@ -140,6 +141,11 @@ export class RepairCoordinator extends DurableObject {
       storage: ctx.storage, budgetWorkUnits: configuredMissionWorkBudgetUnits
     });
     this.projectOwnerAccessStore = createProjectOwnerAccessStore({ storage: ctx.storage });
+    this.ownerWorkspaceStore = createOwnerWorkspaceStore({
+      storage: ctx.storage,
+      encryptionKey: env.CONNECTION_VAULT_ENCRYPTION_KEY
+    });
+    this.ownerWorkspaceDirectoryStore = createOwnerWorkspaceDirectoryStore({ storage: ctx.storage });
     this.worldSessionStore = createWorldSessionStore({ storage: ctx.storage });
     this.projectConnectionVault = createProjectConnectionVault({
       storage: ctx.storage,
@@ -372,6 +378,26 @@ export class RepairCoordinator extends DurableObject {
   getMissionRecoverySnapshot(input) { return this.bridge.getMissionRecoverySnapshot(input); }
   authorizeProjectAccess(input) { return this.projectOwnerAccessStore.authorize(input); }
   getProjectExecutionNamespaceId(input) { return this.projectOwnerAccessStore.getExecutionNamespaceId(input); }
+  getProjectWorkspaceId(input) { return this.projectOwnerAccessStore.getWorkspaceId(input); }
+  bindProjectWorkspace(input) { return this.projectOwnerAccessStore.bindWorkspace(input); }
+  rebindProjectWorkspace(input) { return this.projectOwnerAccessStore.rebindWorkspace(input); }
+  createOwnerWorkspace(input) { return this.ownerWorkspaceStore.create(input); }
+  authorizeOwnerWorkspace(input) { return this.ownerWorkspaceStore.authorize(input); }
+  readOwnerWorkspace(input) { return this.ownerWorkspaceStore.read(input?.session, input); }
+  ownerWorkspaceProjectKey(input) { return this.ownerWorkspaceStore.projectKey(input?.session, input?.projectId); }
+  claimOwnerWorkspaceProjects(input) { return this.ownerWorkspaceStore.claim(input?.session, input?.projects); }
+  updateOwnerWorkspaceSettings(input) { return this.ownerWorkspaceStore.updateSettings(input?.session, input); }
+  setOwnerWorkspaceActive(input) { return this.ownerWorkspaceStore.setActive(input?.session, input); }
+  startOwnerWorkspacePairing(input) { return this.ownerWorkspaceStore.startPairing(input?.session); }
+  exportOwnerWorkspaceForMerge(input) { return this.ownerWorkspaceStore.exportForMerge(input?.session); }
+  absorbOwnerWorkspace(input) { return this.ownerWorkspaceStore.absorb(input?.session, input?.incoming); }
+  issueOwnerWorkspaceSession(input) { return this.ownerWorkspaceStore.issueSession(input?.workspaceId); }
+  markOwnerWorkspaceMerged(input) { return this.ownerWorkspaceStore.markMerged(input?.session, input?.survivingWorkspaceId); }
+  rotateOwnerWorkspaceRecovery(input) { return this.ownerWorkspaceStore.rotateRecovery(input?.session); }
+  rememberOwnerWorkspaceRecovery(input) { return this.ownerWorkspaceDirectoryStore.rememberRecovery(input); }
+  lookupOwnerWorkspaceRecovery(input) { return this.ownerWorkspaceDirectoryStore.lookupRecovery(input); }
+  rememberOwnerWorkspacePairing(input) { return this.ownerWorkspaceDirectoryStore.rememberPairing(input); }
+  consumeOwnerWorkspacePairing(input) { return this.ownerWorkspaceDirectoryStore.consumePairing(input); }
   async issueMissionContinuationHandoff(input = {}) {
     const { projectId, missionId, authorizationId, planDigest, claimId, runId, attemptId, generation, now = Date.now() } = input;
     const authorization = await this.getMissionContinuationAuthorization({ missionId, now });

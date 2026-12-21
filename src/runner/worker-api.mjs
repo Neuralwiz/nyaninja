@@ -95,6 +95,7 @@ import { inspectProjectIntelligence } from '../core/project-intelligence.mjs';
 import { inspectProjectSourceMap } from '../core/project-source-map.mjs';
 import { inspectProductExperience } from '../core/product-experience-intelligence.mjs';
 import { projectAccessCookieHeader, projectAccessKeyFromRequest } from './project-access.mjs';
+import { handleOwnerWorkspaceRequest, resolveWorkspaceProjectKey } from './owner-workspace-http.mjs';
 import { GITHUB_API_USER_AGENT, createGitHubRepositoryProvider, exchangeGitHubUserCode, refreshGitHubUserToken } from './github-repository-provider.mjs';
 import { materializeGitHubRepositoryWorkspace } from './github-repository-workspace-bridge.mjs';
 import { createGitHubAgentTools } from './github-agent-tools.mjs';
@@ -5229,8 +5230,9 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
     typeof missionContinuation.claimId !== 'string' ||
     body.clientMessageId !== 'mission-continuation-' + missionContinuation.claimId
   )) return response(403, { ok: false, error: 'MISSION_CONTINUATION_GRANT_INVALID' });
-  const executionKey = request.headers.get('x-nyaninja-project-key');
-  if (executionKey != null && !/^[a-f0-9]{64}$/.test(executionKey)) return response(400, { ok: false, error: 'CHAT_PROJECT_KEY_INVALID' });
+  const headerKey = request.headers.get('x-nyaninja-project-key');
+  if (headerKey != null && !/^[a-f0-9]{64}$/.test(headerKey)) return response(400, { ok: false, error: 'CHAT_PROJECT_KEY_INVALID' });
+  const executionKey = headerKey ?? (body.projectId != null ? await resolveWorkspaceProjectKey(request, env, body.projectId) : null);
   if (body.projectId != null) {
     if (!executionKey) return response(401, { ok: false, error: 'PROJECT_ACCESS_KEY_REQUIRED' });
     if (env.RECEIPT_SIGNING_KEY_CONFIGURED !== true || typeof env.REPAIR_COORDINATOR?.getByName !== 'function') {
@@ -5983,7 +5985,8 @@ async function serveBuildArtifact(projectId, artifactDigest, token, artifactPath
 }
 
 async function authorizeProjectPreview(request, projectId, env) {
-  const projectKey = projectAccessKeyFromRequest(request, projectId);
+  const projectKey = projectAccessKeyFromRequest(request, projectId) ??
+    await resolveWorkspaceProjectKey(request, env, projectId);
   if (!projectKey) return { response: response(401, { ok: false, error: 'PROJECT_ACCESS_COOKIE_REQUIRED' }) };
   let project;
   try {
@@ -6097,11 +6100,13 @@ async function routeChat(request, env) {
   const origin = request.headers.get('origin');
   if (origin && origin !== new URL(request.url).origin) return handleXaiChat(request, env);
   if (!chatModelConfigured(env)) return handleXaiChat(request, env);
-  const projectKey = request.headers.get('x-nyaninja-project-key');
   let body;
   try { body = await readJson(request.clone(), CHAT_BODY_LIMIT); } catch { return handleXaiChat(request, env); }
   const projectId = typeof body?.projectId === 'string' && /^[a-f0-9]{32}$/.test(body.projectId) ? body.projectId : null;
   const missionId = typeof body?.missionId === 'string' && LIVE_MISSION_ID.test(body.missionId) ? body.missionId : null;
+  const headerKey = request.headers.get('x-nyaninja-project-key');
+  const projectKey = (typeof headerKey === 'string' && /^[a-f0-9]{64}$/.test(headerKey) ? headerKey : null) ??
+    (projectId ? await resolveWorkspaceProjectKey(request, env, projectId) : null);
   if (!projectId || !missionId || typeof projectKey !== 'string' || !/^[a-f0-9]{64}$/.test(projectKey) ||
       env.RECEIPT_SIGNING_KEY_CONFIGURED !== true || typeof body.message !== 'string') return handleXaiChat(request, env);
   try {
@@ -6125,7 +6130,9 @@ const creditsReaders = new Map();
 async function handleCredits(request, env) {
   const url = new URL(request.url);
   const projectId = url.searchParams.get('projectId');
-  const projectKey = request.headers.get('x-nyaninja-project-key');
+  const headerKey = request.headers.get('x-nyaninja-project-key');
+  const projectKey = (typeof headerKey === 'string' && /^[a-f0-9]{64}$/.test(headerKey) ? headerKey : null) ??
+    (/^[a-f0-9]{32}$/.test(projectId ?? '') ? await resolveWorkspaceProjectKey(request, env, projectId) : null);
   if (!/^[a-f0-9]{32}$/.test(projectId ?? '') || !/^[a-f0-9]{64}$/.test(projectKey ?? '')) return response(401, { ok: false, error: 'PROJECT_ACCESS_KEY_REQUIRED' });
   try {
     const access = await coordinator(env, projectId).authorizeProjectAccess({ projectId, projectKey });
@@ -6412,6 +6419,8 @@ export async function handleRepairControlRequest(request, env) {
           : null
       });
     }
+    const workspaceResponse = await handleOwnerWorkspaceRequest(request, env);
+    if (workspaceResponse) return workspaceResponse;
     const parts = url.pathname.split('/').filter(Boolean);
     if (parts[0] !== 'v1' || parts[1] !== 'projects' || !parts[2]) {
       return response(404, { ok: false, error: 'NOT_FOUND' });
