@@ -83,11 +83,45 @@ export function validateDungeonGraph(value) {
   }
   const keys = Array.isArray(value.keys) ? value.keys : [];
   const keyIds = new Set();
+  const keysByRoom = new Map();
   for (const key of keys) {
     if (!key || typeof key.id !== 'string' || keyIds.has(key.id) || !ids.has(key.roomId) || typeof key.label !== 'string') errors.push('DUNGEON_KEY_INVALID');
-    else keyIds.add(key.id);
+    else {
+      keyIds.add(key.id);
+      const held = keysByRoom.get(key.roomId) ?? [];
+      held.push(key.id);
+      keysByRoom.set(key.roomId, held);
+    }
   }
   for (const edge of edges) if (edge?.requiresKey && !keyIds.has(edge.requiresKey)) errors.push('DUNGEON_KEY_MISSING');
+  if (ids.has(value.startRoomId) && !errors.includes('DUNGEON_DISCONNECTED')) {
+    const unlocked = new Map([...ids].map(id => [id, []]));
+    for (const edge of edges) {
+      if (!edgeIds.has(edge?.id) || !ids.has(edge.from) || !ids.has(edge.to)) continue;
+      unlocked.get(edge.from).push(edge);
+      unlocked.get(edge.to).push({ ...edge, from: edge.to, to: edge.from });
+    }
+    const reachable = new Set([value.startRoomId]);
+    const heldKeys = new Set();
+    let progressed = true;
+    while (progressed) {
+      progressed = false;
+      for (const roomId of [...reachable]) {
+        for (const keyId of keysByRoom.get(roomId) ?? []) {
+          if (!heldKeys.has(keyId)) { heldKeys.add(keyId); progressed = true; }
+        }
+      }
+      for (const roomId of [...reachable]) {
+        for (const edge of unlocked.get(roomId) ?? []) {
+          if (reachable.has(edge.to)) continue;
+          if (edge.initialState === 'locked' && !heldKeys.has(edge.requiresKey)) continue;
+          reachable.add(edge.to);
+          progressed = true;
+        }
+      }
+    }
+    if (reachable.size !== ids.size) errors.push('DUNGEON_KEY_INACCESSIBLE');
+  }
   return { valid: errors.length === 0, errors: [...new Set(errors)] };
 }
 

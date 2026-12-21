@@ -27,11 +27,13 @@ export function proveNavGrid({ grid, starts = [], targets = [], clearance = 1 } 
       }
     }
   }
-  const fits = (x, y) => x >= 0 && y >= 0 && x < w && y < h && dist[y][x] >= clearance;
+  const inBounds = (x, y) => Number.isInteger(x) && Number.isInteger(y) && x >= 0 && y >= 0 && x < w && y < h;
+  const fits = (x, y) => inBounds(x, y) && dist[y][x] >= clearance;
   const results = [];
   for (const start of starts) {
     const seen = new Uint8Array(w * h), queue = [];
-    if (fits(start.x, start.y)) { seen[start.y * w + start.x] = 1; queue.push([start.x, start.y]); }
+    const startFits = fits(start?.x, start?.y);
+    if (startFits) { seen[start.y * w + start.x] = 1; queue.push([start.x, start.y]); }
     for (let i = 0; i < queue.length; i++) {
       const [x, y] = queue[i];
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
@@ -40,14 +42,21 @@ export function proveNavGrid({ grid, starts = [], targets = [], clearance = 1 } 
       }
     }
     for (const target of targets) {
-      results.push({ start, target, reachable: Boolean(seen[target.y * w + target.x]), startFits: fits(start.x, start.y) });
+      const targetInBounds = inBounds(target?.x, target?.y);
+      results.push({
+        start, target,
+        reachable: Boolean(startFits && targetInBounds && seen[target.y * w + target.x]),
+        startFits,
+        targetInBounds
+      });
     }
   }
   const failed = results.filter(row => !row.reachable);
+  const outOfBounds = results.some(row => !inBounds(row.start?.x, row.start?.y) || !row.targetInBounds);
   return {
     schema: NAV_GRID_SCHEMA,
     status: results.length && !failed.length ? 'topology_valid' : 'failed',
-    reason: results.length ? (failed.length ? 'NAV_UNREACHABLE' : null) : 'NAV_NO_TARGETS',
+    reason: results.length ? (failed.length ? (outOfBounds ? 'NAV_POINT_OUT_OF_BOUNDS' : 'NAV_UNREACHABLE') : null) : 'NAV_NO_TARGETS',
     checked: results.length,
     failed,
     clearance,

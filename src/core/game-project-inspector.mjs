@@ -51,6 +51,18 @@ function engines(files,sources,manifest){
  if(/getContext\(['"]2d['"]\)|requestAnimationFrame/.test(text))return [{id:'custom-canvas',name:'Custom Canvas/Web APIs',confidence:'medium',evidence:['Canvas or animation-loop source signature']}];
  return [{id:'unknown',name:'Not identified',confidence:'low',evidence:[]}];
 }
+async function readBoundedJson(readFile,path,maxChars){
+ let offset=0,content='';
+ while(content.length<maxChars){
+  const read=await readFile({path,offset,maxChars:Math.min(24000,maxChars-content.length)});
+  if(typeof read?.content!=='string')return{content:'',truncated:false};
+  if(!read.content.length&&read.nextOffset!=null)return{content,truncated:true};
+  content+=read.content;
+  if(read.nextOffset==null)return{content,truncated:false};
+  offset=read.nextOffset;
+ }
+ return{content,truncated:true};
+}
 /** Bounded, evidence-based project map. Source matches are not runtime proof. */
 export async function inspectGameProject({files=[],readFile}={}){
  if(!Array.isArray(files)||typeof readFile!=='function')throw new Error('GAME_PROJECT_INSPECTOR_INPUT_INVALID');
@@ -76,16 +88,20 @@ export async function inspectGameProject({files=[],readFile}={}){
  let dungeonTopology=inspectDungeonTopology(null);
  if(graphFile){
   try{
-   const read=await readFile({path:graphFile.path,offset:0,maxChars:12000});
-   dungeonTopology={path:graphFile.path,...inspectDungeonTopology(typeof read?.content==='string'?read.content:'')};
+   const read=await readBoundedJson(readFile,graphFile.path,24000);
+   dungeonTopology=read.truncated
+    ?{path:graphFile.path,status:'not_run',reason:'DUNGEON_GRAPH_TRUNCATED',caveat:'The dungeon graph was truncated, so topology stays not_run.'}
+    :{path:graphFile.path,...inspectDungeonTopology(read.content)};
   }catch{dungeonTopology={path:graphFile.path,status:'not_run',reason:'DUNGEON_GRAPH_UNREADABLE',caveat:'The dungeon graph could not be read, so topology stays not_run.'};}
  }
  const navFile=inventory.find(file=>/(^|\/)nav-grid\.json$/.test(file.path));
  let navGrid=inspectNavGrid(null);
  if(navFile){
   try{
-   const read=await readFile({path:navFile.path,offset:0,maxChars:20000});
-   navGrid={path:navFile.path,...inspectNavGrid(typeof read?.content==='string'?read.content:'')};
+   const read=await readBoundedJson(readFile,navFile.path,80000);
+   navGrid=read.truncated
+    ?{path:navFile.path,status:'not_run',reason:'NAV_GRID_TRUNCATED',caveat:'The nav grid was truncated, so walkability stays not_run.'}
+    :{path:navFile.path,...inspectNavGrid(read.content)};
   }catch{navGrid={path:navFile.path,status:'not_run',reason:'NAV_GRID_UNREADABLE',caveat:'The nav grid could not be read, so walkability stays not_run.'};}
  }
  return {

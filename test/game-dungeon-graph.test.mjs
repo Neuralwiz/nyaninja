@@ -19,3 +19,12 @@ test('missing dungeon graphs stay not_run and invalid graphs fail closed', () =>
   assert.equal(inspectDungeonTopology(broken).status, 'failed');
   assert.equal(inspectDungeonTopology(createDungeonGraph()).status, 'topology_valid');
 });
+
+test('locked gates fail when the required key sits behind the gate', () => {
+  const graph = createDungeonGraph();
+  graph.keys[0].roomId = 'boss';
+  const result = validateDungeonGraph(graph);
+  assert.equal(result.valid, false);
+  assert.ok(result.errors.includes('DUNGEON_KEY_INACCESSIBLE'));
+  assert.equal(inspectDungeonTopology(graph).status, 'failed');
+});

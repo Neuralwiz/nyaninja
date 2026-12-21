@@ -68,7 +68,9 @@ game's assets because "Nytt uppdrag" only rotated the mission inside the same pr
 - `game_inspect_project` may read `dungeon-graph.json` and `nav-grid.json`. Those receipts
   prove room/gate/key topology and walkable cells only. Adapted from Neuralwiz/Ninja
   `src/game-dungeon-graph.mjs` and `proveNavGrid` at
-  `74e0d348326542cc99519e1c717c904483ec071c`. Missing files stay `not_run`.
+  `74e0d348326542cc99519e1c717c904483ec071c`. Missing files stay `not_run`. Locked gates
+  stay closed until their key is reachable from the start room. Nav points must be integer
+  cells inside the grid. A truncated topology file stays `not_run` rather than invalid JSON.
 - After a signed playtest, `buildGameplayRealityFeedback` scores requested claim fidelity
   against the ledger. A moving canvas is not proof of loot, combat or a boss. Unmeasured
   requested mechanics stay `not_run`. Visual criteria for an action-RPG brief stay
