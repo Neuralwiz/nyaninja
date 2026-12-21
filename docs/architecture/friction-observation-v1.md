@@ -27,3 +27,16 @@ Ninja's Mirror relay (`Neuralwiz/Ninja` `src/mirror.mjs` at `74e0d348326542cc995
 - MCP: `nyaninja.mirror`, `nyaninja.friction.submit`
 
 Reads require `mission.read`. Submits require `chat` on a delegated grant, or the owner project key.
+
+## Late feedback and verification
+
+Replay citations match the run, sequence and receipt hash. Repeated delivery
+from the same observer reuses the recorded signal. Consolidation includes a
+bounded set of friction receipt hashes in its identity, outside execution
+success counts. After initial consolidation the Worker can request one
+additional zero-model pulse for journal-matched friction. The pulse exposes
+only its status and next question. It cannot confer approval or create a skill.
+
+Mirror, replay and verified experience use the same result-digest checks.
+A receipt hash alone is insufficient. Conflicting verdicts, unbound rechecks
+and stale consolidation windows cannot become positive evidence.
