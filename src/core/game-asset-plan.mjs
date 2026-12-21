@@ -192,8 +192,9 @@ function identity(gameId, role) {
   };
 }
 
-function requiredAssets(gameId, demand) {
+function requiredAssets(gameId, demand, brief) {
   const root = 'public/assets/' + gameId;
+  const briefNote = String(brief || '').replace(/\s+/g, ' ').trim().slice(0, 500);
   return demand.map(item => {
     const ids = identity(gameId, item.role);
     return {
@@ -202,7 +203,9 @@ function requiredAssets(gameId, demand) {
       role: item.role,
       binding: { gameObjectId: ids.gameObjectId },
       pathBase: root + '/' + item.role,
-      prompt: (item.prompt + ' Silhouette rule: ' + item.silhouette +
+      prompt: (item.prompt + ' Subject: ' + item.subject +
+        '. Brief: ' + briefNote +
+        '. Silhouette rule: ' + item.silhouette +
         '. Canvas ' + item.artSpec.canvas[0] + 'x' + item.artSpec.canvas[1] +
         ', pivot ' + item.artSpec.pivot +
         ', frames ' + Object.entries(item.artSpec.frames).map(([name, count]) => name + ':' + count).join(', ') +
@@ -246,7 +249,7 @@ export function buildGameAssetPlan({
   const resolvedGameId = typeof gameId === 'string' && ID.test(gameId) ? gameId : slug(brief.split(/\s+/).slice(0, 4).join(' '));
   if (!ID.test(resolvedGameId)) throw new Error('GAME_ASSET_PLAN_GAME_ID_INVALID');
   const demand = deriveGameAssetDemand(brief);
-  const required = requiredAssets(resolvedGameId, demand);
+  const required = requiredAssets(resolvedGameId, demand, brief);
   if (offset > required.length) throw new Error('GAME_ASSET_PLAN_OFFSET_INVALID');
 
   const inventory = Array.isArray(existingAssets) ? existingAssets.filter(asset => asset && asset.scope !== 'product') : [];
@@ -319,7 +322,7 @@ export function buildGameAssetPlan({
       assets
     };
   } else if (assets.length === 1) {
-    result.singleAsset = assets[0];
+    result.singleAsset = { ...assets[0], expectedSha256: null };
     result.nextAction = 'Use game_asset_generate for this one remaining asset; do not pad the set with duplicates.';
   } else {
     result.nextAction = 'All assets in this batch already exist with matching immutable identity and hash.';
@@ -334,6 +337,7 @@ export function createGameAssetPlanTool({ projectCoordinator, projectId, getRunB
   }
   return {
     name: 'game_asset_plan',
+    idempotency: 'per_call',
     description: 'Plan the real visual roles this game brief needs: hero, enemies, boss, materials, landmarks, pickups, interactables, VFX and UI. Reads the existing project asset inventory, locked art bible when present, and remaining budget. Reuses only exact matching asset IDs, roles, bindings and hashes. Leftover art from another game stays unmatched. Returns the exact game_asset_generate_set batch. It does not generate images, spend budget, create a second asset store, or claim that assets were loaded or used.',
     risk: 'read',
     version: '1.0.0',

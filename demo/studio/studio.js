@@ -235,7 +235,8 @@ function startsFreshGameFromStartScreen(message){
  const value=String(message||"").replace(/\s+/g," ").trim();
  if(!value)return false;
  if(/^(?:fortsätt|continue|förbättra|improve|gör\s+spelet\s+bättre|bygg\s+vidare)\b/i.test(value))return false;
- return /(?:skapa|bygg(?:a)?|gör|create|build|make)\s+(?:ett\s+|a\s+)?(?:originellt\s+|original\s+)?(?:nytt\s+|new\s+)?(?:spel|game)\b/i.test(value);
+ if(/\b(?:spel[- ]?läge|game[- ]?mode|level|feature|karaktär|character)\b/i.test(value))return false;
+ return /(?:skapa|bygg(?:a)?|gör|create|build|make)\s+(?:ett\s+|a\s+)?(?:originellt\s+|original\s+)?(?:nytt\s+|new\s+)?(?:spel|game)(?![-\s]+(?:läge|mode|level|feature|karaktär|character)\b)/i.test(value);
 }
 function submitNewProjectPrompt(message,resumed=false){
  if(resumed)return true;
