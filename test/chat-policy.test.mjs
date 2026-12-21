@@ -5,7 +5,7 @@ import {
   isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools,
   sourcesReadFromReceipts, swedishToolLabel, isBrowserExecutionRequest, shouldResumeRepairVerification,
   isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, isOrdinaryChatQuestion,
-  isDirectKnowledgeQuestion
+  isDirectKnowledgeQuestion, isIndependentWebMission
 } from '../src/runner/chat-policy.mjs';
 
 test('chat policy keeps bounded-game optimization narrow and backwards compatible', () => {
@@ -54,6 +54,9 @@ test('interactive website tasks are escalated while explanatory WebAgent questio
   const repositoryFilename = 'Find the bug in src/core/agent-loop.mjs and fix it';
   assert.equal(isBrowserExecutionRequest(repositoryFilename), false);
   assert.equal(chatAgentPolicy({ message: repositoryFilename }).maxRunCostUsd, 0);
+  assert.equal(isBrowserExecutionRequest('Undersök apple.com och sammanfatta startsidan'), true);
+  assert.equal(isIndependentWebMission('Gå till apple.com och öppna Mac-sidan'), true);
+  assert.equal(isPublicResearchRequest('Undersök apple.com och sammanfatta startsidan'), false);
   const simpleBrowserGame = 'Play a simple game in my browser';
   assert.equal(isQuickBoundedGameRequest(simpleBrowserGame), true);
   assert.equal(chatModelForMessage({ message: simpleBrowserGame }), 'grok-4.7');

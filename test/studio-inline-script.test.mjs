@@ -224,9 +224,9 @@ test('explicit new game and project prompts switch to a clean project before the
   for (const prompt of ['Lägg till ett nytt spel-läge i det här spelet', 'Skapa en ny fiende i projektet', 'Fortsätt med mitt befintliga spel', 'Create a new game mode in this project']) {
     assert.equal(detect(prompt), false, prompt);
   }
-  assert.match(source, /if\(message&&\(requestsNewProject\(message\)\|\|startsFreshGameFromStartScreen\(message\)\)\)\{startNewProject\(\{prompt:message\}\);return;\}/);
+  assert.match(source, /if\(message&&\(requestsNewProject\(message\)\|\|startsFreshGameFromStartScreen\(message\)\|\|startsIndependentWebMission\(message\)\)\)\{startNewProject\(\{prompt:message\}\);return;\}/);
   const freshStart = source.indexOf('function startsFreshGameFromStartScreen(');
-  const freshEnd = source.indexOf('function submitNewProjectPrompt(', freshStart);
+  const freshEnd = source.indexOf('function continuesCurrentProject(', freshStart);
   assert.ok(freshStart >= 0 && freshEnd > freshStart);
   const startsFresh = new Function(
     'startScreenActive', 'knownProjects', 'projectId',
@@ -235,6 +235,21 @@ test('explicit new game and project prompts switch to a clean project before the
   assert.equal(startsFresh('Skapa ett originellt spel med en röd panda'), true);
   assert.equal(startsFresh('Create a new game mode in this project'), false);
   assert.equal(startsFresh('Fortsätt med mitt befintliga spel'), false);
+  const webStart = source.indexOf('function continuesCurrentProject(');
+  const webEnd = source.indexOf('function submitNewProjectPrompt(', webStart);
+  assert.ok(webStart >= 0 && webEnd > webStart);
+  const startsWeb = new Function(
+    'startScreenActive', 'knownProjects', 'projectId', 'requestsNewProject', 'startsFreshGameFromStartScreen',
+    source.slice(webStart, webEnd) + '\nreturn startsIndependentWebMission;'
+  )(() => false, () => [{ id: 'p1', title: 'Askvakt' }], 'p1', () => false, () => false);
+  assert.equal(startsWeb('Gå till apple.com och undersök startsidan'), true);
+  assert.equal(startsWeb('Öppna apple.com'), true);
+  assert.equal(startsWeb('öppna apple.com'), true);
+  assert.equal(startsWeb('Open https://www.apple.com and inspect the homepage'), true);
+  assert.equal(startsWeb('apple.com'), true);
+  assert.equal(startsWeb('Fortsätt utveckla spelet'), false);
+  assert.equal(startsWeb('Förbättra Askvakt och lägg till en boss'), false);
+  assert.equal(startsWeb('Lägg till apple.com som länk i spelet'), false);
   assert.match(source, /function startScreenActive\(\)\{return !\$\("#chatLog"\)\?\.classList\.contains\("active"\);\}/);
   assert.match(source, /const title=startScreenActive\(\)\?"":stored;/);
   assert.match(source, /switchProject\(id,\{newChat:true,draft:prompt\}\)/);

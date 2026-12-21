@@ -238,9 +238,31 @@ function startsFreshGameFromStartScreen(message){
  if(/\b(?:spel[- ]?läge|game[- ]?mode|level|feature|karaktär|character)\b/i.test(value))return false;
  return /(?:skapa|bygg(?:a)?|gör|create|build|make)\s+(?:ett\s+|a\s+)?(?:originellt\s+|original\s+)?(?:nytt\s+|new\s+)?(?:spel|game)(?![-\s]+(?:läge|mode|level|feature|karaktär|character)\b)/i.test(value);
 }
+/** Keep an established game/app project intact, but do not inherit it for a standalone website mission. */
+function continuesCurrentProject(message){
+ const value=String(message||"").replace(/\s+/g," ").trim();
+ if(!value)return false;
+ if(/^(?:fortsätt|continue|förbättra|improve|gör\s+spelet|bygg\s+vidare|utveckla)\b/i.test(value))return true;
+ if(/\b(?:det här spelet|this game|current project|det här projektet|i projektet|in this project|this project|workspace)\b/i.test(value))return true;
+ const stored=(knownProjects().find(item=>item.id===projectId)?.title||"").trim();
+ return stored.length>=2&&value.toLocaleLowerCase("sv-SE").includes(stored.toLocaleLowerCase("sv-SE"));
+}
+function startsIndependentWebMission(message){
+ const stored=knownProjects().find(item=>item.id===projectId)?.title||"";
+ if(!stored&&startScreenActive())return false;
+ if(continuesCurrentProject(message)||requestsNewProject(message)||startsFreshGameFromStartScreen(message))return false;
+ const value=String(message||"").replace(/\s+/g," ").trim();
+ if(!value)return false;
+ const fileLikeHost=/\.(?:mjs|cjs|js|jsx|ts|tsx|json|md|markdown|css|html?|py|rb|go|rs|java|ya?ml|toml|xml|svg|png|jpe?g|webp|gif|txt|pdf)$/i;
+ const hostTarget=(value.match(/\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b/gi)||[]).some(host=>!fileLikeHost.test(host));
+ const namedSurface=/\b(?:website|web\s*site|site|page|browser|hemsida|webbsida|webbplats|sajt|webbläsare|url|domain)\b|https?:\/\//i.test(value);
+ const action=/\b(?:go to|open|visit|navigate|browse|inspect|investigate|check|click|review|audit)\b|undersök\w*|granska\w*|kolla|öppna|besök|gå\s+(?:in\s+på|till)|logga\s+in|klicka/i.test(value);
+ const bareTarget=/^(?:https?:\/\/)?(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/\S*)?$/i.test(value);
+ return bareTarget||((hostTarget||namedSurface)&&action);
+}
 function submitNewProjectPrompt(message,resumed=false){
  if(resumed)return true;
- if(message&&(requestsNewProject(message)||startsFreshGameFromStartScreen(message))){startNewProject({prompt:message});return;}
+ if(message&&(requestsNewProject(message)||startsFreshGameFromStartScreen(message)||startsIndependentWebMission(message))){startNewProject({prompt:message});return;}
  return true;
 }
 const missionStorageKey="nyaninja.mission.v1:"+projectId;
@@ -893,7 +915,8 @@ function turnEvent(item,payload,{replay=false}={}){
   }
  }
  // Browser and terminal executions belong to the tool step that started them.
- if(/^(browser|terminal|workspace_sync)/.test(phase)&&hasOpenTool()){if(tone==="error")closeTurnSteps(turn,li=>li._group==="tool"&&/^(browser_|terminal)/.test(li._toolName||""),"failed",1);return;}
+ // Keep the tool row open until tool_complete records the outcome, so a failure is not shown twice.
+ if(/^(browser|terminal|workspace_sync)/.test(phase)&&hasOpenTool())return;
  const family=turnPhaseFamily(phase),text=TURN_FAMILY_TEXT[family]||plainServerLabel(label);
  if(!text)return;
  if(tone!=="working"||/_(completed|complete|done|ready|passed|failed|synced|saved|reused)$/.test(phase)){

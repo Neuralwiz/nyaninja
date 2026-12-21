@@ -22,6 +22,8 @@ The scope is not a user-provided claim. It is returned by the fixed Browser Run 
 
 Each Mission-scoped Browser Run call restores or creates the owned tab and then runs the typed tool program in the same `executeBrowserProgram` invocation. A new Browser Run tool instance starts on `about:blank`, so a separate restore call would leave later snapshot/read/find/extract programs on the wrong tab.
 
+If Chromium, the CDP connection or the Mission tab scope dies, the execution agent closes the broken Browser Run session, creates a fresh one and retries observation programs once. Mutating actions are not replayed after a session crash; the tool returns `BROWSER_SESSION_RECOVERED` so the next step must take a new `browser_snapshot`. A second failed recovery returns `BROWSER_SESSION_UNAVAILABLE`.
+
 ## Execution and evidence
 
 1. The model proposes a typed action.
@@ -31,7 +33,9 @@ Each Mission-scoped Browser Run call restores or creates the owned tab and then 
 5. The adapter verifies observable page state and returns a bounded result.
 6. The existing Mission journal/receipt pipeline records the result; unknown and not_run are never success.
 
-A tool result is not proof of a real-world external action. Sending, paying, signing, filing, deleting, or publishing still requires the separate owner-approval flow.
+A tool result is not proof of a real-world external action. Sending, paying, signing, filing, deleting, or publishing still requires the separate owner-approval flow. A `search_web` receipt is not proof that a named site was opened or inspected.
+
+A standalone website mission started from Studio does not inherit the currently selected game project. The previous project remains available so the owner can return to it.
 
 ## Verification
 
