@@ -69,6 +69,12 @@ list.addEventListener('click', async event => {
   const button = event.target.closest('button');
   const item = event.target.closest('[data-task-id]');
   if (!button || !item) return;
+  if (button.dataset.action === 'open') {
+    const task = tasks.find(row => row.id === item.dataset.taskId);
+    appView.hidden = true;
+    document.querySelector('#detail-view').hidden = false;
+    document.querySelector('#detail-title').textContent = task ? task.title : '';
+  }
   if (button.dataset.action === 'complete') {
     await api('/api/tasks/' + item.dataset.taskId, { method: 'PATCH', body: JSON.stringify({ done: true }) });
     await refresh();
@@ -77,6 +83,11 @@ list.addEventListener('click', async event => {
     await api('/api/tasks/' + item.dataset.taskId, { method: 'DELETE' });
     await refresh();
   }
+});
+
+document.querySelector('#back').addEventListener('click', () => {
+  document.querySelector('#detail-view').hidden = true;
+  showApp(true);
 });
 
 api('/api/tasks').then(result => { if (result.ok) { showApp(true); tasks = result.body.tasks || []; render(); } });

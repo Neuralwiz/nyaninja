@@ -172,10 +172,16 @@ export function buildAdaptiveProductProbeCode(artifactUrl, options = {}) {
         filterWorked = completed === true ? (visibleWhenDone && !visibleWhenOpen) : (!visibleWhenDone && visibleWhenOpen);
         if (allFilter) { allFilter.click(); await new Promise(r => setTimeout(r, 80)); }
       }
-      const openBtn = [...document.querySelectorAll('a,button')].find(el => (el.innerText || '').includes(${JSON.stringify(recordTitle)}));
+      const listHasRecord = () => [...document.querySelectorAll('li,article,[data-task-id],[data-id]')].some(el => visible(el) && (el.innerText || '').includes(${JSON.stringify(recordTitle)}));
+      const detailSurface = () => [...document.querySelectorAll('[data-detail],#detail-view,[aria-label*=detail i],main h2,dialog')].find(el => visible(el) && (el.innerText || '').includes(${JSON.stringify(recordTitle)}));
+      const beforeNav = { url: location.href, list: listHasRecord(), detail: !!detailSurface() };
+      const openBtn = [...document.querySelectorAll('a,button')].find(el => visible(el) && (el.innerText || '').includes(${JSON.stringify(recordTitle)}));
       if (openBtn) openBtn.click();
+      await new Promise(r => setTimeout(r, 180));
+      const afterNav = { url: location.href, list: listHasRecord(), detail: !!detailSurface() };
+      const detailOpen = afterNav.url !== beforeNav.url || (afterNav.detail && !beforeNav.detail) || (beforeNav.list && !afterNav.list && bodyText().includes(${JSON.stringify(recordTitle)}));
+      clickNamed(['tillbaka','back','alla','all']);
       await new Promise(r => setTimeout(r, 120));
-      const detailOpen = bodyText().includes(${JSON.stringify(recordTitle)});
       return { completed, filterWorked, detailOpen };
     })()\`);
     let serverRead = { authenticated: false, status: 'not_run', unauthenticatedDenied: 'not_run' };
@@ -192,7 +198,10 @@ export function buildAdaptiveProductProbeCode(artifactUrl, options = {}) {
       }
       return reads;
     })()\`);
-    const usefulApi = (Array.isArray(api) ? api : []).find(row => row.authed === 200 || row.unauth === 401 || row.unauth === 403);
+    const reads = Array.isArray(api) ? api : [];
+    const usefulApi = reads.find(row => row.authed === 200 && String(row.body || '').includes(${JSON.stringify(recordTitle)}))
+      || reads.find(row => ['tasks','notes','items','records','todos'].some(name => String(row.path || '').includes('/' + name)) && (row.authed === 200 || row.unauth === 401 || row.unauth === 403))
+      || reads.find(row => row.authed === 200 || row.unauth === 401 || row.unauth === 403);
     if (usefulApi) {
       serverRead = {
         authenticated: usefulApi.authed === 200,
@@ -220,19 +229,24 @@ export function buildAdaptiveProductProbeCode(artifactUrl, options = {}) {
       const isolated = await evalJson(\`(async () => {
         const text = document.body ? document.body.innerText || '' : '';
         let apiHas = false;
+        let apiRead = false;
         try {
           const isolationPath = \${JSON.stringify(isolationPath)};
           if (isolationPath) {
             const response = await fetch(isolationPath, { credentials: 'include' });
+            apiRead = response.ok;
             apiHas = response.ok && (await response.text()).includes(${JSON.stringify(recordTitle)});
           }
         } catch {}
         const passwordVisible = !!document.querySelector('input[type=password]') && document.querySelector('input[type=password]').offsetParent !== null;
-        return { visible: text.includes(${JSON.stringify(recordTitle)}), apiHas, authenticated: !passwordVisible };
+        return { visible: text.includes(${JSON.stringify(recordTitle)}), apiHas, apiRead, authenticated: !passwordVisible };
       })()\`);
       isolation = {
         secondUserObserved: isolated?.authenticated === true,
-        status: isolated?.authenticated !== true ? 'not_run' : (isolated?.visible || isolated?.apiHas ? 'failed' : 'proven')
+        status: isolated?.authenticated !== true ? 'not_run'
+          : (isolated?.visible || isolated?.apiHas) ? 'failed'
+          : isolated?.apiRead === true ? 'proven'
+          : 'not_run'
       };
       await evalJson(\`(async () => { \${helpers}
         clickNamed(['log out','logout','logga ut']);

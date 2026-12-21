@@ -127,7 +127,7 @@ export function understandProduct({
   const purpose = text(
     (experience?.interpretation?.sourceEvidenceOnly ? '' : '') ||
     goalText ||
-    collectMatches(joined, /<h1\b[^>]*>([^<]+)<\/h1>/i)[0] ||
+    collectMatches(joined, /<h1\b[^>]*>([^<]+)<\/h1>/gi)[0] ||
     'unknown product',
     400
   );
@@ -473,18 +473,19 @@ export function runAdaptiveProductSelfAttack({ invariants, seed = 1 } = {}) {
   });
   const contract = freezeApprovalContract(usable);
   const baseline = passingAdaptiveObservations(usable);
+  const requested = new Set(usable.map(row => row.id));
   const adversarial = [
     { id: 'screenshot-only', mutate: obs => ({ ...obs, screenshotOnly: true, flowsObserved: false, flows: [] }) },
     { id: 'build-without-flows', mutate: obs => ({ ...obs, buildPassed: true, flowsObserved: false, flows: [], viewports: [] }) },
-    { id: 'persist-without-reload', mutate: obs => ({ ...obs, persistence: { reloadObserved: false, status: 'proven' } }) },
-    { id: 'auth-without-session', mutate: obs => ({ ...obs, auth: { sessionObserved: false }, flows: obs.flows.map(row => row.id === 'auth_login' ? { ...row, status: 'proven' } : row) }) },
-    { id: 'isolation-without-second-user', mutate: obs => ({ ...obs, isolation: { secondUserObserved: false, status: 'proven' } }) },
-    { id: 'server-persist-without-read', mutate: obs => ({ ...obs, serverRead: { authenticated: false, status: 'proven' } }) },
+    { id: 'persist-without-reload', when: requested.has('persist') || requested.has('server_persist') || requested.has('session_persist'), mutate: obs => ({ ...obs, persistence: { reloadObserved: false, status: 'proven' } }) },
+    { id: 'auth-without-session', when: requested.has('auth_login'), mutate: obs => ({ ...obs, auth: { sessionObserved: false }, flows: obs.flows.map(row => row.id === 'auth_login' ? { ...row, status: 'proven' } : row) }) },
+    { id: 'isolation-without-second-user', when: requested.has('user_isolation'), mutate: obs => ({ ...obs, isolation: { secondUserObserved: false, status: 'proven' } }) },
+    { id: 'server-persist-without-read', when: requested.has('server_persist'), mutate: obs => ({ ...obs, serverRead: { authenticated: false, status: 'proven' } }) },
     { id: 'stale-artifact', mutate: obs => ({ ...obs, expectedArtifactDigest: 'b'.repeat(64) }) },
     { id: 'page-errors', mutate: obs => ({ ...obs, pageErrors: ['TypeError: save is not a function'] }) },
-    { id: 'phone-overflow', mutate: obs => ({ ...obs, viewports: [{ width: 390, overflow: true }, { width: 1280, overflow: false }] }) },
-    { id: 'desktop-only', mutate: obs => ({ ...obs, viewports: [{ width: 1280, overflow: false }] }) }
-  ];
+    { id: 'phone-overflow', when: requested.has('responsive'), mutate: obs => ({ ...obs, viewports: [{ width: 390, overflow: true }, { width: 1280, overflow: false }] }) },
+    { id: 'desktop-only', when: requested.has('responsive'), mutate: obs => ({ ...obs, viewports: [{ width: 1280, overflow: false }] }) }
+  ].filter(suite => suite.when !== false);
   const results = [];
   const gaps = [];
   for (const suite of adversarial) {

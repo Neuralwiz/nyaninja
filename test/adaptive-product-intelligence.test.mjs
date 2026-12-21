@@ -38,6 +38,22 @@ function passing(invariants) {
   };
 }
 
+test('source-only understanding can fall back to the page heading', () => {
+  const understanding = understandProduct({ files: [{ path: 'index.html', content: '<h1>Ateljé Tasks</h1>' }] });
+  assert.equal(understanding.purpose, 'Ateljé Tasks');
+});
+
+test('self-attack stays applicable to a landing page without auth invariants', () => {
+  const understanding = understandProduct({
+    goal: 'responsive landing page',
+    files: [{ path: 'index.html', content: '<h1>Studio</h1><main></main>' }]
+  });
+  const invariants = deriveProductInvariants({ understanding, goal: 'responsive landing page' });
+  const attack = runAdaptiveProductSelfAttack({ invariants });
+  assert.equal(attack.gaps.length, 0);
+  assert.equal(attack.positiveAccepted, true);
+});
+
 test('understands auth, routes, API contracts and data models from source', () => {
   const understanding = understandProduct({ goal: GOAL, files });
   assert.equal(understanding.auth, true);
@@ -157,7 +173,9 @@ test('adaptive probe code is URL-bound and revision fencing still applies', () =
   assert.match(code, /visibleWhenDone && !visibleWhenOpen/);
   assert.match(code, /afterComplete !== beforeComplete/);
   assert.match(code, /isolationPath/);
+  assert.match(code, /afterNav.url !== beforeNav.url/);
   assert.doesNotMatch(code, /filterWorked = !!filterBtn/);
+  assert.doesNotMatch(code, /detailOpen = bodyText\(\)\.includes/);
   assert.throws(() => buildAdaptiveProductProbeCode('javascript:alert(1)'));
   const stale = productRealityFeedback([{
     kind: 'tool', name: 'project_build',
