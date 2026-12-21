@@ -242,27 +242,14 @@ export function createBrowserTools({
       const attention = evaluateVisualAttention({
         previous: lastObservation?.visual, current: evidence?.nyaninja?.pixels, diagnostics: afterObservation?.diagnostics, prediction
       });
-      if (afterObservation) {
-        const samePage = Boolean(lastObservation?.url) && afterObservation.url === lastObservation.url;
-        const elements = samePage ? (lastObservation?.elements ?? []) : [];
-        const liveTarget = evidence?.nyaninja?.target;
-        if (samePage && action.ref && liveTarget?.found) {
-          const current = elements.find(element => element.ref === action.ref);
-          if (current) {
-            if (Number.isFinite(liveTarget.x) && Number.isFinite(liveTarget.y)) {
-              current.x = liveTarget.x;
-              current.y = liveTarget.y;
-            }
-            if (typeof liveTarget.name === 'string' && liveTarget.name) current.name = liveTarget.name;
-          }
-        }
-        lastObservation = { ...afterObservation, elements };
-      }
+      // A matching URL does not prove that the DOM survived a mutation (SPA, modal, rerender).
+      // Preserve the actual post-action observation, not old refs relabelled as fresh evidence.
+      lastObservation = afterObservation;
       // Recommend the cheapest evidence that can resolve the observed uncertainty.
       // Advisory only: never bypass authorization or automatically spend model credits.
       const nextEvidence = [];
       const addEvidence = (tool, reason) => { if (!nextEvidence.some(item => item.tool === tool)) nextEvidence.push({ tool, reason }); };
-      if (verdict.status !== 'ok' || prediction?.status === 'mismatch' || verdict.changes?.urlChanged)
+      if (verdict.status !== 'ok' || prediction?.status === 'mismatch' || afterObservation?.modalities?.dom_accessibility !== 'observed')
         addEvidence('browser_snapshot', 'Refresh DOM references and verify the actual result before another action');
       if (attention?.reason === 'BLACK_FRAME' || afterObservation?.diagnostics?.pageErrors?.length || afterObservation?.diagnostics?.failedRequests?.length)
         addEvidence('browser_devtools', 'Inspect rendering, runtime or network failures before repeating an action');
