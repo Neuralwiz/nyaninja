@@ -269,7 +269,7 @@ test('the agent loop dispatches workspace_apply_edits from a mocked model and jo
   const seen = [];
   let turn = 0;
   const model = { complete: async ({ messages, tools }) => {
-    seen.push({ tools: (tools ?? []).map(t => t.name), last: messages[messages.length - 1] });
+    seen.push({ tools: (tools ?? []).map(t => t.name), last: messages[messages.length - 1], messages });
     return ++turn === 1
       ? { kind: 'tool_calls', calls: [{ id: 'edit-1', name: 'workspace_apply_edits', arguments: { edits: [
         { path: 'src/game.js', expected_sha256: sha(GAME), unified_diff: '@@ -1 +1 @@\n-const speed = 1;\n+const speed = 2;\n' },
@@ -286,7 +286,8 @@ test('the agent loop dispatches workspace_apply_edits from a mocked model and jo
   assert.equal(receipt.output.status, 'applied');
   assert.deepEqual(workspaceEditsChangedPaths(receipt), [{ path: 'src/game.js', operation: 'write' }, { path: 'src/new.js', operation: 'write' }]);
   assert.equal(await result.journal.verify(), true);
-  assert.match(JSON.stringify(seen[1].last.content), /"status":"applied"/);
+  assert.match(JSON.stringify(seen[1].messages), /"status":"applied"/);
+  assert.match(String(seen[1].last?.content ?? ''), /^MISSION INTELLIGENCE/);
   assert.equal(await ws.read('src/game.js'), GAME.replace('speed = 1', 'speed = 2'));
   // A successful batch after a build makes that build stale; a rejected or dry run does not.
   const build = { kind: 'tool', status: 'ok', name: 'project_build', output: { schema: 'nyaninja/project-build-result/v1', mode: 'build' } };

@@ -109,3 +109,78 @@ export async function consolidateMissionExperience({ journal, limit = 500 } = {}
     receipt: Object.freeze({ id: receipt.id, hash: receipt.hash })
   });
 }
+
+const RESULT_DIGEST = /^[a-f0-9]{64}$/;
+
+function independentVerification(entry) {
+  if (entry?.kind === 'verification') {
+    const status = entry.status === 'passed' || entry.output?.status === 'passed' ? 'passed'
+      : entry.status === 'failed' || entry.output?.status === 'failed' ? 'failed'
+      : null;
+    const resultDigest = RESULT_DIGEST.test(entry.output?.resultDigest ?? '') ? entry.output.resultDigest
+      : RESULT_DIGEST.test(entry.hash ?? '') ? entry.hash : null;
+    if (!status) return null;
+    return { key: 'verification:' + (entry.id ?? entry.hash ?? status), status, resultDigest, receiptId: entry.id ?? null };
+  }
+  if (entry?.kind !== 'mission' || !['mission.task_completed', 'mission.task_reverified'].includes(entry.name)) return null;
+  const taskId = typeof entry.input?.taskId === 'string' ? entry.input.taskId.trim() : '';
+  const status = entry.output?.verification;
+  const resultDigest = entry.output?.resultDigest;
+  if (!taskId || !RESULT_DIGEST.test(resultDigest ?? '') || !['passed', 'failed', 'not_run'].includes(status)) return null;
+  return { key: 'task:' + taskId, status, resultDigest, receiptId: entry.id ?? null };
+}
+
+function latestIndependentVerification(entries) {
+  const latest = new Map();
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    const item = independentVerification(entry);
+    if (item) latest.set(item.key, item);
+  }
+  const rows = [...latest.values()];
+  if (rows.some(row => row.status === 'failed')) {
+    return { status: 'failed', resultDigest: null, receiptId: rows.find(row => row.status === 'failed')?.receiptId ?? null };
+  }
+  if (rows.length && rows.every(row => row.status === 'passed' && RESULT_DIGEST.test(row.resultDigest ?? ''))) {
+    return { status: 'passed', resultDigest: rows.at(-1).resultDigest, receiptId: rows.at(-1).receiptId };
+  }
+  return { status: 'not_run', resultDigest: null, receiptId: null };
+}
+
+/**
+ * Build a project-memory lesson only from digest-bound independent verification.
+ * Tool success alone is not eligible. This does not write memory itself.
+ */
+export function deriveVerifiedExperienceLesson({
+  journal, projectId, consolidation
+} = {}) {
+  if (!journal || !Array.isArray(journal.entries) || typeof projectId !== 'string' || !projectId.trim()) {
+    return Object.freeze({ status: 'not_eligible', reason: 'EXPERIENCE_INPUT_INVALID' });
+  }
+  if (!consolidation?.receipt?.id || !consolidation?.receipt?.hash || !consolidation?.sourceDigest) {
+    return Object.freeze({ status: 'not_eligible', reason: 'CONSOLIDATION_RECEIPT_MISSING' });
+  }
+  const verification = latestIndependentVerification(journal.entries);
+  if (!verification || verification.status !== 'passed' || !RESULT_DIGEST.test(verification.resultDigest ?? '')) {
+    return Object.freeze({ status: 'not_eligible', reason: 'INDEPENDENT_VERIFICATION_MISSING' });
+  }
+  const recovered = (consolidation.summary?.recurringSignatures ?? []).filter(item => item.recovered).length;
+  const conclusion = ('Verifierat uppdrag: oberoende kontroll godkänd. Återkommande fel återställda: ' + recovered + '.').slice(0, 240);
+  return Object.freeze({
+    status: 'eligible',
+    text: conclusion,
+    metadata: Object.freeze({
+      schema: 'nyaninja/verified-experience-memory/v1',
+      projectId,
+      verificationStatus: 'passed',
+      independentVerifier: true,
+      resultDigest: verification.resultDigest,
+      sourceDigest: consolidation.sourceDigest,
+      conclusion,
+      sourceReceipt: {
+        runId: journal.runId,
+        receiptId: consolidation.receipt.id,
+        receiptHash: consolidation.receipt.hash
+      }
+    })
+  });
+}

@@ -229,6 +229,8 @@ export function chatAgentPolicy({ message = '', ownerGoal = '', modelProvider = 
     maxContextChars: isPublicResearchRequest(message, { ownerGoal }) ? 96_000 : 240_000,
     maxToolInputChars: 56_000,
     maxContextImages: 2,
-    maxRunCostUsd: (isBrowserExecutionRequest(message) || isBrowserExecutionRequest(ownerGoal)) ? 2 : 0
+    maxRunCostUsd: (isBrowserExecutionRequest(message) || isBrowserExecutionRequest(ownerGoal)) ? 2 : 0,
+    // Keep working while the plan is open. The stall stop remains the no-progress brake.
+    maxOpenPlanContinuations: directKnowledge ? 2 : 6
   });
 }

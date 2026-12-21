@@ -1497,7 +1497,7 @@ test('failed checks trigger advice and freeze inside a batch without inventing p
  const checks=result.receipts.filter(r=>r.name==='lint');
  assert.deepEqual(checks.slice(3).map(r=>r.output.reason),Array(2).fill('MISSION_STRATEGY_FROZEN'));
  assert.equal(result.receipts.find(r=>r.name==='inertia_freeze').causal.parentReceiptId,checks[2].id);
- assert.equal(result.receipts.find(r=>r.kind==='strategy').output.selected.toolName,'inspect');
+ assert.equal(result.receipts.find(r=>r.name==='adaptive.strategy_decision').output.selected.toolName,'inspect');
  assert.equal(events.find(e=>e.type==='agent.progress').progressed,false);
  assert.equal(await result.journal.verify(),true);
 });

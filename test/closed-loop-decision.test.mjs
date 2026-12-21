@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decideClosedLoopAction, formatClosedLoopInstruction } from '../src/core/closed-loop-decision.mjs';
+import { decideClosedLoopAction, formatClosedLoopInstruction, composeMissionIntelligence, formatMissionIntelligence } from '../src/core/closed-loop-decision.mjs';
 
 test('an unknown mutation is reconciled and never retried or learned from', () => {
   const decision = decideClosedLoopAction({
@@ -86,4 +86,33 @@ test('independent mission verification is read from the journal and a later fail
     receipts: [{ id: 'tool-1', kind: 'tool', name: 'workspace_write_file', status: 'ok' }]
   });
   assert.equal(toolOnly.verify.status, 'not_run');
+});
+
+test('mission intelligence stays fail-closed and keeps an open plan from looking finished', () => {
+  const snapshot = composeMissionIntelligence({
+    receipts: [{ id: 'tool-1', kind: 'tool', name: 'workspace_write_file', status: 'ok' }],
+    openPlanSteps: [{ id: 2, title: 'Run tests', status: 'pending' }],
+    workspaceRevision: 4
+  });
+  assert.equal(snapshot.schema, 'nyaninja/mission-intelligence/v1');
+  assert.equal(snapshot.execute.nextAction, 'advance_plan');
+  assert.equal(snapshot.verify.status, 'not_run');
+  assert.equal(snapshot.authority.claimsSuccess, false);
+  assert.equal(snapshot.authority.authorizesTools, false);
+  assert.match(formatMissionIntelligence(snapshot), /Open plan: 2\. Run tests/);
+});
+
+test('an unknown write forces reconcile and a stalled run asks for a strategy change', () => {
+  const unknown = composeMissionIntelligence({
+    receipts: [{ id: 'tool-2', kind: 'tool', name: 'workspace_write_file', status: 'unknown', output: { effectRisk: 'write' } }]
+  });
+  assert.equal(unknown.execute.nextAction, 'reconcile');
+  assert.equal(unknown.execute.retryAllowed, false);
+
+  const stalled = composeMissionIntelligence({
+    receipts: [{ id: 'tool-3', kind: 'tool', name: 'terminal_exec', status: 'failed' }],
+    stalledSteps: 3,
+    engineering: { next: 'diagnose' }
+  });
+  assert.equal(stalled.execute.nextAction, 'diagnose');
 });

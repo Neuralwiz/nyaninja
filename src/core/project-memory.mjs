@@ -75,6 +75,9 @@ function validateMetadata({ projectId, kind, by, metadata }) {
     if (serialized.length > 24_000 || SECRET.test(serialized)) fail('PROJECT_MEMORY_PATTERN_METADATA_INVALID');
     return clone(metadata);
   }
+  if (metadata?.schema === 'nyaninja/verified-experience-memory/v1') {
+    return validateVerifiedExperienceMetadata({ projectId, kind, by, metadata });
+  }
 
   const lesson = metadata?.lesson;
   const scope = lesson?.scope;
@@ -96,6 +99,28 @@ function validateMetadata({ projectId, kind, by, metadata }) {
   }
   const serialized = JSON.stringify(metadata);
   if (serialized.length > 24_000 || SECRET.test(serialized)) fail('PROJECT_MEMORY_CAUSAL_METADATA_INVALID');
+  return clone(metadata);
+}
+
+function validateVerifiedExperienceMetadata({ projectId, kind, by, metadata }) {
+  const receipt = metadata?.sourceReceipt;
+  const validReceipt = receipt?.runId != null && RUN_ID.test(receipt.runId) &&
+    /^r[1-9][0-9]*$/.test(receipt?.receiptId ?? '') &&
+    /^[a-f0-9]{64}$/.test(receipt?.receiptHash ?? '');
+  const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+  if (kind !== 'lesson' || by !== 'agent' ||
+      metadata?.schema !== 'nyaninja/verified-experience-memory/v1' ||
+      metadata.projectId !== projectId ||
+      metadata.verificationStatus !== 'passed' ||
+      metadata.independentVerifier !== true ||
+      !digest(metadata.resultDigest) ||
+      !digest(metadata.sourceDigest) ||
+      !validMemoryText(metadata.conclusion, 240) ||
+      !validReceipt) {
+    fail('PROJECT_MEMORY_VERIFIED_EXPERIENCE_INVALID');
+  }
+  const serialized = JSON.stringify(metadata);
+  if (serialized.length > 8_000 || SECRET.test(serialized)) fail('PROJECT_MEMORY_VERIFIED_EXPERIENCE_INVALID');
   return clone(metadata);
 }
 function validMemoryText(value, max) {
@@ -249,6 +274,10 @@ export function selectProjectMemoryForMission(records, { missionId = null } = {}
     if (!missionId || record.by === 'owner' || record.pinned === true) return true;
     const sourceMission = record.source?.missionId ?? null;
     if (!sourceMission || sourceMission === missionId) return true;
+    if (record.kind === 'lesson' && record.by === 'agent' &&
+        ['nyaninja/causal-lesson-memory/v1', 'nyaninja/verified-experience-memory/v1'].includes(record.metadata?.schema)) {
+      return true;
+    }
     return PROJECT_MEMORY_SHARED_KINDS.has(record.kind);
   });
 }

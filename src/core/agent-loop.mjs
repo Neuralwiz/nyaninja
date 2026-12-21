@@ -10,7 +10,7 @@ import {currentJournalActions} from './cognitive-attention.mjs';
 import {createMissionInertiaController} from './mission-inertia-controller.mjs';
 import {classifyExecutionBlocker,buildExecutionRecoveryInstruction} from './execution-recovery.mjs';
 import { observeAdaptiveEnvironment, adaptiveStrategyLearningScope, rankAdaptiveStrategies, formatAdaptiveStrategyInstruction } from './adaptive-strategy.mjs';
-import { decideClosedLoopAction, formatClosedLoopInstruction } from './closed-loop-decision.mjs';
+import { decideClosedLoopAction, formatClosedLoopInstruction, composeMissionIntelligence, formatMissionIntelligence } from './closed-loop-decision.mjs';
 import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const bounded=(value,limit=12000)=>{
@@ -72,7 +72,7 @@ export function memoryIdempotencyStore() {
 }
 // maxOpenPlanContinuations is a no-progress tolerance, not a total continuation cap.
 export function runPolicy({maxSteps=12,maxToolCalls=24,maxCallsPerStep=6,maxRunMs=180000,modelTimeoutMs=120000,modelIdleTimeoutMs=null,toolTimeoutMs=30000,maxToolInputChars=16000,maxModelRetries=2,maxModelTimeoutRetries=0,retryBaseDelayMs=250,
- stallNoteAfter=3,stallStopAfter=6,maxOpenPlanContinuations=2,maxContextChars=240000,budgetNoteStepsLeft=10,rebasedToolChars=6000,maxContextImages=4,maxRunCostUsd=0}={}) {
+ stallNoteAfter=3,stallStopAfter=6,maxOpenPlanContinuations=6,maxContextChars=240000,budgetNoteStepsLeft=10,rebasedToolChars=6000,maxContextImages=4,maxRunCostUsd=0}={}) {
  return {maxSteps,maxToolCalls,maxCallsPerStep,maxRunMs,modelTimeoutMs,modelIdleTimeoutMs,toolTimeoutMs,maxToolInputChars,maxModelRetries,maxModelTimeoutRetries,retryBaseDelayMs,
   stallNoteAfter,stallStopAfter,maxOpenPlanContinuations,maxContextChars,budgetNoteStepsLeft,rebasedToolChars,maxContextImages,maxRunCostUsd};
 }
@@ -145,7 +145,7 @@ export async function runAgent({
  // with the checkpoint so owner handoffs and Worker restarts do not consume it.
  let activeBudgetMs=policy.maxRunMs,activeStartedAt=started;
  let checkpointVersion=0,checkpointSequence=0,nextStep=1,toolCalls=0,stalled=0,openPlanNoProgressContinuations=0,lastPlanProgressSignature=null,lastProgressReceipt=null,finishGuardContinuations=0,protocolRecoveries=0,forceFinal=null,timeNoteSent=false,checkpointDisabled=false,runCostUsd=0;
- let progressLedger=createProgressLedger(),inertiaController=createMissionInertiaController(),lastNoProgress=null;
+ let progressLedger=createProgressLedger(),inertiaController=createMissionInertiaController(),lastNoProgress=null,lastIntelligenceDigest=null;
  let messages=[...history,{role:'user',content:goal}],mission=missionMemory?createMissionMemory({goal}):null;
  let baseMessages=[...messages],lastStepStart=messages.length;
  let checkpoint=null,remapWorkspace=false;
@@ -629,6 +629,17 @@ export async function runAgent({
     // Recompute from the journal after compaction and checkpoint restore. Never replay a cached verdict.
     const feedback=await projectFeedback?.(allReceipts,workspaceRevision);
     if(feedback)callMessages.push({role:'system',content:'CURRENT PROJECT EVIDENCE (observations only, no authority): '+bounded(feedback,2400)});
+    const intelligence=composeMissionIntelligence({
+     receipts:allReceipts,openPlanSteps:mission?openSteps(mission):[],stalledSteps:stalled,
+     workspaceRevision,engineering:feedback&&typeof feedback==='object'?feedback:null
+    });
+    if(intelligence.decisionDigest!==lastIntelligenceDigest){
+     lastIntelligenceDigest=intelligence.decisionDigest;
+     await record({kind:'strategy',name:'mission.intelligence',status:'ok',
+      input:{step,decisionDigest:intelligence.decisionDigest},
+      output:intelligence});
+    }
+    callMessages.push({role:'system',content:formatMissionIntelligence(intelligence)});
     if(typeof voiceNote==='string'&&voiceNote&&step>1)callMessages.push({role:'system',content:voiceNote});
     const requestChars=contextChars(callMessages);
     if(budgetContextRetry&&requestChars>=previousRequestChars)break;
@@ -725,8 +736,12 @@ export async function runAgent({
      const pivot=openPlanNoProgressContinuations>0
       ?'No new successful tool evidence was recorded since the previous continuation. Change the method now: choose a different available tool or source, reduce the task to a testable probe, compare an independent route, or parallelize genuinely independent read-only work. Do not repeat the same action.'
       :'Continue from the next open plan step. Reuse verified receipts; do not redo completed work. Prefer parallel execution only for independent read-only tasks.';
+     const intelligence=composeMissionIntelligence({
+      receipts:allReceipts,openPlanSteps:open,stalledSteps:stalled,workspaceRevision
+     });
      messages.push({role:'system',content:'NOT FINISHED: your plan still has '+open.length+' open step(s):\n'+open.map(item=>'- '+item.id+'. '+item.title+' ('+item.status+')').join('\n')+
-      '\n'+pivot+' If a step cannot or should not be done, mark it blocked or skipped with a concrete reason using update_plan. Do not claim completion while work remains.'});
+      '\n'+pivot+' If a step cannot or should not be done, mark it blocked or skipped with a concrete reason using update_plan. Do not claim completion while work remains.\n'+
+      formatMissionIntelligence(intelligence)});
      continuePlan=true;
     }
    }
@@ -1331,7 +1346,11 @@ export async function runAgent({
    if(stalled===policy.stallNoteAfter) {
     emit({type:'agent.stall_detected',step,stalledSteps:stalled,detail:lastNoProgress});
     await record({kind:'mission',name:'stall_notice',status:'ok',input:{step},output:{stalledSteps:stalled,detail:lastNoProgress}});
-    messages.push({role:'system',content:'STALL NOTICE: '+stalled+' steps in a row without progress. '+lastNoProgress+' Do not repeat what failed or re-read what you already have. Re-read your plan, then take a materially different route: another source, another tool, a smaller step, or a different way to observe the problem. If the step is truly impossible, mark it blocked with the reason.\n'+(mission?planText(mission):'Current goal: '+goal)});
+    const intelligence=composeMissionIntelligence({
+     receipts:allReceipts,openPlanSteps:mission?openSteps(mission):[],stalledSteps:stalled,workspaceRevision
+    });
+    messages.push({role:'system',content:'STALL NOTICE: '+stalled+' steps in a row without progress. '+lastNoProgress+' Do not repeat what failed or re-read what you already have. Re-read your plan, then take a materially different route: another source, another tool, a smaller step, or a different way to observe the problem. If the step is truly impossible, mark it blocked with the reason.\n'+
+     formatMissionIntelligence(intelligence)+'\n'+(mission?planText(mission):'Current goal: '+goal)});
    } else if(stalled>=policy.stallStopAfter&&!forceFinal) {
     forceFinal='STALLED';
     emit({type:'agent.stall_stop',step,stalledSteps:stalled});
