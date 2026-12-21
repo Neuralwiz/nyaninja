@@ -1,10 +1,10 @@
-# External agent loop
+# External agent loop and delegated intelligence runtime
 
-Status: client and contract implemented in source. Production still uses the previously deployed Worker until this change is released.
+Status: implemented in source on the delegated-runtime branch. Production still uses the previously deployed Worker until this change is released.
 
-External development agents can use the deployed NyaNinja Worker as an execution environment without receiving `XAI_API_KEY` or other Worker secrets.
+External development agents can use the deployed NyaNinja Worker as an execution environment without receiving `XAI_API_KEY` or other Worker secrets. The same Operator, Mission, journal and verifier remain the only execution truth.
 
-## Existing authorized path
+## Owner path
 
 1. Mint a new `projectId` and `projectAccessKey` the same way Studio does. The first authorized request claims that isolated project.
 2. Start work with `POST /api/chat` using `x-nyaninja-project-key`, `projectId`, `missionId` and `clientMessageId`.
@@ -13,21 +13,37 @@ External development agents can use the deployed NyaNinja Worker as an execution
 5. Read workspace files, project memory and `/api/credits` with the same project key.
 6. Send a later owner message on the same `missionId` to continue.
 
-Unauthenticated chat, credits and mission reads fail closed. A wrong project key is denied. Commander routes that require `OPERATOR_API_TOKEN` are not an external-agent path.
+## Delegated grants
+
+The owner can mint a short-lived grant with `POST /v1/projects/:projectId/agent-grants`. The raw token is returned once and stored only as a hash. External agents then send `x-nyaninja-agent-grant` instead of the owner project key.
+
+- Default scopes: `chat`, `mission.read`, `credits.read`, `github.read`. `workspace.read` is optional.
+- Default budget is `0.25` USD, maximum `1` USD, TTL 60 seconds to 2 hours.
+- Depth is 1. Nested delegation is rejected.
+- Grants cannot mint other grants, approve owner permits, erase Missions, or read the owner's full xAI account credits.
+- `/api/credits` with a grant returns that grant's remaining budget.
+- Chat spend is reserved against the grant ceiling and recorded after the run.
+
+Unauthenticated chat, credits and mission reads fail closed. A wrong project key or grant is denied. Commander routes that require `OPERATOR_API_TOKEN` are not an external-agent path.
 
 ## Bounds
 
 - Delegation depth is 1. A nested `x-nyaninja-delegation-depth` or `delegationDepth` other than `1` is rejected with `DELEGATION_DEPTH_EXCEEDED`.
-- Mission model spend stays on the existing durable Mission budget.
+- Mission model spend stays on the existing durable Mission budget. A grant adds a second, smaller ceiling.
 - The client in `scripts/run-external-agent-mission.mjs` refuses to start when remaining credits are below `NYANINJA_MAX_SPEND_USD`.
-- Replay proves journal integrity. `outcomeVerification` remains `not_asserted` until an independent verifier checks the claim.
+- Replay proves journal integrity. Snapshot `outcomeVerification` is `not_run`, `passed` or `failed` from independent digest-bound verification. A completed model turn is not a verified goal.
 - Public source listing is not a content search. `github_inspect_public_source` accepts `query` for a bounded content search over verified snapshot files.
+- When the project has one authorized GitHub connection, public inspection uses that installation identity after confirming the repository is public.
+
+## MCP
+
+`POST /mcp` is a JSON-RPC adapter over the same chat, replay, credits and workspace routes. It does not start a second agent loop. Tool calls require the owner project key or a delegated grant.
 
 ## Client
 
 ```bash
-NYANINJA_PROJECT_ID=... NYANINJA_PROJECT_KEY=... \
+NYANINJA_PROJECT_ID=... NYANINJA_AGENT_GRANT=... \
   node scripts/run-external-agent-mission.mjs "Inspect GET /health in Neuralwiz/nyaninja"
 ```
 
-The project key stays in the caller environment. It is not a Worker secret and must not be committed.
+The owner project key remains available for minting grants. Neither credential is a Worker secret and neither must be committed.

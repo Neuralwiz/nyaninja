@@ -100,6 +100,8 @@ import { handleOwnerWorkspaceRequest, resolveWorkspaceProjectKey } from './owner
 import { GITHUB_API_USER_AGENT, createGitHubPublicRepositoryProvider, createGitHubRepositoryProvider, exchangeGitHubUserCode, refreshGitHubUserToken } from './github-repository-provider.mjs';
 import { materializeGitHubRepositoryWorkspace } from './github-repository-workspace-bridge.mjs';
 import { createGitHubAgentTools, createGitHubPublicInspectTool, createGitHubSourceDiagnoseTool } from './github-agent-tools.mjs';
+import { delegatedAgentGrantFromRequest } from './delegated-agent-grant-store.mjs';
+import { composeMissionOutcomeVerification } from '../core/mission-outcome-verification.mjs';
 import { PRODUCT_REPOSITORY, PRODUCT_SOURCE_ROOT, parseProductSourceCheckoutOutput, parseProductSourcePatchOutput, productSourceCheckoutCommand, productSourcePatchCommand } from './product-source-workspace.mjs';
 import {
   authorizeGitHubWorkspaceMaterialize,
@@ -1044,17 +1046,19 @@ function chatReceiptDigest(receipts) {
   return createHash('sha256').update(JSON.stringify(summary)).digest('hex');
 }
 
-async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmit, signal, executionKey, requestUrl, hostedRun = false, hostedRunEpoch = null, hostDeadlineAt = null, hostedRunRecoveryProof = null, missionContinuation = null }) {
+async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmit, signal, executionKey, executionNamespaceId: providedExecutionNamespaceId = null, agentGrant = null, requestUrl, hostedRun = false, hostedRunEpoch = null, hostDeadlineAt = null, hostedRunRecoveryProof = null, missionContinuation = null }) {
   const requestedProjectId = typeof body.projectId === 'string' && /^[a-f0-9]{32}$/.test(body.projectId)
     ? body.projectId : null;
   const projectId = requestedProjectId;
   let runId = 'chat-' + randomUUID();
   let attemptId = randomUUID();
   const durableJournalReady = env.RECEIPT_SIGNING_KEY_CONFIGURED === true;
-  const projectCoordinator = durableJournalReady && requestedProjectId && typeof executionKey === 'string'
+  const projectCoordinator = durableJournalReady && requestedProjectId && (typeof executionKey === 'string' || agentGrant)
     ? coordinator(env, projectId) : null;
-  const projectOwned = Boolean(requestedProjectId && typeof executionKey === 'string');
-  const executionNamespaceId = requestedProjectId && typeof executionKey === 'string'
+  const projectOwned = Boolean(requestedProjectId && (typeof executionKey === 'string' || agentGrant));
+  const executionNamespaceId = typeof providedExecutionNamespaceId === 'string' && /^exec-[a-f0-9]{64}$/.test(providedExecutionNamespaceId)
+    ? providedExecutionNamespaceId
+    : requestedProjectId && typeof executionKey === 'string'
     ? 'exec-' + createHash('sha256').update(requestedProjectId + ':' + executionKey).digest('hex')
     : null;
   const executionAgent = executionNamespaceId && env.NYANINJA_EXECUTION
@@ -1457,7 +1461,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const durableProjectReady = Boolean(durableJournalReady && projectCoordinator);
   let continuationReservedMicroUsd = 0;
   const continuationReservations = new Map();
-  const missionModelCostBudget = projectCoordinator && missionId &&
+  let missionModelCostBudget = projectCoordinator && missionId &&
     typeof projectCoordinator.reserveMissionModelCost === 'function' &&
     typeof projectCoordinator.settleMissionModelCost === 'function'
     ? Object.freeze({
@@ -1514,6 +1518,46 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         }
       })
     : null;
+  if (agentGrant && missionModelCostBudget) {
+    const innerBudget = missionModelCostBudget;
+    const grantCeilingMicroUsd = Math.max(0, Math.round(Number(agentGrant.remainingUsd) * 1_000_000));
+    let grantReservedMicroUsd = 0;
+    const grantReservations = new Map();
+    missionModelCostBudget = Object.freeze({
+      ...innerBudget,
+      reserve: async input => {
+        const amountMicroUsd = input?.amountMicroUsd;
+        if (!Number.isSafeInteger(amountMicroUsd) || amountMicroUsd < 1 ||
+            grantReservedMicroUsd + amountMicroUsd > grantCeilingMicroUsd) {
+          return { reserved: false, duplicate: false, reason: 'DELEGATED_AGENT_BUDGET_EXCEEDED' };
+        }
+        grantReservedMicroUsd += amountMicroUsd;
+        grantReservations.set(input.reservationId, amountMicroUsd);
+        try {
+          const result = await innerBudget.reserve(input);
+          if (result?.reserved !== true) {
+            grantReservedMicroUsd = Math.max(0, grantReservedMicroUsd - amountMicroUsd);
+            grantReservations.delete(input.reservationId);
+          }
+          return result;
+        } catch (error) {
+          grantReservedMicroUsd = Math.max(0, grantReservedMicroUsd - amountMicroUsd);
+          grantReservations.delete(input.reservationId);
+          throw error;
+        }
+      },
+      settle: async input => {
+        const result = await innerBudget.settle(input);
+        const reserved = grantReservations.get(input?.reservationId);
+        if (Number.isSafeInteger(reserved)) {
+          const actual = Number.isSafeInteger(input?.actualMicroUsd) ? input.actualMicroUsd : reserved;
+          grantReservedMicroUsd = Math.max(0, grantReservedMicroUsd - reserved + actual);
+          grantReservations.delete(input.reservationId);
+        }
+        return result;
+      }
+    });
+  }
   const localModelSelected = env.MODEL_PROVIDER === 'ollama';
   const createConfiguredChatModel = maxOutputTokens => localModelSelected
     ? createOllamaChatModel({ baseUrl: env.OLLAMA_BASE_URL, model: env.OLLAMA_MODEL || 'qwen3.5:4b', maxOutputTokens })
@@ -1968,7 +2012,21 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
 
   if (projectCoordinator && projectOwned) {
     registry.register(createGitHubSourceDiagnoseTool({ coordinator: projectCoordinator, projectId }));
-    registry.register(createGitHubPublicInspectTool());
+    registry.register(createGitHubPublicInspectTool({
+      resolveProvider: async () => {
+        if (typeof projectCoordinator.projectConnectionVaultAvailable !== 'function' ||
+            typeof projectCoordinator.listProjectConnections !== 'function') {
+          return null;
+        }
+        if (!(await projectCoordinator.projectConnectionVaultAvailable())) return null;
+        const stored = (await projectCoordinator.listProjectConnections({ projectId }))
+          .filter(item => item?.provider === 'github' && /^\d{1,20}$/.test(item.accountId ?? ''));
+        if (stored.length !== 1) return null;
+        const loaded = await loadGitHubConnection(projectCoordinator, projectId, stored[0].accountId, env);
+        if (!loaded?.credentials?.accessToken) return null;
+        return createGitHubRepositoryProvider({ accessToken: loaded.credentials.accessToken });
+      }
+    }));
   }
 
   if (executionAgent && projectCoordinator && projectOwned) {
@@ -5309,7 +5367,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         payload: {
           runId, attemptId, status: result.status,
           receiptCount: Array.isArray(result.receipts) ? result.receipts.length : 0,
-          receiptDigest: chatReceiptDigest(result.receipts)
+          receiptDigest: chatReceiptDigest(result.receipts),
+          runCostUsd: Number.isFinite(result.runCostUsd) ? result.runCostUsd : null,
+          outcomeVerification: composeMissionOutcomeVerification({
+            receipts: result.receipts, executionStatus: result.status, goal: body.message
+          }).outcomeVerification
         }
       });
       missionRunPersisted = true;
@@ -5404,19 +5466,36 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
   )) return response(403, { ok: false, error: 'MISSION_CONTINUATION_GRANT_INVALID' });
   const headerKey = request.headers.get('x-nyaninja-project-key');
   if (headerKey != null && !/^[a-f0-9]{64}$/.test(headerKey)) return response(400, { ok: false, error: 'CHAT_PROJECT_KEY_INVALID' });
+  const rawGrant = request.headers.get('x-nyaninja-agent-grant');
+  if (rawGrant != null && !/^[a-f0-9]{64}$/.test(rawGrant)) return response(400, { ok: false, error: 'DELEGATED_AGENT_GRANT_INVALID' });
+  const grantToken = delegatedAgentGrantFromRequest(request);
   const delegationDepth = request.headers.get('x-nyaninja-delegation-depth') ?? body.delegationDepth ?? null;
   if (delegationDepth != null && String(delegationDepth) !== '1') {
     return response(403, { ok: false, error: 'DELEGATION_DEPTH_EXCEEDED' });
   }
-  const executionKey = headerKey ?? (body.projectId != null ? await resolveWorkspaceProjectKey(request, env, body.projectId) : null);
+  let executionKey = headerKey ?? (body.projectId != null && !grantToken ? await resolveWorkspaceProjectKey(request, env, body.projectId) : null);
+  let agentGrant = null;
+  let providedExecutionNamespaceId = null;
   if (body.projectId != null) {
-    if (!executionKey) return response(401, { ok: false, error: 'PROJECT_ACCESS_KEY_REQUIRED' });
     if (env.RECEIPT_SIGNING_KEY_CONFIGURED !== true || typeof env.REPAIR_COORDINATOR?.getByName !== 'function') {
       return response(503, { ok: false, error: 'PROJECT_ACCESS_STORE_UNAVAILABLE' });
     }
     try {
-      const access = await coordinator(env, body.projectId).authorizeProjectAccess({ projectId: body.projectId, projectKey: executionKey });
-      if (!access?.authorized) return response(403, { ok: false, error: 'PROJECT_ACCESS_DENIED' });
+      if (grantToken) {
+        if (body.ownerContinuation != null) return response(403, { ok: false, error: 'DELEGATED_AGENT_OWNER_ACTION_DENIED' });
+        const access = await coordinator(env, body.projectId).authorizeDelegatedAgentGrant({
+          projectId: body.projectId, grantToken, scope: 'chat', depth: 1
+        });
+        if (!access?.authorized) return response(403, { ok: false, error: access?.reason || 'DELEGATED_AGENT_GRANT_DENIED' });
+        providedExecutionNamespaceId = await coordinator(env, body.projectId).getProjectExecutionNamespaceId({ projectId: body.projectId });
+        if (!providedExecutionNamespaceId) return response(403, { ok: false, error: 'PROJECT_ACCESS_DENIED' });
+        agentGrant = access.grant;
+        executionKey = null;
+      } else {
+        if (!executionKey) return response(401, { ok: false, error: 'PROJECT_ACCESS_KEY_REQUIRED' });
+        const access = await coordinator(env, body.projectId).authorizeProjectAccess({ projectId: body.projectId, projectKey: executionKey });
+        if (!access?.authorized) return response(403, { ok: false, error: 'PROJECT_ACCESS_DENIED' });
+      }
     } catch {
       return response(503, { ok: false, error: 'PROJECT_ACCESS_STORE_UNAVAILABLE' });
     }
@@ -5495,6 +5574,8 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
           body, images, webSearch: body.webSearch === true, env, ip, hostedRun, hostedRunEpoch, hostDeadlineAt, hostedRunRecoveryProof, missionContinuation,
           signal: runController.signal,
           executionKey,
+          executionNamespaceId: providedExecutionNamespaceId,
+          agentGrant,
           requestUrl: request.url,
           emit: event => {
             if (event.type === 'project.memory_loaded') send('status', {
@@ -5922,7 +6003,19 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
           ...sources.filter(source => !confirmedUrls.has(source.url)).map(source => ({ ...source, read: false }))
         ].slice(0, 8);
         send('sources', { sources: finalSources });
-        send('done', { status: result.status, reason: result.reason ?? null, answer, projectOutcome: result.projectOutcome, runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: finalSources, sourcesRead: confirmedRead, sourceCheck: result.sourceCheck ?? null, suggestions: Array.isArray(result.suggestions) ? result.suggestions.slice(0, 3) : [], ownerApprovals: Array.isArray(result.ownerApprovals) ? result.ownerApprovals.slice(0, 12) : [], ownerDecisions: Array.isArray(result.ownerDecisions) ? result.ownerDecisions.slice(0, 4) : [], receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })), chatAsset: result.chatAsset ?? null, runCostUsd: Number.isFinite(result.runCostUsd) ? result.runCostUsd : null, progress: result.progress && typeof result.progress === 'object' ? { modelCalls: result.progress.modelCalls ?? null, costUsd: result.progress.costUsd ?? null, openPlanSteps: result.progress.openPlanSteps ?? null, successfulTools: result.progress.successfulTools ?? null } : null });
+        const outcome = composeMissionOutcomeVerification({
+          receipts: result.receipts, executionStatus: result.status, goal: body.message
+        });
+        if (agentGrant && Number.isFinite(result.runCostUsd) && result.runCostUsd > 0) {
+          try {
+            await coordinator(env, body.projectId).recordDelegatedAgentGrantSpend({
+              projectId: body.projectId, grantId: agentGrant.grantId, costUsd: result.runCostUsd
+            });
+          } catch {
+            send('status', { phase: 'grant_spend', tone: 'warning', label: 'Delegationsbudgeten kunde inte bokföras' });
+          }
+        }
+        send('done', { status: result.status, reason: result.reason ?? null, answer, projectOutcome: result.projectOutcome, runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: finalSources, sourcesRead: confirmedRead, sourceCheck: result.sourceCheck ?? null, suggestions: Array.isArray(result.suggestions) ? result.suggestions.slice(0, 3) : [], ownerApprovals: Array.isArray(result.ownerApprovals) ? result.ownerApprovals.slice(0, 12) : [], ownerDecisions: Array.isArray(result.ownerDecisions) ? result.ownerDecisions.slice(0, 4) : [], receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })), chatAsset: result.chatAsset ?? null, runCostUsd: Number.isFinite(result.runCostUsd) ? result.runCostUsd : null, progress: result.progress && typeof result.progress === 'object' ? { modelCalls: result.progress.modelCalls ?? null, costUsd: result.progress.costUsd ?? null, openPlanSteps: result.progress.openPlanSteps ?? null, successfulTools: result.progress.successfulTools ?? null } : null, executionCompleted: outcome.executionCompleted, outcomeVerification: outcome.outcomeVerification, resultDigest: outcome.resultDigest, recoveryNeeded: outcome.recoveryNeeded });
         if (!closed) controllerStream.close();
       } catch (error) {
         const errorName = String(error?.name ?? 'Error').slice(0, 48);
@@ -6180,6 +6273,24 @@ async function authorizeProjectPreview(request, projectId, env) {
   }
   return { project, projectKey };
 }
+async function authorizeProjectOrGrant(request, projectId, env, scope) {
+  const rawGrant = request.headers.get('x-nyaninja-agent-grant');
+  if (rawGrant != null && !/^[a-f0-9]{64}$/.test(rawGrant)) {
+    return { response: response(400, { ok: false, error: 'DELEGATED_AGENT_GRANT_INVALID' }) };
+  }
+  const grantToken = delegatedAgentGrantFromRequest(request);
+  if (!grantToken) return authorizeProjectPreview(request, projectId, env);
+  try {
+    const project = coordinator(env, projectId);
+    const access = await project.authorizeDelegatedAgentGrant({ projectId, grantToken, scope, depth: 1 });
+    if (!access?.authorized) {
+      return { response: response(403, { ok: false, error: access?.reason || 'DELEGATED_AGENT_GRANT_DENIED' }) };
+    }
+    return { project, grant: access.grant };
+  } catch {
+    return { response: response(503, { ok: false, error: 'PROJECT_ACCESS_STORE_UNAVAILABLE' }) };
+  }
+}
 async function serveProjectPreview(projectId, request, env) {
   const access = await authorizeProjectPreview(request, projectId, env);
   if (access.response) return access.response;
@@ -6295,13 +6406,25 @@ async function routeChat(request, env) {
     return response(403, { ok: false, error: 'DELEGATION_DEPTH_EXCEEDED' });
   }
   const headerKey = request.headers.get('x-nyaninja-project-key');
+  const grantToken = delegatedAgentGrantFromRequest(request);
   const projectKey = (typeof headerKey === 'string' && /^[a-f0-9]{64}$/.test(headerKey) ? headerKey : null) ??
-    (projectId ? await resolveWorkspaceProjectKey(request, env, projectId) : null);
-  if (!projectId || !missionId || typeof projectKey !== 'string' || !/^[a-f0-9]{64}$/.test(projectKey) ||
-      env.RECEIPT_SIGNING_KEY_CONFIGURED !== true || typeof body.message !== 'string') return handleXaiChat(request, env);
+    (projectId && !grantToken ? await resolveWorkspaceProjectKey(request, env, projectId) : null);
+  if (!projectId || !missionId || env.RECEIPT_SIGNING_KEY_CONFIGURED !== true || typeof body.message !== 'string') {
+    return handleXaiChat(request, env);
+  }
+  if (!grantToken && (typeof projectKey !== 'string' || !/^[a-f0-9]{64}$/.test(projectKey))) {
+    return handleXaiChat(request, env);
+  }
   try {
-    const access = await coordinator(env, projectId).authorizeProjectAccess({ projectId, projectKey });
-    if (!access?.authorized) return handleXaiChat(request, env);
+    if (grantToken) {
+      const access = await coordinator(env, projectId).authorizeDelegatedAgentGrant({
+        projectId, grantToken, scope: 'chat', depth: 1
+      });
+      if (!access?.authorized) return handleXaiChat(request, env);
+    } else {
+      const access = await coordinator(env, projectId).authorizeProjectAccess({ projectId, projectKey });
+      if (!access?.authorized) return handleXaiChat(request, env);
+    }
   } catch { return handleXaiChat(request, env); }
   const ip = request.headers.get('cf-connecting-ip') || 'unknown';
   const hosted = await liveRunHost(env, projectId, missionId).fetch('https://live-run/start', {
@@ -6310,14 +6433,14 @@ async function routeChat(request, env) {
       url: request.url,
       headers: {
         'cf-connecting-ip': ip,
-        'x-nyaninja-project-key': projectKey,
+        ...(grantToken ? { 'x-nyaninja-agent-grant': grantToken } : { 'x-nyaninja-project-key': projectKey }),
         ...(delegationDepth != null ? { 'x-nyaninja-delegation-depth': String(delegationDepth) } : {})
       },
       body
     })
   });
   const result = new Response(hosted.body, hosted);
-  if (hosted.ok) result.headers.set('set-cookie', projectAccessCookieHeader(projectId, projectKey));
+  if (hosted.ok && projectKey) result.headers.set('set-cookie', projectAccessCookieHeader(projectId, projectKey));
   return result;
 }
 /**
@@ -6329,9 +6452,27 @@ async function handleCredits(request, env) {
   const url = new URL(request.url);
   const projectId = url.searchParams.get('projectId');
   const headerKey = request.headers.get('x-nyaninja-project-key');
+  const grantToken = delegatedAgentGrantFromRequest(request);
   const projectKey = (typeof headerKey === 'string' && /^[a-f0-9]{64}$/.test(headerKey) ? headerKey : null) ??
-    (/^[a-f0-9]{32}$/.test(projectId ?? '') ? await resolveWorkspaceProjectKey(request, env, projectId) : null);
-  if (!/^[a-f0-9]{32}$/.test(projectId ?? '') || !/^[a-f0-9]{64}$/.test(projectKey ?? '')) return response(401, { ok: false, error: 'PROJECT_ACCESS_KEY_REQUIRED' });
+    (/^[a-f0-9]{32}$/.test(projectId ?? '') && !grantToken ? await resolveWorkspaceProjectKey(request, env, projectId) : null);
+  if (!/^[a-f0-9]{32}$/.test(projectId ?? '')) return response(401, { ok: false, error: 'PROJECT_ACCESS_KEY_REQUIRED' });
+  if (grantToken) {
+    try {
+      const access = await coordinator(env, projectId).authorizeDelegatedAgentGrant({
+        projectId, grantToken, scope: 'credits.read', depth: 1
+      });
+      if (!access?.authorized) return response(403, { ok: false, error: access?.reason || 'DELEGATED_AGENT_GRANT_DENIED' });
+      return response(200, {
+        ok: true,
+        source: 'delegated_agent_grant',
+        remainingUsd: access.grant.remainingUsd,
+        spentUsd: access.grant.spentUsd,
+        budgetUsd: access.grant.budgetUsd,
+        expiresAt: access.grant.expiresAt
+      });
+    } catch { return response(503, { ok: false, error: 'PROJECT_ACCESS_STORE_UNAVAILABLE' }); }
+  }
+  if (!/^[a-f0-9]{64}$/.test(projectKey ?? '')) return response(401, { ok: false, error: 'PROJECT_ACCESS_KEY_REQUIRED' });
   try {
     const access = await coordinator(env, projectId).authorizeProjectAccess({ projectId, projectKey });
     if (!access?.authorized) return response(403, { ok: false, error: 'PROJECT_ACCESS_DENIED' });
@@ -6345,6 +6486,129 @@ async function handleCredits(request, env) {
     creditsReaders.set(cacheKey, reader);
   }
   return response(200, { ok: true, ...(await reader.read()) });
+}
+
+async function handleDelegatedAgentGrantRoutes(request, env, parts, projectId) {
+  const access = await authorizeProjectPreview(request, projectId, env);
+  if (access.response) return access.response;
+  const project = access.project;
+  if (typeof project.mintDelegatedAgentGrant !== 'function' ||
+      typeof project.listDelegatedAgentGrants !== 'function' ||
+      typeof project.revokeDelegatedAgentGrant !== 'function') {
+    return response(503, { ok: false, error: 'DELEGATED_AGENT_GRANT_STORE_UNAVAILABLE' });
+  }
+  try {
+    if (parts.length === 4 && request.method === 'GET') {
+      return response(200, { ok: true, grants: await project.listDelegatedAgentGrants({ projectId }) });
+    }
+    if (parts.length === 4 && request.method === 'POST') {
+      const origin = request.headers.get('origin');
+      if (origin && origin !== new URL(request.url).origin) return response(403, { ok: false, error: 'DELEGATED_AGENT_ORIGIN_REJECTED' });
+      const body = await readJson(request, 4 * 1024);
+      const minted = await project.mintDelegatedAgentGrant({
+        projectId,
+        scopes: body.scopes,
+        budgetUsd: body.budgetUsd,
+        ttlMs: body.ttlMs,
+        maxDelegationDepth: body.maxDelegationDepth ?? 1
+      });
+      return response(200, { ok: true, grant: minted });
+    }
+    if (parts.length === 5 && request.method === 'DELETE') {
+      const grantId = parts[4];
+      const revoked = await project.revokeDelegatedAgentGrant({ projectId, grantId });
+      return response(200, { ok: true, ...revoked });
+    }
+  } catch (error) {
+    const code = String(error?.message ?? 'DELEGATED_AGENT_GRANT_FAILED');
+    const status = /INVALID|EXCEEDED|LIMIT/.test(code) ? 400 : 503;
+    return response(status, { ok: false, error: code.slice(0, 80) });
+  }
+  return response(405, { ok: false, error: 'METHOD_NOT_ALLOWED' });
+}
+
+async function handleDelegatedMcp(request, env) {
+  if (request.method !== 'POST') return response(405, { ok: false, error: 'METHOD_NOT_ALLOWED' });
+  const origin = request.headers.get('origin');
+  if (origin && origin !== new URL(request.url).origin) return response(403, { ok: false, error: 'MCP_ORIGIN_REJECTED' });
+  let body;
+  try { body = await readJson(request, 32 * 1024); }
+  catch (error) { return errorResponse(error); }
+  const id = body?.id ?? null;
+  const method = body?.method;
+  const rpc = (result, error = null) => response(200, {
+    jsonrpc: '2.0', id, ...(error ? { error } : { result })
+  });
+  if (method === 'initialize') {
+    return rpc({
+      protocolVersion: '2024-11-05',
+      capabilities: { tools: {} },
+      serverInfo: { name: 'nyaninja-delegated-intelligence', version: '1.0.0' }
+    });
+  }
+  if (method === 'tools/list') {
+    return rpc({
+      tools: [
+        { name: 'nyaninja.chat', description: 'Run one bounded NyaNinja Mission turn on the existing Operator runtime.', inputSchema: { type: 'object', required: ['projectId', 'missionId', 'message', 'clientMessageId'] } },
+        { name: 'nyaninja.replay', description: 'Read durable Mission replay and outcome verification.', inputSchema: { type: 'object', required: ['projectId', 'missionId'] } },
+        { name: 'nyaninja.credits', description: 'Read remaining delegated grant budget or owner credits.', inputSchema: { type: 'object', required: ['projectId'] } },
+        { name: 'nyaninja.workspace.list', description: 'List project workspace files.', inputSchema: { type: 'object', required: ['projectId'] } }
+      ]
+    });
+  }
+  if (method !== 'tools/call') return rpc(null, { code: -32601, message: 'METHOD_NOT_FOUND' });
+  if (!request.headers.get('x-nyaninja-agent-grant') && !request.headers.get('x-nyaninja-project-key') && !request.headers.get('cookie')) {
+    return rpc(null, { code: -32001, message: 'PROJECT_ACCESS_KEY_REQUIRED' });
+  }
+  const name = body?.params?.name;
+  const args = body?.params?.arguments && typeof body.params.arguments === 'object' ? body.params.arguments : {};
+  const headers = new Headers();
+  for (const key of ['x-nyaninja-project-key', 'x-nyaninja-agent-grant', 'x-nyaninja-delegation-depth', 'cookie']) {
+    const value = request.headers.get(key);
+    if (value) headers.set(key, value);
+  }
+  headers.set('x-nyaninja-delegation-depth', headers.get('x-nyaninja-delegation-depth') || '1');
+  try {
+    if (name === 'nyaninja.chat') {
+      headers.set('content-type', 'application/json');
+      const chat = await handleXaiChat(new Request(new URL('/api/chat', request.url), {
+        method: 'POST', headers, body: JSON.stringify({
+          projectId: args.projectId, missionId: args.missionId, message: args.message,
+          clientMessageId: args.clientMessageId, stream: true, webSearch: args.webSearch === true, delegationDepth: 1
+        })
+      }), env);
+      const text = await chat.text();
+      const done = [...text.split('\n\n')].reverse().map(block => {
+        const line = block.split('\n').find(item => item.startsWith('data:'));
+        if (!line) return null;
+        try { return JSON.parse(line.slice(5).trim()); } catch { return null; }
+      }).find(item => item && (item.status || item.answer));
+      return rpc({ content: [{ type: 'text', text: JSON.stringify(done ?? { status: chat.status, body: text.slice(0, 2000) }) }] });
+    }
+    if (name === 'nyaninja.replay') {
+      const replay = await handleRepairControlRequest(new Request(
+        new URL('/v1/projects/' + args.projectId + '/missions/' + args.missionId + '/replay?limit=180', request.url),
+        { method: 'GET', headers }
+      ), env);
+      return rpc({ content: [{ type: 'text', text: await replay.text() }] });
+    }
+    if (name === 'nyaninja.credits') {
+      const credits = await handleCredits(new Request(new URL('/api/credits?projectId=' + args.projectId, request.url), {
+        method: 'GET', headers
+      }), env);
+      return rpc({ content: [{ type: 'text', text: await credits.text() }] });
+    }
+    if (name === 'nyaninja.workspace.list') {
+      const listed = await handleRepairControlRequest(new Request(
+        new URL('/v1/projects/' + args.projectId + '/workspace', request.url),
+        { method: 'GET', headers }
+      ), env);
+      return rpc({ content: [{ type: 'text', text: await listed.text() }] });
+    }
+    return rpc(null, { code: -32602, message: 'UNKNOWN_TOOL' });
+  } catch (error) {
+    return rpc(null, { code: -32000, message: String(error?.message ?? 'MCP_TOOL_FAILED').slice(0, 120) });
+  }
 }
 
 const GITHUB_OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
@@ -6607,6 +6871,7 @@ export async function handleRepairControlRequest(request, env) {
     }
     if (url.pathname === '/api/chat') return await routeChat(request, env);
     if (url.pathname === '/api/credits' && request.method === 'GET') return await handleCredits(request, env);
+    if (url.pathname === '/mcp') return await handleDelegatedMcp(request, env);
     if (url.pathname === '/health' && request.method === 'GET') {
       const version = env.CF_VERSION_METADATA;
       return response(200, {
@@ -6624,6 +6889,9 @@ export async function handleRepairControlRequest(request, env) {
       return response(404, { ok: false, error: 'NOT_FOUND' });
     }
     const projectId = projectFromPath(parts[2]);
+    if (parts[3] === 'agent-grants') {
+      return await handleDelegatedAgentGrantRoutes(request, env, parts, projectId);
+    }
     if (parts[3] === 'finance' && parts.length >= 4 && parts.length <= 5) {
       if (!['GET', 'POST'].includes(request.method)) return response(405, { ok: false, error: 'METHOD_NOT_ALLOWED' });
       if (request.method === 'POST') {
@@ -6768,7 +7036,7 @@ export async function handleRepairControlRequest(request, env) {
       return await handleGitHubProjectRoutes(request, env, url, parts, projectId);
     }
     if (parts[3] === 'workspace' && request.method === 'GET') {
-      const access = await authorizeProjectPreview(request, projectId, env);
+      const access = await authorizeProjectOrGrant(request, projectId, env, 'workspace.read');
       if (access.response) return access.response;
       if (typeof access.project.listWorkspaceFiles !== 'function' || typeof access.project.readWorkspaceFile !== 'function') {
         return response(503, { ok: false, error: 'PROJECT_WORKSPACE_UNAVAILABLE' });
@@ -7154,7 +7422,7 @@ export async function handleRepairControlRequest(request, env) {
     }
 
     if (parts.length === 4 && parts[3] === 'missions' && request.method === 'GET') {
-      const access = await authorizeProjectPreview(request, projectId, env);
+      const access = await authorizeProjectOrGrant(request, projectId, env, 'mission.read');
       if (access.response) return access.response;
       const rawLimit = url.searchParams.get('limit');
       const limit = rawLimit === null ? 24 : Number(rawLimit);
@@ -7397,7 +7665,9 @@ export async function handleRepairControlRequest(request, env) {
     // Follow (or stop) the mission's live run from where this browser left it.
     const liveRunRoute = /^\/v1\/projects\/[^/]+\/missions\/([^/]+)\/live(\/stop)?$/.exec(url.pathname);
     if (liveRunRoute && ((liveRunRoute[2] && request.method === 'POST') || (!liveRunRoute[2] && request.method === 'GET'))) {
-      const access = await authorizeProjectPreview(request, projectId, env);
+      const access = liveRunRoute[2]
+        ? await authorizeProjectPreview(request, projectId, env)
+        : await authorizeProjectOrGrant(request, projectId, env, 'mission.read');
       if (access.response) return access.response;
       let missionId;
       try { missionId = decodeURIComponent(liveRunRoute[1]); } catch { return response(400, { ok: false, error: 'CHAT_MISSION_ID_INVALID' }); }
@@ -7475,7 +7745,7 @@ export async function handleRepairControlRequest(request, env) {
     const missionReplayRoute = parts.length === 6 && parts[3] === 'missions' && parts[5] === 'replay'
       ? parts[4] : null;
     if (missionReplayRoute && request.method === 'GET') {
-      const access = await authorizeProjectPreview(request, projectId, env);
+      const access = await authorizeProjectOrGrant(request, projectId, env, 'mission.read');
       if (access.response) return access.response;
       let missionId;
       try { missionId = decodeURIComponent(missionReplayRoute); }
@@ -7527,7 +7797,17 @@ export async function handleRepairControlRequest(request, env) {
           ok: true, schema: 'nyaninja/mission-replay/v1', missionId,
           source: 'durable_run_journal',
           chainIntegrity,
-          outcomeVerification: 'not_asserted',
+          outcomeVerification: runSnapshots.some(snapshot => snapshot.outcomeVerification === 'failed') ? 'failed'
+            : runSnapshots.length > 0 && runSnapshots.every(snapshot => snapshot.outcomeVerification === 'passed') ? 'passed'
+            : 'not_run',
+          outcome: runSnapshots.length === 1 ? runSnapshots[0].outcome : {
+            schema: 'nyaninja/mission-outcome-verification/v1',
+            outcomeVerification: runSnapshots.some(snapshot => snapshot.outcomeVerification === 'failed') ? 'failed'
+              : runSnapshots.length > 0 && runSnapshots.every(snapshot => snapshot.outcomeVerification === 'passed') ? 'passed'
+              : 'not_run',
+            replayIntegrityIsNotOutcomeVerification: true,
+            modelCompletionIsNotOutcomeVerification: true
+          },
           runCount: runSnapshots.length,
           journalEntryCount: runSnapshots.reduce((sum, snapshot) => sum + snapshot.journalEntryCount, 0),
           returnedEntryCount: items.length,
@@ -7767,7 +8047,7 @@ export async function handleRepairControlRequest(request, env) {
 
     const chatHistoryRoute = /^\/v1\/projects\/[^/]+\/missions\/([^/]+)\/chat$/.exec(url.pathname);
     if (chatHistoryRoute && request.method === 'GET') {
-      const access = await authorizeProjectPreview(request, projectId, env);
+      const access = await authorizeProjectOrGrant(request, projectId, env, 'mission.read');
       if (access.response) return access.response;
       let missionId;
       try { missionId = decodeURIComponent(chatHistoryRoute[1]); }

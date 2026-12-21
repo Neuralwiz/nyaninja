@@ -25,6 +25,7 @@ import { runProjectFinanceReview } from '../tools/finance-review.mjs';
 import { createRunnerBridge, projectRunnerJobToMissionTaskState, buildRunnerMissionTaskSettlementEvent } from './runner-bridge.mjs';
 import { createDurableObjectRunnerDeviceStore } from './durable-object-runner-device-store.mjs';
 import { createProjectOwnerAccessStore } from './project-access.mjs';
+import { createDelegatedAgentGrantStore } from './delegated-agent-grant-store.mjs';
 import { createOwnerWorkspaceDirectoryStore, createOwnerWorkspaceStore } from './owner-workspace.mjs';
 import { createProjectConnectionVault } from './project-connection-vault.mjs';
 import { createGitHubOAuthStateStore } from './github-oauth-state.mjs';
@@ -145,6 +146,7 @@ export class RepairCoordinator extends DurableObject {
       storage: ctx.storage, budgetWorkUnits: configuredMissionWorkBudgetUnits
     });
     this.projectOwnerAccessStore = createProjectOwnerAccessStore({ storage: ctx.storage });
+    this.delegatedAgentGrantStore = createDelegatedAgentGrantStore({ storage: ctx.storage });
     this.ownerWorkspaceStore = createOwnerWorkspaceStore({
       storage: ctx.storage,
       encryptionKey: env.CONNECTION_VAULT_ENCRYPTION_KEY
@@ -420,6 +422,11 @@ export class RepairCoordinator extends DurableObject {
   getJob(jobId) { return this.bridge.getJob(jobId); }
   getMissionRecoverySnapshot(input) { return this.bridge.getMissionRecoverySnapshot(input); }
   authorizeProjectAccess(input) { return this.projectOwnerAccessStore.authorize(input); }
+  mintDelegatedAgentGrant(input) { return this.delegatedAgentGrantStore.mint(input); }
+  authorizeDelegatedAgentGrant(input) { return this.delegatedAgentGrantStore.authorize(input); }
+  recordDelegatedAgentGrantSpend(input) { return this.delegatedAgentGrantStore.recordSpend(input); }
+  revokeDelegatedAgentGrant(input) { return this.delegatedAgentGrantStore.revoke(input); }
+  listDelegatedAgentGrants(input) { return this.delegatedAgentGrantStore.list(input); }
   getProjectExecutionNamespaceId(input) { return this.projectOwnerAccessStore.getExecutionNamespaceId(input); }
   getProjectWorkspaceId(input) { return this.projectOwnerAccessStore.getWorkspaceId(input); }
   getProjectWorkspaceBinding(input) { return this.projectOwnerAccessStore.getWorkspaceBinding(input); }

@@ -1,0 +1,93 @@
+import { createHash } from 'node:crypto';
+import { canonicalJson } from './journal.mjs';
+
+export const MISSION_OUTCOME_VERIFICATION_SCHEMA = 'nyaninja/mission-outcome-verification/v1';
+const RESULT_DIGEST = /^[a-f0-9]{64}$/;
+const EXECUTION_DONE = new Set(['completed', 'completed_with_caveat']);
+
+function independentVerification(entry) {
+  if (entry?.kind === 'verification') {
+    const status = entry.status === 'passed' || entry.output?.status === 'passed' ? 'passed'
+      : entry.status === 'failed' || entry.output?.status === 'failed' ? 'failed'
+      : null;
+    const resultDigest = RESULT_DIGEST.test(entry.output?.resultDigest ?? '') ? entry.output.resultDigest : null;
+    if (!status) return null;
+    return { key: 'verification:' + (entry.id ?? entry.hash ?? status), status, resultDigest, receiptId: entry.id ?? null };
+  }
+  if (entry?.kind !== 'mission' || !['mission.task_completed', 'mission.task_reverified'].includes(entry.name)) return null;
+  const taskId = typeof entry.input?.taskId === 'string' ? entry.input.taskId.trim() : '';
+  const status = entry.output?.verification;
+  const resultDigest = entry.output?.resultDigest;
+  if (!taskId || !RESULT_DIGEST.test(resultDigest ?? '') || !['passed', 'failed', 'not_run'].includes(status)) return null;
+  return { key: 'task:' + taskId, status, resultDigest, receiptId: entry.id ?? null };
+}
+
+function latestIndependentVerification(entries) {
+  const latest = new Map();
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    const item = independentVerification(entry);
+    if (item) latest.set(item.key, item);
+  }
+  const rows = [...latest.values()];
+  if (rows.some(row => row.status === 'failed')) {
+    return { status: 'failed', resultDigest: null, receiptId: rows.find(row => row.status === 'failed')?.receiptId ?? null };
+  }
+  if (rows.length && rows.every(row => row.status === 'passed' && RESULT_DIGEST.test(row.resultDigest ?? ''))) {
+    return { status: 'passed', resultDigest: rows.at(-1).resultDigest, receiptId: rows.at(-1).receiptId };
+  }
+  return { status: 'not_run', resultDigest: null, receiptId: null };
+}
+
+function toolEvidence(entries) {
+  const tools = (Array.isArray(entries) ? entries : []).filter(entry => entry?.kind === 'tool');
+  return {
+    toolReceiptCount: tools.length,
+    successfulTools: tools.filter(entry => entry.status === 'ok').length,
+    unknownTools: tools.filter(entry => entry.status === 'unknown').length,
+    failedTools: tools.filter(entry => entry.status === 'failed' || entry.status === 'blocked').length
+  };
+}
+
+/**
+ * Bind execution completion to independent verification.
+ * A finished model turn, a successful tool call, or a verified replay hash
+ * chain is not outcome proof.
+ */
+export function composeMissionOutcomeVerification({
+  receipts = [],
+  executionStatus = null,
+  goal = null,
+  resultDigest = null,
+  chainIntegrity = null
+} = {}) {
+  const verification = latestIndependentVerification(receipts);
+  const evidence = toolEvidence(receipts);
+  const digest = RESULT_DIGEST.test(resultDigest ?? '') ? resultDigest
+    : RESULT_DIGEST.test(verification.resultDigest ?? '') ? verification.resultDigest
+    : null;
+  const executionCompleted = EXECUTION_DONE.has(executionStatus);
+  let outcomeVerification = 'not_run';
+  if (verification.status === 'failed') outcomeVerification = 'failed';
+  else if (verification.status === 'passed' && digest) outcomeVerification = 'passed';
+  const goalDigest = typeof goal === 'string' && goal.trim()
+    ? createHash('sha256').update(goal.trim()).digest('hex')
+    : null;
+  return Object.freeze({
+    schema: MISSION_OUTCOME_VERIFICATION_SCHEMA,
+    goalDigest,
+    executionStatus: typeof executionStatus === 'string' ? executionStatus : null,
+    executionCompleted,
+    observedReality: evidence,
+    resultDigest: digest,
+    independentVerification: verification.status,
+    independentReceiptId: verification.receiptId,
+    outcomeVerification,
+    recoveryNeeded: outcomeVerification !== 'passed' && (executionCompleted || evidence.unknownTools > 0 || verification.status === 'failed'),
+    chainIntegrity: typeof chainIntegrity === 'string' ? chainIntegrity : null,
+    modelCompletionIsNotOutcomeVerification: true,
+    replayIntegrityIsNotOutcomeVerification: true,
+    evidenceDigest: createHash('sha256').update(canonicalJson({
+      executionStatus, verification: verification.status, digest, evidence
+    })).digest('hex')
+  });
+}

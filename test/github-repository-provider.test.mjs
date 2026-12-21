@@ -456,6 +456,26 @@ test('public GitHub inspection reads a confirmed-public repository without sendi
   await assert.rejects(provider.readSnapshotFile({ snapshot, path: '.env' }), /GITHUB_REPOSITORY_FILE_PATH_DENIED/);
 });
 
+test('authenticated GitHub identity can confirm a public repository without listing grants', async () => {
+  const seen = [];
+  const provider = createGitHubRepositoryProvider({
+    accessToken: 'ghu_test_token_123456',
+    fetchImpl: fixtureFetch({
+      '/repos/Neuralwiz/nyaninja': { id: 42, full_name: 'Neuralwiz/nyaninja', private: false, visibility: 'public' }
+    }, seen)
+  });
+  const confirmed = await provider.confirmPublicRepository({ repository: 'Neuralwiz/nyaninja' });
+  assert.equal(confirmed.private, false);
+  assert.equal(seen[0].headers.authorization, 'Bearer ghu_test_token_123456');
+  const hidden = createGitHubRepositoryProvider({
+    accessToken: 'ghu_test_token_123456',
+    fetchImpl: fixtureFetch({
+      '/repos/Neuralwiz/secret': { id: 9, full_name: 'Neuralwiz/secret', private: true, visibility: 'private' }
+    })
+  });
+  await assert.rejects(hidden.confirmPublicRepository({ repository: 'Neuralwiz/secret' }), /GITHUB_PUBLIC_REPOSITORY_UNAVAILABLE/);
+});
+
 test('public GitHub inspection fails closed for private or missing repositories', async () => {
   const missing = createGitHubPublicRepositoryProvider({ fetchImpl: fixtureFetch({}) });
   await assert.rejects(missing.createSnapshot({ repository: 'Neuralwiz/nyaninja' }), /GITHUB_PUBLIC_REPOSITORY_UNAVAILABLE/);

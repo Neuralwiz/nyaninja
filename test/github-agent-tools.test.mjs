@@ -215,6 +215,36 @@ test('public source query searches verified file contents instead of filenames',
   await assert.rejects(tool.execute({ repository: 'Neuralwiz/nyaninja', query: 'x' }), /GITHUB_SOURCE_QUERY_INVALID/);
 });
 
+test('public inspection uses an installation identity only after confirming the repository is public', async () => {
+  const calls = [];
+  const tool = createGitHubPublicInspectTool({
+    providerFactory: () => ({
+      createSnapshot: async () => { throw new Error('public provider should not be used'); },
+      readSnapshotFile: async () => { throw new Error('public provider should not be used'); }
+    }),
+    resolveProvider: async () => ({
+      confirmPublicRepository: async ({ repository }) => {
+        calls.push(['confirm', repository]);
+        return { repository, private: false };
+      },
+      createSnapshot: async input => {
+        calls.push(['snapshot', input.repository]);
+        return {
+          manifest: {
+            repository: 'Neuralwiz/nyaninja', resolvedCommitSha: 'a'.repeat(40), complete: true, fileCount: 1,
+            files: [{ path: 'src/core/agent-loop.mjs', size: 12, sha: 'c'.repeat(40) }]
+          },
+          manifestSha256: 'd'.repeat(64)
+        };
+      },
+      readSnapshotFile: async () => ({ content: 'export {}\n', verified: true, commitSha: 'a'.repeat(40), path: 'src/core/agent-loop.mjs' })
+    })
+  });
+  const listed = await tool.execute({ repository: 'Neuralwiz/nyaninja' });
+  assert.equal(listed.files[0].path, 'src/core/agent-loop.mjs');
+  assert.deepEqual(calls, [['confirm', 'Neuralwiz/nyaninja'], ['snapshot', 'Neuralwiz/nyaninja']]);
+});
+
 test('source diagnosis reports public read separately from a missing private connection', async () => {
   const tool = createGitHubSourceDiagnoseTool({
     projectId,

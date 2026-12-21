@@ -845,7 +845,7 @@ test('owner Mission Replay serves hash-verified durable run history without priv
   assert.equal(result.status, 200);
   assert.equal(result.body.source, 'durable_run_journal');
   assert.equal(result.body.chainIntegrity, 'verified');
-  assert.equal(result.body.outcomeVerification, 'not_asserted');
+  assert.equal(result.body.outcomeVerification, 'not_run');
   assert.equal(result.body.runCount, 1);
   assert.equal(result.body.journalEntryCount, 2);
   assert.deepEqual(result.body.items.map(item => item.seq), [1, 2]);

@@ -46,6 +46,15 @@ const SOURCE_SEARCH_FILE_LIMIT = 24;
 const SOURCE_SEARCH_MATCH_LIMIT = 12;
 const SOURCE_SEARCH_FILE_BYTES = 120_000;
 
+function searchCandidateScore(file, needle) {
+  const path = String(file?.path ?? '').toLowerCase();
+  let score = 0;
+  if (path.includes(needle)) score += 8;
+  if (/\.(?:mjs|js|ts|json|md)$/.test(path)) score += 4;
+  if (path.startsWith('src/')) score += 2;
+  return score;
+}
+
 async function inspectSnapshotSource(provider, { repository, ref, path, prefix = '', query = null, startLine = 1, lineCount = 200 } = {}, cache = null) {
   if (typeof provider.createSnapshot !== 'function' || typeof provider.readSnapshotFile !== 'function') {
     throw new Error('GITHUB_AGENT_PROVIDER_INVALID');
@@ -61,7 +70,12 @@ async function inspectSnapshotSource(provider, { repository, ref, path, prefix =
   }
   const manifest = snapshot.manifest;
   if (path) {
-    const file = await provider.readSnapshotFile({ snapshot, path });
+    const fileCacheKey = cacheKey + ':file:' + path;
+    const cached = cache?.get(fileCacheKey);
+    const file = typeof cached === 'string'
+      ? { content: cached, verified: true, commitSha: manifest.resolvedCommitSha, path }
+      : await provider.readSnapshotFile({ snapshot, path });
+    if (typeof file?.content === 'string') cache?.set(fileCacheKey, file.content);
     if (!Number.isSafeInteger(startLine) || startLine < 1 || !Number.isSafeInteger(lineCount) || lineCount < 1 || lineCount > 400) {
       throw new Error('GITHUB_SOURCE_RANGE_INVALID');
     }
@@ -90,16 +104,23 @@ async function inspectSnapshotSource(provider, { repository, ref, path, prefix =
   if (query != null) {
     if (typeof query !== 'string' || !SOURCE_QUERY.test(query)) throw new Error('GITHUB_SOURCE_QUERY_INVALID');
     const needle = query.toLowerCase();
-    const candidates = matches
+    const ranked = matches
       .filter(file => Number.isSafeInteger(file.size) && file.size > 0 && file.size <= SOURCE_SEARCH_FILE_BYTES)
-      .slice(0, SOURCE_SEARCH_FILE_LIMIT);
+      .sort((left, right) => searchCandidateScore(right, needle) - searchCandidateScore(left, needle) || left.path.localeCompare(right.path));
+    const candidates = ranked.slice(0, SOURCE_SEARCH_FILE_LIMIT);
     const hits = [];
     let scannedFiles = 0;
     for (const file of candidates) {
       let content = '';
       try {
-        const read = await provider.readSnapshotFile({ snapshot, path: file.path });
-        content = typeof read?.content === 'string' ? read.content : '';
+        const fileCacheKey = cacheKey + ':file:' + file.path;
+        const cached = cache?.get(fileCacheKey);
+        if (typeof cached === 'string') content = cached;
+        else {
+          const read = await provider.readSnapshotFile({ snapshot, path: file.path });
+          content = typeof read?.content === 'string' ? read.content : '';
+          cache?.set(fileCacheKey, content);
+        }
       } catch {
         continue;
       }
@@ -198,16 +219,26 @@ export function createGitHubSourceDiagnoseTool({
   });
 }
 
-/** Read-only public GitHub source inspection. Does not use project OAuth credentials. */
+/** Read-only public GitHub source inspection. Uses a project installation identity when one is available. */
 export function createGitHubPublicInspectTool({
-  providerFactory = createGitHubPublicRepositoryProvider
+  providerFactory = createGitHubPublicRepositoryProvider,
+  resolveProvider = null
 } = {}) {
   if (typeof providerFactory !== 'function') throw new Error('GITHUB_AGENT_TOOLS_CONFIGURATION_INVALID');
+  if (resolveProvider != null && typeof resolveProvider !== 'function') throw new Error('GITHUB_AGENT_TOOLS_CONFIGURATION_INVALID');
   const cache = new Map();
-  const provider = providerFactory();
+  const publicProvider = providerFactory();
+  const currentProvider = async () => {
+    if (!resolveProvider) return publicProvider;
+    try {
+      return await resolveProvider() ?? publicProvider;
+    } catch {
+      return publicProvider;
+    }
+  };
   return Object.freeze({
     name: 'github_inspect_public_source',
-    description: 'Read confirmed-public GitHub source at an exact commit without a project GitHub connection. Use Neuralwiz/nyaninja for NyaNinja’s own codebase. Omit path to list the first 100 manifest paths matching prefix; provide path to read a verified text file in bounded line ranges (startLine, lineCount). Provide query to search file contents in a bounded prefix; a filename list is not a content search. Private, missing or unconfirmed repositories fail closed. Does not modify GitHub or the workspace, and does not import files.',
+    description: 'Read confirmed-public GitHub source at an exact commit. Use Neuralwiz/nyaninja for NyaNinja’s own codebase. When the project has an authorized GitHub installation, that identity is used for the public read so unauthenticated rate limits are avoided. Omit path to list the first 100 manifest paths matching prefix; provide path to read a verified text file in bounded line ranges (startLine, lineCount). Provide query to search file contents in a bounded prefix; a filename list is not a content search. Private, missing or unconfirmed repositories fail closed. Does not modify GitHub or the workspace, and does not import files.',
     risk: 'read', version: '1.0.0', capabilities: ['github.repositories.read'], effects: ['network.read'],
     concurrency: 'serial',
     inputSchema: {
@@ -224,8 +255,22 @@ export function createGitHubPublicInspectTool({
       required: ['repository'],
       additionalProperties: false
     },
-    execute: async ({ repository, ref, path, prefix = '', query = null, startLine = 1, lineCount = 200 } = {}) =>
-      inspectSnapshotSource(provider, { repository, ref, path, prefix, query, startLine, lineCount }, cache)
+    execute: async ({ repository, ref, path, prefix = '', query = null, startLine = 1, lineCount = 200 } = {}) => {
+      const provider = await currentProvider();
+      if (provider !== publicProvider) {
+        if (typeof provider.confirmPublicRepository === 'function') {
+          await provider.confirmPublicRepository({ repository });
+        } else if (typeof publicProvider.probePublicRepository === 'function') {
+          await publicProvider.probePublicRepository({ repository, ref });
+        }
+        try {
+          return await inspectSnapshotSource(provider, { repository, ref, path, prefix, query, startLine, lineCount }, cache);
+        } catch (error) {
+          if (!['GITHUB_REPOSITORY_NOT_GRANTED', 'GITHUB_PERMISSION_DENIED'].includes(String(error?.message ?? ''))) throw error;
+        }
+      }
+      return inspectSnapshotSource(publicProvider, { repository, ref, path, prefix, query, startLine, lineCount }, cache);
+    }
   });
 }
 

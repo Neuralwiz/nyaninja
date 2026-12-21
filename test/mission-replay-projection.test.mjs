@@ -33,7 +33,8 @@ test('Mission Replay snapshot projects only the selected mission from the verifi
   assert.equal(snapshot.schema, 'nyaninja/mission-replay-snapshot/v1');
   assert.equal(snapshot.source, 'run-journal');
   assert.equal(snapshot.chainIntegrity, 'verified');
-  assert.equal(snapshot.outcomeVerification, 'not_asserted');
+  assert.equal(snapshot.outcomeVerification, 'not_run');
+  assert.equal(snapshot.outcome.replayIntegrityIsNotOutcomeVerification, true);
   assert.equal(snapshot.journalEntryCount, 2);
   assert.equal(snapshot.returnedEntryCount, 2);
   assert.deepEqual(snapshot.items.map(item => item.seq), [1, 2]);

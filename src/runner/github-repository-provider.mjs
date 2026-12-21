@@ -366,6 +366,18 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch,
     });
   }
 
+  async function confirmPublicRepository({ repository } = {}) {
+    if (!validRepository(repository)) fail('GITHUB_REPOSITORY_NAME_INVALID');
+    const [ownerHint, nameHint] = repository.split('/');
+    const metadataProbe = await api('/repos/' + encodeURIComponent(ownerHint) + '/' + encodeURIComponent(nameHint));
+    if (metadataProbe?.private === true || metadataProbe?.visibility === 'private' ||
+        metadataProbe?.visibility === 'internal' || !validRepository(metadataProbe?.full_name) ||
+        !Number.isSafeInteger(metadataProbe?.id) || metadataProbe.id < 1) {
+      fail('GITHUB_PUBLIC_REPOSITORY_UNAVAILABLE');
+    }
+    return Object.freeze({ repository: metadataProbe.full_name, private: false });
+  }
+
   async function probePublicRepository({ repository, ref } = {}) {
     if (publicAccess !== true) fail('GITHUB_PUBLIC_PROBE_UNAVAILABLE');
     if (!validRepository(repository)) fail('GITHUB_REPOSITORY_NAME_INVALID');
@@ -504,6 +516,7 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch,
   }
   return Object.freeze({
     verifyConnection, listAccessibleRepositories, createSnapshot, readSnapshotFile, materializeSnapshot,
+    confirmPublicRepository,
     readRepositoryGrant, readCommit, readTextFile, createGitBlob, createGitTree, createGitCommit,
     readBranch, createBranch, listOpenPullRequests, createPullRequest, readChecks
   });
