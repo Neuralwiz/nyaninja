@@ -397,7 +397,7 @@ test('mission task status is read from the durable plan and task store without e
       status: 'completed',
       result: taskResult,
       resultDigest: taskResultDigest,
-      verification: { status: 'passed', verifier: 'independent', evaluatorDigest },
+      verification: { status: 'passed', resultDigest: taskResultDigest, verifier: 'independent', evaluatorDigest },
       completedAt: '2026-12-05T00:00:00.000Z'
     }
   };

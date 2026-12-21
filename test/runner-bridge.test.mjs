@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { canonicalJson } from '../src/core/journal.mjs';
 import { createRunnerBridge, memoryRunnerStore, projectRunnerJobToMissionTaskState, buildRunnerMissionTaskSettlementEvent } from '../src/runner/runner-bridge.mjs';
 import { createDurableObjectRunnerStore } from '../src/runner/durable-object-store.mjs';
 import { createDurableObjectMissionStore } from '../src/core/durable-object-mission-store.mjs';
@@ -508,6 +509,9 @@ test('Runner-to-Mission projection accepts only matching terminal verification p
   assert.equal(passed.status, 'completed');
   assert.equal(passed.verification.status, 'passed');
   assert.equal(passed.result.runnerJobId, 'runner-job-1');
+  assert.equal(passed.resultDigest, digest(canonicalJson(passed.result)));
+  assert.equal(passed.verification.resultDigest, passed.resultDigest);
+  assert.notEqual(passed.resultDigest, passed.result.resultDigest);
 
   const artifactDigest = digest('candidate-artifact');
   const missionBound = projectRunnerJobToMissionTaskState({
@@ -517,6 +521,8 @@ test('Runner-to-Mission projection accepts only matching terminal verification p
   assert.equal(missionBound.status, 'completed');
   assert.equal(missionBound.result.artifactDigest, artifactDigest);
   assert.equal(missionBound.verification.artifactDigest, artifactDigest);
+  assert.equal(missionBound.resultDigest, digest(canonicalJson(missionBound.result)));
+  assert.equal(missionBound.verification.resultDigest, missionBound.resultDigest);
   const mismatchedArtifact = projectRunnerJobToMissionTaskState({
     ...base, state: 'completed', missionTask: { taskId: 'build' }, artifactDigest,
     verification: { ...base.verification, artifactDigest: digest('other-artifact') }

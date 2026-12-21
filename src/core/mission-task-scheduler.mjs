@@ -484,7 +484,8 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
     },
     async settleTask(input) {
       const key = rowKey(input);
-      if (!isRecord(input.state) || !['completed', 'failed', 'unknown'].includes(input.state.status) ||
+      if (!isRecord(input.state) || !['completed', 'failed', 'unknown', 'cancelled'].includes(input.state.status) ||
+          (input.state.status === 'cancelled' && input.state.reason !== 'OWNER_CANCELLED_BEFORE_TASK_DISPATCH') ||
           typeof input.claimId !== 'string' || !Number.isFinite(input.now)) fail('MISSION_TASK_SETTLEMENT_INVALID');
       let settled = false;
       let leaseExpired = false;

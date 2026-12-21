@@ -244,6 +244,20 @@ export function verifyCompiledMissionPlan(compiledPlan, { missionId, projectId }
 }
 
 /**
+ * A persisted verdict is not itself proof: bind the independent verdict to the
+ * exact, canonical task output before treating it as a fact anywhere in the DAG.
+ * Legacy status-only rows remain observable, but never unlock dependent work.
+ */
+function verificationEvidenceStatus(state) {
+  if (state.verification?.status !== 'passed') return 'RESULT_NOT_INDEPENDENTLY_VERIFIED';
+  if (!isRecord(state.result) || !/^[a-f0-9]{64}$/.test(state.resultDigest ?? '') ||
+      state.verification.resultDigest !== state.resultDigest) return 'VERIFIED_RESULT_EVIDENCE_UNBOUND';
+  try {
+    return digest(canonicalJson(state.result)) === state.resultDigest ? null : 'VERIFIED_RESULT_INTEGRITY_MISMATCH';
+  } catch { return 'VERIFIED_RESULT_INTEGRITY_MISMATCH'; }
+}
+
+/**
  * Derive dispatch eligibility from observed task states.
  * A dependency unlocks work only after its result has an independent passed verification.
  */
@@ -258,6 +272,10 @@ export function deriveTaskReadiness(compiledPlan, taskStates = {}) {
   const terminalFailure = new Set(['failed', 'cancelled', 'blocked', 'unknown']);
   // Only persisted own task entries are evidence; inherited properties are not task states.
   const observedState = id => Object.prototype.propertyIsEnumerable.call(taskStates, id) ? taskStates[id] : { status: 'pending' };
+  const evidence = new Map(compiledPlan.tasks.map(task => {
+    const state = observedState(task.id);
+    return [task.id, state.status === 'completed' ? verificationEvidenceStatus(state) : null];
+  }));
   return compiledPlan.tasks.map(task => {
     const observed = observedState(task.id);
     if (!isRecord(observed) || !['pending', 'running', 'completed', 'failed', 'cancelled', 'blocked', 'unknown'].includes(observed.status)) {
@@ -268,16 +286,16 @@ export function deriveTaskReadiness(compiledPlan, taskStates = {}) {
       return { taskId: task.id, status: observed.status, reason: observed.reason ?? null };
     }
     if (observed.status === 'completed') {
-      if (observed.verification?.status === 'passed') return { taskId: task.id, status: 'verified', reason: null };
+      if (evidence.get(task.id) === null) return { taskId: task.id, status: 'verified', reason: null };
       if (observed.verification?.status === 'failed') return { taskId: task.id, status: 'verification_failed', reason: 'INDEPENDENT_VERIFICATION_FAILED' };
-      return { taskId: task.id, status: 'needs_verification', reason: 'RESULT_NOT_INDEPENDENTLY_VERIFIED' };
+      return { taskId: task.id, status: 'needs_verification', reason: evidence.get(task.id) };
     }
     const dependencies = task.dependsOn.map(id => ({ id, state: observedState(id) }));
     const failed = dependencies.find(item => terminalFailure.has(item.state.status) || (item.state.status === 'completed' && item.state.verification?.status === 'failed'));
     if (failed) return { taskId: task.id, status: 'blocked', reason: 'DEPENDENCY_FAILED:' + failed.id };
-    const unverified = dependencies.find(item => item.state.status === 'completed' && item.state.verification?.status !== 'passed');
+    const unverified = dependencies.find(item => item.state.status === 'completed' && evidence.get(item.id) !== null);
     if (unverified) return { taskId: task.id, status: 'blocked', reason: 'DEPENDENCY_NOT_VERIFIED:' + unverified.id };
-    const waiting = dependencies.find(item => item.state.status !== 'completed' || item.state.verification?.status !== 'passed');
+    const waiting = dependencies.find(item => item.state.status !== 'completed' || evidence.get(item.id) !== null);
     return waiting
       ? { taskId: task.id, status: 'waiting', reason: 'DEPENDENCIES_PENDING' }
       : { taskId: task.id, status: 'ready', reason: null };

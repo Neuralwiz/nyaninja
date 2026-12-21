@@ -905,7 +905,7 @@ test('deferred Runner settlement resumes the same Mission and closes requirement
     claimId, now: Date.now(),
     state: {
       status: 'completed', claimId, result, resultDigest,
-      verification: { status: 'passed', evaluatorDigest, verifierId: 'verifier-test' }
+      verification: { status: 'passed', resultDigest, evaluatorDigest, verifierId: 'verifier-test' }
     }
   });
 
