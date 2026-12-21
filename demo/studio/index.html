@@ -55,10 +55,23 @@
   </section>
   <div class="project-preview" id="projectPreview" aria-label="Liveförhandsvisning av projekt">
     <iframe id="projectPreviewFrame" title="Interaktiv förhandsvisning i NyaNinja" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads" allow="autoplay; fullscreen; gamepad; clipboard-read; clipboard-write" allowfullscreen referrerpolicy="no-referrer"></iframe>
-    <button type="button" class="preview-exit" id="closeProjectPreview" aria-label="Stäng förhandsvisningen"><span class="preview-exit-full">Stäng förhandsvisningen</span><span class="preview-exit-short" aria-hidden="true">Stäng</span></button>
-    <button type="button" class="preview-expand" id="expandProjectPreview" aria-pressed="false" aria-label="Utöka förhandsvisningen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H4v4M16 4h4v4M20 16v4h-4M4 16v4h4"/></svg><span>Utöka</span></button>
-    <button type="button" class="play-chat-toggle" id="playChatToggle" hidden aria-pressed="false">Chatt</button>
-    <div class="preview-state" id="previewState" data-tone="working">Förhandsvisning · laddar</div>
+    <div class="preview-chrome" id="previewChrome" role="toolbar" aria-label="Förhandsvisning">
+      <button type="button" class="preview-exit" id="closeProjectPreview" aria-label="Stäng förhandsvisningen" title="Stäng">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        <span class="preview-exit-full">Stäng förhandsvisningen</span>
+        <span class="preview-exit-short" aria-hidden="true">Stäng</span>
+      </button>
+      <button type="button" class="play-chat-toggle" id="playChatToggle" hidden aria-pressed="false" aria-label="Visa eller dölj chatten" title="Chatt">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7.5A2.5 2.5 0 0 1 7.5 5h9A2.5 2.5 0 0 1 19 7.5v6A2.5 2.5 0 0 1 16.5 16H12l-3.5 3v-3H7.5A2.5 2.5 0 0 1 5 13.5z"/></svg>
+        <span class="play-chat-label">Chatt</span>
+      </button>
+      <button type="button" class="preview-expand" id="expandProjectPreview" aria-pressed="false" aria-label="Utöka förhandsvisningen" title="Helskärm">
+        <svg class="preview-expand-enter" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H4v4M16 4h4v4M20 16v4h-4M4 16v4h4"/></svg>
+        <svg class="preview-expand-exit" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M9 4v5H4M15 4v5h5M4 15h5v5M20 15h-5v5"/></svg>
+        <span class="preview-expand-label">Utöka</span>
+      </button>
+    </div>
+    <div class="preview-state" id="previewState" data-tone="working" hidden>Förhandsvisning · laddar</div>
     <div class="live-keyboard" id="liveKeyboard" hidden>
       <label for="liveText" id="liveKeyboardHint" role="status"></label>
       <input id="liveText" type="password" inputmode="text" enterkeyhint="done" maxlength="2048" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" aria-label="Skriv till valt fält i webbvyn" aria-describedby="liveKeyboardHint" placeholder="Skriv här" disabled>

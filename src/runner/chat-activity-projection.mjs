@@ -222,7 +222,7 @@ export function projectChatAgentActivityFromEvent(event, {
   let label = 'Agentaktivitet';
   let tone = 'working';
   switch (type) {
-    case 'agent.step_started': label = 'Agenten planerar nästa steg'; break;
+    case 'agent.step_started': label = 'Nästa steg'; break;
     case 'agent.model_started': label = 'Tänker igenom nästa steg'; break;
     case 'agent.model_progress': label = event.phase === 'reasoning' ? 'Analyserar och väger information' : event.phase === 'web_search' ? 'Söker och bearbetar webbkällor' : 'Bearbetar nästa steg'; break;
     case 'agent.model_output_progress': label = 'Skriver'; break;

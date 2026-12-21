@@ -50,11 +50,11 @@
   --primary-hover: #ffffff;
   --on-primary: #141414;
 
-  /* The one accent: live state, focus and links. */
-  --accent: #8eb4ff;
-  --accent-strong: #c5d7ff;
-  --accent-soft: rgba(142, 180, 255, .12);
-  --accent-line: rgba(142, 180, 255, .28);
+  /* Sparse warm accent: live state, focus and links — graphite stays dominant. */
+  --accent: #e08a4f;
+  --accent-strong: #f0b07a;
+  --accent-soft: rgba(224, 138, 79, .14);
+  --accent-line: rgba(224, 138, 79, .32);
 
   /* Semantic state: never decoration. */
   --ok: #4fd6a0;
@@ -1899,96 +1899,120 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
 .studio.preview-expanded .studio-panel-head { display: none; }
 .studio.preview-expanded.preview-active .workspace-panel,
 .studio.preview-expanded.preview-active .studio-empty { display: none; }
-.studio.preview-expanded .preview-exit,
-.studio.preview-expanded .preview-expand,
-.studio.preview-expanded .play-chat-toggle,
-.studio.preview-active .play-chat-toggle {
-  position: absolute;
-  top: max(12px, env(safe-area-inset-top, 0px));
-  height: 38px;
-  background: rgba(8, 11, 17, .72);
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, .13);
-  backdrop-filter: blur(18px) saturate(145%);
-}
-.studio.preview-expanded .preview-state {
-  display: none;
-  position: absolute;
-  top: max(12px, env(safe-area-inset-top, 0px));
-  max-width: min(42vw, 360px);
-}
-.studio.preview-expanded .preview-exit:hover,
-.studio.preview-expanded .preview-expand:hover {
-  background: rgba(18, 23, 33, .92);
-  box-shadow: 0 0 0 1px var(--accent-line);
-}
-/* Immersive game controls stay clear of notches and home indicators on mobile. */
-.studio.preview-expanded .preview-exit { left: max(12px, env(safe-area-inset-left, 0px)); }
-.studio.preview-expanded .preview-expand { right: max(12px, env(safe-area-inset-right, 0px)); }
-.studio.preview-expanded .play-chat-toggle,
-.studio.preview-active .play-chat-toggle { left: 50%; transform: translateX(-50%); z-index: 7; }
 .studio.preview-expanded .preview-inspect {
   right: max(14px, env(safe-area-inset-right, 0px));
   bottom: max(14px, env(safe-area-inset-bottom, 0px));
 }
-@media (max-width: 700px) {
-  .studio.preview-expanded .preview-state {
-    top: max(12px, env(safe-area-inset-top, 0px));
-    right: max(12px, env(safe-area-inset-right, 0px));
-    max-width: calc(100% - 150px);
-  }
-  .studio.preview-expanded .preview-exit { min-height: 44px; }
-  .studio.preview-expanded .preview-exit-full { display: none; }
-  .studio.preview-expanded .preview-exit-short { display: inline; }
-  .studio.preview-expanded .preview-expand { min-width: 44px; min-height: 44px; }
-}
-.preview-expand, .preview-exit, .play-chat-toggle {
+/* Compact icon chrome: one glass strip, no oversized text pills. */
+.preview-chrome {
   position: absolute;
   z-index: 6;
-  top: 12px;
+  top: 10px;
+  right: 10px;
+  left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  background: rgba(12, 14, 18, .72);
+  box-shadow: 0 0 0 1px var(--line-2), 0 10px 28px -18px rgba(0, 0, 0, .75);
+  backdrop-filter: blur(16px) saturate(140%);
+}
+.preview-expand, .preview-exit, .play-chat-toggle {
+  position: static;
+  z-index: 6;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  height: 36px;
-  padding: 0 13px;
+  gap: 0;
+  width: var(--control-sm);
+  height: var(--control-sm);
+  min-width: var(--control-sm);
+  min-height: var(--control-sm);
+  padding: 0;
   border: 0;
   border-radius: var(--radius-pill);
-  background: rgba(11, 15, 23, .86);
-  box-shadow: 0 0 0 1px var(--line-2);
-  color: var(--text-1);
-  font-size: var(--fs-sm);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-2);
+  font-size: var(--fs-xs);
   font-weight: 550;
-  backdrop-filter: blur(14px);
 }
-.preview-expand { right: 12px; }
-.preview-exit { left: 12px; }
-.preview-exit-short { display: none; }
-.play-chat-toggle { left: 50%; transform: translateX(-50%); }
+.preview-exit-full,
+.preview-exit-short,
+.preview-expand-label,
+.play-chat-label { display: none; }
 .play-chat-toggle[hidden] { display: none; }
-.preview-expand svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-:is(.preview-expand, .preview-exit, .play-chat-toggle):hover { background: var(--ink-3); box-shadow: 0 0 0 1px var(--accent-line); }
-:is(.preview-expand, .play-chat-toggle)[aria-pressed="true"] { background: var(--ink-3); box-shadow: 0 0 0 1px var(--accent-line); color: var(--accent-strong); }
-.project-preview.active { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr); align-items: center; gap: 8px; padding: 8px 10px 10px; animation: fade .3s var(--ease) both; }
-.project-preview.active .preview-exit,
-.project-preview.active .preview-expand,
-.project-preview.active .preview-state,
-.project-preview.active .play-chat-toggle { position: static; top: auto; right: auto; left: auto; transform: none; }
-.project-preview.active .preview-exit { grid-column: 1; grid-row: 1; }
-.project-preview.active .preview-state { grid-column: 2; grid-row: 1; justify-self: center; max-width: 100%; }
-.project-preview.active .preview-expand { grid-column: 3; grid-row: 1; }
-.project-preview.active .play-chat-toggle { grid-column: 2; grid-row: 1; justify-self: end; }
-.project-preview.active iframe { grid-column: 1 / -1; grid-row: 2; border-radius: 10px; }
+.preview-chrome svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+:is(.preview-expand, .preview-exit, .play-chat-toggle):hover {
+  background: var(--ink-3);
+  color: var(--text-1);
+  box-shadow: 0 0 0 1px var(--accent-line);
+}
+:is(.preview-expand, .play-chat-toggle)[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  box-shadow: 0 0 0 1px var(--accent-line);
+}
+.project-preview.active {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 6px;
+  padding: 8px 8px 10px;
+  animation: fade .3s var(--ease) both;
+}
+.project-preview.active .preview-chrome {
+  position: static;
+  justify-self: end;
+  grid-column: 1;
+  grid-row: 1;
+}
+.project-preview.active .preview-state {
+  position: static;
+  grid-column: 1;
+  grid-row: 1;
+  justify-self: start;
+  align-self: center;
+  max-width: calc(100% - 120px);
+  transform: none;
+}
+.project-preview.active .preview-state[hidden] { display: none; }
+.project-preview.active iframe { grid-column: 1; grid-row: 2; border-radius: 10px; }
 .studio.preview-expanded .project-preview.active { display: block; padding: 0; gap: 0; }
-.studio.preview-expanded .project-preview .preview-exit,
-.studio.preview-expanded .project-preview .preview-expand,
-.studio.preview-expanded .project-preview .preview-state,
-.studio.preview-expanded .project-preview .play-chat-toggle {
+.studio.preview-expanded .project-preview .preview-chrome {
+  position: absolute;
+  top: max(10px, env(safe-area-inset-top, 0px));
+  right: max(10px, env(safe-area-inset-right, 0px));
+  left: auto;
+}
+.studio.preview-expanded .project-preview .preview-state {
   position: absolute;
   top: max(12px, env(safe-area-inset-top, 0px));
+  left: max(12px, env(safe-area-inset-left, 0px));
+  right: auto;
+  transform: none;
+  max-width: min(48vw, 280px);
 }
-.studio.preview-expanded .project-preview .preview-exit { left: max(12px, env(safe-area-inset-left, 0px)); right: auto; transform: none; }
-.studio.preview-expanded .project-preview .preview-expand { right: max(12px, env(safe-area-inset-right, 0px)); left: auto; transform: none; }
-.studio.preview-expanded .project-preview .play-chat-toggle { left: 50%; right: auto; transform: translateX(-50%); }
+@media (max-width: 700px), (pointer: coarse) {
+  .preview-expand, .preview-exit, .play-chat-toggle {
+    width: var(--control-touch);
+    height: var(--control-touch);
+    min-width: var(--control-touch);
+    min-height: var(--control-touch);
+  }
+  .preview-chrome svg { width: 17px; height: 17px; }
+}
 /* Live View streams pixels. Keep the native editor outside the remote frame,
    in its own row even when the preview is expanded. */
 .studio .project-preview.active.browser-live {
@@ -1999,15 +2023,11 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
 }
 .studio.preview-expanded .project-preview.browser-live { padding-top: max(8px, var(--safe-top)); }
 .project-preview.active.browser-live iframe { height: auto; align-self: stretch; min-width: 0; }
-.studio .project-preview.active.browser-live :is(.preview-exit, .preview-expand, .play-chat-toggle, .preview-state) {
+.studio .project-preview.active.browser-live .preview-chrome {
   position: static;
-  transform: none;
-  min-height: 44px;
+  justify-self: end;
 }
-.studio .project-preview.browser-live .play-chat-toggle { justify-self: center; }
 .studio .project-preview.browser-live:has(.play-chat-toggle:not([hidden])) .preview-state { display: none; }
-.studio .project-preview.browser-live .preview-exit-full { display: none; }
-.studio .project-preview.browser-live .preview-exit-short { display: inline; }
 .live-keyboard:not([hidden]) {
   grid-column: 1 / -1;
   display: grid;
@@ -2168,8 +2188,8 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
     background: transparent;
     pointer-events: none;
     overflow: visible;
-    /* Own stacking context must sit above fullscreen Studio (35) and play-chat (40);
-       child z-index alone cannot escape the desktop header's z-index: 30. */
+    /* The header is the stacking context for the floating controls. It has to sit
+       above the fullscreen Studio scene (35) and the play-chat sheet (40). */
     z-index: 50;
   }
   /* Keep floating chrome reachable while a game fills the phone viewport. */
@@ -2223,18 +2243,15 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
   .operator { top: 0; padding-top: var(--studio-mobile-chrome-clearance); }
   .operator-empty { padding-bottom: var(--space-6); padding-top: 0; }
   .chat-log { padding-top: 8px; padding-bottom: 18px; }
-  .preview-expand { top: 12px; right: 12px; height: 44px; min-width: 44px; }
-  .preview-expand span { display: none; }
   .browser-handoff { padding: 14px; gap: 10px; }
   .browser-handoff .handoff-actions { display: grid; grid-template-columns: 1fr 1fr; }
   .browser-handoff .handoff-actions .handoff-cancel { grid-column: 1 / -1; justify-self: start; min-height: 32px; }
   .mission-proof-receipt { margin-top: 7px; }
   .mission-proof-list li { align-items: flex-start; }
-  .studio.preview-expanded .preview-exit,
-  .studio.preview-expanded .preview-expand,
-  .studio.preview-active .play-chat-toggle {
+  .studio.preview-expanded .project-preview .preview-chrome,
+  .studio.preview-active .project-preview .preview-chrome {
     top: max(8px, calc(var(--safe-top) + 8px));
-    height: 40px;
+    right: max(8px, env(safe-area-inset-right, 0px));
   }
   .studio.studio-open.preview-active .scene { z-index: 35; }
   .studio.preview-expanded.play-chat-open .scene { left: 0; right: 0; width: auto; }
@@ -2258,22 +2275,14 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
     border-radius: 18px 18px 0 0;
     box-shadow: var(--shadow-pop);
   }
-  .studio.preview-active .project-preview .play-chat-toggle,
-  .studio.preview-expanded .project-preview .play-chat-toggle {
-    top: auto;
-    bottom: max(16px, env(safe-area-inset-bottom, 0px));
-    left: 50%;
-    right: auto;
-    transform: translateX(-50%);
-  }
-  /* The chat sheet sits above the game layer, so the hide control stays in the visible strip above the sheet. */
-  .studio.preview-active.play-chat-open .project-preview .play-chat-toggle,
-  .studio.preview-expanded.play-chat-open .project-preview .play-chat-toggle {
+  /* Keep the compact chrome in the visible strip above the phone chat sheet. */
+  .studio.preview-active.play-chat-open .project-preview .preview-chrome,
+  .studio.preview-expanded.play-chat-open .project-preview .preview-chrome {
+    position: absolute;
     top: max(8px, calc(var(--safe-top) + 8px));
+    right: max(8px, env(safe-area-inset-right, 0px));
+    left: auto;
     bottom: auto;
-    left: 50%;
-    right: auto;
-    transform: translateX(-50%);
   }
   /* On phones the status dot keeps the live label for assistive technology. */
   .studio:has(#commandForm[data-mode="stop"]) .credits-stop { display: none; }

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { createGameAssetSetTool, GAME_ASSET_SET_INPUT_SCHEMA } from '../src/core/game-asset-set.mjs';
+import { createGameAssetSetTool, GAME_ASSET_SET_INPUT_SCHEMA, backgroundDirective } from '../src/core/game-asset-set.mjs';
 
 const hash = value => createHash('sha256').update(String(value)).digest('hex');
 const asset = (assetId, overrides = {}) => ({
@@ -324,6 +324,9 @@ test('asset set locks a style bible, keys sprites on magenta, makes tiles seamle
   const tile = calls.find(call => call.assetId === 'ashfloor').prompt;
   assert.match(tile, /SEAMLESS TILE/);
   assert.doesNotMatch(tile, /magenta/);
+  assert.match(backgroundDirective('background'), /FULL SCENE BACKGROUND/);
+  assert.match(backgroundDirective('environment'), /FULL SCENE BACKGROUND/);
+  assert.doesNotMatch(backgroundDirective('background'), /ISOLATED GAME SPRITE|#FF00FF/);
   const done = events.filter(event => event.type === 'workspace.asset_set_item_completed');
   assert.equal(done.length, 4);
   assert.ok(done.every(event => Number.isFinite(event.elapsedMs) && event.path));

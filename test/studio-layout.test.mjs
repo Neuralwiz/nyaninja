@@ -584,7 +584,7 @@ test("Every owner-started chat or preview inspection has a durable Mission ident
 
 test("Studio uses one midnight and moonlight design-token system", async () => {
   assert.match(cssSource, /--ink-0: #141414/);
-  assert.match(cssSource, /--accent: #8eb4ff/);
+  assert.match(cssSource, /--accent: #e08a4f/);
   assert.match(cssSource, /--chat-max: 760px/);
   assert.equal(decl(".prompt-row", "background"), "var(--ink-2)", "a quiet, stable composer surface");
   assert.equal(decl(".prompt-row", "backdrop-filter"), undefined, "composer does not require expensive backdrop effects");
@@ -652,9 +652,10 @@ test("The project stage can take over the full viewport and keeps its own return
   assert.match(html, /id="playChatToggle"/);
   assert.match(html, /id="expandProjectPreview" aria-pressed="false"/);
   assert.match(html, /id="closeProjectPreview"/);
-  assert.match(cssSource, /\.studio\.preview-expanded \.preview-exit \{ left: max\(12px, env\(safe-area-inset-left/);
+  assert.match(cssSource, /\.studio\.preview-expanded \.project-preview \.preview-chrome \{[\s\S]*?safe-area-inset-top/);
   assert.match(cssSource, /\.studio\.preview-expanded \.preview-inspect[\s\S]*?safe-area-inset-bottom/);
-  assert.match(cssSource, /\.studio\.preview-expanded \.preview-expand \{ min-width: 44px; min-height: 44px; \}/);
+  assert.match(cssSource, /\.preview-chrome \{/);
+  assert.match(cssSource, /\.preview-exit-full,\s*\n\.preview-exit-short,\s*\n\.preview-expand-label,\s*\n\.play-chat-label \{ display: none; \}/);
 });
 
 

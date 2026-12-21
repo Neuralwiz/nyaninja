@@ -48,7 +48,10 @@ export function styleBibleText(bible) {
     'Camera: ' + bible.camera, 'Lighting: ' + bible.lighting,
     bible.outline ? 'Outline/rendering: ' + bible.outline : '',
     bible.scale ? 'Scale and proportions: ' + bible.scale : '',
-    bible.mood ? 'Mood: ' + bible.mood : ''].filter(Boolean).join('\n');
+    bible.mood ? 'Mood: ' + bible.mood : '',
+    'Material consistency: shared surface response, edge hardness and shading language across the cast.',
+    'Cutouts vs scenes: isolated sprites stay on a flat chroma-key colour for cutout; backgrounds and environments are full scenes with no key matte.',
+    'Lighting direction and scale from this bible must stay consistent so characters and props share one world.'].filter(Boolean).join('\n');
 }
 
 /** The instruction that turns an edit of the anchor into a new subject in the same style. */

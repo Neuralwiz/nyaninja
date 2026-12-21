@@ -145,7 +145,7 @@ test('a busy background is reported instead of being butchered', () => {
   for (let i = 0; i < w * h; i++) data.set([(i * 53) % 256, (i * 97) % 256, (i * 31) % 256, 255], i * 4);
   const res = kit._removeBackground(data, w, h);
   assert.equal(res.keyed, false);
-  assert.ok(res.borderUniformity < 0.55);
+  assert.ok(res.borderUniformity < 0.45);
 });
 
 test('world sprites require a project-derived height and expose hash-bound alpha QA', async () => {

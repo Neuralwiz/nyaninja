@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  classifyWorkspaceSurfaces, isProjectStatusRequest, leftoverPresentedAsCurrent, renderCurrentProjectTask,
-  resolveCurrentProjectTask, withCurrentProjectStatusAnswerPolicy
+  classifyWorkspaceSurfaces, hasCurrentProjectInspection, inspectionStillValid, isProjectStatusRequest,
+  leftoverPresentedAsCurrent, renderCurrentProjectTask, resolveCurrentProjectTask,
+  withCurrentProjectStatusAnswerPolicy
 } from '../src/core/current-project-task.mjs';
 
 const mixedFiles = [
@@ -110,4 +111,18 @@ test('an inspected status answer still cannot present leftover game inventory as
   assert.match(stripped, /leftover/);
   const accepted = await policy.validate('Flowly är den aktuella appen. Det gamla rot-spelet är leftover och overifierat.', receipt);
   assert.equal(accepted.ok, true);
+});
+
+test('inspectionStillValid tracks workspace revision for project inspect tools', () => {
+  const receipt = [{
+    kind: 'tool', status: 'ok', name: 'game_inspect_project',
+    output: { workspaceRevision: 12 }
+  }];
+  assert.equal(hasCurrentProjectInspection(receipt, 'game_inspect_project'), true);
+  assert.equal(inspectionStillValid(receipt, { inspection: 'game_inspect_project', workspaceRevision: 12 }), true);
+  assert.equal(inspectionStillValid(receipt, { inspection: 'game_inspect_project', workspaceRevision: 13 }), false);
+  assert.equal(inspectionStillValid(receipt, { inspection: 'workspace_analyze_project', workspaceRevision: 12 }), true);
+  assert.equal(inspectionStillValid([{
+    kind: 'tool', status: 'ok', name: 'game_inspect_project', output: {}
+  }], { inspection: 'game_inspect_project', workspaceRevision: 12 }), true);
 });
