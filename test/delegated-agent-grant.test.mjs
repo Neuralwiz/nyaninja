@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createDelegatedAgentGrantStore } from '../src/runner/delegated-agent-grant-store.mjs';
+import { createDelegatedAgentGrantStore, wrapDelegatedGrantCostBudget } from '../src/runner/delegated-agent-grant-store.mjs';
 
 function memoryStorage() {
   const values = new Map();
@@ -32,4 +32,31 @@ test('expired, revoked and over-budget grants fail closed', () => {
   const third = store.mint({ projectId, budgetUsd: 0.2, ttlMs: 60_000 });
   now = 70_000;
   assert.equal(store.authorize({ projectId, grantToken: third.token, scope: 'chat' }).reason, 'DELEGATED_AGENT_GRANT_EXPIRED');
+});
+
+test('grant cost wrapper exposes remaining budget and cannot raise the owner Mission ceiling', async () => {
+  const innerCalls = [];
+  const inner = {
+    async reserve(input) {
+      innerCalls.push(input.amountMicroUsd);
+      return { reserved: true };
+    },
+    async settle() { return { settled: true }; },
+    async extendForOwnerRun() { return { raised: true }; }
+  };
+  const budget = wrapDelegatedGrantCostBudget(inner, 0.25);
+  assert.equal(typeof budget.extendForOwnerRun, 'undefined');
+  const denied = await budget.reserve({ reservationId: 'r1', amountMicroUsd: 300_000 });
+  assert.equal(denied.reserved, false);
+  assert.equal(denied.reason, 'DELEGATED_AGENT_BUDGET_EXCEEDED');
+  assert.equal(denied.budget.remainingMicroUsd, 250_000);
+  assert.deepEqual(innerCalls, []);
+  const reserved = await budget.reserve({ reservationId: 'r2', amountMicroUsd: 200_000 });
+  assert.equal(reserved.reserved, true);
+  const second = await budget.reserve({ reservationId: 'r3', amountMicroUsd: 60_000 });
+  assert.equal(second.reason, 'DELEGATED_AGENT_BUDGET_EXCEEDED');
+  assert.equal(second.budget.remainingMicroUsd, 50_000);
+  await budget.settle({ reservationId: 'r2', actualMicroUsd: 40_000 });
+  const afterSettle = await budget.reserve({ reservationId: 'r4', amountMicroUsd: 60_000 });
+  assert.equal(afterSettle.reserved, true);
 });

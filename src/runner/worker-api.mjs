@@ -100,7 +100,7 @@ import { handleOwnerWorkspaceRequest, resolveWorkspaceProjectKey } from './owner
 import { GITHUB_API_USER_AGENT, createGitHubPublicRepositoryProvider, createGitHubRepositoryProvider, exchangeGitHubUserCode, refreshGitHubUserToken } from './github-repository-provider.mjs';
 import { materializeGitHubRepositoryWorkspace } from './github-repository-workspace-bridge.mjs';
 import { createGitHubAgentTools, createGitHubPublicInspectTool, createGitHubSourceDiagnoseTool } from './github-agent-tools.mjs';
-import { delegatedAgentGrantFromRequest } from './delegated-agent-grant-store.mjs';
+import { delegatedAgentGrantFromRequest, wrapDelegatedGrantCostBudget } from './delegated-agent-grant-store.mjs';
 import { composeMissionOutcomeVerification } from '../core/mission-outcome-verification.mjs';
 import { PRODUCT_REPOSITORY, PRODUCT_SOURCE_ROOT, parseProductSourceCheckoutOutput, parseProductSourcePatchOutput, productSourceCheckoutCommand, productSourcePatchCommand } from './product-source-workspace.mjs';
 import {
@@ -1519,44 +1519,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       })
     : null;
   if (agentGrant && missionModelCostBudget) {
-    const innerBudget = missionModelCostBudget;
-    const grantCeilingMicroUsd = Math.max(0, Math.round(Number(agentGrant.remainingUsd) * 1_000_000));
-    let grantReservedMicroUsd = 0;
-    const grantReservations = new Map();
-    missionModelCostBudget = Object.freeze({
-      ...innerBudget,
-      reserve: async input => {
-        const amountMicroUsd = input?.amountMicroUsd;
-        if (!Number.isSafeInteger(amountMicroUsd) || amountMicroUsd < 1 ||
-            grantReservedMicroUsd + amountMicroUsd > grantCeilingMicroUsd) {
-          return { reserved: false, duplicate: false, reason: 'DELEGATED_AGENT_BUDGET_EXCEEDED' };
-        }
-        grantReservedMicroUsd += amountMicroUsd;
-        grantReservations.set(input.reservationId, amountMicroUsd);
-        try {
-          const result = await innerBudget.reserve(input);
-          if (result?.reserved !== true) {
-            grantReservedMicroUsd = Math.max(0, grantReservedMicroUsd - amountMicroUsd);
-            grantReservations.delete(input.reservationId);
-          }
-          return result;
-        } catch (error) {
-          grantReservedMicroUsd = Math.max(0, grantReservedMicroUsd - amountMicroUsd);
-          grantReservations.delete(input.reservationId);
-          throw error;
-        }
-      },
-      settle: async input => {
-        const result = await innerBudget.settle(input);
-        const reserved = grantReservations.get(input?.reservationId);
-        if (Number.isSafeInteger(reserved)) {
-          const actual = Number.isSafeInteger(input?.actualMicroUsd) ? input.actualMicroUsd : reserved;
-          grantReservedMicroUsd = Math.max(0, grantReservedMicroUsd - reserved + actual);
-          grantReservations.delete(input.reservationId);
-        }
-        return result;
-      }
-    });
+    missionModelCostBudget = wrapDelegatedGrantCostBudget(missionModelCostBudget, agentGrant.remainingUsd);
   }
   const localModelSelected = env.MODEL_PROVIDER === 'ollama';
   const createConfiguredChatModel = maxOutputTokens => localModelSelected

@@ -711,7 +711,7 @@ export async function runAgent({
     if(!budgetContextRetry&&attempt<policy.maxModelRetries&&!signal?.aborted&&
      error?.code==='COST_CEILING_EXCEEDED'&&
      error.safeContextRetry===true&&
-     ['MISSION_COST_CEILING_EXCEEDED','MISSION_CONTINUATION_MODEL_COST_LIMIT'].includes(error.reservationReason)&&
+     ['MISSION_COST_CEILING_EXCEEDED','MISSION_CONTINUATION_MODEL_COST_LIMIT','DELEGATED_AGENT_BUDGET_EXCEEDED'].includes(error.reservationReason)&&
      Number.isSafeInteger(error.budget?.remainingMicroUsd)&&error.budget.remainingMicroUsd>0){
      budgetContextRetry=true;
      await record({kind:'context',name:'budget_recovery',status:'ok',input:{step},output:{
