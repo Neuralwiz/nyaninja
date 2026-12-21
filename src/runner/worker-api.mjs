@@ -5296,6 +5296,7 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
       };
       const heartbeat = setInterval(() => send('heartbeat', { alive: true }), 15_000);
       let deltaChars = 0, lastDeltaStep = null;
+      const streamedOwnerDecisions = new Set();
       try {
         send('status', { phase: 'agent_start', label: 'NyaNinja startar agentkörningen' });
         const result = await runNyaNinjaChat({
@@ -5395,8 +5396,12 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
             });
             else if (event.type === 'mission.approval_required') send('approval_required', { missionId: event.missionId, taskId: event.taskId, permitId: event.permitId, actionDigest: event.actionDigest, toolName: event.toolName, expiresAt: event.expiresAt, status: event.status, summary: typeof event.summary === 'string' ? event.summary.slice(0, 200) : null });
             else if (event.type === 'mission.owner_decision_required') {
-              const decision = rememberOwnerDecision(event);
-              if (decision) send('owner_decision_required', { missionId: event.missionId ?? missionId, ...decision });
+              const decision = publicOwnerDecision(event);
+              // The tool publishes the authoritative Mission id; the core may also emit a duplicate without it.
+              if (decision && typeof event.missionId === 'string' && !streamedOwnerDecisions.has(decision.decisionId)) {
+                streamedOwnerDecisions.add(decision.decisionId);
+                send('owner_decision_required', { missionId: event.missionId, ...decision });
+              }
             }
             else if (event.type === 'mission.session_ready') send('session', { missionId: event.missionId, runId: event.runId, resumed: event.resumed === true });
             else if (event.type === 'mission.agent_run_started') send('status', {
