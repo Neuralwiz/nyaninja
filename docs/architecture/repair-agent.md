@@ -8,7 +8,7 @@
 2. Keep the model's inspection view separate from the evaluator workspace: `inspectPaths` controls what the model sees; `workspacePaths` controls the complete source/test/config tree materialized for evaluation.
 3. Exclude credentials, private keys, generated directories and binary files from the snapshot. The model sees only inspection files; the trusted executor receives the full bounded workspace.
 4. Ask the model for falsifiable hypotheses and structured exact-match edits, not shell commands.
-5. Require each edit to bind to the exact baseline file SHA and a unique source substring.
+5. Require each edit to bind to the exact baseline file SHA and a unique source substring. Overlapping occurrences count as ambiguous. A missing, ambiguous or otherwise invalid surgical patch rejects that candidate and leaves the other candidates available for independent evaluation.
 6. Enforce the executable write-scope policy before creating a candidate workspace. Tests, policy, schemas, workflows and verifier files remain protected.
 7. Create temporary candidate workspaces containing the full declared snapshot; never write into the source project during candidate generation.
 8. Delegate execution to a separately trusted sandbox executor. The module has no host-execution fallback and refuses to run without that adapter.

@@ -324,6 +324,17 @@ test('missing or ambiguous exact replacements reject the whole batch without wri
   assert.ok(out.errors.some(error => error.code === 'REPLACE_MATCH_NOT_FOUND'));
 });
 
+test('overlapping exact replacements are ambiguous and leave the file unchanged', async () => {
+  const ws = await workspace({ 'token.js': 'aaa\n' });
+  const out = await applyWorkspaceEdits({ coordinator: ws.coordinator, edits: [
+    { path: 'token.js', expected_sha256: sha('aaa\n'), replace: { old_string: 'aa', new_string: 'bb' } }
+  ] });
+  assert.equal(out.status, 'rejected');
+  assert.equal(out.applied, false);
+  assert.equal(await ws.read('token.js'), 'aaa\n');
+  assert.ok(out.errors.some(error => error.code === 'REPLACE_MATCH_NOT_UNIQUE'));
+});
+
 
 test('workspace_edit_file uses the atomic store and makes a prior build stale', async () => {
   const ws = await workspace({ 'src/game.js': GAME });

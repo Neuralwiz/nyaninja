@@ -8,6 +8,7 @@ import { selectRepairCandidate } from './candidate-selector.mjs';
 import { appendRepairEpisode, createRepairEpisode } from './repair-episode.mjs';
 import { analyzeRepairFailure } from './failure-intelligence.mjs';
 import { inspectRepairPatchIntegrity } from './repair-integrity-guard.mjs';
+import { locateUniqueExactMatch } from '../core/exact-edit-match.mjs';
 import { buildRepairEvidenceGraph } from './evidence-graph.mjs';
 import { executeRepairDiagnostic } from './diagnostic-executor.mjs';
 import { createProgressLedger } from '../core/progress-ledger.mjs';
@@ -53,10 +54,11 @@ function validateCandidateAnalysis(candidate, files) {
     if (seen.has(key)) throw new Error('REPAIR_CANDIDATE_EVIDENCE_DUPLICATE');
     seen.add(key);
     const source = byPath.get(item.path);
-    const first = source.indexOf(item.excerpt);
-    if (first < 0 || source.indexOf(item.excerpt, first + item.excerpt.length) !== -1) {
+    const located = locateUniqueExactMatch(source, item.excerpt);
+    if (located.status !== 'unique') {
       throw new Error('REPAIR_CANDIDATE_EVIDENCE_NOT_GROUNDED');
     }
+    const first = located.index;
     const lineStart = source.slice(0, first).split('\n').length;
     const lineEnd = lineStart + item.excerpt.split('\n').length - 1;
     return { path: item.path, relation: item.relation, excerpt: item.excerpt, lineStart, lineEnd };
@@ -163,32 +165,39 @@ function verifyFreshHoldoutReceipt(receipt, expected) {
 }
 
 function applyExactEdits(files, edits, policy) {
-  if (!Array.isArray(edits) || edits.length < 1 || edits.length > 12) throw new Error('REPAIR_EDIT_SET_INVALID');
-  const normalizedEdits = edits.map(edit => {
-    const path = normalizeProjectPath(edit?.path);
-    return { ...edit, path };
-  });
-  const authorization = authorizeWriteSet(normalizedEdits.map(edit => edit.path), policy);
-  if (!authorization.allowed) return { accepted: false, reason: 'WRITE_SCOPE_DENIED', authorization };
-  const output = new Map(files.map(file => [file.path, file.content]));
-  const baseline = new Map(files.map(file => [file.path, file]));
-  for (const edit of normalizedEdits) {
-    if (typeof edit.find !== 'string' || !edit.find.length || typeof edit.replace !== 'string') {
-      throw new Error('REPAIR_EDIT_SHAPE_INVALID');
+  try {
+    if (!Array.isArray(edits) || edits.length < 1 || edits.length > 12) throw new Error('REPAIR_EDIT_SET_INVALID');
+    const normalizedEdits = edits.map(edit => {
+      const path = normalizeProjectPath(edit?.path);
+      return { ...edit, path };
+    });
+    const authorization = authorizeWriteSet(normalizedEdits.map(edit => edit.path), policy);
+    if (!authorization.allowed) return { accepted: false, reason: 'WRITE_SCOPE_DENIED', authorization };
+    const output = new Map(files.map(file => [file.path, file.content]));
+    const baseline = new Map(files.map(file => [file.path, file]));
+    for (const edit of normalizedEdits) {
+      if (typeof edit.find !== 'string' || !edit.find.length || typeof edit.replace !== 'string') {
+        throw new Error('REPAIR_EDIT_SHAPE_INVALID');
+      }
+      const original = baseline.get(edit.path);
+      if (!original || edit.expectedSha256 !== original.sha256) throw new Error('REPAIR_BASELINE_MISMATCH');
+      const source = output.get(edit.path);
+      const located = locateUniqueExactMatch(source, edit.find);
+      if (located.status === 'missing') throw new Error('REPAIR_EDIT_NOT_FOUND');
+      if (located.status !== 'unique') throw new Error('REPAIR_EDIT_NOT_UNIQUE');
+      output.set(edit.path, source.slice(0, located.index) + edit.replace + source.slice(located.index + edit.find.length));
     }
-    const original = baseline.get(edit.path);
-    if (!original || edit.expectedSha256 !== original.sha256) throw new Error('REPAIR_BASELINE_MISMATCH');
-    const source = output.get(edit.path);
-    const first = source.indexOf(edit.find);
-    if (first < 0 || source.indexOf(edit.find, first + edit.find.length) !== -1) throw new Error('REPAIR_EDIT_NOT_UNIQUE');
-    output.set(edit.path, source.slice(0, first) + edit.replace + source.slice(first + edit.find.length));
+    return {
+      accepted: true,
+      authorization,
+      edits: normalizedEdits,
+      files: [...output].map(([path, content]) => ({ path, content, sha256: sha256(content) }))
+    };
+  } catch (error) {
+    const reason = String(error?.message ?? 'REPAIR_EDIT_REJECTED');
+    if (!/^REPAIR_EDIT_[A-Z_]+$|^REPAIR_BASELINE_MISMATCH$|^WRITE_PATH_[A-Z_]+$/.test(reason)) throw error;
+    return { accepted: false, reason, authorization: null };
   }
-  return {
-    accepted: true,
-    authorization,
-    edits: normalizedEdits,
-    files: [...output].map(([path, content]) => ({ path, content, sha256: sha256(content) }))
-  };
 }
 
 /**
