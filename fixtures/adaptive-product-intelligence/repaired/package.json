@@ -1,0 +1,10 @@
+{
+  "name": "atelje-tasks-repaired",
+  "private": true,
+  "packageManager": "npm@11.6.2",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "node server.mjs",
+    "test": "node scripts/test.mjs"
+  }
+}

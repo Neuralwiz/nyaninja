@@ -7,7 +7,7 @@ import {
   understandProduct, deriveProductInvariants, freezeApprovalContract,
   planProductExperiments, judgeProductInvariants, runAdaptiveProductSelfAttack,
   collectProductKnowledgeGaps, isolateAdaptiveRootCause, observationsFromAdaptiveProbe,
-  compileProductResearchMemory, ADAPTIVE_PRODUCT_SCHEMA
+  compileProductResearchMemory, rememberProductStrategy, ADAPTIVE_PRODUCT_SCHEMA
 } from '../../reality/adaptive-product-intelligence.mjs';
 import { PRODUCT_REALITY_SCHEMA } from '../../reality/product-reality-loop.mjs';
 
@@ -143,19 +143,40 @@ export function buildAdaptiveProductProbeCode(artifactUrl, options = {}) {
       return { visible: bodyText().includes(${JSON.stringify(recordTitle)}), overflow: overflow() };
     })())\`);
     const mutations = await evalJson(\`(async () => { \${helpers}
-      const completeBtn = buttons().find(el => /complete|done|klar|bocka/i.test(labelOf(el)));
+      const recordNode = () => [...document.querySelectorAll('li,article,[data-task-id],[data-id]')].find(el => (el.innerText || '').includes(${JSON.stringify(recordTitle)}));
+      const item = recordNode();
+      const completeBtn = (item ? [...item.querySelectorAll('button,[role=button]')].find(el => /complete|done|klar|bocka/i.test(labelOf(el))) : null)
+        || buttons().find(el => /complete|done|klar|bocka/i.test(labelOf(el)));
+      const beforeComplete = item ? item.innerText : '';
       if (completeBtn) completeBtn.click();
-      await new Promise(r => setTimeout(r, 150));
-      const completed = /done|klar|completed/i.test(bodyText()) || !!(completeBtn && completeBtn.getAttribute('aria-pressed') === 'true');
-      const filterBtn = buttons().find(el => /filter|done|open|alla|öppna|klara/i.test(labelOf(el)));
-      if (filterBtn) filterBtn.click();
-      await new Promise(r => setTimeout(r, 120));
-      const filterWorked = !!filterBtn;
+      let afterComplete = beforeComplete;
+      for (let i = 0; i < 12; i++) {
+        await new Promise(r => setTimeout(r, 80));
+        const afterItem = recordNode();
+        afterComplete = afterItem ? afterItem.innerText : '';
+        if (afterComplete !== beforeComplete) break;
+      }
+      const titleLine = value => String(value || '').split('\\\\n')[0];
+      const completed = !completeBtn ? 'not_run' : (titleLine(afterComplete) !== titleLine(beforeComplete) && /klar|done|completed/i.test(titleLine(afterComplete)));
+      const openFilter = buttons().find(el => /^(öppna|open|active)$/i.test(labelOf(el).trim()));
+      const doneFilter = buttons().find(el => /^(klara|done|completed)$/i.test(labelOf(el).trim()));
+      const allFilter = buttons().find(el => /^(alla|all)$/i.test(labelOf(el).trim()));
+      let filterWorked = 'not_run';
+      if (openFilter && doneFilter) {
+        doneFilter.click();
+        await new Promise(r => setTimeout(r, 120));
+        const visibleWhenDone = bodyText().includes(${JSON.stringify(recordTitle)});
+        openFilter.click();
+        await new Promise(r => setTimeout(r, 120));
+        const visibleWhenOpen = bodyText().includes(${JSON.stringify(recordTitle)});
+        filterWorked = completed === true ? (visibleWhenDone && !visibleWhenOpen) : (!visibleWhenDone && visibleWhenOpen);
+        if (allFilter) { allFilter.click(); await new Promise(r => setTimeout(r, 80)); }
+      }
       const openBtn = [...document.querySelectorAll('a,button')].find(el => (el.innerText || '').includes(${JSON.stringify(recordTitle)}));
       if (openBtn) openBtn.click();
       await new Promise(r => setTimeout(r, 120));
       const detailOpen = bodyText().includes(${JSON.stringify(recordTitle)});
-      return { completed: completeBtn ? completed : 'not_run', filterWorked: filterBtn ? filterWorked : 'not_run', detailOpen };
+      return { completed, filterWorked, detailOpen };
     })()\`);
     let serverRead = { authenticated: false, status: 'not_run', unauthenticatedDenied: 'not_run' };
     const api = await evalJson(\`(async () => {
@@ -195,12 +216,16 @@ export function buildAdaptiveProductProbeCode(artifactUrl, options = {}) {
         return true;
       })()\`);
       await sleep(300);
+      const isolationPath = (usefulApi && usefulApi.path) || apiPaths[0] || '';
       const isolated = await evalJson(\`(async () => {
         const text = document.body ? document.body.innerText || '' : '';
         let apiHas = false;
         try {
-          const response = await fetch('/api/tasks', { credentials: 'include' });
-          apiHas = response.ok && (await response.text()).includes(${JSON.stringify(recordTitle)});
+          const isolationPath = \${JSON.stringify(isolationPath)};
+          if (isolationPath) {
+            const response = await fetch(isolationPath, { credentials: 'include' });
+            apiHas = response.ok && (await response.text()).includes(${JSON.stringify(recordTitle)});
+          }
         } catch {}
         const passwordVisible = !!document.querySelector('input[type=password]') && document.querySelector('input[type=password]').offsetParent !== null;
         return { visible: text.includes(${JSON.stringify(recordTitle)}), apiHas, authenticated: !passwordVisible };
@@ -233,7 +258,11 @@ export function buildAdaptiveProductProbeCode(artifactUrl, options = {}) {
     })())\`);
     await setViewport(1280, 800);
     const flows = [];
-    const push = (id, status) => { if (status && status !== 'not_run') flows.push({ id, status: status === true || status === 'proven' ? 'proven' : status === false || status === 'failed' ? 'failed' : status }); else flows.push({ id, status: 'not_run' }); };
+    const push = (id, status) => {
+      if (status === true || status === 'proven') flows.push({ id, status: 'proven' });
+      else if (status === false || status === 'failed') flows.push({ id, status: 'failed' });
+      else flows.push({ id, status: 'not_run' });
+    };
     if (surface?.hasPassword) {
       push('auth_login', auth.login);
       push('auth_reject_invalid', auth.rejectInvalid);
@@ -242,8 +271,8 @@ export function buildAdaptiveProductProbeCode(artifactUrl, options = {}) {
     }
     push('create', created?.created ? 'proven' : 'failed');
     push('persist', afterReload?.visible ? 'proven' : 'failed');
-    if (mutations?.completed !== 'not_run') push('complete', mutations.completed);
-    if (mutations?.filterWorked !== 'not_run') push('filter', mutations.filterWorked);
+    if (mutations?.completed !== 'not_run') push('complete', mutations?.completed);
+    if (mutations?.filterWorked !== 'not_run') push('filter', mutations?.filterWorked);
     push('navigate', mutations?.detailOpen ? 'proven' : 'failed');
     if (deleted?.attempted) push('delete', deleted.deleted ? 'proven' : 'failed');
     return {
@@ -273,10 +302,38 @@ export function buildAdaptiveProductProbeCode(artifactUrl, options = {}) {
   }`;
 }
 
+function scopeFromUnderstanding(understanding) {
+  return understanding?.auth && understanding?.serverPersistence ? 'auth-server-persist'
+    : understanding?.serverPersistence ? 'server-persist'
+    : understanding?.auth ? 'auth-client'
+    : 'client-ui';
+}
+
+async function priorStrategiesFromPatternEngine(patternEngine, scope) {
+  if (!patternEngine || typeof patternEngine.retrieve !== 'function') return [];
+  try {
+    const found = await patternEngine.retrieve({
+      query: scope + ' product test strategy',
+      domain: scope,
+      includeCandidates: true,
+      limit: 8
+    });
+    return (Array.isArray(found) ? found : []).map(pattern => ({
+      id: pattern.title,
+      scope: Array.isArray(pattern.applicability) ? pattern.applicability[0] : scope,
+      outcome: pattern.maturity === 'falsified' ? 'falsified'
+        : ['supported', 'proven_in_scope'].includes(pattern.maturity) ? 'proven_in_scope'
+        : 'inconclusive'
+    }));
+  } catch {
+    return [];
+  }
+}
+
 export async function runAdaptiveProductProbe({
   executeBrowser, artifactUrl, artifactDigest = null, goal = '', buildPassed = false,
   workspaceFiles = [], experience = null, websiteMap = null, priorStrategies = [],
-  modelProposal = null
+  modelProposal = null, patternEngine = null, runtimeObservation = 'signed_artifact'
 } = {}) {
   if (typeof executeBrowser !== 'function' || typeof artifactUrl !== 'string') {
     return {
@@ -290,8 +347,10 @@ export async function runAdaptiveProductProbe({
   const understanding = understandProduct({ goal, files: workspaceFiles, experience, websiteMap });
   const invariants = deriveProductInvariants({ understanding, goal });
   const approvalContract = freezeApprovalContract(invariants);
+  const scope = scopeFromUnderstanding(understanding);
+  const remembered = priorStrategies.length ? priorStrategies : await priorStrategiesFromPatternEngine(patternEngine, scope);
   const plan = planProductExperiments({
-    invariants, priorStrategies, modelProposal, approvalContract, understanding
+    invariants, priorStrategies: remembered, modelProposal, approvalContract, understanding
   });
   const browserRun = await executeBrowser(buildAdaptiveProductProbeCode(artifactUrl, {
     apiPaths: understanding.apiContracts.map(item => item.path)
@@ -330,6 +389,26 @@ export async function runAdaptiveProductProbe({
   } catch (error) {
     research = { status: 'not_run', reason: String(error?.message || 'RESEARCH_MEMORY_FAILED').slice(0, 120) };
   }
+  const strategyMemory = [];
+  if (patternEngine) {
+    for (const strategy of plan.selected) {
+      const proven = strategy.invariants.length > 0 && strategy.invariants.every(id => (judgement.proven || []).includes(id));
+      const failed = strategy.invariants.some(id => (judgement.reasons || []).includes('INVARIANT_FAILED:' + id));
+      if (!proven && !failed) continue;
+      try {
+        strategyMemory.push(await rememberProductStrategy({
+          engine: patternEngine,
+          strategy,
+          scope,
+          outcome: proven ? 'proven_in_scope' : 'falsified',
+          evidenceRefs: ['product-observation:' + (artifactDigest || 'unbound')],
+          observation: strategy.id + ' ' + (proven ? 'proven' : 'falsified') + ' in ' + scope
+        }));
+      } catch (error) {
+        strategyMemory.push({ status: 'not_run', reason: String(error?.message || 'PATTERN_RECORD_FAILED').slice(0, 80) });
+      }
+    }
+  }
   return {
     schema: PRODUCT_REALITY_SCHEMA,
     adaptiveSchema: ADAPTIVE_PRODUCT_SCHEMA,
@@ -345,8 +424,10 @@ export async function runAdaptiveProductProbe({
     invariants,
     approvalContract,
     plan,
+    runtimeObservation,
     causes,
     knowledgeGaps: gaps,
+    strategyMemory,
     researchMemory: research?.memory ? {
       schema: research.memory.schema,
       memorySha256: research.memory.memorySha256,

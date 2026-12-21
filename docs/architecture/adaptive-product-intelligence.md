@@ -12,7 +12,7 @@ It is not a second agent, template engine, design scorer or project journal.
 2. `understandProduct` reads the owner goal, workspace source, optional experience profile and optional website map. It records purpose, routes, components, states, data models and API contracts as hypotheses.
 3. `deriveProductInvariants` turns that understanding into testable invariants such as auth, session persistence, server persistence, user isolation, create/complete/filter/delete and responsive layout.
 4. `planProductExperiments` selects only registered tools: `browser.observe`, `browser.interact`, `browser.reload`, `browser.viewport` and `http.request`. A model proposal cannot add a tool or drop required evidence.
-5. `project_build` runs `src/adapters/browser/adaptive-product-probe.mjs` against the signed artifact. The probe discovers live forms and APIs instead of requiring note selectors.
+5. `project_build` runs `src/adapters/browser/adaptive-product-probe.mjs`. For a server-backed product it prefers a reachable `http://preview.internal/` runtime started with `terminal_job`; otherwise it uses the signed artifact. The probe discovers live forms and APIs instead of requiring note selectors.
 6. `judgeProductInvariants` stays fail-closed. Screenshot-only, build-only, persist-without-reload, stale digest, page errors, auth without a session, isolation without a second user, and a candidate-weakened approval contract cannot pass.
 7. Unverified invariants become explicit knowledge gaps. Those gaps compile into existing Research Memory and can motivate research, an isolated experiment and a better test method.
 8. Verified or falsified strategies are stored through the existing Pattern Engine with a validity scope. A negative result in the same scope blocks reuse.
@@ -45,6 +45,6 @@ That proof is fixture evidence. It is not a live Operator production run and not
 
 ## Boundaries
 
-- Static artifact preview can observe client flows. Server persistence and isolation require a reachable same-origin API, such as the fixture server or a container preview.
+- Static artifact preview can observe client flows. Server persistence and isolation require a reachable same-origin API, such as the fixture server or `terminal_job` preview at `http://preview.internal/`. If that runtime is missing, those invariants stay `not_run`.
 - Live Delegated Intelligence measurement needs an owner project key or grant. Without that credential the live experiment stays `not_run`.
 - Production deploy still requires the exact-head CI gate. A local proof or a merged source change is not a live Worker version.

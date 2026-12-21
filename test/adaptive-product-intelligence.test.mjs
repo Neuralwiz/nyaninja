@@ -154,6 +154,10 @@ test('isolates controlled fullstack faults to source lines', () => {
 test('adaptive probe code is URL-bound and revision fencing still applies', () => {
   const code = buildAdaptiveProductProbeCode('https://example.test/app');
   assert.match(code, /adaptive-product-probe/);
+  assert.match(code, /visibleWhenDone && !visibleWhenOpen/);
+  assert.match(code, /afterComplete !== beforeComplete/);
+  assert.match(code, /isolationPath/);
+  assert.doesNotMatch(code, /filterWorked = !!filterBtn/);
   assert.throws(() => buildAdaptiveProductProbeCode('javascript:alert(1)'));
   const stale = productRealityFeedback([{
     kind: 'tool', name: 'project_build',
