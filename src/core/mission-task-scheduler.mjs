@@ -181,6 +181,8 @@ export async function runMissionTaskGraph({
         const execution = Promise.resolve().then(async () => {
           if (controller.signal.aborted) throw new Error('MISSION_TASK_CANCELLED_BEFORE_EXECUTION');
           if (typeof assertMissionRunFence === 'function') await assertMissionRunFence();
+          // The fence check is asynchronous: cancellation may have won the race while it was pending.
+          if (controller.signal.aborted) throw new Error('MISSION_TASK_CANCELLED_BEFORE_EXECUTION');
           dispatched = true;
           return executeTask({
           task: clone(task), missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
@@ -214,21 +216,37 @@ export async function runMissionTaskGraph({
         const result = boundedRecord(rawResult, 'MISSION_TASK_RESULT_INVALID');
         const resultDigest = digest(canonicalJson(result));
         let verification;
-        try {
-          const rawVerification = await Promise.race([Promise.resolve().then(() => verifyTask({
-            task: clone(task), result: clone(result), resultDigest,
-            missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
-            planDigest: compiledPlan.planDigest, signal: controller.signal
-          })), timeout, aborted]);
-          if (!isRecord(rawVerification) || !['passed', 'failed', 'not_run'].includes(rawVerification.status)) {
-            verification = { status: 'not_run', reason: 'VERIFIER_CONTRACT_INVALID' };
-          } else if (rawVerification.resultDigest !== resultDigest) {
-            verification = { status: 'not_run', reason: 'VERIFIER_RESULT_DIGEST_MISMATCH' };
-          } else {
-            verification = boundedRecord(rawVerification, 'MISSION_TASK_VERIFICATION_INVALID');
+        // A transient verifier outage is not a reason to run the original tool again.
+        // Retry only verification, under the same claim, result digest and deadline.
+        for (let attempt = 1; attempt <= 2; attempt++) {
+          try {
+            const rawVerification = await Promise.race([Promise.resolve().then(async () => {
+              if (controller.signal.aborted) throw new Error('MISSION_TASK_ABORTED');
+              if (typeof assertMissionRunFence === 'function') await assertMissionRunFence();
+              if (controller.signal.aborted) throw new Error('MISSION_TASK_ABORTED');
+              return verifyTask({
+                task: clone(task), result: clone(result), resultDigest,
+                missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
+                planDigest: compiledPlan.planDigest, signal: controller.signal
+              });
+            }), timeout, aborted]);
+            if (!isRecord(rawVerification) || !['passed', 'failed', 'not_run'].includes(rawVerification.status)) {
+              verification = { status: 'not_run', reason: 'VERIFIER_CONTRACT_INVALID' };
+            } else if (rawVerification.resultDigest !== resultDigest) {
+              verification = { status: 'not_run', reason: 'VERIFIER_RESULT_DIGEST_MISMATCH' };
+            } else {
+              verification = boundedRecord(rawVerification, 'MISSION_TASK_VERIFICATION_INVALID');
+            }
+          } catch (error) {
+            verification = { status: 'not_run', reason: error?.message === 'MISSION_TASK_TIMEOUT' ? 'VERIFIER_TIMEOUT'
+              : error?.message === 'MISSION_RUN_FENCE_REJECTED' ? 'MISSION_RUN_FENCE_REJECTED'
+              : controller.signal.aborted ? 'VERIFIER_CANCELLED'
+              : error?.message === 'MISSION_TASK_VERIFICATION_INVALID' || error?.message === 'MISSION_TASK_RESULT_TOO_LARGE'
+                ? 'VERIFIER_CONTRACT_INVALID' : 'VERIFIER_UNAVAILABLE' };
           }
-        } catch (error) {
-          verification = { status: 'not_run', reason: error?.message === 'MISSION_TASK_TIMEOUT' ? 'VERIFIER_TIMEOUT' : 'VERIFIER_UNAVAILABLE' };
+          if (attempt === 2 || controller.signal.aborted || remaining() <= 0 ||
+              verification.status !== 'not_run' || verification.reason !== 'VERIFIER_UNAVAILABLE') break;
+          await emit({ type: 'mission.task_verification_retry', taskId, resultDigest, attempt: attempt + 1 });
         }
         await store.settleTask({
           missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,

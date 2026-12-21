@@ -42,7 +42,7 @@ The in-memory adapter exists only for deterministic tests and local simulations.
 2. **Parallelism is enforced by storage.** The compiled plan's maximum is checked atomically, not merely by one scheduler process.
 3. **Dependencies require independent verification.** `completed` without `verification.status = passed` does not unlock dependent work.
 4. **Ambiguous outcomes fail closed.** Executor errors, timeouts and expired leases become `unknown`; no blind retry is attempted.
-5. **Verifier failure is not success.** A failed verifier blocks downstream tasks. A missing verifier returns `needs_verification`.
+5. **Verifier failure is not success.** A failed verifier blocks downstream tasks. A missing verifier returns `needs_verification`. A transient `VERIFIER_UNAVAILABLE` can retry verification once within the existing task deadline and claim, against the same immutable output digest; it never re-executes the original task. Failed verdicts, digest mismatches, cancellation and expired deadlines do not trigger this retry. A persistent outage still requires verification recovery.
 6. **Results are bounded and content-addressed.** Task output is a plain JSON object capped at 64 KiB and SHA-256 bound before verification.
 7. **Plan identity is immutable.** Task rows are scoped by the compiled plan digest; a changed plan is a different execution identity.
 
