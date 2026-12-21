@@ -16,6 +16,18 @@ function classify(status) {
   return 'other';
 }
 
+function classifyEntry(entry) {
+  // Mission task completion is a scheduler state. Success requires the independent verifier.
+  if (entry?.kind === 'mission' && (entry.name === 'mission.task_completed' || entry.name === 'mission.task_reverified')) {
+    const verification = entry.output?.verification;
+    const digestBound = typeof entry.output?.resultDigest === 'string' && /^[a-f0-9]{64}$/.test(entry.output.resultDigest);
+    if (verification === 'passed' && digestBound) return 'success';
+    if (verification === 'failed') return 'failure';
+    return 'unknown';
+  }
+  return classify(entry.status);
+}
+
 /**
  * Create an evidence-linked, deterministic episode summary from the existing
  * append-only journal. This is descriptive consolidation, not causal learning:
@@ -53,7 +65,7 @@ export async function consolidateMissionExperience({ journal, limit = 500 } = {}
   const counts = { success: 0, failure: 0, unknown: 0, other: 0 };
   const groups = new Map();
   for (const entry of source) {
-    const category = classify(entry.status);
+    const category = classifyEntry(entry);
     counts[category]++;
     const key = digest({ kind: entry.kind, name: entry.name, input: entry.input ?? null });
     const group = groups.get(key) ?? { signature: key, kind: entry.kind, name: entry.name, attempts: 0, success: 0, failure: 0, unknown: 0, latestStatus: null };

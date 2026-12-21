@@ -10,6 +10,7 @@ import {currentJournalActions} from './cognitive-attention.mjs';
 import {createMissionInertiaController} from './mission-inertia-controller.mjs';
 import {classifyExecutionBlocker,buildExecutionRecoveryInstruction} from './execution-recovery.mjs';
 import { observeAdaptiveEnvironment, adaptiveStrategyLearningScope, rankAdaptiveStrategies, formatAdaptiveStrategyInstruction } from './adaptive-strategy.mjs';
+import { decideClosedLoopAction, formatClosedLoopInstruction } from './closed-loop-decision.mjs';
 import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const bounded=(value,limit=12000)=>{
@@ -349,6 +350,56 @@ export async function runAgent({
    environment,registry,failedToolName:toolName,diagnosis,failedStatus,failureSignature:failureCode,
    projectId,receipts:allReceipts,admittedLessons,learningScope,learningLookupStatus
   });
+ };
+ const composeClosedLoop=async({toolName,diagnosis,failedStatus,adaptive})=>{
+  const decision=decideClosedLoopAction({toolName,diagnosis,failedStatus,adaptive,receipts:Array.isArray(journal?.entries)?journal.entries:allReceipts});
+  const receipt=await record({
+   kind:'strategy',name:'closed_loop.decision',
+   status:decision.execute.nextAction==='reconcile'||decision.execute.nextAction==='handoff'?'blocked':'ok',
+   input:{failedTool:toolName,failedStatus,decisionDigest:decision.decisionDigest},
+   output:decision
+  });
+  return '\n'+formatClosedLoopInstruction(decision)+'\nClosed-loop receipt: '+receipt.id;
+ };
+ const reconcileUnknownEffect=async({tool,call,key,prior})=>{
+  if(!(prior?.status==='unknown'&&prior.recoveryReason!=='LEGACY_RECEIPT_WITHOUT_INPUT_DIGEST'&&
+     prior.contractDigest===tool.contractDigest&&typeof tool.reconcile==='function'&&remainingRunMs()>0&&!signal?.aborted)) return prior;
+  let reconciliation=null;
+  const timeout=Math.min(tool.timeoutMs??policy.toolTimeoutMs,policy.toolTimeoutMs,remainingRunMs());
+  try {
+   reconciliation=await withTimeout(reconcileSignal=>tool.reconcile(call.arguments,{
+    runId,operationId:prior.operationId??key,executionId:prior.executionId??null,idempotencyKey:key,signal:reconcileSignal
+   }),Math.max(1,timeout),'TOOL_RECONCILIATION_TIMEOUT',signal);
+  } catch { reconciliation=null; }
+  let evidenceBytes=Infinity;
+  try {
+   if(reconciliation?.evidence&&typeof reconciliation.evidence==='object'&&!Array.isArray(reconciliation.evidence)&&
+      Object.keys(reconciliation.evidence).length>0&&
+      (!Object.hasOwn(reconciliation.evidence,'operationId')||reconciliation.evidence.operationId===(prior.operationId??key))) {
+    evidenceBytes=new TextEncoder().encode(JSON.stringify(reconciliation.evidence)).byteLength;
+   }
+  } catch { evidenceBytes=Infinity; }
+  if(reconciliation?.status==='completed'&&evidenceBytes>0&&evidenceBytes<=4000&&reconciliation.output!==undefined) {
+   const validation=tool.outputSchema?validateToolArguments(tool.outputSchema,reconciliation.output):{ok:true};
+   if(validation.ok) {
+    const receiptOutput=typeof tool.toReceiptOutput==='function'?(()=>{try{return tool.toReceiptOutput({output:reconciliation.output,reconciled:true});}catch{return {status:'output_redacted',reason:'RECEIPT_TRANSFORM_FAILED'};}})():reconciliation.output;
+    let receiptBytes=Infinity;
+    try {
+     if(receiptOutput!==undefined) receiptBytes=new TextEncoder().encode(JSON.stringify(receiptOutput)).byteLength;
+    } catch { receiptBytes=Infinity; }
+    if(receiptBytes>0&&receiptBytes<=64*1024&&!failureOf({status:'ok',output:receiptOutput})&&
+       !failureOf({status:'ok',output:reconciliation.output})) {
+     try {
+      await idempotency.update(key,{...prior,status:'completed',output:structuredClone(receiptOutput),reconciliation:{status:'completed',evidence:structuredClone(reconciliation.evidence),observedAt:new Date(now()).toISOString()}});
+      prior=await idempotency.get(key)??{...prior,status:'unknown'};
+      emit({type:'agent.tool_reconciled',name:tool.name,operationId:key,status:prior.status});
+     } catch {
+      prior=await idempotency.get(key)??prior;
+     }
+    }
+   }
+  }
+  return prior;
  };
 
  await record({
@@ -803,7 +854,7 @@ export async function runAgent({
      const adaptive=await chooseAdaptiveStrategy({toolName:source.name,diagnosis,failedStatus:'failed',failureCode});
      const advice=await record({kind:'strategy',name:'adaptive.strategy_decision',status:adaptive.selected?'ok':'blocked',
       input:{failedTool:source.name,reason:failureCode,failedStatus:'failed',sourceReceiptId:source.id,environmentDigest:adaptive.environmentDigest},output:adaptive});
-     messages.push({role:'system',content:'Tool output reported '+failureCode+' ('+source.id+'). '+formatAdaptiveStrategyInstruction(adaptive)+' Strategy receipt: '+advice.id});
+     messages.push({role:'system',content:'Tool output reported '+failureCode+' ('+source.id+'). '+formatAdaptiveStrategyInstruction(adaptive)+' Strategy receipt: '+advice.id+await composeClosedLoop({toolName:source.name,diagnosis,failedStatus:'failed',adaptive})});
     }
     const inertiaDecisions=inertiaController.observe({transitions:[transition],nowMs:now()});
     for(const decision of inertiaDecisions) {
@@ -920,7 +971,8 @@ export async function runAgent({
      input:{failedTool:toolName,reason:blockedReason,environmentDigest:adaptive.environmentDigest},output:adaptive});
     const alternatives=adaptive.alternatives.map(item=>item.toolName);
     const recoveryInstruction=buildExecutionRecoveryInstruction({toolName,diagnosis,availableTools:alternatives,missingCapabilities,runId})+
-     '\n'+formatAdaptiveStrategyInstruction(adaptive)+'\nStrategy receipt: '+strategyReceipt.id;
+     '\n'+formatAdaptiveStrategyInstruction(adaptive)+'\nStrategy receipt: '+strategyReceipt.id+
+     await composeClosedLoop({toolName,diagnosis,failedStatus:'blocked',adaptive});
     messages.push({role:'tool',name:toolName,toolCallId:call.id,content:bounded({
      status:'blocked',reason:blockedReason,classification:diagnosis.category,
      missingCapabilities,availableAlternatives:alternatives.slice(0,20),recoveryHint:recoveryInstruction,receipt:receipt.id
@@ -1028,48 +1080,7 @@ export async function runAgent({
     }
     // A provider-backed, read-only reconciliation may prove that an interrupted effect completed.
     // It may never authorize replay; ambiguous or absent evidence leaves the operation unknown.
-    if(prior.status==='unknown'&&prior.recoveryReason!=='LEGACY_RECEIPT_WITHOUT_INPUT_DIGEST'&&
-       prior.contractDigest===tool.contractDigest&&typeof tool.reconcile==='function'&&remainingRunMs()>0&&!signal?.aborted) {
-     let reconciliation=null;
-     const timeout=Math.min(tool.timeoutMs??policy.toolTimeoutMs,policy.toolTimeoutMs,remainingRunMs());
-     try {
-      reconciliation=await withTimeout(reconcileSignal=>tool.reconcile(call.arguments,{
-       runId,operationId:prior.operationId??key,executionId:prior.executionId??null,idempotencyKey:key,signal:reconcileSignal
-      }),Math.max(1,timeout),'TOOL_RECONCILIATION_TIMEOUT',signal);
-     }
-     catch { reconciliation=null; }
-     let evidenceBytes=Infinity;
-     try {
-      if(reconciliation?.evidence&&typeof reconciliation.evidence==='object'&&!Array.isArray(reconciliation.evidence)&&
-         Object.keys(reconciliation.evidence).length>0&&
-         (!Object.hasOwn(reconciliation.evidence,'operationId')||reconciliation.evidence.operationId===(prior.operationId??key))) {
-       evidenceBytes=new TextEncoder().encode(JSON.stringify(reconciliation.evidence)).byteLength;
-      }
-     } catch { evidenceBytes=Infinity; }
-     if(reconciliation?.status==='completed'&&evidenceBytes>0&&evidenceBytes<=4000&&reconciliation.output!==undefined) {
-      const validation=tool.outputSchema?validateToolArguments(tool.outputSchema,reconciliation.output):{ok:true};
-      if(validation.ok) {
-       const receiptOutput=typeof tool.toReceiptOutput==='function'?(()=>{try{return tool.toReceiptOutput({output:reconciliation.output,reconciled:true});}catch{return {status:'output_redacted',reason:'RECEIPT_TRANSFORM_FAILED'};}})():reconciliation.output;
-       // A receipt adapter is trusted code, but its result still has to be durable JSON.
-       // Never turn an unknown external effect into "completed" if the persisted receipt is lossy.
-       let receiptBytes=Infinity;
-       try {
-        if(receiptOutput!==undefined) receiptBytes=new TextEncoder().encode(JSON.stringify(receiptOutput)).byteLength;
-       } catch { receiptBytes=Infinity; }
-       if(receiptBytes>0&&receiptBytes<=64*1024&&!failureOf({status:'ok',output:receiptOutput})&&
-          !failureOf({status:'ok',output:reconciliation.output})) {
-        try {
-         await idempotency.update(key,{...prior,status:'completed',output:structuredClone(receiptOutput),reconciliation:{status:'completed',evidence:structuredClone(reconciliation.evidence),observedAt:new Date(now()).toISOString()}});
-         prior=await idempotency.get(key)??{...prior,status:'unknown'};
-         emit({type:'agent.tool_reconciled',name:tool.name,operationId:key,status:prior.status});
-        } catch {
-         // A concurrent recovery or storage failure is not proof of completion.
-         prior=await idempotency.get(key)??prior;
-        }
-       }
-      }
-     }
-    }
+    prior=await reconcileUnknownEffect({tool,call,key,prior});
     const priorReceiptStatus={
      completed:'duplicate',
      in_progress:'in_progress',
@@ -1104,7 +1115,8 @@ export async function runAgent({
      const adaptive=await chooseAdaptiveStrategy({toolName:tool.name,diagnosis,failedStatus:'unknown',failureCode});
      const strategyReceipt=await record({kind:'strategy',name:'adaptive.strategy_decision',status:'blocked',
       input:{failedTool:tool.name,reason:failureCode,failedStatus:'unknown',environmentDigest:adaptive.environmentDigest,operationId:key},output:adaptive});
-     const recoveryHint=buildExecutionRecoveryInstruction({toolName:tool.name,diagnosis,runId})+'\n'+formatAdaptiveStrategyInstruction(adaptive)+'\nStrategy receipt: '+strategyReceipt.id;
+     const recoveryHint=buildExecutionRecoveryInstruction({toolName:tool.name,diagnosis,runId})+'\n'+formatAdaptiveStrategyInstruction(adaptive)+'\nStrategy receipt: '+strategyReceipt.id+
+      await composeClosedLoop({toolName:tool.name,diagnosis,failedStatus:'unknown',adaptive});
      replayContent=bounded({status:'unknown',receipt:receipt.id,operationId:key,reconciliationRequired:true,recoveryHint});
      messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:replayContent});
      messages.push({role:'system',content:recoveryHint});
@@ -1263,13 +1275,25 @@ export async function runAgent({
      input:{failedTool:tool.name,reason:failureCode,failedStatus:status,environmentDigest:adaptive.environmentDigest},output:adaptive});
     const alternatives=adaptive.alternatives.map(item=>item.toolName);
     const recoveryInstruction=buildExecutionRecoveryInstruction({toolName:tool.name,diagnosis,availableTools:alternatives,runId})+
-     '\n'+formatAdaptiveStrategyInstruction(adaptive)+'\nStrategy receipt: '+strategyReceipt.id;
+     '\n'+formatAdaptiveStrategyInstruction(adaptive)+'\nStrategy receipt: '+strategyReceipt.id+
+     await composeClosedLoop({toolName:tool.name,diagnosis,failedStatus:status,adaptive});
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
      status,error:failureCode,classification:diagnosis.category,diagnostic,receipt:receipt.id,
      availableAlternatives:alternatives.slice(0,20),recoveryHint:recoveryInstruction
     })});
     emit({type:status==='unknown'?'agent.tool_outcome_unknown':status==='cancelled'?'agent.tool_cancelled':'agent.tool_failed',name:tool.name,subject:toolCallSubject(tool.name,call.arguments),status,reason:failureCode,diagnostic,...(status==='unknown'?{operationId:key,reconciliationRequired:true}:{})});
     messages.push({role:'system',content:recoveryInstruction});
+    if(status==='unknown'&&tool.risk!=='read') {
+     const reconciled=await reconcileUnknownEffect({tool,call,key,prior:await idempotency.get(key)});
+     if(reconciled?.status==='completed'&&reconciled.output!==undefined) {
+      const reconciledReceipt=await record({
+       kind:'tool',name:tool.name,status:'duplicate',input:call.arguments,
+       output:{idempotencyKey:key,priorStatus:'completed',recoveryReason:null,effectRisk:tool.risk,reconciled:true}
+      });
+      messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({output:reconciled.output,receipt:reconciledReceipt.id,reconciled:true})});
+      messages.push({role:'system',content:'The unknown operation was reconciled from provider evidence. Do not execute it again. The stored result is bound to receipt '+reconciledReceipt.id+'.'});
+     }
+    }
     if(diagnosis.category==='capability_unavailable') {
      emit({type:'agent.capability_unavailable',name:tool.name,reason:failureCode,classification:diagnosis.category,alternatives:alternatives.slice(0,12)});
     }

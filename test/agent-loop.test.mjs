@@ -179,6 +179,74 @@ test('provider evidence reconciles an unknown external effect without executing 
  assert.ok(resumed.receipts.some(receipt=>receipt.status==='duplicate'));
 });
 
+test('a closed-loop decision reads mission verification written directly to the run journal', async () => {
+  const journal = new RunJournal({ runId: 'closed-loop-journal-verification', store: memoryJournalStore() });
+  const digest = 'b'.repeat(64);
+  let turns = 0;
+  const registry = new ToolRegistry()
+    .register({
+      name: 'record_verified_task', description: 'Record an already verified mission task', risk: 'read',
+      execute: async () => {
+        await journal.append({
+          kind: 'mission', name: 'mission.task_completed', status: 'completed',
+          input: { taskId: 'repair' }, output: { verification: 'passed', resultDigest: digest }
+        });
+        return { recorded: true };
+      }
+    })
+    .register({
+      name: 'read_probe', description: 'Read a probe', risk: 'read',
+      execute: async () => { throw new Error('TOOL_EXECUTION_FAILED'); }
+    });
+  const result = await runAgent({
+    runId: 'closed-loop-journal-verification', goal: 'Use verified mission evidence', journal, registry, authorizeTool: allow, answerPolicy,
+    model: { complete: async () => ++turns === 1
+      ? { kind: 'tool_calls', calls: [{ id: 'record-1', name: 'record_verified_task', arguments: {} }] }
+      : { kind: 'tool_calls', calls: [{ id: 'probe-1', name: 'read_probe', arguments: {} }] } },
+    policy: runPolicy({ maxSteps: 3 })
+  });
+  const decision = result.receipts.find(row => row.name === 'closed_loop.decision')
+    ?? journal.entries.find(row => row.name === 'closed_loop.decision');
+  assert.equal(decision?.output?.verify?.status, 'passed');
+  assert.equal(decision?.output?.authority?.claimsSuccess, false);
+});
+
+test('an unknown write records a closed-loop reconcile decision and does not authorize a retry', async () => {
+  const registry = new ToolRegistry().register({
+    name: 'write_record', description: 'Write a project record', risk: 'write',
+    execute: async () => { throw new Error('TOOL_TIMEOUT_UNKNOWN'); }
+  });
+  const result = await runAgent({
+    runId: 'closed-loop-unknown-write', goal: 'Store a record', registry, authorizeTool: allow, answerPolicy,
+    idempotency: memoryIdempotencyStore(),
+    model: { complete: async () => ({ kind: 'tool_calls', calls: [{ name: 'write_record', arguments: {} }] }) },
+    policy: runPolicy({ maxSteps: 1 })
+  });
+  const decision = result.receipts.find(row => row.name === 'closed_loop.decision');
+  assert.equal(decision?.output?.execute?.nextAction, 'reconcile');
+  assert.equal(decision?.output?.execute?.retryAllowed, false);
+  assert.equal(decision?.output?.authority?.claimsSuccess, false);
+});
+
+test('an unknown write is reconciled in the same run when provider evidence proves completion', async () => {
+  let writes = 0, checks = 0;
+  const registry = new ToolRegistry().register({
+    name: 'write_record', description: 'Write a project record', risk: 'write',
+    execute: async () => { writes++; throw new Error('TOOL_TIMEOUT_UNKNOWN'); },
+    reconcile: async () => { checks++; return { status: 'completed', output: { stored: true }, evidence: { version: 3 } }; }
+  });
+  const result = await runAgent({
+    runId: 'same-run-reconciliation', goal: 'Store a record', registry, authorizeTool: allow, answerPolicy,
+    idempotency: memoryIdempotencyStore(),
+    model: { complete: async () => ({ kind: 'tool_calls', calls: [{ name: 'write_record', arguments: {} }] }) },
+    policy: runPolicy({ maxSteps: 1 })
+  });
+  assert.equal(writes, 1);
+  assert.equal(checks, 1);
+  assert.ok(result.receipts.some(row => row.name === 'write_record' && row.status === 'unknown'));
+  assert.ok(result.receipts.some(row => row.name === 'write_record' && row.status === 'duplicate' && row.output?.reconciled === true));
+});
+
 test('delayed reconciliation uses the policy timeout when the tool has no override', async () => {
   const store = memoryIdempotencyStore();
   let writes = 0, checks = 0;
