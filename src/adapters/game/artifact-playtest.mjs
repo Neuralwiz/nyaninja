@@ -352,7 +352,10 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
     }
     // Frames live in the page until the next reload, so fetch this scenario's frames now.
     for (const item of run.scenarios[id].shots) {
-      if (frames.length >= MAX_FRAMES || !FRAME_PRIORITY.includes(item.label)) continue;
+      if (frames.length >= MAX_FRAMES || now() - started >= maxMs) continue;
+      // Project-defined scenarios may request novel frame labels. Preserve at least
+      // their first observation rather than silently excluding unfamiliar mechanics.
+      if (!FRAME_PRIORITY.includes(item.label) && (!projectPlan?.scenarios?.[id] || frames.some(frame => frame.scenarioId === id))) continue;
       try {
         const fetched = await executeBrowser(buildPlaytestFrameFetchCode(item.label));
         const sha256 = frameDigest(fetched?.status === 'completed' ? fetched.result : null);
