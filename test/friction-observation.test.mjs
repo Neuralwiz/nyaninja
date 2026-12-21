@@ -57,6 +57,12 @@ test('external friction stays unverified until cited journal receipts match', as
   });
   assert.equal(recorded.status, 'verified_against_journal');
   assert.equal(recorded.authority, 'signal-only');
+  assert.equal(recorded.claimStatus, 'hypothesis');
+  assert.equal(recorded.workMethod, false);
+  assert.equal(recorded.untrustedUntilVerified, true);
+  assert.equal(recorded.evidenceLayers.provenance, 'matched');
+  assert.equal(recorded.evidenceLayers.causalEvidence, 'not_established');
+  assert.equal(recorded.evidenceLayers.generalization, 'not_established');
   assert.equal(recorded.journalReceipt.id, 'r2');
 
   const replayCited = verifyFrictionObservation({
@@ -76,6 +82,28 @@ test('external friction stays unverified until cited journal receipts match', as
   assert.equal(replayCited.matched[0].id, receipt.id);
 });
 
+test('matching a failed receipt does not prove an unrelated concrete claim', async () => {
+  const journal = await liveJournal();
+  const receipt = journal.entries[0];
+  const mismatchedClaim = verifyFrictionObservation({
+    journal,
+    journalIntegrity: 'valid',
+    observation: {
+      schema: FRICTION_OBSERVATION_SCHEMA,
+      missionId: 'intel-live-3c2c0c1e3d82',
+      kind: 'stall',
+      claim: 'GET /health is broken in production and must be rewritten.',
+      citedReceipts: [{ id: receipt.id, hash: receipt.hash }]
+    }
+  });
+  assert.equal(mismatchedClaim.status, 'verified_against_journal');
+  assert.equal(mismatchedClaim.claimSupport, 'unsupported');
+  assert.equal(mismatchedClaim.claimStatus, 'hypothesis');
+  assert.equal(mismatchedClaim.workMethod, false);
+  assert.equal(mismatchedClaim.evidenceLayers.semanticSupport, 'unsupported');
+  assert.equal(mismatchedClaim.evidenceLayers.provenance, 'matched');
+});
+
 test('mirror packets stay signal-only and refuse a third hop', async () => {
   const journal = await liveJournal();
   const packet = createMirrorPacket({
@@ -88,6 +116,7 @@ test('mirror packets stay signal-only and refuse a third hop', async () => {
   assert.equal(packet.grantsPermission, false);
   assert.equal(packet.changesApproval, false);
   assert.equal(packet.failures[0].verified, false);
+  assert.equal(packet.friction.length, 0);
   assert.equal(packet.failures[0].journalBound, true);
   assert.equal(packet.citableReceipts[0].id, journal.entries[0].id);
   assert.equal(packet.citableReceipts[0].hash, journal.entries[0].hash);

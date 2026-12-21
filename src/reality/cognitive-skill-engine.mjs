@@ -1,0 +1,383 @@
+import { createHash } from 'node:crypto';
+import { canonicalJson } from '../core/journal.mjs';
+import { classifyEvidenceLayers } from './evidence-layers.mjs';
+import { selectActiveResearchExperiment } from './active-experiment-selection.mjs';
+import { summarizePredictionCalibration } from './prediction-calibration.mjs';
+
+export const COGNITIVE_SKILL_SCHEMA = 'nyaninja/cognitive-skill/v1';
+export const FROZEN_SKILL_VERIFICATION = Object.freeze({
+  independent: true,
+  verifierId: 'independent-investigation-verifier',
+  requiredChecks: Object.freeze(['source_binding', 'locator_match', 'no_false_conclusion', 'journal_integrity'])
+});
+
+const HASH = /^[a-f0-9]{64}$/;
+const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const digest = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
+const fail = code => { throw new Error(code); };
+const text = (value, max = 240) => {
+  if (typeof value !== 'string' || !value.trim() || value.length > max) fail('COGNITIVE_SKILL_TEXT_INVALID');
+  return value.trim();
+};
+const list = (value, max = 12) => {
+  if (!Array.isArray(value) || value.length < 1 || value.length > max ||
+      value.some(item => typeof item !== 'string' || !item.trim() || item.length > 240)) {
+    fail('COGNITIVE_SKILL_LIST_INVALID');
+  }
+  return Object.freeze([...new Set(value.map(item => item.trim()))]);
+};
+
+function skillBody(input) {
+  return {
+    schema: COGNITIVE_SKILL_SCHEMA,
+    skillId: input.skillId,
+    patternIds: input.patternIds,
+    type: input.type,
+    title: input.title,
+    preconditions: input.preconditions,
+    observableEffects: input.observableEffects,
+    costProfile: input.costProfile,
+    evidenceRequirements: input.evidenceRequirements,
+    validityScope: input.validityScope,
+    falsificationConditions: input.falsificationConditions,
+    verificationRequirements: FROZEN_SKILL_VERIFICATION,
+    primitives: input.primitives,
+    authority: 'reference_only',
+    grantsPermission: false,
+    changesApproval: false,
+    changesBudget: false,
+    changesVerification: false
+  };
+}
+
+/**
+ * Typed investigation skills over the existing Pattern Engine.
+ * This is not a second memory store, planner or Operator.
+ */
+export function createCognitiveSkillEngine({
+  journal, patternEngine, verifySkill = null, tenantScope = 'internal:nyaninja-studio'
+} = {}) {
+  if (!journal || typeof journal.append !== 'function' || typeof journal.verify !== 'function') {
+    fail('COGNITIVE_SKILL_JOURNAL_REQUIRED');
+  }
+  if (!patternEngine || typeof patternEngine.recordObservation !== 'function' ||
+      typeof patternEngine.createPattern !== 'function' || typeof patternEngine.compose !== 'function' ||
+      typeof patternEngine.recordOutcome !== 'function' || typeof patternEngine.retrieve !== 'function') {
+    fail('COGNITIVE_SKILL_PATTERN_ENGINE_REQUIRED');
+  }
+  if (verifySkill != null && typeof verifySkill !== 'function') fail('COGNITIVE_SKILL_VERIFIER_INVALID');
+
+  const skills = new Map();
+
+  async function hydrate() {
+    if (typeof journal.hydrate === 'function') await journal.hydrate();
+    if (typeof patternEngine.hydrate === 'function') await patternEngine.hydrate();
+    skills.clear();
+    for (const entry of journal.entries ?? []) {
+      if (entry?.kind !== 'cognition' || entry?.name !== 'cognition.skill_recorded') continue;
+      const skill = entry.output?.skill;
+      if (skill?.schema === COGNITIVE_SKILL_SCHEMA && ID.test(skill.skillId ?? '')) {
+        skills.set(skill.skillId, Object.freeze(structuredClone(skill)));
+      }
+    }
+    return { skills: skills.size };
+  }
+
+  function getSkill(skillId) {
+    const skill = skills.get(skillId);
+    return skill ? structuredClone(skill) : null;
+  }
+
+  async function recordSkill(skill, status = 'candidate') {
+    const receipt = await journal.append({
+      kind: 'cognition',
+      name: 'cognition.skill_recorded',
+      status: status === 'proven_in_scope' ? 'completed' : 'unknown',
+      input: { skillId: skill.skillId, skillSha256: skill.skillSha256, tenantScope },
+      output: { skill, status, authority: 'reference_only', grantsPermission: false }
+    });
+    skills.set(skill.skillId, Object.freeze(structuredClone(skill)));
+    return receipt;
+  }
+
+  async function crystallizeInvestigationSkill({
+    experience, sourceReceipts, skillId = 'skill-investigation-recovery'
+  } = {}) {
+    if (!await journal.verify()) fail('COGNITIVE_SKILL_JOURNAL_INTEGRITY_FAILED');
+    if (!isRecord(experience) || !ID.test(skillId) || !Array.isArray(sourceReceipts) ||
+        sourceReceipts.length < 1 || sourceReceipts.length > 8) {
+      fail('COGNITIVE_SKILL_EXPERIENCE_INVALID');
+    }
+    if (experience.frictionOnly === true) fail('COGNITIVE_SKILL_FRICTION_NOT_A_WORK_METHOD');
+    const layers = classifyEvidenceLayers({
+      journalIntegrity: 'valid',
+      citationsMatched: sourceReceipts.every(item => HASH.test(item?.hash ?? '')),
+      claim: experience.claim ?? '',
+      receipts: sourceReceipts
+    });
+    if (layers.journalIntegrity !== 'valid' || layers.provenance !== 'matched') {
+      fail('COGNITIVE_SKILL_PROVENANCE_REQUIRED');
+    }
+    if (experience.independentVerification?.status !== 'passed' ||
+        experience.independentVerification?.independent !== true) {
+      const hypothesis = Object.freeze({
+        schema: COGNITIVE_SKILL_SCHEMA,
+        skillId,
+        status: 'hypothesis',
+        evidenceLayers: layers,
+        authority: 'reference_only',
+        grantsPermission: false,
+        workMethod: false
+      });
+      await journal.append({
+        kind: 'cognition', name: 'cognition.skill_hypothesis', status: 'unknown',
+        input: { skillId }, output: hypothesis
+      });
+      return hypothesis;
+    }
+
+    const observationIds = [];
+    for (const receipt of sourceReceipts) {
+      const observation = await patternEngine.recordObservation({
+        domain: 'investigation',
+        statement: text(experience.claim ?? 'Verified investigation recovered a concrete implementation.', 2000),
+        source: { kind: 'journal_receipt', id: receipt.id, digest: receipt.hash },
+        payload: { name: receipt.name, status: receipt.status }
+      });
+      observationIds.push(observation.id);
+    }
+
+    const primitiveSpecs = [
+      {
+        title: 'Identify investigation object',
+        purpose: 'Extract the concrete route, symbol, URL or page named by the goal.',
+        mechanism: 'Parse the owner goal into a typed locator without treating a URL path as a file path.',
+        falsificationTest: 'A later investigation looks up a different object than the goal named.'
+      },
+      {
+        title: 'Locate implementation by content',
+        purpose: 'Find the implementing source for the identified object.',
+        mechanism: 'Search verified source contents for the locator after a literal path read fails.',
+        falsificationTest: 'Content search returns no implementing match for a known route or symbol.'
+      },
+      {
+        title: 'Select observation by information value',
+        purpose: 'Choose the next observation from expected information gain, cost, risk and reliability.',
+        mechanism: 'Score declared observation models with active experiment selection and prediction calibration.',
+        falsificationTest: 'A cheaper observation with equal or higher information gain is ignored without cause.'
+      },
+      {
+        title: 'Recover failed source reading',
+        purpose: 'Replace a failed literal read with a materially different authorized observation.',
+        mechanism: 'After a failed path read, search contents or observe the live endpoint instead of repeating the same read.',
+        falsificationTest: 'The same failed literal read is repeated without new evidence.'
+      }
+    ];
+
+    const primitives = [];
+    for (const spec of primitiveSpecs) {
+      primitives.push(await patternEngine.createPattern({
+        type: 'primitive',
+        title: spec.title,
+        purpose: spec.purpose,
+        mechanism: spec.mechanism,
+        invariants: ['Read-only observation', 'No permission grant', 'Evidence remains journal-bound'],
+        preconditions: ['A typed investigation object is identified'],
+        targetEngine: 'operator-mission-runtime',
+        applicability: ['investigation', 'source_investigation', 'web_observation'],
+        falsificationTest: spec.falsificationTest,
+        blastRadius: 'Investigation strategy only; no write, deploy or approval change.',
+        tradeoffs: ['Uses extra read observations to avoid false conclusions'],
+        sourceObservationIds: observationIds
+      }));
+    }
+
+    const pattern = await patternEngine.createPattern({
+      type: 'pattern',
+      title: 'Recover investigation after a failed literal read',
+      purpose: 'Turn a failed path-as-file lookup into a content or live observation.',
+      mechanism: 'Identify the object, locate the implementation, then recover with a different observation class.',
+      invariants: ['A URL path is not automatically a file path', 'A tool failure is not a product conclusion'],
+      preconditions: ['Literal source read failed or returned no implementation'],
+      targetEngine: 'operator-mission-runtime',
+      applicability: ['investigation', 'source_investigation', 'web_observation'],
+      falsificationTest: 'Recovery repeats the same failed read or invents an implementation.',
+      blastRadius: 'Read-only investigation.',
+      parentPatternIds: primitives.map(item => item.patternId),
+      sourceObservationIds: observationIds
+    });
+
+    const system = await patternEngine.compose({
+      parentPatternIds: [pattern.patternId, primitives[2].patternId],
+      title: 'Investigation skill system',
+      purpose: 'Compose object identification, observation selection and recovery.',
+      mechanism: 'Use calibrated predictions and information gain to choose the next observation.',
+      invariants: ['Skills cannot change their own verification requirements'],
+      preconditions: ['Registered read-only observers are available'],
+      targetEngine: 'operator-mission-runtime',
+      applicability: ['investigation', 'source_investigation', 'web_observation'],
+      falsificationTest: 'The composed system expands authority or skips independent verification.',
+      blastRadius: 'Read-only investigation.',
+      sourceObservationIds: observationIds
+    });
+
+    const meta = await patternEngine.createPattern({
+      type: 'meta_pattern',
+      title: 'Reality-grounded investigation',
+      purpose: 'Reuse a verified investigation strategy across source and web observation domains.',
+      mechanism: 'Apply the same typed skill when the locator kind changes, without a hardcoded task flow.',
+      invariants: ['Transfer requires the same preconditions and falsifiers'],
+      preconditions: ['A proven or supported investigation skill is available'],
+      targetEngine: 'operator-mission-runtime',
+      applicability: ['investigation', 'source_investigation', 'web_observation', 'code_development'],
+      falsificationTest: 'An unseen domain succeeds only because the task flow was hardcoded.',
+      blastRadius: 'Reference strategy for later Missions.',
+      parentPatternIds: [system.patternId],
+      sourceObservationIds: observationIds
+    });
+
+    const body = skillBody({
+      skillId,
+      patternIds: Object.freeze({
+        primitives: primitives.map(item => item.patternId),
+        pattern: pattern.patternId,
+        patternSystem: system.patternId,
+        metaPattern: meta.patternId
+      }),
+      type: 'meta_pattern',
+      title: 'Reality-grounded investigation',
+      preconditions: list([
+        'Goal names a route, symbol, URL or page',
+        'Read-only source or live observers are available'
+      ]),
+      observableEffects: list([
+        'Implementation path and line are bound to source',
+        'Failed literal reads are recovered without repeating the same call'
+      ]),
+      costProfile: Object.freeze({ maxObservations: 8, maxCostUnits: 8, maxRisk: 'read' }),
+      evidenceRequirements: list([
+        'Journal integrity valid',
+        'Source or live observation digest bound',
+        'Independent verifier passed'
+      ]),
+      validityScope: Object.freeze({
+        domains: Object.freeze(['source_investigation', 'web_observation', 'code_development']),
+        tenantScope
+      }),
+      falsificationConditions: list([
+        'Literal path miss is treated as proof the object does not exist',
+        'Skill retrieval changes approval, budget or verifier rules'
+      ]),
+      primitives: Object.freeze(primitiveSpecs.map(item => item.title))
+    });
+    const skill = Object.freeze({
+      ...body,
+      status: 'candidate',
+      evidenceLayers: layers,
+      skillSha256: digest(body)
+    });
+    await recordSkill(skill, 'candidate');
+    return skill;
+  }
+
+  async function admitSkill({ skillId, verification } = {}) {
+    const skill = skills.get(skillId);
+    if (!skill) fail('COGNITIVE_SKILL_NOT_FOUND');
+    if (canonicalJson(skill.verificationRequirements) !== canonicalJson(FROZEN_SKILL_VERIFICATION)) {
+      fail('COGNITIVE_SKILL_VERIFICATION_TAMPERED');
+    }
+    if (typeof verifySkill !== 'function') fail('COGNITIVE_SKILL_PROOF_GATE_FAILED');
+    let proof;
+    try {
+      proof = await verifySkill({ skill: structuredClone(skill), verification });
+    } catch {
+      fail('COGNITIVE_SKILL_PROOF_GATE_FAILED');
+    }
+    if (proof?.verified !== true || proof?.independent !== true || proof?.status !== 'passed' ||
+        proof?.verifierId !== FROZEN_SKILL_VERIFICATION.verifierId ||
+        proof?.skillSha256 !== skill.skillSha256) {
+      fail('COGNITIVE_SKILL_PROOF_GATE_FAILED');
+    }
+    const patternIds = [
+      ...skill.patternIds.primitives, skill.patternIds.pattern,
+      skill.patternIds.patternSystem, skill.patternIds.metaPattern
+    ];
+    for (const patternId of patternIds) {
+      await patternEngine.recordOutcome({
+        patternId,
+        outcome: 'proven_in_scope',
+        scope: 'investigation',
+        evidenceRefs: [skill.skillSha256, proof.evidenceDigest].filter(item => typeof item === 'string'),
+        conclusion: 'Independent investigation verifier admitted the skill in the declared scope.',
+        baselineDigest: proof.baselineDigest ?? null,
+        candidateDigest: proof.candidateDigest ?? skill.skillSha256
+      });
+    }
+    const admitted = Object.freeze({ ...skill, status: 'proven_in_scope', proofDigest: digest(proof) });
+    await recordSkill(admitted, 'proven_in_scope');
+    return admitted;
+  }
+
+  async function retrieveSkills({ query = '', domain = null, limit = 4 } = {}) {
+    await patternEngine.retrieve({
+      query, domain, limit: Math.min(20, Math.max(limit, 5)), includeCandidates: false
+    }).catch(() => []);
+    return [...skills.values()]
+      .filter(skill => skill.status === 'proven_in_scope')
+      .filter(skill => !domain || skill.validityScope.domains.includes(domain) ||
+        skill.validityScope.domains.includes('investigation'))
+      .slice(0, limit)
+      .map(skill => structuredClone(skill));
+  }
+
+  async function selectNextObservation({
+    prior, experiments, maxCostUnits = 8, calibration = null, riskLimit = 'read'
+  } = {}) {
+    if (riskLimit !== 'read') fail('COGNITIVE_SKILL_RISK_LIMIT');
+    const selection = selectActiveResearchExperiment({ prior, experiments, maxCostUnits });
+    const reliability = calibration?.hitRate;
+    const ranked = selection.ranked.map(item => {
+      const experiment = experiments.find(row => row.id === item.id);
+      const observedReliability = Number.isFinite(experiment?.reliability) ? experiment.reliability
+        : Number.isFinite(reliability) ? reliability : 0.5;
+      const riskPenalty = experiment?.risk === 'read' || experiment?.risk == null ? 0 : 1;
+      return {
+        ...item,
+        reliability: observedReliability,
+        risk: experiment?.risk ?? 'read',
+        skillUtility: item.admission === 'eligible' && riskPenalty === 0
+          ? (item.informationGainBits * observedReliability) / (1 + item.costUnits)
+          : -1
+      };
+    }).sort((a, b) => b.skillUtility - a.skillUtility || a.costUnits - b.costUnits || a.id.localeCompare(b.id));
+    const selected = ranked.find(item => item.skillUtility >= 0) ?? null;
+    return Object.freeze({
+      selection,
+      ranked,
+      selectedExperimentId: selected?.id ?? null,
+      authority: 'advisory_only',
+      grantsPermission: false
+    });
+  }
+
+  return Object.freeze({
+    hydrate, getSkill, crystallizeInvestigationSkill, admitSkill, retrieveSkills,
+    selectNextObservation, summarizeCalibration: ({ projectId = null } = {}) =>
+      summarizePredictionCalibration({ journal, projectId })
+  });
+}
+
+export function verifyCognitiveSkill(skill) {
+  try {
+    if (!isRecord(skill) || skill.schema !== COGNITIVE_SKILL_SCHEMA || !HASH.test(skill.skillSha256 ?? '')) {
+      return false;
+    }
+    const { skillSha256, status, evidenceLayers, proofDigest, ...body } = skill;
+    return digest(body) === skillSha256 &&
+      canonicalJson(skill.verificationRequirements) === canonicalJson(FROZEN_SKILL_VERIFICATION) &&
+      skill.grantsPermission === false && skill.changesVerification === false;
+  } catch {
+    return false;
+  }
+}

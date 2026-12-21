@@ -25,6 +25,7 @@ import { normalizeBotProfiles } from './bot-profiles.mjs';
 import { findCausalLessons as findCausalLessonsInJournal, recordCausalExperiment as recordCausalExperimentInJournal } from '../reality/causal-learning.mjs';
 import { recordPrediction as recordPredictionInJournal, resolvePrediction as resolvePredictionInJournal, summarizePredictionCalibration as summarizeCalibration, derivePredictionPreparation as derivePreparation } from '../reality/prediction-calibration.mjs';
 import { runMissionIntelligencePulse } from './mission-intelligence-pulse.mjs';
+import { createCognitiveSkillEngine } from '../reality/cognitive-skill-engine.mjs';
 
 /**
  * Compose one NyaNinja runtime around one authoritative run journal.
@@ -64,6 +65,11 @@ export function createNyaNinjaRuntime({
     } : null
   });
   const subNinja = createSubNinjaBridge({ patternEngine, specialists });
+  const cognitiveSkillEngine = createCognitiveSkillEngine({
+    journal: sharedJournal,
+    patternEngine,
+    verifySkill: async ({ verification }) => verification
+  });
   let missionWriteReviewCount = 0;
   const missionWorkspaceEditExecutor = createMissionWorkspaceEditExecutor({
     reviewCandidate: async input => {
@@ -537,6 +543,7 @@ export function createNyaNinjaRuntime({
         maturity: { implementation: 'present', integration: 'connected', verification: 'passed', deployment: 'unverified' },
         inputs: [{ id: 'strategy-decisions', type: 'nyaninja.agent.strategy-decisions.v1' },
           { id: 'readiness', type: 'nyaninja.reality.projection.v1' },
+          { id: 'skills', type: 'nyaninja.cognitive.skills.v1', required: false },
           ...(gameplay ? [{id:'quality', type:'nyaninja.game.quality-decision.v1'}] : [])],
         outputs: [{ id: 'tool-receipts', type: 'nyaninja.agent.tool-receipts.v1' },
           ...(gameplay ? [
@@ -561,6 +568,14 @@ export function createNyaNinjaRuntime({
         inputs: [{ id: 'transitions', type: 'nyaninja.progress.transitions.v1' }],
         outputs: [{ id: 'decisions', type: 'nyaninja.agent.strategy-decisions.v1' }],
         evidence: [{ kind: 'source', ref: 'src/core/mission-inertia-controller.mjs' }, { kind: 'test', ref: 'test/mission-inertia-controller.test.mjs' }]
+      },
+      {
+        id: 'cognitive-skill-engine', version: '1.0.0', domain: 'cognition', title: 'Cognitive skill engine',
+        description: 'Turns verified investigation experience into typed Pattern Engine skills; retrieval is reference-only.',
+        maturity: { implementation: 'present', integration: 'connected', verification: 'passed', deployment: 'unverified' },
+        inputs: [{ id: 'journal', type: 'nyaninja.journal.entries.v1' }],
+        outputs: [{ id: 'skills', type: 'nyaninja.cognitive.skills.v1' }],
+        evidence: [{ kind: 'source', ref: 'src/reality/cognitive-skill-engine.mjs' }, { kind: 'test', ref: 'test/cognitive-skill-engine.test.mjs' }]
       },
       {
         id: 'gameplay-reality-feedback', version: '1.0.0', domain: 'reality', title: 'Gameplay reality feedback adapter',
@@ -593,7 +608,9 @@ export function createNyaNinjaRuntime({
       { from: { capability: 'predictive-reality', port: 'projection' }, to: { capability: 'agent-loop', port: 'readiness' }, evidence: 'runtime.runAgent refreshes journal integrity and shadow preparation before planning and dispatch' },
       { from: { capability: 'agent-loop', port: 'tool-receipts' }, to: { capability: 'progress-ledger', port: 'receipts' }, evidence: 'agent-loop observes receipts produced during the current step' },
       { from: { capability: 'progress-ledger', port: 'transitions' }, to: { capability: 'mission-inertia', port: 'transitions' }, evidence: 'agent-loop passes deterministic progress transitions to inertiaController.observe' },
-      { from: { capability: 'mission-inertia', port: 'decisions' }, to: { capability: 'agent-loop', port: 'strategy-decisions' }, evidence: 'agent-loop records and applies bounded probe, freeze and resume directives' }
+      { from: { capability: 'mission-inertia', port: 'decisions' }, to: { capability: 'agent-loop', port: 'strategy-decisions' }, evidence: 'agent-loop records and applies bounded probe, freeze and resume directives' },
+      { from: { capability: 'run-journal', port: 'entries' }, to: { capability: 'cognitive-skill-engine', port: 'journal' }, evidence: 'Cognitive skills hydrate from the shared RunJournal and Pattern Engine' },
+      { from: { capability: 'cognitive-skill-engine', port: 'skills' }, to: { capability: 'agent-loop', port: 'skills' }, evidence: 'Operator retrieves proven investigation skills as untrusted reference data' }
     ]
   });
 
@@ -618,6 +635,7 @@ export function createNyaNinjaRuntime({
     backtraceMissionReceipt,
     consolidateMissionExperience,
     patternEngine,
+    cognitiveSkillEngine,
     subNinja,
     runMissionTaskGraph: runMissionGraph,
     evaluateMissionReadiness,
@@ -652,6 +670,7 @@ export function createNyaNinjaRuntime({
         checkpointKey: input?.checkpointKey ?? input?.runId ?? runId,
         findCausalLessons, observeReadiness,
         patternEngine,
+        cognitiveSkillEngine,
         repository: input?.repository ?? repository,
         sourceCommitSha: input?.sourceCommitSha ?? sourceCommitSha,
         workspaceRevision: input?.workspaceRevision ?? workspaceRevision,

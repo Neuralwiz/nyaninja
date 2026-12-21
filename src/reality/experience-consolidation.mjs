@@ -95,6 +95,8 @@ export async function consolidateMissionExperience({ journal, limit = 500 } = {}
     evidenceRefsTruncated: sourceRefs.length > 80,
     verifiedFrictionCount: friction.filter(entry => entry.output?.status === 'verified_against_journal').length,
     unverifiedFrictionCount: friction.filter(entry => entry.output?.status !== 'verified_against_journal').length,
+    semanticallySupportedFrictionCount: friction.filter(entry => entry.output?.claimSupport === 'supported').length,
+    frictionClaimStatus: 'hypothesis',
     causalClaims: Object.freeze([]),
     strategyPromotions: 0,
     projectMemoryWrites: 0

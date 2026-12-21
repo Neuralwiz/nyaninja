@@ -10,7 +10,9 @@ Ninja's Mirror relay (`Neuralwiz/Ninja` `src/mirror.mjs` at `74e0d348326542cc995
 
 - External agents may submit a friction observation for a Mission.
 - The observation must cite existing receipt IDs and hashes. Replay IDs of the form `runId:seq:receiptHash` are accepted because that is the identity Mission Replay already returns to external agents.
-- Matching a failed, blocked, unknown or `not_run` receipt marks the observation `verified_against_journal`.
+- Matching a failed, blocked, unknown or `not_run` receipt marks citation provenance `verified_against_journal`.
+- Provenance is not semantic support. The concrete claim stays a hypothesis until independently verified, and a matched failure never becomes a work method.
+- Evidence layers keep journal integrity, provenance, semantic support, causal evidence and generalization separate.
 - A mismatched or missing citation stays `unverified`.
 - Model prose is never enough.
 - Experience consolidation counts verified and unverified friction without treating either as a causal lesson or promotion.

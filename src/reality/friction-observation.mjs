@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '../core/journal.mjs';
+import { classifyEvidenceLayers } from './evidence-layers.mjs';
 
 export const FRICTION_OBSERVATION_SCHEMA = 'nyaninja/friction-observation/v1';
 export const MIRROR_PACKET_SCHEMA = 'nyaninja/mirror-packet/v1';
@@ -38,10 +39,10 @@ function matchCitation(journal, citation) {
 
 /**
  * External friction notes are untrusted until they bind to journal receipts.
- * A verified observation is still signal-only: it grants no permission and
- * cannot change approval, budget or verifier rules.
+ * Matching a failed receipt proves provenance only. It does not prove the
+ * observation's concrete claim, establish a cause, or authorize a work method.
  */
-export function verifyFrictionObservation({ observation, journal } = {}) {
+export function verifyFrictionObservation({ observation, journal, journalIntegrity = 'unknown' } = {}) {
   if (!isRecord(observation) || observation.schema !== FRICTION_OBSERVATION_SCHEMA) {
     fail('FRICTION_OBSERVATION_INVALID');
   }
@@ -51,23 +52,33 @@ export function verifyFrictionObservation({ observation, journal } = {}) {
   if (!journal || !Array.isArray(journal.entries)) fail('FRICTION_JOURNAL_REQUIRED');
   const citations = citedReceipts(observation);
   const matched = [];
+  const matchedEntries = [];
   const missing = [];
   for (const citation of citations) {
     const entry = matchCitation(journal, citation);
     if (!entry) missing.push(citation.id);
-    else matched.push({
-      id: entry.id,
-      replayId: typeof entry.runId === 'string' ? entry.runId + ':' + entry.seq + ':' + entry.hash : null,
-      hash: entry.hash,
-      name: entry.name,
-      status: entry.status,
-      kind: entry.kind
-    });
+    else {
+      matchedEntries.push(entry);
+      matched.push({
+        id: entry.id,
+        replayId: typeof entry.runId === 'string' ? entry.runId + ':' + entry.seq + ':' + entry.hash : null,
+        hash: entry.hash,
+        name: entry.name,
+        status: entry.status,
+        kind: entry.kind
+      });
+    }
   }
   const failedMatch = matched.some(item => ['failed', 'blocked', 'unknown', 'not_run'].includes(item.status));
   const status = missing.length ? 'unverified'
     : failedMatch ? 'verified_against_journal'
     : 'cited_without_failure';
+  const layers = classifyEvidenceLayers({
+    journalIntegrity,
+    citationsMatched: missing.length === 0 && matched.length > 0,
+    claim: observation.claim,
+    receipts: matchedEntries
+  });
   const body = {
     schema: FRICTION_OBSERVATION_SCHEMA,
     missionId: observation.missionId,
@@ -77,10 +88,14 @@ export function verifyFrictionObservation({ observation, journal } = {}) {
     matched,
     missing,
     status,
-    untrustedUntilVerified: status !== 'verified_against_journal',
+    evidenceLayers: layers,
+    claimSupport: layers.semanticSupport,
+    claimStatus: 'hypothesis',
+    untrustedUntilVerified: true,
     authority: 'signal-only',
     grantsPermission: false,
     changesApproval: false,
+    workMethod: false,
     observedCostUsd: Number.isFinite(observation.observedCostUsd) ? observation.observedCostUsd : null,
     observedLatencyMs: Number.isSafeInteger(observation.observedLatencyMs) ? observation.observedLatencyMs : null
   };
@@ -92,7 +107,7 @@ export async function recordFrictionObservation({ journal, observation, observer
     fail('FRICTION_JOURNAL_REQUIRED');
   }
   if (!await journal.verify()) fail('FRICTION_JOURNAL_INTEGRITY_FAILED');
-  const verified = verifyFrictionObservation({ observation, journal });
+  const verified = verifyFrictionObservation({ observation, journal, journalIntegrity: 'valid' });
   const receipt = await journal.append({
     kind: 'cognition',
     name: 'friction.observation',
@@ -138,7 +153,9 @@ export function createMirrorPacket({ missionId, journal, sourceSha = null, hop =
     hash: entry.hash,
     status: entry.output?.status ?? 'unverified',
     kind: entry.output?.kind ?? 'other',
-    verified: entry.output?.status === 'verified_against_journal'
+    verified: false,
+    provenanceBound: entry.output?.status === 'verified_against_journal',
+    claimSupport: entry.output?.claimSupport ?? 'not_evaluated'
   }));
   const body = {
     schema: MIRROR_PACKET_SCHEMA,

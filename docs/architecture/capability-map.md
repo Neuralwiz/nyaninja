@@ -20,7 +20,7 @@ The graph is immutable, bounded, deterministic and content-digested. It reports 
 
 ## Current runtime graph
 
-The base runtime declares nine capabilities and ten typed connections. Game Missions with a signing coordinator and execution adapter add four connections between the Operator and game feedback.
+The base runtime declares ten capabilities and twelve typed connections. Game Missions with a signing coordinator and execution adapter add four connections between the Operator and game feedback.
 
 
 | Capability | Domain | Inputs → outputs | Integration |
@@ -33,6 +33,7 @@ The base runtime declares nine capabilities and ten typed connections. Game Miss
 | `agent-loop` | Execution / control | strategy decisions + predictive readiness → tool receipts | Connected |
 | `progress-ledger` | Learning / feedback | tool receipts → progress transitions | Connected |
 | `mission-inertia` | Adaptation | progress transitions → strategy decisions | Connected |
+| `cognitive-skill-engine` | Cognition | journal entries → proven investigation skills | Connected; retrieval is reference-only |
 | `gameplay-reality-feedback` | Game reality / quality | claim ledger + contract + bindings → quality decision | Connected in equipped game Missions |
 
 ### Chain A — sense, prepare and regulate execution
