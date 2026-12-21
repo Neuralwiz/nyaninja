@@ -358,7 +358,7 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
         const sha256 = frameDigest(fetched?.status === 'completed' ? fetched.result : null);
         if (!sha256) continue;
         item.sha256 = sha256;
-        frames.push({ label: item.label, mediaType: 'image/jpeg', data: fetched.result.data, sha256 });
+        frames.push({ label: item.label, scenarioId: id, artifactDigest, mediaType: 'image/jpeg', data: fetched.result.data, sha256 });
       } catch {}
     }
     emit({ type: 'gameplay.playtest_scenario_completed', scenario: id, index: index + 1, count: plan.length, ok: !run.scenarios[id].error });
@@ -393,6 +393,16 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
     ? createHash('sha256').update(JSON.stringify({ evaluator: 'artifact-playtest/v1', probes,
         claims, requirements: run.requirementContractDigest, plan: ledger.projectPlanDigest,
         seed: run.seed, slotSpec })).digest('hex') : null;
+  // Coverage is observation metadata, never a visual quality verdict.
+  ledger.visualEvidence = {
+    artifactDigest,
+    scenarios: Object.entries(run.scenarios).map(([scenarioId, scenario]) => ({
+      scenarioId,
+      requested: scenario.shots.length,
+      captured: scenario.shots.filter(shot => SHA256.test(shot.sha256 ?? '')).map(shot => ({ label: shot.label, sha256: shot.sha256 })),
+      missing: scenario.shots.filter(shot => !SHA256.test(shot.sha256 ?? '')).map(shot => shot.label)
+    }))
+  };
   ledger.durationMs = now() - started;
   ledger.scenarioTrace = Object.fromEntries(Object.entries(run.scenarios).map(([id, item]) => [id, { arranged: item.arranged === true, trace: item.trace ?? [], error: item.error ?? null }]));
   emit({ type: 'gameplay.playtest_completed', artifactDigest, verdict: ledger.verdict, summary: ledger.summary, projectPlanStatus: ledger.projectPlanStatus, projectPlanDigest: ledger.projectPlanDigest, requirementCoverage: ledger.requirementCoverage, durationMs: ledger.durationMs });
