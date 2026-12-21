@@ -84,7 +84,8 @@ test('primary chat stream renders a browser handoff instead of silently dropping
   assert.match(firstStream, /\.\.\.turnStreamHandlers\(assistant,body,/);
   const handlers = html.slice(html.indexOf('function turnStreamHandlers'), html.indexOf('function addChatMessage'));
   assert.match(handlers, /onHandoff:payload=>\{renderBrowserHandoff\(assistant,payload\);/);
-  assert.match(html, /liveUrl\.origin!=="https:\/\/live\.browser\.run"/);
+  assert.match(html, /function normalizeBrowserLiveViewUrl\(raw\)/);
+  assert.match(html, /origin!=="https:\/\/live\.browser\.run"/);
 });
 
 

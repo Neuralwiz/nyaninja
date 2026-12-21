@@ -70,7 +70,14 @@ export async function waitForGitHubCheck({
       if (failedResponse) {
         const retryable = failedResponse.status === 429 || failedResponse.status >= 500 ||
           (failedResponse.status === 403 && failedResponse.headers?.get?.("x-ratelimit-remaining") === "0");
-        if (!retryable) throw new Error("GITHUB_CI_API_HTTP_" + failedResponse.status);
+        if (!retryable) {
+          if (failedResponse.status === 404) {
+            throw new Error(githubToken
+              ? "GITHUB_CI_API_HTTP_404: NYANINJA_CI_READ_TOKEN cannot see Neuralwiz/nyaninja (private). Refresh a classic PAT or fine-grained token with Actions:read + Contents:read on this repo."
+              : "GITHUB_CI_API_HTTP_404: set Workers Builds secret NYANINJA_CI_READ_TOKEN; unauthenticated GitHub API cannot read this private repository.");
+          }
+          throw new Error("GITHUB_CI_API_HTTP_" + failedResponse.status);
+        }
         const retryAfter = failedResponse.headers?.get?.("retry-after");
         const reset = failedResponse.headers?.get?.("x-ratelimit-reset");
         const retrySeconds = retryAfter == null ? NaN : Number(retryAfter);

@@ -234,13 +234,13 @@ const server = createServer(async (req, res) => {
       const match = path.match(/\/missions\/([^/]+)\/handoff\/release$/);
       handoffReleaseMissionId = decodeURIComponent(match?.[1] || '');
       log.push('handoff:release:' + String(handoffReleasePayload.handoffId || '') + ':' + String(handoffReleasePayload.message || ''));
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, released: true }));
+      res.writeHead(202, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, missionId: handoffReleaseMissionId, seq: 2 }));
       if (handoffResponse) {
         handoffResponse.write('event: handoff_released\ndata: ' + JSON.stringify({
           handoffId: handoffReleasePayload.handoffId,
-          ownerMessage: handoffReleasePayload.message,
-          waitedMs: 120
+          missionId: handoffReleaseMissionId,
+          message: handoffReleasePayload.message
         }) + '\n\n');
         handoffResponse.write('event: done\ndata: ' + JSON.stringify({
           status: 'completed',
@@ -826,11 +826,11 @@ const takeover = await page.evaluate(() => ({
   mode: document.querySelector('#commandForm')?.dataset.mode || '',
   state: document.querySelector('.browser-handoff')?.dataset.state || ''
 }));
-check('takeover mounts Live View beside the chat and does not stop the run', takeover.opened === 0 && takeover.live && takeover.frame.startsWith('https://live.browser.run/ui/view?mode=tab') && takeover.mode === 'handoff' && takeover.state === 'waiting', JSON.stringify(takeover));
+check('takeover mounts Live View beside the chat and does not stop the run', takeover.opened === 0 && takeover.live && /^https:\/\/live\.browser\.run\/(?:ui\/view|session\/)/.test(takeover.frame) && /[?&]mode=tab(?:&|$)/.test(takeover.frame) && takeover.mode === 'handoff' && takeover.state === 'waiting', JSON.stringify(takeover));
 await page.locator('.browser-handoff .handoff-open').click();
 const openedLiveView = await page.evaluate(() => window.__openedLiveViews[0] || '');
-check('Live View opens in a tab only after the owner clicks that button', openedLiveView.startsWith('https://live.browser.run/ui/view?mode=tab'), openedLiveView);
-await page.locator('.browser-handoff .handoff-return').click();
+check('Live View opens in a tab only after the owner clicks that button', /^https:\/\/live\.browser\.run\/(?:ui\/view|session\/)/.test(openedLiveView) && /[?&]mode=tab(?:&|$)/.test(openedLiveView), openedLiveView);
+await page.locator('.browser-handoff .handoff-return').evaluate(button => { button.click(); button.click(); });
 await new Promise((resolveRelease, rejectRelease) => {
   const deadline = Date.now() + 5000;
   const poll = () => {
@@ -847,6 +847,8 @@ await page.waitForFunction(() => document.querySelector('.browser-handoff')?.dat
 await page.waitForFunction(() => document.querySelector('#commandForm').dataset.mode === 'idle', null, { timeout: 5000 });
 const releasedCard = await page.locator('.browser-handoff').evaluate(card => ({ title: card._title.textContent, status: card._status.textContent }));
 check('Studio confirms control returned to NyaNinja in the same session', releasedCard.title === 'Du är klar · NyaNinja fortsätter' && /samma webbläsarsession/.test(releasedCard.status), JSON.stringify(releasedCard));
+check('double confirmation only releases once and removes the live frame', log.filter(entry => entry.startsWith('handoff:release:')).length === 1 &&
+  await page.locator('#projectPreviewFrame').evaluate(frame => frame.src === 'about:blank' && !frame.sandbox.contains('allow-same-origin')));
 await page.screenshot({ path: resolve(OUTPUT, 'handoff-released.png') });
 
 check('no page errors', errors.length === 0, errors.join(' | '));

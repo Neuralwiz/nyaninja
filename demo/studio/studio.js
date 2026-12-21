@@ -16,7 +16,7 @@ function acceptPreviewCapture(data){
  job.finish(image);return true;
 }
 async function captureOpenPreviewShot(){
- if(!previewSessionActive())return null;
+ if(!previewSessionActive()||$("#projectPreview").classList.contains("browser-live"))return null;
  const frame=$("#projectPreviewFrame");
  if(!frame?.contentWindow||!frame.src||frame.src==="about:blank"||previewCapture)return null;
  return new Promise(resolve=>{
@@ -65,6 +65,7 @@ function syncPlayChatChrome(){
 }
 function setPlayChatOpen(open){
  const studio=$("#studio");
+ if(open&&playChatViewportIsPhone())liveKeyboard.clear();
  studio.classList.toggle("play-chat-open",open===true);
  studio.classList.toggle("play-chat-hidden",open!==true);
  syncPlayChatChrome();
@@ -122,30 +123,138 @@ function showProjectPreview(revision,artifactUrl=null){
 }
 const PROJECT_PREVIEW_SANDBOX="allow-scripts allow-forms allow-modals allow-popups allow-downloads";
 function restoreProjectPreviewSandbox(){
+ liveKeyboard.close();
  const frame=$("#projectPreviewFrame");
  if(frame)frame.setAttribute("sandbox",PROJECT_PREVIEW_SANDBOX);
 }
-function showBrowserLiveView(liveUrl,pageUrl){
+// Cloudflare's tab view is a cross-origin canvas, not an editable DOM field.
+// Use only the page-scoped connection from this handoff. Never send the draft
+// through the composer, a Worker endpoint, the clipboard or a preview message.
+function liveKeyboardEndpoint(target){
+ if(target.origin!=="https://live.browser.run"||target.username||target.password||
+    target.searchParams.has("ws")||target.searchParams.getAll("wss").length!==1)return null;
+ const raw=target.searchParams.get("wss");
+ if(!/^live\.browser\.run\/api\/devtools\/browser\/[\w-]+\/page\/[\w-]+\?/.test(raw))return null;
+ const endpoint=new URL("wss://"+raw);
+ return !endpoint.hash&&endpoint.searchParams.get("jwt")?endpoint.href:null;
+}
+/** Prefer Cloudflare's clean tab UI without dropping the signed wss/jwt query. */
+function normalizeBrowserLiveViewUrl(raw){
  let target;
- try{target=liveUrl instanceof URL?new URL(liveUrl.href):new URL(String(liveUrl||""));}catch{return false;}
- if(target.origin!=="https://live.browser.run")return false;
+ try{target=new URL(String(raw||""));}catch{return null;}
+ if(target.origin!=="https://live.browser.run"||target.username||target.password)return null;
+ const path=target.pathname;
+ if(path==="/ui/view"||path==="/ui/inspector"||path==="/"||path===""){
+  target.pathname="/ui/view";
+ }else if(!path.startsWith("/session/")&&!path.startsWith("/ui/")){
+  return null;
+ }
+ target.searchParams.set("mode","tab");
+ return target;
+}
+const liveKeyboard=(()=>{
+ const bar=$("#liveKeyboard"),input=$("#liveText"),insert=$("#liveInsert"),hint=$("#liveKeyboardHint");
+ const instruction="Tryck på ett fält i webbvyn. Skriv här och välj Infoga.";
+ let endpoint=null,socket=null,deadline=null,awaiting=null,seq=0;
+ function refresh(){
+  insert.disabled=!input.value||socket?.readyState!==WebSocket.OPEN||awaiting!==null;
+ }
+ function clear(){
+  input.value="";input.blur();refresh();
+ }
+ function disconnect(){
+  clearTimeout(deadline);
+  const previous=socket;socket=null;awaiting=null;
+  previous?.close();
+  clear();
+ }
+ function close(){
+  disconnect();endpoint=null;input.disabled=true;bar.hidden=true;hint.textContent="";
+ }
+ function open(target){
+  close();
+  endpoint=liveKeyboardEndpoint(target);
+  bar.hidden=false;
+  input.disabled=!endpoint;
+  hint.textContent=endpoint?instruction:"Tangentbord saknas för den här länken. Öppna en ny webbvy.";
+ }
+ function failed(){
+  hint.textContent=awaiting!==null?"Ingen bekräftelse. Kontrollera fältet innan du försöker igen.":"Anslutningen bröts. Tryck här för att försöka igen.";
+  disconnect();
+ }
+ function connect(){
+  if(!endpoint||socket)return;
+  hint.textContent="Ansluter tangentbordet…";
+  let current;
+  try{current=new WebSocket(endpoint);}
+  catch{hint.textContent="Kunde inte ansluta. Öppna webbvyn igen.";clear();return;}
+  socket=current;
+  deadline=setTimeout(failed,8000);
+  current.onclose=current.onerror=()=>{if(current===socket)failed();};
+  current.onopen=()=>{
+   if(current!==socket)return;
+   clearTimeout(deadline);hint.textContent=instruction;refresh();
+  };
+  current.onmessage=event=>{
+   if(current!==socket||awaiting===null)return;
+   let reply;
+   try{reply=JSON.parse(event.data);}catch{return;}
+   if(reply?.id!==awaiting)return;
+   clearTimeout(deadline);awaiting=null;refresh();
+   hint.textContent=reply.result&&!reply.error?"Kontrollera texten i webbvyn.":"Kunde inte infoga. Välj fältet igen.";
+  };
+ }
+ input.addEventListener("focus",connect);
+ input.addEventListener("input",refresh);
+ input.addEventListener("keydown",event=>{
+  if(event.key==="Enter"&&!event.isComposing&&event.keyCode!==229){
+   event.preventDefault();input.blur();
+  }
+ });
+ insert.addEventListener("click",()=>{
+  if(insert.disabled||!input.value||socket?.readyState!==WebSocket.OPEN||awaiting!==null)return;
+  awaiting=++seq;
+  hint.textContent="Infogar…";
+  try{
+   socket.send(JSON.stringify({id:awaiting,method:"Input.insertText",params:{text:input.value}}));
+   deadline=setTimeout(failed,8000);
+  }catch{failed();}
+  clear();
+ });
+ window.addEventListener("pagehide",()=>{if($("#projectPreview").classList.contains("browser-live"))closeProjectPreview();});
+ document.addEventListener("visibilitychange",()=>{if(document.hidden)clear();});
+ return {open,close,clear};
+})();
+function showBrowserLiveView(liveUrl,pageUrl){
+ const target=liveUrl instanceof URL?normalizeBrowserLiveViewUrl(liveUrl.href):normalizeBrowserLiveViewUrl(liveUrl);
+ if(!target)return false;
  const frame=$("#projectPreviewFrame"),preview=$("#projectPreview");
  if(!frame||!preview)return false;
+ previewGeneration++;cancelPreviewCapture();clearPreviewInspectionOffer();
+ clearTimeout(previewCaptureTimer);clearTimeout(runtimeErrorTimer);
+ previewRevision=null;previewProjectId=null;previewInspectionRevision=null;pendingRuntimeError=null;
  // The project preview stays opaque-origin. Live View is a different, trusted origin and
  // needs its own origin for the interactive session. It never receives the Studio origin.
  frame.setAttribute("sandbox",PROJECT_PREVIEW_SANDBOX+" allow-same-origin allow-popups-to-escape-sandbox");
  preview.classList.add("active","browser-live");
  studioDismissed=false;setStudioOpen(true);
  if(workspacePanel?.show)workspacePanel.show("preview");
+ if(playChatViewportIsPhone())setPreviewExpanded(true);else syncPlayChatChrome();
  let host="live.browser.run";
  try{host=new URL(pageUrl||target.href).hostname.replace(/^www\./,"");}catch{}
  setPreviewState("Live webbläsare · "+host,"working");
  frame.src=target.href;
+ liveKeyboard.open(target);
  return true;
 }
 window.addEventListener("message",event=>{
  const frame=$("#projectPreviewFrame");
- if($("#projectPreview").classList.contains("browser-live"))return;
+ if($("#projectPreview").classList.contains("browser-live")){
+  if(event.source===frame.contentWindow&&event.origin==="https://live.browser.run"&&event.data?.type==="browser-run:disconnected"){
+   closeProjectPreview();toast("Webbvyn kopplades från. Tryck på Ta över igen.");
+  }
+  return;
+ }
  if(event.source!==frame.contentWindow||!event.data||typeof event.data.type!=="string"||!previewSessionActive())return;
  // Correlated captures are ephemeral chat context, not a runtime-health or repair receipt.
  if(typeof event.data.captureId==="string"&&(event.data.type==="nyaninja.preview.screenshot"||event.data.type==="nyaninja.preview.capture_failed")){
@@ -1159,6 +1268,7 @@ const workspacePanel=(()=>{
  const headers=()=>({"accept":"application/json","x-nyaninja-project-key":projectAccessKey});
  function hidePreviewOverlay(){
   if(!$("#projectPreview")?.classList.contains("active"))return;
+  if($("#projectPreview").classList.contains("browser-live")){closeProjectPreview();return;}
   setPreviewExpanded(false);$("#projectPreview").classList.remove("active","browser-live");
   syncPlayChatChrome();
  }
@@ -1834,41 +1944,66 @@ function setHandoffWaiting(on){
 function endHandoffWaiting(state){
  if(!pendingHandoff)return;
  const handoff=pendingHandoff,card=handoff.card;
+ if($("#projectPreview").classList.contains("browser-live"))closeProjectPreview();
  setTurnClockPaused(handoff.assistant?._turn,false);pendingHandoff=null;setHandoffWaiting(false);
  if(handoff.assistant?._turn)renderTurnMeta(handoff.assistant._turn);
- if(card?.isConnected&&state){card.dataset.state=state;card._title.textContent=state==="released"?"Du är klar · NyaNinja fortsätter":"Överlämningen avslutades";card._message.textContent=state==="released"?"Webbläsaren är tillbaka hos NyaNinja.":"Körningen avslutades medan den väntade på dig.";card._status.textContent=state==="released"?"NyaNinja tog över igen i samma webbläsarsession. Du kan fortsätta titta via Ta över webbläsaren.":"Körningen avslutades medan den väntade på dig.";card._actions.replaceChildren();}
+ if(card?.isConnected&&state){
+  card.dataset.state=state;
+  card._title.textContent=state==="released"?"Du är klar · NyaNinja fortsätter":state==="sent"?"Bekräftelsen är skickad":"Överlämningen avslutades";
+  card._message.textContent=state==="released"?"Webbläsaren är tillbaka hos NyaNinja.":state==="sent"?"Ditt svar har tagits emot.":"Körningen avslutades medan den väntade på dig.";
+  card._status.textContent=state==="released"?"NyaNinja fortsätter i samma webbläsarsession.":"";
+  card._actions.replaceChildren();
+ }
 }
 function ownerStillHoldsBrowser(signal){
+ if(pendingHandoff?.accepted)endHandoffWaiting("sent");
  return pendingHandoff?.card?.dataset.state==="waiting"&&signal?.aborted!==true;
 }
 async function releaseHandoff(message,{silent=false}={}){
- const handoff=pendingHandoff;if(!handoff)return false;
+ const handoff=pendingHandoff;if(!handoff||handoff.releasing||handoff.missionId!==activeMissionId)return false;
+ handoff.releasing=true;
+ if($("#projectPreview").classList.contains("browser-live"))closeProjectPreview();
  const text=String(message||"Klar").trim().slice(0,2000)||"Klar";
- for(const button of handoff.card.querySelectorAll("button.button-primary"))button.disabled=true;
+ for(const button of handoff.card._actions.querySelectorAll("button:not(.handoff-cancel)"))button.disabled=true;
  handoff.card._status.textContent="Skickar till NyaNinja…";
  try{
-  const response=await fetch("/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(handoff.missionId)+"/handoff/release",{method:"POST",headers:{"content-type":"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",body:JSON.stringify({message:text,handoffId:handoff.handoffId||undefined})});
+  const response=await fetch("/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(handoff.missionId)+"/handoff/release",{method:"POST",headers:{"content-type":"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",redirect:"error",signal:AbortSignal.timeout(15000),body:JSON.stringify({message:text,handoffId:handoff.handoffId||undefined})});
   if(!response.ok)throw new Error("HTTP_"+response.status);
+  const receipt=await response.json();
+  if(receipt?.ok!==true||receipt.missionId!==handoff.missionId)throw new Error("HANDOFF_RELEASE_UNCONFIRMED");
+  if(activeMissionId!==handoff.missionId||(pendingHandoff!==handoff&&handoff.card.dataset.state!=="released"))return false;
   if(!silent){
    const log=$("#chatLog"),assistant=handoff.assistant,item=addChatMessage("user",text);
    if(assistant?.isConnected){log.insertBefore(item,assistant.nextSibling);}
   }
-  // The released stream event can arrive before this status write. Keep the
-  // confirmed same-session handoff text instead of restoring the waiting line.
-  if(handoff.card.dataset.state!=="released")handoff.card._status.textContent="Mottaget · NyaNinja tar över…";
+  // HTTP 202 confirms the reply was recorded, not that the browser resumed.
+  // The release frame can arrive on either side of the HTTP acknowledgement.
+  if(pendingHandoff===handoff){
+   handoff.accepted=true;
+   handoff.card._status.textContent="Mottaget · NyaNinja tar över…";
+   if(!activeChatController)endHandoffWaiting("sent");
+  }
   return true;
  }catch(error){
+  if(pendingHandoff!==handoff)return false;
+  handoff.releasing=false;
   handoff.card._status.textContent="Kunde inte nå NyaNinja ("+String(error.message||error).slice(0,40)+"). Försök igen.";
-  for(const button of handoff.card.querySelectorAll("button.button-primary"))button.disabled=false;
+  for(const button of handoff.card._actions.querySelectorAll("button"))button.disabled=false;
   return false;
  }
 }
 function renderBrowserHandoff(assistant,payload){
- if(payload?.released){endHandoffWaiting("released");return;}
- const raw=typeof payload?.url==="string"?payload.url:"";
- let liveUrl;
- try{liveUrl=new URL(raw);if(liveUrl.origin!=="https://live.browser.run")return;liveUrl.pathname="/ui/view";liveUrl.searchParams.set("mode","tab");}catch{return;}
+ if(payload?.missionId&&payload.missionId!==activeMissionId)return;
+ if(payload?.released){
+  if(pendingHandoff?.assistant===assistant&&(payload.handoffId||null)===pendingHandoff.handoffId)endHandoffWaiting("released");
+  return;
+ }
+ const liveUrl=normalizeBrowserLiveViewUrl(typeof payload?.url==="string"?payload.url:"");
+ if(!liveUrl)return;
  const waiting=payload.waiting===true&&typeof (payload.missionId||activeMissionId)==="string";
+ const same=pendingHandoff?.assistant===assistant&&pendingHandoff.handoffId===(payload.handoffId||null);
+ if(same&&pendingHandoff.releasing)return;
+ if(pendingHandoff&&!same)endHandoffWaiting("ended");
  const panel=ensureWebView(assistant);
  if(!panel)return;
  panel.classList.add("browser-handoff");panel.setAttribute("aria-live","polite");
@@ -1895,10 +2030,23 @@ function renderBrowserHandoff(assistant,payload){
  open.addEventListener("click",()=>window.open(liveUrl.href,"_blank","noopener,noreferrer"));
  const done=document.createElement("button");done.type="button";done.className=waiting?"secondary handoff-return":"button-primary";
  if(waiting){
-  done.textContent="Jag är klar";done.addEventListener("click",()=>releaseHandoff("Klar"));
+  done.textContent="Jag är klar";done.addEventListener("click",()=>{
+   if(activeChatController)return releaseHandoff("Klar");
+   // A disconnected stream needs the same explicit continuation as the composer.
+   if($("#commandInput").value.trim()){toast("Skicka eller rensa din instruktion i chatten först.");return;}
+   $("#commandForm").requestSubmit();
+  });
   const stop=document.createElement("button");stop.type="button";stop.className="handoff-cancel";stop.textContent="Avbryt uppdraget";
-  stop.addEventListener("click",()=>{endHandoffWaiting("ended");stopActiveRun();});panel._stop=stop;
-  panel._status.textContent="Du loggar in direkt hos webbplatsen. Dina lösenord visas inte för NyaNinja.";
+  stop.addEventListener("click",()=>{
+   endHandoffWaiting("ended");
+   // stopActiveRun no-ops without a local AbortController; still stop a hosted live run.
+   if(activeChatController)stopActiveRun();
+   else if(liveCursor?.missionId===(payload.missionId||activeMissionId)){
+    fetch(liveRunPath(liveCursor.missionId)+"/stop",{method:"POST",headers:{"x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",keepalive:true}).catch(()=>{});
+    liveCursor=null;
+   }
+  });panel._stop=stop;
+  panel._status.textContent="Välj ett fält i webbvyn och använd Skriv här. Skriv aldrig lösenord i chatten.";
   setTurnClockPaused(assistant._turn,true);
   pendingHandoff={missionId:payload.missionId||activeMissionId,handoffId:payload.handoffId||null,assistant,card:panel};setHandoffWaiting(true);
  }else{
@@ -2528,7 +2676,9 @@ function showChatAsset(assistant,asset){
 }
 function finishChatResponse(assistant,body,meta,{recovered=false}={}){
  lastTurnReadyForContinuation=["completed","completed_with_caveat"].includes(meta?.status);
- if(pendingHandoff?.assistant===assistant)endHandoffWaiting("ended");
+ // The owner may still hold the browser after the stream ends. Keep that card until
+ // release, cancel, or an explicit Mission change — not until a plain done frame.
+ if(pendingHandoff?.assistant===assistant&&pendingHandoff.card?.dataset.state!=="waiting")endHandoffWaiting("ended");
  if(body._renderTimer)clearTimeout(body._renderTimer);if(body._frame)cancelAnimationFrame(body._frame);body._renderTimer=0;body._frame=0;
  body.classList.remove("is-draft");
  renderChatMarkdown(body,typeof meta.answer==="string"?normalizeChatSpacing(meta.answer):body._raw?draftText(body._raw):chatBodyText(body));
@@ -3262,6 +3412,7 @@ async function openSavedMission(missionId){
  if(typeof missionId!=="string"||!missionLibraryMissions.some(item=>item.missionId===missionId))return;
  setMissionLocation(missionId);
  if(missionId===activeMissionId&&$("#chatLog").classList.contains("active")){afterMenuChoice();return;}
+ endHandoffWaiting("ended");
  const previousMissionId=activeMissionId;
  activeMissionId=missionId;announceMissionReplayContext();try{localStorage.setItem(missionStorageKey,activeMissionId);localStorage.setItem(missionConfirmationKey,activeMissionId);}catch{}
  chatHistory.length=0;$("#chatLog").replaceChildren();$("#chatLog").classList.remove("active");setGameLibraryOpen(false);resetProgress();buildBoard.clear();
@@ -3280,6 +3431,7 @@ async function openSavedMission(missionId){
 }
 function startNewMission({quiet=false}={}){
  if($("#commandForm").classList.contains("busy")){toast("Vänta tills den aktiva körningen är klar.");return;}
+ endHandoffWaiting("ended");
  setMissionLocation(null);
  const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);
  activeMissionId=crypto.randomUUID?crypto.randomUUID():[...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");
@@ -3549,7 +3701,7 @@ $("#commandForm").addEventListener("submit",async e=>{
   if(!await releaseHandoff(text,{silent:!listening}))return;
   input.value="";fitComposer();
   if(listening)return;
-  endHandoffWaiting("released");
+  endHandoffWaiting("sent");
   message=text;
  }
  if((!message&&!pendingScreenshot)||form.classList.contains("busy"))return;
@@ -3629,6 +3781,7 @@ function studioHasContent(){
 }
 function setStudioOpen(open,{auto=false}={}){
  if(auto&&open&&(studioDismissed||mobileChatQuery.matches))return;
+ if(!open)liveKeyboard.clear();
  const toggle=$("#studioToggle");
  $("#studio").classList.toggle("studio-open",open);
  toggle.setAttribute("aria-expanded",open?"true":"false");
@@ -3784,7 +3937,7 @@ document.addEventListener("keydown",e=>{
 void Promise.resolve(window.nyaNinjaWorkspaceReady).catch(()=>null).then(()=>restoreChatSession()).then(async()=>{renderProjectTitle();await resumeFreshProjectDraft();await loadMissionLibrary();workspacePanel.refresh();window.nyaNinjaRememberWorkspaceActive?.();});
 let sharedFollowBusy=false,sharedChatFingerprint="";
 function studioIdleForSharedFollow(){
- if($("#commandForm")?.classList.contains("busy"))return false;
+ if(pendingHandoff||$("#commandForm")?.classList.contains("busy"))return false;
  const input=$("#commandInput");
  if(input&&document.activeElement===input&&String(input.value||"").trim())return false;
  return true;

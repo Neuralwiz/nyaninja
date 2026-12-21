@@ -3277,20 +3277,30 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         const initialEvents = await projectCoordinator.listMissionEvents({ projectId, missionId }).catch(() => null);
         if (!Array.isArray(initialEvents)) return { handoffRequired: false, status: 'failed', reason: 'BROWSER_HANDOFF_MISSION_STATE_UNAVAILABLE' };
         const baseline = initialEvents.length;
-        const findReply = events => Array.isArray(events) ? events.find(event =>
-          event?.type === 'mission.message_received' && event.actor?.id === 'studio-handoff' &&
-          (event.payload?.handoffId === handoffId || (!event.payload?.handoffId && Number.isSafeInteger(event.seq) && event.seq > baseline)) &&
-          typeof event.payload?.message === 'string'
-        ) : null;
-        emit({ type: 'browser.handoff', handoffId, url: target.url, pageUrl: target.pageUrl, title: target.title, reason, waiting: true, missionId });
+        // Prefer the latest matching owner reply. Exact handoffId wins; id-less replies
+        // only count after this attempt's baseline (legacy Studio clients).
+        const findReply = events => {
+          if (!Array.isArray(events)) return null;
+          let legacy = null;
+          for (let index = events.length - 1; index >= 0; index--) {
+            const event = events[index];
+            if (event?.type !== 'mission.message_received' || event.actor?.id !== 'studio-handoff') continue;
+            if (typeof event.payload?.message !== 'string') continue;
+            if (event.payload?.handoffId === handoffId) return event;
+            if (legacy == null && event.payload?.handoffId == null &&
+                Number.isSafeInteger(event.seq) && event.seq > baseline) legacy = event;
+          }
+          return legacy;
+        };
         // A Worker/DO restart may replay this exact tool call. Match the durable owner reply
-        // by deterministic handoff identity instead of only watching events after this attempt.
+        // before opening Live View again so Studio never flashes a second waiting card.
         const priorReply = findReply(initialEvents);
         if (priorReply) {
           const ownerMessage = priorReply.payload.message.trim().slice(0, 1000);
-          emit({ type: 'browser.handoff_released', handoffId, ownerMessage, waitedMs: 0, recovered: true });
+          emit({ type: 'browser.handoff_released', missionId, handoffId, ownerMessage, waitedMs: 0, recovered: true });
           return { handoffRequired: true, status: 'released', handoffId, ownerMessage, waitedMs: 0, pageUrl: target.pageUrl, title: target.title, reason, recovered: true };
         }
+        emit({ type: 'browser.handoff', handoffId, url: target.url, pageUrl: target.pageUrl, title: target.title, reason, waiting: true, missionId });
         const started = Date.now();
         let lastNotice = started;
         while (Date.now() - started < HANDOFF_WAIT_MS) {
@@ -3300,7 +3310,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           const reply = findReply(events);
           if (reply) {
             const ownerMessage = reply.payload.message.trim().slice(0, 1000);
-            emit({ type: 'browser.handoff_released', handoffId, ownerMessage, waitedMs: Date.now() - started });
+            emit({ type: 'browser.handoff_released', missionId, handoffId, ownerMessage, waitedMs: Date.now() - started });
             return { handoffRequired: true, status: 'released', handoffId, ownerMessage, waitedMs: Date.now() - started, pageUrl: target.pageUrl, title: target.title, reason };
           }
           if (Date.now() - lastNotice >= 20_000) { lastNotice = Date.now(); emit({ type: 'browser.handoff_waiting', waitedMs: Date.now() - started }); }
@@ -5970,7 +5980,10 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
               if (event.waiting === true) send('status', { phase: 'handoff_waiting', tone: 'warning', label: 'Väntar på dig i webbläsaren · skriv "klar" när du är färdig' });
             }
             else if (event.type === 'browser.handoff_waiting') send('status', { phase: 'handoff_waiting', tone: 'warning', label: 'Väntar på dig i webbläsaren · ' + Math.max(1, Math.round((event.waitedMs ?? 0) / 60000)) + ' min' });
-            else if (event.type === 'browser.handoff_released') send('handoff_released', { message: String(event.ownerMessage ?? '').slice(0, 200) }), send('status', { phase: 'handoff_released', tone: 'success', label: 'Du är klar · NyaNinja tar över igen' });
+            else if (event.type === 'browser.handoff_released') {
+              send('handoff_released', { missionId: event.missionId, handoffId: event.handoffId, message: String(event.ownerMessage ?? '').slice(0, 200) });
+              send('status', { phase: 'handoff_released', tone: 'success', label: 'Du är klar · NyaNinja tar över igen' });
+            }
             else if (event.type === 'workspace.snapshot_started') send('status', { phase: 'workspace_snapshot', tone: 'working', label: 'Läser projektets gemensamma arbetsyta' });
             else if (event.type === 'workspace.snapshot_ready') send('status', { phase: 'workspace_snapshot_ready', tone: 'working', label: 'Arbetsyta redo · ' + event.fileCount + ' filer · revision ' + event.revision });
             else if (event.type === 'execution.terminal_started') send('status', { phase: 'terminal_started', tone: 'working', label: 'Startar Linux-terminalen' });

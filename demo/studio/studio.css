@@ -1985,6 +1985,52 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
 .studio.preview-expanded .project-preview .preview-exit { left: max(12px, env(safe-area-inset-left, 0px)); right: auto; transform: none; }
 .studio.preview-expanded .project-preview .preview-expand { right: max(12px, env(safe-area-inset-right, 0px)); left: auto; transform: none; }
 .studio.preview-expanded .project-preview .play-chat-toggle { left: 50%; right: auto; transform: translateX(-50%); }
+/* Live View streams pixels. Keep the native editor outside the remote frame,
+   in its own row even when the preview is expanded. */
+.studio .project-preview.active.browser-live {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 8px;
+  padding: 8px 10px max(10px, env(safe-area-inset-bottom, 0px));
+}
+.studio.preview-expanded .project-preview.browser-live { padding-top: max(8px, var(--safe-top)); }
+.project-preview.active.browser-live iframe { height: auto; align-self: stretch; min-width: 0; }
+.studio .project-preview.active.browser-live :is(.preview-exit, .preview-expand, .play-chat-toggle, .preview-state) {
+  position: static;
+  transform: none;
+  min-height: 44px;
+}
+.studio .project-preview.browser-live .play-chat-toggle { justify-self: center; }
+.studio .project-preview.browser-live:has(.play-chat-toggle:not([hidden])) .preview-state { display: none; }
+.studio .project-preview.browser-live .preview-exit-full { display: none; }
+.studio .project-preview.browser-live .preview-exit-short { display: inline; }
+.live-keyboard:not([hidden]) {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 8px;
+}
+.live-keyboard label { grid-column: 1 / -1; color: var(--text-2); font-size: var(--fs-sm); }
+.live-keyboard input {
+  min-width: 0;
+  height: 44px;
+  border: 1px solid var(--line-3);
+  border-radius: 12px;
+  padding: 0 12px;
+  background: var(--ink-2);
+  color: var(--text-1);
+  font-size: 16px;
+}
+.live-keyboard button { min-height: 44px; padding: 0 16px; border-radius: 12px; background: var(--primary); color: var(--on-primary); font-weight: 600; }
+.live-keyboard button:disabled { background: var(--ink-3); color: var(--text-3); }
+html.keyboard-open .studio.studio-open .scene:has(.browser-live.active) {
+  top: var(--vvtop);
+  bottom: auto;
+  height: var(--vvh);
+  animation: none;
+}
+html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0; padding-block: 4px; }
 .preview-state {
   position: absolute;
   z-index: 4;

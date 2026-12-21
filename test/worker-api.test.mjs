@@ -3819,6 +3819,9 @@ test('browser handoff freezes the same run until the owner says "klar", then con
     assert.ok(released, 'a handoff event was streamed');
     assert.match(streamed, /Väntar på dig i webbläsaren/);
     assert.match(streamed, /event: handoff_released/);
+    const confirmation = JSON.parse(/event: handoff_released\n(?:id: \d+\n)?data: (.+)/.exec(streamed)[1]);
+    assert.equal(confirmation.handoffId, handoffId);
+    assert.equal(confirmation.missionId, 'guard-mission-0001');
     assert.match(streamed, /Du är klar · NyaNinja tar över igen/);
     assert.equal(xaiCalls.length, 2, 'the same run continued after the owner replied');
     const toolOutput = JSON.stringify(xaiCalls[1].input.find(item => item.type === 'function_call_output' && item.call_id === 'handoff-1'));

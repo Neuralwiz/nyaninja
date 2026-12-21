@@ -102,5 +102,7 @@ test('browser_handoff exposes and reuses the stable retry id in its tool contrac
   assert.ok(source.includes("handoffId: { type: 'string', pattern: '^handoff_[a-f0-9]{32}$', maxLength: 40 }"));
   assert.ok(source.includes("handoffId: requestedHandoffId"));
   assert.match(source, /status: 'still_waiting', handoffId,/);
+  assert.match(source, /Match the durable owner reply\s+\/\/ before opening Live View again/,
+    'a recovered handoff must not open a second waiting Live View card');
   assert.ok(source.includes('exact same handoffId'));
 });

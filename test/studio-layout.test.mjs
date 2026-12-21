@@ -688,9 +688,10 @@ test("Browser handoff is a calm owner action with a concise destination and same
   assert.match(appScript, /Din tur i webbläsaren/);
   assert.match(appScript, /Logga in eller slutför steget i webbläsaren/);
   assert.match(appScript, /new URL\(payload\.pageUrl\|\|liveUrl\.href\)\.hostname/);
-  assert.match(appScript, /liveUrl\.pathname="\/ui\/view";liveUrl\.searchParams\.set\("mode","tab"\)/, "handoff opens the clean, full-page interactive Live View instead of DevTools panels");
+  assert.match(appScript, /function normalizeBrowserLiveViewUrl\(raw\)/, "handoff normalizes Live View without dropping signed wss/jwt query params");
+  assert.match(appScript, /target\.pathname="\/ui\/view"/, "handoff opens the clean, full-page interactive Live View instead of DevTools panels");
   assert.match(appScript, /function showBrowserLiveView\(liveUrl,pageUrl\)/);
-  assert.match(appScript, /target\.origin!=="https:\/\/live\.browser\.run"/);
+  assert.match(appScript, /origin!=="https:\/\/live\.browser\.run"/);
   assert.match(appScript, /ownerStillHoldsBrowser\(signal\)/);
   assert.match(appScript, /className="button-primary handoff-takeover"/);
   assert.match(appScript, /releaseHandoff\("Klar"\)/);

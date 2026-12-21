@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { mkdir, readFile } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright';
+import { chromium, webkit } from 'playwright';
 import { WEB_DESIGN_AUDIT_EXPRESSION, webDesignFindings } from '../src/core/web-design-audit.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -26,7 +26,8 @@ const server = createServer(async (req, res) => {
 });
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 const base = 'http://127.0.0.1:' + server.address().port + '/';
-const browser = await chromium.launch(process.env.STUDIO_SMOKE_CHROME ? { executablePath: process.env.STUDIO_SMOKE_CHROME, args: ['--no-sandbox'] } : {});
+const chromiumBrowser = await chromium.launch(process.env.STUDIO_SMOKE_CHROME ? { executablePath: process.env.STUDIO_SMOKE_CHROME, args: ['--no-sandbox'] } : {});
+const browser = process.env.STUDIO_SMOKE_WEBKIT === '1' ? await webkit.launch() : chromiumBrowser;
 const failures = [];
 const check = (name, ok, detail = '') => { console.log((ok ? 'PASS ' : 'FAIL ') + name + (detail ? ' · ' + detail : '')); if (!ok) failures.push(name); };
 // An iOS-like visual viewport the test can drive: height shrinks when the keyboard opens, offsetTop when Safari pans.
@@ -51,6 +52,7 @@ try {
   await page.locator('#commandInput').tap();
   for (const [label, keyboard, panned] of [['keyboard open', 336, 0], ['keyboard open and page panned by Safari', 336, 110]]) {
     await page.evaluate(([k, p]) => window.__keyboard(k, p), [keyboard, panned]);
+    await page.waitForFunction(top => document.documentElement.style.getPropertyValue('--vvtop') === top + 'px', panned, { timeout: 2000 });
     await page.waitForTimeout(120);
     const m = await page.evaluate(() => { const op = document.querySelector('#operator').getBoundingClientRect(), input = document.querySelector('#commandInput').getBoundingClientRect(), head = document.querySelector('.studio-header').getBoundingClientRect(), vv = window.visualViewport;
       return { opBottom: Math.round(op.bottom), opTop: Math.round(op.top), inputBottom: Math.round(input.bottom), visibleTop: vv.offsetTop, visibleBottom: vv.offsetTop + vv.height, headerTop: Math.round(head.top), open: document.documentElement.classList.contains('keyboard-open') }; });
@@ -117,6 +119,84 @@ try {
   check('play-chat composer stays above the phone keyboard', playChatKeyboard.open && playChatKeyboard.inputVisible && playChatKeyboard.opBottom <= playChatKeyboard.visibleBottom + 1, JSON.stringify(playChatKeyboard));
   await page.screenshot({ path: OUTPUT + '/phone-play-chat-keyboard.png' });
   await page.evaluate(() => window.__keyboard(0, 0));
+  await page.evaluate(() => closeProjectPreview());
+
+  // Model the provider boundary, not the text insertion: deliver the actual
+  // command to a second Chromium page, with a real focused form field.
+  const remote = await chromiumBrowser.newPage();
+  await remote.setContent('<form><input id="destination"><button>Submit</button></form>');
+  await remote.locator('#destination').focus();
+  const cdp = await remote.context().newCDPSession(remote);
+  const commands = [];
+  let connections = 0, disconnects = 0;
+  await page.route('https://live.browser.run/**', route => route.fulfill({
+    contentType: 'text/html', body: '<canvas tabindex="0"></canvas>'
+  }));
+  await page.routeWebSocket('wss://live.browser.run/api/devtools/browser/session-1/page/ABC123?jwt=fixture', socket => {
+    connections++;
+    socket.onClose(() => { disconnects++; });
+    socket.onMessage(async data => {
+      const { id, method, params } = JSON.parse(data);
+      commands.push(method);
+      if (method !== 'Input.insertText') return socket.close();
+      const result = await cdp.send('Input.insertText', { text: params.text });
+      if (commands.length === 2) return socket.close();
+      socket.send(JSON.stringify({ id, result }));
+    });
+  });
+  await page.evaluate(() => {
+    startNewMission();
+    const assistant = addChatMessage('assistant', '', { streaming: true });
+    renderBrowserHandoff(assistant, {
+      missionId: activeMissionId, waiting: true, handoffId: 'handoff_' + '1'.repeat(32),
+      url: 'https://live.browser.run/ui/inspector?wss=live.browser.run/api/devtools/browser/session-1/page/ABC123?jwt=fixture',
+      pageUrl: 'https://example.org/'
+    });
+  });
+  await page.locator('.handoff-takeover').tap();
+  await page.frameLocator('#projectPreviewFrame').locator('canvas').tap();
+  const editor = page.locator('#liveText');
+  await editor.tap();
+  check('takeover focuses a native masked input outside the chat', await editor.evaluate(el =>
+    el === document.activeElement && el.type === 'password' && !el.form && el.autocomplete === 'off'));
+  await page.evaluate(() => window.__keyboard(336, 110));
+  await page.waitForTimeout(150);
+  await page.screenshot({ path: OUTPUT + '/phone-webagent-keyboard.png' });
+  const liveLayout = await page.evaluate(() => {
+    const rect = selector => document.querySelector(selector).getBoundingClientRect().toJSON();
+    return { frame: rect('#projectPreviewFrame'), input: rect('#liveText'), insert: rect('#liveInsert'), bar: rect('#liveKeyboard'),
+      top: visualViewport.offsetTop, bottom: visualViewport.offsetTop + visualViewport.height, width: innerWidth };
+  });
+  check('remote field and Insert stay visible above a panned keyboard', liveLayout.frame.bottom <= liveLayout.bar.top &&
+    [liveLayout.frame, liveLayout.input, liveLayout.insert].every(rect =>
+      rect.top >= liveLayout.top && rect.bottom <= liveLayout.bottom + 1 && rect.height >= 44 && rect.right <= liveLayout.width), JSON.stringify(liveLayout));
+  const sample = ' blåbär ÅÄÖ ✨ ';
+  await page.keyboard.insertText(sample);
+  await editor.press('Enter');
+  check('Enter cannot submit the remote form or the chat', !commands.length && await page.inputValue('#commandInput') === '');
+  await editor.tap();
+  await page.locator('#liveInsert').tap({ timeout: 5000 });
+  await page.waitForFunction(() => document.querySelector('#liveKeyboardHint').textContent.includes('Kontrollera texten'), null, { timeout: 5000 });
+  check('one explicit insertion preserves whitespace and Unicode in the remote field',
+    commands.join() === 'Input.insertText' && await remote.inputValue('#destination') === sample);
+  check('draft cleared and absent from chat and storage', await editor.inputValue() === '' && await page.evaluate(value =>
+    ![document.querySelector('#chatLog').textContent, JSON.stringify(localStorage), JSON.stringify(sessionStorage)].some(text => text.includes(value)), sample));
+  await page.evaluate(() => window.__keyboard(0, 0));
+  await editor.fill('test');
+  await page.locator('#liveInsert').tap();
+  await page.waitForFunction(() => document.querySelector('#liveKeyboardHint').textContent.includes('Ingen bekräftelse'), null, { timeout: 5000 });
+  check('uncertain insert is cleared without reconnecting or replaying', connections === 1 && commands.length === 2 &&
+    await editor.inputValue() === '' && await remote.inputValue('#destination') === sample + 'test');
+  await editor.fill('unsent');
+  await page.waitForFunction(() => !document.querySelector('#liveInsert').disabled, null, { timeout: 5000 });
+  await page.evaluate(() => renderBrowserHandoff(pendingHandoff.assistant, { released: true, handoffId: 'handoff_' + '2'.repeat(32) }));
+  check('stale release does not affect the current takeover', await editor.inputValue() === 'unsent');
+  await page.evaluate(() => renderBrowserHandoff(pendingHandoff.assistant, { released: true, handoffId: pendingHandoff.handoffId }));
+  await page.waitForTimeout(150);
+  check('release discards the draft, closes input and restores the project sandbox', connections === 2 && disconnects >= 1 && commands.length === 2 &&
+    await editor.isHidden() && await editor.inputValue() === '' && await page.locator('#projectPreviewFrame').evaluate(frame =>
+      frame.src === 'about:blank' && !frame.sandbox.contains('allow-same-origin')));
+  await remote.close();
   check('no page errors', errors.length === 0, errors.join(' | '));
   await page.close();
 
@@ -131,6 +211,10 @@ try {
   const findings = webDesignFindings(audits);
   const blocking = findings.issues.filter(i => ['DESIGN_CONTRAST_LOW', 'DESIGN_TOUCH_TARGET_SMALL', 'DESIGN_TEXT_TOO_SMALL', 'DESIGN_HORIZONTAL_OVERFLOW'].includes(i.code));
   check('Studio passes contrast, touch size, text size and overflow on phone and desktop', blocking.length === 0, JSON.stringify(blocking));
-} finally { await browser.close(); server.close(); }
+} finally {
+  if (browser !== chromiumBrowser) await browser.close();
+  await chromiumBrowser.close();
+  server.close();
+}
 console.log(failures.length ? 'FAILED: ' + failures.join(', ') : 'ALL PASS');
 process.exit(failures.length ? 1 : 0);

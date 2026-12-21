@@ -312,9 +312,11 @@ test('live game capture only accepts an exact in-flight request, never a cached 
   const end = source.indexOf('/** A preview error', start);
   const sent = [];
   const frame = { src: 'https://example.test/preview?revision=1', contentWindow: { postMessage: message => sent.push(message) } };
+  let live = false;
+  const preview = { classList: { contains: name => name === 'browser-live' && live } };
   let timer = null, serial = 0;
   const api = new Function('$', 'previewSessionActive', 'crypto', 'setTimeout', 'clearTimeout', source.slice(start, end) + '\nreturn { captureOpenPreviewShot,acceptPreviewCapture,cancelPreviewCapture,change:()=>{previewGeneration++;cancelPreviewCapture();} };')(
-    () => frame, () => true, { randomUUID: () => 'request-' + ++serial }, callback => (timer = callback, 1), () => { timer = null; });
+    selector => selector === '#projectPreview' ? preview : frame, () => true, { randomUUID: () => 'request-' + ++serial }, callback => (timer = callback, 1), () => { timer = null; });
   const image = 'data:image/jpeg;base64,AA==';
   const first = api.captureOpenPreviewShot();
   assert.equal(api.acceptPreviewCapture({ type: 'nyaninja.preview.screenshot', image }), false);
@@ -330,6 +332,34 @@ test('live game capture only accepts an exact in-flight request, never a cached 
   const fourth = api.captureOpenPreviewShot();
   assert.equal(api.acceptPreviewCapture({ type: 'nyaninja.preview.capture_failed', captureId: sent[3].captureId }), true);
   assert.equal(await fourth, null);
+  live = true;
+  assert.equal(await api.captureOpenPreviewShot(), null);
+  assert.equal(sent.length, 4, 'owner takeover never receives a game screenshot request');
+});
+
+test('mobile keyboard only accepts a single signed Cloudflare page target', () => {
+  const start = source.indexOf('function liveKeyboardEndpoint(');
+  const end = source.indexOf('const liveKeyboard=', start);
+  const helpers = new Function(source.slice(start, end) + 'return { liveKeyboardEndpoint, normalizeBrowserLiveViewUrl };')();
+  const valid = 'live.browser.run/api/devtools/browser/session-1/page/ABC123?jwt=test';
+  const view = new URL('https://live.browser.run/ui/inspector?mode=devtools');
+  view.searchParams.set('wss', valid);
+  const normalized = helpers.normalizeBrowserLiveViewUrl(view.href);
+  assert.equal(normalized?.pathname, '/ui/view');
+  assert.equal(normalized?.searchParams.get('mode'), 'tab');
+  assert.equal(normalized?.searchParams.get('wss'), valid);
+  assert.equal(helpers.liveKeyboardEndpoint(normalized), 'wss://' + valid);
+  assert.equal(helpers.normalizeBrowserLiveViewUrl('https://live.browser.run/session/smoke-token')?.href,
+    'https://live.browser.run/session/smoke-token?mode=tab');
+  for (const raw of [valid.replace('live.browser.run', 'live.browser.run.example'), valid.replace('live.browser.run', 'live.browser.run@other.example'),
+    valid.replace('/page/ABC123', ''), valid.replace('/ABC123', '/..'), valid.replace('?jwt=test', ''), valid + '#fragment']) {
+    const bad = new URL(view);
+    bad.searchParams.set('wss', raw);
+    assert.equal(helpers.liveKeyboardEndpoint(bad), null);
+  }
+  for (const suffix of ['&wss=another', '&ws=another']) assert.equal(helpers.liveKeyboardEndpoint(new URL(view.href + suffix)), null);
+  view.hostname = 'other.example';
+  assert.equal(helpers.liveKeyboardEndpoint(view), null);
 });
 
 test('streamed assistant text follows the real response stream without a second typewriter delay', () => {

@@ -59,6 +59,11 @@
     <button type="button" class="preview-expand" id="expandProjectPreview" aria-pressed="false" aria-label="Utöka förhandsvisningen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H4v4M16 4h4v4M20 16v4h-4M4 16v4h4"/></svg><span>Utöka</span></button>
     <button type="button" class="play-chat-toggle" id="playChatToggle" hidden aria-pressed="false">Chatt</button>
     <div class="preview-state" id="previewState" data-tone="working">Förhandsvisning · laddar</div>
+    <div class="live-keyboard" id="liveKeyboard" hidden>
+      <label for="liveText" id="liveKeyboardHint" role="status"></label>
+      <input id="liveText" type="password" inputmode="text" enterkeyhint="done" maxlength="2048" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" aria-label="Skriv till valt fält i webbvyn" aria-describedby="liveKeyboardHint" placeholder="Skriv här" disabled>
+      <button type="button" id="liveInsert" disabled>Infoga</button>
+    </div>
   </div>
   <aside class="progress-panel" id="progressPanel" hidden role="tabpanel" aria-labelledby="workspaceTabProgress" tabindex="0">
     <p class="progress-cost" id="progressCost" hidden></p>
