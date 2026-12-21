@@ -189,8 +189,9 @@ export function chatReasoningEffort({ message = '' } = {}) {
 }
 
 export function chatAgentPolicy({ message = '', ownerGoal = '', modelProvider = 'xai', remainingHostMs = Infinity } = {}) {
-  const quickGame = isQuickBoundedGameRequest(message) && !isBrowserExecutionRequest(message);
-  const directKnowledge = isDirectKnowledgeQuestion(message);
+  const browserMission = isBrowserExecutionRequest(message) || isBrowserExecutionRequest(ownerGoal);
+  const quickGame = isQuickBoundedGameRequest(message) && !browserMission;
+  const directKnowledge = !browserMission && isDirectKnowledgeQuestion(message) && (!ownerGoal || isDirectKnowledgeQuestion(ownerGoal));
   return runPolicy({
     maxSteps: quickGame ? 36 : directKnowledge ? 4 : 100,
     maxToolCalls: quickGame ? 56 : directKnowledge ? 2 : 300,
