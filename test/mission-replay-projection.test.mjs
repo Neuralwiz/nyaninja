@@ -47,6 +47,23 @@ test('Mission Replay snapshot projects only the selected mission from the verifi
   assert.equal(JSON.stringify(snapshot).includes('task-2'), false);
 });
 
+test('Mission Replay exposes a tool subject without leaking private tool payloads', async () => {
+  const runtime = createNyaNinjaRuntime({
+    runId: 'replay-subject-run',
+    projectId: 'project-alpha',
+    missionId: 'mission-alpha'
+  });
+  await runtime.journal.append({
+    kind: 'tool', name: 'github_inspect_public_source', status: 'ok',
+    input: { missionId: 'mission-alpha', repository: 'Neuralwiz/nyaninja', path: 'src/runner/worker-api.mjs', query: 'secret-query' },
+    output: { content: 'private file contents' }
+  });
+  const snapshot = await runtime.getMissionReplaySnapshot({ missionId: 'mission-alpha' });
+  assert.equal(snapshot.items[0].subject, 'Neuralwiz/nyaninja:src/runner/worker-api.mjs');
+  assert.equal(JSON.stringify(snapshot).includes('private file contents'), false);
+  assert.equal(JSON.stringify(snapshot).includes('secret-query'), false);
+});
+
 test('Mission Replay snapshot exposes bounded history and honest truncation', async () => {
   const runtime = await journalWithEntries();
   const snapshot = await createMissionReplaySnapshot({

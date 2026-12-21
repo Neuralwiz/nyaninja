@@ -41,7 +41,12 @@ function materializeToolsAvailable(coordinator) {
     typeof coordinator.importWorkspaceRepositorySnapshot === 'function';
 }
 
-async function inspectSnapshotSource(provider, { repository, ref, path, prefix = '', startLine = 1, lineCount = 200 } = {}, cache = null) {
+const SOURCE_QUERY = /^[^\u0000-\u001f\u007f]{3,80}$/;
+const SOURCE_SEARCH_FILE_LIMIT = 24;
+const SOURCE_SEARCH_MATCH_LIMIT = 12;
+const SOURCE_SEARCH_FILE_BYTES = 120_000;
+
+async function inspectSnapshotSource(provider, { repository, ref, path, prefix = '', query = null, startLine = 1, lineCount = 200 } = {}, cache = null) {
   if (typeof provider.createSnapshot !== 'function' || typeof provider.readSnapshotFile !== 'function') {
     throw new Error('GITHUB_AGENT_PROVIDER_INVALID');
   }
@@ -82,6 +87,43 @@ async function inspectSnapshotSource(provider, { repository, ref, path, prefix =
     };
   }
   const matches = manifest.files.filter(file => file.path.startsWith(prefix));
+  if (query != null) {
+    if (typeof query !== 'string' || !SOURCE_QUERY.test(query)) throw new Error('GITHUB_SOURCE_QUERY_INVALID');
+    const needle = query.toLowerCase();
+    const candidates = matches
+      .filter(file => Number.isSafeInteger(file.size) && file.size > 0 && file.size <= SOURCE_SEARCH_FILE_BYTES)
+      .slice(0, SOURCE_SEARCH_FILE_LIMIT);
+    const hits = [];
+    let scannedFiles = 0;
+    for (const file of candidates) {
+      let content = '';
+      try {
+        const read = await provider.readSnapshotFile({ snapshot, path: file.path });
+        content = typeof read?.content === 'string' ? read.content : '';
+      } catch {
+        continue;
+      }
+      scannedFiles += 1;
+      const lines = content.split(/\r?\n/);
+      for (let index = 0; index < lines.length; index += 1) {
+        if (!lines[index].toLowerCase().includes(needle)) continue;
+        hits.push({
+          path: file.path,
+          line: index + 1,
+          text: lines[index].trim().slice(0, 240)
+        });
+        if (hits.length >= SOURCE_SEARCH_MATCH_LIMIT) break;
+      }
+      if (hits.length >= SOURCE_SEARCH_MATCH_LIMIT) break;
+    }
+    return {
+      status: 'ok', repository: manifest.repository, commitSha: manifest.resolvedCommitSha,
+      manifestSha256: snapshot.manifestSha256, complete: manifest.complete, fileCount: manifest.fileCount,
+      query, prefix, matchingCount: matches.length, scannedFiles,
+      truncated: matches.length > candidates.length || hits.length >= SOURCE_SEARCH_MATCH_LIMIT,
+      matches: hits
+    };
+  }
   return {
     status: 'ok', repository: manifest.repository, commitSha: manifest.resolvedCommitSha,
     manifestSha256: snapshot.manifestSha256, complete: manifest.complete, fileCount: manifest.fileCount,
@@ -165,7 +207,7 @@ export function createGitHubPublicInspectTool({
   const provider = providerFactory();
   return Object.freeze({
     name: 'github_inspect_public_source',
-    description: 'Read confirmed-public GitHub source at an exact commit without a project GitHub connection. Use Neuralwiz/nyaninja for NyaNinja’s own codebase. Omit path to list the first 100 manifest paths matching prefix; provide path to read a verified text file in bounded line ranges (startLine, lineCount). Private, missing or unconfirmed repositories fail closed. Does not modify GitHub or the workspace, and does not import files.',
+    description: 'Read confirmed-public GitHub source at an exact commit without a project GitHub connection. Use Neuralwiz/nyaninja for NyaNinja’s own codebase. Omit path to list the first 100 manifest paths matching prefix; provide path to read a verified text file in bounded line ranges (startLine, lineCount). Provide query to search file contents in a bounded prefix; a filename list is not a content search. Private, missing or unconfirmed repositories fail closed. Does not modify GitHub or the workspace, and does not import files.',
     risk: 'read', version: '1.0.0', capabilities: ['github.repositories.read'], effects: ['network.read'],
     concurrency: 'serial',
     inputSchema: {
@@ -175,14 +217,15 @@ export function createGitHubPublicInspectTool({
         ref: { type: 'string', maxLength: 255 },
         path: { type: 'string', maxLength: 512 },
         prefix: { type: 'string', maxLength: 512 },
+        query: { type: 'string', minLength: 3, maxLength: 80 },
         startLine: { type: 'integer', minimum: 1 },
         lineCount: { type: 'integer', minimum: 1, maximum: 400 }
       },
       required: ['repository'],
       additionalProperties: false
     },
-    execute: async ({ repository, ref, path, prefix = '', startLine = 1, lineCount = 200 } = {}) =>
-      inspectSnapshotSource(provider, { repository, ref, path, prefix, startLine, lineCount }, cache)
+    execute: async ({ repository, ref, path, prefix = '', query = null, startLine = 1, lineCount = 200 } = {}) =>
+      inspectSnapshotSource(provider, { repository, ref, path, prefix, query, startLine, lineCount }, cache)
   });
 }
 
@@ -299,13 +342,13 @@ export function createGitHubAgentTools({
     }),
     Object.freeze({
       name: 'github_inspect_source',
-      description: 'Read authorized repository source at an exact commit. Omit path to list the first 100 manifest paths matching prefix; provide path to read a verified text file in bounded line ranges (startLine, lineCount). Use the returned commit SHA for subsequent reads. Does not modify GitHub or the workspace.',
+      description: 'Read authorized repository source at an exact commit. Omit path to list the first 100 manifest paths matching prefix; provide path to read a verified text file in bounded line ranges (startLine, lineCount). Provide query to search file contents in a bounded prefix. Use the returned commit SHA for subsequent reads. Does not modify GitHub or the workspace.',
       risk: 'read', version: '1.0.0', capabilities: ['github.repositories.read'], effects: ['network.read'],
       concurrency: 'serial',
-      inputSchema: {type:'object',properties:{accountId:{type:'string',pattern:'^\\d{1,20}$'},repository:{type:'string',maxLength:201},ref:{type:'string',maxLength:255},path:{type:'string',maxLength:512},prefix:{type:'string',maxLength:512},startLine:{type:'integer',minimum:1},lineCount:{type:'integer',minimum:1,maximum:400}},required:['accountId','repository'],additionalProperties:false},
-      execute: async ({accountId,repository,ref,path,prefix='',startLine=1,lineCount=200}={})=>{
+      inputSchema: {type:'object',properties:{accountId:{type:'string',pattern:'^\\d{1,20}$'},repository:{type:'string',maxLength:201},ref:{type:'string',maxLength:255},path:{type:'string',maxLength:512},prefix:{type:'string',maxLength:512},query:{type:'string',minLength:3,maxLength:80},startLine:{type:'integer',minimum:1},lineCount:{type:'integer',minimum:1,maximum:400}},required:['accountId','repository'],additionalProperties:false},
+      execute: async ({accountId,repository,ref,path,prefix='',query=null,startLine=1,lineCount=200}={})=>{
         const {provider}=await resolveConnection(accountId);
-        return inspectSnapshotSource(provider, { repository, ref, path, prefix, startLine, lineCount });
+        return inspectSnapshotSource(provider, { repository, ref, path, prefix, query, startLine, lineCount });
       }
     })
   ];

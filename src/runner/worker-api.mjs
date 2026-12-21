@@ -5347,6 +5347,10 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
   )) return response(403, { ok: false, error: 'MISSION_CONTINUATION_GRANT_INVALID' });
   const headerKey = request.headers.get('x-nyaninja-project-key');
   if (headerKey != null && !/^[a-f0-9]{64}$/.test(headerKey)) return response(400, { ok: false, error: 'CHAT_PROJECT_KEY_INVALID' });
+  const delegationDepth = request.headers.get('x-nyaninja-delegation-depth') ?? body.delegationDepth ?? null;
+  if (delegationDepth != null && String(delegationDepth) !== '1') {
+    return response(403, { ok: false, error: 'DELEGATION_DEPTH_EXCEEDED' });
+  }
   const executionKey = headerKey ?? (body.projectId != null ? await resolveWorkspaceProjectKey(request, env, body.projectId) : null);
   if (body.projectId != null) {
     if (!executionKey) return response(401, { ok: false, error: 'PROJECT_ACCESS_KEY_REQUIRED' });
@@ -6229,6 +6233,10 @@ async function routeChat(request, env) {
   try { body = await readJson(request.clone(), CHAT_BODY_LIMIT); } catch { return handleXaiChat(request, env); }
   const projectId = typeof body?.projectId === 'string' && /^[a-f0-9]{32}$/.test(body.projectId) ? body.projectId : null;
   const missionId = typeof body?.missionId === 'string' && LIVE_MISSION_ID.test(body.missionId) ? body.missionId : null;
+  const delegationDepth = request.headers.get('x-nyaninja-delegation-depth') ?? body?.delegationDepth ?? null;
+  if (delegationDepth != null && String(delegationDepth) !== '1') {
+    return response(403, { ok: false, error: 'DELEGATION_DEPTH_EXCEEDED' });
+  }
   const headerKey = request.headers.get('x-nyaninja-project-key');
   const projectKey = (typeof headerKey === 'string' && /^[a-f0-9]{64}$/.test(headerKey) ? headerKey : null) ??
     (projectId ? await resolveWorkspaceProjectKey(request, env, projectId) : null);
@@ -6241,7 +6249,15 @@ async function routeChat(request, env) {
   const ip = request.headers.get('cf-connecting-ip') || 'unknown';
   const hosted = await liveRunHost(env, projectId, missionId).fetch('https://live-run/start', {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ url: request.url, headers: { 'cf-connecting-ip': ip, 'x-nyaninja-project-key': projectKey }, body })
+    body: JSON.stringify({
+      url: request.url,
+      headers: {
+        'cf-connecting-ip': ip,
+        'x-nyaninja-project-key': projectKey,
+        ...(delegationDepth != null ? { 'x-nyaninja-delegation-depth': String(delegationDepth) } : {})
+      },
+      body
+    })
   });
   const result = new Response(hosted.body, hosted);
   if (hosted.ok) result.headers.set('set-cookie', projectAccessCookieHeader(projectId, projectKey));

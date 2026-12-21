@@ -182,6 +182,39 @@ test('public source inspection needs no account and never returns credentials', 
   assert.doesNotMatch(JSON.stringify({ listed, read }), /token|authorization/i);
 });
 
+test('public source query searches verified file contents instead of filenames', async () => {
+  const reads = [];
+  const tool = createGitHubPublicInspectTool({
+    providerFactory: () => ({
+      createSnapshot: async () => ({
+        manifest: {
+          repository: 'Neuralwiz/nyaninja', resolvedCommitSha: 'a'.repeat(40), complete: true, fileCount: 2,
+          files: [
+            { path: 'README.md', size: 12, sha: 'b'.repeat(40) },
+            { path: 'src/runner/worker-api.mjs', size: 80, sha: 'c'.repeat(40) }
+          ]
+        },
+        manifestSha256: 'd'.repeat(64)
+      }),
+      readSnapshotFile: async ({ path }) => {
+        reads.push(path);
+        return {
+          content: path === 'src/runner/worker-api.mjs'
+            ? "if (url.pathname === '/health' && request.method === 'GET') {\n"
+            : 'NyaNinja studio\n',
+          verified: true, commitSha: 'a'.repeat(40), path
+        };
+      }
+    })
+  });
+  const found = await tool.execute({ repository: 'Neuralwiz/nyaninja', prefix: 'src/', query: "pathname === '/health'" });
+  assert.equal(found.matches.length, 1);
+  assert.equal(found.matches[0].path, 'src/runner/worker-api.mjs');
+  assert.equal(found.matches[0].line, 1);
+  assert.deepEqual(reads, ['src/runner/worker-api.mjs']);
+  await assert.rejects(tool.execute({ repository: 'Neuralwiz/nyaninja', query: 'x' }), /GITHUB_SOURCE_QUERY_INVALID/);
+});
+
 test('source diagnosis reports public read separately from a missing private connection', async () => {
   const tool = createGitHubSourceDiagnoseTool({
     projectId,
