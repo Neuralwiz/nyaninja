@@ -294,7 +294,40 @@ test('readability is judged from measurements in the running game, desktop and p
     phone: view({ player: { cssHeight: 14, viewportShare: 0.02, contrast: 1.1, colorDistance: 0.05 }, boss: { cssHeight: 520, viewportShare: 0.62 } })
   });
   assert.deepEqual(bad.issues, ['phone:player:TOO_SMALL:14px<28px', 'phone:player:LOW_CONTRAST:1.1', 'phone:boss:TOO_LARGE:62%']);
+  const oversized = readabilityFindings({
+    desktop: view({ player: { cssHeight: 280, viewportShare: 0.48, contrast: 4, colorDistance: 0.4 } }),
+    phone: view({ player: { cssHeight: 34, viewportShare: 0.04, contrast: 4.2, colorDistance: 0.5 } })
+  });
+  assert.deepEqual(oversized.issues, ['desktop:player:TOO_LARGE:48%']);
   assert.equal(READABILITY_RULES.phone.hero, 28);
+  assert.equal(READABILITY_RULES.maxShare, 0.42);
+});
+
+test('a rendered magenta frame or a sprite sheet fails the alpha claim', () => {
+  const claims = [{ id: 'sprite_alpha', scenario: 'global', label: 'y' }];
+  const clean = { render: { assets: [{ id: 'hero', kind: 'sprite', keyed: true, hadAlpha: true, issues: [] }] } };
+  const magenta = evaluateClaimLedger({
+    claims,
+    run: { status: 'completed', contract: true, renderedVisuals: { status: 'failed', magentaFrames: ['start'], findings: [{ label: 'start', issue: 'MAGENTA_KEY_VISIBLE', ratio: 0.22 }] }, scenarios: { move: { snaps: [{ state: clean }], shots: [] } } },
+    artifactDigest: digest
+  });
+  assert.equal(magenta.claims[0].reason, 'RENDERED_MAGENTA_BACKGROUND');
+  assert.equal(magenta.verdict, 'partial');
+  const sheet = evaluateClaimLedger({
+    claims,
+    run: { status: 'completed', contract: true, scenarios: { move: { snaps: [{ state: { render: { assets: [{ id: 'hero', kind: 'sprite', keyed: true, hadAlpha: true, issues: ['SPRITE_SHEET_LIKELY'] }] } } }], shots: [] } } },
+    artifactDigest: digest
+  });
+  assert.equal(sheet.claims[0].reason, 'SPRITE_SHEET_RENDERED');
+  const bare = evaluateClaimLedger({
+    claims: [{ id: 'game_starts', scenario: 'boot', label: 'start' }],
+    run: { status: 'completed', contract: true, pageLoaded: true, renderedVisuals: { status: 'failed', magentaFrames: ['phone'], findings: [{ label: 'phone', issue: 'MAGENTA_KEY_VISIBLE', ratio: 0.2 }] }, scenarios: { boot: { snaps: [{ state: { scene: 'play', player: { x: 1 } } }], shots: [] } } },
+    artifactDigest: digest
+  });
+  assert.equal(bare.claims.some(row => row.id === 'rendered_visuals' && row.status === 'failed'), true);
+  assert.equal(bare.verdict, 'partial');
+  assert.match(ledgerRepairBrief(bare), /magenta key background/);
+  assert.doesNotMatch(ledgerRepairBrief(bare), /All 1 claimed features are proven/);
 });
 
 test('the readability claim is asked for by art words, runs its own scenario and fails honestly', () => {

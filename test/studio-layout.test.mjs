@@ -287,6 +287,7 @@ test("Studio exposes an owner-scoped My Games shelf with a real preview launch a
   assert.match(html, /id="recentGames" hidden/);
   assert.match(html, /function renderRecentGames/);
   assert.match(html, /id="closeProjectPreview"/);
+  assert.match(html, /aria-label="Stäng förhandsvisningen"/);
   assert.match(html, /Stäng förhandsvisningen/);
   assert.match(html, /nyaninja\.hidden-workspace-game\.v1/);
   assert.match(html, /function closeProjectPreview/);
@@ -351,7 +352,7 @@ test("Studio restores menu focus and accounts for mobile safe-area insets", () =
 test("Launching a saved game opens Studio, and closing it gives a phone its chat back", () => {
   assert.match(html, /function showProjectPreview\(revision,artifactUrl=null\)\{\s*const hasRevision=Number\.isSafeInteger\(revision\)&&revision>=1;/);
   assert.match(html, /if\(!target&&hasRevision\)target=new URL\("\/v1\/projects\/"\+encodeURIComponent\(projectId\)\+"\/preview\?revision="\+revision,location\.origin\)\.href;\s*if\(!target\)return;\s*studioDismissed=false;setStudioOpen\(true\)/);
-  assert.match(html, /\$\("#projectPreview"\)\.classList\.remove\("active"\);\$\("#studioEmpty"\)\.hidden=studioHasContent\(\);showChatSurface\(\)/);
+  assert.match(html, /\$\("#projectPreview"\)\.classList\.remove\("active"\);syncPlayChatChrome\(\);\$\("#studioEmpty"\)\.hidden=studioHasContent\(\);showChatSurface\(\)/);
 });
 
 test("Continuing or improving a game never silently creates a new project", () => {
@@ -609,6 +610,8 @@ test("The project WebView is directly interactive and supports common login flow
 test("The project stage can take over the full viewport and keeps its own return controls", () => {
   assert.equal(decl(":root", "--studio-panel-width"), "clamp(440px, 52vw, 960px)");
   assert.ok(cssSource.includes(".studio.preview-expanded .scene { z-index: 35; inset: 0; width: auto; border: 0;"));
+  assert.match(cssSource, /\.studio\.preview-expanded\.play-chat-open \.scene \{ left: min\(420px, 38vw\); \}/);
+  assert.match(html, /id="playChatToggle"/);
   assert.match(html, /id="expandProjectPreview" aria-pressed="false"/);
   assert.match(html, /id="closeProjectPreview"/);
   assert.match(cssSource, /\.studio\.preview-expanded \.preview-exit \{ left: max\(12px, env\(safe-area-inset-left/);

@@ -1,6 +1,33 @@
 const sentence=s=>{const t=String(s);return t.charAt(0).toLocaleUpperCase("sv")+t.slice(1);};
 const $=s=>document.querySelector(s);let timer;
 let previewRevision=null,previewInspectionRevision=null,previewCaptureTimer=null,runtimeErrorTimer=null,pendingRuntimeError=null,autoInspectBusy=false,pendingInspection=null;
+let previewCapture=null,previewGeneration=0;
+function cancelPreviewCapture(){
+ if(previewCapture)previewCapture.finish(null);
+}
+function acceptPreviewCapture(data){
+ const job=previewCapture;
+ if(!job||data.captureId!==job.id)return false;
+ const frame=$("#projectPreviewFrame");
+ if(job.generation!==previewGeneration||job.url!==frame?.src||!previewSessionActive()){
+  job.finish(null);return false;
+ }
+ const image=data.type==="nyaninja.preview.screenshot"&&typeof data.image==="string"&&data.image.startsWith("data:image/jpeg;base64,")&&data.image.length<=900_000?data.image:null;
+ job.finish(image);return true;
+}
+async function captureOpenPreviewShot(){
+ if(!previewSessionActive())return null;
+ const frame=$("#projectPreviewFrame");
+ if(!frame?.contentWindow||!frame.src||frame.src==="about:blank"||previewCapture)return null;
+ return new Promise(resolve=>{
+  const job={id:crypto.randomUUID(),generation:previewGeneration,url:frame.src,finish:null};
+  let timer;
+  job.finish=image=>{if(previewCapture!==job)return;clearTimeout(timer);previewCapture=null;resolve(image);};
+  previewCapture=job;timer=setTimeout(()=>job.finish(null),1400);
+  try{frame.contentWindow.postMessage({type:"nyaninja.preview.capture",captureId:job.id},"*");}
+  catch{job.finish(null);}
+ });
+}
 /** A preview error is only ever *offered* for inspection. The inspection is a paid agent run, so it starts on a click. */
 function offerPreviewInspection(patch){
  pendingInspection={image:null,revision:previewRevision,error:null,...pendingInspection,...patch};
@@ -23,18 +50,42 @@ function setOperatorState(label,tone="working"){
  header.querySelector("span").textContent=text;
  header.dataset.idle=header.dataset.tone==="success"&&text==="Redo"?"true":"false";
 }
+function previewSessionActive(){return $("#projectPreview")?.classList.contains("active")===true;}
+function playChatViewportIsPhone(){return window.matchMedia("(max-width: 700px)").matches;}
+function syncPlayChatChrome(){
+ const studio=$("#studio"),toggle=$("#playChatToggle"),preview=previewSessionActive();
+ studio.classList.toggle("preview-active",preview);
+ if(!toggle)return;
+ const expanded=studio.classList.contains("preview-expanded");
+ toggle.hidden=!(preview&&(expanded||playChatViewportIsPhone()));
+ const open=studio.classList.contains("play-chat-open");
+ toggle.textContent=open?"Dölj chatten":"Chatt";
+ toggle.setAttribute("aria-pressed",open?"true":"false");
+ toggle.setAttribute("aria-label",open?"Dölj chatten":"Visa chatten");
+}
+function setPlayChatOpen(open){
+ const studio=$("#studio");
+ studio.classList.toggle("play-chat-open",open===true);
+ studio.classList.toggle("play-chat-hidden",open!==true);
+ syncPlayChatChrome();
+}
 function setPreviewExpanded(expanded){
  const studio=$("#studio"),button=$("#expandProjectPreview");
  studio.classList.toggle("preview-expanded",expanded);
  button.setAttribute("aria-pressed",expanded?"true":"false");
  button.setAttribute("aria-label",expanded?"Återställ förhandsvisningen":"Utöka förhandsvisningen");
  button.querySelector("span").textContent=expanded?"Återställ":"Utöka";
+ if(expanded)setPlayChatOpen(!playChatViewportIsPhone());
+ else if(previewSessionActive()&&playChatViewportIsPhone())setPlayChatOpen(false);
+ else syncPlayChatChrome();
 }
 function closeProjectPreview(){
- setPreviewExpanded(false);$("#projectPreview").classList.remove("active");$("#studioEmpty").hidden=studioHasContent();showChatSurface();$("#projectPreviewFrame").src="about:blank";previewRevision=null;previewInspectionRevision=null;pendingRuntimeError=null;clearTimeout(previewCaptureTimer);clearTimeout(runtimeErrorTimer);clearPreviewInspectionOffer();
+ previewGeneration++;cancelPreviewCapture();
+ setPreviewExpanded(false);$("#studio").classList.remove("preview-active","play-chat-open","play-chat-hidden");$("#projectPreview").classList.remove("active");syncPlayChatChrome();$("#studioEmpty").hidden=studioHasContent();showChatSurface();$("#projectPreviewFrame").src="about:blank";previewRevision=null;previewInspectionRevision=null;pendingRuntimeError=null;clearTimeout(previewCaptureTimer);clearTimeout(runtimeErrorTimer);clearPreviewInspectionOffer();
 }
 $("#closeProjectPreview").addEventListener("click",closeProjectPreview);
 $("#expandProjectPreview").addEventListener("click",()=>setPreviewExpanded(!$("#studio").classList.contains("preview-expanded")));
+$("#playChatToggle")?.addEventListener("click",()=>setPlayChatOpen(!$("#studio").classList.contains("play-chat-open")));
 function projectArtifactUrl(artifactUrl,digest=null){
  if(typeof artifactUrl==="string"&&artifactUrl.length<=2048){
   try{
@@ -53,10 +104,12 @@ function showProjectPreview(revision,artifactUrl=null){
  if(!target&&hasRevision)target=new URL("/v1/projects/"+encodeURIComponent(projectId)+"/preview?revision="+revision,location.origin).href;
  if(!target)return;
  studioDismissed=false;setStudioOpen(true);
+ const keepPlayChat=previewSessionActive()&&$("#studio").classList.contains("play-chat-open");
  const revisionKey=hasRevision?revision:null;
  const frame=$("#projectPreviewFrame");
- if(previewRevision===revisionKey&&frame.src===target&&$("#projectPreview").classList.contains("active"))return;
- previewRevision=revisionKey;$("#projectPreview").classList.add("active");
+ if(previewRevision===revisionKey&&frame.src===target&&$("#projectPreview").classList.contains("active")){syncPlayChatChrome();return;}
+ previewGeneration++;cancelPreviewCapture();previewRevision=revisionKey;$("#projectPreview").classList.add("active");
+ if(playChatViewportIsPhone())setPlayChatOpen(keepPlayChat);else syncPlayChatChrome();
  workspacePanel.show("preview");
  const label=target.includes("/artifacts/")?"Öppnar byggd version":"Startar källkodsförhandsvisning";
  setPreviewState(label+(hasRevision?" · revision "+revision:""));
@@ -64,7 +117,11 @@ function showProjectPreview(revision,artifactUrl=null){
 }
 window.addEventListener("message",event=>{
  const frame=$("#projectPreviewFrame");
- if(event.source!==frame.contentWindow||!event.data||typeof event.data.type!=="string")return;
+ if(event.source!==frame.contentWindow||!event.data||typeof event.data.type!=="string"||!previewSessionActive())return;
+ // Correlated captures are ephemeral chat context, not a runtime-health or repair receipt.
+ if(typeof event.data.captureId==="string"&&(event.data.type==="nyaninja.preview.screenshot"||event.data.type==="nyaninja.preview.capture_failed")){
+  acceptPreviewCapture(event.data);return;
+ }
  if(event.data.type==="nyaninja.preview.ready"){
   if(event.data.artifact===true){
    setPreviewState(event.data.hasCanvas?"Byggd spelversion · hämtar livebild":"Byggd förhandsvisning öppen", "success");
@@ -242,6 +299,12 @@ function startsFreshGameFromStartScreen(message){
  if(/\b(?:spel[- ]?läge|game[- ]?mode|level|feature|karaktär|character)\b/i.test(value))return false;
  return /(?:skapa|bygg(?:a)?|gör|create|build|make)\s+(?:ett\s+|a\s+)?(?:originellt\s+|original\s+)?(?:nytt\s+|new\s+)?(?:spel|game)(?![-\s]+(?:läge|mode|level|feature|karaktär|character)\b)/i.test(value);
 }
+function refersToCurrentGame(message){
+ return /\b(?:spelet|spelets|karaktären|karaktärerna|karaktärernas|bakgrunden|striden|striderna|this game|the current game|the game|this character|the characters|the background)\b/i.test(String(message||""));
+}
+function repairsCurrentGame(message){
+ return refersToCurrentGame(message)&&/\b(?:fixa|reparera|rätta|ta bort|fix|repair|remove)\b/i.test(String(message||""));
+}
 function leftoverNamedProjectOnStartScreen(){
  const stored=knownProjects().find(item=>item.id===projectId)?.title||"";
  return startScreenActive()&&Boolean(stored)&&!activeMissionId&&!pendingHandoff;
@@ -275,8 +338,8 @@ function submitNewProjectPrompt(message,resumed=false){
   startNewProject({prompt:message});return false;
  }
  // A leftover titled project on the start screen is previous work, not the default home for a new prompt.
- // Stay only when the owner names that project, already opened a conversation, or started a new chat in it.
- if(message&&leftoverNamedProjectOnStartScreen()&&!promptNamesCurrentProject(message)){
+ // Stay when the owner names that project, continues it, repairs the open game, or already has its preview open.
+ if(message&&leftoverNamedProjectOnStartScreen()&&!promptNamesCurrentProject(message)&&!continuesCurrentProject(message)&&!previewSessionActive()&&!repairsCurrentGame(message)){
   if(pendingScreenshot){toast("Öppna ett nytt projekt först och bifoga bilden där, så att den inte försvinner.");return false;}
   startNewProject({prompt:message});return false;
  }
@@ -3371,7 +3434,11 @@ $("#commandForm").addEventListener("submit",async e=>{
  showChatSurface();
  if(pendingHandoff){if(await releaseHandoff(message||"Klar")){input.value="";fitComposer();}return;}
  if((!message&&!pendingScreenshot)||form.classList.contains("busy"))return;
- const image=pendingScreenshot;clearAttachment();input.value="";fitComposer();
+ setComposerBusy(true);
+ let image=pendingScreenshot;
+ // Ordinary chat does not spend image tokens. Explicit attachments always win.
+ if(!image&&previewSessionActive()&&(continuesCurrentProject(message)||refersToCurrentGame(message)))image=await captureOpenPreviewShot();
+ clearAttachment();input.value="";fitComposer();
  // Suggestions belong to the newest answer only.
  for(const row of document.querySelectorAll(".turn-suggestions"))row.remove();
  // A new message replaces any open approval: the old card is closed and its permit declined, never left clickable.
@@ -3425,6 +3492,15 @@ document.querySelectorAll(".starter").forEach(button=>button.addEventListener("c
  * a game you start, a build that begins, a plan — and stays closed for the rest of the chat once you
  * close it, until you open it again. */
 const mobileChatQuery=window.matchMedia("(max-width: 700px)");
+mobileChatQuery.addEventListener("change",()=>{
+ if(!previewSessionActive())return;
+ const studio=$("#studio");
+ if(playChatViewportIsPhone()){
+  if(!studio.classList.contains("play-chat-open"))setPlayChatOpen(false);
+  else syncPlayChatChrome();
+ }else if(studio.classList.contains("preview-expanded"))setPlayChatOpen(true);
+ else{studio.classList.remove("play-chat-open","play-chat-hidden");syncPlayChatChrome();}
+});
 let studioDismissed=false;
 function studioHasContent(){
  return $("#projectPreview").classList.contains("active")||$("#gameRoom").classList.contains("building")||!$("#progressPanel").hidden||!$("#workspacePanel")?.hidden;
@@ -3447,8 +3523,12 @@ function studioHasNews(){
 }
 function studioHasQuietNews(){$("#studioEmpty").hidden=studioHasContent();if(!studioOpen())$("#studioToggle").dataset.attention="true";}
 function studioOpen(){return $("#studio").classList.contains("studio-open");}
-/** On a phone, going back to the conversation closes the full-screen Studio. */
-function showChatSurface(){if(mobileChatQuery.matches&&studioOpen())setStudioOpen(false,{auto:true});}
+/** On a phone, going back to the conversation closes the full-screen Studio.
+ * An open game preview stays loaded: the chat opens as a panel over it. */
+function showChatSurface(){
+ if(previewSessionActive()){setPlayChatOpen(true);return;}
+ if(mobileChatQuery.matches&&studioOpen())setStudioOpen(false,{auto:true});
+}
 $("#studioToggle").addEventListener("click",()=>{if(studioOpen())setStudioOpen(false);else{studioDismissed=false;workspacePanel.openOverview();setStudioOpen(true);}});
 $("#studioClose").addEventListener("click",()=>{setStudioOpen(false);$("#studioToggle").focus();});
 // iOS Safari keeps the layout behind the on-screen keyboard and pans the page to the focused field.
@@ -3532,6 +3612,7 @@ document.addEventListener("keydown",e=>{
  if(e.key==="/"&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&!e.target.closest?.("input,textarea,select,[contenteditable]")){
   e.preventDefault();if($("#studioRail").hidden)setStudioMenu(true,{focus:false});$("#missionLibrarySearch").focus();return;}
  if(e.key!=="Escape")return;
+ if(previewSessionActive()&&$("#studio").classList.contains("play-chat-open")&&(playChatViewportIsPhone()||$("#studio").classList.contains("preview-expanded"))){setPlayChatOpen(false);$("#playChatToggle")?.focus();return;}
  if($("#projectPreview").classList.contains("active")){closeProjectPreview();$("#studioToggle").focus();return;}
  if(!$("#gameLibrary").hidden){setGameLibraryOpen(false);$("#studioMenuToggle").focus();return;}
  if(!$("#memoryPanel").hidden){setMemoryOpen(false);$("#commandInput").focus();return;}

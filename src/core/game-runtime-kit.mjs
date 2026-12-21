@@ -228,6 +228,25 @@ export function installNyaKit(root) {
     if (maxX < 0) return null;
     return { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1, opaque };
   }
+  // A whole animation sheet loaded as one sprite still keys cleanly, then draws every
+  // pose at once. Count separated opaque bands on the long axis after the cutout.
+  function looksLikeSpriteSheet(data, w, h) {
+    const aspect = w / Math.max(1, h);
+    if (aspect < 1.7 && aspect > 0.58) return false;
+    const alongX = aspect >= 1.7;
+    const length = alongX ? w : h, cross = alongX ? h : w;
+    const occupied = new Array(length).fill(0);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      if (data[(y * w + x) * 4 + 3] > 24) occupied[alongX ? x : y]++;
+    }
+    const minGap = Math.max(2, Math.round(Math.min(w, h) * 0.04));
+    let bands = 0, inBand = false, gap = 0;
+    for (let i = 0; i < length; i++) {
+      if (occupied[i] > cross * 0.08) { if (!inBand) { bands++; inBand = true; } gap = 0; }
+      else if (inBand && ++gap >= minGap) inBand = false;
+    }
+    return bands >= 3;
+  }
 
   // ---------- sprites ----------
   const sprites = Object.create(null);
@@ -312,6 +331,7 @@ export function installNyaKit(root) {
           qa.trim = { x: b.x, y: b.y, w: b.w, h: b.h };
           qa.visibleBounds = { x: b.x, y: b.y, width: b.w, height: b.h };
           qa.canvasCoverage = Math.round((b.w * b.h) / (w * h) * 1000) / 1000;
+          if (looksLikeSpriteSheet(image.data, w, h)) qa.issues.push('SPRITE_SHEET_LIKELY');
           if (b.w * b.h > w * h * 0.97 && !res.hadAlpha) {
             qa.issues.push('SPRITE_FILLS_FRAME');
             qaRows.push(qa);
@@ -908,7 +928,7 @@ export function installNyaKit(root) {
   return NyaKit;
 }
 
-export const GAME_RUNTIME_KIT_VERSION = 'nyakit/1.1.0';
+export const GAME_RUNTIME_KIT_VERSION = 'nyakit/1.1.1';
 export const GAME_RUNTIME_KIT_PATH = 'nyaninja-kit.js';
 export function gameRuntimeKitSource() {
   return '/* NyaKit ' + GAME_RUNTIME_KIT_VERSION + ' — installed by NyaNinja. Do not edit; reinstall with game_install_runtime_kit. */\n' +

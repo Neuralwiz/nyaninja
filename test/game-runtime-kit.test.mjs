@@ -4,7 +4,7 @@ import { installNyaKit, gameRuntimeKitSource, GAME_RUNTIME_KIT_PATH } from '../s
 
 const fakeRoot = () => ({ performance: { now: () => 1000 }, addEventListener() {} });
 
-function spriteRoot({ busyBackground = false, magentaBackground = false, imageWidth = 20, imageHeight = 20 } = {}) {
+function spriteRoot({ busyBackground = false, magentaBackground = false, spriteSheet = false, imageWidth = 20, imageHeight = 20 } = {}) {
   const makeCanvas = () => {
     const canvas = { width: 0, height: 0 };
     const context = {
@@ -24,6 +24,11 @@ function spriteRoot({ busyBackground = false, magentaBackground = false, imageWi
           for (let y = 4; y < Math.min(18, canvas.height); y++) for (let x = 5; x < Math.min(15, canvas.width); x++) {
             const i = (y * canvas.width + x) * 4;
             data.set([90, 90, 90, 255], i);
+          }
+        } else if (spriteSheet) {
+          for (let band = 0; band < 4; band++) {
+            const x0 = 2 + band * 20;
+            for (let y = 4; y < Math.min(16, canvas.height); y++) for (let x = x0; x < x0 + 10 && x < canvas.width; x++) data[(y * canvas.width + x) * 4 + 3] = 255;
           }
         } else {
           for (let y = 4; y < Math.min(18, canvas.height); y++) for (let x = 5; x < Math.min(15, canvas.width); x++) data[(y * canvas.width + x) * 4 + 3] = 255;
@@ -164,6 +169,15 @@ test('magenta matte is removed before the sprite can be rendered', async () => {
   assert.equal(report.keyed, true);
   assert.equal(report.edgeOpaqueCoverage, 0);
   assert.deepEqual(report.issues, []);
+});
+
+test('a whole sprite sheet loaded as one sprite is reported without being treated as a clean figure', async () => {
+  const kit = installNyaKit(spriteRoot({ spriteSheet: true, imageWidth: 80, imageHeight: 20 }));
+  await kit.loadSprite('hero', 'sheet.png', {
+    height: 12, assetEvidence: { assetId: 'hero-main', sha256: 'd'.repeat(64) }
+  });
+  const report = kit.contract({ snapshot: () => ({}) }).snapshot().render.assets[0];
+  assert.ok(report.issues.includes('SPRITE_SHEET_LIKELY'));
 });
 
 test('sprite loader refuses to render a sprite when its background cannot be removed', async () => {

@@ -5946,24 +5946,30 @@ async function serveBuildArtifact(projectId, artifactDigest, token, artifactPath
     const reason = event.reason;
     reportError('unhandled_rejection', reason instanceof Error ? reason.message : String(reason));
   });
-  const report = () => {
+  const report = (captureId = null) => {
     const source = document.querySelector('canvas');
     parent.postMessage({ type: 'nyaninja.preview.ready', artifact: true,
       hasCanvas: Boolean(source && source.width && source.height), title: document.title }, '*');
-    if (!source || !source.width || !source.height) return;
+    if (!source || !source.width || !source.height) {
+      if (captureId) parent.postMessage({ type: 'nyaninja.preview.capture_failed', artifact: true, captureId }, '*');
+      return;
+    }
     try {
       const scale = Math.min(1, 960 / source.width, 540 / source.height);
       const capture = document.createElement('canvas');
       capture.width = Math.max(1, Math.round(source.width * scale));
       capture.height = Math.max(1, Math.round(source.height * scale));
       capture.getContext('2d').drawImage(source, 0, 0, capture.width, capture.height);
-      parent.postMessage({ type: 'nyaninja.preview.screenshot',
+      parent.postMessage({ type: 'nyaninja.preview.screenshot', captureId,
         image: capture.toDataURL('image/jpeg', 0.72), width: capture.width, height: capture.height }, '*');
-    } catch { parent.postMessage({ type: 'nyaninja.preview.capture_failed', artifact: true }, '*'); }
+    } catch { parent.postMessage({ type: 'nyaninja.preview.capture_failed', artifact: true, captureId }, '*'); }
   };
   addEventListener('load', () => setTimeout(report, 900), { once: true });
   addEventListener('message', event => {
-    if (event.data?.type === 'nyaninja.preview.capture') report();
+    if (event.source !== parent || event.data?.type !== 'nyaninja.preview.capture') return;
+    const id = event.data.captureId;
+    if (id !== undefined && (typeof id !== 'string' || !/^[a-f0-9-]{36}$/i.test(id))) return;
+    report(id ?? null);
   });
 })();
 </script>`;
@@ -6043,11 +6049,12 @@ async function serveProjectPreview(projectId, request, env) {
     const reason = event.reason;
     reportError('unhandled_rejection', reason instanceof Error ? reason.message : String(reason));
   });
-  const report = () => {
+  const report = (captureId = null) => {
     try {
       const source = document.querySelector('canvas');
       if (!source || !source.width || !source.height) {
         parent.postMessage({ type: 'nyaninja.preview.ready', hasCanvas: false }, '*');
+        if (captureId) parent.postMessage({ type: 'nyaninja.preview.capture_failed', captureId }, '*');
         return;
       }
       const scale = Math.min(1, 960 / source.width, 540 / source.height);
@@ -6056,18 +6063,21 @@ async function serveProjectPreview(projectId, request, env) {
       capture.height = Math.max(1, Math.round(source.height * scale));
       capture.getContext('2d').drawImage(source, 0, 0, capture.width, capture.height);
       parent.postMessage({
-        type: 'nyaninja.preview.screenshot',
+        type: 'nyaninja.preview.screenshot', captureId,
         image: capture.toDataURL('image/jpeg', 0.72),
         width: capture.width,
         height: capture.height
       }, '*');
     } catch {
-      parent.postMessage({ type: 'nyaninja.preview.capture_failed' }, '*');
+      parent.postMessage({ type: 'nyaninja.preview.capture_failed', captureId }, '*');
     }
   };
   addEventListener('load', () => setTimeout(report, 900), { once: true });
   addEventListener('message', event => {
-    if (event.data?.type === 'nyaninja.preview.capture') report();
+    if (event.source !== parent || event.data?.type !== 'nyaninja.preview.capture') return;
+    const id = event.data.captureId;
+    if (id !== undefined && (typeof id !== 'string' || !/^[a-f0-9-]{36}$/i.test(id))) return;
+    report(id ?? null);
   });
 })();
 </script>`;

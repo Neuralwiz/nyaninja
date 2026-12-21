@@ -235,7 +235,7 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
       row.assetId === asset.assetId && (row.sha256 !== asset.sha256 || !includesAssetPath(row.url, webPath)));
     const spriteQualityIssues = exactSpriteEvidence?.issues?.some(issue =>
       ['BACKGROUND_NOT_REMOVED', 'BACKGROUND_REMAINS_AT_EDGE', 'SPRITE_EMPTY_AFTER_KEY',
-        'SPRITE_FILLS_FRAME', 'PIXELS_UNREADABLE'].includes(issue)) === true;
+        'SPRITE_FILLS_FRAME', 'SPRITE_SHEET_LIKELY', 'PIXELS_UNREADABLE'].includes(issue)) === true;
     const spriteUse = !spriteBound ? 'not_required' : sameSpriteWrongProvenance ? 'provenance_mismatch'
       : exactSpriteEvidence ? (spriteQualityIssues || (!exactSpriteEvidence.keyed && !exactSpriteEvidence.hadAlpha) ||
           (Number.isFinite(exactSpriteEvidence.edgeOpaqueCoverage) && exactSpriteEvidence.edgeOpaqueCoverage > 0.08)
