@@ -987,7 +987,7 @@ function clipHistoryContent(content){
  });
 }
 const workspacePanel=(()=>{
- let files=[],selected=null,tab="files",terminalEntries=[],workspaceRevision=null,filesKey="",openedKey="",fileQuery="",openedContent="";
+ let files=[],selected=null,tab="preview",terminalEntries=[],workspaceRevision=null,filesKey="",openedKey="",fileQuery="",openedContent="";
  const panel=()=>$("#workspacePanel");
  const headers=()=>({"accept":"application/json","x-nyaninja-project-key":projectAccessKey});
  function hidePreviewOverlay(){
@@ -1131,7 +1131,7 @@ const workspacePanel=(()=>{
    item.append(button);list.append(item);
   }
   if(selected&&visible.some(file=>file.path===selected)){if(reopen)openFile(selected);else markSelected(selected);}
-  else if(sorted[0])openFile(sorted[0].path,{force:true});
+  else if(sorted[0]&&tab==="files"&&!panel().hidden)openFile(sorted[0].path,{force:true});
   else{$("#workspaceFileView").hidden=true;const head=$("#workspaceFileHead");if(head)head.hidden=true;renderDiffEmpty("Ingen diff ännu. Öppna en ändrad fil för att jämföra med föregående version.");}
  }
  function renderTerminalLog(){
@@ -1194,7 +1194,10 @@ const workspacePanel=(()=>{
    const same=nextKey===filesKey;filesKey=nextKey;
    if(!files.length&&!terminalEntries.length)return;
    if($("#gameRoom").querySelector(".build-board")){renderFiles({reopen:!same});return;}
-   renderFiles({reopen:!same});show(files.some(file=>file.path==="index.html")&&tab==="preview"?"preview":tab==="terminal"&&terminalEntries.length?"terminal":"files");
+   renderFiles({reopen:!same});
+   if(!panel().hidden){setTab(tab);return;}
+   if(files.some(file=>file.path==="index.html")&&tab==="preview")show("preview");
+   else studioHasQuietNews();
   }catch{}
  }
  function bind(){
@@ -1224,7 +1227,11 @@ const workspacePanel=(()=>{
   $("#workspaceFileCopy")?.addEventListener("click",()=>copyText(openedContent,$("#workspaceFileCopy")));
  }
  bind();
- return {refresh,recordTerminal,restoreFromActivity,show,focusSearch(){show("files");$("#workspaceFileSearch")?.focus();}};
+ return {refresh,recordTerminal,restoreFromActivity,show,openOverview(){
+  if(!$("#progressPanel").hidden&&!$("#projectPreview").classList.contains("active")){panel().hidden=true;return;}
+  panel().hidden=false;setTab("preview");
+  if(files.some(file=>file.path==="index.html")&&Number.isSafeInteger(workspaceRevision)&&workspaceRevision>=1&&!$("#projectPreview").classList.contains("active"))showProjectPreview(workspaceRevision);
+ },focusSearch(){show("files");renderFiles();$("#workspaceFileSearch")?.focus();}};
 })();
 function restoreChatTerminal(assistant,activity){
  if(!assistant?._turn)return;
@@ -3087,7 +3094,7 @@ function studioHasQuietNews(){$("#studioEmpty").hidden=studioHasContent();if(!st
 function studioOpen(){return $("#studio").classList.contains("studio-open");}
 /** On a phone, going back to the conversation closes the full-screen Studio. */
 function showChatSurface(){if(mobileChatQuery.matches&&studioOpen())setStudioOpen(false,{auto:true});}
-$("#studioToggle").addEventListener("click",()=>{if(studioOpen())setStudioOpen(false);else{studioDismissed=false;setStudioOpen(true);}});
+$("#studioToggle").addEventListener("click",()=>{if(studioOpen())setStudioOpen(false);else{studioDismissed=false;workspacePanel.openOverview();setStudioOpen(true);}});
 $("#studioClose").addEventListener("click",()=>{setStudioOpen(false);$("#studioToggle").focus();});
 // iOS Safari keeps the layout behind the on-screen keyboard and pans the page to the focused field.
 // Follow the visual viewport instead: the chat sits on the keyboard, the studio never scrolls.
