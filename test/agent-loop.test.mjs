@@ -1201,6 +1201,37 @@ test('browser owner handoff freezes active budget while the bounded owner wait i
  assert.equal(resumed.remainingActiveMs,60);
 });
 
+test('a still-waiting browser handoff stays in the same run instead of becoming a finished answer',async()=>{
+ let modelCalls=0,waitCalls=0;
+ const events=[];
+ const registry=new ToolRegistry().register({
+  name:'browser_handoff',description:'Wait for the owner to finish browser login',risk:'read',
+  pauseRunBudget:true,timeoutMs:300_000,idempotency:'per_call',
+  execute:async()=>{
+   waitCalls++;
+   return waitCalls===1
+    ?{status:'still_waiting',handoffId:'handoff_0123456789abcdef0123456789abcdef',handoffRequired:true}
+    :{status:'released',handoffId:'handoff_0123456789abcdef0123456789abcdef',ownerMessage:'Klar'};
+  }
+ });
+ const model={complete:async()=>{
+  modelCalls++;
+  if(modelCalls===1)return {kind:'tool_calls',calls:[{id:'login-handoff',name:'browser_handoff',arguments:{reason:'Logga in'}}]};
+  if(waitCalls<2)return {kind:'final',text:'Du är inloggad och allt är klart.'};
+  return {kind:'final',text:'Jag tar vid i samma webbläsarsession.'};
+ }};
+ const result=await runAgent({
+  runId:'browser-handoff-still-waiting',goal:'Logga in och fortsätt',model,registry,
+  authorizeTool:allow,answerPolicy,policy:runPolicy({maxSteps:6,maxToolCalls:6}),
+  onEvent:event=>events.push(event)
+ });
+ assert.equal(waitCalls,2);
+ assert.equal(modelCalls,3);
+ assert.equal(result.status,'completed');
+ assert.equal(result.answer,'Jag tar vid i samma webbläsarsession.');
+ assert.ok(events.some(event=>event.type==='agent.browser_handoff_continue'));
+});
+
 test('only serial read tools may pause the active run budget',()=>{
  assert.throws(()=>new ToolRegistry().register({
   name:'unsafe_budget_pause',description:'Unsafe',risk:'write',pauseRunBudget:true,execute:async()=>({})

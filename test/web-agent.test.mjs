@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  classifyBrowserActionRisk, claimsScreenshot, deliverableScreenshot, fenceUntrusted, hasDeliveredScreenshot, sanitizeBrowserUrl, sanitizeBrowserText, sanitizeBrowserUrls, snapshotModelText, WEB_AGENT_CREDENTIAL_GUIDANCE,
+  classifyBrowserActionRisk, claimsLiveHandoff, claimsLoginSuccess, claimsScreenshot, deliverableScreenshot, fenceUntrusted, hasDeliveredScreenshot, hasLiveHandoff, hasPostHandoffObservation, sanitizeBrowserUrl, sanitizeBrowserText, sanitizeBrowserUrls, snapshotModelText, WEB_AGENT_CREDENTIAL_GUIDANCE,
   toolOutcomeTone, validateBrowserAction, verifyBrowserAct
 } from '../src/adapters/browser/web-agent-policy.mjs';
 import { authorizeBrowserAct, createBrowserTools } from '../src/adapters/browser/browser-tools.mjs';
@@ -151,6 +151,11 @@ test('risk classifier pauses send, buy, delete, post and POST form submits but n
   assert.equal(classifyBrowserActionRisk({ action: { type: 'press', key: 'Enter', ref: 'e2' }, target: { role: 'textbox', name: 'Meddelande', form: { method: 'post' } } }).level, 'consequential');
   assert.equal(classifyBrowserActionRisk({ action: { type: 'type', ref: 'e3', text: 'x' }, target: { role: 'textbox', sensitive: true } }).level, 'blocked');
   assert.equal(classifyBrowserActionRisk({ action: { type: 'navigate', url: 'https://bank.example/pay' } }).level, 'routine');
+  for (const name of ['Stäng', 'Close', 'Nästa', 'Föregående', 'Tillbaka', 'Visa mer', 'Show more']) {
+    assert.equal(level({ name }), 'routine', name);
+  }
+  assert.equal(level({ name: 'Close account' }), 'consequential', 'closing an account is not browser chrome');
+  assert.equal(level({ name: 'Nästa', submitsForm: true, form: { method: 'post', password: false, search: false } }), 'consequential', 'a next button that submits a POST form still pauses');
 });
 
 test('nested CTA navigation is a fenced observation, not a bypass for an unknown button', () => {
@@ -202,6 +207,20 @@ test('screenshot claims require a receipt for a screenshot that reached chat', a
   assert.deepEqual(await policy.validate('Skärmdumpen är tagen som bevis.', [delivered]), { ok: true, violations: [] });
   assert.deepEqual(await policy.validate('Jag öppnade apple.com och läste startsidan.', []), { ok: false, violations: ['UNVERIFIED_BROWSER_VISIT_CLAIM'] });
   assert.deepEqual(await policy.validate('Jag öppnade apple.com och läste startsidan.', [delivered]), { ok: true, violations: [] });
+  const released = { kind: 'tool', name: 'browser_handoff', status: 'ok', output: { handoffRequired: true, status: 'released', handoffId: 'handoff_0123456789abcdef0123456789abcdef' } };
+  const waiting = { kind: 'tool', name: 'browser_handoff', status: 'ok', output: { handoffRequired: true, status: 'still_waiting', handoffId: 'handoff_0123456789abcdef0123456789abcdef' } };
+  const unavailable = { kind: 'tool', name: 'browser_handoff', status: 'ok', output: { handoffRequired: false, status: 'unavailable' } };
+  assert.equal(claimsLoginSuccess('Logga in om sidan ber om det.'), false);
+  assert.equal(claimsLoginSuccess('Du är inloggad och kan fortsätta.'), true);
+  assert.equal(claimsLiveHandoff('Live View är öppen.'), true);
+  assert.equal(hasLiveHandoff([unavailable]), false);
+  assert.equal(hasLiveHandoff([waiting]), true);
+  assert.equal(hasPostHandoffObservation([released]), false);
+  assert.equal(hasPostHandoffObservation([released, delivered]), true);
+  assert.deepEqual(await policy.validate('Du är inloggad.', [released]), { ok: false, violations: ['UNVERIFIED_LOGIN_CLAIM'] });
+  assert.deepEqual(await policy.validate('Du är inloggad.', [released, delivered]), { ok: true, violations: [] });
+  assert.deepEqual(await policy.validate('Live View är öppen och väntar på dig i webbläsaren.', []), { ok: false, violations: ['UNVERIFIED_HANDOFF_CLAIM'] });
+  assert.deepEqual(await policy.validate('Live View är öppen och väntar på dig i webbläsaren.', [waiting]), { ok: true, violations: [] });
 });
 
 test('page content reaches the model only inside an untrusted fence that the page cannot close', () => {
@@ -447,6 +466,7 @@ test('sequences are validated whole, carry the same policy into the browser and 
   const program = buildSequenceProgram([{ type: 'click', ref: 'e1' }], { classify: classifyBrowserActionRisk, verify: verifyBrowserAct, ...RISK_LABELS });
   assert.doesNotThrow(() => new Function('browser', 'return (' + program + ')'));
   assert.ok(program.includes(JSON.stringify(RISK_LABELS.consequential.source)), 'the browser enforces the exact consequential-label rule');
+  assert.ok(program.includes(JSON.stringify(RISK_LABELS.chrome.source)), 'the browser enforces the same routine-chrome rule');
   assert.match(program, /function classifyBrowserActionRisk/);
   assert.match(program, /function verifyBrowserAct/);
   // Serialized helpers survive the Worker bundler's keepNames wrapping.

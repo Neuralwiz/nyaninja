@@ -817,10 +817,19 @@ const handoffCard = await page.evaluate(() => {
 });
 check('handoff card clearly asks the owner to take over', handoffCard.title === 'Din tur i webbläsaren' && /Logga in/.test(handoffCard.message), JSON.stringify(handoffCard));
 check('handoff card identifies the requested website', handoffCard.host === 'skills.example', handoffCard.host);
-check('handoff offers open, done and cancel controls', handoffCard.buttons.includes('Öppna webbläsaren') && handoffCard.buttons.includes('Jag är klar') && handoffCard.buttons.includes('Avbryt uppdraget'), handoffCard.buttons.join(' | '));
+check('handoff offers takeover, a tab, done and cancel', handoffCard.buttons.includes('Ta över') && handoffCard.buttons.includes('Öppna i egen flik') && handoffCard.buttons.includes('Jag är klar') && handoffCard.buttons.includes('Avbryt uppdraget'), handoffCard.buttons.join(' | '));
+await page.locator('.browser-handoff .handoff-takeover').click();
+const takeover = await page.evaluate(() => ({
+  opened: window.__openedLiveViews.length,
+  frame: document.querySelector('#projectPreviewFrame')?.src || '',
+  live: document.querySelector('#projectPreview')?.classList.contains('browser-live') === true,
+  mode: document.querySelector('#commandForm')?.dataset.mode || '',
+  state: document.querySelector('.browser-handoff')?.dataset.state || ''
+}));
+check('takeover mounts Live View beside the chat and does not stop the run', takeover.opened === 0 && takeover.live && takeover.frame.startsWith('https://live.browser.run/ui/view?mode=tab') && takeover.mode === 'handoff' && takeover.state === 'waiting', JSON.stringify(takeover));
 await page.locator('.browser-handoff .handoff-open').click();
 const openedLiveView = await page.evaluate(() => window.__openedLiveViews[0] || '');
-check('Live View opens only after the owner clicks the handoff button', openedLiveView.startsWith('https://live.browser.run/ui/view?mode=tab'), openedLiveView);
+check('Live View opens in a tab only after the owner clicks that button', openedLiveView.startsWith('https://live.browser.run/ui/view?mode=tab'), openedLiveView);
 await page.locator('.browser-handoff .handoff-return').click();
 await new Promise((resolveRelease, rejectRelease) => {
   const deadline = Date.now() + 5000;

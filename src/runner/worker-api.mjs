@@ -124,7 +124,7 @@ import { handleProjectImport } from './project-import.mjs';
 import { createBuildRepairContext, decideRepairAction } from '../repair/build-repair-bridge.mjs';
 import { createCloudflareRepairExecutor } from '../repair/cloudflare-sandbox-executor.mjs';
 import { createBrowserRepairDiagnosticAdapter } from '../adapters/browser/repair-diagnostics.mjs';
-import { authorizeBrowserAct, authorizeBrowserUpload, claimsScreenshot, createBrowserStagnationGuard, createBrowserTools, deliverableScreenshot, fenceUntrusted, hasDeliveredScreenshot, readerReceipt, toolOutcomeTone, toolOutputScreenshot, validateBrowserDownload, validateBrowserSequence, validateBrowserTabs, WEB_AGENT_CREDENTIAL_GUIDANCE } from '../adapters/browser/index.mjs';
+import { authorizeBrowserAct, authorizeBrowserUpload, claimsLiveHandoff, claimsLoginSuccess, claimsScreenshot, createBrowserStagnationGuard, createBrowserTools, deliverableScreenshot, fenceUntrusted, hasDeliveredScreenshot, hasLiveHandoff, hasPostHandoffObservation, readerReceipt, toolOutcomeTone, toolOutputScreenshot, validateBrowserDownload, validateBrowserSequence, validateBrowserTabs, WEB_AGENT_CREDENTIAL_GUIDANCE } from '../adapters/browser/index.mjs';
 import { resolveBrowserHandoff, resolveBrowserHandoffId } from './browser-handoff-target.mjs';
 import { browserHandoffRuntimeGuidance, resolveBrowserHandoffReadiness } from './browser-handoff-readiness.mjs';
 import { filterSearchSourcesForIntent, isPortalDiscoveryQuery, isAppDirectoryQuery, sanitizePortalSearchAnswer, constrainPortalSearchQuery } from '../adapters/browser/website-intelligence.mjs';
@@ -776,6 +776,12 @@ export function chatAnswerPolicy({ sourceEvidence = null } = {}) {
     const violations = [];
     if (claimsScreenshot(text) && !hasDeliveredScreenshot(receipts)) {
       violations.push('UNVERIFIED_SCREENSHOT_CLAIM');
+    }
+    if (claimsLoginSuccess(text) && !hasPostHandoffObservation(receipts)) {
+      violations.push('UNVERIFIED_LOGIN_CLAIM');
+    }
+    if (claimsLiveHandoff(text) && !hasLiveHandoff(receipts)) {
+      violations.push('UNVERIFIED_HANDOFF_CLAIM');
     }
     for (const match of text.matchAll(claimPattern)) {
       const verb = match[1].toLowerCase();
@@ -6029,7 +6035,7 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
               const screenshot = toolOutputScreenshot(event.name, event.output);
               if (screenshot) {
                 const page = event.output?.url ?? event.output?.snapshot?.url ?? null;
-                send('screenshot', { mediaType: screenshot.mediaType, data: screenshot.data, title: event.name === 'project_build' ? 'Byggd artefakt · skärmbild' : 'Webbläsaren · ' + String(page || 'skärmbild').slice(0, 120) });
+                send('screenshot', { mediaType: screenshot.mediaType, data: screenshot.data, title: event.name === 'project_build' ? 'Byggd artefakt · skärmbild' : 'Webbläsaren · ' + String(page || 'skärmbild').slice(0, 120), pageUrl: typeof page === 'string' ? String(page).slice(0, 300) : null });
               }
               for (const source of Array.isArray(event.output?.sources) ? event.output.sources : []) {
                 if (typeof source?.url === 'string' && /^https?:\/\//.test(source.url) && !sources.some(item => item.url === source.url)) sources.push(source);

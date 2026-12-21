@@ -150,7 +150,7 @@ export async function runAgent({
  // The run budget is active execution time, not wall-clock time. Persist its remainder
  // with the checkpoint so owner handoffs and Worker restarts do not consume it.
  let activeBudgetMs=policy.maxRunMs,activeStartedAt=started;
- let checkpointVersion=0,checkpointSequence=0,nextStep=1,toolCalls=0,stalled=0,openPlanNoProgressContinuations=0,lastPlanProgressSignature=null,lastProgressReceipt=null,finishGuardContinuations=0,protocolRecoveries=0,forceFinal=null,timeNoteSent=false,checkpointDisabled=false,runCostUsd=0;
+ let checkpointVersion=0,checkpointSequence=0,nextStep=1,toolCalls=0,stalled=0,openPlanNoProgressContinuations=0,lastPlanProgressSignature=null,lastProgressReceipt=null,finishGuardContinuations=0,handoffContinuations=0,protocolRecoveries=0,forceFinal=null,timeNoteSent=false,checkpointDisabled=false,runCostUsd=0;
  let progressLedger=createProgressLedger(),inertiaController=createMissionInertiaController(),lastNoProgress=null,lastIntelligenceDigest=null;
  let messages=[...history,{role:'user',content:goal}],mission=missionMemory?createMissionMemory({goal}):null;
  let baseMessages=[...messages],lastStepStart=messages.length;
@@ -190,11 +190,12 @@ export async function runAgent({
    inertiaController=createMissionInertiaController(checkpoint.inertia);
    forceFinal=checkpoint.forceFinal??null;
    stalled=Number.isSafeInteger(checkpoint.stalled)?checkpoint.stalled:0;
-   for(const key of ['protocolRecoveries','finishGuardContinuations']){
+   for(const key of ['protocolRecoveries','finishGuardContinuations','handoffContinuations']){
     if(checkpoint[key]!==undefined&&(!Number.isSafeInteger(checkpoint[key])||checkpoint[key]<0))throw new Error('AGENT_CHECKPOINT_VALUE_INVALID');
    }
    protocolRecoveries=checkpoint.protocolRecoveries??0;
    finishGuardContinuations=checkpoint.finishGuardContinuations??0;
+   handoffContinuations=checkpoint.handoffContinuations??0;
   }
   if(stored?.integrity==='legacy_unverified') {
    // Never replay reasoning from a checkpoint whose bytes have no verifiable digest.
@@ -278,6 +279,7 @@ export async function runAgent({
   timeNoteSent=false;
   protocolRecoveries=0;
   finishGuardContinuations=0;
+  handoffContinuations=0;
   openPlanNoProgressContinuations=0;
   activeBudgetMs=policy.maxRunMs;
   activeStartedAt=now();
@@ -477,7 +479,7 @@ export async function runAgent({
     messages:structuredClone(savedMessages),baseMessages:structuredClone(checkpointMessages(baseMessages,level)),
     mission:mission?structuredClone(mission):null,toolCalls,stalled,progress:progressLedger.snapshot(),inertia:inertiaController.snapshot(),openPlanNoProgressContinuations,lastPlanProgressSignature,
     // The latest step keeps its place counted from the end when older steps were left out.
-    forceFinal,timeNoteSent,protocolRecoveries,finishGuardContinuations,lastProgressReceipt,lastStepStart:Math.max(0,savedMessages.length-(messages.length-lastStepStart)),
+    forceFinal,timeNoteSent,protocolRecoveries,finishGuardContinuations,handoffContinuations,lastProgressReceipt,lastStepStart:Math.max(0,savedMessages.length-(messages.length-lastStepStart)),
     remainingActiveMs:remainingRunMs(),runCostUsd
    };
   };
@@ -785,11 +787,22 @@ export async function runAgent({
    emit({type:'agent.model_completed',step,telemetry,responseKind:response?.kind||'invalid',toolNames:Array.isArray(response?.calls)?response.calls.map(call=>String(call?.name??'unknown')).slice(0,6):[],runCostUsd});
   }
   if(response?.kind==='final'&&typeof response.text==='string') {
-   const open=mission?openSteps(mission):[];
+   const lastTool=[...allReceipts].reverse().find(receipt=>receipt?.kind==='tool');
+   const handoffId=typeof lastTool?.output?.handoffId==='string'?lastTool.output.handoffId:'';
+   // The owner is still in the browser. A finished sentence must not end the run;
+   // the same handoff keeps waiting in this loop until they reply or the chunk budget ends.
+   if(!forceFinal&&lastTool?.name==='browser_handoff'&&lastTool.status==='ok'&&lastTool.output?.status==='still_waiting'&&/^handoff_[a-f0-9]{32}$/.test(handoffId)&&handoffContinuations<8&&toolCalls<policy.maxToolCalls&&!signal?.aborted&&toolsForModel().some(tool=>tool.name==='browser_handoff')){
+    handoffContinuations++;
+    const reason=typeof lastTool.input?.reason==='string'&&lastTool.input.reason.trim()?lastTool.input.reason.trim().slice(0,500):'Webbplatsen behöver din hjälp.';
+    await record({kind:'mission',name:'browser_handoff_continue',status:'ok',input:{step,handoffId},output:{continuation:handoffContinuations}});
+    emit({type:'agent.browser_handoff_continue',step,continuation:handoffContinuations});
+    response={kind:'tool_calls',calls:[{name:'browser_handoff',arguments:{handoffId,reason}}]};
+   }
+   const open=response.kind==='final'?mission?openSteps(mission):[]:[];
    let continuePlan=false;
    const lastBrowserMutation=[...allReceipts].reverse().find(receipt=>receipt.kind==='tool'&&['browser_act','browser_upload','browser_act_sequence'].includes(receipt.name));
    const browserMutationBlocked=Boolean(lastBrowserMutation&&(lastBrowserMutation.status==='blocked'||lastBrowserMutation.output?.status==='blocked'));
-   if(open.length&&!forceFinal&&step<policy.maxSteps&&!browserMutationBlocked) {
+   if(response.kind==='final'&&open.length&&!forceFinal&&step<policy.maxSteps&&!browserMutationBlocked) {
     // Continuation is limited by actual run budgets, not by an arbitrary total count.
     // Only repeated final answers with no new successful tool evidence consume this guard.
     // A blocked browser write is a hard stop: the model may report the honest partial result.
@@ -817,7 +830,7 @@ export async function runAgent({
    }
    // Domain finish guard (e.g. "the last change was never built and playtested"): one bounded,
    // receipt-based nudge back into the same loop, never a second agent.
-   if(!continuePlan&&typeof finishGuard==='function'&&!forceFinal&&finishGuardContinuations<maxFinishGuardContinuations&&step<policy.maxSteps&&remainingRunMs()>60_000) {
+   if(response.kind==='final'&&!continuePlan&&typeof finishGuard==='function'&&!forceFinal&&finishGuardContinuations<maxFinishGuardContinuations&&step<policy.maxSteps&&remainingRunMs()>60_000) {
     let nudge=null; try{nudge=await finishGuard(allReceipts,{step,continuation:finishGuardContinuations,workspaceRevision});}catch{nudge=null;}
     if(nudge&&typeof nudge.message==='string'&&nudge.message.trim()) {
      finishGuardContinuations++;

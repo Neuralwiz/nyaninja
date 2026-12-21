@@ -371,7 +371,7 @@ test("Studio restores menu focus and accounts for mobile safe-area insets", () =
 test("Launching a saved game opens Studio, and closing it gives a phone its chat back", () => {
   assert.match(html, /function showProjectPreview\(revision,artifactUrl=null\)\{\s*const hasRevision=Number\.isSafeInteger\(revision\)&&revision>=1;/);
   assert.match(html, /if\(!target&&hasRevision\)target=new URL\("\/v1\/projects\/"\+encodeURIComponent\(projectId\)\+"\/preview\?revision="\+revision,location\.origin\)\.href;\s*if\(!target\)return;\s*studioDismissed=false;setStudioOpen\(true\)/);
-  assert.match(html, /\$\("#projectPreview"\)\.classList\.remove\("active"\);syncPlayChatChrome\(\);\$\("#studioEmpty"\)\.hidden=studioHasContent\(\);showChatSurface\(\)/);
+  assert.match(html, /\$\("#projectPreview"\)\.classList\.remove\("active","browser-live"\);syncPlayChatChrome\(\);\$\("#studioEmpty"\)\.hidden=studioHasContent\(\);showChatSurface\(\)/);
 });
 
 test("Continuing or improving a game never silently creates a new project", () => {
@@ -636,7 +636,7 @@ test("The project WebView is directly interactive and supports common login flow
   assert.ok(cssSource.includes(".project-preview iframe { display: block; width: 100%; height: 100%; min-height: 0; border: 0; background: var(--ink-0); pointer-events: auto; touch-action: auto; }"));
   assert.match(appScript, /function setPreviewExpanded\(expanded\)/);
   assert.match(appScript, /expandProjectPreview/);
-  assert.match(appScript, /setPreviewExpanded\(false\);\$\("#projectPreview"\)\.classList\.remove\("active"\)/);
+  assert.match(appScript, /setPreviewExpanded\(false\);\$\("#projectPreview"\)\.classList\.remove\("active","browser-live"\)/);
 });
 
 test("The project stage can take over the full viewport and keeps its own return controls", () => {
@@ -689,6 +689,10 @@ test("Browser handoff is a calm owner action with a concise destination and same
   assert.match(appScript, /Logga in eller slutför steget i webbläsaren/);
   assert.match(appScript, /new URL\(payload\.pageUrl\|\|liveUrl\.href\)\.hostname/);
   assert.match(appScript, /liveUrl\.pathname="\/ui\/view";liveUrl\.searchParams\.set\("mode","tab"\)/, "handoff opens the clean, full-page interactive Live View instead of DevTools panels");
+  assert.match(appScript, /function showBrowserLiveView\(liveUrl,pageUrl\)/);
+  assert.match(appScript, /target\.origin!=="https:\/\/live\.browser\.run"/);
+  assert.match(appScript, /ownerStillHoldsBrowser\(signal\)/);
+  assert.match(appScript, /className="button-primary handoff-takeover"/);
   assert.match(appScript, /releaseHandoff\("Klar"\)/);
   assert.match(appScript, /Avbryt uppdraget/);
   assert.match(cssSource, /\.browser-handoff \{[\s\S]*?border-radius: var\(--radius-lg\)/);
