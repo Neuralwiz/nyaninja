@@ -9,8 +9,10 @@ const TOOL_LABELS = Object.freeze({
   gameplay_probe_artifact: 'Speltestar funktioner och kontroller', explore_signed_artifact: 'Provar spelet utan att godkänna det', game_asset_generate_set: 'Skapar bilder i samma stil',
   workspace_list_files: 'Läser projektets filer', workspace_read_file: 'Läser projektfil', workspace_search: 'Söker i projektet', workspace_analyze_project: 'Kartlägger projektets förmågor', repository_repair: 'Undersöker och reparerar projektfel', workspace_analyze_product_experience: 'Analyserar produktens designunderlag', project_asset_budget: 'Kontrollerar projektets assetbudget', project_asset_list: 'Hämtar produktens visuella tillgångar', project_asset_upload: 'Lagrar produktens visuella tillgång', project_visual_asset_generate: 'Skapar produktens visuella tillgång',
   workspace_write_file: 'Skriver kod', workspace_apply_edits: 'Ändrar kod', workspace_delete_file: 'Tar bort projektfil',
-  github_connection_check: 'Kontrollerar GitHub-anslutningen', github_list_repositories: 'Listar GitHub-repon',
-  github_inspect_source: 'Läser GitHub-källkod', github_list_snapshots: 'Listar låsta källversioner',
+  github_connection_check: 'Kontrollerar GitHub-anslutningen', github_diagnose_source: 'Diagnostiserar källåtkomst', github_list_repositories: 'Listar GitHub-repon',
+  github_inspect_source: 'Läser GitHub-källkod', github_inspect_public_source: 'Läser publik GitHub-källkod',
+  product_source_checkout: 'Hämtar källkoden till den isolerade miljön', product_source_save_patch: 'Sparar ändringarna som en patch',
+  github_list_snapshots: 'Listar låsta källversioner',
   github_snapshot_repository: 'Låser en GitHub-källversion', github_materialize_workspace: 'Importerar GitHub-källan till projektet'
 });
 export function swedishToolLabel(name) {
@@ -79,6 +81,13 @@ export function isRepositoryEngineeringRequest(message = '') {
   const value = String(message ?? '');
   return /(?:\b(?:repo(?:sitory|t)?|github|codebase|kodbas\w*|källkod\w*|source code)\b|\bnyaninja\b)/i.test(value) &&
     /\b(?:undersök\w*|granska\w*|analysera\w*|fixa\w*|reparera\w*|utveckla\w*|optimera\w*|testa\w*|implementera\w*|inspect|investigate|review|analyze|fix|repair|develop|refactor|implement|test|debug)\b/i.test(value);
+}
+
+/** Own-product source work targets Neuralwiz/nyaninja, not the current Studio workspace. */
+export function isOwnProductSourceRequest(message = '') {
+  const value = String(message ?? '');
+  return isRepositoryEngineeringRequest(value) &&
+    /\b(?:nyaninja|egen(?:\s+kodbas\w*)?|own codebase|your own|din egen)\b/i.test(value);
 }
 
 function isStandalonePublicResearch(message = '') {

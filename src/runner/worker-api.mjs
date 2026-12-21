@@ -4,7 +4,7 @@ import { CHAT_IMAGE, CHAT_IMAGE_LIMIT, chatEvent, chatSseResponse, validChatImag
 import { missionHistoryFromEvents, projectChatMessagesFromEvents, buildProjectMemoryContext } from './project-memory-projection.mjs';
 import { projectChatAgentActivityFromEvent, projectChatActivityFromEvents } from './chat-activity-projection.mjs';
 export { projectChatMessagesFromEvents, buildProjectMemoryContext, projectChatActivityFromEvents };
-import { isRepositoryEngineeringRequest, isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, missionPolicyMessage, chatAgentPolicy, chatReasoningEffort, chatModelForMessage, isQuickBoundedGameRequest, isOrdinaryChatQuestion, isDirectKnowledgeQuestion, shouldResumeRepairVerification, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel, isIndependentWebMission, isBrowserExecutionRequest } from './chat-policy.mjs';
+import { isRepositoryEngineeringRequest, isOwnProductSourceRequest, isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, missionPolicyMessage, chatAgentPolicy, chatReasoningEffort, chatModelForMessage, isQuickBoundedGameRequest, isOrdinaryChatQuestion, isDirectKnowledgeQuestion, shouldResumeRepairVerification, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel, isIndependentWebMission, isBrowserExecutionRequest } from './chat-policy.mjs';
 export { chatAgentPolicy, chatReasoningEffort, isQuickBoundedGameRequest, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel };
 export { publicRepairControlEnvironment } from './worker-environment.mjs';
 import { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildPlayableArtifactEvent, buildArtifactStreamEvents } from './artifact-browser-contract.mjs';
@@ -96,9 +96,10 @@ import { inspectProjectSourceMap } from '../core/project-source-map.mjs';
 import { inspectProductExperience } from '../core/product-experience-intelligence.mjs';
 import { projectAccessCookieHeader, projectAccessKeyFromRequest } from './project-access.mjs';
 import { handleOwnerWorkspaceRequest, resolveWorkspaceProjectKey } from './owner-workspace-http.mjs';
-import { GITHUB_API_USER_AGENT, createGitHubRepositoryProvider, exchangeGitHubUserCode, refreshGitHubUserToken } from './github-repository-provider.mjs';
+import { GITHUB_API_USER_AGENT, createGitHubPublicRepositoryProvider, createGitHubRepositoryProvider, exchangeGitHubUserCode, refreshGitHubUserToken } from './github-repository-provider.mjs';
 import { materializeGitHubRepositoryWorkspace } from './github-repository-workspace-bridge.mjs';
-import { createGitHubAgentTools } from './github-agent-tools.mjs';
+import { createGitHubAgentTools, createGitHubPublicInspectTool, createGitHubSourceDiagnoseTool } from './github-agent-tools.mjs';
+import { PRODUCT_REPOSITORY, PRODUCT_SOURCE_ROOT, parseProductSourceCheckoutOutput, parseProductSourcePatchOutput, productSourceCheckoutCommand, productSourcePatchCommand } from './product-source-workspace.mjs';
 import {
   authorizeGitHubWorkspaceMaterialize,
   runStoredGitHubWorkspaceMaterialization
@@ -1995,6 +1996,77 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     toReceiptOutput: ({ output }) => readerReceipt(output)
   });
 
+  if (projectCoordinator && projectOwned) {
+    registry.register(createGitHubSourceDiagnoseTool({ coordinator: projectCoordinator, projectId }));
+    registry.register(createGitHubPublicInspectTool());
+  }
+
+  if (executionAgent && projectCoordinator && projectOwned) {
+    registry.register({
+      name: 'product_source_checkout',
+      description: 'Create or refresh a persistent isolated checkout of a confirmed-public repository at ' + PRODUCT_SOURCE_ROOT + '. Use this for NyaNinja’s own source instead of cloning into /workspace or /tmp. The checkout keeps recent Git history, survives later commands in the same computer, and does not import the repository into the Studio project workspace. GitHub push and pull-request creation are not available.',
+      risk: 'write', version: '1.0.0', capabilities: ['process.execute', 'workspace.read'], effects: ['process', 'network.read'],
+      concurrency: 'serial',
+      inputSchema: {
+        type: 'object',
+        properties: { repository: { type: 'string', maxLength: 201 }, ref: { type: 'string', maxLength: 120 } },
+        additionalProperties: false
+      },
+      execute: async ({ repository = PRODUCT_REPOSITORY, ref = 'main' } = {}) => {
+        const provider = createGitHubPublicRepositoryProvider();
+        const probe = await provider.probePublicRepository({ repository, ref });
+        const command = productSourceCheckoutCommand({ repository: probe.repository, ref: probe.commitSha });
+        if (missionId) await assertCurrentMissionRunFence();
+        const workspace = await projectCoordinator.getWorkspaceExecutionSnapshot();
+        const result = await executionAgent.executeTerminal({ command, cwd: '/workspace', timeoutSeconds: 120, session: true }, workspace, [], currentMissionRunFence());
+        if (result?.success !== true) throw new Error('PRODUCT_SOURCE_CHECKOUT_FAILED');
+        const parsed = parseProductSourceCheckoutOutput(result.stdout);
+        if (parsed.commitSha !== probe.commitSha) throw new Error('PRODUCT_SOURCE_COMMIT_MISMATCH');
+        return {
+          status: 'checked_out',
+          repository: probe.repository,
+          commitSha: parsed.commitSha,
+          root: PRODUCT_SOURCE_ROOT,
+          shallow: parsed.shallow,
+          dirtyFiles: parsed.dirtyFiles,
+          workspaceImported: false,
+          durableProjectWorkspace: false,
+          persistence: 'execution_computer',
+          gitHubWrite: false,
+          pullRequest: false
+        };
+      }
+    });
+    registry.register({
+      name: 'product_source_save_patch',
+      description: 'Save the current ' + PRODUCT_SOURCE_ROOT + ' diff into the durable Studio project workspace as a reviewable patch. This preserves self-repair edits across runs. It does not push to GitHub or open a pull request.',
+      risk: 'write', version: '1.0.0', capabilities: ['process.execute', 'workspace.write'], effects: ['process', 'workspace.write'],
+      concurrency: 'serial',
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      execute: async () => {
+        if (missionId) await assertCurrentMissionRunFence();
+        const workspace = await projectCoordinator.getWorkspaceExecutionSnapshot();
+        const result = await executionAgent.executeTerminal({ command: productSourcePatchCommand(), cwd: '/workspace', timeoutSeconds: 60, session: true }, workspace, [], currentMissionRunFence());
+        if (result?.exitCode === 2) throw new Error('PRODUCT_SOURCE_PATCH_TOO_LARGE');
+        if (result?.success !== true) throw new Error('PRODUCT_SOURCE_PATCH_FAILED');
+        const parsed = parseProductSourcePatchOutput(result.stdout);
+        if (parsed.status === 'too_large') throw new Error('PRODUCT_SOURCE_PATCH_TOO_LARGE');
+        if (parsed.status === 'clean') return { status: 'clean', commitSha: parsed.commitSha, saved: false, path: null, gitHubWrite: false, pullRequest: false };
+        const file = Array.isArray(result.workspaceFiles) ? result.workspaceFiles.find(item => item.path === parsed.path) : null;
+        if (!file || typeof file.content !== 'string' || !file.content.trim()) throw new Error('PRODUCT_SOURCE_PATCH_UNVERIFIED');
+        const previous = workspace.files.find(item => item.path === parsed.path);
+        const saved = await projectCoordinator.writeWorkspaceFile({
+          path: parsed.path,
+          content: file.content,
+          mode: previous ? 'replace' : 'create',
+          expectedSha256: previous?.sha256 ?? null,
+          missionRunFence: currentMissionRunFence()
+        });
+        return { status: 'saved', commitSha: parsed.commitSha, path: parsed.path, sha256: saved.sha256, bytes: parsed.bytes, gitHubWrite: false, pullRequest: false };
+      }
+    });
+  }
+
   if (projectCoordinator && projectOwned &&
       typeof projectCoordinator.projectConnectionVaultAvailable === 'function' &&
       typeof projectCoordinator.listProjectConnections === 'function') {
@@ -2009,7 +2081,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   if (executionAgent && projectCoordinator) {
     registry.register({
       name: 'terminal_exec',
-      description: 'Run shell commands in NyaNinja’s persistent, isolated Linux computer (Debian, internet access, Node.js 22/npm, Python 3 with pip/venv, Git/Git LFS, curl, wget, jq, ripgrep, fd, build-essential, zip). It works like one real terminal session: the working directory and exported variables (cd, export, source .venv/bin/activate, nvm) carry over to the next call; pass cwd only to override. Installed packages and files outside /workspace persist in the computer. The current project workspace is synchronized into /workspace before each command and permitted source changes are synced back with hash/CAS checks. Output keeps the beginning and the end of long runs (the summary and the last error are never cut off); exit 124 means the timeout (max 300 s) stopped it. For servers, watchers and anything longer, use terminal_job instead. Use it for git, package installation, builds, tests, Python/data work and real command output. The container cannot read Worker bindings or server secrets.',
+      description: 'Run shell commands in NyaNinja’s persistent, isolated Linux computer (Debian, internet access, Node.js 22/npm, Python 3 with pip/venv, Git/Git LFS, curl, wget, jq, ripgrep, fd, build-essential, zip). It works like one real terminal session: the working directory and exported variables (cd, export, source .venv/bin/activate, nvm) carry over to the next call; pass cwd only to override. Installed packages and files outside /workspace persist in the computer, but only permitted /workspace files sync back to the durable project workspace. Product-source checkouts belong in /opt/nyaninja-source via product_source_checkout, not /tmp or /workspace. If git history commands fail with an ambiguous revision, check whether the clone is shallow before retrying. The current project workspace is synchronized into /workspace before each command and permitted source changes are synced back with hash/CAS checks. Output keeps the beginning and the end of long runs (the summary and the last error are never cut off); exit 124 means the timeout (max 300 s) stopped it. For servers, watchers and anything longer, use terminal_job instead. Use it for git, package installation, builds, tests, Python/data work and real command output. The container cannot read Worker bindings or server secrets.',
       risk: 'write',
       version: '1.0.0',
       capabilities: ["process.execute","workspace.read","workspace.write"],
@@ -4767,7 +4839,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       'Keep the answer short unless the user asked for more detail. Prefer a few clear points over a long essay.'
     ].join(' ') : [
       'You are NyaNinja, an autonomous engineering and game-creation agent.',
-      ...(isRepositoryEngineeringRequest(policyMessage) ? ['Repository engineering: establish the exact repository identity, checkout and revision before editing. Inspect the existing implementation and tests, reproduce the defect, make a minimal coherent patch in the isolated workspace, run targeted tests and inspect the final diff. Preserve owner scope and record evidence in the mission plan. Never assume the current workspace is the requested repository. If the repository is not available, connect GitHub, pin the requested commit with github_snapshot_repository, and import it with github_materialize_workspace after owner approval. If the repository is still unavailable, report the missing connection, snapshot or checkout. Do not modify trust roots, bypass tests, weaken authorization or deploy changes to your own running system; deliver a reviewable patch for independent verification.'] : []),
+      ...(isRepositoryEngineeringRequest(policyMessage) ? ['Repository engineering: establish the exact repository identity, checkout and revision before editing. Inspect the existing implementation and tests, reproduce the defect, make a minimal coherent patch in the isolated workspace, run targeted tests and inspect the final diff. Preserve owner scope and record evidence in the mission plan. Never assume the current workspace is the requested repository. If the repository is public, inspect it with github_inspect_public_source even when no GitHub connection exists. If the repository is not available, connect GitHub, pin the requested commit with github_snapshot_repository, and import it with github_materialize_workspace after owner approval. If the repository is still unavailable, report the missing connection, snapshot or checkout. NyaNinja’s own repository exceeds workspace import limits; inspect it in place. Do not modify trust roots, bypass tests, weaken authorization or deploy changes to your own running system; deliver a reviewable patch for independent verification.'] : []),
       'Conversation first: answer ordinary questions naturally and directly; do not invoke an agent workflow or call tools unless the user request genuinely needs external information or action.',
       'For substantial tasks, infer the smallest useful plan, execute it rather than stopping at the plan, and adapt when real tool output changes the best route. Work in an observe → decide → act → inspect → adapt loop.',
       'Use terminal_batch to run independent read-only terminal diagnostics concurrently against one immutable workspace snapshot; Use terminal_exec for real repository inspection, file operations, builds and tests; use terminal_job for persistent servers and long-running processes; project_build automatically resolves declared npm dependencies inside the isolated Linux container before building, without global installation or source-manifest mutation; use browser_snapshot and browser_act for actual website navigation, interaction and screenshots; use search_web for current external facts. When browser_snapshot returns websiteMap, treat affordances.signals as structural observations only, never as semantic classification or authorization. Infer page intent from actual headings, labels, form relationships, URL, screenshot and observed state changes. Prefer accessible roles, names, href and form metadata over fixed language assumptions; when evidence is incomplete or conflicting, observe again or choose a different capability instead of guessing. Inspect before editing and verify meaningful results.',
@@ -4814,6 +4886,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     ...(missionContext?.ownerGoal && missionContext.ownerGoal !== body.message &&
         !missionContext.history.some(item => item.role === 'user' && item.content === missionContext.ownerGoal)
       ? [{ role: 'user', content: 'Original Mission goal (historical context): ' + missionContext.ownerGoal }] : []),
+    ...(isOwnProductSourceRequest(policyMessage) ? [{
+      role: 'system',
+      content: 'PRODUCT SOURCE: NyaNinja’s own implementation lives in the public repository Neuralwiz/nyaninja' +
+        (/^[a-f0-9]{40}$/i.test(env.CF_VERSION_METADATA?.tag ?? '') ? ' at deployed commit ' + env.CF_VERSION_METADATA.tag : '') +
+        '. The current Studio project workspace is a separate user project and may be empty' +
+        (Number.isSafeInteger(chatWorkspaceFileCount) ? ' (' + chatWorkspaceFileCount + ' file(s))' : '') +
+        '. First call github_diagnose_source, then inspect with github_inspect_public_source or product_source_checkout. Do not search the web for NyaNinja’s own repository, do not clone it into /workspace or /tmp, and do not treat an empty workspace, a missing GitHub connection, or GitHub HTML as evidence that the codebase is unavailable. Files outside /workspace are not saved in the project workspace; persist edits with product_source_save_patch. This runtime cannot push commits or open pull requests. If git history commands fail, inspect whether the checkout is shallow before retrying.'
+    }] : []),
     ...(Number.isSafeInteger(chatWorkspaceRevision) && chatWorkspaceRevision > 0 ? [{
       role: 'system',
       content: 'CURRENT PROJECT STATE: This chat is bound to the selected Studio project at workspace revision ' + chatWorkspaceRevision +
@@ -4865,7 +4945,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   // Capability-first recovery: public search is not a substitute for private, authenticated account state.
   if (!directKnowledge) history.push({
     role: 'system',
-    content: 'CAPABILITY-FIRST EXECUTION CONTRACT: Before choosing a tool, inspect the runtime-derived operational self-model and the exact tools currently offered. A tool omitted from the available catalog, unavailable in this run, or missing a required capability must not be retried. After a blocked tool, follow the trusted recovery diagnosis and choose only a materially different available alternative when it can satisfy the same objective safely. Distinguish an observed tool failure from a conclusion about the target itself. Before declaring an investigation blocked, inspect the exact failure scope and test an available independent read-only route when it could resolve the uncertainty. Preserve the requested target and continue gathering relevant evidence; do not substitute an unrelated workspace or ask the owner to choose a workaround that you can safely evaluate yourself. Report partial findings and the exact remaining access gap if no route succeeds. For GitHub work requiring private access or account-specific grants, call github_connection_check first when it is listed. For public repository inspection, verify visibility using the exact repository URL or public GitHub metadata; a blocked account connector is not evidence that a repository is private. If public access is confirmed, continue using available public web reading or authorized isolated read-only Git operations. Do not send credentials, bypass access controls, or infer private access from public visibility. Ask for a connection only if the requested operation actually requires it. If it returns account_selection_required, ask the owner to choose one of the returned account IDs and wait; do not call github_list_repositories until an accountId is known. Then call github_list_repositories with that explicit accountId only to establish actual repository grants. After confirming the repository grant, use github_inspect_source to inspect its actual commit and source files. Pin subsequent reads to the returned commit SHA. When the owner asks to repair, build, test or continue work on that repository, pin it with github_snapshot_repository and then call github_materialize_workspace. Materialization writes the pinned files into an empty project workspace only after the owner approves the exact snapshot. Do not claim the workspace contains the repository until materialization returns materialization=verified. After a verified import, use the existing workspace, build, repair and browser tools. Never substitute an unrelated workspace for the requested repository. These GitHub capabilities do not expose or modify branch protection, secrets or repository administration settings, and they never push commits. Never use terminal_exec as a substitute GitHub API adapter. Never use public web search to infer private GitHub repository settings, branch protection, secrets, collaborators or account permissions. If a GitHub operation reports authentication_required, stop private operations and ask the owner to connect or reconnect GitHub through NyaNinja Connections; never request passwords, tokens or secrets in chat. If it reports authorization_required, explain the missing repository grant or permission instead of repeatedly asking for login. Use browser_handoff for interactive login/MFA only when an authenticated browser session is actually required.'
+    content: 'CAPABILITY-FIRST EXECUTION CONTRACT: Before choosing a tool, inspect the runtime-derived operational self-model and the exact tools currently offered. A tool omitted from the available catalog, unavailable in this run, or missing a required capability must not be retried. After a blocked tool, follow the trusted recovery diagnosis and choose only a materially different available alternative when it can satisfy the same objective safely. Distinguish an observed tool failure from a conclusion about the target itself. Before declaring an investigation blocked, inspect the exact failure scope and test an available independent read-only route when it could resolve the uncertainty. Preserve the requested target and continue gathering relevant evidence; do not substitute an unrelated workspace or ask the owner to choose a workaround that you can safely evaluate yourself. Report partial findings and the exact remaining access gap if no route succeeds. For GitHub work requiring private access or account-specific grants, call github_connection_check first when it is listed. For public repository inspection, use github_inspect_public_source. It confirms the repository is public and reads pinned source without a GitHub connection. A blocked account connector is not evidence that a repository is private. An empty Studio workspace is not the product source. For NyaNinja’s own codebase, inspect Neuralwiz/nyaninja. Do not use web_read of GitHub HTML or terminal_exec as a substitute for that source tool. If public inspection reports the repository unavailable, then ask for a connection only if the requested operation actually requires private access. Do not send credentials, bypass access controls, or infer private access from public visibility. Ask for a connection only if the requested operation actually requires it. If it returns account_selection_required, ask the owner to choose one of the returned account IDs and wait; do not call github_list_repositories until an accountId is known. Then call github_list_repositories with that explicit accountId only to establish actual repository grants. After confirming the repository grant, use github_inspect_source to inspect its actual commit and source files. Pin subsequent reads to the returned commit SHA. When the owner asks to repair, build, test or continue work on that repository, pin it with github_snapshot_repository and then call github_materialize_workspace. Materialization writes the pinned files into an empty project workspace only after the owner approves the exact snapshot. Do not claim the workspace contains the repository until materialization returns materialization=verified. After a verified import, use the existing workspace, build, repair and browser tools. Never substitute an unrelated workspace for the requested repository. These GitHub capabilities do not expose or modify branch protection, secrets or repository administration settings, and they never push commits. Never use terminal_exec as a substitute GitHub API adapter. Never use public web search to infer private GitHub repository settings, branch protection, secrets, collaborators or account permissions. If a GitHub operation reports authentication_required, stop private operations and ask the owner to connect or reconnect GitHub through NyaNinja Connections; never request passwords, tokens or secrets in chat. If it reports authorization_required, explain the missing repository grant or permission instead of repeatedly asking for login. Use browser_handoff for interactive login/MFA only when an authenticated browser session is actually required.'
   });
   let result;
   try {
@@ -4907,6 +4987,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       })).digest('hex');
     },
     workspaceRevision: chatWorkspaceRevision ?? projectMemoryContext?.workspaceRevision ?? null,
+    repository: isOwnProductSourceRequest(policyMessage) ? 'Neuralwiz/nyaninja' : null,
+    sourceCommitSha: isOwnProductSourceRequest(policyMessage) && /^[a-f0-9]{40}$/i.test(env.CF_VERSION_METADATA?.tag ?? '')
+      ? env.CF_VERSION_METADATA.tag : null,
     toolCapabilities: directKnowledge ? [] : isPublicResearchRequest(policyMessage, { ownerGoal }) ? ['web.search', 'web.read'] : [
       ...(subNinjaEnabled ? ['agent.review'] : []),
       'web.search',

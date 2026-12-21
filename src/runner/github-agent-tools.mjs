@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { createGitHubRepositoryProvider } from './github-repository-provider.mjs';
+import { createGitHubPublicRepositoryProvider, createGitHubRepositoryProvider } from './github-repository-provider.mjs';
 import {
   consumeGitHubWorkspaceMaterializePermit,
   runStoredGitHubWorkspaceMaterialization
@@ -33,6 +33,151 @@ function materializeToolsAvailable(coordinator) {
     typeof coordinator.getWorkspaceRepositoryImportReceipt === 'function' &&
     typeof coordinator.verifyWorkspaceRepositoryImportReceipt === 'function' &&
     typeof coordinator.importWorkspaceRepositorySnapshot === 'function';
+}
+
+async function inspectSnapshotSource(provider, { repository, ref, path, prefix = '', startLine = 1, lineCount = 200 } = {}, cache = null) {
+  if (typeof provider.createSnapshot !== 'function' || typeof provider.readSnapshotFile !== 'function') {
+    throw new Error('GITHUB_AGENT_PROVIDER_INVALID');
+  }
+  const cacheKey = String(repository ?? '').toLowerCase() + '@' + String(ref ?? '');
+  let snapshot = cache?.get(cacheKey) ?? null;
+  if (!snapshot) {
+    snapshot = await provider.createSnapshot({ repository, ref });
+    cache?.set(cacheKey, snapshot);
+    if (snapshot?.manifest?.resolvedCommitSha) {
+      cache?.set(String(repository ?? '').toLowerCase() + '@' + snapshot.manifest.resolvedCommitSha, snapshot);
+    }
+  }
+  const manifest = snapshot.manifest;
+  if (path) {
+    const file = await provider.readSnapshotFile({ snapshot, path });
+    if (!Number.isSafeInteger(startLine) || startLine < 1 || !Number.isSafeInteger(lineCount) || lineCount < 1 || lineCount > 400) {
+      throw new Error('GITHUB_SOURCE_RANGE_INVALID');
+    }
+    const { content, ...metadata } = file;
+    const lines = content.split(/\r?\n/);
+    if (startLine > lines.length) throw new Error('GITHUB_SOURCE_RANGE_OUT_OF_BOUNDS');
+    const maxChars = 24000;
+    const selected = [];
+    let chars = 0;
+    for (const line of lines.slice(startLine - 1, startLine - 1 + lineCount)) {
+      if (chars + line.length + (selected.length ? 1 : 0) > maxChars) {
+        if (!selected.length) throw new Error('GITHUB_SOURCE_LINE_TOO_LARGE');
+        break;
+      }
+      chars += line.length + (selected.length ? 1 : 0);
+      selected.push(line);
+    }
+    const endLine = startLine + selected.length - 1;
+    return {
+      ...metadata, status: 'ok', startLine, endLine, totalLines: lines.length, content: selected.join('\n'),
+      characterTruncated: selected.length < Math.min(lineCount, lines.length - startLine + 1),
+      hasMore: endLine < lines.length, nextStartLine: endLine < lines.length ? endLine + 1 : null
+    };
+  }
+  const matches = manifest.files.filter(file => file.path.startsWith(prefix));
+  return {
+    status: 'ok', repository: manifest.repository, commitSha: manifest.resolvedCommitSha,
+    manifestSha256: snapshot.manifestSha256, complete: manifest.complete, fileCount: manifest.fileCount,
+    matchingCount: matches.length, truncated: matches.length > 100,
+    files: matches.slice(0, 100).map(({ path, size, sha }) => ({ path, size, sha }))
+  };
+}
+
+/** Diagnose public source, connection and write limits before any GitHub mutation path. */
+export function createGitHubSourceDiagnoseTool({
+  coordinator = null,
+  projectId = null,
+  providerFactory = createGitHubPublicRepositoryProvider
+} = {}) {
+  if (typeof providerFactory !== 'function') throw new Error('GITHUB_AGENT_TOOLS_CONFIGURATION_INVALID');
+  return Object.freeze({
+    name: 'github_diagnose_source',
+    description: 'Read-only preflight for repository work. Reports product repository identity, whether the named GitHub repository is confirmed public, whether a project GitHub connection exists, and that this runtime cannot push commits or open pull requests. Call this before searching the web for NyaNinja’s own source or treating a missing connection as a missing codebase.',
+    risk: 'read', version: '1.0.0', capabilities: ['github.repositories.read'], effects: ['network.read'],
+    concurrency: 'serial',
+    inputSchema: {
+      type: 'object',
+      properties: { repository: { type: 'string', maxLength: 201 } },
+      additionalProperties: false
+    },
+    execute: async ({ repository = 'Neuralwiz/nyaninja' } = {}) => {
+      const provider = providerFactory();
+      let visibility = 'unknown';
+      let commitSha = null;
+      let publicError = null;
+      try {
+        const probe = typeof provider.probePublicRepository === 'function'
+          ? await provider.probePublicRepository({ repository })
+          : await provider.createSnapshot({ repository });
+        visibility = 'public';
+        commitSha = probe?.commitSha ?? probe?.manifest?.resolvedCommitSha ?? null;
+      } catch (error) {
+        publicError = String(error?.message ?? 'GITHUB_PUBLIC_REPOSITORY_UNAVAILABLE').slice(0, 120);
+        visibility = publicError === 'GITHUB_PUBLIC_REPOSITORY_UNAVAILABLE' ? 'unavailable' : 'unknown';
+      }
+      let connection = 'unavailable';
+      if (coordinator && typeof coordinator.projectConnectionVaultAvailable === 'function' &&
+          typeof coordinator.listProjectConnections === 'function' && typeof projectId === 'string') {
+        try {
+          if (!(await coordinator.projectConnectionVaultAvailable())) connection = 'vault_unavailable';
+          else {
+            const stored = (await coordinator.listProjectConnections({ projectId }))
+              .filter(item => item?.provider === 'github');
+            connection = stored.length ? 'connected' : 'missing';
+          }
+        } catch {
+          connection = 'unknown';
+        }
+      }
+      return {
+        status: 'ok',
+        repository,
+        visibility,
+        commitSha,
+        publicError,
+        connection,
+        publicRead: visibility === 'public',
+        privateRead: connection === 'connected',
+        workspaceImport: 'separate_and_limited',
+        gitHubWrite: false,
+        pullRequest: false,
+        next: visibility === 'public'
+          ? 'Inspect with github_inspect_public_source or product_source_checkout. A missing connection does not block public reads. Delivery is a reviewable patch until a write-capable GitHub path exists.'
+          : 'Public source is unavailable. Private access requires a verified project GitHub connection and repository grant.'
+      };
+    }
+  });
+}
+
+/** Read-only public GitHub source inspection. Does not use project OAuth credentials. */
+export function createGitHubPublicInspectTool({
+  providerFactory = createGitHubPublicRepositoryProvider
+} = {}) {
+  if (typeof providerFactory !== 'function') throw new Error('GITHUB_AGENT_TOOLS_CONFIGURATION_INVALID');
+  const cache = new Map();
+  const provider = providerFactory();
+  return Object.freeze({
+    name: 'github_inspect_public_source',
+    description: 'Read confirmed-public GitHub source at an exact commit without a project GitHub connection. Use Neuralwiz/nyaninja for NyaNinja’s own codebase. Omit path to list the first 100 manifest paths matching prefix; provide path to read a verified text file in bounded line ranges (startLine, lineCount). Private, missing or unconfirmed repositories fail closed. Does not modify GitHub or the workspace, and does not import files.',
+    risk: 'read', version: '1.0.0', capabilities: ['github.repositories.read'], effects: ['network.read'],
+    concurrency: 'serial',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        repository: { type: 'string', maxLength: 201 },
+        ref: { type: 'string', maxLength: 255 },
+        path: { type: 'string', maxLength: 512 },
+        prefix: { type: 'string', maxLength: 512 },
+        startLine: { type: 'integer', minimum: 1 },
+        lineCount: { type: 'integer', minimum: 1, maximum: 400 }
+      },
+      required: ['repository'],
+      additionalProperties: false
+    },
+    execute: async ({ repository, ref, path, prefix = '', startLine = 1, lineCount = 200 } = {}) =>
+      inspectSnapshotSource(provider, { repository, ref, path, prefix, startLine, lineCount }, cache)
+  });
 }
 
 /**
@@ -83,7 +228,7 @@ export function createGitHubAgentTools({
   const tools = [
     Object.freeze({
       name: 'github_connection_check',
-      description: 'Read-only preflight for GitHub work. Verify the project-bound GitHub OAuth connection, current token and account identity before attempting any private repository operation. If no connection exists or it needs reauthentication, the runtime will stop and ask the owner to connect GitHub. If multiple accounts are connected, return their safe account IDs and subjects so the agent can ask the owner which identity to use before any repository call. This tool cannot change repository settings or grant permissions.',
+      description: 'Read-only preflight for private GitHub work. Verify the project-bound GitHub OAuth connection, current token and account identity before attempting any private repository operation. A missing connection blocks private access only; confirmed-public source can still be read with github_inspect_public_source. If multiple accounts are connected, return their safe account IDs and subjects so the agent can ask the owner which identity to use before any private repository call. This tool cannot change repository settings or grant permissions.',
       risk: 'read',
       version: '1.0.0',
       capabilities: ['github.connection.read'],
@@ -153,31 +298,7 @@ export function createGitHubAgentTools({
       inputSchema: {type:'object',properties:{accountId:{type:'string',pattern:'^\\d{1,20}$'},repository:{type:'string',maxLength:201},ref:{type:'string',maxLength:255},path:{type:'string',maxLength:512},prefix:{type:'string',maxLength:512},startLine:{type:'integer',minimum:1},lineCount:{type:'integer',minimum:1,maximum:400}},required:['accountId','repository'],additionalProperties:false},
       execute: async ({accountId,repository,ref,path,prefix='',startLine=1,lineCount=200}={})=>{
         const {provider}=await resolveConnection(accountId);
-        if(typeof provider.createSnapshot!=='function'||typeof provider.readSnapshotFile!=='function')throw new Error('GITHUB_AGENT_PROVIDER_INVALID');
-        const snapshot=await provider.createSnapshot({repository,ref});
-        const manifest=snapshot.manifest;
-        if(path){
-          const file=await provider.readSnapshotFile({snapshot,path});
-          if(!Number.isSafeInteger(startLine)||startLine<1||!Number.isSafeInteger(lineCount)||lineCount<1||lineCount>400)throw new Error('GITHUB_SOURCE_RANGE_INVALID');
-          const {content,...metadata}=file;
-          const lines=content.split(/\r?\n/);
-          if(startLine>lines.length)throw new Error('GITHUB_SOURCE_RANGE_OUT_OF_BOUNDS');
-          const maxChars=24000;
-          const selected=[];
-          let chars=0;
-          for(const line of lines.slice(startLine-1,startLine-1+lineCount)){
-            if(chars+line.length+(selected.length?1:0)>maxChars){
-              if(!selected.length)throw new Error('GITHUB_SOURCE_LINE_TOO_LARGE');
-              break;
-            }
-            chars+=line.length+(selected.length?1:0);
-            selected.push(line);
-          }
-          const endLine=startLine+selected.length-1;
-          return {...metadata,status:'ok',startLine,endLine,totalLines:lines.length,content:selected.join('\n'),characterTruncated:selected.length<Math.min(lineCount,lines.length-startLine+1),hasMore:endLine<lines.length,nextStartLine:endLine<lines.length?endLine+1:null};
-        }
-        const matches=manifest.files.filter(file=>file.path.startsWith(prefix));
-        return {status:'ok',repository:manifest.repository,commitSha:manifest.resolvedCommitSha,manifestSha256:snapshot.manifestSha256,complete:manifest.complete,fileCount:manifest.fileCount,matchingCount:matches.length,truncated:matches.length>100,files:matches.slice(0,100).map(({path,size,sha})=>({path,size,sha}))};
+        return inspectSnapshotSource(provider, { repository, ref, path, prefix, startLine, lineCount });
       }
     })
   ];

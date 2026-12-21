@@ -5,7 +5,7 @@ import {
   isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools,
   sourcesReadFromReceipts, swedishToolLabel, isBrowserExecutionRequest, shouldResumeRepairVerification,
   isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, isOrdinaryChatQuestion,
-  isDirectKnowledgeQuestion, isIndependentWebMission
+  isDirectKnowledgeQuestion, isIndependentWebMission, isOwnProductSourceRequest, isRepositoryEngineeringRequest
 } from '../src/runner/chat-policy.mjs';
 
 test('chat policy keeps bounded-game optimization narrow and backwards compatible', () => {
@@ -98,9 +98,19 @@ test('asset scope follows current task and product intent', () => {
   assert.equal(projectAssetScopeForGoal('Create a website', 'Add a game trailer'), 'product');
 });
 
+test('own-codebase requests bind NyaNinja source instead of the empty Studio workspace', () => {
+  const prompt = 'Undersök din egen kodbas. Identifiera ett verkligt problem, analysera grundorsaken, planera en lösning, implementera den, kör relevanta tester, granska resultatet och skapa en verifierad pull request.';
+  assert.equal(isRepositoryEngineeringRequest(prompt), true);
+  assert.equal(isOwnProductSourceRequest(prompt), true);
+  assert.equal(isOwnProductSourceRequest('Skapa ett enkelt Snake-spel'), false);
+});
+
 test('tool labels have stable fallbacks and asset availability is configuration based', () => {
   assert.equal(swedishToolLabel('browser_act'), 'Utför ett webbsteg');
   assert.equal(swedishToolLabel('browser_unknown'), 'Arbetar i webbläsaren');
+  assert.equal(swedishToolLabel('github_inspect_public_source'), 'Läser publik GitHub-källkod');
+  assert.equal(swedishToolLabel('github_diagnose_source'), 'Diagnostiserar källåtkomst');
+  assert.equal(swedishToolLabel('product_source_save_patch'), 'Sparar ändringarna som en patch');
   assert.equal(shouldOfferGameAssetTools('configured'), true);
   assert.equal(shouldOfferGameAssetTools(' '), false);
   assert.equal(shouldOfferGameAssetTools(null), false);

@@ -1,0 +1,38 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  PRODUCT_SOURCE_ROOT,
+  normalizeProductSourceTarget,
+  parseProductSourceCheckoutOutput,
+  parseProductSourcePatchOutput,
+  productSourceCheckoutCommand,
+  productSourcePatchCommand
+} from '../src/runner/product-source-workspace.mjs';
+
+test('product source checkout uses a fixed isolated root and rejects unsafe targets', () => {
+  assert.deepEqual(normalizeProductSourceTarget({}), { repository: 'Neuralwiz/nyaninja', ref: 'main' });
+  assert.throws(() => normalizeProductSourceTarget({ repository: '../etc/passwd' }), /PRODUCT_SOURCE_REPOSITORY_INVALID/);
+  assert.throws(() => normalizeProductSourceTarget({ ref: 'main; rm -rf /' }), /PRODUCT_SOURCE_REF_INVALID/);
+  const command = productSourceCheckoutCommand({ repository: 'Neuralwiz/nyaninja', ref: 'a'.repeat(40) });
+  assert.match(command, new RegExp('ROOT=' + PRODUCT_SOURCE_ROOT));
+  assert.match(command, /git clone --depth 50/);
+  assert.match(command, /fetch --depth 50 origin/);
+  assert.doesNotMatch(command, /\/tmp|\/workspace\/nyaninja/);
+  assert.doesNotMatch(command, /rm -rf \//);
+});
+
+test('checkout and patch receipts require an exact commit and bounded patch path', () => {
+  const checkout = parseProductSourceCheckoutOutput('commit=' + 'b'.repeat(40) + '\nshallow=true\ndirty=2\nroot=/opt/nyaninja-source\n');
+  assert.equal(checkout.commitSha, 'b'.repeat(40));
+  assert.equal(checkout.shallow, true);
+  assert.equal(checkout.dirtyFiles, 2);
+  assert.throws(() => parseProductSourceCheckoutOutput('ok'), /PRODUCT_SOURCE_CHECKOUT_UNVERIFIED/);
+
+  const patch = productSourcePatchCommand();
+  assert.match(patch, /\/workspace\/\$PATH_OUT/);
+  assert.match(patch, /262144/);
+  const saved = parseProductSourcePatchOutput('status=dirty\ncommit=' + 'c'.repeat(40) + '\npath=self-repair/nyaninja-' + 'c'.repeat(12) + '.patch\nbytes=128\n');
+  assert.equal(saved.status, 'dirty');
+  assert.equal(saved.bytes, 128);
+  assert.throws(() => parseProductSourcePatchOutput('status=dirty\ncommit=nope'), /PRODUCT_SOURCE_PATCH_UNVERIFIED/);
+});

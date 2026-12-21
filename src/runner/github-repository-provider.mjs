@@ -11,6 +11,7 @@ const MAX_TREE_ENTRIES = 12_000;
 const MAX_FILES = 1_000;
 const MAX_TOTAL_BYTES = 64 * 1024 * 1024;
 const MAX_PATH_BYTES = 512;
+const MAX_INSPECT_FILE_BYTES = 2 * 1024 * 1024;
 
 function fail(code) { throw new Error(code); }
 function validRepository(value) {
@@ -44,26 +45,27 @@ function canonicalJson(value) {
   return JSON.stringify(value);
 }
 
-export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch } = {}) {
-  if (typeof accessToken !== 'string' || accessToken.length < 8 || accessToken.length > 16_384 ||
-      typeof fetchImpl !== 'function') throw new Error('GITHUB_PROVIDER_CONFIGURATION_INVALID');
+export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch, publicAccess = false } = {}) {
+  if (typeof fetchImpl !== 'function' ||
+      (publicAccess !== true && (typeof accessToken !== 'string' || accessToken.length < 8 || accessToken.length > 16_384)) ||
+      (publicAccess === true && accessToken != null)) {
+    throw new Error('GITHUB_PROVIDER_CONFIGURATION_INVALID');
+  }
 
   async function api(path) {
-    const response = await fetchImpl(API + path, {
-      method: 'GET',
-      headers: {
-        authorization: 'Bearer ' + accessToken,
-        accept: 'application/vnd.github+json',
-        'x-github-api-version': API_VERSION,
-        'user-agent': GITHUB_API_USER_AGENT
-      }
-    });
-    if (response.status === 401) fail('GITHUB_TOKEN_REAUTH_REQUIRED');
+    const headers = {
+      accept: 'application/vnd.github+json',
+      'x-github-api-version': API_VERSION,
+      'user-agent': GITHUB_API_USER_AGENT
+    };
+    if (publicAccess !== true) headers.authorization = 'Bearer ' + accessToken;
+    const response = await fetchImpl(API + path, { method: 'GET', headers });
+    if (response.status === 401) fail(publicAccess === true ? 'GITHUB_PUBLIC_REPOSITORY_UNAVAILABLE' : 'GITHUB_TOKEN_REAUTH_REQUIRED');
     if (response.status === 403) {
       if (response.headers.get('x-ratelimit-remaining') === '0') fail('GITHUB_RATE_LIMITED');
-      fail('GITHUB_PERMISSION_DENIED');
+      fail(publicAccess === true ? 'GITHUB_PUBLIC_REPOSITORY_UNAVAILABLE' : 'GITHUB_PERMISSION_DENIED');
     }
-    if (response.status === 404) fail('GITHUB_RESOURCE_NOT_FOUND');
+    if (response.status === 404) fail(publicAccess === true ? 'GITHUB_PUBLIC_REPOSITORY_UNAVAILABLE' : 'GITHUB_RESOURCE_NOT_FOUND');
     if (!response.ok) fail('GITHUB_API_REQUEST_FAILED');
     try { return await response.json(); }
     catch { fail('GITHUB_API_RESPONSE_INVALID'); }
@@ -215,8 +217,7 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch 
     if (!manifest || manifest.schema !== 'nyaninja/github-repository-manifest/v1' ||
         manifest.provider !== 'github' || !validRepository(manifest.repository) ||
         !/^[a-f0-9]{40,64}$/i.test(manifest.resolvedCommitSha ?? '') ||
-        manifest.complete !== true || !Array.isArray(manifest.unsupportedPaths) ||
-        manifest.unsupportedPaths.length !== 0 || !Array.isArray(manifest.files) ||
+        !Array.isArray(manifest.unsupportedPaths) || !Array.isArray(manifest.files) ||
         manifest.files.length > MAX_FILES) {
       fail('GITHUB_REPOSITORY_SNAPSHOT_INVALID');
     }
@@ -227,7 +228,7 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch 
     if (!safePath(path) || isSensitivePath(path)) fail('GITHUB_REPOSITORY_FILE_PATH_DENIED');
     const entry = manifest.files.find(file => file?.path === path);
     if (!entry || !/^[a-f0-9]{40}$/i.test(entry.sha ?? '') ||
-        !Number.isSafeInteger(entry.size) || entry.size < 0 || entry.size > 256 * 1024) {
+        !Number.isSafeInteger(entry.size) || entry.size < 0 || entry.size > MAX_INSPECT_FILE_BYTES) {
       fail('GITHUB_REPOSITORY_FILE_NOT_IN_SNAPSHOT');
     }
     const [owner, name] = manifest.repository.split('/');
@@ -267,13 +268,30 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch 
   async function createSnapshot({ repository, ref } = {}) {
     if (!validRepository(repository)) fail('GITHUB_REPOSITORY_NAME_INVALID');
     if (ref !== undefined && !validRef(ref)) fail('GITHUB_REPOSITORY_REF_INVALID');
-    const accessible = await listAccessibleRepositories();
-    const grant = accessible.find(item => item.fullName.toLowerCase() === repository.toLowerCase());
-    if (!grant) fail('GITHUB_REPOSITORY_NOT_GRANTED');
+    let grant;
+    if (publicAccess === true) {
+      const [ownerHint, nameHint] = repository.split('/');
+      const metadataProbe = await api('/repos/' + encodeURIComponent(ownerHint) + '/' + encodeURIComponent(nameHint));
+      if (metadataProbe?.private === true || metadataProbe?.visibility === 'private' ||
+          metadataProbe?.visibility === 'internal' || !validRepository(metadataProbe?.full_name) ||
+          !Number.isSafeInteger(metadataProbe?.id) || metadataProbe.id < 1) {
+        fail('GITHUB_PUBLIC_REPOSITORY_UNAVAILABLE');
+      }
+      grant = {
+        id: metadataProbe.id,
+        fullName: metadataProbe.full_name,
+        defaultBranch: metadataProbe.default_branch ?? 'main'
+      };
+    } else {
+      const accessible = await listAccessibleRepositories();
+      grant = accessible.find(item => item.fullName.toLowerCase() === repository.toLowerCase());
+      if (!grant) fail('GITHUB_REPOSITORY_NOT_GRANTED');
+    }
 
     const [owner, name] = grant.fullName.split('/');
     const base = '/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(name);
-    const metadata = await api(base);
+    const metadata = publicAccess === true ? { default_branch: grant.defaultBranch, private: false } : await api(base);
+    if (publicAccess === true && metadata.private === true) fail('GITHUB_PUBLIC_REPOSITORY_UNAVAILABLE');
     const requestedRef = ref ?? metadata.default_branch ?? grant.defaultBranch;
     const commit = await api(base + '/commits/' + encodeURIComponent(requestedRef));
     const commitSha = commit?.sha;
@@ -338,7 +356,41 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch 
     });
   }
 
+  async function probePublicRepository({ repository, ref } = {}) {
+    if (publicAccess !== true) fail('GITHUB_PUBLIC_PROBE_UNAVAILABLE');
+    if (!validRepository(repository)) fail('GITHUB_REPOSITORY_NAME_INVALID');
+    if (ref !== undefined && !validRef(ref)) fail('GITHUB_REPOSITORY_REF_INVALID');
+    const [ownerHint, nameHint] = repository.split('/');
+    const metadataProbe = await api('/repos/' + encodeURIComponent(ownerHint) + '/' + encodeURIComponent(nameHint));
+    if (metadataProbe?.private === true || metadataProbe?.visibility === 'private' ||
+        metadataProbe?.visibility === 'internal' || !validRepository(metadataProbe?.full_name) ||
+        !Number.isSafeInteger(metadataProbe?.id) || metadataProbe.id < 1) {
+      fail('GITHUB_PUBLIC_REPOSITORY_UNAVAILABLE');
+    }
+    const [owner, name] = metadataProbe.full_name.split('/');
+    const requestedRef = ref ?? metadataProbe.default_branch ?? 'main';
+    const commit = await api('/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(name) +
+      '/commits/' + encodeURIComponent(requestedRef));
+    const commitSha = commit?.sha;
+    if (!/^[a-f0-9]{40,64}$/i.test(commitSha ?? '')) fail('GITHUB_REPOSITORY_COMMIT_INVALID');
+    return Object.freeze({
+      repository: metadataProbe.full_name,
+      defaultBranch: metadataProbe.default_branch ?? 'main',
+      requestedRef,
+      commitSha: commitSha.toLowerCase(),
+      private: false
+    });
+  }
+
+  if (publicAccess === true) {
+    return Object.freeze({ probePublicRepository, createSnapshot, readSnapshotFile });
+  }
   return Object.freeze({ verifyConnection, listAccessibleRepositories, createSnapshot, readSnapshotFile, materializeSnapshot });
+}
+
+/** Unauthenticated read of a confirmed-public GitHub repository. Never sends a token. */
+export function createGitHubPublicRepositoryProvider({ fetchImpl = fetch } = {}) {
+  return createGitHubRepositoryProvider({ fetchImpl, publicAccess: true });
 }
 
 async function tokenRequest({ clientId, clientSecret, body, fetchImpl = fetch } = {}) {

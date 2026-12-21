@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createGitHubAgentTools } from '../src/runner/github-agent-tools.mjs';
+import { createGitHubAgentTools, createGitHubPublicInspectTool, createGitHubSourceDiagnoseTool } from '../src/runner/github-agent-tools.mjs';
 
 const projectId = 'a'.repeat(32);
 const identity = { accountId: '42', login: 'Neuralwiz', installationCount: 1 };
@@ -152,4 +152,53 @@ test('source range pagination never skips lines at the character budget boundary
   assert.equal(next.hasMore,false);
   assert.equal(next.verified,true);
   await assert.rejects(tool.execute({...input,startLine:4}),/GITHUB_SOURCE_RANGE_OUT_OF_BOUNDS/);
+});
+
+test('public source inspection needs no account and never returns credentials', async () => {
+  const calls = [];
+  const tool = createGitHubPublicInspectTool({
+    providerFactory: () => ({
+      createSnapshot: async input => {
+        calls.push(input);
+        return {
+          manifest: {
+            repository: 'Neuralwiz/nyaninja', resolvedCommitSha: 'a'.repeat(40), complete: true, fileCount: 1,
+            files: [{ path: 'src/core/agent-loop.mjs', size: 12, sha: 'c'.repeat(40) }]
+          },
+          manifestSha256: 'd'.repeat(64)
+        };
+      },
+      readSnapshotFile: async () => ({ content: 'export {}\n', verified: true, commitSha: 'a'.repeat(40), path: 'src/core/agent-loop.mjs' })
+    })
+  });
+  assert.equal(tool.name, 'github_inspect_public_source');
+  assert.deepEqual(tool.inputSchema.required, ['repository']);
+  const listed = await tool.execute({ repository: 'Neuralwiz/nyaninja' });
+  assert.equal(listed.files[0].path, 'src/core/agent-loop.mjs');
+  const read = await tool.execute({ repository: 'Neuralwiz/nyaninja', path: 'src/core/agent-loop.mjs' });
+  assert.equal(read.content, 'export {}\n');
+  assert.equal(read.hasMore, false);
+  assert.equal(calls.length, 1, 'the pinned public snapshot is reused for later reads in the same tool');
+  assert.doesNotMatch(JSON.stringify({ listed, read }), /token|authorization/i);
+});
+
+test('source diagnosis reports public read separately from a missing private connection', async () => {
+  const tool = createGitHubSourceDiagnoseTool({
+    projectId,
+    coordinator: {
+      projectConnectionVaultAvailable: async () => true,
+      listProjectConnections: async () => []
+    },
+    providerFactory: () => ({
+      probePublicRepository: async () => ({ repository: 'Neuralwiz/nyaninja', commitSha: 'a'.repeat(40), private: false })
+    })
+  });
+  const result = await tool.execute({ repository: 'Neuralwiz/nyaninja' });
+  assert.equal(result.visibility, 'public');
+  assert.equal(result.connection, 'missing');
+  assert.equal(result.publicRead, true);
+  assert.equal(result.privateRead, false);
+  assert.equal(result.gitHubWrite, false);
+  assert.equal(result.pullRequest, false);
+  assert.match(result.next, /github_inspect_public_source|product_source_checkout/);
 });
