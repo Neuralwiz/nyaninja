@@ -1,0 +1,98 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  composeObservationWorkingSet,
+  formatObservationWorkingSet
+} from '../src/core/investigation-target.mjs';
+import { composeMissionIntelligence, formatMissionIntelligence } from '../src/core/closed-loop-decision.mjs';
+import { createMissionMemory, missionBrief } from '../src/core/mission-memory.mjs';
+
+const sha = 'a'.repeat(64);
+
+test('workspace reads stay retained until the file hash, revision or mutation changes', () => {
+  const first = {
+    id: 'r1', seq: 1, kind: 'tool', name: 'workspace_read_file', status: 'ok',
+    input: { path: 'src/route-segment.mjs' },
+    output: { path: 'src/route-segment.mjs', sha256: sha, version: 1, offset: 0, workspaceRevision: 3, content: 'export function normalizeRouteSegment' }
+  };
+  const retained = composeObservationWorkingSet({ receipts: [first], workspaceRevision: 3 });
+  assert.equal(retained.schema, 'nyaninja/observation-working-set/v1');
+  assert.equal(retained.retained.length, 1);
+  assert.equal(retained.retained[0].path, 'src/route-segment.mjs');
+  assert.equal(retained.authority.claimsSuccess, false);
+
+  const staleRevision = composeObservationWorkingSet({ receipts: [first], workspaceRevision: 4 });
+  assert.equal(staleRevision.retained.length, 0);
+  assert.equal(staleRevision.invalidated[0].staleReason, 'workspace_revision_changed');
+  assert.ok(staleRevision.knowledgeGaps.includes('stale_observations_need_reread'));
+
+  const mutated = composeObservationWorkingSet({
+    receipts: [first, {
+      id: 'r2', seq: 2, kind: 'tool', name: 'workspace_write_file', status: 'ok',
+      input: { path: 'src/route-segment.mjs' },
+      output: { path: 'src/route-segment.mjs', sha256: 'b'.repeat(64) }
+    }],
+    workspaceRevision: 4
+  });
+  assert.equal(mutated.retained.length, 0);
+  assert.equal(mutated.invalidated[0].staleReason, 'workspace_revision_changed');
+  assert.ok(mutated.knowledgeGaps.includes('check_missing_after_write'));
+});
+
+test('identical repeated reads are radar events and later reads replace the retained receipt', () => {
+  const read = (id, seq) => ({
+    id, seq, kind: 'tool', name: 'workspace_read_file', status: 'ok',
+    input: { path: 'src/route-segment.mjs' },
+    output: { path: 'src/route-segment.mjs', sha256: sha, offset: 0, workspaceRevision: 2, content: 'same source' }
+  });
+  const working = composeObservationWorkingSet({ receipts: [read('r1', 1), read('r2', 2)], workspaceRevision: 2 });
+  assert.equal(working.radar.repeatedIdenticalReads, 1);
+  assert.equal(working.retained.length, 1);
+  assert.equal(working.retained[0].receiptId, 'r2');
+  assert.match(formatObservationWorkingSet(working), /repeated identical read/);
+});
+
+test('github observations bind to repository identity and become stale after a commit change', () => {
+  const first = {
+    id: 'g1', seq: 1, kind: 'tool', name: 'github_inspect_public_source', status: 'ok',
+    input: { repository: 'Neuralwiz/nyaninja', path: 'src/core/agent-loop.mjs' },
+    output: {
+      repository: 'Neuralwiz/nyaninja', commitSha: 'c'.repeat(40), path: 'src/core/agent-loop.mjs',
+      content: 'export async function runAgent', sourceRead: true, startLine: 1
+    }
+  };
+  const later = {
+    ...first, id: 'g2', seq: 2,
+    output: { ...first.output, commitSha: 'd'.repeat(40), content: 'changed' }
+  };
+  const working = composeObservationWorkingSet({ receipts: [first, later] });
+  assert.equal(working.identity.repository, 'Neuralwiz/nyaninja');
+  assert.equal(working.identity.commitSha, 'd'.repeat(40));
+  assert.equal(working.retained.length, 1);
+  assert.equal(working.retained[0].receiptId, 'g2');
+  assert.equal(working.invalidated[0].staleReason, 'commit_changed');
+});
+
+test('mission intelligence carries the working set without granting authority', () => {
+  const receipts = [{
+    id: 'r9', seq: 9, kind: 'tool', name: 'workspace_read_file', status: 'ok',
+    input: { path: 'src/route-segment.mjs' },
+    output: { path: 'src/route-segment.mjs', sha256: sha, content: 'normalizeRouteSegment', workspaceRevision: 1 }
+  }, {
+    id: 'r10', seq: 10, kind: 'tool', name: 'workspace_read_file', status: 'ok',
+    input: { path: 'src/route-segment.mjs' },
+    output: { path: 'src/route-segment.mjs', sha256: sha, content: 'normalizeRouteSegment', workspaceRevision: 1 }
+  }];
+  const snapshot = composeMissionIntelligence({ receipts, workspaceRevision: 1 });
+  assert.equal(snapshot.execute.nextAction, 'reuse_observations');
+  assert.equal(snapshot.authority.authorizesTools, false);
+  assert.equal(snapshot.observations.radar.repeatedIdenticalReads, 1);
+  assert.match(formatMissionIntelligence(snapshot), /OBSERVATION WORKING SET/);
+  assert.match(formatMissionIntelligence(snapshot), /reuse_observations|still valid/);
+
+  const brief = missionBrief(createMissionMemory({ goal: 'Repair route segment' }), receipts, {
+    step: 4, maxSteps: 12, toolCalls: 3, maxToolCalls: 20, elapsedMs: 1000
+  });
+  assert.match(brief, /OBSERVATION WORKING SET/);
+  assert.match(brief, /src\/route-segment.mjs/);
+});

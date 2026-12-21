@@ -4328,7 +4328,17 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         },
         required: ['path'], additionalProperties: false
       },
-      execute: async ({ path, offset = 0, maxChars = 12000 }) => projectCoordinator.readWorkspaceFile({ path, offset, maxChars })
+      execute: async ({ path, offset = 0, maxChars = 12000 }) => {
+        const file = await projectCoordinator.readWorkspaceFile({ path, offset, maxChars });
+        if (!file) return file;
+        let revision = null;
+        try {
+          revision = typeof projectCoordinator.getWorkspaceRevision === 'function'
+            ? await projectCoordinator.getWorkspaceRevision()
+            : (await projectCoordinator.getWorkspaceSnapshot())?.revision;
+        } catch {}
+        return Number.isSafeInteger(revision) && revision >= 0 ? { ...file, workspaceRevision: revision } : file;
+      }
     });
     registry.register({
       name: 'workspace_read_file_version',
