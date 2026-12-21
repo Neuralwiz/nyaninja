@@ -1855,9 +1855,9 @@ async function streamChat({message,history,image,webSearch,clientMessageId,signa
   failure.code=attach&&(response.status===404||response.status===410)?"LIVE_RUN_NOT_FOUND":code;throw failure;
  }
  if(!response.body)throw new Error("STREAM_UNAVAILABLE");
- return consumeChatResponse(response,{missionId,attach,onDelta,onStatus,onHeartbeat,onActivity,onPlan,onApprovalRequired,onReset,onDone,onHandoff,onScreenshot,onSources,onTerminalOutput,onLedger,onAssetPack,onArtifact});
+ return consumeChatResponse(response,{missionId,attach,signal,onDelta,onStatus,onHeartbeat,onActivity,onPlan,onApprovalRequired,onOwnerDecisionRequired,onReset,onDone,onHandoff,onScreenshot,onSources,onTerminalOutput,onLedger,onAssetPack,onArtifact});
 }
-async function consumeChatResponse(response,{missionId,attach=null,lockMission=false,signal=null,onDelta,onStatus,onHeartbeat,onActivity,onPlan,onApprovalRequired,onReset,onDone,onHandoff,onScreenshot,onSources,onTerminalOutput,onLedger,onAssetPack,onArtifact}={}){
+async function consumeChatResponse(response,{missionId,attach=null,lockMission=false,signal=null,onDelta,onStatus,onHeartbeat,onActivity,onPlan,onApprovalRequired,onOwnerDecisionRequired,onReset,onDone,onHandoff,onScreenshot,onSources,onTerminalOutput,onLedger,onAssetPack,onArtifact}={}){
  const epoch=response.headers.get("x-nyaninja-live-epoch");
  // Only a hosted run can be re-attached; the direct path keeps the journal recovery.
  if(epoch!==null)liveCursor={missionId,epoch,seq:attach&&attach.epoch===epoch?attach.after:0};

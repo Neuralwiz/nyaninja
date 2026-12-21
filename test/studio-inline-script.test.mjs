@@ -67,6 +67,9 @@ test('SSE frames received after the terminal done event cannot mutate or duplica
   const handle = source.slice(source.indexOf('const handle=frame=>'), source.indexOf('let chunk;', source.indexOf('const handle=frame=>')));
   assert.match(handle, /if\(finished\)return/);
   assert.match(handle, /finished=true;onDone\(payload\)/);
+  assert.match(source, /return consumeChatResponse\(response,\{missionId,attach,signal,onDelta,onStatus,onHeartbeat,onActivity,onPlan,onApprovalRequired,onOwnerDecisionRequired,onReset,onDone,/);
+  assert.match(source, /onApprovalRequired,onOwnerDecisionRequired,onReset,onDone,onHandoff/);
+  assert.match(handle, /owner_decision_required"\)onOwnerDecisionRequired\?\.\(payload\)/);
 });
 test('owner approval UI distinguishes an applied repair candidate from an approved-but-unapplied action', async () => {
   const source = await readFile(new URL('../demo/studio/studio.js', import.meta.url), 'utf8');
