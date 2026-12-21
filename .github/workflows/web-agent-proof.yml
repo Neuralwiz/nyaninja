@@ -12,11 +12,16 @@ on:
       - 'scripts/run-web-agent-proof.mjs'
       - 'scripts/run-web-observe-repair-proof.mjs'
       - 'scripts/run-product-reality-loop-proof.mjs'
+      - 'scripts/run-adaptive-product-intelligence-proof.mjs'
       - 'src/reality/product-reality-loop.mjs'
+      - 'src/reality/adaptive-product-intelligence.mjs'
+      - 'src/adapters/browser/adaptive-product-probe.mjs'
       - 'fixtures/web-agent/**'
       - 'fixtures/web-observe-repair/**'
       - 'fixtures/product-reality-loop/**'
+      - 'fixtures/adaptive-product-intelligence/**'
       - 'test/product-reality-loop.test.mjs'
+      - 'test/adaptive-product-intelligence.test.mjs'
       - 'test/web-agent.test.mjs'
       - 'test/browser-observation-chain.test.mjs'
       - 'test/browser-handoff-target.test.mjs'
@@ -35,11 +40,16 @@ on:
       - 'scripts/run-web-agent-proof.mjs'
       - 'scripts/run-web-observe-repair-proof.mjs'
       - 'scripts/run-product-reality-loop-proof.mjs'
+      - 'scripts/run-adaptive-product-intelligence-proof.mjs'
       - 'src/reality/product-reality-loop.mjs'
+      - 'src/reality/adaptive-product-intelligence.mjs'
+      - 'src/adapters/browser/adaptive-product-probe.mjs'
       - 'fixtures/web-agent/**'
       - 'fixtures/web-observe-repair/**'
       - 'fixtures/product-reality-loop/**'
+      - 'fixtures/adaptive-product-intelligence/**'
       - 'test/product-reality-loop.test.mjs'
+      - 'test/adaptive-product-intelligence.test.mjs'
       - 'test/web-agent.test.mjs'
       - 'test/browser-observation-chain.test.mjs'
       - 'test/browser-handoff-target.test.mjs'
@@ -96,6 +106,10 @@ jobs:
         run: |
           CHROME="$(node -e 'console.log(require("playwright").chromium.executablePath())')"
           node scripts/run-product-reality-loop-proof.mjs --chrome "$CHROME" --out artifacts/product-reality-loop
+      - name: Run Adaptive Product Intelligence fullstack proof in real Chromium
+        run: |
+          CHROME="$(node -e 'console.log(require("playwright").chromium.executablePath())')"
+          node scripts/run-adaptive-product-intelligence-proof.mjs --chrome "$CHROME" --out artifacts/adaptive-product-intelligence
       - name: Upload web-agent proof, screenshots and receipts
         if: always()
         uses: actions/upload-artifact@v4
@@ -105,5 +119,6 @@ jobs:
             artifacts/web-agent/
             artifacts/web-observe-repair/
             artifacts/product-reality-loop/
+            artifacts/adaptive-product-intelligence/
           if-no-files-found: warn
           retention-days: 14

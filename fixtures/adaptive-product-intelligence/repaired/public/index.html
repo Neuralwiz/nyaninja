@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ateljé Tasks</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="shell">
+    <header>
+      <h1>Ateljé Tasks</h1>
+      <p>Logga in, skapa uppgifter och behåll dem på servern.</p>
+    </header>
+    <section id="auth-view">
+      <form id="auth-form">
+        <label>E-post <input id="email" name="email" type="email" autocomplete="username" required></label>
+        <label>Lösenord <input id="password" name="password" type="password" autocomplete="current-password" required></label>
+        <div class="row">
+          <button type="submit">Logga in</button>
+          <button type="button" id="register">Skapa konto</button>
+        </div>
+        <p id="auth-error" hidden>Fel e-post eller lösenord.</p>
+      </form>
+    </section>
+    <section id="app-view" hidden>
+      <nav>
+        <button type="button" data-filter="all">Alla</button>
+        <button type="button" data-filter="open">Öppna</button>
+        <button type="button" data-filter="done">Klara</button>
+        <button type="button" id="logout">Logga ut</button>
+      </nav>
+      <form id="task-form">
+        <label>Uppgift <input id="task-title" name="title" type="text" required></label>
+        <button type="submit">Lägg till</button>
+      </form>
+      <ul id="task-list"></ul>
+    </section>
+    <section id="detail-view" data-detail hidden>
+      <h2 id="detail-title"></h2>
+      <button type="button" id="back">Tillbaka</button>
+    </section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
