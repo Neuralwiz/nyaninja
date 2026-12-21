@@ -139,7 +139,7 @@ export const PLAYTEST_SCENARIOS = Object.freeze({
   boss: [{ op: 'arrange', name: 'boss_arena' }, { op: 'snap', label: 'before' }, { op: 'wait', ms: 1300 }, { op: 'snap', label: 'pattern-1' }, { op: 'wait', ms: 1300 }, { op: 'snap', label: 'pattern-2' }, { op: 'shot', label: 'boss' },
     { op: 'repeat', times: 6, until: null, body: [{ op: 'mouse', target: 'boss' }, { op: 'control', name: 'attack', ms: 80 }, { op: 'wait', ms: 220 }] }, { op: 'wait', ms: 900 }, { op: 'snap', label: 'after' }],
   // Measured in the running game: desktop first, then the same build at phone size (390 × 844).
-  readability: [{ op: 'measure', on: true }, { op: 'wait', ms: 1500 }, { op: 'snap', label: 'desktop' },
+  readability: [{ op: 'measure', on: true }, { op: 'wait', ms: 1500 }, { op: 'snap', label: 'desktop' }, { op: 'shot', label: 'readability-desktop' },
     { op: 'viewport', width: 390, height: 844, mobile: true }, { op: 'wait', ms: 1800 }, { op: 'snap', label: 'phone' }, { op: 'shot', label: 'phone' },
     { op: 'viewport', reset: true }, { op: 'wait', ms: 500 }, { op: 'measure', on: false }],
   // Real clicks on the game's own spin button (bound with __NYANINJA_SLOT__.bind) at desktop and phone size;
@@ -698,6 +698,16 @@ export function ledgerRepairBrief(ledger) {
       (row.observed ? ' · observed: ' + JSON.stringify(row.observed).slice(0, 220) : '') +
       (steps ? ' · scenario: ' + steps : ledger.scenarioTrace?.[row.scenario]?.trace?.length ? ' · observed trace: ' + ledger.scenarioTrace[row.scenario].trace.slice(0, 8).join(' → ') : ''));
   }
+  const visual = ledger.visualEvidence;
+  if (visual?.artifactDigest === ledger.artifactDigest && Array.isArray(visual.scenarios)) {
+    const relevant = new Set(open.map(row => row.scenario));
+    for (const scenario of visual.scenarios.filter(row => relevant.has(row.scenarioId))) {
+      const captured = [...new Set((scenario.captured ?? []).map(frame => frame.label))];
+      const missing = [...new Set(scenario.missing ?? [])];
+      if (captured.length) lines.push('Visual evidence for ' + scenario.scenarioId + ': ' + captured.join(', ') + '. Inspect available frames before choosing visual changes; a frame hash alone is not a quality judgment.');
+      if (missing.length) lines.push('Missing visual evidence for ' + scenario.scenarioId + ': ' + missing.join(', ') + '. Reobserve if material to the repair; do not infer appearance from missing frames.');
+    }
+  }
   lines.push('Fix the simulation (not the snapshot) so the scenario produces the signal, keep arrange() a pure test set-up, rebuild, and the playtest runs again automatically on the new artifact.');
   return lines.join('\n');
 }
@@ -716,8 +726,9 @@ function compactEvidence(evidence) {
 export function compactLedger(ledger) {
   if (!ledger?.claims) return null;
   return { schema: ledger.schema, artifactDigest: ledger.artifactDigest, verdict: ledger.verdict, summary: ledger.summary, contractPresent: ledger.contractPresent,
+    scenarioDigest: ledger.scenarioDigest ?? null, visualEvidence: ledger.visualEvidence ?? null,
     projectPlanStatus: ledger.projectPlanStatus ?? 'not_provided', projectPlanDigest: ledger.projectPlanDigest ?? null, projectClaimCount: ledger.projectClaimCount ?? 0, requirementContractDigest: ledger.requirementContractDigest ?? null, requirementCoverage: ledger.requirementCoverage ?? null,
-    claims: ledger.claims.map(row => ({ id: row.id, label: row.label, ...(row.source ? { source: row.source } : {}), ...(row.intent ? { intent: row.intent } : {}), status: row.status, reason: row.reason ?? null, reasonText: row.status !== 'proven' && row.reason ? claimReasonText(row.reason) : null, method: row.method ?? null,
+    claims: ledger.claims.map(row => ({ id: row.id, label: row.label, ...(row.source ? { source: row.source } : {}), ...(row.intent ? { intent: row.intent } : {}), scenario: row.scenario ?? null, status: row.status, reason: row.reason ?? null, reasonText: row.status !== 'proven' && row.reason ? claimReasonText(row.reason) : null, method: row.method ?? null,
       evidence: compactEvidence(row.evidence),
       frames: (row.frames ?? []).map(frame => frame.label) })) };
 }

@@ -11,6 +11,16 @@ function validFence(fence) {
     Number.isSafeInteger(fence.generation) && fence.generation >= 1;
 }
 
+/** Pick the last verified page URL from a Browser Run payload. Act results keep the address on `after`. */
+export function browserResumeUrlFromPayload(payload) {
+  if (!payload || typeof payload !== "object") return null;
+  for (const value of [payload.snapshot?.url, payload.url, payload.after?.url]) {
+    const url = normalizeBrowserResumeUrl(value);
+    if (url) return url;
+  }
+  return null;
+}
+
 /** Keep a verified http(s) page address for Mission recovery. Credentials and secret query keys never persist. */
 export function normalizeBrowserResumeUrl(value) {
   try {

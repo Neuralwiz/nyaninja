@@ -19,7 +19,7 @@ const types = { html: 'text/html; charset=utf-8', css: 'text/css', js: 'text/jav
 const projectId = 'a1'.repeat(16), projectKey = 'b2'.repeat(32);
 const frame = (event, data) => 'event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n';
 
-const state = { scenario: 'paused', chatPosts: [], livePolls: 0, stops: 0, creditsGets: 0, credits: 'connected', openLive: [] };
+const state = { scenario: 'paused', chatPosts: [], continuationPosts: [], livePolls: 0, stops: 0, creditsGets: 0, credits: 'connected', openLive: [] };
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
@@ -37,6 +37,14 @@ const server = createServer(async (req, res) => {
     write('status', { phase: 'model_completed', label: 'Modellsvar mottaget', telemetry: { costUsd: 0.0125, costSource: 'estimate' } });
     write('done', { status: 'completed', answer: 'Klart efter ditt klick.', missionId: payload.missionId });
     return res.end();
+  }
+  if (path.includes('/continuation')) {
+    if (req.method === 'POST') state.continuationPosts.push({ path, body: body || '' });
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    return res.end(JSON.stringify({
+      ok: true, planDigest: 'c'.repeat(64), missionState: 'executing',
+      continuation: { enabled: true, status: 'enabled', expiresAt: Date.now() + 60_000, maxWakeups: 3, usedWakeups: 0, maxRunMs: 120_000, maxToolCalls: 20, maxModelCostMicroUsd: 500_000 }
+    }));
   }
   if (path === '/api/credits') {
     state.creditsGets++;
@@ -87,7 +95,7 @@ const failures = [];
 const check = (name, ok, detail = '') => { console.log((ok ? 'PASS ' : 'FAIL ') + name + (detail ? ' · ' + detail : '')); if (!ok) failures.push(name); };
 
 async function open(scenario, { viewport = { width: 1280, height: 860 }, seed = {}, autoplay = false, mission = null } = {}) {
-  state.scenario = scenario; state.chatPosts = []; state.stops = 0; state.livePolls = 0; state.creditsGets = 0;
+  state.scenario = scenario; state.chatPosts = []; state.continuationPosts = []; state.stops = 0; state.livePolls = 0; state.creditsGets = 0;
   const context = await browser.newContext({ viewport });
   const page = await context.newPage();
   const errors = [];
@@ -118,6 +126,7 @@ async function open(scenario, { viewport = { width: 1280, height: 860 }, seed = 
   }));
   check('reload restores the confirmed open conversation', restored.active && restored.messages > 0 && restored.pausedCard && restored.mission === 'm-ashen', JSON.stringify(restored));
   check('restoring the conversation performs no recovery or paid chat request', state.chatPosts.length === 0, JSON.stringify({ posts: state.chatPosts.length, livePolls: state.livePolls }));
+  check('reload starts no automatic continuation spend', state.continuationPosts.length === 0, JSON.stringify(state.continuationPosts));
   check('no page errors (restored visit)', errors.length === 0, errors.join(' | '));
   await context.close();
 }
@@ -128,6 +137,7 @@ async function open(scenario, { viewport = { width: 1280, height: 860 }, seed = 
   await page.waitForSelector('.paused-run button', { timeout: 10000 });
   await page.waitForTimeout(2500);
   check('load with an interrupted run sends no chat request', state.chatPosts.length === 0, String(state.chatPosts.length));
+  check('an explicit mission link starts no automatic continuation spend', state.continuationPosts.length === 0, JSON.stringify(state.continuationPosts));
   const view = await page.evaluate(() => ({
     label: document.querySelector('.chat-message.assistant .turn-label')?.textContent,
     body: document.querySelector('.chat-message.assistant .message-body')?.textContent,

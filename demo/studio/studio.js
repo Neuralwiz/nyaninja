@@ -861,7 +861,6 @@ function turnEvent(item,payload,{replay=false}={}){
  }}));
  const live=text=>{if(!replay)setTurnLive(turn,text);};
  const finishState=tone==="error"?"failed":tone==="warning"?"warning":"done";
- const hasOpenTool=()=>turn.open.some(li=>li._group==="tool");
  if(/^(gameplay|game_)/.test(toolName)||/gameplay/.test(phase))turn.game=true;
  if(TURN_QUIET_PHASES.has(phase))return;
  switch(phase){
@@ -896,8 +895,10 @@ function turnEvent(item,payload,{replay=false}={}){
   }
   case "tool_complete":case "tool_issue":{
    const state=phase==="tool_issue"?(tone==="warning"?"warning":"failed"):finishState;
-   const closed=closeTurnSteps(turn,li=>li._group==="tool"&&(!toolName||li._toolName===toolName)&&(!subject||!li._subject||li._subject===subject),state,1);
-   if(!closed&&state!=="done")addTurnStep(turn,{text:turnToolText(toolName,subject,label)+(state==="failed"?" · misslyckades":" · gav inget resultat"),state,group:"tool-result",at});
+   const matchTool=li=>li._group==="tool"&&(!toolName||li._toolName===toolName)&&(!subject||!li._subject||li._subject===subject);
+   const closed=closeTurnSteps(turn,matchTool,state,1);
+   const alreadyClosed=[...turn.steps.children].some(li=>matchTool(li)&&li.dataset.state===state);
+   if(!closed&&!alreadyClosed&&state!=="done")addTurnStep(turn,{text:turnToolText(toolName,subject,label)+(state==="failed"?" · misslyckades":" · gav inget resultat"),state,group:"tool-result",at});
    if(/^browser_/.test(toolName)){
     const errorCode=pick("errorCode")||pick("reason");
     const url=typeof subject==="string"&&/^https?:\/\//.test(subject)?subject:null;
@@ -937,7 +938,11 @@ function turnEvent(item,payload,{replay=false}={}){
   }
  }
  // Browser and terminal executions belong to the tool step that started them.
- if(/^(browser|terminal|workspace_sync)/.test(phase)&&hasOpenTool()){if(tone==="error")closeTurnSteps(turn,li=>li._group==="tool"&&/^(browser_|terminal)/.test(li._toolName||""),"failed",1);return;}
+ // tool_complete / tool_issue own the outcome so a failed browser step stays one row.
+ if(/^(browser|terminal|workspace_sync)/.test(phase)){
+  if(tone==="working")live(plainServerLabel(label)||"");
+  return;
+ }
  const family=turnPhaseFamily(phase),text=TURN_FAMILY_TEXT[family]||plainServerLabel(label);
  if(!text)return;
  if(tone!=="working"||/_(completed|complete|done|ready|passed|failed|synced|saved|reused)$/.test(phase)){
@@ -2190,6 +2195,13 @@ async function refreshMissionProof(assistant,missionId){
  }
 }
 let lastTurnReadyForContinuation=false;
+function showChatAsset(assistant,asset){
+ if(!assistant||!asset||typeof asset.path!=="string")return;
+ import("./asset-chat.js").then(module=>module.renderChatAsset(assistant,asset)).catch(()=>{
+  if(assistant.querySelector(".chat-asset-missing"))return;
+  const note=document.createElement("p");note.className="chat-asset-missing";note.textContent="3D-vyn kunde inte öppnas.";assistant.append(note);
+ });
+}
 function finishChatResponse(assistant,body,meta,{recovered=false}={}){
  lastTurnReadyForContinuation=["completed","completed_with_caveat"].includes(meta?.status);
  if(pendingHandoff?.assistant===assistant)endHandoffWaiting("ended");
@@ -2197,6 +2209,7 @@ function finishChatResponse(assistant,body,meta,{recovered=false}={}){
  body.classList.remove("is-draft");
  renderChatMarkdown(body,typeof meta.answer==="string"?normalizeChatSpacing(meta.answer):body._raw?draftText(body._raw):chatBodyText(body));
  for(const approval of Array.isArray(meta.ownerApprovals)?meta.ownerApprovals:[])renderOwnerApproval(assistant,approval);
+ if(meta.chatAsset)showChatAsset(assistant,meta.chatAsset);
  // One honest state: the moment the answer is final, nothing keeps claiming the run is still working.
  $("#commandInput").placeholder=meta.status==="awaiting_approval"?APPROVAL_WAITING_PLACEHOLDER:defaultCommandPlaceholder;
  if(!assistant._turn)createTurn(assistant,{live:false});
@@ -2459,6 +2472,7 @@ async function restoreChatSession({showError=false}={}){
     for(const card of log.querySelectorAll(".approval-card"))card.dataset.supersededOnLoad="true";
     lastAssistant=item;lastAssistant._savedStatus=typeof message.status==="string"?message.status:null;
     for(const approval of message.ownerApprovals||[])renderOwnerApproval(item,approval);
+    if(message.chatAsset)showChatAsset(item,message.chatAsset);
    }else for(const card of log.querySelectorAll(".approval-card"))card.dataset.supersededOnLoad="true";
    if(message.imageAttached===true){const attachment=document.createElement("span");attachment.className="chat-receipt";attachment.textContent=message.attachmentAvailable===true?"Skärmbild sparad privat · kan användas vid återupptagning":"Skärmbild bifogad · behöver bifogas igen för en ny körning";item.append(attachment);}
    chatHistory.push({role:message.role,content:clipHistoryContent(message.content)});
@@ -2585,7 +2599,7 @@ function gameCard(game,{compact=false}={}){
  if(game.thumbnailUrl){const img=document.createElement("img");img.alt="";img.loading="lazy";img.decoding="async";img.src=game.thumbnailUrl;img.addEventListener("error",()=>img.remove(),{once:true});thumb.append(img);}
  else{const glyph=document.createElement("span");glyph.className="game-card-glyph";glyph.textContent=game.kind==="slot"?"◆":"▶";thumb.append(glyph);}
  const badges=document.createElement("span");badges.className="game-card-badges";
- if(game.kind==="slot"){const b=document.createElement("span");b.className="game-badge slot";b.textContent="SLOT"+(Number.isFinite(game.rtp)?(compact?" · ":" · RTP ")+(Math.round(game.rtp*1000)/10).toLocaleString("sv-SE")+" %":"");badges.append(b);}
+ if(game.kind==="slot"){const b=document.createElement("span");b.className="game-badge slot";b.textContent="Slot"+(Number.isFinite(game.rtp)?(compact?" · ":" · RTP ")+(Math.round(game.rtp*1000)/10).toLocaleString("sv-SE")+" %":"");badges.append(b);}
  if(GAME_VERDICT_LABEL[game.verdict]){const b=document.createElement("span");b.className="game-badge verdict "+game.verdict;const ratio=Number.isSafeInteger(game.proven)&&Number.isSafeInteger(game.total)&&game.total?game.proven+"/"+game.total:"";b.textContent=compact?(game.verdict==="proven"?"✓ ":game.verdict==="partial"?"◐ ":"")+(ratio||GAME_VERDICT_LABEL[game.verdict]):GAME_VERDICT_LABEL[game.verdict]+(ratio?" "+ratio:"");b.title=GAME_VERDICT_LABEL[game.verdict]+(ratio?" "+ratio:"");badges.append(b);}
  thumb.append(badges);
  const copy=document.createElement("span");copy.className="game-card-copy";
@@ -2608,7 +2622,7 @@ function gameCard(game,{compact=false}={}){
 function renderGameLibrary(){
  const list=$("#gameLibraryList");list.replaceChildren();
  if(!gameLibraryItems.length){
-  const empty=document.createElement("div");empty.className="mission-library-empty";empty.textContent="Inga spelversioner ännu. Fortsätt utveckla ett befintligt projekt eller skapa ett separat projekt när du verkligen vill börja om.";list.append(empty);renderRecentGames();return;
+  const empty=document.createElement("div");empty.className="mission-library-empty";empty.textContent="Inga sparade spel ännu.";list.append(empty);renderRecentGames();return;
  }
  const groups=new Map();
  for(const game of gameLibraryItems){const key=game.projectId||"unknown";if(!groups.has(key))groups.set(key,[]);groups.get(key).push(game);}
@@ -2649,12 +2663,12 @@ async function loadGameLibrary(){
   gameLibraryItems=results.flat().sort((a,b)=>(b.savedAt||Date.parse(b.updatedAt||"")||0)-(a.savedAt||Date.parse(a.updatedAt||"")||0));
   $("#gameLibraryStatus").textContent=gameLibraryItems.length
    ?gameLibraryItems.length+" versioner i "+new Set(gameLibraryItems.map(item=>item.projectId)).size+" projekt"
-   :"Inga startbara spel ännu";
+   :"";
   renderGameLibrary();
  }catch{
-  gameLibraryItems=[];$("#gameLibraryStatus").textContent="Spelbiblioteket kunde inte läsas";
+  gameLibraryItems=[];  $("#gameLibraryStatus").textContent="";
   $("#gameLibraryList").replaceChildren();
-  const note=document.createElement("div");note.className="mission-library-empty";note.textContent="Projektägarskapet kunde inte verifieras eller spelbiblioteket är tillfälligt otillgängligt.";$("#gameLibraryList").append(note);
+  const note=document.createElement("div");note.className="mission-library-empty";note.textContent="Spelen kunde inte läsas just nu.";$("#gameLibraryList").append(note);
  }finally{gameLibraryLoading=false;}
 }
 function setGameLibraryOpen(open){

@@ -166,7 +166,10 @@ test('Mission browser scope preflight and page action are serialized inside the 
   assert.match(source, /isBrowserObservationProgram\(code\)/);
   assert.match(source, /resumeVerifiedBrowserUrl/);
   assert.match(source, /browserResumeUrlStore/);
+  assert.match(source, /browserResumeUrlFromPayload/);
   assert.match(source, /if \(!scope && typeof resumeUrl === "string"\)/);
+  assert.match(source, /The recovered observation is the one allowed retry/);
+  assert.match(source, /return recovered;/);
   assert.match(source, /Ordinary tool failures \(stagnation, confirm dialogs, invalid args\) must not close a live session/);
   assert.doesNotMatch(source, /return result\.status === "error" \|\|/);
   const pageAgent = await read('../src/adapters/browser/page-agent.mjs');

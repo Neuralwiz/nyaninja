@@ -4545,6 +4545,133 @@ test('authorizeChatTool can inspect a live browser target because runBrowser sta
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test('an asset inventory failure does not rewrite an ordinary chat turn', async () => {
+  const originalFetch = globalThis.fetch;
+  let requests = 0;
+  const coordinator = {
+    ...stub,
+    async listMissionEvents() { return [{ seq: 1, type: 'mission.accepted', payload: { goal: 'Tidigare fråga.' } }]; },
+    async listProjectAssets() { throw new Error('PROJECT_ASSET_INVENTORY_UNAVAILABLE'); },
+    async getProjectAsset() { return null; },
+    async getWorkspaceReferenceSnapshot() { return { revision: 1, files: [] }; },
+    async deleteProjectAsset() { throw new Error('UNEXPECTED_ASSET_DELETE'); }
+  };
+  globalThis.fetch = async () => {
+    requests++;
+    return new Response('data: ' + JSON.stringify({ type: 'response.completed', response: {
+      model: 'grok-4.7', output: [{ type: 'message', content: [{ type: 'output_text', text: 'Läget är oförändrat.' }] }]
+    } }) + '\n\n', { headers: { 'content-type': 'text/event-stream' } });
+  };
+  try {
+    const res = await handleRepairControlRequest(new Request('https://repair.example/api/chat', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-nyaninja-project-key': projectAccessKey, 'cf-connecting-ip': '198.51.100.141' },
+      body: JSON.stringify({ projectId: 'e'.repeat(32), missionId: 'c'.repeat(32), message: 'Sammanfatta läget kort.', clientMessageId: 'ordinary-chat-inventory-fail-01', webSearch: false })
+    }), { ...env, XAI_API_KEY: 'test', RECEIPT_SIGNING_KEY_CONFIGURED: true, GAME_ASSETS: { put: async () => ({}) },
+      REPAIR_COORDINATOR: { getByName: () => coordinator } });
+    const stream = await res.text();
+    assert.equal(res.status, 200);
+    assert.equal(requests, 1);
+    assert.match(stream, /Läget är oförändrat/);
+    assert.doesNotMatch(stream, /Modellen kunde inte byggas/);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('a chat model turn is stored and is not scored as an unverified game', async () => {
+  const originalFetch = globalThis.fetch;
+  let requests = 0;
+  const saved = [];
+  const coordinator = {
+    ...stub,
+    async listMissionEvents() { return [{ seq: 1, type: 'mission.accepted', payload: { goal: 'Tidigare fråga.' } }]; },
+    async listProjectAssets() { return saved; },
+    async putProjectAsset(input) {
+      const row = { ...input, sha256: 'd'.repeat(64), version: 1, updatedAt: new Date().toISOString() };
+      saved.push(row);
+      return row;
+    },
+    async getProjectAsset() { return saved[0] ?? null; },
+    async getWorkspaceReferenceSnapshot() { return { revision: 1, files: [] }; },
+    async deleteProjectAsset() { throw new Error('UNEXPECTED_ASSET_DELETE'); }
+  };
+  globalThis.fetch = async () => { requests++; throw new Error('MODEL_SHOULD_NOT_RUN'); };
+  try {
+    const res = await handleRepairControlRequest(new Request('https://repair.example/api/chat', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-nyaninja-project-key': projectAccessKey, 'cf-connecting-ip': '198.51.100.142' },
+      body: JSON.stringify({ projectId: 'e'.repeat(32), missionId: 'd'.repeat(32),
+        message: 'Skapa en riktigt snygg modell av en slutboss som skulle passa i ett Diablo-liknande spel.',
+        clientMessageId: 'chat-asset-boss-turn-0001', webSearch: false })
+    }), { ...env, XAI_API_KEY: 'test', RECEIPT_SIGNING_KEY_CONFIGURED: true, GAME_ASSETS: { put: async () => ({}) },
+      REPAIR_COORDINATOR: { getByName: () => coordinator } });
+    const stream = await res.text();
+    assert.equal(res.status, 200);
+    assert.equal(requests, 0);
+    assert.equal(saved.length, 1);
+    assert.match(stream, /The Abyssal Sovereign/);
+    assert.match(stream, /"chatAsset":\{/);
+    assert.match(stream, /"status":"not_applicable"/);
+    assert.doesNotMatch(stream, /"gameRequired":true/);
+    assert.doesNotMatch(stream, /Modellen kunde inte byggas/);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('an asset follow-up still revises the focused model after an unrelated mission', async () => {
+  const originalFetch = globalThis.fetch;
+  let requests = 0;
+  const saved = [];
+  const coordinator = {
+    ...stub,
+    async listMissionEvents() { return [{ seq: 1, type: 'mission.accepted', payload: { goal: 'Tidigare fråga.' } }]; },
+    async listProjectAssets() { return saved; },
+    async putProjectAsset(input) {
+      const row = { ...input, sha256: createHash('sha256').update(String(saved.length + 1)).digest('hex'), version: 1, updatedAt: new Date(Date.now() + saved.length * 1000).toISOString() };
+      saved.push(row);
+      return row;
+    },
+    async getProjectAsset() { return saved.at(-1) ?? null; },
+    async getWorkspaceReferenceSnapshot() { return { revision: 1, files: [] }; },
+    async deleteProjectAsset() { throw new Error('UNEXPECTED_ASSET_DELETE'); }
+  };
+  const chat = (missionId, message, clientMessageId) => handleRepairControlRequest(new Request('https://repair.example/api/chat', {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-nyaninja-project-key': projectAccessKey, 'cf-connecting-ip': '198.51.100.143' },
+    body: JSON.stringify({ projectId: 'e'.repeat(32), missionId, message, clientMessageId, webSearch: false })
+  }), { ...env, XAI_API_KEY: 'test', RECEIPT_SIGNING_KEY_CONFIGURED: true, GAME_ASSETS: { put: async () => ({}) },
+    REPAIR_COORDINATOR: { getByName: () => coordinator } });
+  globalThis.fetch = async () => {
+    requests++;
+    return new Response('data: ' + JSON.stringify({ type: 'response.completed', response: {
+      model: 'grok-4.7', output: [{ type: 'message', content: [{ type: 'output_text', text: 'Läget är oförändrat.' }] }]
+    } }) + '\n\n', { headers: { 'content-type': 'text/event-stream' } });
+  };
+  try {
+    const created = await chat('a'.repeat(32), 'Skapa en riktigt snygg modell av en slutboss som skulle passa i ett Diablo-liknande spel.', 'chat-asset-followup-create-01');
+    const createdStream = await created.text();
+    assert.equal(created.status, 200);
+    assert.equal(requests, 0);
+    assert.equal(saved.length, 1);
+    assert.match(createdStream, /The Abyssal Sovereign/);
+    const createdId = saved[0].assetId;
+
+    const unrelated = await chat('b'.repeat(32), 'Sammanfatta läget kort.', 'chat-asset-followup-unrelated-01');
+    const unrelatedStream = await unrelated.text();
+    assert.equal(unrelated.status, 200);
+    assert.equal(requests, 1);
+    assert.equal(saved.length, 1);
+    assert.match(unrelatedStream, /Läget är oförändrat/);
+    assert.doesNotMatch(unrelatedStream, /"chatAsset":\{/);
+
+    const revised = await chat('c'.repeat(32), 'Gör honom dubbelt så stor och ge honom fyra armar.', 'chat-asset-followup-revise-01');
+    const revisedStream = await revised.text();
+    assert.equal(revised.status, 200);
+    assert.equal(requests, 1);
+    assert.equal(saved.length, 2);
+    assert.equal(saved[1].assetId === createdId, false);
+    assert.match(saved[1].role, new RegExp(':' + createdId + ':'));
+    assert.match(revisedStream, /"chatAsset":\{/);
+    assert.match(revisedStream, /"version":2/);
+    assert.match(revisedStream, /"arms":4/);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test('a later failure, source edit, incomplete sync or echoed command cannot support a test claim', async()=>{
   const policy=chatAnswerPolicy();
   const pass={kind:'tool',name:'terminal_exec',status:'ok',input:{command:'npm test'},output:{exitCode:0,success:true}};

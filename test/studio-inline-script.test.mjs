@@ -37,6 +37,9 @@ test('interrupted missions never resume on page load: a live run is only followe
   assert.doesNotMatch(studio, /previewCaptureTimer=setTimeout\(\(\)=>autoInspectPreview/, 'a preview error no longer starts a paid run by itself');
   assert.match(studio, /attempt<2/);
   assert.match(studio, /recoveringMissionRunId/);
+  assert.match(source, /if\(!signal\.aborted\)await maybeContinueAuthorizedMission\(\);/);
+  assert.doesNotMatch(source, /queueMicrotask\(\(\)=>maybeContinueAuthorizedMission/);
+  assert.doesNotMatch(source, /addEventListener\("load",[^)]*maybeContinueAuthorizedMission/);
 });
 
 test('interrupted missions reuse private image attachments and only ask again for legacy images without a stored reference', () => {
@@ -156,6 +159,8 @@ test('turn steps describe the actual work and never the plumbing around it', () 
   }
   const handlers = source.slice(source.indexOf('function turnStreamHandlers'), source.indexOf('function addChatMessage'));
   assert.doesNotMatch(handlers, /onActivity/, 'live activity duplicates status and is not rendered');
+  assert.match(source, /tool_complete \/ tool_issue own the outcome so a failed browser step stays one row/);
+  assert.doesNotMatch(source, /if\(tone==="error"\)closeTurnSteps\(turn,li=>li\._group==="tool"&&\/\^\(browser_\|terminal\)\//);
 });
 
 test('one composer button is always the right action: Skicka, Stoppa or Klar', () => {

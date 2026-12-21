@@ -8,6 +8,8 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { buildAsset, exportGlb } from '../src/assets/factory/asset-factory-core.js';
+import { creatureGraphFromBrief } from '../src/core/creature-graph.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const STUDIO = resolve(ROOT, 'demo/studio');
@@ -24,6 +26,7 @@ let chatCalls = 0, historyCalls = 0;
 let liveResearch = null;
 let handoffResponse = null, handoffReleasePayload = null, handoffReleaseMissionId = null;
 const ANSWER = '## Resultat\n\nWikipedia anger **8 849 meter**. Läs mer på [Wikipedia](https://sv.wikipedia.org/wiki/Mount_Everest).\n\n- Första punkten\n- Andra med `kod`\n\n| Källa | Värde |\n| --- | --- |\n| Wikipedia | 8 849 m |\n\n[farlig](javascript:alert(1)) och [Merkurius](https://sv.wikipedia.org/wiki/Merkurius_(planet))';
+const CHAT_ASSET_GLB = exportGlb(buildAsset(creatureGraphFromBrief('Skapa en riktigt snygg modell av en slutboss som skulle passa i ett Diablo-liknande spel.').recipe));
 
 function sse(res, events, { close = true, dropAfter = false } = {}) {
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
@@ -165,8 +168,37 @@ const server = createServer(async (req, res) => {
       return sse(res, [['session', { missionId: payload.missionId }], ['delta', { text: 'Askvakt fortsätter i samma projekt.' }],
         ['done', { status: 'completed', answer: 'Askvakt fortsätter i samma projekt.', missionId: payload.missionId }]]);
     }
+    if (scenario === 'asset-create') {
+      return sse(res, [['session', { missionId: payload.missionId }],
+        ['done', { status: 'completed', answer: 'Jag har tagit fram The Abyssal Sovereign.', missionId: payload.missionId,
+          chatAsset: { assetId: 'mdl-boss1', path: 'public/assets/models/mdl-boss1.glb', name: 'The Abyssal Sovereign', version: 1, arms: 2 } }]]);
+    }
+    if (scenario === 'asset-unrelated') {
+      return sse(res, [['session', { missionId: payload.missionId }],
+        ['done', { status: 'completed', answer: 'Läget är oförändrat.', missionId: payload.missionId }]]);
+    }
+    if (scenario === 'asset-followup') {
+      return sse(res, [['session', { missionId: payload.missionId }],
+        ['done', { status: 'completed', answer: 'Jag gjorde en ny version. Den förra finns kvar.', missionId: payload.missionId,
+          chatAsset: { assetId: 'mdl-boss2', path: 'public/assets/models/mdl-boss2.glb', name: 'The Abyssal Sovereign', version: 2, arms: 4 } }]]);
+    }
+    if (scenario === 'browser-failure') {
+      return sse(res, [
+        ['session', { missionId: payload.missionId }],
+        ['status', { phase: 'tool', toolName: 'browser_snapshot', label: 'Läser av webbsidan' }],
+        ['status', { phase: 'browser_started', tone: 'working', label: 'Arbetar i Cloudflare-webbläsaren' }],
+        ['status', { phase: 'browser_completed', tone: 'error', label: 'Webbsteget misslyckades' }],
+        ['status', { phase: 'tool_complete', tone: 'error', toolName: 'browser_snapshot', label: 'Webbsteget misslyckades', reason: 'BROWSER_SESSION_UNAVAILABLE' }],
+        ['status', { phase: 'tool_issue', tone: 'error', toolName: 'browser_snapshot', label: 'Åtgärden misslyckades · undersöker återhämtningsväg' }],
+        ['done', { status: 'failed', answer: 'Webbläsarsessionen dog.', missionId: payload.missionId }]
+      ]);
+    }
   }
   if (path.startsWith('/v1/')) {
+    if (path.endsWith('/asset') && /\.glb$/i.test(url.searchParams.get('path') || '')) {
+      res.writeHead(200, { 'content-type': 'model/gltf-binary', 'cache-control': 'no-store' });
+      return res.end(Buffer.from(CHAT_ASSET_GLB));
+    }
     if (path.endsWith('/handoff/release') && scenario === 'handoff') {
       handoffReleasePayload = JSON.parse(body || '{}');
       const match = path.match(/\/missions\/([^/]+)\/handoff\/release$/);
@@ -599,6 +631,74 @@ await new Promise((resolveRequest, rejectRequest) => {
 await page.waitForFunction(() => document.querySelector('#chatLog')?.textContent.includes('Askvakt fortsätter i samma projekt.'), null, { timeout: 10000 });
 const continueState = await page.evaluate(() => localStorage.getItem('nyaninja.project.v1'));
 check('naming the current leftover project keeps that project', continueState === beforeContinue, JSON.stringify({ beforeContinue, continueState }));
+
+scenario = 'independent-web';
+const beforeOpenApple = await page.evaluate(() => localStorage.getItem('nyaninja.project.v1'));
+const beforeOpenAppleRequests = chatRequestIdentities.length;
+await send(applePrompt);
+await new Promise((resolveRequest, rejectRequest) => {
+  const deadline = Date.now() + 10000;
+  const poll = () => {
+    if (chatRequestIdentities.length > beforeOpenAppleRequests) return resolveRequest();
+    if (Date.now() >= deadline) return rejectRequest(new Error('OPEN_CONVERSATION_APPLE_CHAT_NOT_SUBMITTED'));
+    setTimeout(poll, 10);
+  };
+  poll();
+});
+await page.waitForFunction(() => document.querySelector('#chatLog')?.textContent.includes('Apple-uppdraget startas i ett eget projekt.'), null, { timeout: 10000 });
+const openAppleState = await page.evaluate(() => localStorage.getItem('nyaninja.project.v1'));
+check('an open Askvakt conversation still forks a standalone Apple prompt', Boolean(openAppleState && openAppleState !== beforeOpenApple), JSON.stringify({ beforeOpenApple, openAppleState }));
+
+scenario = 'browser-failure';
+await page.evaluate(() => startNewMission());
+await send('Öppna apple.com');
+await page.waitForFunction(() => document.querySelector('#chatLog')?.textContent.includes('Webbläsarsessionen dog.'), null, { timeout: 10000 });
+const failedBrowser = await page.evaluate(() => {
+  const item = [...document.querySelectorAll('.chat-message.assistant')].at(-1);
+  return {
+    steps: [...item.querySelectorAll('.turn-step')].map(li => li.dataset.state + ':' + li.querySelector('.turn-step-label')?.textContent),
+    failed: [...item.querySelectorAll('.turn-step[data-state="failed"]')].length
+  };
+});
+check('a failed browser step stays one failed row', failedBrowser.failed === 1 && failedBrowser.steps.filter(step => /Tittar på webbsidan/.test(step)).length === 1, JSON.stringify(failedBrowser));
+await page.screenshot({ path: resolve(OUTPUT, 'browser-failure.png') });
+
+// 5c. A focused asset revision still lands after an unrelated Mission in the same project.
+scenario = 'asset-create';
+await page.evaluate(() => startNewMission());
+const assetProject = await page.evaluate(() => localStorage.getItem('nyaninja.project.v1'));
+await send('Skapa en riktigt snygg modell av en slutboss som skulle passa i ett Diablo-liknande spel.');
+await page.waitForSelector('.chat-asset', { timeout: 10000 });
+await page.waitForFunction(() => /version 1/.test(document.querySelector('.chat-asset-head span')?.textContent || ''), null, { timeout: 10000 });
+const createdAsset = await page.evaluate(() => ({
+  name: document.querySelector('.chat-asset strong')?.textContent,
+  version: document.querySelector('.chat-asset-head span')?.textContent,
+  project: localStorage.getItem('nyaninja.project.v1')
+}));
+check('the chat shows the stored model card', createdAsset.name === 'The Abyssal Sovereign' && /version 1/.test(createdAsset.version || ''), JSON.stringify(createdAsset));
+
+scenario = 'asset-unrelated';
+await page.evaluate(() => startNewMission());
+await send('Sammanfatta läget kort.');
+await page.waitForFunction(() => document.querySelector('#chatLog')?.textContent.includes('Läget är oförändrat.'), null, { timeout: 10000 });
+const afterUnrelated = await page.evaluate(() => ({
+  project: localStorage.getItem('nyaninja.project.v1'),
+  cards: document.querySelectorAll('.chat-asset').length
+}));
+check('an unrelated Mission stays in the same project and does not invent a new model card', afterUnrelated.project === assetProject && afterUnrelated.cards === 0, JSON.stringify(afterUnrelated));
+
+scenario = 'asset-followup';
+await send('Gör honom dubbelt så stor och ge honom fyra armar.');
+await page.waitForSelector('.chat-asset', { timeout: 10000 });
+await page.waitForFunction(() => /version 2/.test(document.querySelector('.chat-asset-head span')?.textContent || ''), null, { timeout: 10000 });
+const revisedAsset = await page.evaluate(() => ({
+  name: document.querySelector('.chat-asset strong')?.textContent,
+  version: document.querySelector('.chat-asset-head span')?.textContent,
+  project: localStorage.getItem('nyaninja.project.v1'),
+  followup: [...document.querySelectorAll('.chat-message.user')].at(-1)?.textContent
+}));
+check('the focused follow-up revises the same model after the unrelated Mission', revisedAsset.project === assetProject && revisedAsset.name === 'The Abyssal Sovereign' && /version 2/.test(revisedAsset.version || '') && /fyra armar/.test(revisedAsset.followup || ''), JSON.stringify(revisedAsset));
+await page.screenshot({ path: resolve(OUTPUT, 'asset-followup.png') });
 
 // 6. Browser handoff: the real Studio opens Live View from a user click and releases the same Mission.
 scenario = 'handoff'; handoffResponse = null; handoffReleasePayload = null; handoffReleaseMissionId = null;
