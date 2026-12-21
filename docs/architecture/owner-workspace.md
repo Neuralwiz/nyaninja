@@ -25,11 +25,13 @@ Reuse the existing `RepairCoordinator` Durable Object namespace. Do not add a se
 | Conversations | Existing project Mission journal |
 | Game library | Existing per-project saved games, listed from the workspace project set |
 | Assets | Existing per-project asset inventory, shown for every claimed project |
-| Active work | Existing Mission checkpoint and journal on the shared project; the workspace also records the last confirmed project and conversation so a newly paired device can open it |
+| Active work | Existing Mission checkpoint and journal on the shared project; a paired device opens the workspace's last confirmed project and conversation |
 | Project memory | Existing per-project memory store |
 | Settings | Workspace settings record, currently the rail open/closed preference |
-| Live updates | Studio polls the workspace revision and refreshes lists |
+| Live updates | Studio polls the workspace and, while idle, follows the shared conversation and any live run already hosted for that Mission |
 | Conflicts | Project file writes keep compare-and-swap; workspace title/settings writes use revision checks; a project is never deleted by sync |
+| Concurrent chat | The existing Mission run lease and live-run host accept one active run. A second device follows that run instead of starting another |
+| Devices | Each paired browser is a workspace session. The owner can disconnect one device; the others keep the same projects |
 
 ## Device join
 
@@ -42,5 +44,11 @@ Reuse the existing `RepairCoordinator` Durable Object namespace. Do not add a se
 A workspace holds at most 256 projects. Claim and merge report `OWNER_WORKSPACE_PROJECT_LIMIT` instead of dropping projects. Studio keeps the full local project list and never clears browser storage as a repair step.
 
 Pairing completion is covered by the existing `/v1/` API rate limit of 120 requests per minute, plus a pairing-failure limit of 8 unknown codes per client in 10 minutes. Project keys are encrypted with `CONNECTION_VAULT_ENCRYPTION_KEY`.
+
+A paired browser that already has local projects still opens the shared active project and conversation. Opening that conversation only reads the Mission journal and follows a live run when the server is already running it. It does not start a new paid run.
+
+While a device is idle, it follows the shared active conversation, including messages, planning, verified results and pending owner decisions that are already stored on that Mission. A device that is sending, following a live run, or typing a draft stays on its current view until that action finishes.
+
+Disconnecting a device removes that browser's workspace session. The disconnected browser keeps the projects already stored on it and stops receiving the shared workspace. Project keys stay bound to the same workspace, so another workspace still cannot take those projects.
 
 Until two devices are paired, they still have separate workspaces. Pairing is required because the public site has no owner login.

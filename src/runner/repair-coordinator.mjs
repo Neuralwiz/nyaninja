@@ -440,6 +440,9 @@ export class RepairCoordinator extends DurableObject {
   claimOwnerWorkspaceProjects(input) { return this.ownerWorkspaceStore.claim(input?.session, input?.projects); }
   updateOwnerWorkspaceSettings(input) { return this.ownerWorkspaceStore.updateSettings(input?.session, input); }
   setOwnerWorkspaceActive(input) { return this.ownerWorkspaceStore.setActive(input?.session, input); }
+  touchOwnerWorkspaceSession(input) { return this.ownerWorkspaceStore.touch(input?.session ?? input); }
+  listOwnerWorkspaceSessions(input) { return this.ownerWorkspaceStore.listSessions(input?.session); }
+  revokeOwnerWorkspaceSession(input) { return this.ownerWorkspaceStore.revokeSession(input?.session, input?.sessionId); }
   startOwnerWorkspacePairing(input) { return this.ownerWorkspaceStore.startPairing(input?.session); }
   exportOwnerWorkspaceForMerge(input) { return this.ownerWorkspaceStore.exportForMerge(input?.session); }
   absorbOwnerWorkspace(input) {
