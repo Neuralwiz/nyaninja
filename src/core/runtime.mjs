@@ -24,6 +24,7 @@ import { runSubNinjaReview } from './subninja-review.mjs';
 import { normalizeBotProfiles } from './bot-profiles.mjs';
 import { findCausalLessons as findCausalLessonsInJournal, recordCausalExperiment as recordCausalExperimentInJournal } from '../reality/causal-learning.mjs';
 import { recordPrediction as recordPredictionInJournal, resolvePrediction as resolvePredictionInJournal, summarizePredictionCalibration as summarizeCalibration, derivePredictionPreparation as derivePreparation } from '../reality/prediction-calibration.mjs';
+import { runMissionIntelligencePulse } from './mission-intelligence-pulse.mjs';
 
 /**
  * Compose one NyaNinja runtime around one authoritative run journal.
@@ -241,6 +242,9 @@ export function createNyaNinjaRuntime({
     if (journalWriteError) throw new Error('MISSION_JOURNAL_EVENT_PERSISTENCE_FAILED');
     await evaluateJournalAttention();
     await consolidateMissionExperience();
+    if (projectId && missionId) {
+      await runMissionIntelligencePulse({ journal: sharedJournal, missionId, projectId });
+    }
     return result;
   };
 
@@ -659,6 +663,9 @@ export function createNyaNinjaRuntime({
       if (result.reason !== 'JOURNAL_INTEGRITY_INVALID') {
         await evaluateJournalAttention();
         await consolidateMissionExperience();
+        if (projectId && missionId) {
+          await runMissionIntelligencePulse({ journal: sharedJournal, missionId, projectId });
+        }
       }
       const dispatchPaused = ['MISSION_PROTECTIVE_HOLD', 'MISSION_READINESS_UNAVAILABLE', 'JOURNAL_INTEGRITY_INVALID',
         'AGENT_CHECKPOINT_WORKSPACE_REVISION_UNAVAILABLE'].includes(result.reason) ||

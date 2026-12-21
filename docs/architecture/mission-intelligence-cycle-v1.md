@@ -36,7 +36,7 @@ Research Memory previously required the caller to resupply prior cycles. An empt
 
 The isolated improvement stores compact capsules and hydrates verified receipts from the journal. A degraded candidate that counts unverified receipts is rejected by the existing evolution quality gate.
 
-A live production Mission on commit `ca3c8d45d085fca4f9f709896a1c8986455429dc` independently recorded `GITHUB_RATE_LIMITED` on `github_inspect_public_source` and then stalled before source inspection, external research or a verified outcome. That observation is the next frontier question. It is not evidence that the journal-recovery candidate is live in production.
+A live production Mission on commit `ca3c8d45d085fca4f9f709896a1c8986455429dc` independently recorded `GITHUB_RATE_LIMITED` on `github_inspect_public_source` and then stalled before source inspection, external research or a verified outcome. That observation is the next frontier question. Predictive Capability Intelligence and the observation-mode pulse use that verified failure to change the next decision. It is not evidence that the journal-recovery candidate is live in production.
 
 ## Limitations
 

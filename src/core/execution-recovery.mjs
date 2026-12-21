@@ -186,7 +186,9 @@ export function buildExecutionRecoveryInstruction({
       : category === 'invalid_arguments'
       ? 'Correct the arguments against the tool schema. A corrected call to this same tool is allowed; do not repeat the invalid payload.'
       : category === 'transient_failure'
-        ? 'Do not retry immediately. Consider at most one bounded retry after a meaningful delay, or choose a materially different safe path.'
+        ? (diagnosis?.reason === 'GITHUB_RATE_LIMITED'
+          ? 'GitHub rate limits are not bypassed. Do not immediately repeat the same unauthenticated call. If an authorized project installation identity is connected, use that identity for the same public read. A missing private connection is not a public-read recovery path. If no authorized identity exists, stop and report the rate-limit blocker.'
+          : 'Do not retry immediately. Consider at most one bounded retry after a meaningful delay, or choose a materially different safe path.')
         : category === 'browser_session_failure'
           ? 'The browser session failed or was recovered. Take a fresh browser_snapshot before any further click or navigation. Do not blindly repeat the previous action until the new observation confirms page state. If the same session error repeats, stop retrying and report the blocker.'
         : category === 'capability_unavailable' || category === 'authentication_required' || category === 'authorization_required' || category === 'user_selection_required' || category === 'integration_not_configured'

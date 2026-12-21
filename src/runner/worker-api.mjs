@@ -2016,8 +2016,29 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         additionalProperties: false
       },
       execute: async ({ repository = PRODUCT_REPOSITORY, ref = 'main' } = {}) => {
-        const provider = createGitHubPublicRepositoryProvider();
-        const probe = await provider.probePublicRepository({ repository, ref });
+        const publicProvider = createGitHubPublicRepositoryProvider();
+        let probe;
+        try {
+          probe = await publicProvider.probePublicRepository({ repository, ref });
+        } catch (error) {
+          if (String(error?.message ?? '') !== 'GITHUB_RATE_LIMITED') throw error;
+          if (typeof projectCoordinator.projectConnectionVaultAvailable !== 'function' ||
+              typeof projectCoordinator.listProjectConnections !== 'function' ||
+              !(await projectCoordinator.projectConnectionVaultAvailable())) throw error;
+          const stored = (await projectCoordinator.listProjectConnections({ projectId }))
+            .filter(item => item?.provider === 'github' && /^\d{1,20}$/.test(item.accountId ?? ''));
+          if (stored.length !== 1) throw error;
+          const loaded = await loadGitHubConnection(projectCoordinator, projectId, stored[0].accountId, env);
+          if (!loaded?.credentials?.accessToken) throw error;
+          const authorized = createGitHubRepositoryProvider({ accessToken: loaded.credentials.accessToken });
+          const confirmed = await authorized.confirmPublicRepository({ repository });
+          const snapshot = await authorized.createSnapshot({ repository: confirmed.repository, ref });
+          probe = {
+            repository: confirmed.repository,
+            commitSha: snapshot?.manifest?.resolvedCommitSha ?? snapshot?.source?.resolvedCommitSha
+          };
+          if (!/^[a-f0-9]{40,64}$/i.test(probe.commitSha ?? '')) throw error;
+        }
         const command = productSourceCheckoutCommand({ repository: probe.repository, ref: probe.commitSha });
         if (missionId) await assertCurrentMissionRunFence();
         const workspace = await projectCoordinator.getWorkspaceExecutionSnapshot();
@@ -4898,7 +4919,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const inspectExisting = missionId && projectOwned && chatWorkspaceFileCount > 0 &&
     !isPublicResearchRequest(policyMessage, { ownerGoal }) && !isIndependentWebMission(policyMessage) &&
     !missionContinuationAuthorization;
-  const initialInspection = !inspectExisting ? null : engineering ? 'workspace_analyze_project'
+  const sourceDiagnoseFirst = registry.get('github_diagnose_source')?.availability === true &&
+    (isOwnProductSourceRequest(policyMessage) || isRepositoryEngineeringRequest(policyMessage));
+  const initialInspection = !inspectExisting
+    ? (sourceDiagnoseFirst ? 'github_diagnose_source' : null)
+    : engineering ? 'workspace_analyze_project'
     : currentProjectTask?.statusRequest ? currentProjectTask.inspection
     : currentProjectTask?.kind === 'product' || currentProjectTask?.kind === 'mixed' ? 'workspace_analyze_project'
     : isGameWorkIntent(gameGoal) && /\b(?:improve|continue|fix|repair|expand|develop|fortsätt|vidare|utveckla|förbättra|reparera|fixa)\b/i.test(policyMessage)

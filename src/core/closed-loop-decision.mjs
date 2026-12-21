@@ -177,7 +177,8 @@ export function composeMissionIntelligence({
   workspaceRevision = null,
   engineering = null,
   continuation = null,
-  remainingUsd = null
+  remainingUsd = null,
+  capability = null
 } = {}) {
   const verification = verifierStatus(receipts);
   const experiment = twinStatus(receipts);
@@ -198,6 +199,9 @@ export function composeMissionIntelligence({
   else if (engineeringNext === 'verify' || engineeringNext === 'review_check_inputs') nextAction = 'verify';
   else if (stalled >= 3) nextAction = 'change_strategy';
   else if (open.length) nextAction = 'advance_plan';
+  else if (capability?.nextAction === 'report_known_blocker') nextAction = 'report_known_blocker';
+  else if (capability?.nextAction === 'use_authorized_identity') nextAction = 'use_authorized_identity';
+  else if (capability?.nextAction === 'diagnose' && !lastTool) nextAction = 'diagnose';
   else if (verification.status === 'failed') nextAction = 'diagnose';
   else if (verification.status !== 'passed' && lastTool) nextAction = 'verify';
   else if (verification.status === 'passed' && !open.length) nextAction = 'review';
@@ -210,7 +214,10 @@ export function composeMissionIntelligence({
       workspaceRevision: Number.isSafeInteger(workspaceRevision) ? workspaceRevision : null,
       stalledSteps: stalled,
       engineeringNext,
-      remainingUsd: Number.isFinite(remainingUsd) ? remainingUsd : null
+      remainingUsd: Number.isFinite(remainingUsd) ? remainingUsd : null,
+      capabilityNextAction: text(capability?.nextAction, 40),
+      cheapestDiagnostic: text(capability?.cheapestDiagnostic, 64),
+      knownBlockerCount: Array.isArray(capability?.blockers) ? capability.blockers.length : 0
     },
     understand: {
       unknownWrite: Boolean(unknownWrite),
@@ -262,13 +269,20 @@ export function formatMissionIntelligence(snapshot) {
             ? 'A change or tool result is not goal success until the original check or independent verifier passes on the current revision.'
             : snapshot.execute.nextAction === 'diagnose'
               ? 'The current check or verifier failed. Inspect the failing evidence, form a different hypothesis, then retest.'
+          : snapshot.execute.nextAction === 'report_known_blocker'
+              ? 'A known capability blocker is already evidenced. Do not spend more model calls repeating the same failed path. Report the exact blocker unless a materially different authorized route exists.'
+          : snapshot.execute.nextAction === 'use_authorized_identity'
+              ? 'Unauthenticated GitHub reads are rate-limited. Use the authorized project installation identity for the same public read. Do not bypass the rate limit.'
               : 'Re-observe the current project state before claiming completion.',
     'Open plan: ' + open + '.',
     'Last tool: ' + (snapshot.observe.lastTool ?? 'none') + ' (' + (snapshot.observe.lastToolStatus ?? 'none') + ').',
+    snapshot.observe.cheapestDiagnostic
+      ? 'Cheapest diagnostic: ' + snapshot.observe.cheapestDiagnostic + '. Known blockers: ' + (snapshot.observe.knownBlockerCount ?? 0) + '.'
+      : null,
     'Verification: ' + snapshot.verify.status + '. Learning: ' + snapshot.learn.status + '. Experiment: ' + snapshot.experiment.status + '.',
     ...(Number.isFinite(snapshot.observe.remainingUsd)
       ? ['Remaining model budget: $' + snapshot.observe.remainingUsd.toFixed(4) + '. Reduce context, output or tool scope before stopping; never raise the owner ceiling.']
       : []),
     'A tool receipt is not goal success. Missing verification stays not_run. This snapshot grants no authority.'
-  ].join('\n');
+  ].filter(Boolean).join('\n');
 }

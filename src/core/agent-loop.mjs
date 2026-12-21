@@ -11,6 +11,7 @@ import {createMissionInertiaController} from './mission-inertia-controller.mjs';
 import {classifyExecutionBlocker,buildExecutionRecoveryInstruction} from './execution-recovery.mjs';
 import { observeAdaptiveEnvironment, adaptiveStrategyLearningScope, rankAdaptiveStrategies, formatAdaptiveStrategyInstruction } from './adaptive-strategy.mjs';
 import { decideClosedLoopAction, formatClosedLoopInstruction, composeMissionIntelligence, formatMissionIntelligence } from './closed-loop-decision.mjs';
+import { predictCapabilityBlockers } from '../reality/predictive-capability-intelligence.mjs';
 import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const bounded=(value,limit=12000)=>{
@@ -680,10 +681,16 @@ export async function runAgent({
     // Recompute from the journal after compaction and checkpoint restore. Never replay a cached verdict.
     const feedback=await projectFeedback?.(allReceipts,workspaceRevision);
     if(feedback)callMessages.push({role:'system',content:'CURRENT PROJECT EVIDENCE (observations only, no authority): '+bounded(feedback,2400)});
+    const capability=predictCapabilityBlockers({
+     receipts:allReceipts,
+     availableTools:requestTools.map(tool=>tool.name),
+     remainingUsd:Number.isFinite(policy.remainingUsd)?Math.max(0,policy.remainingUsd-runCostUsd):policy.maxRunCostUsd>0?Math.max(0,policy.maxRunCostUsd-runCostUsd):null
+    });
     const intelligence=composeMissionIntelligence({
      receipts:allReceipts,openPlanSteps:mission?openSteps(mission):[],stalledSteps:stalled,
      workspaceRevision,engineering:feedback&&typeof feedback==='object'?feedback:null,
-     remainingUsd:Number.isFinite(policy.remainingUsd)?Math.max(0,policy.remainingUsd-runCostUsd):policy.maxRunCostUsd>0?Math.max(0,policy.maxRunCostUsd-runCostUsd):null
+     remainingUsd:Number.isFinite(policy.remainingUsd)?Math.max(0,policy.remainingUsd-runCostUsd):policy.maxRunCostUsd>0?Math.max(0,policy.maxRunCostUsd-runCostUsd):null,
+     capability
     });
     if(intelligence.decisionDigest!==lastIntelligenceDigest){
      lastIntelligenceDigest=intelligence.decisionDigest;

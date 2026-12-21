@@ -211,7 +211,11 @@ export function createGitHubSourceDiagnoseTool({
         workspaceImport: 'separate_and_limited',
         gitHubWrite: false,
         pullRequest: false,
-        next: visibility === 'public'
+        next: publicError === 'GITHUB_RATE_LIMITED'
+          ? (connection === 'connected'
+            ? 'Unauthenticated public GitHub reads are rate-limited. Retry public inspection with the authorized project installation identity. Do not bypass the rate limit or invent credentials.'
+            : 'Unauthenticated public GitHub reads are rate-limited and no project installation identity is connected. Do not retry the same unauthenticated call, do not treat a missing private connection as a public-read substitute, and do not bypass the rate limit. Wait for backoff or ask the owner to connect an authorized GitHub identity.')
+          : visibility === 'public'
           ? 'Inspect with github_inspect_public_source or product_source_checkout. A missing connection does not block public reads. Save edits with product_source_save_patch, then use github_writeback_prepare. Publishing requires a connected grant with contents write and owner approval.'
           : 'Public source is unavailable. Private access requires a verified project GitHub connection and repository grant.'
       };
@@ -334,7 +338,21 @@ export function createGitHubAgentTools({
         additionalProperties: false
       },
       execute: async ({ accountId } = {}) => {
-        const stored = await listStoredConnections();
+        let stored;
+        try {
+          stored = await listStoredConnections();
+        } catch (error) {
+          if (String(error?.message ?? '') === 'GITHUB_CONNECTION_NOT_FOUND') {
+            return {
+              status: 'missing',
+              provider: 'github',
+              privateRead: false,
+              publicReadUnaffected: true,
+              next: 'A missing private GitHub connection does not block confirmed-public source reads. Connect GitHub only when private repository access is required.'
+            };
+          }
+          throw error;
+        }
         if (!accountId && stored.length > 1) {
           return {
             status: 'account_selection_required',

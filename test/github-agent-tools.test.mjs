@@ -50,7 +50,11 @@ test('GitHub repository listing returns only bounded granted repository metadata
 
 test('missing connection and multiple accounts become explicit owner-action blockers', async () => {
   const missing = fixture({ connections: [] });
-  await assert.rejects(missing.tools[0].execute({}), /GITHUB_CONNECTION_NOT_FOUND/);
+  const missingResult = await missing.tools[0].execute({});
+  assert.equal(missingResult.status, 'missing');
+  assert.equal(missingResult.privateRead, false);
+  assert.equal(missingResult.publicReadUnaffected, true);
+  await assert.rejects(missing.tools[1].execute({}), /GITHUB_CONNECTION_NOT_FOUND/);
   const multiple = fixture({ connections: [
     { provider: 'github', accountId: '42', subject: 'Neuralwiz' },
     { provider: 'github', accountId: '84', subject: 'SecondAccount' }
@@ -264,4 +268,22 @@ test('source diagnosis reports public read separately from a missing private con
   assert.equal(result.gitHubWrite, false);
   assert.equal(result.pullRequest, false);
   assert.match(result.next, /github_inspect_public_source|product_source_checkout/);
+});
+
+test('source diagnosis reports a public rate limit without recommending an immediate unauthenticated retry', async () => {
+  const tool = createGitHubSourceDiagnoseTool({
+    projectId,
+    coordinator: {
+      projectConnectionVaultAvailable: async () => true,
+      listProjectConnections: async () => []
+    },
+    providerFactory: () => ({
+      probePublicRepository: async () => { throw new Error('GITHUB_RATE_LIMITED'); }
+    })
+  });
+  const result = await tool.execute({ repository: 'Neuralwiz/nyaninja' });
+  assert.equal(result.publicError, 'GITHUB_RATE_LIMITED');
+  assert.equal(result.connection, 'missing');
+  assert.match(result.next, /rate-limited/);
+  assert.doesNotMatch(result.next, /Inspect with github_inspect_public_source/);
 });
