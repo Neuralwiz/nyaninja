@@ -7,6 +7,7 @@ import { buildAsset, exportGlb } from '../assets/factory/asset-factory-core.js';
 import { creatureGraphFromBrief, validateCreatureGraph } from './creature-graph.mjs';
 import { inspectChatAssetGlb } from './chat-asset-doctor.mjs';
 import { chatAssetIntent } from './chat-asset-intent.mjs';
+import { bindChatAssetToOpenGame } from './chat-asset-bind.mjs';
 
 const ROLE_PREFIX = 'chat-asset:';
 
@@ -84,7 +85,10 @@ function crackArmor(asset) {
   }
 }
 
-export async function produceChatAsset({ message, assets, projectId, putProjectAsset }) {
+export async function produceChatAsset({
+  message, assets, projectId, putProjectAsset,
+  ownerGoal = '', files = [], readProjectAssetBytes, writeWorkspaceFile
+} = {}) {
   const focus = chatAssetFocusFromInventory(assets, message);
   const intent = chatAssetIntent(message, { focus: Boolean(focus) });
   if (!intent) return null;
@@ -116,12 +120,23 @@ export async function produceChatAsset({ message, assets, projectId, putProjectA
   }
   if (intent.action === 'use') {
     const meta = parseRole(focus.role);
-    const where = intent.project ? intent.project : 'det öppna projektet';
+    const bound = await bindChatAssetToOpenGame({
+      focus: { ...focus, projectId },
+      meta,
+      requestedProject: intent.project,
+      ownerGoal,
+      message,
+      files,
+      readProjectAssetBytes,
+      putProjectAsset,
+      writeWorkspaceFile
+    });
     return {
       handled: true,
-      status: 'completed_with_caveat',
-      answer: meta.name + ' är sparad med hash ' + focus.sha256 + '. Jag har inte byggt in den i ' + where + ' ännu. Öppna det spelet och säg till när den ska användas, så binds exakt den här versionen.',
-      chatAsset: publicAsset(focus, meta)
+      status: bound.status,
+      answer: bound.answer,
+      chatAsset: bound.chatAsset ?? publicAsset(focus, meta),
+      bind: bound.binding ?? null
     };
   }
 

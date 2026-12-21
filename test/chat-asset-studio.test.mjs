@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { chatAssetIntent } from '../src/core/chat-asset-intent.mjs';
 import { creatureGraphFromBrief, validateCreatureGraph } from '../src/core/creature-graph.mjs';
 import { inspectChatAssetGlb } from '../src/core/chat-asset-doctor.mjs';
@@ -51,8 +52,11 @@ test('factory GLB carries skin, idle and attack clips, and doctor rejects a brok
 test('each chat change stores a new version and keeps the previous asset id', async () => {
   const saved = [];
   const putProjectAsset = async input => {
-    const row = { ...input, sha256: 'a'.repeat(64), version: 1, updatedAt: new Date(Date.now() + saved.length * 1000).toISOString() };
-    saved.push(row);
+    const sha256 = createHash('sha256').update(input.bytes).digest('hex');
+    const row = { ...input, sha256, objectKey: 'obj-' + sha256, version: 1, updatedAt: new Date(Date.now() + saved.length * 1000).toISOString() };
+    const index = saved.findIndex(item => item.assetId === row.assetId);
+    if (index >= 0) saved[index] = row;
+    else saved.push(row);
     return row;
   };
   const created = await produceChatAsset({ message: BOSS, assets: [], projectId: 'a'.repeat(32), putProjectAsset });
@@ -87,16 +91,14 @@ test('each chat change stores a new version and keeps the previous asset id', as
   assert.equal(heavier.chatAsset.motion, 'heavy');
   assert.equal(heavier.chatAsset.version, 3);
 
-  const used = await produceChatAsset({
+  const usedWithoutGame = await produceChatAsset({
     message: 'Använd den sparade bossen i Askvakt.',
     assets: saved,
     projectId: 'a'.repeat(32),
     putProjectAsset
   });
-  assert.equal(used.status, 'completed_with_caveat');
-  assert.match(used.answer, /inte byggt in/);
-  assert.equal(used.chatAsset.doctor, null);
-  assert.deepEqual(used.chatAsset.clips, []);
+  assert.equal(usedWithoutGame.status, 'completed_with_caveat');
+  assert.match(usedWithoutGame.answer, /kunde inte binda|inget spel|Askvakt/);
   assert.equal(saved.length, 3);
 
   const older = saved[0];
@@ -108,6 +110,85 @@ test('each chat change stores a new version and keeps the previous asset id', as
   });
   assert.equal(targeted.chatAsset.parentId, older.assetId);
   assert.equal(saved.length, 4);
+});
+
+test('using a stored model binds the exact hash into the matching open game', async () => {
+  const saved = [];
+  const writes = [];
+  const putProjectAsset = async input => {
+    const sha256 = createHash('sha256').update(input.bytes).digest('hex');
+    const row = { ...input, sha256, objectKey: 'obj-' + sha256, version: 1, updatedAt: new Date().toISOString() };
+    const index = saved.findIndex(item => item.assetId === row.assetId);
+    if (index >= 0) saved[index] = row;
+    else saved.push(row);
+    return row;
+  };
+  const created = await produceChatAsset({ message: BOSS, assets: [], projectId: 'a'.repeat(32), putProjectAsset });
+  const files = [{ path: 'index.html', content: '<html><body><canvas id="game"></canvas><script src="game.js"></script></body></html>' }];
+  const bound = await produceChatAsset({
+    message: 'Använd den sparade bossen i Askvakt.',
+    assets: saved,
+    projectId: 'a'.repeat(32),
+    ownerGoal: 'Fortsätt utveckla Askvakt.',
+    files,
+    putProjectAsset,
+    readProjectAssetBytes: async asset => saved.find(item => item.assetId === asset.assetId).bytes,
+    writeWorkspaceFile: async input => {
+      writes.push(input);
+      return { path: input.path, sha256: createHash('sha256').update(input.content).digest('hex'), version: 1 };
+    }
+  });
+  assert.equal(bound.status, 'completed_with_caveat');
+  assert.equal(bound.chatAsset.bound, true);
+  assert.equal(bound.chatAsset.sha256, created.chatAsset.sha256);
+  assert.equal(bound.chatAsset.gameplay, 'not_run');
+  assert.equal(bound.chatAsset.gameObjectId, 'the-abyssal-sovereign');
+  assert.match(bound.answer, /bunden till det öppna spelet/);
+  assert.match(bound.answer, /inte verifierat/);
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].binding.gameObjectId, 'the-abyssal-sovereign');
+  assert.equal(writes.some(item => item.path === 'assets/bound-models.json' && item.content.includes(created.chatAsset.sha256)), true);
+  assert.equal(writes.some(item => item.path === 'bound-model.js' && item.content.includes(created.chatAsset.path.replace(/^public\//, ''))), true);
+  assert.equal(writes.some(item => item.path === 'index.html' && item.content.includes('bound-model.js')), true);
+
+  const mismatch = await produceChatAsset({
+    message: 'Använd den sparade bossen i Askvakt.',
+    assets: saved,
+    projectId: 'a'.repeat(32),
+    ownerGoal: 'Bygg ett pusselspel.',
+    files: [{ path: 'index.html', content: '<html><body>puzzle</body></html>' }],
+    putProjectAsset,
+    readProjectAssetBytes: async asset => saved.find(item => item.assetId === asset.assetId).bytes,
+    writeWorkspaceFile: async () => { throw new Error('WRITE_SHOULD_NOT_RUN'); }
+  });
+  assert.match(mismatch.answer, /inte Askvakt/);
+  assert.equal(mismatch.chatAsset.bound, undefined);
+
+  const selfNamed = await produceChatAsset({
+    message: 'Använd den sparade bossen i Askvakt.',
+    assets: saved,
+    projectId: 'a'.repeat(32),
+    ownerGoal: 'Använd den sparade bossen i Askvakt.',
+    files: [{ path: 'index.html', content: '<html><body>puzzle</body></html>' }],
+    putProjectAsset,
+    readProjectAssetBytes: async asset => saved.find(item => item.assetId === asset.assetId).bytes,
+    writeWorkspaceFile: async () => { throw new Error('WRITE_SHOULD_NOT_RUN'); }
+  });
+  assert.match(selfNamed.answer, /inte Askvakt/);
+  assert.equal(selfNamed.chatAsset.bound, undefined);
+
+  const noPage = await produceChatAsset({
+    message: 'Använd den sparade bossen i Askvakt.',
+    assets: saved,
+    projectId: 'a'.repeat(32),
+    ownerGoal: 'Fortsätt utveckla Askvakt.',
+    files: [{ path: 'game.js', content: 'window.Askvakt = true;' }],
+    putProjectAsset,
+    readProjectAssetBytes: async asset => saved.find(item => item.assetId === asset.assetId).bytes,
+    writeWorkspaceFile: async () => { throw new Error('WRITE_SHOULD_NOT_RUN'); }
+  });
+  assert.match(noPage.answer, /inget spel/);
+  assert.equal(noPage.chatAsset.bound, undefined);
 });
 
 test('chat history restores the stored model card with the assistant answer', () => {

@@ -11,7 +11,7 @@ import { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode
 export { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildPlayableArtifactEvent, buildArtifactStreamEvents };
 import { createAssetPackTool, serveAssetPackFile } from './asset-pack-integration.mjs';
 import { createProjectAssetDeleteTool } from './project-asset-tools.mjs';
-import { produceChatAsset } from '../core/chat-asset-produce.mjs';
+import { produceChatAsset, chatAssetFocusFromInventory } from '../core/chat-asset-produce.mjs';
 import { chatAssetIntent } from '../core/chat-asset-intent.mjs';
 import { normalizeCreativeStudioComposition } from '../core/creative-studio-composition.mjs';
 import { createWebScaffoldTool } from './web-studio-integration.mjs';
@@ -1163,20 +1163,54 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     renewMissionLease();
     try {
       const assets = await projectCoordinator.listProjectAssets({ projectId });
+      const intent = chatAssetIntent(body.message, { focus: Boolean(chatAssetFocusFromInventory(assets, body.message)) });
+      let files = [];
+      if (intent?.action === 'use' && typeof projectCoordinator.getWorkspaceReferenceSnapshot === 'function') {
+        const snapshot = await projectCoordinator.getWorkspaceReferenceSnapshot();
+        files = Array.isArray(snapshot?.files) ? snapshot.files : [];
+      }
       const produced = await produceChatAsset({
         message: body.message,
         assets,
         projectId,
-        putProjectAsset: input => projectCoordinator.putProjectAsset(input)
+        ownerGoal,
+        files,
+        putProjectAsset: input => projectCoordinator.putProjectAsset(input),
+        readProjectAssetBytes: typeof env.GAME_ASSETS?.get === 'function'
+          ? async asset => {
+            const stored = asset?.objectKey ? asset : await projectCoordinator.getProjectAsset({ projectId, assetId: asset.assetId });
+            if (!stored?.objectKey) throw new Error('PROJECT_ASSET_OBJECT_MISSING');
+            const object = await env.GAME_ASSETS.get(stored.objectKey);
+            if (!object) throw new Error('PROJECT_ASSET_OBJECT_MISSING');
+            return new Uint8Array(await object.arrayBuffer());
+          }
+          : undefined,
+        writeWorkspaceFile: typeof projectCoordinator.writeWorkspaceFile === 'function'
+          ? input => projectCoordinator.writeWorkspaceFile({ ...input, missionRunFence: currentMissionRunFence() })
+          : undefined
       });
       if (produced?.handled) {
-        liveEmit({ type: 'chat.asset_ready', assetId: produced.chatAsset?.assetId ?? null, sha256: produced.chatAsset?.sha256 ?? null, doctor: produced.chatAsset?.doctor ?? null });
+        liveEmit({
+          type: produced.bind ? 'chat.asset_bound' : 'chat.asset_ready',
+          assetId: produced.chatAsset?.assetId ?? null,
+          sha256: produced.chatAsset?.sha256 ?? null,
+          doctor: produced.chatAsset?.doctor ?? null,
+          gameObjectId: produced.bind?.gameObjectId ?? null
+        });
         chatAssetTurn = {
           status: produced.status,
           answer: produced.answer,
           chatAsset: produced.chatAsset,
-          receipts: produced.chatAsset ? [{ kind: 'chat_asset', name: produced.chatAsset.assetId, status: produced.chatAsset.doctor ?? 'stored' }] : [],
-          suggestions: produced.chatAsset ? ['Gör den dubbelt så stor och ge den fyra armar', 'Gör rörelserna tyngre och mer hotfulla', 'Spara den här versionen i mitt bibliotek'] : []
+          receipts: produced.chatAsset ? [{
+            kind: produced.bind ? 'chat_asset_bind' : 'chat_asset',
+            name: produced.chatAsset.assetId,
+            status: produced.bind ? 'bound' : (produced.chatAsset.doctor ?? 'stored'),
+            sha256: produced.chatAsset.sha256 ?? null,
+            gameplay: produced.bind ? 'not_run' : undefined
+          }] : [],
+          suggestions: produced.bind
+            ? ['Fortsätt utveckla spelet med den här modellen', 'Gör rörelserna tyngre och mer hotfulla']
+            : produced.chatAsset ? ['Gör den dubbelt så stor och ge den fyra armar', 'Gör rörelserna tyngre och mer hotfulla', 'Använd den i spelet'] : []
         };
       }
     } catch (error) {
