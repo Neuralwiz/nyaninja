@@ -543,6 +543,7 @@ test("Desktop chat clears the slim header; phone chat is full-bleed with floatin
   assert.equal(decl(".studio-header", "background", "(max-width: 700px)"), "transparent");
   assert.equal(decl(".studio-header", "border-bottom", "(max-width: 700px)"), "0");
   assert.match(decl(".studio-menu-toggle", "position", "(max-width: 700px)"), /fixed/);
+  assert.equal(decl(".studio-toggle", "z-index", "(max-width: 700px)"), "50", "floating chrome stays above fullscreen Studio and play-chat");
   assert.match(decl(".keyboard-open .operator", "top", "(max-width: 700px)"), /var\(--vvtop/, "a Safari pan never hides the top of the chat");
 });
 
