@@ -119,9 +119,13 @@ export async function runMissionIntelligenceCycle({
   if (!state.completedSteps.includes('observe')) {
     const failures = journal.entries.filter(entry =>
       ['failed', 'blocked', 'unknown', 'not_run'].includes(entry.status)).length;
+    const verifiedFriction = journal.entries.filter(entry =>
+      entry?.kind === 'cognition' && entry?.name === 'friction.observation' &&
+      entry.output?.status === 'verified_against_journal').length;
     state.observation = {
       entryCount: journal.entries.length,
       failureCount: failures,
+      verifiedFrictionCount: verifiedFriction,
       lastEntryId: journal.entries.at(-1)?.id ?? null
     };
     state.completedSteps.push('observe');

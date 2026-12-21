@@ -32,6 +32,11 @@ import { createResearchMemoryTool } from '../core/mission-research-memory-tool.m
 import { createResearchRoleProtocolTool } from '../core/mission-research-role-protocol-tool.mjs';
 import { createResearchRoleRunnerTool } from '../core/mission-research-role-runner-tool.mjs';
 import { createIntelligenceCycleTool } from '../core/mission-intelligence-cycle-tool.mjs';
+import {
+  FRICTION_OBSERVATION_SCHEMA,
+  createMirrorPacket,
+  recordFrictionObservation
+} from '../reality/friction-observation.mjs';
 import { GAME_MOMENTS_PATH } from '../core/game-moments.mjs';
 import { captureActivePageScreenshot, screenshotDataUrl } from '../core/screenshot-image.mjs';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -4987,6 +4992,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         ? 'This turn is a knowledge question. Do not call tools, inspect the workspace, or start a build.'
         : 'This turn is a simple conversation. Do not call tools, inspect the workspace, or start a build.',
       'Keep the answer short unless the user asked for more detail. Prefer a few clear points over a long essay.'
+    ].join(' ') : resourcePlan.promptScope === 'compact' ? [
+      'You are NyaNinja. The remaining budget is tight, so use only the tools currently offered.',
+      'Answer the bounded observation request from those tools. Do not start a build, browser session, repair, or GitHub write.',
+      'If no offered tool can observe the requested fact, name the missing capability and stop. Never treat model prose as a verified outcome.'
     ].join(' ') : resourcePlan.promptScope === 'inspect' ? [
       'You are NyaNinja. Inspect the named public repository with github_diagnose_source and github_inspect_public_source.',
       'Search for the actual route, handler or symbol that implements the requested behavior. A URL path is not automatically a file path.',
@@ -5107,6 +5116,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     role: 'system',
     content: 'CAPABILITY-FIRST EXECUTION CONTRACT: Use only the tools currently offered. For public repository inspection, call github_diagnose_source if access is unclear, then github_inspect_public_source. Search for the implementing route, handler or symbol; a URL path is not automatically a file path. Do not treat a blocked account connector as proof that a public repository is private. Do not modify files, publish, or treat a tool receipt as independent outcome verification.'
   });
+  else if (resourcePlan.promptScope === 'compact') history.push({
+    role: 'system',
+    content: 'CAPABILITY-FIRST EXECUTION CONTRACT: Use only the tools currently offered. Prefer a read-only observation. If the offered catalog cannot observe the requested fact, report the missing capability. Do not invent a health tag, file content or verification result.'
+  });
   else if (resourcePlan.promptScope !== 'simple') history.push({
     role: 'system',
     content: 'CAPABILITY-FIRST EXECUTION CONTRACT: Before choosing a tool, inspect the runtime-derived operational self-model and the exact tools currently offered. A tool omitted from the available catalog, unavailable in this run, or missing a required capability must not be retried. After a blocked tool, follow the trusted recovery diagnosis and choose only a materially different available alternative when it can satisfy the same objective safely. Distinguish an observed tool failure from a conclusion about the target itself. Before declaring an investigation blocked, inspect the exact failure scope and test an available independent read-only route when it could resolve the uncertainty. Preserve the requested target and continue gathering relevant evidence; do not substitute an unrelated workspace or ask the owner to choose a workaround that you can safely evaluate yourself. Report partial findings and the exact remaining access gap if no route succeeds. For GitHub work requiring private access or account-specific grants, call github_connection_check first when it is listed. For public repository inspection, use github_inspect_public_source. It confirms the repository is public and reads pinned source without a GitHub connection. A blocked account connector is not evidence that a repository is private. An empty Studio workspace is not the product source. For NyaNinja’s own codebase, inspect Neuralwiz/nyaninja. Do not use web_read of GitHub HTML or terminal_exec as a substitute for that source tool. If public inspection reports the repository unavailable, then ask for a connection only if the requested operation actually requires private access. Do not send credentials, bypass access controls, or infer private access from public visibility. Ask for a connection only if the requested operation actually requires it. If it returns account_selection_required, ask the owner to choose one of the returned account IDs and wait; do not call github_list_repositories until an accountId is known. Then call github_list_repositories with that explicit accountId only to establish actual repository grants. After confirming the repository grant, use github_inspect_source to inspect its actual commit and source files. Pin subsequent reads to the returned commit SHA. When the owner asks to repair, build, test or continue work on that repository, pin it with github_snapshot_repository and then call github_materialize_workspace. Materialization writes the pinned files into an empty project workspace only after the owner approves the exact snapshot. Do not claim the workspace contains the repository until materialization returns materialization=verified. After a verified import, use the existing workspace, build, repair and browser tools. Never substitute an unrelated workspace for the requested repository. GitHub writeback may create a mission branch and pull request only after owner approval and only when the grant has contents write. It never updates the default branch, force-pushes, or changes branch protection, secrets or repository administration settings. Never use terminal_exec as a substitute GitHub API adapter. Never use public web search to infer private GitHub repository settings, branch protection, secrets, collaborators or account permissions. If a GitHub operation reports authentication_required, stop private operations and ask the owner to connect or reconnect GitHub through NyaNinja Connections; never request passwords, tokens or secrets in chat. If it reports authorization_required, explain the missing repository grant or permission instead of repeatedly asking for login. Use browser_handoff for interactive login/MFA only when an authenticated browser session is actually required.'
@@ -5194,6 +5207,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       ? env.CF_VERSION_METADATA.tag : null,
     toolCapabilities: resourcePlan.toolScope === 'none' ? [] : resourcePlan.toolScope === 'research' ? ['web.search', 'web.read'] : resourcePlan.toolScope === 'source_inspect' ? [
       'github.connection.read', 'github.repositories.read', 'mission.plan.commit'
+    ] : resourcePlan.toolScope === 'compact' ? [
+      'web.read',
+      ...(projectCoordinator && projectOwned ? ['workspace.read', 'workspace.history.read'] : []),
+      ...(projectCoordinator && projectOwned ? ['github.repositories.read'] : []),
+      'mission.plan.commit'
     ] : isPublicResearchRequest(policyMessage, { ownerGoal }) ? ['web.search', 'web.read'] : [
       ...(subNinjaEnabled ? ['agent.review'] : []),
       'web.search',
@@ -6618,7 +6636,9 @@ async function handleDelegatedMcp(request, env) {
         { name: 'nyaninja.chat', description: 'Run one bounded NyaNinja Mission turn on the existing Operator runtime.', inputSchema: { type: 'object', required: ['projectId', 'missionId', 'message', 'clientMessageId'] } },
         { name: 'nyaninja.replay', description: 'Read durable Mission replay and outcome verification.', inputSchema: { type: 'object', required: ['projectId', 'missionId'] } },
         { name: 'nyaninja.credits', description: 'Read remaining delegated grant budget or owner credits.', inputSchema: { type: 'object', required: ['projectId'] } },
-        { name: 'nyaninja.workspace.list', description: 'List project workspace files.', inputSchema: { type: 'object', required: ['projectId'] } }
+        { name: 'nyaninja.workspace.list', description: 'List project workspace files.', inputSchema: { type: 'object', required: ['projectId'] } },
+        { name: 'nyaninja.mirror', description: 'Read a signal-only evidence packet for a Mission. Never grants permission.', inputSchema: { type: 'object', required: ['projectId', 'missionId'] } },
+        { name: 'nyaninja.friction.submit', description: 'Submit an untrusted friction observation bound to Mission journal receipts. Does not grant permission.', inputSchema: { type: 'object', required: ['projectId', 'missionId', 'kind', 'claim', 'citedReceipts'] } }
       ]
     });
   }
@@ -6670,6 +6690,27 @@ async function handleDelegatedMcp(request, env) {
         { method: 'GET', headers }
       ), env);
       return rpc({ content: [{ type: 'text', text: await listed.text() }] });
+    }
+    if (name === 'nyaninja.mirror') {
+      const mirrored = await handleRepairControlRequest(new Request(
+        new URL('/v1/projects/' + args.projectId + '/missions/' + args.missionId + '/mirror', request.url),
+        { method: 'GET', headers }
+      ), env);
+      return rpc({ content: [{ type: 'text', text: await mirrored.text() }] });
+    }
+    if (name === 'nyaninja.friction.submit') {
+      headers.set('content-type', 'application/json');
+      const submitted = await handleRepairControlRequest(new Request(
+        new URL('/v1/projects/' + args.projectId + '/missions/' + args.missionId + '/friction', request.url),
+        {
+          method: 'POST', headers, body: JSON.stringify({
+            schema: FRICTION_OBSERVATION_SCHEMA,
+            kind: args.kind, claim: args.claim, citedReceipts: args.citedReceipts,
+            observedCostUsd: args.observedCostUsd, observedLatencyMs: args.observedLatencyMs
+          })
+        }
+      ), env);
+      return rpc({ content: [{ type: 'text', text: await submitted.text() }] });
     }
     return rpc(null, { code: -32602, message: 'UNKNOWN_TOOL' });
   } catch (error) {
@@ -7892,6 +7933,75 @@ export async function handleRepairControlRequest(request, env) {
           return response(409, { ok: false, error: 'MISSION_REPLAY_JOURNAL_CORRUPT' });
         }
         return response(503, { ok: false, error: 'MISSION_REPLAY_UNAVAILABLE' });
+      }
+    }
+    const missionMirrorRoute = parts.length === 6 && parts[3] === 'missions' && parts[5] === 'mirror'
+      ? parts[4] : null;
+    const missionFrictionRoute = parts.length === 6 && parts[3] === 'missions' && parts[5] === 'friction'
+      ? parts[4] : null;
+    if ((missionMirrorRoute && request.method === 'GET') ||
+        (missionFrictionRoute && (request.method === 'GET' || request.method === 'POST'))) {
+      const write = Boolean(missionFrictionRoute && request.method === 'POST');
+      const access = await authorizeProjectOrGrant(request, projectId, env, write ? 'chat' : 'mission.read');
+      if (access.response) return access.response;
+      let missionId;
+      try { missionId = decodeURIComponent(missionMirrorRoute ?? missionFrictionRoute); }
+      catch { return response(400, { ok: false, error: 'CHAT_MISSION_ID_INVALID' }); }
+      if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(missionId)) {
+        return response(400, { ok: false, error: 'CHAT_MISSION_ID_INVALID' });
+      }
+      if (typeof access.project.getMission !== 'function' ||
+          typeof access.project.listMissionEvents !== 'function' ||
+          typeof access.project.listJournalEntries !== 'function' ||
+          (write && typeof access.project.appendJournalEntry !== 'function')) {
+        return response(503, { ok: false, error: 'MISSION_FRICTION_JOURNAL_UNAVAILABLE' });
+      }
+      try {
+        const mission = await access.project.getMission({ projectId, missionId });
+        if (!mission) return response(404, { ok: false, error: 'MISSION_NOT_FOUND' });
+        const events = await access.project.listMissionEvents({ projectId, missionId });
+        const runIds = [...new Set((Array.isArray(events) ? events : [])
+          .filter(event => event?.type === 'mission.agent_run_started')
+          .map(event => event?.payload?.runId)
+          .filter(runId => typeof runId === 'string' && /^[A-Za-z0-9_-]{1,160}$/.test(runId)))];
+        const runId = runIds.at(-1);
+        if (!runId) return response(409, { ok: false, error: 'MISSION_JOURNAL_NOT_STARTED' });
+        const store = {
+          list: prefix => access.project.listJournalEntries({ prefix }),
+          append: (key, value) => access.project.appendJournalEntry({ key, value })
+        };
+        const journal = new RunJournal({ runId, store, projectId, missionId });
+        await journal.hydrate();
+        if (missionMirrorRoute) {
+          return response(200, {
+            ok: true,
+            packet: createMirrorPacket({ missionId, journal, sourceSha: env.CF_VERSION_METADATA?.tag ?? null })
+          });
+        }
+        if (request.method === 'GET') {
+          const observations = journal.entries.filter(entry =>
+            entry?.kind === 'cognition' && entry?.name === 'friction.observation').slice(-20);
+          return response(200, { ok: true, missionId, observations });
+        }
+        const body = await readJson(request, 8 * 1024);
+        const recorded = await recordFrictionObservation({
+          journal,
+          observerId: access.grant?.grantId ?? 'owner',
+          observation: {
+            schema: FRICTION_OBSERVATION_SCHEMA,
+            missionId,
+            kind: body.kind,
+            claim: body.claim,
+            citedReceipts: body.citedReceipts,
+            observedCostUsd: body.observedCostUsd,
+            observedLatencyMs: body.observedLatencyMs
+          }
+        });
+        return response(200, { ok: true, observation: recorded });
+      } catch (error) {
+        const code = String(error?.message ?? 'MISSION_FRICTION_FAILED');
+        const status = /INVALID|REQUIRED/.test(code) ? 400 : /CORRUPT|INTEGRITY/.test(code) ? 409 : 503;
+        return response(status, { ok: false, error: code.slice(0, 80) });
       }
     }
     const missionContinuationRunRoute = /^\/v1\/projects\/[^/]+\/missions\/([^/]+)\/continuation\/run$/.exec(url.pathname);

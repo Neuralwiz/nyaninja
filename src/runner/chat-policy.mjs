@@ -248,20 +248,24 @@ export function composeAdaptiveResourcePlan({
     (!ownerGoal || isDirectKnowledgeQuestion(ownerGoal) || isSimpleConversation(ownerGoal));
   const inspect = !simple && isBoundedSourceInspectRequest(policyMessage);
   const research = !simple && isPublicResearchRequest(policyMessage, { ownerGoal });
+  const repairLike = isRepositoryEngineeringRequest(policyMessage) || isGameTaskRequest(policyMessage) ||
+    isBrowserExecutionRequest(policyMessage) ||
+    /\b(?:repair|fix|implement|build|debug|reparera|implementera|bygg)\b/i.test(policyMessage);
+  const compact = tightBudget && !simple && !inspect && !research && !repairLike;
   const expert = chatModelForMessage({ message: policyMessage }) === 'grok-4.7';
-  const model = simple || inspect || research || tightBudget ? 'grok-4.3' : (expert ? 'grok-4.7' : 'grok-4.3');
-  const promptScope = simple ? 'simple' : inspect ? 'inspect' : 'full';
-  const toolScope = simple ? 'none' : inspect ? 'source_inspect' : research ? 'research' : 'full';
-  const maxOutputTokens = simple ? 1024 : inspect || tightBudget ? 4096 : model === 'grok-4.7' ? 8192 : 4096;
+  const model = simple || inspect || research || compact || tightBudget ? 'grok-4.3' : (expert ? 'grok-4.7' : 'grok-4.3');
+  const promptScope = simple ? 'simple' : inspect ? 'inspect' : compact ? 'compact' : 'full';
+  const toolScope = simple ? 'none' : inspect ? 'source_inspect' : research ? 'research' : compact ? 'compact' : 'full';
+  const maxOutputTokens = simple || compact ? 1024 : inspect || tightBudget ? 4096 : model === 'grok-4.7' ? 8192 : 4096;
   return Object.freeze({
     schema: 'nyaninja/adaptive-resource-plan/v1',
-    complexity: simple ? 'simple' : inspect || research ? 'bounded' : expert ? 'complex' : 'standard',
+    complexity: simple ? 'simple' : inspect || research || compact ? 'bounded' : expert ? 'complex' : 'standard',
     promptScope,
     toolScope,
     model,
     maxOutputTokens,
-    reasoningEffort: simple || inspect ? 'low' : chatReasoningEffort({ message: policyMessage }),
-    maxContextChars: simple ? 48_000 : inspect || research || tightBudget ? 96_000 : 240_000,
+    reasoningEffort: simple || inspect || compact ? 'low' : chatReasoningEffort({ message: policyMessage }),
+    maxContextChars: simple || compact ? 48_000 : inspect || research || tightBudget ? 96_000 : 240_000,
     remainingUsd: remaining,
     tightBudget,
     recovery: Object.freeze(['shrink_output', 'compact_context', 'narrow_tools', 'economy_model', 'stage_continue']),
@@ -276,8 +280,8 @@ export function chatAgentPolicy({ message = '', ownerGoal = '', modelProvider = 
   const resourcePlan = composeAdaptiveResourcePlan({ message, ownerGoal, remainingUsd });
   const directKnowledge = !browserMission && resourcePlan.promptScope === 'simple';
   return runPolicy({
-    maxSteps: quickGame ? 36 : directKnowledge ? 4 : resourcePlan.promptScope === 'inspect' ? 24 : 100,
-    maxToolCalls: quickGame ? 56 : directKnowledge ? 2 : resourcePlan.promptScope === 'inspect' ? 16 : 300,
+    maxSteps: quickGame ? 36 : directKnowledge ? 4 : resourcePlan.promptScope === 'inspect' || resourcePlan.promptScope === 'compact' ? 24 : 100,
+    maxToolCalls: quickGame ? 56 : directKnowledge ? 2 : resourcePlan.promptScope === 'inspect' || resourcePlan.promptScope === 'compact' ? 16 : 300,
     maxCallsPerStep: 6,
     maxRunMs: Math.max(1, Math.min(quickGame ? 300_000 : 1_200_000, remainingHostMs - 15_000)),
     modelTimeoutMs: quickGame ? 240_000 : 300_000,
@@ -293,8 +297,8 @@ export function chatAgentPolicy({ message = '', ownerGoal = '', modelProvider = 
     maxContextImages: 2,
     maxRunCostUsd: (isBrowserExecutionRequest(message) || isBrowserExecutionRequest(ownerGoal)) ? 2 : 0,
     remainingUsd: resourcePlan.remainingUsd,
-    compactSelfModel: resourcePlan.promptScope === 'simple' || resourcePlan.promptScope === 'inspect',
-    omitUnavailableTools: resourcePlan.toolScope === 'none' || resourcePlan.toolScope === 'source_inspect',
+    compactSelfModel: resourcePlan.promptScope === 'simple' || resourcePlan.promptScope === 'inspect' || resourcePlan.promptScope === 'compact',
+    omitUnavailableTools: resourcePlan.toolScope === 'none' || resourcePlan.toolScope === 'source_inspect' || resourcePlan.toolScope === 'compact',
     // Keep working while the plan is open. The stall stop remains the no-progress brake.
     maxOpenPlanContinuations: directKnowledge ? 2 : 6
   });

@@ -84,6 +84,8 @@ export async function consolidateMissionExperience({ journal, limit = 500 } = {}
       unknown: group.unknown, latestStatus: group.latestStatus,
       recovered: SUCCESS.has(group.latestStatus) && group.failure + group.unknown > 0
     }));
+  const friction = journal.entries.filter(entry =>
+    entry?.kind === 'cognition' && entry?.name === 'friction.observation');
   const summary = Object.freeze({
     schema: 'nyaninja/experience-summary/v1',
     sourceCount: source.length,
@@ -91,6 +93,8 @@ export async function consolidateMissionExperience({ journal, limit = 500 } = {}
     recurringSignatures: Object.freeze(recurring),
     evidenceRefs: Object.freeze(sourceRefs.slice(-80)),
     evidenceRefsTruncated: sourceRefs.length > 80,
+    verifiedFrictionCount: friction.filter(entry => entry.output?.status === 'verified_against_journal').length,
+    unverifiedFrictionCount: friction.filter(entry => entry.output?.status !== 'verified_against_journal').length,
     causalClaims: Object.freeze([]),
     strategyPromotions: 0,
     projectMemoryWrites: 0

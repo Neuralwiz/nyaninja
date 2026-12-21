@@ -38,6 +38,18 @@ function frontierFromJournal(journal, prediction) {
       frequency: 0.7, consequence: 0.5, uncertainty: 0.4, potentialImprovement: 0.55, experimentCostUnits: 1
     });
   }
+  const verifiedFriction = [...journal.entries].reverse().find(entry =>
+    entry?.kind === 'cognition' && entry?.name === 'friction.observation' &&
+    entry.output?.status === 'verified_against_journal');
+  if (verifiedFriction) {
+    const kind = String(verifiedFriction.output?.kind ?? 'other').replaceAll('_', '-');
+    questions.push({
+      id: ('friction-' + kind).slice(0, 48),
+      question: 'Which isolated change would reduce the verified ' + kind +
+        ' friction without repeating the cited failed receipts?',
+      frequency: 0.75, consequence: 0.8, uncertainty: 0.65, potentialImprovement: 0.7, experimentCostUnits: 1
+    });
+  }
   if (!questions.length) {
     questions.push({
       id: 'journal-recovery',
@@ -91,7 +103,10 @@ export async function runMissionIntelligencePulse({
   if (!verifyPredictiveCapability(prediction)) fail('INTELLIGENCE_PULSE_PREDICTION_INVALID');
   const failures = journal.entries.filter(entry =>
     ['failed', 'blocked', 'unknown'].includes(entry.status)).length;
-  if (failures < 1 && prediction.blockers.length < 1) {
+  const verifiedFriction = journal.entries.filter(entry =>
+    entry?.kind === 'cognition' && entry?.name === 'friction.observation' &&
+    entry.output?.status === 'verified_against_journal').length;
+  if (failures < 1 && prediction.blockers.length < 1 && verifiedFriction < 1) {
     return Object.freeze({
       status: 'idle', reason: 'no_competence_gap', pulseId: id, sourceDigest, modelCalls: 0
     });

@@ -199,5 +199,14 @@ test('simple conversation and bounded inspect stay off the full Operator catalog
   const tight = composeAdaptiveResourcePlan({ message: 'Repair the failing health test in Neuralwiz/nyaninja', remainingUsd: 0.1 });
   assert.equal(tight.model, 'grok-4.3');
   assert.equal(tight.tightBudget, true);
+  assert.equal(tight.toolScope, 'full');
+  const partner = composeAdaptiveResourcePlan({
+    message: 'Report only the live Worker health tag if a read-only tool can observe it. If that capability is missing, name the missing capability and stop.',
+    remainingUsd: 0.12
+  });
+  assert.equal(partner.promptScope, 'compact');
+  assert.equal(partner.toolScope, 'compact');
+  assert.equal(partner.maxOutputTokens, 1024);
+  assert.equal(partner.raisesBudgetCeiling, false);
   assert.equal(chatAgentPolicy({ message: 'Say hello in one word.' }).maxSteps, 4);
 });

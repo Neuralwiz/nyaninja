@@ -24,6 +24,7 @@ The owner can mint a short-lived grant with `POST /v1/projects/:projectId/agent-
 - `/api/credits` with a grant returns that grant's remaining budget.
 - Chat spend is reserved against the grant ceiling and recorded after the run, including spend already incurred when a later step hits the ceiling.
 - Simple conversation does not load the Operator catalog. Bounded repository inspection uses a short prompt and source-read tools.
+- A tight remaining grant below `0.25` USD keeps repair work on the full tool catalog, but a bounded observation uses a compact prompt and read-only tools so the first reservation can fit. Production `792e0f40` still loads the full catalog for that case and can block with `COST_CEILING_EXCEEDED` before any paid call.
 
 Unauthenticated chat, credits and mission reads fail closed. A wrong project key or grant is denied. Commander routes that require `OPERATOR_API_TOKEN` are not an external-agent path.
 
@@ -39,6 +40,8 @@ Unauthenticated chat, credits and mission reads fail closed. A wrong project key
 ## MCP
 
 `POST /mcp` is a JSON-RPC adapter over the same chat, replay, credits and workspace routes. It does not start a second agent loop. Tool calls require the owner project key or a delegated grant.
+
+External development agents can also read a signal-only Mirror packet and submit friction observations. Observations stay untrusted until cited journal receipt IDs and hashes match. A verified observation is still signal-only: it cannot grant permission, change approval rules, raise a budget or promote a candidate. Mirror packets have a hop limit of 2 and never authorize an external send.
 
 ## Client
 

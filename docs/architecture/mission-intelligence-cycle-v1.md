@@ -40,6 +40,7 @@ A live production Mission on commit `ca3c8d45d085fca4f9f709896a1c8986455429dc` i
 
 ## Limitations
 
+- External friction observations stay untrusted until cited journal receipts match. Verified friction is signal-only and can wake the existing pulse.
 - Production still runs the previously deployed Worker until this change is released through the guarded path.
 - Candidate execution containers and GitHub writeback remain owner-gated and are not performed by this cycle.
 - Statistical comparison of stochastic model behaviour is not claimed by the deterministic recovery metric used in the first proof.
