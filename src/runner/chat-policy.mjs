@@ -150,6 +150,23 @@ export function missionPolicyMessage({message='',ownerGoal='',hasMission=false,r
   return original+'\n'+current;
 }
 
+/** Short knowledge questions can skip prior-mission fanout and still keep this chat's history. */
+export function isOrdinaryChatQuestion(message = '') {
+  const value = String(message ?? '').trim();
+  if (!value || value.length > 500) return false;
+  if (isRepositoryEngineeringRequest(value) || isGameTaskRequest(value) || isBrowserExecutionRequest(value)) return false;
+  if (/\b(?:bygg|skapa|skriv|ändra|lägg\s+till|ta\s+bort|kör|testa|implementera|fixa|reparera|filer?|filen|kod|html|css|javascript|npm|node|git|deploy|commit|workspace|create|build|write|edit|add|remove|run|test|file|code|function|funktion)\b/i.test(value)) return false;
+  return /^(?:förklara|vad|hur|varför|vilken|vilka|what|why|how|explain|describe)\b/i.test(value) || /[?？]\s*$/.test(value);
+}
+
+/** Direct explanations can skip the engineering catalog. Current-events questions still need search. */
+export function isDirectKnowledgeQuestion(message = '') {
+  const value = String(message ?? '').trim();
+  if (!isOrdinaryChatQuestion(value)) return false;
+  if (isPublicResearchRequest(value) || isMissionResearchRequest(value)) return false;
+  return !/\b(?:latest|news|nytt|nyheter|idag|aktuell\w*|release|pris|kostar|who\s+won|vem\s+vann)\b/i.test(value);
+}
+
 export function chatModelForMessage({ message = '' } = {}) {
   const value = String(message ?? '').trim();
   if (!value || (isQuickBoundedGameRequest(value) && !isBrowserExecutionRequest(value))) return 'grok-4.3';
@@ -170,9 +187,10 @@ export function chatReasoningEffort({ message = '' } = {}) {
 
 export function chatAgentPolicy({ message = '', ownerGoal = '', modelProvider = 'xai', remainingHostMs = Infinity } = {}) {
   const quickGame = isQuickBoundedGameRequest(message) && !isBrowserExecutionRequest(message);
+  const directKnowledge = isDirectKnowledgeQuestion(message);
   return runPolicy({
-    maxSteps: quickGame ? 36 : 100,
-    maxToolCalls: quickGame ? 56 : 300,
+    maxSteps: quickGame ? 36 : directKnowledge ? 4 : 100,
+    maxToolCalls: quickGame ? 56 : directKnowledge ? 2 : 300,
     maxCallsPerStep: 6,
     maxRunMs: Math.max(1, Math.min(quickGame ? 300_000 : 1_200_000, remainingHostMs - 15_000)),
     modelTimeoutMs: quickGame ? 240_000 : 300_000,

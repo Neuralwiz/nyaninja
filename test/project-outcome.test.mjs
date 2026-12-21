@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { evaluateClaimLedger } from '../src/core/game-claim-ledger.mjs';
-import { summarizeProjectOutcome } from '../src/runner/project-outcome.mjs';
+import { mutationsNeedProjectBuild, summarizeProjectOutcome } from '../src/runner/project-outcome.mjs';
 import { appendLedgerToAnswer, needsClosingRetest, withGameLedgerAnswerPolicy } from '../src/runner/game-proof-integration.mjs';
 
 const goal = 'Fortsätt utveckla och förbättra Askkvakt-spelet.';
@@ -104,6 +104,16 @@ test('the final answer and outcome follow independently versioned asset inputs',
   const failed = tool('gameplay_probe_artifact', { artifactDigest: digest, status: 'failed' });
   assert.doesNotMatch(appendLedgerToAnswer('Allt fungerar.', [...rows, failed],
     summarizeProjectOutcome([...rows, failed], goal)), /Allt fungerar|✅/);
+});
+
+test('plain source edits without a build target do not require project_build', () => {
+  const write = path => tool('workspace_write_file', { path });
+  assert.equal(mutationsNeedProjectBuild([write('math.js'), write('math.test.mjs')]), false);
+  assert.equal(mutationsNeedProjectBuild([write('index.html')]), true);
+  assert.equal(summarizeProjectOutcome([
+    write('math.js'),
+    tool('project_build', { schema: 'nyaninja/project-build-result/v1', status: 'not_applicable', reason: 'NO_BUILD_TARGET' })
+  ], 'Skapa math.js och kör testerna').status, 'not_applicable');
 });
 
 test('the reserved closing test can refute an earlier answer', () => {

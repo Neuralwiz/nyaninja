@@ -12,7 +12,7 @@ import { gameMomentsSource, GAME_MOMENTS_PATH, GAME_MOMENTS_VERSION } from '../c
 import { gameSlotEngineSource, nyaSlot, GAME_SLOT_ENGINE_PATH, GAME_SLOT_ENGINE_VERSION, GAME_SLOT_SPEC_PATH } from '../core/game-slot-engine.mjs';
 import { tuneSlotSpec, verifySlotSpec, validateSlotQualityProfile } from '../core/game-slot-math.mjs';
 import { isGameWorkIntent } from '../core/game-requirement-contract.mjs';
-import { boundGameLedger, latestProjectBuild, projectMutation, summarizeProjectOutcome } from './project-outcome.mjs';
+import { boundGameLedger, latestProjectBuild, mutationsNeedProjectBuild, projectMutation, summarizeProjectOutcome } from './project-outcome.mjs';
 import { compactObservation } from '../core/observation-chain.mjs';
 
 /** Latest project_build receipt index and its ledger (if it carried one). */
@@ -129,6 +129,7 @@ export function createProjectFinishGuard({ goal, buildsRemaining }) {
     const remaining = typeof buildsRemaining === 'function' ? buildsRemaining() : 0;
     if (rows.some(row => row?.status === 'unknown' && projectMutation(row))) return null;
     if (!rows.some(projectMutation)) return null;
+    if (!mutationsNeedProjectBuild(rows)) return null;
     if (remaining <= 0) return null;
     const attempt = latestBuildAttempt(rows);
     if (attempt.failed) {
