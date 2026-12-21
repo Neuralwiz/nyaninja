@@ -1436,7 +1436,7 @@ test('public chat runs the durable agent, invokes web search and forwards screen
     assert.equal(callsToXai[0].body.model, 'grok-4.3');
     assert.equal(callsToXai[0].body.max_output_tokens, 4096);
     assert.equal(callsToXai[0].body.stream, true);
-    assert.equal(callsToXai[0].body.tools[0].name, 'search_web');
+    assert.ok(callsToXai[0].body.tools.some(tool => tool.name === 'search_web'));
     const offeredToolNames = new Set(callsToXai[0].body.tools.map(tool => tool.name));
     for (const name of [
       'game_world_experiment', 'mission_discovery_cycle', 'mission_perception_experiment', 'mission_active_experiment_select',

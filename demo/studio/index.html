@@ -131,6 +131,7 @@
         <input type="file" id="importGameInput" webkitdirectory directory multiple hidden>
         <button type="button" class="rail-action rail-tools-item" id="memoryToggle" aria-expanded="false" aria-controls="memoryPanel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5c-3.6 0-6.5 2.6-6.5 6 0 1.8.8 3.3 2.1 4.4V19h8.8v-4.1c1.3-1.1 2.1-2.6 2.1-4.4 0-3.4-2.9-6-6.5-6Z"/><path d="M9.5 19v1.5h5V19M12 8v4.5M9.8 10.2h4.4"/></svg><span>Projektminne</span></button>
         <button type="button" class="rail-action rail-tools-item" id="newProjectButton"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8.5v7M8.5 12h7"/></svg><span>Nytt projekt</span></button>
+        <button type="button" class="rail-action rail-tools-item" id="workspaceSyncToggle" aria-expanded="false" aria-controls="workspaceSyncPanel"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="3.5" width="10" height="17" rx="2"/><path d="M4 8.5h3M17 15.5h3M10 18.5h4"/></svg><span>Synka enheter</span></button>
       </div>
     </details>
   </div>
@@ -224,8 +225,23 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </main>
+<section class="workspace-sync-panel" id="workspaceSyncPanel" hidden aria-label="Synka enheter">
+  <div class="workspace-sync-card">
+    <div class="mission-library-heading"><div><strong>Synka enheter</strong><span>Telefon och dator delar samma spel, chattar och projekt när de är kopplade. Befintligt arbete raderas inte.</span></div><button type="button" class="mission-library-close" id="workspaceSyncClose" aria-label="Stäng synkning">×</button></div>
+    <p class="mission-library-status" id="workspaceSyncStatus" role="status">Synkar arbetsytan…</p>
+    <p class="workspace-sync-recovery" id="workspaceRecoveryKey" hidden></p>
+    <button type="button" class="rail-action" id="workspaceRecoveryAck">Jag har sparat nyckeln</button>
+    <button type="button" class="rail-action" id="workspacePairStart">Visa kopplingskod</button>
+    <p class="workspace-sync-code" id="workspacePairCode" aria-live="polite"></p>
+    <label class="workspace-sync-field">Kod från den andra enheten<input id="workspacePairInput" maxlength="8" autocomplete="one-time-code" spellcheck="false"></label>
+    <button type="button" class="rail-action" id="workspacePairComplete">Koppla den här enheten</button>
+    <label class="workspace-sync-field">Återställningsnyckel<input id="workspaceRecoverInput" maxlength="64" autocomplete="off" spellcheck="false"></label>
+    <button type="button" class="rail-action" id="workspaceRecover">Återställ arbetsytan</button>
+  </div>
+</section>
 <script type="module" src="./sonic.js"></script>
 
+<script src="./workspace-sync.js" defer></script>
 <script src="./studio.js" defer></script>
 <script type="module" src="./assets.js"></script>
 <script src="./credits.js" defer></script>

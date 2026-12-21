@@ -193,3 +193,19 @@ test('project access resolver accepts the matching first-party owner header and 
  const malformed=new Request('https://ninja.example/',{headers:{'x-nyaninja-project-key':'not-a-key'}});
  assert.equal(projectAccessKeyFromRequest(malformed,projectId),null);
 });
+
+test('a project binds to one owner workspace and cannot be stolen by another',()=>{
+ const store=createProjectOwnerAccessStore({storage:memoryStorage()});
+ const workspaceA='1'.repeat(32),workspaceB='2'.repeat(32);
+ assert.equal(store.authorize({projectId,projectKey:ownerKey}).authorized,true);
+ assert.deepEqual(store.bindWorkspace({projectId,projectKey:ownerKey,workspaceId:workspaceA}),{bound:true,workspaceId:workspaceA,claimed:false});
+ assert.equal(store.getWorkspaceId({projectId}),workspaceA);
+ assert.equal(store.bindWorkspace({projectId,projectKey:otherKey,workspaceId:workspaceB}).bound,false);
+ assert.equal(store.bindWorkspace({projectId,projectKey:ownerKey,workspaceId:workspaceB}).reason,'PROJECT_WORKSPACE_CONFLICT');
+ assert.equal(store.getWorkspaceId({projectId}),workspaceA);
+ assert.equal(store.rebindWorkspace({projectId,fromWorkspaceId:workspaceA,toWorkspaceId:workspaceB}).bound,true);
+ assert.equal(store.getWorkspaceId({projectId}),workspaceB);
+ assert.equal(store.getWorkspaceBinding({projectId}).previousWorkspaceId,workspaceA);
+ assert.equal(store.settleWorkspaceBinding({projectId,workspaceId:workspaceB}).settled,true);
+ assert.equal(store.getWorkspaceBinding({projectId}).previousWorkspaceId,null);
+});

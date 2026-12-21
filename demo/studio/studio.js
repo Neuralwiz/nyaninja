@@ -147,15 +147,15 @@ const requestedStartupProjectId=new URLSearchParams(location.search).get("projec
 const projectId=(()=>{const key="nyaninja.project.v1";try{if(requestedStartupProjectId&&/^[a-f0-9]{32}$/.test(requestedStartupProjectId)&&/^[a-f0-9]{64}$/.test(localStorage.getItem("nyaninja.project-key.v1:"+requestedStartupProjectId)||"")){localStorage.setItem(key,requestedStartupProjectId);return requestedStartupProjectId;}const prior=localStorage.getItem(key);if(prior&&/^[a-f0-9]{32}$/.test(prior))return prior;const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);const id=[...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");localStorage.setItem(key,id);return id;}catch{const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);return [...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");}})();
 const projectAccessKey=(()=>{const key="nyaninja.project-key.v1:"+projectId;try{const prior=localStorage.getItem(key);if(prior&&/^[a-f0-9]{64}$/.test(prior))return prior;const bytes=new Uint8Array(32);crypto.getRandomValues(bytes);const value=[...bytes].map(byte=>byte.toString(16).padStart(2,"0")).join("");localStorage.setItem(key,value);return value;}catch{const bytes=new Uint8Array(32);crypto.getRandomValues(bytes);return [...bytes].map(byte=>byte.toString(16).padStart(2,"0")).join("");}})();
 window.nyaNinjaProjectContext=Object.freeze({projectId,projectAccessKey});
-/** Every game is its own project: own workspace, assets, budget and history. The list lives only in this browser. */
+/** Every game is its own project: own workspace, assets, budget and history. The shared list is restored from the owner workspace and cached here. */
 const PROJECTS_KEY="nyaninja.projects.v1";
 function knownProjects(){
  let list=[];try{list=JSON.parse(localStorage.getItem(PROJECTS_KEY)||"[]");}catch{list=[];}
  list=Array.isArray(list)?list.filter(item=>item&&/^[a-f0-9]{32}$/.test(item.id)):[];
  if(!list.some(item=>item.id===projectId))list.unshift({id:projectId,title:"",createdAt:Date.now()});
- return list.slice(0,24);
+ return list;
 }
-function saveProjects(list){try{localStorage.setItem(PROJECTS_KEY,JSON.stringify(list.slice(0,24)));}catch{}}
+function saveProjects(list){try{localStorage.setItem(PROJECTS_KEY,JSON.stringify(list));}catch{}}
 saveProjects(knownProjects());
 function shortProjectTitle(message){
  const words=String(message||"").replace(/\s+/g," ").trim().split(" ").filter(Boolean).slice(0,3);
@@ -165,7 +165,7 @@ function shortProjectTitle(message){
 function nameCurrentProject(message){
  const list=knownProjects(),current=list.find(item=>item.id===projectId);
  if(!current||current.title)return;
- current.title=shortProjectTitle(message);saveProjects(list);renderProjectTitle();
+ current.title=shortProjectTitle(message);saveProjects(list);renderProjectTitle();window.nyaNinjaClaimWorkspace?.();
 }
 /** The header names the project you are in; a new one is named by its first message.
  * The empty start screen stays untitled so a leftover game name cannot sit there. */
@@ -182,7 +182,7 @@ function renderProjectTitle(){
 function titleCurrentProject(title){
  const clean=String(title||"").replace(/\s+/g," ").trim().slice(0,60);if(!clean)return;
  const list=knownProjects(),current=list.find(item=>item.id===projectId);if(!current)return;
- current.title=clean;saveProjects(list);renderProjectTitle();
+ current.title=clean;saveProjects(list);renderProjectTitle();window.nyaNinjaClaimWorkspace?.();
 }
 /** Web search is always offered to the model; it decides per turn whether to use it. */
 const WEB_SEARCH=true;
@@ -206,7 +206,9 @@ function startNewProject({prompt=null}={}){
  if($("#commandForm").classList.contains("busy")){toast("Vänta tills den aktiva körningen är klar.");return false;}
  const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);const id=[...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");
  const list=knownProjects();list.unshift({id,title:"",createdAt:Date.now()});saveProjects(list);
- return switchProject(id,{newChat:true,draft:prompt});
+ const opened=switchProject(id,{newChat:true,draft:prompt});
+ if(opened)window.nyaNinjaClaimWorkspace?.();
+ return opened;
 }
 /** Explicit requests to create a new game/project must never inherit the current workspace. */
 function requestsNewProject(message){
@@ -3502,7 +3504,10 @@ function setStudioMenu(open,{remember=true,focus=true}={}){
  $("#studio").classList.remove("rail-docked");
  toggle.setAttribute("aria-expanded",open?"true":"false");
  toggle.setAttribute("aria-label",open?"Dölj chattar och projekt":"Visa chattar och projekt");
- if(remember){try{localStorage.setItem(RAIL_PREF_KEY,open?"open":"closed");}catch{}}
+ if(remember){try{localStorage.setItem(RAIL_PREF_KEY,open?"open":"closed");}catch{}
+  const revision=window.nyaNinjaWorkspaceSnapshot?.()?.revision;
+  fetch("/v1/workspace/settings",{method:"PUT",credentials:"same-origin",headers:{"content-type":"application/json",accept:"application/json"},body:JSON.stringify({railOpen:open,expectedRevision:revision})}).catch(()=>{});
+ }
  if(open&&!missionLibraryMissions.length&&!missionLibraryLoading)loadMissionLibrary();
  if(!focus)return;
  if(open)menu.querySelector("button:not([disabled]),a:not([hidden])")?.focus();
@@ -3534,7 +3539,8 @@ document.addEventListener("keydown",e=>{
  if(studioOpen()){setStudioOpen(false);$("#studioToggle").focus();return;}
 });
 
-void restoreChatSession().then(async()=>{renderProjectTitle();await resumeFreshProjectDraft();await loadMissionLibrary();workspacePanel.refresh();});
+void Promise.resolve(window.nyaNinjaWorkspaceReady).catch(()=>null).then(()=>restoreChatSession()).then(async()=>{renderProjectTitle();await resumeFreshProjectDraft();await loadMissionLibrary();workspacePanel.refresh();});
+window.addEventListener("nyaninja:workspace",()=>{loadMissionLibrary();if(!$("#gameLibrary").hidden)loadGameLibrary();});
 {const connectionsLink=$("#connectionsLink");if(connectionsLink&&/^[a-f0-9]{32}$/.test(projectId||"")){const next=new URL("./connections.html",location.href);next.searchParams.set("projectId",projectId);if(activeMissionId)next.searchParams.set("mission",activeMissionId);connectionsLink.href=next.pathname+next.search;}}
 const connectionDraft=new URLSearchParams(location.search).get("draft");
 if(connectionDraft&&connectionDraft.length<=1200){const field=$("#commandInput");if(field&&!field.value){field.value=connectionDraft;field.dispatchEvent(new Event("input",{bubbles:true}));}}

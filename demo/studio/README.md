@@ -7,6 +7,7 @@ The Studio is the dependency-free web app served by the `nyaninja-repair-control
 | `index.html` | The shell: header, stage, conversation column and composer. |
 | `studio.css` | Shared tokens, shell, conversation, composer, context and responsive layout. |
 | `studio.js` | Chat streaming, turn view, build board, libraries, preview and recovery. |
+| `workspace-sync.js` | Claims this browser's projects into the owner workspace and joins another device by pairing or recovery key. |
 | `assets.js` / `assets.css` | The project asset library, including saved chat models. |
 | `asset-chat.js` | The in-chat GLB viewer, loaded only when a turn returns a model. |
 | `sonic.js` | Quiet activity tones for live work. |

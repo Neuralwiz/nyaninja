@@ -63,13 +63,14 @@ function decl(selector, property, media = null) {
 
 test("Studio loads its deferred application script as a separate asset", () => {
   const scripts = [...markup.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
-  assert.equal(scripts.length, 4, 'Sonic, application, Asset Library and credits scripts are loaded');
+  assert.equal(scripts.length, 5, 'Sonic, workspace sync, application, Asset Library and credits scripts are loaded');
   assert.match(markup, /<script type="module" src="\.\/sonic\.js"><\/script>/);
   assert.doesNotMatch(markup, /mission-replay\.js/, 'Replay is not loaded into the visible Studio interface');
   assert.doesNotMatch(markup, /creative-studio\.js|creativeStudio|Skapa visuellt/);
   assert.doesNotMatch(markup, /studio-brand-mark|studio-brand-name/, "the top bar carries no logo or product wordmark");
   assert.doesNotMatch(markup, /class="studio-panel-title"|>Arbetsyta</, "the preview has no redundant workspace heading");
   assert.doesNotMatch(cssSource, /\.creative-studio|\.creative-open|\.creative-workspace/);
+  assert.match(markup, /<script src="\.\/workspace-sync\.js" defer><\/script>/);
   assert.match(markup, /<script src="\.\/studio\.js" defer><\/script>/);
   assert.match(markup, /<script type="module" src="\.\/assets\.js"><\/script>/);
   assert.match(markup, /<script src="\.\/credits\.js" defer><\/script>/);
@@ -423,7 +424,7 @@ test("Studio restores the confirmed open conversation after reload without start
   assert.match(html, /if\(requestedStartupMissionId&&\/\^\[A-Za-z0-9\]/);
   assert.match(html, /if\(prior&&confirmed===prior&&\/\^\[A-Za-z0-9\]/);
   assert.match(html, /if\(!activeMissionId\)return false/, "a first visit has no active Mission to restore");
-  assert.match(html, /void restoreChatSession\(\)\.then\(async\(\)=>\{renderProjectTitle\(\);await resumeFreshProjectDraft\(\);await loadMissionLibrary\(\);workspacePanel\.refresh\(\);\}\)/);
+  assert.match(html, /void Promise\.resolve\(window\.nyaNinjaWorkspaceReady\)\.catch\(\(\)=>null\)\.then\(\(\)=>restoreChatSession\(\)\)\.then\(async\(\)=>\{renderProjectTitle\(\);await resumeFreshProjectDraft\(\);await loadMissionLibrary\(\);workspacePanel\.refresh\(\);\}\)/);
   assert.match(html, /setMissionLocation\(missionId\)/, "an explicitly selected conversation survives a project switch");
   assert.match(html, /setMissionLocation\(null\)/, "starting a new chat removes the old conversation deep link");
   assert.match(html, /openOtherProjectChat\(id,missionId\)[\s\S]*?switchProject\(id,\{missionId\}\)/, "opening a chat in another project carries only that explicit Mission");

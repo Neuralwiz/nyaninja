@@ -79,6 +79,20 @@ function render(payload){
     actions.append(ask);details.append(title,meta,more,actions);card.append(media,details);grid.append(card);
   }
 }
+function knownAssetProjects(){
+  const ctx=context();
+  const projects=[];
+  if(ctx?.projectId&&ctx?.projectAccessKey)projects.push({id:ctx.projectId,key:ctx.projectAccessKey,title:"Aktuellt projekt"});
+  try{
+    const list=JSON.parse(localStorage.getItem("nyaninja.projects.v1")||"[]");
+    for(const item of Array.isArray(list)?list:[]){
+      if(!item||!/^[a-f0-9]{32}$/.test(item.id)||projects.some(project=>project.id===item.id))continue;
+      const key=localStorage.getItem("nyaninja.project-key.v1:"+item.id);
+      if(/^[a-f0-9]{64}$/.test(key||""))projects.push({id:item.id,key,title:item.title||"Projekt"});
+    }
+  }catch{}
+  return projects;
+}
 async function load(){
   if(loading)return;const ctx=context();
   const status=$("#assetLibraryStatus");
@@ -91,13 +105,24 @@ async function load(){
   loading=true;status.textContent="Läser projektets filer…";
   $("#assetLibraryGrid").replaceChildren();
   try{
-    const response=await fetch("/v1/projects/"+encodeURIComponent(ctx.projectId)+"/assets",{
-      method:"GET",credentials:"same-origin",cache:"no-store",
-      headers:{accept:"application/json","x-nyaninja-project-key":ctx.projectAccessKey}
-    });
-    const payload=await response.json();
-    if(!response.ok||payload.ok!==true)throw new Error(payload.error||"ASSET_INVENTORY_UNAVAILABLE");
+    await Promise.resolve(window.nyaNinjaWorkspaceReady).catch(()=>null);
+    const projects=knownAssetProjects();
+    const pages=await Promise.all(projects.map(async project=>{
+      const response=await fetch("/v1/projects/"+encodeURIComponent(project.id)+"/assets",{
+        method:"GET",credentials:"same-origin",cache:"no-store",
+        headers:{accept:"application/json","x-nyaninja-project-key":project.key}
+      });
+      const payload=await response.json();
+      if(!response.ok||payload.ok!==true){
+        if(project.id===ctx.projectId)throw new Error(payload.error||"ASSET_INVENTORY_UNAVAILABLE");
+        return {assets:[],budget:null};
+      }
+      return payload;
+    }));
+    const assets=pages.flatMap(page=>Array.isArray(page.assets)?page.assets:[]);
+    const payload={assets,budget:pages[0]?.budget||null};
     render(payload);
+    $("#assetLibrarySummary").textContent=assets.length?assets.length+(assets.length===1?" fil i arbetsytan":" filer i arbetsytan"):"Bilder, modeller och andra filer i den gemensamma arbetsytan.";
   }catch(error){
     const message=error.message==="PROJECT_ACCESS_DENIED"||error.message==="PROJECT_ACCESS_COOKIE_REQUIRED"
       ?"Projektet kunde inte autentiseras. Ladda om sidan och försök igen."
