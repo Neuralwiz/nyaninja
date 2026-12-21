@@ -88,12 +88,17 @@ function runDelegatedProbe() {
   try { summary = JSON.parse(child.stdout); } catch { summary = null; }
   const missingCredentials = !process.env.NYANINJA_PROJECT_ID ||
     !(process.env.NYANINJA_AGENT_GRANT || process.env.NYANINJA_PROJECT_KEY);
+  const accessConfigured = Boolean(
+    (process.env.CF_ACCESS_CLIENT_ID || process.env.NYANINJA_ACCESS_CLIENT_ID) &&
+    (process.env.CF_ACCESS_CLIENT_SECRET || process.env.NYANINJA_ACCESS_CLIENT_SECRET)
+  );
   return {
     attempted: missingCredentials ? false : true,
     liveModelAutonomy: 'not_run',
+    accessServiceAuth: accessConfigured,
     status: missingCredentials ? 'blocked' : (summary?.status ?? (child.status === 0 ? 'completed' : 'blocked')),
     reason: missingCredentials
-      ? 'PRODUCTION_PROJECT_ACCESS_UNAVAILABLE'
+      ? (accessConfigured ? 'PRODUCTION_PROJECT_ACCESS_UNAVAILABLE' : 'ACCESS_SERVICE_TOKEN_REQUIRED')
       : (summary?.reason ?? (child.stderr || child.stdout || 'DELEGATED_PROBE_FAILED').toString().slice(0, 160)),
     exitCode: missingCredentials ? 2 : child.status
   };

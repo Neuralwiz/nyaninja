@@ -7,7 +7,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { classifyProductionHttpFailure, readProductionResponse } from '../src/runner/production-http.mjs';
+import { accessServiceAuthHeaders, classifyProductionHttpFailure, readProductionResponse } from '../src/runner/production-http.mjs';
 
 const origin = process.env.NYANINJA_ORIGIN || 'https://nyaninja.cryptchat.chat';
 const projectId = process.env.NYANINJA_PROJECT_ID;
@@ -32,6 +32,7 @@ const headers = {
   'content-type': 'application/json',
   accept: 'application/json',
   'x-nyaninja-delegation-depth': '1',
+  ...accessServiceAuthHeaders(),
   ...(agentGrant ? { 'x-nyaninja-agent-grant': agentGrant } : { 'x-nyaninja-project-key': projectKey })
 };
 

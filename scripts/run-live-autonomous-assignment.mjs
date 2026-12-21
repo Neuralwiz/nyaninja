@@ -8,7 +8,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { classifyProductionHttpFailure } from '../src/runner/production-http.mjs';
+import { accessServiceAuthHeaders, classifyProductionHttpFailure } from '../src/runner/production-http.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = resolve(ROOT, 'artifacts/live-autonomous-assignment.json');
@@ -63,7 +63,8 @@ async function postChat({ message: text, missionId: id, clientMessageId }) {
     redirect: 'manual',
     headers: {
       'content-type': 'application/json',
-      'x-nyaninja-project-key': projectKey
+      'x-nyaninja-project-key': projectKey,
+      ...accessServiceAuthHeaders()
     },
     body: JSON.stringify({
       clientMessageId,

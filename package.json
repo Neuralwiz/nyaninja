@@ -18,6 +18,7 @@
     "mission:working-set": "node scripts/run-observation-working-set-mission.mjs",
     "mission:live-assignment": "node scripts/run-live-autonomous-assignment.mjs",
     "mission:coevolution": "node scripts/run-coevolution-iteration.mjs",
+    "mission:channel-preflight": "node scripts/preflight-delegated-channel.mjs",
     "repair:self-proof": "node scripts/run-self-repair-proof.mjs",
     "repair:self-verify": "node scripts/verify-self-repair-proof.mjs",
     "repair:self-promote-rollback": "node scripts/promote-rollback-self-repair-proof.mjs",

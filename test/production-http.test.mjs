@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyProductionHttpFailure, readProductionResponse } from '../src/runner/production-http.mjs';
+import {
+  accessServiceAuthHeaders,
+  classifyProductionHttpFailure,
+  readAccessServiceAuth,
+  readProductionResponse
+} from '../src/runner/production-http.mjs';
 
 test('Cloudflare Access redirects and login HTML fail closed', async () => {
   assert.equal(classifyProductionHttpFailure({
@@ -31,4 +36,20 @@ test('Cloudflare Access redirects and login HTML fail closed', async () => {
   }));
   assert.equal(json.ok, true);
   assert.equal(json.body.remainingUsd, 1);
+});
+
+test('Access service auth headers stay out of status receipts', () => {
+  const missing = readAccessServiceAuth({});
+  assert.equal(missing.configured, false);
+  assert.deepEqual(accessServiceAuthHeaders({}), {});
+  const env = {
+    CF_ACCESS_CLIENT_ID: 'nyaninja-coevolution.access',
+    CF_ACCESS_CLIENT_SECRET: 'a'.repeat(32)
+  };
+  const status = readAccessServiceAuth(env);
+  assert.equal(status.configured, true);
+  assert.equal(JSON.stringify(status).includes(env.CF_ACCESS_CLIENT_SECRET), false);
+  const headers = accessServiceAuthHeaders(env);
+  assert.equal(headers['CF-Access-Client-Id'], env.CF_ACCESS_CLIENT_ID);
+  assert.equal(headers['CF-Access-Client-Secret'], env.CF_ACCESS_CLIENT_SECRET);
 });

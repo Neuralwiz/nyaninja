@@ -5,6 +5,37 @@
 
 const ACCESS_HOST = /cloudflareaccess\.com/i;
 const ACCESS_AUTH = /cloudflare-access/i;
+const ACCESS_CLIENT_ID = /^[A-Za-z0-9._-]{8,128}$/;
+const ACCESS_CLIENT_SECRET = /^[A-Za-z0-9._-]{16,256}$/;
+
+export function readAccessServiceAuth(env = process.env) {
+  const clientId = firstPresent(env, ['CF_ACCESS_CLIENT_ID', 'NYANINJA_ACCESS_CLIENT_ID']);
+  const clientSecret = firstPresent(env, ['CF_ACCESS_CLIENT_SECRET', 'NYANINJA_ACCESS_CLIENT_SECRET']);
+  const idPresent = ACCESS_CLIENT_ID.test(clientId);
+  const secretPresent = ACCESS_CLIENT_SECRET.test(clientSecret);
+  return Object.freeze({
+    configured: idPresent && secretPresent,
+    clientIdPresent: idPresent,
+    clientSecretPresent: secretPresent
+  });
+}
+
+export function accessServiceAuthHeaders(env = process.env) {
+  const status = readAccessServiceAuth(env);
+  if (!status.configured) return Object.freeze({});
+  return Object.freeze({
+    'CF-Access-Client-Id': firstPresent(env, ['CF_ACCESS_CLIENT_ID', 'NYANINJA_ACCESS_CLIENT_ID']),
+    'CF-Access-Client-Secret': firstPresent(env, ['CF_ACCESS_CLIENT_SECRET', 'NYANINJA_ACCESS_CLIENT_SECRET'])
+  });
+}
+
+function firstPresent(env, names) {
+  for (const name of names) {
+    const value = env?.[name];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return '';
+}
 
 export function classifyProductionHttpFailure({
   status = 0,
