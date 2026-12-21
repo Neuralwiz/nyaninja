@@ -20,7 +20,8 @@ export function resolveChatMissionRecovery(events, message) {
       latestUserIndex = index;
       latestUserSeq = Number.isSafeInteger(event.seq) ? event.seq : -1;
     } else if (event?.type === 'mission.message_received' &&
-      event.actor?.id !== 'studio-handoff' && typeof event.payload?.message === 'string') {
+      event.actor?.id !== 'studio-handoff' && event.actor?.id !== 'studio-owner-decision' &&
+      typeof event.payload?.message === 'string') {
       latestUserMessage = event.payload.message;
       latestUserIndex = index;
       latestUserSeq = Number.isSafeInteger(event.seq) ? event.seq : -1;
@@ -45,13 +46,13 @@ export function resolveChatMissionRecovery(events, message) {
   // not_run, timed-out, or future status values must never silently become a
   // fresh turn: doing so could duplicate a tool whose outcome is ambiguous.
   const unknown = [...runStates].filter(([runId, status]) =>
-    !['running', 'failed', 'cancelled', 'completed', 'completed_with_caveat', 'blocked', 'awaiting_approval'].includes(status)
+    !['running', 'failed', 'cancelled', 'completed', 'completed_with_caveat', 'blocked', 'awaiting_approval', 'awaiting_input'].includes(status)
   );
   if (unknown.length) return { status: 'blocked', reason: 'MISSION_RUN_OUTCOME_UNKNOWN' };
 
   const resumable = [...runStates].filter(([runId, status]) =>
     status === 'running' || status === 'failed' || status === 'cancelled' ||
-    (['completed', 'completed_with_caveat', 'blocked', 'awaiting_approval'].includes(status) && !responseRuns.has(runId))
+    (['completed', 'completed_with_caveat', 'blocked', 'awaiting_approval', 'awaiting_input'].includes(status) && !responseRuns.has(runId))
   );
   if (resumable.length === 0) return { status: 'fresh', runId: null };
   if (resumable.length !== 1) return { status: 'blocked', reason: 'MISSION_MULTIPLE_INTERRUPTED_RUNS' };

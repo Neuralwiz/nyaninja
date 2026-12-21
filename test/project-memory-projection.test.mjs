@@ -9,11 +9,46 @@ test('mission history projection accepts only durable owner and assistant messag
     { type: 'mission.accepted', payload: { goal: 'Build it' } },
     { type: 'mission.tool_result', payload: { output: 'secret' } },
     { type: 'mission.message_received', payload: { message: 'Continue' } },
-    { type: 'mission.assistant_response', payload: { message: 'Verified' } }
+    { type: 'mission.assistant_response', payload: { message: 'Verified' } },
+    { type: 'mission.message_received', actor: { kind: 'owner', id: 'studio-owner-decision' }, payload: { message: 'Staging', decisionId: 'd_' + 'e'.repeat(32), optionId: 'staging' } }
   ]), [
     { role: 'user', content: 'Build it' },
     { role: 'user', content: 'Continue' },
     { role: 'assistant', content: 'Verified' }
+  ]);
+});
+
+test('project chat projection keeps owner decisions and hides control answers', () => {
+  const decisionId = 'd_' + 'f'.repeat(32);
+  const messages = projectChatMessagesFromEvents([
+    { eventId: 'u1', type: 'mission.accepted', payload: { goal: 'Publicera' } },
+    { eventId: 'a1', type: 'mission.assistant_response', payload: {
+      runId: 'run-1', message: 'Välj miljö', status: 'awaiting_input',
+      ownerDecisions: [{ decisionId, prompt: 'Vilken miljö?', allowOther: true, options: [
+        { id: 'staging', label: 'Staging', recommended: true }, { id: 'prod', label: 'Produktion' }
+      ] }]
+    } },
+    { eventId: 'd1', type: 'mission.message_received', actor: { kind: 'owner', id: 'studio-owner-decision' }, payload: { message: 'Staging', decisionId, optionId: 'staging' } }
+  ]);
+  assert.deepEqual(messages.map(item => [item.role, item.content]), [['user', 'Publicera'], ['assistant', 'Välj miljö']]);
+  assert.equal(messages[1].ownerDecisions[0].decisionId, decisionId);
+  assert.equal(messages[1].ownerDecisions[0].options[0].recommended, true);
+  const resumed = projectChatMessagesFromEvents([
+    { eventId: 'u1', type: 'mission.accepted', payload: { goal: 'Publicera' } },
+    { eventId: 's1', type: 'mission.agent_run_started', payload: { runId: 'run-1' } },
+    { eventId: 'a1', type: 'mission.assistant_response', payload: {
+      runId: 'run-1', message: 'Välj miljö', status: 'awaiting_input',
+      ownerDecisions: [{ decisionId, prompt: 'Vilken miljö?', options: [
+        { id: 'staging', label: 'Staging', recommended: true }, { id: 'prod', label: 'Produktion' }
+      ] }]
+    } },
+    { eventId: 's2', type: 'mission.agent_run_started', payload: { runId: 'run-1' } },
+    { eventId: 'a2', type: 'mission.assistant_response', payload: { runId: 'run-1', message: 'Publicerat i Staging.', status: 'completed' } }
+  ]);
+  assert.deepEqual(resumed.map(item => [item.role, item.content, item.status ?? null]), [
+    ['user', 'Publicera', null],
+    ['assistant', 'Välj miljö', 'awaiting_input'],
+    ['assistant', 'Publicerat i Staging.', 'completed']
   ]);
 });
 

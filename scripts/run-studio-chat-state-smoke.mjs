@@ -109,7 +109,7 @@ const server = createServer(async (req, res) => {
   if (path === '/api/chat') {
     chatCalls++;
     const payload = JSON.parse(body || '{}');
-    chatRequestIdentities.push({ projectId: payload.projectId ?? null, missionId: payload.missionId ?? null, clientMessageId: payload.clientMessageId ?? null, message: payload.message ?? null });
+    chatRequestIdentities.push({ projectId: payload.projectId ?? null, missionId: payload.missionId ?? null, clientMessageId: payload.clientMessageId ?? null, message: payload.message ?? null, ownerContinuation: payload.ownerContinuation ?? null });
     log.push('chat:' + chatCalls + ':' + payload.message);
     if (scenario === 'research') return researchRun(res, payload.missionId);
     if (scenario === 'framing') {
@@ -132,6 +132,28 @@ const server = createServer(async (req, res) => {
     if (scenario === 'drop') {
       if (chatCalls === 1) return sse(res, [['session', { missionId: 'm-drop' }], ['status', { phase: 'tool', toolName: 'web_search', label: 'Söker på webben' }], ['delta', { text: 'Halvvägs…' }]], { dropAfter: true });
       return sse(res, [['error', { error: 'AGENT_RUN_FAILED', message: 'busy', diagnostic: { message: 'MISSION_RUN_ALREADY_ACTIVE' } }]]);
+    }
+    if (scenario === 'choice') {
+      if (payload.ownerContinuation?.kind === 'choice') {
+        return sse(res, [['session', { missionId: payload.missionId }], ['done', { status: 'completed', answer: 'Jag fortsätter med Staging.', missionId: payload.missionId }]]);
+      }
+      return sse(res, [['session', { missionId: 'm-choice' }],
+        ['owner_decision_required', { decisionId: 'd_' + 'a'.repeat(32), prompt: 'Vilken miljö ska jag använda?', allowOther: true, options: [
+          { id: 'staging', label: 'Staging', recommended: true }, { id: 'prod', label: 'Produktion' }
+        ] }],
+        ['done', { status: 'awaiting_input', answer: 'Jag behöver ditt val innan jag fortsätter.', missionId: 'm-choice', ownerDecisions: [
+          { decisionId: 'd_' + 'a'.repeat(32), prompt: 'Vilken miljö ska jag använda?', allowOther: true, options: [
+            { id: 'staging', label: 'Staging', recommended: true }, { id: 'prod', label: 'Produktion' }
+          ] }
+        ] }]]);
+    }
+    if (scenario === 'approval-continue') {
+      if (payload.ownerContinuation?.kind === 'approval') {
+        return sse(res, [['session', { missionId: payload.missionId }], ['done', { status: 'completed', answer: 'Formuläret är skickat efter ditt godkännande.', missionId: payload.missionId }]]);
+      }
+      return sse(res, [['session', { missionId: 'm-appr' }],
+        ['approval_required', { permitId, actionDigest: digest, summary: 'Klicka på button "Submit order" på httpbin.org', toolName: 'browser_act' }],
+        ['done', { status: 'awaiting_approval', answer: 'Formuläret är ifyllt. Jag skickar det **inte** förrän du godkänner.', missionId: 'm-appr' }]]);
     }
     if (scenario === 'approval') {
       return sse(res, [['session', { missionId: 'm-appr' }], ['status', { phase: 'tool', toolName: 'browser_act', label: 'Arbetar i webbläsaren' }],
@@ -264,7 +286,9 @@ const server = createServer(async (req, res) => {
     }
     if (path.includes('/permits/')) {
       if (path.endsWith('/deny')) { log.push('deny'); return res.end(JSON.stringify({ ok: true, permit: { status: 'denied', actionDigest: digest } })); }
-      return res.end(JSON.stringify({ ok: true, permit: { status: 'pending', actionDigest: digest, action: { kind: 'browser.act', page: 'https://httpbin.org/forms/post', action: { type: 'click' }, target: { role: 'button', name: 'Submit order', formAction: 'https://httpbin.org/post', formMethod: 'post' } } } }));
+      if (path.endsWith('/approve')) { log.push('approve'); return res.end(JSON.stringify({ ok: true, permit: { status: 'approved', actionDigest: digest } })); }
+      const approved = log.includes('approve') && scenario === 'approval-continue';
+      return res.end(JSON.stringify({ ok: true, permit: { status: approved ? 'approved' : 'pending', actionDigest: digest, action: { kind: 'browser.act', page: 'https://httpbin.org/forms/post', action: { type: 'click' }, target: { role: 'button', name: 'Submit order', formAction: 'https://httpbin.org/post', formMethod: 'post' } } } }));
     }
     return res.end(JSON.stringify({ ok: false }));
   }
@@ -495,7 +519,7 @@ check('steps never show the game wording', !/spelet/i.test(appr.steps), appr.ste
 check('card heading in Swedish', appr.heading === 'Behöver ditt godkännande');
 check('plain description of the click', /Klicka på knappen ”Submit order” på httpbin\.org\/forms\/post/.test(appr.summary) && /skickar formuläret/.test(appr.summary), appr.summary);
 check('JSON folded away', !appr.technicalOpen);
-check('Godkänn and Avvisa enabled', appr.deny.join(',') === 'Godkänn,Avvisa', appr.deny.join(','));
+check('recommended approve and Avvisa enabled', appr.deny.join(',') === 'Godkänn · rekommenderas,Avvisa', appr.deny.join(','));
 check('done released UI even with open stream', !appr.locked && appr.cancelHidden && appr.send === 'Skicka', appr.send);
 check('placeholder guides the decision', /Godkänn eller avvisa/.test(appr.placeholder));
 await page.screenshot({ path: resolve(OUTPUT, 'approval.png') });
@@ -511,6 +535,55 @@ check('superseded permit declined on server', log.includes('deny'));
 const oldTurn = await page.evaluate(() => document.querySelector('.approval-card').closest('.chat-message').querySelector('.turn-label').textContent);
 check('old turn no longer claims to wait', oldTurn === 'Inte utfört', oldTurn);
 await page.screenshot({ path: resolve(OUTPUT, 'superseded.png') });
+
+// 3b. Approving continues the same owner goal with a verified continuation, not a new prompt.
+scenario = 'approval-continue';
+await page.evaluate(() => startNewMission());
+await send('Fyll i beställningen på httpbin och skicka den');
+await page.waitForSelector('.approval-card[data-state="pending"]', { timeout: 10000 });
+const beforeApprove = chatCalls;
+await page.click('.approval-card button.button-primary');
+await page.waitForFunction(() => [...document.querySelectorAll('.chat-message.assistant .message-body')].some(node => /skickat efter ditt godkännande/.test(node.textContent)), null, { timeout: 10000 });
+const continued = chatRequestIdentities.at(-1);
+check('approve starts exactly one continuation', chatCalls === beforeApprove + 1, 'chat calls ' + chatCalls);
+check('approve continues the original goal', continued?.message === 'Fyll i beställningen på httpbin och skicka den', continued?.message);
+check('approve sends a bound owner continuation', continued?.ownerContinuation?.kind === 'approval' && continued.ownerContinuation.permitId === permitId && continued.ownerContinuation.actionDigest === digest, JSON.stringify(continued?.ownerContinuation));
+const settledApproval = await page.evaluate(() => {
+  const card = document.querySelector('.approval-card');
+  return { state: card?.dataset.state ?? null, heading: card?.querySelector('strong')?.textContent ?? null,
+    buttons: [...(card?.querySelectorAll('button') ?? [])].filter(button => !button.hidden && button.offsetParent).map(button => button.textContent) };
+});
+check('continued approval card no longer offers another continue', settledApproval.state === 'done' && settledApproval.buttons.length === 0, JSON.stringify(settledApproval));
+const priorApprovalTurn = await page.evaluate(() => document.querySelector('.approval-card')?.closest('.chat-message')?.querySelector('.turn-label')?.textContent ?? null);
+check('approved turn no longer claims to wait', priorApprovalTurn === 'Godkänt · fortsätter', priorApprovalTurn);
+await page.screenshot({ path: resolve(OUTPUT, 'approval-continued.png') });
+
+// 3c. A blocking choice shows a recommended option and resumes only after the owner picks it.
+scenario = 'choice';
+await page.evaluate(() => startNewMission());
+await send('Publicera utkastet');
+await page.waitForSelector('.decision-card[data-state="pending"]', { timeout: 10000 });
+const choice = await page.evaluate(() => {
+  const card = document.querySelector('.decision-card');
+  return { title: document.querySelector('.chat-message.assistant .turn-label').textContent, heading: card.querySelector('strong').textContent,
+    buttons: [...card.querySelectorAll('button')].map(button => button.textContent), placeholder: document.querySelector('#commandInput').placeholder };
+});
+check('choice waits for the owner', choice.title === 'Väntar på ditt val', choice.title);
+check('choice card is Swedish', choice.heading === 'Behöver ditt val');
+check('recommended choice is marked', choice.buttons.includes('Staging · rekommenderas') && choice.buttons.includes('Produktion'), choice.buttons.join(','));
+check('choice placeholder guides the decision', /Välj ett alternativ/.test(choice.placeholder), choice.placeholder);
+const beforeChoice = chatCalls;
+await page.waitForTimeout(400);
+check('opening a choice does not start a paid continuation', chatCalls === beforeChoice, 'chat calls ' + chatCalls);
+await page.screenshot({ path: resolve(OUTPUT, 'choice-pending.png') });
+await page.click('.decision-card button.button-primary');
+await page.waitForFunction(() => [...document.querySelectorAll('.chat-message.assistant .message-body')].some(node => /fortsätter med Staging/.test(node.textContent)), null, { timeout: 10000 });
+const chosen = chatRequestIdentities.at(-1);
+check('choice continues the original goal', chosen?.message === 'Publicera utkastet', chosen?.message);
+check('choice sends the selected option', chosen?.ownerContinuation?.kind === 'choice' && chosen.ownerContinuation.optionId === 'staging', JSON.stringify(chosen?.ownerContinuation));
+const priorChoiceTurn = await page.evaluate(() => document.querySelector('.decision-card')?.closest('.chat-message')?.querySelector('.turn-label')?.textContent ?? null);
+check('answered choice turn no longer claims to wait', priorChoiceTurn === 'Valet är sparat', priorChoiceTurn);
+await page.screenshot({ path: resolve(OUTPUT, 'choice.png') });
 
 // 4. A reloaded session reads like the live one: one quiet line, the real step, no plumbing.
 scenario = 'restore';

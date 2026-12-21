@@ -379,7 +379,7 @@ export function reduceMission(current, event) {
       if (TERMINAL.has(state)) fail('MISSION_TERMINAL');
       requirePayloadString(payload, 'message', 12000);
       requirePayloadString(payload, 'runId', 160);
-      if (!['completed', 'completed_with_caveat', 'awaiting_approval', 'blocked'].includes(payload.status)) {
+      if (!['completed', 'completed_with_caveat', 'awaiting_approval', 'awaiting_input', 'blocked'].includes(payload.status)) {
         fail('MISSION_RESPONSE_STATUS_INVALID');
       }
       responseCount += 1;
@@ -689,7 +689,7 @@ export function reduceMission(current, event) {
       const attemptId = payload.attemptId == null ? lastAgentRun?.attemptId ?? null
         : requirePayloadString(payload, 'attemptId', 160);
       const status = requirePayloadString(payload, 'status', 64);
-      if (!['completed', 'completed_with_caveat', 'awaiting_approval', 'blocked', 'failed', 'cancelled'].includes(status)) {
+      if (!['completed', 'completed_with_caveat', 'awaiting_approval', 'awaiting_input', 'blocked', 'failed', 'cancelled'].includes(status)) {
         fail('MISSION_AGENT_RUN_STATUS_INVALID');
       }
       if (!Number.isSafeInteger(payload.receiptCount) || payload.receiptCount < 0 || payload.receiptCount > 1000) {

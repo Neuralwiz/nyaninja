@@ -49,13 +49,17 @@ export function memoryIdempotencyStore() {
   async update(key,value){
    if(!rows.has(key))throw new Error('IDEMPOTENCY_NOT_FOUND');
    const prior=rows.get(key);
-   if(typeof prior.executionId!=='string'||prior.executionId!==value.executionId)throw new Error('AGENT_IDEMPOTENCY_EXECUTION_MISMATCH');
+   const pendingHold=['pending_approval','pending_input'].includes(prior.status)&&value.status==='started'&&
+    typeof value.executionId==='string'&&value.executionId.trim();
+   if(!pendingHold&&(typeof prior.executionId!=='string'||prior.executionId!==value.executionId))throw new Error('AGENT_IDEMPOTENCY_EXECUTION_MISMATCH');
    const recoveryAlreadyApplied=prior.status==='unknown'&&value.status==='unknown';
    const evidence=value.reconciliation?.evidence;
    const evidenceBackedCompletion=prior.status==='unknown'&&value.status==='completed'&&
     value.reconciliation?.status==='completed'&&evidence!==null&&typeof evidence==='object'&&!Array.isArray(evidence)&&
     Object.keys(evidence).length>0&&Object.prototype.hasOwnProperty.call(value,'output');
-   if(!recoveryAlreadyApplied&&!evidenceBackedCompletion&&
+   const holdAgain=prior.status==='started'&&['pending_approval','pending_input'].includes(value.status)&&
+    prior.executionId===value.executionId;
+   if(!pendingHold&&!holdAgain&&!recoveryAlreadyApplied&&!evidenceBackedCompletion&&
     (prior.status!=='started'||!['completed','unknown','failed','cancelled'].includes(value.status))) {
     throw new Error('IDEMPOTENCY_TRANSITION_DENIED');
    }
@@ -127,7 +131,8 @@ export async function runAgent({
  runId,goal,history=[],model,registry,authorizeTool,answerPolicy,patternEngine=null,toolCapabilities=null,findCausalLessons=null,observeReadiness=null,
  journal=new RunJournal({runId,store:memoryJournalStore()}),idempotency=memoryIdempotencyStore(),policy=runPolicy(),now=()=>Date.now(),onEvent=null,signal=null,getWorkspaceRevision=null,getToolInputDigest=null,
  missionMemory=false,missionIdentity=null,missionExecutionCatalog=[],checkpointStore=null,checkpointKey=runId,finishGuard=null,maxFinishGuardContinuations=2,initialInspection=null,projectFeedback=null,
- voiceNote=null,repository=null,sourceCommitSha=null,workspaceRevision=null,specialistRoster=[],workerProfiles=[],capabilityGraph=null,systemContextFocusCapabilityIds=[]
+ voiceNote=null,repository=null,sourceCommitSha=null,workspaceRevision=null,specialistRoster=[],workerProfiles=[],capabilityGraph=null,systemContextFocusCapabilityIds=[],
+ resumeNote=null
 }={}) {
  if(!runId||typeof goal!=='string'||!goal.trim())throw new Error('AGENT_INPUT_INVALID');
  if(typeof model?.complete!=='function'||typeof authorizeTool!=='function'||typeof answerPolicy?.validate!=='function'||
@@ -243,6 +248,14 @@ export async function runAgent({
   }
   baseMessages=[...messages];
   lastStepStart=messages.length;
+ }
+ // Checkpoint restore replaces history, so a verified owner decision has to be
+ // reattached here or the resumed run would continue without the owner's answer.
+ if(typeof resumeNote==='string'&&resumeNote.trim()){
+  const note=resumeNote.trim().slice(0,2000);
+  if(!messages.some(message=>message?.role==='system'&&message.content===note)){
+   messages.push({role:'system',content:note});
+  }
  }
  // Give the model a live, bounded map of the actual runtime after checkpoint recovery.
  // This is descriptive context only; tool authorization remains enforced at every call.
@@ -975,7 +988,7 @@ export async function runAgent({
    } else if (inputDigest !== null && prior?.status === 'completed') {
     prior={...prior,status:'unknown',recoveryReason:'LEGACY_RECEIPT_WITHOUT_INPUT_DIGEST'};
    }
-   if(prior) {
+   if(prior&&!['pending_approval','pending_input'].includes(prior.status)) {
     // Resolve the lease once, before contract checks. Never steal an active operation.
     if(prior.status==='started') {
      const leaseExpiry=Date.parse(prior.leaseExpiresAt??'');
@@ -1061,6 +1074,7 @@ export async function runAgent({
      in_progress:'in_progress',
      unknown:'unknown',
      pending_approval:'awaiting_approval',
+     pending_input:'awaiting_input',
      blocked:'blocked',
      failed:'failed'
     }[prior.status]??'unknown';
@@ -1114,7 +1128,7 @@ export async function runAgent({
    catch{decision={allowed:false,reason:'POLICY_EVALUATION_FAILED'};}
    if(!decision?.allowed||tool.risk==='external'||tool.approvalPolicy==='always'||decision?.requiresApproval) {
     const status=decision?.allowed?'awaiting_approval':'blocked';
-    await idempotency.create(key,{runId,status:status==='blocked'?'blocked':'pending_approval',tool:tool.name,arguments:call.arguments});
+    if(!prior)await idempotency.create(key,{runId,status:status==='blocked'?'blocked':'pending_approval',tool:tool.name,arguments:call.arguments});
     const blockedReason=decision?.reason||(status==='awaiting_approval'?'OWNER_APPROVAL_REQUIRED':'TOOL_POLICY_DENIED');
     const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{reason:blockedReason,idempotencyKey:key}});
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({status,reason:blockedReason,receipt:receipt.id})});
@@ -1157,11 +1171,13 @@ export async function runAgent({
    const toolTimeoutCode=pausesRunBudget?'TOOL_TIMEOUT_UNKNOWN':remainingToolBudget<=configuredToolTimeout?'RUN_TIME_BUDGET':'TOOL_TIMEOUT_UNKNOWN';
    const executionId=randomUUID();
    const toolStartedAt=new Date(now()).toISOString();
-   await idempotency.create(key,{runId,
+   const startedRecord={runId,
     status:'started',executionId,operationId:key,startedAt:toolStartedAt,
     leaseExpiresAt:new Date(now()+toolTimeoutMs+5000).toISOString(),
     tool:tool.name,arguments:call.arguments,contractDigest:tool.contractDigest
-   });
+   };
+   if(prior&&['pending_approval','pending_input'].includes(prior.status))await idempotency.update(key,startedRecord);
+   else await idempotency.create(key,startedRecord);
    const controller=new AbortController(); let timer,abortListener;
    if(signal?.aborted){await drain();await idempotency.update(key,{runId,status:'cancelled',executionId,tool:tool.name,arguments:call.arguments,contractDigest:tool.contractDigest});return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};}
    const executionStartedAt=now();
@@ -1199,6 +1215,21 @@ export async function runAgent({
     catch { receiptOutput={status:'output_redacted',reason:'RECEIPT_TRANSFORM_FAILED'}; }
     if(tool.risk!=='read'&&[output,receiptOutput].some(value=>value?.status==='unknown'||value?.status==='output_redacted')){
      throw new Error('TOOL_EFFECT_UNKNOWN');
+    }
+    if(output?.status==='awaiting_input'){
+     await idempotency.update(key,{runId,status:'pending_input',executionId,tool:tool.name,arguments:call.arguments,contractDigest:tool.contractDigest});
+     const receipt=await record({kind:'tool',name:tool.name,status:'awaiting_input',input:call.arguments,output:receiptOutput,startedAt:toolStartedAt});
+     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({status:'awaiting_input',decision:output.decision??null,receipt:receipt.id})});
+     emit({type:'agent.tool_blocked',name:tool.name,status:'awaiting_input',reason:'OWNER_INPUT_REQUIRED'});
+     emit({type:'mission.owner_decision_required',...(output.decision&&typeof output.decision==='object'?output.decision:{})});
+     await drain();
+     let checkpointSaved=false;
+     try { await saveCheckpoint(step); checkpointSaved=checkpointVersion>0; }
+     catch(error) {
+      emit({type:'agent.handoff_checkpoint_failed',step,reason:String(error?.message??'AGENT_CHECKPOINT_PERSIST_FAILED')});
+     }
+     emit({type:'agent.run_budget_paused',step,remainingActiveMs:remainingRunMs(),checkpointSaved,reason:'OWNER_HANDOFF'});
+     return {status:'awaiting_input',pending:{tool:tool.name,arguments:call.arguments,idempotencyKey:key,receipt:receipt.id,decision:output.decision??null},remainingActiveMs:remainingRunMs(),checkpointSaved,receipts:allReceipts,journal};
     }
     await idempotency.update(key,{runId,status:'completed',executionId,tool:tool.name,arguments:call.arguments,contractDigest:tool.contractDigest,output:receiptOutput});
     const receipt=await record({kind:'tool',name:tool.name,status:'ok',input:call.arguments,output:receiptOutput,startedAt:toolStartedAt});

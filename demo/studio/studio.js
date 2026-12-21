@@ -963,6 +963,7 @@ function turnVerdict(meta,{recovered=false,game=false}={}){
  else if(outcome?.status==="failed"){state="error";text="Bygget misslyckades";}
  else if(outcome?.reason==="PROJECT_PREVIEW_DELIVERY_FAILED"){state="warning";text="Byggt · förhandsvisningen laddar inte";}
  else if(status==="awaiting_approval"){state="waiting";text="Väntar på ditt godkännande";}
+ else if(status==="awaiting_input"){state="waiting";text="Väntar på ditt val";}
  else if(status==="cancelled"){state="warning";text="Avbrutet";}
  else if(status==="blocked"&&meta?.reason==="COST_CEILING_EXCEEDED"){state="warning";text="Pausad · arbetet finns kvar";}
  else if(status==="blocked"){state="error";text="Körningen stoppades";}
@@ -1558,6 +1559,7 @@ function turnStreamHandlers(assistant,body,onDone){
   onArtifact:payload=>{if(typeof payload?.artifactUrl==="string"){assistant._gameArtifactUrl=payload.artifactUrl;showProjectPreview(null,payload.artifactUrl);}},
   onPlan:payload=>renderMissionPlan(assistant,payload),
   onApprovalRequired:payload=>{renderOwnerApproval(assistant,payload);followChat();},
+  onOwnerDecisionRequired:payload=>{renderOwnerDecision(assistant,payload);followChat();},
   onReset:(payload)=>{setPlainBody(body,"");if(payload?.live&&payload.fresh&&assistant._turn){const turn=assistant._turn;turn.steps.replaceChildren();turn.open=[];turn.count=0;}},
   onHandoff:payload=>{renderBrowserHandoff(assistant,payload);followChat();},
   onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
@@ -1837,7 +1839,7 @@ function parseSseFrame(frame){
  }
  return {event,data:data.join("\n")};
 }
-async function streamChat({message,history,image,webSearch,clientMessageId,signal,attach=null,onDelta,onStatus,onHeartbeat,onActivity,onPlan,onApprovalRequired,onReset,onDone,onHandoff,onScreenshot,onSources,onTerminalOutput,onLedger,onAssetPack,onArtifact}){
+async function streamChat({message,history,image,webSearch,clientMessageId,signal,attach=null,ownerContinuation=null,onDelta,onStatus,onHeartbeat,onActivity,onPlan,onApprovalRequired,onOwnerDecisionRequired,onReset,onDone,onHandoff,onScreenshot,onSources,onTerminalOutput,onLedger,onAssetPack,onArtifact}){
  // Only an initial owner-triggered run may create a Mission. A reconnect must retain
  // the exact Mission identity it is attaching to and must never manufacture a new one.
  if(!attach)ensureActiveMissionId();
@@ -1845,7 +1847,7 @@ async function streamChat({message,history,image,webSearch,clientMessageId,signa
  if(!missionId)throw new Error("MISSION_ID_REQUIRED");
  const response=attach
   ?await fetch(liveRunPath(missionId)+"?after="+attach.after+"&epoch="+encodeURIComponent(attach.epoch||""),{headers:{accept:"text/event-stream","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store",signal})
-  :await fetch("/api/chat",{method:"POST",headers:{"content-type":"application/json","x-nyaninja-project-key":projectAccessKey},body:JSON.stringify({message,history,images:image?[image]:[],webSearch,stream:true,projectId,missionId,clientMessageId:clientMessageId||crypto.randomUUID()}),signal});
+  :await fetch("/api/chat",{method:"POST",headers:{"content-type":"application/json","x-nyaninja-project-key":projectAccessKey},body:JSON.stringify({message,history,images:image?[image]:[],webSearch,stream:true,projectId,missionId,clientMessageId:clientMessageId||crypto.randomUUID(),...(ownerContinuation?{ownerContinuation}:{})}),signal});
  if(!response.ok){
   let detail={};try{detail=await response.json()}catch{}
   const code=detail.error||"CHAT_REQUEST_FAILED";
@@ -1895,6 +1897,7 @@ async function consumeChatResponse(response,{missionId,attach=null,lockMission=f
   else if(event==="activity")onActivity?.(payload);
   else if(event==="plan")onPlan?.(payload);
   else if(event==="approval_required")onApprovalRequired?.(payload);
+  else if(event==="owner_decision_required")onOwnerDecisionRequired?.(payload);
   else if(event==="session"){
    if(typeof payload.missionId==="string"&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(payload.missionId)){
     if(lockMission&&missionId&&payload.missionId!==missionId)return;
@@ -1980,6 +1983,56 @@ window.addEventListener("online",()=>{if(liveStream&&Date.now()-liveStream.lastB
 
 const defaultCommandPlaceholder=$("#commandInput")?.placeholder||"Beskriv vad du vill skapa…";
 const APPROVAL_WAITING_PLACEHOLDER="Godkänn eller avvisa ovan, eller skriv nytt";
+const DECISION_WAITING_PLACEHOLDER="Välj ett alternativ ovan, eller skriv nytt";
+function latestOwnerGoal(){
+ const users=[...document.querySelectorAll("#chatLog .chat-message.user")];
+ return String(users.at(-1)?._text||"").trim();
+}
+async function continueOwnerRun({goal,ownerContinuation,sourceCard=null}={}){
+ const form=$("#commandForm");
+ if(form.classList.contains("busy")){toast("Vänta tills den aktiva körningen har avslutats.");return false;}
+ const message=String(goal||latestOwnerGoal()||"").trim();
+ if(!message||!ownerContinuation){toast("Fortsättningen saknar det ursprungliga uppdraget.");return false;}
+ if(sourceCard)sourceCard.dataset.state="continued";
+ showChatSurface();
+ const assistant=addChatMessage("assistant","",{streaming:true}),body=assistant.querySelector(".message-body");
+ activeChatController=new AbortController();const controller=activeChatController,signal=controller.signal;setComposerBusy(true);
+ const clientMessageId=crypto.randomUUID();
+ let continued=false;
+ try{
+  await streamChat({
+   clientMessageId,signal,message,history:[],image:null,webSearch:WEB_SEARCH,ownerContinuation,
+   ...turnStreamHandlers(assistant,body,meta=>finishChatResponse(assistant,body,meta))
+  });
+  continued=true;
+ }catch(error){
+  if(signal.aborted||error?.name==="AbortError"){
+   finishTurn(assistant,{state:"warning",text:"Avbrutet"});setPlainBody(body,"Du avbröt körningen. Det som redan sparats finns kvar, men resultatet är inte kontrollerat.");
+   return false;
+  }
+  if(!error?.fromServer&&liveCursor&&isRecoverableStreamFailure(error)){
+   try{if(await followLiveRun({assistant,body,signal,onDone:meta=>finishChatResponse(assistant,body,meta,{recovered:true})})){continued=true;return true;}}
+   catch(followError){if(signal.aborted||followError?.name==="AbortError"){finishTurn(assistant,{state:"warning",text:"Avbrutet"});setPlainBody(body,"Du avbröt körningen. Det som redan sparats finns kvar, men resultatet är inte kontrollerat.");return false;}error=followError;}
+  }
+  if(isRecoverableStreamFailure(error)||error?.code==="LIVE_RUN_NOT_FOUND"){
+   await recoverDroppedTurn({assistant,body,message,clientMessageId,image:null,history:[],webSearch:WEB_SEARCH,signal,ownerContinuation});
+   continued=true;
+  }else{
+   finishTurn(assistant,{state:"error",text:"Kunde inte fortsätta"});body.classList.remove("is-draft");
+   setPlainBody(body,String(error?.message||error||"Okänt fel"));
+   if(sourceCard){sourceCard.dataset.state=sourceCard.classList.contains("decision-card")?"pending":"approved";}
+  }
+ }finally{
+  if(activeChatController===controller)activeChatController=null;setComposerBusy(false);
+  // The paused turn must stop saying it is waiting once the same run has continued.
+  if(continued&&sourceCard){
+   const prior=sourceCard.closest(".chat-message");
+   if(prior?._turn?.work.dataset.state==="waiting")
+    setTurnStateText(prior,ownerContinuation.kind==="choice"?"Valet är sparat":"Godkänt · fortsätter","success");
+  }
+ }
+ return continued;
+}
 const APPROVAL_ROLE_NAMES={button:"knappen",link:"länken",textbox:"fältet",searchbox:"sökfältet",checkbox:"kryssrutan",radio:"alternativet",combobox:"listan",menuitem:"menyvalet",tab:"fliken",option:"alternativet",switch:"reglaget"};
 function approvalPlace(raw){
  try{const url=new URL(String(raw||""));return url.hostname.replace(/^www\./,"")+(url.pathname&&url.pathname!=="/"?url.pathname:"");}catch{return "";}
@@ -2010,7 +2063,7 @@ function describeApprovalAction(action,fallback){
  return [typeof fallback==="string"&&fallback?fallback:"Utföra en skyddad åtgärd som kräver ditt godkännande."];
 }
 function supersedeOwnerApprovals(reason="superseded",{deny=false}={}){
- for(const card of document.querySelectorAll('.approval-card[data-state="pending"],.approval-card[data-state="loading"]'))card._supersede?.(reason,{deny});
+ for(const card of document.querySelectorAll('.approval-card[data-state="pending"],.approval-card[data-state="loading"],.decision-card[data-state="pending"]'))card._supersede?.(reason,{deny});
 }
 function renderOwnerApproval(assistant,payload){
  if(!assistant||!payload||typeof payload.permitId!=="string"||typeof payload.actionDigest!=="string")return;
@@ -2028,7 +2081,7 @@ function renderOwnerApproval(assistant,payload){
  details.append(detailsSummary,detail,digest);
  const status=document.createElement("p");status.className="approval-status";status.setAttribute("role","status");status.textContent="Kontrollerar godkännandet…";
  const actions=document.createElement("div");actions.className="approval-actions";
- const button=document.createElement("button");button.type="button";button.className="button-primary";button.textContent="Godkänn";button.disabled=true;
+ const button=document.createElement("button");button.type="button";button.className="button-primary";button.textContent="Godkänn · rekommenderas";button.disabled=true;
  const denyButton=document.createElement("button");denyButton.type="button";denyButton.className="button-secondary";denyButton.textContent="Avvisa";denyButton.disabled=true;
  actions.append(button,denyButton);
  card.append(heading,summary,status,actions,details);assistant.append(card);
@@ -2050,8 +2103,9 @@ function renderOwnerApproval(assistant,payload){
   if(!["pending","approved"].includes(state))actions.hidden=true;
   heading.textContent=state==="denied"?"Avvisat":state==="superseded"?"Inte längre aktuellt":state==="expired"?"Godkännandet har gått ut":state==="approved"?"Godkänt":state==="done"?"Godkänt och utfört":"Behöver ditt godkännande";
  };
- let approved=false;
- let approvedContinuePrompt='Fortsätt samma uppdrag nu när den exakta åtgärden har godkänts.';
+ let approved=false,continueLabel="Fortsätt uppdraget · rekommenderas";
+ const ownerGoal=latestOwnerGoal();
+ const approvalContinuation=()=>({kind:"approval",permitId:payload.permitId,actionDigest:payload.actionDigest});
  card._supersede=(reason,{deny=false}={})=>{
   if(!["pending","loading"].includes(card.dataset.state))return;
   settle("superseded",reason==="new_message"?"Du skickade ett nytt meddelande, så den här åtgärden utförs inte.":"Den här åtgärden hör till en tidigare del av samtalet och utförs inte.");
@@ -2067,10 +2121,8 @@ function renderOwnerApproval(assistant,payload){
    const repairAction=data.permit.action?.kind==="repair.candidate.apply";
    if(data.permit.status==="approved"||(data.permit.status==="consumed"&&data.application?.status==="applied")){
     approved=true;
-    button.textContent=repairAction&&data.permit.status==="consumed"?"Fortsätt med bygge och verifiering":"Fortsätt uppdraget";
-    if(repairAction&&data.permit.status==="consumed"&&data.application?.status==="applied"){
-     approvedContinuePrompt="Bygg om den applicerade reparationskandidaten. Kör Browser Run och, om projektet är ett spel, gameplay-verifiering mot exakt det nya artifact-digestet. Rapportera endast verifierade resultat och markera saknad evidens som not_run.";
-    }
+    continueLabel=repairAction&&data.permit.status==="consumed"?"Fortsätt med bygge och verifiering":"Fortsätt uppdraget · rekommenderas";
+    button.textContent=continueLabel;
     settle("approved",repairAction&&data.permit.status==="consumed"
      ?"Reparationskandidaten är applicerad. Nytt bygge och Browser Run återstår."
      :"Du har godkänt åtgärden. Fortsätt uppdraget när du vill.");
@@ -2078,7 +2130,7 @@ function renderOwnerApproval(assistant,payload){
    else if(data.permit.status==="consumed"&&!repairAction)settle("done","Åtgärden är godkänd och utförd.");
    else if(data.permit.status==="consumed"){
     approved=true;settle("approved","Godkännandet är förbrukat men appliceringskvittot saknas. Försök återuppta samma exakta applicering.");
-    button.textContent="Återuppta godkänd applicering";
+    continueLabel="Återuppta godkänd applicering";button.textContent=continueLabel;
    }
    else if(data.permit.status==="pending"){
     if(card.dataset.supersededOnLoad==="true"){card.dataset.state="pending";card._supersede("history");return;}
@@ -2099,13 +2151,21 @@ function renderOwnerApproval(assistant,payload){
    $("#commandInput").placeholder=defaultCommandPlaceholder;
   }catch{status.textContent="Avvisningen kunde inte sparas. Åtgärden är fortfarande inte godkänd och utförs inte.";button.disabled=false;denyButton.disabled=false;}
  });
+ const continueApproved=async()=>{
+  const continued=await continueOwnerRun({goal:ownerGoal,ownerContinuation:approvalContinuation(),sourceCard:card});
+  if(continued){settle("done","Godkänt. NyaNinja fortsatte i samma uppdrag.");return;}
+  settle("approved",continueLabel==="Återuppta godkänd applicering"
+   ?"Godkännandet är förbrukat men appliceringskvittot saknas. Försök återuppta samma exakta applicering."
+   :continueLabel==="Fortsätt med bygge och verifiering"
+   ?"Reparationskandidaten är applicerad. Nytt bygge och Browser Run återstår."
+   :"Du har godkänt åtgärden. Fortsätt uppdraget när du vill.");
+  button.textContent=continueLabel;button.disabled=false;
+ };
  button.addEventListener("click",async()=>{
   if(button.disabled)return;
   if(approved){
-   if($("#commandForm").classList.contains("busy")){toast("Vänta tills den aktiva körningen har avslutats.");return;}
-   card.dataset.state="continued";
-   $("#commandInput").value=approvedContinuePrompt;
-   $("#commandForm").requestSubmit();return;
+   await continueApproved();
+   return;
   }
   button.disabled=true;denyButton.disabled=true;status.textContent="Sparar ditt godkännande…";
   try{
@@ -2113,17 +2173,73 @@ function renderOwnerApproval(assistant,payload){
    const data=await response.json();if(!response.ok||data?.ok!==true||!["approved","consumed"].includes(data.permit?.status))throw new Error(data?.error||"OWNER_APPROVAL_FAILED");
    approved=true;
    if(data.application?.status==="applied"){
-    approvedContinuePrompt="Bygg om den applicerade reparationskandidaten. Kör Browser Run och, om projektet är ett spel, gameplay-verifiering mot exakt det nya artifact-digestet. Rapportera endast verifierade resultat och markera saknad evidens som not_run.";
     settle("approved","Reparationskandidaten applicerades atomiskt. Nytt bygge och Browser Run återstår innan reparationen kan verifieras.");
-    button.textContent="Fortsätt med bygge och verifiering";
+    continueLabel="Fortsätt med bygge och verifiering";button.textContent=continueLabel;
    }else{
     settle("approved","Godkänt. NyaNinja fortsätter nu.");
-    button.textContent="Fortsätt uppdraget";
+    continueLabel="Fortsätt uppdraget · rekommenderas";button.textContent=continueLabel;
     // Approving is the decision; continuing is not a second chore for the owner.
-    if(!$("#commandForm").classList.contains("busy")){card.dataset.state="continued";$("#commandInput").value=approvedContinuePrompt;$("#commandForm").requestSubmit();}
+    if(!$("#commandForm").classList.contains("busy"))await continueApproved();
    }
   }catch(error){status.textContent="Godkännandet kunde inte sparas. Försök igen.";button.disabled=false;denyButton.disabled=false;}
  });
+ return card;
+}
+
+function renderOwnerDecision(assistant,payload){
+ if(!assistant||!payload||typeof payload.decisionId!=="string"||!/^d_[a-f0-9]{32}$/.test(payload.decisionId)||typeof payload.prompt!=="string"||!Array.isArray(payload.options))return;
+ assistant._ownerDecisionIds??=new Set();if(assistant._ownerDecisionIds.has(payload.decisionId))return;assistant._ownerDecisionIds.add(payload.decisionId);
+ const card=document.createElement("section");card.className="decision-card approval-card";card.dataset.state="pending";card.setAttribute("aria-label","Ditt val");
+ const heading=document.createElement("strong");heading.textContent="Behöver ditt val";
+ const summary=document.createElement("div");summary.className="approval-summary";
+ const prompt=document.createElement("p");prompt.textContent=payload.prompt;summary.append(prompt);
+ const status=document.createElement("p");status.className="approval-status";status.setAttribute("role","status");status.textContent="Välj ett alternativ. Det rekommenderade valet är markerat.";
+ const actions=document.createElement("div");actions.className="approval-actions decision-actions";
+ const ownerGoal=latestOwnerGoal();
+ const settle=(state,text)=>{
+  card.dataset.state=state;status.textContent=text;
+  if(["superseded","answered","continued"].includes(state))actions.hidden=true;
+  heading.textContent=state==="superseded"?"Inte längre aktuellt":state==="answered"||state==="continued"?"Valet är sparat":"Behöver ditt val";
+ };
+ card._supersede=()=>{
+  if(card.dataset.state!=="pending")return;
+  settle("superseded","Du skickade ett nytt meddelande, så det här valet gäller inte längre.");
+ };
+ const choose=async(optionId,otherText=null)=>{
+  if(card.dataset.state!=="pending")return;
+  for(const button of actions.querySelectorAll("button,input"))button.disabled=true;
+  status.textContent="Sparar ditt val…";
+  try{
+   const continued=await continueOwnerRun({
+    goal:ownerGoal,
+    ownerContinuation:{kind:"choice",decisionId:payload.decisionId,optionId,...(otherText?{otherText}:{})},
+    sourceCard:card
+   });
+   if(!continued)throw new Error("OWNER_CONTINUATION_FAILED");
+   settle("answered","Valet är sparat. NyaNinja fortsätter i samma uppdrag.");
+  }catch(error){
+   status.textContent="Valet kunde inte skickas. Försök igen.";
+   card.dataset.state="pending";
+   for(const button of actions.querySelectorAll("button,input"))button.disabled=false;
+  }
+ };
+ for(const option of payload.options.slice(0,6)){
+  if(!option||typeof option.id!=="string"||typeof option.label!=="string")continue;
+  const button=document.createElement("button");button.type="button";
+  button.className=option.recommended===true?"button-primary":"button-secondary";
+  button.textContent=option.recommended===true?option.label+" · rekommenderas":option.label;
+  if(option.detail)button.title=option.detail;
+  button.addEventListener("click",()=>choose(option.id));
+  actions.append(button);
+ }
+ if(payload.allowOther!==false){
+  const other=document.createElement("input");other.type="text";other.maxLength=400;other.placeholder="Annat svar";other.className="decision-other";
+  const sendOther=document.createElement("button");sendOther.type="button";sendOther.className="button-secondary";sendOther.textContent="Skicka annat";
+  sendOther.addEventListener("click",()=>{const text=other.value.trim();if(!text){other.focus();return;}choose("other",text);});
+  actions.append(other,sendOther);
+ }
+ card.append(heading,summary,status,actions);assistant.append(card);
+ if(card.dataset.supersededOnLoad==="true")card._supersede();
  return card;
 }
 
@@ -2218,9 +2334,10 @@ function finishChatResponse(assistant,body,meta,{recovered=false}={}){
  body.classList.remove("is-draft");
  renderChatMarkdown(body,typeof meta.answer==="string"?normalizeChatSpacing(meta.answer):body._raw?draftText(body._raw):chatBodyText(body));
  for(const approval of Array.isArray(meta.ownerApprovals)?meta.ownerApprovals:[])renderOwnerApproval(assistant,approval);
+ for(const decision of Array.isArray(meta.ownerDecisions)?meta.ownerDecisions:[])renderOwnerDecision(assistant,decision);
  if(meta.chatAsset)showChatAsset(assistant,meta.chatAsset);
  // One honest state: the moment the answer is final, nothing keeps claiming the run is still working.
- $("#commandInput").placeholder=meta.status==="awaiting_approval"?APPROVAL_WAITING_PLACEHOLDER:defaultCommandPlaceholder;
+ $("#commandInput").placeholder=meta.status==="awaiting_approval"?APPROVAL_WAITING_PLACEHOLDER:meta.status==="awaiting_input"?DECISION_WAITING_PLACEHOLDER:defaultCommandPlaceholder;
  if(!assistant._turn)createTurn(assistant,{live:false});
  finishTurn(assistant,turnVerdict(meta,{recovered,game:assistant._turn.game}),{steps:Array.isArray(meta.receipts)?meta.receipts.length:0});
  renderTurnFooter(assistant,body,meta);
@@ -2326,7 +2443,7 @@ function renderTurnActions(assistant,body,meta){
  }
  const copy=iconButton("turn-action","Kopiera svaret","copy",()=>copyText(chatBodyText(body),copy));copy.append(chatIcon(ICONS.check));
  actions.append(copy);
- if(meta.status!=="awaiting_approval"){
+ if(!["awaiting_approval","awaiting_input"].includes(meta.status)){
   actions.append(iconButton("turn-action","Gör om","retry",()=>{
    let previous=assistant.previousElementSibling;while(previous&&!previous.classList.contains("user"))previous=previous.previousElementSibling;
    if(previous?._text)sendChatMessage(previous._text);
@@ -2469,7 +2586,7 @@ async function resumeInterruptedChat(pendingRun,assistant,attempt=0,{explicit=fa
    const state=await response.json();if(state?.ok!==true||!Array.isArray(state.messages))throw new Error("CHAT_HISTORY_INVALID");
    const {userIndex,answer}=findTurnAnswer(state.messages,pendingRun.message);
    if(userIndex<0){finishTurn(assistant,{state:"error",text:"Kunde inte återuppta"});setPlainBody(body,"Historiken innehåller inte det här meddelandet längre. Ingenting nytt startades.");}
-   else if(answer)finishChatResponse(assistant,body,{status:answer.status||"completed_with_caveat",answer:answer.content,ownerApprovals:answer.ownerApprovals},{recovered:true});
+   else if(answer)finishChatResponse(assistant,body,{status:answer.status||"completed_with_caveat",answer:answer.content,ownerApprovals:answer.ownerApprovals,ownerDecisions:answer.ownerDecisions},{recovered:true});
    else if(state.pendingRun?.status==="blocked"){finishTurn(assistant,{state:"error",text:"Kunde inte återuppta säkert"});setPlainBody(body,"Det finns mer än en avbruten körning att stämma av. Ingenting startades, så inget kan ha körts två gånger.");}
    else if(state.pendingRun?.status==="resume"&&state.pendingRun.runId===pendingRun.runId&&attempt<2){
     setTurnLive(assistant._turn,"Ansluter igen strax");
@@ -2510,11 +2627,12 @@ async function restoreChatSession({showError=false}={}){
     renderChatMarkdown(item.querySelector(".message-body"),message.content);
     renderTurnActions(item,item.querySelector(".message-body"),{status:message.status});
     // Only the approval on the very last turn can still be decided; earlier ones are history.
-    for(const card of log.querySelectorAll(".approval-card"))card.dataset.supersededOnLoad="true";
+    for(const card of log.querySelectorAll(".approval-card,.decision-card"))card.dataset.supersededOnLoad="true";
     lastAssistant=item;lastAssistant._savedStatus=typeof message.status==="string"?message.status:null;
     for(const approval of message.ownerApprovals||[])renderOwnerApproval(item,approval);
+    for(const decision of message.ownerDecisions||[])renderOwnerDecision(item,decision);
     if(message.chatAsset)showChatAsset(item,message.chatAsset);
-   }else for(const card of log.querySelectorAll(".approval-card"))card.dataset.supersededOnLoad="true";
+   }else for(const card of log.querySelectorAll(".approval-card,.decision-card"))card.dataset.supersededOnLoad="true";
    if(message.imageAttached===true){const attachment=document.createElement("span");attachment.className="chat-receipt";attachment.textContent=message.attachmentAvailable===true?"Skärmbild sparad privat · kan användas vid återupptagning":"Skärmbild bifogad · behöver bifogas igen för en ny körning";item.append(attachment);}
    chatHistory.push({role:message.role,content:clipHistoryContent(message.content)});
   }
@@ -2545,6 +2663,16 @@ async function restoreChatSession({showError=false}={}){
    const verdict=turnVerdict({status:lastAssistant._savedStatus||"completed"},{game:lastAssistant._turn.game});
    finishTurn(lastAssistant,verdict);if(verdict.state!=="waiting")setOperatorState("Redo","success");
   }else if(lastAssistant)restoreChatTerminal(lastAssistant,activity);
+  if(["awaiting_approval","awaiting_input"].includes(lastAssistant?._savedStatus)){
+   $("#commandInput").placeholder=lastAssistant._savedStatus==="awaiting_input"?DECISION_WAITING_PLACEHOLDER:APPROVAL_WAITING_PLACEHOLDER;
+  }else{
+   for(const card of log.querySelectorAll(".decision-card"))card._supersede?.();
+  }
+  if(lastAssistant?._savedStatus==="awaiting_input"){
+   for(const card of log.querySelectorAll(".decision-card")){
+    if(card.closest(".chat-message")!==lastAssistant)card._supersede?.();
+   }
+  }
   workspacePanel.restoreFromActivity(activity);
   workspacePanel.refresh();
   renderProjectTitle();
@@ -3113,21 +3241,21 @@ function waitUnlessAborted(ms,signal){
 }
 /** The saved answer of one turn: the first assistant message after that exact user message, before the next one. */
 function findTurnAnswer(messages,message){
- let userIndex=-1;
+ let userIndex=-1,answer=null;
  for(let i=messages.length-1;i>=0;i--)if(messages[i]?.role==="user"&&messages[i].content===message){userIndex=i;break;}
  if(userIndex<0)return {userIndex,answer:null};
  for(let i=userIndex+1;i<messages.length;i++){
   const item=messages[i];if(item?.role==="user")break;
-  if(item?.role==="assistant"&&typeof item.content==="string")return {userIndex,answer:item};
+  if(item?.role==="assistant"&&typeof item.content==="string")answer=item;
  }
- return {userIndex,answer:null};
+ return {userIndex,answer};
 }
 /**
  * A dropped connection is not a finished turn. The composer stays locked, the answer is fetched
  * from the project journal into this same bubble, and the run is only re-attached once the server
  * no longer holds it, so no tool step ever runs twice and nothing lands under a later message.
  */
-async function recoverDroppedTurn({assistant,body,message,clientMessageId,image,history,webSearch,signal}){
+async function recoverDroppedTurn({assistant,body,message,clientMessageId,image,history,webSearch,signal,ownerContinuation=null}){
  const RECOVERY_WINDOW_MS=4*60_000,POLL_MS=3500,RESTREAM_GAP_MS=20_000,started=Date.now();
  let lastRestream=0,restreams=0,polls=0;
  const turn=assistant._turn;
@@ -3137,7 +3265,7 @@ async function recoverDroppedTurn({assistant,body,message,clientMessageId,image,
  const historyPath="/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(activeMissionId)+"/chat";
  const restream=async()=>{
   lastRestream=Date.now();restreams++;setPlainBody(body,"");
-  await streamChat({clientMessageId,message,history,image,webSearch,signal,
+  await streamChat({clientMessageId,message,history,image,webSearch,signal,ownerContinuation,
    ...turnStreamHandlers(assistant,body,meta=>finishChatResponse(assistant,body,meta,{recovered:true}))});
  };
  const stillRunning=error=>/MISSION_RUN_ALREADY_ACTIVE|MISSION_RUN_LEASE/.test(String(error?.code||"")+" "+String(error?.message||"")+" "+String(error?.diagnostic||""));
@@ -3158,8 +3286,8 @@ async function recoverDroppedTurn({assistant,body,message,clientMessageId,image,
    }
    if(state?.ok!==true||!Array.isArray(state.messages)){live("Anslutningen bröts · når inte servern än");continue;}
    const {answer}=findTurnAnswer(state.messages,message);
-   if(answer){
-    finishChatResponse(assistant,body,{status:answer.status||"completed_with_caveat",answer:answer.content,ownerApprovals:answer.ownerApprovals},{recovered:true});
+   if(answer&&!(ownerContinuation&&["awaiting_approval","awaiting_input"].includes(answer.status))){
+    finishChatResponse(assistant,body,{status:answer.status||"completed_with_caveat",answer:answer.content,ownerApprovals:answer.ownerApprovals,ownerDecisions:answer.ownerDecisions},{recovered:true});
     return;
    }
    if(state.pendingRun?.status==="blocked"){
