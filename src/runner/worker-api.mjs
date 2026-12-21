@@ -67,6 +67,7 @@ import { createWebImageSearchTool } from '../core/web-image-search-tool.mjs';
 import { createOllamaChatModel } from './ollama-chat-model.mjs';
 import { createXaiCredits } from '../core/xai-credits.mjs';
 import { ToolRegistry } from '../core/tool-registry.mjs';
+import { createWorkspaceReconcileTool } from '../tools/workspace-reconcile.mjs';
 import { createWorkspaceEditTools } from '../tools/workspace-edit.mjs';
 import { createRepositoryRepairTool } from '../repair/repository-repair-tool.mjs';
 
@@ -215,7 +216,7 @@ function computeAssetInventoryDigest(scopedAssets) {
 }
 
 const REVISION_BOUND_TOOLS = new Set([
-  'project_build', 'workspace_list_files', 'workspace_read_file', 'workspace_search',
+  'project_build', 'workspace_reconcile', 'workspace_list_files', 'workspace_read_file', 'workspace_search',
   'workspace_analyze_project', 'workspace_analyze_product_experience', 'game_inspect_project', 'game_validate_assets'
 ]);
 
@@ -4060,6 +4061,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           return result;
         }
       });
+    }
+    if (typeof projectCoordinator.readWorkspaceFile === 'function') {
+      registry.register(createWorkspaceReconcileTool(projectCoordinator));
     }
     registry.register({
       name: 'workspace_list_files',
