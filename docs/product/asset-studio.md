@@ -17,7 +17,7 @@ Asset production is a capability of the active NyaNinja project and Mission, not
 2. Call `game_asset_plan` with the owner brief. It derives the real roles this game needs, unique silhouettes, exact reuse matches and the next `game_asset_generate_set` batch. Planned, reused, generated, bound, loaded and used stay separate. Leftover art from another game stays unmatched.
 3. Derive art direction and stable game-object bindings from the actual game requirements.
 4. Generate or edit assets, or use deterministic procedural sprites when that style is appropriate.
-5. Process images non-destructively; compile animation sequences from exact stored frame records.
+5. Inspect exact hashes with `game_asset_inspect`. Repair matte, bleed, framing or contrast with `game_asset_process` before any paid regeneration. If pixels are clean, check runtime scale, pivot, camera and scene contrast. Then compile animation sequences from exact stored frame records.
 6. Update the game's source to reference the returned asset/sequence descriptors.
 7. Build and Browser Run the project, then inspect the asset audit. Stored or generated does not mean integrated or verified.
 

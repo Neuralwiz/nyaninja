@@ -27,6 +27,9 @@ test('game asset demand covers hero, distinct enemies, boss, materials and inter
   assert.ok(roles.includes('vfx'));
   assert.ok(roles.includes('ui'));
   assert.equal(new Set(demand.map(item => item.silhouette)).size > 3, true);
+  assert.ok(demand.every(item => Array.isArray(item.artSpec?.canvas) && item.artSpec.pivot));
+  assert.equal(demand.find(item => item.role === 'hero').artSpec.pivot, 'bottom-center');
+  assert.equal(demand.find(item => item.role === 'boss').artSpec.canvas[0] > demand.find(item => item.role === 'hero').artSpec.canvas[0], true);
 });
 
 test('game asset plan is deterministic and returns a generate_set batch without claiming use', () => {
@@ -41,6 +44,8 @@ test('game asset plan is deterministic and returns a generate_set batch without 
   assert.equal(first.states.used, 'not_run');
   assert.ok(first.assets.every(asset => asset.pathBase.startsWith('public/assets/ashen-crypt/')));
   assert.ok(first.assets.every(asset => asset.binding.gameObjectId.startsWith('go-')));
+  assert.ok(first.assets.every(asset => /Canvas \d+x\d+, pivot /.test(asset.prompt)));
+  assert.equal(first.demand.find(item => item.role === 'hero').artSpec.frames.run, 6);
 });
 
 test('game asset planner reuses only exact identities and leaves leftover art unmatched', () => {

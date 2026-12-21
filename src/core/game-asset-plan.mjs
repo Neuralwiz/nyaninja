@@ -54,52 +54,68 @@ const ROLE_DNA = Object.freeze({
   hero: {
     kind: 'character', aspectRatio: '1:1',
     silhouette: 'recognizable player silhouette with readable hands, feet and equipment clearance',
+    artSpec: { canvas: [96, 96], pivot: 'bottom-center', frames: { idle: 4, run: 6, attack: 4, hurt: 2 } },
     prompt: 'Create the playable hero for this exact game. Unique player silhouette, readable face or visor, distinct costume and weapon, whole body inside the frame. Never a recolor of an enemy or a leftover character from another game.'
   },
   enemy: {
     kind: 'enemy', aspectRatio: '1:1',
     silhouette: 'distinct anatomy and attack tell; never a recolored hero',
+    artSpec: { canvas: [80, 80], pivot: 'bottom-center', frames: { idle: 4, move: 6, attack: 4, hit: 2 } },
     prompt: 'Create one original enemy for this exact game. Distinct anatomy, readable attack tell and a silhouette that cannot be mistaken for the hero or another enemy. Never a recolor of the player.'
   },
   boss: {
     kind: 'enemy', aspectRatio: '1:1',
     silhouette: 'oversized silhouette, readable weak point and attack wind-up',
+    artSpec: { canvas: [192, 192], pivot: 'bottom-center', frames: { idle: 6, attack: 6, telegraph: 4, hit: 2 } },
     prompt: 'Create the signature boss for this exact game. Oversized silhouette, readable weak point and attack wind-up, clearly larger and more elaborate than ordinary enemies.'
   },
   tileset: {
     kind: 'tileset', aspectRatio: '1:1',
     silhouette: 'seamless repeat, directional texture and controlled contrast',
+    artSpec: { canvas: [128, 128], pivot: 'tile', frames: { idle: 1 } },
     prompt: 'Create the ground or floor material for this exact game as a seamless tile. Directional texture, controlled contrast, no characters, no UI, no text.'
   },
   environment: {
     kind: 'background', aspectRatio: '16:9',
     silhouette: 'strong focal silhouette and foreground/background separation',
+    artSpec: { canvas: [320, 180], pivot: 'center', frames: { idle: 1 } },
     prompt: 'Create the playfield background for this exact game. Layered depth, readable play space, no HUD, no text, no characters covering the centre.'
   },
   landmark: {
     kind: 'prop', aspectRatio: '1:1',
     silhouette: 'strong focal silhouette and foreground/background separation',
+    artSpec: { canvas: [160, 160], pivot: 'bottom-center', frames: { idle: 1 } },
     prompt: 'Create one landmark prop that makes this game world recognizable. Strong focal silhouette, isolated subject, no text.'
   },
   pickup: {
     kind: 'icon', aspectRatio: '1:1',
     silhouette: 'instantly readable collectible silhouette with clear collection feedback',
+    artSpec: { canvas: [64, 64], pivot: 'center', frames: { idle: 4, collect: 6 } },
     prompt: 'Create one collectible pickup for this exact game. Instantly readable silhouette at small size, isolated subject, no text or numbers.'
   },
   interactable: {
     kind: 'prop', aspectRatio: '1:1',
     silhouette: 'clear affordance and distinct inactive/active states',
+    artSpec: { canvas: [96, 96], pivot: 'bottom-center', frames: { idle: 2, active: 4 } },
     prompt: 'Create one interactable world object for this exact game, such as a gate, chest, shrine or switch. Clear affordance, isolated subject, no text.'
   },
   vfx: {
     kind: 'vfx', aspectRatio: '1:1',
     silhouette: 'clear shape, short readable timing and transparent edges',
+    artSpec: { canvas: [96, 96], pivot: 'center', frames: { impact: 6 } },
     prompt: 'Create one combat or interaction effect for this exact game. One readable gameplay signal, isolated on a flat key background, no text.'
   },
   ui: {
     kind: 'ui', aspectRatio: '1:1',
     silhouette: 'recognizable at 24px with high contrast',
+    artSpec: { canvas: [48, 48], pivot: 'center', frames: { idle: 1 } },
     prompt: 'Create one HUD or UI emblem for this exact game. Recognizable at small size, high contrast, no readable words, no watermark.'
+  },
+  weapon: {
+    kind: 'prop', aspectRatio: '3:2',
+    silhouette: 'distinct blade or haft, readable grip and contact edge',
+    artSpec: { canvas: [128, 96], pivot: 'bottom-right', frames: { idle: 1, attack: 4 } },
+    prompt: 'Create the primary weapon for this exact game as its own readable silhouette. Distinct grip and contact edge, isolated subject, no text.'
   }
 });
 
@@ -136,6 +152,7 @@ export function deriveGameAssetDemand(brief) {
       subject: extras.subject || role,
       silhouette: extras.silhouette || dna.silhouette,
       aspectRatio: extras.aspectRatio || dna.aspectRatio,
+      artSpec: extras.artSpec || dna.artSpec,
       prompt: extras.prompt || dna.prompt
     });
   };
@@ -153,6 +170,9 @@ export function deriveGameAssetDemand(brief) {
     add('vfx', { subject: 'hit or ability effect' });
   }
   if (arpg || has(text, /boss/i)) add('boss', { subject: 'signature boss' });
+  if (combat && has(text, /vapen|weapon|svärd|sword|yxa|axe|båge|bow|stav|staff/i)) {
+    add('weapon', { subject: 'primary weapon' });
+  }
   if (arpg || has(text, /landmark|altare|altar|tron|throne/i)) add('landmark', { subject: 'world landmark' });
   if (arpg || has(text, /loot|pickup|byte|skatt|treasure|nyckel|key|sigill|seal/i)) {
     add('pickup', { subject: 'collectible pickup' });
@@ -182,11 +202,15 @@ function requiredAssets(gameId, demand) {
       role: item.role,
       binding: { gameObjectId: ids.gameObjectId },
       pathBase: root + '/' + item.role,
-      prompt: (item.prompt + ' Silhouette rule: ' + item.silhouette + '.').slice(0, 1800),
+      prompt: (item.prompt + ' Silhouette rule: ' + item.silhouette +
+        '. Canvas ' + item.artSpec.canvas[0] + 'x' + item.artSpec.canvas[1] +
+        ', pivot ' + item.artSpec.pivot +
+        ', frames ' + Object.entries(item.artSpec.frames).map(([name, count]) => name + ':' + count).join(', ') +
+        '.').slice(0, 1800),
       aspectRatio: item.aspectRatio,
       resolution: item.role === 'hero' || item.role === 'boss' ? '2k' : '1k',
       quality: 'medium',
-      dna: { silhouette: item.silhouette, subject: item.subject }
+      dna: { silhouette: item.silhouette, subject: item.subject, artSpec: item.artSpec }
     };
   });
 }
@@ -268,7 +292,8 @@ export function buildGameAssetPlan({
     styleBible: styleBible ? structuredClone(styleBible) : null,
     demand: required.map(item => ({
       role: item.role, kind: item.kind, assetId: item.assetId,
-      gameObjectId: item.binding.gameObjectId, silhouette: item.dna.silhouette, subject: item.dna.subject
+      gameObjectId: item.binding.gameObjectId, silhouette: item.dna.silhouette,
+      subject: item.dna.subject, artSpec: item.dna.artSpec
     })),
     offset, nextOffset, totalRequired: required.length,
     remainingAfterBatch: required.length - nextOffset,
