@@ -40,6 +40,12 @@ test('interrupted missions never resume on page load: a live run is only followe
   assert.match(source, /if\(!signal\.aborted\)await maybeContinueAuthorizedMission\(\);/);
   assert.doesNotMatch(source, /queueMicrotask\(\(\)=>maybeContinueAuthorizedMission/);
   assert.doesNotMatch(source, /addEventListener\("load",[^)]*maybeContinueAuthorizedMission/);
+  assert.match(source, /activeChatController=new AbortController\(\);\s*const controller=activeChatController,signal=controller\.signal;\s*setComposerBusy\(true\);/);
+  assert.match(source, /const boundProjectId=projectId,boundMissionId=activeMissionId,boundProjectKey=projectAccessKey;/);
+  assert.match(source, /continuationRequest\("\/run",\{method:"POST",projectId:boundProjectId,missionId:boundMissionId,projectKey:boundProjectKey,signal\}\)/);
+  assert.match(source, /consumeChatResponse\(response,\{missionId:boundMissionId,lockMission:true,signal,/);
+  assert.match(source, /if\(activeChatController===controller\)activeChatController=null;\s*setComposerBusy\(false\);/);
+  assert.match(source, /generation!==continuationRefreshGeneration\|\|projectId!==boundProjectId\|\|activeMissionId!==missionId/);
 });
 
 test('interrupted missions reuse private image attachments and only ask again for legacy images without a stored reference', () => {

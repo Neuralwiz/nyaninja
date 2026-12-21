@@ -4,7 +4,9 @@
 //   * a run that is still live on the server is only followed, with a visible "Stoppa" that really stops it,
 //   * a preview runtime error is offered for inspection and starts nothing until clicked,
 //   * "Fortsätt" and "Undersök felet" each start exactly one request, carrying project, mission and message id,
-//   * the header shows remaining credits (from /api/credits) and a per-mission cost that counts each event once.
+//   * the header shows remaining credits (from /api/credits) and a per-mission cost that counts each event once,
+//   * an authorized continuation claims the composer before the paid POST, so stop, a new message or a Mission
+//     switch during a delayed /continuation/run cannot retarget that wakeup, and a stale status reply is ignored.
 import { createServer } from 'node:http';
 import { mkdir, readFile } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
@@ -19,7 +21,11 @@ const types = { html: 'text/html; charset=utf-8', css: 'text/css', js: 'text/jav
 const projectId = 'a1'.repeat(16), projectKey = 'b2'.repeat(32);
 const frame = (event, data) => 'event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n';
 
-const state = { scenario: 'paused', chatPosts: [], continuationPosts: [], livePolls: 0, stops: 0, creditsGets: 0, credits: 'connected', openLive: [] };
+const state = {
+  scenario: 'paused', chatPosts: [], continuationPosts: [], continuationGets: [], livePolls: 0, stops: 0,
+  creditsGets: 0, credits: 'connected', openLive: [], continuationEnabled: false, delayContinuationRun: false,
+  delayContinuationGet: false, continuationRunStatus: 200, releaseContinuationRun: null, releaseContinuationGet: null
+};
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
@@ -35,15 +41,45 @@ const server = createServer(async (req, res) => {
     write('session', { missionId: payload.missionId });
     write('status', { phase: 'model_completed', label: 'Modellsvar mottaget', telemetry: { costUsd: 0.05, costSource: 'provider', inputTokens: 1000, outputTokens: 100 } });
     write('status', { phase: 'model_completed', label: 'Modellsvar mottaget', telemetry: { costUsd: 0.0125, costSource: 'estimate' } });
-    write('done', { status: 'completed', answer: 'Klart efter ditt klick.', missionId: payload.missionId });
+    write('done', { status: state.scenario === 'stale-refresh' ? 'paused' : 'completed', answer: state.scenario === 'stale-refresh' ? 'Pausat svar.' : 'Klart efter ditt klick.', missionId: payload.missionId });
     return res.end();
   }
   if (path.includes('/continuation')) {
-    if (req.method === 'POST') state.continuationPosts.push({ path, body: body || '' });
+    const missionId = decodeURIComponent(path.split('/missions/')[1]?.split('/')[0] || '');
+    if (req.method === 'GET') {
+      state.continuationGets.push({ path, missionId });
+      if (state.delayContinuationGet) {
+        await new Promise(resolve => {
+          state.releaseContinuationGet = resolve;
+          req.on('close', resolve);
+        });
+      }
+    }
+    if (req.method === 'POST' && path.endsWith('/run')) {
+      state.continuationPosts.push({ path, body: body || '', missionId });
+      if (state.delayContinuationRun) {
+        await new Promise(resolve => {
+          state.releaseContinuationRun = resolve;
+          req.on('close', resolve);
+        });
+        if (req.aborted || res.writableEnded || res.destroyed) return;
+      }
+      if (state.continuationRunStatus !== 200) {
+        res.writeHead(state.continuationRunStatus, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        return res.end(JSON.stringify({ ok: false, error: 'MISSION_CONTINUATION_CLAIM_REJECTED' }));
+      }
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
+      let seq = 0;
+      const write = (event, data) => res.write(frame(event, { ...data, seq: ++seq }));
+      write('session', { missionId });
+      write('done', { status: 'completed', answer: 'Fortsättningen är klar.', missionId });
+      return res.end();
+    }
+    if (req.method === 'POST') state.continuationPosts.push({ path, body: body || '', missionId });
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     return res.end(JSON.stringify({
       ok: true, planDigest: 'c'.repeat(64), missionState: 'executing',
-      continuation: { enabled: true, status: 'enabled', expiresAt: Date.now() + 60_000, maxWakeups: 3, usedWakeups: 0, maxRunMs: 120_000, maxToolCalls: 20, maxModelCostMicroUsd: 500_000 }
+      continuation: { enabled: state.continuationEnabled === true, status: state.continuationEnabled ? 'enabled' : 'disabled', expiresAt: Date.now() + 60_000, maxWakeups: 3, usedWakeups: 0, maxRunMs: 120_000, maxToolCalls: 20, maxModelCostMicroUsd: 500_000 }
     }));
   }
   if (path === '/api/credits') {
@@ -73,7 +109,15 @@ const server = createServer(async (req, res) => {
   if (path.startsWith('/v1/')) {
     res.writeHead(200, { 'content-type': 'application/json' });
     if (path.endsWith('/games')) return res.end(JSON.stringify({ ok: true, games: [] }));
-    if (path.endsWith('/missions')) return res.end(JSON.stringify({ ok: true, missions: [] }));
+    if (path.endsWith('/missions')) {
+      const missions = state.scenario === 'continuation' || state.scenario === 'stale-refresh'
+        ? [
+            { missionId: 'm-ashen', projectId, goal: 'Bygg The Ashen Crown', updatedAt: new Date().toISOString(), messageCount: 2 },
+            { missionId: 'm-other', projectId, goal: 'En annan chatt', updatedAt: new Date(Date.now() - 60_000).toISOString(), messageCount: 2 }
+          ]
+        : [];
+      return res.end(JSON.stringify({ ok: true, missions }));
+    }
     if (path.endsWith('/chat')) {
       const paused = state.scenario === 'paused' || state.scenario === 'live';
       return res.end(JSON.stringify({ ok: true, messages: [{ role: 'user', content: 'Bygg The Ashen Crown' }], activity: [],
@@ -95,7 +139,8 @@ const failures = [];
 const check = (name, ok, detail = '') => { console.log((ok ? 'PASS ' : 'FAIL ') + name + (detail ? ' · ' + detail : '')); if (!ok) failures.push(name); };
 
 async function open(scenario, { viewport = { width: 1280, height: 860 }, seed = {}, autoplay = false, mission = null } = {}) {
-  state.scenario = scenario; state.chatPosts = []; state.continuationPosts = []; state.stops = 0; state.livePolls = 0; state.creditsGets = 0;
+  state.scenario = scenario; state.chatPosts = []; state.continuationPosts = []; state.continuationGets = []; state.stops = 0; state.livePolls = 0; state.creditsGets = 0;
+  state.releaseContinuationRun = null; state.releaseContinuationGet = null;
   const context = await browser.newContext({ viewport });
   const page = await context.newPage();
   const errors = [];
@@ -238,6 +283,110 @@ async function open(scenario, { viewport = { width: 1280, height: 860 }, seed = 
   check('no page errors (mobile)', errors.length === 0, errors.join(' | '));
   await context.close();
   state.credits = 'connected';
+}
+
+async function waitFor(predicate, timeout = 10000) {
+  const started = Date.now();
+  while (Date.now() - started < timeout) {
+    if (predicate()) return true;
+    await new Promise(resolve => setTimeout(resolve, 40));
+  }
+  return false;
+}
+
+async function sendOwnerMessage(page, text) {
+  await page.waitForSelector('#commandInput', { timeout: 10000 });
+  await page.fill('#commandInput', text);
+  await page.click('#commandForm .send');
+}
+
+// 6. An authorized continuation claims the composer before the paid POST.
+{
+  state.continuationEnabled = true;
+  state.delayContinuationRun = true;
+  state.continuationRunStatus = 200;
+  const { page, context, errors } = await open('continuation');
+  await sendOwnerMessage(page, 'Fortsätt bygget');
+  await page.waitForFunction(() => document.querySelector('.chat-message.assistant .message-body')?.textContent.includes('Klart efter ditt klick'), null, { timeout: 10000 });
+  check('the delayed continuation POST starts', await waitFor(() => state.continuationPosts.some(item => item.path.endsWith('/run'))), JSON.stringify(state.continuationPosts));
+  await page.waitForFunction(() => document.querySelector('#commandForm').classList.contains('busy'), null, { timeout: 10000 });
+  const during = await page.evaluate(() => ({
+    mode: document.querySelector('#commandForm').dataset.mode,
+    inputDisabled: document.querySelector('#commandInput').disabled,
+    mission: localStorage.getItem('nyaninja.mission.v1:' + 'a1'.repeat(16)),
+    stopVisible: !document.querySelector('#creditsStop').hidden
+  }));
+  check('the composer is claimed while the continuation POST is still in flight', during.mode === 'stop' && during.inputDisabled && during.stopVisible, JSON.stringify(during));
+  check('the delayed POST stays bound to the authorized Mission', state.continuationPosts.some(item => item.path.endsWith('/missions/m-ashen/continuation/run')), JSON.stringify(state.continuationPosts));
+  await page.fill('#commandInput', 'Nytt meddelande under fortsättningen').catch(() => {});
+  check('a new message cannot be typed while the continuation POST is in flight', state.chatPosts.length === 1, String(state.chatPosts.length));
+  await page.click('#studioMenuToggle');
+  await page.waitForSelector('#missionLibraryList .rail-chat-open', { timeout: 10000 });
+  await page.click('#missionLibraryList .rail-chat[data-mission-id="m-other"] .rail-chat-open');
+  const afterSwitch = await page.evaluate(() => localStorage.getItem('nyaninja.mission.v1:' + 'a1'.repeat(16)));
+  check('switching Mission during the delayed POST leaves the authorized Mission in place', afterSwitch === 'm-ashen', afterSwitch);
+  await page.click('#newMissionButton');
+  const afterNew = await page.evaluate(() => localStorage.getItem('nyaninja.mission.v1:' + 'a1'.repeat(16)));
+  check('starting a new chat during the delayed POST leaves the authorized Mission in place', afterNew === 'm-ashen', afterNew);
+  if (!(await page.locator('#studioRail').evaluate(node => node.hidden))) await page.click('#studioMenuToggle');
+  await page.click('#creditsStop');
+  await page.waitForFunction(() => !document.querySelector('#commandForm').classList.contains('busy'), null, { timeout: 10000 });
+  const stopped = await page.evaluate(() => ({
+    mode: document.querySelector('#commandForm').dataset.mode,
+    mission: localStorage.getItem('nyaninja.mission.v1:' + 'a1'.repeat(16)),
+    continuationAnswer: [...document.querySelectorAll('.chat-message.assistant .message-body')].some(node => node.textContent.includes('Fortsättningen är klar.'))
+  }));
+  check('Stoppa during the delayed POST restores the composer on the same Mission', stopped.mode === 'idle' && stopped.mission === 'm-ashen' && !stopped.continuationAnswer, JSON.stringify(stopped));
+  check('stopping the delayed continuation starts no extra chat spend', state.chatPosts.length === 1, String(state.chatPosts.length));
+  check('no page errors (continuation stop)', errors.length === 0, errors.join(' | '));
+  await context.close();
+  state.delayContinuationRun = false;
+}
+
+// 7. A failed continuation POST still restores the composer.
+{
+  state.continuationEnabled = true;
+  state.delayContinuationRun = true;
+  state.continuationRunStatus = 500;
+  const { page, context, errors } = await open('continuation');
+  await sendOwnerMessage(page, 'Fortsätt bygget');
+  await page.waitForFunction(() => document.querySelector('.chat-message.assistant .message-body')?.textContent.includes('Klart efter ditt klick'), null, { timeout: 10000 });
+  check('the failing continuation POST starts', await waitFor(() => state.continuationPosts.some(item => item.path.endsWith('/run'))), JSON.stringify(state.continuationPosts));
+  await page.waitForFunction(() => document.querySelector('#commandForm').classList.contains('busy'), null, { timeout: 10000 });
+  state.releaseContinuationRun?.();
+  await page.waitForFunction(() => !document.querySelector('#commandForm').classList.contains('busy'), null, { timeout: 10000 });
+  const restored = await page.evaluate(() => document.querySelector('#commandForm').dataset.mode);
+  check('a failed continuation fetch restores the composer', restored === 'idle', restored);
+  check('no page errors (continuation fetch failure)', errors.length === 0, errors.join(' | '));
+  await context.close();
+  state.delayContinuationRun = false;
+  state.continuationRunStatus = 200;
+}
+
+// 8. A stale continuation status reply cannot rewrite the newly opened chat.
+{
+  state.continuationEnabled = true;
+  state.delayContinuationGet = true;
+  const { page, context, errors } = await open('stale-refresh');
+  await sendOwnerMessage(page, 'Pausa här');
+  await page.waitForFunction(() => document.querySelector('.chat-message.assistant .message-body')?.textContent.includes('Pausat svar'), null, { timeout: 10000 });
+  check('the delayed continuation status request starts', await waitFor(() => state.continuationGets.length > 0), String(state.continuationGets.length));
+  await page.click('#studioMenuToggle');
+  await page.click('#newMissionButton');
+  const nextMission = await page.evaluate(() => localStorage.getItem('nyaninja.mission.v1:' + 'a1'.repeat(16)));
+  check('a new chat can open while the previous status request is in flight', Boolean(nextMission) && nextMission !== 'm-ashen', nextMission);
+  state.releaseContinuationGet?.();
+  await page.waitForTimeout(400);
+  const stale = await page.evaluate(() => ({
+    hidden: document.querySelector('#continuationToggle').hidden,
+    pressed: document.querySelector('#continuationToggle').getAttribute('aria-pressed'),
+    mission: localStorage.getItem('nyaninja.mission.v1:' + 'a1'.repeat(16))
+  }));
+  check('the stale status reply does not attach the previous Mission continuation to the new chat', stale.hidden && stale.mission === nextMission, JSON.stringify(stale));
+  check('no page errors (stale continuation status)', errors.length === 0, errors.join(' | '));
+  await context.close();
+  state.delayContinuationGet = false;
+  state.continuationEnabled = false;
 }
 
 await browser.close(); server.close();

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDurableObjectMissionStore } from '../src/core/durable-object-mission-store.mjs';
+import { continuationCheckpointSequence } from '../src/core/mission-supervisor.mjs';
 
 function fakeStorage() {
   let rows = new Map();
@@ -175,6 +176,29 @@ test('mission event reads can request a bounded latest window in journal order',
   const events = await store.listEvents({ projectId: 'project-1', missionId: 'mission-1', limit: 3 });
   assert.deepEqual(events.map(event => event.seq), [4, 5, 6]);
   await assert.rejects(() => store.listEvents({ projectId: 'project-1', missionId: 'mission-1', limit: 501 }), /MISSION_EVENT_LIMIT_INVALID/);
+});
+
+test('a bounded event page of a journal longer than 500 returns the newest events in journal order', async () => {
+  const store = createDurableObjectMissionStore({ storage: fakeStorage() });
+  await store.append(command());
+  for (let seq = 2; seq <= 512; seq += 1) {
+    await store.append(command({
+      type: 'mission.message_received',
+      idempotencyKey: 'message-' + seq,
+      payload: { message: 'Message ' + seq }
+    }));
+  }
+  const mission = await store.getMission({ projectId: 'project-1', missionId: 'mission-1' });
+  const events = await store.listEvents({ projectId: 'project-1', missionId: 'mission-1', limit: 500 });
+  assert.equal(mission.lastSeq, 512);
+  assert.equal(events.length, 500);
+  assert.equal(events[0].seq, 13);
+  assert.equal(events.at(-1).seq, 512);
+  assert.deepEqual(events.map(event => event.seq), Array.from({ length: 500 }, (_, index) => index + 13));
+  assert.equal(continuationCheckpointSequence({ lastSeq: mission.lastSeq, events }), 512);
+  const oldestPage = (await store.listEvents({ projectId: 'project-1', missionId: 'mission-1' })).slice(0, 500);
+  assert.equal(oldestPage.at(-1).seq, 500);
+  assert.equal(continuationCheckpointSequence({ lastSeq: mission.lastSeq, events: oldestPage }), null);
 });
 
 test('mission store journals idempotent agent activity batches without advancing mission state', async () => {

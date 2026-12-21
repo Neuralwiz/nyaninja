@@ -1855,7 +1855,7 @@ async function streamChat({message,history,image,webSearch,clientMessageId,signa
  if(!response.body)throw new Error("STREAM_UNAVAILABLE");
  return consumeChatResponse(response,{missionId,attach,onDelta,onStatus,onHeartbeat,onActivity,onPlan,onApprovalRequired,onReset,onDone,onHandoff,onScreenshot,onSources,onTerminalOutput,onLedger,onAssetPack,onArtifact});
 }
-async function consumeChatResponse(response,{missionId,attach=null,onDelta,onStatus,onHeartbeat,onActivity,onPlan,onApprovalRequired,onReset,onDone,onHandoff,onScreenshot,onSources,onTerminalOutput,onLedger,onAssetPack,onArtifact}={}){
+async function consumeChatResponse(response,{missionId,attach=null,lockMission=false,signal=null,onDelta,onStatus,onHeartbeat,onActivity,onPlan,onApprovalRequired,onReset,onDone,onHandoff,onScreenshot,onSources,onTerminalOutput,onLedger,onAssetPack,onArtifact}={}){
  const epoch=response.headers.get("x-nyaninja-live-epoch");
  // Only a hosted run can be re-attached; the direct path keeps the journal recovery.
  if(epoch!==null)liveCursor={missionId,epoch,seq:attach&&attach.epoch===epoch?attach.after:0};
@@ -1864,6 +1864,11 @@ async function consumeChatResponse(response,{missionId,attach=null,onDelta,onSta
  // A suspended phone can leave the socket open but silent; heartbeats arrive every 15 s, so 40 s of nothing is a dead line.
  const watch={lastByteAt:Date.now(),stalled:false,cancel:()=>{watch.stalled=true;reader.cancel().catch(()=>{});}};
  liveStream=watch;
+ const abortStream=()=>{watch.cancel();};
+ if(signal){
+  if(signal.aborted){abortStream();throw new DOMException("Aborted","AbortError");}
+  signal.addEventListener("abort",abortStream,{once:true});
+ }
  const stallTimer=setInterval(()=>{if(Date.now()-watch.lastByteAt>STREAM_STALL_MS)watch.cancel();},5_000);
  const handle=frame=>{
   if(finished)return;
@@ -1892,6 +1897,7 @@ async function consumeChatResponse(response,{missionId,attach=null,onDelta,onSta
   else if(event==="approval_required")onApprovalRequired?.(payload);
   else if(event==="session"){
    if(typeof payload.missionId==="string"&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(payload.missionId)){
+    if(lockMission&&missionId&&payload.missionId!==missionId)return;
     const changed=activeMissionId!==payload.missionId;
     activeMissionId=payload.missionId;announceMissionReplayContext();try{localStorage.setItem(missionStorageKey,activeMissionId);localStorage.setItem(missionConfirmationKey,activeMissionId);}catch{}
     if(changed)renderMissionLibrary();
@@ -1907,7 +1913,9 @@ async function consumeChatResponse(response,{missionId,attach=null,onDelta,onSta
   else if(event==="terminal_output")onTerminalOutput?.(payload);
   else if(event==="done"){
    if(typeof payload.missionId==="string"&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(payload.missionId)){
-    activeMissionId=payload.missionId;announceMissionReplayContext();try{localStorage.setItem(missionStorageKey,activeMissionId);}catch{}
+    if(!(lockMission&&missionId&&payload.missionId!==missionId)){
+     activeMissionId=payload.missionId;announceMissionReplayContext();try{localStorage.setItem(missionStorageKey,activeMissionId);}catch{}
+    }
    }
    liveCursor=null;finished=true;onDone(payload);
   }
@@ -1916,19 +1924,20 @@ async function consumeChatResponse(response,{missionId,attach=null,onDelta,onSta
  try{
   while(true){
    let chunk;
-   try{chunk=await reader.read();}catch(error){if(watch.stalled)throw new Error("STREAM_STALLED");throw error;}
+   try{chunk=await reader.read();}catch(error){if(signal?.aborted)throw new DOMException("Aborted","AbortError");if(watch.stalled)throw new Error("STREAM_STALLED");throw error;}
    const {value,done}=chunk;if(done)break;watch.lastByteAt=Date.now();
    buffer+=decoder.decode(value,{stream:true});const frames=buffer.split(/\r?\n\r?\n/);buffer=frames.pop()||"";for(const frame of frames)handle(frame);
    // The answer is final once done arrives: release the connection now instead of waiting for the server to close it.
    if(finished){reader.cancel().catch(()=>{});return;}
   }
+  if(signal?.aborted)throw new DOMException("Aborted","AbortError");
   if(watch.stalled)throw new Error("STREAM_STALLED");
   buffer+=decoder.decode();if(buffer.trim())handle(buffer);
   if(!finished){
    if(ended){liveCursor=null;const timedOut=ended==="timed_out";const failure=new Error(timedOut?"Körningen nådde sin serverstyrda tidsgräns. Du kan fortsätta uttryckligen.":"LIVE_RUN_ENDED");failure.code=timedOut?"LIVE_RUN_TIMED_OUT":"LIVE_RUN_NOT_FOUND";failure.status=ended;throw failure;}
    throw new Error("XAI_STREAM_INCOMPLETE");
   }
- }finally{clearInterval(stallTimer);if(liveStream===watch)liveStream=null;}
+ }finally{clearInterval(stallTimer);signal?.removeEventListener("abort",abortStream);if(liveStream===watch)liveStream=null;}
 }
 /** Wait before the next re-attach, but go at once when the phone wakes up or gets its network back. */
 function waitForReconnectChance(ms,signal){
@@ -2227,45 +2236,76 @@ function finishChatResponse(assistant,body,meta,{recovered=false}={}){
  followChat();
  void refreshContinuationControl();
 }
-async function continuationRequest(path,{method="GET",body=null}={}){
- if(!activeMissionId)throw new Error("MISSION_ID_REQUIRED");
- const response=await fetch("/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(activeMissionId)+"/continuation"+path,{
-  method,credentials:"same-origin",cache:"no-store",
-  headers:{accept:path==="/run"?"text/event-stream":"application/json","x-nyaninja-project-key":projectAccessKey,...(body?{"content-type":"application/json"}:{})},
+let continuationRefreshGeneration=0;
+async function continuationRequest(path,{method="GET",body=null,projectId:boundProjectId=projectId,missionId=activeMissionId,projectKey=projectAccessKey,signal=null}={}){
+ if(!missionId)throw new Error("MISSION_ID_REQUIRED");
+ const response=await fetch("/v1/projects/"+encodeURIComponent(boundProjectId)+"/missions/"+encodeURIComponent(missionId)+"/continuation"+path,{
+  method,credentials:"same-origin",cache:"no-store",signal,
+  headers:{accept:path==="/run"?"text/event-stream":"application/json","x-nyaninja-project-key":projectKey,...(body?{"content-type":"application/json"}:{})},
   ...(body?{body:JSON.stringify(body)}:{})
  });
  return response;
 }
-async function refreshContinuationControl(){
+async function refreshContinuationControl({projectId:boundProjectId=projectId,missionId=activeMissionId,projectKey=projectAccessKey,signal=null}={}){
  const button=$("#continuationToggle");if(!button)return;
- if(!activeMissionId||!projectAccessKey){button.hidden=true;return;}
+ const generation=++continuationRefreshGeneration;
+ const stale=()=>generation!==continuationRefreshGeneration||projectId!==boundProjectId||activeMissionId!==missionId;
+ if(!missionId||!projectKey){if(!stale())button.hidden=true;return;}
  try{
-  const response=await continuationRequest("");
+  const response=await continuationRequest("",{projectId:boundProjectId,missionId,projectKey,signal});
   const payload=await response.json().catch(()=>({}));
+  if(stale())return;
   const canAuthorize=response.ok&&payload?.ok===true&&/^[a-f0-9]{64}$/.test(payload.planDigest||"")&&["planned","executing","verifying","paused"].includes(payload.missionState);
   button.hidden=!canAuthorize;
   const enabled=payload?.continuation?.enabled===true;
   button.setAttribute("aria-pressed",enabled?"true":"false");
   button.textContent=enabled?"Automatisk fortsättning på":"Fortsätt uppdraget automatiskt";
   button.dataset.planDigest=canAuthorize?payload.planDigest:"";
- }catch{button.hidden=true;}
+ }catch(error){
+  if(signal?.aborted||error?.name==="AbortError")throw error;
+  if(stale())return;
+  button.hidden=true;
+ }
 }
 async function maybeContinueAuthorizedMission(){
  const button=$("#continuationToggle");
- while(lastTurnReadyForContinuation&&button&&!button.hidden&&button.getAttribute("aria-pressed")==="true"&&!$("#commandForm").classList.contains("busy")){
+ while(lastTurnReadyForContinuation&&!$("#commandForm").classList.contains("busy")){
   lastTurnReadyForContinuation=false;
-  const response=await continuationRequest("/run",{method:"POST"});
-  if(response.status===409||!response.ok||!response.body)return;
-  const assistant=addChatMessage("assistant","",{streaming:true}),body=assistant.querySelector(".message-body");
-  setComposerBusy(true);setOperatorState("Fortsätter uppdraget","working");
+  const boundProjectId=projectId,boundMissionId=activeMissionId,boundProjectKey=projectAccessKey;
+  if(!boundProjectId||!boundMissionId||!boundProjectKey)return;
+  activeChatController=new AbortController();
+  const controller=activeChatController,signal=controller.signal;
+  setComposerBusy(true);
+  let assistant=null,body=null;
   try{
-   await consumeChatResponse(response,{missionId:activeMissionId,...turnStreamHandlers(assistant,body,meta=>finishChatResponse(assistant,body,meta))});
+   await refreshContinuationControl({projectId:boundProjectId,missionId:boundMissionId,projectKey:boundProjectKey,signal});
+   if(signal.aborted)throw new DOMException("Aborted","AbortError");
+   if(projectId!==boundProjectId||activeMissionId!==boundMissionId)return;
+   const boundPlanDigest=button?.dataset.planDigest||"";
+   if(!button||button.hidden||button.getAttribute("aria-pressed")!=="true"||!/^[a-f0-9]{64}$/.test(boundPlanDigest))return;
+   setOperatorState("Fortsätter uppdraget","working");
+   const response=await continuationRequest("/run",{method:"POST",projectId:boundProjectId,missionId:boundMissionId,projectKey:boundProjectKey,signal});
+   if(signal.aborted)throw new DOMException("Aborted","AbortError");
+   if(projectId!==boundProjectId||activeMissionId!==boundMissionId)return;
+   if(response.status===409||!response.ok||!response.body)return;
+   assistant=addChatMessage("assistant","",{streaming:true});
+   body=assistant.querySelector(".message-body");
+   await consumeChatResponse(response,{missionId:boundMissionId,lockMission:true,signal,...turnStreamHandlers(assistant,body,meta=>finishChatResponse(assistant,body,meta))});
   }catch(error){
-   finishTurn(assistant,{state:"warning",text:"Fortsättningen pausades"});
-   setPlainBody(body,String(error?.message||error||"Fortsättningen kunde inte startas."));
+   if(signal.aborted||error?.name==="AbortError"){
+    if(assistant&&body){finishTurn(assistant,{state:"warning",text:"Avbrutet"});setPlainBody(body,"Du avbröt körningen. Det som redan sparats finns kvar, men resultatet är inte kontrollerat.");}
+    return;
+   }
+   if(assistant&&body){
+    finishTurn(assistant,{state:"warning",text:"Fortsättningen pausades"});
+    setPlainBody(body,String(error?.message||error||"Fortsättningen kunde inte startas."));
+   }
    return;
-  }finally{setComposerBusy(false);}
-  await refreshContinuationControl();
+  }finally{
+   if(activeChatController===controller)activeChatController=null;
+   setComposerBusy(false);
+  }
+  if(projectId!==boundProjectId||activeMissionId!==boundMissionId)return;
  }
 }
 /** Copy and "Gör om" sit quietly at the end of the answer's row. "Gör om" only shows on the newest answer. */
@@ -2959,24 +2999,24 @@ $("#memoryClose").addEventListener("click",()=>{setMemoryOpen(false);$("#command
 $("#continuationToggle")?.addEventListener("click",async()=>{
  const button=$("#continuationToggle");if(!button||!activeMissionId)return;
  const enable=button.getAttribute("aria-pressed")!=="true";
+ const boundProjectId=projectId,boundMissionId=activeMissionId,boundProjectKey=projectAccessKey,boundPlanDigest=button.dataset.planDigest;
  button.disabled=true;
  try{
   if(enable){
-   const planDigest=button.dataset.planDigest;
-   if(!/^[a-f0-9]{64}$/.test(planDigest||""))throw new Error("MISSION_CONTINUATION_PLAN_OR_STATE_INVALID");
-   const response=await continuationRequest("",{method:"POST",body:{
-    enabled:true,planDigest,expiresAt:Date.now()+6*60*60_000,
+   if(!/^[a-f0-9]{64}$/.test(boundPlanDigest||""))throw new Error("MISSION_CONTINUATION_PLAN_OR_STATE_INVALID");
+   const response=await continuationRequest("",{method:"POST",projectId:boundProjectId,missionId:boundMissionId,projectKey:boundProjectKey,body:{
+    enabled:true,planDigest:boundPlanDigest,expiresAt:Date.now()+6*60*60_000,
     maxWakeups:4,maxRunMs:15*60_000,maxToolCalls:80,maxModelCostMicroUsd:1_000_000
    }});
    const payload=await response.json().catch(()=>({}));
    if(!response.ok||payload?.ok!==true)throw new Error(payload?.error||"MISSION_CONTINUATION_AUTHORIZATION_FAILED");
    toast("Uppdraget får fortsätta i begränsade steg");
   }else{
-   const response=await continuationRequest("",{method:"DELETE"});
+   const response=await continuationRequest("",{method:"DELETE",projectId:boundProjectId,missionId:boundMissionId,projectKey:boundProjectKey});
    if(!response.ok)throw new Error("MISSION_CONTINUATION_REVOKE_FAILED");
    toast("Automatisk fortsättning avstängd");
   }
-  await refreshContinuationControl();
+  if(projectId===boundProjectId&&activeMissionId===boundMissionId)await refreshContinuationControl({projectId:boundProjectId,missionId:boundMissionId,projectKey:boundProjectKey});
  }catch{toast("Kunde inte ändra fortsättningen just nu.");}
  finally{button.disabled=false;}
 });
