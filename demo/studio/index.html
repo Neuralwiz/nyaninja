@@ -19,8 +19,38 @@
 <main class="studio" id="studio">
 
 <section class="scene" id="gameRoom" aria-label="Studio">
-  <div class="studio-panel-head"><button type="button" class="studio-panel-close" id="studioClose" aria-label="Stäng förhandsvisningen">×</button></div>
-  <p class="studio-empty" id="studioEmpty">Här visas projektet medan NyaNinja bygger det, förloppet medan den arbetar och det du startar.</p>
+  <div class="studio-panel-head"><button type="button" class="studio-panel-close" id="studioClose" aria-label="Stäng arbetsytan">×</button></div>
+  <p class="studio-empty" id="studioEmpty">Här visas filer, diffar, terminalutskrift och förhandsvisning när projektet har något att visa.</p>
+  <section class="workspace-panel" id="workspacePanel" hidden aria-label="Arbetsyta">
+    <div class="workspace-tabs" role="tablist" aria-label="Arbetsytans vyer">
+      <button type="button" class="workspace-tab" role="tab" id="workspaceTabFiles" data-tab="files" aria-selected="true" aria-controls="workspaceFilesPane">Filer</button>
+      <button type="button" class="workspace-tab" role="tab" id="workspaceTabDiff" data-tab="diff" aria-selected="false" aria-controls="workspaceDiffPane">Diff</button>
+      <button type="button" class="workspace-tab" role="tab" id="workspaceTabTerminal" data-tab="terminal" aria-selected="false" aria-controls="workspaceTerminalPane">Terminal</button>
+      <button type="button" class="workspace-tab" role="tab" id="workspaceTabPreview" data-tab="preview" aria-selected="false" aria-controls="workspacePreviewPane">Förhandsvisning</button>
+    </div>
+    <div class="workspace-body">
+      <div class="workspace-pane workspace-files-pane" id="workspaceFilesPane" role="tabpanel" aria-labelledby="workspaceTabFiles">
+        <label class="workspace-file-search"><span class="sr-only">Sök bland filerna</span><input id="workspaceFileSearch" type="search" autocomplete="off" placeholder="Sök fil"></label>
+        <p class="workspace-empty" id="workspaceFilesEmpty">Inga projektfiler ännu.</p>
+        <ul class="workspace-file-list" id="workspaceFileList"></ul>
+        <div class="workspace-file-head" id="workspaceFileHead" hidden>
+          <span id="workspaceFilePath"></span>
+          <button type="button" class="workspace-copy" id="workspaceFileCopy" hidden>Kopiera</button>
+        </div>
+        <pre class="workspace-file-view" id="workspaceFileView" hidden></pre>
+      </div>
+      <div class="workspace-pane workspace-diff" id="workspaceDiffPane" role="tabpanel" aria-labelledby="workspaceTabDiff" hidden>
+        <p class="workspace-empty">Ingen diff ännu. Öppna en ändrad fil för att jämföra med föregående version.</p>
+      </div>
+      <div class="workspace-pane" id="workspaceTerminalPane" role="tabpanel" aria-labelledby="workspaceTabTerminal" hidden>
+        <p class="workspace-empty" id="workspaceTerminalEmpty">Ingen terminalutskrift ännu. Kommandon visas här medan NyaNinja kör, och de kommer tillbaka när chatten öppnas igen.</p>
+        <div id="workspaceTerminalLog"></div>
+      </div>
+      <div class="workspace-pane" id="workspacePreviewPane" role="tabpanel" aria-labelledby="workspaceTabPreview" hidden>
+        <p class="workspace-empty" id="workspacePreviewEmpty">Ingen förhandsvisning ännu. Den öppnas när projektet har en index.html.</p>
+      </div>
+    </div>
+  </section>
   <div class="project-preview" id="projectPreview" aria-label="Liveförhandsvisning av projekt">
     <iframe id="projectPreviewFrame" title="Interaktiv förhandsvisning i NyaNinja" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads" allow="autoplay; fullscreen; gamepad; clipboard-read; clipboard-write" allowfullscreen referrerpolicy="no-referrer"></iframe>
     <button type="button" class="preview-exit" id="closeProjectPreview">Stäng förhandsvisningen</button>
@@ -51,7 +81,7 @@
     <span class="studio-crumb-sep" aria-hidden="true"></span>
     <span class="studio-crumb-chat" id="headerChatTitle"></span>
   </div>
-  <button type="button" class="studio-toggle" id="studioToggle" aria-expanded="false" aria-controls="gameRoom" aria-label="Visa förhandsvisning"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M14.5 4.5v15"/></svg><span class="studio-toggle-label">Förhandsvisning</span></button>
+  <button type="button" class="studio-toggle" id="studioToggle" aria-expanded="false" aria-controls="gameRoom" aria-label="Visa arbetsyta"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M14.5 4.5v15"/></svg><span class="studio-toggle-label">Visa arbetsyta</span></button>
   <div class="studio-header-state" id="headerOperatorState" role="status" aria-live="polite" data-tone="success"><i aria-hidden="true"></i><span>Redo</span></div>
 </header>
 <button type="button" class="studio-menu-backdrop" id="studioMenuBackdrop" aria-label="Stäng sidomeny" hidden></button>

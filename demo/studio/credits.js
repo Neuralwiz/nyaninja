@@ -41,7 +41,7 @@ function addCost({missionId,epoch,seq,costUsd,kind,estimated}){
 /* ── Markup ────────────────────────────────────────────────────────────────── */
 const root=document.createElement("div");root.className="credits";root.id="credits";
 root.innerHTML=
- '<button type="button" class="credits-chip" id="creditsChip" aria-expanded="false" aria-controls="creditsPanel" aria-label="Visa förbrukning"><span class="credits-label">Förbrukning</span><b class="credits-value" id="creditsValue">…</b><em class="credits-run" id="creditsRun" hidden></em></button>'+
+ '<button type="button" class="credits-chip" id="creditsChip" aria-expanded="false" aria-controls="creditsPanel" aria-label="Visa saldo"><span class="credits-label">Saldo</span><b class="credits-value" id="creditsValue">…</b><em class="credits-today" id="creditsChipToday" hidden></em><em class="credits-run" id="creditsRun" hidden></em></button>'+
  '<section class="credits-panel" id="creditsPanel" hidden aria-label="xAI-krediter och kostnad">'+
   '<dl>'+
    '<div><dt>Kvar att använda</dt><dd id="creditsRemaining">…</dd></div>'+
@@ -77,6 +77,9 @@ function render(){
  run.hidden=!showRun;if(showRun)run.textContent=(mission.estimated?"~":"")+usd(mission.total);
  stop.hidden=!(running&&mode==="stop");
  root.dataset.running=running?"true":"false";
+ const today=$("creditsChipToday");
+ const showToday=snapshot?.connected&&Number.isFinite(snapshot.spentTodayUsd);
+ today.hidden=!showToday;if(showToday)today.textContent="· Idag "+usd(snapshot.spentTodayUsd);
  $("creditsRemaining").textContent=snapshot?.connected&&Number.isFinite(snapshot.remainingUsd)?usd(snapshot.remainingUsd)+(snapshot.overdrawn?" (förbrukat över förbetalt)":""):"–";
  $("creditsToday").textContent=snapshot?.connected&&Number.isFinite(snapshot.spentTodayUsd)?usd(snapshot.spentTodayUsd)+(snapshot.spentTodayIncomplete?" (ofullständig)":""):"–";
  $("creditsMission").textContent=mission&&mission.total>0

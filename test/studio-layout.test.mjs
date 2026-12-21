@@ -297,7 +297,7 @@ test("exploration on the build board stays a warning and cannot replace a ledger
 
 test("Studio turns the stage into a live build board only for game work, from streamed events", () => {
   assert.match(html, /const buildBoard=/);
-  assert.match(html, /isGameEvent=p=>Boolean\(BOARD_TOOL_STAGE\[p\?\.toolName\]\)/);
+  assert.match(html, /isGameEvent=p=>\/\^\(\?:web_scaffold_app\|game_\|slot_\|project_build\)\//);
   assert.match(html, /buildBoard\.status\(assistant,\{\.\.\.state,label\}\)/);
   assert.match(html, /buildBoard\.ledger\(assistant,payload\)/);
   assert.match(html, /"\/v1\/projects\/"\+encodeURIComponent\(projectId\)\+"\/asset\?path="/);
@@ -412,11 +412,12 @@ test("Studio conversation uses a quiet editorial transcript and a compact mobile
 });
 
 
-test("Studio always opens a clean start screen unless a conversation is explicitly requested", () => {
+test("Studio restores the confirmed open conversation after reload without starting a model run", () => {
   assert.match(html, /const requestedStartupMissionId=new URLSearchParams\(location\.search\)\.get\("mission"\)/);
   assert.match(html, /if\(requestedStartupMissionId&&\/\^\[A-Za-z0-9\]/);
-  assert.match(html, /if\(!activeMissionId\)return false/, "a normal visit has no active Mission to restore");
-  assert.match(html, /void restoreChatSession\(\)\.then\(async\(\)=>\{await resumeFreshProjectDraft\(\);await loadMissionLibrary\(\);\}\)/);
+  assert.match(html, /if\(prior&&confirmed===prior&&\/\^\[A-Za-z0-9\]/);
+  assert.match(html, /if\(!activeMissionId\)return false/, "a first visit has no active Mission to restore");
+  assert.match(html, /void restoreChatSession\(\)\.then\(async\(\)=>\{await resumeFreshProjectDraft\(\);await loadMissionLibrary\(\);workspacePanel\.refresh\(\);\}\)/);
   assert.match(html, /setMissionLocation\(missionId\)/, "an explicitly selected conversation survives a project switch");
   assert.match(html, /setMissionLocation\(null\)/, "starting a new chat removes the old conversation deep link");
   assert.match(html, /openOtherProjectChat\(id,missionId\)[\s\S]*?switchProject\(id,\{missionId\}\)/, "opening a chat in another project carries only that explicit Mission");
@@ -518,7 +519,7 @@ test("Assistant HTML fences become polished, isolated design previews instead of
   assert.match(html, /function createHtmlPreview\(container,source,\{draft=false\}=\{\}\)/);
   assert.match(html, /frame\.setAttribute\("sandbox","allow-scripts"\)/, "the preview permits local scripts only, without same-origin, forms, popups or top-navigation");
   assert.match(html, /frame\.setAttribute\("referrerpolicy","no-referrer"\)/);
-  assert.match(html, /default-src 'none'; script-src 'unsafe-inline'; img-src data: blob: https:; style-src 'unsafe-inline'; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; media-src 'none'/, "preview CSP denies external scripts, network connections, forms and nested frames");
+  assert.match(html, /default-src 'none'; script-src 'unsafe-inline' https:\/\/cdn\.tailwindcss\.com https:\/\/cdn\.jsdelivr\.net https:\/\/unpkg\.com https:\/\/cdnjs\.cloudflare\.com; img-src data: blob: https:; style-src 'unsafe-inline' https:\/\/cdn\.tailwindcss\.com https:\/\/cdn\.jsdelivr\.net https:\/\/unpkg\.com https:\/\/cdnjs\.cloudflare\.com https:\/\/fonts\.googleapis\.com; font-src data: https:\/\/fonts\.gstatic\.com; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; media-src 'none'/, "preview CSP allows a small static CDN list and still denies network connections, forms and nested frames");
   assert.match(html, /source\.length<=48000/, "preview source is bounded");
   assert.match(html, /container\.classList\.contains\("is-draft"\)/, "streaming drafts show a lightweight placeholder instead of repeatedly reloading an iframe");
   assert.match(html, /toggle\.textContent=open\?"Dölj kod":"Visa kod"/, "the original HTML remains inspectable");
@@ -611,7 +612,32 @@ test("The project stage can take over the full viewport and keeps its own return
 
 test("Usage details are removed from the global header and live with project tools", () => {
   assert.match(creditsScript, /document\.querySelector\("#studioRail \.rail-foot"\)/);
-  assert.match(creditsScript, /aria-label="Visa förbrukning"/);
+  assert.match(creditsScript, /aria-label="Visa saldo"/);
+  assert.match(creditsScript, /credits-label">Saldo/);
+  assert.match(html, /id="workspacePanel"/);
+  assert.match(html, />Filer</);
+  assert.match(html, />Diff</);
+  assert.match(html, />Terminal</);
+  assert.match(html, />Förhandsvisning</);
+  assert.match(markup, /aria-label="Visa arbetsyta"/);
+  assert.match(markup, /aria-label="Stäng arbetsytan"/);
+  assert.doesNotMatch(markup, /aria-label="Visa förhandsvisning"/);
+  assert.match(appScript, /function renderDiff\(/);
+  assert.match(appScript, /workspacePanel\.restoreFromActivity\(activity\)/);
+  assert.match(appScript, /restoreChatTerminal\(lastAssistant,activity\)/);
+  assert.match(appScript, /restoreChatTerminal\(lastAssistant,activity\);\n   const verdict=/);
+  assert.match(appScript, /Körde ett kommando/);
+  assert.match(markup, /id="workspaceFileSearch"/);
+  assert.equal(decl(".workspace-file-view", "align-content"), "start");
+  assert.equal(decl(".project-preview.active", "display"), "grid");
+  assert.match(cssSource, /\.studio\.preview-expanded \.project-preview\.active \{ display: block;/);
+  assert.match(markup, /id="workspaceFileCopy"/);
+  assert.match(appScript, /workspacePanel\.focusSearch\(\)/);
+  assert.match(appScript, /e\.key\.toLowerCase\(\)==="b"/);
+  assert.match(appScript, /if\(search\)search\.hidden=true/);
+  assert.match(appScript, /className=row\.startsWith\("\+ "\)\?"diff-add"/);
+  assert.equal(decl(".workspace-panel", "padding-top"), "48px", "workspace tabs sit below the stage close control");
+  assert.equal(decl(".workspace-diff .diff-add", "color"), "#4fd6a0");
   assert.match(creditsScript, /header\.insertBefore\(stop,document\.getElementById\("headerOperatorState"\)\|\|null\)/);
   assert.doesNotMatch(markup, /id="creditsChip"/);
 });

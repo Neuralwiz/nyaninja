@@ -27,6 +27,7 @@ test('project finish guard closes non-game mutations that were never built', () 
   assert.equal(guard([]), null);
   assert.equal(guard([write('index.html')]).reason, 'PROJECT_NEVER_BUILT');
   assert.equal(guard([write('index.html'), build(ledgerFor('ok'))]), null);
+  assert.equal(guard([write('math.js'), write('math.test.mjs')]), null, 'plain source files without a build target do not force npm');
 });
 
 test('finish guard demands a build, a closing rebuild and one repair pass, then lets go', () => {

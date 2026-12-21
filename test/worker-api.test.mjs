@@ -97,8 +97,15 @@ const stub = {
       ? '<html><head><script type="module" src="/src/game.js"></script><link rel="stylesheet" href="/styles.css"></head><body></body></html>'
       : input.path === 'styles.css'
         ? 'body { background-image: url("/assets/hero.png"); }'
-        : '<main>game</main>';
-    return { path: input.path, sha256: 'a'.repeat(64), content, version: 1 };
+        : input.path === 'math.js'
+          ? 'export function add(a,b){return a+b;}\n'
+          : '<main>game</main>';
+    return { path: input.path, sha256: 'a'.repeat(64), content, version: input.path === 'math.js' ? 2 : 1 };
+  },
+  async readWorkspaceFileVersion(input) {
+    calls.push(['readWorkspaceFileVersion', input]);
+    if (input.path !== 'math.js' || input.version !== 1) return null;
+    return { path: 'math.js', sha256: 'c'.repeat(64), content: 'export function add(a,b){return a+b;}\n', version: 1 };
   },
   async writeWorkspaceFile(input) { calls.push(['writeWorkspaceFile', input]); return { path: input.path, sha256: 'b'.repeat(64), version: 1, created: true }; },
   async appendWorkspaceFile(input) { calls.push(['appendWorkspaceFile', input]); return { path: input.path, sha256: 'c'.repeat(64), version: 2 }; },
@@ -210,7 +217,8 @@ test('simple arcade creation uses a shorter bounded run budget without affecting
   assert.equal(quick.toolTimeoutMs, 180_000);
   const ordinary = chatAgentPolicy({ message: 'What is Snake?' });
   assert.equal(ordinary.maxRunMs, 1_200_000);
-  assert.equal(ordinary.maxSteps, 100);
+  assert.equal(ordinary.maxSteps, 4);
+  assert.equal(ordinary.maxToolCalls, 2);
 });
 
 
@@ -910,7 +918,7 @@ test('project memory keeps binary asset inventory visible when the text workspac
   assert.ok(memory.content.includes('"sha256":"' + 'd'.repeat(64) + '"'));
 });
 
-test('chat activity replay is attempt-scoped and never returns raw terminal output', () => {
+test('chat activity replay is attempt-scoped and returns redacted owner terminal output', () => {
   const events = [{
     eventId: 'activity-event',
     type: 'mission.agent_activity',
@@ -936,7 +944,7 @@ test('chat activity replay is attempt-scoped and never returns raw terminal outp
         {
           index: 3, activityType: 'execution.terminal_output',
           label: 'Linux-steget avslutat · exit 0', tone: 'success',
-          details: { exitCode: 0, stdoutBytes: 20, stderrBytes: 0, stdout: 'SECRET TERMINAL OUTPUT' }
+          details: { exitCode: 0, stdoutBytes: 42, stderrBytes: 0, command: 'node math.test.mjs', stdout: 'All tests passed!\nTOKEN=xai-abcdefghijklmnop\n', stderr: '' }
         }
       ]
     }
@@ -952,8 +960,10 @@ test('chat activity replay is attempt-scoped and never returns raw terminal outp
   assert.equal(activity[0].details.elapsedMs, 30000);
   assert.equal(activity[0].details.stage, 'execution');
   assert.equal(activity[1].details.exitCode, 0);
-  assert.equal(Object.hasOwn(activity[1].details, 'stdout'), false);
-  assert.doesNotMatch(JSON.stringify(activity), /SECRET TERMINAL OUTPUT|must-not-return|hidden|private-token/);
+  assert.equal(activity[1].details.command, 'node math.test.mjs');
+  assert.match(activity[1].details.stdout, /All tests passed!/);
+  assert.match(activity[1].details.stdout, /TOKEN=\[redacted\]/);
+  assert.doesNotMatch(JSON.stringify(activity), /xai-abcdefghijklmnop|must-not-return|hidden|private-token/);
   assert.deepEqual(projectChatActivityFromEvents(events, 120, {
     runId: 'another-run', attemptId: 'attempt-activity'
   }), []);
@@ -1329,6 +1339,37 @@ test('resumed durable chat reloads its mission image from private attachment sto
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test('direct knowledge questions skip the engineering catalog and answer without tools', async () => {
+  const originalFetch = globalThis.fetch;
+  let modelRequestBody = null;
+  globalThis.fetch = async (_url, init) => {
+    modelRequestBody = JSON.parse(init.body);
+    return new Response('data: ' + JSON.stringify({ type: 'response.completed', response: {
+      model: 'grok-4.3',
+      output: [{ type: 'message', content: [{ type: 'output_text', text: 'DNS översätter namn till adresser.' }] }]
+    } }) + '\n\n', { headers: { 'content-type': 'text/event-stream' } });
+  };
+  journalRows.clear(); idempotencyRows.clear(); checkpointRows.clear();
+  try {
+    const chatEnv = { ...env, XAI_API_KEY: 'xai-test-secret', RECEIPT_SIGNING_KEY_CONFIGURED: true };
+    const req = new Request('https://repair.example/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.81', 'x-nyaninja-project-key': projectAccessKey },
+      body: JSON.stringify({
+        clientMessageId: 'guard-client-message-dns-01', missionId: 'guard-mission-dns-0001',
+        message: 'Vad är DNS?', history: [], images: [], webSearch: false, stream: true, projectId: 'a'.repeat(32)
+      })
+    });
+    const result = await handleRepairControlRequest(req, chatEnv);
+    const stream = await result.text();
+    assert.equal(result.status, 200);
+    assert.equal(Array.isArray(modelRequestBody.tools) ? modelRequestBody.tools.length : 0, 0);
+    assert.match(JSON.stringify(modelRequestBody.input), /This turn is a knowledge question/);
+    assert.doesNotMatch(JSON.stringify(modelRequestBody.input), /CAPABILITY-FIRST EXECUTION CONTRACT/);
+    assert.match(stream, /DNS översätter namn till adresser/);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test('public chat runs the durable agent, invokes web search and forwards screenshots to vision', async () => {
   const originalFetch = globalThis.fetch;
   const callsToXai = [];
@@ -1601,6 +1642,7 @@ test('project preview serves saved HTML with an isolated screenshot bridge and s
   assert.match(result.headers.get('content-type'), /text\/html/);
   assert.match(result.headers.get('content-security-policy'), /connect-src 'none'/);
   assert.match(result.headers.get('content-security-policy'), /frame-ancestors 'self'/);
+  assert.match(result.headers.get('content-security-policy'), /cdn\.tailwindcss\.com/);
   const html = await result.text();
   assert.match(html, /src="\/v1\/projects\/[^"]+\/preview-file\/[A-Za-z0-9_-]{43}\/src\/game\.js"/);
   assert.match(html, /nyaninja\.preview\.screenshot/);
@@ -1609,6 +1651,59 @@ test('project preview serves saved HTML with an isolated screenshot bridge and s
   assert.equal(calls.find(call => call[0] === 'getByName')[1], previewProjectId);
 });
 
+
+test('project workspace listing and file reads stay behind the project key and hide sensitive paths', async () => {
+  calls.length = 0;
+  const workspaceCoordinator = {
+    ...stub,
+    async listWorkspaceFiles() {
+      calls.push(['listWorkspaceFiles']);
+      return [
+        { path: 'index.html', sha256: 'a'.repeat(64), version: 1, size: 120 },
+        { path: 'math.js', sha256: 'b'.repeat(64), version: 2, size: 40 },
+        { path: '.env', sha256: 'd'.repeat(64), version: 1, size: 12 }
+      ];
+    }
+  };
+  const workspaceEnv = { ...env, REPAIR_COORDINATOR: { getByName(name) { calls.push(['getByName', name]); return workspaceCoordinator; } } };
+  const denied = await parsed(await handleRepairControlRequest(new Request(
+    'https://repair.example/v1/projects/' + previewProjectId + '/workspace',
+    { method: 'GET' }
+  ), workspaceEnv));
+  assert.equal(denied.status, 401);
+
+  const listed = await parsed(await handleRepairControlRequest(new Request(
+    'https://repair.example/v1/projects/' + previewProjectId + '/workspace',
+    { method: 'GET', headers: { 'x-nyaninja-project-key': projectAccessKey } }
+  ), workspaceEnv));
+  assert.equal(listed.status, 200);
+  assert.equal(listed.body.ok, true);
+  assert.equal(listed.body.revision, 1);
+  assert.deepEqual(listed.body.files.map(file => file.path), ['index.html', 'math.js']);
+
+  const current = await parsed(await handleRepairControlRequest(new Request(
+    'https://repair.example/v1/projects/' + previewProjectId + '/workspace/file?path=math.js',
+    { method: 'GET', headers: { 'x-nyaninja-project-key': projectAccessKey } }
+  ), workspaceEnv));
+  assert.equal(current.status, 200);
+  assert.equal(current.body.file.path, 'math.js');
+  assert.equal(current.body.file.version, 2);
+  assert.match(current.body.file.content, /export function add/);
+
+  const previous = await parsed(await handleRepairControlRequest(new Request(
+    'https://repair.example/v1/projects/' + previewProjectId + '/workspace/file?path=math.js&version=1',
+    { method: 'GET', headers: { 'x-nyaninja-project-key': projectAccessKey } }
+  ), workspaceEnv));
+  assert.equal(previous.status, 200);
+  assert.equal(previous.body.file.version, 1);
+
+  const hidden = await parsed(await handleRepairControlRequest(new Request(
+    'https://repair.example/v1/projects/' + previewProjectId + '/workspace/file?path=.env',
+    { method: 'GET', headers: { 'x-nyaninja-project-key': projectAccessKey } }
+  ), workspaceEnv));
+  assert.equal(hidden.status, 400);
+  assert.equal(hidden.body.error, 'PROJECT_WORKSPACE_PATH_INVALID');
+});
 
 test('project preview resolves relative source files from the same persistent workspace', async () => {
   calls.length = 0;

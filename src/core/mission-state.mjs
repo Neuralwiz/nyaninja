@@ -16,6 +16,7 @@ export const MISSION_ACTIVITY_DETAIL_KEYS = new Set([
   'passedMechanics', 'failedMechanics', 'notRunMechanics',
   'sourceMutationCount', 'errorCount', 'canvasCount', 'missionCount', 'messageCount', 'memoryBackfillComplete', 'toolName', 'toolNames', 'toolPurpose',
   'provider', 'model', 'status', 'stage', 'reason', 'stdoutBytes', 'stderrBytes',
+  'command', 'stdout', 'stderr',
   'outputTruncated', 'artifactDigest', 'browserStatus', 'planDigest', 'artifactEvidenceDigest', 'artifactStatus', 'path',
   'action', 'reviewStatus', 'visualFrameChanged', 'verification', 'mechanicResults', 'assetAudit', 'gameQualityDecision', 'requirementContract', 'transition', 'progressed', 'repeated', 'candidateCount', 'selectedCandidateId',
   'budgetUsd', 'spentUsd', 'reservedUsd', 'remainingUsd', 'costUsd', 'budgetReservationUsd', 'costSource',
@@ -25,6 +26,7 @@ export const MISSION_ACTIVITY_DETAIL_KEYS = new Set([
 ]);
 const MISSION_ACTIVITY_USD_KEYS = new Set(['budgetUsd', 'spentUsd', 'reservedUsd', 'remainingUsd', 'costUsd', 'budgetReservationUsd']);
 const MISSION_ACTIVITY_DIGEST_KEYS = new Set(['artifactDigest', 'planDigest', 'artifactEvidenceDigest', 'evidenceSha256', 'experimentSha256', 'targetDigest', 'evaluatorSha256', 'evidenceGraphFingerprint']);
+const MISSION_ACTIVITY_TERMINAL_TEXT_LIMITS = Object.freeze({ command: 2000, stdout: 8000, stderr: 4000 });
 
 export const MISSION_STATES = Object.freeze([
   'accepted', 'understanding', 'planned', 'executing', 'verifying',
@@ -648,8 +650,12 @@ export function reduceMission(current, event) {
               fail('MISSION_ACTIVITY_DETAIL_INVALID');
             }
           } else if (typeof value === 'string') {
-            if (value.length > (key === 'toolPurpose' ? 180 : key === 'path' ? 240 : 120) ||
-                /[\u0000-\u001f\u007f]/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
+            const terminalLimit = MISSION_ACTIVITY_TERMINAL_TEXT_LIMITS[key];
+            const maxLength = terminalLimit ?? (key === 'toolPurpose' ? 180 : key === 'path' ? 240 : 120);
+            const blocked = terminalLimit
+              ? /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/
+              : /[\u0000-\u001f\u007f]/;
+            if (value.length > maxLength || blocked.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
             if (MISSION_ACTIVITY_DIGEST_KEYS.has(key) && !/^[a-f0-9]{64}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
             if (key === 'reason' && !/^[A-Z0-9_.:-]{1,100}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
             if (key === 'costSource' && !['provider', 'conservative_estimate'].includes(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');

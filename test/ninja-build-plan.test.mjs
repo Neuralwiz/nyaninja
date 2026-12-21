@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { createNinjaBuildPlan, ninjaBuildCommand, runNinjaBuildPlan, classifyNinjaBuildFailure, validateNinjaBuildArtifactBundle, selectBuildRoot, filesForBuildRoot } from '../src/build/ninja-build-plan.mjs';
+import { createNinjaBuildPlan, ninjaBuildCommand, runNinjaBuildPlan, classifyNinjaBuildFailure, validateNinjaBuildArtifactBundle, selectBuildRoot, filesForBuildRoot, workspaceHasBuildTarget } from '../src/build/ninja-build-plan.mjs';
 
 const runtimeProfile = (npmVersion = '11.6.2') => {
   const body = {
@@ -433,6 +433,9 @@ test('standalone HTML may load its own project scripts by relative path, never m
   const html = '<!doctype html><html><head><title>Ash</title></head><body><canvas></canvas><script src="nyaninja-kit.js"></script><script src="./game.js?v=2"></script></body></html>';
   const files = [{ path: 'index.html', content: html }, { path: 'nyaninja-kit.js', content: 'window.NyaKit={};' }, { path: 'game.js', content: 'void 0;' }];
   assert.equal(createNinjaBuildPlan({ files }).mode, 'standalone_html');
+  assert.equal(createNinjaBuildPlan({ files: [{ path: 'index.html', content: '<!doctype html><html><head><script src="https://cdn.tailwindcss.com/"></script></head><body></body></html>' }] }).mode, 'standalone_html');
+  assert.equal(workspaceHasBuildTarget([{ path: 'math.js' }, { path: 'math.test.mjs' }]), false);
+  assert.equal(workspaceHasBuildTarget([{ path: 'index.html' }]), true);
   for (const bad of ['<script src="missing.js"></script>', '<script src="https://cdn.example/x.js"></script>', '<script src="//cdn.example/x.js"></script>', '<script src="../secret.js"></script>']) {
     const page = '<html><body>' + bad + '</body></html>';
     assert.throws(() => createNinjaBuildPlan({ files: [{ path: 'index.html', content: page }, ...files.slice(1)] }), /BUILD_STANDALONE_HTML_EXTERNAL_DEPENDENCY/);

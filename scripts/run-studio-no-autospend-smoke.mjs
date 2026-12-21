@@ -1,6 +1,6 @@
 // Studio "nothing spends credits by itself" smoke. Serves the real Studio files with a scripted server
 // and drives them in a real browser. It proves the owner's complaint cannot recur:
-//   * a normal page load stays on the clean start screen even when an older run exists; an explicit mission link opens its paused card,
+//   * a reload restores the confirmed open conversation without starting a paid run; an explicit mission link opens its paused card,
 //   * a run that is still live on the server is only followed, with a visible "Stoppa" that really stops it,
 //   * a preview runtime error is offered for inspection and starts nothing until clicked,
 //   * "Fortsätt" and "Undersök felet" each start exactly one request, carrying project, mission and message id,
@@ -105,18 +105,20 @@ async function open(scenario, { viewport = { width: 1280, height: 860 }, seed = 
   return { page, context, errors };
 }
 
-// 1. A normal visit never silently restores an old conversation or starts recovery.
+// 1. Reload restores the confirmed conversation and still starts no paid run.
 {
   const { page, context, errors } = await open('paused');
-  await page.waitForTimeout(1200);
-  const fresh = await page.evaluate(() => ({
-    empty: !document.querySelector('#chatLog').classList.contains('active') && document.querySelectorAll('.chat-message').length === 0,
+  await page.waitForSelector('.paused-run', { timeout: 10000 });
+  const restored = await page.evaluate(() => ({
+    active: document.querySelector('#chatLog').classList.contains('active'),
+    messages: document.querySelectorAll('.chat-message').length,
     pausedCard: Boolean(document.querySelector('.paused-run')),
-    composer: document.querySelector('#commandForm').dataset.mode
+    composer: document.querySelector('#commandForm').dataset.mode,
+    mission: new URLSearchParams(location.search).get('mission')
   }));
-  check('a normal visit stays on the clean start screen despite an older saved run', fresh.empty && !fresh.pausedCard && fresh.composer === 'idle', JSON.stringify(fresh));
-  check('a normal visit performs no recovery or paid chat request', state.chatPosts.length === 0 && state.livePolls === 0, JSON.stringify({ posts: state.chatPosts.length, livePolls: state.livePolls }));
-  check('no page errors (fresh start)', errors.length === 0, errors.join(' | '));
+  check('reload restores the confirmed open conversation', restored.active && restored.messages > 0 && restored.pausedCard && restored.mission === 'm-ashen', JSON.stringify(restored));
+  check('restoring the conversation performs no recovery or paid chat request', state.chatPosts.length === 0, JSON.stringify({ posts: state.chatPosts.length, livePolls: state.livePolls }));
+  check('no page errors (restored visit)', errors.length === 0, errors.join(' | '));
   await context.close();
 }
 
