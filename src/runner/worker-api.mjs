@@ -1159,6 +1159,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   // "Skapa ett spel" does not match, and a failed doctor check stores nothing.
   // The turn still falls through to the normal mission persist and lease settlement.
   let chatAssetTurn = null;
+  let chatAssetPrelude = null;
   if (projectCoordinator && missionId && missionRunStarted && typeof env.GAME_ASSETS?.put === 'function' && !images.length) {
     renewMissionLease();
     try {
@@ -1197,7 +1198,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           doctor: produced.chatAsset?.doctor ?? null,
           gameObjectId: produced.bind?.gameObjectId ?? null
         });
-        chatAssetTurn = {
+        const assetTurn = {
           status: produced.status,
           answer: produced.answer,
           chatAsset: produced.chatAsset,
@@ -1212,6 +1213,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             ? ['Fortsätt utveckla spelet med den här modellen', 'Gör rörelserna tyngre och mer hotfulla']
             : produced.chatAsset ? ['Gör den dubbelt så stor och ge den fyra armar', 'Gör rörelserna tyngre och mer hotfulla', 'Använd den i spelet'] : []
         };
+        if (produced.continueMission === true) chatAssetPrelude = assetTurn;
+        else chatAssetTurn = assetTurn;
       }
     } catch (error) {
       liveEmit({ type: 'chat.asset_failed', reason: String(error?.message ?? 'CHAT_ASSET_FAILED').slice(0, 120) });
@@ -4713,6 +4716,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       role: 'system',
       content: renderCurrentProjectTask(currentProjectTask, { revision: chatWorkspaceRevision, fileCount: chatWorkspaceFileCount })
     }] : []),
+    ...(chatAssetPrelude ? [{
+      role: 'system',
+      content: 'CHAT ASSET STEP ALREADY RAN. ' + chatAssetPrelude.answer +
+        ' Continue the rest of the owner request with the available tools. Binding or storing a model is not gameplay proof.'
+    }] : []),
     ...(projectCoordinator ? missionContext.history : (Array.isArray(body.history) ? body.history.slice(-8) : [])),
     ...(images.length ? [{
       role: 'user',
@@ -4886,6 +4894,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         }] };
         emit({ type: 'build.closing_retest_failed', reason });
       } finally { closingRetestRequested = false; }
+    }
+    if (chatAssetPrelude) {
+      result = {
+        ...result,
+        chatAsset: chatAssetPrelude.chatAsset ?? result.chatAsset ?? null,
+        receipts: [...(chatAssetPrelude.receipts ?? []), ...(result.receipts ?? [])]
+      };
     }
   }
   } finally {

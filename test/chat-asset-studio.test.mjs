@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import vm from 'node:vm';
-import { chatAssetIntent } from '../src/core/chat-asset-intent.mjs';
+import { chatAssetIntent, chatAssetMessageContinuesMission } from '../src/core/chat-asset-intent.mjs';
 import { creatureGraphFromBrief, validateCreatureGraph } from '../src/core/creature-graph.mjs';
 import { inspectChatAssetGlb } from '../src/core/chat-asset-doctor.mjs';
 import { produceChatAsset } from '../src/core/chat-asset-produce.mjs';
@@ -28,6 +28,11 @@ test('chat asset intent leaves game and image requests on their existing routes'
   assert.equal(chatAssetIntent('Gör honom dubbelt så stor och ge honom fyra armar.', { focus: true })?.action, 'modify');
   assert.equal(chatAssetIntent('Ändra modellen mdl-abc123 och gör den mindre.', { focus: true })?.action, 'modify');
   assert.equal(chatAssetIntent('Skapa en ny modell av en slutboss.', { focus: true })?.action, 'create');
+  assert.equal(chatAssetIntent('Använd den i Eldkrona.', { focus: true })?.action, 'use');
+  assert.equal(chatAssetIntent('Använd den i Eldkrona.', { focus: true })?.project, 'Eldkrona');
+  assert.equal(chatAssetIntent('Använd webbläsaren och öppna apple.com.', { focus: true }), null);
+  assert.equal(chatAssetMessageContinuesMission('Använd den i Eldkrona och fortsätt utveckla spelet.'), true);
+  assert.equal(chatAssetMessageContinuesMission('Använd den sparade bossen i Askvakt.'), false);
 });
 
 test('a Diablo boss is an armored humanoid, and tentacle horror stays an explicit recipe', () => {
@@ -158,6 +163,23 @@ test('using a stored model binds the exact hash into the matching open game', as
   assert.equal(writes.some(item => item.path === 'assets/bound-models.json' && item.content.includes(created.chatAsset.sha256)), true);
   assert.equal(writes.some(item => item.path === 'bound-model.js' && item.content.includes('SHA-256') && item.content.includes('assets/bound-models.json')), true);
   assert.equal(writes.some(item => item.path === 'index.html' && item.content.includes('bound-model.js')), true);
+  assert.equal(bound.continueMission, false);
+
+  const continued = await produceChatAsset({
+    message: 'Använd den i Eldkrona och fortsätt utveckla spelet.',
+    assets: saved,
+    projectId: 'a'.repeat(32),
+    ownerGoal: 'Fortsätt utveckla Eldkrona.',
+    files: [{ path: 'index.html', content: '<html><head><title>Eldkrona</title></head><body><canvas id="game"></canvas></body></html>' }],
+    putProjectAsset,
+    readProjectAssetBytes: async asset => saved.find(item => item.assetId === asset.assetId).bytes,
+    writeWorkspaceFile: async input => {
+      writes.push(input);
+      return { path: input.path, sha256: createHash('sha256').update(input.content).digest('hex'), version: 1 };
+    }
+  });
+  assert.equal(continued.chatAsset.bound, true);
+  assert.equal(continued.continueMission, true);
 
   const mismatch = await produceChatAsset({
     message: 'Använd den sparade bossen i Askvakt.',

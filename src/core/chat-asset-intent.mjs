@@ -47,8 +47,10 @@ export function chatAssetIntent(value, { focus = false } = {}) {
   if (object != null && IMAGE_OBJECT.test(object.split(/\s+/).slice(0, 4).join(' ')) && !ASSET_CONTEXT.test(v)) return null;
 
   if (W('spara|save').test(v) && W('bibliotek|library|version|den|modellen|asset').test(v) && focus) return { action: 'save' };
-  if (W('använd|use|lägg in|bind').test(v) && W('spel|game|projekt|project|askvakt|boss|fiende|enemy').test(v) && focus) {
-    return { action: 'use', project: (v.match(/\b(?:i|in)\s+([A-Za-zÅÄÖåäö0-9_-]{2,40})/u) || [])[1] || null };
+  // A stored model can be used in any named project. Do not require a hardcoded game title.
+  const MODEL_REF = W('den|det|modellen|model|asset(?:en)?|glb|bossen|boss|fienden|enemy|honom|henne|it|him|her|the model|the boss');
+  if (focus && W('använd(?:a)?|use|lägg in|bind|sätt in|placera|put').test(v) && (MODEL_REF.test(v) || ASSET_CONTEXT.test(v))) {
+    return { action: 'use', project: (v.match(/\b(?:i|in|till|into)\s+([A-Za-zÅÄÖåäö0-9][A-Za-zÅÄÖåäö0-9_-]{1,39})/u) || [])[1] || null };
   }
   if (W('jämför|compare').test(v) && focus) return { action: 'compare' };
 
@@ -69,4 +71,11 @@ export function chatAssetIntent(value, { focus = false } = {}) {
     if (CREATURE.test(v) || BOSS.test(v) || ASSET_CONTEXT.test(v)) return { action: 'create' };
   }
   return null;
+}
+
+const FURTHER_WORK = /\b(?:fortsätt(?:a)?|continue|utveckla|develop|förbättra|improve|reparera|repair|fixa|vidare|bygg vidare)\b/i;
+
+/** A pure asset turn can finish locally. Extra development work still belongs to the Operator. */
+export function chatAssetMessageContinuesMission(message) {
+  return FURTHER_WORK.test(String(message || ''));
 }

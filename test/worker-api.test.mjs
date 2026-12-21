@@ -4680,6 +4680,78 @@ test('a stored chat model is bound into the matching open game without claiming 
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test('a bind request that also asks to continue developing stays on the Operator', async () => {
+  const originalFetch = globalThis.fetch;
+  let requests = 0;
+  const saved = [];
+  const writes = [];
+  const objects = new Map();
+  const html = '<html><head><title>Eldkrona</title></head><body><canvas id="game"></canvas><script src="game.js"></script></body></html>';
+  const coordinator = {
+    ...stub,
+    async listMissionEvents() { return [{ seq: 1, type: 'mission.accepted', payload: { goal: 'Fortsätt utveckla Eldkrona.' } }]; },
+    async listProjectAssets() { return saved; },
+    async putProjectAsset(input) {
+      const sha256 = createHash('sha256').update(input.bytes).digest('hex');
+      const row = { ...input, sha256, objectKey: 'obj-' + sha256, version: 1, updatedAt: new Date().toISOString() };
+      objects.set(row.objectKey, input.bytes);
+      const index = saved.findIndex(item => item.assetId === row.assetId);
+      if (index >= 0) saved[index] = row;
+      else saved.push(row);
+      return row;
+    },
+    async getProjectAsset({ assetId }) { return saved.find(item => item.assetId === assetId) ?? null; },
+    async getWorkspaceReferenceSnapshot() {
+      return { revision: 1, files: [{ path: 'index.html', content: html }, { path: 'game.js', content: 'window.Eldkrona = true;' }] };
+    },
+    async deleteProjectAsset() { throw new Error('UNEXPECTED_ASSET_DELETE'); },
+    async writeWorkspaceFile(input) {
+      writes.push(input);
+      return { path: input.path, sha256: createHash('sha256').update(input.content).digest('hex'), version: 1, created: input.mode === 'create' };
+    },
+    async getWorkspaceSnapshot() { return { revision: 2, files: [] }; }
+  };
+  try {
+    globalThis.fetch = async () => { requests++; throw new Error('MODEL_SHOULD_NOT_RUN'); };
+    const created = await handleRepairControlRequest(new Request('https://repair.example/api/chat', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-nyaninja-project-key': projectAccessKey, 'cf-connecting-ip': '198.51.100.145' },
+      body: JSON.stringify({ projectId: 'e'.repeat(32), missionId: 'd'.repeat(32),
+        message: 'Skapa en riktigt snygg modell av en slutboss som skulle passa i ett Diablo-liknande spel.',
+        clientMessageId: 'chat-asset-boss-turn-0003', webSearch: false })
+    }), { ...env, XAI_API_KEY: 'test', RECEIPT_SIGNING_KEY_CONFIGURED: true,
+      GAME_ASSETS: { put: async () => ({}), get: async key => {
+        const bytes = objects.get(key);
+        return bytes ? { arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) } : null;
+      } },
+      REPAIR_COORDINATOR: { getByName: () => coordinator } });
+    assert.equal(created.status, 200);
+    await created.text();
+    assert.equal(saved.length, 1);
+    globalThis.fetch = async () => {
+      requests++;
+      return new Response('data: ' + JSON.stringify({ type: 'response.completed', response: {
+        model: 'grok-4.7', output: [{ type: 'message', content: [{ type: 'output_text', text: 'Jag fortsätter utveckla Eldkrona efter bindningen.' }] }]
+      } }) + '\n\n', { headers: { 'content-type': 'text/event-stream' } });
+    };
+    const used = await handleRepairControlRequest(new Request('https://repair.example/api/chat', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-nyaninja-project-key': projectAccessKey, 'cf-connecting-ip': '198.51.100.146' },
+      body: JSON.stringify({ projectId: 'e'.repeat(32), missionId: 'd'.repeat(32),
+        message: 'Använd den i Eldkrona och fortsätt utveckla spelet.',
+        clientMessageId: 'chat-asset-boss-bind-continue-0001', webSearch: false })
+    }), { ...env, XAI_API_KEY: 'test', RECEIPT_SIGNING_KEY_CONFIGURED: true,
+      GAME_ASSETS: { put: async () => ({}), get: async key => {
+        const bytes = objects.get(key);
+        return bytes ? { arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) } : null;
+      } },
+      REPAIR_COORDINATOR: { getByName: () => coordinator } });
+    const stream = await used.text();
+    assert.equal(used.status, 200);
+    assert.equal(requests > 0, true);
+    assert.match(stream, /bunden till det öppna spelet|CHAT ASSET STEP ALREADY RAN|fortsätter utveckla Eldkrona/);
+    assert.equal(writes.some(item => item.path === 'bound-model.js'), true);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test('a later failure, source edit, incomplete sync or echoed command cannot support a test claim', async()=>{
   const policy=chatAnswerPolicy();
   const pass={kind:'tool',name:'terminal_exec',status:'ok',input:{command:'npm test'},output:{exitCode:0,success:true}};
