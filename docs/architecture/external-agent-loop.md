@@ -55,3 +55,5 @@ NYANINJA_PROJECT_ID=... NYANINJA_AGENT_GRANT=... \
 ```
 
 The owner project key remains available for minting grants. Neither credential is a Worker secret and neither must be committed.
+
+Production `nyaninja.cryptchat.chat` sits behind Cloudflare Access. The clients send `redirect: 'manual'` and treat an Access login redirect or HTML body as `PRODUCTION_ACCESS_REQUIRED`. That outcome is `blocked` / `liveModelAutonomy: not_run`. A login page is not a chat receipt, credit balance or verification result.

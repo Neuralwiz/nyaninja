@@ -15,6 +15,7 @@ import {
   createLocalSourceObserver,
   identifyInvestigationObject,
   independentlyVerifyInvestigation,
+  lineDefinesInvestigatedSymbol,
   runInvestigation
 } from '../src/reality/investigation-runtime.mjs';
 import { classifyEvidenceLayers } from '../src/reality/evidence-layers.mjs';
@@ -71,7 +72,51 @@ test('investigation object identification is generic across routes and symbols',
   assert.equal(identifyInvestigationObject('Find GET /api/credits').query, "pathname === '/api/credits'");
   assert.equal(identifyInvestigationObject('Find the RunJournal class').locator, 'RunJournal');
   assert.equal(identifyInvestigationObject('Find the RunJournal class in the current repository').locator, 'RunJournal');
+  assert.equal(identifyInvestigationObject('Find the function runAgent').locator, 'runAgent');
+  assert.equal(identifyInvestigationObject('Find composeObservationWorkingSet class function handler symbol').locator, 'composeObservationWorkingSet');
   assert.equal(identifyInvestigationObject('Observe live GET https://nyaninja.cryptchat.chat/health').kind, 'web_page');
+});
+
+test('investigation locates registered tool names and reports truncated source lists', async () => {
+  const root = await fixtureRoot();
+  await writeFile(join(root, 'src/runner/worker-api.mjs'),
+    "if (url.pathname === '/health' && request.method === 'GET') {\n  return health();\n}\n" +
+    "registry.register({\n  name: 'product_source_checkout',\n  execute: async () => ({ ok: true })\n});\n" +
+    "// product_source_checkout is mentioned here without being registered\n");
+  for (let index = 0; index < 120; index += 1) {
+    await writeFile(join(root, 'src/core/generated-' + String(index).padStart(3, '0') + '.mjs'), 'export const n = ' + index + ';\n');
+  }
+  const observer = createLocalSourceObserver({ root });
+  const listing = await observer.list('src/');
+  assert.equal(listing.truncated, true);
+  assert.equal(listing.files.length, 100);
+  assert.ok(listing.fileCount > 100);
+  assert.equal(lineDefinesInvestigatedSymbol("  name: 'product_source_checkout',", 'product_source_checkout'), true);
+  assert.equal(lineDefinesInvestigatedSymbol('// product_source_checkout is mentioned here without being registered', 'product_source_checkout'), false);
+
+  const journal = new RunJournal({ runId: 'tool-name', projectId: 'project-skill' });
+  const recovered = await runInvestigation({
+    goal: 'Find product_source_checkout',
+    journal, observer, mode: 'recover'
+  });
+  assert.equal(recovered.status, 'completed');
+  assert.equal(recovered.implementation.path, 'src/runner/worker-api.mjs');
+  const verification = await independentlyVerifyInvestigation({
+    goal: 'Find product_source_checkout', result: recovered, observer
+  });
+  assert.equal(verification.status, 'passed');
+
+  const commentOnly = await mkdtemp(join(tmpdir(), 'nyaninja-skill-comment-'));
+  await mkdir(join(commentOnly, 'src/runner'), { recursive: true });
+  await writeFile(join(commentOnly, 'src/runner/notes.mjs'), '// name: \'github_diagnose_source\'\nexport const unused = true;\n');
+  const missed = await runInvestigation({
+    goal: 'Find github_diagnose_source',
+    journal: new RunJournal({ runId: 'comment-only', projectId: 'project-skill' }),
+    observer: createLocalSourceObserver({ root: commentOnly }),
+    mode: 'recover'
+  });
+  assert.equal(missed.status, 'failed');
+  assert.equal(missed.conclusion, 'investigation_unresolved');
 });
 
 test('baseline literal-path investigation fails closed on the health route', async () => {
