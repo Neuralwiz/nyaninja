@@ -130,3 +130,21 @@ test('budget diagnostics distinguish conservative charges from provider charges'
   assert.equal(budget.uncertainSpentMicroUsd, 150_000);
   assert.equal(budget.remainingMicroUsd, 330_000);
 });
+
+test('explicit late provider evidence reconciles expiry once in either direction', () => {
+  for (const actualMicroUsd of [30_000, 180_000]) {
+    let now = 1000;
+    const store = createDurableObjectMissionCostBudgetStore({ storage: storage(), budgetMicroUsd: 300_000, reservationTtlMs: 30_000, now: () => now });
+    const input = { missionId: 'mission-a', reservationId: id(300) };
+    store.reserve(input);
+    now += 30_001;
+    assert.equal(store.get(input).uncertainSpentMicroUsd, 150_000);
+    assert.equal(store.settle({ ...input, actualMicroUsd: 0, costSource: 'estimate' }).duplicate, true);
+    const settled = store.settle({ ...input, actualMicroUsd, costSource: 'provider', outcome: 'completed' });
+    assert.equal(settled.settled, true);
+    assert.equal(settled.budget.spentMicroUsd, actualMicroUsd);
+    assert.equal(settled.budget.uncertainSpentMicroUsd, 0);
+    assert.equal(store.settle({ ...input, actualMicroUsd: 0, costSource: 'provider' }).duplicate, true);
+    assert.equal(store.get(input).spentMicroUsd, actualMicroUsd);
+  }
+});
