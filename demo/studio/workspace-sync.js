@@ -238,7 +238,13 @@
     if (!panel || !toggle) return;
     panel.hidden = !open;
     toggle.setAttribute("aria-expanded", open ? "true" : "false");
-    if (open) { renderPanel(); refreshDevices(); }
+    if (open) {
+      renderPanel();
+      refreshDevices();
+      $("#workspaceSyncClose")?.focus();
+    } else {
+      ($("#studioRail")?.hidden ? $("#studioMenuToggle") : toggle)?.focus();
+    }
   }
 
   function showUnsavedRecovery() {

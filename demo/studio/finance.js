@@ -3,7 +3,7 @@ const STATUS = {
   ready: "Redo", attention: "Behöver dig", blocked: "Väntar på underlag",
   waiting: "Väntar", working: "Arbetar", watching: "Bevakar"
 };
-let opened = false, loading = false, timer = null, returnFocus = null;
+let opened = false, loading = false, timer = null;
 
 function context() { return window.nyaNinjaProjectContext || null; }
 function text(tag, className, value) {
@@ -38,17 +38,13 @@ function close() {
   document.querySelector("#financeBackdrop").hidden = true;
   document.querySelector("#financeToggle").setAttribute("aria-expanded", "false");
   clearInterval(timer); timer = null;
-  if (returnFocus && typeof returnFocus.focus === "function") returnFocus.focus();
-  returnFocus = null;
+  document.querySelector("#studioMenuToggle").focus();
 }
 function open() {
-  returnFocus = document.activeElement;
   opened = true;
   document.querySelector("#financePanel").hidden = false;
   document.querySelector("#financeBackdrop").hidden = false;
   document.querySelector("#financeToggle").setAttribute("aria-expanded", "true");
-  const rail = document.querySelector("#studioRail");
-  if (rail && !rail.hidden) document.querySelector("#studioMenuToggle")?.click();
   document.querySelector("#financeClose").focus();
   refresh({ reviewIfEmpty: true });
 }
@@ -58,6 +54,7 @@ function ask(prompt) {
   input.value = prompt;
   input.dispatchEvent(new Event("input", { bubbles: true }));
   close();
+  showChatSurface();
   input.focus();
 }
 function render(state) {

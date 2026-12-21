@@ -60,6 +60,17 @@ function decl(selector, property, media = null) {
   return matches.length ? matches.at(-1).props.get(property) : undefined;
 }
 
+test("standalone pages keep the Studio palette even when packaged without the shell", async () => {
+  const tokens = ["--ink-0", "--ink-1", "--ink-2", "--ink-3", "--line-1", "--line-2", "--line-3",
+    "--text-1", "--text-2", "--text-3", "--text-4", "--primary", "--accent"];
+  for (const file of ["connections.css", "robot/robot.css", "robot/lab/lab.css"]) {
+    const { rules } = readCssRules(await readFile(new URL(`../demo/studio/${file}`, import.meta.url), "utf8"));
+    const root = rules.find(rule => rule.selector === ":root" && !rule.media);
+    for (const token of tokens) {
+      assert.equal(root.props.get(token), decl(":root", token), `${file}: ${token}`);
+    }
+  }
+});
 
 test("Studio loads its deferred application script as a separate asset", () => {
   const scripts = [...markup.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];

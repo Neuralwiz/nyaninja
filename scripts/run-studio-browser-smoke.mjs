@@ -16,6 +16,8 @@ const assets = new Map([
   ['/studio.css', ['studio.css', 'text/css; charset=utf-8']],
   ['/favicon.svg', ['favicon.svg', 'image/svg+xml']],
   ['/studio.js', ['studio.js', 'text/javascript; charset=utf-8']],
+  ['/workspace-sync.js', ['workspace-sync.js', 'text/javascript; charset=utf-8']],
+  ['/assets.js', ['assets.js', 'text/javascript; charset=utf-8']],
   ['/credits.js', ['credits.js', 'text/javascript; charset=utf-8']],
   ['/finance.js', ['finance.js', 'text/javascript; charset=utf-8']],
   ['/finance.css', ['finance.css', 'text/css; charset=utf-8']],
@@ -92,6 +94,9 @@ try {
         scene: rect('#gameRoom'),
         header: rect('#studioHeader'),
         identity: rect('.identity'),
+        composer: rect('#commandForm'),
+        starters: rect('.starters'),
+        attachment: rect('#attachScreenshot'),
         send: rect('.send'),
         sendWhiteSpace: getComputedStyle(document.querySelector('.send')).whiteSpace,
         stylesheetLoaded: [...document.styleSheets].some(sheet => sheet.href?.endsWith('/studio.css')),
@@ -107,6 +112,11 @@ try {
     assert.ok(metrics.operator && metrics.operator.width <= viewport.width, viewport.name + ': Operator exceeds viewport');
     assert.ok(metrics.header && metrics.header.height <= viewport.height, viewport.name + ': header exceeds viewport');
     assert.ok(metrics.identity && metrics.identity.y >= metrics.header.bottom + 4, viewport.name + ': identity overlaps the header');
+    assert.ok(metrics.composer.x >= 12 && metrics.composer.right <= viewport.width - 12, viewport.name + ': composer lost its gutters');
+    assert.ok(Math.abs(metrics.composer.x - metrics.starters.x) < 1 && Math.abs(metrics.composer.right - metrics.starters.right) < 1,
+      viewport.name + ': shortcuts and composer have different reading widths');
+    assert.ok(metrics.starters.y >= metrics.composer.bottom && metrics.attachment.bottom <= metrics.composer.bottom,
+      viewport.name + ': starter or attachment overlaps the composer edge');
     assert.ok(metrics.send && metrics.send.height <= 48, viewport.name + ': send button is too tall');
     if (viewport.width <= 700) assert.ok(metrics.send.height >= 44 && metrics.send.width >= 44, viewport.name + ': send button is below the 44px touch target');
     assert.equal(metrics.sendWhiteSpace, 'nowrap', viewport.name + ': send label may wrap');
@@ -122,6 +132,10 @@ try {
     }
     const screenshot = viewport.name + '.png';
     await page.screenshot({ path: resolve(OUTPUT, screenshot), fullPage: false, animations: "disabled" });
+    await page.locator('.starter').first().click();
+    assert.ok(await page.locator('#commandInput').evaluate(input => input.value && document.activeElement === input),
+      viewport.name + ': shortcut should leave an editable draft');
+    assert.equal(await page.locator('.chat-message').count(), 0, viewport.name + ': shortcut sent a message');
     report.viewports.push({ ...viewport, ...metrics, screenshot });
   }
 
@@ -166,6 +180,7 @@ try {
   assert.ok(split.chat.width >= 480, 'chat keeps a readable column beside Studio');
   await page.screenshot({ path: resolve(OUTPUT, 'desktop-studio-open.png') });
   await page.evaluate(() => document.querySelector('#projectPreview').classList.add('active'));
+  assert.equal(await page.locator('#playChatToggle').isVisible(), false, 'the docked preview already has chat alongside it');
   await page.locator('#expandProjectPreview').click();
   await page.waitForFunction(() => document.querySelector('#studio').classList.contains('play-chat-open'));
   const desktopPlay = await page.evaluate(() => {
@@ -253,6 +268,77 @@ try {
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('#studioToggle').getAttribute('aria-expanded'), 'false', 'Escape did not give the chat back');
   report.interactions.phoneStudio = 'passed';
+
+  // Only the project data is synthetic. Exercise the real file list, wrapping,
+  // selection and search handlers at both sides of the workspace breakpoint.
+  const file = 'src/' + 'nested-folder/'.repeat(6) + 'editor.js';
+  await page.route('**/v1/projects/*/workspace', route => route.fulfill({
+    json: { ok: true, revision: 1, files: [{ path: file, version: 1 }, { path: 'README.md', version: 1 }] }
+  }));
+  await page.route('**/v1/projects/*/workspace/file?*', route => route.fulfill({
+    json: { ok: true, file: { content: 'export const label = "NyaNinja";\n' + 'x'.repeat(140), version: 1 } }
+  }));
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: width === 320 ? 568 : 844 });
+    await page.goto(baseUrl, { waitUntil: 'load' });
+    await page.keyboard.press('Control+b');
+    await page.locator('#workspaceFileSearch').waitFor();
+    await page.keyboard.press('Control+p');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'workspaceFileSearch');
+    await page.keyboard.type('editor');
+    await page.locator('#workspaceFileList button').click();
+    await page.locator('#workspaceFileView .workspace-line').first().waitFor();
+    const geometry = await page.evaluate(() => {
+      const box = selector => document.querySelector(selector).getBoundingClientRect();
+      const list = box('#workspaceFileList'), view = box('#workspaceFileView');
+      return {
+        fills: Math.abs(box('#workspacePanel').width - box('#gameRoom').width) <= 1,
+        fits: ['#workspaceFilesPane', '#workspaceFileList', '#workspaceFileView'].every(selector => {
+          const el = document.querySelector(selector);
+          return el.scrollWidth <= el.clientWidth + 1;
+        }),
+        beside: list.right <= view.left, above: list.bottom <= view.top
+      };
+    });
+    assert.ok(geometry.fills && geometry.fits && (width > 700 ? geometry.beside : geometry.above), JSON.stringify({ width, geometry }));
+    await page.screenshot({ path: resolve(OUTPUT, `files-${width}.png`), animations: 'disabled' });
+    await page.locator('#workspaceTabFiles').focus();
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await page.locator('#workspaceFilesPane').isVisible(), false, 'hidden file tree must not overlap the diff');
+    assert.equal(await page.locator('#workspaceDiffPane').isVisible(), true);
+    await page.keyboard.press('End');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'workspaceTabPreview', 'skip unavailable progress');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'studioToggle');
+  }
+  report.interactions.workspaceFiles = 'passed';
+
+  // A tool sits above the phone workspace. Escape dismisses just that tool,
+  // while asking a question must reveal the composer behind the workspace.
+  await page.locator('#studioToggle').click();
+  async function openTool(id) {
+    await page.locator('#studioMenuToggle').click();
+    if (!await page.locator('#' + id).isVisible()) await page.locator('.rail-tools summary').click();
+    await page.locator('#' + id).click();
+  }
+  for (const tool of ['workspaceSync', 'assetLibrary', 'finance']) {
+    await openTool(tool + 'Toggle');
+    const focused = () => page.evaluate(() => document.activeElement.id);
+    assert.equal(await focused(), tool + 'Close');
+    await page.keyboard.press('Shift+Tab');
+    assert.ok(await page.evaluate(() => document.activeElement.closest('[role="dialog"]') !== null));
+    await page.keyboard.press('Tab');
+    assert.equal(await focused(), tool + 'Close');
+    await page.keyboard.press('Escape');
+    assert.equal(await focused(), 'studioMenuToggle');
+    assert.equal(await page.locator('#studioToggle').getAttribute('aria-expanded'), 'true');
+  }
+  await openTool('financeToggle');
+  await page.locator('#financeAsk').click();
+  assert.ok(await page.locator('#commandInput').isVisible());
+  assert.ok(await page.locator('#commandInput').evaluate(input => input.value && input === document.activeElement));
+  assert.equal(await page.locator('.chat-message').count(), 0);
+  report.interactions.dialogFocus = 'passed';
 
   assert.deepEqual(pageErrors, [], 'Studio raised uncaught browser errors');
   report.pageErrors = pageErrors;

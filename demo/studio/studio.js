@@ -780,6 +780,7 @@ function renderProgressPanel(){
  const hasPlan=Boolean(progress.plan?.steps?.length),used=[...progress.used];
  const hasLive=Boolean(progress.shot),hasBrowser=progress.browserSteps.length>0,hasSources=progress.sources.length>0,hasCost=progress.costUsd>0;
  panel.hidden=!hasPlan&&!used.length&&!hasLive&&!hasBrowser&&!hasSources&&!hasCost;
+ workspacePanel.setProgressAvailable(!panel.hidden);
  $("#gameRoom").classList.toggle("has-progress",!panel.hidden);
  // A plan is not a reason to move the chat: it stays inline in the turn, Studio just gets a dot.
  if(hasPlan)studioHasQuietNews();
@@ -1130,6 +1131,7 @@ const workspacePanel=(()=>{
  function hidePreviewOverlay(){
   if(!$("#projectPreview")?.classList.contains("active"))return;
   setPreviewExpanded(false);$("#projectPreview").classList.remove("active");
+  syncPlayChatChrome();
  }
  function setTab(next){
   tab=next;
@@ -1137,6 +1139,7 @@ const workspacePanel=(()=>{
    const on=button.dataset.tab===next;
    button.setAttribute("aria-selected",on?"true":"false");
    button.tabIndex=on?0:-1;
+   if(on&&studioOpen())button.scrollIntoView({block:"nearest",inline:"nearest"});
   }
   $("#workspaceFilesPane").hidden=next!=="files";
   $("#workspaceDiffPane").hidden=next!=="diff";
@@ -1145,7 +1148,7 @@ const workspacePanel=(()=>{
   if(next==="preview"){
    const hasPreview=files.some(file=>file.path==="index.html");
    const empty=$("#workspacePreviewEmpty");if(empty)empty.hidden=hasPreview;
-   if(hasPreview&&previewRevision)$("#projectPreview").classList.add("active");
+   if(hasPreview&&previewRevision){$("#projectPreview").classList.add("active");syncPlayChatChrome();}
   }else hidePreviewOverlay();
  }
  function show(next="files"){
@@ -1219,7 +1222,7 @@ const workspacePanel=(()=>{
   selected=path;markSelected(path);
   const head=$("#workspaceFileHead"),pathLabel=$("#workspaceFilePath"),copy=$("#workspaceFileCopy"),view=$("#workspaceFileView");
   if(head)head.hidden=false;
-  if(pathLabel)pathLabel.textContent=path;
+  if(pathLabel){pathLabel.textContent=path;pathLabel.title=path;}
   const key=path+"@"+workspaceRevision;
   if(!force&&openedKey===key&&view&&!view.hidden&&openedContent)return;
   renderFileView("Läser "+path+"…",{loading:true});
@@ -1259,7 +1262,7 @@ const workspacePanel=(()=>{
    lastDir=dir;
    const item=document.createElement("li");
    const button=document.createElement("button");button.type="button";button.dataset.path=file.path;button.title=file.path;
-   if(dir)button.style.paddingLeft="18px";
+   if(dir)button.className="in-folder";
    const label=document.createElement("span");label.className="workspace-file-name";label.textContent=name;
    const meta=document.createElement("span");meta.className="workspace-file-meta";
    meta.textContent=Number.isSafeInteger(file.version)?"v"+file.version:"";
@@ -1352,7 +1355,7 @@ const workspacePanel=(()=>{
   });
   tabs?.addEventListener("keydown",event=>{
    if(!["ArrowLeft","ArrowRight","Home","End"].includes(event.key))return;
-   const items=[...root.querySelectorAll(".workspace-tab")];
+   const items=[...root.querySelectorAll(".workspace-tab:not([hidden])")];
    const index=items.indexOf(document.activeElement);if(index<0)return;
    event.preventDefault();
    const next=event.key==="Home"?0:event.key==="End"?items.length-1:event.key==="ArrowRight"?(index+1)%items.length:(index-1+items.length)%items.length;
@@ -1365,10 +1368,15 @@ const workspacePanel=(()=>{
   $("#workspaceFileCopy")?.addEventListener("click",()=>copyText(openedContent,$("#workspaceFileCopy")));
  }
  bind();
- return {refresh,recordTerminal,restoreFromActivity,show,openOverview(){
-  if(!$("#progressPanel").hidden&&!$("#projectPreview").classList.contains("active")){panel().hidden=true;return;}
+ function setProgressAvailable(available){
+  $("#workspaceTabProgress").hidden=!available;
+  if(!available&&tab==="progress")setTab("files");
+ }
+ return {refresh,recordTerminal,restoreFromActivity,show,setProgressAvailable,openOverview(){
+  panel().hidden=false;
+  if(!$("#progressPanel").hidden&&!previewSessionActive()){setTab("progress");return;}
   const hasPreview=files.some(file=>file.path==="index.html");
-  panel().hidden=false;setTab(hasPreview||$("#projectPreview").classList.contains("active")?"preview":"files");
+  setTab(hasPreview||previewSessionActive()?"preview":"files");
   if(hasPreview&&Number.isSafeInteger(workspaceRevision)&&workspaceRevision>=1&&!$("#projectPreview").classList.contains("active"))showProjectPreview(workspaceRevision);
  },focusSearch(){show("files");renderFiles();$("#workspaceFileSearch")?.focus();}};
 })();
@@ -1738,6 +1746,12 @@ function sendChatMessage(text){
  input.value=String(text||"").slice(0,4000);fitComposer();form.requestSubmit();
 }
 $("#commandInput").addEventListener("input",fitComposer);fitComposer();
+// Wrapping can change without a keystroke, e.g. when opening the split view.
+let composerWidth=0;
+new ResizeObserver(([entry])=>{
+ const width=entry.contentRect.width;
+ if(width!==composerWidth){composerWidth=width;fitComposer();}
+}).observe($("#commandInput"));
 $("#commandInput").addEventListener("keydown",e=>{
  if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();$("#commandForm").requestSubmit();}
 });
@@ -1833,22 +1847,12 @@ function updateComposerContext(hasImage){
  syncComposerContext();
 }
 function syncComposerContext(){
- const project=$("#contextProject"),chat=$("#contextChat"),image=$("#contextImage"),search=$("#contextSearch");
+ const project=$("#contextProject"),search=$("#contextSearch");
  const headerProject=($("#projectTitle")?.textContent||"").trim();
- const headerChat=($("#headerChatTitle")?.textContent||"").trim();
  if(project){const title=headerProject||"Nytt projekt";project.textContent=title;project.title=title;project.hidden=Boolean(headerProject);}
- if(chat){chat.textContent=headerChat;chat.title=headerChat;chat.hidden=true;}
- if(image){
-  const attached=$("#chatAttachment")?.classList.contains("active");
-  image.hidden=!attached;
-  if(attached){
-   const name=($("#attachmentName")?.textContent||"Bild bifogad").replace(/\s+/g," ").trim()||"Bild bifogad";
-   image.textContent=name;image.title=name;
-  }
- }
  if(search)search.hidden=true;
  const context=$("#composerContext");
- if(context)context.hidden=[project,chat,image,search].every(chip=>!chip||chip.hidden);
+ if(context)context.hidden=[project,search].every(chip=>!chip||chip.hidden);
 }
 function setAttachment(dataUrl,name){
  pendingScreenshot=dataUrl;$("#attachmentPreview").src=dataUrl;$("#attachmentName").textContent=name.slice(0,44);$("#chatAttachment").classList.add("active");updateComposerContext(true);
@@ -3550,7 +3554,9 @@ function setStudioOpen(open,{auto=false}={}){
  const toggle=$("#studioToggle");
  $("#studio").classList.toggle("studio-open",open);
  toggle.setAttribute("aria-expanded",open?"true":"false");
- toggle.setAttribute("aria-label",open?"Dölj arbetsyta":"Visa arbetsyta");
+ const label=open?"Dölj arbetsyta":"Visa arbetsyta";
+ toggle.setAttribute("aria-label",label);
+ toggle.querySelector(".studio-toggle-label").textContent=label;
  $("#studioEmpty").hidden=studioHasContent();
  if(open)delete toggle.dataset.attention;
  else if(!auto)studioDismissed=true;
@@ -3569,7 +3575,15 @@ function showChatSurface(){
  if(previewSessionActive()){setPlayChatOpen(true);return;}
  if(mobileChatQuery.matches&&studioOpen())setStudioOpen(false,{auto:true});
 }
-$("#studioToggle").addEventListener("click",()=>{if(studioOpen())setStudioOpen(false);else{studioDismissed=false;workspacePanel.openOverview();setStudioOpen(true);}});
+function toggleWorkspace(){
+ if(!$("#studioRail").hidden)setStudioMenu(false,{focus:false});
+ if(studioOpen()){setStudioOpen(false);$("#studioToggle").focus();return;}
+ studioDismissed=false;
+ setStudioOpen(true);
+ workspacePanel.openOverview();
+ if(mobileChatQuery.matches)$("#studioClose").focus();
+}
+$("#studioToggle").addEventListener("click",toggleWorkspace);
 $("#studioClose").addEventListener("click",()=>{setStudioOpen(false);$("#studioToggle").focus();});
 // iOS Safari keeps the layout behind the on-screen keyboard and pans the page to the focused field.
 // Follow the visual viewport instead: the chat sits on the keyboard, the studio never scrolls.
@@ -3638,25 +3652,54 @@ setStudioMenu(railPreferredOpen(),{remember:false,focus:false});
 $("#studioMenuToggle").addEventListener("click",()=>setStudioMenu($("#studioRail").hidden));
 $("#studioMenuBackdrop").addEventListener("click",()=>setStudioMenu(false));
 $("#studioRail").addEventListener("click",e=>{
+ // A tool that opened a dialog has already placed focus inside it.
+ if(e.target.closest("button[aria-controls][aria-expanded=true]")&&document.querySelector('[aria-modal="true"]:not([hidden])')){
+  setStudioMenu(false,{focus:false});return;
+ }
  const action=e.target.closest("#gameLibraryToggle,#newMissionButton,#newProjectButton");
  if(!action)return;
  setStudioMenu(false,{focus:false});
  if(action.id==="gameLibraryToggle")$("#gameLibraryClose").focus();
  else{showChatSurface();$("#commandInput").focus();}
 });
+// Panel scripts own opening and closing. Only the frontmost surface should
+// receive Tab or react to an Escape/shortcut intended for that surface.
+function cyclePanelFocus(panel,event){
+ const controls=[...panel.querySelectorAll("button, a[href], input, textarea, select, summary, [tabindex]")]
+  .filter(node=>node.tabIndex>=0&&!node.disabled&&node.getClientRects().length);
+ const first=controls[0],last=controls.at(-1);
+ if(!first)return;
+ if(!controls.includes(document.activeElement)||document.activeElement===(event.shiftKey?first:last)){
+  event.preventDefault();(event.shiftKey?last:first).focus();
+ }
+}
 document.addEventListener("keydown",e=>{
+ if(e.defaultPrevented||e.isComposing)return;
+ const dialog=document.querySelector('[aria-modal="true"]:not([hidden])');
+ if(e.key==="Tab"){
+  const panel=dialog||(!$("#studioRail").hidden?$("#studioRail"):null);
+  if(panel)cyclePanelFocus(panel,e);
+  return;
+ }
+ if(dialog||document.querySelector(".ledger-lightbox"))return;
+ if(e.key==="Escape"&&$("#creditsPanel")?.hidden===false)return;
+ if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="k"&&!$("#studioRail").hidden)setStudioMenu(false,{focus:false});
  if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="k"){e.preventDefault();showChatSurface();$("#commandInput").focus();return;}
- if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="b"){e.preventDefault();if(studioOpen())setStudioOpen(false);else{studioDismissed=false;setStudioOpen(true);}return;}
- if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="p"){e.preventDefault();studioDismissed=false;setStudioOpen(true);workspacePanel.focusSearch();return;}
+ if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="b"){e.preventDefault();toggleWorkspace();return;}
+ if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="p"){
+  e.preventDefault();
+  if(!$("#studioRail").hidden)setStudioMenu(false,{focus:false});
+  studioDismissed=false;setStudioOpen(true);workspacePanel.focusSearch();return;
+ }
  // "/" searches the chats, as in most desktop tools, unless you are typing somewhere.
  if(e.key==="/"&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&!e.target.closest?.("input,textarea,select,[contenteditable]")){
   e.preventDefault();if($("#studioRail").hidden)setStudioMenu(true,{focus:false});$("#missionLibrarySearch").focus();return;}
  if(e.key!=="Escape")return;
+ if(!$("#studioRail").hidden){setStudioMenu(false);return;}
  if(previewSessionActive()&&$("#studio").classList.contains("play-chat-open")&&(playChatViewportIsPhone()||$("#studio").classList.contains("preview-expanded"))){setPlayChatOpen(false);$("#playChatToggle")?.focus();return;}
  if($("#projectPreview").classList.contains("active")){closeProjectPreview();$("#studioToggle").focus();return;}
  if(!$("#gameLibrary").hidden){setGameLibraryOpen(false);$("#studioMenuToggle").focus();return;}
  if(!$("#memoryPanel").hidden){setMemoryOpen(false);$("#commandInput").focus();return;}
- if(!$("#studioRail").hidden){setStudioMenu(false);return;}
  if(studioOpen()){setStudioOpen(false);$("#studioToggle").focus();return;}
 });
 
