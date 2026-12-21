@@ -214,15 +214,15 @@ export function createBrowserTools({
       const stale = staleObservedRef(action);
       if (stale) {
         emit({ type: 'execution.browser_completed', tool: 'browser_act', status: stale.status, success: false });
-        return stale;
+        return { ...stale, nextEvidence: [{ tool: 'browser_snapshot', reason: 'Refresh stale references before retrying' }] };
       }
       const moved = await liveRevalidateTarget(action);
       if (moved) {
         emit({ type: 'execution.browser_completed', tool: 'browser_act', status: moved.status, success: false });
-        return moved;
+        return { ...moved, nextEvidence: [{ tool: 'browser_snapshot', reason: 'Inspect the changed or blocked target before choosing another action' }] };
       }
       if (stagnationGuard.shouldBlock(action)) {
-        const output = { status: 'no_effect', reason: 'BROWSER_STAGNATION_LIMIT', action, url: null, title: null, changes: null, screenshot: null };
+        const output = { status: 'no_effect', reason: 'BROWSER_STAGNATION_LIMIT', action, url: null, title: null, changes: null, screenshot: null, nextEvidence: [{ tool: 'browser_snapshot', reason: 'Find a materially different approach; do not repeat the same action' }] };
         emit({ type: 'execution.browser_completed', tool: 'browser_act', status: output.status, success: false });
         return output;
       }
@@ -242,23 +242,21 @@ export function createBrowserTools({
       const attention = evaluateVisualAttention({
         previous: lastObservation?.visual, current: evidence?.nyaninja?.pixels, diagnostics: afterObservation?.diagnostics, prediction
       });
-      if (afterObservation) {
-        const samePage = Boolean(lastObservation?.url) && afterObservation.url === lastObservation.url;
-        const elements = samePage ? (lastObservation?.elements ?? []) : [];
-        const liveTarget = evidence?.nyaninja?.target;
-        if (samePage && action.ref && liveTarget?.found) {
-          const current = elements.find(element => element.ref === action.ref);
-          if (current) {
-            if (Number.isFinite(liveTarget.x) && Number.isFinite(liveTarget.y)) {
-              current.x = liveTarget.x;
-              current.y = liveTarget.y;
-            }
-            if (typeof liveTarget.name === 'string' && liveTarget.name) current.name = liveTarget.name;
-          }
-        }
-        lastObservation = { ...afterObservation, elements };
-      }
+      // A matching URL does not prove that the DOM survived a mutation (SPA, modal, rerender).
+      // Preserve the actual post-action observation, not old refs relabelled as fresh evidence.
+      lastObservation = afterObservation;
+      // Recommend the cheapest evidence that can resolve the observed uncertainty.
+      // Advisory only: never bypass authorization or automatically spend model credits.
+      const nextEvidence = [];
+      const addEvidence = (tool, reason) => { if (!nextEvidence.some(item => item.tool === tool)) nextEvidence.push({ tool, reason }); };
+      if (verdict.status !== 'ok' || prediction?.status === 'mismatch' || afterObservation?.modalities?.dom_accessibility !== 'observed')
+        addEvidence('browser_snapshot', 'Refresh DOM references and verify the actual result before another action');
+      if (attention?.reason === 'BLACK_FRAME' || afterObservation?.diagnostics?.pageErrors?.length || afterObservation?.diagnostics?.failedRequests?.length)
+        addEvidence('browser_devtools', 'Inspect rendering, runtime or network failures before repeating an action');
+      if (attention?.reason === 'PIXELS_NOT_RUN' && !action.ref)
+        addEvidence('browser_snapshot', 'Obtain visual evidence for a coordinate-based action');
       const output = {
+        nextEvidence,
         status: verdict.status, reason: verdict.reason ?? null, action,
         url: after?.url ?? null, title: after?.title ?? null, changes: verdict.changes ?? null,
         prediction, attention,
@@ -282,6 +280,7 @@ export function createBrowserTools({
       ...(output?.animated ? { note: 'The page animates by itself, so the frame comparison could not judge this action; check the screenshot or game state.' } : {}),
       ...(output?.prediction ? { prediction: { status: output.prediction.status, reason: output.prediction.reason, investigate: output.prediction.investigate } } : {}),
       ...(output?.attention ? { attention: { level: output.attention.level, reason: output.attention.reason, changedRegion: output.attention.changedRegion } } : {}),
+      nextEvidence: output?.nextEvidence ?? [],
       next: output?.reason === 'BROWSER_STAGNATION_LIMIT' ? 'This exact click or navigation just produced no observable change. Do not repeat it; inspect the page and choose a different target or approach.' : output?.prediction?.status === 'mismatch' ? 'The expected result did not happen. Investigate with ' + (output.prediction.investigate ?? []).join(', ') + '; do not report success.' : output?.status === 'ok' ? 'Take browser_snapshot before using refs again if the page changed.' : output?.reason === 'PAGE_CONFIRM_DIALOG' ? 'The page asked for confirmation and was answered no, so nothing happened. If the owner wants it, repeat the same action with acceptDialog: true (it pauses for owner approval).' : output?.reason === 'TARGET_COVERED' ? 'Something lies over the target: dismiss it (e.g. its close or accept button) and retry.' : 'Not achieved. Take browser_snapshot, then choose a different ref, point or approach; do not report success.'
     })) + noticeText(output), output, output?.status !== 'ok' || !output?.action?.ref && ['click', 'hover', 'drag', 'press', 'scroll'].includes(output?.action?.type)),
     toReceiptOutput: ({ output }) => browserReceipt(output)

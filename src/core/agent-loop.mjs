@@ -765,6 +765,17 @@ export async function runAgent({
    while(cursor<allReceipts.length){
     const source=allReceipts[cursor++];
     if(source.kind!=='tool')continue;
+    // Browser uncertainty is carried by durable receipts, not page text.
+    // Only registered diagnostic capabilities are suggested; normal dispatch still owns permissions and budgets.
+    if(source.name==='browser_act'&&Array.isArray(source.output?.nextEvidence)){
+     const candidates=[...new Set(source.output.nextEvidence.map(item=>item?.tool))]
+      .filter(name=>['browser_snapshot','browser_devtools'].includes(name)&&registry.get(name));
+     if(candidates.length){
+      const advice=await record({kind:'strategy',name:'adaptive.evidence_request',status:'ok',
+       input:{sourceReceiptId:source.id},output:{candidates,advisory:true}});
+      messages.push({role:'system',content:'Evidence gap after browser action. Available diagnostic candidates: '+candidates.join(', ')+'. Choose the cheapest relevant observation before retrying. Compare it with existing receipts; use independent read-only tools in parallel only when their inputs and state do not depend on one another. This is not authorization or proof of success. Advice receipt: '+advice.id});
+     }
+    }
     const change=progressLedger.observeStep([source]);
     const [transition]=change.transitions;
     if(!transition)continue;

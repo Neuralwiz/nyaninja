@@ -45,13 +45,13 @@ export function locateClickTarget(observation, query = {}) {
   if (!candidates.length || ((wantedRole === 'canvas' || wantedRole === 'video' || query.allowCanvas === true) && candidates.every(element => !element.name))) {
     const canvas = (candidates[0] && ['canvas', 'video'].includes(candidates[0].role) ? candidates[0] : null) ||
       observation.elements.find(element => ['canvas', 'video'].includes(element.role) && boxCenter(element.box));
-    if (canvas && (wantedRole === 'canvas' || wantedRole === 'video' || query.allowCanvas === true)) {
+    if (canvas && canvas.visible !== false && canvas.enabled !== false && canvas.covered !== true && boxCenter(canvas.box) && (!wantedRef || canvas.ref === wantedRef) && (!wantedRole || canvas.role === wantedRole) && (wantedRole === 'canvas' || wantedRole === 'video' || query.allowCanvas === true)) {
       const point = boxCenter(canvas.box);
       return {
         status: 'ok',
         reason: 'CANVAS_COORDINATE_FALLBACK',
         confidence: 'spatial_only',
-        target: { ref: canvas.ref, role: canvas.role, name: canvas.name, ...point, modalities: ['dom_accessibility', 'pixels'] }
+        target: { ref: canvas.ref, role: canvas.role, name: canvas.name, ...point, modalities: ['dom_accessibility', 'spatial'] }
       };
     }
     return { status: 'no_match', reason: 'TARGET_NOT_IN_OBSERVATION', target: null };
@@ -87,6 +87,8 @@ export function revalidateClickTarget(previous, liveObservation, { maxShiftPx = 
   if (!liveObservation) return { status: 'stale', reason: 'LIVE_OBSERVATION_MISSING' };
   const live = liveObservation.elements?.find(element => element.ref === previous.ref);
   if (!live) return { status: 'stale', reason: 'TARGET_GONE' };
+  if (live.visible === false) return { status: 'blocked', reason: 'TARGET_NOT_VISIBLE' };
+  if (previous.role && live.role && normalize(previous.role) !== normalize(live.role)) return { status: 'stale', reason: 'TARGET_ROLE_CHANGED' };
   if (live.covered) return { status: 'blocked', reason: 'TARGET_COVERED' };
   if (live.enabled === false) return { status: 'blocked', reason: 'TARGET_DISABLED' };
   if (previous.name && live.name && normalize(previous.name) !== normalize(live.name)) {
