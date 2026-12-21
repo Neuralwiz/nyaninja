@@ -132,7 +132,7 @@ export function leftoverPresentedAsCurrent(text, task) {
     const short = String(name).toLowerCase().replace(/-app$/, '');
     return lower.includes(String(name).toLowerCase()) || (short.length >= 3 && lower.includes(short));
   });
-  return !nestedNamed && /\b(?:2d-spel|warden|cinder|aska-vargar|skogsmiljö)\b/i.test(answer);
+  return !nestedNamed && /\b(?:2d-spel|3d-spel|spelprojektet|the game is|game project)\b/i.test(answer);
 }
 
 /** A project-status answer is not allowed until the current surface has been inspected. */

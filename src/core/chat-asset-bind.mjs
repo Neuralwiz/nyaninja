@@ -1,0 +1,363 @@
+/**
+ * Bind one stored chat GLB into the open project workspace.
+ * The bind records the exact asset hash and a loader that fetches those bytes.
+ * It does not claim that the model is drawn, animated in combat, or gameplay-verified.
+ */
+import { createHash } from 'node:crypto';
+import { inspectChatAssetGlb } from './chat-asset-doctor.mjs';
+import { chatAssetIntent } from './chat-asset-intent.mjs';
+
+const CURRENT_PROJECT = /^(spelet|game|projektet|project|det|this)$/i;
+const GAME_PAGE = /(?:^|\/)index\.html$/i;
+const GAME_SCRIPT = /(?:^|\/)(?:game|main)\.(?:js|mjs)$/i;
+const MANIFEST_PATH = 'assets/bound-models.json';
+const LOADER_PATH = 'bound-model.js';
+const SHA256 = /^[a-f0-9]{64}$/;
+
+export function chatAssetGameObjectId(name, assetId) {
+  const slug = String(name || '')
+    .normalize('NFKD')
+    .replace(/[åÅ]/g, 'a').replace(/[äÄ]/g, 'a').replace(/[öÖ]/g, 'o')
+    .replace(/[^\w]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .toLowerCase()
+    .slice(0, 64);
+  if (/^[a-z0-9][a-z0-9._-]{1,63}$/.test(slug)) return slug;
+  return typeof assetId === 'string' && /^[a-z0-9][a-z0-9._-]{1,63}$/.test(assetId) ? assetId : 'chat-model';
+}
+
+function identityTokens(value) {
+  return String(value || '')
+    .normalize('NFC')
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}_-]+/u)
+    .filter(Boolean);
+}
+
+export function openProjectIdentity({ ownerGoal = '', files = [] } = {}) {
+  const parts = [String(ownerGoal || '')];
+  for (const file of Array.isArray(files) ? files : []) {
+    if (typeof file?.path === 'string') parts.push(file.path);
+    if (typeof file?.path === 'string' && GAME_PAGE.test(file.path) && typeof file.content === 'string') {
+      const title = file.content.match(/<title[^>]*>([^<]*)<\/title>/i);
+      if (title) parts.push(title[1]);
+    }
+  }
+  return parts.join('\n');
+}
+
+/** @deprecated Use openProjectIdentity. Kept so older callers still resolve a name. */
+export function openProjectHaystack(input = {}) {
+  return openProjectIdentity(input).toLowerCase();
+}
+
+export function namedProjectMatchesOpenProject(requested, identity) {
+  if (!requested || CURRENT_PROJECT.test(requested)) return true;
+  return identityTokens(identity).includes(String(requested).normalize('NFC').toLowerCase());
+}
+
+export function projectIdentityGoal(ownerGoal = '', message = '') {
+  const goal = String(ownerGoal || '').trim();
+  if (!goal) return '';
+  if (message && goal === String(message).trim()) return '';
+  if (chatAssetIntent(goal, { focus: true })?.action === 'use') return '';
+  return goal;
+}
+
+export function workspaceLooksLikeGame(files = []) {
+  const rows = Array.isArray(files) ? files : [];
+  const page = rows.find(file => typeof file?.path === 'string' && GAME_PAGE.test(file.path));
+  if (!page || typeof page.content !== 'string') return false;
+  if (/<canvas[\s>]/i.test(page.content)) return true;
+  if (rows.some(file => typeof file?.path === 'string' && GAME_SCRIPT.test(file.path))) return true;
+  return rows.some(file => file?.path === MANIFEST_PATH || file?.path === LOADER_PATH);
+}
+
+function webPathOf(path) {
+  return String(path || '').replace(/^public\//, '');
+}
+
+function validBoundModel(model) {
+  return Boolean(
+    model &&
+    typeof model.assetId === 'string' && model.assetId &&
+    typeof model.path === 'string' && model.path &&
+    typeof model.sha256 === 'string' && SHA256.test(model.sha256) &&
+    typeof model.gameObjectId === 'string' && model.gameObjectId
+  );
+}
+
+export function parseBoundModelsManifest(content) {
+  if (typeof content !== 'string' || !content.trim()) return { ok: false, models: [] };
+  try {
+    const parsed = JSON.parse(content);
+    if (parsed?.schema !== 'nyaninja/bound-models/v1' || !Array.isArray(parsed.models)) {
+      return { ok: false, models: [] };
+    }
+    if (!parsed.models.every(validBoundModel)) return { ok: false, models: [] };
+    return { ok: true, models: parsed.models };
+  } catch {
+    return { ok: false, models: [] };
+  }
+}
+
+export function mergeBoundModels(existing, binding) {
+  const next = {
+    assetId: binding.assetId,
+    path: 'public/' + webPathOf(binding.webPath || binding.path),
+    sha256: binding.sha256,
+    gameObjectId: binding.gameObjectId,
+    version: binding.version,
+    clips: binding.clips,
+    doctor: 'passed',
+    gameplay: 'not_run'
+  };
+  const kept = (Array.isArray(existing) ? existing : []).filter(model => model.assetId !== next.assetId);
+  return [...kept, next];
+}
+
+export function boundModelsManifest(bindingOrModels) {
+  const models = Array.isArray(bindingOrModels)
+    ? bindingOrModels
+    : mergeBoundModels([], bindingOrModels);
+  return JSON.stringify({
+    schema: 'nyaninja/bound-models/v1',
+    models
+  }, null, 2) + '\n';
+}
+
+export function boundModelRuntimeSource(binding = {}) {
+  const latest = typeof binding?.sha256 === 'string' ? binding.sha256 : '';
+  return '/* NyaNinja bound model loader. Exact hashes from assets/bound-models.json.' +
+    (latest ? ' Latest ' + latest + '.' : '') +
+    ' Do not regenerate. */\n' +
+    '(function () {\n' +
+    '  var state = { schema: "nyaninja/bound-models/v1", models: [], loaded: false, status: "not_run" };\n' +
+    '  window.__NYANINJA_BOUND_MODELS__ = state;\n' +
+    '  window.__NYANINJA_BOUND_MODEL__ = state;\n' +
+    '  function fail(reason) {\n' +
+    '    state.loaded = false;\n' +
+    '    state.status = "failed";\n' +
+    '    state.reason = String(reason || "BOUND_MODEL_FAILED").slice(0, 80);\n' +
+    '  }\n' +
+    '  function hex(buf) {\n' +
+    '    return Array.from(new Uint8Array(buf)).map(function (b) { return b.toString(16).padStart(2, "0"); }).join("");\n' +
+    '  }\n' +
+    '  function loadOne(spec) {\n' +
+    '    var path = String(spec.path || "").replace(/^public\\//, "");\n' +
+    '    var row = { assetId: spec.assetId, path: path, sha256: spec.sha256, gameObjectId: spec.gameObjectId, loaded: false, status: "not_run" };\n' +
+    '    state.models.push(row);\n' +
+    '    return fetch(path, { cache: "no-store" }).then(function (res) {\n' +
+    '      if (!res.ok) throw new Error("BOUND_MODEL_FETCH_FAILED");\n' +
+    '      return res.arrayBuffer();\n' +
+    '    }).then(function (buf) {\n' +
+    '      var bytes = new Uint8Array(buf);\n' +
+    '      if (bytes.length < 4 || String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]) !== "glTF") throw new Error("BOUND_MODEL_NOT_GLB");\n' +
+    '      if (!crypto || !crypto.subtle) throw new Error("BOUND_MODEL_HASH_UNAVAILABLE");\n' +
+    '      return crypto.subtle.digest("SHA-256", buf).then(function (digest) {\n' +
+    '        if (hex(digest) !== spec.sha256) throw new Error("BOUND_MODEL_HASH_MISMATCH");\n' +
+    '        row.loaded = true;\n' +
+    '        row.status = "loaded";\n' +
+    '        row.bytes = bytes.length;\n' +
+    '        return row;\n' +
+    '      });\n' +
+    '    }).catch(function (error) {\n' +
+    '      row.loaded = false;\n' +
+    '      row.status = "failed";\n' +
+    '      row.reason = String(error && error.message || error).slice(0, 80);\n' +
+    '      throw error;\n' +
+    '    });\n' +
+    '  }\n' +
+    '  fetch("assets/bound-models.json", { cache: "no-store" }).then(function (res) {\n' +
+    '    if (!res.ok) throw new Error("BOUND_MODEL_MANIFEST_FAILED");\n' +
+    '    return res.json();\n' +
+    '  }).then(function (manifest) {\n' +
+    '    var models = manifest && manifest.schema === "nyaninja/bound-models/v1" && Array.isArray(manifest.models) ? manifest.models : [];\n' +
+    '    if (!models.length) throw new Error("BOUND_MODEL_MANIFEST_EMPTY");\n' +
+    '    return Promise.all(models.map(loadOne));\n' +
+    '  }).then(function () {\n' +
+    '    state.loaded = state.models.length > 0 && state.models.every(function (row) { return row.loaded; });\n' +
+    '    state.status = state.loaded ? "loaded" : "failed";\n' +
+    '  }).catch(function (error) {\n' +
+    '    fail(error && error.message || error);\n' +
+    '  });\n' +
+    '})();\n';
+}
+
+function fileByPath(files, path) {
+  return (Array.isArray(files) ? files : []).find(file => file?.path === path) || null;
+}
+
+function fileSha256(file) {
+  if (typeof file?.sha256 === 'string' && SHA256.test(file.sha256)) return file.sha256;
+  if (typeof file?.content === 'string') return createHash('sha256').update(file.content).digest('hex');
+  return null;
+}
+
+function insertBoundModelScript(html) {
+  if (typeof html !== 'string') return null;
+  if (/bound-model\.js/.test(html)) return html;
+  if (/<\/body>/i.test(html)) return html.replace(/<\/body>/i, '<script src="bound-model.js"></script>\n</body>');
+  return html + '\n<script src="bound-model.js"></script>\n';
+}
+
+function rememberWrite(files, path, content) {
+  const current = fileByPath(files, path);
+  if (current) {
+    current.content = content;
+    current.sha256 = createHash('sha256').update(content).digest('hex');
+    return;
+  }
+  files.push({ path, content, sha256: createHash('sha256').update(content).digest('hex') });
+}
+
+async function writeWorkspaceText(writeWorkspaceFile, files, path, content) {
+  const current = fileByPath(files, path);
+  if (current && current.content === content) {
+    return { path, skipped: true, sha256: fileSha256(current) };
+  }
+  const written = await writeWorkspaceFile({
+    path,
+    content,
+    mode: current ? 'replace' : 'create',
+    expectedSha256: current ? fileSha256(current) : null
+  });
+  rememberWrite(files, path, content);
+  return written;
+}
+
+export async function bindChatAssetToOpenGame({
+  focus,
+  meta,
+  requestedProject = null,
+  ownerGoal = '',
+  message = '',
+  files = [],
+  readProjectAssetBytes,
+  putProjectAsset,
+  writeWorkspaceFile
+} = {}) {
+  if (!focus?.assetId || !focus?.sha256 || !focus?.path) {
+    return { status: 'completed_with_caveat', reason: 'CHAT_ASSET_FOCUS_MISSING', answer: 'Ingen sparad modell finns att binda. Inget har ändrats.' };
+  }
+  if (typeof readProjectAssetBytes !== 'function' || typeof putProjectAsset !== 'function' || typeof writeWorkspaceFile !== 'function') {
+    return { status: 'completed_with_caveat', reason: 'CHAT_ASSET_BIND_ADAPTERS_MISSING', answer: meta.name + ' är sparad med hash ' + focus.sha256 + '. Jag kunde inte binda den till spelet i den här körningen.' };
+  }
+  const workspace = (Array.isArray(files) ? files : []).map(file => ({ ...file }));
+  const identity = openProjectIdentity({ ownerGoal: projectIdentityGoal(ownerGoal, message), files: workspace });
+  if (!namedProjectMatchesOpenProject(requestedProject, identity)) {
+    return {
+      status: 'completed_with_caveat',
+      reason: 'CHAT_ASSET_PROJECT_MISMATCH',
+      answer: meta.name + ' är sparad med hash ' + focus.sha256 + '. Det öppna projektet är inte ' + requestedProject + ', så jag har inte bundit modellen dit.'
+    };
+  }
+  const page = fileByPath(workspace, 'index.html');
+  if (!workspaceLooksLikeGame(workspace) || !page || typeof page.content !== 'string') {
+    return {
+      status: 'completed_with_caveat',
+      reason: 'CHAT_ASSET_GAME_WORKSPACE_MISSING',
+      answer: meta.name + ' är sparad med hash ' + focus.sha256 + '. Det öppna projektet har inget spel att binda modellen till ännu.'
+    };
+  }
+
+  const existingManifest = fileByPath(workspace, MANIFEST_PATH);
+  let priorModels = [];
+  if (existingManifest) {
+    const parsed = parseBoundModelsManifest(existingManifest.content);
+    if (!parsed.ok) {
+      return {
+        status: 'completed_with_caveat',
+        reason: 'CHAT_ASSET_MANIFEST_INVALID',
+        answer: meta.name + ' är sparad med hash ' + focus.sha256 + '. Den befintliga bindningslistan är ogiltig, så jag har inte skrivit över tidigare modeller.'
+      };
+    }
+    priorModels = parsed.models;
+  }
+
+  const bytes = await readProjectAssetBytes(focus);
+  if (!(bytes instanceof Uint8Array) || createHash('sha256').update(bytes).digest('hex') !== focus.sha256) {
+    return { status: 'completed_with_caveat', reason: 'CHAT_ASSET_HASH_MISMATCH', answer: 'Den sparade modellens bytes matchar inte den registrerade hashen. Inget har bundits.' };
+  }
+  const doctor = inspectChatAssetGlb(bytes, { category: meta.kind === 'horror' || focus.kind === 'enemy' ? 'boss' : 'character' });
+  if (doctor.status !== 'passed') {
+    return { status: 'completed_with_caveat', reason: 'CHAT_ASSET_DOCTOR_FAILED', answer: 'Den sparade modellen klarar inte Asset Doctor (' + doctor.errors.join(', ') + '). Den bands inte in i spelet.' };
+  }
+
+  const gameObjectId = chatAssetGameObjectId(meta.name, focus.assetId);
+  const rebound = await putProjectAsset({
+    projectId: focus.projectId,
+    scope: focus.scope === 'product' ? 'game' : (focus.scope || 'game'),
+    assetId: focus.assetId,
+    kind: focus.kind,
+    role: focus.role,
+    path: focus.path,
+    binding: { gameObjectId },
+    contentType: focus.contentType,
+    bytes,
+    expectedSha256: focus.sha256
+  });
+  if (rebound?.sha256 !== focus.sha256) {
+    return { status: 'completed_with_caveat', reason: 'CHAT_ASSET_REBIND_HASH_CHANGED', answer: 'Bindningen ändrade modellens hash. Jag stoppade innan spelet skrevs om.' };
+  }
+
+  const webPath = webPathOf(focus.path);
+  const binding = {
+    assetId: focus.assetId,
+    webPath,
+    sha256: focus.sha256,
+    gameObjectId,
+    version: meta.version,
+    clips: doctor.clips
+  };
+  const models = mergeBoundModels(priorModels, binding);
+  const writes = [];
+  try {
+    writes.push(await writeWorkspaceText(writeWorkspaceFile, workspace, MANIFEST_PATH, boundModelsManifest(models)));
+    writes.push(await writeWorkspaceText(writeWorkspaceFile, workspace, LOADER_PATH, boundModelRuntimeSource(binding)));
+    const nextHtml = insertBoundModelScript(page.content);
+    if (nextHtml !== page.content) {
+      writes.push(await writeWorkspaceFile({
+        path: 'index.html',
+        content: nextHtml,
+        mode: 'replace',
+        expectedSha256: fileSha256(page)
+      }));
+      rememberWrite(workspace, 'index.html', nextHtml);
+    }
+  } catch (error) {
+    const written = writes.map(item => item?.path).filter(Boolean);
+    return {
+      status: 'completed_with_caveat',
+      reason: 'CHAT_ASSET_WORKSPACE_WRITE_FAILED',
+      answer: meta.name + ' är sparad med hash ' + focus.sha256 + '. Bindningen till spelets filer misslyckades (' + String(error?.message ?? 'WRITE_FAILED').slice(0, 80) + ')' +
+        (written.length ? ' efter att ' + written.join(', ') + ' redan skrivits' : '') +
+        '. Ett nytt försök kan fortsätta från de filerna. Gameplay är inte verifierat.',
+      writes
+    };
+  }
+
+  return {
+    status: 'completed_with_caveat',
+    reason: null,
+    answer: meta.name + ' är bunden till det öppna spelet med hash ' + focus.sha256 +
+      ' och spelobjektet ' + gameObjectId + '. Spelets laddare hämtar exakt den filen och kontrollerar hashen. Jag har inte verifierat att modellen syns eller används i striden.',
+    chatAsset: {
+      assetId: focus.assetId,
+      path: focus.path,
+      sha256: focus.sha256,
+      version: meta.version,
+      parentId: meta.parentId,
+      name: meta.name,
+      clips: doctor.clips,
+      triangles: doctor.triangles,
+      joints: doctor.joints,
+      doctor: doctor.status,
+      gameObjectId,
+      bound: true,
+      gameplay: 'not_run'
+    },
+    binding,
+    writes
+  };
+}

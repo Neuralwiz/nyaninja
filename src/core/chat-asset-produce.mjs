@@ -6,7 +6,8 @@ import { createHash } from 'node:crypto';
 import { buildAsset, exportGlb } from '../assets/factory/asset-factory-core.js';
 import { creatureGraphFromBrief, validateCreatureGraph } from './creature-graph.mjs';
 import { inspectChatAssetGlb } from './chat-asset-doctor.mjs';
-import { chatAssetIntent } from './chat-asset-intent.mjs';
+import { chatAssetIntent, chatAssetMessageContinuesMission } from './chat-asset-intent.mjs';
+import { bindChatAssetToOpenGame } from './chat-asset-bind.mjs';
 
 const ROLE_PREFIX = 'chat-asset:';
 
@@ -84,45 +85,86 @@ function crackArmor(asset) {
   }
 }
 
-export async function produceChatAsset({ message, assets, projectId, putProjectAsset }) {
+export async function produceChatAsset({
+  message, assets, projectId, putProjectAsset,
+  ownerGoal = '', files = [], readProjectAssetBytes, writeWorkspaceFile,
+  action = null, requestedProject = null
+} = {}) {
   const focus = chatAssetFocusFromInventory(assets, message);
-  const intent = chatAssetIntent(message, { focus: Boolean(focus) });
+  const classified = chatAssetIntent(message, { focus: Boolean(focus) });
+  const intent = action
+    ? { action, project: requestedProject ?? classified?.project ?? null, subject: classified?.subject }
+    : classified;
   if (!intent) return null;
-  if (intent.action === 'unsupported') {
+  if (classified?.action === 'unsupported' && (intent.action === 'create' || intent.action === 'modify')) {
     return {
+      handled: true,
+      status: 'completed_with_caveat',
+      answer: 'Jag kan inte bygga den asseten ännu (' + classified.subject + '). Inget har skapats.',
+      chatAsset: null,
+      continueMission: false
+    };
+  }
+  if (['modify', 'save', 'compare', 'use'].includes(intent.action) && !focus) {
+    return {
+      handled: true,
+      status: 'completed_with_caveat',
+      answer: 'Ingen sparad modell finns att ändra eller binda. Inget har ändrats.',
+      chatAsset: null,
+      continueMission: false
+    };
+  }
+  const continueIfDone = result => {
+    if (!result?.handled) return result;
+    const done = Boolean(result.bind) || result.status === 'completed';
+    return { ...result, continueMission: done && chatAssetMessageContinuesMission(message) };
+  };
+  if (intent.action === 'unsupported') {
+    return continueIfDone({
       handled: true,
       status: 'completed_with_caveat',
       answer: 'Jag kan inte bygga den asseten ännu (' + intent.subject + '). Inget har skapats.',
       chatAsset: null
-    };
+    });
   }
   if (intent.action === 'save') {
     const meta = parseRole(focus.role);
-    return {
+    return continueIfDone({
       handled: true,
       status: 'completed',
       answer: meta.name + ' finns redan i projektets bibliotek som version ' + meta.version + '. Originalet är kvar.',
       chatAsset: publicAsset(focus, meta)
-    };
+    });
   }
   if (intent.action === 'compare') {
     const meta = parseRole(focus.role);
-    return {
+    return continueIfDone({
       handled: true,
       status: 'completed',
       answer: 'Aktuell version är ' + meta.version + (meta.parentId ? '. Föregående version finns kvar som ' + meta.parentId + '.' : '. Det här är första versionen.'),
       chatAsset: publicAsset(focus, meta)
-    };
+    });
   }
   if (intent.action === 'use') {
     const meta = parseRole(focus.role);
-    const where = intent.project ? intent.project : 'det öppna projektet';
-    return {
+    const bound = await bindChatAssetToOpenGame({
+      focus: { ...focus, projectId },
+      meta,
+      requestedProject: intent.project,
+      ownerGoal,
+      message,
+      files,
+      readProjectAssetBytes,
+      putProjectAsset,
+      writeWorkspaceFile
+    });
+    return continueIfDone({
       handled: true,
-      status: 'completed_with_caveat',
-      answer: meta.name + ' är sparad med hash ' + focus.sha256 + '. Jag har inte byggt in den i ' + where + ' ännu. Öppna det spelet och säg till när den ska användas, så binds exakt den här versionen.',
-      chatAsset: publicAsset(focus, meta)
-    };
+      status: bound.status,
+      answer: bound.answer,
+      chatAsset: bound.chatAsset ?? publicAsset(focus, meta),
+      bind: bound.binding ?? null
+    });
   }
 
   const previous = focus ? { ...parseRole(focus.role), recipe: null, category: focus.kind === 'enemy' ? 'boss' : 'character', name: parseRole(focus.role).name } : null;
@@ -136,12 +178,12 @@ export async function produceChatAsset({ message, assets, projectId, putProjectA
   const bytes = exportGlb(asset);
   const doctor = inspectChatAssetGlb(bytes, { category: graph.category });
   if (doctor.status !== 'passed') {
-    return {
+    return continueIfDone({
       handled: true,
       status: 'completed_with_caveat',
       answer: 'Modellen byggdes men klarade inte Asset Doctor (' + doctor.errors.join(', ') + '). Den sparades inte.',
       chatAsset: null
-    };
+    });
   }
   const sha256 = createHash('sha256').update(bytes).digest('hex');
   const version = intent.action === 'modify' && focus ? (parseRole(focus.role).version + 1) : 1;
@@ -181,12 +223,12 @@ export async function produceChatAsset({ message, assets, projectId, putProjectA
   };
   const change = intent.action === 'modify' ? ' Jag gjorde en ny version. Den förra finns kvar.' : '';
   const limits = graph.unsupported.length ? ' ' + graph.unsupported.map(item => item.reason).join(' ') : '';
-  return {
+  return continueIfDone({
     handled: true,
     status: 'completed',
     answer: 'Jag har tagit fram ' + graph.name + ', en mörk spelmodell med rigg och animationer.' + change + limits + '\n\nDu kan rotera, zooma och byta animation i vyn. Säg vad som ska ändras härnäst.',
     chatAsset
-  };
+  });
 }
 
 function previousGraph(focus) {

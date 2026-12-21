@@ -427,6 +427,24 @@ test('unused project assets do not enter the current build gate', () => {
   assert.equal(result.items[1].status, 'unused');
 });
 
+test('a bound chat GLB is referenced when the game loader names its exact path', () => {
+  const sha256 = 'b'.repeat(64);
+  const result = auditProjectAssetUsage({
+    assets: [{
+      assetId: 'mdl-boss', path: 'public/assets/models/mdl-boss.glb', kind: 'enemy',
+      sha256, binding: { gameObjectId: 'the-abyssal-sovereign' }, contentType: 'model/gltf-binary'
+    }],
+    workspaceFiles: [
+      { path: 'index.html', content: '<html><body><script src="bound-model.js"></script></body></html>' },
+      { path: 'bound-model.js', content: 'fetch("assets/models/mdl-boss.glb"); const gameObjectId = "the-abyssal-sovereign";' },
+      { path: 'game.js', content: 'const the_abyssal_sovereign = { id: "the-abyssal-sovereign" };' }
+    ]
+  });
+  assert.equal(result.items[0].sourceReference, 'referenced');
+  assert.equal(result.items[0].binding, 'bound');
+  assert.notEqual(result.items[0].status, 'verified');
+});
+
 test('Godot script and scene sources participate in exact project asset reference discovery', () => {
   const refs = referencedProjectAssetPaths([
     { path: 'scripts/player.gd', content: 'const HERO_TEXTURE = "res://public/assets/hero-main.png"' },
