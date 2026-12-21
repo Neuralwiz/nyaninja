@@ -20,7 +20,7 @@ The deterministic plan compiler validates all generated proposals before a plan 
 
 - `mission_research_independent_verify` recomputes predeclared numeric acceptance criteria from separately supplied observations linked to measured or published evidence. Missing observations or unit mismatches remain unknown; criteria failures are recorded as falsified. It does not authenticate source files or sensor calibration.
 - `mission_research_memory_update` accepts bounded prior cycle receipts and explicit candidate follow-up experiments. It preserves successful, falsified and inconclusive outcomes; turns missing observations/unit mismatches into knowledge gaps; can close explicitly metric-linked gaps after a successful verification; suppresses accidental repeat experiment IDs while allowing justified replications; and ranks candidates by declared gap coverage and budget.
-- Research Memory currently receives prior cycles/receipts as explicit input. Automatic retrieval and hydration from the complete Mission journal history is not yet implemented.
+- Research Memory hydrates independently verified receipts from the current Mission journal when the caller omits prior cycles. Compact journal capsules keep those receipts recoverable after `boundedPayload`. Truncated plan bodies are not reconstructed from model prose.
 
 ## Plan and execution boundary
 

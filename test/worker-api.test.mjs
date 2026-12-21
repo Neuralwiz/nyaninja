@@ -1447,7 +1447,8 @@ test('public chat runs the durable agent, invokes web search and forwards screen
       'game_world_experiment', 'mission_discovery_cycle', 'mission_perception_experiment', 'mission_active_experiment_select',
       'game_ecosystem_experiment', 'mission_habitat_experiment', 'mission_failure_cascade_experiment',
       'mission_model_adequacy_review', 'mission_autonomous_research_plan',
-      'mission_research_independent_verify', 'mission_research_memory_update', 'mission_research_role_protocol'
+      'mission_research_independent_verify', 'mission_research_memory_update', 'mission_research_role_protocol',
+      'mission_research_role_run', 'mission_intelligence_cycle'
     ]) assert.ok(!offeredToolNames.has(name), `ordinary news chat does not expose ${name}`);
     assert.ok(!offeredToolNames.has('mission_research_lifecycle_transition'), 'write-risk lifecycle transitions remain withheld');
     for (const name of ['slot_playtest', 'slot_design_math', 'slot_asset_plan']) {

@@ -31,6 +31,7 @@ import { createResearchResultVerifierTool } from '../core/mission-research-verif
 import { createResearchMemoryTool } from '../core/mission-research-memory-tool.mjs';
 import { createResearchRoleProtocolTool } from '../core/mission-research-role-protocol-tool.mjs';
 import { createResearchRoleRunnerTool } from '../core/mission-research-role-runner-tool.mjs';
+import { createIntelligenceCycleTool } from '../core/mission-intelligence-cycle-tool.mjs';
 import { GAME_MOMENTS_PATH } from '../core/game-moments.mjs';
 import { captureActivePageScreenshot, screenshotDataUrl } from '../core/screenshot-image.mjs';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -3489,16 +3490,18 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     registry.register(createAutonomousResearchTool({ emit }));
     registry.register(createResearchLifecycleTool({ emit }));
     registry.register(createResearchResultVerifierTool({ emit }));
-    registry.register(createResearchMemoryTool({ emit }));
+    registry.register(createResearchMemoryTool({ emit, getJournal: () => runtime.journal }));
     registry.register(createResearchRoleProtocolTool({ emit }));
     registry.register(createResearchRoleRunnerTool({ model: researchRoleModel, emit }));
+    registry.register(createIntelligenceCycleTool({ emit, getJournal: () => runtime.journal, registry }));
     const researchRequested = isMissionResearchRequest(body.message, { ownerGoal });
     const gameSimulationRequested = isGameSimulationRequest(body.message, { ownerGoal });
     for (const name of [
       'game_world_experiment', 'game_ecosystem_experiment', 'mission_discovery_cycle', 'mission_perception_experiment',
       'mission_active_experiment_select', 'mission_habitat_experiment', 'mission_failure_cascade_experiment',
       'mission_model_adequacy_review', 'mission_autonomous_research_plan', 'mission_research_independent_verify',
-      'mission_research_memory_update', 'mission_research_role_protocol', 'mission_research_role_run'
+      'mission_research_memory_update', 'mission_research_role_protocol', 'mission_research_role_run',
+      'mission_intelligence_cycle'
     ]) {
       if (!registry.get(name)) continue;
       const gameLab = name === 'game_world_experiment' || name === 'game_ecosystem_experiment' || name === 'mission_discovery_cycle';
@@ -4368,7 +4371,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       'mission_habitat_experiment', 'mission_failure_cascade_experiment',
       'mission_model_adequacy_review', 'mission_autonomous_research_plan',
       'mission_research_independent_verify', 'mission_research_memory_update',
-      'mission_research_role_protocol', 'mission_research_role_run'
+      'mission_research_role_protocol', 'mission_research_role_run',
+      'mission_intelligence_cycle'
     ]);
     if (missionResearchReadTools.has(tool.name)) {
       if (!projectCoordinator || !missionId || !missionRunStarted) {

@@ -15,7 +15,7 @@ The commercial first target is autonomous software maintenance of a bounded code
 | Observe | `github_diagnose_source` and `github_inspect_public_source` read confirmed-public source. The run journal, progress ledger and observation chain record later faults | Observation is not goal proof. Public blob reads must match the Git blob digest after GitHub's wrapped base64 is decoded |
 | Understand | `execution-recovery.mjs` classifies failed, blocked and unknown outcomes | Diagnosis does not retry or authorize |
 | Plan | `mission-tool-focus.mjs` and `adaptive-strategy.mjs` rank registered tools | Ranking is not permission |
-| Experiment | Mission Twin and evolution cycle can compare bound trials | Not invoked automatically by the chat loop |
+| Experiment | Mission Twin and evolution cycle can compare bound trials. `mission_intelligence_cycle` can hydrate journal-backed Research Memory and record an independent candidate decision | Not an automatic production promotion path. Candidate selection remains review-only |
 | Execute | Agent loop, Mission scheduler, policy and isolated executors | Unknown non-read outcomes stay unknown |
 | Verify | `closed_loop.decision` reads independent Mission verification from the current run journal | A successful tool call is not success. A later failed reverification overrides an earlier pass |
 | Learn | Causal lessons, experience consolidation, and digest-bound verified-experience lessons in the existing project memory | A Mission task counts as learned success only with passed verification bound to a result digest. A later Mission may reuse a verified lesson as historical evidence. Tool success alone is not eligible |

@@ -1,4 +1,5 @@
 import { runResearchRoleCycle, verifyResearchRoleCycle } from '../reality/research-role-runner.mjs';
+import { compactResearchPlanReceipt } from '../reality/research-journal-capsule.mjs';
 
 export function createResearchRoleRunnerTool({ model, emit, maxCyclesPerRun = 1 } = {}) {
   if (typeof emit !== 'function') throw new Error('RESEARCH_ROLE_RUNNER_EMITTER_REQUIRED');
@@ -18,6 +19,13 @@ export function createResearchRoleRunnerTool({ model, emit, maxCyclesPerRun = 1 
       budget: { type: 'object', additionalProperties: true },
       timeoutMs: { type: 'integer', minimum: 1000, maximum: 180000 }
     }, required: ['question','evidence','budget'], additionalProperties: false },
+    toReceiptOutput: ({ output }) => ({
+      schema: 'nyaninja/research/role-cycle-capsule/v1',
+      cycleSha256: output.cycleSha256,
+      plan: compactResearchPlanReceipt(output.plan),
+      modelCalls: output.roleExecution?.modelCalls ?? 0
+    }),
+    toModelOutput: ({ output, receipt }) => JSON.stringify({ output, receipt: receipt.id }),
     execute: async input => {
       if (typeof model?.complete !== 'function') throw new Error('RESEARCH_ROLE_MODEL_UNAVAILABLE');
       if (cyclesUsed >= maxCyclesPerRun) throw new Error('RESEARCH_ROLE_CYCLE_RUN_LIMIT');

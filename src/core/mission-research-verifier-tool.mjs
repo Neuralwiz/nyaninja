@@ -1,4 +1,5 @@
 import { independentlyVerifyResearchResult, verifyResearchVerificationReceipt } from '../reality/research-result-verifier.mjs';
+import { compactResearchVerificationReceipt } from '../reality/research-journal-capsule.mjs';
 
 const object = { type: 'object', additionalProperties: true };
 export function createResearchResultVerifierTool({ emit } = {}) {
@@ -10,6 +11,8 @@ export function createResearchResultVerifierTool({ emit } = {}) {
     inputSchema: { type: 'object', properties: { plan: object, experimentId: { type: 'string' },
       observations: { type: 'array', minItems: 1, maxItems: 32, items: object }, evaluatorId: { type: 'string', minLength: 1, maxLength: 120 } },
       required: ['plan','experimentId','observations','evaluatorId'], additionalProperties: false },
+    toReceiptOutput: ({ output }) => compactResearchVerificationReceipt(output),
+    toModelOutput: ({ output, receipt }) => JSON.stringify({ output, receipt: receipt.id }),
     execute: async input => {
       const result = independentlyVerifyResearchResult(input);
       if (!verifyResearchVerificationReceipt(result)) throw new Error('RESEARCH_VERIFICATION_RECEIPT_INVALID');

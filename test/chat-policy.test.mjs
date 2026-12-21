@@ -133,6 +133,8 @@ test('research labs stay scoped to explicit science work, while game simulations
   assert.equal(isMissionResearchRequest('What is the latest game engine news?'), false);
   assert.equal(isMissionResearchRequest('Skapa ett enkelt Snake-spel'), false);
   assert.equal(isMissionResearchRequest('Jämför två hypoteser med ett habitat-experiment'), true);
+  assert.equal(isMissionResearchRequest('Hydrate research memory from the journal'), true);
+  assert.equal(isMissionResearchRequest('Kör en intelligence cycle efter forskningsminne'), true);
   assert.equal(isGameSimulationRequest('Skapa ett enkelt Snake-spel'), true);
   assert.equal(isGameSimulationRequest('What is the latest game engine news?'), false);
 });

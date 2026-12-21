@@ -1,5 +1,6 @@
 import { planAutonomousResearch, verifyAutonomousResearchPlan, transitionResearchLifecycle } from '../reality/autonomous-research-loop.mjs';
 import { verifyResearchVerificationReceipt } from '../reality/research-result-verifier.mjs';
+import { compactResearchPlanReceipt } from '../reality/research-journal-capsule.mjs';
 
 const object = { type: 'object', additionalProperties: true };
 const array = { type: 'array', maxItems: 128, items: object };
@@ -15,6 +16,8 @@ export function createAutonomousResearchTool({ emit } = {}) {
       experiments: { type: 'array', minItems: 1, maxItems: 12, items: object },
       evidence: array, budget: object },
       required: ['question','hypotheses','experiments','evidence','budget'], additionalProperties: false },
+    toReceiptOutput: ({ output }) => compactResearchPlanReceipt({ ...output, schema: output.schema ?? 'nyaninja/research/autonomous-loop/v1' }),
+    toModelOutput: ({ output, receipt }) => JSON.stringify({ output, receipt: receipt.id }),
     execute: async input => {
       const plan = planAutonomousResearch(input);
       if (!verifyAutonomousResearchPlan(plan)) throw new Error('RESEARCH_PLAN_VERIFICATION_FAILED');

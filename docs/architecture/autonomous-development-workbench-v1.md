@@ -657,7 +657,7 @@ It provides:
 - deterministic winner selection against the predeclared baseline and minimum improvement threshold;
 - an explicit `candidate_selected_for_review` outcome rather than merge, deployment or self-promotion.
 
-The evaluator is a contract validator and deterministic selector. Hashes supplied in a report are integrity references, not proof that a benchmark or reviewer actually ran. A production adapter must resolve those references to trusted runner receipts and verify their provenance before calling this evaluator. The current module does not provision child Workers/containers, clone repositories, start model sessions, or create credentials. Those are the next runtime integration steps.
+The evaluator is a contract validator and deterministic selector. Hashes supplied in a report are integrity references, not proof that a benchmark or reviewer actually ran. A production adapter must resolve those references to trusted runner receipts and verify their provenance before calling this evaluator. `mission_intelligence_cycle` now compiles the existing evolution task plan and records an independent decision receipt, but it still does not provision child Workers/containers, clone repositories, start model sessions, or create credentials. Those remain later runtime integration steps.
 
 ### Next integration boundary
 
