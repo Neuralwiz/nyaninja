@@ -258,7 +258,18 @@ export function createBrowserTools({
         }
         lastObservation = { ...afterObservation, elements };
       }
+      // Recommend the cheapest evidence that can resolve the observed uncertainty.
+      // Advisory only: never bypass authorization or automatically spend model credits.
+      const nextEvidence = [];
+      const addEvidence = (tool, reason) => { if (!nextEvidence.some(item => item.tool === tool)) nextEvidence.push({ tool, reason }); };
+      if (verdict.status !== 'ok' || prediction?.status === 'mismatch' || verdict.changes?.urlChanged)
+        addEvidence('browser_snapshot', 'Refresh DOM references and verify the actual result before another action');
+      if (attention?.reason === 'BLACK_FRAME' || afterObservation?.diagnostics?.pageErrors?.length || afterObservation?.diagnostics?.failedRequests?.length)
+        addEvidence('browser_devtools', 'Inspect rendering, runtime or network failures before repeating an action');
+      if (attention?.reason === 'PIXELS_NOT_RUN' && !action.ref)
+        addEvidence('browser_snapshot', 'Obtain visual evidence for a coordinate-based action');
       const output = {
+        nextEvidence,
         status: verdict.status, reason: verdict.reason ?? null, action,
         url: after?.url ?? null, title: after?.title ?? null, changes: verdict.changes ?? null,
         prediction, attention,
@@ -282,6 +293,7 @@ export function createBrowserTools({
       ...(output?.animated ? { note: 'The page animates by itself, so the frame comparison could not judge this action; check the screenshot or game state.' } : {}),
       ...(output?.prediction ? { prediction: { status: output.prediction.status, reason: output.prediction.reason, investigate: output.prediction.investigate } } : {}),
       ...(output?.attention ? { attention: { level: output.attention.level, reason: output.attention.reason, changedRegion: output.attention.changedRegion } } : {}),
+      nextEvidence: output?.nextEvidence ?? [],
       next: output?.reason === 'BROWSER_STAGNATION_LIMIT' ? 'This exact click or navigation just produced no observable change. Do not repeat it; inspect the page and choose a different target or approach.' : output?.prediction?.status === 'mismatch' ? 'The expected result did not happen. Investigate with ' + (output.prediction.investigate ?? []).join(', ') + '; do not report success.' : output?.status === 'ok' ? 'Take browser_snapshot before using refs again if the page changed.' : output?.reason === 'PAGE_CONFIRM_DIALOG' ? 'The page asked for confirmation and was answered no, so nothing happened. If the owner wants it, repeat the same action with acceptDialog: true (it pauses for owner approval).' : output?.reason === 'TARGET_COVERED' ? 'Something lies over the target: dismiss it (e.g. its close or accept button) and retry.' : 'Not achieved. Take browser_snapshot, then choose a different ref, point or approach; do not report success.'
     })) + noticeText(output), output, output?.status !== 'ok' || !output?.action?.ref && ['click', 'hover', 'drag', 'press', 'scroll'].includes(output?.action?.type)),
     toReceiptOutput: ({ output }) => browserReceipt(output)
