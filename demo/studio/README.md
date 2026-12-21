@@ -7,8 +7,13 @@ The Studio is the dependency-free web app served by the `nyaninja-repair-control
 | `index.html` | The shell: header, stage, conversation column and composer. |
 | `studio.css` | Shared tokens, shell, conversation, composer, context and responsive layout. |
 | `studio.js` | Chat streaming, turn view, build board, libraries, preview and recovery. |
+| `assets.js` / `assets.css` | The project asset library, including saved chat models. |
+| `asset-chat.js` | The in-chat GLB viewer, loaded only when a turn returns a model. |
+| `sonic.js` | Quiet activity tones for live work. |
 | `credits.js` | The xAI balance chip, per-mission cost and the visible Stoppa in the header. |
 | `fonts/` | Self-hosted Geist and Geist Mono (SIL OFL 1.1, see `fonts/OFL.txt`). |
+
+`mission-replay.js` stays in the tree for tests and is not loaded by the Studio shell. `asset-studio/` is the retired standalone prototype and is not a runtime entrypoint.
 
 ## Layout
 

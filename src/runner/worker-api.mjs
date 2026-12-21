@@ -11,6 +11,8 @@ import { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode
 export { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildPlayableArtifactEvent, buildArtifactStreamEvents };
 import { createAssetPackTool, serveAssetPackFile } from './asset-pack-integration.mjs';
 import { createProjectAssetDeleteTool } from './project-asset-tools.mjs';
+import { produceChatAsset } from '../core/chat-asset-produce.mjs';
+import { chatAssetIntent } from '../core/chat-asset-intent.mjs';
 import { normalizeCreativeStudioComposition } from '../core/creative-studio-composition.mjs';
 import { createWebScaffoldTool } from './web-studio-integration.mjs';
 import { webProductionGuidance } from '../core/web-production-guidance.mjs';
@@ -1208,6 +1210,53 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     throw new Error('MISSION_RUN_START_NOT_PERSISTED');
   }
   if (missionId) liveEmit({ type: 'mission.session_ready', missionId, runId, resumed: missionContext?.resumed === true });
+  let missionLeaseTail = Promise.resolve();
+  let missionLeaseLost = false;
+  const renewMissionLease = () => {
+    if (!projectCoordinator || !missionId || !missionRunStarted || missionLeaseLost) return;
+    missionLeaseTail = missionLeaseTail.then(async () => {
+      const result = await projectCoordinator.heartbeatMissionRun({ missionId, runId, attemptId, generation: missionLeaseGeneration, now: Date.now() });
+      if (result?.renewed !== true) missionLeaseLost = true;
+    }).catch(() => { missionLeaseLost = true; });
+  };
+  // Agent/tool calls can be quiet for minutes. Renew independently of emitted
+  // activity so a healthy in-flight request does not look abandoned.
+  const missionLeaseHeartbeat = projectCoordinator && missionId && missionRunStarted
+    ? setInterval(renewMissionLease, 30_000) : null;
+  try {
+  // A standalone model request is produced here, before the game-building agent loop.
+  // "Skapa ett spel" does not match, and a failed doctor check stores nothing.
+  // The turn still falls through to the normal mission persist and lease settlement.
+  let chatAssetTurn = null;
+  if (projectCoordinator && missionId && missionRunStarted && typeof env.GAME_ASSETS?.put === 'function' && !images.length) {
+    renewMissionLease();
+    try {
+      const assets = await projectCoordinator.listProjectAssets({ projectId });
+      const produced = await produceChatAsset({
+        message: body.message,
+        assets,
+        projectId,
+        putProjectAsset: input => projectCoordinator.putProjectAsset(input)
+      });
+      if (produced?.handled) {
+        liveEmit({ type: 'chat.asset_ready', assetId: produced.chatAsset?.assetId ?? null, sha256: produced.chatAsset?.sha256 ?? null, doctor: produced.chatAsset?.doctor ?? null });
+        chatAssetTurn = {
+          status: produced.status,
+          answer: produced.answer,
+          chatAsset: produced.chatAsset,
+          receipts: produced.chatAsset ? [{ kind: 'chat_asset', name: produced.chatAsset.assetId, status: produced.chatAsset.doctor ?? 'stored' }] : [],
+          suggestions: produced.chatAsset ? ['Gör den dubbelt så stor och ge den fyra armar', 'Gör rörelserna tyngre och mer hotfulla', 'Spara den här versionen i mitt bibliotek'] : []
+        };
+      }
+    } catch (error) {
+      liveEmit({ type: 'chat.asset_failed', reason: String(error?.message ?? 'CHAT_ASSET_FAILED').slice(0, 120) });
+      // Inventory or factory failures must not rewrite an ordinary chat turn.
+      const assetRequest = Boolean(chatAssetIntent(body.message) || chatAssetIntent(body.message, { focus: true }));
+      if (assetRequest) {
+        chatAssetTurn = { status: 'completed_with_caveat', answer: 'Modellen kunde inte byggas. Inget har sparats. (' + String(error?.message ?? 'CHAT_ASSET_FAILED').slice(0, 80) + ')', chatAsset: null, receipts: [], suggestions: [] };
+      }
+    }
+  }
   if (missionContext?.resumed) liveEmit({ type: 'mission.agent_run_resumed', missionId, runId, generation: missionLeaseGeneration });
   const MAX_CHAT_AGENT_ACTIVITY = 256;
   const CHAT_AGENT_ACTIVITY_BATCH_SIZE = 4;
@@ -1247,19 +1296,6 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     });
     return activityWriteTail;
   };
-  let missionLeaseTail = Promise.resolve();
-  let missionLeaseLost = false;
-  const renewMissionLease = () => {
-    if (!projectCoordinator || !missionId || !missionRunStarted || missionLeaseLost) return;
-    missionLeaseTail = missionLeaseTail.then(async () => {
-      const result = await projectCoordinator.heartbeatMissionRun({ missionId, runId, attemptId, generation: missionLeaseGeneration, now: Date.now() });
-      if (result?.renewed !== true) missionLeaseLost = true;
-    }).catch(() => { missionLeaseLost = true; });
-  };
-  // Agent/tool calls can be quiet for minutes. Renew independently of emitted
-  // activity so a healthy in-flight request does not look abandoned.
-  const missionLeaseHeartbeat = projectCoordinator && missionId && missionRunStarted
-    ? setInterval(renewMissionLease, 30_000) : null;
   const missionArtifactEvidence = [];
   let missionArtifactEvidenceUnavailable = 0;
   let missionArtifactEvidenceDropped = 0;
@@ -4818,6 +4854,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   });
   let result;
   try {
+  if (chatAssetTurn) {
+    result = chatAssetTurn;
+    activityCaptureOpen = false;
+  } else {
     result = await runtime.runAgent({
     runId, goal: body.message.trim() || 'Inspect the attached screenshot and describe the relevant details.',
     history, model, registry,
@@ -4945,6 +4985,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         emit({ type: 'build.closing_retest_failed', reason });
       } finally { closingRetestRequested = false; }
     }
+  }
   } finally {
     if (missionLeaseHeartbeat) clearInterval(missionLeaseHeartbeat);
     await flushAgentActivity();
@@ -4964,6 +5005,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     const split = splitAnswerSuggestions(result.answer);
     if (split.answer.trim()) { result = { ...result, answer: split.answer }; suggestions = split.suggestions; }
   }
+  if (chatAssetTurn && Array.isArray(chatAssetTurn.suggestions) && chatAssetTurn.suggestions.length) suggestions = chatAssetTurn.suggestions;
   // Resolve the final state once, before persisting the answer. A different
   // workspace writer or an R2-only change may have advanced during playtesting.
   const receipts = result.receipts ?? [];
@@ -4978,8 +5020,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       catch { assetInventoryDigest = null; }
     }
   }
-  const projectOutcome = summarizeProjectOutcome(receipts, buildIndex >= 0 ? gameGoal : body.message,
-    { workspaceRevision: workspaceSnapshot?.revision ?? null, assetInventoryDigest });
+  const projectOutcome = chatAssetTurn
+    ? { status: 'not_applicable', reason: null, gameRequired: false, gameplayStatus: 'not_required' }
+    : summarizeProjectOutcome(receipts, buildIndex >= 0 ? gameGoal : body.message,
+      { workspaceRevision: workspaceSnapshot?.revision ?? null, assetInventoryDigest });
   if (engineering) {
     const feedback = engineeringFeedback(receipts, workspaceSnapshot?.revision);
     if (feedback) {
@@ -5101,7 +5145,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         correlationId: missionId,
         causationId: runId,
         idempotencyKey: 'chat-response:' + runId + ':' + attemptId,
-        payload: { message: result.answer, runId, status: result.status, ownerApprovals: ownerApprovalRequests.slice(0, 12), ownerDecisions: result.status === 'awaiting_input' ? ownerDecisionRequests.slice(0, 4) : [] }
+        payload: { message: result.answer, runId, status: result.status, ownerApprovals: ownerApprovalRequests.slice(0, 12), ownerDecisions: result.status === 'awaiting_input' ? ownerDecisionRequests.slice(0, 4) : [], ...(result.chatAsset ? { chatAsset: result.chatAsset } : {}) }
       });
       missionResponsePersisted = true;
     } catch {
@@ -5143,6 +5187,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       });
     })()
   };
+  } catch (error) {
+    if (missionLeaseHeartbeat) clearInterval(missionLeaseHeartbeat);
+    throw error;
+  }
 }
 function chatModelConfigured(env) {
   if (env.MODEL_PROVIDER === 'ollama') return typeof env.OLLAMA_BASE_URL === 'string' && (env.OLLAMA_BASE_URL.startsWith('http://') || env.OLLAMA_BASE_URL.startsWith('https://'));
@@ -5677,7 +5725,7 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
           ...sources.filter(source => !confirmedUrls.has(source.url)).map(source => ({ ...source, read: false }))
         ].slice(0, 8);
         send('sources', { sources: finalSources });
-        send('done', { status: result.status, reason: result.reason ?? null, answer, projectOutcome: result.projectOutcome, runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: finalSources, sourcesRead: confirmedRead, sourceCheck: result.sourceCheck ?? null, suggestions: Array.isArray(result.suggestions) ? result.suggestions.slice(0, 3) : [], ownerApprovals: Array.isArray(result.ownerApprovals) ? result.ownerApprovals.slice(0, 12) : [], ownerDecisions: Array.isArray(result.ownerDecisions) ? result.ownerDecisions.slice(0, 4) : [], receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
+        send('done', { status: result.status, reason: result.reason ?? null, answer, projectOutcome: result.projectOutcome, runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: finalSources, sourcesRead: confirmedRead, sourceCheck: result.sourceCheck ?? null, suggestions: Array.isArray(result.suggestions) ? result.suggestions.slice(0, 3) : [], ownerApprovals: Array.isArray(result.ownerApprovals) ? result.ownerApprovals.slice(0, 12) : [], ownerDecisions: Array.isArray(result.ownerDecisions) ? result.ownerDecisions.slice(0, 4) : [], receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })), chatAsset: result.chatAsset ?? null });
         if (!closed) controllerStream.close();
       } catch (error) {
         const errorName = String(error?.name ?? 'Error').slice(0, 48);
