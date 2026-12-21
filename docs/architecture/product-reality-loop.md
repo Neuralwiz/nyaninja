@@ -59,5 +59,5 @@ That proof is fixture evidence for the connected chain. It is not a live Operato
 
 - The original notes probe remains as regression evidence. `project_build` now runs Adaptive Product Intelligence, which discovers live forms and APIs instead of requiring note selectors. See [Adaptive Product Intelligence](adaptive-product-intelligence.md).
 - Server-backed products need a reachable `terminal_job` preview at `http://preview.internal/` before persistence and isolation can be proven. A static artifact alone leaves those invariants unproven.
-- Live Delegated Intelligence measurement on production `cb620c7f` observed the flawed Ateljé Tasks workspace, then stopped with `COST_CEILING_EXCEEDED` before repair. See [Adaptive Product Intelligence](adaptive-product-intelligence.md).
+- Live Delegated Intelligence measurement on production `cb620c7f` observed the flawed Ateljé Tasks workspace, then stopped with `COST_CEILING_EXCEEDED` before repair while grant budget remained. See [Adaptive Product Intelligence](adaptive-product-intelligence.md).
 - Production deploy still requires the exact-head CI gate. A local proof or a merged source change is not a live Worker version.

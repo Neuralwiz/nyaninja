@@ -90,6 +90,35 @@ test('Mission Replay exposes a bounded GitHub diagnose capsule without tool payl
   assert.equal(JSON.stringify(snapshot).includes('private recovery prose must not leak'), false);
 });
 
+test('Mission Replay exposes a bounded cost-ceiling capsule without request payloads', async () => {
+  const runtime = createNyaNinjaRuntime({
+    runId: 'replay-cost-run',
+    projectId: 'project-alpha',
+    missionId: 'mission-alpha'
+  });
+  await runtime.journal.append({
+    kind: 'model', name: 'complete', status: 'blocked',
+    input: { missionId: 'mission-alpha', step: 7, prompt: 'private prompt must not leak' },
+    output: {
+      error: 'COST_CEILING_EXCEEDED',
+      reservationReason: 'DELEGATED_AGENT_BUDGET_EXCEEDED',
+      inputBytes: 214_002,
+      toolCount: 48,
+      requestedMicroUsd: 1_122_880,
+      remainingMicroUsd: 591_633
+    }
+  });
+  const snapshot = await runtime.getMissionReplaySnapshot({ missionId: 'mission-alpha' });
+  assert.deepEqual(snapshot.items[0].diagnostic, {
+    reservationReason: 'DELEGATED_AGENT_BUDGET_EXCEEDED',
+    inputBytes: 214_002,
+    toolCount: 48,
+    requestedMicroUsd: 1_122_880,
+    remainingMicroUsd: 591_633
+  });
+  assert.equal(JSON.stringify(snapshot).includes('private prompt must not leak'), false);
+});
+
 test('Mission Replay snapshot exposes bounded history and honest truncation', async () => {
   const runtime = await journalWithEntries();
   const snapshot = await createMissionReplaySnapshot({

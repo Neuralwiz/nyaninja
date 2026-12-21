@@ -60,3 +60,17 @@ test('grant cost wrapper exposes remaining budget and cannot raise the owner Mis
   const afterSettle = await budget.reserve({ reservationId: 'r4', amountMicroUsd: 60_000 });
   assert.equal(afterSettle.reserved, true);
 });
+
+test('grant cost wrapper reports the tighter remaining ceiling when the Mission budget denies', async () => {
+  const inner = {
+    async reserve() {
+      return { reserved: false, reason: 'MISSION_COST_CEILING_EXCEEDED', budget: { remainingMicroUsd: 80_000 } };
+    },
+    async settle() { return { settled: true }; }
+  };
+  const budget = wrapDelegatedGrantCostBudget(inner, 0.05);
+  const denied = await budget.reserve({ reservationId: 'r-inner', amountMicroUsd: 40_000 });
+  assert.equal(denied.reserved, false);
+  assert.equal(denied.reason, 'MISSION_COST_CEILING_EXCEEDED');
+  assert.equal(denied.budget.remainingMicroUsd, 50_000);
+});

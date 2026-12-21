@@ -84,3 +84,28 @@ test('budget pressure keeps source inspection tools and drops incidental catalog
   assert.equal(focused.includes('update_plan'), true);
   assert.ok(focused.length < tools.length);
 });
+
+test('repair budget pressure keeps the workspace, browser and build chain', () => {
+  const tools = [
+    { name: 'game_asset_generate', capabilities: ['asset.generate'], description: 'Generate an image.' },
+    { name: 'search_images', capabilities: ['web.search'], description: 'Search images.' },
+    { name: 'slot_design_math', capabilities: ['workspace.write'], description: 'Tune slot math.' },
+    { name: 'web_scaffold_app', capabilities: ['workspace.write'], description: 'Scaffold a website.' },
+    { name: 'chat_asset_produce', capabilities: ['asset.generate'], description: 'Produce a 3D model.' },
+    { name: 'workspace_apply_edits', capabilities: ['workspace.write'], description: 'Patch project files.' },
+    { name: 'project_build', capabilities: ['workspace.read'], description: 'Build the project.' },
+    { name: 'browser_act', capabilities: ['browser.interact'], description: 'Click a page control.' },
+    { name: 'browser_snapshot', capabilities: ['browser.inspect'], description: 'Observe the page.' },
+    { name: 'terminal_exec', capabilities: ['process.execute'], description: 'Run a command.' },
+    { name: 'update_plan', capabilities: ['mission.plan.commit'], description: 'Update the mission plan.' }
+  ];
+  const focused = focusMissionTools(tools, {
+    goal: 'Hitta produktfel, reparera dem och verifiera i preview.',
+    mission: { plan: [] },
+    budgetPressure: true
+  }).map(tool => tool.name);
+  for (const name of ['workspace_apply_edits', 'project_build', 'browser_act', 'browser_snapshot', 'terminal_exec', 'update_plan']) {
+    assert.equal(focused.includes(name), true, name);
+  }
+  assert.equal(focused.includes('game_asset_generate'), false);
+});

@@ -1608,3 +1608,69 @@ test('cost ceiling is a terminal budget block and never retries paid model work'
   assert.ok(result.receipts.some(receipt => receipt.kind === 'model' && receipt.status === 'blocked'));
 });
 
+test('budget recovery retries a smaller repair catalog even when message text cannot shrink', async () => {
+  const registry = new ToolRegistry();
+  for (const name of ['workspace_apply_edits', 'project_build', 'browser_act', 'terminal_exec', 'game_asset_generate', 'search_images', 'slot_design_math', 'web_scaffold_app', 'chat_asset_produce']) {
+    registry.register({
+      name, risk: 'read', description: 'Observe ' + name + ' ' + 'x'.repeat(200),
+      execute: async () => ({ ok: true })
+    });
+  }
+  let calls = 0;
+  const seen = [];
+  const model = {
+    complete: async ({ tools }) => {
+      calls++;
+      seen.push(tools.map(tool => tool.name));
+      if (calls === 1) {
+        const error = new Error('COST_CEILING_EXCEEDED');
+        error.code = 'COST_CEILING_EXCEEDED';
+        error.safeContextRetry = true;
+        error.reservationReason = 'DELEGATED_AGENT_BUDGET_EXCEEDED';
+        error.budget = { remainingMicroUsd: 590_000 };
+        throw error;
+      }
+      return { kind: 'final', text: 'Continued with the repair tools.' };
+    }
+  };
+  const result = await runAgent({
+    runId: 'budget-recovery-tools',
+    goal: 'Reparera produktfelen och verifiera preview.',
+    model, registry, authorizeTool: allow, answerPolicy,
+    policy: runPolicy({ maxSteps: 2, maxModelRetries: 2 })
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(calls, 2);
+  assert.ok(seen[1].length < seen[0].length);
+  assert.equal(seen[1].includes('project_build'), true);
+  assert.equal(seen[1].includes('browser_act'), true);
+  assert.ok(result.receipts.some(receipt => receipt.kind === 'context' && receipt.name === 'budget_recovery'));
+});
+
+test('a long-context request is fitted before the first paid model call', async () => {
+  const registry = new ToolRegistry();
+  for (const name of ['workspace_apply_edits', 'project_build', 'browser_act', 'terminal_exec', 'game_asset_generate', 'search_images', 'slot_design_math', 'web_scaffold_app', 'chat_asset_produce', 'browser_tabs']) {
+    registry.register({
+      name, risk: 'read', description: name + ' ' + 'y'.repeat(20_000),
+      execute: async () => ({ ok: true })
+    });
+  }
+  let presented = [];
+  const result = await runAgent({
+    runId: 'budget-preemptive-fit',
+    goal: 'Reparera produktfelen och verifiera preview.',
+    registry, authorizeTool: allow, answerPolicy,
+    model: {
+      complete: async ({ tools }) => {
+        presented = tools.map(tool => tool.name);
+        return { kind: 'final', text: 'The next step fits the remaining budget.' };
+      }
+    },
+    policy: runPolicy({ maxSteps: 2, maxModelRetries: 1 })
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(presented.includes('project_build'), true);
+  assert.equal(presented.includes('game_asset_generate'), true);
+  assert.equal(result.receipts.some(receipt => receipt.name === 'budget_recovery'), false);
+});
+
