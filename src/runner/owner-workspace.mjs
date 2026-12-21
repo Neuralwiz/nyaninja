@@ -69,6 +69,10 @@ export function ownerWorkspaceCookieHeader(workspaceId, sessionId, sessionSecret
     '; Path=/; Max-Age=31536000; Secure; HttpOnly; SameSite=Strict';
 }
 
+export function ownerWorkspaceCookieClearHeader() {
+  return OWNER_WORKSPACE_COOKIE + '=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict';
+}
+
 export function ownerWorkspaceSessionFromRequest(request) {
   const cookieHeader = request?.headers?.get?.('cookie');
   if (cookieHeader == null) return null;
@@ -474,7 +478,51 @@ export function createOwnerWorkspaceStore({ storage, encryptionKey, now = () => 
       const record = authorizeRecord(read(), session);
       if (!record) fail('OWNER_WORKSPACE_SESSION_DENIED');
       if (includeKeys) requireSecret();
-      return snapshotOf(record, { includeKeys, secret });
+      return { ...snapshotOf(record, { includeKeys, secret }), sessionId: session.sessionId };
+    },
+
+    touch(session) {
+      storage.transactionSync(() => {
+        const record = authorizeRecord(read(), session);
+        if (!record) return;
+        const found = record.sessions.find(item => item.sessionId === session.sessionId);
+        if (!found) return;
+        const at = now();
+        if (Date.parse(found.lastSeenAt) > at - 60_000) return;
+        found.lastSeenAt = new Date(at).toISOString();
+        write(record);
+      });
+    },
+
+    listSessions(session) {
+      const record = authorizeRecord(read(), session);
+      if (!record) fail('OWNER_WORKSPACE_SESSION_DENIED');
+      return {
+        sessionId: session.sessionId,
+        devices: record.sessions.map(item => ({
+          sessionId: item.sessionId,
+          createdAt: item.createdAt,
+          lastSeenAt: item.lastSeenAt,
+          current: item.sessionId === session.sessionId
+        }))
+      };
+    },
+
+    revokeSession(session, targetSessionId) {
+      if (!SESSION_ID.test(targetSessionId ?? '')) fail('OWNER_WORKSPACE_SESSION_INVALID');
+      let revokedCurrent = false;
+      storage.transactionSync(() => {
+        const record = authorizeRecord(read(), session);
+        if (!record) fail('OWNER_WORKSPACE_SESSION_DENIED');
+        const index = record.sessions.findIndex(item => item.sessionId === targetSessionId);
+        if (index < 0) fail('OWNER_WORKSPACE_SESSION_UNKNOWN');
+        revokedCurrent = targetSessionId === session.sessionId;
+        record.sessions.splice(index, 1);
+        record.revision += 1;
+        record.updatedAt = new Date(now()).toISOString();
+        write(record);
+      });
+      return { revokedCurrent, sessionId: targetSessionId };
     },
 
     projectKey(session, projectId) {
@@ -559,6 +607,7 @@ export function createOwnerWorkspaceStore({ storage, encryptionKey, now = () => 
         if (projectId && !record.projects.some(project => project.projectId === projectId)) {
           fail('OWNER_WORKSPACE_PROJECT_UNKNOWN');
         }
+        if (record.active?.projectId === projectId && (record.active?.missionId ?? null) === missionId) return;
         const at = new Date(now()).toISOString();
         record.active = { projectId, missionId, updatedAt: at };
         record.revision += 1;

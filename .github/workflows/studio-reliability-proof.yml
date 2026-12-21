@@ -75,6 +75,8 @@ jobs:
         run: node scripts/run-studio-mobile-keyboard-smoke.mjs
       - name: Verify conversation navigation and deletion
         run: node scripts/run-studio-chats-menu-smoke.mjs
+      - name: Verify two devices share one conversation and live run
+        run: node scripts/run-studio-workspace-continuity-smoke.mjs
       - name: Verify build board and saved-game presentation
         run: node scripts/run-studio-build-board-smoke.mjs
       - name: Upload browser evidence and screenshots

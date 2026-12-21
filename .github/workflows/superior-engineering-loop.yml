@@ -96,6 +96,9 @@ jobs:
       - name: Verify project and chat isolation, continuation, and deletion
         run: npm run studio:chats-menu-smoke
 
+      - name: Verify two devices share one conversation and live run
+        run: npm run studio:workspace-continuity-smoke
+
       - name: Verify real game asset readability
         run: npm run game:readability-proof
 
