@@ -5,6 +5,7 @@ import { canonicalJson } from '../src/core/journal.mjs';
 import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
 import {
   continuationCheckpointSequence,
+  buildMissionContinuationFocus,
   createMissionContinuationCheckpoint,
   decideMissionContinuation
 } from '../src/core/mission-supervisor.mjs';
@@ -268,4 +269,17 @@ test('expired or malformed owner approval permits cannot keep a mission waiting 
     assert.equal(result.status, 'blocked');
     assert.equal(result.reason, 'MISSION_APPROVAL_PERMIT_EXPIRED_OR_INVALID');
   }
+});
+
+test('continuation focus identifies the next ready goal, not a raw result or a completed task', () => {
+  const states = taskStates({ inspect: { status: 'completed', verification: { status: 'passed' }, result: 'private raw result' } });
+  const focus = buildMissionContinuationFocus({ mission: mission(), taskStates: states });
+  assert.equal(focus.planDigest, compiledPlan.planDigest);
+  assert.deepEqual(focus.verifiedTaskIds, ['inspect']);
+  assert.deepEqual(focus.nextReadyTasks.map(task => [task.taskId, task.goal, task.dependsOn]), [['summarize', 'Summarize the findings', ['inspect']]]);
+  assert.doesNotMatch(JSON.stringify(focus), /private raw result/);
+  const beforeVerification = buildMissionContinuationFocus({ mission: mission(), taskStates: { inspect: { status: 'completed' } } });
+  assert.deepEqual(beforeVerification.nextReadyTasks, []);
+  assert.deepEqual(beforeVerification.needsVerificationTaskIds, ['inspect']);
+  assert.throws(() => buildMissionContinuationFocus({ mission: mission({ planDigest: 'f'.repeat(64) }), taskStates: states }), /MISSION_CONTINUATION_FOCUS_INVALID/);
 });

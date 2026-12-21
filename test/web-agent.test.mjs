@@ -153,6 +153,23 @@ test('risk classifier pauses send, buy, delete, post and POST form submits but n
   assert.equal(classifyBrowserActionRisk({ action: { type: 'navigate', url: 'https://bank.example/pay' } }).level, 'routine');
 });
 
+test('nested CTA navigation is a fenced observation, not a bypass for an unknown button', () => {
+  const page = 'https://example.com/';
+  const node = { ref: 'e1', role: 'button', name: 'Play now', navigationHref: 'https://example.com/play' };
+  const rendered = n => snapshotModelText({ url: page, nodes: [n], totalNodes: 1 });
+  const result = rendered(node);
+  assert.match(result, /enclosing link destination: https:\/\/example\.com\/play/);
+  assert.ok(result.indexOf('enclosing link destination') < result.indexOf('</untrusted_page_content>'));
+  assert.equal(classifyBrowserActionRisk({ action: { type: 'click', ref: 'e1' }, target: node, pageUrl: page }).level, 'consequential');
+  for (const bad of [
+    { ...node, name: 'Delete' }, { ...node, navigationHref: 'https://example.com/delete' },
+    { ...node, navigationHref: 'https://other.example/play' },
+    { ...node, navigationHref: 'https://example.com/play?token=x' },
+    { ...node, navigationHref: 'https://example.com/play#target' },
+    { ...node, covered: 'dialog' }, { ...node, disabled: true }, { ...node, form: { method: 'post' } }
+  ]) assert.doesNotMatch(rendered(bad), /enclosing link destination/);
+});
+
 test('verification reports ok only for an observable intended effect', () => {
   const click = { type: 'click', ref: 'e1' };
   assert.equal(verifyBrowserAct({ action: click, evidence: { kind: 'act', target: { found: true }, before: state(), after: state() } }).status, 'no_effect');

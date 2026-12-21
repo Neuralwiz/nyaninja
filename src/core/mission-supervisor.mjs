@@ -227,6 +227,38 @@ export function continuationCheckpointSequence({ lastSeq = null, events = [] } =
   return newest;
 }
 
+/**
+ * Compact, non-authorizing view of the committed execution DAG for the next
+ * Operator turn. It contains no result payloads, tool arguments or raw notes.
+ */
+export function buildMissionContinuationFocus({ mission, taskStates } = {}) {
+  if (!isRecord(mission) || !isRecord(taskStates) ||
+      mission.compiledPlan?.planDigest !== mission.planDigest ||
+      !verifyCompiledMissionPlan(mission.compiledPlan, {
+        projectId: mission.projectId, missionId: mission.missionId
+      })) fail('MISSION_CONTINUATION_FOCUS_INVALID');
+  const plan = mission.compiledPlan;
+  const readiness = deriveTaskReadiness(plan, taskStates);
+  const byId = new Map(plan.tasks.map(task => [task.id, task]));
+  const next = readiness.filter(row => row.status === 'ready').slice(0, plan.maxParallelism);
+  return {
+    schema: 'nyaninja/mission-continuation-focus/v1',
+    planDigest: plan.planDigest,
+    nextReadyTasks: next.map(row => {
+      const task = byId.get(row.taskId);
+      return {
+        taskId: task.id, goal: task.goal.slice(0, 1000), goalTruncated: task.goal.length > 1000,
+        dependsOn: task.dependsOn, capability: task.capability,
+        risk: task.risk, requiresApproval: task.requiresApproval === true,
+        requirementIds: task.requirementIds ?? []
+      };
+    }),
+    verifiedTaskIds: readiness.filter(row => row.status === 'verified').map(row => row.taskId),
+    needsVerificationTaskIds: readiness.filter(row => row.status === 'needs_verification').map(row => row.taskId),
+    remaining: readiness.filter(row => row.status !== 'verified').map(row => ({ taskId: row.taskId, status: row.status }))
+  };
+}
+
 export function createMissionContinuationCheckpoint({
   projectId, missionId, planDigest, runId, attemptId, generation, sequence, taskStates
 } = {}) {

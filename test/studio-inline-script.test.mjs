@@ -334,3 +334,23 @@ test('durable Runner settlements are rendered as visible chat steps, including s
   assert.match(handler, /addTurnStep\(turn,\{text,state:finishState,group:"runner-task:/);
   assert.match(handler, /return;/);
 });
+
+test('automatic continuation shows a truthful pause instead of a stuck working status', () => {
+  const start = source.indexOf('function continuationStopState(');
+  const end = source.indexOf('async function maybeContinueAuthorizedMission(', start);
+  const state = new Function(source.slice(start, end) + '\nreturn continuationStopState;')();
+  assert.deepEqual(state({ decision: { reason: 'MISSION_TASK_REQUIRES_VERIFICATION' } }), { label: 'Pausad · verifiering återstår', tone: 'warning' });
+  assert.equal(state({ decision: { reason: 'ALL_MISSION_TASKS_VERIFIED' } }).tone, 'success');
+  assert.equal(state({ error: 'MISSION_CONTINUATION_NOT_AUTHORIZED' }).label, 'Automatisk fortsättning pausad');
+  assert.equal(state(null).tone, 'warning');
+  assert.match(source, /settle\("done","Godkänt · uppdraget återupptaget\."\);void maybeContinueAuthorizedMission\(\)/);
+  assert.match(source, /settle\("answered","Valet är sparat\. NyaNinja fortsätter i samma uppdrag\."\);void maybeContinueAuthorizedMission\(\)/);
+});
+
+test('locked continuation stream fails closed on a conflicting mission frame', () => {
+  const start = source.indexOf('async function consumeChatResponse(');
+  const end = source.indexOf('function waitForReconnectChance(', start);
+  const stream = source.slice(start, end);
+  assert.match(stream, /if\(lockMission&&typeof payload\.missionId==="string"&&payload\.missionId!==missionId\)\{\s*liveCursor=null;throw new Error\("MISSION_CONTINUATION_STREAM_MISMATCH"\)/);
+  assert.match(stream, /finally\{clearInterval\(stallTimer\);signal\?\.removeEventListener\("abort",abortStream\);reader\.cancel\(\)/);
+});

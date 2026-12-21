@@ -151,9 +151,17 @@ const server = createServer(async (req, res) => {
       if (payload.ownerContinuation?.kind === 'approval') {
         return sse(res, [['session', { missionId: payload.missionId }], ['done', { status: 'completed', answer: 'Formuläret är skickat efter ditt godkännande.', missionId: payload.missionId }]]);
       }
-      return sse(res, [['session', { missionId: 'm-appr' }],
-        ['approval_required', { permitId, actionDigest: digest, summary: 'Klicka på button "Submit order" på httpbin.org', toolName: 'browser_act' }],
-        ['done', { status: 'awaiting_approval', answer: 'Formuläret är ifyllt. Jag skickar det **inte** förrän du godkänner.', missionId: 'm-appr' }]]);
+      // Keep the original stream active until the owner actually approves. This
+      // reproduces the race where the approval card appears before the done frame.
+      sse(res, [['session', { missionId: 'm-appr' }],
+        ['approval_required', { permitId, actionDigest: digest, summary: 'Klicka på button "Submit order" på httpbin.org', toolName: 'browser_act' }]], { close: false });
+      const wait = setInterval(() => {
+        if (!log.includes('approve')) return;
+        clearInterval(wait);
+        setTimeout(() => res.end('event: done\ndata: ' + JSON.stringify({ seq: 3, status: 'awaiting_approval', answer: 'Formuläret är ifyllt. Jag skickar det **inte** förrän du godkänner.', missionId: 'm-appr' }) + '\n\n'), 250);
+      }, 20);
+      res.on('close', () => clearInterval(wait));
+      return;
     }
     if (scenario === 'approval') {
       return sse(res, [['session', { missionId: 'm-appr' }], ['status', { phase: 'tool', toolName: 'browser_act', label: 'Arbetar i webbläsaren' }],
@@ -542,10 +550,12 @@ await page.evaluate(() => startNewMission());
 await send('Fyll i beställningen på httpbin och skicka den');
 await page.waitForSelector('.approval-card[data-state="pending"]', { timeout: 10000 });
 const beforeApprove = chatCalls;
+check('approval arrives while prior stream is still busy', await page.locator('#commandForm').evaluate(form => form.classList.contains('busy')), 'active stream');
 await page.click('.approval-card button.button-primary');
 await page.waitForFunction(() => [...document.querySelectorAll('.chat-message.assistant .message-body')].some(node => /skickat efter ditt godkännande/.test(node.textContent)), null, { timeout: 10000 });
 const continued = chatRequestIdentities.at(-1);
 check('approve starts exactly one continuation', chatCalls === beforeApprove + 1, 'chat calls ' + chatCalls);
+check('approval continuation stays on same mission', continued?.missionId === 'm-appr', continued?.missionId);
 check('approve continues the original goal', continued?.message === 'Fyll i beställningen på httpbin och skicka den', continued?.message);
 check('approve sends a bound owner continuation', continued?.ownerContinuation?.kind === 'approval' && continued.ownerContinuation.permitId === permitId && continued.ownerContinuation.actionDigest === digest, JSON.stringify(continued?.ownerContinuation));
 const settledApproval = await page.evaluate(() => {

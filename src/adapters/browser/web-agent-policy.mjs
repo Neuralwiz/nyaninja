@@ -342,10 +342,22 @@ export function sanitizeBrowserUrls(value, depth = 0) {
 
 export function snapshotModelText(snapshot) {
   const line = node => {
+    // Navigation alternatives are page-derived hints only, never authority.
+    const navigationHref = (() => {
+      if (!node.navigationHref || node.covered || node.disabled || node.offscreen || node.form) return null;
+      try {
+        const url = new URL(node.navigationHref), page = new URL(snapshot?.url);
+        if (url.origin !== page.origin || !['https:', 'http:'].includes(url.protocol) ||
+            url.search || url.hash || url.username || url.password || url.pathname === page.pathname) return null;
+        if (CONSEQUENTIAL_LABEL.test([node.name, url.pathname].join(' '))) return null;
+        return sanitizeBrowserUrl(url.href);
+      } catch { return null; }
+    })();
     const flags = [node.disabled && 'disabled', node.checked === true && 'checked', node.sensitive && 'sensitive:handoff', node.offscreen && 'offscreen', node.covered && 'covered by ' + node.covered].filter(Boolean);
     const where = ['canvas', 'video', 'clickable'].includes(node.role) && Array.isArray(node.box) ? ' @' + node.box.join(',') : '';
     return node.ref + ' ' + node.role + ' "' + node.name + '"' + (node.value ? ' value="' + node.value + '"' : '') +
-      (node.href ? ' -> ' + (sanitizeBrowserUrl(node.href) ?? '[URL omitted]') : '') + where + (flags.length ? ' [' + flags.join(',') + ']' : '');
+      (node.href ? ' -> ' + (sanitizeBrowserUrl(node.href) ?? '[URL omitted]') : '') +
+      (navigationHref ? ' [enclosing link destination: ' + navigationHref + ']' : '') + where + (flags.length ? ' [' + flags.join(',') + ']' : '');
   };
   const nodes = (snapshot?.nodes ?? []).map(line);
   const truncated = (snapshot?.totalNodes ?? 0) > nodes.length ? '\n(' + (snapshot.totalNodes - nodes.length) + ' more elements; scroll or increase maxNodes)' : '';
