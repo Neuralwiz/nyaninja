@@ -116,6 +116,8 @@
   --rail-offset: 0px;
   --studio-offset: 0px;
   --studio-safe-bottom: env(safe-area-inset-bottom, 0px);
+  /* Top inset reserved under floating mobile chrome (menu, new chat, workspace). */
+  --studio-mobile-chrome-clearance: calc(var(--safe-top) + 10px + var(--control-touch) + 12px);
   --panel-pad: clamp(20px, 4vw, 42px);
   --rail-width: 316px;
   /* Set from visualViewport: keyboard height and visible height (iOS does not resize the page). */
@@ -172,8 +174,8 @@ svg { display: block; }
   height: var(--studio-header-height);
   display: flex;
   align-items: center;
-  gap: var(--space-1);
-  padding: var(--safe-top) max(14px, env(safe-area-inset-right, 0px)) 0 max(10px, env(safe-area-inset-left, 0px));
+  gap: var(--space-2);
+  padding: var(--safe-top) max(14px, env(safe-area-inset-right, 0px)) 0 max(12px, env(safe-area-inset-left, 0px));
   border-bottom: 1px solid var(--line-1);
   background: var(--ink-0);
 }
@@ -693,7 +695,7 @@ svg { display: block; }
   scrollbar-gutter: stable;
   scroll-padding-bottom: 36px;
 }
-.chat-log.active { display: flex; flex-direction: column; align-items: center; gap: clamp(16px, 2.2vh, 24px); }
+.chat-log.active { display: flex; flex-direction: column; align-items: center; gap: clamp(14px, 2vh, 22px); }
 
 .chat-message {
   min-width: 0;
@@ -713,11 +715,13 @@ svg { display: block; }
   align-self: flex-end;
   width: auto;
   max-width: min(78%, 640px);
-  padding: 10px 15px;
-  border-radius: var(--radius-lg) var(--radius-lg) var(--radius-xs) var(--radius-lg);
+  padding: 9px 14px;
+  border-radius: 14px 14px 6px 14px;
   background: var(--ink-2);
   box-shadow: none;
-  font-size: 15px;
+  font-size: var(--fs-md);
+  line-height: 1.5;
+  letter-spacing: -.004em;
 }
 .chat-message.assistant { align-self: stretch; position: relative; max-width: min(100%, 72ch); padding-left: 0; }
 /* A quiet live rail makes the active response easy to find without adding another status card. */
@@ -2153,19 +2157,65 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
   .chat-log { padding-block: 12px 14px; }
 }
 
-/* Phone: the chat is the screen; Studio opens over it as a full screen. */
+/* Phone: full-bleed chat; chrome is loose floating controls, not a header bar. */
 @media (max-width: 700px) {
-  :root { --studio-header-base: 54px; --panel-pad: 16px; --fs-display: clamp(28px, 8vw, 34px); }
-  .studio-header { gap: 2px; }
-  .studio-brand { margin-left: 4px; padding-left: 12px; }
-  .studio-brand-context { max-width: none; }
-  .studio-brand:has(.studio-crumb-chat:not(:empty)) .studio-brand-context { flex: 0 0 auto; max-width: 46%; }
-  .studio-toggle { width: var(--control-touch); padding: 0; box-shadow: none; }
-  .studio-toggle[data-attention="true"]::after { top: 7px; right: 7px; }
+  :root { --panel-pad: 16px; --fs-display: clamp(28px, 8vw, 34px); }
+  .studio-header {
+    height: 0;
+    min-height: 0;
+    padding: 0;
+    border-bottom: 0;
+    background: transparent;
+    pointer-events: none;
+    overflow: visible;
+  }
+  .studio-brand { display: none; }
+  .studio-menu-toggle,
+  .quick-chat,
+  .studio-toggle,
+  .studio-header-state:not([data-idle="true"]) {
+    position: fixed;
+    z-index: 31;
+    pointer-events: auto;
+    border-radius: var(--radius-pill);
+    background: color-mix(in srgb, var(--ink-1) 90%, transparent);
+    box-shadow: 0 0 0 1px var(--line-2), 0 10px 28px -14px rgba(0, 0, 0, .72);
+    backdrop-filter: blur(14px) saturate(1.1);
+  }
+  .studio-menu-toggle {
+    top: calc(var(--safe-top) + 10px);
+    left: max(12px, env(safe-area-inset-left, 0px));
+  }
+  .quick-chat {
+    top: calc(var(--safe-top) + 10px);
+    left: calc(max(12px, env(safe-area-inset-left, 0px)) + var(--control-touch) + 8px);
+  }
+  .studio-toggle {
+    top: calc(var(--safe-top) + 10px);
+    right: max(12px, env(safe-area-inset-right, 0px));
+    left: auto;
+    width: var(--control-touch);
+    padding: 0;
+    margin-left: 0;
+    box-shadow: 0 0 0 1px var(--line-2), 0 10px 28px -14px rgba(0, 0, 0, .72);
+  }
+  .studio-toggle[data-attention="true"]::after { top: 7px; right: 7px; box-shadow: 0 0 0 2px color-mix(in srgb, var(--ink-1) 90%, transparent); }
   .studio-toggle-label { display: none; }
-  .studio .studio-rail { width: calc(100vw - 16px); border-radius: var(--radius-lg); }
-  .operator-empty { padding-bottom: var(--space-6); }
-  .chat-log { padding-top: 18px; padding-bottom: 18px; }
+  .studio-header-state:not([data-idle="true"]) {
+    top: calc(var(--safe-top) + 10px + var(--control-touch) + 8px);
+    right: max(12px, env(safe-area-inset-right, 0px));
+    left: auto;
+    margin-left: 0;
+    height: var(--control-touch);
+    min-width: var(--control-touch);
+    padding: 0 12px;
+    box-shadow: 0 0 0 1px var(--line-1), 0 10px 28px -14px rgba(0, 0, 0, .72);
+  }
+  .studio .studio-rail { top: var(--studio-mobile-chrome-clearance); width: calc(100vw - 16px); border-radius: var(--radius-lg); }
+  .studio-menu-backdrop { inset: 0; }
+  .operator { top: 0; padding-top: var(--studio-mobile-chrome-clearance); }
+  .operator-empty { padding-bottom: var(--space-6); padding-top: 0; }
+  .chat-log { padding-top: 8px; padding-bottom: 18px; }
   .preview-expand { top: 12px; right: 12px; height: 44px; min-width: 44px; }
   .preview-expand span { display: none; }
   .browser-handoff { padding: 14px; gap: 10px; }
@@ -2195,6 +2245,7 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
     left: 0;
     width: 100%;
     height: min(72dvh, 640px);
+    padding-top: 0;
     background: var(--ink-0);
     border-top: 1px solid var(--line-1);
     border-radius: 18px 18px 0 0;
@@ -2219,11 +2270,10 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
   }
   /* On phones the status dot keeps the live label for assistive technology. */
   .studio:has(#commandForm[data-mode="stop"]) .credits-stop { display: none; }
-  .studio-header-state { width: var(--control-sm); padding: 0; justify-content: center; }
-  .studio-header-state span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
-  .studio-header-state[data-idle="true"] { width: 1px; height: 1px; }
+  .studio-header-state[data-idle="true"] { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); box-shadow: none; }
+  .studio-header-state:not([data-idle="true"]) span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
 
-  .scene { inset: var(--studio-header-height) 0 0 0; width: auto; border-left: 0; }
+  .scene { inset: 0; width: auto; border-left: 0; }
   .operator { bottom: var(--kb); padding-bottom: max(10px, var(--studio-safe-bottom)); }
   .game-card-play { opacity: 1; transform: none; }
 
@@ -2235,9 +2285,10 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
   .preview-state { left: auto; right: 12px; max-width: calc(100% - 150px); transform: none; }
 
   .keyboard-open .operator {
-    top: max(var(--studio-header-height), var(--vvtop, 0px));
+    top: max(0px, var(--vvtop, 0px));
     bottom: auto;
-    height: max(0px, calc(var(--vvbottom, 100dvh) - max(var(--studio-header-height), var(--vvtop, 0px))));
+    padding-top: max(var(--studio-mobile-chrome-clearance), calc(var(--vvtop, 0px) + 8px));
+    height: max(0px, calc(var(--vvbottom, 100dvh) - max(0px, var(--vvtop, 0px))));
     padding-bottom: 6px;
     transition: none;
   }

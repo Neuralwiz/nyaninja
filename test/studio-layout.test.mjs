@@ -237,7 +237,7 @@ test("Studio opens by itself for a game, a build or a plan, and stays closed onc
   assert.match(html, /if\(hasPlan\)studioHasQuietNews\(\)/, "a plan marks Studio but never moves the chat by itself");
   assert.match(html, /studioDismissed=false;setStudioOpen\(true\)/, "starting a game always shows it");
   assert.match(html, /\$\("#studioToggle"\)\.dataset\.attention="true"/, "on a phone, news marks the button instead");
-  assert.equal(decl(".scene", "inset", "(max-width: 700px)"), "var(--studio-header-height) 0 0 0");
+  assert.equal(decl(".scene", "inset", "(max-width: 700px)"), "0");
   assert.match(html, /class="operator-empty">\s*<div class="identity">/, "a new chat opens on the hero");
 });
 
@@ -534,11 +534,15 @@ test("Studio accessibility labels are Swedish and describe the actual preview co
   assert.doesNotMatch(html, /aria-label="(?:Live project preview|NyaNinja emblem|Ninja mask|Remove screenshot)"/);
 });
 
-test("Studio and the chat always sit below the fixed header", () => {
+test("Desktop chat clears the slim header; phone chat is full-bleed with floating chrome", () => {
   assert.match(decl(".scene", "inset"), /^var\(--studio-header-height\)/);
-  assert.match(decl(".scene", "inset", "(max-width: 700px)"), /^var\(--studio-header-height\)/);
+  assert.equal(decl(".scene", "inset", "(max-width: 700px)"), "0", "Studio takes the full phone viewport");
   assert.equal(decl(".operator", "top"), "var(--studio-header-height)");
-  assert.equal(decl(".operator", "top", "(max-width: 700px)"), undefined, "the phone chat keeps the header offset");
+  assert.equal(decl(".operator", "top", "(max-width: 700px)"), "0", "phone chat starts at the viewport top");
+  assert.match(decl(".operator", "padding-top", "(max-width: 700px)"), /var\(--studio-mobile-chrome-clearance\)/, "transcript clears the floating controls");
+  assert.equal(decl(".studio-header", "background", "(max-width: 700px)"), "transparent");
+  assert.equal(decl(".studio-header", "border-bottom", "(max-width: 700px)"), "0");
+  assert.match(decl(".studio-menu-toggle", "position", "(max-width: 700px)"), /fixed/);
   assert.match(decl(".keyboard-open .operator", "top", "(max-width: 700px)"), /var\(--vvtop/, "a Safari pan never hides the top of the chat");
 });
 
@@ -701,7 +705,7 @@ test("Browser handoff is a calm owner action with a concise destination and same
 });
 
 test("Studio chat and live stream keep a calm reading rhythm without nested crowding", () => {
-  assert.equal(decl(".chat-log.active", "gap"), "clamp(16px, 2.2vh, 24px)", "conversation turns keep a compact Cursor-like rhythm");
+  assert.equal(decl(".chat-log.active", "gap"), "clamp(14px, 2vh, 22px)", "conversation turns keep a compact Cursor-like rhythm");
   assert.match(decl(".chat-log", "padding"), /^clamp\(20px, 3.2vh, 32px\)/, "the transcript has breathing room without losing usable height");
   assert.equal(decl(".chat-message.user", "max-width"), "min(78%, 640px)", "user bubbles stay compact and readable");
   assert.equal(decl(".chat-message.assistant", "max-width"), "min(100%, 72ch)", "assistant answers keep a single readable column");
