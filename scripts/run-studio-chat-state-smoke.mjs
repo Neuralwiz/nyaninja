@@ -460,6 +460,7 @@ check('composer locked during recovery', during.locked, during.status);
 check('recovery is said on the turn line', /Anslutningen bröts/.test(during.status || ''), during.status);
 check('cancel stays available during recovery', during.cancel);
 await page.waitForFunction(() => document.querySelector('.chat-message.assistant:last-child .message-body.markdown'), null, { timeout: 30000 });
+await page.waitForFunction(() => document.querySelector('#commandForm').dataset.mode === 'idle', null, { timeout: 10000 });
 const after = await page.evaluate(() => {
   const bubbles = [...document.querySelectorAll('.chat-message')].map(m => m.classList.contains('user') ? 'U' : 'A').join('');
   const body = document.querySelector('.chat-message.assistant:last-child .message-body');

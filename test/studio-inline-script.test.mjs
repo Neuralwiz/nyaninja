@@ -40,7 +40,7 @@ test('interrupted missions never resume on page load: a live run is only followe
   assert.match(source, /if\(!signal\.aborted\)await maybeContinueAuthorizedMission\(\);/);
   assert.doesNotMatch(source, /queueMicrotask\(\(\)=>maybeContinueAuthorizedMission/);
   assert.doesNotMatch(source, /addEventListener\("load",[^)]*maybeContinueAuthorizedMission/);
-  assert.match(source, /activeChatController=new AbortController\(\);\s*const controller=activeChatController,signal=controller\.signal;\s*setComposerBusy\(true\);/);
+  assert.match(source, /if\(!button\|\|button\.hidden\|\|button\.getAttribute\("aria-pressed"\)!=="true"\|\|!\/\^\[a-f0-9\]\{64\}\$\/\.test\(boundPlanDigest\)\)return;\s*activeChatController=new AbortController\(\);\s*const controller=activeChatController,signal=controller\.signal;\s*setComposerBusy\(true\);/);
   assert.match(source, /const boundProjectId=projectId,boundMissionId=activeMissionId,boundProjectKey=projectAccessKey;/);
   assert.match(source, /continuationRequest\("\/run",\{method:"POST",projectId:boundProjectId,missionId:boundMissionId,projectKey:boundProjectKey,signal\}\)/);
   assert.match(source, /consumeChatResponse\(response,\{missionId:boundMissionId,lockMission:true,signal,/);

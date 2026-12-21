@@ -2273,16 +2273,17 @@ async function maybeContinueAuthorizedMission(){
   lastTurnReadyForContinuation=false;
   const boundProjectId=projectId,boundMissionId=activeMissionId,boundProjectKey=projectAccessKey;
   if(!boundProjectId||!boundMissionId||!boundProjectKey)return;
+  try{
+   await refreshContinuationControl({projectId:boundProjectId,missionId:boundMissionId,projectKey:boundProjectKey});
+  }catch{return;}
+  if(projectId!==boundProjectId||activeMissionId!==boundMissionId||$("#commandForm").classList.contains("busy"))return;
+  const boundPlanDigest=button?.dataset.planDigest||"";
+  if(!button||button.hidden||button.getAttribute("aria-pressed")!=="true"||!/^[a-f0-9]{64}$/.test(boundPlanDigest))return;
   activeChatController=new AbortController();
   const controller=activeChatController,signal=controller.signal;
   setComposerBusy(true);
   let assistant=null,body=null;
   try{
-   await refreshContinuationControl({projectId:boundProjectId,missionId:boundMissionId,projectKey:boundProjectKey,signal});
-   if(signal.aborted)throw new DOMException("Aborted","AbortError");
-   if(projectId!==boundProjectId||activeMissionId!==boundMissionId)return;
-   const boundPlanDigest=button?.dataset.planDigest||"";
-   if(!button||button.hidden||button.getAttribute("aria-pressed")!=="true"||!/^[a-f0-9]{64}$/.test(boundPlanDigest))return;
    setOperatorState("Fortsätter uppdraget","working");
    const response=await continuationRequest("/run",{method:"POST",projectId:boundProjectId,missionId:boundMissionId,projectKey:boundProjectKey,signal});
    if(signal.aborted)throw new DOMException("Aborted","AbortError");
