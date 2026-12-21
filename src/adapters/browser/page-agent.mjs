@@ -483,6 +483,19 @@ export async function nyaninjaPage(op, input = {}) {
       if (info.options?.length) node.options = info.options;
       if (info.sensitive) node.sensitive = true;
       if (info.href) node.href = info.href.slice(0, 160);
+      // A nested CTA is not a trusted click. Expose only its actual enclosing link destination.
+      if ((info.tag === 'button' || info.role === 'button') && !info.form && !info.disabled) {
+        const link = el.closest?.('a[href]');
+        if (link && link !== el && !link.hasAttribute('download') &&
+            (!link.target || link.target === '_self')) {
+          try {
+            const url = new URL(link.href), current = new URL(el.ownerDocument.location.href);
+            if (['http:', 'https:'].includes(url.protocol) && url.origin === current.origin &&
+                !url.username && !url.password && !url.search && !url.hash &&
+                url.pathname !== current.pathname && url.href.length <= 300) node.navigationHref = url.href;
+          } catch {}
+        }
+      }
       if (info.tag) node.tag = info.tag;
       if (info.type) node.inputType = info.type;
       if (info.form) node.form = { ref: info.form.ref, label: info.form.label, method: info.form.method, search: info.form.search, password: info.form.password };
