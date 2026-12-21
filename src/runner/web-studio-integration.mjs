@@ -65,7 +65,7 @@ export function createWebScaffoldTool({ projectCoordinator, emit = () => {} }) {
         direction: t.direction, fonts: { display: t.fonts.display, body: t.fonts.body },
         colors: t.hex, contrast: t.checks,
         next: retheme ? 'Rebuild with project_build to see the new direction.'
-          : 'Write the real pages in src/App.tsx (split into src/sections/* as it grows) with the ui components and tokens — real copy, no placeholders — then call project_build. Read its browserEvidence.designAudit and fix every issue before calling the work done.'
+          : 'Write the real pages in src/App.tsx (split into src/sections/* as it grows) with the ui components and tokens — real copy, no placeholders — then call project_build. Read its browserEvidence.designAudit and productReality flow evidence and fix every issue before calling the work done.'
       };
     }
   };

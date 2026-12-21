@@ -11,8 +11,12 @@ on:
       - 'src/core/agent-loop.mjs'
       - 'scripts/run-web-agent-proof.mjs'
       - 'scripts/run-web-observe-repair-proof.mjs'
+      - 'scripts/run-product-reality-loop-proof.mjs'
+      - 'src/reality/product-reality-loop.mjs'
       - 'fixtures/web-agent/**'
       - 'fixtures/web-observe-repair/**'
+      - 'fixtures/product-reality-loop/**'
+      - 'test/product-reality-loop.test.mjs'
       - 'test/web-agent.test.mjs'
       - 'test/browser-observation-chain.test.mjs'
       - 'test/browser-handoff-target.test.mjs'
@@ -30,8 +34,12 @@ on:
       - 'src/core/agent-loop.mjs'
       - 'scripts/run-web-agent-proof.mjs'
       - 'scripts/run-web-observe-repair-proof.mjs'
+      - 'scripts/run-product-reality-loop-proof.mjs'
+      - 'src/reality/product-reality-loop.mjs'
       - 'fixtures/web-agent/**'
       - 'fixtures/web-observe-repair/**'
+      - 'fixtures/product-reality-loop/**'
+      - 'test/product-reality-loop.test.mjs'
       - 'test/web-agent.test.mjs'
       - 'test/browser-observation-chain.test.mjs'
       - 'test/browser-handoff-target.test.mjs'
@@ -51,7 +59,7 @@ jobs:
   web-agent-proof:
     name: Real Chromium · site isolation on/off
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -84,6 +92,10 @@ jobs:
         run: |
           CHROME="$(node -e 'console.log(require("playwright").chromium.executablePath())')"
           node scripts/run-web-observe-repair-proof.mjs --chrome "$CHROME" --out artifacts/web-observe-repair
+      - name: Run Product Reality Loop find-repair-verify proof in real Chromium
+        run: |
+          CHROME="$(node -e 'console.log(require("playwright").chromium.executablePath())')"
+          node scripts/run-product-reality-loop-proof.mjs --chrome "$CHROME" --out artifacts/product-reality-loop
       - name: Upload web-agent proof, screenshots and receipts
         if: always()
         uses: actions/upload-artifact@v4
@@ -92,5 +104,6 @@ jobs:
           path: |
             artifacts/web-agent/
             artifacts/web-observe-repair/
+            artifacts/product-reality-loop/
           if-no-files-found: warn
           retention-days: 14

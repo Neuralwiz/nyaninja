@@ -96,6 +96,8 @@ import { searchProjectWorkspace } from '../core/project-workspace-search.mjs';
 import { inspectProjectIntelligence } from '../core/project-intelligence.mjs';
 import { inspectProjectSourceMap } from '../core/project-source-map.mjs';
 import { inspectProductExperience } from '../core/product-experience-intelligence.mjs';
+import { runProductFlowProbe } from '../adapters/browser/product-flow-probe.mjs';
+import { productRealityFeedback } from '../reality/product-reality-loop.mjs';
 import { projectAccessCookieHeader, projectAccessKeyFromRequest } from './project-access.mjs';
 import { handleOwnerWorkspaceRequest, resolveWorkspaceProjectKey } from './owner-workspace-http.mjs';
 import { GITHUB_API_USER_AGENT, createGitHubPublicRepositoryProvider, createGitHubRepositoryProvider, exchangeGitHubUserCode, refreshGitHubUserToken } from './github-repository-provider.mjs';
@@ -2351,7 +2353,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     };
     registry.register({
       name: 'project_build',
-      description: 'Run NyaNinja’s structured project build adapter. For game work, a server-side owner-grounded design gate runs first and blocks builds when the gameDesign contract is missing or unresolved; a ready design is not semantic conformance. It reads the exact durable workspace snapshot and chooses either a self-contained standalone index.html validation path or a declared npm package build; package projects run only fixed npm build/test/typecheck entry points inside the isolated Linux execution container, checks that the build did not mutate source files, and returns bounded command output. Before an npm build, it probes the isolated actual installed Node/npm/Python/Git versions and binds that profile to the plan; a declared npm version mismatch blocks execution. It automatically installs declared project dependencies: a verified package-lock uses npm ci, while projects without a lockfile use an explicitly non-reproducible manifest-only npm install. Projects without declared dependencies skip installation, and standalone HTML skips the runtime probe entirely. No global packages or Worker secrets are exposed. Small dependency-free games can use a self-contained root index.html; that path skips npm and captures the exact HTML as a signed artifact. After all stages pass it captures bounded dist/ or build/ output into the project-scoped content-addressed store (up to 100 files, 2 MiB per file, 8 MiB total, retaining the latest three manifests). If the captured output contains dist/index.html or build/index.html, it automatically opens that exact signed artifact in the persistent Browser Run, captures a screenshot, DOM summary, page/console/resource errors, responsive observations at phone/tablet/desktop viewports and bounded semantic/accessibility hints, and returns those observations to the same agent turn for repair. This is a render/runtime inspection, not gameplay proof or independent Playwright verification.',
+      description: 'Run NyaNinja’s structured project build adapter. For game work, a server-side owner-grounded design gate runs first and blocks builds when the gameDesign contract is missing or unresolved; a ready design is not semantic conformance. It reads the exact durable workspace snapshot and chooses either a self-contained standalone index.html validation path or a declared npm package build; package projects run only fixed npm build/test/typecheck entry points inside the isolated Linux execution container, checks that the build did not mutate source files, and returns bounded command output. Before an npm build, it probes the isolated actual installed Node/npm/Python/Git versions and binds that profile to the plan; a declared npm version mismatch blocks execution. It automatically installs declared project dependencies: a verified package-lock uses npm ci, while projects without a lockfile use an explicitly non-reproducible manifest-only npm install. Projects without declared dependencies skip installation, and standalone HTML skips the runtime probe entirely. No global packages or Worker secrets are exposed. Small dependency-free games can use a self-contained root index.html; that path skips npm and captures the exact HTML as a signed artifact. After all stages pass it captures bounded dist/ or build/ output into the project-scoped content-addressed store (up to 100 files, 2 MiB per file, 8 MiB total, retaining the latest three manifests). If the captured output contains dist/index.html or build/index.html, it automatically opens that exact signed artifact in the persistent Browser Run, captures a screenshot, DOM summary, page/console/resource errors, responsive observations at phone/tablet/desktop viewports and bounded semantic/accessibility hints, and returns those observations to the same agent turn for repair. This is a render/runtime inspection, not gameplay proof or independent Playwright verification. For a website or web-app turn it also runs a bounded product-flow probe on that exact artifact: real create, reload persistence, complete, filter, navigate and delete actions plus phone and desktop overflow. The productReality receipt is advisory evidence for the same Operator; a screenshot or successful build cannot pass it, and a self-attack false accept is a verifier defect.',
       risk: 'write',
       version: '1.0.0',
       capabilities: ["project.build","workspace.read","artifact.create"],
@@ -2742,6 +2744,39 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               reason: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? '')) ? error.message : 'PLAYTEST_FAILED' });
           }
         }
+        let productReality = {
+          schema: 'nyaninja/product-reality-loop/v1',
+          status: 'not_run',
+          reason: productTurn ? 'PRODUCT_REALITY_NOT_STARTED' : 'PRODUCT_REALITY_NOT_APPLICABLE',
+          authority: 'advisory_only'
+        };
+        if (productTurn && artifactPreview && browserEvidence.status !== 'failed') {
+          try {
+            productReality = await runProductFlowProbe({
+              executeBrowser: code => executionAgent.executeBrowserScoped({ missionFence: currentMissionRunFence(), code }),
+              artifactUrl: artifactPreview.url,
+              artifactDigest: artifactCapture.manifest.artifactDigest,
+              goal: ownerGoal,
+              buildPassed: result.status === 'commands_passed' || result.status === 'passed',
+              workspaceFiles: snapshot.files
+            });
+            emit({
+              type: 'product.reality_completed',
+              status: productReality.status,
+              proven: productReality.proven ?? [],
+              unproven: productReality.unproven ?? [],
+              artifactDigest: artifactCapture.manifest.artifactDigest
+            });
+          } catch (error) {
+            productReality = {
+              schema: 'nyaninja/product-reality-loop/v1',
+              status: 'not_run',
+              reason: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? '')) ? String(error.message) : 'PRODUCT_FLOW_PROBE_FAILED',
+              authority: 'advisory_only'
+            };
+            emit({ type: 'product.reality_completed', status: 'not_run', reason: productReality.reason });
+          }
+        }
         let exploration = null;
         if (!productTurn && artifactPreview && browserEvidence.status !== 'failed' && (gameClaims.length || gameRequirementContract?.objectives?.length)) {
           try {
@@ -2885,6 +2920,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             },
           browserStatus: browserEvidence.status,
           browserEvidence,
+          productReality,
           assetAudit,
           observationChain: buildObservationChain({
             revision: snapshot.revision,
@@ -5181,9 +5217,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     ),
     initialInspection,
     projectFeedback: async (rows, revision) => {
+      const product = productRealityFeedback(rows, revision);
+      if (product?.next === 'verify_changed_source') return product;
       const base = engineering ? engineeringFeedback(rows, revision) : isGameWorkIntent(gameGoal)
         ? gameFeedback(rows, revision, previousObservations.at(-1), gameRequirementContract?.digest)
-        : null;
+        : product;
       if (base?.next === 'verify_changed_source') return base;
       let observation = observationFromReceipts(rows, revision);
       if (observation?.faults?.some(fault => fault.file) && projectCoordinator && Number.isSafeInteger(revision)) {
