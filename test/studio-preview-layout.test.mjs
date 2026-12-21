@@ -41,6 +41,19 @@ test('expanded mobile preview controls remain thumb-sized and safe-area aware', 
     'preview chrome is icon-first; text labels stay for accessibility only');
 });
 
+test('Live View keyboard keeps the scene inside the visual viewport', () => {
+  assert.match(
+    css,
+    /html\.keyboard-open \.studio\.studio-open\.preview-expanded \.scene:has\(\.browser-live\.active\)[\s\S]*?height:\s*var\(--vvh/s,
+    'expanded Live View must shrink to the visual viewport when the keyboard opens'
+  );
+  assert.match(
+    css,
+    /html\.keyboard-open \.studio\.studio-open \.scene:has\(\.browser-live\.active\)[\s\S]*?inset:\s*auto;/s,
+    'keyboard layout must clear preview-expanded inset:0 before pinning to vvtop/vvh'
+  );
+});
+
 test('phone immersive preview keeps floating workspace controls tappable', () => {
   assert.match(
     css,

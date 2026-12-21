@@ -2064,11 +2064,21 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
 }
 .live-keyboard button { min-height: 44px; padding: 0 16px; border-radius: 12px; background: var(--primary); color: var(--on-primary); font-weight: 600; }
 .live-keyboard button:disabled { background: var(--ink-3); color: var(--text-3); }
-html.keyboard-open .studio.studio-open .scene:has(.browser-live.active) {
-  top: var(--vvtop);
+/* Live View + software keyboard: beat preview-expanded's inset:0 so the remote
+   field stays inside the visual viewport even when Safari has panned the page. */
+html.keyboard-open .studio.studio-open .scene:has(.browser-live.active),
+html.keyboard-open .studio.studio-open.preview-expanded .scene:has(.browser-live.active),
+html.keyboard-open .studio.studio-open.preview-active .scene:has(.browser-live.active) {
+  inset: auto;
+  top: var(--vvtop, 0px);
+  right: 0;
   bottom: auto;
-  height: var(--vvh);
+  left: 0;
+  width: auto;
+  height: var(--vvh, 100dvh);
+  max-height: var(--vvh, 100dvh);
   animation: none;
+  transform: none;
 }
 html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0; padding-block: 4px; }
 .preview-state {
