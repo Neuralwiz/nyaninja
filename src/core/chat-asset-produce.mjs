@@ -87,11 +87,33 @@ function crackArmor(asset) {
 
 export async function produceChatAsset({
   message, assets, projectId, putProjectAsset,
-  ownerGoal = '', files = [], readProjectAssetBytes, writeWorkspaceFile
+  ownerGoal = '', files = [], readProjectAssetBytes, writeWorkspaceFile,
+  action = null, requestedProject = null
 } = {}) {
   const focus = chatAssetFocusFromInventory(assets, message);
-  const intent = chatAssetIntent(message, { focus: Boolean(focus) });
+  const classified = chatAssetIntent(message, { focus: Boolean(focus) });
+  const intent = action
+    ? { action, project: requestedProject ?? classified?.project ?? null, subject: classified?.subject }
+    : classified;
   if (!intent) return null;
+  if (classified?.action === 'unsupported' && (intent.action === 'create' || intent.action === 'modify')) {
+    return {
+      handled: true,
+      status: 'completed_with_caveat',
+      answer: 'Jag kan inte bygga den asseten ännu (' + classified.subject + '). Inget har skapats.',
+      chatAsset: null,
+      continueMission: false
+    };
+  }
+  if (['modify', 'save', 'compare', 'use'].includes(intent.action) && !focus) {
+    return {
+      handled: true,
+      status: 'completed_with_caveat',
+      answer: 'Ingen sparad modell finns att ändra eller binda. Inget har ändrats.',
+      chatAsset: null,
+      continueMission: false
+    };
+  }
   const continueIfDone = result => {
     if (!result?.handled) return result;
     const done = Boolean(result.bind) || result.status === 'completed';

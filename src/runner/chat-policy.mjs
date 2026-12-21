@@ -9,6 +9,7 @@ const TOOL_LABELS = Object.freeze({
   gameplay_probe_artifact: 'Speltestar funktioner och kontroller', explore_signed_artifact: 'Provar spelet utan att godkänna det', game_asset_generate_set: 'Skapar bilder i samma stil',
   workspace_list_files: 'Läser projektets filer', workspace_read_file: 'Läser projektfil', workspace_search: 'Söker i projektet', workspace_analyze_project: 'Kartlägger projektets förmågor', repository_repair: 'Undersöker och reparerar projektfel', workspace_analyze_product_experience: 'Analyserar produktens designunderlag', project_asset_budget: 'Kontrollerar projektets assetbudget', project_asset_list: 'Hämtar produktens visuella tillgångar', project_asset_upload: 'Lagrar produktens visuella tillgång', project_visual_asset_generate: 'Skapar produktens visuella tillgång',
   workspace_write_file: 'Skriver kod', workspace_apply_edits: 'Ändrar kod', workspace_delete_file: 'Tar bort projektfil',
+  chat_asset_produce: 'Tar fram en 3D-modell', chat_asset_bind: 'Binder modellen till spelet',
   github_connection_check: 'Kontrollerar GitHub-anslutningen', github_list_repositories: 'Listar GitHub-repon',
   github_inspect_source: 'Läser GitHub-källkod', github_list_snapshots: 'Listar låsta källversioner',
   github_snapshot_repository: 'Låser en GitHub-källversion', github_materialize_workspace: 'Importerar GitHub-källan till projektet'

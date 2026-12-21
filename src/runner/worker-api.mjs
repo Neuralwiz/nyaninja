@@ -11,8 +11,7 @@ import { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode
 export { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildPlayableArtifactEvent, buildArtifactStreamEvents };
 import { createAssetPackTool, serveAssetPackFile } from './asset-pack-integration.mjs';
 import { createProjectAssetDeleteTool } from './project-asset-tools.mjs';
-import { produceChatAsset, chatAssetFocusFromInventory } from '../core/chat-asset-produce.mjs';
-import { chatAssetIntent } from '../core/chat-asset-intent.mjs';
+import { createChatAssetTools, chatAssetFromToolReceipts, chatAssetCapabilityNote } from '../core/chat-asset-tools.mjs';
 import { normalizeCreativeStudioComposition } from '../core/creative-studio-composition.mjs';
 import { createWebScaffoldTool } from './web-studio-integration.mjs';
 import { webProductionGuidance } from '../core/web-production-guidance.mjs';
@@ -1155,76 +1154,6 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const missionLeaseHeartbeat = projectCoordinator && missionId && missionRunStarted
     ? setInterval(renewMissionLease, 30_000) : null;
   try {
-  // A standalone model request is produced here, before the game-building agent loop.
-  // "Skapa ett spel" does not match, and a failed doctor check stores nothing.
-  // The turn still falls through to the normal mission persist and lease settlement.
-  let chatAssetTurn = null;
-  let chatAssetPrelude = null;
-  if (projectCoordinator && missionId && missionRunStarted && typeof env.GAME_ASSETS?.put === 'function' && !images.length) {
-    renewMissionLease();
-    try {
-      const assets = await projectCoordinator.listProjectAssets({ projectId });
-      const intent = chatAssetIntent(body.message, { focus: Boolean(chatAssetFocusFromInventory(assets, body.message)) });
-      let files = [];
-      if (intent?.action === 'use' && typeof projectCoordinator.getWorkspaceReferenceSnapshot === 'function') {
-        const snapshot = await projectCoordinator.getWorkspaceReferenceSnapshot();
-        files = Array.isArray(snapshot?.files) ? snapshot.files : [];
-      }
-      const produced = await produceChatAsset({
-        message: body.message,
-        assets,
-        projectId,
-        ownerGoal,
-        files,
-        putProjectAsset: input => projectCoordinator.putProjectAsset(input),
-        readProjectAssetBytes: typeof env.GAME_ASSETS?.get === 'function'
-          ? async asset => {
-            const stored = asset?.objectKey ? asset : await projectCoordinator.getProjectAsset({ projectId, assetId: asset.assetId });
-            if (!stored?.objectKey) throw new Error('PROJECT_ASSET_OBJECT_MISSING');
-            const object = await env.GAME_ASSETS.get(stored.objectKey);
-            if (!object) throw new Error('PROJECT_ASSET_OBJECT_MISSING');
-            return new Uint8Array(await object.arrayBuffer());
-          }
-          : undefined,
-        writeWorkspaceFile: typeof projectCoordinator.writeWorkspaceFile === 'function'
-          ? input => projectCoordinator.writeWorkspaceFile({ ...input, missionRunFence: currentMissionRunFence() })
-          : undefined
-      });
-      if (produced?.handled) {
-        liveEmit({
-          type: produced.bind ? 'chat.asset_bound' : 'chat.asset_ready',
-          assetId: produced.chatAsset?.assetId ?? null,
-          sha256: produced.chatAsset?.sha256 ?? null,
-          doctor: produced.chatAsset?.doctor ?? null,
-          gameObjectId: produced.bind?.gameObjectId ?? null
-        });
-        const assetTurn = {
-          status: produced.status,
-          answer: produced.answer,
-          chatAsset: produced.chatAsset,
-          receipts: produced.chatAsset ? [{
-            kind: produced.bind ? 'chat_asset_bind' : 'chat_asset',
-            name: produced.chatAsset.assetId,
-            status: produced.bind ? 'bound' : (produced.chatAsset.doctor ?? 'stored'),
-            sha256: produced.chatAsset.sha256 ?? null,
-            gameplay: produced.bind ? 'not_run' : undefined
-          }] : [],
-          suggestions: produced.bind
-            ? ['Fortsätt utveckla spelet med den här modellen', 'Gör rörelserna tyngre och mer hotfulla']
-            : produced.chatAsset ? ['Gör den dubbelt så stor och ge den fyra armar', 'Gör rörelserna tyngre och mer hotfulla', 'Använd den i spelet'] : []
-        };
-        if (produced.continueMission === true) chatAssetPrelude = assetTurn;
-        else chatAssetTurn = assetTurn;
-      }
-    } catch (error) {
-      liveEmit({ type: 'chat.asset_failed', reason: String(error?.message ?? 'CHAT_ASSET_FAILED').slice(0, 120) });
-      // Inventory or factory failures must not rewrite an ordinary chat turn.
-      const assetRequest = Boolean(chatAssetIntent(body.message) || chatAssetIntent(body.message, { focus: true }));
-      if (assetRequest) {
-        chatAssetTurn = { status: 'completed_with_caveat', answer: 'Modellen kunde inte byggas. Inget har sparats. (' + String(error?.message ?? 'CHAT_ASSET_FAILED').slice(0, 80) + ')', chatAsset: null, receipts: [], suggestions: [] };
-      }
-    }
-  }
   if (missionContext?.resumed) liveEmit({ type: 'mission.agent_run_resumed', missionId, runId, generation: missionLeaseGeneration });
   const MAX_CHAT_AGENT_ACTIVITY = 256;
   const CHAT_AGENT_ACTIVITY_BATCH_SIZE = 4;
@@ -3330,6 +3259,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     });
     if (typeof env.GAME_ASSETS?.put === 'function') {
       registry.register(createAssetPackTool({ env, projectId, projectCoordinator, emit }));
+      if (typeof projectCoordinator.listProjectAssets === 'function' && typeof projectCoordinator.putProjectAsset === 'function') {
+        for (const tool of createChatAssetTools({
+          projectCoordinator, projectId, ownerGoal, bucket: env.GAME_ASSETS, emit,
+          getMissionRunFence: currentMissionRunFence
+        })) registry.register(tool);
+      }
       // Durable reservations and inventory can change without a workspace edit.
       // These small, read-only snapshots must reflect the current call.
       registry.register({
@@ -4716,10 +4651,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       role: 'system',
       content: renderCurrentProjectTask(currentProjectTask, { revision: chatWorkspaceRevision, fileCount: chatWorkspaceFileCount })
     }] : []),
-    ...(chatAssetPrelude ? [{
+    ...(typeof env.GAME_ASSETS?.put === 'function' ? [{
       role: 'system',
-      content: 'CHAT ASSET STEP ALREADY RAN. ' + chatAssetPrelude.answer +
-        ' Continue the rest of the owner request with the available tools. Binding or storing a model is not gameplay proof.'
+      content: chatAssetCapabilityNote(chatProjectAssets, body.message)
     }] : []),
     ...(projectCoordinator ? missionContext.history : (Array.isArray(body.history) ? body.history.slice(-8) : [])),
     ...(images.length ? [{
@@ -4766,10 +4700,6 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   });
   let result;
   try {
-  if (chatAssetTurn) {
-    result = chatAssetTurn;
-    activityCaptureOpen = false;
-  } else {
     result = await runtime.runAgent({
     runId, goal: body.message.trim() || 'Inspect the attached screenshot and describe the relevant details.',
     history, model, registry,
@@ -4895,14 +4825,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         emit({ type: 'build.closing_retest_failed', reason });
       } finally { closingRetestRequested = false; }
     }
-    if (chatAssetPrelude) {
-      result = {
-        ...result,
-        chatAsset: chatAssetPrelude.chatAsset ?? result.chatAsset ?? null,
-        receipts: [...(chatAssetPrelude.receipts ?? []), ...(result.receipts ?? [])]
-      };
-    }
-  }
+    const producedChatAsset = chatAssetFromToolReceipts(result.receipts);
+    if (producedChatAsset) result = { ...result, chatAsset: producedChatAsset };
   } finally {
     if (missionLeaseHeartbeat) clearInterval(missionLeaseHeartbeat);
     await flushAgentActivity();
@@ -4922,7 +4846,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     const split = splitAnswerSuggestions(result.answer);
     if (split.answer.trim()) { result = { ...result, answer: split.answer }; suggestions = split.suggestions; }
   }
-  if (chatAssetTurn && Array.isArray(chatAssetTurn.suggestions) && chatAssetTurn.suggestions.length) suggestions = chatAssetTurn.suggestions;
+  if (result?.chatAsset && !suggestions.length) {
+    suggestions = result.chatAsset.bound
+      ? ['Fortsätt utveckla spelet med den här modellen', 'Gör rörelserna tyngre och mer hotfulla']
+      : ['Gör den dubbelt så stor och ge den fyra armar', 'Gör rörelserna tyngre och mer hotfulla', 'Använd den i spelet'];
+  }
   // Resolve the final state once, before persisting the answer. A different
   // workspace writer or an R2-only change may have advanced during playtesting.
   const receipts = result.receipts ?? [];
@@ -4937,7 +4865,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       catch { assetInventoryDigest = null; }
     }
   }
-  const projectOutcome = chatAssetTurn
+  const chatAssetOnly = Boolean(result?.chatAsset) && !receipts.some(row => row?.kind === 'tool' && row.name === 'project_build');
+  const projectOutcome = chatAssetOnly
     ? { status: 'not_applicable', reason: null, gameRequired: false, gameplayStatus: 'not_required' }
     : summarizeProjectOutcome(receipts, buildIndex >= 0 ? gameGoal : body.message,
       { workspaceRevision: workspaceSnapshot?.revision ?? null, assetInventoryDigest });

@@ -4574,9 +4574,25 @@ test('an asset inventory failure does not rewrite an ordinary chat turn', async 
   } finally { globalThis.fetch = originalFetch; }
 });
 
+const chatAssetOperatorFetch = (toolName, args, answer, calls) => async (_url, init = {}) => {
+  calls.count += 1;
+  const payload = init.body ? JSON.parse(init.body) : {};
+  calls.bodies.push(payload);
+  if (calls.count === 1) {
+    return new Response('data: ' + JSON.stringify({ type: 'response.completed', response: {
+      model: 'grok-4.7',
+      output: [{ type: 'function_call', call_id: 'chat-asset-' + calls.count, name: toolName, arguments: JSON.stringify(args) }]
+    } }) + '\n\n', { headers: { 'content-type': 'text/event-stream' } });
+  }
+  return new Response('data: ' + JSON.stringify({ type: 'response.completed', response: {
+    model: 'grok-4.7',
+    output: [{ type: 'message', content: [{ type: 'output_text', text: answer }] }]
+  } }) + '\n\n', { headers: { 'content-type': 'text/event-stream' } });
+};
+
 test('a chat model turn is stored and is not scored as an unverified game', async () => {
   const originalFetch = globalThis.fetch;
-  let requests = 0;
+  const calls = { count: 0, bodies: [] };
   const saved = [];
   const coordinator = {
     ...stub,
@@ -4591,7 +4607,11 @@ test('a chat model turn is stored and is not scored as an unverified game', asyn
     async getWorkspaceReferenceSnapshot() { return { revision: 1, files: [] }; },
     async deleteProjectAsset() { throw new Error('UNEXPECTED_ASSET_DELETE'); }
   };
-  globalThis.fetch = async () => { requests++; throw new Error('MODEL_SHOULD_NOT_RUN'); };
+  journalRows.clear(); idempotencyRows.clear(); checkpointRows.clear();
+  globalThis.fetch = chatAssetOperatorFetch('chat_asset_produce', {
+    brief: 'Skapa en riktigt snygg modell av en slutboss som skulle passa i ett Diablo-liknande spel.',
+    action: 'create'
+  }, 'The Abyssal Sovereign är sparad som en riggad modell.', calls);
   try {
     const res = await handleRepairControlRequest(new Request('https://repair.example/api/chat', {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-nyaninja-project-key': projectAccessKey, 'cf-connecting-ip': '198.51.100.142' },
@@ -4602,7 +4622,8 @@ test('a chat model turn is stored and is not scored as an unverified game', asyn
       REPAIR_COORDINATOR: { getByName: () => coordinator } });
     const stream = await res.text();
     assert.equal(res.status, 200);
-    assert.equal(requests, 0);
+    assert.equal(calls.count > 0, true);
+    assert.equal(calls.bodies[0].tools.some(tool => tool.name === 'chat_asset_produce'), true);
     assert.equal(saved.length, 1);
     assert.match(stream, /The Abyssal Sovereign/);
     assert.match(stream, /"chatAsset":\{/);
@@ -4614,7 +4635,6 @@ test('a chat model turn is stored and is not scored as an unverified game', asyn
 
 test('a stored chat model is bound into the matching open game without claiming gameplay', async () => {
   const originalFetch = globalThis.fetch;
-  let requests = 0;
   const saved = [];
   const writes = [];
   const objects = new Map();
@@ -4643,7 +4663,12 @@ test('a stored chat model is bound into the matching open game without claiming 
     },
     async getWorkspaceSnapshot() { return { revision: 2, files: [] }; }
   };
-  globalThis.fetch = async () => { requests++; throw new Error('MODEL_SHOULD_NOT_RUN'); };
+  journalRows.clear(); idempotencyRows.clear(); checkpointRows.clear();
+  const createCalls = { count: 0, bodies: [] };
+  globalThis.fetch = chatAssetOperatorFetch('chat_asset_produce', {
+    brief: 'Skapa en riktigt snygg modell av en slutboss som skulle passa i ett Diablo-liknande spel.',
+    action: 'create'
+  }, 'The Abyssal Sovereign är sparad.', createCalls);
   try {
     const created = await handleRepairControlRequest(new Request('https://repair.example/api/chat', {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-nyaninja-project-key': projectAccessKey, 'cf-connecting-ip': '198.51.100.143' },
@@ -4659,6 +4684,12 @@ test('a stored chat model is bound into the matching open game without claiming 
     assert.equal(created.status, 200);
     await created.text();
     assert.equal(saved.length, 1);
+    journalRows.clear(); idempotencyRows.clear(); checkpointRows.clear();
+    const bindCalls = { count: 0, bodies: [] };
+    globalThis.fetch = chatAssetOperatorFetch('chat_asset_bind', {
+      brief: 'Använd den sparade bossen i Askvakt.',
+      project: 'Askvakt'
+    }, 'The Abyssal Sovereign är bunden till det öppna spelet. Gameplay är not_run.', bindCalls);
     const used = await handleRepairControlRequest(new Request('https://repair.example/api/chat', {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-nyaninja-project-key': projectAccessKey, 'cf-connecting-ip': '198.51.100.144' },
       body: JSON.stringify({ projectId: 'e'.repeat(32), missionId: 'd'.repeat(32),
@@ -4672,7 +4703,8 @@ test('a stored chat model is bound into the matching open game without claiming 
       REPAIR_COORDINATOR: { getByName: () => coordinator } });
     const stream = await used.text();
     assert.equal(used.status, 200);
-    assert.equal(requests, 0);
+    assert.equal(bindCalls.count > 0, true);
+    assert.equal(bindCalls.bodies[0].tools.some(tool => tool.name === 'chat_asset_bind'), true);
     assert.match(stream, /bunden till det öppna spelet/);
     assert.match(stream, /"gameplay":"not_run"/);
     assert.equal(writes.some(item => item.path === 'bound-model.js'), true);
@@ -4712,7 +4744,12 @@ test('a bind request that also asks to continue developing stays on the Operator
     async getWorkspaceSnapshot() { return { revision: 2, files: [] }; }
   };
   try {
-    globalThis.fetch = async () => { requests++; throw new Error('MODEL_SHOULD_NOT_RUN'); };
+    journalRows.clear(); idempotencyRows.clear(); checkpointRows.clear();
+    const createCalls = { count: 0, bodies: [] };
+    globalThis.fetch = chatAssetOperatorFetch('chat_asset_produce', {
+      brief: 'Skapa en riktigt snygg modell av en slutboss som skulle passa i ett Diablo-liknande spel.',
+      action: 'create'
+    }, 'The Abyssal Sovereign är sparad.', createCalls);
     const created = await handleRepairControlRequest(new Request('https://repair.example/api/chat', {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-nyaninja-project-key': projectAccessKey, 'cf-connecting-ip': '198.51.100.145' },
       body: JSON.stringify({ projectId: 'e'.repeat(32), missionId: 'd'.repeat(32),
@@ -4727,8 +4764,22 @@ test('a bind request that also asks to continue developing stays on the Operator
     assert.equal(created.status, 200);
     await created.text();
     assert.equal(saved.length, 1);
-    globalThis.fetch = async () => {
+    journalRows.clear(); idempotencyRows.clear(); checkpointRows.clear();
+    const bindCalls = { count: 0, bodies: [] };
+    globalThis.fetch = async (_url, init = {}) => {
       requests++;
+      bindCalls.count += 1;
+      const payload = init.body ? JSON.parse(init.body) : {};
+      bindCalls.bodies.push(payload);
+      if (bindCalls.count === 1) {
+        return new Response('data: ' + JSON.stringify({ type: 'response.completed', response: {
+          model: 'grok-4.7',
+          output: [{ type: 'function_call', call_id: 'chat-asset-bind-continue', name: 'chat_asset_bind', arguments: JSON.stringify({
+            brief: 'Använd den i Eldkrona och fortsätt utveckla spelet.',
+            project: 'Eldkrona'
+          }) }]
+        } }) + '\n\n', { headers: { 'content-type': 'text/event-stream' } });
+      }
       return new Response('data: ' + JSON.stringify({ type: 'response.completed', response: {
         model: 'grok-4.7', output: [{ type: 'message', content: [{ type: 'output_text', text: 'Jag fortsätter utveckla Eldkrona efter bindningen.' }] }]
       } }) + '\n\n', { headers: { 'content-type': 'text/event-stream' } });
@@ -4747,7 +4798,7 @@ test('a bind request that also asks to continue developing stays on the Operator
     const stream = await used.text();
     assert.equal(used.status, 200);
     assert.equal(requests > 0, true);
-    assert.match(stream, /bunden till det öppna spelet|CHAT ASSET STEP ALREADY RAN|fortsätter utveckla Eldkrona/);
+    assert.match(stream, /bunden till det öppna spelet|fortsätter utveckla Eldkrona/);
     assert.equal(writes.some(item => item.path === 'bound-model.js'), true);
   } finally { globalThis.fetch = originalFetch; }
 });

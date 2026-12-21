@@ -1,0 +1,156 @@
+/**
+ * Operator tools for the chat-native 3D factory.
+ * The model chooses when to create, revise or bind. Doctor, hash binding and
+ * gameplay not_run stay executable inside the existing produce/bind path.
+ */
+import { produceChatAsset, chatAssetFocusFromInventory } from './chat-asset-produce.mjs';
+
+const ACTIONS = new Set(['create', 'modify', 'save', 'compare']);
+
+function fail(code) {
+  throw new Error(code);
+}
+
+export function chatAssetFromToolReceipts(receipts) {
+  const rows = (Array.isArray(receipts) ? receipts : []).filter(receipt =>
+    receipt?.kind === 'tool' && receipt.status === 'ok' &&
+    (receipt.name === 'chat_asset_produce' || receipt.name === 'chat_asset_bind') &&
+    receipt.output?.chatAsset && typeof receipt.output.chatAsset === 'object'
+  );
+  return rows.at(-1)?.output?.chatAsset ?? null;
+}
+
+export function chatAssetCapabilityNote(assets, message = '') {
+  const focus = chatAssetFocusFromInventory(assets, message);
+  return [
+    'CHAT 3D FACTORY. Standalone rigged GLB models are created with chat_asset_produce and bound into the open game with chat_asset_bind.',
+    'Choose those tools from the owner request and the stored inventory. Do not invent a second asset store.',
+    'A stored or bound model is not gameplay proof. Binding keeps gameplay: not_run until a later build and Browser Run observe it.',
+    focus
+      ? 'Focused stored model: ' + focus.assetId + (focus.sha256 ? ' hash ' + focus.sha256 : '') + '.'
+      : 'No stored chat model is in focus yet.'
+  ].join(' ');
+}
+
+async function readWorkspaceFiles(projectCoordinator) {
+  if (typeof projectCoordinator?.getWorkspaceReferenceSnapshot === 'function') {
+    const snapshot = await projectCoordinator.getWorkspaceReferenceSnapshot();
+    return Array.isArray(snapshot?.files) ? snapshot.files : [];
+  }
+  if (typeof projectCoordinator?.getWorkspaceSnapshot === 'function') {
+    const snapshot = await projectCoordinator.getWorkspaceSnapshot();
+    return Array.isArray(snapshot?.files) ? snapshot.files : [];
+  }
+  return [];
+}
+
+function readProjectAssetBytes(projectCoordinator, projectId, bucket) {
+  if (typeof bucket?.get !== 'function') return undefined;
+  return async asset => {
+    const stored = asset?.objectKey ? asset : await projectCoordinator.getProjectAsset({ projectId, assetId: asset.assetId });
+    if (!stored?.objectKey) throw new Error('PROJECT_ASSET_OBJECT_MISSING');
+    const object = await bucket.get(stored.objectKey);
+    if (!object) throw new Error('PROJECT_ASSET_OBJECT_MISSING');
+    return new Uint8Array(await object.arrayBuffer());
+  };
+}
+
+function toolResult(produced) {
+  if (!produced?.handled) {
+    return { status: 'not_run', reason: 'CHAT_ASSET_NOT_APPLICABLE', chatAsset: null, gameplay: 'not_run' };
+  }
+  return {
+    status: produced.status,
+    answer: produced.answer,
+    chatAsset: produced.chatAsset ?? null,
+    bind: produced.bind ?? null,
+    gameplay: produced.bind ? 'not_run' : undefined
+  };
+}
+
+export function createChatAssetTools({
+  projectCoordinator, projectId, ownerGoal = '', bucket, emit, getMissionRunFence
+} = {}) {
+  if (typeof projectId !== 'string' || !projectId ||
+      typeof projectCoordinator?.listProjectAssets !== 'function' ||
+      typeof projectCoordinator?.putProjectAsset !== 'function') {
+    fail('CHAT_ASSET_ADAPTERS_REQUIRED');
+  }
+
+  const run = async ({ brief, action, project = null }) => {
+    const assets = await projectCoordinator.listProjectAssets({ projectId });
+    const files = action === 'use' ? await readWorkspaceFiles(projectCoordinator) : [];
+    const produced = await produceChatAsset({
+      message: brief,
+      action,
+      requestedProject: project,
+      assets,
+      projectId,
+      ownerGoal,
+      files,
+      putProjectAsset: input => projectCoordinator.putProjectAsset(input),
+      readProjectAssetBytes: readProjectAssetBytes(projectCoordinator, projectId, bucket),
+      writeWorkspaceFile: typeof projectCoordinator.writeWorkspaceFile === 'function'
+        ? input => projectCoordinator.writeWorkspaceFile({
+          ...input,
+          ...(typeof getMissionRunFence === 'function' ? { missionRunFence: getMissionRunFence() } : {})
+        })
+        : undefined
+    });
+    if (produced?.handled && produced.chatAsset && typeof emit === 'function') {
+      emit({
+        type: produced.bind ? 'chat.asset_bound' : 'chat.asset_ready',
+        assetId: produced.chatAsset.assetId ?? null,
+        sha256: produced.chatAsset.sha256 ?? null,
+        doctor: produced.chatAsset.doctor ?? null,
+        gameObjectId: produced.bind?.gameObjectId ?? null
+      });
+    }
+    return toolResult(produced);
+  };
+
+  return [
+    {
+      name: 'chat_asset_produce',
+      description: 'Create, revise, save or compare a standalone rigged GLB with the existing NyaNinja Asset Factory. Stores a passing model in the project inventory. A new revision keeps the previous asset id. This does not place the model in a game and does not prove gameplay.',
+      risk: 'write',
+      version: '1.0.0',
+      capabilities: ['workspace.write'],
+      effects: ['workspace.write'],
+      inputSchema: {
+        type: 'object',
+        properties: {
+          brief: { type: 'string', minLength: 1, maxLength: 1200 },
+          action: { type: 'string', enum: ['create', 'modify', 'save', 'compare'] }
+        },
+        required: ['brief', 'action'],
+        additionalProperties: false
+      },
+      execute: async ({ brief, action }) => {
+        if (typeof brief !== 'string' || !ACTIONS.has(action)) fail('CHAT_ASSET_PRODUCE_INPUT_INVALID');
+        return run({ brief, action });
+      }
+    },
+    {
+      name: 'chat_asset_bind',
+      description: 'Bind the focused stored chat GLB into the open game workspace by exact hash. Writes assets/bound-models.json and bound-model.js and loads that binder from index.html. A named project that does not match the open workspace is refused. Binding is not gameplay proof; the receipt stays gameplay: not_run.',
+      risk: 'write',
+      version: '1.0.0',
+      capabilities: ['workspace.write'],
+      effects: ['workspace.write'],
+      inputSchema: {
+        type: 'object',
+        properties: {
+          brief: { type: 'string', minLength: 1, maxLength: 1200 },
+          project: { type: 'string', minLength: 1, maxLength: 40 }
+        },
+        required: ['brief'],
+        additionalProperties: false
+      },
+      execute: async ({ brief, project = null }) => {
+        if (typeof brief !== 'string' || brief.length < 1) fail('CHAT_ASSET_BIND_INPUT_INVALID');
+        return run({ brief, action: 'use', project });
+      }
+    }
+  ];
+}

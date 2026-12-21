@@ -13,6 +13,7 @@ import {
   openProjectIdentity,
   workspaceLooksLikeGame
 } from '../src/core/chat-asset-bind.mjs';
+import { createChatAssetTools, chatAssetFromToolReceipts } from '../src/core/chat-asset-tools.mjs';
 import { buildAsset, exportGlb } from '../src/assets/factory/asset-factory-core.js';
 import { projectChatMessagesFromEvents } from '../src/runner/project-memory-projection.mjs';
 
@@ -408,6 +409,31 @@ test('a partial workspace write can be retried without dropping the first file',
   assert.equal(retried.chatAsset.gameplay, 'not_run');
   assert.equal(files.some(file => file.path === 'bound-model.js'), true);
   assert.equal(JSON.parse(files.find(file => file.path === 'assets/bound-models.json').content).models.length, 1);
+});
+
+test('the Operator factory tool stores a model without a hardcoded game title', async () => {
+  const saved = [];
+  const tools = createChatAssetTools({
+    projectId: 'a'.repeat(32),
+    projectCoordinator: {
+      async listProjectAssets() { return saved; },
+      async putProjectAsset(input) {
+        const row = { ...input, sha256: createHash('sha256').update(input.bytes).digest('hex'), version: 1 };
+        saved.push(row);
+        return row;
+      }
+    }
+  });
+  const produce = tools.find(tool => tool.name === 'chat_asset_produce');
+  const created = await produce.execute({
+    brief: BOSS,
+    action: 'create'
+  });
+  assert.equal(created.chatAsset.name, 'The Abyssal Sovereign');
+  assert.equal(saved.length, 1);
+  assert.equal(chatAssetFromToolReceipts([{
+    kind: 'tool', name: 'chat_asset_produce', status: 'ok', output: created
+  }]).assetId, created.chatAsset.assetId);
 });
 
 test('chat history restores the stored model card with the assistant answer', () => {
