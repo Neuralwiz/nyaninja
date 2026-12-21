@@ -350,12 +350,19 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
         ...(raw.error ? { error: raw.error } : {})
       };
     }
-    // Frames live in the page until the next reload, so fetch this scenario's frames now.
-    for (const item of run.scenarios[id].shots) {
+    // Frames live in the page until the next reload. Prefer a fresh observation
+    // of a failing scenario over redundant captures from the same scenario.
+    const scenarioShots = run.scenarios[id].shots;
+    const orderedShots = [...scenarioShots].sort((a,b) =>
+      Number(FRAME_PRIORITY.includes(b.label)) - Number(FRAME_PRIORITY.includes(a.label)));
+    const seenLabels = new Set();
+    for (const item of orderedShots) {
+      if (seenLabels.has(item.label)) continue;
+      seenLabels.add(item.label);
       if (frames.length >= MAX_FRAMES || now() - started >= maxMs) continue;
       // Project-defined scenarios may request novel frame labels. Preserve at least
       // their first observation rather than silently excluding unfamiliar mechanics.
-      if (!FRAME_PRIORITY.includes(item.label) && (!projectPlan?.scenarios?.[id] || frames.some(frame => frame.scenarioId === id))) continue;
+      if (!FRAME_PRIORITY.includes(item.label) && (!(projectPlan?.scenarios?.[id] || run.scenarios[id].error) || frames.some(frame => frame.scenarioId === id))) continue;
       try {
         const fetched = await executeBrowser(buildPlaytestFrameFetchCode(item.label));
         const sha256 = frameDigest(fetched?.status === 'completed' ? fetched.result : null);
