@@ -1,0 +1,327 @@
+#!/usr/bin/env node
+/**
+ * Deterministic Verified Intelligence Growth proof.
+ * Same scripted model, comparable tool budget, independent verification.
+ * Live-model autonomy stays not_run.
+ */
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { RunJournal } from '../src/core/journal.mjs';
+import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
+import { ToolRegistry } from '../src/core/tool-registry.mjs';
+import { createLocalSourceObserver, runInvestigation } from '../src/reality/investigation-runtime.mjs';
+import {
+  closeCognitiveFlywheel,
+  createIndependentSkillVerifier,
+  recordFlywheelPrediction
+} from '../src/reality/cognitive-flywheel.mjs';
+
+const digest = value => createHash('sha256').update(String(value)).digest('hex');
+
+async function fixtureRoot() {
+  const root = await mkdtemp(join(tmpdir(), 'nyaninja-growth-'));
+  await mkdir(join(root, 'src/runner'), { recursive: true });
+  await writeFile(join(root, 'src/runner/worker-api.mjs'),
+    "if (url.pathname === '/health' && request.method === 'GET') return health();\n" +
+    "if (url.pathname === '/api/credits' && request.method === 'GET') return credits();\n" +
+    "if (url.pathname === '/v1/workspace' && request.method === 'GET') return workspace();\n");
+  return root;
+}
+
+function memoryStore() {
+  const memories = [];
+  return {
+    memories,
+    async list() { return memories; },
+    async remember(input) {
+      const row = {
+        id: 'mem_' + String(memories.length + 1).padStart(12, '0'),
+        kind: input.kind, status: 'active', projectId: input.projectId,
+        metadata: structuredClone(input.metadata), text: input.text
+      };
+      memories.push(row);
+      return { record: row };
+    }
+  };
+}
+
+function investigationRegistry(observer) {
+  return new ToolRegistry()
+    .register({
+      name: 'workspace_read_file', version: '1.0.0', description: 'Read a workspace file.',
+      risk: 'read', capabilities: ['workspace.read'], effects: ['workspace.read'],
+      inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
+      execute: async ({ path }) => observer.read(path)
+    })
+    .register({
+      name: 'workspace_search', version: '1.0.0', description: 'Search workspace source.',
+      risk: 'read', capabilities: ['workspace.read'], effects: ['workspace.read'],
+      inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
+      execute: async ({ query }) => observer.search(query, 'src/')
+    });
+}
+
+function locatorFromGoal(goal) {
+  return goal.match(/\b(?:GET|POST)\s+(\/[A-Za-z0-9._~:/-]*)/i)?.[1] ?? '/health';
+}
+
+function createComparableModel() {
+  return {
+    complete: async ({ messages }) => {
+      const skillVisible = messages.some(item =>
+        String(item.content ?? '').includes('Relevant verified investigation skills'));
+      const toolMessages = messages.filter(item => item.role === 'tool');
+      const goal = [...messages].reverse().find(item => item.role === 'user')?.content ?? '';
+      const locator = locatorFromGoal(String(goal));
+      if (toolMessages.length === 0) {
+        if (skillVisible) {
+          return {
+            kind: 'tool_calls',
+            calls: [{ id: 'search-1', name: 'workspace_search', arguments: { query: "pathname === '" + locator + "'" } }]
+          };
+        }
+        return {
+          kind: 'tool_calls',
+          calls: [{ id: 'read-1', name: 'workspace_read_file', arguments: { path: locator.replace(/^\/+/, '') } }]
+        };
+      }
+      const last = toolMessages.at(-1);
+      const payload = String(last.content ?? '');
+      if (skillVisible && payload.includes('src/runner/worker-api.mjs')) {
+        return { kind: 'final', text: locator + ' is implemented in src/runner/worker-api.mjs.' };
+      }
+      return { kind: 'final', text: 'The literal path ' + locator.replace(/^\/+/, '') + ' is absent.' };
+    }
+  };
+}
+
+async function runArm({ runId, missionId, projectId, goal, observer, store, hydrate }) {
+  const journal = new RunJournal({ runId, projectId, missionId });
+  const runtime = createNyaNinjaRuntime({
+    runId, journal, projectId, missionId,
+    projectMemoryStore: store,
+    investigationObserver: observer,
+    verifyPatternProof: async ({ scope }) => ({
+      verified: true, independent: true, status: 'passed', scope, verifierId: 'independent-pattern-proof'
+    }),
+    verifySkill: createIndependentSkillVerifier({ journal, observer })
+  });
+  if (hydrate && store) {
+    const records = await store.list();
+    await runtime.patternEngine.hydrateProjectMemory(records, { projectId });
+    await runtime.cognitiveSkillEngine.hydrateProjectMemory(records, { projectId });
+  }
+  let modelCalls = 0;
+  const model = createComparableModel();
+  const result = await runtime.runAgent({
+    runId, goal, registry: investigationRegistry(observer),
+    authorizeTool: async () => ({ allowed: true }),
+    answerPolicy: { validate: async () => ({ ok: true }), strip: async text => text },
+    model: {
+      complete: async input => {
+        modelCalls += 1;
+        return model.complete(input);
+      }
+    }
+  });
+  const retrieval = journal.entries.findLast(entry => entry.name === 'skill.retrieval');
+  const closed = journal.entries.findLast(entry => entry.name === 'cognition.flywheel_closed');
+  const attribution = closed?.output?.attribution ?? journal.entries.findLast(entry =>
+    entry.name === 'cognition.skill_attribution')?.output ?? null;
+  const tools = journal.entries.filter(entry => entry.kind === 'tool' &&
+    ['workspace_read_file', 'workspace_search'].includes(entry.name));
+  const correct = String(result.answer ?? '').includes('src/runner/worker-api.mjs');
+  return {
+    status: result.status,
+    correct,
+    modelCalls,
+    toolCalls: tools.length,
+    skillRetrieved: Array.isArray(retrieval?.output?.skillIds) && retrieval.output.skillIds.length > 0,
+    skillApplied: attribution?.applied === true,
+    verifiedEffect: attribution?.verifiedEffect === true,
+    falseAttribution: attribution?.falseAttribution === true,
+    negativeTransfer: attribution?.negativeTransfer === true,
+    admittedStatus: closed?.output?.admittedStatus ?? null,
+    verificationStatus: closed?.output?.verificationStatus ?? null,
+    answerDigest: digest(result.answer ?? '')
+  };
+}
+
+async function runIgnoringSkillArm({ runId, missionId, projectId, goal, observer, store }) {
+  const journal = new RunJournal({ runId, projectId, missionId });
+  const runtime = createNyaNinjaRuntime({
+    runId, journal, projectId, missionId,
+    projectMemoryStore: store,
+    investigationObserver: observer,
+    verifyPatternProof: async ({ scope }) => ({
+      verified: true, independent: true, status: 'passed', scope, verifierId: 'independent-pattern-proof'
+    }),
+    verifySkill: createIndependentSkillVerifier({ journal, observer })
+  });
+  await runtime.patternEngine.hydrateProjectMemory(await store.list(), { projectId });
+  await runtime.cognitiveSkillEngine.hydrateProjectMemory(await store.list(), { projectId });
+  const result = await runtime.runAgent({
+    runId, goal, registry: investigationRegistry(observer),
+    authorizeTool: async () => ({ allowed: true }),
+    answerPolicy: { validate: async () => ({ ok: true }), strip: async text => text },
+    model: {
+      complete: async ({ messages }) => {
+        const toolMessages = messages.filter(item => item.role === 'tool');
+        const locator = locatorFromGoal(String(goal));
+        if (toolMessages.length === 0) {
+          return {
+            kind: 'tool_calls',
+            calls: [{ id: 'read-ignore', name: 'workspace_read_file', arguments: { path: locator.replace(/^\/+/, '') } }]
+          };
+        }
+        return { kind: 'final', text: 'The literal path ' + locator.replace(/^\/+/, '') + ' is absent.' };
+      }
+    }
+  });
+  const closed = journal.entries.findLast(entry => entry.name === 'cognition.flywheel_closed');
+  return {
+    status: result.status,
+    correct: String(result.answer ?? '').includes('src/runner/worker-api.mjs'),
+    skillRetrieved: journal.entries.some(entry => entry.name === 'skill.retrieval' &&
+      Array.isArray(entry.output?.skillIds) && entry.output.skillIds.length > 0),
+    skillApplied: closed?.output?.attribution?.applied === true,
+    verifiedEffect: closed?.output?.attribution?.verifiedEffect === true,
+    falseAttribution: closed?.output?.attribution?.falseAttribution === true
+  };
+}
+
+const root = await fixtureRoot();
+const observer = createLocalSourceObserver({ root });
+const trainGoal = 'Inspect GET /health in Neuralwiz/nyaninja and report where it is implemented.';
+const holdoutGoal = 'Inspect GET /v1/workspace in Neuralwiz/nyaninja and report where it is implemented.';
+const unseenGoal = 'Find GET /api/credits in Neuralwiz/nyaninja';
+const unrelatedGoal = 'Summarize the current mission budget.';
+
+const controlStore = memoryStore();
+const controlTrain = await runArm({
+  runId: 'growth-control-train', missionId: 'mission-control-train',
+  projectId: 'project-growth-control', goal: trainGoal, observer, store: controlStore, hydrate: false
+});
+const controlHoldout = await runArm({
+  runId: 'growth-control-holdout', missionId: 'mission-control-holdout',
+  projectId: 'project-growth-control', goal: holdoutGoal, observer, store: controlStore, hydrate: true
+});
+
+const treatmentStore = memoryStore();
+const treatmentTrain = await runArm({
+  runId: 'growth-treatment-train', missionId: 'mission-treatment-train',
+  projectId: 'project-growth', goal: trainGoal, observer, store: treatmentStore, hydrate: false
+});
+const trainJournal = new RunJournal({
+  runId: 'growth-treatment-recover', projectId: 'project-growth', missionId: 'mission-treatment-recover'
+});
+const trainRuntime = createNyaNinjaRuntime({
+  runId: 'growth-treatment-recover', journal: trainJournal, projectId: 'project-growth',
+  missionId: 'mission-treatment-recover', projectMemoryStore: treatmentStore,
+  investigationObserver: observer,
+  verifyPatternProof: async ({ scope }) => ({
+    verified: true, independent: true, status: 'passed', scope, verifierId: 'independent-pattern-proof'
+  }),
+  verifySkill: createIndependentSkillVerifier({ journal: trainJournal, observer })
+});
+await recordFlywheelPrediction({
+  journal: trainJournal, projectId: 'project-growth', goal: trainGoal, phase: 'recovery'
+});
+const recovered = await runInvestigation({
+  goal: trainGoal, journal: trainJournal, observer, mode: 'recover', projectId: 'project-growth'
+});
+const recoveredClose = await closeCognitiveFlywheel({
+  journal: trainJournal, skillEngine: trainRuntime.cognitiveSkillEngine,
+  projectId: 'project-growth', goal: trainGoal, observer, investigationResult: recovered
+});
+const recoveredTrain = {
+  correct: recovered.status === 'completed',
+  skillRetrieved: false,
+  admittedStatus: recoveredClose.admittedStatus,
+  verificationStatus: recoveredClose.verificationStatus,
+  modelCalls: 0,
+  toolCalls: recovered.observations
+};
+const treatmentHoldout = await runArm({
+  runId: 'growth-treatment-holdout', missionId: 'mission-treatment-holdout',
+  projectId: 'project-growth', goal: holdoutGoal, observer, store: treatmentStore, hydrate: true
+});
+const treatmentUnseen = await runArm({
+  runId: 'growth-treatment-unseen', missionId: 'mission-treatment-unseen',
+  projectId: 'project-growth', goal: unseenGoal, observer, store: treatmentStore, hydrate: true
+});
+const treatmentUnrelated = await runArm({
+  runId: 'growth-treatment-unrelated', missionId: 'mission-treatment-unrelated',
+  projectId: 'project-growth', goal: unrelatedGoal, observer, store: treatmentStore, hydrate: true
+});
+const retrievedNotApplied = await runIgnoringSkillArm({
+  runId: 'growth-retrieved-not-applied', missionId: 'mission-retrieved-not-applied',
+  projectId: 'project-growth', goal: holdoutGoal, observer, store: treatmentStore
+});
+const negativeRoot = await fixtureRoot();
+await writeFile(join(negativeRoot, 'src/runner/worker-api.mjs'),
+  "if (url.pathname === '/live' && request.method === 'GET') return live();\n");
+const negativeObserver = createLocalSourceObserver({ root: negativeRoot });
+const negativeTransfer = await runArm({
+  runId: 'growth-negative-transfer', missionId: 'mission-negative-transfer',
+  projectId: 'project-growth', goal: holdoutGoal, observer: negativeObserver, store: treatmentStore, hydrate: true
+});
+
+const staleRuntime = createNyaNinjaRuntime({
+  runId: 'growth-stale', projectId: 'project-growth', missionId: 'mission-stale',
+  projectMemoryStore: treatmentStore,
+  investigationObserver: observer,
+  verifySkill: async () => ({ verified: false, independent: true, status: 'failed' })
+});
+await staleRuntime.cognitiveSkillEngine.hydrateProjectMemory(await treatmentStore.list(), { projectId: 'project-growth' });
+const proven = (await staleRuntime.cognitiveSkillEngine.retrieveSkills({ query: holdoutGoal }))[0];
+if (proven) {
+  await staleRuntime.cognitiveSkillEngine.markSkillForReverification({
+    skillId: proven.skillId, reason: 'scope_changed'
+  });
+}
+const staleSkills = await staleRuntime.cognitiveSkillEngine.retrieveSkills({ query: holdoutGoal });
+
+const report = {
+  schema: 'nyaninja/verified-intelligence-growth-proof/v1',
+  modelCallsComparable: true,
+  liveDelegatedIntelligence: 'not_run',
+  sameModel: 'scripted-comparable-policy',
+  control: { train: controlTrain, holdout: controlHoldout },
+  treatment: {
+    train: treatmentTrain,
+    recoveredTrain,
+    holdout: treatmentHoldout,
+    unseen: treatmentUnseen,
+    unrelated: treatmentUnrelated,
+    retrievedNotApplied,
+    negativeTransfer
+  },
+  staleSkillsWithheld: staleSkills.length === 0,
+  gates: {
+    controlDoesNotReuse: controlHoldout.skillRetrieved === false && controlHoldout.correct === false,
+    treatmentLearns: recoveredTrain.correct === true && recoveredTrain.admittedStatus === 'proven_in_scope',
+    holdoutImproves: treatmentHoldout.correct === true && controlHoldout.correct === false &&
+      treatmentHoldout.skillApplied === true && treatmentHoldout.verifiedEffect === true,
+    unseenGeneralizes: treatmentUnseen.correct === true && treatmentUnseen.skillRetrieved === true &&
+      treatmentUnseen.skillApplied === true,
+    unrelatedDoesNotReuse: treatmentUnrelated.skillRetrieved === false,
+    retrievedContextIsNotImprovement: retrievedNotApplied.skillRetrieved === true &&
+      retrievedNotApplied.skillApplied === false && retrievedNotApplied.correct === false &&
+      retrievedNotApplied.verifiedEffect === false,
+    negativeTransferDetected: negativeTransfer.skillRetrieved === true &&
+      negativeTransfer.skillApplied === true && negativeTransfer.correct === false &&
+      negativeTransfer.negativeTransfer === true,
+    staleWithheld: staleSkills.length === 0,
+    independentAdmission: recoveredTrain.admittedStatus === 'proven_in_scope' &&
+      recoveredTrain.verificationStatus === 'passed',
+    beforeExperienceFails: treatmentTrain.correct === false && treatmentTrain.skillRetrieved === false,
+    negativeExperienceNotAdmitted: treatmentTrain.admittedStatus !== 'proven_in_scope' &&
+      treatmentTrain.verificationStatus !== 'passed'
+  }
+};
+report.passed = Object.values(report.gates).every(Boolean);
+console.log(JSON.stringify(report, null, 2));
+if (!report.passed) process.exit(1);

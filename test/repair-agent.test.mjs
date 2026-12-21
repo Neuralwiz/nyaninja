@@ -69,6 +69,39 @@ test('repair agent turns model hypotheses into scoped patches and selects only i
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('overlapping surgical patches are rejected without aborting a later unique candidate', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'nyaninja-repair-overlap-'));
+  try {
+    await mkdir(join(root, 'src'), { recursive: true });
+    const source = 'export const token = "aaa";\n';
+    await writeFile(join(root, 'src', 'token.mjs'), source);
+    const evaluatorSha = sha('overlap-evaluator');
+    let executorCalls = 0;
+    const result = await runRepairAgent({
+      goal: 'Change the token safely',
+      projectRoot: root, inspectPaths: ['src/token.mjs'], writablePaths: ['src'],
+      evaluator: { id: 'overlap-contract', sha256: evaluatorSha },
+      model: { propose: async ({ files }) => ({ candidates: [
+        { id: 'overlap-patch', hypothesis: 'Replace an overlapping token', edits: [{
+          path: 'src/token.mjs', expectedSha256: files[0].sha256, find: 'aa', replace: 'bb'
+        }] },
+        { id: 'unique-patch', hypothesis: 'Replace the unique token', edits: [{
+          path: 'src/token.mjs', expectedSha256: files[0].sha256, find: '"aaa"', replace: '"ccc"'
+        }] }
+      ] }) },
+      executor: { evaluate: async ({ evaluator }) => {
+        executorCalls += 1;
+        return { status: 'completed', exitCode: 0, testsPassed: true, evaluatorSha256: evaluator.sha256 };
+      } }
+    });
+    assert.equal(result.candidates[0].eligible, false);
+    assert.equal(result.candidates[0].reason, 'REPAIR_EDIT_NOT_UNIQUE');
+    assert.equal(result.candidates[1].eligible, true);
+    assert.equal(executorCalls, 1);
+    assert.equal(result.selectedCandidateId, 'unique-patch');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('repair agent rejects protected test paths and evaluator digest mismatch', async () => {
   const root = await mkdtemp(join(tmpdir(), 'nyaninja-repair-agent-test-'));
   try {
@@ -701,6 +734,10 @@ test('xAI repair proposal adapter rejects invented source citations and missing 
   }), /XAI_REPAIR_EVIDENCE_NOT_GROUNDED/);
   await assert.rejects(create({ ...base, sourceEvidence: [{ ...base.sourceEvidence[0], excerpt: 'export const other' }] }).propose({
     goal: 'inspect', files: [{ path: 'src/a.mjs', sha256: sha(source), content: source }]
+  }), /XAI_REPAIR_EVIDENCE_NOT_GROUNDED/);
+  const overlapping = 'export const token = "aaaaaaaaaa";\n';
+  await assert.rejects(create({ ...base, sourceEvidence: [{ path: 'src/a.mjs', relation: 'supports', excerpt: 'aaaaaaaa' }] }).propose({
+    goal: 'inspect', files: [{ path: 'src/a.mjs', sha256: sha(overlapping), content: overlapping }]
   }), /XAI_REPAIR_EVIDENCE_NOT_GROUNDED/);
   await assert.rejects(create({ ...base, counterHypothesis: '' }).propose({
     goal: 'inspect', files: [{ path: 'src/a.mjs', sha256: sha(source), content: source }]

@@ -1,0 +1,482 @@
+[
+  {
+    "case": "base-A",
+    "start": "2026-12-21T20:17:08.748543+00:00",
+    "tag": "9a1e2ecfd2d3a5a630719ccdc36dfeca5b800be2",
+    "seconds": 1.899,
+    "limitUsd": 0.15,
+    "costUsd": 0.0,
+    "calls": [],
+    "status": "blocked",
+    "reason": "COST_CEILING_EXCEEDED",
+    "outcome": "not_run",
+    "feedback": null,
+    "trace": [
+      [
+        "cognition",
+        "system.self_model_snapshot",
+        "completed"
+      ],
+      [
+        "strategy",
+        "mission.intelligence",
+        "ok"
+      ],
+      [
+        "context",
+        "budget_recovery",
+        "ok"
+      ],
+      [
+        "model",
+        "complete",
+        "blocked"
+      ],
+      [
+        "cognition",
+        "cognition.attention_evaluated",
+        "completed"
+      ],
+      [
+        "cognition",
+        "cognition.experience_consolidated",
+        "completed"
+      ],
+      [
+        "cognition",
+        "intelligence.pulse",
+        "completed"
+      ]
+    ],
+    "files": []
+  },
+  {
+    "case": "base-B",
+    "start": "2026-12-21T20:17:17.999460+00:00",
+    "tag": "9a1e2ecfd2d3a5a630719ccdc36dfeca5b800be2",
+    "seconds": 12.446,
+    "limitUsd": 0.24,
+    "costUsd": 0.016278,
+    "calls": [
+      {
+        "effectiveModel": "grok-4.3",
+        "inputTokens": 5191,
+        "outputTokens": 503,
+        "reasoningTokens": 464,
+        "costSource": "provider",
+        "costUsd": 0.007612
+      },
+      {
+        "effectiveModel": "grok-4.3",
+        "inputTokens": 6694,
+        "outputTokens": 173,
+        "reasoningTokens": 131,
+        "costSource": "provider",
+        "costUsd": 0.008666
+      }
+    ],
+    "status": "completed",
+    "reason": null,
+    "outcome": "not_run",
+    "feedback": null,
+    "trace": [
+      [
+        "cognition",
+        "system.self_model_snapshot",
+        "completed"
+      ],
+      [
+        "mission",
+        "initial_inspection",
+        "scheduled"
+      ],
+      [
+        "tool",
+        "github_diagnose_source",
+        "ok"
+      ],
+      [
+        "strategy",
+        "mission.intelligence",
+        "ok"
+      ],
+      [
+        "model",
+        "complete",
+        "ok"
+      ],
+      [
+        "tool",
+        "github_inspect_public_source",
+        "failed"
+      ],
+      [
+        "strategy",
+        "adaptive.strategy_decision",
+        "ok"
+      ],
+      [
+        "strategy",
+        "closed_loop.decision",
+        "ok"
+      ],
+      [
+        "mission",
+        "inertia_probe",
+        "ok"
+      ],
+      [
+        "strategy",
+        "mission.intelligence",
+        "ok"
+      ],
+      [
+        "model",
+        "complete",
+        "ok"
+      ],
+      [
+        "cognition",
+        "cognition.attention_evaluated",
+        "completed"
+      ],
+      [
+        "cognition",
+        "cognition.experience_consolidated",
+        "completed"
+      ],
+      [
+        "cognition",
+        "intelligence.pulse",
+        "completed"
+      ]
+    ],
+    "files": []
+  },
+  {
+    "case": "base-C",
+    "start": "2026-12-21T20:17:33.086348+00:00",
+    "tag": "9a1e2ecfd2d3a5a630719ccdc36dfeca5b800be2",
+    "seconds": 1.87,
+    "limitUsd": 0.5,
+    "costUsd": 0.0,
+    "calls": [],
+    "status": "blocked",
+    "reason": "COST_CEILING_EXCEEDED",
+    "outcome": "not_run",
+    "feedback": null,
+    "trace": [
+      [
+        "cognition",
+        "system.self_model_snapshot",
+        "completed"
+      ],
+      [
+        "strategy",
+        "mission.intelligence",
+        "ok"
+      ],
+      [
+        "context",
+        "budget_recovery",
+        "ok"
+      ],
+      [
+        "model",
+        "complete",
+        "blocked"
+      ],
+      [
+        "cognition",
+        "cognition.attention_evaluated",
+        "completed"
+      ],
+      [
+        "cognition",
+        "cognition.experience_consolidated",
+        "completed"
+      ],
+      [
+        "cognition",
+        "intelligence.pulse",
+        "completed"
+      ]
+    ],
+    "files": []
+  },
+  {
+    "case": "base-D",
+    "start": "2026-12-21T20:17:37.148426+00:00",
+    "tag": "9a1e2ecfd2d3a5a630719ccdc36dfeca5b800be2",
+    "seconds": 1.88,
+    "limitUsd": 0.25,
+    "costUsd": 0.0,
+    "calls": [],
+    "status": "blocked",
+    "reason": "COST_CEILING_EXCEEDED",
+    "outcome": "not_run",
+    "feedback": null,
+    "trace": [
+      [
+        "cognition",
+        "system.self_model_snapshot",
+        "completed"
+      ],
+      [
+        "mission",
+        "initial_inspection",
+        "scheduled"
+      ],
+      [
+        "tool",
+        "github_diagnose_source",
+        "ok"
+      ],
+      [
+        "strategy",
+        "mission.intelligence",
+        "ok"
+      ],
+      [
+        "context",
+        "budget_recovery",
+        "ok"
+      ],
+      [
+        "model",
+        "complete",
+        "blocked"
+      ],
+      [
+        "cognition",
+        "cognition.attention_evaluated",
+        "completed"
+      ],
+      [
+        "cognition",
+        "cognition.experience_consolidated",
+        "completed"
+      ],
+      [
+        "cognition",
+        "intelligence.pulse",
+        "completed"
+      ]
+    ],
+    "files": []
+  },
+  {
+    "case": "capacity-C",
+    "start": "2026-12-21T20:30:00.308472+00:00",
+    "tag": "9a1e2ecfd2d3a5a630719ccdc36dfeca5b800be2",
+    "seconds": 72.576,
+    "limitUsd": 0.9,
+    "costUsd": 0.148501,
+    "calls": [
+      {
+        "effectiveModel": "grok-4.3",
+        "inputTokens": 54081,
+        "outputTokens": 1174,
+        "reasoningTokens": 679,
+        "costSource": "provider",
+        "costUsd": 0.070402
+      },
+      {
+        "effectiveModel": "grok-4.3",
+        "inputTokens": 55461,
+        "outputTokens": 29,
+        "reasoningTokens": 13,
+        "costSource": "provider",
+        "costUsd": 0.048029
+      },
+      {
+        "effectiveModel": "grok-4.3",
+        "inputTokens": 52283,
+        "outputTokens": 79,
+        "reasoningTokens": 19,
+        "costSource": "provider",
+        "costUsd": 0.03007
+      }
+    ],
+    "status": "completed_with_caveat",
+    "reason": null,
+    "outcome": "not_run",
+    "feedback": null,
+    "trace": [
+      [
+        "cognition",
+        "system.self_model_snapshot",
+        "completed"
+      ],
+      [
+        "strategy",
+        "mission.intelligence",
+        "ok"
+      ],
+      [
+        "model",
+        "complete",
+        "ok"
+      ],
+      [
+        "tool",
+        "workspace_write_file",
+        "ok"
+      ],
+      [
+        "strategy",
+        "mission.intelligence",
+        "ok"
+      ],
+      [
+        "model",
+        "complete",
+        "ok"
+      ],
+      [
+        "tool",
+        "terminal_exec",
+        "ok"
+      ],
+      [
+        "strategy",
+        "mission.intelligence",
+        "ok"
+      ],
+      [
+        "context",
+        "budget_recovery",
+        "ok"
+      ],
+      [
+        "model",
+        "complete",
+        "ok"
+      ],
+      [
+        "model",
+        "answer_repair",
+        "ok"
+      ],
+      [
+        "cognition",
+        "cognition.attention_evaluated",
+        "completed"
+      ],
+      [
+        "cognition",
+        "cognition.experience_consolidated",
+        "completed"
+      ]
+    ],
+    "files": [
+      {
+        "path": "queue.mjs",
+        "size": 1500,
+        "sha256": "c758adbf060e27d0d2b041169aaf59cc47fc9bc325390e3bd751a610a2bd31c3"
+      }
+    ]
+  },
+  {
+    "case": "hold-H1",
+    "start": "2026-12-21T20:29:18.928015+00:00",
+    "tag": "9a1e2ecfd2d3a5a630719ccdc36dfeca5b800be2",
+    "seconds": 1.757,
+    "limitUsd": 0.28,
+    "costUsd": 0.0,
+    "calls": [],
+    "status": "blocked",
+    "reason": "COST_CEILING_EXCEEDED",
+    "outcome": "not_run",
+    "feedback": "verified_against_journal",
+    "trace": [
+      [
+        "cognition",
+        "system.self_model_snapshot",
+        "completed"
+      ],
+      [
+        "strategy",
+        "mission.intelligence",
+        "ok"
+      ],
+      [
+        "context",
+        "budget_recovery",
+        "ok"
+      ],
+      [
+        "model",
+        "complete",
+        "blocked"
+      ],
+      [
+        "cognition",
+        "cognition.attention_evaluated",
+        "completed"
+      ],
+      [
+        "cognition",
+        "cognition.experience_consolidated",
+        "completed"
+      ],
+      [
+        "cognition",
+        "intelligence.pulse",
+        "completed"
+      ]
+    ],
+    "files": []
+  },
+  {
+    "case": "hold-H2",
+    "start": "2026-12-21T20:29:24.090285+00:00",
+    "tag": "9a1e2ecfd2d3a5a630719ccdc36dfeca5b800be2",
+    "seconds": 1.919,
+    "limitUsd": 0.4,
+    "costUsd": 0.0,
+    "calls": [],
+    "status": "blocked",
+    "reason": "COST_CEILING_EXCEEDED",
+    "outcome": "not_run",
+    "feedback": "verified_against_journal",
+    "trace": [
+      [
+        "cognition",
+        "system.self_model_snapshot",
+        "completed"
+      ],
+      [
+        "strategy",
+        "mission.intelligence",
+        "ok"
+      ],
+      [
+        "context",
+        "budget_recovery",
+        "ok"
+      ],
+      [
+        "model",
+        "complete",
+        "blocked"
+      ],
+      [
+        "cognition",
+        "cognition.attention_evaluated",
+        "completed"
+      ],
+      [
+        "cognition",
+        "cognition.experience_consolidated",
+        "completed"
+      ],
+      [
+        "cognition",
+        "intelligence.pulse",
+        "completed"
+      ]
+    ],
+    "files": []
+  }
+]

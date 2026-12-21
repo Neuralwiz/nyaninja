@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { authorizeProjectWorkspaceWrite, normalizeProjectPath, isSensitiveProjectPath, WRITE_POLICY_SCHEMA } from '../policy/write-scope.mjs';
 import { USER_PROJECT_WRITE_PATHS } from '../policy/project-workspace-paths.mjs';
+import { locateUniqueExactMatch } from './exact-edit-match.mjs';
 
 const clone = value => structuredClone(value);
 const sha256 = value => createHash('sha256').update(value).digest('hex');
@@ -357,11 +358,9 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
             outputs.set(edit.path, content);
           }
           const source = outputs.get(edit.path);
-          const first = source.indexOf(edit.find);
-          if (first < 0 || source.indexOf(edit.find, first + edit.find.length) !== -1) {
-            fail('PROJECT_WORKSPACE_REPAIR_EDIT_NOT_UNIQUE');
-          }
-          outputs.set(edit.path, source.slice(0, first) + edit.replace + source.slice(first + edit.find.length));
+          const located = locateUniqueExactMatch(source, edit.find);
+          if (located.status !== 'unique') fail('PROJECT_WORKSPACE_REPAIR_EDIT_NOT_UNIQUE');
+          outputs.set(edit.path, source.slice(0, located.index) + edit.replace + source.slice(located.index + edit.find.length));
         }
         const changed = [];
         for (const [path, content] of outputs) {

@@ -16,13 +16,13 @@ Routing is deterministic and intentionally conservative: it selects a model, not
 
 ## Adaptive Resource Intelligence
 
-`composeAdaptiveResourcePlan` reuses this router, the existing Mission budget and capability discovery. Simple conversation skips the Operator catalog and omits the unavailable-tool dump from the projected self-model. Bounded public-source inspection uses `grok-4.3`, a short inspect prompt and GitHub read tools. Complex repair still receives the full chain when the remaining budget can support it. If remaining grant or Mission budget is tight, the plan prefers the economy model and a smaller output ceiling. Budget recovery may shrink output, compact context, narrow tools or continue in a later stage. It never raises the owner ceiling and never treats a tool receipt as verification.
+`composeAdaptiveResourcePlan` reuses this router, the existing Mission budget and capability discovery. Simple conversation skips the Operator catalog and omits the unavailable-tool dump from the projected self-model. Bounded public-source inspection uses `grok-4.3`, a short inspect prompt and GitHub read tools. Complex repair still receives the repair chain when the remaining budget can support it. Full-scope history is capped at 160,000 characters so the serialized request can stay under long-context pricing on a USD 1 Mission ceiling. Before a paid call, the loop also fits a request whose message-plus-tool footprint would cross that long-context bound: it compact older tool output, uses the compact self-model and keeps the repair tools (`project_build`, workspace edits, terminal and browser). If a reservation still cannot fit while budget remains, one smaller retry may shrink further. Recovery compares the whole request footprint, including tools, so a narrower catalog still retries when message text is already short. If remaining grant or Mission budget is tight, the plan prefers the economy model and a smaller output ceiling. Budget recovery may shrink output, compact context, narrow tools or continue in a later stage. It never raises the owner ceiling and never treats a tool receipt as verification.
 
 Blocked runs still report accrued `runCostUsd` so a delegated grant can record spend that already happened.
 
 A bounded question that only asks for the live `GET /health` `version.tag` is answered from Worker `CF_VERSION_METADATA`. That path journals `observe_worker_health`, spends no model budget and does not open a cost reservation. Repair, source inspection and unrelated status questions still use the normal model and tool path.
 
-Live delegated measurement on `b2d6ce49` after this path shipped: Hello used `grok-4.3`, 1,870 input tokens and `$0.002686`. A bounded inspect used `grok-4.3` and `$0.023409`, then stopped after `github_inspect_public_source` returned `GITHUB_RATE_LIMITED` for path `health`. A later diagnosis that asked for a minimal patch left the inspect scope because the word `patch` is treated as repair intent, loaded the full catalog, and still failed to recover a source read.
+Live delegated measurement on `b2d6ce49` after this path shipped: Hello used `grok-4.3`, 1,870 input tokens and `$0.002686`. A bounded inspect used `grok-4.3` and `$0.023409`, then stopped after `github_inspect_public_source` returned `GITHUB_RATE_LIMITED` for path `health`. A later diagnosis that asked for a minimal patch left the inspect scope because the word `patch` was treated as repair intent, loaded the full catalog, and still failed to recover a source read. Read-only diagnosis that only proposes a patch now stays on the inspect catalog.
 
 ## Mission spend ceiling
 
@@ -63,7 +63,8 @@ No general tool catalogue, browser capability, research role or Mission executio
 
 ## Explicit non-goals / remaining work
 
-- Budget recovery keeps up to 4,000 characters of the latest tool batch and compact older tool output more aggressively, so a smaller retry still has the evidence needed to continue.
+- Budget recovery keeps up to 4,000 characters of the latest tool batch and compact older tool output more aggressively, so a smaller retry still has the evidence needed to continue. A later recovery step may keep 2,500 / 600 characters when the first compact still cannot reserve.
+- A cost-ceiling pause reports that the next model step did not fit the remaining budget. `preview.internal` and other private preview hosts are not counted as public web sources.
 - This is a per-Mission ceiling, not a global daily or account-wide xAI spend cap.
 - The xAI Management API integration remains read-only; it does not change account spending limits.
 - Gemini/Groq adapters are not enabled by this change. Public-data routing to another provider requires a separately reviewed provider adapter, current data-retention/training policy review, secret handling and quality benchmarks.

@@ -27,6 +27,7 @@ import { recordPrediction as recordPredictionInJournal, resolvePrediction as res
 import { runMissionIntelligencePulse } from './mission-intelligence-pulse.mjs';
 import { createCognitiveSkillEngine } from '../reality/cognitive-skill-engine.mjs';
 import { closeCognitiveFlywheel, recordFlywheelPrediction } from '../reality/cognitive-flywheel.mjs';
+import { deriveOperatorInvestigationResult } from '../reality/investigation-runtime.mjs';
 
 /**
  * Compose one NyaNinja runtime around one authoritative run journal.
@@ -215,7 +216,7 @@ export function createNyaNinjaRuntime({
       for (const key of ['reason', 'verification', 'resultDigest', 'permitId', 'toolName', 'actionDigest', 'expiresAt', 'status', 'workerProfileId', 'workerProfileVersion', 'workerRunId', 'phase', 'planMaxParallelism', 'effectiveParallelism', 'activeTaskCount', 'source', 'posture', 'postureScore', 'scope']) {
         if (event?.[key] !== undefined) output[key] = event[key];
       }
-      const status = type.endsWith('_completed') ? 'completed'
+      const status = type.endsWith('_completed') || type === 'mission.task_reverified' ? 'completed'
         : type.endsWith('_unknown') ? 'unknown'
         : type.endsWith('_blocked') || type.endsWith('_unavailable') ? 'blocked' : 'running';
       const write = sharedJournal.append({
@@ -280,11 +281,16 @@ export function createNyaNinjaRuntime({
     await evaluateJournalAttention();
     await consolidateMissionExperience();
     try {
+      const observer = input?.investigationObserver ?? investigationObserver;
+      const liveFetch = input?.investigationLiveFetch ?? investigationLiveFetch;
+      const investigationResult = input?.investigationResult ?? (observer
+        ? await deriveOperatorInvestigationResult({
+          journal: sharedJournal, goal: input?.goal ?? '', observer, liveFetch
+        })
+        : null);
       await closeCognitiveFlywheel({
         journal: sharedJournal, skillEngine: cognitiveSkillEngine, projectId,
-        goal: input?.goal ?? '', observer: input?.investigationObserver ?? investigationObserver,
-        liveFetch: input?.investigationLiveFetch ?? investigationLiveFetch,
-        investigationResult: input?.investigationResult ?? null
+        goal: input?.goal ?? '', observer, liveFetch, investigationResult
       });
     } catch (error) {
       await sharedJournal.append({
@@ -380,8 +386,12 @@ export function createNyaNinjaRuntime({
     }
   };
 
-  const getMissionReplaySnapshot = async ({ missionId: requestedMissionId = missionId, limit = 600 } = {}) =>
-    createMissionReplaySnapshot({ journal: sharedJournal, missionId: requestedMissionId, limit });
+  const getMissionReplaySnapshot = async ({
+    missionId: requestedMissionId = missionId, limit = 600, goal = null, executionStatus = null
+  } = {}) =>
+    createMissionReplaySnapshot({
+      journal: sharedJournal, missionId: requestedMissionId, limit, goal, executionStatus
+    });
 
   const getMissionDnaSnapshot = async ({ missionId: requestedMissionId = missionId, limit = 600 } = {}) =>
     createMissionDnaSnapshot({ journal: sharedJournal, missionId: requestedMissionId, limit });
@@ -589,6 +599,7 @@ export function createNyaNinjaRuntime({
         inputs: [{ id: 'strategy-decisions', type: 'nyaninja.agent.strategy-decisions.v1' },
           { id: 'readiness', type: 'nyaninja.reality.projection.v1' },
           { id: 'skills', type: 'nyaninja.cognitive.skills.v1', required: false },
+          { id: 'composed-strategy', type: 'nyaninja.cognitive.skill-composition.v1', required: false },
           ...(gameplay ? [{id:'quality', type:'nyaninja.game.quality-decision.v1'}] : [])],
         outputs: [{ id: 'tool-receipts', type: 'nyaninja.agent.tool-receipts.v1' },
           ...(gameplay ? [
@@ -620,6 +631,14 @@ export function createNyaNinjaRuntime({
         maturity: { implementation: 'present', integration: 'connected', verification: 'passed', deployment: 'unverified' },
         inputs: [{ id: 'journal', type: 'nyaninja.journal.entries.v1' }],
         outputs: [{ id: 'skills', type: 'nyaninja.cognitive.skills.v1' }],
+        evidence: [{ kind: 'source', ref: 'src/reality/cognitive-skill-engine.mjs' }, { kind: 'test', ref: 'test/cognitive-skill-engine.test.mjs' }]
+      },
+      {
+        id: 'cognitive-skill-composition', version: '1.0.0', domain: 'cognition', title: 'Verified skill composition',
+        description: 'Combines only proven in-scope skills into a bounded reference strategy. The graph does not execute the strategy.',
+        maturity: { implementation: 'present', integration: 'connected', verification: 'passed', deployment: 'unverified' },
+        inputs: [{ id: 'skills', type: 'nyaninja.cognitive.skills.v1' }],
+        outputs: [{ id: 'strategy', type: 'nyaninja.cognitive.skill-composition.v1' }],
         evidence: [{ kind: 'source', ref: 'src/reality/cognitive-skill-engine.mjs' }, { kind: 'test', ref: 'test/cognitive-skill-engine.test.mjs' }]
       },
       {
@@ -655,7 +674,9 @@ export function createNyaNinjaRuntime({
       { from: { capability: 'progress-ledger', port: 'transitions' }, to: { capability: 'mission-inertia', port: 'transitions' }, evidence: 'agent-loop passes deterministic progress transitions to inertiaController.observe' },
       { from: { capability: 'mission-inertia', port: 'decisions' }, to: { capability: 'agent-loop', port: 'strategy-decisions' }, evidence: 'agent-loop records and applies bounded probe, freeze and resume directives' },
       { from: { capability: 'run-journal', port: 'entries' }, to: { capability: 'cognitive-skill-engine', port: 'journal' }, evidence: 'Cognitive skills hydrate from the shared RunJournal and Pattern Engine' },
-      { from: { capability: 'cognitive-skill-engine', port: 'skills' }, to: { capability: 'agent-loop', port: 'skills' }, evidence: 'Operator retrieves proven investigation skills as untrusted reference data' }
+      { from: { capability: 'cognitive-skill-engine', port: 'skills' }, to: { capability: 'agent-loop', port: 'skills' }, evidence: 'Operator retrieves proven investigation skills as untrusted reference data' },
+      { from: { capability: 'cognitive-skill-engine', port: 'skills' }, to: { capability: 'cognitive-skill-composition', port: 'skills' }, evidence: 'composeSkills accepts only proven in-scope skills' },
+      { from: { capability: 'cognitive-skill-composition', port: 'strategy' }, to: { capability: 'agent-loop', port: 'composed-strategy' }, evidence: 'Composed strategies stay reference-only and cannot grant permission or skip verification' }
     ]
   });
 
@@ -742,11 +763,16 @@ export function createNyaNinjaRuntime({
         await evaluateJournalAttention();
         await consolidateMissionExperience();
         try {
+          const observer = input?.investigationObserver ?? investigationObserver;
+          const liveFetch = input?.investigationLiveFetch ?? investigationLiveFetch;
+          const investigationResult = input?.investigationResult ?? result?.investigationResult ?? (observer
+            ? await deriveOperatorInvestigationResult({
+              journal: sharedJournal, goal: input?.goal ?? '', observer, liveFetch
+            })
+            : null);
           await closeCognitiveFlywheel({
             journal: sharedJournal, skillEngine: cognitiveSkillEngine, projectId,
-            goal: input?.goal ?? '', observer: input?.investigationObserver ?? investigationObserver,
-            liveFetch: input?.investigationLiveFetch ?? investigationLiveFetch,
-            investigationResult: input?.investigationResult ?? result?.investigationResult ?? null
+            goal: input?.goal ?? '', observer, liveFetch, investigationResult
           });
         } catch (error) {
           await sharedJournal.append({

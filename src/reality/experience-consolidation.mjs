@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { latestIndependentVerification } from '../core/mission-outcome-verification.mjs';
 import { canonicalJson } from '../core/journal.mjs';
 
 const fail = code => { throw new Error(code); };
@@ -18,14 +19,31 @@ function classify(status) {
 
 function classifyEntry(entry) {
   // Mission task completion is a scheduler state. Success requires the independent verifier.
-  if (entry?.kind === 'mission' && (entry.name === 'mission.task_completed' || entry.name === 'mission.task_reverified')) {
-    const verification = entry.output?.verification;
-    const digestBound = typeof entry.output?.resultDigest === 'string' && /^[a-f0-9]{64}$/.test(entry.output.resultDigest);
-    if (verification === 'passed' && digestBound) return 'success';
-    if (verification === 'failed') return 'failure';
-    return 'unknown';
+  if (entry?.kind === 'verification' || (entry?.kind === 'mission' &&
+      ['mission.task_completed', 'mission.task_reverified'].includes(entry.name))) {
+    return classify(latestIndependentVerification([entry]).status);
   }
   return classify(entry.status);
+}
+
+function experienceWindow(entries, limit) {
+  const source = entries
+    .filter(entry => isRecord(entry) && entry.kind !== 'cognition' &&
+      typeof entry.id === 'string' && typeof entry.hash === 'string' &&
+      /^[a-f0-9]{64}$/.test(entry.hash) && typeof entry.status === 'string')
+    .slice(-limit);
+  const sourceRefs = source.map(entry => ({ id: entry.id, hash: entry.hash }));
+  // The externally submitted signal arrives after Operator consolidation.
+  // Include its receipt in the identity without counting it as task success.
+  const friction = entries.filter(row => row?.kind === 'cognition' && row.name === 'friction.observation').slice(-limit);
+  const attribution = [...entries].reverse().find(row =>
+    row?.kind === 'cognition' && row.name === 'cognition.skill_attribution') ?? null;
+  const sourceDigest = digest({
+    sourceRefs,
+    friction: friction.map(row => row.hash),
+    attribution: attribution?.hash ?? null
+  });
+  return { source, sourceRefs, sourceDigest, friction, attribution };
 }
 
 /**
@@ -42,13 +60,7 @@ export async function consolidateMissionExperience({ journal, limit = 500 } = {}
   }
   if (!await journal.verify()) fail('COGNITIVE_CONSOLIDATION_JOURNAL_INTEGRITY_FAILED');
 
-  const source = journal.entries
-    .filter(entry => isRecord(entry) && entry.kind !== 'cognition' &&
-      typeof entry.id === 'string' && typeof entry.hash === 'string' &&
-      /^[a-f0-9]{64}$/.test(entry.hash) && typeof entry.status === 'string')
-    .slice(-limit);
-  const sourceRefs = source.map(entry => ({ id: entry.id, hash: entry.hash }));
-  const sourceDigest = digest(sourceRefs);
+  const { source, sourceRefs, sourceDigest, friction } = experienceWindow(journal.entries, limit);
   const prior = journal.entries.find(entry =>
     entry?.kind === 'cognition' && entry?.name === 'cognition.experience_consolidated' &&
     entry?.output?.sourceDigest === sourceDigest
@@ -68,10 +80,11 @@ export async function consolidateMissionExperience({ journal, limit = 500 } = {}
     const category = classifyEntry(entry);
     counts[category]++;
     const key = digest({ kind: entry.kind, name: entry.name, input: entry.input ?? null });
-    const group = groups.get(key) ?? { signature: key, kind: entry.kind, name: entry.name, attempts: 0, success: 0, failure: 0, unknown: 0, latestStatus: null };
+    const group = groups.get(key) ?? { signature: key, kind: entry.kind, name: entry.name, attempts: 0, success: 0, failure: 0, unknown: 0, latestStatus: null, latestCategory: null };
     group.attempts++;
     group[category] = (group[category] ?? 0) + 1;
     group.latestStatus = entry.status;
+    group.latestCategory = category;
     groups.set(key, group);
   }
   const recurring = [...groups.values()]
@@ -82,10 +95,10 @@ export async function consolidateMissionExperience({ journal, limit = 500 } = {}
       signature: group.signature, kind: group.kind, name: group.name,
       attempts: group.attempts, success: group.success, failure: group.failure,
       unknown: group.unknown, latestStatus: group.latestStatus,
-      recovered: SUCCESS.has(group.latestStatus) && group.failure + group.unknown > 0
+      recovered: group.latestCategory === 'success' && group.failure + group.unknown > 0
     }));
-  const friction = journal.entries.filter(entry =>
-    entry?.kind === 'cognition' && entry?.name === 'friction.observation');
+  const attribution = [...journal.entries].reverse().find(entry =>
+    entry?.kind === 'cognition' && entry?.name === 'cognition.skill_attribution') ?? null;
   const summary = Object.freeze({
     schema: 'nyaninja/experience-summary/v1',
     sourceCount: source.length,
@@ -97,6 +110,15 @@ export async function consolidateMissionExperience({ journal, limit = 500 } = {}
     unverifiedFrictionCount: friction.filter(entry => entry.output?.status !== 'verified_against_journal').length,
     semanticallySupportedFrictionCount: friction.filter(entry => entry.output?.claimSupport === 'supported').length,
     frictionClaimStatus: 'hypothesis',
+    skillAttribution: attribution ? Object.freeze({
+      retrieved: attribution.output?.retrieved === true,
+      selected: attribution.output?.selected === true,
+      applied: attribution.output?.applied === true,
+      verifiedEffect: attribution.output?.verifiedEffect === true,
+      falseAttribution: attribution.output?.falseAttribution === true,
+      negativeTransfer: attribution.output?.negativeTransfer === true,
+      receiptId: attribution.id
+    }) : null,
     causalClaims: Object.freeze([]),
     strategyPromotions: 0,
     projectMemoryWrites: 0
@@ -118,40 +140,6 @@ export async function consolidateMissionExperience({ journal, limit = 500 } = {}
 
 const RESULT_DIGEST = /^[a-f0-9]{64}$/;
 
-function independentVerification(entry) {
-  if (entry?.kind === 'verification') {
-    const status = entry.status === 'passed' || entry.output?.status === 'passed' ? 'passed'
-      : entry.status === 'failed' || entry.output?.status === 'failed' ? 'failed'
-      : null;
-    const resultDigest = RESULT_DIGEST.test(entry.output?.resultDigest ?? '') ? entry.output.resultDigest
-      : RESULT_DIGEST.test(entry.hash ?? '') ? entry.hash : null;
-    if (!status) return null;
-    return { key: 'verification:' + (entry.id ?? entry.hash ?? status), status, resultDigest, receiptId: entry.id ?? null };
-  }
-  if (entry?.kind !== 'mission' || !['mission.task_completed', 'mission.task_reverified'].includes(entry.name)) return null;
-  const taskId = typeof entry.input?.taskId === 'string' ? entry.input.taskId.trim() : '';
-  const status = entry.output?.verification;
-  const resultDigest = entry.output?.resultDigest;
-  if (!taskId || !RESULT_DIGEST.test(resultDigest ?? '') || !['passed', 'failed', 'not_run'].includes(status)) return null;
-  return { key: 'task:' + taskId, status, resultDigest, receiptId: entry.id ?? null };
-}
-
-function latestIndependentVerification(entries) {
-  const latest = new Map();
-  for (const entry of Array.isArray(entries) ? entries : []) {
-    const item = independentVerification(entry);
-    if (item) latest.set(item.key, item);
-  }
-  const rows = [...latest.values()];
-  if (rows.some(row => row.status === 'failed')) {
-    return { status: 'failed', resultDigest: null, receiptId: rows.find(row => row.status === 'failed')?.receiptId ?? null };
-  }
-  if (rows.length && rows.every(row => row.status === 'passed' && RESULT_DIGEST.test(row.resultDigest ?? ''))) {
-    return { status: 'passed', resultDigest: rows.at(-1).resultDigest, receiptId: rows.at(-1).receiptId };
-  }
-  return { status: 'not_run', resultDigest: null, receiptId: null };
-}
-
 /**
  * Build a project-memory lesson only from digest-bound independent verification.
  * Tool success alone is not eligible. This does not write memory itself.
@@ -165,11 +153,25 @@ export function deriveVerifiedExperienceLesson({
   if (!consolidation?.receipt?.id || !consolidation?.receipt?.hash || !consolidation?.sourceDigest) {
     return Object.freeze({ status: 'not_eligible', reason: 'CONSOLIDATION_RECEIPT_MISSING' });
   }
-  const verification = latestIndependentVerification(journal.entries);
+  const receipt = journal.entries.find(row => row.id === consolidation.receipt.id &&
+    row.hash === consolidation.receipt.hash && row.kind === 'cognition' &&
+    row.name === 'cognition.experience_consolidated' && row.status === 'completed');
+  if (!receipt || (journal.projectId && journal.projectId !== projectId) ||
+      receipt.output?.sourceDigest !== consolidation.sourceDigest ||
+      !Number.isSafeInteger(receipt.input?.limit) || receipt.input.limit < 1 || receipt.input.limit > MAX_LIMIT) {
+    return Object.freeze({ status: 'not_eligible', reason: 'CONSOLIDATION_BINDING_INVALID' });
+  }
+  const { source, sourceDigest } = experienceWindow(journal.entries, receipt.input.limit);
+  const verification = latestIndependentVerification(source);
+  const full = latestIndependentVerification(journal.entries);
+  if (sourceDigest !== consolidation.sourceDigest || full.status !== 'passed' ||
+      full.resultDigest !== verification.resultDigest || full.receiptId !== verification.receiptId) {
+    return Object.freeze({ status: 'not_eligible', reason: 'CONSOLIDATION_EVIDENCE_INCOMPLETE' });
+  }
   if (!verification || verification.status !== 'passed' || !RESULT_DIGEST.test(verification.resultDigest ?? '')) {
     return Object.freeze({ status: 'not_eligible', reason: 'INDEPENDENT_VERIFICATION_MISSING' });
   }
-  const recovered = (consolidation.summary?.recurringSignatures ?? []).filter(item => item.recovered).length;
+  const recovered = (receipt.output.summary?.recurringSignatures ?? []).filter(item => item.recovered).length;
   const conclusion = ('Verifierat uppdrag: oberoende kontroll godkänd. Återkommande fel återställda: ' + recovered + '.').slice(0, 240);
   return Object.freeze({
     status: 'eligible',

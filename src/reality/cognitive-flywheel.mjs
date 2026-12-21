@@ -32,11 +32,76 @@ function currentSkillRetrieval(journal, goal) {
 function investigationReceipts(journal) {
   return journal.entries.filter(entry =>
     entry?.kind === 'tool' &&
-    ['source_read', 'source_search', 'live_observe'].includes(entry.name));
+    entry.status === 'ok' &&
+    entry.input?.source !== 'operator_observation_bind' &&
+    ['source_read', 'source_search', 'live_observe', 'workspace_read_file', 'workspace_search',
+      'github_inspect_public_source', 'github_inspect_source'].includes(entry.name));
 }
 
-export function flywheelPredictionId({ projectId, goal, phase = 'investigation' } = {}) {
-  return ('flywheel-' + digest({ projectId, goal, phase })).slice(0, 80);
+export function flywheelPredictionId({ projectId, goal, phase = 'investigation', runId = null } = {}) {
+  return ('flywheel-' + digest({ projectId, goal, phase, runId })).slice(0, 80);
+}
+
+const APPLICATION_TOOLS = new Set([
+  'workspace_search', 'source_search', 'github_inspect_public_source', 'github_inspect_source'
+]);
+
+function operatorAppliedSkill({ journal, retrieval, investigationResult } = {}) {
+  if (investigationResult?.skillUsed === true) {
+    return Object.freeze({ applied: true, reason: 'INVESTIGATION_SKILL_USED', receiptId: null });
+  }
+  if (!retrieval) return Object.freeze({ applied: false, reason: 'NO_RETRIEVAL', receiptId: null });
+  const applied = (journal?.entries ?? []).find(entry =>
+    entry?.kind === 'tool' && entry.status === 'ok' && APPLICATION_TOOLS.has(entry.name) &&
+    entry.seq > retrieval.seq && entry.input?.source !== 'operator_observation_bind');
+  if (applied) {
+    return Object.freeze({ applied: true, reason: 'CONTENT_SEARCH_AFTER_RETRIEVAL', receiptId: applied.id });
+  }
+  return Object.freeze({ applied: false, reason: 'RETRIEVED_NOT_APPLIED', receiptId: null });
+}
+
+/**
+ * Separate retrieved, selected, applied and verified skill effect.
+ * Retrieval, journal integrity or a successful tool call alone is not improvement.
+ */
+export function attributeCognitiveSkillUse({
+  journal, skillEngine = null, goal = '', retrieval = null,
+  investigationResult = null, verification = null, baselineCorrect = null
+} = {}) {
+  const retrievedIds = Array.isArray(retrieval?.output?.skillIds) ? retrieval.output.skillIds : [];
+  const selectedIds = retrievedIds.filter(skillId => {
+    const skill = typeof skillEngine?.getSkill === 'function' ? skillEngine.getSkill(skillId) : null;
+    if (!skill) return false;
+    if (typeof skillEngine.evaluateApplicability !== 'function') {
+      return skill.status === 'proven_in_scope';
+    }
+    return skillEngine.evaluateApplicability({ skill, goal }).applicable === true;
+  });
+  const application = operatorAppliedSkill({ journal, retrieval, investigationResult });
+  const verified = investigationResult?.status === 'completed' && verification?.status === 'passed';
+  const verifiedEffect = selectedIds.length > 0 && application.applied && verified &&
+    (baselineCorrect == null || baselineCorrect === false);
+  const falseAttribution = retrievedIds.length > 0 && !application.applied &&
+    investigationResult?.status === 'completed';
+  const negativeTransfer = application.applied && investigationResult != null &&
+    (investigationResult.status !== 'completed' || verification?.status === 'failed' ||
+      (baselineCorrect === true && !verified));
+  return Object.freeze({
+    schema: 'nyaninja/cognitive-attribution/v1',
+    retrieved: retrievedIds.length > 0,
+    selected: selectedIds.length > 0,
+    applied: application.applied,
+    verifiedEffect,
+    falseAttribution,
+    negativeTransfer,
+    retrievedSkillIds: Object.freeze([...retrievedIds]),
+    selectedSkillIds: Object.freeze([...selectedIds]),
+    applicationReason: application.reason,
+    applicationReceiptId: application.receiptId,
+    verificationStatus: verification?.status ?? 'not_run',
+    authority: 'observation_only',
+    grantsPermission: false
+  });
 }
 
 function unresolvedPrediction(journal, predictionId) {
@@ -54,7 +119,7 @@ export async function recordFlywheelPrediction({
 } = {}) {
   if (!journal || typeof journal.append !== 'function') fail('COGNITIVE_FLYWHEEL_JOURNAL_INVALID');
   if (typeof projectId !== 'string' || !projectId.trim()) fail('COGNITIVE_FLYWHEEL_PROJECT_REQUIRED');
-  const predictionId = flywheelPredictionId({ projectId, goal, phase });
+  const predictionId = flywheelPredictionId({ projectId, goal, phase, runId: journal.runId ?? null });
   if (unresolvedPrediction(journal, predictionId) ||
       journal.entries.some(entry => entry.name === 'reality.prediction_recorded' &&
         entry.input?.predictionId === predictionId)) {
@@ -118,7 +183,7 @@ export async function closeCognitiveFlywheel({
     if (receipts.length && verification.status === 'passed') {
       await journal.append({
         kind: 'cognition', name: 'cognition.investigation_verified', status: 'completed',
-        input: { goalDigest: digest(goal) },
+        input: { goalDigest: operatorGoalDigest(goal) },
         output: {
           status: verification.status, independent: true,
           verifierId: verification.verifierId, evidenceDigest: verification.evidenceDigest
@@ -161,16 +226,29 @@ export async function closeCognitiveFlywheel({
     }
   }
 
+  const attribution = attributeCognitiveSkillUse({
+    journal, skillEngine, goal, retrieval, investigationResult, verification
+  });
+  await journal.append({
+    kind: 'cognition', name: 'cognition.skill_attribution',
+    status: attribution.verifiedEffect ? 'completed' : (attribution.negativeTransfer ? 'failed' : 'unknown'),
+    input: { goalDigest: operatorGoalDigest(goal), retrievalId: retrieval?.id ?? null },
+    output: attribution
+  });
+
   if (reusedSkillIds.length) {
-    const laterFailure = journal.entries.some(entry =>
-      retrieval && entry.seq > retrieval.seq && ['failed', 'blocked'].includes(entry.status));
-    const laterSuccess = investigationResult?.status === 'completed' && verification.status === 'passed';
-    const degraded = laterFailure && !laterSuccess;
+    const laterSuccess = attribution.verifiedEffect;
+    const degraded = attribution.negativeTransfer;
     skillOutcome = {
       skillIds: reusedSkillIds,
       degraded,
       verification: verification.status,
-      reused: true
+      reused: attribution.applied,
+      retrieved: attribution.retrieved,
+      selected: attribution.selected,
+      applied: attribution.applied,
+      verifiedEffect: attribution.verifiedEffect,
+      falseAttribution: attribution.falseAttribution
     };
     await journal.append({
       kind: 'cognition', name: 'cognition.skill_outcome',
@@ -197,9 +275,10 @@ export async function closeCognitiveFlywheel({
   }
 
   if (projectId && investigationResult) {
-    const phases = reusedSkillIds.length ? ['reuse', 'investigation', 'recovery'] : ['investigation', 'recovery', 'baseline'];
-    const pendingId = phases.map(phase => flywheelPredictionId({ projectId, goal, phase }))
-      .find(id => unresolvedPrediction(journal, id));
+    const phases = ['reuse', 'investigation', 'recovery', 'baseline'];
+    const pendingId = phases.map(phase => flywheelPredictionId({
+      projectId, goal, phase, runId: journal.runId ?? null
+    })).find(id => unresolvedPrediction(journal, id));
     if (!pendingId) {
       prediction = { status: 'not_run', reason: 'PREDICTION_NOT_RECORDED_BEFORE_OBSERVATION' };
     } else {
@@ -229,6 +308,7 @@ export async function closeCognitiveFlywheel({
     verificationStatus: verification.status,
     reusedSkillIds,
     degraded: skillOutcome?.degraded === true,
+    attribution,
     predictionResolved: prediction?.status !== 'not_run' && prediction != null,
     latencyMs: Date.now() - started,
     modelCalls: 0,
@@ -238,7 +318,7 @@ export async function closeCognitiveFlywheel({
   const receipt = await journal.append({
     kind: 'cognition', name: 'cognition.flywheel_closed',
     status: admitted?.status === 'proven_in_scope' || skillOutcome ? 'completed' : 'unknown',
-    input: { projectId, goalDigest: digest(goal) },
+    input: { projectId, goalDigest: operatorGoalDigest(goal) },
     output: body
   });
   return Object.freeze({ ...body, journalReceipt: { id: receipt.id, hash: receipt.hash }, admitted, verification, prediction });

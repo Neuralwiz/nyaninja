@@ -122,7 +122,8 @@ test('read-source projection accepts only successful read receipts and bounds ou
   const receipts = [
     { kind: 'tool', status: 'ok', name: 'web_read', output: { status: 'ok', url: 'https://example.com/a', title: 'A', totalChars: 12 } },
     { kind: 'tool', status: 'failed', name: 'web_read', output: { status: 'ok', url: 'https://example.com/b' } },
-    { kind: 'tool', status: 'ok', name: 'browser_read', output: { status: 'error', url: 'https://example.com/c' } }
+    { kind: 'tool', status: 'ok', name: 'browser_read', output: { status: 'error', url: 'https://example.com/c' } },
+    { kind: 'tool', status: 'ok', name: 'browser_snapshot', output: { status: 'ok', url: 'http://preview.internal/', title: 'Preview' } }
   ];
   assert.deepEqual(sourcesReadFromReceipts(receipts), [
     { title: 'A', url: 'https://example.com/a', via: 'web_read', receiptId: null, chars: 12 }
@@ -145,7 +146,7 @@ test('mission follow-ups keep engineering tools when the bound goal is project w
   assert.equal(isPublicResearchRequest('undersök källor för sprites', { ownerGoal: 'Build a multiplayer open-world game' }), false);
   assert.equal(isPublicResearchRequest('jämför implementationerna', { ownerGoal: 'Audit NyaNinja for unnecessary paid API calls and security bugs' }), false);
   assert.equal(isPublicResearchRequest('undersök vem som vann VM', { ownerGoal: 'Vad är DNS?' }), true);
-  assert.equal(chatAgentPolicy({ message: 'jämför de två filerna', ownerGoal: 'Skapa ett enkelt Snake-spel med poäng' }).maxContextChars, 240_000);
+  assert.equal(chatAgentPolicy({ message: 'jämför de två filerna', ownerGoal: 'Skapa ett enkelt Snake-spel med poäng' }).maxContextChars, 160_000);
   assert.equal(chatAgentPolicy({ message: 'undersök vem som vann VM' }).maxContextChars, 96_000);
 });
 
@@ -180,6 +181,11 @@ test('simple conversation and bounded inspect stay off the full Operator catalog
   assert.equal(isSimpleConversation('Inspect GET /health in Neuralwiz/nyaninja'), false);
   assert.equal(isBoundedSourceInspectRequest('Inspect GET /health in Neuralwiz/nyaninja and report the production health tag currently served. Use github_inspect_public_source. Do not modify files.'), true);
   assert.equal(isBoundedSourceInspectRequest('Repair the health route in Neuralwiz/nyaninja'), false);
+  assert.equal(isBoundedSourceInspectRequest('Diagnose a real code problem in Neuralwiz/nyaninja: inspect how GET /ready is implemented. Propose a minimal patch only if the source evidence shows a defect. Do not modify files, do not publish, and stop before writeback.'), true);
+  assert.equal(composeAdaptiveResourcePlan({
+    message: 'Diagnose a real code problem in Neuralwiz/nyaninja: inspect how GET /ready is implemented. Propose a minimal patch only if the source evidence shows a defect. Do not modify files, do not publish, and stop before writeback.',
+    remainingUsd: 0.85
+  }).toolScope, 'source_inspect');
   assert.equal(isBoundedSourceInspectRequest('Call only github_diagnose_source for Neuralwiz/nyaninja. Quote publicRead, publicError, connection, visibility and next from that receipt. Do not call github_inspect_public_source or any other tool. Do not modify files.'), true);
   const diagnoseOnly = composeAdaptiveResourcePlan({
     message: 'Call only github_diagnose_source for Neuralwiz/nyaninja. Quote publicRead, publicError, connection, visibility and next from that receipt. Do not call github_inspect_public_source or any other tool. Do not modify files.',

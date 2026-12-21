@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { fallbackQueryFromPath, resolveSourceInspectionRequest } from '../core/investigation-target.mjs';
 import { createGitHubPublicRepositoryProvider, createGitHubRepositoryProvider } from './github-repository-provider.mjs';
 import {
   consumeGitHubWorkspaceMaterializePermit,
@@ -69,41 +70,11 @@ async function inspectSnapshotSource(provider, { repository, ref, path, prefix =
     }
   }
   const manifest = snapshot.manifest;
-  if (path) {
-    const fileCacheKey = cacheKey + ':file:' + path;
-    const cached = cache?.get(fileCacheKey);
-    const file = typeof cached === 'string'
-      ? { content: cached, verified: true, commitSha: manifest.resolvedCommitSha, path }
-      : await provider.readSnapshotFile({ snapshot, path });
-    if (typeof file?.content === 'string') cache?.set(fileCacheKey, file.content);
-    if (!Number.isSafeInteger(startLine) || startLine < 1 || !Number.isSafeInteger(lineCount) || lineCount < 1 || lineCount > 400) {
-      throw new Error('GITHUB_SOURCE_RANGE_INVALID');
-    }
-    const { content, ...metadata } = file;
-    const lines = content.split(/\r?\n/);
-    if (startLine > lines.length) throw new Error('GITHUB_SOURCE_RANGE_OUT_OF_BOUNDS');
-    const maxChars = 24000;
-    const selected = [];
-    let chars = 0;
-    for (const line of lines.slice(startLine - 1, startLine - 1 + lineCount)) {
-      if (chars + line.length + (selected.length ? 1 : 0) > maxChars) {
-        if (!selected.length) throw new Error('GITHUB_SOURCE_LINE_TOO_LARGE');
-        break;
-      }
-      chars += line.length + (selected.length ? 1 : 0);
-      selected.push(line);
-    }
-    const endLine = startLine + selected.length - 1;
-    return {
-      ...metadata, status: 'ok', startLine, endLine, totalLines: lines.length, content: selected.join('\n'),
-      characterTruncated: selected.length < Math.min(lineCount, lines.length - startLine + 1),
-      hasMore: endLine < lines.length, nextStartLine: endLine < lines.length ? endLine + 1 : null
-    };
-  }
-  const matches = manifest.files.filter(file => file.path.startsWith(prefix));
-  if (query != null) {
-    if (typeof query !== 'string' || !SOURCE_QUERY.test(query)) throw new Error('GITHUB_SOURCE_QUERY_INVALID');
-    const needle = query.toLowerCase();
+  const resolved = resolveSourceInspectionRequest({ path, query, prefix });
+  const searchContents = async (needleQuery, extra = {}) => {
+    if (typeof needleQuery !== 'string' || !SOURCE_QUERY.test(needleQuery)) throw new Error('GITHUB_SOURCE_QUERY_INVALID');
+    const matches = manifest.files.filter(file => file.path.startsWith(prefix));
+    const needle = needleQuery.toLowerCase();
     const ranked = matches
       .filter(file => Number.isSafeInteger(file.size) && file.size > 0 && file.size <= SOURCE_SEARCH_FILE_BYTES)
       .sort((left, right) => searchCandidateScore(right, needle) - searchCandidateScore(left, needle) || left.path.localeCompare(right.path));
@@ -137,19 +108,83 @@ async function inspectSnapshotSource(provider, { repository, ref, path, prefix =
       }
       if (hits.length >= SOURCE_SEARCH_MATCH_LIMIT) break;
     }
+    const truncated = matches.length > candidates.length || hits.length >= SOURCE_SEARCH_MATCH_LIMIT;
+    const sourceRead = hits.length > 0;
     return {
-      status: 'ok', repository: manifest.repository, commitSha: manifest.resolvedCommitSha,
+      status: sourceRead ? 'ok' : 'incomplete',
+      repository: manifest.repository, commitSha: manifest.resolvedCommitSha,
       manifestSha256: snapshot.manifestSha256, complete: manifest.complete, fileCount: manifest.fileCount,
-      query, prefix, matchingCount: matches.length, scannedFiles,
-      truncated: matches.length > candidates.length || hits.length >= SOURCE_SEARCH_MATCH_LIMIT,
-      matches: hits
+      query: needleQuery, prefix, matchingCount: matches.length, scannedFiles, truncated, matches: hits,
+      sourceRead,
+      knowledgeState: sourceRead ? 'source_read' : 'source_not_read',
+      targetKind: extra.targetKind ?? resolved.targetKind,
+      rewritten: extra.rewritten ?? resolved.rewritten,
+      originalTarget: extra.originalTarget ?? resolved.original,
+      requestedPathRead: extra.requestedPathRead ?? false,
+      alternativeStrategy: extra.alternativeStrategy ?? (resolved.rewritten ? 'query' : null)
     };
+  };
+  if (resolved.path) {
+    const fileCacheKey = cacheKey + ':file:' + resolved.path;
+    try {
+      const cached = cache?.get(fileCacheKey);
+      const file = typeof cached === 'string'
+        ? { content: cached, verified: true, commitSha: manifest.resolvedCommitSha, path: resolved.path }
+        : await provider.readSnapshotFile({ snapshot, path: resolved.path });
+      if (typeof file?.content === 'string') cache?.set(fileCacheKey, file.content);
+      if (!Number.isSafeInteger(startLine) || startLine < 1 || !Number.isSafeInteger(lineCount) || lineCount < 1 || lineCount > 400) {
+        throw new Error('GITHUB_SOURCE_RANGE_INVALID');
+      }
+      const { content, ...metadata } = file;
+      const lines = content.split(/\r?\n/);
+      if (startLine > lines.length) throw new Error('GITHUB_SOURCE_RANGE_OUT_OF_BOUNDS');
+      const maxChars = 24000;
+      const selected = [];
+      let chars = 0;
+      for (const line of lines.slice(startLine - 1, startLine - 1 + lineCount)) {
+        if (chars + line.length + (selected.length ? 1 : 0) > maxChars) {
+          if (!selected.length) throw new Error('GITHUB_SOURCE_LINE_TOO_LARGE');
+          break;
+        }
+        chars += line.length + (selected.length ? 1 : 0);
+        selected.push(line);
+      }
+      const endLine = startLine + selected.length - 1;
+      return {
+        ...metadata, status: 'ok', startLine, endLine, totalLines: lines.length, content: selected.join('\n'),
+        characterTruncated: selected.length < Math.min(lineCount, lines.length - startLine + 1),
+        hasMore: endLine < lines.length, nextStartLine: endLine < lines.length ? endLine + 1 : null,
+        sourceRead: true, knowledgeState: 'source_read', targetKind: 'file_path',
+        rewritten: resolved.rewritten, originalTarget: resolved.original, requestedPathRead: true
+      };
+    } catch (error) {
+      if (String(error?.message ?? '') !== 'GITHUB_REPOSITORY_FILE_NOT_IN_SNAPSHOT') throw error;
+      const fallback = fallbackQueryFromPath(resolved.path);
+      if (!fallback) {
+        return {
+          status: 'incomplete', sourceRead: false, knowledgeState: 'source_not_read',
+          targetKind: 'file_path', rewritten: resolved.rewritten, originalTarget: resolved.original,
+          requestedPath: resolved.path, requestedPathRead: false,
+          reason: 'GITHUB_REPOSITORY_FILE_NOT_IN_SNAPSHOT',
+          commitSha: manifest.resolvedCommitSha, repository: manifest.repository
+        };
+      }
+      return searchContents(fallback, {
+        targetKind: 'file_path', rewritten: true, originalTarget: resolved.original,
+        requestedPathRead: false, alternativeStrategy: 'query'
+      });
+    }
   }
+  if (resolved.query != null) {
+    return searchContents(resolved.query);
+  }
+  const listed = manifest.files.filter(file => file.path.startsWith(prefix));
   return {
     status: 'ok', repository: manifest.repository, commitSha: manifest.resolvedCommitSha,
     manifestSha256: snapshot.manifestSha256, complete: manifest.complete, fileCount: manifest.fileCount,
-    matchingCount: matches.length, truncated: matches.length > 100,
-    files: matches.slice(0, 100).map(({ path, size, sha }) => ({ path, size, sha }))
+    matchingCount: listed.length, truncated: listed.length > 100,
+    files: listed.slice(0, 100).map(({ path, size, sha }) => ({ path, size, sha })),
+    sourceRead: false, knowledgeState: 'manifest_listed', targetKind: 'manifest'
   };
 }
 
@@ -242,7 +277,7 @@ export function createGitHubPublicInspectTool({
   };
   return Object.freeze({
     name: 'github_inspect_public_source',
-    description: 'Read confirmed-public GitHub source at an exact commit. Use Neuralwiz/nyaninja for NyaNinja’s own codebase. When the project has an authorized GitHub installation, that identity is used for the public read so unauthenticated rate limits are avoided. Omit path to list the first 100 manifest paths matching prefix; provide path to read a verified text file in bounded line ranges (startLine, lineCount). Provide query to search file contents in a bounded prefix; a filename list is not a content search. Private, missing or unconfirmed repositories fail closed. Does not modify GitHub or the workspace, and does not import files.',
+    description: 'Read confirmed-public GitHub source at an exact commit. Use Neuralwiz/nyaninja for NyaNinja’s own codebase. When the project has an authorized GitHub installation, that identity is used for the public read so unauthenticated rate limits are avoided. Omit path to list the first 100 manifest paths matching prefix; provide path only for a repository file. A URL, HTTP route, symbol or function is searched with query instead of being opened as a file. A missing file is retried once as a content query. A failed or empty read is incomplete and is not a successful source read. Private, missing or unconfirmed repositories fail closed. Does not modify GitHub or the workspace, and does not import files.',
     risk: 'read', version: '1.0.0', capabilities: ['github.repositories.read'], effects: ['network.read'],
     concurrency: 'serial',
     inputSchema: {
@@ -405,7 +440,7 @@ export function createGitHubAgentTools({
     }),
     Object.freeze({
       name: 'github_inspect_source',
-      description: 'Read authorized repository source at an exact commit. Omit path to list the first 100 manifest paths matching prefix; provide path to read a verified text file in bounded line ranges (startLine, lineCount). Provide query to search file contents in a bounded prefix. Use the returned commit SHA for subsequent reads. Does not modify GitHub or the workspace.',
+      description: 'Read authorized repository source at an exact commit. Omit path to list the first 100 manifest paths matching prefix; provide path only for a repository file. A URL, HTTP route, symbol or function is searched with query. A missing file is retried once as a content query. A failed or empty read is incomplete. Use the returned commit SHA for subsequent reads. Does not modify GitHub or the workspace.',
       risk: 'read', version: '1.0.0', capabilities: ['github.repositories.read'], effects: ['network.read'],
       concurrency: 'serial',
       inputSchema: {type:'object',properties:{accountId:{type:'string',pattern:'^\\d{1,20}$'},repository:{type:'string',maxLength:201},ref:{type:'string',maxLength:255},path:{type:'string',maxLength:512},prefix:{type:'string',maxLength:512},query:{type:'string',minLength:3,maxLength:80},startLine:{type:'integer',minimum:1},lineCount:{type:'integer',minimum:1,maximum:400}},required:['accountId','repository'],additionalProperties:false},

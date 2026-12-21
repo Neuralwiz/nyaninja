@@ -135,6 +135,19 @@ test('repair edit batches fail atomically when a later edit is invalid', async (
   assert.equal((await store.readFile({ path: 'src/one.js' })).content, 'const value = 1;');
 });
 
+test('overlapping repair edits stay ambiguous and do not change the workspace', async () => {
+  const store = createDurableObjectProjectWorkspaceStore({ storage: fakeStorage() });
+  const created = await store.writeFile({ path: 'src/token.js', content: 'const token = "aaa";', mode: 'create', expectedSha256: null });
+  const revision = (await store.getSnapshot()).revision;
+  await assert.rejects(() => store.applyRepairEdits({
+    expectedRevision: revision,
+    actionDigest: '1'.repeat(64), capsuleSha256: '2'.repeat(64), candidateId: 'candidate-overlap',
+    edits: [{ path: 'src/token.js', expectedSha256: created.sha256, find: 'aa', replace: 'bb' }]
+  }), /PROJECT_WORKSPACE_REPAIR_EDIT_NOT_UNIQUE/);
+  assert.equal((await store.getSnapshot()).revision, revision);
+  assert.equal((await store.readFile({ path: 'src/token.js' })).content, 'const token = "aaa";');
+});
+
 test('deleting a file creates a tombstone but retains its immutable history and blob', async () => {
   const store = createDurableObjectProjectWorkspaceStore({ storage: fakeStorage() });
   const created = await store.writeFile({ path: 'public/game.js', content: 'game();', mode: 'create', expectedSha256: null });

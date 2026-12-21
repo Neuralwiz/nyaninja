@@ -302,6 +302,25 @@ test('oversized context is refused before xAI when its worst-case reservation ex
   assert.equal(requests, 0, 'the provider is never contacted when the reservation cannot fit');
 });
 
+test('a denied reservation with remaining budget asks the loop to retry a smaller context', async () => {
+  const model = createXaiResponsesModel({
+    apiKey: 'xai-test-secret',
+    model: 'grok-4.7',
+    maxOutputTokens: 8192,
+    costBudget: {
+      async reserve() {
+        return { reserved: false, reason: 'MISSION_COST_CEILING_EXCEEDED', budget: { remainingMicroUsd: 590_000 } };
+      },
+      async settle() { throw new Error('must not settle'); }
+    },
+    fetchImpl: async () => { throw new Error('provider must not be contacted'); }
+  });
+  await assert.rejects(
+    model.complete({ messages: [{ role: 'user', content: 'x'.repeat(220_000) }] }),
+    error => error.code === 'COST_CEILING_EXCEEDED' && error.safeContextRetry === true && error.inputBytes >= 200_000
+  );
+});
+
 test('xAI model fails closed before contacting provider when mission ceiling is exhausted', async () => {
   let requests = 0;
   const model = createXaiResponsesModel({

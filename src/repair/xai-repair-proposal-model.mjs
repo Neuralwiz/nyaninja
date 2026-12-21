@@ -1,3 +1,5 @@
+import { locateUniqueExactMatch } from '../core/exact-edit-match.mjs';
+
 function parseProposal(text) {
   if (typeof text !== 'string' || !text.trim()) throw new Error('XAI_REPAIR_PROPOSAL_EMPTY');
   let parsed;
@@ -27,10 +29,11 @@ function validateGroundedEvidence(candidate, files) {
     if (seen.has(key)) throw new Error('XAI_REPAIR_EVIDENCE_DUPLICATE');
     seen.add(key);
     const source = byPath.get(item.path);
-    const first = source.indexOf(item.excerpt);
-    if (first < 0 || source.indexOf(item.excerpt, first + item.excerpt.length) !== -1) {
+    const located = locateUniqueExactMatch(source, item.excerpt);
+    if (located.status !== 'unique') {
       throw new Error('XAI_REPAIR_EVIDENCE_NOT_GROUNDED');
     }
+    const first = located.index;
     const lineStart = source.slice(0, first).split('\n').length;
     const lineEnd = lineStart + item.excerpt.split('\n').length - 1;
     return { path: item.path, relation: item.relation, excerpt: item.excerpt, lineStart, lineEnd };

@@ -39,6 +39,7 @@ function fixture({ state = 'planned', plan = compiledPlan, result = { status: 'c
   const events = [];
   let mission = {
     projectId: 'project-1', missionId: 'mission-1', state,
+    goal: 'Inspect GET /health in Neuralwiz/nyaninja and report where it is implemented.',
     compiledPlan: plan, planDigest: plan?.planDigest, botProfileDigest, capabilityProfileDigest, missionExecutionBindingDigest
   };
   const permits = new Map();
@@ -114,6 +115,7 @@ test('Commander executes only the committed Durable Object plan and advances mis
   assert.equal(result.status, 'completed');
   assert.equal(f.calls.length, 1);
   assert.equal(f.calls[0].compiledPlan.planDigest, compiledPlan.planDigest);
+  assert.equal(f.calls[0].goal, 'Inspect GET /health in Neuralwiz/nyaninja and report where it is implemented.');
   assert.deepEqual(f.events.map(event => event.type), [
     'mission.execution_started', 'mission.verification_started', 'mission.completed'
   ]);

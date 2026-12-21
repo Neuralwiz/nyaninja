@@ -13,6 +13,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { normalizeProjectPath, isSensitiveProjectPath, authorizeProjectWorkspaceWrite, WRITE_POLICY_SCHEMA } from '../policy/write-scope.mjs';
 import { USER_PROJECT_WRITE_PATHS } from '../policy/project-workspace-paths.mjs';
+import { countExactMatches } from '../core/exact-edit-match.mjs';
 
 export const WORKSPACE_APPLY_EDITS_TOOL = 'workspace_apply_edits';
 export const WORKSPACE_APPLY_EDITS_LIMITS = Object.freeze({
@@ -227,8 +228,7 @@ export async function planWorkspaceEdits({ coordinator, edits, allowedWritePaths
       ({ added, removed } = lineDelta(current?.content ?? '', content));
     } else if (mode === 'replace') {
       const { old_string: oldString, new_string: newString, replace_all: replaceAll = false } = edit.replace;
-      let count = 0, offset = 0;
-      while ((offset = current.content.indexOf(oldString, offset)) !== -1) { count++; offset += oldString.length; }
+      const count = countExactMatches(current.content, oldString);
       if (!count) { errors.push(editError(index, path, 'REPLACE_MATCH_NOT_FOUND')); continue; }
       if (count > 1 && !replaceAll) { errors.push(editError(index, path, 'REPLACE_MATCH_NOT_UNIQUE', 'matches ' + count)); continue; }
       content = replaceAll ? current.content.split(oldString).join(newString) : current.content.replace(oldString, newString);

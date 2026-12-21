@@ -7,26 +7,35 @@ const EXECUTION_DONE = new Set(['completed', 'completed_with_caveat']);
 
 function independentVerification(entry) {
   if (entry?.kind === 'verification') {
-    const status = entry.status === 'passed' || entry.output?.status === 'passed' ? 'passed'
-      : entry.status === 'failed' || entry.output?.status === 'failed' ? 'failed'
-      : null;
+    const statuses = [entry.status, entry.output?.status].filter(value => value != null);
+    const status = statuses.includes('failed') ? 'failed'
+      : statuses.length && statuses.every(value => value === 'passed') ? 'passed' : 'not_run';
     const resultDigest = RESULT_DIGEST.test(entry.output?.resultDigest ?? '') ? entry.output.resultDigest : null;
-    if (!status) return null;
     return { key: 'verification:' + (entry.id ?? entry.hash ?? status), status, resultDigest, receiptId: entry.id ?? null };
   }
   if (entry?.kind !== 'mission' || !['mission.task_completed', 'mission.task_reverified'].includes(entry.name)) return null;
   const taskId = typeof entry.input?.taskId === 'string' ? entry.input.taskId.trim() : '';
-  const status = entry.output?.verification;
+  // Older runtimes marked task_reverified as running, including its final verdict.
+  const settled = entry.status == null || entry.status === 'completed' ||
+    (entry.name === 'mission.task_reverified' && entry.status === 'running');
+  const status = entry.output?.verification === 'failed' || entry.status === 'failed' ? 'failed'
+    : entry.output?.verification === 'passed' && settled ? 'passed' : 'not_run';
   const resultDigest = entry.output?.resultDigest;
-  if (!taskId || !RESULT_DIGEST.test(resultDigest ?? '') || !['passed', 'failed', 'not_run'].includes(status)) return null;
-  return { key: 'task:' + taskId, status, resultDigest, receiptId: entry.id ?? null };
+  if (!taskId) return { key: 'unbound', status: 'not_run', resultDigest: null, receiptId: null };
+  const scope = [entry.projectId, entry.missionId, entry.input?.planDigest, taskId];
+  return { key: 'task:' + JSON.stringify(scope), status, resultDigest, receiptId: entry.id ?? null };
 }
 
-function latestIndependentVerification(entries) {
+export function latestIndependentVerification(entries) {
   const latest = new Map();
   for (const entry of Array.isArray(entries) ? entries : []) {
     const item = independentVerification(entry);
-    if (item) latest.set(item.key, item);
+    if (item) {
+      // Only a named task can be reverified. Standalone receipts may
+      // reuse local IDs in different runs and must not hide a failure.
+      if (item.key.startsWith('task:')) latest.delete(item.key);
+      latest.set(item.key.startsWith('task:') ? item.key : Symbol(), item);
+    }
   }
   const rows = [...latest.values()];
   if (rows.some(row => row.status === 'failed')) {
@@ -68,7 +77,8 @@ export function composeMissionOutcomeVerification({
   const executionCompleted = EXECUTION_DONE.has(executionStatus);
   let outcomeVerification = 'not_run';
   if (verification.status === 'failed') outcomeVerification = 'failed';
-  else if (verification.status === 'passed' && digest) outcomeVerification = 'passed';
+  else if (verification.status === 'passed' && digest &&
+      (resultDigest == null || resultDigest === verification.resultDigest)) outcomeVerification = 'passed';
   const goalDigest = typeof goal === 'string' && goal.trim()
     ? createHash('sha256').update(goal.trim()).digest('hex')
     : null;
