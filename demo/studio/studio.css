@@ -399,6 +399,7 @@ svg { display: block; }
   justify-content: space-between;
   height: 48px;
   padding: 0 12px 0 18px;
+  border-bottom: 1px solid var(--line-1);
   color: var(--text-4);
   font-size: var(--fs-xs);
   font-weight: 600;
@@ -432,7 +433,7 @@ svg { display: block; }
 .ninja-emblem svg { width: 100%; height: auto; }
 .studio .ninja-emblem { width: 28px; opacity: .8; }
 .home-prompt-title {
-  margin-top: 16px;
+  margin-top: 12px;
   color: var(--text-1);
   font-size: clamp(28px, 2.5vw, 34px);
   font-weight: 560;
@@ -659,6 +660,7 @@ svg { display: block; }
 }
 /* The open conversation's name sits above the transcript. */
 .prompt-meta {
+  position: relative;
   flex: 0 0 auto;
   display: none;
   align-items: center;
@@ -667,9 +669,21 @@ svg { display: block; }
   padding: 12px var(--chat-gutter) 10px;
   border-bottom: 1px solid var(--line-1);
 }
-.prompt-shell:has(.chat-log.active) .prompt-meta { display: flex; }
-.prompt-shell:not(:has(.chat-log.active)) .prompt-meta { display: none; }
-.prompt-title { min-width: 0; overflow: hidden; color: var(--text-1); font-size: var(--fs-md); font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
+.prompt-shell:has(#continuationToggle:not([hidden])) .prompt-meta {
+  display: flex;
+  min-height: 36px;
+  padding-block: 6px;
+  border-bottom: 0;
+  justify-content: flex-end;
+}
+.prompt-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
 
 /* 5. Conversation ---------------------------------------------------------- */
 /* The empty state fills the column and rests its starters on the composer. */
@@ -683,7 +697,7 @@ svg { display: block; }
   padding: var(--space-6) var(--chat-gutter) var(--space-4);
   overflow-y: auto;
 }
-.starters { width: min(100%, 620px); display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 12px auto auto; }
+.starters { width: min(100%, var(--chat-max)); display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; margin: 10px auto auto; }
 .starter {
   min-height: 40px;
   display: inline-flex;
@@ -696,7 +710,7 @@ svg { display: block; }
   background: transparent;
   color: var(--text-2);
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 520;
   text-align: left;
   box-shadow: none;
   transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
@@ -710,8 +724,8 @@ svg { display: block; }
 .keyboard-open .prompt-shell .starters,
 .prompt-shell:has(.chat-log.active) .operator-empty,
 .prompt-shell:has(.mission-library:not([hidden])) .operator-empty { display: none; }
-.prompt-shell:not(:has(.chat-log.active)):not(:has(.mission-library:not([hidden]))) .operator-empty { flex: 0 1 auto; margin-top: auto; padding-bottom: 10px; }
-.prompt-shell:not(:has(.chat-log.active)) .identity { margin: 0 auto; padding-bottom: 14px; }
+.prompt-shell:not(:has(.chat-log.active)):not(:has(.mission-library:not([hidden]))) .operator-empty { flex: 0 1 auto; margin-top: auto; padding-bottom: 8px; }
+.prompt-shell:not(:has(.chat-log.active)) .identity { margin: 0 auto; padding-bottom: 8px; }
 
 .chat-log {
   display: none;
@@ -721,7 +735,7 @@ svg { display: block; }
   max-width: 100%;
   max-height: none;
   width: 100%;
-  padding: clamp(22px, 3.6vh, 36px) var(--chat-gutter) 28px;
+  padding: clamp(20px, 3.2vh, 32px) var(--chat-gutter) 24px;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -2361,7 +2375,7 @@ html:not(.keyboard-open) .prompt-shell:not(:has(.chat-log.active)):not(:has(.mis
   .rail-action-label, .rail-foot .rail-action:is(:first-of-type, :last-of-type) .rail-action-label { position: static; padding: 0; background: none; box-shadow: none; color: inherit; font-size: var(--fs-sm); font-weight: 500; opacity: 1; transform: none; }
   .rail-tools-item, .rail-library-action, .rail-tools > summary { width: 100%; }
   .chat-message.assistant { padding-left: 0; }
-  .prompt-shell:not(:has(.chat-log.active)) .identity { margin: auto; }
+  .prompt-shell:not(:has(.chat-log.active)) .identity { margin: 0 auto; }
   .attach-screenshot {
     width: var(--control-touch);
     min-width: var(--control-touch);
@@ -2400,7 +2414,7 @@ html:not(.keyboard-open) .prompt-shell:not(:has(.chat-log.active)):not(:has(.mis
 .workspace-tab:focus-visible { outline: none; box-shadow: var(--ring); }
 .workspace-body { flex: 1 1 auto; min-height: 0; overflow: hidden; padding: 12px; display: flex; flex-direction: column; }
 .workspace-pane { flex: 1 1 auto; min-height: 0; overflow: auto; }
-.workspace-empty { margin: 8px 0; color: var(--text-3); font-size: var(--fs-sm); line-height: 1.5; }
+.workspace-empty { margin: 28px auto 0; max-width: 34ch; padding: 0 12px; color: var(--text-3); font-size: var(--fs-sm); line-height: 1.55; text-align: center; }
 .workspace-files-pane { display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
 .workspace-file-search input { width: 100%; min-height: 36px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--ink-0); color: var(--text-1); font: inherit; font-size: var(--fs-sm); }
 .workspace-file-search input:focus-visible { outline: none; box-shadow: var(--ring); }

@@ -564,7 +564,7 @@ test("Studio uses one midnight and moonlight design-token system", () => {
   assert.equal(decl(".prompt-row", "backdrop-filter"), undefined, "composer does not require expensive backdrop effects");
   assert.equal(decl(".send", "background"), "var(--primary)", "the one quiet primary control");
   assert.match(cssSource, /#commandForm\[data-mode="idle"\]\[data-empty="true"\] \.send \{ background: var\(--ink-3\)/, "quiet until there is something to send");
-  assert.match(cssSource, /\.starters \{ width: min\(100%, 620px\); display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/, "start actions use a deliberate responsive grid");
+  assert.match(cssSource, /\.starters \{ width: min\(100%, var\(--chat-max\)\); display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/, "start actions use a deliberate responsive grid");
   assert.match(markup, /Vad bygger vi idag\?/);
   assert.doesNotMatch(markup, /home-contours/);
   assert.doesNotMatch(cssSource, /\.studio-brand-context,\.studio-crumb-chat \{ display:none; \}/);
@@ -665,7 +665,7 @@ test("Browser handoff is a calm owner action with a concise destination and same
 
 test("Studio chat and live stream keep a calm reading rhythm without nested crowding", () => {
   assert.equal(decl(".chat-log.active", "gap"), "clamp(16px, 2.2vh, 24px)", "conversation turns keep a compact Cursor-like rhythm");
-  assert.match(decl(".chat-log", "padding"), /^clamp\(22px, 3.6vh, 36px\)/, "the transcript has breathing room without losing usable height");
+  assert.match(decl(".chat-log", "padding"), /^clamp\(20px, 3.2vh, 32px\)/, "the transcript has breathing room without losing usable height");
   assert.equal(decl(".chat-message.user", "max-width"), "min(78%, 640px)", "user bubbles stay compact and readable");
   assert.equal(decl(".chat-message.assistant", "max-width"), "min(100%, 72ch)", "assistant answers keep a single readable column");
   assert.equal(decl(".chat-message", "line-height"), "1.55", "long answers stay compact without looking cramped");
@@ -722,7 +722,7 @@ test("Studio conversation styling lives in one stylesheet, with context on the c
   assert.match(cssSource, /\.send, \.attach-screenshot \{ width: 44px; min-width: 44px; height: 44px;/);
   assert.match(cssSource, /scroll-padding-bottom: 36px/);
   assert.match(cssSource, /var\(--accent-line\)/);
-  assert.match(cssSource, /\.starters \{ width: min\(100%, 620px\); display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
+  assert.match(cssSource, /\.starters \{ width: min\(100%, var\(--chat-max\)\); display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
   assert.match(cssSource, /\.studio \.ninja-emblem \{ width: 28px; opacity: \.8; \}/);
   assert.match(cssSource, /@media \(max-width: 360px\)[\s\S]*?\.starters \{ grid-template-columns: 1fr; \}/);
   assert.match(markup, /id="composerContext"/);
