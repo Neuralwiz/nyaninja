@@ -575,6 +575,99 @@ test('a literal Operator miss is not admitted as recovered experience', async ()
   })).length, 0);
 });
 
+test('listing workspace files does not admit an investigation skill', async () => {
+  const root = await fixtureRoot();
+  const observer = createLocalSourceObserver({ root });
+  const journal = new RunJournal({
+    runId: 'flywheel-operator-list', projectId: 'project-flywheel', missionId: 'mission-operator-list'
+  });
+  const runtime = createNyaNinjaRuntime({
+    runId: 'flywheel-operator-list', journal, projectId: 'project-flywheel', missionId: 'mission-operator-list',
+    investigationObserver: observer,
+    verifyPatternProof: async ({ scope }) => ({
+      verified: true, independent: true, status: 'passed', scope, verifierId: 'independent-pattern-proof'
+    }),
+    verifySkill: createIndependentSkillVerifier({ journal, observer })
+  });
+  const registry = new ToolRegistry()
+    .register({
+      name: 'workspace_list_files', version: '1.0.0', description: 'List workspace files.',
+      risk: 'read', capabilities: ['workspace.read'], effects: ['workspace.read'],
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      execute: async () => observer.list('src/')
+    });
+  let step = 0;
+  await runtime.runAgent({
+    runId: 'flywheel-operator-list',
+    goal: 'Inspect GET /health in Neuralwiz/nyaninja and report where it is implemented.',
+    registry,
+    authorizeTool: async () => ({ allowed: true }),
+    answerPolicy: { validate: async () => ({ ok: true }), strip: async text => text },
+    model: {
+      complete: async () => {
+        step += 1;
+        if (step === 1) {
+          return { kind: 'tool_calls', calls: [{ id: 'c1', name: 'workspace_list_files', arguments: {} }] };
+        }
+        return { kind: 'final', text: 'I could not locate the implementation.' };
+      }
+    }
+  });
+  const closed = journal.entries.findLast(entry => entry.name === 'cognition.flywheel_closed');
+  assert.notEqual(closed.output.verificationStatus, 'passed');
+  assert.notEqual(closed.output.admittedStatus, 'proven_in_scope');
+  assert.equal((await runtime.cognitiveSkillEngine.retrieveSkills({
+    query: 'Inspect GET /health in Neuralwiz/nyaninja and report where it is implemented.'
+  })).length, 0);
+});
+
+test('a failed read of the implementation path is not admitted', async () => {
+  const root = await fixtureRoot();
+  const observer = createLocalSourceObserver({ root });
+  const journal = new RunJournal({
+    runId: 'flywheel-operator-failed-read', projectId: 'project-flywheel', missionId: 'mission-operator-failed-read'
+  });
+  const runtime = createNyaNinjaRuntime({
+    runId: 'flywheel-operator-failed-read', journal, projectId: 'project-flywheel',
+    missionId: 'mission-operator-failed-read',
+    investigationObserver: observer,
+    verifyPatternProof: async ({ scope }) => ({
+      verified: true, independent: true, status: 'passed', scope, verifierId: 'independent-pattern-proof'
+    }),
+    verifySkill: createIndependentSkillVerifier({ journal, observer })
+  });
+  const registry = new ToolRegistry()
+    .register({
+      name: 'workspace_read_file', version: '1.0.0', description: 'Read a workspace file.',
+      risk: 'read', capabilities: ['workspace.read'], effects: ['workspace.read'],
+      inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
+      execute: async () => { throw new Error('WORKSPACE_READ_FAILED'); }
+    });
+  let step = 0;
+  await runtime.runAgent({
+    runId: 'flywheel-operator-failed-read',
+    goal: 'Inspect GET /health in Neuralwiz/nyaninja and report where it is implemented.',
+    registry,
+    authorizeTool: async () => ({ allowed: true }),
+    answerPolicy: { validate: async () => ({ ok: true }), strip: async text => text },
+    model: {
+      complete: async () => {
+        step += 1;
+        if (step === 1) {
+          return {
+            kind: 'tool_calls',
+            calls: [{ id: 'c1', name: 'workspace_read_file', arguments: { path: 'src/runner/worker-api.mjs' } }]
+          };
+        }
+        return { kind: 'final', text: 'The read failed, so the implementation is unknown.' };
+      }
+    }
+  });
+  const closed = journal.entries.findLast(entry => entry.name === 'cognition.flywheel_closed');
+  assert.notEqual(closed.output.verificationStatus, 'passed');
+  assert.notEqual(closed.output.admittedStatus, 'proven_in_scope');
+});
+
 test('a guessed implementation path in the Operator answer is not admitted', async () => {
   const root = await fixtureRoot();
   const observer = createLocalSourceObserver({ root });
