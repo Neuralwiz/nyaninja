@@ -242,6 +242,11 @@ test("Each assistant turn reads like a conversation: text, then quiet step group
   assert.ok(!cssDeclarations.some(rule => !rule.media && rule.selector === ".turn-work" && (rule.props.has("background") || rule.props.has("box-shadow"))), "a step group is not a boxed card");
   assert.equal(decl('.turn-work[data-signal="stale"] .turn-meta', "color"), "var(--warn)");
   assert.match(html, /id="progressPanel"/, "the plan and what was used live in Förlopp on the stage");
+  assert.match(html, /id="progressLiveShot"/, "Förlopp shows the latest browser screenshot");
+  assert.match(html, /id="progressCost"/, "Förlopp shows the running USD cost");
+  assert.match(html, /id="progressBrowserSteps"/, "Förlopp lists browser steps with URL and error code");
+  assert.match(html, /id="progressSources"/, "Förlopp lists the sources that were actually read");
+  assert.match(appScript, /event==="sources"/);
 });
 
 test("Browser handoff updates and restores the composer accessible label", () => {

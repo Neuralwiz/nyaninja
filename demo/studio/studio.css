@@ -615,6 +615,14 @@ svg { display: block; }
 .progress-next[hidden] { display: none; }
 .progress-used { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .progress-used li { padding: 5px 11px; border-radius: var(--radius-pill); box-shadow: 0 0 0 1px var(--line-2); color: var(--text-2); font-size: var(--fs-sm); }
+.progress-live { margin: 0; display: grid; gap: 8px; }
+.progress-live img { width: 100%; max-height: 280px; object-fit: contain; object-position: top; border-radius: var(--radius-md); background: var(--bg-2); box-shadow: 0 0 0 1px var(--line-2); }
+.progress-live figcaption, .progress-cost { margin: 0; color: var(--text-3); font-size: var(--fs-sm); }
+.progress-browser-steps, .progress-sources { margin: 0; padding: 0 0 0 18px; display: grid; gap: 8px; }
+.progress-browser-steps li, .progress-sources li { color: var(--text-2); font-size: var(--fs-sm); }
+.progress-browser-steps a, .progress-sources a { color: var(--accent-strong); text-decoration: none; overflow-wrap: anywhere; }
+.progress-browser-steps a:hover, .progress-sources a:hover { text-decoration: underline; }
+.progress-browser-steps .progress-error { color: var(--warn); font-variant-numeric: tabular-nums; }
 
 /* The conversation: the main surface, between the menu and Studio, at a reading width. */
 .operator {

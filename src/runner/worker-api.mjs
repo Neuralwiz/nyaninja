@@ -2871,11 +2871,15 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   }
 
   const browserStagnationGuard = browserExecutionReady ? createBrowserStagnationGuard() : null;
+  // authorizeChatTool runs outside the registration block, so the Browser Run adapter must
+  // stay in this chat-handler scope. A block-local binding made every browser_act/upload
+  // throw ReferenceError and surface as BROWSER_APPROVAL_GATE_FAILED.
+  const runBrowser = async code => {
+    if (!browserExecutionReady) return { status: 'error', error: 'BROWSER_EXECUTION_UNAVAILABLE' };
+    await assertCurrentMissionRunFence();
+    return executionAgent.executeBrowserScoped({ missionFence: currentMissionRunFence(), code });
+  };
   if (browserExecutionReady) {
-    const runBrowser = async code => {
-      await assertCurrentMissionRunFence();
-      return executionAgent.executeBrowserScoped({ missionFence: currentMissionRunFence(), code });
-    };
     const containerFiles = { write: input => executionAgent.writeContainerFile(input), read: input => executionAgent.readContainerFile(input) };
     const getTabScope = () => executionAgent.getBrowserTabScope({ missionFence: currentMissionRunFence() });
     const setTabScope = scope => executionAgent.setBrowserTabScope({ scope, missionFence: currentMissionRunFence() });
@@ -4077,8 +4081,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           emit({ type: 'mission.approval_required', missionId, ...gate.approvalRequest });
         }
         return gate.decision;
-      } catch {
-        return { allowed: false, reason: 'BROWSER_APPROVAL_GATE_FAILED' };
+      } catch (error) {
+        const reason = typeof error?.message === 'string' && /^[A-Z0-9_:-]{1,120}$/.test(error.message)
+          ? error.message : 'BROWSER_APPROVAL_GATE_FAILED';
+        return { allowed: false, reason };
       }
     }
     // A sequence never performs a consequential step: the program's own policy gate stops before it
@@ -5092,7 +5098,7 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
                 ? 'Nästa steg: ' + (Array.isArray(event.toolNames) && event.toolNames.length ? [...new Set(event.toolNames.map(swedishToolLabel))].join(' · ') : 'verktygssteg')
                 : 'Kontrollerar resultatet',
               step: event.step, toolName: Array.isArray(event.toolNames) ? event.toolNames.join(', ') : null,
-              telemetry: event.telemetry ?? null
+              telemetry: event.telemetry ?? null, runCostUsd: Number.isFinite(event.runCostUsd) ? event.runCostUsd : null
             });
             else if (event.type === 'agent.answer_repair_started') send('status', {
               phase: 'answer_repair_started', tone: 'warning',

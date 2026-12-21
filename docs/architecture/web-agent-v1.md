@@ -20,6 +20,8 @@ A createBrowserTools bundle owns one in-memory tab scope. The first tab operatio
 
 The scope is not a user-provided claim. It is returned by the fixed Browser Run program and retained by the server-side tool bundle. Page content cannot add arbitrary tab IDs to it. Opening a URL explicitly adds only the target ID returned by CDP, and popup inheritance is based on the browser's opener relationship.
 
+Each Mission-scoped Browser Run call restores or creates the owned tab and then runs the typed tool program in the same `executeBrowserProgram` invocation. A new Browser Run tool instance starts on `about:blank`, so a separate restore call would leave later snapshot/read/find/extract programs on the wrong tab.
+
 ## Execution and evidence
 
 1. The model proposes a typed action.

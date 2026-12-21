@@ -258,3 +258,27 @@ test('failed checks and changing plan labels cannot buy additional continuations
   assert.equal(result.receipts.filter(r => r.kind === 'model').length, 6);
   assert.match(result.answer, /Återstående plan/);
 });
+
+test('a blocked browser write lets the honest partial answer finish instead of burning more plan continuations', async () => {
+  const registry = new ToolRegistry().register({
+    name: 'browser_act', description: 'Act in the browser', risk: 'write',
+    inputSchema: { type: 'object', properties: { type: { type: 'string' } }, required: ['type'], additionalProperties: false },
+    execute: async () => ({ status: 'ok' })
+  });
+  let turn = 0;
+  const model = { complete: async () => {
+    turn++;
+    if (turn === 1) return calls(1, plan(['Open issues', 'in_progress'], ['Read pricing', 'pending']));
+    if (turn === 2) return calls(2, { name: 'browser_act', arguments: { type: 'click' } });
+    return { kind: 'final', text: 'The click was blocked, so the remaining pages were not opened.' };
+  } };
+  const result = await runAgent({
+    runId: 'blocked-browser-stop', goal: 'Open issues and pricing', model, registry,
+    authorizeTool: async ({ tool }) => tool.name === 'browser_act' ? { allowed: false, reason: 'BROWSER_APPROVAL_GATE_FAILED' } : { allowed: true },
+    answerPolicy, missionMemory: true, policy: runPolicy({ maxSteps: 8, maxToolCalls: 8 })
+  });
+  assert.equal(result.status, 'completed');
+  assert.match(result.answer, /^The click was blocked, so the remaining pages were not opened\./);
+  assert.match(result.answer, /Återstående plan/);
+  assert.equal(result.receipts.filter(receipt => receipt.name === 'continue_open_plan').length, 0);
+});

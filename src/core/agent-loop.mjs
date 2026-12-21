@@ -66,9 +66,9 @@ export function memoryIdempotencyStore() {
 }
 // maxOpenPlanContinuations is a no-progress tolerance, not a total continuation cap.
 export function runPolicy({maxSteps=12,maxToolCalls=24,maxCallsPerStep=6,maxRunMs=180000,modelTimeoutMs=120000,modelIdleTimeoutMs=null,toolTimeoutMs=30000,maxToolInputChars=16000,maxModelRetries=2,maxModelTimeoutRetries=0,retryBaseDelayMs=250,
- stallNoteAfter=3,stallStopAfter=6,maxOpenPlanContinuations=2,maxContextChars=240000,budgetNoteStepsLeft=10,rebasedToolChars=6000,maxContextImages=4}={}) {
+ stallNoteAfter=3,stallStopAfter=6,maxOpenPlanContinuations=2,maxContextChars=240000,budgetNoteStepsLeft=10,rebasedToolChars=6000,maxContextImages=4,maxRunCostUsd=0}={}) {
  return {maxSteps,maxToolCalls,maxCallsPerStep,maxRunMs,modelTimeoutMs,modelIdleTimeoutMs,toolTimeoutMs,maxToolInputChars,maxModelRetries,maxModelTimeoutRetries,retryBaseDelayMs,
-  stallNoteAfter,stallStopAfter,maxOpenPlanContinuations,maxContextChars,budgetNoteStepsLeft,rebasedToolChars,maxContextImages};
+  stallNoteAfter,stallStopAfter,maxOpenPlanContinuations,maxContextChars,budgetNoteStepsLeft,rebasedToolChars,maxContextImages,maxRunCostUsd};
 }
 const CHECKPOINT_IMAGE_NOTE='[A screenshot was left out of the saved checkpoint. Take a new snapshot if you need to see the page.]';
 const CHECKPOINT_MAX_MESSAGES=240;
@@ -137,7 +137,7 @@ export async function runAgent({
  // The run budget is active execution time, not wall-clock time. Persist its remainder
  // with the checkpoint so owner handoffs and Worker restarts do not consume it.
  let activeBudgetMs=policy.maxRunMs,activeStartedAt=started;
- let checkpointVersion=0,checkpointSequence=0,nextStep=1,toolCalls=0,stalled=0,openPlanNoProgressContinuations=0,lastPlanProgressSignature=null,lastProgressReceipt=null,finishGuardContinuations=0,protocolRecoveries=0,forceFinal=null,timeNoteSent=false,checkpointDisabled=false;
+ let checkpointVersion=0,checkpointSequence=0,nextStep=1,toolCalls=0,stalled=0,openPlanNoProgressContinuations=0,lastPlanProgressSignature=null,lastProgressReceipt=null,finishGuardContinuations=0,protocolRecoveries=0,forceFinal=null,timeNoteSent=false,checkpointDisabled=false,runCostUsd=0;
  let progressLedger=createProgressLedger(),inertiaController=createMissionInertiaController(),lastNoProgress=null;
  let messages=[...history,{role:'user',content:goal}],mission=missionMemory?createMissionMemory({goal}):null;
  let baseMessages=[...messages],lastStepStart=messages.length;
@@ -153,6 +153,10 @@ export async function runAgent({
    if(checkpoint.runId!==checkpointKey||checkpoint.goalDigest!==goalDigest)throw new Error('AGENT_CHECKPOINT_CONTEXT_MISMATCH');
    if(stored.integrity!=='legacy_unverified'&&Number.isFinite(checkpoint.remainingActiveMs)) {
     activeBudgetMs=Math.max(0,Math.min(policy.maxRunMs,checkpoint.remainingActiveMs));
+   }
+   if(stored.integrity!=='legacy_unverified'&&checkpoint.runCostUsd!==undefined) {
+    if(!Number.isFinite(checkpoint.runCostUsd)||checkpoint.runCostUsd<0)throw new Error('AGENT_CHECKPOINT_VALUE_INVALID');
+    runCostUsd=checkpoint.runCostUsd;
    }
    if(stored.integrity!=='legacy_unverified'&&checkpoint.workspaceRevision!==null&&checkpoint.workspaceRevision!==undefined) {
     if(typeof getWorkspaceRevision!=='function')throw new Error('AGENT_CHECKPOINT_WORKSPACE_REVISION_UNAVAILABLE');
@@ -369,7 +373,7 @@ export async function runAgent({
     mission:mission?structuredClone(mission):null,toolCalls,stalled,progress:progressLedger.snapshot(),inertia:inertiaController.snapshot(),openPlanNoProgressContinuations,lastPlanProgressSignature,
     // The latest step keeps its place counted from the end when older steps were left out.
     forceFinal,timeNoteSent,protocolRecoveries,finishGuardContinuations,lastProgressReceipt,lastStepStart:Math.max(0,savedMessages.length-(messages.length-lastStepStart)),
-    remainingActiveMs:remainingRunMs()
+    remainingActiveMs:remainingRunMs(),runCostUsd
    };
   };
   let saved=null;
@@ -469,6 +473,10 @@ export async function runAgent({
   if(signal?.aborted)return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
   if(policy.maxContextImages>=0&&retireOldToolImages(messages,policy.maxContextImages)>0)emit({type:'agent.context_images_retired',step});
   if(remainingRunMs()<=0)return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal};
+  if(policy.maxRunCostUsd>0&&runCostUsd>=policy.maxRunCostUsd){
+   emit({type:'agent.run_budget_exhausted',step,reason:'COST_CEILING_EXCEEDED',runCostUsd});
+   return {status:'blocked',reason:'COST_CEILING_EXCEEDED',receipts:allReceipts,journal};
+  }
   if(mission) {
    const stepsLeft=policy.maxSteps-step;
    if(stepsLeft===policy.budgetNoteStepsLeft&&policy.maxSteps>policy.budgetNoteStepsLeft*2)
@@ -626,15 +634,19 @@ export async function runAgent({
    await record({kind:'mission',name:'initial_inspection',status:'scheduled',input:{step},output:{tool:initialInspection,workspaceRevision}});
   }else{
    const telemetry=response?.telemetry&&typeof response.telemetry==='object'?response.telemetry:null;
+   if(Number.isFinite(telemetry?.costUsd)&&telemetry.costUsd>0)runCostUsd+=telemetry.costUsd;
    await record({kind:'model',name:'complete',status:'ok',input:{step,...(readiness?{readiness}:{}),selfModelDigest:modelContextDigest,toolMapDigest:modelContextDigest?runtimeToolMapDigest:null},output:{responseKind:response?.kind||'invalid',...(telemetry?{telemetry}:{})},startedAt:modelStartedAt});
-   emit({type:'agent.model_completed',step,telemetry,responseKind:response?.kind||'invalid',toolNames:Array.isArray(response?.calls)?response.calls.map(call=>String(call?.name??'unknown')).slice(0,6):[]});
+   emit({type:'agent.model_completed',step,telemetry,responseKind:response?.kind||'invalid',toolNames:Array.isArray(response?.calls)?response.calls.map(call=>String(call?.name??'unknown')).slice(0,6):[],runCostUsd});
   }
   if(response?.kind==='final'&&typeof response.text==='string') {
    const open=mission?openSteps(mission):[];
    let continuePlan=false;
-   if(open.length&&!forceFinal&&step<policy.maxSteps) {
+   const lastBrowserMutation=[...allReceipts].reverse().find(receipt=>receipt.kind==='tool'&&['browser_act','browser_upload','browser_act_sequence'].includes(receipt.name));
+   const browserMutationBlocked=Boolean(lastBrowserMutation&&(lastBrowserMutation.status==='blocked'||lastBrowserMutation.output?.status==='blocked'));
+   if(open.length&&!forceFinal&&step<policy.maxSteps&&!browserMutationBlocked) {
     // Continuation is limited by actual run budgets, not by an arbitrary total count.
     // Only repeated final answers with no new successful tool evidence consume this guard.
+    // A blocked browser write is a hard stop: the model may report the honest partial result.
     const progressSignature=digest(JSON.stringify(lastProgressReceipt));
     openPlanNoProgressContinuations=lastPlanProgressSignature===null||lastPlanProgressSignature!==progressSignature
      ?0:openPlanNoProgressContinuations+1;
@@ -911,7 +923,8 @@ export async function runAgent({
    const serializedArguments=canonicalJson(call.arguments);
    if(serializedArguments.length>policy.maxToolInputChars) {
     const receipt=await record({kind:'tool',name:tool.name,status:'blocked',input:{bytes:serializedArguments.length},output:{reason:'TOOL_INPUT_TOO_LARGE'}});
-    messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({status:'blocked',receipt:receipt.id})}); emit({type:'agent.tool_blocked',name:tool.name}); continue;
+    messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({status:'blocked',reason:'TOOL_INPUT_TOO_LARGE',receipt:receipt.id})});
+    emit({type:'agent.tool_blocked',name:tool.name,reason:'TOOL_INPUT_TOO_LARGE'}); continue;
    }
    let workspaceRevision = null, inputDigest = null;
    if (getWorkspaceRevision || getToolInputDigest) {
@@ -1091,8 +1104,10 @@ export async function runAgent({
    if(!decision?.allowed||tool.risk==='external'||tool.approvalPolicy==='always'||decision?.requiresApproval) {
     const status=decision?.allowed?'awaiting_approval':'blocked';
     await idempotency.create(key,{runId,status:status==='blocked'?'blocked':'pending_approval',tool:tool.name,arguments:call.arguments});
-    const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{reason:decision?.reason||(status==='awaiting_approval'?'OWNER_APPROVAL_REQUIRED':'TOOL_POLICY_DENIED'),idempotencyKey:key}});
-    messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({status,receipt:receipt.id})}); emit({type:'agent.tool_blocked',name:tool.name,status});
+    const blockedReason=decision?.reason||(status==='awaiting_approval'?'OWNER_APPROVAL_REQUIRED':'TOOL_POLICY_DENIED');
+    const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{reason:blockedReason,idempotencyKey:key}});
+    messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({status,reason:blockedReason,receipt:receipt.id})});
+    emit({type:'agent.tool_blocked',name:tool.name,status,reason:blockedReason});
     if(status==='awaiting_approval'){await drain();}
     if(status==='awaiting_approval'){
      // Persist the exact continuation point before yielding to the owner. The next
@@ -1184,6 +1199,7 @@ export async function runAgent({
      }
     } catch { modelContent=bounded({output:receiptOutput,receipt:receipt.id,modelOutput:'TRANSFORM_FAILED'}); }
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:modelContent});
+    if(policy.maxContextImages>=0&&retireOldToolImages(messages,policy.maxContextImages)>0)emit({type:'agent.context_images_retired',step});
     emit({type:'agent.tool_completed',name:tool.name,subject:toolCallSubject(tool.name,call.arguments),output});
    } catch(error) {
     resumeActiveBudget();

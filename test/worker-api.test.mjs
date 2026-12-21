@@ -4490,6 +4490,59 @@ test('existing codebase is mapped, a real failing suite is repaired and the iden
   assert.match(stream,/"baseline":"failed"/);
 });
 
+test('authorizeChatTool can inspect a live browser target because runBrowser stays in chat scope', async () => {
+  const originalFetch = globalThis.fetch;
+  const xaiCalls = [];
+  const programs = [];
+  const coordinator = {
+    ...stub,
+    async getMission(query) { return { missionId: query.missionId, state: 'accepted' }; },
+    async appendMissionEvent(command) {
+      return { created: true, event: { seq: 1, type: command.type, actor: command.actor, payload: command.payload, missionId: command.missionId }, mission: { missionId: command.missionId, state: 'accepted' } };
+    },
+    async listMissionEvents() { return []; }
+  };
+  const execution = {
+    async executeBrowserScoped({ code }) {
+      programs.push(code);
+      if (String(code).includes("kind: 'target'") || String(code).includes('kind: "target"') || /kind:\s*'target'/.test(code)) {
+        return { status: 'completed', result: { type: 'nyaninja_browser_result', nyaninja: { kind: 'target', scoped: true, scope: { rootTargetId: 'a'.repeat(32), allowedTargetIds: ['a'.repeat(32)] }, target: { found: true, role: 'link', name: 'Läs mer', href: 'https://example.com/read-more' }, url: 'https://example.com/' } } };
+      }
+      return { status: 'completed', result: { type: 'browser_screenshot', mediaType: 'image/jpeg', data: 'A'.repeat(400), nyaninja: { kind: 'act', scoped: true, scope: { rootTargetId: 'a'.repeat(32), allowedTargetIds: ['a'.repeat(32)] }, status: 'ok', target: { found: true, role: 'link', name: 'Läs mer' }, url: 'https://example.com/read-more', title: 'Read more' } } };
+    },
+    async getBrowserTabScope() { return null; },
+    async setBrowserTabScope({ scope }) { return scope; },
+    async clearBrowserTabScope() { return { cleared: true }; }
+  };
+  const completed = output => new Response('data: ' + JSON.stringify({ type: 'response.completed', response: { model: 'grok-4.7', output } }) + '\n\n', { headers: { 'content-type': 'text/event-stream' } });
+  globalThis.fetch = async (url, init = {}) => {
+    const body = JSON.parse(init.body);
+    xaiCalls.push(body);
+    if (xaiCalls.length === 1) return completed([{ type: 'function_call', call_id: 'act-1', name: 'browser_act', arguments: JSON.stringify({ type: 'click', ref: 'e1' }) }]);
+    return completed([{ type: 'message', content: [{ type: 'output_text', text: 'Jag öppnade Läs mer på example.com.' }] }]);
+  };
+  journalRows.clear(); idempotencyRows.clear(); checkpointRows.clear();
+  try {
+    const chatEnv = {
+      ...env, XAI_API_KEY: 'xai-test-secret', RECEIPT_SIGNING_KEY_CONFIGURED: true,
+      REPAIR_COORDINATOR: { getByName() { return coordinator; } },
+      NYANINJA_EXECUTION: { getByName() { return execution; } }
+    };
+    const projectId = 'e'.repeat(32);
+    const chat = await handleRepairControlRequest(new Request('https://repair.example/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.76', 'x-nyaninja-project-key': projectAccessKey },
+      body: JSON.stringify({ clientMessageId: 'browser-act-scope-0001', missionId: 'browser-act-scope-mission', message: 'Open the website https://example.com in the browser and click Read more.', history: [], images: [], webSearch: false, stream: true, projectId })
+    }), chatEnv);
+    const stream = await chat.text();
+    assert.ok(programs.length >= 1, 'authorizeChatTool must reach Browser Run instead of throwing runBrowser is not defined');
+    assert.doesNotMatch(stream, /BROWSER_APPROVAL_GATE_FAILED/);
+    const toolOutput = JSON.stringify(xaiCalls[1]?.input ?? []);
+    assert.match(toolOutput, /Läs mer|read-more|browser_act/);
+    assert.doesNotMatch(toolOutput, /"status":"blocked"/);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test('a later failure, source edit, incomplete sync or echoed command cannot support a test claim', async()=>{
   const policy=chatAnswerPolicy();
   const pass={kind:'tool',name:'terminal_exec',status:'ok',input:{command:'npm test'},output:{exitCode:0,success:true}};

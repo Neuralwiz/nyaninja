@@ -773,18 +773,18 @@ const PRELUDE = `
     catch (error) { if (error?.message === 'ISOLATED_WORLD_UNAVAILABLE') throw error; safeCtx = null; return evaluate(await SAFE(), op, arg); }
   };
   // Settled = document complete, no request younger than 3 s in flight, and the text unchanged for a moment
-  // (a page that keeps changing, like a ticker, counts as settled after 2 s). Up to 6 s for slow SPA loads.
-  const settle = async ({ quietMs = 450, maxMs = 6000 } = {}) => {
+  // (a page that keeps changing, like a ticker, counts as settled after 2 s). Cap slow SPA waits at 2.5 s.
+  const settle = async ({ quietMs = 450, maxMs = 2500 } = {}) => {
     const started = Date.now();
     let last = null, stableSince = Date.now();
-    await sleep(120);
+    await sleep(80);
     while (Date.now() - started < maxMs) {
       let probe = null;
       try { probe = await page('quiet'); } catch {}
       const key = probe ? probe.ready + '|' + probe.digest : null;
       if (key !== last) { last = key; stableSince = Date.now(); }
-      if (probe && probe.ready === 'complete' && probe.pending === 0 && (Date.now() - stableSince >= quietMs || Date.now() - started >= 2000)) return true;
-      await sleep(150);
+      if (probe && probe.ready === 'complete' && probe.pending === 0 && (Date.now() - stableSince >= quietMs || Date.now() - started >= 1600)) return true;
+      await sleep(120);
     }
     return false;
   };
@@ -1163,9 +1163,9 @@ export function buildDevtoolsProgram() {
 }
 
 /** Fixed program: list, switch or open tabs inside this Browser Run's trusted tab tree. */
-export function buildTabsProgram({ op, targetId = null, url = null, scope = null }) {
+export function buildTabsProgram({ op, targetId = null, url = null, scope = null, quick = false }) {
   return `async () => {${PRELUDE}
-  const op = ${JSON.stringify(op)}, targetId = ${JSON.stringify(targetId)}, url = ${JSON.stringify(url)};
+  const op = ${JSON.stringify(op)}, targetId = ${JSON.stringify(targetId)}, url = ${JSON.stringify(url)}, quick = ${quick ? 'true' : 'false'};
   let scope = ${JSON.stringify(scope)};
   const inspect = async () => {
     const infos = pick(await browser.cdp({ method: 'Target.getTargets' }), 'targetInfos') ?? [];
@@ -1223,7 +1223,7 @@ export function buildTabsProgram({ op, targetId = null, url = null, scope = null
     if (!openedTargetId) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: 'BROWSER_TAB_ROOT_CREATE_UNVERIFIED', tabs: [], scope: null } };
     scope = { rootTargetId: openedTargetId, allowedTargetIds: [openedTargetId] };
     await browser.attachToTarget({ targetId: openedTargetId });
-    await settle();
+    if (!quick) await settle();
     const rooted = await inspect();
     if (rooted.error) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: rooted.error, tabs: [], scope: null } };
     if (rooted.activeTargetId !== openedTargetId) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: 'BROWSER_TAB_ROOT_ATTACH_UNVERIFIED', tabs: [], scope: null } };
@@ -1249,7 +1249,7 @@ export function buildTabsProgram({ op, targetId = null, url = null, scope = null
     scope = initial.scope;
     await browser.attachToTarget({ targetId: openedTargetId });
   }
-  await settle();
+  if (!(quick && (op === 'restore' || op === 'switch'))) await settle();
   const final = await inspect();
   if (final.error) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: final.error, tabs: [], scope: final.scope } };
   if (op === 'switch' && final.activeTargetId !== targetId) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: 'BROWSER_TAB_SWITCH_UNVERIFIED', tabs: final.tabs, scope: final.scope } };
@@ -1258,6 +1258,43 @@ export function buildTabsProgram({ op, targetId = null, url = null, scope = null
   const state = await safeState({});
   return finish({ kind: 'tabs', tabs: final.tabs, scope: final.scope, url: state?.url ?? null, title: state?.title ?? null });
 }`;
+}
+
+/**
+ * Run Mission tab restore/create and the typed tool program in one Browser Run execution.
+ * A new browserTool instance starts on about:blank, so attachToTarget must happen in the
+ * same program as the snapshot/read/act that follows.
+ */
+export function buildScopedBrowserProgram({ preflight, tool }) {
+  if (typeof preflight !== 'string' || !preflight.trim() || typeof tool !== 'string' || !tool.trim()) {
+    throw new Error('BROWSER_SCOPED_PROGRAM_INVALID');
+  }
+  const adopt = buildTabsProgram({ op: 'adopt_root', quick: true });
+  return `async () => {
+    const preflightResult = await (${preflight})();
+    const preflightPayload = preflightResult?.nyaninja ?? null;
+    if (!preflightPayload || preflightPayload.error || !preflightPayload.scope) return preflightResult;
+    let toolResult = await (${tool})();
+    if (toolResult?.nyaninja?.recoveredBlockedPage) {
+      const adopted = await (${adopt})();
+      const adoptedPayload = adopted?.nyaninja ?? null;
+      if (toolResult && typeof toolResult === 'object') {
+        const nyaninja = toolResult.nyaninja && typeof toolResult.nyaninja === 'object' ? { ...toolResult.nyaninja } : {};
+        nyaninja.scope = adoptedPayload?.scope && !adoptedPayload.error ? adoptedPayload.scope : preflightPayload.scope;
+        nyaninja.scoped = true;
+        nyaninja.adoptedRoot = Boolean(adoptedPayload?.scope && !adoptedPayload.error);
+        toolResult = { ...toolResult, nyaninja };
+      }
+      return toolResult;
+    }
+    if (toolResult && typeof toolResult === 'object') {
+      const nyaninja = toolResult.nyaninja && typeof toolResult.nyaninja === 'object' ? { ...toolResult.nyaninja } : {};
+      nyaninja.scope = nyaninja.scope ?? preflightPayload.scope;
+      nyaninja.scoped = true;
+      toolResult = { ...toolResult, nyaninja };
+    }
+    return toolResult;
+  }`;
 }
 /** Fixed program: capture the rendered HTML of the active tab for server-side reading (no screenshot). */
 export function buildReadProgram({ maxHtmlChars = 2_000_000 } = {}) {

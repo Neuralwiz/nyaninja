@@ -24,11 +24,12 @@ export function swedishToolLabel(name) {
 export function sourcesReadFromReceipts(receipts) {
   const seen = new Map();
   for (const receipt of Array.isArray(receipts) ? receipts : []) {
-    if (receipt?.kind !== 'tool' || receipt.status !== 'ok' || !['web_read', 'browser_read'].includes(receipt.name)) continue;
+    if (receipt?.kind !== 'tool' || receipt.status !== 'ok' || !['web_read', 'browser_read', 'browser_snapshot', 'browser_act'].includes(receipt.name)) continue;
     const output = receipt.output ?? {};
-    if (output.status !== 'ok' || typeof output.url !== 'string' || !/^https?:\/\//.test(output.url)) continue;
-    seen.set(output.url, {
-      title: String(output.title || new URL(output.url).hostname).slice(0, 180), url: output.url,
+    const url = typeof output.url === 'string' ? output.url : typeof output.snapshot?.url === 'string' ? output.snapshot.url : null;
+    if (output.status !== 'ok' || typeof url !== 'string' || !/^https?:\/\//.test(url)) continue;
+    seen.set(url, {
+      title: String(output.title || output.snapshot?.title || new URL(url).hostname).slice(0, 180), url,
       via: receipt.name, receiptId: receipt.id ?? null, chars: Number.isSafeInteger(output.totalChars) ? output.totalChars : null
     });
   }
@@ -126,9 +127,11 @@ export function isBrowserExecutionRequest(message = '') {
   const swedishCapabilityQuestion = /^kan\s+(?:webagenten|webagent|agenten|nyaninja)\b/i.test(value) &&
     !/\b(?:min|mitt|mina|denna|den\s+här)\b/i.test(value);
   if (capabilityQuestion || swedishCapabilityQuestion) return false;
-  const action = /\b(?:go to|open|visit|navigate|browse|find|locate|inspect|check|list|discover|search|look up|log in(?:to)?|sign in(?:to)?|play|click|interact|fill out|use|watch|control)\b|gå\s+in\s+på|öppna|besök|navigera|spela\s+(?:en\s+)?(?:match|parti|omgång|spel)|klicka|interagera|logga\s+in|använd(?:a)?\s+(?:webbläsaren|webby)|titta\s+på/i.test(value);
-  const target = /\b(?:website|web\s*site|site|page|browser|webagent|web\s*agent|railway|chess|stockfish|url|domain|online)\b|hemsida|webbsida|webbplats|webby|webbläsare|sajt|webbsidan|webbplatsen/i.test(value);
-  return action && target;
+  const action = /\b(?:go to|open|visit|navigate|browse|find|locate|inspect|check|list|discover|search|look up|log in(?:to)?|sign in(?:to)?|play|click|interact|fill out|use|watch|control)\b|gå\s+(?:in\s+på|till)|öppna|besök|navigera|spela\s+(?:en\s+)?(?:match|parti|omgång|spel)|klicka|interagera|logga\s+in|använd(?:a)?\s+(?:webbläsaren|webby)|titta\s+på/i.test(value);
+  const namedSurface = /\b(?:website|web\s*site|site|page|browser|webagent|web\s*agent|railway|chess|stockfish|url|domain|online)\b|hemsida|webbsida|webbplats|webby|webbläsare|sajt|webbsidan|webbplatsen|https?:\/\//i.test(value);
+  const fileLikeHost = /\.(?:mjs|cjs|js|jsx|ts|tsx|json|md|markdown|css|html?|py|rb|go|rs|java|kt|kts|swift|ya?ml|toml|xml|svg|png|jpe?g|webp|gif|ico|txt|lock|map|wasm|vue|svelte|php|cs|cpp|cc|hpp|sh|sql|csv|pdf)$/i;
+  const hostTarget = (value.match(/\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b/gi) ?? []).some(host => !fileLikeHost.test(host));
+  return action && (namedSurface || hostTarget);
 }
 
 /** Resume pending repair verification only when the new message continues or requests project work. */
@@ -202,6 +205,8 @@ export function chatAgentPolicy({ message = '', ownerGoal = '', modelProvider = 
     toolTimeoutMs: quickGame ? 180_000 : 360_000,
     // Compact accumulated tool history earlier for bounded research; preserve the latest batch and receipts.
     maxContextChars: isPublicResearchRequest(message, { ownerGoal }) ? 96_000 : 240_000,
-    maxToolInputChars: 56_000
+    maxToolInputChars: 56_000,
+    maxContextImages: 2,
+    maxRunCostUsd: (isBrowserExecutionRequest(message) || isBrowserExecutionRequest(ownerGoal)) ? 2 : 0
   });
 }
