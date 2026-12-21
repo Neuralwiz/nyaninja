@@ -8,19 +8,15 @@ const formatBytes=value=>{
   return size.toFixed(size>=10?0:1)+" "+units[index];
 };
 const formatMoney=value=>Number.isFinite(value)?"$"+value.toFixed(2):"—";
-let opened=false,loading=false,returnFocus=null;
+let opened=false,loading=false;
 function close(){
   opened=false;$("#assetLibrary").hidden=true;$("#assetLibraryBackdrop").hidden=true;
   $("#assetLibraryToggle").setAttribute("aria-expanded","false");
-  if(returnFocus&&typeof returnFocus.focus==="function")returnFocus.focus();
-  returnFocus=null;
+  $("#studioMenuToggle").focus();
 }
 function open(){
-  returnFocus=document.activeElement;
   opened=true;$("#assetLibrary").hidden=false;$("#assetLibraryBackdrop").hidden=false;
   $("#assetLibraryToggle").setAttribute("aria-expanded","true");
-  const rail=$("#studioRail");
-  if(rail&&!rail.hidden)$("#studioMenuToggle")?.click();
   $("#assetLibraryClose").focus();
   load();
 }
@@ -35,25 +31,24 @@ function askToEdit(asset){
     ?"Ändra modellen "+asset.assetId+"."
     :"Hjälp mig att förbättra asseten "+asset.assetId+" ("+asset.path+"). Granska först hur den används i det aktuella projektet och föreslå en ändring innan du genererar eller skriver över något.";
   input.dispatchEvent(new Event("input",{bubbles:true}));
-  close();input.focus();input.setSelectionRange(input.value.length,input.value.length);
+  close();showChatSurface();input.focus();input.setSelectionRange(input.value.length,input.value.length);
 }
 function render(payload){
   const grid=$("#assetLibraryGrid");grid.replaceChildren();
   const assets=Array.isArray(payload.assets)?payload.assets:[];
   $("#assetLibraryCount").textContent=assets.length+" "+(assets.length===1?"fil":"filer");
-  $("#assetLibrarySummary").textContent=assets.length?assets.length+(assets.length===1?" fil i projektet":" filer i projektet"):"Bilder, modeller och andra filer i det här projektet.";
   const budget=payload.budget;
   const budgetNode=$("#assetLibraryBudget");
   if(budget&&Number.isFinite(budget.budgetUsd)){
     budgetNode.hidden=false;budgetNode.replaceChildren(
-      textNode("span","asset-budget-label","Assetbudget"),
+      textNode("span","asset-budget-label","Budget för aktuellt projekt"),
       textNode("strong","asset-budget-value",formatMoney(budget.remainingUsd)+" kvar"),
       textNode("span","asset-budget-detail",formatMoney(budget.spentUsd)+" använt av "+formatMoney(budget.budgetUsd))
     );
   }else budgetNode.hidden=true;
   if(!assets.length){
     $("#assetLibraryStatus").textContent="";
-    grid.append(textNode("p","asset-library-empty","Inga filer är sparade i det här projektet ännu."));
+    grid.append(textNode("p","asset-library-empty","Inga sparade filer hittades."));
     return;
   }
   $("#assetLibraryStatus").textContent="";
@@ -96,6 +91,8 @@ function knownAssetProjects(){
 async function load(){
   if(loading)return;const ctx=context();
   const status=$("#assetLibraryStatus");
+  $("#assetLibraryBudget").hidden=true;
+  $("#assetLibraryCount").textContent="";
   if(!ctx){
     $("#assetLibraryCount").textContent="Kunde inte läsas";
     $("#assetLibraryGrid").replaceChildren(textNode("p","asset-library-empty","Biblioteket kunde inte läsas. Försök igen."));
@@ -122,7 +119,6 @@ async function load(){
     const assets=pages.flatMap(page=>Array.isArray(page.assets)?page.assets:[]);
     const payload={assets,budget:pages[0]?.budget||null};
     render(payload);
-    $("#assetLibrarySummary").textContent=assets.length?assets.length+(assets.length===1?" fil i arbetsytan":" filer i arbetsytan"):"Bilder, modeller och andra filer i den gemensamma arbetsytan.";
   }catch(error){
     const message=error.message==="PROJECT_ACCESS_DENIED"||error.message==="PROJECT_ACCESS_COOKIE_REQUIRED"
       ?"Projektet kunde inte autentiseras. Ladda om sidan och försök igen."

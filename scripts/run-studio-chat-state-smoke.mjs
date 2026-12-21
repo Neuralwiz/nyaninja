@@ -459,6 +459,17 @@ check('composer is back to Skicka', done.mode === 'idle');
 await page.waitForTimeout(400);
 await page.screenshot({ path: resolve(OUTPUT, 'research-done.png') });
 
+// A real plan must remain reachable after switching to files and back.
+await page.locator('#studioToggle').click();
+await page.locator('#progressPanel').waitFor({ state: 'visible' });
+check('progress is selected when opening a completed research turn', await page.locator('#workspaceTabProgress').getAttribute('aria-selected') === 'true');
+await page.locator('#workspaceTabFiles').click();
+check('file search replaces progress without covering it', await page.locator('#workspaceFileSearch').isVisible() && !await page.locator('#progressPanel').isVisible());
+await page.keyboard.press('End');
+check('End returns to the available progress tab', await page.locator('#progressPanel').isVisible() && await page.locator('#progressSteps li').count() === 3);
+await page.screenshot({ path: resolve(OUTPUT, 'workspace-progress.png'), animations: 'disabled' });
+await page.locator('#studioClose').click();
+
 // 2. SSE framing: chunk boundaries, CRLF, multi-line data and duplicate replay stay lossless.
 scenario = 'framing';
 await send('Testa strömmande återkoppling');
