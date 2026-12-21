@@ -205,4 +205,7 @@ test('a project binds to one owner workspace and cannot be stolen by another',()
  assert.equal(store.getWorkspaceId({projectId}),workspaceA);
  assert.equal(store.rebindWorkspace({projectId,fromWorkspaceId:workspaceA,toWorkspaceId:workspaceB}).bound,true);
  assert.equal(store.getWorkspaceId({projectId}),workspaceB);
+ assert.equal(store.getWorkspaceBinding({projectId}).previousWorkspaceId,workspaceA);
+ assert.equal(store.settleWorkspaceBinding({projectId,workspaceId:workspaceB}).settled,true);
+ assert.equal(store.getWorkspaceBinding({projectId}).previousWorkspaceId,null);
 });

@@ -16,7 +16,7 @@
     if (/^[a-f0-9]{32}$/.test(current || "") && !projects.some(item => item.id === current)) {
       projects.unshift({ id: current, title: "", createdAt: Date.now() });
     }
-    return projects.slice(0, 64).map(item => {
+    return projects.map(item => {
       let key = "";
       try { key = localStorage.getItem("nyaninja.project-key.v1:" + item.id) || ""; } catch {}
       return {
@@ -44,7 +44,7 @@
         createdAt: prior.createdAt || Date.now()
       });
     }
-    const list = [...merged.values()].slice(0, 64);
+    const list = [...merged.values()];
     try { localStorage.setItem(PROJECTS_KEY, JSON.stringify(list)); } catch {}
     if (snapshot.settings && typeof snapshot.settings.railOpen === "boolean") {
       try { localStorage.setItem("nyaninja.rail.v2", snapshot.settings.railOpen ? "open" : "closed"); } catch {}
@@ -137,7 +137,9 @@
     }
     if (!snapshot) { setStatus("Arbetsytan synkas när servern svarar."); return; }
     const count = Array.isArray(snapshot.projects) ? snapshot.projects.length : 0;
-    setStatus(count + (count === 1 ? " projekt" : " projekt") + " i den gemensamma arbetsytan.");
+    const limit = Number.isSafeInteger(snapshot.projectLimit) ? snapshot.projectLimit : null;
+    setStatus(count + (count === 1 ? " projekt" : " projekt") + " i den gemensamma arbetsytan." +
+      (limit ? " Högst " + limit + " projekt." : ""));
   }
 
   function openPanel(open) {
@@ -167,8 +169,16 @@
       const payload = await api("/v1/workspace/pair/complete", { method: "POST", body: JSON.stringify({ code }) });
       applySnapshot(payload);
       location.reload();
-    } catch {
-      setStatus("Koden kunde inte användas. Skapa en ny kod på den andra enheten.");
+    } catch (error) {
+      if (error?.message === "OWNER_WORKSPACE_MERGE_INCOMPLETE") {
+        setStatus("Kopplingen blev inte klar. Försök med samma kod igen. Inget projekt har tagits bort.");
+        return;
+      }
+      if (error?.message === "OWNER_WORKSPACE_PROJECT_LIMIT") {
+        setStatus("Arbetsytan rymmer inte fler projekt. Inget befintligt projekt togs bort.");
+        return;
+      }
+      setStatus("Koden kunde inte användas. Om kopplingen avbröts, försök med samma kod igen.");
     }
   }
 
@@ -179,7 +189,11 @@
       const payload = await api("/v1/workspace/recover", { method: "POST", body: JSON.stringify({ recoveryKey }) });
       applySnapshot(payload);
       location.reload();
-    } catch {
+    } catch (error) {
+      if (error?.message === "OWNER_WORKSPACE_MERGE_INCOMPLETE") {
+        setStatus("Återställningen blev inte klar. Försök igen. Inget projekt har tagits bort.");
+        return;
+      }
       setStatus("Återställningsnyckeln kunde inte användas.");
     }
   }

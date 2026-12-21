@@ -153,9 +153,9 @@ function knownProjects(){
  let list=[];try{list=JSON.parse(localStorage.getItem(PROJECTS_KEY)||"[]");}catch{list=[];}
  list=Array.isArray(list)?list.filter(item=>item&&/^[a-f0-9]{32}$/.test(item.id)):[];
  if(!list.some(item=>item.id===projectId))list.unshift({id:projectId,title:"",createdAt:Date.now()});
- return list.slice(0,64);
+ return list;
 }
-function saveProjects(list){try{localStorage.setItem(PROJECTS_KEY,JSON.stringify(list.slice(0,64)));}catch{}}
+function saveProjects(list){try{localStorage.setItem(PROJECTS_KEY,JSON.stringify(list));}catch{}}
 saveProjects(knownProjects());
 function shortProjectTitle(message){
  const words=String(message||"").replace(/\s+/g," ").trim().split(" ").filter(Boolean).slice(0,3);

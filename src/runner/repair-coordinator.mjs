@@ -379,8 +379,10 @@ export class RepairCoordinator extends DurableObject {
   authorizeProjectAccess(input) { return this.projectOwnerAccessStore.authorize(input); }
   getProjectExecutionNamespaceId(input) { return this.projectOwnerAccessStore.getExecutionNamespaceId(input); }
   getProjectWorkspaceId(input) { return this.projectOwnerAccessStore.getWorkspaceId(input); }
+  getProjectWorkspaceBinding(input) { return this.projectOwnerAccessStore.getWorkspaceBinding(input); }
   bindProjectWorkspace(input) { return this.projectOwnerAccessStore.bindWorkspace(input); }
   rebindProjectWorkspace(input) { return this.projectOwnerAccessStore.rebindWorkspace(input); }
+  settleProjectWorkspaceBinding(input) { return this.projectOwnerAccessStore.settleWorkspaceBinding(input); }
   createOwnerWorkspace(input) { return this.ownerWorkspaceStore.create(input); }
   authorizeOwnerWorkspace(input) { return this.ownerWorkspaceStore.authorize(input); }
   readOwnerWorkspace(input) { return this.ownerWorkspaceStore.read(input?.session, input); }
@@ -390,14 +392,26 @@ export class RepairCoordinator extends DurableObject {
   setOwnerWorkspaceActive(input) { return this.ownerWorkspaceStore.setActive(input?.session, input); }
   startOwnerWorkspacePairing(input) { return this.ownerWorkspaceStore.startPairing(input?.session); }
   exportOwnerWorkspaceForMerge(input) { return this.ownerWorkspaceStore.exportForMerge(input?.session); }
-  absorbOwnerWorkspace(input) { return this.ownerWorkspaceStore.absorb(input?.session, input?.incoming); }
+  absorbOwnerWorkspace(input) {
+    return input?.session
+      ? this.ownerWorkspaceStore.absorb(input.session, input.incoming, input)
+      : this.ownerWorkspaceStore.absorbTrusted(input?.incoming, input);
+  }
   issueOwnerWorkspaceSession(input) { return this.ownerWorkspaceStore.issueSession(input?.workspaceId); }
   markOwnerWorkspaceMerged(input) { return this.ownerWorkspaceStore.markMerged(input?.session, input?.survivingWorkspaceId); }
+  beginOwnerWorkspaceOutgoingMerge(input) { return this.ownerWorkspaceStore.beginOutgoingMerge(input?.session, input); }
+  ownerWorkspaceOutgoingMerge(input) { return this.ownerWorkspaceStore.outgoingMerge(input?.session); }
   rotateOwnerWorkspaceRecovery(input) { return this.ownerWorkspaceStore.rotateRecovery(input?.session); }
   rememberOwnerWorkspaceRecovery(input) { return this.ownerWorkspaceDirectoryStore.rememberRecovery(input); }
   lookupOwnerWorkspaceRecovery(input) { return this.ownerWorkspaceDirectoryStore.lookupRecovery(input); }
   rememberOwnerWorkspacePairing(input) { return this.ownerWorkspaceDirectoryStore.rememberPairing(input); }
   consumeOwnerWorkspacePairing(input) { return this.ownerWorkspaceDirectoryStore.consumePairing(input); }
+  beginOwnerWorkspacePairingMerge(input) { return this.ownerWorkspaceDirectoryStore.beginPairingMerge(input); }
+  beginOwnerWorkspaceRecoveryMerge(input) { return this.ownerWorkspaceDirectoryStore.beginRecoveryMerge(input); }
+  recordOwnerWorkspaceMergeProgress(input) { return this.ownerWorkspaceDirectoryStore.recordMergeProgress(input); }
+  settleOwnerWorkspaceMerge(input) { return this.ownerWorkspaceDirectoryStore.settleMerge(input); }
+  ownerWorkspacePairingBlocked(input) { return this.ownerWorkspaceDirectoryStore.pairingBlocked(input); }
+  noteOwnerWorkspacePairingFailure(input) { return this.ownerWorkspaceDirectoryStore.notePairingFailure(input); }
   async issueMissionContinuationHandoff(input = {}) {
     const { projectId, missionId, authorizationId, planDigest, claimId, runId, attemptId, generation, now = Date.now() } = input;
     const authorization = await this.getMissionContinuationAuthorization({ missionId, now });

@@ -15,10 +15,15 @@ const PAIRING_CODE = /^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}$/;
 const HASH = /^[a-f0-9]{64}$/;
 const WORKSPACE_KEY = 'nyaninja:owner-workspace:v1';
 const DIRECTORY_KEY = 'nyaninja:owner-workspace-directory:v1';
-const MAX_PROJECTS = 64;
+export const OWNER_WORKSPACE_PROJECT_LIMIT = 256;
+const MAX_PROJECTS = OWNER_WORKSPACE_PROJECT_LIMIT;
 const MAX_SESSIONS = 16;
 const PAIRING_TTL_MS = 10 * 60 * 1000;
+const MERGE_TTL_MS = 60 * 60 * 1000;
+const PAIRING_FAILURE_LIMIT = 8;
+const PAIRING_FAILURE_WINDOW_MS = 10 * 60 * 1000;
 const PAIRING_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+const MERGE_ID = /^[a-f0-9]{32}$/;
 const encoder = new TextEncoder();
 
 function fail(code) { throw new Error(code); }
@@ -135,12 +140,32 @@ function snapshotOf(record, { includeKeys = false, secret = null } = {}) {
     projects,
     settings: { ...record.settings },
     active: { ...record.active },
+    projectLimit: MAX_PROJECTS,
     updatedAt: record.updatedAt
   };
 }
 
 function emptyDirectory() {
-  return { schema: 'nyaninja/owner-workspace-directory/v1', pairing: {}, recovery: {} };
+  return {
+    schema: 'nyaninja/owner-workspace-directory/v1',
+    pairing: {},
+    recovery: {},
+    merges: {},
+    claims: {},
+    pairingFailures: {}
+  };
+}
+
+function publicMerge(merge) {
+  return {
+    mergeId: merge.mergeId,
+    sourceWorkspaceId: merge.sourceWorkspaceId,
+    targetWorkspaceId: merge.targetWorkspaceId,
+    status: merge.status,
+    projectIds: [...merge.projectIds],
+    reboundProjectIds: [...merge.reboundProjectIds],
+    expiresAt: merge.expiresAt
+  };
 }
 
 export function createOwnerWorkspaceDirectoryStore({ storage, now = () => Date.now() } = {}) {
@@ -153,7 +178,15 @@ export function createOwnerWorkspaceDirectoryStore({ storage, now = () => Date.n
         !record.recovery || typeof record.recovery !== 'object') {
       fail('OWNER_WORKSPACE_DIRECTORY_INVALID');
     }
-    return record;
+    return {
+      ...emptyDirectory(),
+      ...record,
+      pairing: record.pairing,
+      recovery: record.recovery,
+      merges: record.merges && typeof record.merges === 'object' ? record.merges : {},
+      claims: record.claims && typeof record.claims === 'object' ? record.claims : {},
+      pairingFailures: record.pairingFailures && typeof record.pairingFailures === 'object' ? record.pairingFailures : {}
+    };
   };
   const prune = (record, at) => {
     const pairing = {};
@@ -167,7 +200,37 @@ export function createOwnerWorkspaceDirectoryStore({ storage, now = () => Date.n
     for (const [hash, workspaceId] of Object.entries(record.recovery)) {
       if (HASH.test(hash) && WORKSPACE_ID.test(workspaceId ?? '')) recovery[hash] = workspaceId;
     }
-    return { schema: record.schema, pairing, recovery };
+    const merges = {};
+    for (const [mergeId, item] of Object.entries(record.merges)) {
+      if (!MERGE_ID.test(mergeId) || !WORKSPACE_ID.test(item?.sourceWorkspaceId ?? '') ||
+          !WORKSPACE_ID.test(item?.targetWorkspaceId ?? '') ||
+          !Number.isSafeInteger(item?.expiresAt) || item.expiresAt <= at) continue;
+      merges[mergeId] = {
+        mergeId,
+        sourceWorkspaceId: item.sourceWorkspaceId,
+        targetWorkspaceId: item.targetWorkspaceId,
+        status: typeof item.status === 'string' ? item.status : 'started',
+        projectIds: Array.isArray(item.projectIds) ? item.projectIds.filter(id => PROJECT_ID.test(id)) : [],
+        reboundProjectIds: Array.isArray(item.reboundProjectIds) ? item.reboundProjectIds.filter(id => PROJECT_ID.test(id)) : [],
+        expiresAt: item.expiresAt
+      };
+    }
+    const claims = {};
+    for (const [hash, item] of Object.entries(record.claims)) {
+      if (HASH.test(hash) && MERGE_ID.test(item?.mergeId ?? '') && WORKSPACE_ID.test(item?.sourceWorkspaceId ?? '') &&
+          merges[item.mergeId]) {
+        claims[hash] = { mergeId: item.mergeId, sourceWorkspaceId: item.sourceWorkspaceId };
+      }
+    }
+    const pairingFailures = {};
+    for (const [client, item] of Object.entries(record.pairingFailures)) {
+      if (typeof client === 'string' && client.length > 0 && client.length <= 80 &&
+          Number.isSafeInteger(item?.count) && item.count > 0 &&
+          Number.isSafeInteger(item?.resetAt) && item.resetAt > at) {
+        pairingFailures[client] = { count: item.count, resetAt: item.resetAt };
+      }
+    }
+    return { schema: record.schema, pairing, recovery, merges, claims, pairingFailures };
   };
   return Object.freeze({
     rememberRecovery({ recoverySha256, workspaceId } = {}) {
@@ -202,15 +265,130 @@ export function createOwnerWorkspaceDirectoryStore({ storage, now = () => Date.n
     consumePairing({ code } = {}) {
       if (!PAIRING_CODE.test(code ?? '')) return null;
       const hash = sha256Hex('nyaninja:owner-workspace-pairing:v1:' + code);
-      let workspaceId = null;
+      const record = prune(read(), now());
+      const claimed = record.claims[hash];
+      if (claimed && record.merges[claimed.mergeId]) return record.merges[claimed.mergeId].targetWorkspaceId;
+      const item = record.pairing[hash];
+      return item && item.expiresAt > now() ? item.workspaceId : null;
+    },
+    pairingBlocked({ clientKey } = {}) {
+      if (typeof clientKey !== 'string' || !clientKey) return false;
+      const record = prune(read(), now());
+      const item = record.pairingFailures[clientKey];
+      return Boolean(item && item.count >= PAIRING_FAILURE_LIMIT && item.resetAt > now());
+    },
+    notePairingFailure({ clientKey } = {}) {
+      if (typeof clientKey !== 'string' || !clientKey || clientKey.length > 80) return;
       storage.transactionSync(() => {
         const record = prune(read(), now());
-        const item = record.pairing[hash];
-        if (item && item.expiresAt > now()) workspaceId = item.workspaceId;
-        delete record.pairing[hash];
+        const current = record.pairingFailures[clientKey];
+        const resetAt = current?.resetAt > now() ? current.resetAt : now() + PAIRING_FAILURE_WINDOW_MS;
+        const count = current?.resetAt > now() ? current.count + 1 : 1;
+        record.pairingFailures[clientKey] = { count, resetAt };
         storage.kv.put(DIRECTORY_KEY, record);
       });
-      return workspaceId;
+    },
+    beginPairingMerge({ code, sourceWorkspaceId } = {}) {
+      if (!PAIRING_CODE.test(code ?? '') || !WORKSPACE_ID.test(sourceWorkspaceId ?? '')) return null;
+      const hash = sha256Hex('nyaninja:owner-workspace-pairing:v1:' + code);
+      let result = null;
+      storage.transactionSync(() => {
+        const record = prune(read(), now());
+        const claimed = record.claims[hash];
+        if (claimed) {
+          const merge = record.merges[claimed.mergeId];
+          if (!merge) return;
+          if (claimed.sourceWorkspaceId !== sourceWorkspaceId) fail('OWNER_WORKSPACE_PAIRING_CONFLICT');
+          result = publicMerge(merge);
+          storage.kv.put(DIRECTORY_KEY, record);
+          return;
+        }
+        const item = record.pairing[hash];
+        if (!item || item.expiresAt <= now()) {
+          storage.kv.put(DIRECTORY_KEY, record);
+          return;
+        }
+        const mergeId = hex(randomBytes(16));
+        const merge = {
+          mergeId,
+          sourceWorkspaceId,
+          targetWorkspaceId: item.workspaceId,
+          status: 'started',
+          projectIds: [],
+          reboundProjectIds: [],
+          expiresAt: now() + MERGE_TTL_MS
+        };
+        delete record.pairing[hash];
+        record.merges[mergeId] = merge;
+        record.claims[hash] = { mergeId, sourceWorkspaceId };
+        storage.kv.put(DIRECTORY_KEY, record);
+        result = publicMerge(merge);
+      });
+      return result;
+    },
+    beginRecoveryMerge({ sourceWorkspaceId, targetWorkspaceId } = {}) {
+      if (!WORKSPACE_ID.test(sourceWorkspaceId ?? '') || !WORKSPACE_ID.test(targetWorkspaceId ?? '')) {
+        fail('OWNER_WORKSPACE_MERGE_INVALID');
+      }
+      let result = null;
+      storage.transactionSync(() => {
+        const record = prune(read(), now());
+        const existing = Object.values(record.merges).find(item =>
+          item.sourceWorkspaceId === sourceWorkspaceId &&
+          item.targetWorkspaceId === targetWorkspaceId &&
+          item.status !== 'settled');
+        if (existing) {
+          result = publicMerge(existing);
+          storage.kv.put(DIRECTORY_KEY, record);
+          return;
+        }
+        const mergeId = hex(randomBytes(16));
+        const merge = {
+          mergeId,
+          sourceWorkspaceId,
+          targetWorkspaceId,
+          status: 'started',
+          projectIds: [],
+          reboundProjectIds: [],
+          expiresAt: now() + MERGE_TTL_MS
+        };
+        record.merges[mergeId] = merge;
+        storage.kv.put(DIRECTORY_KEY, record);
+        result = publicMerge(merge);
+      });
+      return result;
+    },
+    recordMergeProgress({ mergeId, status, projectIds, reboundProjectIds } = {}) {
+      if (!MERGE_ID.test(mergeId ?? '')) fail('OWNER_WORKSPACE_MERGE_INVALID');
+      let result = null;
+      storage.transactionSync(() => {
+        const record = prune(read(), now());
+        const merge = record.merges[mergeId];
+        if (!merge) fail('OWNER_WORKSPACE_MERGE_INVALID');
+        if (typeof status === 'string') merge.status = status;
+        if (Array.isArray(projectIds)) merge.projectIds = projectIds.filter(id => PROJECT_ID.test(id));
+        if (Array.isArray(reboundProjectIds)) {
+          merge.reboundProjectIds = [...new Set(reboundProjectIds.filter(id => PROJECT_ID.test(id)))];
+        }
+        storage.kv.put(DIRECTORY_KEY, record);
+        result = publicMerge(merge);
+      });
+      return result;
+    },
+    settleMerge({ mergeId } = {}) {
+      if (!MERGE_ID.test(mergeId ?? '')) fail('OWNER_WORKSPACE_MERGE_INVALID');
+      storage.transactionSync(() => {
+        const record = prune(read(), now());
+        const merge = record.merges[mergeId];
+        if (!merge) fail('OWNER_WORKSPACE_MERGE_INVALID');
+        merge.status = 'settled';
+        storage.kv.put(DIRECTORY_KEY, record);
+      });
+    },
+    readMerge({ mergeId } = {}) {
+      if (!MERGE_ID.test(mergeId ?? '')) return null;
+      const record = prune(read(), now());
+      return record.merges[mergeId] ? publicMerge(record.merges[mergeId]) : null;
     }
   });
 }
@@ -272,9 +450,24 @@ export function createOwnerWorkspaceStore({ storage, encryptionKey, now = () => 
     },
 
     authorize(session) {
-      const record = authorizeRecord(read(), session);
-      if (!record) return { authorized: false, reason: 'OWNER_WORKSPACE_SESSION_DENIED' };
-      return { authorized: true, workspaceId: record.workspaceId, revision: record.revision };
+      const record = read();
+      if (!record || record.schema !== 'nyaninja/owner-workspace/v1') {
+        return { authorized: false, reason: 'OWNER_WORKSPACE_SESSION_DENIED' };
+      }
+      if (!session || record.workspaceId !== session.workspaceId) {
+        return { authorized: false, reason: 'OWNER_WORKSPACE_SESSION_DENIED' };
+      }
+      const digest = sha256Hex('nyaninja:owner-workspace-session:v1:' + session.sessionSecret);
+      const found = record.sessions.find(item => item.sessionId === session.sessionId);
+      if (!found || !equalHex(found.secretSha256, digest)) {
+        return { authorized: false, reason: 'OWNER_WORKSPACE_SESSION_DENIED' };
+      }
+      return {
+        authorized: true,
+        workspaceId: record.workspaceId,
+        revision: record.revision,
+        mergedInto: record.mergedInto || null
+      };
     },
 
     read(session, { includeKeys = false } = {}) {
@@ -295,11 +488,16 @@ export function createOwnerWorkspaceStore({ storage, encryptionKey, now = () => 
 
     claim(session, projects) {
       requireSecret();
-      if (!Array.isArray(projects) || projects.length > MAX_PROJECTS) fail('OWNER_WORKSPACE_CLAIM_INVALID');
+      if (!Array.isArray(projects)) fail('OWNER_WORKSPACE_CLAIM_INVALID');
+      if (projects.length > MAX_PROJECTS) fail('OWNER_WORKSPACE_PROJECT_LIMIT');
       const claimed = [];
       storage.transactionSync(() => {
         const record = authorizeRecord(read(), session);
         if (!record) fail('OWNER_WORKSPACE_SESSION_DENIED');
+        const incomingNew = projects.filter(item =>
+          PROJECT_ID.test(item?.projectId ?? '') &&
+          !record.projects.some(project => project.projectId === item.projectId));
+        if (record.projects.length + incomingNew.length > MAX_PROJECTS) fail('OWNER_WORKSPACE_PROJECT_LIMIT');
         const at = new Date(now()).toISOString();
         for (const item of projects) {
           if (!PROJECT_ID.test(item?.projectId ?? '') || !PROJECT_KEY.test(item?.projectKey ?? '')) {
@@ -403,12 +601,27 @@ export function createOwnerWorkspaceStore({ storage, encryptionKey, now = () => 
       };
     },
 
-    absorb(session, incoming) {
+    absorb(session, incoming, { mergeId = null } = {}) {
+      const record = authorizeRecord(read(), session);
+      if (!record) fail('OWNER_WORKSPACE_SESSION_DENIED');
+      return this.absorbTrusted(incoming, { mergeId });
+    },
+
+    absorbTrusted(incoming, { mergeId = null } = {}) {
       requireSecret();
       if (!incoming || !Array.isArray(incoming.projects)) fail('OWNER_WORKSPACE_MERGE_INVALID');
+      if (mergeId != null && !MERGE_ID.test(mergeId)) fail('OWNER_WORKSPACE_MERGE_INVALID');
       storage.transactionSync(() => {
-        const record = authorizeRecord(read(), session);
-        if (!record) fail('OWNER_WORKSPACE_SESSION_DENIED');
+        const record = read();
+        if (!record || record.schema !== 'nyaninja/owner-workspace/v1' || record.mergedInto) {
+          fail('OWNER_WORKSPACE_SESSION_DENIED');
+        }
+        if (!Array.isArray(record.absorbedMerges)) record.absorbedMerges = [];
+        if (mergeId && record.absorbedMerges.includes(mergeId)) return;
+        const incomingNew = incoming.projects.filter(item =>
+          PROJECT_ID.test(item?.projectId ?? '') &&
+          !record.projects.some(project => project.projectId === item.projectId));
+        if (record.projects.length + incomingNew.length > MAX_PROJECTS) fail('OWNER_WORKSPACE_PROJECT_LIMIT');
         const at = new Date(now()).toISOString();
         for (const item of incoming.projects) {
           if (!PROJECT_ID.test(item?.projectId ?? '') || !PROJECT_KEY.test(item?.projectKey ?? '')) {
@@ -421,7 +634,6 @@ export function createOwnerWorkspaceStore({ storage, encryptionKey, now = () => 
             if (item.title && !existing.title) existing.title = cleanTitle(item.title);
             continue;
           }
-          if (record.projects.length >= MAX_PROJECTS) fail('OWNER_WORKSPACE_PROJECT_LIMIT');
           record.projects.push({
             projectId: item.projectId,
             title: cleanTitle(item.title),
@@ -438,12 +650,32 @@ export function createOwnerWorkspaceStore({ storage, encryptionKey, now = () => 
             updatedAt: at
           };
         }
+        if (mergeId) record.absorbedMerges.push(mergeId);
         record.pairCount += 1;
         record.revision += 1;
         record.updatedAt = at;
         write(record);
       });
-      return this.read(session, { includeKeys: true });
+      const record = read();
+      return snapshotOf(record, { includeKeys: true, secret });
+    },
+
+    beginOutgoingMerge(session, { mergeId, targetWorkspaceId } = {}) {
+      if (!MERGE_ID.test(mergeId ?? '') || !WORKSPACE_ID.test(targetWorkspaceId ?? '')) {
+        fail('OWNER_WORKSPACE_MERGE_INVALID');
+      }
+      storage.transactionSync(() => {
+        const record = authorizeRecord(read(), session);
+        if (!record) fail('OWNER_WORKSPACE_SESSION_DENIED');
+        record.mergeOut = { mergeId, targetWorkspaceId };
+        write(record);
+      });
+    },
+
+    outgoingMerge(session) {
+      const record = authorizeRecord(read(), session);
+      if (!record?.mergeOut) return null;
+      return { mergeId: record.mergeOut.mergeId, targetWorkspaceId: record.mergeOut.targetWorkspaceId };
     },
 
     issueSession(workspaceId) {
@@ -476,7 +708,7 @@ export function createOwnerWorkspaceStore({ storage, encryptionKey, now = () => 
         if (!record) fail('OWNER_WORKSPACE_SESSION_DENIED');
         if (record.workspaceId === survivingWorkspaceId) fail('OWNER_WORKSPACE_MERGE_INVALID');
         record.mergedInto = survivingWorkspaceId;
-        record.sessions = [];
+        record.mergeOut = null;
         record.updatedAt = new Date(now()).toISOString();
         write(record);
       });
