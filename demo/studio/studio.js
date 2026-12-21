@@ -19,7 +19,9 @@ function setPreviewState(label,tone="working"){const state=$("#previewState");st
 function setOperatorState(label,tone="working"){
  const header=$("#headerOperatorState");if(!header)return;
  header.dataset.tone=["success","warning","error"].includes(tone)?tone:"working";
- header.querySelector("span").textContent=sentence(String(label||"Redo").replace(/\s+/g," ").slice(0,64));
+ const text=sentence(String(label||"Redo").replace(/\s+/g," ").slice(0,64));
+ header.querySelector("span").textContent=text;
+ header.dataset.idle=header.dataset.tone==="success"&&text==="Redo"?"true":"false";
 }
 function setPreviewExpanded(expanded){
  const studio=$("#studio"),button=$("#expandProjectPreview");
