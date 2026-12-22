@@ -1,3 +1,4 @@
+import { scrubSecretValues } from "../core/secret-redaction.mjs";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { decodeCanonicalBase64 } from "../core/base64-validation.mjs";
@@ -532,12 +533,20 @@ export class NyaNinjaExecutionAgent extends Agent {
     // The chat terminal is a persistent session (cwd + exported env carry over); fixed build commands run fresh.
     const explicitCwd = typeof input.cwd === "string" ? cwd : "";
     await guard.assertCurrent();
+    const injectedSecretEnv = input?.secretEnv && typeof input.secretEnv === "object" && !Array.isArray(input.secretEnv)
+      ? Object.fromEntries(Object.entries(input.secretEnv).filter(([k, v]) => /^[A-Z][A-Z0-9_]{1,95}$/.test(k) && typeof v === "string"))
+      : null;
+    const injectedSecretNames = injectedSecretEnv ? Object.keys(injectedSecretEnv) : [];
+    const injectedSecretValues = injectedSecretEnv ? Object.values(injectedSecretEnv) : [];
+    const execEnv = injectedSecretNames.length > 0
+      ? { ...injectedSecretEnv, NYANINJA_EPHEMERAL_ENV_NAMES: injectedSecretNames.join("|") }
+      : undefined;
     let process;
     try {
       process = await container.exec([
       "setsid", "timeout", "--signal=TERM", "--kill-after=5", String(timeoutSeconds),
       ...(session ? ["bash", "-lc", TERMINAL_SESSION_WRAPPER, "nyaninja", command, explicitCwd] : ["bash", "-lc", command])
-    ], { cwd, signal: guard.signal });
+    ], { cwd, ...(execEnv ? { env: execEnv } : {}), signal: guard.signal });
     } catch (error) {
       guard.close();
       throw error;
@@ -561,8 +570,9 @@ export class NyaNinjaExecutionAgent extends Agent {
       guard.close();
       throw error;
     }
-    const stdout = { text: redactTerminalOutput(terminalText(stdoutCaptured)), truncated: stdoutCaptured.truncated };
-    const stderr = { text: redactTerminalOutput(terminalText(stderrCaptured)), truncated: stderrCaptured.truncated };
+    const scrub = text => injectedSecretValues.length > 0 ? scrubSecretValues(text, injectedSecretValues, "[REDACTED]") : text;
+    const stdout = { text: redactTerminalOutput(scrub(terminalText(stdoutCaptured))), truncated: stdoutCaptured.truncated };
+    const stderr = { text: redactTerminalOutput(scrub(terminalText(stderrCaptured))), truncated: stderrCaptured.truncated };
     let sessionCwd = null;
     if (session) {
       try {

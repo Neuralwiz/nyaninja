@@ -30,7 +30,7 @@ export const TERMINAL_SESSION_WRAPPER = [
   'S="${NYANINJA_STATE:-/root/.nyaninja}/session"; mkdir -p "$S"',
   '[ -f "$S/env" ] && . "$S/env" >/dev/null 2>&1',
   'if [ -n "$2" ]; then cd "$2" || exit 97; elif [ -f "$S/cwd" ] && [ -d "$(cat "$S/cwd")" ]; then cd "$(cat "$S/cwd")"; fi',
-  '__nyaninja_save() { __nyaninja_status=$?; pwd > "$S/cwd" 2>/dev/null; export -p | grep -v -E "^declare -x (PWD|OLDPWD|SHLVL|_)=" > "$S/env.tmp" 2>/dev/null && mv "$S/env.tmp" "$S/env"; return $__nyaninja_status; }',
+  '__nyaninja_save() { __nyaninja_status=$?; pwd > "$S/cwd" 2>/dev/null; __ny_skip="PWD|OLDPWD|SHLVL|_|NYANINJA_EPHEMERAL_ENV_NAMES"; [ -n "$NYANINJA_EPHEMERAL_ENV_NAMES" ] && __ny_skip="$__ny_skip|$NYANINJA_EPHEMERAL_ENV_NAMES"; export -p | grep -v -E "^declare -x ($__ny_skip)=" > "$S/env.tmp" 2>/dev/null && mv "$S/env.tmp" "$S/env"; return $__nyaninja_status; }',
   'trap __nyaninja_save EXIT',
   'eval "$1"'
 ].join("\n");

@@ -28,6 +28,7 @@ import { createProjectOwnerAccessStore } from './project-access.mjs';
 import { createDelegatedAgentGrantStore } from './delegated-agent-grant-store.mjs';
 import { createOwnerWorkspaceDirectoryStore, createOwnerWorkspaceStore } from './owner-workspace.mjs';
 import { createProjectConnectionVault } from './project-connection-vault.mjs';
+import { createProjectSecretVault } from './project-secret-vault.mjs';
 import { createGitHubOAuthStateStore } from './github-oauth-state.mjs';
 import { createGitHubRepositorySnapshotStore } from './github-repository-snapshot-store.mjs';
 import { createGitHubWritebackStore } from './github-writeback-store.mjs';
@@ -154,6 +155,10 @@ export class RepairCoordinator extends DurableObject {
     this.ownerWorkspaceDirectoryStore = createOwnerWorkspaceDirectoryStore({ storage: ctx.storage });
     this.worldSessionStore = createWorldSessionStore({ storage: ctx.storage });
     this.projectConnectionVault = createProjectConnectionVault({
+      storage: ctx.storage,
+      encryptionKey: env.CONNECTION_VAULT_ENCRYPTION_KEY
+    });
+    this.projectSecretVault = createProjectSecretVault({
       storage: ctx.storage,
       encryptionKey: env.CONNECTION_VAULT_ENCRYPTION_KEY
     });
@@ -550,6 +555,12 @@ export class RepairCoordinator extends DurableObject {
   getProjectConnectionCredential(input) { return this.projectConnectionVault.get(input); }
   putProjectConnectionCredential(input) { return this.projectConnectionVault.put(input); }
   revokeProjectConnection(input) { return this.projectConnectionVault.revoke(input); }
+  projectSecretVaultAvailable() { return this.projectSecretVault.available; }
+  listProjectSecrets(input) { return this.projectSecretVault.list(input); }
+  getProjectSecret(input) { return this.projectSecretVault.get(input); }
+  getProjectSecrets(input) { return this.projectSecretVault.getMany(input); }
+  putProjectSecret(input) { return this.projectSecretVault.put(input); }
+  deleteProjectSecret(input) { return this.projectSecretVault.delete(input); }
   issueProjectPreviewCapability(input) { return this.projectOwnerAccessStore.issuePreviewCapability(input); }
   authorizeProjectPreviewCapability(input) { return this.projectOwnerAccessStore.authorizePreviewCapability(input); }
   createWorkspaceExecutionSnapshot() { return this.projectWorkspaceStore.createExecutionSnapshot(); }
