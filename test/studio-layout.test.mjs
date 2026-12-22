@@ -445,7 +445,7 @@ test("Studio restores the confirmed open conversation after reload without start
   assert.match(html, /if\(requestedStartupMissionId&&\/\^\[A-Za-z0-9\]/);
   assert.match(html, /function missionBoundToOtherProject\(missionId\)/);
   assert.match(html, /!missionBoundToOtherProject\(requestedStartupMissionId\)/);
-  assert.match(html, /if\(prior&&confirmed===prior&&\/\^\[A-Za-z0-9\]/);
+  assert.doesNotMatch(html, /if\(prior&&confirmed===prior&&\/\^\[A-Za-z0-9\]/, "bare URL must not restore cached selection");
   assert.match(html, /if\(!activeMissionId\)return false/, "a first visit has no active Mission to restore");
   assert.match(html, /void Promise\.resolve\(window\.nyaNinjaWorkspaceReady\)\.catch\(\(\)=>null\)\.then\(\(\)=>restoreChatSession\(\)\)\.then\(async\(\)=>\{renderProjectTitle\(\);await resumeFreshProjectDraft\(\);await loadMissionLibrary\(\);workspacePanel\.refresh\(\);window\.nyaNinjaRememberWorkspaceActive\?\.\(\);\}\)/);
   assert.match(html, /setMissionLocation\(missionId\)/, "an explicitly selected conversation survives a project switch");
