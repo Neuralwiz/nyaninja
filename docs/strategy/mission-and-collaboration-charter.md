@@ -9,7 +9,7 @@ NyaNinja is not being optimized primarily as a product to sell or as another gen
 
 We are building a unified autonomous engineering system: one Operator that can understand a real project, reason about its intended behaviour, use controlled execution environments, change it within explicit authority, observe the result and submit its own work to independent verification.
 
-The initial proving ground is game engineering because it forces the system to connect source code, assets, runtime behaviour, player input, visual quality and regression risk. The underlying capabilities should remain useful beyond games.
+The original proving ground was game engineering because it forces the system to connect source code, assets, runtime behaviour, player input, visual quality and regression risk. The underlying capabilities should remain useful beyond games.
 
 The ambition is large; the claims must stay small until evidence earns them.
 
@@ -142,7 +142,9 @@ Before starting a major upgrade, answer:
 
 Prefer a smaller complete capability over several disconnected abstractions.
 
-## 11. Current next sequence
+## 11. Historical game-first sequence (superseded)
+
+The active engineering priority is defined exclusively by [Engineering core focus](engineering-core-focus-2026-12-21.md). The following original sequence is retained as a historical research and collaboration plan, not an active implementation queue. Game-specific expansion is deferred until the general engineering acceptance gate is met.
 
 1. **Close the model-generated game repair proof:** connect the existing model-generated Repair Agent candidate path to the frozen browser-game evaluator and bind the result to the same source, patch, artifact and Mission identity.
 2. **Prove the verifier boundary:** evaluator outside candidate write scope; fresh independent verification; negative controls that must be rejected.
@@ -151,4 +153,4 @@ Prefer a smaller complete capability over several disconnected abstractions.
 5. **Invite targeted independent review:** ask qualified people to challenge the evidence, not merely praise the concept.
 6. **Expand only from demonstrated strengths:** grow into broader engineering domains after the game-engineering capability is repeatable.
 
-The immediate engineering priority remains the proof integration, not branding, pricing pages, company paperwork or another architecture layer.
+The enduring principle is proof before branding or organizational expansion; the current proof target is the non-game engineering loop.
