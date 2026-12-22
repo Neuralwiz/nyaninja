@@ -32,6 +32,13 @@ The same policy exposes conservative R0–R3 risk-routing metadata. R0 is limite
 
 Risk classification is a routing hint, not a diff-aware authorization or a deployed cryptographic approval gate. The evidence-complete flag must be set only by a trusted diff/effect scanner, never by the candidate model. Promotion must remain blocked until an independent gate verifies actual diff classification and required signatures.
 
+## Current execution boundaries
+
+- `src/repair/repair-agent.mjs` authorizes candidate edit paths through `authorizeWriteSet`; its evaluator and optional fresh holdout verifier are separate dependencies. Inspect the actual caller and executor before asserting isolation or independent proof.
+- `authorizeProjectWorkspaceWrite` in `src/policy/write-scope.mjs` is a distinct policy. Repository candidate protections must not be assumed to cover every project workspace operation.
+- `src/runner/worker-api.mjs` supports named project-secret injection through `terminal_exec.secretNames` and uses `src/core/secret-redaction.mjs` for output handling. This is a deliberate scoped execution capability, not permission to expose secret values to the model. Redaction is defense in depth, not proof against malicious exfiltration. Inspect authorization, destination policy and executor isolation before using secrets with untrusted commands.
+- Intent-scope proposals on unmerged branches are not enforced main behavior. User intent guidance is not an authorization boundary.
+
 ## Known limitations
 
 The current write-scope module performs lexical path authorization. It does not itself open files, prevent symlink races, isolate processes, restrict network access, provide hardware-backed key custody, verify human signatures, or provide an OS-level sandbox. Those controls must exist in the execution and promotion adapters before untrusted model-generated code is run.
