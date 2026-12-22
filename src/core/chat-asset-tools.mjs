@@ -432,6 +432,44 @@ export function createChatAssetTools({
       }
     },
     {
+      name: 'chat_asset_render_evidence',
+      description: 'Verify exact stored candidate GLB and raster inspection views for visual review. Input identity is verified; rendering provenance and visual quality remain unverified.',
+      risk: 'read', version: '1.0.0', capabilities: ['workspace.read'], effects: [],
+      inputSchema: { type: 'object', properties: {
+        candidateId: { type: 'string', minLength: 1, maxLength: 64 },
+        candidateSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+        viewIds: { type: 'array', minItems: 1, maxItems: 6, items: { type: 'string', minLength: 1, maxLength: 64 } }
+      }, required: ['candidateId','candidateSha256','viewIds'], additionalProperties: false },
+      execute: async ({ candidateId, candidateSha256, viewIds }) => {
+        if (!Array.isArray(viewIds) || !viewIds.length || viewIds.length > 6) fail('RENDER_VIEWS_INVALID');
+        const inventory = await projectCoordinator.listProjectAssets({ projectId });
+        const candidate = inventory.find(a => a.assetId === candidateId && a.contentType === 'model/gltf-binary');
+        const read = readProjectAssetBytes(projectCoordinator, projectId, bucket);
+        if (!candidate || !read || candidate.sha256 !== candidateSha256) fail('RENDER_CANDIDATE_REVISION_UNAVAILABLE');
+        let total = 0;
+        const verify = async asset => {
+          if (Number.isFinite(asset.size) && asset.size > 24 * 1024 * 1024 - total) fail('VISUAL_REFERENCE_SIZE_LIMIT');
+          const bytes = await read(asset);
+          total += bytes.byteLength;
+          if (total > 24 * 1024 * 1024) fail('VISUAL_REFERENCE_SIZE_LIMIT');
+          const sha256 = createHash('sha256').update(bytes).digest('hex');
+          if (sha256 !== asset.sha256) fail('CHAT_ASSET_HASH_MISMATCH');
+          return { assetId: asset.assetId, sha256, contentType: asset.contentType, size: bytes.byteLength };
+        };
+        const model = await verify(candidate);
+        const views = [];
+        const seen = new Set();
+        for (const id of new Set(viewIds)) {
+          const asset = inventory.find(a => a.assetId === id && ['image/png','image/jpeg','image/webp','image/avif'].includes(a.contentType));
+          if (!asset) fail('RENDER_VIEW_UNAVAILABLE');
+          const view = await verify(asset);
+          if (!seen.has(view.sha256)) { seen.add(view.sha256); views.push(view); }
+        }
+        const manifest = { schema: 'nyaninja-render-evidence/v1', projectId, model, views };
+        return { ...manifest, evidenceSha256: createHash('sha256').update(JSON.stringify(manifest)).digest('hex'), inputEvidence: 'verified', renderingProvenance: 'not_run', visualQuality: 'not_run' };
+      }
+    },
+    {
       name: 'chat_asset_reference_comparison',
       description: 'Bind an exact reference image and an exact candidate GLB to a previously produced design brief. Records verified input identities and agent-reported comparison notes, not independent visual proof.',
       risk: 'read', version: '1.0.0', capabilities: ['workspace.read'], effects: [],
