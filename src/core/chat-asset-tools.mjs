@@ -22,7 +22,7 @@ function fail(code) {
 export function chatAssetFromToolReceipts(receipts) {
   const rows = (Array.isArray(receipts) ? receipts : []).filter(receipt =>
     receipt?.kind === 'tool' && receipt.status === 'ok' &&
-    (['chat_asset_produce', 'chat_asset_bind', 'chat_asset_import_candidate', 'chat_asset_import_chunks', 'chat_asset_compile_graph'].includes(receipt.name)) &&
+    (['chat_asset_produce', 'chat_asset_bind', 'chat_asset_import_candidate', 'chat_asset_import_chunks', 'chat_asset_import_engine_manifest', 'chat_asset_compile_graph'].includes(receipt.name)) &&
     receipt.output?.chatAsset && typeof receipt.output.chatAsset === 'object'
   );
   return rows.at(-1)?.output?.chatAsset ?? null;
@@ -200,12 +200,25 @@ export function createChatAssetTools({
       description: 'Compile original geometry, custom joint hierarchy, PBR materials and authored animation clips directly from a complete morphology graph. Prefer for novel anatomy over bounded factory presets. Stores actual GLB in the existing project inventory. Structural success is not visual or physics proof.',
       risk: 'write', version: '1.0.0', capabilities: ['workspace.write'], effects: ['workspace.write'],
       inputSchema: { type: 'object', properties: {
-        graph: { type: 'object', description: 'nyaninja.asset-graph/v1; name, cell, materials, joints, primitives (capsule, ellipsoid, oriented box), clips with Euler tracks in radians.' },
+        graph: { type: 'object', description: 'Required fields: schema exactly nyaninja.asset-graph/v1, name, cell 0.025–0.25, materials [{name,color:[r,g,b],metallic,roughness}], joints [{name,head:[x,y,z],parent:-1 for first joint, earlier index otherwise}], primitives [{kind,joint,material,k:0, plus capsule a,b,ra,rb OR ellipsoid c,r OR box c,h,round}], clips [{name,duration,loop,tracks:[{joint,euler:[[0,0,0],[0,0,0]]}]}]. All indices zero-based, all vectors numeric triples, all tracks same keyframe count. Empty clips allowed. No fixed anatomy. Start with coarse cell and refine within 400000 voxel budget.', required: ['schema','name','cell','materials','joints','primitives','clips'], properties: {
+          schema: { type: 'string', enum: ['nyaninja.asset-graph/v1'] },
+          name: { type: 'string', minLength: 1, maxLength: 80 },
+          cell: { type: 'number', minimum: 0.025, maximum: 0.25 },
+          materials: { type: 'array', minItems: 1, maxItems: 32, items: { type: 'object', required: ['name','color','metallic','roughness'], properties: { name: {type:'string'}, color: {type:'array',minItems:3,maxItems:3,items:{type:'number',minimum:0,maximum:1}}, metallic:{type:'number',minimum:0,maximum:1}, roughness:{type:'number',minimum:0,maximum:1} } } },
+          joints: { type: 'array', maxItems: 96, items: { type:'object', required:['name','head','parent'], properties:{name:{type:'string'},head:{type:'array',minItems:3,maxItems:3,items:{type:'number',minimum:-8,maximum:8}},parent:{type:'integer',minimum:-1,maximum:95}} } },
+          primitives: { type:'array',minItems:1,maxItems:128,items:{type:'object',required:['kind','joint','material','k'],properties:{kind:{type:'string',enum:['capsule','ellipsoid','box']},joint:{type:'integer',minimum:0,maximum:95},material:{type:'integer',minimum:0,maximum:31},k:{type:'number',minimum:0,maximum:0.06}}} },
+          clips: {type:'array',maxItems:16,items:{type:'object',required:['name','duration','tracks'],properties:{name:{type:'string'},duration:{type:'number',minimum:0.1,maximum:12},tracks:{type:'array',minItems:1,maxItems:96,items:{type:'object',required:['joint','euler'],properties:{joint:{type:'integer',minimum:0,maximum:95},euler:{type:'array',minItems:2,maxItems:120,items:{type:'array',minItems:3,maxItems:3,items:{type:'number'}}}}}}}}}
+        } },
         baselineId: { type: 'string', minLength: 1, maxLength: 64 }
       }, required: ['graph'], additionalProperties: false },
       execute: async ({ graph, baselineId }) => {
         const { buildAssetRevision } = await import('../asset3d/asset-revision.ts');
-        const candidate = await buildAssetRevision({ projectId, assetId: 'graph-candidate', graph });
+        let candidate;
+        try { candidate = await buildAssetRevision({ projectId, assetId: 'graph-candidate', graph }); }
+        catch (error) {
+          if (!String(error?.message).startsWith('ASSET_GRAPH_INVALID:')) throw error;
+          return { status: 'not_run', reason: 'ASSET_GRAPH_INVALID', diagnostic: String(error.message), continueMission: true, chatAsset: null, next: 'Correct the graph against the tool schema or select another construction capability; do not conclude the mission.' };
+        }
         const { inspectMotion } = await import('../asset3d/motion-inspector.mjs');
         const motion = inspectMotion(candidate.bytes);
         if (typeof projectCoordinator.writeWorkspaceFile !== 'function' || typeof projectCoordinator.readWorkspaceFile !== 'function') fail('CHAT_ASSET_GRAPH_STORAGE_UNAVAILABLE');
@@ -558,6 +571,26 @@ export function createChatAssetTools({
           motionEvidence: { ...motionEvidence, glbSha256: sha256 },
           structuralEvidence: inspectChatAssetGlb(bytes, { category: asset.kind === 'enemy' ? 'boss' : 'character', profile: 'generic' }),
           visualEvidence: 'not_run' };
+      }
+    },
+    {
+      name: 'chat_asset_import_engine_manifest',
+      description: 'Import an engine-exported GLB using a compact durable workspace manifest generated by the execution computer. Reuses the existing hash-checked chunk importer and inline candidate publication. Does not prove engine provenance or visual quality.',
+      risk: 'write', version: '1.0.0', capabilities: ['workspace.write'], effects: ['workspace.write'],
+      inputSchema: { type: 'object', properties: {
+        manifestPath: { type: 'string', minLength: 1, maxLength: 240 },
+        manifestSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+        baselineId: { type: 'string', minLength: 1, maxLength: 64 }
+      }, required: ['manifestPath','manifestSha256'], additionalProperties: false },
+      execute: async ({ manifestPath, manifestSha256, baselineId }) => {
+        if (typeof manifestPath !== 'string' || !/^[a-f0-9]{64}$/.test(manifestSha256)) fail('ENGINE_MANIFEST_INVALID');
+        const part = await projectCoordinator.readWorkspaceFile({ path: manifestPath, offset: 0, maxChars: 24000 });
+        if (part?.sha256 !== manifestSha256 || typeof part.content !== 'string' ||
+            createHash('sha256').update(part.content).digest('hex') !== manifestSha256) fail('ENGINE_MANIFEST_HASH_MISMATCH');
+        const manifest = JSON.parse(part.content);
+        if (manifest?.schema !== 'nyaninja/engine-glb-export/v1') fail('ENGINE_MANIFEST_INVALID');
+        const importer = createChatAssetTools({ projectCoordinator, projectId, ownerGoal, bucket, emit, getMissionRunFence }).find(tool => tool.name === 'chat_asset_import_chunks');
+        return importer.execute({ chunks: manifest.chunks, glbSha256: manifest.glbSha256, baselineId });
       }
     },
     {
@@ -925,7 +958,7 @@ export function createChatAssetTools({
     },
     {
       name: 'chat_asset_produce',
-      description: 'Save or compare existing legacy recipe GLBs. Creation and modification require explicit recipePrototype=true for owner-requested legacy prototypes; otherwise use general construction. Original construction should use chat_asset_compile_graph. Inspect unsupported features and continuation signals before concluding the mission. For novel anatomy or geometry outside this factory, investigate other available construction capabilities instead of silently substituting an archetype. Stores a structurally passing model in the project inventory; revisions preserve the previous asset. Does not prove visual quality or gameplay.',
+      description: 'Save or compare existing legacy recipe GLBs. Creation and modification are not available through this legacy Operator tool; use general construction. Original construction should use chat_asset_compile_graph. Inspect unsupported features and continuation signals before concluding the mission. For novel anatomy or geometry outside this factory, investigate other available construction capabilities instead of silently substituting an archetype. Stores a structurally passing model in the project inventory; revisions preserve the previous asset. Does not prove visual quality or gameplay.',
       risk: 'write',
       version: '1.0.0',
       capabilities: ['workspace.write'],
@@ -942,9 +975,9 @@ export function createChatAssetTools({
       },
       execute: async ({ brief, action, recipePrototype }) => {
         if (typeof brief !== 'string' || !ACTIONS.has(action)) fail('CHAT_ASSET_PRODUCE_INPUT_INVALID');
-        if ((action === 'create' || action === 'modify') && recipePrototype !== true) return {
+        if (action === 'create' || action === 'modify') return {
           status: 'not_run', reason: 'GENERAL_CONSTRUCTION_PREFERRED', chatAsset: null, continueMission: true,
-          answer: 'Use chat_asset_compile_graph for original construction, or another suitable available construction capability. Legacy recipe construction requires explicit prototype selection.'
+          answer: 'Use chat_asset_compile_graph for original construction, or another suitable available construction capability. Legacy recipe construction is isolated from the general Operator path.'
         };
         return run({ brief, action });
       }
