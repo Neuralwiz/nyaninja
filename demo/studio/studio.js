@@ -2244,6 +2244,7 @@ async function consumeChatResponse(response,{missionId,attach=null,lockMission=f
  // Only a hosted run can be re-attached; the direct path keeps the journal recovery.
  if(epoch!==null)liveCursor={missionId,epoch,seq:attach&&attach.epoch===epoch?attach.after:0};
  else if(!attach)liveCursor=null;
+ if(!response.body)throw new Error("XAI_STREAM_INCOMPLETE");
  const reader=response.body.getReader(),decoder=new TextDecoder();let buffer="",finished=false,lastSequence=attach&&liveCursor?liveCursor.seq:0,ended=null;
  // A suspended phone can leave the socket open but silent; heartbeats arrive every 15 s, so 40 s of nothing is a dead line.
  const watch={lastByteAt:Date.now(),stalled:false,cancel:()=>{watch.stalled=true;reader.cancel().catch(()=>{});}};
@@ -2316,6 +2317,7 @@ async function consumeChatResponse(response,{missionId,attach=null,lockMission=f
    try{chunk=await reader.read();}catch(error){if(signal?.aborted)throw new DOMException("Aborted","AbortError");if(watch.stalled)throw new Error("STREAM_STALLED");throw error;}
    const {value,done}=chunk;if(done)break;watch.lastByteAt=Date.now();
    buffer+=decoder.decode(value,{stream:true});const frames=buffer.split(/\r?\n\r?\n/);buffer=frames.pop()||"";for(const frame of frames)handle(frame);
+   if(buffer.length>8*1024*1024)throw new Error("XAI_STREAM_FRAME_TOO_LARGE");
    // The answer is final once done arrives: release the connection now instead of waiting for the server to close it.
    if(finished){reader.cancel().catch(()=>{});return;}
   }
@@ -4051,7 +4053,7 @@ async function followSharedWorkspace(){
   if(!response.ok)return;
   const payload=await response.json();
   if(payload?.ok!==true||!Array.isArray(payload.messages))return;
-  if(activeMissionId!==nextMission)return;
+  if(projectId!==nextProject||activeMissionId!==nextMission)return;
   const mark=sharedChatMark(payload);
   if(mark===sharedChatFingerprint)return;
   if(!studioIdleForSharedFollow())return;
