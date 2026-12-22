@@ -126,3 +126,18 @@ test('workspace write verification stays not_run when the file cannot be re-read
   });
   assert.equal(outcome.status, 'not_run');
 });
+
+test('deletion verification requires a successful independent inventory read', async () => {
+  const result = { applied: true, status: 'applied', files: [{ op: 'delete', path: 'src/old.mjs' }] };
+  const input = { result, resultDigest: digest(result) };
+  for (const [coordinator, expected] of [
+    [{ async readWorkspaceFile() { throw new Error('unavailable'); } }, 'not_run'],
+    [{ async listWorkspaceFiles() { throw new Error('unavailable'); } }, 'not_run'],
+    [{ async listWorkspaceFiles() { return [{}]; } }, 'not_run'],
+    [{ async listWorkspaceFiles() { return [{ path: 'src/old.mjs' }]; } }, 'failed'],
+    [{ async listWorkspaceFiles() { return []; } }, 'passed']
+  ]) {
+    const tool = createProductionMissionVerifierTools({ coordinator }).find(tool => tool.name === 'mission_verify_workspace_edit');
+    assert.equal((await tool.execute(input)).status, expected);
+  }
+});
