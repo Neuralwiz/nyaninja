@@ -1226,7 +1226,8 @@ export async function runAgent({
     const receipt=await record({
      kind:'tool',name:tool.name,status:priorReceiptStatus,input:call.arguments,
      output:{idempotencyKey:key,priorStatus:prior.status,recoveryReason:prior.recoveryReason??null,effectRisk:tool.risk,
-      ...(prior.status==='completed'&&prior.reconciliation?.status==='completed'?{reconciled:true}:{})}
+      ...(prior.status==='completed'&&prior.reconciliation?.status==='completed'?{reconciled:true}:{}),
+      ...(prior.status==='failed'&&prior.reconciliation?.status==='not_applied'?{reconciled:true,effectState:'not_applied'}:{})}
     });
     // A previous execution may have committed its side effect immediately before
     // the Worker was evicted. Replay its stored result to the model, never the action.
