@@ -38,7 +38,7 @@ export function constructionFinishGuard(rows = [], {goal = '', available = false
 }
 
 /** Bounded feedback for the existing Operator loop, not a second planner. */
-export function constructionFeedback(rows = [], goal = '') {
+export function constructionFeedback(rows = [], goal = '', availableTools = []) {
   if (!isModelDeliveryRequest(goal)) return null;
   const state = constructionState(rows);
   const candidate = state.candidate;
@@ -46,12 +46,25 @@ export function constructionFeedback(rows = [], goal = '') {
   const failure = lastAttempt && lastAttempt.output?.status !== 'candidate_stored'
     ? {tool:lastAttempt.name, reason:String(lastAttempt.output?.reason ?? lastAttempt.status ?? 'unknown').slice(0,160),
        diagnostic:String(lastAttempt.output?.diagnostic ?? '').slice(0,500)} : null;
+  const available = new Set(availableTools);
+  const attempts = rows.filter(r => r?.kind === 'tool' && deliveryTools.has(r.name)).slice(-3);
+  const repeatedFailure = Boolean(failure && attempts.length >= 2 &&
+    attempts.slice(-2).every(r => r.name === failure.tool &&
+      r.output?.status !== 'candidate_stored' &&
+      String(r.output?.reason ?? r.status ?? 'unknown').slice(0,160) === failure.reason));
+  const preferred = failure
+    ? repeatedFailure ? ['chat_asset_strategy_review','engine_runtime_probe','chat_asset_read_graph'] : ['chat_asset_read_graph',failure.tool,'chat_asset_strategy_review']
+    : !candidate ? ['chat_asset_strategy_review','chat_asset_compile_graph','engine_runtime_probe']
+    : !state.inspection ? ['chat_asset_inspect'] : ['chat_asset_render_evidence','chat_asset_compare_revisions','chat_asset_revision_brief'];
   return {schema:'nyaninja/construction-feedback/v1',
+    toolHints:preferred.filter((name,index) => available.has(name) && preferred.indexOf(name) === index),
+    repeatedFailure,
+    selectionPolicy:'Hints are not authorization. Choose using owner requirements, actual inputs, tool contracts and budget. Do not repeat an unchanged failed call.',
     candidate:candidate ? {assetId:candidate.assetId,sha256:candidate.sha256,parentId:candidate.parentId ?? null} : null,
     inspection:state.inspection ? 'observed' : 'not_run',
     renderInputs:state.render ? 'verified' : 'not_run',
     visualQuality:state.visualQuality,physicalValidity:state.physicalValidity,
     lastFailure:failure,
-    next:failure ? 'resolve_diagnostic_or_change_method' : !candidate ? 'construct_candidate' :
+    next:failure ? (repeatedFailure ? 'change_method_or_resolve_missing_prerequisite' : 'resolve_diagnostic_or_change_method') : !candidate ? 'construct_candidate' :
       !state.inspection ? 'inspect_current_revision' : 'evaluate_remaining_owner_requirements'};
 }
