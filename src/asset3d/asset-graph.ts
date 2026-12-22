@@ -28,7 +28,7 @@ export function compileAssetGraph(g:AssetGraph):Uint8Array {
   let a:Vec3,b:Vec3,r:Vec3;
   if(p.kind==='capsule'){if(!vec(p.a,-8,8)||!vec(p.b,-8,8)||!finite(p.ra,.02,3)||!finite(p.rb,.02,3))fail('capsule');a=p.a;b=p.b;r=[Math.max(p.ra,p.rb),Math.max(p.ra,p.rb),Math.max(p.ra,p.rb)];}
   else if(p.kind==='ellipsoid'){if(!vec(p.c,-8,8)||!vec(p.r,.02,3))fail('ellipsoid');a=b=p.c;r=p.r;}
-  else if(p.kind==='box'){if(!vec(p.c,-8,8)||!vec(p.h,.02,3)||!finite(p.round,0,Math.min(...p.h))||p.q!==undefined)fail('box');a=b=p.c;r=p.h;}
+  else if(p.kind==='box'){if(!vec(p.c,-8,8)||!vec(p.h,.02,3)||!finite(p.round,0,Math.min(...p.h))||(p.q!==undefined&&(!Array.isArray(p.q)||p.q.length!==4||!p.q.every(v=>finite(v,-1,1))||Math.abs(Math.hypot(...p.q)-1)>1e-6)))fail('box');a=b=p.c;const radius=Math.hypot(...p.h);r=p.q?[radius,radius,radius]:p.h;}
   else fail('unknown primitive');
   if(!p.sub){solid++;for(let k=0;k<3;k++){lo[k]=Math.min(lo[k],a[k]-r[k]-.06,b[k]-r[k]-.06);hi[k]=Math.max(hi[k],a[k]+r[k]+.06,b[k]+r[k]+.06);}}
  }
