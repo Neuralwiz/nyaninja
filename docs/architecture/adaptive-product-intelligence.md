@@ -1,6 +1,6 @@
 # Adaptive Product Intelligence
 
-Status: live on production Worker `nyaninja-repair-control` at commit `cb620c7f4dd286705e496be166674c3d33a77689`. `/health` reported that tag after the exact-head CI gate. The Chromium fixture proof remains separate from the live delegated measurement below.
+Historical deployment observation (2026-12-21): live on production Worker `nyaninja-repair-control` at commit `cb620c7f4dd286705e496be166674c3d33a77689`. `/health` reported that tag after the exact-head CI gate. This is not a current deployment attestation; recheck the deployed tag before using it as current status. The Chromium fixture proof remains separate from the live delegated measurement below.
 
 NyaNinja still uses one Operator, one Mission, `project_build`, Browser Run, journal and evidence chain. Adaptive Product Intelligence replaces the notes-specific flow catalogue with a general understanding → invariant → experiment → observation → independent judgement path.
 
@@ -43,7 +43,7 @@ The Chromium proof serves a fullstack Ateljé Tasks app with authentication, ser
 
 That proof is fixture evidence. It is not a live Operator production run and not a deployment receipt.
 
-## Live delegated measurement
+## Historical live delegated measurement
 
 On 2026-12-21 a fresh isolated project imported the flawed Ateljé Tasks fixture and a delegated grant with `chat`, `mission.read`, `credits.read` and `workspace.read` ran Mission `live-adaptive-atelje-tasks` against production `cb620c7f`. The grant token was not logged.
 
