@@ -50,17 +50,12 @@
       try { localStorage.setItem("nyaninja.rail.v2", snapshot.settings.railOpen ? "open" : "closed"); } catch {}
     }
     const currentId = localStorage.getItem(PROJECT_KEY);
-    const current = list.find(item => item.id === currentId);
-    const currentHasLocalMark = Boolean(current?.title) || Boolean(localStorage.getItem("nyaninja.mission.v1:" + currentId));
     let nextId = currentId;
     const activeProject = snapshot.active?.projectId;
     const activeMission = typeof snapshot.active?.missionId === "string" ? snapshot.active.missionId : null;
     const canFollow = /^[a-f0-9]{32}$/.test(activeProject || "") && list.some(item => item.id === activeProject);
-    // A paired device opens the shared active work. An unpaired fresh browser may adopt it only
-    // when this browser has no local work of its own. Local projects are never deleted.
-    const shared = snapshot.account === true || snapshot.paired === true;
-    if (canFollow && (followActive && shared ||
-        (localBefore.length <= 1 && !currentHasLocalMark))) {
+    // Sync imports projects and credentials, but never replaces an existing local selection.
+    if (canFollow && !currentId) {
       nextId = activeProject;
       try { localStorage.setItem(PROJECT_KEY, nextId); } catch {}
       if (activeMission) {
