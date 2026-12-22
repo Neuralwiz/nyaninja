@@ -164,6 +164,9 @@ async function open(scenario, { viewport = { width: 1280, height: 860 }, seed = 
 // 1. Reload restores the confirmed conversation and still starts no paid run.
 {
   const { page, context, errors } = await open('paused');
+  check('bare URL stays on landing despite cached mission', await page.locator('#chatLog').evaluate(el => !el.classList.contains('active')));
+  await page.goto(base + '?mission=m-ashen', { waitUntil: 'load' });
+  await page.reload({ waitUntil: 'load' });
   await page.waitForSelector('.paused-run', { timeout: 10000 });
   const restored = await page.evaluate(() => ({
     active: document.querySelector('#chatLog').classList.contains('active'),
