@@ -58,14 +58,16 @@ A loop is complete only when one real task can be run from baseline to verified 
 
 ## Reality-Closed-Loop Intelligence
 
-The expanded research synthesis, proposed Runtime State Gate, layered Critic, shadow policy, critic calibration, counterfactual replay, causal repair learning and phased acceptance gates are documented in [Reality-Closed-Loop Intelligence](./reality-closed-loop-intelligence.md). That document is a proposal, not a claim that the capabilities are implemented.
+The expanded research synthesis, proposed Runtime State Gate, layered Critic, shadow policy, critic calibration, counterfactual replay, causal repair learning and phased acceptance gates are documented in [Reality-Closed-Loop Intelligence](https://github.com/Neuralwiz/nyaninja/blob/e5f75c3b4c2fde3712771c6b0a4f788f3eba63f6/docs/architecture/reality-closed-loop-intelligence.md). That document is a proposal, not a claim that the capabilities are implemented.
 
 
 ## Runtime Reality hardening
 
-The Reality-specific contract, predicted failure register and dependency-aware implementation overlay live in [Reality-Closed-Loop Intelligence](./reality-closed-loop-intelligence.md) and [the implementation roadmap](./implementation-roadmap.md). In particular, action delivery is at-least-once with durable deduplication/reconciliation—not assumed exactly-once; semantic hashes are contract projections, not raw scene dumps; and statistical Early-N must never delay confirmed integrity/security failures.
+The Reality-specific contract, predicted failure register and dependency-aware implementation overlay live in [Reality-Closed-Loop Intelligence](https://github.com/Neuralwiz/nyaninja/blob/e5f75c3b4c2fde3712771c6b0a4f788f3eba63f6/docs/architecture/reality-closed-loop-intelligence.md) and [the implementation roadmap](https://github.com/Neuralwiz/nyaninja/blob/e5f75c3b4c2fde3712771c6b0a4f788f3eba63f6/docs/architecture/implementation-roadmap.md). In particular, action delivery is at-least-once with durable deduplication/reconciliation—not assumed exactly-once; semantic hashes are contract projections, not raw scene dumps; and statistical Early-N must never delay confirmed integrity/security failures.
 
 
 ## Core–Adapter–Product boundary
 
 Core owns mission truth, policy and proof; adapters own observation and execution; products own intent and experience. The versioned adapter declaration and its deliberately limited validator are specified in [Core–Adapter–Product Boundary](./core-adapter-product-boundary.md). A valid declaration is not proof that a capability works: trusted conformance runs must bind the adapter source, evaluator and environment before any capability is treated as verified.
+
+Historical research links above are not active implementation instructions. Preserve these acceptance constraints: confirmed integrity/security failures fail closed immediately; correlated samples do not inflate statistical evidence; replay requires bound source and environment identity; unknown side effects are reconciled before retry; strategy memory is scoped and cannot expand its own budget or permissions; retention must preserve live Mission evidence; signing integrity is distinct from semantic validity and evaluator trust. Inspect the current implementation and tests before changing any of these boundaries.
