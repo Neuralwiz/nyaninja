@@ -4313,7 +4313,9 @@ test('Creative Studio composition is stored in the authenticated project workspa
 
 
 test('GitHub repository snapshots expose runner materialization preflight without claiming a checkout', async () => {
-  const api = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  const api = await readFile(new URL('../src/runner/github-project-routes.mjs', import.meta.url), 'utf8');
+  assert.match(api, /await authorizeProjectPreview\(request, projectId, env\)/);
+  assert.match(api, /if \(access\.response\) return access\.response/);
   assert.match(api, /assessRepositoryWorkspaceManifest\(snapshot\.manifest\)/);
   assert.match(api, /materialization: 'not_run'/);
   assert.match(api, /materializationPreflight:/);
@@ -4355,7 +4357,9 @@ test('Bot Profile registry routes require project-owner access and expose versio
 });
 
 test('GitHub snapshot materialization is owner-scoped, receipt-backed and blocks unverified execution', async () => {
-  const api = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  const api = await readFile(new URL('../src/runner/github-project-routes.mjs', import.meta.url), 'utf8');
+  assert.match(api, /await authorizeProjectPreview\(request, projectId, env\)/);
+  assert.match(api, /if \(access\.response\) return access\.response/);
   const coordinator = await readFile(new URL('../src/runner/repair-coordinator.mjs', import.meta.url), 'utf8');
   const workspace = await readFile(new URL('../src/core/durable-object-project-workspace-store.mjs', import.meta.url), 'utf8');
   const bridge = await readFile(new URL('../src/runner/github-repository-workspace-bridge.mjs', import.meta.url), 'utf8');
