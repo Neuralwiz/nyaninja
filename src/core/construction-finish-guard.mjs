@@ -1,3 +1,4 @@
+import { classifyToolOutcome } from './tool-outcome-classification.mjs';
 // Scope to explicit model deliverables, not arbitrary simulations or code tasks.
 export function isModelDeliveryRequest(goal = '') {
   const value = String(goal ?? '');
@@ -18,8 +19,8 @@ export function constructionState(rows = []) {
       }
     }
     if (!candidate) continue;
-    if (row.name === 'chat_asset_inspect' && o.assetId === candidate.assetId && o.sha256 === candidate.sha256) inspection = o;
-    if (row.name === 'chat_asset_render_evidence' && o.model?.assetId === candidate.assetId &&
+    if (row.name === 'chat_asset_inspect' && classifyToolOutcome(row) === 'success' && o.assetId === candidate.assetId && o.sha256 === candidate.sha256) inspection = o;
+    if (row.name === 'chat_asset_render_evidence' && classifyToolOutcome(row) === 'success' && o.model?.assetId === candidate.assetId &&
         o.model?.sha256 === candidate.sha256 && o.inputEvidence === 'verified') render = o;
   }
   return {candidate, inspection, render, visualQuality:'not_verified', physicalValidity:'not_verified'};
