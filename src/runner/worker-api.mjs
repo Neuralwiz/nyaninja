@@ -5527,8 +5527,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   }
   if (result?.chatAsset && !suggestions.length) {
     suggestions = result.chatAsset.bound
-      ? ['Fortsätt utveckla spelet med den här modellen', 'Gör rörelserna tyngre och mer hotfulla']
-      : ['Gör den dubbelt så stor och ge den fyra armar', 'Gör rörelserna tyngre och mer hotfulla', 'Använd den i spelet'];
+      ? ['Fortsätt utveckla spelet med den här modellen', 'Inspektera modellens funktion i spelet']
+      : ['Inspektera den här modellens aktuella revision', 'Fortsätt förbättra modellen utifrån mina ursprungliga krav', 'Visa vilka egenskaper som ännu inte verifierats'];
   }
   // Resolve the final state once, before persisting the answer. A different
   // workspace writer or an R2-only change may have advanced during playtesting.
