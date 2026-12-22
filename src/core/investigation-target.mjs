@@ -686,6 +686,7 @@ export function composeObservationWorkingSet({
       commitSha: lastCommit,
       workspaceRevision: currentRevision
     }),
+    failureFrames: Object.freeze(locateFailureFrames(rows).map(Object.freeze)),
     retained: Object.freeze(retained.slice(-8).map(item => Object.freeze(item))),
     invalidated: Object.freeze(invalidated.slice(-4).map(item => Object.freeze({
       path: item.path, tool: item.tool, receiptId: item.receiptId, staleReason: item.staleReason
@@ -698,6 +699,25 @@ export function composeObservationWorkingSet({
     knowledgeGaps: Object.freeze([...new Set(knowledgeGaps)].slice(0, 6)),
     authority: Object.freeze({ authorizesTools: false, claimsSuccess: false })
   });
+}
+
+// Stack locations are candidate probes, never proof or authorization.
+export function locateFailureFrames(receipts = []) {
+  const check = receipts.findLast(row => row?.kind === 'tool' && CHECK_TOOLS.has(row.name));
+  if (!check || !(check.status === 'failed' || check.output?.status === 'failed' ||
+      (Number.isSafeInteger(check.output?.exitCode) && check.output.exitCode !== 0))) return [];
+  const output = check.output;
+  const text = (typeof output === 'string' ? output : [output?.stderr, output?.stdout, output?.error, output?.message]
+    .filter(value => typeof value === 'string').join('\n')).slice(-24000);
+  const frames = new Map();
+  for (const match of text.matchAll(/(?:^|[\s(])(?:\.\/)?((?:[\w@.-]+\/)*[\w@.-]+\.(?:mjs|cjs|js|jsx|ts|tsx|py|rs|go|css)):(\d{1,7})(?::(\d{1,5}))?(?=[\s):,]|$)/gm)) {
+    const [,path,line,column] = match;
+    if (path.split('/').includes('..') || path.split('/').includes('node_modules')) continue;
+    const key = path + ':' + line;
+    if (!frames.has(key)) frames.set(key,{path,line:Number(line),column:column ? Number(column) : null});
+    if (frames.size >= 12) break;
+  }
+  return [...frames.values()].slice(0,6);
 }
 
 export function formatObservationWorkingSet(workingSet) {
@@ -730,6 +750,7 @@ export function formatObservationWorkingSet(workingSet) {
     'Retained observations:\n' + retained,
     'Invalidated: ' + stale + '.',
     'Knowledge gaps: ' + gaps + '.',
+    ...(workingSet.failureFrames?.length ? ['Failure location candidates (validate against current source; not root cause): ' + workingSet.failureFrames.map(frame => frame.path + ':' + frame.line).join(', ')] : []),
     workingSet.radar.repeatedIdenticalReads
       ? 'Radar: ' + workingSet.radar.repeatedIdenticalReads + ' repeated identical read(s). Reuse the retained receipt instead of reading the same unchanged source again.'
       : 'Radar: no repeated identical source reads in the current working set.',
