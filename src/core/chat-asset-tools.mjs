@@ -186,13 +186,19 @@ export function createChatAssetTools({
         const assets = await projectCoordinator.listProjectAssets({ projectId });
         const baseline = baselineId ? assets.find(a => a.assetId === baselineId && a.contentType === 'model/gltf-binary') : null;
         if (baselineId && !baseline) fail('CHAT_ASSET_NOT_FOUND');
+        if (baseline) {
+          const readBaseline = readProjectAssetBytes(projectCoordinator, projectId, bucket);
+          if (!readBaseline) fail('CHAT_ASSET_READ_UNAVAILABLE');
+          const baselineBytes = await readBaseline(baseline);
+          if (createHash('sha256').update(baselineBytes).digest('hex') !== baseline.sha256) fail('CHAT_ASSET_BASELINE_HASH_MISMATCH');
+        }
         if (baseline?.sha256 === sha256) return { status: 'unchanged', continueMission: true, sha256 };
         const assetId = 'candidate-' + sha256.slice(0, 32);
         const existing = assets.find(a => a.assetId === assetId);
         if (existing && existing.sha256 !== sha256) fail('CHAT_ASSET_HASH_MISMATCH');
         const path = 'public/assets/' + assetId + '.glb';
         if (!existing) await projectCoordinator.putProjectAsset({ projectId, assetId, path,
-          kind: 'model', scope: 'product', role: 'Experimental GLB candidate', contentType: 'model/gltf-binary',
+          kind: 'model', scope: 'product', role: 'Experimental GLB candidate' + (baselineId ? ':parent=' + baselineId : ''), contentType: 'model/gltf-binary',
           bytes: new Uint8Array(bytes), expectedSha256: null });
         const stored = await projectCoordinator.getProjectAsset({ projectId, assetId });
         const read = readProjectAssetBytes(projectCoordinator, projectId, bucket);
