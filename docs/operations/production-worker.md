@@ -65,7 +65,11 @@ Never commit secret values. If a secret is rotated, update it on this canonical 
 7. Never delete or recreate the canonical Worker, Durable Object namespaces, R2 bucket or rate-limit namespaces as a cleanup shortcut.
 8. Do not spend xAI credits in smoke tests unless the test explicitly needs a live model call; cap and record any such call.
 
-## Current verified Cloudflare snapshot (2026-12-20)
+## Build trigger recovery
+
+Workers Builds currently includes production source, Studio, container, scripts, package and workflow paths, but not `test/**`. A test-only correction can make a previously blocked production tree eligible without triggering a new build. In that case inspect exact-head CI and existing builds, then manually queue the current main SHA through the existing Worker trigger if no build is active for it. Preserve `scripts/await-github-ci.mjs`, never retry an obsolete SHA as a substitute, and verify the resulting deployment and `/health` tag. Do not broaden path filters merely to force a release.
+
+## Historical verified Cloudflare snapshot (2026-12-20)
 
 - Scripts present: `ninja`, `ngen`, `nyaninja-repair-control`.
 - `nyaninja.cryptchat.chat` → `nyaninja-repair-control` (enabled).
