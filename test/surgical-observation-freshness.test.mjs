@@ -78,3 +78,13 @@ test('open plan cannot hide a failed check', () => {
  const state = composeMissionIntelligence({receipts:[write,{kind:'tool',name:'run_tests',status:'ok',output:{exitCode:1}}],openPlanSteps:[{id:'next',title:'Continue',status:'pending'}]});
  assert.equal(state.execute.nextAction,'diagnose');
 });
+
+test('mission intelligence retains unknown effects across unrelated successful reads', () => {
+ const unknown = {id:'unknown',hash:'a'.repeat(64),kind:'tool',name:'workspace_write_file',status:'unknown',contractDigest:'contract',output:{idempotencyKey:'op1',effectRisk:'write'}};
+ const laterRead = {...read('later','b'),hash:'b'.repeat(64)};
+ const state = composeMissionIntelligence({receipts:[unknown,laterRead]});
+ assert.equal(state.execute.nextAction,'reconcile');
+ assert.equal(state.understand.unknownReceiptId,'unknown');
+ const recovered = {...unknown,id:'recovered',hash:'c'.repeat(64),status:'duplicate',output:{idempotencyKey:'op1',priorStatus:'completed',reconciled:true}};
+ assert.equal(composeMissionIntelligence({receipts:[unknown,laterRead,recovered]}).understand.unknownWrite,false);
+});
