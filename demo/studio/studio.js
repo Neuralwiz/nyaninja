@@ -2978,19 +2978,21 @@ function showPausedRun(assistant,pendingRun,failure=null){
 }
 /** On load: if the server is still running this very mission, show it live (and stoppable). Looking never starts anything. */
 async function attachIfLive(pendingRun,assistant){
+ const boundMissionId=activeMissionId;
+ if(!boundMissionId||!assistant.isConnected)return;
  const probe=new AbortController();
  try{
-  const response=await fetch(liveRunPath(activeMissionId)+"?after=0&epoch=",{headers:{accept:"text/event-stream","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store",signal:probe.signal});
+  const response=await fetch(liveRunPath(boundMissionId)+"?after=0&epoch=",{headers:{accept:"text/event-stream","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store",signal:probe.signal});
   probe.abort();
   if(!response.ok)return;
  }catch{return;}
- if($("#commandForm").classList.contains("busy"))return;
+ if(activeMissionId!==boundMissionId||!assistant.isConnected||$("#commandForm").classList.contains("busy"))return;
  assistant.querySelector(".approval-actions.paused-run")?.remove();assistant.querySelector(".turn-work")?.remove();assistant._turn=null;
  resumeInterruptedChat(pendingRun,assistant,0,{explicit:false});
 }
 async function resumeInterruptedChat(pendingRun,assistant,attempt=0,{explicit=false}={}){
  const body=assistant.querySelector(".message-body");
- if(!pendingRun||pendingRun.status!=="resume")return;
+ if(!assistant.isConnected||!pendingRun||pendingRun.status!=="resume")return;
  if(recoveringMissionRunId===pendingRun.runId)return;
  const form=$("#commandForm");if(form.classList.contains("busy"))return;
  recoveringMissionRunId=pendingRun.runId;
@@ -4030,11 +4032,11 @@ async function followSharedWorkspace(){
   if(!response.ok)return;
   const payload=await response.json();
   if(payload?.ok!==true||!Array.isArray(payload.messages))return;
+  if(activeMissionId!==nextMission)return;
   const mark=sharedChatMark(payload);
   if(mark===sharedChatFingerprint)return;
   if(!studioIdleForSharedFollow())return;
-  sharedChatFingerprint=mark;
-  await restoreChatSession();
+  if(await restoreChatSession())sharedChatFingerprint=mark;
  }catch{}
  finally{sharedFollowBusy=false;}
 }
