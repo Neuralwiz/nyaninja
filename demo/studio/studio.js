@@ -402,8 +402,8 @@ function switchProject(id,{autoplay=null,autoplayUrl=null,newChat=false,draft=nu
  if($("#commandForm").classList.contains("busy")){toast("Vänta tills den aktiva körningen är klar.");return false;}
  try{
   if(newChat){localStorage.removeItem("nyaninja.mission.v1:"+id);localStorage.removeItem("nyaninja.mission.v1:"+id+":confirmed");}
-  if(autoplay)sessionStorage.setItem("nyaninja.autoplay",String(autoplay));
-  if(autoplayUrl)sessionStorage.setItem("nyaninja.autoplay-url",String(autoplayUrl).slice(0,2048));
+  if(autoplay){sessionStorage.setItem("nyaninja.autoplay",String(autoplay));sessionStorage.setItem("nyaninja.autoplay-project",id);}else{sessionStorage.removeItem("nyaninja.autoplay");sessionStorage.removeItem("nyaninja.autoplay-project");}
+  if(autoplay&&autoplayUrl)sessionStorage.setItem("nyaninja.autoplay-url",String(autoplayUrl).slice(0,2048));else sessionStorage.removeItem("nyaninja.autoplay-url");
   if(typeof draft==="string"&&draft.trim())sessionStorage.setItem("nyaninja.new-project-draft.v1",JSON.stringify({projectId:id,prompt:draft.trim().slice(0,6000),createdAt:Date.now()}));
   localStorage.setItem("nyaninja.project.v1",id);
   if(localStorage.getItem("nyaninja.project.v1")!==id)throw new Error("PROJECT_SWITCH_NOT_PERSISTED");
@@ -3656,7 +3656,7 @@ async function importGameFolder(fileList,labDraft=null){
 $("#importGameButton")?.addEventListener("click",()=>{const input=$("#importGameInput");input.value="";input.click();});
 $("#importGameInput")?.addEventListener("change",event=>{if(event.target.files?.length)importGameFolder(event.target.files);});
 try{const prompt=sessionStorage.getItem("nyaninja.import-prompt");if(prompt){sessionStorage.removeItem("nyaninja.import-prompt");const input=$("#commandInput");input.value=prompt;fitComposer();toast("Spelet är importerat. Skicka när du vill att NyaNinja bygger det.");if(!window.matchMedia("(hover: none)").matches)input.focus();}}catch{}
-try{const autoplay=Number(sessionStorage.getItem("nyaninja.autoplay")),autoplayUrl=sessionStorage.getItem("nyaninja.autoplay-url");sessionStorage.removeItem("nyaninja.autoplay");sessionStorage.removeItem("nyaninja.autoplay-url");if(Number.isSafeInteger(autoplay)&&autoplay>0)setTimeout(()=>{$("#projectPreview").classList.add("active");showProjectPreview(autoplay,autoplayUrl);},300);}catch{}
+try{const autoplay=Number(sessionStorage.getItem("nyaninja.autoplay")),autoplayUrl=sessionStorage.getItem("nyaninja.autoplay-url"),autoplayProject=sessionStorage.getItem("nyaninja.autoplay-project");sessionStorage.removeItem("nyaninja.autoplay");sessionStorage.removeItem("nyaninja.autoplay-url");sessionStorage.removeItem("nyaninja.autoplay-project");if(autoplayProject===projectId&&Number.isSafeInteger(autoplay)&&autoplay>0)setTimeout(()=>{if(projectId===autoplayProject)showProjectPreview(autoplay,autoplayUrl);},300);}catch{}
 // The home stage shows the latest saved games as soon as the page opens.
 setTimeout(()=>{if(!gameLibraryItems.length)loadGameLibrary();},400);
 function isRecoverableStreamFailure(error){
