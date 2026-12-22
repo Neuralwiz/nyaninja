@@ -116,7 +116,7 @@ export function createChatAssetTools({
   return [
     {
       name: 'chat_asset_produce',
-      description: 'Create, revise, save or compare a standalone rigged GLB with the existing NyaNinja Asset Factory. Stores a passing model in the project inventory. A new revision keeps the previous asset id. This does not place the model in a game and does not prove gameplay.',
+      description: 'Use the bounded procedural Asset Factory to create, revise, save or compare a rigged GLB. Inspect unsupported features and continuation signals before concluding the mission. For novel anatomy or geometry outside this factory, investigate other available construction capabilities instead of silently substituting an archetype. Stores a structurally passing model in the project inventory; revisions preserve the previous asset. Does not prove visual quality or gameplay.',
       risk: 'write',
       version: '1.0.0',
       capabilities: ['workspace.write'],
