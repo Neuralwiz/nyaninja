@@ -5,7 +5,7 @@ export async function deriveAssetDNA(candidate){
  const {revision,graphJson}=candidate,bytes=new Uint8Array(candidate.bytes).slice();
  if(await sha(bytes)!==revision.glbSha256||await sha(new TextEncoder().encode(graphJson))!==revision.graphSha256)throw Error('ASSET_DNA_DIGEST_MISMATCH');
  const {doc,bin}=readGlb(bytes);
- const clips=(doc.animations||[]).map((a,i)=>({index:i,name:a.name??'clip-'+i,duration:Math.max(0,...a.samplers.map(s=>{const t=readAccessor(doc,bin,s.input);return t[t.length-1]}))}));
+ const clips=(doc.animations||[]).map((a,i)=>({index:i,name:a.name??'clip-'+i,loop:a.extras?.loop===true,events:a.extras?.events??[],tags:a.extras?.tags??[],duration:Math.max(0,...a.samplers.map(s=>{const t=readAccessor(doc,bin,s.input);return t[t.length-1]}))}));
  const joints=(doc.skins||[]).flatMap(s=>s.joints.map(i=>({index:i,name:doc.nodes[i]?.name??String(i)})));
  return {schema:'nyaninja.asset-dna/v1',revision:{...revision},format:'glb',clips,joints,materials:(doc.materials||[]).map((m,i)=>({index:i,name:m.name??'material-'+i})),verification:{runtime:'not_run',visual:'not_run'}};
 }
