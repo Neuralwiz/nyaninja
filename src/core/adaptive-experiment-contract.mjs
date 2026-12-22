@@ -37,6 +37,15 @@ function assertSafePayload(value, depth = 0, count = { value: 0 }) {
   if (typeof value === 'number' && !Number.isFinite(value)) fail('ADAPTIVE_EXPERIMENT_PAYLOAD_TYPE_INVALID');
 }
 
+// Validated plans may be shared across asynchronous specialists. Freeze nested data too.
+function freezeContract(value) {
+  if (value !== null && typeof value === 'object') {
+    for (const child of Object.values(value)) freezeContract(child);
+    Object.freeze(value);
+  }
+  return value;
+}
+
 function digest(value) {
   return createHash('sha256').update(canonicalJson(value)).digest('hex');
 }
@@ -156,7 +165,7 @@ export function validateAdaptiveExperiment(input, {
     falsifiers: [...input.falsifiers],
     budget: structuredClone(budget)
   };
-  return Object.freeze({
+  return freezeContract({
     ...normalized,
     digest: digest(normalized),
     validatedAt: now,
