@@ -789,10 +789,15 @@ export async function runAgent({
      messages.push({role:'system',content:'CONTINUATION RECOVERY: The previous model request timed out. Treat every existing tool message and durable receipt as authoritative; some actions may already have completed before this continuation began. Never repeat an acknowledged action or infer success beyond its receipt. Re-read the latest tool outputs and continue with one concise, concrete next action. If the task is too broad for one response, make the next safe increment rather than restarting the task.'});
     }
     const exponentialDelay=Math.min(1600,policy.retryBaseDelayMs*(2**attempt));
-    const providerDelay=Number.isFinite(error?.retryAfterMs)?Math.max(0,Math.min(30000,error.retryAfterMs)):0;
+    const providerDelay=Number.isFinite(error?.retryAfterMs)?Math.max(0,error.retryAfterMs):0;
     const retryBudget=remainingRunMs();
     if(retryBudget<=0){modelError=new Error('RUN_TIME_BUDGET');break;}
-    const delayMs=Math.min(Math.max(exponentialDelay,providerDelay),retryBudget);
+    // Never retry before the provider's cooldown, or spend the entire run waiting.
+    const delayMs=Math.max(exponentialDelay,providerDelay);
+    if(delayMs>=retryBudget||delayMs>30000){
+     await record({kind:'model',name:'retry',status:'blocked',input:{step,attempt:attempt+1},output:{reason:error.message,providerStatus:error.status??null,retryAfterMs:providerDelay,remainingRunMs:retryBudget}});
+     break;
+    }
     emit({type:'agent.model_retry',step,attempt:attempt+1,maxRetries:retryLimit,delayMs,reason:error.message});
     await record({kind:'model',name:'retry',status:'scheduled',input:{step,attempt:attempt+1,...(readiness?{readiness}:{}),selfModelDigest:modelContextDigest,toolMapDigest:modelContextDigest?runtimeToolMapDigest:null},output:{reason:error.code||error.message,providerStatus:error.status??null,delayMs}});
     try { await wait(delayMs,signal); }
