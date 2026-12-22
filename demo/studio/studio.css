@@ -2507,3 +2507,19 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
   .studio.studio-open .workspace-panel { padding-top: calc(var(--studio-mobile-chrome-clearance) + 48px); }
   .studio.studio-open .workspace-tabs { margin-right: 56px; margin-left: 8px; }
 }
+
+/* Native remote editor must follow the visual viewport independently of scene layout. */
+html.keyboard-open .studio .scene:has(.project-preview.active.browser-live) .project-preview.active.browser-live {
+  position: fixed;
+  inset: auto;
+  top: var(--vvtop, 0px);
+  left: 0;
+  right: 0;
+  height: var(--vvh, 100dvh);
+  max-height: var(--vvh, 100dvh);
+  min-height: 0;
+  box-sizing: border-box;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  overflow: hidden;
+}
+html.keyboard-open .studio .project-preview.active.browser-live iframe { min-height: 0; max-height: 100%; }
