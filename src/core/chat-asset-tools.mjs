@@ -760,6 +760,35 @@ export function createChatAssetTools({
       }
     },
     {
+      name: 'chat_asset_revision_brief',
+      description: 'Persist a task-specific improvement plan for an exact stored model revision. Requirements and observations are supplied by the Operator from the owner goal and actual evidence, never selected from fixed creature recipes. Read the resulting workspace file on continuation.',
+      risk: 'write', version: '1.0.0', capabilities: ['workspace.read','workspace.write'], effects: ['workspace.write'],
+      inputSchema: { type: 'object', properties: {
+        assetId: { type: 'string', minLength: 1, maxLength: 64 },
+        expectedAssetSha256: { type: 'string', minLength: 64, maxLength: 64 },
+        requirements: { type: 'array', minItems: 1, maxItems: 24, items: { type: 'string', minLength: 1, maxLength: 500 } },
+        observations: { type: 'array', maxItems: 24, items: { type: 'string', minLength: 1, maxLength: 500 } },
+        nextChanges: { type: 'array', minItems: 1, maxItems: 24, items: { type: 'string', minLength: 1, maxLength: 500 } }
+      }, required: ['assetId','expectedAssetSha256','requirements','observations','nextChanges'], additionalProperties: false },
+      execute: async ({ assetId, expectedAssetSha256, requirements, observations, nextChanges }) => {
+        for (const [items,min] of [[requirements,1],[observations,0],[nextChanges,1]]) {
+          if (!Array.isArray(items) || items.length < min || items.length > 24 || items.some(x => typeof x !== 'string' || !x.trim() || x.length > 500)) fail('REVISION_BRIEF_INVALID');
+        }
+        const asset = await projectCoordinator.getProjectAsset({ projectId, assetId });
+        const read = readProjectAssetBytes(projectCoordinator, projectId, bucket);
+        if (!asset || asset.contentType !== 'model/gltf-binary' || !read || asset.sha256 !== expectedAssetSha256 || createHash('sha256').update(await read(asset)).digest('hex') !== expectedAssetSha256) fail('REVISION_BRIEF_BASELINE_MISMATCH');
+        const brief = { schema: 'nyaninja-revision-brief/v1', projectId, assetId, baselineSha256: expectedAssetSha256, requirements, observations, nextChanges, assessment: 'operator_authored', improvement: 'not_verified' };
+        const content = JSON.stringify(brief);
+        const sha256 = createHash('sha256').update(content).digest('hex');
+        const path = 'assets/construction/brief-' + sha256 + '.json';
+        const files = await projectCoordinator.listWorkspaceFiles();
+        if (!files.some(f => f.path === path)) await projectCoordinator.writeWorkspaceFile({ path, content, expectedSha256: null, ...(typeof getMissionRunFence === 'function' ? { missionRunFence: getMissionRunFence() } : {}) });
+        const stored = await projectCoordinator.readWorkspaceFile({ path, offset: 0, maxChars: 1 });
+        if (stored?.sha256 !== sha256) fail('REVISION_BRIEF_STORAGE_MISMATCH');
+        return { status: 'passed', path, sha256, baselineSha256: expectedAssetSha256, continueMission: true, improvement: 'not_verified' };
+      }
+    },
+    {
       name: 'chat_asset_compare_revisions',
       description: 'Compare two exact stored GLB revisions using verified bytes. Reports structural changes and animation additions/removals, not artistic improvement. Use the baseline and candidate IDs from the current project.',
       risk: 'read',
