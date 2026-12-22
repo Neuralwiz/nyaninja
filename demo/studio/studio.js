@@ -3792,7 +3792,15 @@ $("#commandForm").addEventListener("submit",async e=>{
  setComposerBusy(true);
  let image=pendingScreenshot;
  // Ordinary chat does not spend image tokens. Explicit attachments always win.
- if(!image&&previewSessionActive()&&(continuesCurrentProject(message)||refersToCurrentGame(message)))image=await captureOpenPreviewShot();
+ const captureContext={projectId,missionId:activeMissionId,generation:previewGeneration};
+ if(!image&&previewSessionActive()&&(continuesCurrentProject(message)||refersToCurrentGame(message))){
+  image=await captureOpenPreviewShot();
+  if(projectId!==captureContext.projectId||activeMissionId!==captureContext.missionId||previewGeneration!==captureContext.generation){
+   setComposerBusy(false);return;
+  }
+  // An explicit attachment selected during capture takes precedence.
+  if(pendingScreenshot)image=pendingScreenshot;
+ }
  clearAttachment();input.value="";fitComposer();
  // Suggestions belong to the newest answer only.
  for(const row of document.querySelectorAll(".turn-suggestions"))row.remove();
