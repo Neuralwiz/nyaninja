@@ -422,6 +422,63 @@ function opsObservation(entry) {
   return null;
 }
 
+
+function browserObservation(entry) {
+  if (entry?.kind !== 'tool') return null;
+  const output = isRecord(entry.output) ? entry.output : null;
+  if (!output) return null;
+  if (entry.name === 'browser_snapshot' || entry.name === 'browser_act') {
+    const auth = isRecord(output.authState) ? output.authState : null;
+    const reason = clip(output.reason, 80);
+    const recovered = reason === 'BROWSER_SESSION_RECOVERED' || reason === 'BROWSER_SESSION_UNAVAILABLE';
+    const url = clip(auth?.url ?? output.url ?? output.snapshot?.url ?? output.observation?.url, 200);
+    const state = clip(auth?.state, 40) ?? (recovered ? 'blank_or_lost_tab' : null);
+    if (!state && !url && !recovered) return null;
+    const domain = clip(auth?.domain, 120);
+    const idpDomain = clip(auth?.idpDomain, 120);
+    const requiresTakeover = auth?.requiresTakeover === true;
+    return {
+      kind: 'browser_state',
+      tool: entry.name,
+      path: domain ?? url ?? 'browser:active',
+      url,
+      domain,
+      idpDomain,
+      authState: state,
+      requiresTakeover,
+      dismissible: auth?.dismissible === true,
+      recovered,
+      reason,
+      receiptId: clip(entry.id, 40),
+      excerpt: (state ?? 'observed') + (domain ? ' @ ' + domain : '') + (idpDomain ? ' via ' + idpDomain : '') + (recovered ? ' (' + reason + ')' : ''),
+      identity: 'browser:' + (domain ?? 'active') + ':' + (state ?? 'page')
+    };
+  }
+  if (entry.name === 'browser_handoff') {
+    const verification = isRecord(output.verification) ? output.verification : null;
+    const takeover = isRecord(output.takeover) ? output.takeover : null;
+    const status = clip(verification?.status ?? output.status, 48);
+    if (!status) return null;
+    const domain = clip(takeover?.domain ?? verification?.afterDomain ?? verification?.beforeDomain, 120);
+    const idpDomain = clip(takeover?.idpDomain, 120);
+    return {
+      kind: 'browser_handoff',
+      tool: 'browser_handoff',
+      path: domain ? 'handoff:' + domain : 'handoff:browser',
+      domain,
+      idpDomain,
+      handoffStatus: clip(output.status, 32),
+      verificationStatus: clip(verification?.status, 40),
+      cleared: verification?.cleared === true,
+      reason: clip(verification?.reason ?? takeover?.reason ?? output.reason, 80),
+      receiptId: clip(entry.id, 40),
+      excerpt: 'handoff ' + status + (domain ? ' @ ' + domain : '') + (idpDomain ? ' via ' + idpDomain : ''),
+      identity: 'browser:handoff:' + (domain ?? 'active')
+    };
+  }
+  return null;
+}
+
 function mutatedPaths(entry) {
   if (entry?.kind !== 'tool' || !WORKSPACE_MUTATION_TOOLS.has(entry.name)) return [];
   if (!['ok', 'unknown'].includes(entry.status)) return [];
@@ -485,7 +542,7 @@ export function composeObservationWorkingSet({
   }
 
   for (const entry of rows) {
-    const observation = workspaceObservation(entry) ?? githubObservation(entry) ?? searchObservation(entry) ?? opsObservation(entry);
+    const observation = workspaceObservation(entry) ?? githubObservation(entry) ?? searchObservation(entry) ?? opsObservation(entry) ?? browserObservation(entry);
     if (!observation) continue;
     let staleReason = null;
     if (observation.kind === 'workspace_file') {
@@ -562,6 +619,54 @@ export function composeObservationWorkingSet({
   }
   if (lastOpsMutationIdx >= 0 && lastOpsVerifyIdx < lastOpsMutationIdx) {
     knowledgeGaps.push('ops_mutation_unverified');
+  }
+  // Browser computer, auth & Human Takeover state tracking
+  let latestBrowser = null;
+  let latestHandoff = null;
+  const authAttemptCounts = new Map();
+  for (let i = 0; i < rows.length; i++) {
+    const bObs = browserObservation(rows[i]);
+    if (!bObs) continue;
+    if (bObs.kind === 'browser_state') {
+      latestBrowser = { ...bObs, index: i };
+      if (bObs.requiresTakeover || bObs.authState === 'blank_or_lost_tab' || bObs.recovered) {
+        const key = (bObs.domain ?? 'active') + ':' + (bObs.authState ?? 'blocked');
+        authAttemptCounts.set(key, (authAttemptCounts.get(key) ?? 0) + 1);
+      } else if (bObs.authState === 'signed_in') {
+        for (const key of [...authAttemptCounts.keys()]) {
+          if (key.startsWith((bObs.domain ?? 'active') + ':')) authAttemptCounts.delete(key);
+        }
+      }
+    } else if (bObs.kind === 'browser_handoff') {
+      latestHandoff = { ...bObs, index: i };
+      if (bObs.verificationStatus === 'handoff_verified_cleared') {
+        for (const key of [...authAttemptCounts.keys()]) {
+          if (!bObs.domain || key.startsWith(bObs.domain + ':')) authAttemptCounts.delete(key);
+        }
+      }
+    }
+  }
+  const handoffDeclined = latestHandoff?.verificationStatus === 'handoff_declined';
+  const handoffClearedAfterBrowser = Boolean(
+    latestHandoff?.verificationStatus === 'handoff_verified_cleared' &&
+    (!latestBrowser || latestHandoff.index >= latestBrowser.index)
+  );
+  if (handoffDeclined) {
+    knowledgeGaps.push('browser_handoff_declined');
+  } else {
+    if (latestBrowser && (latestBrowser.authState === 'blank_or_lost_tab' || latestBrowser.recovered) && !handoffClearedAfterBrowser) {
+      knowledgeGaps.push('browser_tab_lost');
+    }
+    if (latestHandoff?.verificationStatus === 'handoff_still_blocked' &&
+        !(latestBrowser?.authState === 'signed_in' && latestBrowser.index > latestHandoff.index)) {
+      knowledgeGaps.push('browser_handoff_still_blocked');
+    }
+    if ([...authAttemptCounts.values()].some(count => count >= 3)) {
+      knowledgeGaps.push('browser_auth_loop');
+    }
+    if (latestBrowser?.requiresTakeover && !handoffClearedAfterBrowser) {
+      knowledgeGaps.push('browser_auth_blocked');
+    }
   }
   const engineeringReads = rows.some(entry => entry?.kind === 'tool' &&
     ['github_inspect_public_source', 'github_inspect_source', 'github_diagnose_source'].includes(entry.name));

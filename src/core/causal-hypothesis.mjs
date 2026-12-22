@@ -320,6 +320,95 @@ export function composeCausalHypothesisSet({
     }
   }
 
+
+  // Track browser computer, auth & Human Takeover causal hypotheses
+  for (const entry of rows) {
+    if (entry?.kind !== 'tool') continue;
+    const output = isRecord(entry.output) ? entry.output : null;
+    if (!output) continue;
+    const receiptId = entry.id ? clip(entry.id, 40) : null;
+    if (entry.name === 'browser_snapshot' || entry.name === 'browser_act') {
+      const auth = isRecord(output.authState) ? output.authState : null;
+      const recovered = output.reason === 'BROWSER_SESSION_RECOVERED' || output.reason === 'BROWSER_SESSION_UNAVAILABLE';
+      const domain = clip(auth?.domain, 120) ?? 'active';
+      const idpDomain = clip(auth?.idpDomain, 120);
+      if (auth?.state === 'blank_or_lost_tab' || recovered) {
+        upsert(hypotheses, {
+          id: 'browser_tab_context',
+          claim: 'Active browser tab context was lost or reset to about:blank; restore and re-observe before acting.',
+          status: 'open',
+          nextProbe: 'browser_snapshot',
+          receiptIds: receiptId ? [receiptId] : []
+        });
+      } else if (auth?.state) {
+        if (hypotheses.has('browser_tab_context')) {
+          upsert(hypotheses, {
+            id: 'browser_tab_context',
+            claim: 'Active browser tab context restored on ' + domain + '.',
+            status: 'confirmed',
+            nextProbe: null,
+            receiptIds: receiptId ? [receiptId] : []
+          });
+        }
+        if (auth.requiresTakeover) {
+          const probe = (auth.state === 'needs_sign_in' || auth.state === 'session_expired') ? 'secrets_list' : 'browser_handoff';
+          upsert(hypotheses, {
+            id: 'browser_auth:' + domain,
+            claim: 'Browser task on ' + domain + ' is blocked by ' + auth.state + (idpDomain ? ' via ' + idpDomain : '') + '.',
+            status: 'open',
+            nextProbe: probe,
+            receiptIds: receiptId ? [receiptId] : []
+          });
+        } else if (auth.state === 'signed_in' && hypotheses.has('browser_auth:' + domain)) {
+          upsert(hypotheses, {
+            id: 'browser_auth:' + domain,
+            claim: 'Browser auth blocker on ' + domain + ' is cleared (signed_in).',
+            status: 'confirmed',
+            nextProbe: null,
+            receiptIds: receiptId ? [receiptId] : []
+          });
+        }
+      }
+    } else if (entry.name === 'browser_handoff') {
+      const verification = isRecord(output.verification) ? output.verification : null;
+      const domain = clip(output.takeover?.domain ?? verification?.afterDomain ?? verification?.beforeDomain, 120) ?? 'active';
+      if (verification?.status === 'handoff_verified_cleared') {
+        upsert(hypotheses, {
+          id: 'browser_auth:' + domain,
+          claim: 'Human Takeover verified cleared on ' + domain + '; continue mission.',
+          status: 'confirmed',
+          nextProbe: null,
+          receiptIds: receiptId ? [receiptId] : []
+        });
+      } else if (verification?.status === 'handoff_still_blocked') {
+        upsert(hypotheses, {
+          id: 'browser_auth:' + domain,
+          claim: 'Browser blocker on ' + domain + ' persisted after Human Takeover (' + (clip(verification.reason, 64) ?? 'still_blocked') + ').',
+          status: 'refuted',
+          nextProbe: 'browser_snapshot',
+          receiptIds: receiptId ? [receiptId] : []
+        });
+      } else if (verification?.status === 'handoff_declined') {
+        upsert(hypotheses, {
+          id: 'browser_auth:' + domain,
+          claim: 'Owner declined Human Takeover on ' + domain + '; stop gracefully without re-prompting.',
+          status: 'refuted',
+          nextProbe: 'report_known_blocker',
+          receiptIds: receiptId ? [receiptId] : []
+        });
+      }
+    }
+  }
+  if (observations.knowledgeGaps.includes('browser_auth_loop')) {
+    upsert(hypotheses, {
+      id: 'browser_auth_stall',
+      claim: 'Repeated browser/auth attempts did not clear the blocker; change strategy or escalate cleanly.',
+      status: 'open',
+      nextProbe: 'change_strategy',
+      receiptIds: []
+    });
+  }
+
   const ranked = [...hypotheses.values()].sort((left, right) => {
     const rank = status => ({ investigating: 0, open: 1, supported: 2, confirmed: 3, invalidated: 4, refuted: 5 }[status] ?? 6);
     return rank(left.status) - rank(right.status) || left.id.localeCompare(right.id);

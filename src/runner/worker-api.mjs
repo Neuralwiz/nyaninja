@@ -141,7 +141,7 @@ import { handleProjectImport } from './project-import.mjs';
 import { createBuildRepairContext, decideRepairAction } from '../repair/build-repair-bridge.mjs';
 import { createCloudflareRepairExecutor } from '../repair/cloudflare-sandbox-executor.mjs';
 import { createBrowserRepairDiagnosticAdapter } from '../adapters/browser/repair-diagnostics.mjs';
-import { authorizeBrowserAct, authorizeBrowserUpload, claimsLiveHandoff, claimsLoginSuccess, claimsScreenshot, createBrowserStagnationGuard, createBrowserTools, deliverableScreenshot, fenceUntrusted, hasDeliveredScreenshot, hasLiveHandoff, hasPostHandoffObservation, readerReceipt, toolOutcomeTone, toolOutputScreenshot, validateBrowserDownload, validateBrowserSequence, validateBrowserTabs, WEB_AGENT_CREDENTIAL_GUIDANCE } from '../adapters/browser/index.mjs';
+import { authorizeBrowserAct, buildTakeoverContext, classifyBrowserAuthState, isOwnerHandoffDecline, verifyPostHandoffState, authorizeBrowserUpload, claimsLiveHandoff, claimsLoginSuccess, claimsScreenshot, createBrowserStagnationGuard, createBrowserTools, deliverableScreenshot, fenceUntrusted, hasDeliveredScreenshot, hasLiveHandoff, hasPostHandoffObservation, readerReceipt, toolOutcomeTone, toolOutputScreenshot, validateBrowserDownload, validateBrowserSequence, validateBrowserTabs, WEB_AGENT_CREDENTIAL_GUIDANCE } from '../adapters/browser/index.mjs';
 import { resolveBrowserHandoff, resolveBrowserHandoffId } from './browser-handoff-target.mjs';
 import { browserHandoffRuntimeGuidance, resolveBrowserHandoffReadiness } from './browser-handoff-readiness.mjs';
 import { filterSearchSourcesForIntent, isPortalDiscoveryQuery, isAppDirectoryQuery, sanitizePortalSearchAnswer, constrainPortalSearchQuery } from '../adapters/browser/website-intelligence.mjs';
@@ -3327,14 +3327,23 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     registry.register({ ...createSlotPlaytestTool({ runBrowser, emit }), availability: slotRequested, availabilityReason: slotRequested ? null : 'SLOT_GAME_MODE_NOT_REQUESTED' });
     registry.register({
       name: 'browser_handoff',
-      description: 'When a website requires the human to log in, complete MFA/CAPTCHA or enter sensitive information, mint a fresh Cloudflare Live View link and hand control to the user. If the result is still_waiting, reuse its exact handoffId on the next call. The link is sent only to the chat UI and MUST NOT be returned to the model or stored.',
+      description: 'When a website requires the human to log in, complete SSO/MFA/CAPTCHA or confirm payment/irreversible actions, mint a fresh Cloudflare Live View link and hand control to the user with structured context (reasonCode, domain, idpDomain, instruction, expectedPostCondition). On hand-back, NyaNinja automatically verifies the active tab. If the result is still_waiting, reuse its exact handoffId on the next call. The Live View link is sent only to the chat UI and MUST NOT be returned to the model or stored.',
       risk: 'read',
-      version: '1.0.0',
+      version: '1.1.0',
       capabilities: ["browser.handoff"],
       effects: ["browser.handoff"],
       inputSchema: {
         type: 'object',
-        properties: { reason: { type: 'string', maxLength: 500 }, handoffId: { type: 'string', pattern: '^handoff_[a-f0-9]{32}$', maxLength: 40 } },
+        properties: {
+          reason: { type: 'string', maxLength: 500 },
+          reasonCode: { type: 'string', enum: ['auth', 'captcha', 'payment', 'manual'] },
+          instruction: { type: 'string', maxLength: 240 },
+          expectedPostCondition: { type: 'string', maxLength: 220 },
+          domain: { type: 'string', maxLength: 160 },
+          idpDomain: { type: 'string', maxLength: 160 },
+          resumePoint: { type: 'string', maxLength: 140 },
+          handoffId: { type: 'string', pattern: '^handoff_[a-f0-9]{32}$', maxLength: 40 }
+        },
         additionalProperties: false
       },
       // Freezes this run until the owner answers in the chat (e.g. "klar"), then continues in the same
@@ -3345,12 +3354,21 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       // Owner time is not agent execution time. The wait remains independently bounded.
       pauseRunBudget: true,
       timeoutMs: HANDOFF_WAIT_MS + 15_000,
-      execute: async ({ reason = 'Webbplatsen behöver din hjälp.', handoffId: requestedHandoffId } = {}, context = {}) => {
+      execute: async ({
+        reason = 'Webbplatsen behöver din hjälp.',
+        reasonCode = null,
+        instruction = null,
+        expectedPostCondition = null,
+        domain = null,
+        idpDomain = null,
+        resumePoint = null,
+        handoffId: requestedHandoffId
+      } = {}, context = {}) => {
         // Initialize/observe the persistent Browser Run tab before asking Live View for
         // handoff targets. The first Live View lookup can be empty until Browser Run has
         // executed at least one program in this Mission.
-        const { view, target } = await resolveBrowserHandoff({
-          snapshot: async () => browserSnapshotTool?.execute({ maxNodes: 10, marks: false }),
+        const { activeSnapshot, view, target } = await resolveBrowserHandoff({
+          snapshot: async () => browserSnapshotTool?.execute({ maxNodes: 40, maxText: 2000, marks: false }),
           liveView: () => executionAgent.getBrowserLiveView({ missionFence: currentMissionRunFence() })
         });
         if (!target) return { handoffRequired: false, status: 'unavailable', reason: view?.targets?.length > 1
@@ -3363,6 +3381,60 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         const initialEvents = await projectCoordinator.listMissionEvents({ projectId, missionId }).catch(() => null);
         if (!Array.isArray(initialEvents)) return { handoffRequired: false, status: 'failed', reason: 'BROWSER_HANDOFF_MISSION_STATE_UNAVAILABLE' };
         const baseline = initialEvents.length;
+        const priorHandoffAttempts = (runtime?.journal?.entries ?? []).filter(entry =>
+          entry?.kind === 'tool' && entry.name === 'browser_handoff'
+        ).length;
+        const beforeAuthState = activeSnapshot?.authState ?? classifyBrowserAuthState({
+          url: activeSnapshot?.snapshot?.url ?? target.pageUrl,
+          title: activeSnapshot?.snapshot?.title ?? target.title,
+          nodes: activeSnapshot?.snapshot?.nodes ?? [],
+          text: activeSnapshot?.snapshot?.text ?? '',
+          diagnostics: activeSnapshot?.snapshot?.diagnostics ?? null,
+          readyState: activeSnapshot?.snapshot?.readyState ?? null,
+          targetHost: domain ?? null
+        });
+        const takeover = buildTakeoverContext({
+          authState: beforeAuthState,
+          reason: reasonCode,
+          instruction: instruction ?? (reason !== 'Webbplatsen behöver din hjälp.' ? reason : null),
+          expectedPostCondition,
+          pageUrl: target.pageUrl,
+          title: target.title,
+          domain,
+          idpDomain,
+          tabId: target.targetId ?? null,
+          resumePoint,
+          attemptCount: priorHandoffAttempts + 1
+        });
+        const verifyAfterRelease = async (ownerMessage, ownerAction = null) => {
+          if (isOwnerHandoffDecline(ownerMessage, ownerAction)) {
+            return {
+              afterSnap: null,
+              verification: verifyPostHandoffState({
+                beforeAuthState, afterAuthState: null, ownerMessage, ownerAction,
+                expectedPostCondition: takeover.expectedPostCondition
+              })
+            };
+          }
+          const afterSnap = await browserSnapshotTool?.execute({ maxNodes: 60, maxText: 3000, marks: false }).catch(() => null);
+          const afterAuthState = afterSnap?.authState ?? (afterSnap?.snapshot ? classifyBrowserAuthState({
+            url: afterSnap.snapshot.url,
+            title: afterSnap.snapshot.title,
+            nodes: afterSnap.snapshot.nodes ?? [],
+            text: afterSnap.snapshot.text ?? '',
+            diagnostics: afterSnap.snapshot.diagnostics ?? null,
+            readyState: afterSnap.snapshot.readyState ?? null,
+            priorUrl: beforeAuthState?.url ?? target.pageUrl,
+            targetHost: takeover.domain
+          }) : null);
+          return {
+            afterSnap,
+            verification: verifyPostHandoffState({
+              beforeAuthState, afterAuthState, ownerMessage, ownerAction,
+              expectedPostCondition: takeover.expectedPostCondition
+            })
+          };
+        };
         // Prefer the latest matching owner reply. Exact handoffId wins; id-less replies
         // only count after this attempt's baseline (legacy Studio clients).
         const findReply = events => {
@@ -3371,7 +3443,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           for (let index = events.length - 1; index >= 0; index--) {
             const event = events[index];
             if (event?.type !== 'mission.message_received' || event.actor?.id !== 'studio-handoff') continue;
-            if (typeof event.payload?.message !== 'string') continue;
+            if (typeof event.payload?.message !== 'string' || !event.payload.message.trim()) continue;
             if (event.payload?.handoffId === handoffId) return event;
             if (legacy == null && event.payload?.handoffId == null &&
                 Number.isSafeInteger(event.seq) && event.seq > baseline) legacy = event;
@@ -3383,10 +3455,19 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         const priorReply = findReply(initialEvents);
         if (priorReply) {
           const ownerMessage = priorReply.payload.message.trim().slice(0, 1000);
-          emit({ type: 'browser.handoff_released', missionId, handoffId, ownerMessage, waitedMs: 0, recovered: true });
-          return { handoffRequired: true, status: 'released', handoffId, ownerMessage, waitedMs: 0, pageUrl: target.pageUrl, title: target.title, reason, recovered: true };
+          const ownerAction = priorReply.payload?.action ?? null;
+          const { afterSnap, verification } = await verifyAfterRelease(ownerMessage, ownerAction);
+          emit({ type: 'browser.handoff_released', missionId, handoffId, ownerMessage, waitedMs: 0, recovered: true, takeover, verification });
+          return {
+            handoffRequired: true,
+            status: verification.status === 'handoff_declined' ? 'declined' : 'released',
+            handoffId, ownerMessage, waitedMs: 0,
+            pageUrl: verification.afterUrl ?? target.pageUrl,
+            title: afterSnap?.snapshot?.title ?? target.title,
+            reason: takeover.instruction, recovered: true, takeover, verification
+          };
         }
-        emit({ type: 'browser.handoff', handoffId, url: target.url, pageUrl: target.pageUrl, title: target.title, reason, waiting: true, missionId });
+        emit({ type: 'browser.handoff', handoffId, url: target.url, pageUrl: target.pageUrl, title: target.title, reason: takeover.instruction, waiting: true, missionId, takeover });
         const started = Date.now();
         let lastNotice = started;
         while (Date.now() - started < HANDOFF_WAIT_MS) {
@@ -3396,16 +3477,31 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           const reply = findReply(events);
           if (reply) {
             const ownerMessage = reply.payload.message.trim().slice(0, 1000);
-            emit({ type: 'browser.handoff_released', missionId, handoffId, ownerMessage, waitedMs: Date.now() - started });
-            return { handoffRequired: true, status: 'released', handoffId, ownerMessage, waitedMs: Date.now() - started, pageUrl: target.pageUrl, title: target.title, reason };
+            const ownerAction = reply.payload?.action ?? null;
+            const waitedMs = Date.now() - started;
+            const { afterSnap, verification } = await verifyAfterRelease(ownerMessage, ownerAction);
+            emit({ type: 'browser.handoff_released', missionId, handoffId, ownerMessage, waitedMs, takeover, verification });
+            return {
+              handoffRequired: true,
+              status: verification.status === 'handoff_declined' ? 'declined' : 'released',
+              handoffId, ownerMessage, waitedMs,
+              pageUrl: verification.afterUrl ?? target.pageUrl,
+              title: afterSnap?.snapshot?.title ?? target.title,
+              reason: takeover.instruction, takeover, verification
+            };
           }
           if (Date.now() - lastNotice >= 20_000) { lastNotice = Date.now(); emit({ type: 'browser.handoff_waiting', waitedMs: Date.now() - started }); }
         }
-        return { handoffRequired: true, status: 'still_waiting', handoffId, waitedMs: Date.now() - started, pageUrl: target.pageUrl, title: target.title, reason };
+        return { handoffRequired: true, status: 'still_waiting', handoffId, waitedMs: Date.now() - started, pageUrl: target.pageUrl, title: target.title, reason: takeover.instruction, takeover };
       },
-      toModelOutput: ({ output }) => [{ type: 'input_text', text: output?.status === 'released'
-        ? 'The owner finished in the browser and replied (this is the owner speaking, an instruction): ' + JSON.stringify(output.ownerMessage) +
-          '. The same persistent browser session is still open. Take browser_snapshot now and continue the mission from where you paused; do not ask again unless a new login or secret is needed.'
+      toModelOutput: ({ output }) => [{ type: 'input_text', text: output?.status === 'declined' || output?.verification?.status === 'handoff_declined'
+        ? 'The owner declined or cancelled the browser handoff (reply: ' + JSON.stringify(output.ownerMessage ?? '') + '). Verification: handoff_declined. Stop gracefully and report what remains blocked; do NOT call browser_handoff again for this blocker.'
+        : output?.status === 'released'
+          ? 'The owner finished in the browser and replied (this is the owner speaking, an instruction): ' + JSON.stringify(output.ownerMessage) +
+            '. Post-handoff verification: ' + JSON.stringify(output.verification ? { status: output.verification.status, cleared: output.verification.cleared, reason: output.verification.reason, afterState: output.verification.afterState, afterUrl: output.verification.afterUrl } : { status: 'not_run' }) +
+            (output.verification?.cleared
+              ? '. Blocker verified cleared on the active tab. Continue the mission immediately from where you paused (take browser_snapshot when you need fresh DOM refs).'
+              : '. Blocker still appears present after handoff. Inspect with browser_snapshot before deciding whether to adapt or report the exact remaining blocker; do not loop blindly.')
         : output?.status === 'unavailable'
           ? 'No browser handoff was started. Live View is unavailable for the active tab (' + String(output.reason ?? 'BROWSER_SESSION_NOT_ACTIVE') + '). No link was opened and the owner is not waiting. Do not claim a handoff occurred, do not ask the owner to perform the delegated dashboard task manually, and stop with this exact blocker.'
         : output?.status === 'failed'
@@ -6178,7 +6274,7 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
             else if (event.type === 'agent.stall_stop') send('status', { phase: 'stall_stop', tone: 'warning', label: 'Fastnat · sammanfattar läget och vad som blockerar' });
             else if (event.type === 'agent.context_rebased') send('status', { phase: 'context_rebased', tone: 'working', label: 'Samlar ihop tidigare fynd för nästa steg' });
             else if (event.type === 'browser.handoff') {
-              send('handoff', { handoffId: event.handoffId ?? null, url: event.url, pageUrl: event.pageUrl, title: event.title, reason: event.reason, waiting: event.waiting === true, missionId: event.missionId ?? null });
+              send('handoff', { handoffId: event.handoffId ?? null, url: event.url, pageUrl: event.pageUrl, title: event.title, reason: event.reason, waiting: event.waiting === true, missionId: event.missionId ?? null, ...(event.takeover ? { takeover: event.takeover } : {}) });
               if (event.waiting === true) send('status', { phase: 'handoff_waiting', tone: 'warning', label: 'Väntar på dig i webbläsaren · skriv "klar" när du är färdig' });
             }
             else if (event.type === 'browser.handoff_waiting') send('status', { phase: 'handoff_waiting', tone: 'warning', label: 'Väntar på dig i webbläsaren · ' + Math.max(1, Math.round((event.waitedMs ?? 0) / 60000)) + ' min' });
@@ -8096,6 +8192,8 @@ export async function handleRepairControlRequest(request, env) {
       try { body = await readJson(request, 8 * 1024); } catch (error) { return errorResponse(error); }
       const message = typeof body?.message === 'string' ? body.message.replace(/\s+/g, ' ').trim() : '';
       const handoffId = body?.handoffId === undefined ? null : body.handoffId;
+      const action = body?.action === 'declined' ? 'declined' : (body?.action === 'released' || body?.action === undefined ? null : 'invalid');
+      if (action === 'invalid') return response(400, { ok: false, error: 'HANDOFF_ACTION_INVALID' });
       if (!message || message.length > 2000) return response(400, { ok: false, error: 'HANDOFF_MESSAGE_INVALID' });
       if (handoffId !== null && (typeof handoffId !== 'string' || !/^handoff_[a-f0-9]{32}$/.test(handoffId))) {
         return response(400, { ok: false, error: 'HANDOFF_ID_INVALID' });
@@ -8109,7 +8207,7 @@ export async function handleRepairControlRequest(request, env) {
           actor: { kind: 'owner', id: 'studio-handoff' },
           correlationId: missionId, causationId: null,
           idempotencyKey: 'handoff-release:' + (handoffId ?? randomUUID()),
-          payload: { message, ...(handoffId ? { handoffId } : {}) }
+          payload: { message, ...(handoffId ? { handoffId } : {}), ...(action ? { action } : {}) }
         });
         return response(202, { ok: true, missionId, seq: result?.event?.seq ?? null });
       } catch {

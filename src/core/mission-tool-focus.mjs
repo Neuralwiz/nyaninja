@@ -61,7 +61,11 @@ const GAP_BOOST = Object.freeze({
   stale_observations_need_reread: ACTION_BOOST.observe,
   checkout_missing_for_large_repository: new Set(['product_source_checkout', 'github_diagnose_source']),
   ops_http_status_mismatch: new Set(['ops_http', 'cloudflare_ops', 'secrets_list']),
-  ops_mutation_unverified: new Set(['ops_http', 'cloudflare_ops'])
+  ops_mutation_unverified: new Set(['ops_http', 'cloudflare_ops']),
+  browser_tab_lost: new Set(['browser_snapshot', 'browser_tabs']),
+  browser_auth_blocked: new Set(['secrets_list', 'browser_handoff', 'browser_snapshot']),
+  browser_auth_loop: new Set(['browser_snapshot', 'browser_handoff']),
+  browser_handoff_still_blocked: new Set(['browser_snapshot', 'browser_handoff'])
 });
 
 function intelligenceFocus(receipts, mission, workspaceRevision, repository, sourceCommitSha, priorVerifiedLessons) {

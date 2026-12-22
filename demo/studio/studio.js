@@ -1987,7 +1987,8 @@ function setHandoffWaiting(on){
  }
  renderComposer();
 }
-function endHandoffWaiting(state){
+const HANDOFF_REASON_LABELS={auth:"Inloggning",captcha:"CAPTCHA",payment:"Betalning",manual:"Manuellt steg"};
+function endHandoffWaiting(state,verification=null){
  if(!pendingHandoff)return;
  const handoff=pendingHandoff,card=handoff.card;
  if($("#projectPreview").classList.contains("browser-live"))closeProjectPreview();
@@ -1995,9 +1996,10 @@ function endHandoffWaiting(state){
  if(handoff.assistant?._turn)renderTurnMeta(handoff.assistant._turn);
  if(card?.isConnected&&state){
   card.dataset.state=state;
-  card._title.textContent=state==="released"?"Du är klar · NyaNinja fortsätter":state==="sent"?"Bekräftelsen är skickad":"Överlämningen avslutades";
-  card._message.textContent=state==="released"?"Webbläsaren är tillbaka hos NyaNinja.":state==="sent"?"Ditt svar har tagits emot.":"Körningen avslutades medan den väntade på dig.";
-  card._status.textContent=state==="released"?"NyaNinja fortsätter i samma webbläsarsession.":"";
+  const vStatus=verification?.status||null;
+  card._title.textContent=vStatus==="handoff_declined"?"Överlämning avbruten":vStatus==="handoff_still_blocked"?"Blockerare kvarstår · NyaNinja granskar":state==="released"?"Verifierat · NyaNinja fortsätter":state==="sent"?"Bekräftelsen är skickad":"Överlämningen avslutades";
+  card._message.textContent=verification?.summary||(state==="released"?"Webbläsaren är tillbaka hos NyaNinja.":state==="sent"?"Ditt svar har tagits emot.":"Körningen avslutades medan den väntade på dig.");
+  card._status.textContent=vStatus==="handoff_declined"?"NyaNinja pausar utan att fråga igen.":vStatus==="handoff_still_blocked"?"NyaNinja inspekterar fliken innan nästa steg.":state==="released"?"NyaNinja fortsätter i samma webbläsarsession.":"";
   card._actions.replaceChildren();
  }
 }
@@ -2041,7 +2043,7 @@ async function releaseHandoff(message,{silent=false}={}){
 function renderBrowserHandoff(assistant,payload){
  if(payload?.missionId&&payload.missionId!==activeMissionId)return;
  if(payload?.released){
-  if(pendingHandoff?.assistant===assistant&&(payload.handoffId||null)===pendingHandoff.handoffId)endHandoffWaiting("released");
+  if(pendingHandoff?.assistant===assistant&&(payload.handoffId||null)===pendingHandoff.handoffId)endHandoffWaiting(payload.verification?.status==="handoff_declined"?"ended":"released",payload.verification||null);
   return;
  }
  const liveUrl=normalizeBrowserLiveViewUrl(typeof payload?.url==="string"?payload.url:"");
@@ -2061,13 +2063,16 @@ function renderBrowserHandoff(assistant,payload){
  }
  assistant._handoffCard=panel;
  panel.dataset.state=waiting?"waiting":"handed_over";
- panel._title.textContent=waiting?"Din tur i webbläsaren":"Öppna webbläsaren";
- panel._message.textContent=waiting
+ const takeover=payload?.takeover&&typeof payload.takeover==="object"?payload.takeover:null;
+ const reasonBadge=takeover?.reason&&HANDOFF_REASON_LABELS[takeover.reason]?HANDOFF_REASON_LABELS[takeover.reason]:null;
+ panel._title.textContent=waiting?(reasonBadge?"Din tur · "+reasonBadge:"Din tur i webbläsaren"):"Öppna webbläsaren";
+ panel._message.textContent=takeover?.instruction||payload?.reason||(waiting
   ?"Logga in eller slutför steget i webbläsaren. Uppdraget är pausat och fortsätter här när du är klar."
-  :"NyaNinja behöver att du slutför ett steg i webbläsaren.";
- let host="Säker webbläsarsession";
- try{host=new URL(payload.pageUrl||liveUrl.href).hostname.replace(/^www\./,"");}catch{}
- panel._meta.textContent=host;
+  :"NyaNinja behöver att du slutför ett steg i webbläsaren.");
+ let host=takeover?.domain||"Säker webbläsarsession";
+ if(!takeover?.domain){try{host=new URL(payload.pageUrl||liveUrl.href).hostname.replace(/^www\./,"");}catch{}}
+ const metaLabel=takeover?.idpDomain&&takeover.idpDomain!==host?host+" via "+takeover.idpDomain:host;
+ panel._meta.textContent=reasonBadge?reasonBadge+" · "+metaLabel:metaLabel;
  const hostNode=panel.querySelector(".web-view-host");
  if(hostNode)hostNode.textContent=host;
  const take=document.createElement("button");take.type="button";take.className="button-primary handoff-takeover";take.textContent="Ta över";

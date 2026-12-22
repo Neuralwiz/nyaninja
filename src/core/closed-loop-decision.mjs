@@ -230,6 +230,10 @@ export function composeMissionIntelligence({
   else if (observations.knowledgeGaps.includes('source_not_read') && !lastTool) nextAction = 'diagnose';
   else if (observations.knowledgeGaps.includes('source_contradicted')) nextAction = 'diagnose';
   else if (observations.knowledgeGaps.includes('check_failed')) nextAction = 'diagnose';
+  else if (observations.knowledgeGaps.includes('browser_handoff_declined')) nextAction = 'report_known_blocker';
+  else if (observations.knowledgeGaps.includes('browser_auth_loop')) nextAction = 'change_strategy';
+  else if (observations.knowledgeGaps.includes('browser_tab_lost')) nextAction = 'observe';
+  else if (observations.knowledgeGaps.includes('browser_handoff_still_blocked') || observations.knowledgeGaps.includes('browser_auth_blocked')) nextAction = 'diagnose';
   else if (observations.knowledgeGaps.includes('ops_http_status_mismatch')) nextAction = 'diagnose';
   else if (observations.knowledgeGaps.includes('ops_mutation_unverified')) nextAction = 'verify';
   else if (observations.knowledgeGaps.includes('check_missing_after_write')) nextAction = 'verify';

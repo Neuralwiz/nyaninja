@@ -9,3 +9,4 @@ export { evaluateVisualAttention, normalizeVisualSummary } from './browser-visua
 export { locateClickTarget, revalidateClickTarget } from './browser-target-fusion.mjs';
 export { compareBrowserPrediction, forecastBrowserAction } from './browser-prediction.mjs';
 export { recallVerifiedBrowserStrategy, verifiedBrowserStrategyRecord } from './browser-strategy-recall.mjs';
+export { BROWSER_AUTH_STATES, BROWSER_AUTH_STATE_SCHEMA, BROWSER_HANDOFF_VERIFICATION_SCHEMA, BROWSER_TAKEOVER_CONTEXT_SCHEMA, buildTakeoverContext, classifyBrowserAuthState, evaluateSignInEscalation, isOwnerHandoffDecline, verifyPostHandoffState } from './browser-auth-state.mjs';

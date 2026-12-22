@@ -64,6 +64,7 @@ export async function resolveBrowserHandoff({ snapshot, liveView } = {}) {
   const activeSnapshot = await snapshot();
   const view = await liveView();
   return {
+    activeSnapshot,
     view,
     target: selectBrowserHandoffTarget(view?.targets, activeSnapshot?.snapshot?.url ?? null)
   };
