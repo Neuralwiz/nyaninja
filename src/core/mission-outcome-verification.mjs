@@ -1,3 +1,4 @@
+import { classifyToolOutcome } from './tool-outcome-classification.mjs';
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
 
@@ -49,22 +50,12 @@ export function latestIndependentVerification(entries) {
 
 function toolEvidence(entries) {
   const tools = (Array.isArray(entries) ? entries : []).filter(entry => entry?.kind === 'tool');
-  const classify = entry => {
-    const outer = entry.status;
-    const inner = entry.output?.status;
-    if (['failed','blocked','error'].includes(outer) || ['failed','blocked','error'].includes(inner)) return 'failed';
-    if (['unknown','not_run','timed_out','cancelled'].includes(outer) ||
-        ['unknown','not_run','timed_out','cancelled'].includes(inner)) return 'unknown';
-    if (outer === 'ok' && entry.output?.continueMission === true &&
-        !['ok','passed','completed','succeeded'].includes(inner)) return 'unknown';
-    return outer === 'ok' ? 'success' : 'other';
-  };
-  const categories = tools.map(classify);
+  const categories = tools.map(classifyToolOutcome);
   return {
     toolReceiptCount: tools.length,
     successfulTools: categories.filter(category => category === 'success').length,
     unknownTools: categories.filter(category => category === 'unknown').length,
-    failedTools: categories.filter(category => category === 'failed').length
+    failedTools: categories.filter(category => category === 'failure').length
   };
 }
 
