@@ -13,6 +13,7 @@ export function createAssetVault({projectId,bucket,coordinator}){
   const r={...candidate.revision},bytes=new Uint8Array(candidate.bytes).slice(),graph=new TextEncoder().encode(candidate.graphJson);
   if(r.projectId!==p||r.assetId!==a||r.parentVersionId!==expectedParent||!digest(r.versionId)||!digest(r.glbSha256)||!digest(r.graphSha256)||format?.status!=='passed'||format.glbSha256!==r.glbSha256||dna?.revision?.projectId!==p||dna.revision.assetId!==a||dna.revision.graphSha256!==r.graphSha256||dna.revision.versionId!==r.versionId||dna.revision.glbSha256!==r.glbSha256)throw Error('ASSET_REVISION_INVALID');
   if(bytes.length>16*1024*1024||graph.length>2*1024*1024||await sha(bytes)!==r.glbSha256||await sha(graph)!==r.graphSha256||await sha(new TextEncoder().encode(JSON.stringify([p,a,expectedParent,r.graphSha256,r.glbSha256])))!==r.versionId)throw Error('ASSET_DIGEST_MISMATCH');
+  if(!['measured','not_run'].includes(motion?.status)||!['projectId','assetId','versionId','parentVersionId','graphSha256','glbSha256'].every(field=>motion.revision?.[field]===r[field]))throw Error('ASSET_MOTION_REVISION_MISMATCH');
   const prefix=key(a,r.versionId);
   // Identical revision keys imply identical verified payloads. A failed CAS leaves only unreachable blobs.
   await bucket.put(prefix+'.glb',bytes,{httpMetadata:{contentType:'model/gltf-binary'},customMetadata:{sha256:r.glbSha256,projectId:p}});
