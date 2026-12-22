@@ -95,10 +95,22 @@ export function focusMissionTools(tools, {
     intelligence.observations.knowledgeGaps.length > 0;
   const actionable = nextAction === 'diagnose' || nextAction === 'reuse_observations' ||
     nextAction === 'change_strategy' || nextAction === 'reconcile' ||
-    intelligence.observations.knowledgeGaps.length > 0;
+    intelligence.observations.knowledgeGaps.length > 0 ||
+    (intelligence.hypotheses?.refutedIds?.length ?? 0) > 0;
   const boosted = new Set(evidenceBound && actionable ? (ACTION_BOOST[nextAction] ?? []) : []);
   for (const gap of intelligence.observations.knowledgeGaps) {
     for (const name of GAP_BOOST[gap] ?? []) boosted.add(name);
+  }
+  if (intelligence.hypotheses?.nextProbe === 'workspace_search' ||
+      intelligence.hypotheses?.refutedIds?.some(id => id.startsWith('cause_at:') || id === 'last_change_fixes_failure')) {
+    boosted.add('workspace_search');
+    boosted.add('github_inspect_public_source');
+  }
+  if (intelligence.hypotheses?.nextProbe === 'workspace_read_file') boosted.add('workspace_read_file');
+  if (intelligence.hypotheses?.nextProbe === 'run_tests' || intelligence.hypotheses?.nextProbe === 'verify') {
+    boosted.add('run_tests');
+    boosted.add('project_build');
+    boosted.add('terminal_exec');
   }
   const reuseLesson = intelligence.learn.status === 'prior_verified_lesson_available';
   const failures = new Map();
@@ -128,11 +140,14 @@ export function focusMissionTools(tools, {
         'github_inspect_public_source', 'github_inspect_source'].includes(tool.name);
     const stalledRepeat = (nextAction === 'change_strategy' || nextAction === 'reuse_observations') &&
       lastTool?.name === tool.name;
+    const refutedPathRepeat = (intelligence.hypotheses?.refutedIds ?? []).some(id => id.startsWith('cause_at:')) &&
+      lastTool?.name === tool.name &&
+      ['workspace_read_file', 'mission_workspace_read', 'github_inspect_public_source', 'github_inspect_source'].includes(tool.name);
     item.score = relevance / (1 + relevance) - Math.min(1, (failures.get(tool.name) ?? 0) * 0.6)
       + (tool.name === alternative ? 2 : 0)
       + (boosted.has(tool.name) ? 3 : 0)
       + (reuseLesson && tool.name === 'update_plan' ? 1 : 0)
-      - (repeatedRead || stalledRepeat ? 2.5 : 0);
+      - (repeatedRead || stalledRepeat || refutedPathRepeat ? 2.5 : 0);
   }
   const ranked = candidates.sort((a, b) => b.score - a.score || a.index - b.index);
   if (!budgetPressure) return ranked.map(item => item.tool);

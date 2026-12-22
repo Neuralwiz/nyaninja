@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
 import { composeObservationWorkingSet, formatObservationWorkingSet } from './investigation-target.mjs';
+import { composeCausalHypothesisSet, formatCausalHypothesisSet } from './causal-hypothesis.mjs';
 
 export const CLOSED_LOOP_DECISION_SCHEMA = 'nyaninja/closed-loop-decision/v1';
 
@@ -198,6 +199,9 @@ export function composeMissionIntelligence({
   const observations = composeObservationWorkingSet({
     receipts, workspaceRevision, repository, sourceCommitSha
   });
+  const hypotheses = composeCausalHypothesisSet({
+    receipts, workspaceRevision, repository, sourceCommitSha
+  });
   const lastReadRepeated = Boolean(lastTool && observations.radar.repeatedIdenticalReads > 0 &&
     ['workspace_read_file', 'mission_workspace_read', 'workspace_search',
       'github_inspect_public_source', 'github_inspect_source'].includes(lastTool.name) &&
@@ -228,6 +232,11 @@ export function composeMissionIntelligence({
   else if (observations.knowledgeGaps.includes('check_failed')) nextAction = 'diagnose';
   else if (observations.knowledgeGaps.includes('check_missing_after_write')) nextAction = 'verify';
   else if (observations.knowledgeGaps.includes('stale_observations_need_reread')) nextAction = 'observe';
+  else if (hypotheses.nextProbe === 'change_strategy') nextAction = 'change_strategy';
+  else if (hypotheses.refutedIds.includes('last_change_fixes_failure') ||
+      hypotheses.hypotheses.some(item => item.status === 'refuted' && item.id.startsWith('cause_at:'))) {
+    nextAction = 'diagnose';
+  }
   else if (verification.status === 'failed') nextAction = 'diagnose';
   else if (verification.status !== 'passed' && lastTool) nextAction = 'verify';
   else if (verification.status === 'passed' && !open.length) nextAction = 'review';
@@ -253,6 +262,7 @@ export function composeMissionIntelligence({
       priorVerifiedLessonCount: priorLessons.length
     },
     observations,
+    hypotheses,
     understand: {
       unknownWrite: Boolean(unknownWrite),
       unknownReceiptId: unknownWrite?.id ?? null,
@@ -319,6 +329,7 @@ export function formatMissionIntelligence(snapshot) {
       ? 'Cheapest diagnostic: ' + snapshot.observe.cheapestDiagnostic + '. Known blockers: ' + (snapshot.observe.knownBlockerCount ?? 0) + '.'
       : null,
     formatObservationWorkingSet(snapshot.observations),
+    formatCausalHypothesisSet(snapshot.hypotheses),
     'Verification: ' + snapshot.verify.status + '. Learning: ' + snapshot.learn.status + '. Experiment: ' + snapshot.experiment.status + '.',
     snapshot.learn.priorVerifiedLessonCount
       ? 'Prior verified lessons: ' + snapshot.learn.priorVerifiedLessons.map(lesson => lesson.conclusion || lesson.resultDigest || 'verified lesson').join(' | ') + '. Treat them as historical evidence and re-check the current revision.'

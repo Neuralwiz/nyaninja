@@ -1,4 +1,5 @@
 import { composeObservationWorkingSet, formatObservationWorkingSet } from './investigation-target.mjs';
+import { composeCausalHypothesisSet, formatCausalHypothesisSet } from './causal-hypothesis.mjs';
 
 /**
  * Working memory for long agent missions (80–100 steps).
@@ -210,7 +211,8 @@ export function missionBrief(memory, receipts, { step, maxSteps, toolCalls, maxT
       : []),
     'Progress: step ' + step + ' of ' + maxSteps + ', ' + toolCalls + ' of ' + maxToolCalls + ' tool calls used, ' + Math.round((elapsedMs ?? 0) / 1000) + ' s elapsed.',
     'Receipts so far (newest last):\n' + (receiptDigest(receipts) || '(none)'),
-    formatObservationWorkingSet(composeObservationWorkingSet({ receipts }))
+    formatObservationWorkingSet(composeObservationWorkingSet({ receipts })),
+    formatCausalHypothesisSet(composeCausalHypothesisSet({ receipts }))
   ].filter(Boolean).join('\n\n');
 }
 

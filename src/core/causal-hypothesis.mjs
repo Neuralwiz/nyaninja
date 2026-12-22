@@ -1,0 +1,319 @@
+/**
+ * Receipt-derived causal hypotheses for the existing Operator loop.
+ * Recomputed from the RunJournal. It is not a memory store, not permission
+ * and not proof. A later mutation, revision or commit change invalidates a
+ * conclusion that was bound to the previous identity.
+ */
+import { composeObservationWorkingSet } from './investigation-target.mjs';
+
+export const CAUSAL_HYPOTHESIS_SCHEMA = 'nyaninja/causal-hypothesis-set/v1';
+const CHECK_TOOLS = new Set(['terminal_exec', 'project_build', 'run_tests']);
+const MUTATION_TOOLS = new Set([
+  'workspace_write_file', 'workspace_apply_edits', 'workspace_delete_file',
+  'workspace_append_file', 'workspace_restore_file', 'workspace_edit_file',
+  'product_source_save_patch'
+]);
+const READ_TOOLS = new Set([
+  'workspace_read_file', 'mission_workspace_read',
+  'github_inspect_public_source', 'github_inspect_source'
+]);
+const SEARCH_TOOLS = new Set(['workspace_search', 'github_inspect_public_source', 'github_inspect_source']);
+const STATUSES = new Set(['open', 'investigating', 'supported', 'refuted', 'confirmed', 'invalidated']);
+const clip = (value, max = 160) => typeof value === 'string' ? value.trim().slice(0, max) : null;
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+function checkFailed(entry) {
+  if (entry?.kind !== 'tool' || !CHECK_TOOLS.has(entry.name)) return false;
+  return entry.status !== 'ok' || entry.output?.status === 'failed' ||
+    (Number.isSafeInteger(entry.output?.exitCode) && entry.output.exitCode !== 0);
+}
+
+function checkPassed(entry) {
+  if (entry?.kind !== 'tool' || !CHECK_TOOLS.has(entry.name) || entry.status !== 'ok') return false;
+  if (entry.output?.status === 'failed') return false;
+  if (Number.isSafeInteger(entry.output?.exitCode) && entry.output.exitCode !== 0) return false;
+  return true;
+}
+
+function locatorOf(entry) {
+  return clip(entry?.output?.path ?? entry?.input?.path ?? entry?.input?.query ?? entry?.output?.query, 240);
+}
+
+function upsert(map, hypothesis) {
+  const prior = map.get(hypothesis.id);
+  map.set(hypothesis.id, Object.freeze({
+    ...prior,
+    ...hypothesis,
+    receiptIds: Object.freeze([...(prior?.receiptIds ?? []), ...(hypothesis.receiptIds ?? [])].slice(-6)),
+    status: STATUSES.has(hypothesis.status) ? hypothesis.status : (prior?.status ?? 'open')
+  }));
+}
+
+function independentPassed(receipts) {
+  const rows = Array.isArray(receipts) ? receipts : [];
+  let latest = null;
+  for (const row of rows) {
+    if (row?.kind === 'verification') {
+      const status = row.status === 'passed' || row.output?.status === 'passed' ? 'passed'
+        : row.status === 'failed' || row.output?.status === 'failed' ? 'failed' : null;
+      if (status) latest = status;
+    }
+    if (row?.kind === 'mission' && ['mission.task_completed', 'mission.task_reverified'].includes(row.name)) {
+      if (['passed', 'failed'].includes(row.output?.verification)) latest = row.output.verification;
+    }
+  }
+  return latest === 'passed';
+}
+
+function twinChallenge(receipts) {
+  const twin = [...(Array.isArray(receipts) ? receipts : [])].reverse()
+    .find(row => row?.name === 'mission.twin_evaluated');
+  if (!twin) return null;
+  return twin.output?.status === 'candidate_supported_on_holdout' && twin.status === 'completed'
+    ? 'candidate_supported_on_holdout' : 'inconclusive';
+}
+
+function perspectiveChallenge(receipts) {
+  const review = [...(Array.isArray(receipts) ? receipts : [])].reverse()
+    .find(row => row?.kind === 'tool' && row.name === 'subninja_review' && row.status === 'ok');
+  if (!review) return null;
+  return clip(review.output?.status ?? 'advisory', 40);
+}
+
+/**
+ * Derive competing, revision-bound hypotheses from the same receipts the
+ * working set already uses. Model prose never creates or confirms a hypothesis.
+ */
+export function composeCausalHypothesisSet({
+  receipts = [],
+  workspaceRevision = null,
+  repository = null,
+  sourceCommitSha = null
+} = {}) {
+  const rows = Array.isArray(receipts) ? receipts : [];
+  const observations = composeObservationWorkingSet({
+    receipts: rows, workspaceRevision, repository, sourceCommitSha
+  });
+  const hypotheses = new Map();
+  let lastFailedCheck = null;
+  let lastWrite = null;
+  let lastSuccessfulRead = null;
+  let repeatedFailedChecks = 0;
+  let lastFailedSignature = null;
+
+  for (const entry of rows) {
+    if (entry?.kind !== 'tool') continue;
+    const receiptId = clip(entry.id, 40);
+    const path = locatorOf(entry);
+
+    if (READ_TOOLS.has(entry.name) && entry.status !== 'ok' && path) {
+      upsert(hypotheses, {
+        id: 'cause_at:' + path,
+        claim: 'The defect is located at ' + path + '.',
+        status: 'refuted',
+        nextProbe: 'workspace_search',
+        revision: observations.identity.workspaceRevision,
+        commitSha: observations.identity.commitSha,
+        receiptIds: receiptId ? [receiptId] : []
+      });
+      upsert(hypotheses, {
+        id: 'implementation_elsewhere',
+        claim: 'The implementation is not at the first guessed path.',
+        status: 'open',
+        nextProbe: 'workspace_search',
+        revision: observations.identity.workspaceRevision,
+        commitSha: observations.identity.commitSha,
+        receiptIds: receiptId ? [receiptId] : []
+      });
+    }
+
+    if (READ_TOOLS.has(entry.name) && entry.status === 'ok' && path) lastSuccessfulRead = path;
+
+    if (SEARCH_TOOLS.has(entry.name) && entry.status === 'ok' && Array.isArray(entry.output?.matches) &&
+        entry.output.matches.length) {
+      const matchPath = clip(
+        entry.output.matches.find(item => item?.path && item.path !== lastSuccessfulRead)?.path ??
+        entry.output.matches[0]?.path,
+        240
+      );
+      if (matchPath) {
+        upsert(hypotheses, {
+          id: 'implementation_at:' + matchPath,
+          claim: 'The implementation is at ' + matchPath + '.',
+          status: 'supported',
+          nextProbe: 'workspace_read_file',
+          revision: observations.identity.workspaceRevision,
+          commitSha: observations.identity.commitSha,
+          receiptIds: receiptId ? [receiptId] : []
+        });
+        if (lastSuccessfulRead && lastSuccessfulRead !== matchPath) {
+          upsert(hypotheses, {
+            id: 'cause_at:' + lastSuccessfulRead,
+            claim: 'The defect is located at ' + lastSuccessfulRead + '.',
+            status: 'refuted',
+            nextProbe: 'workspace_read_file',
+            revision: observations.identity.workspaceRevision,
+            commitSha: observations.identity.commitSha,
+            receiptIds: receiptId ? [receiptId] : []
+          });
+        }
+        const elsewhere = hypotheses.get('implementation_elsewhere');
+        if (elsewhere) upsert(hypotheses, { ...elsewhere, status: 'supported', nextProbe: 'workspace_read_file' });
+      }
+    }
+
+    if (checkFailed(entry)) {
+      const signature = entry.name + ':' + String(entry.output?.exitCode ?? entry.status) + ':' +
+        clip(entry.output?.stderr ?? entry.output?.stdout ?? entry.output?.reason, 80);
+      repeatedFailedChecks = lastFailedSignature === signature ? repeatedFailedChecks + 1 : 0;
+      lastFailedSignature = signature;
+      lastFailedCheck = entry;
+      if (![...hypotheses.values()].some(item => item.status === 'supported' && item.id.startsWith('implementation_at:'))) {
+        upsert(hypotheses, {
+          id: 'failure_cause_unlocalized',
+          claim: 'The failing check has an unlocalized cause.',
+          status: 'investigating',
+          nextProbe: 'workspace_search',
+          revision: observations.identity.workspaceRevision,
+          commitSha: observations.identity.commitSha,
+          receiptIds: receiptId ? [receiptId] : []
+        });
+        if (lastSuccessfulRead) {
+          upsert(hypotheses, {
+            id: 'cause_at:' + lastSuccessfulRead,
+            claim: 'The defect is located at ' + lastSuccessfulRead + '.',
+            status: 'investigating',
+            nextProbe: 'workspace_search',
+            revision: observations.identity.workspaceRevision,
+            commitSha: observations.identity.commitSha,
+            receiptIds: receiptId ? [receiptId] : []
+          });
+        }
+      }
+      if (lastWrite) {
+        upsert(hypotheses, {
+          id: 'last_change_fixes_failure',
+          claim: 'The last source change fixes the failing check.',
+          status: 'refuted',
+          nextProbe: 'workspace_search',
+          revision: observations.identity.workspaceRevision,
+          commitSha: observations.identity.commitSha,
+          receiptIds: receiptId ? [receiptId] : []
+        });
+        upsert(hypotheses, {
+          id: 'cause_not_fixed_by_last_change',
+          claim: 'The last change did not fix the failing check. Form a different causal hypothesis.',
+          status: 'open',
+          nextProbe: repeatedFailedChecks >= 1 ? 'workspace_search' : 'workspace_read_file',
+          revision: observations.identity.workspaceRevision,
+          commitSha: observations.identity.commitSha,
+          receiptIds: receiptId ? [receiptId] : []
+        });
+      }
+    } else if (checkPassed(entry) && lastWrite) {
+      upsert(hypotheses, {
+        id: 'last_change_fixes_failure',
+        claim: 'The last source change fixes the failing check.',
+        status: independentPassed(rows) ? 'confirmed' : 'supported',
+        nextProbe: independentPassed(rows) ? 'review' : 'verify',
+        revision: observations.identity.workspaceRevision,
+        commitSha: observations.identity.commitSha,
+        receiptIds: receiptId ? [receiptId] : []
+      });
+    }
+
+    if (MUTATION_TOOLS.has(entry.name) && entry.status === 'ok') {
+      lastWrite = entry;
+      if (lastFailedCheck) {
+        upsert(hypotheses, {
+          id: 'last_change_fixes_failure',
+          claim: 'The last source change fixes the failing check.',
+          status: 'investigating',
+          nextProbe: 'run_tests',
+          revision: observations.identity.workspaceRevision,
+          commitSha: observations.identity.commitSha,
+          receiptIds: receiptId ? [receiptId] : []
+        });
+      }
+    }
+  }
+
+  const currentRevision = observations.identity.workspaceRevision;
+  const currentCommit = observations.identity.commitSha;
+  for (const [id, item] of hypotheses) {
+    const revisionChanged = Number.isSafeInteger(currentRevision) && Number.isSafeInteger(item.revision) &&
+      item.revision !== currentRevision && ['supported', 'confirmed'].includes(item.status);
+    const commitChanged = currentCommit && item.commitSha && item.commitSha !== currentCommit;
+    if (revisionChanged || commitChanged || observations.knowledgeGaps.includes('stale_observations_need_reread') &&
+        ['supported', 'confirmed'].includes(item.status)) {
+      hypotheses.set(id, Object.freeze({
+        ...item,
+        status: 'invalidated',
+        nextProbe: 'workspace_read_file'
+      }));
+    }
+  }
+
+  if (independentPassed(rows) === false) {
+    const verification = [...rows].reverse().find(row =>
+      row?.kind === 'verification' && (row.status === 'failed' || row.output?.status === 'failed'));
+    if (verification) {
+      upsert(hypotheses, {
+        id: 'last_change_fixes_failure',
+        claim: 'The last source change fixes the failing check.',
+        status: 'refuted',
+        nextProbe: 'workspace_search',
+        revision: currentRevision,
+        commitSha: currentCommit,
+        receiptIds: verification.id ? [clip(verification.id, 40)] : []
+      });
+    }
+  }
+
+  const ranked = [...hypotheses.values()].sort((left, right) => {
+    const rank = status => ({ investigating: 0, open: 1, supported: 2, confirmed: 3, invalidated: 4, refuted: 5 }[status] ?? 6);
+    return rank(left.status) - rank(right.status) || left.id.localeCompare(right.id);
+  }).slice(0, 6);
+  const active = ranked.find(item => ['investigating', 'open', 'supported'].includes(item.status)) ?? ranked[0] ?? null;
+  const refuted = ranked.filter(item => item.status === 'refuted').map(item => item.id);
+  const nextProbe = repeatedFailedChecks >= 1 && active?.status !== 'confirmed'
+    ? 'change_strategy'
+    : (active?.nextProbe ?? null);
+
+  return Object.freeze({
+    schema: CAUSAL_HYPOTHESIS_SCHEMA,
+    identity: observations.identity,
+    hypotheses: Object.freeze(ranked),
+    activeId: active?.id ?? null,
+    refutedIds: Object.freeze(refuted),
+    nextProbe,
+    repeatedFailedChecks,
+    twin: twinChallenge(rows),
+    perspective: perspectiveChallenge(rows),
+    authority: Object.freeze({ authorizesTools: false, claimsSuccess: false })
+  });
+}
+
+export function formatCausalHypothesisSet(set) {
+  if (!set || set.schema !== CAUSAL_HYPOTHESIS_SCHEMA) return null;
+  if (!set.hypotheses.length) return null;
+  const rows = set.hypotheses.map(item =>
+    item.id + ' [' + item.status + '] ' + item.claim +
+    (item.nextProbe ? ' next:' + item.nextProbe : '') +
+    (item.receiptIds?.length ? ' receipts:' + item.receiptIds.join(',') : '')
+  ).join('\n');
+  return [
+    'CAUSAL HYPOTHESES (journal-derived; not permission and not proof):',
+    'Identity: ' + [
+      set.identity.repository ? 'repository ' + set.identity.repository : null,
+      set.identity.commitSha ? 'commit ' + set.identity.commitSha : null,
+      Number.isSafeInteger(set.identity.workspaceRevision) ? 'workspace revision ' + set.identity.workspaceRevision : null
+    ].filter(Boolean).join(', ') + '.',
+    rows,
+    set.refutedIds.length ? 'Refuted: ' + set.refutedIds.join(', ') + '. Do not reuse a refuted path or patch as the current cause.' : 'Refuted: none.',
+    set.nextProbe ? 'Next probe: ' + set.nextProbe + '.' : null,
+    set.twin ? 'Mission Twin snapshot: ' + set.twin + '. Twin support is not independent confirmation.' : null,
+    set.perspective ? 'Perspective review: ' + set.perspective + '. Advisory only.' : null,
+    'A changed revision or commit invalidates supported or confirmed conclusions. Confirmation requires independent verification.'
+  ].filter(Boolean).join('\n');
+}
