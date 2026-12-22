@@ -94,3 +94,12 @@ test('corrupt prior journals are omitted from continuity evidence', async () => 
   });
   assert.deepEqual(receipts, []);
 });
+
+test('unavailable mission history does not prevent fresh execution or invent receipts', async () => {
+  const receipts = await loadPriorMissionReceipts({ projectId: 'a'.repeat(32), missionId: 'mission-1', coordinator: {
+    async listMissionEvents() { throw new Error('temporarily unavailable'); },
+    async listJournalEntries() { assert.fail('must not read unknown journals'); }
+  } });
+  assert.deepEqual(receipts, []);
+  assert.equal(Object.isFrozen(receipts), true);
+});
