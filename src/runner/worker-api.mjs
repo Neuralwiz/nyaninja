@@ -5389,7 +5389,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     projectFeedback: async (rows, revision) => {
       const product = productRealityFeedback(rows, revision);
       if (product?.next === 'verify_changed_source') return product;
-      const base = engineering ? engineeringFeedback(rows, revision) : isGameWorkIntent(gameGoal)
+      const base = productTurn ? product : engineering ? engineeringFeedback(rows, revision) : isGameWorkIntent(gameGoal)
         ? gameFeedback(rows, revision, previousObservations.at(-1), gameRequirementContract?.digest)
         : product;
       if (base?.next === 'verify_changed_source') return base;
