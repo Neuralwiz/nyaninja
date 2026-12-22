@@ -15,7 +15,7 @@ import { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode
 export { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildPlayableArtifactEvent, buildArtifactStreamEvents };
 import { createAssetPackTool, serveAssetPackFile } from './asset-pack-integration.mjs';
 import { createProjectAssetDeleteTool } from './project-asset-tools.mjs';
-import { constructionFinishGuard, isModelDeliveryRequest } from '../core/construction-finish-guard.mjs';
+import { constructionFeedback, constructionFinishGuard, isModelDeliveryRequest } from '../core/construction-finish-guard.mjs';
 import { createChatAssetTools, chatAssetFromToolReceipts, chatAssetCapabilityNote } from '../core/chat-asset-tools.mjs';
 import { normalizeCreativeStudioComposition } from '../core/creative-studio-composition.mjs';
 import { createWebScaffoldTool } from './web-studio-integration.mjs';
@@ -5438,10 +5438,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         } catch {}
       }
       const current = observation ?? base?.observationChain ?? null;
-      if (!base && !current) return null;
-      if (!current) return base;
+      const construction = constructionFeedback(rows, policyMessage);
+      if (!base && !current && !construction) return null;
+      if (!current && !construction) return base;
       const { observationChain, ...rest } = base ?? { revision };
-      return { ...rest, observation: current };
+      return { ...rest, ...(current ? { observation: current } : {}), ...(construction ? { construction } : {}) };
     },
     capabilityGraph: runtime.getCapabilityGraph({ gameplay: Boolean(executionAgent && projectCoordinator &&
       missionId && isGameWorkIntent(gameGoal) && typeof projectCoordinator.attestGameplayObservation === 'function') }),
