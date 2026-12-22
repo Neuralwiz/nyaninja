@@ -81,16 +81,19 @@ export function rankCognitiveAttention({ signals, currentFocusId = null, maxFocu
     a.id.localeCompare(b.id)
   );
   const interrupt = ranked.find(item => item.interruptEligible) ?? null;
-  const focus = interrupt ?? ranked.find(item => item.id === currentFocusId) ??
-    ranked.find(item => item.score >= 45) ?? null;
+  const current = ranked.find(item => item.id === currentFocusId) ?? null;
+  // Hysteresis prevents minor score changes from thrashing executive focus.
+  const challenger = current && ranked.find(item => item.id !== current.id &&
+    item.observedEvidenceCount > 0 && item.score >= 45 && item.score >= current.score + 15);
+  const focus = interrupt ?? challenger ?? current ?? ranked.find(item => item.score >= 45) ?? null;
   const remaining = ranked.filter(item => item.id !== focus?.id);
-  if (focus && !interrupt) {
+  if (focus && !interrupt && !challenger) {
     // When the current focus wins, keep it visibly ahead of unrelated work.
     remaining.sort((a, b) =>
       Number(b.id === currentFocusId) - Number(a.id === currentFocusId) ||
       b.score - a.score || a.id.localeCompare(b.id)
     );
-  } else if (focus && interrupt) {
+  } else if (focus && (interrupt || challenger)) {
     // A verified interrupt takes focus, but preserve the previous focus as the
     // first follow-up so the executive can resume it after handling the interrupt.
     remaining.sort((a, b) =>
@@ -113,6 +116,8 @@ export function rankCognitiveAttention({ signals, currentFocusId = null, maxFocu
     policy: Object.freeze({
       maxFocus,
       currentFocusRetained: Boolean(focus && focus.id === currentFocusId && !interrupt),
+      focusSwitchReason: interrupt ? 'observed_interrupt' : challenger ? 'material_observed_priority_change' : current ? 'retain_focus' : 'initial_selection',
+      focusSwitchMargin: 15,
       interruptRequiresObservedEvidence: true,
       modelMayOverridePolicy: false,
       actionTaken: false
