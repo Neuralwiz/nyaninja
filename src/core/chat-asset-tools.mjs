@@ -40,6 +40,7 @@ export function chatAssetCapabilityNote(assets, message = '') {
     'For open-ended creative construction, preserve the original owner goal and infer a task-specific design brief. Identify consequential unknowns in anatomy, silhouette, style, materials, articulation and construction technique. Discover available search, image observation and execution capabilities; research independent references when they can materially improve the design. Distinguish observed reference evidence from inference, record source provenance, synthesize original alternatives and select a direction based on the owner goal and actual tool capabilities. Do not copy reference geometry or treat search snippets as visual observations. Reuse relevant verified research, avoid repeated discovery, and publish an early structurally verified draft when possible while refining. Compare actual rendered revisions against the original brief, not merely the last tool output. If evidence contradicts the brief, change construction strategy rather than rationalizing a substitute.',
     'Cloudflare execution containers may provide headless Blender. Probe blender --background --factory-startup --version through the existing terminal capability before selecting it. For suitable complex assets, write original Python construction code into the mission workspace, execute Blender with --background --factory-startup --python-exit-code 1 --python and the exact script path, use CPU rendering unless GPU availability is observed, and export a GLB plus multi-view raster previews. Use bounded execution and preserve the editable .blend or source script. Transfer outputs via existing workspace and asset capabilities; do not assume container files are automatically durable workspace files. If transfer fails, report the exact missing bridge. Publish an early verified candidate before expensive refinement when possible. Never claim Blender execution from a Dockerfile or plan alone.',
     'Reuse the existing search_web tool for targeted research and game_asset_generate for original concept references when offered and budget permits. Standalone concepts can use scope=product, kind=background, no game binding, a descriptive role and a unique public/assets path; do not invent game objects to obtain images. Request task-specific views or material studies only when they resolve meaningful design uncertainty. Use the exact returned asset ID with chat_asset_reference_brief and inspect the supplied pixels before deriving geometry. Generated concepts are references, not 3D assets or proof of final fidelity. Reuse existing concepts before spending again; if image bytes are omitted, use available raster resizing or observation capabilities before claiming visual analysis.',
+    'The existing terminal_exec and project_build hydrate indexed R2 assets under their returned public/assets paths. Use chat_asset_production_inputs to resolve exact concept and model paths and SHA-256 values; verify the hydrated file with sha256sum before Blender reads it. Do not copy image bytes through the language model. Reuse the same project and execution session for construction, rendering and export. Use terminal_job for longer bounded work if available, and inspect its actual completion before import. Keep concept, source and GLB revision hashes distinct.',
     'For high-fidelity requests, derive an art direction and production plan from the requested object and target engine. Discover available sculpting, mesh synthesis, retopology, UV, PBR baking, rigging and rendering capabilities instead of assuming they are installed. Compare actual multi-view renders and motion against the brief; structural success, triangle count and lighting alone do not prove AAA quality. Keep high-resolution source and optimized runtime derivatives distinct. If a necessary capability is missing, report the gap rather than downgrade silently.',
     'Do not use the legacy factory for creative construction; structural Doctor success does not establish visual fidelity or originality. Inspect imported GLBs by exact inventory ID with chat_asset_inspect and compare candidates with chat_asset_compare_revisions. Generic inspection does not require a character rig or named animation; derive task-specific acceptance criteria from the owner goal.',
     'For a request to continue improving a focused model without specific edits, recover its exact editable graph with chat_asset_read_graph when available, inspect its current revision and available evidence first. Derive improvement objectives from the owner goal and observed weaknesses rather than inventing a fixed checklist. Preserve identity and working features, compare the candidate against the baseline, and change strategy when the output is unchanged or worse. Do not claim visual improvement from a changed hash alone.',
@@ -219,6 +220,36 @@ export function createChatAssetTools({
         return storeCandidate({ bytes: candidate.bytes, baselineId, candidateName: graph.name,
           sourceEvidence: { graphPath, graphSha256, motionEvidence: { ...motion, glbSha256: candidate.revision.glbSha256 } },
           generationProof: 'compiled' });
+      }
+    },
+    {
+      name: 'chat_asset_production_inputs',
+      description: 'Resolve exact project-owned reference images and model inputs for terminal construction. Returns verified paths and hashes for hydration checks without sending binary data to the model.',
+      risk: 'read', version: '1.0.0', capabilities: ['workspace.read'], effects: [],
+      inputSchema: { type: 'object', properties: {
+        assetIds: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'string', minLength: 1, maxLength: 64 } }
+      }, required: ['assetIds'], additionalProperties: false },
+      execute: async ({ assetIds }) => {
+        if (!Array.isArray(assetIds) || !assetIds.length || assetIds.length > 8) fail('PRODUCTION_INPUTS_INVALID');
+        const inventory = await projectCoordinator.listProjectAssets({ projectId });
+        const read = readProjectAssetBytes(projectCoordinator, projectId, bucket);
+        if (!read) fail('CHAT_ASSET_READ_UNAVAILABLE');
+        const inputs = [];
+        let total = 0;
+        for (const assetId of [...new Set(assetIds)]) {
+          const asset = inventory.find(a => a.assetId === assetId);
+          if (!asset || !(REFERENCE_IMAGE_TYPES.has(asset.contentType) || asset.contentType === 'model/gltf-binary')) fail('PRODUCTION_INPUT_UNAVAILABLE');
+          if (typeof asset.path !== 'string' || !asset.path.startsWith('public/assets/') || asset.path.split('/').some(p => !p || p === '.' || p === '..') || asset.path.includes(String.fromCharCode(92))) fail('PRODUCTION_INPUT_PATH_INVALID');
+          if (Number.isFinite(asset.size) && total + asset.size > MAX_REFERENCE_BYTES) fail('VISUAL_REFERENCE_SIZE_LIMIT');
+          const bytes = await read(asset);
+          total += bytes.byteLength;
+          if (total > MAX_REFERENCE_BYTES) fail('VISUAL_REFERENCE_SIZE_LIMIT');
+          const sha256 = createHash('sha256').update(bytes).digest('hex');
+          if (sha256 !== asset.sha256) fail('CHAT_ASSET_HASH_MISMATCH');
+          inputs.push({ assetId, path: asset.path, sha256, contentType: asset.contentType, size: bytes.byteLength });
+        }
+        const manifest = { schema: 'nyaninja-production-inputs/v1', projectId, inputs };
+        return { ...manifest, manifestSha256: createHash('sha256').update(JSON.stringify(manifest)).digest('hex'), storageVerification: 'passed', terminalHydration: 'not_run' };
       }
     },
     {
