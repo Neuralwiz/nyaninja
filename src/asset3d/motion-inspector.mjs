@@ -1,0 +1,39 @@
+import {readGlb, readAccessor, sampleNodePose} from '../../demo/studio/asset3d/asset-gltf-core.js';
+// Measure the exported artifact, not the model's description of its motion.
+export function inspectMotion(bytes,{samples=33}={}){
+ if(!Number.isInteger(samples)||samples<3||samples>65)throw Error('MOTION_SAMPLE_LIMIT');
+ const {doc,bin}=readGlb(bytes);
+ const nodes=doc.nodes||[],animations=doc.animations||[];
+ if(nodes.length>128||animations.length>16)throw Error('MOTION_COMPLEXITY_LIMIT');
+ const joints=[...new Set((doc.skins||[]).flatMap(s=>s.joints||[]))];
+ const reports=[];
+ for(let index=0;index<animations.length;index++){
+  const clip=animations[index];
+  if(clip.samplers.length>129||clip.channels.length>129)throw Error('MOTION_COMPLEXITY_LIMIT');
+  const duration=Math.max(0,...clip.samplers.map(s=>{
+   const a=doc.accessors[s.input];
+   if(a?.type!=='SCALAR'||a.componentType!==5126||a.count>120)throw Error('MOTION_TIME_ACCESSOR_INVALID');
+   const times=readAccessor(doc,bin,s.input);
+   for(let i=0;i<times.length;i++)if(!Number.isFinite(times[i])||times[i]<0||(i&&times[i]<=times[i-1]))throw Error('MOTION_TIME_INVALID');
+   return times[times.length-1];
+  }));
+  if(!Number.isFinite(duration)||duration<=0||duration>12){reports.push({name:clip.name,status:'not_run',reason:'duration_unavailable'});continue;}
+  const cache=new Map(),frames=[];
+  for(let i=0;i<samples;i++){
+   const pose=sampleNodePose(doc,bin,index,duration*i/(samples-1),cache);
+   const frame=joints.map(j=>pose.position[j]);
+   if(frame.some(p=>!p||p.some(x=>!Number.isFinite(x))))throw Error('MOTION_NONFINITE');
+   frames.push(frame);
+  }
+  const distance=(a,b)=>Math.hypot(...a.map((x,k)=>x-b[k]));
+  const dt=duration/(samples-1);
+  const metrics=joints.map((node,j)=>{
+   const path=frames.slice(1).map((f,i)=>distance(f[j],frames[i][j]));
+   let acceleration=0;
+   for(let i=2;i<frames.length;i++)acceleration=Math.max(acceleration,Math.hypot(...frames[i][j].map((x,k)=>x-2*frames[i-1][j][k]+frames[i-2][j][k]))/(dt*dt));
+   return {node,name:nodes[node]?.name??String(node),travel:path.reduce((a,b)=>a+b,0),peakSpeed:Math.max(0,...path)/dt,peakAcceleration:acceleration,loopGap:distance(frames[0][j],frames.at(-1)[j])};
+  });
+  reports.push({name:clip.name,status:joints.length?'measured':'not_run',duration,samples,metrics});
+ }
+ return {status:reports.some(r=>r.status==='measured')?'measured':'not_run',clips:reports,visualQuality:'not_run',physicalValidity:'not_run'};
+}
