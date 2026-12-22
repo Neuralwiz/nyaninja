@@ -116,7 +116,10 @@ export function isRepositoryEngineeringRequest(message = '') {
   const value = String(message ?? '');
   const namedRepoWork = /(?:\b(?:repo(?:sitory|t)?|github|codebase|kodbas\w*|källkod\w*|source code)\b|\bnyaninja\b)/i.test(value) &&
     /\b(?:undersök\w*|granska\w*|analysera\w*|fixa\w*|reparera\w*|utveckla\w*|optimera\w*|testa\w*|implementera\w*|inspect|investigate|review|analyze|fix|repair|develop|refactor|implement|test|debug)\b/i.test(value);
-  return namedRepoWork || isEngineeringDefectReport(value);
+  const explicitRepositoryRead = /\b(?:github|repo(?:sitory|t)?)\b/i.test(value) &&
+    /\b(?:kontrollera\w*|hämta\w*|lista\w*|check|fetch|list|get)\b/i.test(value) &&
+    /\b(?:commit\w*|pull requests?|branch\w*|gren\w*|identitet|identity|anslutning\w*|connection|ci|main)\b/i.test(value);
+  return namedRepoWork || explicitRepositoryRead || isEngineeringDefectReport(value);
 }
 
 /** Own-product source work targets Neuralwiz/nyaninja, not the current Studio workspace. */
