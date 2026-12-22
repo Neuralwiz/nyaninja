@@ -5149,6 +5149,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         research: Boolean(projectCoordinator && missionId && missionRunStarted)
       }) : []),
       gameProductionGuidance({ slotRequested, newGame: newGameCreation }),
+      ...(!slotRequested ? ['SLOT_GAME_MODE_NOT_REQUESTED: Slot-specific tools are unavailable in this run. Do not invoke them or infer a slot-game task from unrelated game or news requests.'] : []),
       webProductionGuidance(),
       ...(executionAgent && projectCoordinator && /\b(?:codebase|repository|refactor|debug|kodbas\w*|felsök\w*|omstrukturera|arkitektur|kodförbättring\w*)\b/i.test(policyMessage) ? [engineeringProductionGuidance()] : []),
       'When a game needs multiple related visual assets, prefer game_asset_generate_set over a long chain of isolated image calls. Each set contains two or three items and applies one deliberate shared art direction plus specific per-asset subject prompts. Use referenceAssetId only when a new asset should preserve the identity or visual construction of an earlier character/creature/prop; use independent generation for unrelated environments and objects. Keep the set purposeful, inspect returned asset hashes and bindings, wire the actual game code to generated paths, create verified animation sequences where needed, then rebuild and inspect the exact artifact. The set tool creates real images; it does not automatically wire gameplay, synthesize motion, or prove artistic quality.',
