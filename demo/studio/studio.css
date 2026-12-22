@@ -2508,15 +2508,23 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
   .studio.studio-open .workspace-tabs { margin-right: 56px; margin-left: 8px; }
 }
 
-/* Native remote editor must follow the visual viewport independently of scene layout. */
+/* One viewport owner: the scene is fixed in layout viewport coordinates.
+   Its child fills the scene rather than establishing another fixed origin. */
+html.keyboard-open .studio .scene:has(.project-preview.active.browser-live) {
+  position: fixed !important;
+  inset: auto 0 auto 0 !important;
+  top: var(--vvtop, 0px) !important;
+  height: var(--vvh, 100dvh) !important;
+  max-height: var(--vvh, 100dvh) !important;
+  min-height: 0;
+  transform: none !important;
+  box-sizing: border-box;
+}
 html.keyboard-open .studio .scene:has(.project-preview.active.browser-live) .project-preview.active.browser-live {
-  position: fixed;
-  inset: auto;
-  top: var(--vvtop, 0px);
-  left: 0;
-  right: 0;
-  height: var(--vvh, 100dvh);
-  max-height: var(--vvh, 100dvh);
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  max-height: 100%;
   min-height: 0;
   box-sizing: border-box;
   grid-template-rows: auto minmax(0, 1fr) auto;
