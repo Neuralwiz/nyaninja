@@ -459,3 +459,16 @@ test('workspace overview never launches a saved game or preview', () => {
   run(() => ({}), () => ({hidden:false}), value => calls.push(value));
   assert.deepEqual(calls, ['files','progress']);
 });
+
+
+test('saved game autoplay is scoped to the explicitly selected project', () => {
+  const line = source.split('\n').find(value => value.startsWith('try{const autoplay=Number('));
+  const run = new Function('sessionStorage','projectId','setTimeout','showProjectPreview',line);
+  for (const owner of ['other','current']) {
+    const values = new Map([['nyaninja.autoplay','7'],['nyaninja.autoplay-project',owner]]);
+    const calls = [];
+    run({getItem:key=>values.get(key)??null,removeItem:key=>values.delete(key)},'current',fn=>fn(),(...args)=>calls.push(args));
+    assert.equal(calls.length,owner==='current'?1:0);
+    assert.equal(values.size,0);
+  }
+});
