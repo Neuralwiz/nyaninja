@@ -4720,7 +4720,7 @@ test('a chat model turn is stored and is not scored as an unverified game', asyn
   journalRows.clear(); idempotencyRows.clear(); checkpointRows.clear();
   globalThis.fetch = chatAssetOperatorFetch('chat_asset_produce', {
     brief: 'Skapa en riktigt snygg modell av en slutboss som skulle passa i ett Diablo-liknande spel.',
-    action: 'create'
+    action: 'create', recipePrototype: true
   }, 'The Abyssal Sovereign är sparad som en riggad modell.', calls);
   try {
     const res = await handleRepairControlRequest(new Request('https://repair.example/api/chat', {
@@ -4769,7 +4769,7 @@ test('an asset follow-up still revises the focused model after an unrelated miss
     calls.count = 0; calls.bodies = [];
     globalThis.fetch = chatAssetOperatorFetch('chat_asset_produce', {
       brief: 'Skapa en riktigt snygg modell av en slutboss som skulle passa i ett Diablo-liknande spel.',
-      action: 'create'
+      action: 'create', recipePrototype: true
     }, 'The Abyssal Sovereign är sparad som en riggad modell.', calls);
     const created = await chat('a'.repeat(32), 'Skapa en riktigt snygg modell av en slutboss som skulle passa i ett Diablo-liknande spel.', 'chat-asset-followup-create-01');
     const createdStream = await created.text();
@@ -4796,7 +4796,7 @@ test('an asset follow-up still revises the focused model after an unrelated miss
     calls.count = 0; calls.bodies = [];
     globalThis.fetch = chatAssetOperatorFetch('chat_asset_produce', {
       brief: 'Gör honom dubbelt så stor och ge honom fyra armar.',
-      action: 'modify'
+      action: 'modify', recipePrototype: true
     }, 'Modellen är reviderad.', calls);
     const revised = await chat('c'.repeat(32), 'Gör honom dubbelt så stor och ge honom fyra armar.', 'chat-asset-followup-revise-01');
     const revisedStream = await revised.text();
@@ -4844,7 +4844,7 @@ test('a stored chat model is bound into the matching open game without claiming 
   const createCalls = { count: 0, bodies: [] };
   globalThis.fetch = chatAssetOperatorFetch('chat_asset_produce', {
     brief: 'Skapa en riktigt snygg modell av en slutboss som skulle passa i ett Diablo-liknande spel.',
-    action: 'create'
+    action: 'create', recipePrototype: true
   }, 'The Abyssal Sovereign är sparad.', createCalls);
   try {
     const created = await handleRepairControlRequest(new Request('https://repair.example/api/chat', {
@@ -4925,7 +4925,7 @@ test('a bind request that also asks to continue developing stays on the Operator
     const createCalls = { count: 0, bodies: [] };
     globalThis.fetch = chatAssetOperatorFetch('chat_asset_produce', {
       brief: 'Skapa en riktigt snygg modell av en slutboss som skulle passa i ett Diablo-liknande spel.',
-      action: 'create'
+      action: 'create', recipePrototype: true
     }, 'The Abyssal Sovereign är sparad.', createCalls);
     const created = await handleRepairControlRequest(new Request('https://repair.example/api/chat', {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-nyaninja-project-key': projectAccessKey, 'cf-connecting-ip': '198.51.100.145' },
