@@ -3491,10 +3491,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         : output?.status === 'released'
           ? 'The owner finished in the browser and replied (this is the owner speaking, an instruction): ' + JSON.stringify(output.ownerMessage) +
             '. The same persistent browser session is still open. Take browser_snapshot now and continue the mission from where you paused; do not ask again unless a new login or secret is needed.' +
-            ' Post-handoff verification: ' + JSON.stringify(output.verification ? { status: output.verification.status, cleared: output.verification.cleared, reason: output.verification.reason, afterState: output.verification.afterState, afterUrl: output.verification.afterUrl } : { status: 'not_run' }) +
-            (output.verification?.cleared
-              ? '. Blocker verified cleared on the active tab.'
-              : '. Blocker still appears present after handoff. Inspect with browser_snapshot before deciding whether to adapt or report the exact remaining blocker; do not loop blindly.')
+            (output.verification
+              ? ' Post-handoff verification: ' + JSON.stringify({ status: output.verification.status, cleared: output.verification.cleared, reason: output.verification.reason, afterState: output.verification.afterState, afterUrl: output.verification.afterUrl }) +
+                (output.verification.cleared
+                  ? '. Blocker verified cleared on the active tab.'
+                  : '. Blocker still appears present after handoff. Inspect with browser_snapshot before deciding whether to adapt or report the exact remaining blocker; do not loop blindly.')
+              : '')
         : output?.status === 'unavailable'
           ? 'No browser handoff was started. Live View is unavailable for the active tab (' + String(output.reason ?? 'BROWSER_SESSION_NOT_ACTIVE') + '). No link was opened and the owner is not waiting. Do not claim a handoff occurred, do not ask the owner to perform the delegated dashboard task manually, and stop with this exact blocker.'
         : output?.status === 'failed'
