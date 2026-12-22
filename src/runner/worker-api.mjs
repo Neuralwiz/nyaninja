@@ -15,6 +15,7 @@ import { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode
 export { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildPlayableArtifactEvent, buildArtifactStreamEvents };
 import { createAssetPackTool, serveAssetPackFile } from './asset-pack-integration.mjs';
 import { createProjectAssetDeleteTool } from './project-asset-tools.mjs';
+import { constructionFinishGuard, isModelDeliveryRequest } from '../core/construction-finish-guard.mjs';
 import { createChatAssetTools, chatAssetFromToolReceipts, chatAssetCapabilityNote } from '../core/chat-asset-tools.mjs';
 import { normalizeCreativeStudioComposition } from '../core/creative-studio-composition.mjs';
 import { createWebScaffoldTool } from './web-studio-integration.mjs';
@@ -5444,7 +5445,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     },
     capabilityGraph: runtime.getCapabilityGraph({ gameplay: Boolean(executionAgent && projectCoordinator &&
       missionId && isGameWorkIntent(gameGoal) && typeof projectCoordinator.attestGameplayObservation === 'function') }),
-    finishGuard: resourcePlan.promptScope === 'simple' ? null : async (rows, context) => {
+    finishGuard: resourcePlan.promptScope === 'simple' && !isModelDeliveryRequest(policyMessage) ? null : async (rows, context) => {
+      const constructionGuard = constructionFinishGuard(rows, { goal: policyMessage, available: Boolean(registry.get('chat_asset_compile_graph')) });
+      if (constructionGuard) return constructionGuard;
       const sourceGuard = sourceInvestigationFinishGuard(rows);
       if (sourceGuard) return sourceGuard;
       if (engineering) {
