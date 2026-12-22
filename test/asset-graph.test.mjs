@@ -43,3 +43,22 @@ test('creation pipeline binds DNA and measured motion to the committed revision'
   g.primitives[0].q=q;assert.throws(()=>compileAssetGraph(g),/ASSET_GRAPH_INVALID/);
  }
 });
+
+test('vault recovers exact construction graph and rejects corrupted storage',async()=>{
+ const {createAssetVault}=await import('../src/asset3d/asset-vault.mjs');
+ const {createAssetGraphTool}=await import('../src/asset3d/asset-graph-tool.mjs');
+ const blobs=new Map(),records=new Map();let head=null;
+ const bucket={put:async(k,b)=>{blobs.set(k,new Uint8Array(b).slice());},get:async k=>{const b=blobs.get(k);return b?{size:b.length,arrayBuffer:async()=>b.slice().buffer}:null;}};
+ const coordinator={readAssetHead:async()=>head,readAssetRevision:async({versionId})=>records.get(versionId),commitAssetHead:async record=>{head=record.revision;records.set(head.versionId,record);return {...head,committed:true};}};
+ const store=createAssetVault({projectId:'test-project',bucket,coordinator});
+ const tool=createAssetGraphTool({projectId:'test-project',store,validateBytes:async()=>({issues:{numErrors:0,numWarnings:0,messages:[],truncated:false}})});
+ const original=graph();const result=await tool.execute({assetId:'machine',expectedParent:null,graph:original});
+ const query={projectId:'test-project',assetId:'machine',versionId:result.revision.versionId};
+ const recovered=await store.readGraph(query);assert.deepEqual(recovered.graph,original);assert.deepEqual(recovered.revision,result.revision);
+ recovered.graph.name='revised machine';
+ const next=await tool.execute({assetId:'machine',expectedParent:query.versionId,graph:recovered.graph});
+ assert.equal(next.revision.parentVersionId,query.versionId);assert.deepEqual((await store.readGraph(query)).graph,original);
+ await assert.rejects(store.readGraph({...query,projectId:'other'}),/ASSET_SCOPE_MISMATCH/);
+ const key='asset3d/v1/test-project/machine/'+query.versionId+'.json';blobs.get(key)[0]^=1;
+ await assert.rejects(store.readGraph(query),/ASSET_DIGEST_MISMATCH/);
+});
