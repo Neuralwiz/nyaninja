@@ -1,0 +1,50 @@
+// Open-ended, bounded graph compiler using the original Ninja SDF engine.
+// No archetype selection, executable model code, or external dependencies.
+import { FORGE_KIT, exportGlb } from './ninja-factory.ts';
+import type { FactoryAsset, ForgePrim, Vec3, MaterialDef, Joint, AnimationClipData } from './ninja-factory.ts';
+
+export interface AssetGraph {
+ schema: 'nyaninja.asset-graph/v1';
+ name: string;
+ cell: number;
+ materials: MaterialDef[];
+ joints: Joint[];
+ primitives: ForgePrim[];
+ clips: {name:string; duration:number; tracks:{joint:number; euler:Vec3[]}[]}[];
+}
+const fail=(reason:string):never=>{throw new Error('ASSET_GRAPH_INVALID: '+reason);};
+const finite=(n:unknown,min:number,max:number):n is number=>typeof n==='number'&&Number.isFinite(n)&&n>=min&&n<=max;
+const vec=(v:unknown,min:number,max:number):v is Vec3=>Array.isArray(v)&&v.length===3&&v.every(n=>finite(n,min,max));
+const name=(v:unknown)=>typeof v==='string'&&v.length>0&&v.length<=80;
+export function compileAssetGraph(g:AssetGraph):Uint8Array {
+ if(!g||g.schema!=='nyaninja.asset-graph/v1'||!name(g.name)||!finite(g.cell,.025,.25))fail('header');
+ if(!Array.isArray(g.materials)||!g.materials.length||g.materials.length>32||!Array.isArray(g.joints)||g.joints.length>96||!Array.isArray(g.primitives)||!g.primitives.length||g.primitives.length>128||!Array.isArray(g.clips)||g.clips.length>16)fail('limits');
+ for(const m of g.materials)if(!m||!name(m.name)||!vec(m.color,0,1)||!finite(m.metallic,0,1)||!finite(m.roughness,0,1)||(m.emissive!==undefined&&!vec(m.emissive,0,1))||(m.alpha!==undefined&&!finite(m.alpha,0,1)))fail('material');
+ const names=new Set<string>();
+ g.joints.forEach((j,i)=>{if(!j||!name(j.name)||names.has(j.name)||!vec(j.head,-8,8)||!Number.isInteger(j.parent)||(i===0?j.parent!==-1:j.parent<0||j.parent>=i))fail('joint hierarchy');names.add(j.name);});
+ let lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinity,-Infinity],solid=0;
+ for(const p of g.primitives){
+  if(!p||!Number.isInteger(p.joint)||p.joint<0||p.joint>=Math.max(1,g.joints.length)||!Number.isInteger(p.material)||p.material<0||p.material>=g.materials.length||!finite(p.k,0,.06)||(p.sub!==undefined&&typeof p.sub!=='boolean'))fail('primitive binding');
+  let a:Vec3,b:Vec3,r:Vec3;
+  if(p.kind==='capsule'){if(!vec(p.a,-8,8)||!vec(p.b,-8,8)||!finite(p.ra,.02,3)||!finite(p.rb,.02,3))fail('capsule');a=p.a;b=p.b;r=[Math.max(p.ra,p.rb),Math.max(p.ra,p.rb),Math.max(p.ra,p.rb)];}
+  else if(p.kind==='ellipsoid'){if(!vec(p.c,-8,8)||!vec(p.r,.02,3))fail('ellipsoid');a=b=p.c;r=p.r;}
+  else if(p.kind==='box'){if(!vec(p.c,-8,8)||!vec(p.h,.02,3)||!finite(p.round,0,Math.min(...p.h))||p.q!==undefined)fail('box');a=b=p.c;r=p.h;}
+  else fail('unknown primitive');
+  if(!p.sub){solid++;for(let k=0;k<3;k++){lo[k]=Math.min(lo[k],a[k]-r[k]-.06,b[k]-r[k]-.06);hi[k]=Math.max(hi[k],a[k]+r[k]+.06,b[k]+r[k]+.06);}}
+ }
+ if(!solid||hi.reduce((n,v,k)=>n*(Math.ceil((v-lo[k])/g.cell)+1),1)>400000)fail('voxel budget');
+ const clips:AnimationClipData[]=g.clips.map(c=>{
+  if(!c||!name(c.name)||!finite(c.duration,.1,12)||!g.joints.length||!Array.isArray(c.tracks)||!c.tracks.length||c.tracks.length>g.joints.length)fail('clip');
+  const count=c.tracks[0]?.euler?.length;
+  if(!Number.isInteger(count)||count<2||count>120)fail('keyframe budget');
+  const used=new Set<number>();
+  const tracks=c.tracks.map(t=>{if(!t||!Number.isInteger(t.joint)||t.joint<0||t.joint>=g.joints.length||used.has(t.joint)||!Array.isArray(t.euler)||t.euler.length!==count||!t.euler.every(v=>vec(v,-Math.PI*2,Math.PI*2)))fail('track');used.add(t.joint);return {joint:t.joint,rotations:new Float32Array(t.euler.flatMap(v=>FORGE_KIT.quatFromEuler(...v)))};});
+  return {name:c.name,duration:c.duration,fps:(count-1)/c.duration,loop:false,times:Float32Array.from({length:count},(_,i)=>i*c.duration/(count-1)),tracks,hips:new Float32Array(count*3),speed:0,events:[],tags:[]};
+ });
+ const part=FORGE_KIT.sculpt(g.name,g.primitives,g.cell,Math.max(1,g.joints.length));
+ if(!part.positions.length||!part.groups.some(x=>x.indices.length))fail('empty geometry');
+ const min:Vec3=[Infinity,Infinity,Infinity],max:Vec3=[-Infinity,-Infinity,-Infinity];
+ for(let i=0;i<part.positions.length;i++){const v=part.positions[i],k=i%3;if(!Number.isFinite(v))fail('nonfinite mesh');min[k]=Math.min(min[k],v);max[k]=Math.max(max[k],v);}
+ const asset:FactoryAsset={recipe:{kind:g.joints.length?'humanoid':'prop',seed:g.name,generator:'nyaninja-asset-graph',generatorVersion:1},rig:{id:'nyaninja-custom/v1',joints:g.joints,feet:[],hands:[]},materials:g.materials,parts:[part],clips,stats:{vertices:part.positions.length/3,triangles:part.groups.reduce((n,x)=>n+x.indices.length/3,0),bounds:{min,max},height:max[1]-min[1]}};
+ return exportGlb(asset);
+}
