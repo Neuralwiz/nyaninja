@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {buildWorldState} from './genesis-world-state.mjs';
 import {verifyBeamResult} from './genesis-beam-verifier.mjs';
 import {runBeamDiscovery} from './engineering-beam-discovery.mjs';
 import {runBeamScreening,createBeamScreeningTool} from './engineering-beam-tool.mjs';
@@ -57,4 +58,17 @@ export function verifyGenesisHistory(report){
   previous=generationSha256;best=entry.winner;lastGeneration=entry.generation;
  }
  return previous===report.historyHeadSha256&&hash(best)===hash(report.best)&&evaluations===report.evaluations;
+}
+
+export function projectGenesisWorld(projectId,report){
+ if(!verifyGenesisHistory(report)||!report.formulaCheck?.passed||!report.replayMatches)throw Error('GENESIS_WORLD_UNVERIFIED_REPORT');
+ const nodes=[{id:'contract',kind:'experiment_contract',sha256:report.contractSha256,dependencies:[]},{id:'initial',kind:'design',sha256:hash(report.initial),dependencies:[{id:'contract',sha256:report.contractSha256}]}];
+ let parent=nodes[1];
+ for(const g of report.history){
+  const node={id:'generation:'+g.generation,kind:'experiment_generation',sha256:g.generationSha256,dependencies:[{id:'contract',sha256:report.contractSha256},{id:parent.id,sha256:parent.sha256}]};
+  nodes.push(node);parent=node;
+ }
+ nodes.push({id:'selected-design',kind:'design',sha256:hash(report.best),dependencies:[{id:parent.id,sha256:parent.sha256}]});
+ nodes.push({id:'verification',kind:'analytical_verification',sha256:report.formulaCheck.verificationSha256,dependencies:[{id:'selected-design',sha256:hash(report.best)},{id:'contract',sha256:report.contractSha256}]});
+ return buildWorldState({projectId,nodes});
 }
