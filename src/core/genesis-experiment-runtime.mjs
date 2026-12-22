@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {buildDiscoveryAtlas} from './engineering-discovery-atlas.mjs';
 import {buildWorldState} from './genesis-world-state.mjs';
 import {verifyBeamResult} from './genesis-beam-verifier.mjs';
 import {runBeamDiscovery} from './engineering-beam-discovery.mjs';
@@ -12,7 +13,10 @@ export function evolveBeam({conditions,baseline,axes,generations=4,evaluationBud
  const initial=runBeamScreening({...conditions,candidates:[baseline]});
  if(!initial.results[0].feasible)throw Error('GENESIS_FEASIBLE_BASELINE_REQUIRED');
  let best=initial.results[0],evaluations=1,previousGenerationSha256=contractSha256;
- const history=[],all=[],seen=new Set([hash([best.widthM,best.heightM])]);
+ const metrics={massKg:'kg',stressPa:'Pa',deflectionM:'m',widthM:'m',heightM:'m'};
+ if(!Array.isArray(axes)||axes.length!==2||axes.some(a=>!a||!Object.hasOwn(metrics,a.metric)||metrics[a.metric]!==a.unit))throw Error('DISCOVERY_METRIC_INVALID');
+ const observation=(r,evidenceSha256)=>({id:r.id,evidenceSha256,coordinates:axes.map(a=>r[a.metric]),score:r.massKg,feasible:r.feasible});
+ const history=[],all=[observation(best,initial.evidenceSha256)],seen=new Set([hash([best.widthM,best.heightM])]);
  for(let g=0;g<generations&&evaluations<evaluationBudget;g++){
   const step=.2/2**g,candidates=[];
   for(const [w,h] of [[1-step,1],[1,1-step],[1-step,1+step],[1+step,1-step]]){
@@ -22,10 +26,11 @@ export function evolveBeam({conditions,baseline,axes,generations=4,evaluationBud
   }
   if(!candidates.length)continue;
   const result=runBeamDiscovery({conditions,baseline:{id:best.id,widthM:best.widthM,heightM:best.heightM},candidates,axes});
-  evaluations+=candidates.length;all.push(...candidates);
+  evaluations+=candidates.length;
   const winner=result.screening.results.filter(r=>r.feasible).sort((a,b)=>a.massKg-b.massKg||a.deflectionM-b.deflectionM)[0];
   const candidateChecks=result.screening.results.map(candidate=>verifyBeamResult(conditions,candidate));
   if(candidateChecks.some(check=>!check.passed))throw Error('GENESIS_CANDIDATE_VERIFICATION_FAILED');
+  all.push(...result.screening.results.slice(1).map(r=>observation(r,result.screening.evidenceSha256)));
   const check=verifyBeamResult(conditions,winner);
   if(!check.passed)throw Error('GENESIS_GENERATION_VERIFICATION_FAILED');
   const generation={generation:g,contractSha256,previousGenerationSha256,baseline:best,winner,candidates:result.screening.results,feedbackSha256:result.feedbackSha256,screeningSha256:result.screening.evidenceSha256,verificationSha256:check.verificationSha256,candidateVerificationSha256:hash(candidateChecks),evaluations};
@@ -33,11 +38,11 @@ export function evolveBeam({conditions,baseline,axes,generations=4,evaluationBud
   history.push({...generation,generationSha256:previousGenerationSha256});
   best=winner;
  }
- const final=all.length?runBeamDiscovery({conditions,baseline,candidates:all,axes}):null;
+ const atlas=buildDiscoveryAtlas({experimentSha256:contractSha256,axes,objective:'min',candidates:all});
  const replay=runBeamScreening({...conditions,candidates:[{id:best.id,widthM:best.widthM,heightM:best.heightM}]});
  const replayMatches=JSON.stringify(replay.results[0])===JSON.stringify(best);
  const formulaCheck=verifyBeamResult(conditions,best);
- const body={schema:'nyaninja/genesis-beam-evolution/v1',formulaCheck,contract,contractSha256,historyHeadSha256:previousGenerationSha256,initial:initial.results[0],best,evaluations,evaluationBudget,solverEvaluations:evaluations+history.length+(final?evaluations:0)+1,solverAccounting:'evaluationBudget limits unique designs; solverEvaluations includes repeated baseline, archive and replay',history,atlas:final?.atlas??null,replayMatches,replaySha256:replay.evidenceSha256,verification:'same_solver_replay',physicalValidation:'not_run',independentVerification:'not_run',globalOptimality:'not_established'};
+ const body={schema:'nyaninja/genesis-beam-evolution/v1',formulaCheck,contract,contractSha256,historyHeadSha256:previousGenerationSha256,initial:initial.results[0],best,evaluations,evaluationBudget,solverEvaluations:evaluations+history.length+1,solverAccounting:'evaluationBudget limits unique designs; solverEvaluations includes repeated baseline and replay; archive uses existing observations',history,atlas,replayMatches,replaySha256:replay.evidenceSha256,verification:'same_solver_replay',physicalValidation:'not_run',independentVerification:'not_run',globalOptimality:'not_established'};
  return {...body,evolutionSha256:hash(body)};
 }
 
