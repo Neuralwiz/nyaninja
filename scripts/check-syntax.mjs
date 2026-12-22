@@ -3,7 +3,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { SourceTextModule } from 'node:vm';
 
-const roots = process.argv.slice(2).length ? process.argv.slice(2) : ['src', 'scripts', 'test'];
+const roots = process.argv.slice(2).length ? process.argv.slice(2) : ['src', 'scripts', 'test', 'demo/studio/asset3d'];
 
 async function collectModules(root) {
   const entries = await readdir(root, { withFileTypes: true });
@@ -11,7 +11,7 @@ async function collectModules(root) {
   for (const entry of entries) {
     const path = join(root, entry.name);
     if (entry.isDirectory()) files.push(...await collectModules(path));
-    else if (entry.isFile() && path.endsWith('.mjs')) files.push(path);
+    else if (entry.isFile() && (path.endsWith('.mjs') || (path.replaceAll('\\', '/').startsWith('demo/studio/asset3d/') && path.endsWith('.js')))) files.push(path);
   }
   return files;
 }
