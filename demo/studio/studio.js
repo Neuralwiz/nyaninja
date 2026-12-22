@@ -555,11 +555,8 @@ let activeMissionId=(()=>{try{
   localStorage.setItem(missionConfirmationKey,requestedStartupMissionId);
   return requestedStartupMissionId;
  }
- if(requestedStartupMissionId)setMissionLocation(prior&&confirmed===prior?prior:null);
- if(prior&&confirmed===prior&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(prior)){
-  setMissionLocation(prior);
-  return prior;
- }
+ if(requestedStartupMissionId)setMissionLocation(null);
+ // A bare URL is the landing page; retain saved history without opening it.
  if(prior&&confirmed!==prior){localStorage.removeItem(missionStorageKey);localStorage.removeItem(missionConfirmationKey);}
 }catch{}return null;})();
 /** A paid model run always belongs to a real Mission, including the first chat turn
@@ -2290,7 +2287,7 @@ async function consumeChatResponse(response,{missionId,attach=null,lockMission=f
    if(typeof payload.missionId==="string"&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(payload.missionId)){
     if(lockMission&&missionId&&payload.missionId!==missionId)return;
     const changed=activeMissionId!==payload.missionId;
-    activeMissionId=payload.missionId;announceMissionReplayContext();try{localStorage.setItem(missionStorageKey,activeMissionId);localStorage.setItem(missionConfirmationKey,activeMissionId);}catch{}
+    activeMissionId=payload.missionId;setMissionLocation(activeMissionId);announceMissionReplayContext();try{localStorage.setItem(missionStorageKey,activeMissionId);localStorage.setItem(missionConfirmationKey,activeMissionId);}catch{}
     if(changed)renderMissionLibrary();
     window.nyaNinjaRememberWorkspaceActive?.();
    }
@@ -4018,7 +4015,7 @@ function sharedChatMark(payload){
  return [messages.length,last.id||"",String(last.content||"").length,payload?.pendingRun?.status||"",payload?.pendingRun?.runId||"",payload?.mission?.updatedAt||"",payload?.mission?.state||""].join(":");
 }
 async function followSharedWorkspace(){
- if(sharedFollowBusy||!studioIdleForSharedFollow())return;
+ if(sharedFollowBusy||!activeMissionId||!studioIdleForSharedFollow())return;
  const snap=window.nyaNinjaWorkspaceSnapshot?.();
  if(!snap?.paired&&!snap?.account)return;
  const nextProject=snap.active?.projectId;
