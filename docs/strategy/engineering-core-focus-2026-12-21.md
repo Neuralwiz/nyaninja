@@ -43,7 +43,7 @@ Reuse the existing path. Repair and connect gaps; do not invent parallel stages.
 
 | Stage | Canonical home | Current authority |
 |---|---|---|
-| Owner intent | Studio chat → `runNyaNinjaChat` / `chat-policy.mjs` | Live when Worker + credentials are configured |
+| Owner intent | Studio chat → `runNyaNinjaChat` / `chat-policy.mjs` | Source path implemented; live availability requires deployed revision, credentials and smoke evidence |
 | Project / Mission identity | Project Durable Object + mission events | Durable when receipt signing and project key exist |
 | Context / working memory | Mission events, project memory, `update_plan`, checkpoints | Connected; cross-run lessons still weak |
 | Planning | Agent-loop `update_plan` | Production coding planner. Committed Mission DAG remains conditional on bindings |
@@ -53,7 +53,7 @@ Reuse the existing path. Repair and connect gaps; do not invent parallel stages.
 | Recovery | `chat-mission-recovery`, checkpoints, stall detection, live-run host | Owner-message / grant continuation; alarm auto-resume still open (#134) |
 | Learning | Project memory lessons, causal lesson schema, experience consolidation | Observation-heavy; next-mission tool choice still weakly affected |
 
-## Integration gaps (evidence-backed)
+## Integration gaps (decision baseline; recheck before implementation)
 
 Severity reflects impact on autonomous coding of real repositories, including NyaNinja itself.
 
@@ -69,6 +69,8 @@ Severity reflects impact on autonomous coding of real repositories, including Ny
 | P2 | `worker-api.mjs` still owns chat composition | ~8.8k lines | Extract factories per `mission-core-integration-map.md`; no second runtime |
 
 ## Immediate execution order
+
+Recheck issue state, current source and open PRs before acting on dated gap references. Do not recreate a capability already merged or treat a pending PR as deployed.
 
 1. Lock this focus in README / AGENTS and stop speculative feature expansion.
 2. Harden intent → tool catalog continuity for real engineering follow-ups.
@@ -95,7 +97,7 @@ Missing evidence remains `not_run`. Model prose is never success.
 ## Production path
 
 - Branch of record: `main`
-- Required deploy gate: GitHub Actions job `verify` on the exact head SHA
+- Required deploy gate: exact-head `verify` plus applicable latest main workflows, enforced by `scripts/await-github-ci.mjs`
 - Deployer: Cloudflare Workers Builds for Worker `nyaninja-repair-control`
 - Live check: `GET /health` tag must equal the deployed commit
 - Docs-only commits must not consume CI or create a new Worker version
