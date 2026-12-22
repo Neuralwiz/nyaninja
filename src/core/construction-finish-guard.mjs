@@ -55,7 +55,7 @@ export function constructionFeedback(rows = [], goal = '', availableTools = []) 
   const preferred = failure
     ? repeatedFailure ? ['chat_asset_strategy_review','engine_runtime_probe','chat_asset_read_graph'] : ['chat_asset_read_graph',failure.tool,'chat_asset_strategy_review']
     : !candidate ? ['chat_asset_strategy_review','chat_asset_compile_graph','engine_runtime_probe']
-    : !state.inspection ? ['chat_asset_inspect'] : ['chat_asset_render_evidence','chat_asset_compare_revisions','chat_asset_revision_brief'];
+    : !state.inspection ? ['chat_asset_inspect'] : ['chat_asset_render_evidence',...(candidate.parentId ? ['chat_asset_measure_revisions','chat_asset_experiment_delta'] : []),'chat_asset_revision_brief'];
   return {schema:'nyaninja/construction-feedback/v1',
     toolHints:preferred.filter((name,index) => available.has(name) && preferred.indexOf(name) === index),
     repeatedFailure,
