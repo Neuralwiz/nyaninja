@@ -33,3 +33,19 @@ test('failed check exposes bounded source locations, not proof',()=>{
  const passed={kind:'tool',name:'run_tests',status:'ok',output:{exitCode:0}};
  assert.deepEqual(composeObservationWorkingSet({receipts:[failure,passed]}).failureFrames,[]);
 });
+
+test('historical and cross-repository receipts cannot override pinned source identity', () => {
+ const repository = 'Neuralwiz/nyaninja';
+ const sourceCommitSha = 'a'.repeat(40);
+ const receipt = (id, repo, commitSha) => ({id,kind:'tool',status:'ok',name:'github_inspect_public_source',output:{repository:repo,commitSha,path,content:'source',sourceRead:true}});
+ const state = composeObservationWorkingSet({repository,sourceCommitSha,receipts:[
+   receipt('current',repository,sourceCommitSha),
+   receipt('old',repository,'b'.repeat(40)),
+   receipt('external','Neuralwiz/Ninja','c'.repeat(40))
+ ]});
+ assert.equal(state.identity.repository,repository);
+ assert.equal(state.identity.commitSha,sourceCommitSha);
+ assert.ok(state.retained.some(x=>x.receiptId==='current'));
+ assert.ok(state.invalidated.some(x=>x.receiptId==='old'));
+ assert.ok(state.invalidated.some(x=>x.receiptId==='external'));
+});
