@@ -40,6 +40,8 @@
 
 ## Development speed and verification tiers
 
+The direct-to-main convention below applies to authorized repository maintainers and their explicitly authorized development tooling. It does not expand NyaNinja's runtime GitHub grants: the Worker writeback path requires owner approval and creates a mission branch/PR, not a default-branch update. Never bypass that boundary through the terminal.
+
 - Routine implementation commits go directly to `main` in small, independently revertible units; use PRs for external review, held changes or risky migrations, not as a mandatory merge ceremony.
 - Do not weaken the exact-SHA deploy gate: the primary `verify` check and applicable latest main workflows must satisfy `scripts/await-github-ci.mjs`. Do not run comprehensive Browser Proof for unrelated Worker API changes; the full unit suite and focused Worker API contract tests remain required, and browser-facing contract changes must explicitly run the relevant browser proof.
 - Documentation-only changes should not consume CI or production build capacity. Keep workflow path filters and this policy synchronized.
