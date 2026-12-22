@@ -432,6 +432,43 @@ export function createChatAssetTools({
       }
     },
     {
+      name: 'chat_asset_reference_comparison',
+      description: 'Bind an exact reference image and an exact candidate GLB to a previously produced design brief. Records verified input identities and agent-reported comparison notes, not independent visual proof.',
+      risk: 'read', version: '1.0.0', capabilities: ['workspace.read'], effects: [],
+      inputSchema: { type: 'object', properties: {
+        brief: { type: 'object', properties: {
+          schema: { type: 'string', enum: ['nyaninja-reference-brief/v1'] },
+          projectId: { type: 'string' },
+          reference: { type: 'object', properties: { assetId: { type: 'string' }, sha256: { type: 'string' } }, required: ['assetId','sha256'], additionalProperties: false },
+          observations: { type: 'string' }, preserve: { type: 'string' }, differentiate: { type: 'string' }, acceptance: { type: 'string' }
+        }, required: ['schema','projectId','reference','observations','preserve','differentiate','acceptance'], additionalProperties: false },
+        briefSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+        candidateId: { type: 'string', minLength: 1, maxLength: 64 },
+        comparisonNotes: { type: 'string', minLength: 1, maxLength: 6000 }
+      }, required: ['brief','briefSha256','candidateId','comparisonNotes'], additionalProperties: false },
+      execute: async ({ brief, briefSha256, candidateId, comparisonNotes }) => {
+        if (brief?.schema !== 'nyaninja-reference-brief/v1' || brief.projectId !== projectId ||
+            typeof comparisonNotes !== 'string' || !comparisonNotes.trim() || comparisonNotes.length > 6000) fail('REFERENCE_COMPARISON_INVALID');
+        for (const [value,limit] of [[brief.reference?.assetId,64],[brief.observations,6000],[brief.preserve,3000],[brief.differentiate,3000],[brief.acceptance,3000],[candidateId,64]]) {
+          if (typeof value !== 'string' || !value.trim() || value.length > limit) fail('REFERENCE_COMPARISON_INVALID');
+        }
+        const canonical = { schema: brief.schema, projectId, reference: { assetId: brief.reference.assetId, sha256: brief.reference.sha256 }, observations: brief.observations, preserve: brief.preserve, differentiate: brief.differentiate, acceptance: brief.acceptance };
+        if (createHash('sha256').update(JSON.stringify(canonical)).digest('hex') !== briefSha256) fail('REFERENCE_BRIEF_HASH_MISMATCH');
+        const inventory = await projectCoordinator.listProjectAssets({ projectId });
+        const reference = inventory.find(a => a.assetId === canonical.reference.assetId && ['image/png','image/jpeg','image/webp','image/avif'].includes(a.contentType));
+        const candidate = inventory.find(a => a.assetId === candidateId && a.contentType === 'model/gltf-binary');
+        const read = readProjectAssetBytes(projectCoordinator, projectId, bucket);
+        if (!reference || !candidate || !read || reference.sha256 !== canonical.reference.sha256) fail('REFERENCE_COMPARISON_REVISION_UNAVAILABLE');
+        for (const asset of [reference,candidate]) {
+          if (Number.isFinite(asset.size) && asset.size > 24 * 1024 * 1024) fail('VISUAL_REFERENCE_SIZE_LIMIT');
+          const bytes = await read(asset);
+          if (bytes.byteLength > 24 * 1024 * 1024 || createHash('sha256').update(bytes).digest('hex') !== asset.sha256) fail('CHAT_ASSET_HASH_MISMATCH');
+        }
+        const comparison = { schema: 'nyaninja-reference-comparison/v1', projectId, briefSha256, reference: canonical.reference, candidate: { assetId: candidateId, sha256: candidate.sha256 }, comparisonNotes };
+        return { ...comparison, comparisonSha256: createHash('sha256').update(JSON.stringify(comparison)).digest('hex'), inputEvidence: 'verified', comparisonEvidence: 'agent_reported', independentVisualEvidence: 'not_run' };
+      }
+    },
+    {
       name: 'chat_asset_construction_evidence',
       description: 'Read a construction source file from the current workspace and bind its observed revision hash to an exact stored GLB hash. This records observed inputs only, not proof that the source generated the model. Use to locate editable construction code before evolution.',
       risk: 'read',
