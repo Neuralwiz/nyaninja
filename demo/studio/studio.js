@@ -1321,6 +1321,9 @@ const workspacePanel=(()=>{
  const headers=()=>({"accept":"application/json","x-nyaninja-project-key":projectAccessKey});
  function hidePreviewOverlay(){
   if(!$("#projectPreview")?.classList.contains("active"))return;
+  // Leaving preview invalidates outstanding captures and runtime diagnostics.
+  previewGeneration++;cancelPreviewCapture();clearPreviewInspectionOffer();
+  clearTimeout(previewCaptureTimer);clearTimeout(runtimeErrorTimer);pendingRuntimeError=null;
   if($("#projectPreview").classList.contains("browser-live")){closeProjectPreview();return;}
   setPreviewExpanded(false);$("#projectPreview").classList.remove("active","browser-live");
   syncPlayChatChrome();
