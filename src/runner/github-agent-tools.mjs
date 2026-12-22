@@ -198,7 +198,7 @@ export function createGitHubSourceDiagnoseTool({
   if (typeof providerFactory !== 'function') throw new Error('GITHUB_AGENT_TOOLS_CONFIGURATION_INVALID');
   return Object.freeze({
     name: 'github_diagnose_source',
-    description: 'Read-only preflight for repository work. Reports product repository identity, whether the named GitHub repository is confirmed public, whether a project GitHub connection exists, and that this runtime cannot push commits or open pull requests. Call this before searching the web for NyaNinja’s own source or treating a missing connection as a missing codebase.',
+    description: 'Read-only preflight for repository work. Reports product repository identity, whether the named GitHub repository is confirmed public, whether a project GitHub connection exists, and whether writeback tools are available. Publishing still requires contents write and owner approval. Call this before searching the web for NyaNinja’s own source or treating a missing connection as a missing codebase.',
     risk: 'read', version: '1.0.0', capabilities: ['github.repositories.read'], effects: ['network.read'],
     concurrency: 'serial',
     inputSchema: {
@@ -247,6 +247,8 @@ export function createGitHubSourceDiagnoseTool({
         workspaceImport: 'separate_and_limited',
         gitHubWrite: false,
         pullRequest: false,
+        writebackTools: typeof coordinator?.putGitHubWriteback === 'function' &&
+          typeof coordinator?.getGitHubWriteback === 'function' ? 'available' : 'unavailable',
         next: publicError === 'GITHUB_RATE_LIMITED'
           ? (connection === 'connected'
             ? 'Unauthenticated public GitHub reads are rate-limited. Retry public inspection with the authorized project installation identity. Do not bypass the rate limit or invent credentials.'

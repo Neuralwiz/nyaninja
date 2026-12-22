@@ -123,7 +123,7 @@ import {
   OPS_SECRET_READ_CAPABILITIES
 } from './ops-agent-tools.mjs';
 import { redactWithSecrets, scrubSecretPayload } from '../core/secret-redaction.mjs';
-import { delegatedAgentGrantFromRequest, wrapDelegatedGrantCostBudget } from './delegated-agent-grant-store.mjs';
+import { delegatedAgentGrantFromRequest, delegatedGrantChatCapabilities, wrapDelegatedGrantCostBudget } from './delegated-agent-grant-store.mjs';
 import { composeMissionOutcomeVerification } from '../core/mission-outcome-verification.mjs';
 import {
   composeSourceKnowledgeState,
@@ -4554,6 +4554,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   let continuationToolCalls = 0;
   const authorizeChatTool = async ({ tool, arguments: args }) => {
     await missionLeaseTail;
+    if (agentGrant) {
+      const capabilities = tool.capabilities ?? [];
+      const allowed = new Set(delegatedGrantChatCapabilities(agentGrant));
+      const planOnly = capabilities.length === 0 && tool.name === 'update_plan';
+      if (!planOnly && (!capabilities.length || capabilities.some(capability => !allowed.has(capability)))) {
+        return { allowed: false, reason: 'DELEGATED_AGENT_SCOPE_DENIED' };
+      }
+    }
     if (missionContinuationAuthorization) {
       if (continuationToolCalls >= missionContinuationAuthorization.maxToolCalls) {
         return { allowed: false, reason: 'MISSION_CONTINUATION_TOOL_CALL_LIMIT' };
@@ -5424,27 +5432,37 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     repository: isOwnProductSourceRequest(policyMessage) ? 'Neuralwiz/nyaninja' : null,
     sourceCommitSha: isOwnProductSourceRequest(policyMessage) && /^[a-f0-9]{40}$/i.test(env.CF_VERSION_METADATA?.tag ?? '')
       ? env.CF_VERSION_METADATA.tag : null,
-    toolCapabilities: resourcePlan.toolScope === 'none' ? [] : resourcePlan.toolScope === 'research' ? ['web.search', 'web.read'] : resourcePlan.toolScope === 'source_inspect' ? [
-      'github.connection.read', 'github.repositories.read', 'mission.plan.commit'
-    ] : resourcePlan.toolScope === 'compact' ? [
-      'web.read',
-      ...(projectCoordinator && projectOwned ? ['workspace.read', 'workspace.history.read'] : []),
-      ...(projectCoordinator && projectOwned ? ['github.repositories.read'] : []),
-      'mission.plan.commit'
-    ] : isPublicResearchRequest(policyMessage, { ownerGoal }) ? ['web.search', 'web.read'] : [
-      ...(subNinjaEnabled ? ['agent.review'] : []),
-      'web.search',
-      'web.read',
-      ...(projectCoordinator && projectOwned ? WORKSPACE_TOOL_CAPABILITIES : []),
-      ...(projectCoordinator && projectOwned ? ['github.connection.read', 'github.repositories.read'] : []),
-      ...(projectCoordinator && projectOwned && missionId ? MEMORY_TOOL_CAPABILITIES : []),
-      ...(projectCoordinator && missionId && missionRunStarted ? MISSION_RESEARCH_TOOL_CAPABILITIES : []),
-      ...(projectCoordinator && missionId && missionRunStarted ? ['owner.decision'] : []),
-      ...(executionAgent && projectCoordinator ? EXECUTION_TOOL_CAPABILITIES.filter(capability => !['browser.inspect', 'browser.interact', 'browser.handoff'].includes(capability)) : []),
-      ...(browserExecutionReady ? ['browser.inspect', 'browser.interact'] : []),
-      ...(handoffReadiness.available ? ['browser.handoff'] : []),
-      ...(missionExecutionReady ? [...MISSION_TOOL_CAPABILITIES, ...MISSION_EXECUTION_TOOL_CAPABILITIES, ...MISSION_EXPERIMENT_TOOL_CAPABILITIES] : [])
-    ],
+    toolCapabilities: (() => {
+      const planned = resourcePlan.toolScope === 'none' ? [] : resourcePlan.toolScope === 'research' ? ['web.search', 'web.read'] : resourcePlan.toolScope === 'source_inspect' ? [
+        'github.connection.read', 'github.repositories.read', 'mission.plan.commit'
+      ] : resourcePlan.toolScope === 'compact' ? [
+        'web.read',
+        ...(projectCoordinator && projectOwned ? ['workspace.read', 'workspace.history.read'] : []),
+        ...(projectCoordinator && projectOwned ? ['github.repositories.read'] : []),
+        'mission.plan.commit'
+      ] : isPublicResearchRequest(policyMessage, { ownerGoal }) ? ['web.search', 'web.read'] : [
+        ...(subNinjaEnabled ? ['agent.review'] : []),
+        'web.search',
+        'web.read',
+        ...(projectCoordinator && projectOwned ? WORKSPACE_TOOL_CAPABILITIES : []),
+        ...(projectCoordinator && projectOwned ? ['github.connection.read', 'github.repositories.read'] : []),
+        ...(projectCoordinator && projectOwned && !agentGrant && missionId && missionRunStarted ? ['github.writeback'] : []),
+        ...(projectCoordinator && projectOwned && !agentGrant && missionId ? [
+          ...OPS_SECRET_READ_CAPABILITIES, ...OPS_HTTP_CAPABILITIES,
+          ...OPS_CLOUDFLARE_READ_CAPABILITIES, ...OPS_CLOUDFLARE_WRITE_CAPABILITIES
+        ] : []),
+        ...(projectCoordinator && projectOwned && missionId ? MEMORY_TOOL_CAPABILITIES : []),
+        ...(projectCoordinator && missionId && missionRunStarted ? MISSION_RESEARCH_TOOL_CAPABILITIES : []),
+        ...(projectCoordinator && missionId && missionRunStarted ? ['owner.decision'] : []),
+        ...(executionAgent && projectCoordinator ? EXECUTION_TOOL_CAPABILITIES.filter(capability => !['browser.inspect', 'browser.interact', 'browser.handoff'].includes(capability)) : []),
+        ...(browserExecutionReady ? ['browser.inspect', 'browser.interact'] : []),
+        ...(handoffReadiness.available ? ['browser.handoff'] : []),
+        ...(missionExecutionReady ? [...MISSION_TOOL_CAPABILITIES, ...MISSION_EXECUTION_TOOL_CAPABILITIES, ...MISSION_EXPERIMENT_TOOL_CAPABILITIES] : [])
+      ];
+      if (!agentGrant) return planned;
+      const allowed = new Set(delegatedGrantChatCapabilities(agentGrant));
+      return planned.filter(capability => allowed.has(capability));
+    })(),
     authorizeTool: authorizeChatTool,
     answerPolicy: withCurrentProjectStatusAnswerPolicy(
       withGameLedgerAnswerPolicy(chatAnswerPolicy({ sourceEvidence: researchEvidence })),

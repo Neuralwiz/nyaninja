@@ -267,7 +267,27 @@ test('source diagnosis reports public read separately from a missing private con
   assert.equal(result.privateRead, false);
   assert.equal(result.gitHubWrite, false);
   assert.equal(result.pullRequest, false);
+  assert.equal(result.writebackTools, 'unavailable');
   assert.match(result.next, /github_inspect_public_source|product_source_checkout/);
+});
+
+test('source diagnosis reports writeback tools separately from contents-write authority', async () => {
+  const tool = createGitHubSourceDiagnoseTool({
+    projectId,
+    coordinator: {
+      projectConnectionVaultAvailable: async () => true,
+      listProjectConnections: async () => [{ provider: 'github', accountId: '42' }],
+      putGitHubWriteback: async () => ({}),
+      getGitHubWriteback: async () => null
+    },
+    providerFactory: () => ({
+      probePublicRepository: async () => ({ repository: 'Neuralwiz/nyaninja', commitSha: 'a'.repeat(40), private: false })
+    })
+  });
+  const result = await tool.execute({ repository: 'Neuralwiz/nyaninja' });
+  assert.equal(result.writebackTools, 'available');
+  assert.equal(result.gitHubWrite, false);
+  assert.equal(result.connection, 'connected');
 });
 
 test('source diagnosis reports a public rate limit without recommending an immediate unauthenticated retry', async () => {

@@ -4,6 +4,9 @@ import { composeCausalHypothesisSet, formatCausalHypothesisSet } from '../src/co
 import { composeMissionIntelligence, formatMissionIntelligence } from '../src/core/closed-loop-decision.mjs';
 import { focusMissionTools } from '../src/core/mission-tool-focus.mjs';
 import { createMissionMemory, missionBrief } from '../src/core/mission-memory.mjs';
+import { runAgent, runPolicy } from '../src/core/agent-loop.mjs';
+import { ToolRegistry } from '../src/core/tool-registry.mjs';
+import { memoryJournalStore, RunJournal } from '../src/core/journal.mjs';
 
 test('a successful decoy read plus a failing check opens a search probe', () => {
   const set = composeCausalHypothesisSet({
@@ -107,4 +110,80 @@ test('independent verification is required before a repair hypothesis is confirm
     workspaceRevision: 2
   });
   assert.equal(confirmed.hypotheses.find(item => item.id === 'last_change_fixes_failure')?.status, 'confirmed');
+});
+
+test('ordinary Operator loop journals hypotheses and hides writeback without that capability', async () => {
+  const registry = new ToolRegistry();
+  registry.register({
+    name: 'workspace_read_file', risk: 'read', description: 'Read a file',
+    capabilities: ['workspace.read'],
+    execute: async () => { throw new Error('PATH_NOT_IN_WORKSPACE'); }
+  });
+  registry.register({
+    name: 'github_writeback_publish', risk: 'write', description: 'Publish a patch',
+    capabilities: ['github.writeback'],
+    execute: async () => ({ status: 'published' })
+  });
+  let presented = [];
+  let calls = 0;
+  const result = await runAgent({
+    runId: 'hypothesis-operator',
+    goal: 'Repair the unseen defect',
+    registry,
+    toolCapabilities: ['workspace.read'],
+    authorizeTool: async () => ({ allowed: true }),
+    answerPolicy: { validate: async () => ({ ok: true }), strip: async text => text },
+    missionMemory: true,
+    workspaceRevision: 1,
+    model: {
+      complete: async ({ tools }) => {
+        presented = tools.map(tool => tool.name);
+        calls += 1;
+        if (calls === 1) {
+          return { kind: 'tool_calls', calls: [{ name: 'workspace_read_file', arguments: { path: 'src/decoy.mjs' } }] };
+        }
+        return { kind: 'final', text: 'The first path is missing; the cause is still unverified.' };
+      }
+    },
+    policy: runPolicy({ maxSteps: 4, maxToolCalls: 4, maxModelRetries: 0 })
+  });
+  assert.equal(presented.includes('github_writeback_publish'), false);
+  const intelligence = [...result.receipts].reverse().find(receipt => receipt.name === 'mission.intelligence');
+  assert.equal(intelligence?.output?.hypotheses?.schema, 'nyaninja/causal-hypothesis-set/v1');
+  assert.ok(intelligence.output.hypotheses.refutedIds.includes('cause_at:src/decoy.mjs'));
+});
+
+test('resume recomputes hypotheses from the hydrated same-run journal', async () => {
+  const store = memoryJournalStore();
+  const journal = new RunJournal({ runId: 'hypothesis-resume', store });
+  await journal.append({
+    kind: 'tool', name: 'workspace_read_file', status: 'failed',
+    input: { path: 'src/decoy.mjs' }, output: { error: 'PATH_NOT_IN_WORKSPACE' }
+  });
+  const hydrated = await new RunJournal({ runId: 'hypothesis-resume', store }).hydrate();
+  let intelligence = null;
+  const result = await runAgent({
+    runId: 'hypothesis-resume',
+    goal: 'Repair the unseen defect',
+    registry: new ToolRegistry(),
+    journal: hydrated,
+    toolCapabilities: ['workspace.read'],
+    authorizeTool: async () => ({ allowed: true }),
+    answerPolicy: { validate: async () => ({ ok: true }), strip: async text => text },
+    missionMemory: true,
+    workspaceRevision: 1,
+    model: {
+      complete: async ({ messages }) => {
+        const snapshot = messages.find(message =>
+          message.role === 'system' && String(message.content).includes('CAUSAL HYPOTHESES'));
+        intelligence = snapshot?.content ?? null;
+        return { kind: 'final', text: 'The earlier missing path stays refuted after resume.' };
+      }
+    },
+    policy: runPolicy({ maxSteps: 2, maxToolCalls: 2, maxModelRetries: 0 })
+  });
+  assert.match(String(intelligence), /cause_at:src\/decoy\.mjs \[refuted\]/);
+  const receipt = [...result.receipts].reverse().find(item => item.name === 'mission.intelligence');
+  assert.ok(receipt.output.hypotheses.refutedIds.includes('cause_at:src/decoy.mjs'));
+  assert.equal(result.receipts.some(item => item.kind === 'tool' && item.name === 'workspace_read_file' && item.status === 'failed'), true);
 });

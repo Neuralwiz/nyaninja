@@ -18,13 +18,14 @@ External development agents can use the deployed NyaNinja Worker as an execution
 The owner can mint a short-lived grant with `POST /v1/projects/:projectId/agent-grants`. The raw token is returned once and stored only as a hash. External agents then send `x-nyaninja-agent-grant` instead of the owner project key.
 
 - Default scopes: `chat`, `mission.read`, `credits.read`, `github.read`. `workspace.read` is optional.
+- Chat tools stay inside those read scopes. Workspace writes, the isolated terminal, GitHub writeback, and project ops tools stay on the owner project key.
 - Default budget is `0.25` USD, maximum `1` USD, TTL 60 seconds to 2 hours.
 - Depth is 1. Nested delegation is rejected.
 - Grants cannot mint other grants, approve owner permits, erase Missions, or read the owner's full xAI account credits.
 - `/api/credits` with a grant returns that grant's remaining budget.
 - Chat spend is reserved against the grant ceiling and recorded after the run, including spend already incurred when a later step hits the ceiling.
 - Simple conversation does not load the Operator catalog. Bounded repository inspection uses a short prompt and source-read tools.
-- A tight remaining grant below `0.25` USD keeps repair work on the full tool catalog, but a bounded observation uses a compact prompt and read-only tools so the first reservation can fit. Production `792e0f40` still loads the full catalog for that case and can block with `COST_CEILING_EXCEEDED` before any paid call.
+- A tight remaining grant below `0.25` USD keeps a bounded observation on a compact prompt and the grant's read-only tools so the first reservation can fit. Repair writes stay on the owner path.
 
 Unauthenticated chat, credits and mission reads fail closed. A wrong project key or grant is denied. Commander routes that require `OPERATOR_API_TOKEN` are not an external-agent path.
 

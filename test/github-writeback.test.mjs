@@ -13,6 +13,7 @@ import {
 } from '../src/runner/github-writeback.mjs';
 import { createGitHubWritebackStore } from '../src/runner/github-writeback-store.mjs';
 import { createGitHubPublicRepositoryProvider } from '../src/runner/github-repository-provider.mjs';
+import { readFile } from 'node:fs/promises';
 
 const projectId = 'a'.repeat(32);
 const missionId = 'mission-writeback';
@@ -282,4 +283,12 @@ test('public GitHub provider exposes no write methods', () => {
   const provider = createGitHubPublicRepositoryProvider({ fetchImpl: async () => { throw new Error('unused'); } });
   assert.equal(typeof provider.createGitCommit, 'undefined');
   assert.equal(typeof provider.createPullRequest, 'undefined');
+});
+
+test('owner chat can expose writeback while delegated grants stay read-only', async () => {
+  const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  assert.match(source, /!agentGrant && missionId && missionRunStarted \? \['github.writeback'\]/);
+  assert.match(source, /delegatedGrantChatCapabilities\(agentGrant\)/);
+  assert.match(source, /DELEGATED_AGENT_SCOPE_DENIED/);
+  assert.match(source, /OPS_CLOUDFLARE_WRITE_CAPABILITIES/);
 });

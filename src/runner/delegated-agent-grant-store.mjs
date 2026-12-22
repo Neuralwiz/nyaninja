@@ -14,6 +14,18 @@ export const DELEGATED_AGENT_SCOPES = Object.freeze([
   'chat', 'mission.read', 'credits.read', 'github.read', 'workspace.read'
 ]);
 
+/** Chat tools a delegated grant may see. Write, terminal and writeback stay owner-only. */
+export function delegatedGrantChatCapabilities(grant) {
+  const scopes = new Set(Array.isArray(grant?.scopes) ? grant.scopes : []);
+  const capabilities = [];
+  if (scopes.has('chat')) capabilities.push('web.search', 'web.read');
+  if (scopes.has('github.read')) {
+    capabilities.push('github.connection.read', 'github.repositories.read', 'github.snapshot.read');
+  }
+  if (scopes.has('workspace.read')) capabilities.push('workspace.read', 'workspace.history.read');
+  return Object.freeze(capabilities);
+}
+
 function digestToken(token) {
   return createHash('sha256').update('nyaninja:delegated-agent-grant:v1:' + token).digest();
 }

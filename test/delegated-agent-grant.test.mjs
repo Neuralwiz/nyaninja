@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createDelegatedAgentGrantStore, wrapDelegatedGrantCostBudget } from '../src/runner/delegated-agent-grant-store.mjs';
+import { createDelegatedAgentGrantStore, delegatedGrantChatCapabilities, wrapDelegatedGrantCostBudget } from '../src/runner/delegated-agent-grant-store.mjs';
 
 function memoryStorage() {
   const values = new Map();
@@ -18,6 +18,15 @@ test('minted grants authorize only their scopes and never store the raw token', 
   assert.equal(store.authorize({ projectId, grantToken: minted.token, scope: 'chat', depth: 1 }).authorized, true);
   assert.equal(store.authorize({ projectId, grantToken: minted.token, scope: 'workspace.read', depth: 1 }).reason, 'DELEGATED_AGENT_SCOPE_DENIED');
   assert.equal(store.authorize({ projectId, grantToken: minted.token, scope: 'chat', depth: 2 }).reason, 'DELEGATION_DEPTH_EXCEEDED');
+});
+
+test('delegated chat capabilities stay inside the grant read scopes', () => {
+  assert.deepEqual(delegatedGrantChatCapabilities({ scopes: ['chat', 'github.read'] }), [
+    'web.search', 'web.read', 'github.connection.read', 'github.repositories.read', 'github.snapshot.read'
+  ]);
+  assert.equal(delegatedGrantChatCapabilities({ scopes: ['chat', 'workspace.read', 'github.read'] }).includes('workspace.write'), false);
+  assert.equal(delegatedGrantChatCapabilities({ scopes: ['chat', 'workspace.read'] }).includes('github.writeback'), false);
+  assert.equal(delegatedGrantChatCapabilities({ scopes: ['chat'] }).includes('workspace.read'), false);
 });
 
 test('expired, revoked and over-budget grants fail closed', () => {
