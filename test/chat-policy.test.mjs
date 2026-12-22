@@ -111,6 +111,9 @@ test('defect reports keep the engineering catalog without requiring an explicit 
   assert.equal(isRepositoryEngineeringRequest('CI failing on the health worker test'), true);
   assert.equal(isRepositoryEngineeringRequest('Login-formuläret fungerar inte efter deploy'), true);
   assert.equal(isRepositoryEngineeringRequest('Vad är DNS?'), false);
+  assert.equal(isRepositoryEngineeringRequest('Kontrollera min anslutna GitHub-identitet och hämta senaste commit på main i Neuralwiz/nyaninja.'), true);
+  assert.equal(isRepositoryEngineeringRequest('Fetch latest commit from GitHub'), true);
+  assert.equal(isRepositoryEngineeringRequest('Lista mina spel'), false);
   const followUp = composeAdaptiveResourcePlan({
     message: 'The checkout button returns 500',
     ownerGoal: 'Audit NyaNinja for unnecessary paid API calls and security bugs',
