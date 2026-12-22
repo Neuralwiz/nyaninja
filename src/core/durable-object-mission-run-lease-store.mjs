@@ -285,7 +285,7 @@ export function createDurableObjectMissionRunLeaseStore({
         }
         const leaseKey = keyOf(missionId);
         const prior = storage.kv.get(leaseKey);
-        if (!prior || prior.status !== 'completed' || prior.runId !== previousRunId ||
+        if (!prior || !['completed', 'unknown'].includes(prior.status) || prior.runId !== previousRunId ||
             prior.attemptId !== previousAttemptId || prior.generation !== previousGeneration) {
           result = { claimed: false, reason: 'MISSION_CONTINUATION_PREVIOUS_RUN_FENCE_MISMATCH' };
           return;
@@ -437,6 +437,45 @@ export function createDurableObjectMissionRunLeaseStore({
         }
         if (prior !== undefined) storage.kv.delete(key);
         result = { erased: true };
+      });
+      return result;
+    },
+    /**
+     * A cut host may leave the Mission lease running. Continuation may settle that
+     * interrupted generation as unknown only after the lease expired or the live
+     * host proved it is idle. A live unexpired lease stays fenced.
+     */
+    async abandonInterrupted(input = {}) {
+      validateInput(input);
+      if (!Number.isFinite(input.now)) fail('MISSION_RUN_LEASE_INPUT_INVALID');
+      let result;
+      storage.transactionSync(() => {
+        const key = keyOf(input.missionId);
+        const prior = storage.kv.get(key);
+        if (!prior || prior.runId !== input.runId || prior.attemptId !== input.attemptId ||
+            prior.generation !== input.generation) {
+          result = { abandoned: false, reason: 'MISSION_CONTINUATION_PREVIOUS_RUN_FENCE_MISMATCH' };
+          return;
+        }
+        if (prior.status === 'unknown' && prior.interrupted === true) {
+          result = { abandoned: true, reused: true, status: 'unknown' };
+          return;
+        }
+        if (prior.status !== 'running') {
+          result = { abandoned: false, reason: 'MISSION_CONTINUATION_PREVIOUS_RUN_NOT_SETTLED', status: prior.status };
+          return;
+        }
+        const expired = Date.parse(prior.leaseExpiresAt) <= input.now;
+        if (!expired && !validTakeoverProof(input.terminationProof, prior, input.missionId, input.now)) {
+          result = { abandoned: false, reason: 'MISSION_RUN_STILL_LIVE', leaseExpiresAt: prior.leaseExpiresAt };
+          return;
+        }
+        storage.kv.put(key, {
+          ...prior, status: 'unknown', interrupted: true,
+          settledAt: new Date(input.now).toISOString(),
+          updatedAt: new Date(input.now).toISOString()
+        });
+        result = { abandoned: true, reused: false, status: 'unknown' };
       });
       return result;
     },
