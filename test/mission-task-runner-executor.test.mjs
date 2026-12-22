@@ -154,3 +154,21 @@ test('Runner executor requires pinned source, evaluator and immutable snapshot d
     assert.equal(coordinator.calls.length, 0);
   }
 });
+
+test('Runner never enqueues after cancellation during either asynchronous fence check', async () => {
+  for (const abortAt of [1, 2]) {
+    const controller = new AbortController();
+    const coordinator = makeCoordinator();
+    let checks = 0, resolutions = 0;
+    const executor = createMissionTaskRunnerExecutor({ coordinator,
+      resolveJobInput: async () => { resolutions++; return spec; } });
+    await assert.rejects(() => executor.executeTask({
+      task: { id: 'repair' }, projectId: 'project-1', missionId: 'mission-1',
+      planDigest: '1'.repeat(64), taskId: 'repair', claimId: 'claim_0123456789abcdef',
+      idempotencyKey: 'task_' + '2'.repeat(40), missionFence: fence, signal: controller.signal,
+      assertMissionRunFence: async () => { if (++checks === abortAt) controller.abort(); }
+    }), /MISSION_RUNNER_CANCELLED_BEFORE_ENQUEUE/);
+    assert.equal(coordinator.calls.length, 0);
+    assert.equal(resolutions, abortAt - 1);
+  }
+});
