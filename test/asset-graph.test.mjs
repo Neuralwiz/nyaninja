@@ -30,3 +30,16 @@ test('creation pipeline binds DNA and measured motion to the committed revision'
  assert.equal(binding.runtime,'not_run');
  assert.throws(()=>bindWorldAsset({projectId:'other',dna:first.dna,instanceId:'machine'}),/ASSET_SCOPE_MISMATCH/);
 });
+
+ test('oriented mechanical geometry is deterministic and rejects invalid quaternion input',()=>{
+ const g=graph();g.primitives=[{kind:'box',c:[0,0,0],h:[.7,.15,.25],round:.04,joint:0,material:0,k:.02}];
+ const axisAligned=compileAssetGraph(g);
+ g.primitives[0].q=[0,0,Math.sin(Math.PI/8),Math.cos(Math.PI/8)];
+ const rotated=compileAssetGraph(g);
+ assert.notDeepEqual(rotated,axisAligned);
+ assert.deepEqual(rotated,compileAssetGraph(g));
+ assert.ok(json(rotated).meshes.length);
+ for(const q of [[0,0,0,0],[0,0,0,2],[0,0,NaN,1],[0,0,1]]){
+  g.primitives[0].q=q;assert.throws(()=>compileAssetGraph(g),/ASSET_GRAPH_INVALID/);
+ }
+});
