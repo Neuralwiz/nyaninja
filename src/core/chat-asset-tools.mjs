@@ -9,6 +9,11 @@ import { createHash } from 'node:crypto';
 import { inspectChatAssetGlb } from './chat-asset-doctor.mjs';
 
 const ACTIONS = new Set(['create', 'modify', 'save', 'compare']);
+const MODEL_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+const REFERENCE_IMAGE_TYPES = new Set([...MODEL_IMAGE_TYPES, 'image/avif']);
+const MAX_REFERENCE_BYTES = 24 * 1024 * 1024;
+const MAX_MODEL_IMAGE_BYTES = 900_000;
+const MAX_MODEL_IMAGES_BYTES = 2_400_000;
 
 function fail(code) {
   throw new Error(code);
@@ -141,14 +146,14 @@ export function createChatAssetTools({
         let totalBytes = 0;
         for (const id of [...new Set(assetIds)]) {
           const asset = inventory.find(a => a.assetId === id);
-          if (!asset || !['image/png','image/jpeg','image/webp','image/avif','model/gltf-binary'].includes(asset.contentType)) fail('VISUAL_REFERENCE_UNAVAILABLE');
+          if (!asset || !(REFERENCE_IMAGE_TYPES.has(asset.contentType) || asset.contentType === 'model/gltf-binary')) fail('VISUAL_REFERENCE_UNAVAILABLE');
           const objectKey = asset.objectKey;
           let verified = objectKey ? verifiedObjects.get(objectKey) : null;
           if (!verified) {
-            if (Number.isFinite(asset.size) && asset.size > 24 * 1024 * 1024) fail('VISUAL_REFERENCE_SIZE_LIMIT');
+            if (Number.isFinite(asset.size) && asset.size > MAX_REFERENCE_BYTES) fail('VISUAL_REFERENCE_SIZE_LIMIT');
             const bytes = await read(asset);
             totalBytes += bytes.byteLength;
-            if (totalBytes > 24 * 1024 * 1024) fail('VISUAL_REFERENCE_SIZE_LIMIT');
+            if (totalBytes > MAX_REFERENCE_BYTES) fail('VISUAL_REFERENCE_SIZE_LIMIT');
             verified = { sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.byteLength };
             if (objectKey) verifiedObjects.set(objectKey, verified);
           }
@@ -177,17 +182,17 @@ export function createChatAssetTools({
         }
         const inventory = await projectCoordinator.listProjectAssets({ projectId });
         const asset = inventory.find(a => a.assetId === assetId);
-        if (!asset || !['image/png','image/jpeg','image/webp','image/avif'].includes(asset.contentType)) fail('VISUAL_REFERENCE_UNAVAILABLE');
+        if (!asset || !REFERENCE_IMAGE_TYPES.has(asset.contentType)) fail('VISUAL_REFERENCE_UNAVAILABLE');
         const read = readProjectAssetBytes(projectCoordinator, projectId, bucket);
         if (!read) fail('CHAT_ASSET_READ_UNAVAILABLE');
-        if (Number.isFinite(asset.size) && asset.size > 24 * 1024 * 1024) fail('VISUAL_REFERENCE_SIZE_LIMIT');
+        if (Number.isFinite(asset.size) && asset.size > MAX_REFERENCE_BYTES) fail('VISUAL_REFERENCE_SIZE_LIMIT');
         const bytes = await read(asset);
-        if (bytes.byteLength > 24 * 1024 * 1024) fail('VISUAL_REFERENCE_SIZE_LIMIT');
+        if (bytes.byteLength > MAX_REFERENCE_BYTES) fail('VISUAL_REFERENCE_SIZE_LIMIT');
         const sha256 = createHash('sha256').update(bytes).digest('hex');
         if (sha256 !== asset.sha256) fail('CHAT_ASSET_HASH_MISMATCH');
         const brief = { schema: 'nyaninja-reference-brief/v1', projectId, reference: { assetId, sha256 }, observations, preserve, differentiate, acceptance };
         return { ...brief, briefSha256: createHash('sha256').update(JSON.stringify(brief)).digest('hex'), observationEvidence: 'agent_reported', visualComparison: 'not_run', persistence: 'not_run',
-          referenceImage: ['image/png','image/jpeg','image/webp'].includes(asset.contentType) && bytes.byteLength <= 900000 ? 'data:' + asset.contentType + ';base64,' + Buffer.from(bytes).toString('base64') : null };
+          referenceImage: MODEL_IMAGE_TYPES.has(asset.contentType) && bytes.byteLength <= MAX_MODEL_IMAGE_BYTES ? 'data:' + asset.contentType + ';base64,' + Buffer.from(bytes).toString('base64') : null };
       },
       toModelOutput: ({ output }) => {
         const { referenceImage, ...summary } = output ?? {};
@@ -458,10 +463,10 @@ export function createChatAssetTools({
         if (!candidate || !read || candidate.sha256 !== candidateSha256) fail('RENDER_CANDIDATE_REVISION_UNAVAILABLE');
         let total = 0;
         const verify = async asset => {
-          if (Number.isFinite(asset.size) && asset.size > 24 * 1024 * 1024 - total) fail('VISUAL_REFERENCE_SIZE_LIMIT');
+          if (Number.isFinite(asset.size) && asset.size > MAX_REFERENCE_BYTES - total) fail('VISUAL_REFERENCE_SIZE_LIMIT');
           const bytes = await read(asset);
           total += bytes.byteLength;
-          if (total > 24 * 1024 * 1024) fail('VISUAL_REFERENCE_SIZE_LIMIT');
+          if (total > MAX_REFERENCE_BYTES) fail('VISUAL_REFERENCE_SIZE_LIMIT');
           const sha256 = createHash('sha256').update(bytes).digest('hex');
           if (sha256 !== asset.sha256) fail('CHAT_ASSET_HASH_MISMATCH');
           return { metadata: { assetId: asset.assetId, sha256, contentType: asset.contentType, size: bytes.byteLength }, bytes };
@@ -471,12 +476,12 @@ export function createChatAssetTools({
         let imageBytes = 0;
         const seen = new Set();
         for (const id of new Set(viewIds)) {
-          const asset = inventory.find(a => a.assetId === id && ['image/png','image/jpeg','image/webp','image/avif'].includes(a.contentType));
+          const asset = inventory.find(a => a.assetId === id && REFERENCE_IMAGE_TYPES.has(a.contentType));
           if (!asset) fail('RENDER_VIEW_UNAVAILABLE');
           const { metadata: view, bytes: pixels } = await verify(asset);
           if (!seen.has(view.sha256)) {
             seen.add(view.sha256); views.push(view);
-            if (['image/png','image/jpeg','image/webp'].includes(asset.contentType) && view.size <= 900000 && imageBytes + view.size <= 2400000) {
+            if (MODEL_IMAGE_TYPES.has(asset.contentType) && view.size <= MAX_MODEL_IMAGE_BYTES && imageBytes + view.size <= MAX_MODEL_IMAGES_BYTES) {
               imageBytes += pixels.byteLength;
               modelImages.push({ assetId: view.assetId, sha256: view.sha256, url: 'data:' + asset.contentType + ';base64,' + Buffer.from(pixels).toString('base64') });
             }
@@ -518,14 +523,15 @@ export function createChatAssetTools({
         const canonical = { schema: brief.schema, projectId, reference: { assetId: brief.reference.assetId, sha256: brief.reference.sha256 }, observations: brief.observations, preserve: brief.preserve, differentiate: brief.differentiate, acceptance: brief.acceptance };
         if (createHash('sha256').update(JSON.stringify(canonical)).digest('hex') !== briefSha256) fail('REFERENCE_BRIEF_HASH_MISMATCH');
         const inventory = await projectCoordinator.listProjectAssets({ projectId });
-        const reference = inventory.find(a => a.assetId === canonical.reference.assetId && ['image/png','image/jpeg','image/webp','image/avif'].includes(a.contentType));
+        const reference = inventory.find(a => a.assetId === canonical.reference.assetId && REFERENCE_IMAGE_TYPES.has(a.contentType));
         const candidate = inventory.find(a => a.assetId === candidateId && a.contentType === 'model/gltf-binary');
         const read = readProjectAssetBytes(projectCoordinator, projectId, bucket);
         if (!reference || !candidate || !read || reference.sha256 !== canonical.reference.sha256) fail('REFERENCE_COMPARISON_REVISION_UNAVAILABLE');
         for (const asset of [reference,candidate]) {
-          if (Number.isFinite(asset.size) && asset.size > 24 * 1024 * 1024) fail('VISUAL_REFERENCE_SIZE_LIMIT');
+          if (Number.isFinite(asset.size) && asset.size > MAX_REFERENCE_BYTES) fail('VISUAL_REFERENCE_SIZE_LIMIT');
           const bytes = await read(asset);
-          if (bytes.byteLength > 24 * 1024 * 1024 || createHash('sha256').update(bytes).digest('hex') !== asset.sha256) fail('CHAT_ASSET_HASH_MISMATCH');
+          if (bytes.byteLength > MAX_REFERENCE_BYTES) fail('VISUAL_REFERENCE_SIZE_LIMIT');
+          if (createHash('sha256').update(bytes).digest('hex') !== asset.sha256) fail('CHAT_ASSET_HASH_MISMATCH');
         }
         const comparison = { schema: 'nyaninja-reference-comparison/v1', projectId, briefSha256, reference: canonical.reference, candidate: { assetId: candidateId, sha256: candidate.sha256 }, comparisonNotes };
         return { ...comparison, comparisonSha256: createHash('sha256').update(JSON.stringify(comparison)).digest('hex'), inputEvidence: 'verified', comparisonEvidence: 'agent_reported', independentVisualEvidence: 'not_run' };
