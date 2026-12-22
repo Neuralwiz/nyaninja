@@ -587,7 +587,7 @@ window.addEventListener("nyaninja:mission-replay-request",async event=>{
 });
 function toast(message){const el=$("#toast");el.textContent=message;el.classList.add("show");clearTimeout(timer);timer=setTimeout(()=>el.classList.remove("show"),2400)}
 const chatHistory=[];
-let pendingScreenshot=null;
+let pendingScreenshot=null,attachmentGeneration=0;
 let activeChatController=null;
 function normalizeChatSpacing(value){
  const parts=String(value??"").split(/(~~~[\s\S]*?(?:~~~|$)|```[\s\S]*?(?:```|$)|`[^`\n]*(?:`|$)|https?:\/\/[^\s<>()]+)/gi);
@@ -2144,12 +2144,18 @@ function syncComposerContext(){
 function setAttachment(dataUrl,name){
  pendingScreenshot=dataUrl;$("#attachmentPreview").src=dataUrl;$("#attachmentName").textContent=name.slice(0,44);$("#chatAttachment").classList.add("active");updateComposerContext(true);
 }
-function clearAttachment(){pendingScreenshot=null;$("#chatAttachment").classList.remove("active");const picker=$("#chatImageInput");if(picker)picker.value="";updateComposerContext(false);}
+function clearAttachment(){attachmentGeneration++;pendingScreenshot=null;$("#chatAttachment").classList.remove("active");const picker=$("#chatImageInput");if(picker)picker.value="";updateComposerContext(false);}
 $("#attachScreenshot").addEventListener("click",()=>$("#chatImageInput").click());
-$("#chatImageInput").addEventListener("change",async event=>{
+async function prepareChatAttachment(file,name,success){
+ const generation=++attachmentGeneration,project=projectId,mission=activeMissionId;
+ const current=()=>generation===attachmentGeneration&&project===projectId&&mission===activeMissionId;
+ try{const image=await compressScreenshot(file);if(!current())return;setAttachment(image,name);toast(success);}
+ catch(error){if(current())toast(error.message||"Bilden kunde inte bifogas");}
+}
+$("#chatImageInput").addEventListener("change",event=>{
  const file=event.currentTarget.files?.[0];if(!file)return;
- try{setAttachment(await compressScreenshot(file),file.name);toast("Bilden är bifogad till nästa meddelande");}
- catch(error){toast(error.message||"Bilden kunde inte bifogas");event.currentTarget.value="";}
+ event.currentTarget.value="";
+ void prepareChatAttachment(file,file.name,"Bilden är bifogad till nästa meddelande");
 });
 async function compressScreenshot(file){
  if(!file||!/^image\/(png|jpeg|webp)$/.test(file.type))throw new Error("Använd PNG, JPEG eller WebP.");
@@ -2173,15 +2179,13 @@ $("#commandForm").addEventListener("paste",async e=>{
  const item=[...(e.clipboardData?.items||[])].find(x=>x.type.startsWith("image/"));
  if(!item)return;
  e.preventDefault();const file=item.getAsFile();if(!file)return;
- try{setAttachment(await compressScreenshot(file),"Skärmbild från urklipp");toast("Skärmbilden klistrades in i chatten");}
- catch(error){toast(error.message||"Skärmbilden kunde inte bifogas");}
+ await prepareChatAttachment(file,"Skärmbild från urklipp","Skärmbilden klistrades in i chatten");
 });
 $("#commandForm").addEventListener("dragover",e=>{e.preventDefault();$("#commandForm").classList.add("drag-over");});
 $("#commandForm").addEventListener("dragleave",()=>$("#commandForm").classList.remove("drag-over"));
 $("#commandForm").addEventListener("drop",async e=>{
  e.preventDefault();$("#commandForm").classList.remove("drag-over");const file=[...(e.dataTransfer?.files||[])].find(x=>x.type.startsWith("image/"));if(!file)return;
- try{setAttachment(await compressScreenshot(file),file.name);toast("Skärmbilden är bifogad till nästa meddelande");}
- catch(error){toast(error.message||"Skärmbilden kunde inte bifogas");}
+ await prepareChatAttachment(file,file.name,"Skärmbilden är bifogad till nästa meddelande");
 });
 
 function chatHttpFailureCopy(code){
