@@ -472,3 +472,10 @@ test('saved game autoplay is scoped to the explicitly selected project', () => {
     assert.equal(values.size,0);
   }
 });
+
+
+test('leaving workspace preview invalidates pending captures and diagnostics', () => {
+  const body = source.split('function hidePreviewOverlay(){')[1].split('function setTab(next)')[0];
+  assert.match(body, /previewGeneration\+\+;cancelPreviewCapture\(\);clearPreviewInspectionOffer\(\)/);
+  assert.match(body, /clearTimeout\(runtimeErrorTimer\);pendingRuntimeError=null/);
+});
