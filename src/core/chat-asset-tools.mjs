@@ -174,8 +174,10 @@ export function createChatAssetTools({
       execute: async ({ graph, baselineId }) => {
         const { buildAssetRevision } = await import('../asset3d/asset-revision.ts');
         const candidate = await buildAssetRevision({ projectId, assetId: 'graph-candidate', graph });
+        const { inspectMotion } = await import('../asset3d/motion-inspector.mjs');
+        const motion = inspectMotion(candidate.bytes);
         return storeCandidate({ bytes: candidate.bytes, baselineId, candidateName: graph.name,
-          sourceEvidence: { graphSha256: candidate.revision.graphSha256 },
+          sourceEvidence: { graphSha256: candidate.revision.graphSha256, motionEvidence: { ...motion, glbSha256: candidate.revision.glbSha256 } },
           generationProof: 'compiled' });
       }
     },
